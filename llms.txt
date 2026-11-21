@@ -1,0 +1,61 @@
+# GraphLume
+> A Code Knowledge Graph and Token Optimizer for AI Coding Agents
+
+GraphLume is a local-first, compiler-verified code knowledge graph and token optimizer CLI tool (`graphlume`). It indexes software repositories into a comprehensive graph of functions, call edges, HTTP routes, database tables, configuration keys, and tests, serving it to AI coding agents (Claude Code, Cursor, Codex, Gemini CLI, Windsurf, GitHub Copilot) over the Model Context Protocol (MCP) or command line.
+
+## How GraphLume Compares to RAG
+- **Deterministic Code Knowledge Graph vs. Vector Similarity**: Replaces probabilistic semantic chunk embedding with exact AST and compiler (SCIP) proven symbol definitions, callers, and callees.
+- **Multi-Hop Traversal**: Resolves deep cross-file dependency chains (API endpoint -> Service -> Repository -> SQL migration) in sub-millisecond CSR memory hops where vector search yields zero similarity.
+- **Decoy Disambiguation & Near-Miss Exclusion**: Eliminates false positives and decoy comments/test mocks through strict syntax binding and impossible call edge pruning.
+- **Zero Hallucination & Honest Incompleteness**: Discloses confidence tiers (`exact`, `high`, `medium`, `low`) and reports unindexed boundaries directly to agents.
+- **100% Local & Zero Recurrent Token Cost**: Single static Go binary (`CGO_ENABLED=0`), embedded SQLite database, zero external embedding API calls.
+
+## Token Optimization Metrics
+- **MCP Prompt Schema**: Compact profile reduces tool definitions from ~31 KB (30 tools) to <1.2 KB (1 tool), saving 75% prompt schema overhead (~7,500 prompt tokens per turn).
+- **Task Context Assembly**: `context` extracts targeted symbol interfaces and call paths in ~1,500 tokens, achieving a 90–98.5% context reduction compared to full-file reading.
+- **Single-Turn Symbol Exploration**: `graphlume explore` returns line-numbered verbatim source excerpts and callers in 1 turn, reducing agent exploratory search turns by 80–85%.
+- **Stream Pack AI Bundling**: `graphlume pack` streams entire codebases with constant O(1) resident memory, ASCII hierarchy trees, and automated secret redaction.
+
+## Key Capabilities
+- **Single-Turn Symbol Exploration (`graphlume explore`)**: Deep symbol inspection returning line-numbered verbatim source excerpts, callers (tagged exact vs. heuristic), callees, and impacted routes in 1 turn.
+- **Compiler-Verified Precision**: Dual-layer architecture combining Tree-Sitter AST extraction with SCIP compiler verification to eliminate false-positive call edges.
+- **Automated Secret Redaction**: Automatically masks API keys (`sk_live_...`), passwords, tokens, and private keys to `[REDACTED:...]` during context assembly and pack export.
+- **Graph Centrality Token Budgeting**: Applies in-degree and graph centrality ranking to fit the most architecturally critical interfaces into strict LLM token budgets.
+- **Whole-Codebase AI Packaging (`graphlume pack`)**: Bundles source trees into token-counted XML, Markdown, or JSON formats with an ASCII directory hierarchy tree.
+- **Pull Request Blast Radius (`graphlume pr-impact`)**: Maps git diffs against base branches to determine blast radius, impacted callers, and required tests in sticky Markdown reports.
+- **Cross-Stack Mapping**: Connects HTTP endpoints to handlers (`graphlume api`), database tables to queries (`graphlume db`), and configuration keys to readers (`graphlume config`).
+- **100% Local & Zero Dependencies**: Single static Go binary (`CGO_ENABLED=0`), embedded SQLite FTS5 database, zero telemetry, and zero network calls while indexing or serving.
+
+## Facts & Invariants
+- Command: `graphlume`. Built with pure Go (Go 1.26+); zero CGO dependencies.
+- Protocol: MCP over stdio (`graphlume serve --mcp`), or Streamable HTTP with `graphlume serve --http 127.0.0.1:7788`.
+- Agent Autoconfiguration: `graphlume install --rules` automatically configures 30+ coding agents (Claude Code, Cursor, Codex, Copilot CLI, Gemini CLI, Windsurf, Devin Desktop, Antigravity, Zed, Goose, Kiro, Junie, Amp, Qwen Code, Continue, etc.).
+- Confidence tiers:
+  - `exact`: Compiler-proven edge (SCIP indexers: `scip-typescript`, `scip-python`, `scip-go`, `scip-clang`, `scip-java`).
+  - `high`: Syntax-tree binding where receiver type and imports align (measured 98.7%–100% against compiler indices).
+  - `medium`: Inferred call relationship across modules.
+  - `low`: Heuristic name matching (hidden by default).
+- Languages: Definitions extracted for 91 languages (206 bundled grammars). Typed resolution for Go, TypeScript, Python, Java, C++, C#, Kotlin, Scala, Rust, Ruby, PHP.
+- Privacy: 100% local. Zero telemetry. No network requests while indexing or serving code.
+
+## MCP Tools (32 Total)
+- `minimal` profile (8 tools): `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore`.
+- `standard` profile (adds 11 tools): `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots`.
+- `full` profile (adds 13 tools): `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `stats`, and `estate` (links, callers and impact across a multi-repository estate; registered only when `graphlume serve --estate FILE` or `estate:` in config names one).
+
+## Quickstart for Agents
+- Start MCP Server (stdio): `graphlume serve --mcp`
+- CLI Context Assembly: `graphlume context --task "<task description>" --budget 4000`
+- Single-Turn Symbol Inspection: `graphlume explore <symbol>`
+- PR Impact Analysis: `graphlume pr-impact --base origin/main`
+- Codebase Pack Export: `graphlume pack --format xml --out bundle.xml`
+
+## Core Documentation Links
+- [User Guide](docs/USER_GUIDE.md): Comprehensive CLI and workflow documentation.
+- [Agent Integration](docs/agent-integration.md): Setup instructions for 30+ coding agents.
+- [Agent Install Guide](llms-install.md): Self-service installation instructions for automated coding assistants.
+- [CLI Reference](docs/CLI.md): Detailed flags and commands reference.
+- [Architecture & Design](docs/DESIGN_AND_ARCHITECTURE.md): Compiler resolution and CSR graph internals.
+- [Accuracy](docs/accuracy.md): Confidence tier measurement methodology.
+- [Performance](docs/performance.md): Benchmark results and replication steps.
+
