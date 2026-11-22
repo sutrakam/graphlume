@@ -127,10 +127,10 @@ We built GraphLume because we were tired of watching agents flounder in vector s
 |        │                                                                |
 |        ▼ (Multi-pass resolution: Arity, Imports, Receivers, SCIP)       |
 |   Resolved Knowledge Graph with 4-Tier Provenance:                      |
-|        ├── exact  : Proven by a compiler or type checker               |
-|        ├── high   : Unambiguous import + type discriminator (87-99%)   |
-|        ├── medium : Multi-candidate heuristic lead (5-37%)              |
-|        └── low    : Loose identifier match (Filtered out)               |
+|        ├── exact  : Proven by a compiler or type checker                |
+|        ├── high   : Import + type discriminator (96% right, measured)   |
+|        ├── medium : One candidate of several (96% right, measured)      |
+|        └── low    : Name match only (66% right; a hint)                 |
 |        │                                                                |
 |        ▼                                                                |
 |   Compressed Sparse Row (CSR) Memory Graph (<250 MB RAM)                |
