@@ -152,6 +152,22 @@ func New(db *store.DB, opts ...Option) *Graph {
 	return g
 }
 
+// Warm loads what traversals of the current run read, the CSR snapshot, if
+// they read one and it is not loaded yet. A caller about to run many
+// traversals calls it to overlap that load with work of its own; it changes no
+// answer. A Graph that traverses through SQL has nothing to load.
+func (g *Graph) Warm(ctx context.Context) error {
+	if !g.useCSR || g.runID != 0 || g.afterLevel != nil {
+		return nil
+	}
+	runID, err := g.run(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = g.csrFor(ctx, runID)
+	return err
+}
+
 // csrFor returns the CSR snapshot for runID, loading it if the cached one
 // belongs to a different run.
 func (g *Graph) csrFor(ctx context.Context, runID int64) (*CSRGraph, error) {

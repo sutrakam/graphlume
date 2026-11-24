@@ -1,0 +1,7 @@
+/* Checkbox: 16 px box; the label is a sibling span. */
+.chk { width: 16px; height: 16px; border-radius: var(--rad-xs); border: 1.5px solid var(--line-3); background: var(--white); flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer; color: var(--white); }
+.chk.on { background: var(--acc); border-color: var(--acc); }
+.chk .ic { width: 11px; height: 11px; stroke-width: 3; }
+.chk[disabled] { opacity: .45; cursor: not-allowed; }
+.chk-row { display: inline-flex; align-items: center; gap: var(--s2); position: relative; }
+.chk-row .chk-label { color: var(--ink-2); }

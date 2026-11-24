@@ -1,0 +1,17 @@
+/* Component gallery layout. Only gallery-specific frames live here; components bring their own css. */
+.gal-frame { border: 1px solid var(--line); border-radius: var(--rad-lg); overflow: hidden; position: relative; background: var(--bg); }
+.gal-frame.rails { display: flex; height: 720px; }
+.gal-frame.rails .rail { height: 100%; }
+.gal-frame.gal-pal { height: 720px; }
+.gal-frame.gal-pal .pal-wrap { position: absolute; inset: 0; }
+.gal-frame.gal-pal .pal-wrap .scrim { position: absolute; inset: 0; }
+.gal-frame.gal-pal .pal { top: var(--s5); max-height: calc(100% - 48px); }
+.gal-demo { display: flex; flex-direction: column; gap: var(--s2); align-items: flex-start; min-width: 0; }
+.gal-sw { width: 100%; min-width: 96px; height: 36px; border-radius: var(--rad-md); border: 1px solid var(--line); background: var(--c); }
+.gal-space { height: 16px; background: var(--acc); border-radius: var(--rad-xs); width: var(--w); }
+.gal-icon { display: flex; flex-direction: column; align-items: center; gap: var(--s2); width: 96px; color: var(--ink-2); }
+.gal-icon span { font: var(--fs-11)/var(--lh-16) var(--mono); }
+.gal-w360 { width: 360px; } .gal-w280 { width: 280px; } .gal-w240 { width: 240px; }
+.gal-card-h196 { height: 196px; }
+.gal-note { max-width: 720px; }
+.gal-menu-slot { height: 96px; }

@@ -1,0 +1,8 @@
+/* Chip: 22 px pill. */
+.chip { display: inline-flex; align-items: center; gap: var(--s1); height: 22px; padding: 0 var(--s2); border-radius: var(--rad-chip); background: var(--sunk); color: var(--ink-2); font: 500 var(--fs-12) var(--font); white-space: nowrap; }
+.chip.acc { background: var(--acc-bg); color: var(--acc-2); }
+.chip.ok { background: var(--ex-bg); color: var(--ok); }
+.chip.warn { background: var(--me-bg); color: var(--me); }
+.chip.crit { background: var(--crit-bg); color: var(--crit); }
+.chip.line { background: transparent; border: 1px solid var(--line-2); }
+.chip.fit { width: fit-content; }

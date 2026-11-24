@@ -1,0 +1,20 @@
+{
+  "name": "graphlume-studio-tests",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Studio end-to-end, audit and visual harness. Test-only; never shipped.",
+  "scripts": {
+    "test": "playwright test --project=studio-1280 --project=studio-1440",
+    "test:1280": "playwright test --project=studio-1280",
+    "test:1440": "playwright test --project=studio-1440",
+    "test:private": "STUDIO_TARGET=private playwright test --project=studio-1280 --project=studio-1440",
+    "selftest": "playwright test --project=selftest",
+    "baselines": "playwright test --project=baselines",
+    "inventory": "playwright test --project=studio-1440 inventory/",
+    "inventory:status": "node inventory/status.mjs",
+    "inventory:status:static": "node inventory/status.mjs --static"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.62.0"
+  }
+}

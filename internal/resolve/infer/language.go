@@ -193,7 +193,7 @@ type LanguageSpec struct {
 	// names match. Measured on a polyglot repository: a Vue component calling
 	// `readiness.exceptions(...)` bound to a PYTHON function named `exceptions`
 	// in another service, at `high` confidence, and surfaced as an architecture
-	// violation — "the warehouse UI reaches into inventory-service" — which is
+	// violation — "the warehouse UI reaches into catalog-service" — which is
 	// the kind of finding somebody acts on. 62 python->go edges at `high` came
 	// from the same gap.
 	//

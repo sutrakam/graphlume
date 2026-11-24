@@ -37,6 +37,14 @@ const (
 	PropIndirect        = PropertyPrefix + "indirect"
 	PropDeclaredName    = PropertyPrefix + "declaredName"
 	PropNote            = PropertyPrefix + "note"
+
+	// The licence found for a component: where it was read (declared-metadata,
+	// license-file, first-party or unknown), the file it was read from, how
+	// sure the reading is, and why none was found.
+	PropLicenseSource     = PropertyPrefix + "licenseSource"
+	PropLicensePath       = PropertyPrefix + "licensePath"
+	PropLicenseConfidence = PropertyPrefix + "licenseConfidence"
+	PropLicenseReason     = PropertyPrefix + "licenseReason"
 )
 
 // BOM is a CycloneDX 1.5 document. Field order is the output order.
@@ -73,7 +81,33 @@ type BOMComponent struct {
 	Version    string        `json:"version,omitempty"`
 	Scope      string        `json:"scope,omitempty"`
 	PURL       string        `json:"purl,omitempty"`
+	Licenses   []BOMLicense  `json:"licenses,omitempty"`
 	Properties []BOMProperty `json:"properties,omitempty"`
+}
+
+// BOMLicense is one entry of a component's licenses: a single SPDX licence id
+// as {license: {id}}, or an SPDX expression (MIT OR Apache-2.0) as
+// {expression}. CycloneDX 1.5 allows either form, not both in one list.
+type BOMLicense struct {
+	License    *BOMLicenseID `json:"license,omitempty"`
+	Expression string        `json:"expression,omitempty"`
+}
+
+// BOMLicenseID names one SPDX licence.
+type BOMLicenseID struct {
+	ID string `json:"id"`
+}
+
+// ComponentLicense is the licence found for a component on this machine (see
+// internal/analyze/licenses): an SPDX expression or "unknown", and where it
+// was read. It is evidence for a licence review, carried into the SBOM so a
+// scanner does not have to find it again.
+type ComponentLicense struct {
+	Expression string `json:"expression"`
+	Source     string `json:"source"`
+	Path       string `json:"path,omitempty"`
+	Confidence string `json:"confidence,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 // BOMProperty is a name/value pair.
@@ -239,9 +273,34 @@ func bomComponent(c Component, ref string) BOMComponent {
 	if c.Note != "" {
 		out.Properties = append(out.Properties, BOMProperty{Name: PropNote, Value: c.Note})
 	}
+	if l := c.License; l != nil {
+		out.Licenses = bomLicenses(l.Expression)
+		for _, p := range []BOMProperty{
+			{Name: PropLicenseSource, Value: l.Source}, {Name: PropLicensePath, Value: l.Path},
+			{Name: PropLicenseConfidence, Value: l.Confidence}, {Name: PropLicenseReason, Value: l.Reason},
+		} {
+			if p.Value != "" {
+				out.Properties = append(out.Properties, p)
+			}
+		}
+	}
 	out.Properties = append(out.Properties,
 		BOMProperty{Name: PropDeclaredIn, Value: fmt.Sprintf("%s:%d", c.Manifest, c.Line)})
 	return out
+}
+
+// bomLicenses is the CycloneDX licenses list for an SPDX expression: one
+// licence id when it is a single id, the expression otherwise, and nothing
+// for an unknown licence (whose reason is a property instead).
+func bomLicenses(expr string) []BOMLicense {
+	expr = strings.TrimSpace(expr)
+	if expr == "" || strings.EqualFold(expr, "unknown") {
+		return nil
+	}
+	if !strings.ContainsAny(expr, " ()") {
+		return []BOMLicense{{License: &BOMLicenseID{ID: expr}}}
+	}
+	return []BOMLicense{{Expression: expr}}
 }
 
 // mergeDeclaration folds a second declaration of the same release into the

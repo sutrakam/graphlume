@@ -1,0 +1,37 @@
+/* Routes and data. Tokens only; spacing 0/4/8/12/16/24/32. Layout follows docs/design/studio-mock/Inventory.dc.html. */
+/* As in the mock, the screen fits the window: the list scrolls inside its card and the pager stays at the card's foot (g2 F19). */
+.page.data { flex: 1 1 0; min-height: 0; }
+.data-main > .data-panel { flex: 1; min-height: 0; }
+.data-body { display: flex; align-items: stretch; gap: var(--s4); flex: 1; min-height: 0; }
+.data-main { flex: 1; min-width: 0; min-height: 0; }
+.data-panel { min-height: 0; }
+.data-table { min-width: 0; min-height: 0; overflow: auto; }
+.data-tbl thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.data-controls { flex: none; }
+.data-filter { width: 260px; }
+.data-filter.wide { width: 360px; }
+.card-h .data-sub { flex: 1 1 0; min-width: 0; text-align: right; }
+.data-tbl td .lnk, .data-tbl td .mono { overflow-wrap: anywhere; }
+.data-tbl td:first-child { max-width: 420px; }
+.data-tbl td .c.g4 { align-items: flex-start; }
+.data-note { margin: 0; }
+.lnk-mut { color: var(--ink-3); text-decoration: none; }
+.lnk-mut:hover { color: var(--acc-2); text-decoration: underline; }
+.data-foot { margin-top: auto; }
+.data-foot .card-foot { margin-top: 0; }
+
+.data-detail { width: 340px; flex: none; align-self: stretch; min-height: 0; overflow: auto; }
+.detail-title { min-width: 0; }
+.detail-title .h2 { min-width: 0; }
+.detail-body { padding: var(--s4); }
+.detail-sec { min-width: 0; }
+.detail-list { gap: var(--s2); }
+.detail-ref { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; min-width: 0; }
+.detail-ref .lnk { overflow-wrap: anywhere; }
+.detail-ref > .mono.mut { margin-left: auto; }
+.data-tbl tbody tr { cursor: pointer; }
+/* At laptop width the route column gives up room first, so a handler name is not broken inside a word and every column fits. */
+@media (max-width: 1399px) {
+  .data-tbl td:first-child { max-width: 280px; }
+  .data-tbl td:first-child .lnk { white-space: normal; min-width: 0; }
+}

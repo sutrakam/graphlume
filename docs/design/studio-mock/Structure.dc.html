@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Folders and modules</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" style="height:960px">
+  <dc-import name="Rail" active="structure" scope="payments-platform" scope-sub="services/checkout-api · main" hint-size="232px,960px"></dc-import>
+  <div class="main">
+    <dc-import name="TopBar" trail="Overview|Folders &amp; modules|checkout-api" hint-size="100%,56px"></dc-import>
+
+    <div class="scopebar" aria-label="Folder scope">
+      <span class="lbl">Scope</span>
+      <a href="Structure.dc.html">payments-platform</a><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      <a href="Structure.dc.html">services</a><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      <b>checkout-api</b>
+      <button class="btn ghost sm ico" type="button" aria-label="Pick a sibling folder"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <span class="sp"></span>
+      <span class="r ac g8"><button class="chk on" type="button" aria-label="Include subfolders"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></button><span class="ink2">Include subfolders</span></span>
+      <span class="r ac g8" style="margin-left:16px"><button class="chk" type="button" aria-label="Include other repositories"></button><span class="ink2">Include other repositories</span></span>
+    </div>
+
+    <main class="page">
+      <div class="head">
+        <div class="c"><h1 class="h1">Folders and modules</h1><p class="sub">See how your project is organised, how much depends on each folder, and move into any of them.</p></div>
+        <div class="r ac g8"><span class="bk">New backend · folder roll-ups</span><a class="btn" href="Graph.dc.html">View as graph</a><a class="btn pri" href="Graph.dc.html">Set as scope</a></div>
+      </div>
+
+      <div class="r g16 st fill">
+        <section class="card f1 c" style="min-width:0">
+          <div class="r ac jb" style="min-height:48px;padding:0 16px;border-bottom:1px solid var(--line)">
+            <div class="r ac g8"><span class="seg"><button class="on" type="button">Tree</button><button type="button">Size map</button></span></div>
+            <div class="r ac g8"><span class="sub sm">Sort by</span><button class="btn sm" type="button">Most depended on<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
+          </div>
+          <div class="r ac" style="height:36px;padding:0 16px;gap:8px;border-bottom:1px solid var(--line)">
+            <span class="lbl f1">Folder</span><span class="lbl tr" style="width:56px">Files</span><span class="lbl tr" style="width:72px">Symbols</span><span class="lbl tr" style="width:72px">Calls out</span><span class="lbl tr" style="width:72px">Used by</span><span class="lbl" style="width:72px;padding-left:8px">Risk</span><span class="lbl" style="width:88px">Tested</span><span class="lbl" style="width:56px">Owners</span>
+          </div>
+
+          <a class="trow" href="Structure.dc.html" style="padding-left:16px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="ic" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="b f1">apps</span><span class="tnum tr" style="width:56px">628</span><span class="tnum tr" style="width:72px">3.9k</span><span class="tnum tr" style="width:72px">41</span><span class="tnum tr" style="width:72px">0</span><span style="width:72px;padding-left:8px"><span class="chip">Low</span></span><span style="width:88px"><span class="bar"><i style="width:58%;background:var(--ex)"></i></span></span><span style="width:56px"><span class="av">TN</span></span></a>
+          <a class="trow" href="Structure.dc.html" style="padding-left:40px"><svg class="ic s" style="opacity:0" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span class="kind e">TS</span><span class="mono f1">billing-web</span><span class="tnum tr" style="width:56px">612</span><span class="tnum tr" style="width:72px">3.8k</span><span class="tnum tr" style="width:72px">41</span><span class="tnum tr" style="width:72px">0</span><span style="width:72px;padding-left:8px"><span class="chip">Low</span></span><span style="width:88px"><span class="bar"><i style="width:58%;background:var(--ex)"></i></span></span><span style="width:56px"><span class="av">TN</span></span></a>
+
+          <a class="trow" href="Structure.dc.html" style="padding-left:16px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="ic" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="b f1">services</span><span class="tnum tr" style="width:56px">1,204</span><span class="tnum tr" style="width:72px">8.1k</span><span class="tnum tr" style="width:72px">212</span><span class="tnum tr" style="width:72px">96</span><span style="width:72px;padding-left:8px"><span class="chip warn">Medium</span></span><span style="width:88px"><span class="bar"><i style="width:64%;background:var(--ex)"></i></span></span><span style="width:56px"><span class="avs"><span class="av">AR</span><span class="av b">MC</span></span></span></a>
+          <a class="trow on" href="Structure.dc.html" style="padding-left:40px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><span class="kind">Go</span><span class="mono b f1">checkout-api</span><span class="tnum tr" style="width:56px">214</span><span class="tnum tr" style="width:72px">3.1k</span><span class="tnum tr" style="width:72px">168</span><span class="tnum tr" style="width:72px">52</span><span style="width:72px;padding-left:8px"><span class="chip warn">Medium</span></span><span style="width:88px"><span class="bar"><i style="width:61%;background:var(--ex)"></i></span></span><span style="width:56px"><span class="avs"><span class="av">AR</span><span class="av b">MC</span></span></span></a>
+          <a class="trow" href="Structure.dc.html" style="padding-left:64px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><svg class="ic" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="mono f1">internal/payments</span><span class="tnum tr" style="width:56px">48</span><span class="tnum tr" style="width:72px">902</span><span class="tnum tr" style="width:72px">74</span><span class="tnum tr" style="width:72px">31</span><span style="width:72px;padding-left:8px"><span class="chip crit">High</span></span><span style="width:88px"><span class="bar"><i style="width:52%;background:#D9890B"></i></span></span><span style="width:56px"><span class="av">AR</span></span></a>
+          <a class="trow" href="Structure.dc.html" style="padding-left:64px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><svg class="ic" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="mono f1">internal/api</span><span class="tnum tr" style="width:56px">62</span><span class="tnum tr" style="width:72px">640</span><span class="tnum tr" style="width:72px">58</span><span class="tnum tr" style="width:72px">14</span><span style="width:72px;padding-left:8px"><span class="chip warn">Medium</span></span><span style="width:88px"><span class="bar"><i style="width:70%;background:var(--ex)"></i></span></span><span style="width:56px"><span class="av c">JO</span></span></a>
+          <a class="trow" href="Structure.dc.html" style="padding-left:64px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><svg class="ic" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="mono f1">internal/worker</span><span class="tnum tr" style="width:56px">31</span><span class="tnum tr" style="width:72px">410</span><span class="tnum tr" style="width:72px">22</span><span class="tnum tr" style="width:72px">6</span><span style="width:72px;padding-left:8px"><span class="chip">Low</span></span><span style="width:88px"><span class="bar"><i style="width:66%;background:var(--ex)"></i></span></span><span style="width:56px"><span class="av b">MC</span></span></a>
+          <a class="trow" href="Structure.dc.html" style="padding-left:64px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><svg class="ic" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="mono f1">cmd</span><span class="tnum tr" style="width:56px">9</span><span class="tnum tr" style="width:72px">88</span><span class="tnum tr" style="width:72px">12</span><span class="tnum tr" style="width:72px">0</span><span style="width:72px;padding-left:8px"><span class="chip">Low</span></span><span style="width:88px"><span class="bar"><i style="width:20%;background:#D9890B"></i></span></span><span style="width:56px"><span class="av">AR</span></span></a>
+          <a class="trow" href="Structure.dc.html" style="padding-left:40px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span class="kind">Go</span><span class="mono f1">ledger</span><span class="tnum tr" style="width:56px">188</span><span class="tnum tr" style="width:72px">1.9k</span><span class="tnum tr" style="width:72px">44</span><span class="tnum tr" style="width:72px">41</span><span style="width:72px;padding-left:8px"><span class="chip crit">High</span></span><span style="width:88px"><span class="bar"><i style="width:35%;background:#D9890B"></i></span></span><span style="width:56px"><span class="av">AR</span></span></a>
+          <a class="trow" href="Structure.dc.html" style="padding-left:40px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span class="kind">Go</span><span class="mono f1">risk-engine</span><span class="tnum tr" style="width:56px">96</span><span class="tnum tr" style="width:72px">1.0k</span><span class="tnum tr" style="width:72px">12</span><span class="tnum tr" style="width:72px">18</span><span style="width:72px;padding-left:8px"><span class="chip warn">Medium</span></span><span style="width:88px"><span class="bar"><i style="width:72%;background:var(--ex)"></i></span></span><span style="width:56px"><span class="av d">LP</span></span></a>
+          <a class="trow" href="Structure.dc.html" style="padding-left:40px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span class="kind">Go</span><span class="mono f1">notify</span><span class="tnum tr" style="width:56px">74</span><span class="tnum tr" style="width:72px">860</span><span class="tnum tr" style="width:72px">8</span><span class="tnum tr" style="width:72px">9</span><span style="width:72px;padding-left:8px"><span class="chip">Low</span></span><span style="width:88px"><span class="bar"><i style="width:80%;background:var(--ex)"></i></span></span><span style="width:56px"><span class="av e">TN</span></span></a>
+          <a class="trow" href="Structure.dc.html" style="padding-left:16px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><svg class="ic" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="b f1">libs</span><span class="tnum tr" style="width:56px">212</span><span class="tnum tr" style="width:72px">2.4k</span><span class="tnum tr" style="width:72px">6</span><span class="tnum tr" style="width:72px">138</span><span style="width:72px;padding-left:8px"><span class="chip warn">Medium</span></span><span style="width:88px"><span class="bar"><i style="width:77%;background:var(--ex)"></i></span></span><span style="width:56px"><span class="av b">MC</span></span></a>
+          <a class="trow" href="Structure.dc.html" style="padding-left:16px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><svg class="ic" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="b f1">infra</span><span class="tnum tr" style="width:56px">48</span><span class="tnum tr" style="width:72px">210</span><span class="tnum tr" style="width:72px">0</span><span class="tnum tr" style="width:72px">0</span><span style="width:72px;padding-left:8px"><span class="chip">Low</span></span><span style="width:88px"><span class="sub sm">n/a</span></span><span style="width:56px"><span class="av d">LP</span></span></a>
+        </section>
+
+        <aside class="c g16" style="width:340px;flex:none" aria-label="Selected folder">
+          <section class="card c">
+            <div class="pad c g8" style="border-bottom:1px solid var(--line)">
+              <div class="r ac g8"><span class="kind">Go</span><span class="chip">Module</span><span class="lbl">Selected</span></div>
+              <span class="mono b" style="font-size:14px">services/checkout-api</span>
+              <p style="margin:0">Handles payment requests. <b>3,104 symbols</b> in 214 files. It calls <b>4 other folders</b> and <b>7 folders depend on it</b>.</p>
+            </div>
+            <div class="card-h"><span class="lbl">It calls</span><span class="sub sm">calls between folders</span></div>
+            <a class="row-i tight" href="Graph.dc.html" style="text-decoration:none;color:inherit"><span class="mono f1">libs/payments-core</span><span class="tnum">96</span></a>
+            <a class="row-i tight" href="Graph.dc.html" style="text-decoration:none;color:inherit"><span class="mono f1">services/ledger</span><span class="tnum">41</span></a>
+            <a class="row-i tight" href="Graph.dc.html" style="text-decoration:none;color:inherit"><span class="mono f1">services/risk-engine</span><span class="tnum">18</span></a>
+            <a class="row-i tight" href="Graph.dc.html" style="text-decoration:none;color:inherit"><span class="mono f1">services/notify</span><span class="tnum">9</span></a>
+            <div class="card-h" style="border-top:1px solid var(--line)"><span class="lbl">Used by</span><span class="sub sm">top 3 of 7</span></div>
+            <a class="row-i tight" href="Estate.dc.html" style="text-decoration:none;color:inherit"><span class="mono f1">apps/billing-web</span><span class="chip line">over HTTP</span><span class="tnum">12</span></a>
+            <a class="row-i tight" href="Graph.dc.html" style="text-decoration:none;color:inherit"><span class="mono f1">services/ledger</span><span class="tnum">6</span></a>
+            <a class="row-i tight" href="Graph.dc.html" style="text-decoration:none;color:inherit"><span class="mono f1">libs/observability</span><span class="tnum">4</span></a>
+          </section>
+          <div class="banner new"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg><span>Counts between folders need a roll-up the index does not serve yet. See the backend plan.</span></div>
+        </aside>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

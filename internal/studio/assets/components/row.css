@@ -1,0 +1,11 @@
+/* List row extras. .row-i itself lives in base.css (48 px, dense 40 px). */
+a.row-i, button.row-i { text-decoration: none; color: inherit; width: 100%; background: transparent; border-top: 0; border-left: 0; border-right: 0; font: inherit; text-align: left; cursor: pointer; }
+a.row-i:hover, button.row-i:hover { background: var(--hover); }
+a.row-i.on, button.row-i.on { background: var(--acc-bg); }
+.row-i .row-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.row-i .row-title { font-weight: 600; line-height: var(--lh-16); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-i .row-sub { color: var(--ink-3); font-size: var(--fs-12); line-height: var(--lh-16); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-i.top { align-items: flex-start; }
+.trow { display: flex; align-items: center; gap: var(--s2); height: 40px; padding: 0 var(--s4); border-bottom: 1px solid var(--line); text-decoration: none; color: inherit; }
+.trow:hover { background: var(--hover); }
+.trow.on { background: var(--acc-bg); box-shadow: inset 3px 0 0 var(--acc); }

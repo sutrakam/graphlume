@@ -78,6 +78,9 @@ type Commit struct {
 	// ShallowBoundary marks a commit at the edge of a shallow clone; see
 	// ownership.Commit.ShallowBoundary.
 	ShallowBoundary bool
+	// Truncated marks the last commit of a walk cut by its time budget; see
+	// ownership.Commit.Truncated.
+	Truncated bool
 }
 
 // History is the bounded commit source. An implementation that cannot honour
@@ -101,6 +104,12 @@ type Options struct {
 	// CommitWindow is how many recent commits to read. Zero means
 	// DefaultCommitWindow.
 	CommitWindow int
+	// Months is the time window: commits older than this many months before
+	// the newest commit read are left out. Zero means DefaultMonths; negative
+	// means no time bound, only CommitWindow. CommitWindow caps the walk
+	// either way, so on a busy repository the period read can be shorter than
+	// asked, and the report says so (PeriodCovered).
+	Months int
 	// MinCommits is the fewest commits an area needs to be measured. Zero
 	// means DefaultMinCommits.
 	MinCommits int
@@ -121,7 +130,8 @@ type Options struct {
 
 const (
 	DefaultLimit        = 20
-	DefaultCommitWindow = 500
+	DefaultCommitWindow = 5000
+	DefaultMonths       = 12
 	DefaultMinCommits   = 5
 
 	// contributorsPerArea is how many names are listed for one area.
@@ -217,6 +227,17 @@ type Report struct {
 	OldestCommit int64 `json:"oldest_commit_unix,omitempty"`
 	NewestCommit int64 `json:"newest_commit_unix,omitempty"`
 	ShallowClone bool  `json:"shallow_clone"`
+	// Months is the time window and SinceUnix where it starts (Months before
+	// NewestCommit). PeriodCovered says the whole period was read: the walk
+	// reached a commit older than SinceUnix, or the start of history.
+	Months        int   `json:"months,omitempty"`
+	SinceUnix     int64 `json:"since_unix,omitempty"`
+	PeriodCovered bool  `json:"period_covered"`
+	// readPast says the walk went past SinceUnix and left older commits out.
+	readPast bool
+	// Partial says the walk stopped at its time budget before reading the
+	// whole window; see ownership.Window.Partial.
+	Partial bool `json:"partial,omitempty"`
 
 	// SharedAddress lists groups of author names that committed from one
 	// address: possibly one person counted more than once. Names only.
@@ -268,6 +289,11 @@ func Analyze(ctx context.Context, hist History, idx Index, runID int64, opts Opt
 	}
 	limit := orDefault(opts.Limit, DefaultLimit)
 	window := orDefault(opts.CommitWindow, DefaultCommitWindow)
+	months := opts.Months
+	if months == 0 {
+		months = DefaultMonths
+	}
+	months = max(months, 0)
 	minCommits := orDefault(opts.MinCommits, DefaultMinCommits)
 	unit := UnitDirectory
 	if opts.PerFile {
@@ -275,7 +301,7 @@ func Analyze(ctx context.Context, hist History, idx Index, runID int64, opts Opt
 	}
 
 	rep := &Report{
-		RunID: runID, Unit: unit, MinCommits: minCommits, CommitWindow: window,
+		RunID: runID, Unit: unit, MinCommits: minCommits, CommitWindow: window, Months: months,
 		ShallowClone: opts.ShallowClone,
 		Caveats:      caveats(unit),
 	}
@@ -287,10 +313,33 @@ func Analyze(ctx context.Context, hist History, idx Index, runID int64, opts Opt
 		return nil, fmt.Errorf("knowledge: read history: %w", err)
 	}
 	rep.CommitsRead, rep.WindowFull = len(commits), len(commits) >= window
+	if months > 0 && len(commits) > 0 {
+		// Measured from the newest commit, not the clock, so the same history
+		// gives the same window on any day. Not assuming the walk's order.
+		_, newest := span(commits)
+		rep.SinceUnix = time.Unix(newest, 0).UTC().AddDate(0, -months, 0).Unix()
+		kept := make([]Commit, 0, len(commits))
+		for _, c := range commits {
+			if c.When >= rep.SinceUnix {
+				kept = append(kept, c)
+			}
+		}
+		if len(kept) < len(commits) {
+			// Read past the start of the window: the whole period is here, and
+			// what is older was left out on purpose.
+			rep.PeriodCovered, rep.readPast = true, true
+			rep.WindowFull = false
+			commits = kept
+			rep.CommitsRead = len(kept)
+		}
+	}
 	for i := range commits {
 		if commits[i].ShallowBoundary {
 			rep.ShallowClone = true
-			break
+		}
+		if commits[i].Truncated {
+			rep.Partial = true
+			rep.WindowFull = true // more history exists; it was not read in time
 		}
 	}
 	if len(commits) == 0 {
@@ -299,6 +348,9 @@ func Analyze(ctx context.Context, hist History, idx Index, runID int64, opts Opt
 		return rep, nil
 	}
 	rep.OldestCommit, rep.NewestCommit = span(commits)
+	if months > 0 && !rep.WindowFull && !rep.ShallowClone {
+		rep.PeriodCovered = true // the whole history is inside the window
+	}
 
 	files, err := idx.Files(ctx, runID)
 	if err != nil {
@@ -583,6 +635,20 @@ func notes(rep *Report, opts Options, touched int) []string {
 			"the %d commit(s) read (%s to %s) are not the repository's whole history even where no more could "+
 			"be read.%s Fetch the full history (git fetch --unshallow) before relying on these figures.",
 			rep.CommitsRead, day(rep.OldestCommit), day(rep.NewestCommit), available))
+	case rep.Partial:
+		out = append(out, fmt.Sprintf("Partial: %d of %d commit(s) were read (%s to %s) before the history "+
+			"time budget ran out. Earlier history in the window was not read, so anyone whose work is all in "+
+			"it is absent. Ask again to read further: the walk continues where it stopped.",
+			rep.CommitsRead, rep.CommitWindow, day(rep.OldestCommit), day(rep.NewestCommit)))
+	case rep.WindowFull && rep.Months > 0:
+		out = append(out, fmt.Sprintf("Only the newest %d commit(s) were read (%s to %s): the commit budget ran "+
+			"out before the %d-month window did. Any earlier history was not read, so anyone whose "+
+			"work is all in it is absent. Read further back with a larger commit budget.",
+			rep.CommitsRead, day(rep.OldestCommit), day(rep.NewestCommit), rep.Months))
+	case rep.readPast:
+		out = append(out, fmt.Sprintf("The last %d month(s) of history were read: %d commit(s) (%s to %s). "+
+			"Older commits are not counted, so anyone whose work here is all older than that is absent.",
+			rep.Months, rep.CommitsRead, day(rep.SinceUnix), day(rep.NewestCommit)))
 	case rep.WindowFull:
 		out = append(out, fmt.Sprintf("Only the newest %d commit(s) were read (%s to %s), which is the limit "+
 			"asked for. Any earlier history was not read, so anyone whose work is all in it is absent. Read "+

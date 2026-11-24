@@ -36,6 +36,17 @@ type Commit struct {
 	// adapter must carry it across, since a commit list shows no other sign:
 	// a shallow clone's oldest commit looks exactly like a first commit.
 	ShallowBoundary bool `json:"shallow_boundary,omitempty"`
+
+	// Truncated marks the last commit of a walk that stopped because its time
+	// budget ran out: older commits inside the requested limit exist and were
+	// not read. Like ShallowBoundary, the list shows no other sign, and a
+	// short list would otherwise read as the beginning of history.
+	Truncated bool `json:"truncated,omitempty"`
+
+	// Merge marks a commit with more than one parent; see
+	// acquiregit.Commit.Merge. Its Paths repeat changes other commits in the
+	// walk already carry.
+	Merge bool `json:"merge,omitempty"`
 }
 
 // History is the read surface this package needs: recent commits with the paths

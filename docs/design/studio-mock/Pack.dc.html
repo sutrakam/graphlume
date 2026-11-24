@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Context pack builder</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" style="height:960px">
+  <dc-import name="Rail" active="pack" hint-size="232px,960px"></dc-import>
+  <div class="main">
+    <dc-import name="TopBar" trail="Overview|Context packs|Webhook retry fix" hint-size="100%,56px"></dc-import>
+    <main class="page">
+
+      <div class="c g4"><h1 class="h1">Context pack builder</h1><p class="sub">Give an agent just enough code for one task, instead of the whole repository.</p></div>
+
+      <section class="card pad c g12">
+        <label class="lbl" for="task">What do you want to do?</label>
+        <div class="inp foc" style="height:auto;padding:12px;align-items:flex-start"><span id="task" style="font-size:14px;line-height:1.5">Fix the webhook retry that captures a payment twice</span></div>
+        <div class="r ac jb">
+          <div class="r ac g16">
+            <div class="r ac g8"><span class="ink2">Token budget</span>
+              <span class="seg"><button type="button" class="{{ b8 }}" onClick="{{ set8 }}">8k</button><button type="button" class="{{ b16 }}" onClick="{{ set16 }}">16k</button><button type="button" class="{{ b32 }}" onClick="{{ set32 }}">32k</button></span></div>
+            <div class="r ac g8"><span class="ink2">Format</span><span class="seg"><button type="button" class="on">Markdown</button><button type="button">XML</button><button type="button">JSON</button></span></div>
+            <div class="r ac g8"><button class="tog on" type="button" aria-label="Hide secrets"></button><span class="ink2">Hide secrets <span class="chip ok" style="margin-left:4px">3 hidden</span></span></div>
+          </div>
+          <span class="sub sm">Chosen by following calls from the code you are changing, then ranking by how closely each item relates to your task.</span>
+        </div>
+      </section>
+
+      <div class="r g16 st fill">
+        <section class="card f1 c">
+          <div class="card-h"><h2 class="h2">What’s included</h2><span class="sub sm">Untick anything you don’t need</span></div>
+          <sc-for list="{{ items }}" as="it" hint-placeholder-count="8">
+            <div class="row-i" style="padding:12px 16px">
+              <button type="button" class="chk {{ it.cls }}" onClick="{{ it.toggle }}" aria-label="Include {{ it.name }}"><sc-if value="{{ it.on }}" hint-placeholder-val="{{ true }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></sc-if></button>
+              <div class="c f1"><span class="mono b">{{ it.name }}</span><span class="sub sm">{{ it.why }}</span></div>
+              <div class="c" style="width:110px;gap:4px"><span class="sub sm">How relevant</span><div class="bar"><i style="width:{{ it.rel }}%;background:var(--ex)"></i></div></div>
+              <span class="mono tnum tr" style="width:70px">{{ it.tk }}</span>
+            </div>
+          </sc-for>
+        </section>
+
+        <div class="c g16" style="width:470px;flex:none">
+          <section class="card pad c g10">
+            <div class="r ac jb"><span class="lbl">Size of the pack</span><span class="chip {{ statusCls }}">{{ status }}</span></div>
+            <div class="r ae g8"><span class="big">{{ totalText }}</span><span class="sub" style="padding-bottom:4px">of {{ budgetText }} tokens</span></div>
+            <div class="bar l"><i style="width:{{ pct }}%;background:{{ barColor }}"></i></div>
+            <span class="sub sm">{{ left }} left out to stay within budget, including 1 slow end-to-end test.</span>
+            <div class="r g8" style="margin-top:4px"><button class="btn pri" type="button"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>Copy pack</button><button class="btn" type="button">Download</button><button class="btn" type="button">Send to agent</button></div>
+          </section>
+
+          <section class="card c f1" style="min-height:0">
+            <div class="card-h"><h2 class="h2">Preview</h2><span class="chip">Markdown</span></div>
+            <div class="code" style="margin:12px;border-radius:8px;flex:1">
+              <div class="cl"><span class="ln"></span><span class="kw"># Task</span></div>
+              <div class="cl"><span class="ln"></span>Fix the webhook retry that captures a payment twice</div>
+              <div class="cl"><span class="ln"></span></div>
+              <div class="cl"><span class="ln"></span><span class="kw">## Code (7 items)</span></div>
+              <div class="cl"><span class="ln"></span><span class="fx">### PaymentService.Capture</span></div>
+              <div class="cl"><span class="ln"></span><span class="cm">internal/payments/service.go:142</span></div>
+              <div class="cl"><span class="ln"></span><span class="st-">func (s *PaymentService) Capture(…) error {</span></div>
+              <div class="cl"><span class="ln"></span><span class="st-">    key := "[REDACTED]"</span></div>
+              <div class="cl"><span class="ln"></span><span class="cm">…</span></div>
+              <div class="cl"><span class="ln"></span></div>
+              <div class="cl"><span class="ln"></span><span class="kw">## Tests that cover it</span></div>
+              <div class="cl"><span class="ln"></span>TestCapture_Idempotent  <span class="cm">service_test.go:88</span></div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const base = [
+      { id: 'a', name: 'PaymentService.Capture', why: 'The function you are changing', rel: 100, n: 640 },
+      { id: 'b', name: 'RetryWorker.Run', why: 'Calls Capture again on retry', rel: 94, n: 520 },
+      { id: 'c', name: 'Idempotency.Check', why: 'Decides whether a retry is a duplicate', rel: 91, n: 410 },
+      { id: 'd', name: 'Gateway.Charge', why: 'Where the second charge happens', rel: 84, n: 880 },
+      { id: 'e', name: 'TestCapture_Idempotent', why: 'Covers the retry path', rel: 80, n: 360 },
+      { id: 'f', name: 'api/webhook.go', why: 'Receives the webhook that triggers the retry', rel: 72, n: 1240 },
+      { id: 'g', name: 'ledger_entries (schema)', why: 'The table that gets written twice', rel: 60, n: 300 },
+      { id: 'h', name: 'TestE2E_CheckoutFlow', why: 'Slow and broad, only loosely related', rel: 31, n: 1950 }
+    ];
+    const off = (this.state && this.state.off) || { h: true };
+    const budget = (this.state && this.state.budget) || 16000;
+    let total = 0, left = 0;
+    const items = base.map((i) => {
+      const on = !off[i.id];
+      if (on) total += i.n; else left += 1;
+      return { name: i.name, why: i.why, rel: i.rel, tk: i.n.toLocaleString('en-US'), on, cls: on ? 'on' : '',
+        toggle: () => this.setState({ off: Object.assign({}, off, { [i.id]: on }) }) };
+    });
+    const ratio = total / budget;
+    const pct = Math.min(100, Math.round(ratio * 100));
+    const status = ratio > 1 ? 'Over budget' : ratio > 0.8 ? 'Close to the limit' : 'Plenty of room';
+    const setB = (v) => () => this.setState({ budget: v });
+    return {
+      items, pct, status,
+      statusCls: ratio > 1 ? 'crit' : ratio > 0.8 ? 'warn' : 'ok',
+      barColor: ratio > 1 ? '#B42318' : ratio > 0.8 ? '#D9890B' : '#3452F0',
+      totalText: total.toLocaleString('en-US'), budgetText: budget.toLocaleString('en-US'),
+      left: left + ' item' + (left === 1 ? '' : 's'),
+      b8: budget === 8000 ? 'on' : '', b16: budget === 16000 ? 'on' : '', b32: budget === 32000 ? 'on' : '',
+      set8: setB(8000), set16: setB(16000), set32: setB(32000)
+    };
+  }
+}
+</script>
+</body>
+</html>

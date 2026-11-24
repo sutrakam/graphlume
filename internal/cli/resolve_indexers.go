@@ -33,6 +33,9 @@ func compilerIndexersJSON(mode config.AccuracyMode, o pipeline.CompilerIndexOutc
 			}
 		default:
 			m["version"], m["output"] = s.Version, s.Output
+			if len(s.Notes) > 0 {
+				m["notes"] = s.Notes
+			}
 			m["ran"], m["reused"] = s.Ran, s.Reused
 			m["run_ms"], m["import_ms"] = s.RunTime.Milliseconds(), s.ImportTime.Milliseconds()
 			if s.Err != nil {
@@ -112,6 +115,9 @@ func renderCompilerIndexers(out io.Writer, mode config.AccuracyMode, o pipeline.
 			if s.Import.Reattributed > 0 || s.Import.Resolutions.Corrected > 0 {
 				fmt.Fprintf(out, "               %d relations outside any indexed definition attached to a top level or an enclosing definition, %d references moved to the definition the compiler named\n",
 					s.Import.Reattributed, s.Import.Resolutions.Corrected)
+			}
+			for _, n := range s.Notes {
+				fmt.Fprintf(out, "               note: %s\n", n)
 			}
 		}
 	}

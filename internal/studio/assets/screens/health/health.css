@@ -1,0 +1,37 @@
+/* Health. Tokens only; spacing 0/4/8/12/16/24/32. */
+.hl-ok { color: var(--ex); }
+.hl-warn { color: var(--me); }
+.hl-grid { flex: 1 1 0; min-height: max(480px, calc(100vh - 288px)); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: var(--s4); }
+.hl-card { min-height: 0; overflow: hidden; }
+.hl-scroll { flex: 1; min-height: 0; overflow: auto; }
+.hl-foot { padding: var(--s3) var(--s4); }
+.hl-foot-row { padding: var(--s3) var(--s4); gap: var(--s4); }
+.hl-with { display: flex; flex-direction: column; }
+.hl-group { border-bottom: 1px solid var(--line); }
+.hl-group:last-of-type { border-bottom: 0; }
+.hl-group .row-i { border-bottom: 0; }
+.hl-findings { background: var(--paper-tint); border-top: 1px solid var(--line); padding: var(--s1) 0; }
+.hl-finding { display: flex; align-items: center; gap: var(--s3); min-height: 28px; padding: var(--s1) var(--s4); text-decoration: none; color: var(--ink); }
+.hl-finding:hover { background: var(--hover); }
+.hl-finding .mono { flex: 1; min-width: 0; }
+.hl-finding .sub { flex: none; max-width: 40%; }
+.hl-qbody { overflow: auto; min-height: 0; }
+.hl-editor { position: relative; display: grid; border-radius: var(--rad-md); background: var(--code-bg); flex: none; }
+.hl-sql { grid-area: 1 / 1; display: block; width: 100%; box-sizing: border-box; min-height: 64px; margin: 0; padding: var(--s3) var(--s4); border: 1px solid var(--code-bg); border-radius: var(--rad-md); background: transparent; color: var(--code-ink); font: var(--fs-12)/var(--lh-20) var(--mono); tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; letter-spacing: 0; }
+.hl-sql-hi { pointer-events: none; overflow: hidden; }
+textarea.hl-sql { position: relative; resize: vertical; color: transparent; caret-color: var(--code-ink); }
+textarea.hl-sql::selection { background: var(--code-hl); color: transparent; }
+textarea.hl-sql:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.hl-out { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
+.hl-out:empty { display: none; }
+.hl-result { border: 1px solid var(--line); border-radius: var(--rad-md); max-height: 200px; overflow: auto; }
+.hl-raw { overflow-wrap: anywhere; }
+.hl-unused { flex: none; }
+.hl-link { display: block; }
+/* Contains the visually hidden (absolutely positioned) elements inside the scrolling page. */
+.hl-page { position: relative; }
+.hl-group .row-i { padding-top: var(--s1); padding-bottom: var(--s1); }
+/* The hot-files table fits its card: long paths wrap instead of scrolling the card sideways. */
+.hl-hot { table-layout: fixed; width: 100%; }
+.hl-hot th:nth-child(2), .hl-hot td:nth-child(2) { width: 88px; }
+.hl-hot td .hl-link { overflow-wrap: anywhere; white-space: normal; }

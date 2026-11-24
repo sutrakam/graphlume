@@ -140,6 +140,7 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 
 			out := cmd.OutOrStdout()
+			ui := NewUI(out)
 			_, _ = fmt.Fprintf(out, "Initialized GraphLume for %q (schema v%d, %d %s applied)\n", cfg.ProjectName, version, len(applied),
 				plural(len(applied), "migration", "migrations"))
 
@@ -164,9 +165,13 @@ func newInitCmd(g *Global) *cobra.Command {
 						Args:    serverArgs,
 					}
 					results, _ := installClients(home, cfg.RepoRoot, spec, false, false, localOnly, nil)
-					written := printInstallResults(out, results, false)
-					if written > 0 {
-						_, _ = fmt.Fprintln(out, "Registered GraphLume MCP server in detected coding agents.")
+					if g.Verbose {
+						written := printInstallResults(out, results, false)
+						if written > 0 {
+							ui.Success("Registered GraphLume MCP server in detected coding agents.")
+						}
+					} else {
+						printInstallSummary(out, results)
 					}
 				}
 			}
@@ -175,7 +180,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				if err := injectAgentGuidance(cmd, cfg.RepoRoot, false, false); err != nil {
 					g.Log().Warn("inject agent guidance", "error", err)
 				} else {
-					_, _ = fmt.Fprintln(out, "Injected code intelligence guidance into AGENTS.md and instruction files.")
+					ui.Success("Injected code intelligence guidance into AGENTS.md and instruction files.")
 				}
 			}
 
@@ -189,8 +194,10 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 
 			if withIndex {
-				_, _ = fmt.Fprintln(out, "\nIndexing codebase files...")
+				_, _ = fmt.Fprintln(out)
+				ui.Header("Indexing codebase files")
 				idxCmd := newIndexCmd(g)
+				idxCmd.Annotations = map[string]string{"caller": "init"}
 				idxCmd.SetContext(ctx)
 				idxCmd.SetOut(out)
 				idxCmd.SetErr(cmd.ErrOrStderr())
@@ -198,7 +205,8 @@ func newInitCmd(g *Global) *cobra.Command {
 					return fmt.Errorf("initial index: %w", err)
 				}
 
-				_, _ = fmt.Fprintln(out, "\nResolving cross-file reference graph...")
+				_, _ = fmt.Fprintln(out)
+				ui.Header("Resolving cross-file reference graph")
 				resCmd := newResolveCmd(g)
 				if allowBuild {
 					_ = resCmd.Flags().Set("allow-repo-build", "true")
@@ -216,10 +224,10 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 
 			if !withIndex {
-				_, _ = fmt.Fprintln(out, "\nNext: run 'graphlume index && graphlume resolve' (or run 'graphlume init --index' next time).")
+				ui.NextSteps(cfg.ProjectName)
 			} else {
-				_, _ = fmt.Fprintln(out, "\nGraphLume is ready! Restart your coding agent (Cursor, Claude, VS Code, Windsurf) and prompt:")
-				_, _ = fmt.Fprintln(out, "  \"What is the blast radius of changing <symbol>?\"")
+				ui.Header("GraphLume is ready!")
+				ui.NextSteps(cfg.ProjectName)
 			}
 			return nil
 		},

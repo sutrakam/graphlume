@@ -57,6 +57,16 @@ func TestDetectSingleLanguage(t *testing.T) {
 			files: map[string]string{"Solution.sln": "", "main.cpp": ""},
 			want:  []string{},
 		},
+		{
+			name:  "ruby gemfile",
+			files: map[string]string{"Gemfile": "source 'https://rubygems.org'\n", "app.rb": "def foo; end"},
+			want:  []string{"ruby:."},
+		},
+		{
+			name:  "ruby gemspec",
+			files: map[string]string{"mygem.gemspec": "Gem::Specification.new do |s|; end"},
+			want:  []string{"ruby:."},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -233,6 +243,31 @@ func TestBarePackageJSONWithoutSourcesIsNotAProject(t *testing.T) {
 		dirs = append(dirs, string(p.Language)+":"+p.Dir)
 	}
 	want := []string{"typescript:app"}
+	if fmt.Sprint(dirs) != fmt.Sprint(want) {
+		t.Fatalf("got %v, want %v", dirs, want)
+	}
+}
+
+// A bare package.json at the repository root where all TypeScript/JavaScript sources
+// belong to nested subprojects is not a project: scip-typescript would index nothing at root.
+func TestBareRootPackageJSONWithSourcesInSubprojectsIsSkipped(t *testing.T) {
+	root := writeRepo(t, map[string]string{
+		"package.json":      `{"name": "root", "devDependencies": {"tool": "1.0.0"}}`,
+		"sub/package.json":  `{"name": "sub"}`,
+		"sub/src/index.ts":  "export const x = 1;",
+		"crates/Cargo.toml": `[workspace]`,
+		"crates/src/lib.rs": "pub fn hello() {}",
+	})
+	got, err := Detect(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Detect: %v", err)
+	}
+	var dirs []string
+	for _, p := range got {
+		dirs = append(dirs, string(p.Language)+":"+p.Dir)
+	}
+	// "typescript:sub" and "rust:crates" are projects; root "." must NOT be a typescript project.
+	want := []string{"rust:crates", "typescript:sub"}
 	if fmt.Sprint(dirs) != fmt.Sprint(want) {
 		t.Fatalf("got %v, want %v", dirs, want)
 	}

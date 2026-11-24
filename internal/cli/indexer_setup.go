@@ -155,7 +155,11 @@ func firstWordLower(s string) string {
 
 // describe prints what an offer is about.
 func (s *guidedSetup) describe(it indexer.SetupItem) {
-	s.printf("\n%s: no compiler indexer can run yet.\n", it.Language)
+	if it.Kind == indexer.SetupFetch {
+		s.printf("\n%s: dependencies needed for full type-checking (built-in go/types).\n", it.Language)
+	} else {
+		s.printf("\n%s: no compiler indexer can run yet.\n", it.Language)
+	}
 	row := func(k, v string) {
 		if v != "" {
 			s.printf("    %-9s %s\n", k+":", v)
@@ -166,7 +170,7 @@ func (s *guidedSetup) describe(it indexer.SetupItem) {
 	row("From", it.Source)
 	row("Size", it.Size)
 	if it.Kind == indexer.SetupIndexer && it.Install != nil {
-		row("Command", "installs "+it.Install.Ref+" into GraphLume's own npm prefix, digest checked first")
+		row("Command", "installs "+it.Install.Ref+" into "+it.Install.Where())
 	} else {
 		row("Command", it.Manual)
 	}
@@ -177,6 +181,12 @@ func (s *guidedSetup) describe(it indexer.SetupItem) {
 
 // decide returns whether to act on an offer.
 func (s *guidedSetup) decide(it indexer.SetupItem) bool {
+	if s.yes && (it.Kind == indexer.SetupIndexer || it.Kind == indexer.SetupFetch) {
+		return true
+	}
+	if s.allowBuild && it.Kind == indexer.SetupRepoBuild && len(it.Prereq) == 0 {
+		return true
+	}
 	if s.interactive {
 		ok, answered := s.ask(it.Question, it.DefaultYes)
 		if !ok && answered {
@@ -185,11 +195,11 @@ func (s *guidedSetup) decide(it indexer.SetupItem) bool {
 		return ok
 	}
 	switch it.Kind {
-	case indexer.SetupIndexer:
+	case indexer.SetupIndexer, indexer.SetupFetch:
 		if s.yes {
 			return true
 		}
-		s.printf("    Not installed: no terminal to ask. --yes installs it.\n")
+		s.printf("    Not run: no terminal to ask. --yes accepts it.\n")
 	case indexer.SetupRepoBuild:
 		if s.allowBuild && len(it.Prereq) == 0 {
 			return true
@@ -294,15 +304,24 @@ func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
 			s.printf("    Installed %s %s.\n", d.Indexer, d.Version)
 		}
 		return nil
-	case indexer.SetupToolchain, indexer.SetupUserIndexer:
+	case indexer.SetupToolchain, indexer.SetupUserIndexer, indexer.SetupFetch:
 		if len(it.Commands) == 0 {
 			return fmt.Errorf("GraphLume cannot install this here; %s", it.Manual)
 		}
-		if err := s.runAll(it.Dir, it.Commands); err != nil {
-			return err
-		}
 		if it.PathAdd != "" {
+			// Before the commands, not after: a tool a command installs into
+			// a directory that is not on PATH (Homebrew's rustup) has to be
+			// found by the command that follows it.
 			_ = os.Setenv("PATH", it.PathAdd+string(os.PathListSeparator)+os.Getenv("PATH"))
+		}
+		dirs := []string{it.Dir}
+		if len(it.Dirs) > 0 {
+			dirs = it.Dirs
+		}
+		for _, d := range dirs {
+			if err := s.runAll(d, it.Commands); err != nil {
+				return err
+			}
 		}
 		s.present[it.Key] = true
 		s.printf("    Done.\n")

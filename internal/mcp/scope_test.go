@@ -149,9 +149,9 @@ func TestAllowListCannotReachPastTheProfile(t *testing.T) {
 // server exists, so it has to agree with what a server registers.
 func TestToolsOfMatchesWhatAServerRegisters(t *testing.T) {
 	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull} {
-		// With an estate, so the one tool that registers only when its
-		// dependency is configured is registered too.
-		srv := newFullServer(t, seedChain, withProfile(p), withEstate(newFakeEstate())).srv
+		// With an estate and a report runner, so the tools that register only
+		// when their dependency is configured are registered too.
+		srv := newFullServer(t, seedChain, withProfile(p), withEstate(newFakeEstate()), withReports(&fakeReports{})).srv
 		if got, want := sorted(ToolsOf(p)), sorted(srv.Tools()); strings.Join(got, ",") != strings.Join(want, ",") {
 			t.Errorf("%s: ToolsOf = %v, a server registers %v", p, got, want)
 		}

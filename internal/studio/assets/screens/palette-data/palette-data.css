@@ -1,0 +1,5 @@
+/* Preview pane of the search overlay: the figures box (drawn like a card, but not one, so its 12/16 padding is the board's own). */
+.pal-prev .pv-stats { border: 1px solid var(--line); border-radius: var(--rad-lg); background: var(--surface); }
+.pal-prev .pv-root { flex: 1; }
+/* A list that is not yet the answer to what is typed: dimmed, and Enter waits for the fresh one. */
+.pal-list[aria-busy="true"] .pal-item { opacity: 0.55; }

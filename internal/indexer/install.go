@@ -36,8 +36,26 @@ func (p Pin) Source() string {
 		return "a container registry, pulled by digest"
 	case ChannelStandaloneRelease:
 		return p.ReleaseURL + ", checked against a pinned SHA-256"
+	case ChannelNuGetTool:
+		return "NuGet (api.nuget.org), checked against a pinned SHA-256, then installed by `dotnet tool install` from that one file"
 	}
 	return "the user (GraphLume does not install it)"
+}
+
+// Where says where the install lands and how it is checked, for the line shown
+// beside the command.
+func (i Install) Where() string {
+	switch i.Pin.Channel {
+	case ChannelNPM:
+		return "GraphLume's own npm prefix, digest checked first"
+	case ChannelNuGetTool:
+		return "GraphLume's own .NET tool directory (~/.graphlume/dotnet), digest checked first"
+	case ChannelStandaloneRelease:
+		return "GraphLume's own bin directory, digest checked first"
+	case ChannelGoInstall:
+		return "Go's install directory, checked by the Go checksum database"
+	}
+	return "this machine"
 }
 
 // Installs lists the downloads the plan needs, one per indexer, in plan order:

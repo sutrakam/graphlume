@@ -713,7 +713,11 @@ func nameParts(t string) ([]namePart, bool) {
 			if j <= 0 {
 				return nil, false
 			}
-			parts = append(parts, namePart{text: t[i+1 : i+1+j], quoted: true})
+			content := t[i+1 : i+1+j]
+			if !isValidIdentContent(content) {
+				return nil, false
+			}
+			parts = append(parts, namePart{text: content, quoted: true})
 			i += j + 2
 		default:
 			start := i
@@ -740,6 +744,30 @@ func nameParts(t string) ([]namePart, bool) {
 		}
 		i++
 	}
+}
+
+// isValidIdentContent reports whether the inside of a quoted identifier represents
+// a plausible table or column name, rejecting string-interpolation placeholders
+// (like {table}, ${var}), file paths (~/foo), function invocations, or invalid punctuation.
+func isValidIdentContent(s string) bool {
+	if s == "" {
+		return false
+	}
+	if strings.ContainsAny(s, "{}<>()~/\\%*?!=+;:#@^&|`'\"\r\n\t") {
+		return false
+	}
+	start := true
+	for _, r := range s {
+		switch {
+		case unicode.IsLetter(r), r == '_':
+			start = false
+		case !start && (unicode.IsDigit(r) || r == '$' || r == ' ' || r == '-'):
+			// Digits, spaces, hyphens, and dollar signs are allowed inside quotes
+		default:
+			return false
+		}
+	}
+	return !start
 }
 
 // sqlKeywords are words that must never be mistaken for a table name.

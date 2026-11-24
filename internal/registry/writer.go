@@ -179,6 +179,14 @@ func (w *Writer) AddEdge(ctx context.Context, e *model.Edge) (int64, error) {
 	if err != nil {
 		return 0, w.fail(fmt.Errorf("registry: insert edge %s %d -> %d: %w", e.Kind, e.SrcID, e.DstID, err))
 	}
+	// An edge already recorded (same ends, kind and evidence line) is the same
+	// fact stated twice, not a fault: the statement leaves the row as it was,
+	// and the edge reports id 0. Failing here failed the whole file, so one
+	// extractor matching a call site twice erased every definition in it.
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		e.ID = 0
+		return 0, w.rotate(ctx)
+	}
 	id, err := res.LastInsertId()
 	if err != nil {
 		return 0, w.fail(fmt.Errorf("registry: insert edge %s: read id: %w", e.Kind, err))
@@ -431,7 +439,8 @@ func prepareWriterStmts(ctx context.Context, tx *sql.Tx) (*writerStmts, error) {
 	if err := prep(&st.edge, `
 		INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence,
 		                   evidence_file, evidence_line, evidence_col, source, detail)
-		VALUES (?,?,?,?,?,?,?,?,?,?)`); err != nil {
+		VALUES (?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT DO NOTHING`); err != nil {
 		return nil, err
 	}
 	if err := prep(&st.fts, `INSERT INTO files_fts (path, content, expanded) VALUES (?,?,?)`); err != nil {

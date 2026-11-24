@@ -229,7 +229,7 @@ func (r ExecRunner) LookPath(file string) (string, error) {
 		}
 		return p, nil
 	}
-	for _, binDir := range []string{GraphlumeBinDir(), npmBinDir()} {
+	for _, binDir := range []string{GraphlumeBinDir(), npmBinDir(), DotnetToolDir()} {
 		if binDir == "" {
 			continue
 		}

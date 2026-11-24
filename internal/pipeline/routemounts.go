@@ -2,14 +2,17 @@ package pipeline
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/analyze"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // RouteMountStats is what the Python router-mount pass did.
@@ -22,6 +25,10 @@ type RouteMountStats struct {
 	// or whose module the imports name more than one file for. Their routes
 	// keep the path their own file gives them rather than one of several.
 	Ambiguous int
+	// Derived is how many endpoints were added for routes served more than
+	// once: a router factory's routes at each call site past the first, a
+	// table loop's routes for each row of an imported table past the first.
+	Derived int
 }
 
 // mountNode is a router variable in a file.
@@ -61,63 +68,129 @@ func MountPythonRouters(ctx context.Context, reg *registry.Registry, runID int64
 	if err != nil {
 		return st, err
 	}
+	paths, err := reg.FilePaths(ctx, runID)
+	if err != nil {
+		return st, err
+	}
+	pyFiles := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if strings.HasSuffix(p, ".py") {
+			pyFiles = append(pyFiles, p)
+		}
+	}
+	sort.Strings(pyFiles)
 
 	mounted := map[mountNode]string{}
+	bad := map[mountNode]bool{}
 	if len(mountFiles) > 0 {
-		paths, err := reg.FilePaths(ctx, runID)
-		if err != nil {
-			return st, err
-		}
-		pyFiles := make([]string, 0, len(paths))
-		for _, p := range paths {
-			if strings.HasSuffix(p, ".py") {
-				pyFiles = append(pyFiles, p)
-			}
-		}
-		sort.Strings(pyFiles)
-		mounted, st = pythonMountPrefixes(mountFiles, pyFiles)
+		mounted, bad, st = pythonMountChains(mountFiles, pyFiles)
 	}
 
-	// Which router each mounted file's routes are declared on, read only for
-	// files that have a mounted router.
+	src := newPySources(ctx, reg, runID)
+	for _, f := range mountFiles {
+		src.put(f.Path, f.Content)
+	}
+
+	// Which router each file's routes are declared on, read only for files
+	// that have a mounted router.
 	receivers := map[string]map[int]string{}
 	for n := range mounted {
-		if _, done := receivers[n.file]; done {
-			continue
+		if _, done := receivers[n.file]; !done {
+			receivers[n.file] = src.routers(n.file).Receivers
 		}
-		content, err := reg.FileContent(ctx, runID, n.file)
-		if err != nil {
-			receivers[n.file] = nil
-			continue
+	}
+	mountedName := func(file string, line int, raw string) string {
+		if recv, ok := receivers[file][line]; ok {
+			if prefix, ok := mounted[mountNode{file, recv}]; ok {
+				if method, p, ok := strings.Cut(raw, " "); ok {
+					return method + " " + api.JoinRoutePath(prefix, p)
+				}
+			}
 		}
-		receivers[n.file] = api.PythonRouters([]byte(content)).Receivers
+		return raw
 	}
 
+	// Routes served once per factory call or per table row.
+	exp, expSt, err := pythonRouteExpansions(ctx, reg, runID, endpoints, pyFiles, src, mounted, bad)
+	if err != nil {
+		return st, err
+	}
+	st.Ambiguous += expSt.Ambiguous
+
 	renames := map[int64]string{}
+	docs := map[int64]string{}
+	confs := map[int64]model.Confidence{}
+	var derived []registry.DerivedEndpoint
 	for _, e := range endpoints {
-		raw, ok := strings.CutPrefix(e.FQN, e.Path+"#")
+		if analyze.IsDerivedEndpointFQN(e.FQN) {
+			continue
+		}
+		raw, ok := analyze.EndpointSignature(e.FQN, e.Path)
 		if !ok {
 			continue
 		}
-		want := raw
-		if recv, ok := receivers[e.Path][e.Line]; ok {
-			if prefix, ok := mounted[mountNode{e.Path, recv}]; ok {
-				if method, p, ok := strings.Cut(raw, " "); ok {
-					want = method + " " + api.JoinRoutePath(prefix, p)
+		want := mountedName(e.Path, e.Line, raw)
+		resolvedDoc := e.Doc
+		if list := exp[e.ID]; len(list) > 0 {
+			want = list[0].sig
+			if list[0].confidence != e.Confidence {
+				confs[e.ID] = list[0].confidence
+			}
+			for _, x := range list[1:] {
+				doc := ""
+				if x.runtime {
+					doc = api.RuntimeRouteDoc
+				}
+				derived = append(derived, registry.DerivedEndpoint{
+					Path: x.file, Line: x.line, Name: x.sig,
+					FQN:        analyze.DerivedEndpointFQN(x.file, x.sig, fmt.Sprintf("%s:%d", e.Path, e.Line)),
+					Handler:    e.Handler,
+					Doc:        doc,
+					Confidence: x.confidence,
+					Template:   e.ID,
+				})
+			}
+			if e.Doc == api.RuntimeRouteDoc || e.Doc == api.RuntimeRouteResolvedDoc {
+				resolvedDoc = api.RuntimeRouteResolvedDoc
+				if list[0].runtime {
+					resolvedDoc = api.RuntimeRouteDoc
 				}
 			}
+		} else if e.Doc == api.RuntimeRouteResolvedDoc {
+			resolvedDoc = api.RuntimeRouteDoc // its table or call is gone
+		}
+		if resolvedDoc != e.Doc {
+			docs[e.ID] = resolvedDoc
 		}
 		if want != e.Name {
 			renames[e.ID] = want
 		}
 	}
 	st.Renamed = len(renames)
-	return st, reg.RenameEndpoints(ctx, renames)
+	if err := reg.RenameEndpoints(ctx, renames); err != nil {
+		return st, err
+	}
+	if err := reg.SetEndpointDocs(ctx, docs); err != nil {
+		return st, err
+	}
+	if err := reg.SetEndpointConfidence(ctx, confs); err != nil {
+		return st, err
+	}
+	n, err := reg.ReplaceDerivedEndpoints(ctx, runID, analyze.DerivedEndpointMarker, derived)
+	st.Derived = n
+	return st, err
 }
 
 // pythonMountPrefixes resolves every cross-file mount and returns, for each
 // mounted router, the prefix its routes gain.
 func pythonMountPrefixes(mountFiles []registry.FileText, pyFiles []string) (map[mountNode]string, RouteMountStats) {
+	out, _, st := pythonMountChains(mountFiles, pyFiles)
+	return out, st
+}
+
+// pythonMountChains is pythonMountPrefixes with the routers whose prefix is
+// ambiguous (mounted under two, or through a cycle) named as well.
+func pythonMountChains(mountFiles []registry.FileText, pyFiles []string) (map[mountNode]string, map[mountNode]bool, RouteMountStats) {
 	var st RouteMountStats
 	incoming := map[mountNode][]mountEdge{}
 	for _, f := range mountFiles {
@@ -151,7 +224,7 @@ func pythonMountPrefixes(mountFiles []registry.FileText, pyFiles []string) (map[
 		}
 	}
 
-	return resolveMountChains(incoming, st)
+	return resolveMountChainsFull(incoming, st)
 }
 
 // anyRouter stands for every router of a file, when a mount names a module
@@ -162,6 +235,11 @@ const anyRouter = "*"
 // mounts above it. A router reached under two different full prefixes, or
 // through a cycle, is counted as ambiguous and left out.
 func resolveMountChains(incoming map[mountNode][]mountEdge, st RouteMountStats) (map[mountNode]string, RouteMountStats) {
+	out, _, st := resolveMountChainsFull(incoming, st)
+	return out, st
+}
+
+func resolveMountChainsFull(incoming map[mountNode][]mountEdge, st RouteMountStats) (map[mountNode]string, map[mountNode]bool, RouteMountStats) {
 	edgesOf := func(n mountNode) []mountEdge {
 		edges := incoming[n]
 		if n.variable != anyRouter {
@@ -226,7 +304,7 @@ func resolveMountChains(incoming map[mountNode][]mountEdge, st RouteMountStats) 
 			out[n] = p
 		}
 	}
-	return out, st
+	return out, bad, st
 }
 
 func joinPrefix(a, b string) string {

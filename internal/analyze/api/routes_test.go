@@ -186,6 +186,41 @@ async def change_task_device_model(
 	assertRoute(t, routes, "PATCH /{task_id}/device-model", "change_task_device_model")
 }
 
+// TestExtractFastAPIEmptyPathIsTheRouterRoot. @router.get("") is served at the
+// prefix its router is mounted under; it was dropped for having no path, so a
+// list-and-create pair mounted from another file went missing.
+func TestExtractFastAPIEmptyPathIsTheRouterRoot(t *testing.T) {
+	src := `router = APIRouter()
+scoped = APIRouter(prefix="/widgets")
+
+@router.get(
+    "",
+    response_model=WidgetList,
+)
+async def list_widgets():
+    pass
+
+@router.post('', status_code=201)
+async def create_widget():
+    pass
+
+@scoped.get("")
+async def list_scoped():
+    pass
+
+@router.get(response_model=Other)
+async def no_path_at_all():
+    pass
+`
+	routes := Extract("widgets.py", []byte(src))
+	assertRoute(t, routes, "GET /", "list_widgets")
+	assertRoute(t, routes, "POST /", "create_widget")
+	assertRoute(t, routes, "GET /widgets", "list_scoped")
+	if len(routes) != 3 {
+		t.Errorf("want 3 routes, got %v", signatures(routes))
+	}
+}
+
 func TestExtractExpress(t *testing.T) {
 	src := `const app = express();
 

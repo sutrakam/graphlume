@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Guided tour and decisions</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" style="height:960px">
+  <dc-import name="Rail" active="tour" hint-size="232px,960px"></dc-import>
+  <div class="main">
+    <dc-import name="TopBar" trail="Overview|Guided tour|Step 3 · Capture" hint-size="100%,56px"></dc-import>
+    <main class="page">
+      <div class="r jb ae">
+        <div class="c g4"><h1 class="h1">Guided tour: how a payment is captured</h1><p class="sub">A reading order from the public route down to the database. About 12 minutes.</p></div>
+        <div class="r g8"><button class="btn" type="button">Choose another tour</button></div>
+      </div>
+
+      <div class="r g16 st fill">
+        <nav class="card c" style="width:290px;flex:none" aria-label="Tour steps">
+          <div class="card-h"><span class="h2">6 steps</span><span class="sub sm">2 done</span></div>
+          <div class="bar" style="margin:0"><i style="width:33%"></i></div>
+          <a class="row-i" href="Tour.dc.html" style="text-decoration:none;color:inherit"><span class="ico-b ok" style="border-radius:50%"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></span><div class="c f1"><span class="b">The public route</span><span class="sub sm">api/routes.go</span></div></a>
+          <a class="row-i" href="Tour.dc.html" style="text-decoration:none;color:inherit"><span class="ico-b ok" style="border-radius:50%"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></span><div class="c f1"><span class="b">The request handler</span><span class="sub sm">api/capture.go</span></div></a>
+          <a class="row-i" href="Tour.dc.html" style="text-decoration:none;color:inherit;background:var(--acc-bg);box-shadow:inset 3px 0 0 var(--acc)" aria-current="step"><span class="ico-b acc" style="border-radius:50%;font-weight:700">3</span><div class="c f1"><span class="b">Capture, the core</span><span class="sub sm">payments/service.go</span></div></a>
+          <a class="row-i" href="Tour.dc.html" style="text-decoration:none;color:inherit"><span class="ico-b" style="border-radius:50%;font-weight:600">4</span><div class="c f1"><span class="b">Making retries safe</span><span class="sub sm">idempotency/check.go</span></div></a>
+          <a class="row-i" href="Tour.dc.html" style="text-decoration:none;color:inherit"><span class="ico-b" style="border-radius:50%;font-weight:600">5</span><div class="c f1"><span class="b">Writing to the ledger</span><span class="sub sm">ledger/post.go</span></div></a>
+          <a class="row-i" href="Tour.dc.html" style="text-decoration:none;color:inherit"><span class="ico-b" style="border-radius:50%;font-weight:600">6</span><div class="c f1"><span class="b">Telling other services</span><span class="sub sm">notify/emit.go</span></div></a>
+        </nav>
+
+        <section class="f1 c g12" style="min-width:0">
+          <div class="c g4"><span class="lbl">Step 3 of 6</span><h2 class="h1" style="font-size:19px">Capture, the core</h2>
+            <p style="margin:0;line-height:1.6;max-width:640px">This is where money actually moves. It first checks the request has not been seen before, then charges the gateway, then records the result in the ledger. Everything the earlier steps did leads here.</p></div>
+          <div class="code" role="img" aria-label="Source of PaymentService.Capture">
+            <div class="r ac jb" style="padding:0 16px 8px;color:#8089A0;border-bottom:1px solid #262A35;margin-bottom:8px"><span>internal/payments/service.go</span><a class="lnk" style="color:#8CA0FF" href="Symbol.dc.html">Open symbol page</a></div>
+            <div class="cl"><span class="ln">140</span><span class="cm">// Capture settles an authorised payment exactly once.</span></div>
+            <div class="cl"><span class="ln">141</span></div>
+            <div class="cl hl"><span class="ln">142</span><span><span class="kw">func</span> (s *PaymentService) <span class="fx">Capture</span>(ctx Ctx, id ID) <span class="ty">error</span> {</span></div>
+            <div class="cl"><span class="ln">143</span>    <span class="kw">if</span> seen, err := s.idem.<span class="fx">Check</span>(ctx, id); err != <span class="kw">nil</span> || seen {</div>
+            <div class="cl"><span class="ln">144</span>        <span class="kw">return</span> err</div>
+            <div class="cl"><span class="ln">145</span>    }</div>
+            <div class="cl"><span class="ln">146</span>    charge, err := s.gateway.<span class="fx">Charge</span>(ctx, id)</div>
+            <div class="cl"><span class="ln">147</span>    <span class="kw">if</span> err != <span class="kw">nil</span> { <span class="kw">return</span> err }</div>
+            <div class="cl hl"><span class="ln">171</span>    <span class="kw">return</span> s.ledger.<span class="fx">Post</span>(ctx, charge)  <span class="cm">// exact</span></div>
+            <div class="cl"><span class="ln">172</span>}</div>
+          </div>
+          <div class="r ac jb">
+            <button class="btn" type="button"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Previous step</button>
+            <span class="sub sm">Next: how retries are made safe</span>
+            <a class="btn pri" href="Tour.dc.html">Next step<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>
+          </div>
+        </section>
+
+        <aside class="c g16" style="width:340px;flex:none" aria-label="Decisions and lessons for this step">
+          <section class="card c">
+            <div class="card-h"><h2 class="h2">Decisions</h2><span class="chip">2 for this code</span></div>
+            <a class="row-i" href="Tour.dc.html" style="text-decoration:none;color:inherit;align-items:flex-start"><span class="chip ok">Accepted</span><div class="c f1"><span class="b">ADR-014 · Capture must be idempotent</span><span class="sub sm">A retry must never charge twice. Linked to <span class="mono">Capture</span>.</span></div></a>
+            <a class="row-i" href="Tour.dc.html" style="text-decoration:none;color:inherit;align-items:flex-start"><span class="chip ok">Accepted</span><div class="c f1"><span class="b">ADR-009 · One ledger writer</span><span class="sub sm">Only <span class="mono">Ledger.Post</span> may insert entries.</span></div></a>
+          </section>
+          <section class="card c">
+            <div class="card-h"><h2 class="h2">Lessons learned</h2><span class="bk part">Partial</span><button class="btn sm" type="button"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add</button></div>
+            <div class="pad c g6"><div class="r ac g8"><span class="av b">MC</span><span class="b">A timeout can double-post</span></div><span class="sub" style="line-height:1.5">If the gateway times out after charging, check by payment id before retrying. Learned in an incident last spring.</span><span class="sub sm">Attached to <a class="lnk mono" href="Symbol.dc.html">Capture</a> · M. Chen</span></div>
+          </section>
+        </aside>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

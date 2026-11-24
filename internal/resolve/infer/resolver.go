@@ -668,7 +668,7 @@ func (r *Resolver) ResolveFile(
 		// Measured causes: `readiness.exceptions(...)` in a .vue file bound to
 		// a Python function named `exceptions` in another service at `high`,
 		// and surfaced as an architecture violation reading "the warehouse UI
-		// reaches into inventory-service"; libc `write` bound to a Python
+		// reaches into catalog-service"; libc `write` bound to a Python
 		// function; `req.text()` to a Prisma column; and every JavaScript `low`
 		// binding in express to a dependency line in package.json.
 		edgeKind := edgeKindFor(ref.Kind)

@@ -122,6 +122,10 @@ func TestIdentifierRejectsNonIdentifierCharacters(t *testing.T) {
 		{"a b", false},
 		{"", false},
 		{"SELECT", false}, // keyword, as before
+		{"\"{table}\"", false},
+		{"\"${version_table}\"", false},
+		{"\"~/composables/useNav\"", false},
+		{"\"useRolePermissions()\"", false},
 	} {
 		if got := isIdentifier(tc.in); got != tc.want {
 			t.Errorf("isIdentifier(%q) = %v, want %v", tc.in, got, tc.want)

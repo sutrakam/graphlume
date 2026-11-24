@@ -51,7 +51,7 @@ func main() {
 		"web/package-lock.json": `{
   "lockfileVersion": 3,
   "packages": {
-    "node_modules/lodash": {"version": "4.17.20"},
+    "node_modules/lodash": {"version": "4.17.20", "license": "MIT"},
     "node_modules/jest": {"version": "29.7.0"}
   }
 }
@@ -146,9 +146,15 @@ func sbomIsTheOnlyThingOnStdout(t *testing.T, root string) {
 			} `json:"component"`
 		} `json:"metadata"`
 		Components []struct {
-			BOMRef     string `json:"bom-ref"`
-			Version    string `json:"version"`
-			PURL       string `json:"purl"`
+			BOMRef   string `json:"bom-ref"`
+			Version  string `json:"version"`
+			PURL     string `json:"purl"`
+			Licenses []struct {
+				License *struct {
+					ID string `json:"id"`
+				} `json:"license"`
+				Expression string `json:"expression"`
+			} `json:"licenses"`
 			Properties []struct {
 				Name  string `json:"name"`
 				Value string `json:"value"`
@@ -197,6 +203,26 @@ func sbomIsTheOnlyThingOnStdout(t *testing.T, root string) {
 	} {
 		if state[purl] != want[0] || version[purl] != want[1] {
 			t.Errorf("%s: state %q version %q, want %q %q", purl, state[purl], version[purl], want[0], want[1])
+		}
+	}
+	// The licence found on this machine travels with the component: the SPDX
+	// id in the CycloneDX licenses field, where it was read in properties, and
+	// for a licence not found, no licenses entry and the reason.
+	for _, c := range doc.Components {
+		props := map[string]string{}
+		for _, p := range c.Properties {
+			props[p.Name] = p.Value
+		}
+		switch c.PURL {
+		case "pkg:npm/lodash@4.17.20":
+			if len(c.Licenses) != 1 || c.Licenses[0].License == nil || c.Licenses[0].License.ID != "MIT" ||
+				props["graphlume:licenseSource"] != "declared-metadata" || props["graphlume:licensePath"] != "web/package-lock.json" {
+				t.Errorf("lodash licence = %+v, properties %v; want MIT read from web/package-lock.json", c.Licenses, props)
+			}
+		case "pkg:npm/left-pad":
+			if len(c.Licenses) != 0 || props["graphlume:licenseSource"] != "unknown" || props["graphlume:licenseReason"] == "" {
+				t.Errorf("left-pad licence = %+v, properties %v; want none, with the reason", c.Licenses, props)
+			}
 		}
 	}
 	if len(doc.Components) != 8 {

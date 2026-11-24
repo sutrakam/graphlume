@@ -1,0 +1,29 @@
+/* Guided tour. Tokens only. */
+.ts-body { flex: none; height: max(480px, calc(100vh - 176px)); }
+.ts-steps { width: 290px; flex: none; min-height: 0; }
+.ts-list { overflow: auto; min-height: 0; }
+.ts-row { min-height: 48px; padding-top: var(--s1); padding-bottom: var(--s1); }
+.ts-row.on { box-shadow: inset 3px 0 0 var(--acc); }
+.ts-num { border-radius: var(--rad-full); font-weight: 600; }
+/* The step fits the viewport as in the mock: the calls, then the source, give up height (and scroll inside) before
+   anything runs below the fold. Both keep their own height when there is room. */
+.ts-main { min-width: 0; min-height: 0; overflow: hidden; }
+.ts-main > * { flex: none; }
+.ts-main > .ts-code-slot { flex: 0 1 auto; min-height: 160px; display: flex; flex-direction: column; }
+.ts-code-slot > * { flex: 0 1 auto; min-height: 0; }
+.ts-main > .ts-calls { flex: 0 100 auto; min-height: 136px; }
+.ts-calls-body { overflow: auto; min-height: 0; }
+.ts-title { font-size: var(--fs-18); line-height: var(--lh-24); font-weight: 650; letter-spacing: -.01em; margin: 0; }
+.ts-text { margin: 0; max-width: 640px; line-height: var(--lh-24); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.ts-code { overflow: auto; }
+.ts-code-h { padding: 0 var(--s4) var(--s2); color: var(--code-ln); border-bottom: 1px solid var(--rail-line); margin-bottom: var(--s2); }
+.ts-code .lnk { color: var(--acc-lume); }
+.ts-code-note { margin: var(--s2) 0 0; padding: 0 var(--s4); color: var(--code-ln); font: var(--fs-11)/var(--lh-16) var(--font); }
+.ts-call { display: inline-block; padding-left: calc(var(--d, 0) * var(--s4)); }
+.ts-nav { flex: none; gap: var(--s4); }
+.ts-aside { width: 340px; flex: none; min-height: 0; overflow: auto; }
+.ts-adr { align-items: flex-start; }
+.ts-adr .row-title { white-space: normal; }
+.ts-wrap { white-space: normal; overflow: visible; }
+/* Contains the visually hidden (absolutely positioned) elements inside the scrolling page. */
+.ts-page { position: relative; }

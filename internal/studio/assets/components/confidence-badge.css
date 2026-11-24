@@ -1,0 +1,11 @@
+/* Certainty badge: colour AND shape AND word. Exact = filled dot, High = half dot, Medium = quarter dot, Low = dashed ring. */
+.cf { display: inline-flex; align-items: center; gap: var(--s1); height: 20px; padding: 0 var(--s2); border-radius: var(--rad-sm); font: 600 var(--fs-11) var(--font); white-space: nowrap; }
+.cf i { width: 9px; height: 9px; border-radius: var(--rad-full); display: inline-block; box-sizing: border-box; }
+.cf.ex { background: var(--ex-bg); color: var(--ex); }
+.cf.ex i { background: var(--ex); }
+.cf.hi { background: var(--hi-bg); color: var(--hi); }
+.cf.hi i { border: 1.6px solid var(--hi); background: linear-gradient(90deg, var(--hi) 50%, transparent 50%); }
+.cf.me { background: var(--me-bg); color: var(--me); }
+.cf.me i { border: 1.6px solid var(--me); background: conic-gradient(var(--me) 25%, transparent 0); }
+.cf.lo { background: var(--lo-bg); color: var(--lo); }
+.cf.lo i { border: 1.6px dashed var(--lo); }

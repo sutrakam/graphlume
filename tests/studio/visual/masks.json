@@ -1,0 +1,5 @@
+{
+  "_comment": "CSS selectors masked before the diff, because their text is dynamic (times, counts that depend on the index, revision ids). Studio marks such text with data-dynamic. Add board-specific selectors under boards.",
+  "default": ["[data-dynamic]", "time", "[data-relative-time]"],
+  "boards": {}
+}

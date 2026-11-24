@@ -1,0 +1,53 @@
+/* Services map. Tokens only; spacing 0/4/8/12/16/24/32. Full-bleed: the canvas and the inspector fill the main area. */
+.svc-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.svc { flex: 1; min-height: 0; display: flex; }
+.svc-main { min-width: 0; border-right: 1px solid var(--line); }
+.svc-bar { height: 52px; flex: none; padding: 0 var(--s4); background: var(--surface); border-bottom: 1px solid var(--line); }
+.svc-canvas { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.svc-scroll { flex: 1; min-height: 0; overflow: auto; }
+.svc-svg { display: block; font-family: var(--font); fill: var(--ink); }
+.svc-seeing { position: relative; flex: none; margin: var(--s4); width: 300px; padding: var(--s3) var(--s4); }
+.svc-seeing-t { margin-top: var(--s1); line-height: var(--lh-20); }
+.svc-legend { left: var(--s4); bottom: var(--s4); padding: var(--s2) var(--s3); }
+.svc-key-exact { stroke: var(--ex); stroke-width: 2px; fill: none; }
+.svc-key-high { stroke: var(--hi); stroke-width: 2px; fill: none; }
+.svc-key-medium { stroke: var(--me); stroke-width: 2px; stroke-dasharray: 5 4; fill: none; }
+.svc-key-low { stroke: var(--lo); stroke-width: 2px; stroke-dasharray: 5 4; fill: none; }
+.svc-key-table { stroke: var(--new); stroke-width: 2px; stroke-dasharray: 2 4; stroke-linecap: round; fill: none; }
+.svc-line { fill: none; stroke-width: 2px; }
+.svc-line-exact { stroke: var(--ex); }
+.svc-line-high { stroke: var(--hi); }
+.svc-line-medium { stroke: var(--me); stroke-dasharray: 6 5; }
+.svc-line-low { stroke: var(--lo); stroke-dasharray: 6 5; }
+.svc-line-table { stroke: var(--new); stroke-dasharray: 2 5; stroke-linecap: round; }
+.svc-edge { cursor: pointer; }
+.svc-edge.on .svc-line { stroke-width: 3.2px; }
+.svc-edge:focus-visible { outline: none; }
+.svc-edge:focus-visible .svc-line { stroke-width: 4px; }
+.svc-hit { fill: none; stroke: transparent; stroke-width: 14px; }
+.svc-mk-exact { fill: var(--ex); } .svc-mk-high { fill: var(--hi); } .svc-mk-medium { fill: var(--me); } .svc-mk-low { fill: var(--lo); }
+.svc-pill { fill: var(--surface); stroke: var(--line-2); stroke-width: 1px; }
+.svc-pill-table { fill: var(--new-bg); stroke: none; }
+.svc-pill-t { font-size: var(--fs-11); font-weight: 600; fill: var(--ink-2); }
+.svc-pill-t-table { fill: var(--new); }
+.svc-box { fill: var(--surface); stroke: var(--line-2); stroke-width: 1px; }
+.svc-node.on .svc-box { stroke: var(--acc); stroke-width: 2.4px; }
+.svc-name { font-size: var(--fs-14); font-weight: 600; fill: var(--ink); }
+.svc-sub { font-size: var(--fs-12); fill: var(--ink-3); }
+.svc-sub2 { font-size: var(--fs-11); font-weight: 600; fill: var(--me); }
+.svc-side { width: 340px; flex: none; background: var(--surface); min-height: 0; overflow-y: auto; }
+.svc-sec { border-bottom: 1px solid var(--line); flex: none; }
+.svc-title { font-size: var(--fs-15); }
+.svc-para { line-height: var(--lh-20); }
+.svc-ev { padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
+.svc-ev:last-of-type { border-bottom: 0; }
+.svc-all { padding: 0; }
+.svc-all-h { padding: var(--s3) var(--s4) var(--s2); }
+.svc-chip-table { background: var(--new-bg); color: var(--new); }
+.svc-side .empty .ico-b { margin-bottom: 0; }
+.svc-svg { max-width: 100%; height: auto; }
+.svc-nodelink { cursor: pointer; }
+.svc-nodelink:focus-visible { outline: none; }
+.svc-nodelink:focus-visible .svc-box { stroke: var(--acc); stroke-width: 2.4px; }
+.svc-nodelink:hover .svc-box { stroke: var(--line-3); }
+.svc-empty { align-items: center; justify-content: center; }

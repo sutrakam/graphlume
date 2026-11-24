@@ -157,13 +157,19 @@ func candidates(text string) []span {
 		}
 		for _, m := range d.re.FindAllStringSubmatchIndex(text, -1) {
 			s, e := m[2], m[3] // group 1: the value, by construction
-			if s >= 0 && acceptStandalone(text[s:e]) {
+			if s >= 0 && acceptStandalone(text[s:e]) && (d.accept == nil || d.accept(text[s:e])) {
 				out = append(out, span{start: s, end: e, cat: d.cat, specific: true})
 			}
 		}
 	}
 	if sig.assign {
 		out = appendAssignments(out, text)
+	}
+	if sig.quote {
+		out = appendNamedLiterals(out, text)
+	}
+	if strings.Contains(text, "${") {
+		out = appendShellDefaults(out, text)
 	}
 	if len(out) < 2 {
 		return out
@@ -211,7 +217,7 @@ func appendAnchored(out []span, text string, d *detector) []span {
 			base = p + len(d.anchor)
 			continue
 		}
-		if s, e := p+m[2], p+m[3]; m[2] >= 0 && acceptStandalone(text[s:e]) {
+		if s, e := p+m[2], p+m[3]; m[2] >= 0 && acceptStandalone(text[s:e]) && (d.accept == nil || d.accept(text[s:e])) {
 			out = append(out, span{start: s, end: e, cat: d.cat, specific: true})
 		}
 		base = p + m[1]
@@ -294,6 +300,168 @@ func appendAssignments(out []span, text string) []span {
 		}
 	}
 	return out
+}
+
+// appendNamedLiterals finds a credential passed BESIDE its name rather than
+// assigned to it: two string literals on one line, the first naming a
+// credential and a later one holding the value.
+//
+//	os.getenv("DB_PASSWORD", "hunter22")
+//	settings.require("MINIO_SECRET_KEY", current, "dev_pass123")
+//	headers.set("X-Api-Token", "4f9c2b7d1e")
+//
+// The assignment scanner cannot see these: there is no '=' or ':' between the
+// name and the value, only a comma, and a default handed to getenv is exactly
+// the literal that ends up equal to a real deployment value. The bar on the
+// value is deliberately higher than for an assignment — six or more bytes, no
+// whitespace, and letters mixed with digits or symbols — because a call can
+// pass a credential's name next to ordinary strings ("password", "Password"
+// as a label), and a label is not a secret.
+func appendNamedLiterals(out []span, text string) []span {
+	for ls := 0; ls < len(text); {
+		le := strings.IndexByte(text[ls:], '\n')
+		if le < 0 {
+			le = len(text)
+		} else {
+			le += ls
+		}
+		out = namedLiteralsInLine(out, text, ls, le)
+		ls = le + 1
+	}
+	return out
+}
+
+// appendShellDefaults finds the default inside a shell or compose parameter
+// expansion of a credential: ${DB_PASSWORD:-hunter22}, ${API_TOKEN=abc123}.
+// The assignment scanner deliberately treats anything containing "${" as a
+// template and leaves it alone, which is right for ${DB_PASSWORD} and wrong
+// for the default after it: that default is a literal, and in scripts and
+// compose files it is very often the real development value.
+func appendShellDefaults(out []span, text string) []span {
+	for base := 0; base < len(text); {
+		p := strings.Index(text[base:], "${")
+		if p < 0 {
+			break
+		}
+		p += base
+		base = p + 2
+		j := p + 2
+		for j < len(text) && j-p < maxKeyLen && (isKeyByte(text[j]) && text[j] != '.' && text[j] != '-') {
+			j++
+		}
+		name := text[p+2 : j]
+		if name == "" || j >= len(text) {
+			continue
+		}
+		k := j
+		if text[k] == ':' {
+			k++
+		}
+		if k >= len(text) || (text[k] != '-' && text[k] != '=') {
+			continue
+		}
+		vs := k + 1
+		ve := vs
+		for ve < len(text) && text[ve] != '}' && text[ve] != '\n' && ve-vs <= 512 {
+			ve++
+		}
+		if ve >= len(text) || text[ve] != '}' {
+			continue
+		}
+		val := strings.Trim(text[vs:ve], `"'`)
+		if classifyKey(name) != keyStrong || len(val) < minValueLen || isTemplate(val) ||
+			strings.Contains(val, redactPrefix) || nonSecretWords[strings.ToLower(val)] {
+			continue
+		}
+		if strings.ContainsAny(text[vs:ve], " \t") {
+			continue // a message ("${PASSWORD:?must be set}") is prose, not a value
+		}
+		start := vs + strings.Index(text[vs:ve], val)
+		out = append(out, span{start: start, end: start + len(val), cat: categoryForKey(name)})
+		base = ve + 1
+	}
+	return out
+}
+
+// maxLiteralScan bounds the literals read on one line, so a minified file with
+// a megabyte-long line costs a bounded amount.
+const maxLiteralScan = 64
+
+func namedLiteralsInLine(out []span, text string, ls, le int) []span {
+	named := false
+	var cat Category
+	seen := 0
+	for i := ls; i < le && seen < maxLiteralScan; i++ {
+		q := text[i]
+		if q != '"' && q != '\'' && q != '`' {
+			continue
+		}
+		j := i + 1
+		for j < le && text[j] != q {
+			if text[j] == '\\' {
+				j++
+			}
+			j++
+		}
+		if j >= le {
+			return out // unterminated on this line: nothing more to pair
+		}
+		seen++
+		val := text[i+1 : j]
+		switch {
+		case isCredentialName(val):
+			named, cat = true, categoryForKey(val)
+		case named && credentialLiteral(val):
+			out = append(out, span{start: i + 1, end: j, cat: cat})
+		}
+		i = j
+	}
+	return out
+}
+
+// isCredentialName is a literal that is the NAME of a credential: an
+// identifier-shaped string behind a strong keyword ("DB_PASSWORD", "apiKey",
+// "X-Auth-Token"). Prose ("token refreshed") has a space and is not one.
+func isCredentialName(val string) bool {
+	if len(val) < 3 || len(val) > maxKeyLen {
+		return false
+	}
+	for i := 0; i < len(val); i++ {
+		if !isKeyByte(val[i]) {
+			return false
+		}
+	}
+	return classifyKey(val) == keyStrong
+}
+
+// credentialLiteral is a literal that could be a credential value when it
+// follows a credential's name on the line. See appendNamedLiterals.
+func credentialLiteral(val string) bool {
+	if len(val) < 6 || len(val) > 512 || strings.Contains(val, redactPrefix) || isTemplate(val) {
+		return false
+	}
+	if nonSecretWords[strings.ToLower(val)] || dottedIdentRE.MatchString(val) || looksLikePath(val) {
+		return false
+	}
+	if schemeRE.MatchString(val) && !strings.Contains(val, "@") {
+		return false
+	}
+	var letter, digit, symbol bool
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		switch {
+		case isSpaceByte(c):
+			return false
+		case c >= '0' && c <= '9':
+			digit = true
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+			letter = true
+		case c == '_', c == '-', c == '.':
+		default:
+			symbol = true
+		}
+	}
+	return letter && (digit || symbol)
 }
 
 // maxKeyLen bounds the backward walk. A 200-character identifier is not a

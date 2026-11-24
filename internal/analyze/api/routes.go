@@ -91,6 +91,14 @@ type Route struct {
 	// Dynamic marks a path that is assembled rather than literal. The literal
 	// part is still reported.
 	Dynamic bool
+	// Router is the router variable the route is declared on, where the
+	// framework names one (Python: `@users.get`, `users.add_api_route`). Two
+	// routers in one file may each declare "GET /", and are served apart.
+	Router string
+	// Runtime marks a route registered with a path built from a value known
+	// only when the code runs: a loop over a table that is not a literal, a
+	// function argument. The path is reported as written.
+	Runtime bool
 }
 
 // Signature renders a route the way a person writes it in a ticket.
@@ -558,13 +566,14 @@ func extractGo(lines []string) []Route {
 
 var (
 	// @app.get("/path"), @router.post("/path"), @app.route("/path", methods=["POST"])
-	pyDecoratorStart = regexp.MustCompile(`^@\s*([\w.]+)\.\s*(get|post|put|patch|delete|route)\s*\(`)
-	pyRouterDecl     = regexp.MustCompile(`\b(\w+)\s*=\s*(?:fastapi\.)?APIRouter\([^)]*\bprefix\s*=\s*['"]([^'"]*)['"]`)
-	pyBlueprintDecl  = regexp.MustCompile(`\b(\w+)\s*=\s*(?:flask\.)?Blueprint\([^)]*\burl_prefix\s*=\s*['"]([^'"]*)['"]`)
-	pyIncludeRouter  = regexp.MustCompile(`\b(\w+)\.(?:include_router|register_blueprint)\(\s*(\w+)[^)]*\b(?:url_)?prefix\s*=\s*['"]([^'"]*)['"]`)
-	pyMethodsArg     = regexp.MustCompile(`methods\s*=\s*\[([^\]]*)\]`)
-	pyFuncDecl       = regexp.MustCompile(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
-	pyDepends        = regexp.MustCompile(`Depends\(\s*([\w.]+)\s*\)`)
+	pyDecoratorStart  = regexp.MustCompile(`^@\s*([\w.]+)\.\s*(get|post|put|patch|delete|route|api_route)\s*\(`)
+	pyRouterDecl      = regexp.MustCompile(`\b(\w+)\s*=\s*(?:fastapi\.)?APIRouter\([^)]*\bprefix\s*=\s*['"]([^'"]*)['"]`)
+	pyBlueprintDecl   = regexp.MustCompile(`\b(\w+)\s*=\s*(?:flask\.)?Blueprint\([^)]*\burl_prefix\s*=\s*['"]([^'"]*)['"]`)
+	pyRouterCallStart = regexp.MustCompile(`\b(?:APIRouter|Blueprint|include_router|register_blueprint)\s*\(`)
+	pyIncludeRouter   = regexp.MustCompile(`\b(\w+)\.(?:include_router|register_blueprint)\(\s*(\w+)[^)]*\b(?:url_)?prefix\s*=\s*['"]([^'"]*)['"]`)
+	pyMethodsArg      = regexp.MustCompile(`methods\s*=\s*\[([^\]]*)\]`)
+	pyFuncDecl        = regexp.MustCompile(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
+	pyDepends         = regexp.MustCompile(`Depends\(\s*([\w.]+)\s*\)`)
 	// Python spells a string with either quote, and Flask code commonly uses
 	// single ones: @app.route('/x') was read as having no path at all.
 	pyQuoted = regexp.MustCompile(`"([^"]*)"|'([^']*)'`)
@@ -587,8 +596,13 @@ func pyFirstQuoted(s string) (string, bool) {
 // include_router or register_blueprint in the same file that mounts it.
 func pyRouterPrefixes(lines []string) map[string]string {
 	routerPrefixes := make(map[string]string)
-	for _, l := range lines {
+	for i, l := range lines {
 		t := strings.TrimSpace(l)
+		// APIRouter(\n    prefix="/x",\n) and include_router(\n child,\n
+		// prefix="/x",\n): the arguments are read to the closing parenthesis.
+		if pyRouterCallStart.MatchString(t) && strings.Count(t, "(") > strings.Count(t, ")") {
+			t, _ = readBalancedParen(lines, i, 25)
+		}
 		if rm := pyRouterDecl.FindStringSubmatch(t); rm != nil {
 			routerPrefixes[rm[1]] = joinRoutePath(routerPrefixes[rm[1]], rm[2])
 		}
@@ -606,11 +620,108 @@ func pyRouterPrefixes(lines []string) map[string]string {
 }
 
 func extractPython(lines []string) []Route {
-	var out []Route
-	routerPrefixes := pyRouterPrefixes(lines)
+	return extractPythonWith(pyCodeLines(lines), nil)
+}
 
-	for i := 0; i < len(lines); i++ {
-		trimmed := strings.TrimSpace(lines[i])
+// ExtractPythonWithTables extracts a Python file's routes with tables the file
+// reads from other modules bound: extra maps a table's name as the file
+// writes it (`DATA_SETS`, `registry.DATA_SETS`) to its literal text.
+func ExtractPythonWithTables(src []byte, extra map[string]string) []Route {
+	return withPath(extractPythonWith(pyCodeLines(strings.Split(string(src), "\n")), extra))
+}
+
+func extractPythonWith(code []string, extra map[string]string) []Route {
+	prefixes := pyRouterPrefixes(code)
+	consts := pyStringConsts(code)
+	tables := pyLiteralTables(code)
+	for name, expr := range extra {
+		if t, ok := parsePyTable(expr); ok {
+			tables[name] = t
+		}
+	}
+	helpers := pyRouteHelpers(code, consts, tables)
+
+	// A loop over a literal table that declares routes in its own body reads
+	// that body once per row, with the row's values in scope.
+	type tableLoop struct {
+		f    pyFor
+		rows []map[string]string
+	}
+	var loops []tableLoop
+	for _, f := range pyModuleFors(code) {
+		if !pyDeclaresRoutes(code[f.start:f.end]) {
+			continue
+		}
+		if rows, ok := pyLoopBindings(f, tables); ok {
+			loops = append(loops, tableLoop{f, rows})
+		}
+	}
+
+	// A helper called with literal arguments declares its routes once per
+	// call, with the arguments in scope; its body is not also read as written,
+	// which would report the template "/{kind}/summary" beside the real paths.
+	skip := func(i int) bool {
+		for _, h := range helpers {
+			if i >= h.start && i < h.end {
+				return true
+			}
+		}
+		for _, l := range loops {
+			if i >= l.f.start && i < l.f.end {
+				return true
+			}
+		}
+		return false
+	}
+	out := pyScanRoutes(code, 0, len(code), consts, prefixes, skip)
+	for _, h := range helpers {
+		for _, call := range h.calls {
+			out = append(out, pyScanRoutes(code, h.start, h.end, pyMergeNames(consts, call), prefixes, nil)...)
+		}
+	}
+	for _, l := range loops {
+		for _, row := range l.rows {
+			out = append(out, pyScanRoutes(code, l.f.start, l.f.end, pyMergeNames(consts, row), prefixes, nil)...)
+		}
+	}
+	// A router local to a function (a factory's `router`) is not the module's
+	// `router`, nor another factory's: name it by its function, as
+	// PythonRouters' Receivers do.
+	recv := map[int]string{}
+	for _, r := range out {
+		recv[r.Line] = r.Router
+	}
+	pyScopedReceivers(code, pyModuleDefs(code), recv)
+	for k := range out {
+		out[k].Router = recv[out[k].Line]
+	}
+	return out
+}
+
+func pyMergeNames(base, over map[string]string) map[string]string {
+	names := make(map[string]string, len(base)+len(over))
+	for k, v := range base {
+		names[k] = v
+	}
+	for k, v := range over {
+		names[k] = v
+	}
+	return names
+}
+
+// pyScanRoutes reads the route decorators and add_api_route calls of
+// code[from:to], resolving paths against names.
+func pyScanRoutes(code []string, from, to int, names, routerPrefixes map[string]string, skip func(int) bool) []Route {
+	var out []Route
+	for i := from; i < to; i++ {
+		if skip != nil && skip(i) {
+			continue
+		}
+		trimmed := strings.TrimSpace(code[i])
+		if m := pyAddAPIRoute.FindStringSubmatch(trimmed); m != nil {
+			out = append(out, pyAddAPIRouteAt(code, i, m[1], names, routerPrefixes)...)
+			continue
+		}
 		m := pyDecoratorStart.FindStringSubmatch(trimmed)
 		if m == nil {
 			continue
@@ -619,9 +730,20 @@ func extractPython(lines []string) []Route {
 		verb := strings.ToUpper(m[2])
 		framework := FrameworkFastAPI
 
-		fullDec, endLine := readBalancedParen(lines, i, 25)
+		fullDec, endLine := readBalancedParen(code, i, 25)
 
-		routePath, hasQuoted := pyFirstQuoted(fullDec)
+		routePath, dynamic, resolved := pyPathArg(pyCallArgs(fullDec), names)
+		hasQuoted := resolved
+		if !resolved {
+			routePath, hasQuoted = pyFirstQuoted(fullDec)
+		}
+		// @router.get("") is the router's own root: FastAPI serves it at the
+		// prefix the router is mounted under, with no trailing slash. Dropped
+		// for having no path, every list-and-create pair written that way went
+		// missing once its router was mounted from another file.
+		if routePath == "" && (resolved || pyEmptyPathArg(fullDec)) {
+			routePath = "/"
+		}
 		if pfx, ok := routerPrefixes[receiver]; ok && pfx != "" {
 			routePath = joinRoutePath(pfx, routePath)
 		} else if routePath == "" && !hasQuoted {
@@ -630,8 +752,13 @@ func extractPython(lines []string) []Route {
 		if routePath == "" {
 			continue
 		}
+		confidence := model.ConfidenceHigh
+		if dynamic {
+			confidence = model.ConfidenceMedium
+		}
+		runtime := dynamic && pyInDefOrFor(code, i)
 
-		handler := pyHandlerAfter(lines, endLine)
+		handler := pyHandlerAfter(code, endLine)
 
 		var mws []string
 		for _, dm := range pyDepends.FindAllStringSubmatch(fullDec, -1) {
@@ -640,21 +767,25 @@ func extractPython(lines []string) []Route {
 			}
 		}
 
-		if verb == "ROUTE" {
+		if verb == "ROUTE" || verb == "API_ROUTE" {
 			// Flask spells the verb in methods=[...]; without it the route
 			// answers GET only, which is Flask's documented default and a fact
-			// rather than a guess.
-			framework = FrameworkFlask
+			// rather than a guess. FastAPI's api_route takes the same argument
+			// and has the same default.
+			if verb == "ROUTE" {
+				framework = FrameworkFlask
+			}
 			verb = "GET"
 			if mm := pyMethodsArg.FindStringSubmatch(fullDec); mm != nil {
 				for _, v := range strings.Split(mm[1], ",") {
 					v = strings.ToUpper(strings.Trim(strings.TrimSpace(v), `"'`))
 					if httpMethods[v] {
 						out = append(out, Route{
-							Method: v, Path: routePath, Framework: FrameworkFlask,
-							Line: i + 1, Confidence: model.ConfidenceHigh,
+							Method: v, Path: routePath, Framework: framework,
+							Line: i + 1, Confidence: confidence, Dynamic: dynamic,
 							Handler:     handler,
 							Middlewares: mws,
+							Router:      receiver, Runtime: runtime,
 						})
 					}
 				}
@@ -666,12 +797,87 @@ func extractPython(lines []string) []Route {
 		}
 		out = append(out, Route{
 			Method: verb, Path: routePath, Framework: framework,
-			Line: i + 1, Confidence: model.ConfidenceHigh,
+			Line: i + 1, Confidence: confidence, Dynamic: dynamic,
 			Handler:     handler,
 			Middlewares: mws,
+			Router:      receiver, Runtime: runtime,
 		})
 	}
 	return out
+}
+
+// pyAddAPIRouteAt reads `router.add_api_route(path, endpoint, methods=[...])`,
+// FastAPI's imperative form of a route decorator. Without methods= it answers
+// GET, as the decorator form does.
+func pyAddAPIRouteAt(code []string, i int, receiver string, names, routerPrefixes map[string]string) []Route {
+	call, _ := readBalancedParen(code, i, 25)
+	args := pyCallArgs(call)
+	routePath, dynamic, ok := pyPathArg(args, names)
+	if !ok {
+		return nil
+	}
+	if routePath == "" {
+		routePath = "/"
+	}
+	if pfx := routerPrefixes[receiver]; pfx != "" {
+		routePath = joinRoutePath(pfx, routePath)
+	}
+	handler := ""
+	pos := 0
+	for _, a := range args {
+		if k, v, isKw := pyKeywordArg(a); isKw {
+			if k == "endpoint" && pyIdent.MatchString(lastIdent(v)) {
+				handler = lastIdent(v)
+			}
+			continue
+		}
+		if pos == 1 && expressIdent.MatchString(a) {
+			handler = lastIdent(a)
+			// for path, handler in ROUTES: the name a row binds.
+			if id, ok := names[pyIdentKey(a)]; ok {
+				handler = lastIdent(id)
+			}
+		}
+		pos++
+	}
+	confidence := model.ConfidenceHigh
+	if dynamic {
+		confidence = model.ConfidenceMedium
+	}
+	methods := []string{"GET"}
+	if mm := pyMethodsArg.FindStringSubmatch(call); mm != nil {
+		methods = nil
+		for _, v := range splitTopLevelArgs(mm[1] + ")") {
+			// methods=[method] in a loop over (method, path, handler) rows.
+			if s, dyn, ok := pyStringExpr(v, names); ok && !dyn {
+				v = s
+			}
+			if v = strings.ToUpper(strings.Trim(strings.TrimSpace(v), `"'`)); httpMethods[v] {
+				methods = append(methods, v)
+			}
+		}
+	}
+	var out []Route
+	for _, m := range methods {
+		out = append(out, Route{
+			Method: m, Path: routePath, Framework: FrameworkFastAPI,
+			Line: i + 1, Confidence: confidence, Dynamic: dynamic,
+			Handler: handler, Router: receiver,
+			Runtime: dynamic && pyInDefOrFor(code, i),
+		})
+	}
+	return out
+}
+
+// pyEmptyPathArg reports whether a route decorator's first argument is the
+// empty string literal: @router.get("") or @router.post(”, ...).
+func pyEmptyPathArg(dec string) bool {
+	_, args, ok := strings.Cut(dec, "(")
+	if !ok {
+		return false
+	}
+	args = strings.TrimSpace(args)
+	return strings.HasPrefix(args, `""`) || strings.HasPrefix(args, `''`)
 }
 
 func pyHandlerAfter(lines []string, from int) string {

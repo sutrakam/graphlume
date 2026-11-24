@@ -1,0 +1,10 @@
+/* Code block: 12 px mono on a dark surface, line numbers, highlighted lines. */
+.code { font: var(--fs-12)/var(--lh-20) var(--mono); background: var(--code-bg); color: var(--code-ink); border-radius: var(--rad-md); padding: var(--s3) 0; overflow: auto; }
+.cl { display: flex; white-space: pre; min-width: 0; }
+.cl .ct { flex: none; white-space: pre; }
+.cl .ln { flex: none; width: 48px; text-align: right; padding-right: var(--s4); color: var(--code-ln); user-select: none; }
+.cl.hl { background: var(--code-hl); box-shadow: inset 2px 0 0 var(--acc-lume); }
+.cl.add { background: var(--code-add); }
+.cl.del { background: var(--code-del); }
+.tk-kw { color: var(--code-kw); } .tk-fx { color: var(--code-fx); } .tk-st { color: var(--code-str); } .tk-cm { color: var(--code-cm); } .tk-ty { color: var(--code-ty); }
+.code.code-fit { flex: none; }

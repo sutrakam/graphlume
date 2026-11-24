@@ -443,11 +443,27 @@ func Defaults() Config {
 		MaxLines:        5000,
 		MaxGraphDepth:   3,
 		MCPProfile:      MCPMinimal,
-		Accuracy:        AccuracyAuto,
-		ProvisionPolicy: ProvisionPrompt,
-		IndexerRunner:   "native",
-		IndexerTimeout:  10 * time.Minute,
+		Accuracy:           AccuracyAuto,
+		ProvisionPolicy:    ProvisionPrompt,
+		IndexerRunner:      "native",
+		IndexerTimeout:     10 * time.Minute,
+		IndexerMaxParallel: defaultIndexerParallel(),
 	}
+}
+
+func defaultIndexerParallel() int {
+	n := runtime.NumCPU()
+	if n <= 1 {
+		return 1
+	}
+	p := n / 2
+	if p < 2 {
+		p = 2
+	}
+	if p > 4 {
+		p = 4
+	}
+	return p
 }
 
 // RepoConfigName is the per-repository config filename.

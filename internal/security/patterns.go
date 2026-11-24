@@ -38,6 +38,7 @@ const (
 type signals struct {
 	assign   bool // contains '=' or ':' — assignment syntax is possible
 	at       bool // contains '@' — credentials in a URL are possible
+	quote    bool // contains a quote — a literal beside a credential's name is possible
 	dashRun  bool // contains "-----" — PEM armour is possible
 	upperRun bool // a run of 20+ [A-Z0-9] — an AWS key ID is possible
 	b64Run   bool // a run of 40+ [A-Za-z0-9+/=] — an AWS secret key is possible
@@ -79,6 +80,9 @@ type detector struct {
 	// regexp is then applied only at occurrences of it and must start with ^.
 	anchor string
 	guard  func(text string, sig signals) bool
+	// accept, when set, must also approve the captured value. For a pattern
+	// whose shape alone is too loose ("Bearer" followed by any word).
+	accept func(val string) bool
 }
 
 var detectors = []detector{
@@ -190,6 +194,22 @@ var detectors = []detector{
 		guard: func(t string, s signals) bool { return strings.Contains(t, "AIza") },
 	},
 
+	// A bearer or basic credential in an Authorization value or a curl line:
+	// "Authorization: Bearer <token>", `-H "Authorization: Basic <b64>"`. The
+	// header name is a weak key ("auth"), so the assignment scanner needs
+	// entropy and stops at the space after "Bearer"; this pattern reads past
+	// it. Sixteen characters keeps "Bearer token" and "Basic auth" prose out.
+	//
+	// Guard: the scheme word in some case. Sound.
+	{
+		cat:   CategoryToken,
+		re:    regexp.MustCompile(`(?i:bearer|basic)[ \t]+([A-Za-z0-9._~+/\-]{16,}=*)`),
+		guard: func(t string, s signals) bool { return containsFold(t, "bearer") || containsFold(t, "basic") },
+		// "Basic configuration_options" is prose; a JWT is left to its own,
+		// more specific pattern below, which names it.
+		accept: func(v string) bool { return hasLetterAndDigit(v) && !strings.HasPrefix(v, "eyJ") },
+	},
+
 	// A JWT. The signature segment may legitimately be empty (alg=none), and
 	// such a token is if anything more interesting, so it is not required.
 	// "eyJ" is base64 for the '{"' that opens every JWT header.
@@ -254,6 +274,8 @@ func prescan(text string) signals {
 			sig.assign = true
 		case '@':
 			sig.at = true
+		case '"', '\'', '`':
+			sig.quote = true
 		}
 		if c == '-' {
 			if dash++; dash >= 5 {
@@ -278,6 +300,22 @@ func prescan(text string) signals {
 		}
 	}
 	return sig
+}
+
+// hasLetterAndDigit reports whether val mixes both classes, the cheapest
+// reliable difference between a machine-made credential and a word.
+func hasLetterAndDigit(val string) bool {
+	var letter, digit bool
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		switch {
+		case c >= '0' && c <= '9':
+			digit = true
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+			letter = true
+		}
+	}
+	return letter && digit
 }
 
 func containsAny(text string, needles ...string) bool {

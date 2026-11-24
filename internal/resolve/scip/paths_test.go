@@ -209,3 +209,32 @@ func TestDerivePrefix(t *testing.T) {
 func contains(haystack, needle string) bool {
 	return bytes.Contains([]byte(haystack), []byte(needle))
 }
+
+func TestSvelteShadowPathRemapping(t *testing.T) {
+	opts := Options{
+		RepoRoot: "/home/dev/repo",
+		KnownPaths: []string{
+			"src/routes/Cart.svelte",
+			"src/lib/Badge.svelte",
+		},
+	}
+	m := newPathMapper(opts)
+
+	// 1. .svelte.ts mapped directly to .svelte
+	got, strategy, ok := m.resolve("src/routes/Cart.svelte.ts")
+	if !ok || got != "src/routes/Cart.svelte" || strategy != StrategyDocument {
+		t.Errorf("Cart.svelte.ts: got (%q, %s, %v), want (src/routes/Cart.svelte, StrategyDocument, true)", got, strategy, ok)
+	}
+
+	// 2. .graphlume/shadow/svelte/ prefix stripped and mapped
+	got, strategy, ok = m.resolve(".graphlume/shadow/svelte/src/lib/Badge.svelte.ts")
+	if !ok || got != "src/lib/Badge.svelte" || strategy != StrategyDocument {
+		t.Errorf("shadow Badge: got (%q, %s, %v), want (src/lib/Badge.svelte, StrategyDocument, true)", got, strategy, ok)
+	}
+
+	// 3. Suffix match on .svelte.ts
+	got, strategy, ok = m.resolve("Badge.svelte.ts")
+	if !ok || got != "src/lib/Badge.svelte" || strategy != StrategySuffix {
+		t.Errorf("suffix Badge: got (%q, %s, %v), want (src/lib/Badge.svelte, StrategySuffix, true)", got, strategy, ok)
+	}
+}

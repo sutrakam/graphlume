@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pull request review and compare</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" style="height:960px">
+  <dc-import name="Rail" active="review" hint-size="232px,960px"></dc-import>
+  <div class="main">
+    <dc-import name="TopBar" trail="Overview|Pull requests|#482" hint-size="100%,56px"></dc-import>
+    <main class="page">
+
+      <div class="r jb ae">
+        <div class="c g6">
+          <div class="r ac g8"><span class="chip warn">Open</span><span class="mono mut">feature/idem-capture → main</span></div>
+          <h1 class="h1">#482 Make capture idempotent across retries</h1>
+        </div>
+        <span class="seg" role="tablist"><button type="button" role="tab" class="{{ cPr }}" onClick="{{ setPr }}">This pull request</button><button type="button" role="tab" class="{{ cCmp }}" onClick="{{ setCmp }}">Compare two snapshots<span class="bk">New backend</span></button></span>
+      </div>
+
+      <sc-if value="{{ isPr }}" hint-placeholder-val="{{ true }}">
+        <section class="card pad r ac g24">
+          <div class="c g4" style="width:150px"><span class="lbl">Risk</span><span style="font-size:32px;font-weight:650;color:var(--crit);letter-spacing:-.02em">High</span></div>
+          <div class="vr"></div>
+          <p style="margin:0;font-size:14px;line-height:1.6;max-width:760px">This change touches <b>6 functions</b>. <b>14</b> things call them directly and <b>38 more</b> depend on them indirectly. <b>61%</b> of that code has a test, so about 20 functions are untested.</p>
+          <span class="sp"></span>
+          <div class="c g6" style="width:200px"><div class="r jb sm ink2"><span>Test coverage of impact</span><b>61%</b></div><div class="bar l"><i style="width:61%;background:var(--ex)"></i></div></div>
+        </section>
+
+        <div class="r g16 st fill">
+          <div class="r f1 g8 st" style="min-width:0">
+            <section class="card f1 c"><div class="card-h"><div class="c"><span class="lbl">1 · Changed</span><span class="h3">23 lines</span></div></div>
+              <div class="row-i"><span class="mono sm f1 ell">service.go</span><span class="chip">+14 −6</span></div>
+              <div class="row-i"><span class="mono sm f1 ell">idempotency/check.go</span><span class="chip">+22 −3</span></div>
+              <div class="row-i"><span class="mono sm f1 ell">worker/retry.go</span><span class="chip">+5 −1</span></div>
+              <span class="sub sm" style="padding:12px 16px">+ 2 more files</span></section>
+            <svg class="ic" style="margin-top:60px;color:var(--ink-3)" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            <section class="card f1 c"><div class="card-h"><div class="c"><span class="lbl">2 · Functions</span><span class="h3">6 changed</span></div></div>
+              <a class="row-i" href="Symbol.dc.html" style="text-decoration:none;color:inherit"><span class="mono sm f1 b ell">Capture</span></a>
+              <a class="row-i" href="Symbol.dc.html" style="text-decoration:none;color:inherit"><span class="mono sm f1 b ell">Idempotency.Check</span></a>
+              <a class="row-i" href="Symbol.dc.html" style="text-decoration:none;color:inherit"><span class="mono sm f1 b ell">RetryWorker.Run</span></a>
+              <span class="sub sm" style="padding:12px 16px">+ 3 more</span></section>
+            <svg class="ic" style="margin-top:60px;color:var(--ink-3)" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            <section class="card f1 c"><div class="card-h"><div class="c"><span class="lbl">3 · Depend on them</span><span class="h3">52 functions</span></div></div>
+              <a class="row-i" href="Graph.dc.html" style="text-decoration:none;color:inherit"><span class="mono sm f1 ell">CaptureHandler.Serve</span><span class="cf ex"><i></i></span></a>
+              <a class="row-i" href="Graph.dc.html" style="text-decoration:none;color:inherit"><span class="mono sm f1 ell">AdminTools.ForceCapture</span><span class="cf ex"><i></i></span></a>
+              <a class="row-i" href="Graph.dc.html" style="text-decoration:none;color:inherit"><span class="mono sm f1 ell">BillingClient.Capture</span><span class="cf me"><i></i></span></a>
+              <a class="lnk sm" href="Graph.dc.html" style="padding:12px 16px">See all on the graph</a></section>
+            <svg class="ic" style="margin-top:60px;color:var(--ink-3)" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            <section class="card f1 c"><div class="card-h"><div class="c"><span class="lbl">4 · Tests</span><span class="h3">31 reach them</span></div></div>
+              <div class="row-i"><span class="mono sm f1 ell">TestCapture_Happy</span></div>
+              <div class="row-i"><span class="mono sm f1 ell">TestCapture_Idempotent</span></div>
+              <div class="row-i"><span class="mono sm f1 ell">TestE2E_CheckoutFlow</span></div>
+              <span class="sub sm" style="padding:12px 16px">+ 28 more</span></section>
+          </div>
+
+          <aside class="c g16" style="width:300px;flex:none">
+            <section class="card pad c g10"><span class="lbl">Suggested reviewers</span>
+              <div class="r ac g10"><span class="av lg">AR</span><div class="c f1"><span class="b">A. Rao</span><span class="sub sm">Wrote 61% of Capture</span></div></div>
+              <div class="r ac g10"><span class="av lg b">MC</span><div class="c f1"><span class="b">M. Chen</span><span class="sub sm">Owns the retry worker</span></div></div></section>
+            <a class="banner crit" href="Policy.dc.html" style="text-decoration:none"><svg class="ic s" viewBox="0 0 24 24" style="margin-top:4px" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.3 8-8 9-4.7-1-8-4.5-8-9V6z"/></svg><span><b>1 rule fails.</b> This PR adds a handler that reaches the database directly. See the rule.</span></a>
+            <div class="banner"><svg class="ic s" viewBox="0 0 24 24" style="margin-top:4px" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg><span><b>What we couldn’t see.</b> 1 call goes through reflection.</span></div>
+            <section class="c g8" style="margin-top:auto"><button class="btn pri" type="button" style="justify-content:center">Copy as PR comment</button><button class="btn" type="button" style="justify-content:center">Download SARIF report</button></section>
+          </aside>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isCmp }}" hint-placeholder-val="{{ false }}">
+        <section class="card pad r ac g12 w">
+          <span class="ink2">Compare</span><span class="inp mono" style="background:var(--sunk)">release/2026.10 · 7be03d1</span>
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          <span class="inp mono foc">main · a41f9c2 (today)</span>
+          <span class="sp"></span><span class="sub">What changed in the code’s structure between two points in time.</span>
+        </section>
+        <div class="grid" style="grid-template-columns:repeat(5,minmax(0,1fr));gap:16px">
+          <div class="card kpi"><span class="med" style="color:var(--ex)">+184</span><span class="sub sm">Functions added</span></div>
+          <div class="card kpi"><span class="med" style="color:var(--crit)">−96</span><span class="sub sm">Functions removed</span></div>
+          <div class="card kpi"><span class="med">412</span><span class="sub sm">Calls changed</span></div>
+          <div class="card kpi"><span class="med">3</span><span class="sub sm">Routes changed</span></div>
+          <div class="card kpi"><span class="med">1</span><span class="sub sm">Table changed</span></div>
+        </div>
+        <section class="card f1 c" style="min-height:0">
+          <div class="card-h"><h2 class="h2">What changed that matters most</h2><span class="sub sm">Sorted by how many things depend on it</span></div>
+          <table class="tbl"><thead><tr><th>Change</th><th>What</th><th>Effect</th></tr></thead><tbody>
+            <tr><td><span class="chip warn">Changed</span></td><td><a class="lnk mono" href="Symbol.dc.html">PaymentService.Capture</a></td><td class="ink2">Callers went from 9 to 12. It now also reaches <span class="mono">idempotency_keys</span>.</td></tr>
+            <tr><td><span class="chip ok">Added</span></td><td><span class="mono">POST /v1/payments/{id}/refund</span></td><td class="ink2">A new public route. No tests reach it yet.</td></tr>
+            <tr><td><span class="chip crit">Removed</span></td><td><span class="mono">LegacyBatch.SettleAll</span></td><td class="ink2">3 callers still reference it by name. <a class="lnk" href="Estate.dc.html">See where</a></td></tr>
+            <tr><td><span class="chip warn">Changed</span></td><td><span class="mono">ledger_entries</span></td><td class="ink2">One new writer was added: <span class="mono">Refunds.Post</span>.</td></tr>
+          </tbody></table>
+        </section>
+      </sc-if>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const v = (this.state && this.state.v) || 'pr';
+    return {
+      isPr: v === 'pr', isCmp: v === 'cmp',
+      cPr: v === 'pr' ? 'on' : '', cCmp: v === 'cmp' ? 'on' : '',
+      setPr: () => this.setState({ v: 'pr' }), setCmp: () => this.setState({ v: 'cmp' })
+    };
+  }
+}
+</script>
+</body>
+</html>

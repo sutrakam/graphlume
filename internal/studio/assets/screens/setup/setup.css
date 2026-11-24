@@ -1,0 +1,32 @@
+/* First-run setup: the board draws it full-bleed, so it covers the shell while it is open (comfort-safe: tokens only). */
+html.studio-setup .rail, html.studio-setup .top { visibility: hidden; }
+.su-root { position: fixed; inset: 0; z-index: 90; display: flex; background: var(--bg); color: var(--ink); overflow: auto; }
+.su-aside { width: 340px; flex: none; display: flex; flex-direction: column; gap: var(--s5); padding: var(--s6); background: var(--rail); color: var(--rail-ink); }
+.su-logo { width: 28px; height: 28px; border-radius: var(--rad-md); background: linear-gradient(140deg, var(--logo-1), var(--logo-2)); display: flex; align-items: center; justify-content: center; color: var(--white); }
+.su-brand { font-size: var(--fs-17); font-weight: 650; color: var(--white); }
+.su-lead { font-size: var(--fs-22); line-height: var(--lh-28); font-weight: 650; color: var(--white); }
+.su-lead-sub { color: var(--rail-ink-2); }
+.su-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s2); }
+.su-step { display: flex; align-items: center; gap: var(--s3); padding: var(--s3); border-radius: var(--rad-9); color: var(--rail-ink-2); text-decoration: none; }
+.su-step:hover { color: var(--rail-chip-ink); }
+.su-step.on { background: var(--rail-3); color: var(--white); font-weight: 600; box-shadow: inset 2px 0 0 var(--acc-lume); }
+.su-step :focus-visible, .su-step:focus-visible { outline-color: var(--acc-lume); }
+.su-num { width: 26px; height: 26px; border-radius: var(--rad-full); background: var(--rail-2); color: var(--rail-ink-2); font-weight: 600; display: flex; align-items: center; justify-content: center; flex: none; }
+.su-num.now { background: var(--acc-bg); color: var(--acc-2); font-weight: 700; }
+.su-num.done { background: var(--ex-bg); color: var(--ok); }
+.su-priv { margin-top: auto; padding: var(--s4); border-radius: var(--rad-lg); background: var(--rail-2); border: 1px solid var(--rail-line); color: var(--white); }
+.su-priv-sub { color: var(--rail-ink-2); font-size: var(--fs-12); }
+.su-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: var(--s6); }
+.su-col { flex: 1; min-height: 0; max-width: 888px; padding-inline: var(--s6); }
+.su-head { max-width: 760px; }
+.su-h1 { font-size: var(--fs-28); line-height: var(--lh-32); }
+.su-sub { font-size: var(--fs-14); max-width: 640px; min-height: var(--lh-20); }
+.su-body { max-width: 820px; }
+.su-ico { width: 36px; height: 36px; font-weight: 700; }
+.su-lang { font-size: var(--fs-14); }
+.su-light { font-weight: 400; }
+.su-foot { max-width: 820px; margin-top: auto; position: sticky; bottom: 0; z-index: 1; }
+.su-on { box-shadow: inset 0 0 0 2px var(--acc); }
+.su-on:focus { outline: none; }
+.su-fit { width: fit-content; }
+.su-h1:focus { outline: none; }

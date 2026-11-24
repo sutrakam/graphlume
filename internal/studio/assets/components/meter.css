@@ -1,0 +1,7 @@
+/* Meter: 6 px bar (10 px large). The width is set from script through --w. */
+.bar { height: 6px; border-radius: var(--rad-3); background: var(--sunk); overflow: hidden; display: flex; }
+.bar > i { display: block; height: 100%; background: var(--acc); width: var(--w, 0); }
+.bar > i.ok { background: var(--dot-ok); }
+.bar > i.warn { background: var(--dot-warn); }
+.bar > i.crit { background: var(--dot-crit); }
+.bar.l { height: 10px; border-radius: var(--rad-5); }

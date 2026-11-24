@@ -44,3 +44,16 @@ func TestOrdinaryNestingIsStillQueried(t *testing.T) {
 		t.Errorf("a file nested 100 deep lost its definitions: %s %v symbols=%d", res.Status, res.Err, len(res.Symbols))
 	}
 }
+
+func TestDeepDeclarationHeaderIsQueried(t *testing.T) {
+	depth := 3000
+	src := "-module(mid).\nf() -> " + strings.Repeat("g(", depth) + strings.Repeat(")", depth) + ".\n"
+	p := NewRegistry().ForLanguage("erlang")
+	res, err := p.Parse(context.Background(), "mid.erl", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Reason == model.ParseReasonBudgetExceeded && res.Err != nil && strings.Contains(res.Err.Error(), "nests more than") {
+		t.Fatalf("tree nested %d levels should not be dropped by maxQueryDepth (%d): %v", depth, maxQueryDepth, res.Err)
+	}
+}

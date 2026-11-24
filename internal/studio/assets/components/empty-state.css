@@ -1,0 +1,13 @@
+/* Empty state: caption, icon, one sentence on why, one action. */
+.empty { display: flex; flex-direction: column; gap: var(--s2); align-items: flex-start; }
+.empty .empty-act { margin-top: var(--s2); }
+.empty.center { align-items: center; text-align: center; padding: var(--s6) var(--s4); }
+.empty.center .sub { max-width: 480px; }
+.empty-card { height: 100%; }
+.empty-card .empty-act { margin-top: auto; }
+.ico-b { width: 32px; height: 32px; border-radius: var(--rad-md); background: var(--sunk); color: var(--ink-2); display: flex; align-items: center; justify-content: center; flex: none; }
+.ico-b.acc { background: var(--acc-bg); color: var(--acc-2); }
+.ico-b.crit { background: var(--crit-bg); color: var(--crit); }
+.ico-b.warn { background: var(--me-bg); color: var(--me); }
+.ico-b.ok { background: var(--ex-bg); color: var(--ok); }
+.ico-b.sm24 { width: 24px; height: 24px; }

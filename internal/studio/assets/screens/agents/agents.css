@@ -1,0 +1,12 @@
+/* Agent activity. Tokens only. */
+.ag-panel { min-height: 0; }
+.ag-card { min-height: 0; overflow: hidden; }
+.ag-body { min-height: 0; overflow: auto; }
+.ag-foot { padding: var(--s3) var(--s4); margin-top: auto; }
+.ag-side { width: 380px; flex: none; }
+.ag-side .seg { width: fit-content; }
+.ag-side .seg.fit { width: fit-content; }
+/* Contains the visually hidden (absolutely positioned) elements inside the scrolling page. */
+.ag-page { position: relative; }
+/* The page fits the window: a long list of tools scrolls inside its card instead of pushing the page past the fold. */
+.ag-page { flex: 1 1 0; min-height: 0; }

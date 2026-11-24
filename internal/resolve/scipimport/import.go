@@ -211,7 +211,8 @@ func newSymbolTable(syms []model.Symbol, pathOf map[int64]string) *symbolTable {
 		byKey:      make(map[symbolKey]int64, len(syms)),
 		byPathName: make(map[string][]int64, len(syms)),
 	}
-	for _, s := range syms {
+	for i := range syms {
+		s := &syms[i]
 		path, ok := pathOf[s.FileID]
 		if !ok || s.Kind == model.KindFile {
 			continue

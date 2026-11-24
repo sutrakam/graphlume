@@ -685,7 +685,42 @@ func Extract(filePath string, src []byte) []EventBinding {
 		}
 	}
 
-	return bindings
+	return dedupeBindings(bindings)
+}
+
+// dedupeBindings drops a binding that repeats an earlier one: the same
+// broker, direction, topic, function and line. Two patterns can recognise one
+// call site (`&kafka.Writer{Topic: "orders"}` is both a kafka-go writer and a
+// Topic field in a producer's context), and the repeat became a second,
+// identical edge that the store refused, failing the whole file. The first is
+// kept, at the higher of the two confidences.
+func dedupeBindings(in []EventBinding) []EventBinding {
+	if len(in) < 2 {
+		return in
+	}
+	type key struct {
+		broker    Broker
+		direction Direction
+		topic     string
+		function  string
+		srcFQN    string
+		line      int
+		edge      model.EdgeKind
+	}
+	at := make(map[key]int, len(in))
+	out := in[:0:0]
+	for _, b := range in {
+		k := key{b.Broker, b.Direction, b.Topic, b.Function, b.SrcSymbolFQN, b.Line, b.EdgeKind}
+		if i, dup := at[k]; dup {
+			if b.Confidence.Rank() > out[i].Confidence.Rank() {
+				out[i].Confidence = b.Confidence
+			}
+			continue
+		}
+		at[k] = len(out)
+		out = append(out, b)
+	}
+	return out
 }
 
 func cleanQueueName(urlOrName string) string {

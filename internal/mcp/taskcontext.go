@@ -3,11 +3,13 @@ package mcp
 import (
 	stdctx "context"
 	"fmt"
-	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -20,6 +22,13 @@ type taskContextArgs struct {
 	Task string `json:"task" jsonschema:"Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally."`
 
 	MaxFiles int `json:"max_files,omitempty" jsonschema:"Cap on returned items (default 20). Raise only if the default answer is genuinely too narrow."`
+
+	// MaxTokens is the budget the pack is assembled for. Without it every pack
+	// was built for the default 8,000 whatever the caller planned to spend, so
+	// a larger budget changed nothing and a smaller one was overrun.
+	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 8000. A larger budget carries more source and more items; a smaller one fewer."`
+
+	pageArg
 
 	// The floor applies to the PACK, not to the traversal. internal/context
 	// deliberately walks every edge and discounts weak ones during ranking
@@ -79,7 +88,19 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	//
 	// search three files away already clamps its limit against exactly
 	// this ceiling. Two answers to one threat in one server would be a defect.
+	if args.MaxTokens < 0 {
+		return failWith("invalid_argument", "Pass max_tokens as a number from 1000 to 64000, or omit it.",
+			"max_tokens must not be negative (got %d)", args.MaxTokens)
+	}
+	paged := args.Limit > 0 || args.Offset > 0
+	page, err := s.page(args.pageArg, "item(s)")
+	if err != nil {
+		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+	}
 	req := devctx.Request{Task: args.Task}
+	if args.MaxTokens > 0 {
+		req.Budget = budgetForTokens(args.MaxTokens)
+	}
 	if args.MaxFiles > 0 {
 		req.Budget.MaxFiles = min(args.MaxFiles, s.limits.MaxItems)
 	}
@@ -88,7 +109,17 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// leaves an unset value at zero, which is "no pruning".
 	req.Budget.HubDegreeLimit = args.HubDegreeLimit
 
-	pack, err := s.assembler.Assemble(ctx, s.deps.Registry, s.deps.Graph, runID, req)
+	// Paging through a pack, or switching back to a budget, asks the same
+	// question again within seconds; the assembled pack is kept briefly so the
+	// next page is read, not rebuilt. Keyed by the run's content fingerprint,
+	// so an incremental re-index is never answered from memory.
+	key := ""
+	if fp, ferr := s.deps.Registry.CatalogueFingerprint(ctx, runID); ferr == nil {
+		key = fmt.Sprintf("%d|%v|%q|%+v", runID, fp, args.Task, req.Budget)
+	}
+	pack, err := s.packs.get(key, func() (devctx.Pack, error) {
+		return s.assembler.Assemble(ctx, s.deps.Registry, s.deps.Graph, runID, req)
+	})
 	if err != nil {
 		return failFrom(err, "assemble context: %v", err)
 	}
@@ -135,26 +166,21 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		resp.Notes = append(resp.Notes, note)
 	}
 
-	// Protect high-value compiler-proven items: stable-sort so that higher
-	// confidence tiers (exact, high) and production symbols are ranked ahead
-	// of tests and unrated items. This guarantees that byte-budget truncation
-	// never cuts exact compiler-proven business logic to retain lower tiers.
-	sort.SliceStable(pack.Items, func(i, j int) bool {
-		iIsTest := pack.Items[i].Kind == string(model.KindTest)
-		jIsTest := pack.Items[j].Kind == string(model.KindTest)
-		if iIsTest != jIsTest {
-			return !iIsTest // production code first
-		}
-		ci := model.Confidence(pack.Items[i].Confidence)
-		cj := model.Confidence(pack.Items[j].Confidence)
-		if ci.Rank() != cj.Rank() {
-			return ci.Rank() > cj.Rank()
-		}
-		return false
-	})
-
+	// The pack keeps the assembler's RELEVANCE order. It used to be re-sorted
+	// by certainty tier, which put an item three hops away ahead of the one
+	// the task named whenever the far one happened to be compiler-proven:
+	// certainty says how sure the link is, not how much the item matters to
+	// the task. What the byte bound cuts is therefore the least relevant tail,
+	// and a caller that wants the rest pages for it (limit, offset).
+	items := make([]Item, 0, len(pack.Items))
+	secret := 0
 	for _, it := range pack.Items {
-		resp.Items = append(resp.Items, Item{
+		// Second barrier: the assembler already leaves these out.
+		if security.IsSecretBearingPath(it.Path) {
+			secret++
+			continue
+		}
+		items = append(items, Item{
 			Kind:       it.Kind,
 			Name:       it.Name,
 			FQN:        it.FQN,
@@ -162,8 +188,18 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 			Line:       it.Line,
 			Confidence: it.Confidence,
 			Why:        it.Why,
+			Relevance:  it.Relevance,
 			Excerpt:    it.Excerpt,
 		})
+	}
+	if secret > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%d item(s) from environment, key or credential files were left out; they are never part of a context pack.", secret))
+	}
+	if paged {
+		paginate(resp, page, items)
+	} else {
+		resp.Items = items
 	}
 
 	// Exclusions are a trust feature, not noise. An agent that can see WHY a
@@ -190,4 +226,113 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		resp.Notes = append(resp.Notes, note)
 	}
 	return s.reply(ctx, call, resp)
+}
+
+// budgetForTokens is the pack budget for a caller's token figure. The token
+// ceiling is the figure itself, clamped; the item and file counts follow the
+// calibrated profile nearest to it, so a 32k pack can hold more than an 8k
+// one instead of the same items with longer excerpts. The graph walk is not
+// widened: depth multiplies the work, and a budget is about what is returned.
+func budgetForTokens(tokens int) devctx.Budget {
+	tokens = max(1000, min(tokens, 64000))
+	b := devctx.DefaultBudget()
+	switch {
+	case tokens <= 4000:
+		p := devctx.BudgetForProfile(devctx.ProfileCompact)
+		b.MaxFiles, b.MaxSymbols, b.MaxLines = p.MaxFiles, p.MaxSymbols, p.MaxLines
+	case tokens >= 24000:
+		p := devctx.BudgetForProfile(devctx.ProfileDeep)
+		b.MaxFiles, b.MaxSymbols, b.MaxLines = max(b.MaxFiles, p.MaxFiles), max(b.MaxSymbols, p.MaxSymbols), max(b.MaxLines, p.MaxLines)
+	}
+	b.MaxTokensEstimate = tokens
+	return b
+}
+
+// PrewarmContext loads what the first context pack needs (the catalogue of
+// the current run) so a person's first pack is not the one that pays for it.
+// Meant to be run in the background by a long-lived front end; it never
+// fails loudly, since the first real request loads anything it missed.
+func (s *Server) PrewarmContext(ctx stdctx.Context) {
+	if s == nil || s.deps.Graph == nil || s.assembler == nil {
+		return
+	}
+	runID, _, err := s.currentRun(ctx)
+	if err != nil {
+		return
+	}
+	if s.assembler.Warm(ctx, s.deps.Registry, runID) != nil {
+		return
+	}
+	// One throwaway pack and the run's coverage figures: the first request
+	// otherwise also pays for the full-text tables and the coverage queries
+	// reaching the page cache, measured at seconds on a large index.
+	_, _ = s.assembler.Assemble(ctx, s.deps.Registry, s.deps.Graph, runID,
+		devctx.Request{Task: "warm the context index for the first request"})
+	_ = s.coverageFor(ctx, runID, "", "", capability.TargetBinding{}, aboutContext)
+	// The symbol table every impact and change analysis walks from.
+	_, _ = s.capDeps.SymbolIndex(ctx, runID)
+}
+
+// packCache keeps the last few assembled packs for packCacheTTL. A pack is a
+// value (its slices are not mutated by the handler, which copies them into
+// the response), so sharing one between two answers is safe.
+type packCache struct {
+	mu      sync.Mutex
+	entries map[string]packEntry
+}
+
+type packEntry struct {
+	at   time.Time
+	pack devctx.Pack
+}
+
+const (
+	packCacheTTL  = 2 * time.Minute
+	packCacheSize = 8
+)
+
+func (c *packCache) get(key string, build func() (devctx.Pack, error)) (devctx.Pack, error) {
+	if key == "" {
+		return build()
+	}
+	now := time.Now()
+	c.mu.Lock()
+	if e, ok := c.entries[key]; ok && now.Sub(e.at) <= packCacheTTL {
+		c.mu.Unlock()
+		return clonePack(e.pack), nil
+	}
+	c.mu.Unlock()
+	p, err := build()
+	if err != nil {
+		return p, err
+	}
+	c.mu.Lock()
+	if c.entries == nil {
+		c.entries = map[string]packEntry{}
+	}
+	for k, e := range c.entries {
+		if now.Sub(e.at) > packCacheTTL {
+			delete(c.entries, k)
+		}
+	}
+	if len(c.entries) >= packCacheSize {
+		var oldest string
+		for k, e := range c.entries {
+			if oldest == "" || e.at.Before(c.entries[oldest].at) {
+				oldest = k
+			}
+		}
+		delete(c.entries, oldest)
+	}
+	c.entries[key] = packEntry{at: now, pack: clonePack(p)}
+	c.mu.Unlock()
+	return p, nil
+}
+
+// clonePack copies the slices the handler filters in place.
+func clonePack(p devctx.Pack) devctx.Pack {
+	p.Items = append([]devctx.Item(nil), p.Items...)
+	p.Excluded = append([]devctx.Exclusion(nil), p.Excluded...)
+	p.Notes = append([]string(nil), p.Notes...)
+	return p
 }

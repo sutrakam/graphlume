@@ -31,12 +31,8 @@ import (
 const CompilerIndexDir = ".graphlume/scip"
 
 // DefaultCompilerIndexTimeout bounds one indexer when the user has not chosen
-// a limit of their own (accuracy.indexers.timeout). It was chosen from the
-// measured runs in docs/BENCHMARKING.md: the slowest indexer on the largest
-// repository measured finished in well under a minute, so five minutes leaves
-// an order of magnitude of headroom for a cold machine without letting a hung
-// build hold `resolve` for the ten minutes the indexers' own default allows.
-const DefaultCompilerIndexTimeout = 5 * time.Minute
+// a limit of their own (accuracy.indexers.timeout).
+const DefaultCompilerIndexTimeout = 10 * time.Minute
 
 // cacheKeyVersion changes when the key's recipe does, so an old sidecar can
 // never be mistaken for a current one.
@@ -62,6 +58,12 @@ type CompilerIndexOptions struct {
 	// Language, when set, limits the run to indexers of that language: for
 	// tests.
 	Language indexer.Language
+
+	// OnStepStart is called when an indexer step starts executing.
+	OnStepStart func(step indexer.Step, current, total int)
+
+	// OnStepDone is called when an indexer step finishes or is reported cached.
+	OnStepDone func(step indexer.Step, current, total int, d time.Duration, cached bool, err error)
 }
 
 // CompilerIndexStep is what happened to one project's compiler indexer.
@@ -82,6 +84,9 @@ type CompilerIndexStep struct {
 	// first lines when it failed.
 	Skipped    string
 	Diagnostic []string
+	// Notes say what the run covers and what it leaves out (a Cargo
+	// workspace's member crates; build scripts and macros not run).
+	Notes []string
 
 	// RunTime is how long the indexer ran; zero when it was reused.
 	RunTime time.Duration
@@ -160,11 +165,10 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 
 	dir := filepath.Join(opts.Root, filepath.FromSlash(CompilerIndexDir))
 	timeout := opts.Timeout
-	if timeout <= 0 {
+	if cfg.IndexerTimeout > 0 {
+		timeout = cfg.IndexerTimeout
+	} else if timeout <= 0 {
 		timeout = DefaultCompilerIndexTimeout
-		if cfg.IndexerTimeout > 0 && cfg.IndexerTimeout < timeout {
-			timeout = cfg.IndexerTimeout
-		}
 	}
 
 	// One compiler pass at a time per repository. Two at once (a hook's
@@ -232,6 +236,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		case s.NeedsProvision || (s.Installed.Path == "" && s.Installed.Image == ""):
 			cs.Skipped = fmt.Sprintf("%s is not installed (resolve installs nothing; see 'graphlume indexers install')", s.Pin.Binary)
 		default:
+			cs.Notes = s.Notes
 			cs.Version = s.Installed.Version
 			if cs.Version == "" {
 				// The version probe failed (it has a timeout, and a loaded
@@ -247,9 +252,18 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 				}
 			}
 			cs.Output = filepath.ToSlash(filepath.Join(CompilerIndexDir, slugOf(s.Project)+".scip"))
-			key := cacheKey(opts.Root, s, cs.Version, plan.Runner, files)
+			mode := plan.Runner
+			if s.Project.Language == indexer.LangRust && !opts.AllowRepoBuild {
+				// rust-analyzer reads less with build scripts and macros off:
+				// an index from that mode must not satisfy a run that allows them.
+				mode += "+no-build-scripts"
+			}
+			key := cacheKey(opts.Root, s, cs.Version, mode, files)
 			if cachedIndexValid(dir, s.Project, key) {
 				cs.Reused = true
+				if opts.OnStepDone != nil {
+					opts.OnStepDone(s, len(out.Steps)+1, len(plan.Steps), 0, true, nil)
+				}
 				// An index written before the sidecar recorded file hashes gets
 				// them now. The key matching means every source file is exactly
 				// what the index was built from, so today's hashes are the
@@ -281,6 +295,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		// have none now, and remove what appears.
 		tsInferred := inferredTsconfigs(opts.Root, toRunProjects(toRun))
 		written := writePythonSourceRoots(opts.Root, toRunProjects(toRun))
+		written = append(written, stagePythonExcludes(opts.Root, toRunProjects(toRun))...)
 		written = append(written, stageVueMirrors(opts.Root, toRunProjects(toRun))...)
 		// Recorded before the indexers run, so a run killed in the middle
 		// leaves a ledger the next run can clean up from (see staging.go).
@@ -304,6 +319,16 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		}
 		results, err := indexer.Execute(ctx, sub, indexer.Options{
 			Runner: opts.Runner, Logger: opts.Logger, Audit: iopts.Audit, OutputDir: dir,
+			OnStepStart: func(step indexer.Step, current, total int) {
+				if opts.OnStepStart != nil {
+					opts.OnStepStart(step, current, total)
+				}
+			},
+			OnStepDone: func(step indexer.Step, current, total int, d time.Duration, err error) {
+				if opts.OnStepDone != nil {
+					opts.OnStepDone(step, current, total, d, false, err)
+				}
+			},
 		})
 		if err != nil {
 			for _, p := range toRun {
@@ -468,6 +493,32 @@ func writePythonSourceRoots(root string, projects []indexer.Project) []string {
 	return out
 }
 
+const pythonExcludeConfig = "{\"exclude\": [\"**/.venv*\", \"**/venv*\", \"**/env*\", \"**/__pycache__\", \"**/node_modules\", \"**/.tox\", \"**/.mypy_cache\", \"**/.pytest_cache\"]}\n"
+
+// stagePythonExcludes writes a lightweight exclusion config when a Python project has no pyrightconfig.json,
+// preventing Pyright from traversing large virtual environments or build caches.
+func stagePythonExcludes(root string, projects []indexer.Project) []string {
+	var out []string
+	for _, p := range projects {
+		if p.Language != indexer.LangPython {
+			continue
+		}
+		dir := filepath.Join(root, filepath.FromSlash(p.Dir))
+		f := filepath.Join(dir, "pyrightconfig.json")
+		w, err := os.OpenFile(f, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec
+		if err != nil {
+			continue // Already exists or already staged
+		}
+		_, werr := w.WriteString(pythonExcludeConfig)
+		if cerr := w.Close(); werr != nil || cerr != nil {
+			_ = os.Remove(f)
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
 // projectID names a project for matching an Execute result to its step.
 func projectID(p indexer.Project) string { return string(p.Language) + "\x00" + p.Dir }
 
@@ -539,6 +590,10 @@ func languageFamily(l indexer.Language) map[string]bool {
 		return map[string]bool{"c": true, "cpp": true}
 	case indexer.LangRust:
 		return map[string]bool{"rust": true}
+	case indexer.LangCSharp:
+		return map[string]bool{"c_sharp": true, "csharp": true}
+	case indexer.LangRuby:
+		return map[string]bool{"ruby": true}
 	}
 	return nil
 }
@@ -555,6 +610,12 @@ var buildInputs = map[string]bool{
 	// Workspace and multi-project build files, usually at the root above the
 	// project: they decide which packages and versions the build resolves.
 	"pnpm-workspace.yaml": true, "settings.gradle": true, "settings.gradle.kts": true, "gradle.properties": true,
+	// MSBuild: the files that decide which projects, packages and targets
+	// scip-dotnet loads.
+	"Directory.Build.props": true, "Directory.Build.targets": true, "Directory.Packages.props": true,
+	"global.json": true, "nuget.config": true, "NuGet.Config": true, "NuGet.config": true, "packages.lock.json": true,
+	// Ruby: Gemfile and Rakefile
+	"Gemfile": true, "Gemfile.lock": true, "Rakefile": true,
 }
 
 // maxKeyedInput bounds how much of a build input is read for the key.
@@ -614,7 +675,8 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 			for _, e := range entries {
 				name := e.Name()
 				// tsconfig*.json only: tsconfig.tsbuildinfo is tsc -b output, not input.
-				isInput := buildInputs[name] || (strings.HasPrefix(name, "tsconfig") && strings.HasSuffix(name, ".json")) || strings.HasPrefix(name, "requirements")
+				isInput := buildInputs[name] || (strings.HasPrefix(name, "tsconfig") && strings.HasSuffix(name, ".json")) || strings.HasPrefix(name, "requirements") ||
+					strings.HasSuffix(name, ".csproj") || strings.HasSuffix(name, ".vbproj") || strings.HasSuffix(name, ".sln") || strings.HasSuffix(name, ".slnx")
 				if e.IsDir() || !isInput {
 					continue
 				}

@@ -261,3 +261,48 @@ func seed(t *testing.T, db *store.DB, ctx context.Context) {
 		}
 	}
 }
+
+func TestStatusReportsStubbedImports(t *testing.T) {
+	root := isolate(t)
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, root, "init", "--index"); err != nil {
+		t.Fatal(err)
+	}
+	scipDir := filepath.Join(root, ".graphlume", "scip")
+	if err := os.MkdirAll(scipDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := `{"stubbed_imports":23,"packages_with_stubs":19,"packages":19,"files_checked":50}`
+	if err := os.WriteFile(filepath.Join(scipDir, "gotypes.json"), []byte(payload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Add an exact edge so ExactEdges > 0
+	db, err := store.Open(context.Background(), store.Options{Path: filepath.Join(root, ".graphlume", "index.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = db.ExecContext(context.Background(), `INSERT INTO edges(id, index_run_id, src_id, dst_id, kind, confidence, source, detail, evidence_file) VALUES(1, 1, 1, 2, 'calls', 'exact', 'compiler', 'go/types (built in)', 'main.go')`)
+	_ = db.Close()
+
+	out, err := run(t, root, "status")
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !strings.Contains(out, "23 stubbed import(s) in 19 package(s)") {
+		t.Errorf("status output lacks stubbed imports warning:\n%s", out)
+	}
+	jsonOut, err := run(t, root, "--json", "status")
+	if err != nil {
+		t.Fatalf("status --json: %v", err)
+	}
+	var data map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &data); err != nil {
+		t.Fatalf("unmarshal json: %v", err)
+	}
+	goTypes, ok := data["go_types"].(map[string]any)
+	if !ok || goTypes["stubbed_imports"].(float64) != 23 || goTypes["packages_with_stubbed_imports"].(float64) != 19 {
+		t.Errorf("unexpected go_types in status json: %v", data["go_types"])
+	}
+}

@@ -895,19 +895,24 @@ func (r *Registry) HighFanInSymbols(ctx context.Context, runID int64, minInDegre
 	if limit <= 0 {
 		limit = 500
 	}
+	// The in-degrees are counted from the edge index alone, then joined to
+	// the symbols they belong to. Starting from the symbols instead read every
+	// row of the symbol table to test its kind, which no index covers: 0.6 s
+	// of a blindspots audit on a 366,000-symbol index, against 0.15 s.
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT s.id, s.name, s.fqn, s.kind, f.path, COUNT(*) AS in_degree
-		  FROM symbols s
+		SELECT s.id, s.name, s.fqn, s.kind, f.path, d.in_degree
+		  FROM (SELECT dst_id, COUNT(*) AS in_degree
+		          FROM edges INDEXED BY idx_edges_dst
+		         WHERE index_run_id = ?
+		         GROUP BY dst_id
+		        HAVING COUNT(*) >= ?) d
+		 CROSS JOIN symbols s ON s.id = d.dst_id
 		  JOIN files f ON f.id = s.file_id
-		  CROSS JOIN edges e INDEXED BY idx_edges_dst
-		          ON e.index_run_id = s.index_run_id AND e.dst_id = s.id
 		 WHERE s.index_run_id = ?
 		   AND s.exported = 1
 		   AND s.kind IN ('function','method')
-		 GROUP BY s.id
-		HAVING COUNT(*) >= ?
-		 ORDER BY in_degree DESC, s.id
-		 LIMIT ?`, runID, minInDegree, limit)
+		 ORDER BY d.in_degree DESC, s.id
+		 LIMIT ?`, runID, minInDegree, runID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("registry: high fan-in symbols for run %d: %w", runID, err)
 	}

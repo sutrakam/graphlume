@@ -1,0 +1,16 @@
+/* Comfort settings. They are classes on <html>, set by comfort.js, and only reuse the tokens of tokens.css. */
+
+/* Reduce motion: nothing moves or fades. */
+html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+
+/* High contrast: secondary text and borders take the strongest tokens, focus is thicker. */
+html.high-contrast { --ink-2: var(--ink); --ink-3: var(--ink); --line: var(--line-3); --line-2: var(--ink); --rail-ink-2: var(--rail-ink); --rail-ink-3: var(--rail-ink); }
+html.high-contrast :focus-visible { outline-width: 3px; }
+html.high-contrast .card, html.high-contrast .btn, html.high-contrast .chip { border-color: var(--ink); }
+
+/* Larger text: every text size and line height grows by 15 percent; spacing stays on the scale. */
+html.large-text {
+  --fs-10: calc(10px * 1.15); --fs-11: calc(11px * 1.15); --fs-12: calc(12px * 1.15); --fs-13: calc(13px * 1.15); --fs-14: calc(14px * 1.15);
+  --fs-15: calc(15px * 1.15); --fs-17: calc(17px * 1.15); --fs-18: calc(18px * 1.15); --fs-22: calc(22px * 1.15); --fs-28: calc(28px * 1.15);
+  --lh-16: calc(16px * 1.15); --lh-20: calc(20px * 1.15); --lh-24: calc(24px * 1.15); --lh-28: calc(28px * 1.15); --lh-32: calc(32px * 1.15);
+}

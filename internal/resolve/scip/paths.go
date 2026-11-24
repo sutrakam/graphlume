@@ -92,6 +92,22 @@ func (m *pathMapper) setProjectRoot(root string) {
 	m.prefix = derivePrefix(m.repoRoot, root)
 }
 
+// svelteCandidate returns the candidate original .svelte path if clean is a
+// generated or shadow svelte typescript file.
+func svelteCandidate(clean string) string {
+	target := clean
+	if idx := strings.Index(target, ".graphlume/shadow/svelte/"); idx >= 0 {
+		target = target[idx+len(".graphlume/shadow/svelte/"):]
+	}
+	if strings.HasSuffix(target, ".svelte.ts") {
+		return strings.TrimSuffix(target, ".ts")
+	}
+	if strings.HasSuffix(target, ".svelte.tsx") {
+		return strings.TrimSuffix(target, ".tsx")
+	}
+	return ""
+}
+
 // resolve maps one document path, reporting which strategy succeeded.
 func (m *pathMapper) resolve(docPath string) (string, Strategy, bool) {
 	clean, ok := cleanDocumentPath(docPath)
@@ -102,24 +118,47 @@ func (m *pathMapper) resolve(docPath string) (string, Strategy, bool) {
 	if m.explicit != "" {
 		cand := path.Join(m.explicit, clean)
 		if !m.verifying() {
+			if s := svelteCandidate(cand); s != "" {
+				return s, StrategyExplicit, true
+			}
 			return cand, StrategyExplicit, true
 		}
 		if m.isKnown(cand) {
 			return cand, StrategyExplicit, true
 		}
+		if s := svelteCandidate(cand); s != "" && m.isKnown(s) {
+			return s, StrategyExplicit, true
+		}
 		return "", "", false
 	}
 
 	if !m.verifying() {
-		return path.Join(m.prefix, clean), StrategyUnverified, true
+		cand := path.Join(m.prefix, clean)
+		if s := svelteCandidate(cand); s != "" {
+			return s, StrategyUnverified, true
+		}
+		return cand, StrategyUnverified, true
 	}
 	if m.prefix != "" {
 		if cand := path.Join(m.prefix, clean); m.isKnown(cand) {
 			return cand, StrategyProjectRoot, true
 		}
+		if cand := path.Join(m.prefix, clean); true {
+			if s := svelteCandidate(cand); s != "" && m.isKnown(s) {
+				return s, StrategyProjectRoot, true
+			}
+		}
 	}
 	if m.isKnown(clean) {
 		return clean, StrategyDocument, true
+	}
+	if s := svelteCandidate(clean); s != "" {
+		if m.isKnown(s) {
+			return s, StrategyDocument, true
+		}
+		if cand, ok := m.suffixMatch(s); ok {
+			return cand, StrategySuffix, true
+		}
 	}
 	if cand, ok := m.suffixMatch(clean); ok {
 		return cand, StrategySuffix, true

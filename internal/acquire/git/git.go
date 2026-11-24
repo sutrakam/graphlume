@@ -171,9 +171,12 @@ type Repo struct {
 	degraded string
 
 	// probe caches whether the git binary accepts this repository, for
-	// reading history when go-git declined it (see gitcli.go). Set only on a
-	// degraded Repo.
+	// reading history with it (see gitcli.go). Nil on a non-repository.
 	probe *binaryProbe
+
+	// walks remembers the last bulk history walk, keyed by HEAD. See
+	// walkMemo in walkcache.go.
+	walks walkMemo
 }
 
 // Degraded reports why full git support is unavailable, or "" when it is not.
@@ -233,7 +236,12 @@ func Open(path string) (*Repo, error) {
 		root = wt.Filesystem.Root()
 	}
 
-	return &Repo{root: root, isRepo: true, repo: repo}, nil
+	// The git directory and the binary probe are kept on a fully open
+	// repository too: the bulk history walk prefers the git binary when there
+	// is one (see walkViaBinary in gitcli.go), and reads the shallow boundary
+	// from the same files the degraded path does.
+	gitDir, _ := gitDirFor(root)
+	return &Repo{root: root, isRepo: true, repo: repo, gitDir: gitDir, probe: &binaryProbe{}}, nil
 }
 
 // IsRepo reports whether the opened path is under git control.

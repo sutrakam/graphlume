@@ -53,6 +53,15 @@ type Commit struct {
 	// ShallowBoundary marks a commit at the edge of a shallow clone; see
 	// ownership.Commit.ShallowBoundary.
 	ShallowBoundary bool
+	// Truncated marks the last commit of a walk cut by its time budget; see
+	// ownership.Commit.Truncated.
+	Truncated bool
+	// Merge marks a commit with more than one parent. Its paths are the
+	// diff against its first parent, which repeats the changes of the
+	// commits it merged; those commits are in the window too, so a merge
+	// is not counted as a change. This is what makes a count reproduce from
+	// `git log -n <window> --name-only HEAD`, which lists no paths for a merge.
+	Merge bool
 }
 
 // History is the bounded commit source. An implementation that cannot honour
@@ -149,6 +158,13 @@ type Report struct {
 	// CommitsRead is every commit this clone holds, and it is not the
 	// repository's history.
 	ShallowClone bool `json:"shallow_clone"`
+	// Partial says the walk stopped at its time budget before reading the
+	// whole window: CommitsRead is what was read in time, and more history
+	// within the window exists.
+	Partial bool `json:"partial,omitempty"`
+	// MergesSkipped counts the merge commits in the window. They are read
+	// and not counted: see Commit.Merge.
+	MergesSkipped int `json:"merges_skipped"`
 	// LargeCommitsSkipped counts commits left out of coupling for touching
 	// more than MaxCommitFiles files.
 	LargeCommitsSkipped int `json:"large_commits_skipped"`
@@ -183,7 +199,10 @@ func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Opt
 	for i := range commits {
 		if commits[i].ShallowBoundary {
 			rep.ShallowClone = true
-			break
+		}
+		if commits[i].Truncated {
+			rep.Partial = true
+			rep.WindowFull = true // more history exists; it was not read in time
 		}
 	}
 
@@ -194,6 +213,10 @@ func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Opt
 	}
 	freq := map[string]*churn{}
 	for _, c := range commits {
+		if c.Merge {
+			rep.MergesSkipped++
+			continue
+		}
 		for _, p := range uniq(c.Paths) {
 			if !keep(p, opts) {
 				continue
@@ -323,6 +346,9 @@ func coChanges(
 	out := make(map[string]map[string]int, len(wanted))
 	skipped := 0
 	for _, c := range commits {
+		if c.Merge {
+			continue // its paths repeat commits already counted; see Commit.Merge
+		}
 		paths := uniq(c.Paths)
 		if len(paths) > maxFiles {
 			skipped++
@@ -399,6 +425,11 @@ func keep(p string, opts Options) bool {
 // project is a ranking of last week.
 func historyNotes(rep *Report) []string {
 	switch {
+	case rep.Partial:
+		return []string{fmt.Sprintf(
+			"Partial: %d commit(s) were read before the history time budget ran out, fewer than the "+
+				"window asked for. The ranking is drawn from those; ask again to read further, since the "+
+				"walk continues where it stopped.", rep.CommitsRead)}
 	case rep.ShallowClone:
 		return []string{fmt.Sprintf(
 			"Shallow clone: %d commit(s) available. History older than the depth this repository was "+

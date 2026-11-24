@@ -16,7 +16,7 @@ import (
 // was ITSELF built with, so that no third party chooses the compiler — and that
 // pin is what silently emptied Go indexing:
 //
-//	$ cd pulse/backend/go/gateway-service   # go.mod: go 1.26.5
+//	$ cd repo/backend/go/edge-gateway   # go.mod: go 1.26.5
 //	$ GOTOOLCHAIN=go1.25.13 scip-go --output x.scip
 //	Resolving module name
 //	Loading Packages

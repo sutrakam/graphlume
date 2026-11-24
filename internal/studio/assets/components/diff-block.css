@@ -1,0 +1,3 @@
+/* Diff block reuses the code block; the +/- sign is text so colour is never the only signal. */
+.cl .sign { flex: none; width: 16px; text-align: center; user-select: none; }
+.code.diff .cl.ctx .sign { color: var(--code-ln); }

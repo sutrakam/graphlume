@@ -23,6 +23,7 @@ func newBusFactorCmd(g *Global) *cobra.Command {
 		pathPrefix string
 		limit      int
 		commits    int
+		months     int
 		minCommits int
 		depth      int
 		perFile    bool
@@ -34,7 +35,7 @@ func newBusFactorCmd(g *Global) *cobra.Command {
 the fewest people, most concentrated first.
 
   graphlume bus-factor
-  graphlume bus-factor --path internal/ --commits 2000
+  graphlume bus-factor --path internal/ --months 6
   graphlume bus-factor --depth 1
   graphlume bus-factor --files --path internal/billing/
   graphlume bus-factor --json
@@ -45,6 +46,10 @@ or more of the recent changes there. SHARE is the part made by the largest
 contributor, and IDLE is how many days before the newest commit read their last
 change there was: one person who stopped touching it months ago is a different
 finding from one person who changed it yesterday.
+
+The history read is the last --months months (12 by default), counted back from
+the newest commit, at most --commits commits; the output says which bound the
+history read.
 
 A commit counts once for each directory it touches. By default a file is
 counted under its own directory; --depth N groups by the first N path segments
@@ -59,8 +64,8 @@ of two commits is not a finding; they are counted, and they are unmeasured, not
 safe.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if limit < 0 || commits < 0 || minCommits < 0 || depth < 0 {
-				return fmt.Errorf("--limit, --commits, --min-commits and --depth must not be negative")
+			if limit < 0 || commits < 0 || minCommits < 0 || depth < 0 || months < 0 {
+				return fmt.Errorf("--limit, --commits, --months, --min-commits and --depth must not be negative")
 			}
 			ctx := cmd.Context()
 			s, err := openQuery(ctx, g)
@@ -71,7 +76,7 @@ safe.`,
 
 			hist := openHistory(g)
 			rep, err := knowledge.Analyze(ctx, knowledgeHistory{hist}, s.reg, s.runID, knowledge.Options{
-				Limit: limit, CommitWindow: commits, MinCommits: minCommits,
+				Limit: limit, CommitWindow: commits, Months: months, MinCommits: minCommits,
 				PathPrefix: strings.TrimSpace(pathPrefix), Depth: depth, PerFile: perFile,
 				ShallowClone: hist.repo != nil && hist.repo.Shallow(),
 			})
@@ -90,7 +95,8 @@ safe.`,
 	}
 	cmd.Flags().StringVar(&pathPrefix, "path", "", "only measure files under this path prefix")
 	cmd.Flags().IntVarP(&limit, "limit", "n", knowledge.DefaultLimit, "maximum directories to list")
-	cmd.Flags().IntVar(&commits, "commits", knowledge.DefaultCommitWindow, "how many recent commits to read")
+	cmd.Flags().IntVar(&commits, "commits", knowledge.DefaultCommitWindow, "the most recent commits to read (the commit budget)")
+	cmd.Flags().IntVar(&months, "months", knowledge.DefaultMonths, "how many months of history to measure, back from the newest commit")
 	cmd.Flags().IntVar(&minCommits, "min-commits", knowledge.DefaultMinCommits, "fewest commits a directory needs to be measured")
 	cmd.Flags().IntVar(&depth, "depth", 0, "group by the first N path segments (0 = each file's own directory)")
 	cmd.Flags().BoolVar(&perFile, "files", false, "measure each file instead of each directory")
@@ -110,7 +116,7 @@ func (a knowledgeHistory) Commits(ctx context.Context, limit int) ([]knowledge.C
 	for _, c := range cs {
 		out = append(out, knowledge.Commit{
 			SHA: c.SHA, Author: c.AuthorName, AuthorEmail: c.AuthorEmail, When: c.When, Paths: c.Paths,
-			ShallowBoundary: c.ShallowBoundary,
+			ShallowBoundary: c.ShallowBoundary, Truncated: c.Truncated,
 		})
 	}
 	return out, nil
@@ -132,8 +138,14 @@ func renderBusFactor(out io.Writer, rep *knowledge.Report) {
 		if rep.Overall != nil {
 			people = rep.Overall.Contributors
 		}
-		fmt.Fprintf(out, "Knowledge distribution from the last %d commit(s) (%s to %s) by %d author name(s).\n",
-			rep.CommitsRead, day(rep.OldestCommit), day(rep.NewestCommit), people)
+		window := fmt.Sprintf("the last %d commit(s)", rep.CommitsRead)
+		if rep.Months > 0 && rep.PeriodCovered {
+			window = fmt.Sprintf("%d commit(s) in the last %d month(s)", rep.CommitsRead, rep.Months)
+		} else if rep.Months > 0 {
+			window = fmt.Sprintf("the newest %d commit(s), the commit budget", rep.CommitsRead)
+		}
+		fmt.Fprintf(out, "Knowledge distribution from %s (%s to %s) by %d author name(s).\n",
+			window, day(rep.OldestCommit), day(rep.NewestCommit), people)
 		fmt.Fprintf(out, "%d %s measured, %d with a bus factor of 1. Most concentrated first.\n\n",
 			rep.Measured, units, rep.SolePerson)
 

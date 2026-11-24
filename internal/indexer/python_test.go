@@ -10,7 +10,7 @@ import (
 func TestPythonIndexerNoPathPrefixAndEnvWiring(t *testing.T) {
 	repo := t.TempDir()
 	backendDir := filepath.Join(repo, "backend", "python")
-	svcDir := filepath.Join(backendDir, "task-service")
+	svcDir := filepath.Join(backendDir, "orders-service")
 	sharedDir := filepath.Join(backendDir, "shared-service")
 	venvDir := filepath.Join(svcDir, ".venv")
 	binDir := filepath.Join(venvDir, "bin")
@@ -29,9 +29,9 @@ func TestPythonIndexerNoPathPrefixAndEnvWiring(t *testing.T) {
 
 	exec := Executor{RunnerKind: "native"}
 	inst := Installed{Indexer: SCIPPython, Path: "scip-python"}
-	p := Project{Language: LangPython, Dir: "backend/python/task-service"}
+	p := Project{Language: LangPython, Dir: "backend/python/orders-service"}
 	outDir := filepath.Join(repo, ".graphlume", "scip")
-	indexPath := filepath.Join(outDir, "python-task-service.scip")
+	indexPath := filepath.Join(outDir, "python-orders-service.scip")
 
 	cmd, err := exec.command(inst, p, p.Dir, svcDir, repo, outDir, indexPath)
 	if err != nil {
@@ -79,8 +79,8 @@ func TestPythonIndexerNoPathPrefixAndEnvWiring(t *testing.T) {
 func TestPythonIndexerSiblingVenvFallback(t *testing.T) {
 	repo := t.TempDir()
 	backendDir := filepath.Join(repo, "backend", "python")
-	svcDir := filepath.Join(backendDir, "partner-service")
-	siblingDir := filepath.Join(backendDir, "inventory-service")
+	svcDir := filepath.Join(backendDir, "accounts-service")
+	siblingDir := filepath.Join(backendDir, "catalog-service")
 	siblingVenv := filepath.Join(siblingDir, ".venv")
 	siblingBin := filepath.Join(siblingVenv, "bin")
 

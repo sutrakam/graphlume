@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
@@ -1101,7 +1102,28 @@ func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args t
 	return s.reply(ctx, req, resp)
 }
 
-func (s *Server) detectBlindspots(ctx stdctx.Context, req *sdk.CallToolRequest, _ emptyArgs) (*sdk.CallToolResult, *Response, error) {
+type blindspotArgs struct {
+	Kind string `json:"kind,omitempty" jsonschema:"Keep one category, a page at a time: unresolved_call, untested_critical, unmapped_endpoint, orphan_table, missing_config or unparsed_file. Omit it for every category."`
+	pageArg
+}
+
+// blindspotKinds are the categories kind accepts.
+var blindspotKinds = []missed.BlindspotKind{
+	missed.BlindspotUnresolvedCall, missed.BlindspotUntestedCritical, missed.BlindspotUnmappedEndpoint,
+	missed.BlindspotOrphanTable, missed.BlindspotMissingConfigDecl, missed.BlindspotUnparsedFile,
+}
+
+func (s *Server) detectBlindspots(ctx stdctx.Context, req *sdk.CallToolRequest, args blindspotArgs) (*sdk.CallToolResult, *Response, error) {
+	kind := missed.BlindspotKind(strings.TrimSpace(args.Kind))
+	if kind != "" && !slices.Contains(blindspotKinds, kind) {
+		return failWith("invalid_argument",
+			"Pass kind as unresolved_call, untested_critical, unmapped_endpoint, orphan_table, missing_config or unparsed_file, or omit it.",
+			"unknown kind %q", clipRunes(args.Kind, 40))
+	}
+	page, err := s.page(args.pageArg, "blindspot(s)")
+	if err != nil {
+		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
 		return s.noRun(ctx, req, err)
@@ -1124,14 +1146,29 @@ func (s *Server) detectBlindspots(ctx stdctx.Context, req *sdk.CallToolRequest, 
 		Summary:       summary,
 	}
 
+	paged := kind != "" || args.Limit > 0 || args.Offset > 0
+	items := make([]Item, 0, len(rep.Blindspots))
 	for _, b := range rep.Blindspots {
-		resp.Items = append(resp.Items, Item{
+		if kind != "" && b.Kind != kind {
+			continue
+		}
+		items = append(items, Item{
 			Kind: string(b.Kind),
 			Name: b.Target,
 			Path: b.Path,
 			Line: b.Line,
 			Why:  fmt.Sprintf("[%s] %s -> %s", b.Severity, b.Description, b.Remediation),
 		})
+	}
+	if paged {
+		// One category (or one page), so a screen can list a category's
+		// findings that the whole answer had no room for.
+		if kind != "" {
+			resp.Summary += fmt.Sprintf(" Listing the %d %s finding(s).", len(items), kind)
+		}
+		paginate(resp, page, items)
+	} else {
+		resp.Items = items
 	}
 
 	if rep.TotalBlindspots == 0 {

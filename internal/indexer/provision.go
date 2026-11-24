@@ -33,6 +33,8 @@ const (
 	// the language server, so the binary is rust-analyzer.
 	SCIPRustAnalyzer Indexer = "rust-analyzer"
 	SCIPDotnet       Indexer = "scip-dotnet"
+	SCIPRuby         Indexer = "scip-ruby"
+	Svelte2TSX       Indexer = "svelte2tsx"
 )
 
 // Channel is how an indexer is obtained.
@@ -69,6 +71,14 @@ const (
 	// verifies its SHA-256 digest against ReleaseSHA256, and installs it into
 	// ~/.graphlume/bin.
 	ChannelStandaloneRelease Channel = "standalone-release"
+
+	// ChannelNuGetTool installs a .NET tool package. The package file is
+	// fetched from ReleaseURL and checked against ReleaseSHA256 before
+	// anything in it is run; `dotnet tool install` is then given that one
+	// verified file as its only source and an explicit --version, and puts the
+	// tool into ~/.graphlume/dotnet, a directory GraphLume owns, rather than
+	// into the user's global tools.
+	ChannelNuGetTool Channel = "nuget-tool"
 )
 
 // RunnerNative and RunnerDocker are config.Config.IndexerRunner's two values.
@@ -134,9 +144,13 @@ type Pin struct {
 	// when the image is rebuilt.
 	DockerEntry []string
 
-	// ReleaseURL and ReleaseSHA256 locate and verify a standalone single-binary release.
+	// ReleaseURL and ReleaseSHA256 locate and verify a standalone single-binary
+	// release, or (ChannelNuGetTool) a .NET tool's package file.
 	ReleaseURL    string
 	ReleaseSHA256 string
+
+	// NuGetPackage is the package id of a .NET tool (ChannelNuGetTool).
+	NuGetPackage string
 
 	// InstallHint is the tool's own install instruction, shown where
 	// GraphLume cannot or will not install it. Compile-time text only.
@@ -196,6 +210,29 @@ var pins = []Pin{
 		DockerEntry:   []string{"npx", "-y", "@sourcegraph/scip-python@0.6.6"},
 	},
 	{
+		// scip-dotnet is a .NET tool: a NuGet package that `dotnet tool install`
+		// unpacks. The package is fetched by GraphLume and its SHA-256 compared
+		// with the one recorded here before dotnet sees it; dotnet is then
+		// pointed at that single file (--source) with this exact --version, so
+		// nothing else is resolved and nothing newer can be substituted.
+		//
+		// The package targets .NET 10 (its runtimeconfig names
+		// Microsoft.NETCore.App 10.0.0), so the .NET 10 SDK or runtime has to be
+		// present. Indexing a C# project loads it through MSBuild, which runs the
+		// repository's own targets, and restores its packages over the network:
+		// see Options.AllowRepoBuild.
+		Indexer:       SCIPDotnet,
+		Language:      LangCSharp,
+		Version:       "0.2.16",
+		Binary:        "scip-dotnet",
+		VersionArgs:   []string{"--version"},
+		Channel:       ChannelNuGetTool,
+		NuGetPackage:  "scip-dotnet",
+		ReleaseURL:    "https://api.nuget.org/v3-flatcontainer/scip-dotnet/0.2.16/scip-dotnet.0.2.16.nupkg",
+		ReleaseSHA256: "70255008a2f3054701bafb551b51c3af0c1e0ac7624e63ec2e852b3f72e5df58",
+		InstallHint:   "install the .NET SDK first (" + dotnetSDKHint + "), then run `graphlume indexers install`",
+	},
+	{
 		// scip-java runs as a build-tool plugin, so "installing" it natively
 		// means letting coursier fetch JVM artifacts and then letting Maven or
 		// Gradle execute the repository's own build. The container is the
@@ -245,6 +282,52 @@ var pins = []Pin{
 		// this number.
 		MaxLanguageRelease: 17,
 	},
+	{
+		// scip-ruby is a Sorbet-based standalone binary indexer for Ruby.
+		// It reads and type-checks Ruby source code without running repository code.
+		Indexer:       SCIPRuby,
+		Language:      LangRuby,
+		Version:       "0.5.1",
+		Binary:        "scip-ruby",
+		VersionArgs:   []string{"--version"},
+		Channel:       ChannelStandaloneRelease,
+		ReleaseURL:    rubyReleaseURL(),
+		ReleaseSHA256: rubyReleaseSHA256(),
+		InstallHint:   "download the scip-ruby release from https://github.com/sourcegraph/scip-ruby/releases or run `gem install scip-ruby`",
+	},
+	{
+		Indexer:       Svelte2TSX,
+		Language:      "svelte",
+		Version:       "0.7.63",
+		Binary:        "svelte2tsx",
+		VersionArgs:   []string{"--version"},
+		Channel:       ChannelNPM,
+		NPMPackage:    "svelte2tsx",
+		TarballSHA256: "f7232c6bbd19be3fc1cbc16f6e1e0c0ab228edfc21e5b2c9e66dcfa63a479e79",
+		InstallHint:   "npm install -g svelte2tsx",
+	},
+}
+
+func rubyReleaseURL() string {
+	switch runtime.GOOS + "/" + runtime.GOARCH {
+	case "darwin/arm64":
+		return "https://github.com/sourcegraph/scip-ruby/releases/download/scip-ruby-v0.5.1/scip-ruby-arm64-darwin"
+	case "linux/amd64":
+		return "https://github.com/sourcegraph/scip-ruby/releases/download/scip-ruby-v0.5.1/scip-ruby-x86_64-linux"
+	default:
+		return ""
+	}
+}
+
+func rubyReleaseSHA256() string {
+	switch runtime.GOOS + "/" + runtime.GOARCH {
+	case "darwin/arm64":
+		return "af0c8be10e714b56eb4a9ac64ec0014e7eff15cca86eb77a88eac58be222ddb1"
+	case "linux/amd64":
+		return "3b0eec58c00d2c742e182fc9070a048d933ff6485098bcc3e3c8b28fbcf32c8e"
+	default:
+		return ""
+	}
 }
 
 // userPins are indexers GraphLume runs when they are installed and never
@@ -256,9 +339,10 @@ var pins = []Pin{
 // How each is invoked comes from the tool's own published interface, not from
 // running it (neither is installed on the machine this was written on):
 //
-//	rust-analyzer scip <path> [--output <file>]   rust-analyzer's
-//	    crates/rust-analyzer/src/cli/flags.rs: `path` is a required
-//	    positional, --output defaults to index.scip.
+//	rust-analyzer scip <path> [--output <file>] [--config-path <file>]
+//	    rust-analyzer's crates/rust-analyzer/src/cli/flags.rs: `path` is a
+//	    required positional, --output defaults to index.scip, and
+//	    --config-path names a JSON file of rust-analyzer settings.
 //	scip-clang --compdb-path=<compile_commands.json>   scip-clang's
 //	    docs/Development.md: run from the project root, not the build root.
 //	    --index-output-path is read from the option name in the driver source
@@ -280,15 +364,6 @@ var userPins = []Pin{
 		VersionArgs: []string{"--version"},
 		Channel:     ChannelUser,
 		InstallHint: "rustup component add rust-analyzer",
-	},
-	{
-		Indexer:     SCIPDotnet,
-		Language:    LangCSharp,
-		Binary:      "scip-dotnet",
-		VersionArgs: []string{"--version"},
-		Channel:     ChannelUser,
-		InstallHint: "install the .NET SDK first (" + dotnetSDKHint + "), then run " +
-			"`dotnet tool install --global scip-dotnet` and put ~/.dotnet/tools on PATH",
 	},
 }
 
@@ -379,6 +454,8 @@ func (p Pin) Ref() string {
 		return p.Binary + " (user-installed)"
 	case ChannelStandaloneRelease:
 		return p.Binary + "@" + p.Version + " (standalone release)"
+	case ChannelNuGetTool:
+		return p.NuGetPackage + "@" + p.Version + " (NuGet)"
 	}
 	return string(p.Indexer) + "@" + p.Version
 }
@@ -512,6 +589,12 @@ func (p *Provisioner) Available(ctx context.Context, pin Pin) (Installed, bool) 
 			if inst.Version == "" {
 				inst.Version = firstLine(string(res.Stderr))
 			}
+		} else if pin.Indexer == SCIPRustAnalyzer {
+			// rustup puts a `rust-analyzer` proxy on PATH whether or not the
+			// component is installed; without it the proxy exits non-zero on
+			// every call. A binary that cannot report its version is not
+			// something to run, and setup offers the component instead.
+			return Installed{}, false
 		}
 	}
 	return inst, true
@@ -605,6 +688,8 @@ func (p *Provisioner) Ensure(ctx context.Context, pin Pin) (Installed, error) {
 		return p.dockerPull(ctx, pin)
 	case ChannelStandaloneRelease:
 		return p.standaloneInstall(ctx, pin)
+	case ChannelNuGetTool:
+		return p.nugetInstall(ctx, pin)
 	}
 	return Installed{}, errs.New(errs.KindInternal, "indexer.Ensure",
 		"unknown provisioning channel "+string(pin.Channel))
@@ -627,6 +712,10 @@ func (pin Pin) verifiable() error {
 	case ChannelStandaloneRelease:
 		if pin.ReleaseURL == "" || pin.ReleaseSHA256 == "" {
 			return fmt.Errorf("%w: %s (no release url or digest)", ErrNoRecordedDigest, pin.Ref())
+		}
+	case ChannelNuGetTool:
+		if pin.NuGetPackage == "" || pin.ReleaseURL == "" || pin.ReleaseSHA256 == "" || pin.Version == "" {
+			return fmt.Errorf("%w: %s (no package, version, url or digest)", ErrNoRecordedDigest, pin.Ref())
 		}
 	case ChannelGoInstall:
 		// The Go module checksum database is the verification here, and it is
@@ -963,11 +1052,38 @@ func (p *Provisioner) standaloneInstall(ctx context.Context, pin Pin) (Installed
 		return Installed{}, errs.New(errs.KindInvalid, "indexer.standaloneInstall", "only secure https:// release URLs are permitted for remote downloads")
 	}
 
-	// Bounded per phase, not overall: a whole-request Timeout would cut off a
-	// large binary on a slow link however healthy the transfer. Connecting,
-	// the TLS handshake and the response headers each get a deadline; the
-	// body is bounded by ctx (the provisioning timeout) and by the size cap.
-	// Redirects must stay on https, so a mirror cannot downgrade the fetch.
+	tmpFile := filepath.Join(binDir, fmt.Sprintf(".%s.%d.download", pin.Binary, os.Getpid()))
+	defer func() { _ = os.Remove(tmpFile) }()
+	if err := fetchVerified(ctx, pin.ReleaseURL, pin.ReleaseSHA256, tmpFile, 0o700, pin.Binary); err != nil {
+		return Installed{}, err
+	}
+
+	if err := os.Rename(tmpFile, target); err != nil {
+		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.standaloneInstall", err)
+	}
+
+	return Installed{
+		Indexer: pin.Indexer,
+		Path:    target,
+		Version: pin.Version,
+	}, nil
+}
+
+// maxDownloadBytes bounds one verified download.
+const maxDownloadBytes = 500 << 20 // 500 MiB
+
+// fetchVerified downloads url to dest and compares its SHA-256 with want. The
+// file is left at dest only when the digest matches.
+//
+// Bounded per phase, not overall: a whole-request Timeout would cut off a
+// large file on a slow link however healthy the transfer. Connecting, the TLS
+// handshake and the response headers each get a deadline; the body is bounded
+// by ctx (the provisioning timeout) and by the size cap. Redirects must stay
+// on https, so a mirror cannot downgrade the fetch.
+func fetchVerified(ctx context.Context, url, want, dest string, mode os.FileMode, what string) error {
+	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://127.0.0.1") && !strings.HasPrefix(url, "http://localhost") {
+		return errs.New(errs.KindInvalid, "indexer.fetchVerified", "only secure https:// release URLs are permitted for remote downloads")
+	}
 	client := &http.Client{
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
@@ -986,53 +1102,117 @@ func (p *Provisioner) standaloneInstall(ctx context.Context, pin Pin) (Installed
 		},
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pin.ReleaseURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return Installed{}, errs.Wrap(errs.KindInvalid, "indexer.standaloneInstall", err)
+		return errs.Wrap(errs.KindInvalid, "indexer.fetchVerified", err)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return Installed{}, errs.Wrap(errs.KindTransient, "indexer.standaloneInstall", err)
+		return errs.Wrap(errs.KindTransient, "indexer.fetchVerified", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return Installed{}, errs.New(errs.KindTransient, "indexer.standaloneInstall",
-			fmt.Sprintf("download %s: HTTP %d", pin.ReleaseURL, resp.StatusCode))
+		return errs.New(errs.KindTransient, "indexer.fetchVerified",
+			fmt.Sprintf("download %s: HTTP %d", url, resp.StatusCode))
 	}
 
-	tmpFile := filepath.Join(binDir, fmt.Sprintf(".%s.%d.download", pin.Binary, os.Getpid()))
-	f, err := os.OpenFile(tmpFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o700) //nolint:gosec // G304: a temporary name under GraphLume's own bin directory
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode) //nolint:gosec // G304: a temporary name under a directory GraphLume owns
 	if err != nil {
-		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.standaloneInstall", err)
+		return errs.Wrap(errs.KindInternal, "indexer.fetchVerified", err)
 	}
-	defer func() {
-		_ = f.Close()
-		_ = os.Remove(tmpFile)
-	}()
-
 	hasher := sha256.New()
-	writer := io.MultiWriter(f, hasher)
-
-	const maxDownloadBytes = 500 << 20 // 500 MiB limit
-	if _, err := io.Copy(writer, io.LimitReader(resp.Body, maxDownloadBytes)); err != nil {
-		return Installed{}, errs.Wrap(errs.KindTransient, "indexer.standaloneInstall", err)
+	_, copyErr := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(resp.Body, maxDownloadBytes))
+	closeErr := f.Close()
+	if copyErr != nil {
+		_ = os.Remove(dest)
+		return errs.Wrap(errs.KindTransient, "indexer.fetchVerified", copyErr)
 	}
-	_ = f.Close()
-
+	if closeErr != nil {
+		_ = os.Remove(dest)
+		return errs.Wrap(errs.KindInternal, "indexer.fetchVerified", closeErr)
+	}
 	observed := hex.EncodeToString(hasher.Sum(nil))
-	if !equalHex(observed, pin.ReleaseSHA256) {
-		return Installed{}, errs.Wrap(errs.KindCorrupt, "indexer.standaloneInstall",
-			fmt.Errorf("%w: downloaded %s got %s, want %s", ErrChecksumMismatch, pin.Binary, observed, pin.ReleaseSHA256))
+	if !equalHex(observed, want) {
+		_ = os.Remove(dest)
+		return errs.Wrap(errs.KindCorrupt, "indexer.fetchVerified",
+			fmt.Errorf("%w: downloaded %s got %s, want %s", ErrChecksumMismatch, what, observed, want))
 	}
+	return nil
+}
 
-	if err := os.Rename(tmpFile, target); err != nil {
-		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.standaloneInstall", err)
+// DotnetToolDir is the directory GraphLume installs .NET tools into:
+// ~/.graphlume/dotnet. `dotnet tool install --tool-path` puts the tool's
+// executable directly in it.
+func DotnetToolDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
 	}
+	return filepath.Join(home, ".graphlume", "dotnet")
+}
 
-	return Installed{
-		Indexer: pin.Indexer,
-		Path:    target,
-		Version: pin.Version,
-	}, nil
+// nugetInstall fetches the pinned package, verifies it, and installs it with
+// `dotnet tool install`.
+//
+// The order is the point, as in npmInstall: the package is downloaded by
+// GraphLume and its SHA-256 compared with the pin BEFORE dotnet opens it, and
+// dotnet is then given only that file as its package source (--source replaces
+// every configured feed) and an explicit --version. Nothing is resolved from
+// the network by the install, and nothing of the repository is involved: the
+// command runs in a scratch directory, so no global.json or NuGet.config of a
+// repository is read.
+func (p *Provisioner) nugetInstall(ctx context.Context, pin Pin) (Installed, error) {
+	dotnet, err := p.Runner.LookPath(string(ToolDotnet))
+	if err != nil {
+		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
+			fmt.Errorf("the .NET SDK is required to install %s: %w", pin.Indexer, err))
+	}
+	toolDir := DotnetToolDir()
+	if toolDir == "" {
+		return Installed{}, errs.New(errs.KindInternal, "indexer.Ensure",
+			"unable to locate the user home directory for ~/.graphlume/dotnet")
+	}
+	scratch, cleanup, err := scratchDir("nuget")
+	if err != nil {
+		return Installed{}, err
+	}
+	defer cleanup()
+
+	file := filepath.Join(scratch, strings.ToLower(pin.NuGetPackage)+"."+pin.Version+".nupkg")
+	if err := fetchVerified(ctx, pin.ReleaseURL, pin.ReleaseSHA256, file, 0o600, pin.Ref()); err != nil {
+		return Installed{}, err
+	}
+	if err := os.MkdirAll(toolDir, 0o750); err != nil {
+		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
+	}
+	env := os.Environ()
+	env = setEnv(env, "DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+	env = setEnv(env, "DOTNET_NOLOGO", "1")
+	env = setEnv(env, "DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
+	env = setEnv(env, "NUGET_PACKAGES", filepath.Join(scratch, "packages"))
+	cmd := Command{
+		Path: dotnet,
+		Args: []string{
+			"tool", "install", pin.NuGetPackage,
+			"--tool-path", toolDir,
+			"--version", pin.Version,
+			"--source", scratch,
+		},
+		Dir:     scratch,
+		Env:     env,
+		Timeout: p.timeout(),
+	}
+	res, runErr := p.Runner.Run(ctx, cmd)
+	recordErr(p.Audit, ActionProvision, AuditRecord{
+		Indexer: pin.Indexer, Language: pin.Language, Tool: ToolDotnet, Result: res,
+	}, runErr)
+	if runErr != nil {
+		return Installed{}, errs.Wrap(errs.KindOf(runErr), "indexer.Ensure", runErr)
+	}
+	if res.ExitCode != 0 {
+		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
+			fmt.Errorf("dotnet tool install %s exited %d: %s", pin.Ref(), res.ExitCode, res.Diagnostic()))
+	}
+	return p.locateInstalled(pin)
 }

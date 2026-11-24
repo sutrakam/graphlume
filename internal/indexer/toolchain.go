@@ -292,9 +292,19 @@ func RequiredTools(p Project, runner string) []Tool {
 		// scip-clang is one self-contained binary and reads the compilation
 		// database; no further tool is required to run it.
 		return nil
+	case LangRuby:
+		// scip-ruby is a standalone binary release; no further toolchain is
+		// required to parse and type-check the source.
+		return nil
 	case LangJava:
 		if p.hasMarker("pom.xml") {
+			if p.hasMarker("mvnw") {
+				return []Tool{ToolJava}
+			}
 			return []Tool{ToolJava, ToolMaven}
+		}
+		if p.hasMarker("gradlew") {
+			return []Tool{ToolJava}
 		}
 		return []Tool{ToolJava, ToolGradle}
 	}

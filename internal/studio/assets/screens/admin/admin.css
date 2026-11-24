@@ -1,0 +1,7 @@
+/* Admin. Tokens only. */
+.ad-strip { flex: none; }
+.ad-vr { height: 24px; align-self: center; }
+.ad-side { width: 360px; flex: none; }
+.ad-panel { min-height: 0; }
+/* Contains the visually hidden (absolutely positioned) elements inside the scrolling page. */
+.ad-page { position: relative; }

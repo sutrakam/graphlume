@@ -72,7 +72,15 @@ history — and serves it to AI coding agents over MCP.
 
 Every relationship it reports carries a confidence level and the source
 location that justifies it, so an agent can tell a compiler-proven fact from
-a heuristic guess.`,
+a heuristic guess.
+
+QUICK START:
+  graphlume init --all     Initialize repository & connect all coding agents
+  graphlume ui             Open interactive local web portal in browser (http://127.0.0.1:7777)
+  graphlume status         Inspect index health, entity counts, and language breakdown
+  graphlume blindspots     Detect code intelligence blindspots and hidden risks
+  graphlume doctor         Diagnose environment & verify graph integrity
+  graphlume bundle         Export sanitized diagnostic bundle for bug reports & issues`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
@@ -111,6 +119,7 @@ a heuristic guess.`,
 		newSystemCmd(g),
 		newWorkspaceCmd(g),
 		newUICmd(g),
+		newStudioCmd(g),
 		newHooksCmd(g),
 		newAutoIndexCmd(g),
 		newCoverageCmd(g),
@@ -132,6 +141,7 @@ a heuristic guess.`,
 		newContextCmd(g),
 		newStatusCmd(g),
 		newDoctorCmd(g),
+		newBundleCmd(g),
 		newAccuracyCmd(g),
 		newVersionCmd(g),
 		newLicensesCmd(g),

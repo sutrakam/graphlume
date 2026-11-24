@@ -38,11 +38,20 @@ type PyRouters struct {
 	Prefixes map[string]string
 	// Mounts are the file's include_router and register_blueprint calls.
 	Mounts []PyMount
-	// Receivers maps a route decorator's line (1-based, as Route.Line) to the
-	// router variable it is called on.
+	// Receivers maps a route decorator's or add_api_route call's line
+	// (1-based, as Route.Line) to the router variable it is called on.
 	Receivers map[int]string
 	// Imports maps each name the file's imports bind to what it names.
 	Imports map[string]PyImport
+	// Consts maps each module-level name bound to a string literal.
+	Consts map[string]string
+	// Factories are the file's router factories; FactoryCalls the calls that
+	// may invoke one, here or in another file.
+	Factories    []PyFactory
+	FactoryCalls []PyFactoryCall
+	// TableLoops are the loops that register routes over a table this file
+	// does not define.
+	TableLoops []PyTableLoop
 }
 
 // PyImport is one name bound by an import statement: `from Module import
@@ -64,15 +73,32 @@ var (
 
 // PythonRouters reads one Python file's routers, mounts and imports.
 func PythonRouters(src []byte) PyRouters {
-	lines := strings.Split(string(src), "\n")
-	out := PyRouters{
+	return pythonRoutersOf(pyCodeLines(strings.Split(string(src), "\n")))
+}
+
+func pythonRoutersOf(lines []string) (out PyRouters) {
+	out = PyRouters{
 		Prefixes:  pyRouterPrefixes(lines),
 		Receivers: map[int]string{},
 		Imports:   pythonImports(lines),
+		Consts:    pyStringConsts(lines),
 	}
+	defer func() {
+		defs := pyModuleDefs(lines)
+		tables := pyLiteralTables(lines)
+		out.Factories = pyFactories(lines, defs, out.Receivers)
+		pyScopedReceivers(lines, defs, out.Receivers)
+		out.FactoryCalls = pyFactoryCalls(lines, out.Factories, out.Consts, tables)
+		out.TableLoops = pyTableLoops(lines, tables)
+	}()
+	loops := pyRouterLoops(lines)
 	for i := 0; i < len(lines); i++ {
 		t := strings.TrimSpace(lines[i])
 		if m := pyDecoratorStart.FindStringSubmatch(t); m != nil {
+			out.Receivers[i+1] = m[1]
+			continue
+		}
+		if m := pyAddAPIRoute.FindStringSubmatch(t); m != nil {
 			out.Receivers[i+1] = m[1]
 			continue
 		}
@@ -88,14 +114,145 @@ func PythonRouters(src []byte) PyRouters {
 		if c == nil {
 			continue
 		}
+		// include_router(build_router(...)): a factory's router, mounted per
+		// call. FactoryCalls carries it; the callee is not a router variable.
+		if rest := call[strings.Index(call, c[0])+len(c[0]):]; strings.HasPrefix(strings.TrimSpace(rest), "(") {
+			continue
+		}
 		mount := PyMount{Parent: m[1], Child: c[1], Line: i + 1}
 		if p := pyMountPrefix.FindStringSubmatch(call); p != nil {
 			mount.Prefix = p[1] + p[2]
+		}
+		// for r in (users.router, orders.router): app.include_router(r, ...)
+		// mounts each router the loop names.
+		if items, ok := loops.itemsAt(c[1], i); ok {
+			for _, item := range items {
+				each := mount
+				each.Child = item
+				out.Mounts = append(out.Mounts, each)
+			}
+			continue
 		}
 		out.Mounts = append(out.Mounts, mount)
 	}
 	return out
 }
+
+var pyForStart = regexp.MustCompile(`^for\s+(\w+)\s+in\s*([\(\[])`)
+
+// pyLoop is a for loop over a literal tuple or list of names.
+type pyLoop struct {
+	variable   string
+	items      []string
+	start, end int // body lines, [start, end)
+}
+
+type pyLoops []pyLoop
+
+// itemsAt returns the names a loop variable ranges over at line i, when i
+// is inside the body of a loop over a literal tuple or list of names.
+func (ls pyLoops) itemsAt(variable string, i int) ([]string, bool) {
+	for _, l := range ls {
+		if l.variable == variable && i >= l.start && i < l.end {
+			return l.items, true
+		}
+	}
+	return nil, false
+}
+
+// pyRouterLoops finds the file's for loops over a literal tuple or list
+// whose every item is a (dotted) name.
+func pyRouterLoops(lines []string) pyLoops {
+	var out pyLoops
+	for i := 0; i < len(lines); i++ {
+		raw := lines[i]
+		t := strings.TrimSpace(raw)
+		m := pyForStart.FindStringSubmatch(t)
+		if m == nil {
+			continue
+		}
+		open := m[2][0]
+		closer := byte(')')
+		if open == '[' {
+			closer = ']'
+		}
+		// Read the iterable to its closing bracket, across lines.
+		var b strings.Builder
+		depth, j, done := 0, i, false
+		for ; j < len(lines) && j < i+60 && !done; j++ {
+			seg := lines[j]
+			if j == i {
+				seg = t[strings.IndexByte(t, open):]
+			}
+			for k := 0; k < len(seg); k++ {
+				c := seg[k]
+				switch c {
+				case '(', '[', '{':
+					depth++
+				case ')', ']', '}':
+					depth--
+				}
+				if depth == 0 && c == closer {
+					b.WriteString(seg[1:k])
+					if j != i {
+						b.Reset()
+						b.WriteString(pyJoinedIterable(lines, i, j, k, open))
+					}
+					done = true
+					break
+				}
+			}
+			if done {
+				break
+			}
+		}
+		if !done {
+			continue
+		}
+		var items []string
+		for _, it := range splitTopLevelArgs(b.String() + ")") {
+			it = strings.TrimSpace(it)
+			if !pyDottedName.MatchString(it) {
+				items = nil
+				break
+			}
+			items = append(items, it)
+		}
+		if len(items) == 0 {
+			continue
+		}
+		indent := len(raw) - len(strings.TrimLeft(raw, " \t"))
+		end := j + 1
+		for ; end < len(lines); end++ {
+			l := lines[end]
+			if strings.TrimSpace(l) == "" {
+				continue
+			}
+			if len(l)-len(strings.TrimLeft(l, " \t")) <= indent {
+				break
+			}
+		}
+		out = append(out, pyLoop{variable: m[1], items: items, start: j + 1, end: end})
+	}
+	return out
+}
+
+// pyJoinedIterable is the text between a loop's opening bracket on line i
+// and its closing one at column k of line j.
+func pyJoinedIterable(lines []string, i, j, k int, open byte) string {
+	first := strings.TrimSpace(lines[i])
+	var b strings.Builder
+	b.WriteString(first[strings.IndexByte(first, open)+1:])
+	for n := i + 1; n < j; n++ {
+		b.WriteString(" ")
+		b.WriteString(lines[n])
+	}
+	b.WriteString(" ")
+	b.WriteString(lines[j][:k])
+	return b.String()
+}
+
+var pyDottedName = regexp.MustCompile(`^[A-Za-z_][\w]*(?:\.[A-Za-z_]\w*)*$`)
 
 // pythonImports maps every name a file's top-level imports bind.
 func pythonImports(lines []string) map[string]PyImport {

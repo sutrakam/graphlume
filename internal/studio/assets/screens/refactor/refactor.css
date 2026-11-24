@@ -1,0 +1,46 @@
+/* Refactor dry run. Tokens only; spacing 0/4/8/12/16/24/32. */
+.rf-page { min-height: 0; flex: 1 1 0; }
+.rf-body { min-height: 0; }
+.rf-results { min-height: 0; }
+.rf-cols { min-height: 0; }
+.rf-in.inp { min-width: 220px; }
+.rf-form .rf-in.inp { width: 280px; }
+.rf-counts { white-space: nowrap; }
+.rf-tiles { flex: none; }
+.rf-fig { font-size: var(--fs-18); }
+.rf-ex { color: var(--ex); } .rf-hi { color: var(--hi); } .rf-me { color: var(--me); } .rf-mut { color: var(--ink-3); } .rf-crit { color: var(--crit); }
+.rf-files { width: 290px; flex: none; min-height: 0; }
+.rf-files-host { flex: none; width: 290px; min-height: 0; display: flex; flex-direction: column; }
+.rf-files-host > .rf-files { flex: 1; }
+.rf-scroll { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.rf-pad { padding: var(--s3) var(--s4); display: block; }
+.rf-path { display: flex; min-width: 0; gap: var(--s2); align-items: baseline; font-weight: 600; }
+.rf-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--ink-3); }
+.rf-base { flex: none; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.rf-file .row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rf-file .row-main { min-width: 0; }
+.rf-diff { min-width: 0; min-height: 0; overflow: hidden; }
+.rf-code { margin: var(--s3); flex: 1; min-height: 0; }
+.rf-foot { padding: 0 var(--s4) var(--s4); }
+.rf-aside { width: 330px; flex: none; min-height: 0; overflow: auto; }
+.rf-aside > * { flex: none; }
+.rf-aside > .rf-first { flex: 0 1 auto; min-height: 168px; }
+.rf-first { min-height: 168px; flex: 0 1 auto; }
+.rf-look-text .sub:not(.mono) { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.rf-look { display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
+.rf-look:last-child { border-bottom: 0; }
+.rf-look-text { min-width: 0; }
+.rf-where { overflow-wrap: anywhere; }
+.rf-cmd { background: var(--sunk); border: 0; }
+.rf-cmd-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.rf-tests { margin: 0; padding: 0; list-style: none; max-height: 160px; overflow: auto; }
+.rf-tests li { padding: var(--s1) 0; overflow-wrap: anywhere; }
+.rf-tests-btn { align-self: flex-start; }
+.rf-actions { margin-top: auto; }
+.rf-patch-wrap.inp { height: auto; padding: var(--s3); align-items: flex-start; }
+.rf-patch { flex: 1; min-width: 0; border: 0; outline: 0; resize: vertical; background: transparent; color: var(--ink); font: var(--fs-12)/var(--lh-16) var(--mono); padding: 0; min-height: 96px; max-height: 240px; }
+.rf-file .row-title { line-height: var(--lh-16); }
+.rf-diff .card-h .sub { white-space: nowrap; }
+.rf-diff .card-h-title { flex: 1; min-width: 0; }
+.rf-diff .card-h-title > h2 { min-width: 0; }
+.rf-diff .card-h-title > .sub { flex: none; }

@@ -196,13 +196,13 @@ func TestPythonProducerIsAttributedToTheBrokerTheFileUses(t *testing.T) {
 
 func TestExtractActiveMQStompAndJMS(t *testing.T) {
 	goSrc := []byte("package q\n\nimport \"github.com/go-stomp/stomp/v3\"\n\n" +
-		"func Pub(conn *stomp.Conn) { _ = conn.Send(\"/queue/pulse.grn.bulk\", \"application/json\", nil) }\n" +
-		"func Sub(conn *stomp.Conn) { _, _ = conn.Subscribe(\"/queue/pulse.grn.bulk\", stomp.AckClient) }\n")
+		"func Pub(conn *stomp.Conn) { _ = conn.Send(\"/queue/app.jobs.bulk\", \"application/json\", nil) }\n" +
+		"func Sub(conn *stomp.Conn) { _, _ = conn.Subscribe(\"/queue/app.jobs.bulk\", stomp.AckClient) }\n")
 	bs := Extract("q.go", goSrc)
-	if b := find(bs, "/queue/pulse.grn.bulk", DirectionPublish); b == nil || b.Broker != BrokerActiveMQ {
+	if b := find(bs, "/queue/app.jobs.bulk", DirectionPublish); b == nil || b.Broker != BrokerActiveMQ {
 		t.Errorf("go-stomp Send = %+v", b)
 	}
-	if b := find(bs, "/queue/pulse.grn.bulk", DirectionConsume); b == nil || b.Broker != BrokerActiveMQ {
+	if b := find(bs, "/queue/app.jobs.bulk", DirectionConsume); b == nil || b.Broker != BrokerActiveMQ {
 		t.Errorf("go-stomp Subscribe = %+v", b)
 	}
 
@@ -487,5 +487,42 @@ new Worker('emails', async job => {});
 	}
 	if !found {
 		t.Errorf("reportQueue.add('daily') not read as a job; got %v", got)
+	}
+}
+
+// A topic on the same line as kafka.Writer{...} is matched by the kafka-go
+// writer pattern and by the producer context's Topic field; it is one call
+// site and must be reported once.
+func TestExtractKafkaWriterTopicOnOneLineOnce(t *testing.T) {
+	src := []byte(`package producer
+
+import "github.com/segmentio/kafka-go"
+
+func NewOrderWriter() *kafka.Writer {
+	return &kafka.Writer{Addr: kafka.TCP("localhost:9092"), Topic: "orders.created"}
+}
+`)
+	b := Extract("producer.go", src)
+	if len(b) != 1 {
+		t.Fatalf("want 1 binding, got %d: %+v", len(b), b)
+	}
+	if b[0].Topic != "orders.created" || b[0].Direction != DirectionPublish || b[0].Function != "NewOrderWriter" || b[0].Line != 6 {
+		t.Errorf("unexpected binding %+v", b[0])
+	}
+}
+
+func TestDedupeBindingsKeepsDistinctSitesAndTheHigherConfidence(t *testing.T) {
+	a := EventBinding{Broker: BrokerKafka, Direction: DirectionPublish, Topic: "t", Function: "f", Line: 3,
+		Confidence: model.ConfidenceMedium, EdgeKind: model.EdgePublishes}
+	b := a
+	b.Confidence = model.ConfidenceHigh
+	c := a
+	c.Line = 4
+	got := dedupeBindings([]EventBinding{a, b, c})
+	if len(got) != 2 || got[0].Line != 3 || got[1].Line != 4 {
+		t.Fatalf("want lines 3 and 4 once each, got %+v", got)
+	}
+	if got[0].Confidence != model.ConfidenceHigh {
+		t.Errorf("want the higher confidence kept, got %s", got[0].Confidence)
 	}
 }

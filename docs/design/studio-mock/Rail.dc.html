@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sidebar navigation</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<nav class="rail" style="height:960px" aria-label="Main navigation">
+
+  <div class="rb">
+    <span class="lg"><svg class="ic" viewBox="0 0 24 24" style="stroke:#fff" aria-hidden="true"><circle cx="6" cy="7" r="2.2"/><circle cx="18" cy="7" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="M8 7.5h8M7 9l4 7M17 9l-4 7"/></svg></span>
+    <span class="nm">GraphLume</span>
+    <a class="rbtn" href="Navigation.dc.html" aria-label="Collapse sidebar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 10l-2 2 2 2"/></svg></a>
+  </div>
+
+  <a class="scope" href="Navigation.dc.html" aria-label="Change project or folder scope">
+    <span class="si"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+    <span class="t"><b>{{ scope }}</b><span>{{ scopeSub }}</span></span>
+    <svg class="ic s" viewBox="0 0 24 24" style="color:#8A91A3" aria-hidden="true"><path d="m8 9 4-4 4 4M8 15l4 4 4-4"/></svg>
+  </a>
+
+  <a class="rsearch" href="Palette.dc.html"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Jump to…<span class="kbd">⌘K</span></a>
+
+  <a class="nav {{c.home}}" href="Home.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Overview</a>
+
+  <div class="nav-h">Explore<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
+  <a class="nav {{c.graph}}" href="Graph.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="2.2"/><circle cx="18" cy="7" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="M8 7.5h8M7 9l4 7M17 9l-4 7"/></svg>Graph</a>
+  <a class="nav {{c.structure}}" href="Structure.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Folders &amp; modules</a>
+  <a class="nav {{c.inventory}}" href="Inventory.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Routes &amp; data</a>
+  <a class="nav {{c.tour}}" href="Tour.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg>Guided tour</a>
+
+  <div class="nav-h">Change<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
+  <a class="nav {{c.review}}" href="Review.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M6 8.2v7.6M18 15.8V10a3 3 0 0 0-3-3h-3"/></svg>Pull requests<span class="ct">3</span></a>
+  <a class="nav {{c.refactor}}" href="Refactor.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/></svg>Refactor</a>
+  <a class="nav {{c.pack}}" href="Pack.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5L12 12l8-4.5M12 12v9"/></svg>Context packs</a>
+
+  <div class="nav-h">Govern<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
+  <a class="nav {{c.policy}}" href="Policy.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.3 8-8 9-4.7-1-8-4.5-8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Rules<span class="ct crit">2</span></a>
+  <a class="nav {{c.estate}}" href="Estate.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="6" rx="1.5"/><rect x="14" y="4" width="7" height="6" rx="1.5"/><rect x="8.5" y="15" width="7" height="6" rx="1.5"/><path d="M6.5 10v2.5h11V10M12 12.5V15"/></svg>Services</a>
+  <a class="nav {{c.supply}}" href="Supply.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg>Dependencies</a>
+  <a class="nav {{c.ownership}}" href="Ownership.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M17 14c2.5 0 4 2 4 4.5"/></svg>People &amp; tests</a>
+
+  <div class="nav-h">Operate<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
+  <a class="nav {{c.health}}" href="Health.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg>Health</a>
+  <a class="nav {{c.agents}}" href="Agents.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M9 12v2M15 12v2M12 3v4"/></svg>Agent activity</a>
+  <a class="nav {{c.settings}}" href="Settings.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg>Settings &amp; admin</a>
+
+  <div class="rfoot">
+    <a class="rstat" href="Home.dc.html">
+      <span class="r ac g8"><span class="dot ok"></span><b style="color:#fff;font-weight:600">Index up to date</b></span>
+      <span class="bar"><i style="width:100%;background:#12A37A"></i></span>
+      <span style="color:#A3A9B8;font-size:12px;line-height:16px">12,481 symbols · 2 min ago</span>
+    </a>
+    <div class="ruser">
+      <span class="av">SS</span>
+      <span class="t"><b>Satyendra Singh</b><span>Admin · local</span></span>
+      <a class="rbtn" href="Access.dc.html" aria-label="Help and accessibility"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/></svg></a>
+    </div>
+  </div>
+</nav>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"active":{"editor":"enum","default":"home","options":["home","graph","structure","inventory","tour","review","refactor","pack","policy","estate","supply","ownership","health","agents","settings"]},"scope":{"editor":"text","default":"payments-platform"},"scopeSub":{"editor":"text","default":"Whole project · main"},"$preview":{"width":232,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const a = this.props.active ?? 'home';
+    const ids = ['home','graph','structure','inventory','tour','review','refactor','pack','policy','estate','supply','ownership','health','agents','settings'];
+    const c = {};
+    ids.forEach((id) => { c[id] = id === a ? 'on' : ''; });
+    return { c, scope: this.props.scope ?? 'payments-platform', scopeSub: this.props.scopeSub ?? 'Whole project · main' };
+  }
+}
+</script>
+</body>
+</html>

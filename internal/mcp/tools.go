@@ -308,6 +308,70 @@ func (s *Server) belowFloorOnly(ctx context.Context, req *sdk.CallToolRequest, r
 // less than a bad one would.
 func toolDescriptions() map[string]string {
 	return map[string]string{
+		"policy": "Check the repository's own policy rules (policy: in .graphlume.yml) against the change between two " +
+			"git revisions and the index: how many symbols a change puts at risk, new dependency cycles, " +
+			"architecture violations and API contract findings, each with its evidence and confidence. Use it before " +
+			"merging, or to see what the repository forbids. It reports a verdict; it changes nothing. A repository " +
+			"with no policy block has nothing to check, and the answer says so rather than passing.",
+
+		"arch": "Check the code against the architecture the repository DECLARES in .graphlume.yml: components, the " +
+			"dependencies allowed between them, and every crossing and violation with the file and line that " +
+			"proves it. Components are declared, never inferred, so a repository that declares none gets no " +
+			"findings and the answer says so. Use it to see whether a change breaks a boundary the team set.",
+
+		"deps": "List the dependencies the project declares in its manifests (go.mod, package.json, pom.xml, " +
+			"build.gradle, requirements.txt, pyproject.toml, Cargo.toml) and how many indexed files import each. An " +
+			"unused dependency is a prompt to check, not a verdict: a package can be loaded by reflection or " +
+			"imported under another name. Declared dependencies only, and no vulnerability data; see vulns.",
+
+		"licenses": "Report the licence of each third-party dependency the project declares, from files already on " +
+			"this machine: the dependency's own metadata (installed package.json, package-lock.json, a project " +
+			"virtualenv's METADATA, the Cargo, Maven and Gradle caches), then licence files in the Go module cache, " +
+			"vendor/ and node_modules identified by a built-in classifier. Each row gives an SPDX licence, its source, " +
+			"the evidence path and a confidence (exact, high, medium, low); a licence not found locally is unknown " +
+			"with the reason, never guessed from a name. Nothing is downloaded and nothing is run.",
+
+		"vulns": "Check the declared dependencies against OSV-format advisories you supply as files inside the " +
+			"repository, and say for each match what the index shows about its use: affected version, and " +
+			"whether the code imports the package or references a symbol the advisory names. Nothing is " +
+			"downloaded and no advisories are built in; without any, the answer says nothing was checked. A " +
+			"version that could not be compared is reported as such, never as unaffected.",
+
+		"sbom": "Produce the CycloneDX software bill of materials of the dependencies the project declares, each " +
+			"with a package URL and the exact version its manifest or lockfile states, or a statement that no " +
+			"single version is known. Declared dependencies only: packages that only a lockfile names are not " +
+			"listed, and the document says so. The structured result is the whole document.",
+
+		"events": "List the event bus topics the code publishes to or consumes from (Kafka, RabbitMQ, SQS, SNS, " +
+			"Pub/Sub, JMS), each with its producers and consumers: the function, file, line and confidence of every " +
+			"site. Use it to see who reads what a service emits before changing a message. Topics are recognised " +
+			"from broker client calls in the code; a topic named only in configuration or built at run time is not " +
+			"listed, and a topic with no producer here may be published by another service. Filter with topic or broker.",
+
+		"tour": "A reading order for an unfamiliar codebase: the HTTP routes with a bound handler and the main " +
+			"functions, each followed by what it calls, breadth first, from relationships the index holds at the " +
+			"confidence asked for. Entry points that reach the most come first. Nothing is guessed and no model is " +
+			"used; a program with no recognised entry point gets none.",
+
+		"adr": "List the architecture decision records the repository keeps (docs/adr, docs/decisions and the other " +
+			"conventional places), or show the ones matching a number or part of a title. An ADR is why a choice " +
+			"was made; it is evidence of a decision, not of the current state of the code, which only the graph " +
+			"can tell you. Use it before changing something a record says was chosen on purpose.",
+
+		"lessons": "Report what the recorded task lessons say the context keeps missing, and what keeps helping: the " +
+			"symbols and files named most often. Lessons are a local memory of outcomes recorded with the " +
+			"command line, and this only reads them. An empty report means none are recorded, not that the " +
+			"context is complete.",
+
+		"structure": "Folder-level map of the repository: one row per folder with its files, definitions, " +
+			"how many relationships leave it and reach it from other folders, how much of its code a test reaches, " +
+			"who has recently changed it, and a relative risk grade, plus the relationships between folders by " +
+			"confidence tier. Use it to see how a repository is organised and which folders depend on which, before " +
+			"choosing where to look; use impact or callers for one symbol. A folder holding a go.mod, package.json, " +
+			"pyproject.toml or similar manifest is marked a module. Counts are of the indexed files only, and a " +
+			"relationship the index could not bind is not counted, so a folder that shows no inbound calls may still " +
+			"have callers.",
+
 		"overview": "Call this FIRST, before any other GraphLume tool. Reports what the " +
 			"project is, how much of it is indexed, which languages it uses, and how much of the " +
 			"code GraphLume could resolve. The resolution figure is the important one: it tells you " +
@@ -395,13 +459,16 @@ func toolDescriptions() map[string]string {
 			"syntax — a Spring annotation, a Go router registration, a FastAPI or Flask decorator, an " +
 			"Express member call — never from a string that merely looks like a path, which is what " +
 			"keeps a log message mentioning 'GET /users' out of the result. Pass method to filter to " +
-			"one HTTP verb. NOT covered: OpenAPI documents, GraphQL schemas, gRPC service definitions " +
+			"one HTTP verb, query to match part of a path or handler name, within to keep one folder; " +
+			"the answer is paged (limit, offset, next_offset) and states the total. NOT covered: OpenAPI documents, GraphQL schemas, gRPC service definitions " +
 			"and API-gateway configuration — a service defined entirely in those reports no endpoints " +
 			"here, which is a coverage limit, not a finding about the code. Prefer this over grepping " +
 			"route decorators by hand.",
 
 		"tables": "Report which code reads and which code writes each database table, with " +
-			"per-table read/write counts. Pass table to look up one table by name. READ and WRITE are " +
+			"per-table read/write counts. Pass table to look up one table by name, query to match part " +
+			"of a name, or within to count only the code in one folder; the answer is paged (limit, " +
+			"offset, next_offset) and states the total. READ and WRITE are " +
 			"counted separately: 'what touches this table' is a weaker question than 'what writes it', " +
 			"and the second is the one to check before changing a column. A table no migration here " +
 			"declares is still reported — that is the normal shape of a service reading a database " +
@@ -422,7 +489,9 @@ func toolDescriptions() map[string]string {
 			"names the command that raises it. Takes no arguments.",
 
 		"config": "Look up one configuration key by name: where it is declared and how many " +
-			"places read it, joined into a single mismatch check. The two findings worth acting on are " +
+			"places read it, joined into a single mismatch check. Without key it lists every key, a " +
+			"page at a time, each with where it is declared, how often it is read and its status " +
+			"(undeclared, unread or declared), undeclared first; filter with query and status. The two findings worth acting on are " +
 			"a key READ but nowhere DECLARED — the way a service fails at start-up — and a key " +
 			"declared and never read, which is either dead configuration or a lookup this scan cannot " +
 			"see. VALUES ARE NEVER READ: no field in the response can hold one, so a wrong redaction " +

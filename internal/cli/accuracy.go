@@ -79,6 +79,8 @@ docs/accuracy.md for the method and the caveats.`,
 			return runAccuracy(cmd, g)
 		},
 	}
+	cmd.Flags().String("compare", "", "Path to CSV of call predictions from another tool to compare against compiler ground truth")
+	cmd.Flags().String("label", "Other tool", "Label for the external tool in the comparison report")
 	return cmd
 }
 
@@ -94,6 +96,24 @@ func runAccuracy(cmd *cobra.Command, g *Global) error {
 	rep, err := collectAccuracy(ctx, s.reg, s.runID)
 	if err != nil {
 		return err
+	}
+
+	compareFile, _ := cmd.Flags().GetString("compare")
+	label, _ := cmd.Flags().GetString("label")
+	if label == "" {
+		label = "Other tool"
+	}
+	if compareFile != "" {
+		rows, err := loadCompareCSV(compareFile)
+		if err != nil {
+			return err
+		}
+		truth, err := s.reg.TruthCallSites(ctx, s.runID)
+		if err != nil {
+			return err
+		}
+		comp := evaluateComparison(label, compareFile, truth, rep, rows)
+		rep.Comparison = &comp
 	}
 
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
@@ -169,11 +189,12 @@ type accuracyReport struct {
 	LanguageCoverage []accuracyLanguage `json:"language_coverage"`
 	// Unmeasured names languages carrying call sites that no compiler index
 	// adjudicated.
-	Unmeasured []string       `json:"unmeasured_languages"`
-	Misses     []accuracyMiss `json:"missed_call_site_causes"`
-	Warnings   []string       `json:"warnings"`
-	NotThis    []string       `json:"what_this_is_not"`
-	Reference  string         `json:"reference"`
+	Unmeasured []string            `json:"unmeasured_languages"`
+	Misses     []accuracyMiss      `json:"missed_call_site_causes"`
+	Warnings   []string            `json:"warnings"`
+	NotThis    []string            `json:"what_this_is_not"`
+	Reference  string              `json:"reference"`
+	Comparison *accuracyComparison `json:"comparison,omitempty"`
 }
 
 // ------------------------------------------------------------- gathering
@@ -198,6 +219,7 @@ type accuracyReport struct {
 // the same outcomes two different ways.
 type accuracyAdjudicator interface {
 	AccuracyAdjudication(ctx stdctx.Context, runID int64) (registry.Adjudication, error)
+	TruthCallSites(ctx stdctx.Context, runID int64) ([]registry.TruthCallSite, error)
 }
 
 // collectAccuracy folds one run's adjudication into the report this command
@@ -382,6 +404,9 @@ func renderAccuracy(out io.Writer, rep accuracyReport) {
 	}
 	for _, l := range rep.Languages {
 		renderAccuracyTiers(out, strings.ToUpper(l.Language), l)
+	}
+	if rep.Comparison != nil {
+		renderAccuracyComparison(out, *rep.Comparison)
 	}
 
 	_, _ = fmt.Fprintf(out, "\nHOW TO READ IT\n")

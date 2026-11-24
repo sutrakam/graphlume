@@ -1,0 +1,23 @@
+/* Overview. Layout of the mock board; every value is a token. */
+.ov-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ov-kpi { gap: var(--s3); }
+.ov-kpi .sub { margin: 0; }
+.ov-n { color: var(--ink); }
+.ov-n.crit { color: var(--crit); }
+.ov-n.warn { color: var(--me); }
+.ov-main { min-height: 0; }
+.ov-side { width: 420px; flex: none; }
+.ov-mix > i { width: var(--w, 0); }
+.ov-mix > i.ex { background: var(--ex); }
+.ov-mix > i.hi { background: var(--hi); }
+.ov-mix > i.me { background: var(--dot-warn); }
+.ov-mix > i.lo { background: var(--line-3); }
+.ov-cfi { padding: 0 var(--s1); }
+.ov-chip { display: contents; }
+.ov-folder .ov-ic { color: var(--ink-3); }
+.ov-bar { width: 160px; flex: none; }
+.ov-files { width: 72px; text-align: right; flex: none; }
+.ov-level { width: 64px; justify-content: center; flex: none; }
+.pad-s.sub { padding: var(--s3) var(--s4); }
+/* A two-line row is 48 px tall: 4 px above and below the two lines (the shared Row pads 8 px and grows to 52). */
+.ov-att { padding-block: var(--s1); }

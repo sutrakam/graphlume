@@ -1,0 +1,18 @@
+/* Top bar: 56 px. */
+.top { height: 56px; flex: none; display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s5); background: var(--surface); border-bottom: 1px solid var(--line); font: var(--fs-13)/var(--lh-20) var(--font); color: var(--ink); }
+.top .nav-btns { display: flex; gap: var(--s1); }
+.top .btn.ghost[disabled] { opacity: .45; }
+.crumb { display: flex; align-items: center; gap: var(--s2); color: var(--ink-3); min-width: 0; flex: 1; }
+.crumb b { color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crumb .crumb-i { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.crumb a { color: var(--ink-3); text-decoration: none; font-weight: 500; white-space: nowrap; }
+.crumb a:hover { text-decoration: underline; }
+.search { display: flex; align-items: center; gap: var(--s2); height: 32px; width: 360px; padding: 0 var(--s3); border: 1px solid var(--line-2); border-radius: var(--rad-md); background: var(--bg); color: var(--ink-3); text-decoration: none; font: inherit; cursor: pointer; text-align: left; }
+.search:hover { background: var(--sunk); }
+.search .kbd { margin-left: auto; }
+.pill { display: inline-flex; align-items: center; gap: var(--s2); height: 28px; padding: 0 var(--s3); border-radius: var(--rad-pill); border: 1px solid var(--line-2); background: var(--surface); font: 500 var(--fs-12) var(--font); color: var(--ink-2); text-decoration: none; white-space: nowrap; }
+.pill:hover { background: var(--sunk); }
+.top .bell { position: relative; }
+.top .bell .flag { position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: var(--rad-full); background: var(--dot-crit); border: 2px solid var(--surface); box-sizing: content-box; }
+.top .banner-writes { height: 28px; padding: 0 var(--s3); display: inline-flex; align-items: center; border-radius: var(--rad-pill); background: var(--me-bg); color: var(--me); font: 600 var(--fs-12) var(--font); }
+@media (max-width: 1100px) { .search { width: 200px; } .search .search-t { display: none; } }

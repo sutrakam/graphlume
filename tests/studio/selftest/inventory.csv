@@ -1,0 +1,8 @@
+board,id,kind,label,goes_to,state_handler,expected_effect,test_id,accessible_name,role,within,arrange
+Selftest,ST-01,link,Graph,Graph,,route=#/graph; heading=Graph; focus=heading,,,,navigation:Main navigation,goto=#/
+Selftest,ST-02,link,Functions,Graph,,route=#/graph?lens=functions; param.lens=functions; selected=true; visible=region:Functions view; hidden=region:Folders view,,,tab,,goto=#/graph
+Selftest,ST-03,button,Pin view,Graph,,pressed=true,,,button,,goto=#/graph
+Selftest,ST-04,button,Search or run a command,Palette,,dialog=Search and commands,,,,,goto=#/
+Selftest,ST-05,link,Symbol,Symbol,,route=#/symbol; heading=Checkout.Pay,,,,navigation:Main navigation,goto=#/
+Selftest,ST-06,link,Overview,Overview,,,,,,,goto=#/graph
+Selftest,ST-07,link,{{ scope }},Overview,,route=#/,,,,,goto=#/graph

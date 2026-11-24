@@ -1,6 +1,7 @@
 package indexer
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path"
@@ -30,14 +31,17 @@ const (
 	// SetupToolchain is a language toolchain (the .NET SDK, Node.js, a JDK,
 	// Maven, Gradle). Large, installed system-wide; default no.
 	SetupToolchain SetupKind = "toolchain"
-	// SetupUserIndexer is an indexer GraphLume has no pin for, installed by
-	// the tool's own installer (dotnet tool, rustup). Default no.
+	// SetupUserIndexer is something GraphLume has no pinned release of,
+	// installed by the tool's own installer, or only reported. Default no.
 	SetupUserIndexer SetupKind = "user-indexer"
 	// SetupRepoBuild runs the repository's own build configuration to produce
 	// compile_commands.json for scip-clang. It executes code the repository
 	// chooses; default no, and never without an explicit yes or
 	// --allow-repo-build.
 	SetupRepoBuild SetupKind = "repo-build"
+	// SetupFetch fetches module dependencies over the network without running
+	// repository code (`go mod download`). Default yes.
+	SetupFetch SetupKind = "fetch"
 )
 
 // SetupItem is one yes/no offer.
@@ -66,6 +70,8 @@ type SetupItem struct {
 	Commands [][]string
 	// Dir is the absolute working directory for Commands (repository builds).
 	Dir string
+	// Dirs, when non-empty, runs Commands across each of these directories in order.
+	Dirs []string
 	// Manual is the command or URL to show, and to print when not run.
 	Manual string
 	// Notes are printed under the offer.
@@ -78,8 +84,9 @@ type SetupItem struct {
 	// only once that toolchain is present.
 	After string
 
-	// PathAdd is a directory to put on PATH for this run after success
-	// (~/.dotnet/tools), so the resolve that follows finds the tool.
+	// PathAdd is a directory to put on PATH for this run, before the
+	// commands run (Homebrew's keg-only rustup), so that a command finds what
+	// the one before it installed and the resolve that follows finds the tool.
 	PathAdd string
 
 	// CopyFrom and CopyTo move a compilation database a build tree wrote into
@@ -95,7 +102,7 @@ type SetupEnv struct {
 	GOOS string
 	// LookPath finds a helper (brew, bear, cmake, scons). Nil means none.
 	LookPath func(string) (string, error)
-	// Home is the user's home directory, for ~/.dotnet/tools.
+	// Home is the user's home directory.
 	Home string
 }
 
@@ -127,6 +134,8 @@ func LanguageLabel(l Language) string {
 		return "Rust"
 	case LangCSharp:
 		return "C#"
+	case LangRuby:
+		return "Ruby"
 	}
 	return string(l)
 }
@@ -166,10 +175,9 @@ var toolchainOffers = map[Tool]toolchainOffer{
 		url: "https://gradle.org/install/", size: "about 140 MB, plus a JDK",
 		note: "Java is then indexed only with --allow-repo-build, because scip-java runs the project's own Gradle build, or with accuracy.indexers.runner: docker.",
 	},
-	ToolCargo: {
-		name: "Rust (cargo, through rustup)", url: "https://rustup.rs",
-		size: "about 300 MB installed",
-		note: "Rust is then indexed only with --allow-repo-build, because cargo runs the package's build scripts.",
+	ToolGo: {
+		name: "Go (go)", brew: []string{"brew", "install", "go"},
+		url: "https://go.dev/dl/", size: "about 60 MB download, about 250 MB installed",
 	},
 }
 
@@ -178,6 +186,8 @@ var indexerSize = map[Indexer]string{
 	SCIPPython:     "about 20 MB installed",
 	SCIPTypeScript: "about 25 MB installed, with the TypeScript compiler it uses",
 	SCIPGo:         "about 15 MB installed",
+	SCIPDotnet:     "about 160 MB installed (a 57 MB download)",
+	SCIPRuby:       "about 20 MB installed",
 }
 
 // LooseLanguage is a language with source files and no project to index them
@@ -298,14 +308,60 @@ func SetupItems(plan Plan, env SetupEnv) []SetupItem {
 	}
 	canProvision := plan.ProvisionPolicy != config.ProvisionNever
 
+	var goModDirs []string
 	for _, s := range plan.Steps {
-		if s.Excluded || s.Project.Language == LangGo {
+		if s.Excluded {
 			continue
+		}
+		if s.Project.Language == LangGo && s.Project.hasMarker("go.mod") {
+			modFile := filepath.Join(plan.RepoRoot, filepath.FromSlash(s.Project.Dir), "go.mod")
+			if hasGoModDependencies(modFile) {
+				goModDirs = append(goModDirs, s.Project.Dir)
+			}
+			continue
+		}
+	}
+	if len(goModDirs) > 0 {
+		if env.has("go") {
+			add(goModDownloadItem(plan.RepoRoot, goModDirs))
+		} else {
+			if it, ok := toolchainItem(ToolGo, LangGo, env); ok {
+				add(it)
+			}
+		}
+	}
+
+	for _, s := range plan.Steps {
+		if s.Excluded {
+			continue
+		}
+		if s.Project.Language == LangGo {
+			continue
+		}
+		if s.Project.Language == LangJava && env.has("docker") && plan.Runner != RunnerDocker {
+			add(SetupItem{
+				Key:      "indexer:scip-java:docker",
+				Kind:     SetupUserIndexer,
+				Language: LanguageLabel(LangJava),
+				Question: "Index Java in a container (repo build runs isolated)?",
+				Missing:  "accuracy.indexers.runner is native; container runner isolates the build",
+				Download: "sourcegraph/scip-java pinned image",
+				Manual:   "graphlume config set accuracy.indexers.runner docker",
+				Notes: []string{
+					"scip-java runs in a container with the repository mounted read-only",
+					"requires no host JDK, Maven or Gradle",
+				},
+				DefaultYes: false,
+			})
 		}
 		lang := s.Project.Language
 		switch {
 		case len(s.MissingTools) > 0:
 			for _, t := range s.MissingTools {
+				if t == ToolCargo && lang == LangRust {
+					add(rustToolchainItem(env, true))
+					continue
+				}
 				if it, ok := toolchainItem(t, lang, env); ok {
 					add(it)
 				}
@@ -324,15 +380,18 @@ func SetupItems(plan Plan, env SetupEnv) []SetupItem {
 			case (lang == LangTypeScript || lang == LangPython) && canProvision && s.Pin.verifiable() == nil &&
 				s.Pin.Channel == ChannelNPM:
 				add(indexerItem(s.Pin, lang, after))
-			case lang == LangCSharp:
-				add(dotnetIndexerItem(env, after))
+			case lang == LangCSharp && canProvision && s.Pin.verifiable() == nil:
+				add(indexerItem(s.Pin, lang, after))
+			}
+		case s.Blocked && s.NeedsProvision && lang == LangCSharp:
+			// The run itself needs --allow-repo-build; installing the pinned
+			// indexer runs nothing of the repository's.
+			if canProvision && s.Pin.verifiable() == nil {
+				add(indexerItem(s.Pin, lang, ""))
 			}
 		case s.Blocked && s.NeedsProvision && s.Pin.Channel == ChannelUser:
-			switch lang {
-			case LangCSharp:
-				add(dotnetIndexerItem(env, ""))
-			case LangRust:
-				add(rustAnalyzerItem(env))
+			if lang == LangRust {
+				add(rustToolchainItem(env, false))
 			}
 		case s.Blocked && lang == LangCPP && !s.Project.hasMarker("compile_commands.json"):
 			add(cppBuildItem(plan.RepoRoot, s.Project.Dir, env))
@@ -389,6 +448,17 @@ func toolchainItem(t Tool, lang Language, env SetupEnv) (SetupItem, bool) {
 }
 
 func indexerItem(pin Pin, lang Language, after string) SetupItem {
+	it := pinnedIndexerItem(pin, lang, after)
+	if lang == LangCSharp {
+		it.Notes = append(it.Notes,
+			"scip-dotnet "+pin.Version+" runs on the .NET 10 runtime.",
+			"C# is then indexed only with --allow-repo-build, because scip-dotnet loads the project through MSBuild "+
+				"and restores its NuGet packages, which runs code the repository defines.")
+	}
+	return it
+}
+
+func pinnedIndexerItem(pin Pin, lang Language, after string) SetupItem {
 	in := Install{Indexer: pin.Indexer, Language: lang, Ref: pin.Ref(), Source: pin.Source(), Pin: pin}
 	size := indexerSize[pin.Indexer]
 	if size == "" {
@@ -410,43 +480,54 @@ func indexerItem(pin Pin, lang Language, after string) SetupItem {
 	}
 }
 
-func dotnetIndexerItem(env SetupEnv, after string) SetupItem {
-	tools := filepath.Join(env.Home, ".dotnet", "tools")
+// rustToolchainItem offers rust-analyzer, and the Rust toolchain under it when
+// cargo is missing too. Both come from rustup, so one yes covers them: with
+// rustup present, `rustup component add rust-analyzer` (after `rustup default
+// stable` when there is no toolchain yet); with Homebrew, `brew install
+// rustup` first; otherwise the official page is printed and nothing is run.
+// It is a toolchain offer: installed system-wide, so the default is no.
+func rustToolchainItem(env SetupEnv, cargoMissing bool) SetupItem {
 	it := SetupItem{
-		Key:      "indexer:scip-dotnet",
-		Kind:     SetupUserIndexer,
-		Language: "C#",
-		Question: "Install scip-dotnet with the .NET SDK's tool installer now?",
-		Missing:  "scip-dotnet, the C# compiler indexer",
-		Download: "the scip-dotnet .NET tool (latest release; GraphLume has no pinned version of it)",
-		Source:   "NuGet (nuget.org), through `dotnet tool install`",
-		Size:     "about 20 MB installed",
-		Commands: [][]string{{"dotnet", "tool", "install", "--global", "scip-dotnet"}},
-		Manual:   "dotnet tool install --global scip-dotnet",
-		Notes: []string{"It installs into " + tools + ": add that directory to PATH in your shell profile " +
-			"(GraphLume adds it for this run)."},
-		After:   after,
-		PathAdd: tools,
-	}
-	return it
-}
-
-func rustAnalyzerItem(env SetupEnv) SetupItem {
-	it := SetupItem{
-		Key:      "indexer:rust-analyzer",
-		Kind:     SetupUserIndexer,
+		Key:      "toolchain:rust",
+		Kind:     SetupToolchain,
 		Language: "Rust",
 		Question: "Install rust-analyzer with rustup now?",
 		Missing:  "rust-analyzer, which indexes Rust",
 		Download: "the rust-analyzer component for your toolchain",
 		Source:   "the Rust project, through rustup",
 		Size:     "about 40 MB installed",
-		Manual:   "rustup component add rust-analyzer",
-		Notes:    []string{"Rust is then indexed only with --allow-repo-build, because cargo runs the package's build scripts."},
+		Notes: []string{"Rust is then indexed without running the repository's build scripts or procedural macros; " +
+			"--allow-repo-build also runs them."},
 	}
-	if env.has("rustup") {
-		it.Commands = [][]string{{"rustup", "component", "add", "rust-analyzer"}}
+	if cargoMissing {
+		it.Question = "Install the Rust toolchain and rust-analyzer with rustup now?"
+		it.Missing = "cargo and rust-analyzer, which index Rust"
+		it.Download = "the stable Rust toolchain and the rust-analyzer component"
+		it.Size = "about 300 MB installed"
 	}
+	toolchain := []string{"rustup", "default", "stable"}
+	component := []string{"rustup", "component", "add", "rust-analyzer"}
+	switch {
+	case env.has("rustup"):
+		if cargoMissing {
+			it.Commands = append(it.Commands, toolchain)
+		}
+		it.Commands = append(it.Commands, component)
+	case env.brew():
+		it.Source = "Homebrew, then the Rust project through rustup"
+		it.Commands = [][]string{{"brew", "install", "rustup"}, toolchain, component}
+		// Homebrew keeps rustup out of the default PATH (the formula is
+		// keg-only), so the commands that follow it need its directory.
+		if brewPath, err := env.LookPath("brew"); err == nil {
+			it.PathAdd = filepath.Join(filepath.Dir(filepath.Dir(brewPath)), "opt", "rustup", "bin")
+		}
+	}
+	if len(it.Commands) > 0 {
+		it.Manual = joinArgv(it.Commands)
+		return it
+	}
+	it.Source = "https://rustup.rs"
+	it.Manual = "install Rust from https://rustup.rs, then run: rustup component add rust-analyzer"
 	return it
 }
 
@@ -581,3 +662,47 @@ func GradedLanguages(plan Plan) []string {
 	sort.Strings(out)
 	return out
 }
+
+func hasGoModDependencies(modFile string) bool {
+	raw, ok := readLimited(modFile, maxCargoManifest)
+	if !ok {
+		return false
+	}
+	return bytes.Contains(raw, []byte("require"))
+}
+
+func goModDownloadItem(repoRoot string, projectDirs []string) SetupItem {
+	var dirs []string
+	for _, pd := range projectDirs {
+		dirs = append(dirs, filepath.Join(repoRoot, filepath.FromSlash(pd)))
+	}
+	firstDir := repoRoot
+	if len(dirs) > 0 {
+		firstDir = dirs[0]
+	}
+	question := "Run `go mod download` to fetch module dependencies now?"
+	if len(dirs) > 1 {
+		question = fmt.Sprintf("Run `go mod download` across %d Go modules to fetch dependencies now?", len(dirs))
+	}
+	key := "fetch:go-mod-download"
+	if len(projectDirs) == 1 {
+		key += ":" + projectDirs[0]
+	}
+	return SetupItem{
+		Key:        key,
+		Kind:       SetupFetch,
+		Language:   "Go",
+		Question:   question,
+		Missing:    "Go module dependencies (empty or incomplete module cache)",
+		Download:   "dependencies declared in go.mod",
+		Source:     "Go module proxy (proxy.golang.org), checked against go.sum",
+		Size:       "depends on declared modules",
+		Commands:   [][]string{{"go", "mod", "download"}},
+		Dir:        firstDir,
+		Dirs:       dirs,
+		Manual:     "go mod download",
+		Notes:      []string{"Fetches module dependencies without running repository code, so go/types can check packages with full fidelity instead of stubbed imports."},
+		DefaultYes: true,
+	}
+}
+

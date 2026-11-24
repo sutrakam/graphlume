@@ -215,3 +215,74 @@ func repeat(s string, n int) string {
 	}
 	return string(b)
 }
+
+// TestTwoRoutersOfOneFileKeepTheirRoutes. Two routers of one file may each
+// declare "GET /" and be mounted under different prefixes. They were one
+// endpoint, by FQN, so the second router's route was dropped.
+func TestTwoRoutersOfOneFileKeepTheirRoutes(t *testing.T) {
+	src := `kinds = APIRouter()
+sub_kinds = APIRouter()
+
+@kinds.get("/")
+async def list_kinds():
+    return []
+
+@sub_kinds.get("/")
+async def list_sub_kinds():
+    return []
+
+@sub_kinds.get("/")
+async def shadowed():
+    return []
+`
+	res := File("svc/taxonomy.py", []byte(src), nil)
+	var fqns []string
+	for _, s := range res.Symbols {
+		if s.Kind == model.KindEndpoint {
+			fqns = append(fqns, s.FQN)
+			if s.Name != "GET /" {
+				t.Errorf("name %q, want the plain signature", s.Name)
+			}
+		}
+	}
+	want := []string{"svc/taxonomy.py#GET /", "svc/taxonomy.py#GET / [sub_kinds]"}
+	if len(fqns) != 2 || fqns[0] != want[0] || fqns[1] != want[1] {
+		t.Errorf("endpoints %v, want %v (the same route twice on one router is one)", fqns, want)
+	}
+	for _, f := range fqns {
+		if sig, ok := EndpointSignature(f, "svc/taxonomy.py"); !ok || sig != "GET /" {
+			t.Errorf("EndpointSignature(%q) = %q, %v", f, sig, ok)
+		}
+	}
+}
+
+// TestTwoFactoriesOfOneFileKeepTheirRoutes. Two factories of one module may
+// each build a local `router` and declare the same route on it: the routers
+// share a variable name, not an identity.
+func TestTwoFactoriesOfOneFileKeepTheirRoutes(t *testing.T) {
+	src := `def build_read_router():
+    router = APIRouter()
+    @router.get("/queue")
+    async def read_all():
+        return []
+    return router
+
+
+def build_queue_router(prefix=""):
+    router = APIRouter(prefix=prefix)
+    @router.get("/queue")
+    async def read_one():
+        return []
+    return router
+`
+	res := File("svc/queues.py", []byte(src), nil)
+	n := 0
+	for _, s := range res.Symbols {
+		if s.Kind == model.KindEndpoint && s.Name == "GET /queue" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("GET /queue endpoints = %d, want one per factory", n)
+	}
+}

@@ -73,6 +73,9 @@ type Component struct {
 	Manifest string `json:"manifest"`
 	Line     int    `json:"line"`
 	PURL     string `json:"purl,omitempty"`
+	// License is the licence found for it on this machine, when the caller
+	// looked one up; nil leaves the SBOM component without one.
+	License *ComponentLicense `json:"license,omitempty"`
 }
 
 // FileReader returns the bytes of a repository-relative, slash-separated path.

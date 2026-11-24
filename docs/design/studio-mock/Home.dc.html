@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Overview</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" style="height:960px">
+  <dc-import name="Rail" active="home" hint-size="232px,960px"></dc-import>
+  <div class="main">
+    <dc-import name="TopBar" trail="Overview" hint-size="100%,56px"></dc-import>
+    <main class="page">
+
+      <div class="r jb ae">
+        <div class="c g4">
+          <h1 class="h1">Overview</h1>
+          <p class="sub">Everything here describes your latest index of <span class="mono">payments-platform</span> on <span class="mono">main</span>.</p>
+        </div>
+        <div class="r g8">
+          <a class="btn" href="Pack.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5L12 12l8-4.5M12 12v9"/></svg>Build a context pack</a>
+          <a class="btn pri" href="Palette.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Ask about the code</a>
+        </div>
+      </div>
+
+      <div class="grid" style="grid-template-columns:1fr 1fr 1fr;gap:16px">
+        <section class="card kpi" style="gap:12px">
+          <div class="r ac jb"><span class="lbl">Index</span><span class="chip ok"><span class="dot ok"></span>Up to date</span></div>
+          <div class="c"><span class="big">12,481</span><span class="sub">symbols across 1,904 files, refreshed 2 minutes ago.</span></div>
+          <div class="divider"></div>
+          <div class="c g6">
+            <div class="r ac jb"><span class="ink2">Go</span><span class="cf ex"><i></i>Compiler-checked</span></div>
+            <div class="r ac jb"><span class="ink2">TypeScript</span><span class="cf ex"><i></i>Compiler-checked</span></div>
+            <div class="r ac jb"><span class="ink2">SQL</span><span class="cf hi"><i></i>Parsed</span></div>
+          </div>
+        </section>
+
+        <section class="card kpi" style="gap:12px">
+          <div class="r ac jb"><span class="lbl">How sure are the answers?</span></div>
+          <div class="c"><span class="big">71%</span><span class="sub">of links between code were proved by a compiler.</span></div>
+          <div class="bar l" role="img" aria-label="71 percent exact, 18 percent high, 8 percent medium, 3 percent low"><i style="width:71%;background:var(--ex)"></i><i style="width:18%;background:var(--hi)"></i><i style="width:8%;background:#D9890B"></i><i style="width:3%;background:var(--line-3)"></i></div>
+          <div class="r g12 w sm ink2">
+            <span class="r ac g6"><span class="cf ex" style="padding:0 5px"><i></i></span>Exact 71%</span>
+            <span class="r ac g6"><span class="cf hi" style="padding:0 5px"><i></i></span>High 18%</span>
+            <span class="r ac g6"><span class="cf me" style="padding:0 5px"><i></i></span>Medium 8%</span>
+            <span class="r ac g6"><span class="cf lo" style="padding:0 5px"><i></i></span>Low 3%</span>
+          </div>
+        </section>
+
+        <section class="card kpi" style="gap:12px">
+          <div class="r ac jb"><span class="lbl">Needs you</span></div>
+          <div class="c"><span class="big">5</span><span class="sub">things worth a look today, most urgent first.</span></div>
+          <div class="divider"></div>
+          <div class="r g16">
+            <div class="c"><span class="med" style="color:var(--crit)">2</span><span class="sub sm">Failing rules</span></div>
+            <div class="c"><span class="med" style="color:var(--me)">2</span><span class="sub sm">Risky changes</span></div>
+            <div class="c"><span class="med">1</span><span class="sub sm">Ownership gap</span></div>
+          </div>
+        </section>
+      </div>
+
+      <div class="r g16 st fill">
+        <div class="c g16 f1">
+        <section class="card c" aria-labelledby="att">
+          <div class="card-h"><h2 class="h2" id="att">Needs attention</h2><span class="sub sm">Newest index · click any row to dig in</span></div>
+          <a class="row-i" href="Policy.dc.html" style="text-decoration:none;color:inherit"><span class="ico-b crit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.3 8-8 9-4.7-1-8-4.5-8-9V6z"/><path d="M12 9v4M12 16h.01"/></svg></span><div class="c f1"><span class="b">Handlers reach into the database directly</span><span class="sub sm">Rule “Layering” has 3 violations in checkout-api.</span></div><span class="lnk">See violations</span></a>
+          <a class="row-i" href="Supply.dc.html" style="text-decoration:none;color:inherit"><span class="ico-b crit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg></span><div class="c f1"><span class="b">One critical advisory is reachable from 3 routes</span><span class="sub sm">A library you use is vulnerable, and real requests can get to it.</span></div><span class="lnk">Open advisory</span></a>
+          <a class="row-i" href="Review.dc.html" style="text-decoration:none;color:inherit"><span class="ico-b warn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M6 8.2v7.6M18 15.8V10a3 3 0 0 0-3-3h-3"/></svg></span><div class="c f1"><span class="b">PR #482 changes code that 52 other functions depend on</span><span class="sub sm">Risk is high. 61% of the affected code has a test.</span></div><span class="lnk">Review impact</span></a>
+          <a class="row-i" href="Estate.dc.html" style="text-decoration:none;color:inherit"><span class="ico-b warn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="6" rx="1.5"/><rect x="14" y="4" width="7" height="6" rx="1.5"/><rect x="8.5" y="15" width="7" height="6" rx="1.5"/><path d="M6.5 10v2.5h11V10M12 12.5V15"/></svg></span><div class="c f1"><span class="b">billing-web calls a route that no longer exists</span><span class="sub sm">It sends PUT, but checkout-api only answers POST.</span></div><span class="lnk">View contract</span></a>
+          <a class="row-i" href="Ownership.dc.html" style="text-decoration:none;color:inherit"><span class="ico-b"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/></svg></span><div class="c f1"><span class="b">The ledger module has one active maintainer</span><span class="sub sm">If they are away, nobody else has changed it in 12 months.</span></div><span class="lnk">See who knows it</span></a>
+        </section>
+        <section class="card c f1">
+          <div class="card-h"><div class="r ac g8"><h2 class="h2">Where changes are happening</h2><span class="bk part">Partial</span></div><a class="lnk sm" href="Structure.dc.html">Open folders &amp; modules</a></div>
+          <a class="row-i" href="Structure.dc.html" style="text-decoration:none;color:inherit"><svg class="ic" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="mono f1">services/checkout-api</span><div class="bar" style="width:160px"><i style="width:76%"></i></div><span class="tnum" style="width:72px;text-align:right">38 files</span><span class="chip warn" style="width:64px;justify-content:center">Medium</span></a>
+          <a class="row-i" href="Structure.dc.html" style="text-decoration:none;color:inherit"><svg class="ic" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="mono f1">apps/billing-web</span><div class="bar" style="width:160px"><i style="width:42%"></i></div><span class="tnum" style="width:72px;text-align:right">21 files</span><span class="chip" style="width:64px;justify-content:center">Low</span></a>
+          <a class="row-i" href="Structure.dc.html" style="text-decoration:none;color:inherit"><svg class="ic" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="mono f1">services/ledger</span><div class="bar" style="width:160px"><i style="width:24%"></i></div><span class="tnum" style="width:72px;text-align:right">12 files</span><span class="chip crit" style="width:64px;justify-content:center">High</span></a>
+          <a class="row-i" href="Structure.dc.html" style="text-decoration:none;color:inherit"><svg class="ic" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="mono f1">libs/payments-core</span><div class="bar" style="width:160px"><i style="width:18%"></i></div><span class="tnum" style="width:72px;text-align:right">9 files</span><span class="chip" style="width:64px;justify-content:center">Low</span></a>
+        </section>
+        </div>
+
+        <div class="c g16" style="width:420px;flex:none">
+          <section class="card c">
+            <div class="card-h"><h2 class="h2">Pick up where you left off</h2></div>
+            <a class="row-i" href="Symbol.dc.html" style="text-decoration:none;color:inherit"><span class="kind">fn</span><div class="c f1"><span class="b mono">PaymentService.Capture</span><span class="sub sm">Symbol · 12 minutes ago</span></div></a>
+            <a class="row-i" href="Review.dc.html" style="text-decoration:none;color:inherit"><span class="kind r">PR</span><div class="c f1"><span class="b">#482 Make capture idempotent</span><span class="sub sm">Pull request · 1 hour ago</span></div></a>
+            <a class="row-i" href="Pack.dc.html" style="text-decoration:none;color:inherit"><span class="kind t">pk</span><div class="c f1"><span class="b">Webhook retry fix</span><span class="sub sm">Context pack · yesterday</span></div></a>
+          </section>
+          <section class="card pad c g12">
+            <div class="r ac jb"><h2 class="h2">Saved views</h2><span class="bk">New backend</span></div>
+            <div class="r g8 w">
+              <a class="chip line" href="Graph.dc.html" style="text-decoration:none">Checkout flow</a>
+              <a class="chip line" href="Graph.dc.html" style="text-decoration:none">Tables that move money</a>
+              <a class="chip line" href="Graph.dc.html" style="text-decoration:none">Impact of last release</a>
+            </div>
+          </section>
+          <section class="card c f1">
+            <div class="card-h"><h2 class="h2">Since you last looked</h2><span class="bk">New backend</span></div>
+            <div class="row-i"><span class="dot ok"></span><span class="f1">Index refreshed after 14 file changes</span><span class="sub sm nw">2 min</span></div>
+            <div class="row-i"><span class="dot warn"></span><span class="f1">Rule “Layering” started failing</span><span class="sub sm nw">1 h</span></div>
+            <div class="row-i"><span class="dot acc"></span><span class="f1">PR #482 opened by A. Rao</span><span class="sub sm nw">3 h</span></div>
+            <div class="row-i"><span class="dot"></span><span class="f1">risk-engine re-indexed</span><span class="sub sm nw">2 h</span></div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

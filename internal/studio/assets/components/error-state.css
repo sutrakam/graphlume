@@ -1,0 +1,8 @@
+/* Error state: what failed, collapsed detail, Retry. */
+.err { display: flex; flex-direction: column; gap: var(--s3); align-items: flex-start; }
+.err .banner { align-self: stretch; }
+.err .err-detail { width: 100%; font-size: var(--fs-12); line-height: var(--lh-16); color: var(--ink-2); }
+.err .err-detail summary { cursor: pointer; }
+.err .err-detail pre { margin: var(--s2) 0 0; padding: var(--s3); background: var(--sunk); border-radius: var(--rad-md); font: var(--fs-12)/var(--lh-16) var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.err .err-body { display: flex; flex-direction: column; gap: var(--s1); }
+.err .err-title, .err .err-text { display: block; }

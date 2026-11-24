@@ -1,0 +1,7 @@
+/* Kind badge: fn, rt, T, db, ev, Go, TS and friends. */
+.kind { font: 600 var(--fs-10) var(--mono); height: 20px; min-width: 20px; padding: 0 var(--s1); border-radius: var(--rad-xs); display: inline-flex; align-items: center; justify-content: center; background: var(--acc-bg); color: var(--acc-2); flex: none; }
+.kind.k-t { background: var(--ex-bg); color: var(--ex); }
+.kind.k-r { background: var(--me-bg); color: var(--me); }
+.kind.k-f { background: var(--lo-bg); color: var(--lo); }
+.kind.k-e { background: var(--new-bg); color: var(--new); }
+.kind.k-d { background: var(--kind-d-bg); color: var(--kind-d-ink); }

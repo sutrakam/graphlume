@@ -103,7 +103,7 @@ func TestListKnowledgeRisksRanksTheMostConcentratedFirst(t *testing.T) {
 	flat := strings.Join(strings.Fields(text), " ")
 	for _, want := range []string{
 		"2 of 2 measured directory(ies) listed",
-		"from the last 17 commit(s) by 3 author name(s)",
+		"from 17 commit(s) in the last 12 month(s) by 3 author name(s)",
 		"Bus factor of 1: 1 of the 2 measured",
 		"1 more had fewer than 5 commits and were not measured",
 		"bus factor 1: 10 commit(s) by 2 name(s); Robin Vega 80% (last change here 2023-11-21, idle 43d), Sam Okafor 20%",
@@ -156,8 +156,40 @@ func TestListKnowledgeRisksHonoursItsArguments(t *testing.T) {
 
 	one := resultText(callTool(t, fs.sess, "busfactor", map[string]any{"limit": 1}))
 	if strings.Count(one, "- directory ") != 1 || !strings.Contains(one, "1 of 2 measured") ||
-		!strings.Contains(strings.Join(strings.Fields(one), " "), "1 more measured directory(ies) are not listed") {
-		t.Errorf("limit 1 should list one row and say one was cut:\n%s", one)
+		!strings.Contains(strings.Join(strings.Fields(one), " "), "Pass offset=1 to read on") {
+		t.Errorf("limit 1 should list one row and say how to read on:\n%s", one)
+	}
+
+	// Paging: the measured list is not capped at the server's item limit; the
+	// next page is read with offset, and the total is counted.
+	res := callTool(t, fs.sess, "busfactor", map[string]any{"limit": 1, "offset": 1})
+	second := resultText(res)
+	if strings.Count(second, "- directory ") != 1 || strings.Contains(second, "Pass offset=") {
+		t.Errorf("offset 1 should list the second and last row:\n%s", second)
+	}
+	if strings.Contains(second, firstDirectory(one)) {
+		t.Errorf("the second page repeats the first row:\n%s", second)
+	}
+	var page struct {
+		Page *struct {
+			Offset, Total, Returned, NextOffset int
+		} `json:"page"`
+		History *struct {
+			Months  int  `json:"months"`
+			Covered bool `json:"covered"`
+			Commits int  `json:"commits"`
+		} `json:"history_window"`
+	}
+	raw, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(raw, &page); err != nil || page.Page == nil || page.Page.Total != 2 || page.Page.Offset != 1 {
+		t.Errorf("page = %+v (%v), want offset 1 of 2", page.Page, err)
+	}
+	// The window is a period, stated in the answer for a screen to show.
+	if page.History == nil || page.History.Months != 12 || !page.History.Covered || page.History.Commits == 0 {
+		t.Errorf("history_window = %+v, want 12 months, covered", page.History)
+	}
+	if !strings.Contains(one, "in the last 12 month(s)") {
+		t.Errorf("the summary does not name the period:\n%s", one)
 	}
 
 	narrowed := resultText(callTool(t, fs.sess, "busfactor", map[string]any{"path": "web/"}))
@@ -220,4 +252,14 @@ func TestListKnowledgeRisksBoundsLongNames(t *testing.T) {
 	if strings.Contains(text, strings.TrimSpace(long)) {
 		t.Errorf("the name was not bounded:\n%s", text)
 	}
+}
+
+// firstDirectory is the path of the first "- directory" row of an answer.
+func firstDirectory(text string) string {
+	for _, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(l, "- directory ") {
+			return l
+		}
+	}
+	return "\x00"
 }

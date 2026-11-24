@@ -911,6 +911,20 @@ func TestEveryAgentToolHasACommand(t *testing.T) {
 		"explore":         "explore",
 		"patch":           "diff",
 		"estate":          "system",
+		// structure has no command of its own: it is reached as
+		// `graphlume tool call structure`, and `tool` is a command.
+		"structure": "tool",
+		// The report tools run the command of the same name.
+		"policy":   "policy",
+		"arch":     "arch",
+		"adr":      "arch",
+		"deps":     "deps",
+		"licenses": "licenses",
+		"vulns":    "vulns",
+		"sbom":     "sbom",
+		"tour":     "tour",
+		"lessons":  "lesson",
+		"events":   "events",
 	}
 	root := NewRoot()
 	commands := map[string]bool{}

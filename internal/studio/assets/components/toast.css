@@ -1,0 +1,9 @@
+/* Toast: bottom right, polite live region. */
+.toasts { position: fixed; right: var(--s5); bottom: var(--s5); display: flex; flex-direction: column; gap: var(--s2); z-index: 200; max-width: 360px; }
+.toast { display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--rad-lg); background: var(--ink); color: var(--white); box-shadow: var(--sh-float); font-size: var(--fs-13); line-height: var(--lh-20); }
+.toast .toast-msg { flex: 1; min-width: 0; }
+.toast .toast-x { border: 0; background: transparent; color: var(--rail-ink-2); cursor: pointer; padding: 0; display: inline-flex; width: 20px; height: 20px; align-items: center; justify-content: center; border-radius: var(--rad-xs); }
+.toast .toast-x:hover { color: var(--white); }
+.toast.ok { box-shadow: inset 3px 0 0 var(--dot-ok), var(--sh-float); }
+.toast.crit { box-shadow: inset 3px 0 0 var(--dot-crit), var(--sh-float); }
+.toast.warn { box-shadow: inset 3px 0 0 var(--dot-warn), var(--sh-float); }

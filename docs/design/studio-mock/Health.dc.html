@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Health</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" style="height:960px">
+  <dc-import name="Rail" active="health" hint-size="232px,960px"></dc-import>
+  <div class="main">
+    <dc-import name="TopBar" trail="Overview|Health" hint-size="100%,56px"></dc-import>
+    <main class="page">
+
+      <div class="head">
+        <div class="c"><h1 class="h1">Health</h1><p class="sub">Is the index trustworthy, where is the code risky, and what is no longer used.</p></div>
+        <div class="r g8"><a class="btn" href="Health.dc.html">Run checks again</a></div>
+      </div>
+
+      <div class="grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+        <div class="card kpi"><span class="lbl">Index</span><span class="med" style="color:var(--ex)">Trustworthy</span><span class="sub sm">5 of 5 checks pass</span></div>
+        <div class="card kpi"><span class="lbl">Blind spots</span><span class="med" style="color:var(--me)">3</span><span class="sub sm">Places we can’t see into</span></div>
+        <div class="card kpi"><span class="lbl">Possibly unused</span><span class="med">41</span><span class="sub sm">Functions nothing calls</span></div>
+        <div class="card kpi"><span class="lbl">Hot files</span><span class="med">5</span><span class="sub sm">Changed often, and large</span></div>
+      </div>
+
+      <div class="grid fill" style="grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr">
+        <section class="card c" style="min-height:0">
+          <div class="card-h"><h2 class="h2">Doctor: can you trust the index?</h2></div>
+          <div class="row-i tight"><span class="dot ok"></span><span class="f1">Index matches the files on disk</span><span class="sub sm">Checked just now</span></div>
+          <div class="row-i tight"><span class="dot ok"></span><span class="f1">Compiler tools installed and current</span><span class="sub sm">Go, TypeScript</span></div>
+          <div class="row-i tight"><span class="dot ok"></span><span class="f1">No files failed to parse</span><span class="sub sm">1,904 of 1,904</span></div>
+          <div class="row-i tight"><span class="dot ok"></span><span class="f1">Live updates are running</span><span class="sub sm">Watching 1,904 files</span></div>
+          <div class="row-i tight"><span class="dot ok"></span><span class="f1">Database is healthy</span><span class="sub sm">212 MB</span></div>
+        </section>
+
+        <section class="card c" style="min-height:0">
+          <div class="card-h"><h2 class="h2">Hot files</h2><span class="sub sm">Changed often, and large</span></div>
+          <table class="tbl dense"><thead><tr><th>File</th><th>Changes</th><th>Usually changes with</th></tr></thead><tbody>
+            <tr><td class="mono sm"><a class="lnk" href="Symbol.dc.html">payments/service.go</a></td><td class="tnum">48</td><td class="mono sm ink2">service_test.go</td></tr>
+            <tr><td class="mono sm"><a class="lnk" href="Symbol.dc.html">api/capture.go</a></td><td class="tnum">31</td><td class="mono sm ink2">routes.go</td></tr>
+            <tr><td class="mono sm"><a class="lnk" href="Symbol.dc.html">ledger/post.go</a></td><td class="tnum">24</td><td class="mono sm ink2">store/ledger.go</td></tr>
+            <tr><td class="mono sm"><a class="lnk" href="Symbol.dc.html">worker/retry.go</a></td><td class="tnum">19</td><td class="mono sm ink2">idempotency/check.go</td></tr>
+          </tbody></table>
+        </section>
+
+        <section class="card c" style="min-height:0">
+          <div class="card-h"><h2 class="h2">Blind spots</h2><span class="sub sm">Where answers may be incomplete</span></div>
+          <div class="row-i"><span class="ico-b warn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg></span><div class="c f1"><span class="b">Calls made by name at run time</span><span class="sub sm">plugin/loader.go · reflection</span></div><span class="chip warn">1 call</span></div>
+          <div class="row-i"><span class="ico-b warn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg></span><div class="c f1"><span class="b">Routes mounted at run time</span><span class="sub sm">/admin/* · prefix not visible</span></div><span class="chip warn">1 group</span></div>
+          <div class="row-i"><span class="ico-b"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4M12 16h.01"/><circle cx="12" cy="12" r="9"/></svg></span><div class="c f1"><span class="b">Generated code is skipped</span><span class="sub sm">gen/ · 212 files</span></div><span class="chip">On purpose</span></div>
+        </section>
+
+        <section class="card c" style="min-height:0">
+          <div class="card-h"><div class="r ac g8"><h2 class="h2">Ask the index directly</h2><span class="bk part">Partial backend</span></div><span class="sub sm">Read-only</span></div>
+          <div class="pad c g12 f1">
+            <div class="code" style="padding:12px 0"><div class="cl"><span class="ln"></span><span><span class="kw">SELECT</span> name, kind, path <span class="kw">FROM</span> symbols</span></div><div class="cl"><span class="ln"></span><span><span class="kw">WHERE</span> name <span class="kw">LIKE</span> <span class="st-">'Capture%'</span> <span class="kw">LIMIT</span> 3;</span></div></div>
+            <div class="r ac jb"><span class="sub sm">3 rows · 4 ms</span><button class="btn pri sm" type="button">Run</button></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

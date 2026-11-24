@@ -111,6 +111,56 @@ func IsSensitivePath(path string) bool {
 	return false
 }
 
+// IsSecretBearingPath reports whether a file must never be OFFERED at all: not
+// listed in a context pack, not excerpted, not downloaded from the UI.
+//
+// It is wider than IsSensitivePath on purpose. IsSensitivePath decides whether
+// content is suppressed wholesale or pattern-matched, and it lets an
+// environment template (.env.example) through because its usual content is
+// dummy values. A context pack is a different question: what an agent should
+// be handed to read for a task. An environment file of any flavour holds the
+// deployment's settings and, in practice, real values copied into a template
+// often enough that "it is only an example" is not a safe assumption to ship.
+// So every member of the env family, every key or keystore, SSH identity and
+// credentials file is left out of what GraphLume offers, whatever its suffix.
+func IsSecretBearingPath(path string) bool {
+	if IsSensitivePath(path) {
+		return true
+	}
+	p := strings.ToLower(strings.ReplaceAll(path, `\`, "/"))
+	if p == "" {
+		return false
+	}
+	base := p
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		base = p[i+1:]
+	}
+	for _, ext := range []string{".pub", ".crt", ".cer", ".csr"} {
+		if strings.HasSuffix(base, ext) {
+			return false // public halves stay visible, as in IsSensitivePath
+		}
+	}
+	switch {
+	case base == ".env" || strings.HasPrefix(base, ".env.") || strings.HasPrefix(base, ".env-") ||
+		strings.HasPrefix(base, ".env_") || strings.HasSuffix(base, ".env") || strings.Contains(base, ".env."):
+		return true // .env.example, .env.production.template, app.env.sample
+	case strings.HasPrefix(base, "id_rsa"), strings.HasPrefix(base, "id_dsa"),
+		strings.HasPrefix(base, "id_ecdsa"), strings.HasPrefix(base, "id_ed25519"):
+		return true
+	case strings.HasPrefix(base, "credentials."), strings.HasPrefix(base, "secrets."),
+		strings.HasPrefix(base, "service-account") && strings.HasSuffix(base, ".json"):
+		return true
+	}
+	for _, ext := range sensitiveExts {
+		// key.pem.example, server.key.sample: a key someone called an example
+		// is still a key (see isEnvExample).
+		if strings.Contains(base, ext+".") {
+			return true
+		}
+	}
+	return false
+}
+
 func isEnvExample(base string) bool {
 	for _, s := range envExampleSuffixes {
 		if strings.HasSuffix(base, s) {

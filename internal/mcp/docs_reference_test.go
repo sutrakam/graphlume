@@ -46,9 +46,10 @@ func TestToolReferenceMatchesTheServer(t *testing.T) {
 		{id: config.MCPFull, label: "full"},
 	}
 	for _, p := range profiles {
-		// With an estate configured, so the page documents every tool a
-		// profile can expose, estate included.
-		fs := newFullServer(t, seedChain, withProfile(p.id), withEstate(newFakeEstate()))
+		// With an estate and a report runner configured, so the page
+		// documents every tool a profile can expose, estate and the report
+		// tools included.
+		fs := newFullServer(t, seedChain, withProfile(p.id), withEstate(newFakeEstate()), withReports(&fakeReports{}))
 		res, err := fs.sess.ListTools(context.Background(), nil)
 		if err != nil {
 			t.Fatalf("list tools on %s: %v", p.label, err)

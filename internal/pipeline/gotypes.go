@@ -2,7 +2,10 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -74,6 +77,17 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 		return out
 	}
 	out.Ran = true
+	dir := filepath.Join(opts.Root, filepath.FromSlash(CompilerIndexDir))
+	if err := os.MkdirAll(dir, 0o750); err == nil {
+		data, _ := json.Marshal(map[string]any{
+			"stubbed_imports":     res.Stats.MissingCount,
+			"packages_with_stubs": res.Stats.WithStubs,
+			"packages":            res.Stats.Packages,
+			"files_checked":       res.Stats.FilesChecked,
+			"missing_imports":     res.Stats.MissingImports,
+		})
+		_ = os.WriteFile(filepath.Join(dir, "gotypes.json"), data, 0o600)
+	}
 	imp := scipimport.NewImporter(reg, runID, scip.Options{RepoRoot: opts.Root})
 	facts := res.CallSites()
 	sites := make([]scipimport.CallSite, len(facts))

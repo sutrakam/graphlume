@@ -44,6 +44,17 @@ var validToolNames = map[string]bool{
 	"communities":     true,
 	"graph":           true,
 	"estate":          true,
+	"structure":       true,
+	"policy":          true,
+	"arch":            true,
+	"deps":            true,
+	"licenses":        true,
+	"vulns":           true,
+	"sbom":            true,
+	"tour":            true,
+	"adr":             true,
+	"lessons":         true,
+	"events":          true,
 	"graphlume":       true,
 }
 

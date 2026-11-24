@@ -132,15 +132,20 @@ type EdgeFilter struct {
 // withinSQL is the predicate for EdgeFilter.Within on the edges alias e, and
 // its arguments; empty when no path was given.
 func withinSQL(within string) (string, []any) {
+	return withinColumnSQL("e.evidence_file", within)
+}
+
+// withinColumnSQL is the EdgeFilter.Within predicate on any path column.
+func withinColumnSQL(col, within string) (string, []any) {
 	w := strings.TrimPrefix(strings.TrimSpace(within), "./")
 	if w == "" {
 		return "", nil
 	}
 	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(w)
 	if strings.HasSuffix(w, "/") {
-		return ` AND e.evidence_file LIKE ? ESCAPE '\'`, []any{esc + "%"}
+		return ` AND ` + col + ` LIKE ? ESCAPE '\'`, []any{esc + "%"}
 	}
-	return ` AND (e.evidence_file = ? OR e.evidence_file LIKE ? ESCAPE '\')`, []any{w, esc + "/%"}
+	return ` AND (` + col + ` = ? OR ` + col + ` LIKE ? ESCAPE '\')`, []any{w, esc + "/%"}
 }
 
 // confidenceRankCase is a SQL CASE expression ranking a confidence column
@@ -292,6 +297,62 @@ func (r *Registry) IncomingEdgeCount(ctx context.Context, runID, symbolID int64,
 		return 0, fmt.Errorf("registry: count incoming edges for symbol %d: %w", symbolID, err)
 	}
 	return n, nil
+}
+
+// OutgoingEdgeCounts reports, for each symbol in ids, how many relationships
+// leave it and pass filter: one grouped read for many symbols, where
+// OutgoingEdges is one read per symbol. A symbol with none is absent from the
+// map. The count is of edge rows, so it is never below the number of rows
+// OutgoingEdges could return for that symbol.
+func (r *Registry) OutgoingEdgeCounts(ctx context.Context, runID int64, ids []int64, filter EdgeFilter) (map[int64]int, error) {
+	out := make(map[int64]int, len(ids))
+	const chunk = 500
+	for lo := 0; lo < len(ids); lo += chunk {
+		part := ids[lo:min(lo+chunk, len(ids))]
+		args := []any{runID}
+		marks := make([]string, len(part))
+		for i, id := range part {
+			marks[i] = "?"
+			args = append(args, id)
+		}
+		where := `e.index_run_id = ? AND e.src_id IN (` + strings.Join(marks, ",") + `)`
+		if len(filter.Kinds) > 0 {
+			placeholders := make([]string, len(filter.Kinds))
+			for i, k := range filter.Kinds {
+				placeholders[i] = "?"
+				args = append(args, k)
+			}
+			where += ` AND e.kind IN (` + strings.Join(placeholders, ",") + `)`
+		}
+		if rank := filter.MinConfidence.Rank(); rank > 0 {
+			where += ` AND ` + fmt.Sprintf(confidenceRankCase, "e.confidence") + ` >= ?`
+			args = append(args, rank)
+		}
+		if w, wargs := withinSQL(filter.Within); w != "" {
+			where += w
+			args = append(args, wargs...)
+		}
+		rows, err := r.db.QueryContext(ctx, `SELECT e.src_id, COUNT(*) FROM edges e WHERE `+where+` GROUP BY e.src_id`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("registry: count outgoing edges: %w", err)
+		}
+		for rows.Next() {
+			var id int64
+			var n int
+			if err := rows.Scan(&id, &n); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			out[id] = n
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // LanguageCounts reports indexed files per language, for project overview.

@@ -46,6 +46,7 @@ var indexerLanguage = map[string]Language{
 	"c": LangCPP, "cpp": LangCPP,
 	"rust":   LangRust,
 	"csharp": LangCSharp, "c_sharp": LangCSharp,
+	"ruby": LangRuby,
 }
 
 // Suggest lists, for each language with at least SuggestMinFiles files with
@@ -99,6 +100,11 @@ func Suggest(ctx context.Context, r Runner, cfg config.Config, langs []LanguageF
 			s.Command = "install " + pin.Binary + " yourself"
 		default:
 			s.Command, s.Pinned = "graphlume indexers install", true
+			if il == LangCSharp {
+				// The install alone proves nothing: the run is what needs the
+				// opt-in, and `indexers install` installs and runs.
+				s.Command = "graphlume indexers install --allow-repo-build"
+			}
 		}
 		out = append(out, s)
 	}
@@ -118,9 +124,11 @@ func addsFor(l Language) string {
 	case LangCPP:
 		return what + " for C and C++ (needs a compile_commands.json, and --allow-repo-build to run, since it executes the compilers that file names)"
 	case LangRust:
-		return what + " for Rust (needs --allow-repo-build to run, since cargo executes the repository's build scripts)"
+		return what + " for Rust (without --allow-repo-build it runs without the repository's build scripts and procedural macros, so code they generate stays graded)"
 	case LangCSharp:
-		return what + " for C# (.NET)"
+		return what + " for C# (.NET) (needs --allow-repo-build to run, since it loads the project through MSBuild and restores its packages)"
+	case LangRuby:
+		return what + " for Ruby"
 	}
 	return what
 }

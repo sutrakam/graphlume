@@ -21,6 +21,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
+
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
@@ -60,6 +62,13 @@ type RenameEdit struct {
 	// Why explains the binding, so a reviewer can judge a non-exact edit
 	// without opening the file first.
 	Why string `json:"why,omitempty"`
+
+	// Text is the source line as it stands, redacted and clipped, so a
+	// reviewer can see the identifier in place. Absent when the file could
+	// not be read or must never be shown (an environment or key file). It
+	// is evidence for the reader, not an edit: the line still has to be
+	// searched for the identifier.
+	Text string `json:"text,omitempty"`
 }
 
 // RenamePlan is the partitioned result.
@@ -82,7 +91,24 @@ type RenamePlan struct {
 
 	// Warning states the incompleteness in prose the model will actually read.
 	Warning string `json:"warning"`
+
+	// Definition is the line that declares the symbol, which changes with
+	// the rename, with its Text when it could be read.
+	Definition *RenameEdit `json:"definition,omitempty"`
+
+	// Skipped are references spelled like the old name that the index bound
+	// to ANOTHER definition of the same name. They are left alone because
+	// they are not references to this symbol, and listed so a reviewer can
+	// see that, rather than a count. Why names the definition each belongs
+	// to. First page only, and at most maxSkippedSites of them.
+	Skipped []RenameEdit `json:"skipped,omitempty"`
 }
+
+// maxSkippedSites bounds the skipped list; the count in the notes is exact.
+const maxSkippedSites = 100
+
+// maxSiteTextBytes clips a site's source line.
+const maxSiteTextBytes = 400
 
 const renameWarning = "This plan is NOT complete. GraphLume returns the references it resolved; " +
 	"references it could not bind are absent and are not reported as absent. " +
@@ -725,6 +751,14 @@ func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args 
 	}
 	resp := lookup.Resp
 
+	// A name the target's language cannot hold is refused before anything is
+	// planned: every binding may be proven and the edit still not compile.
+	if why := checkNewName(lookup.Target.Language, args.NewName); why != "" {
+		return failWith("invalid_argument",
+			"Choose a new_name that is a valid identifier in this language and is not a reserved word, then call rename again.",
+			"new_name is not a valid name here: %s", why)
+	}
+
 	edits := make([]RenameEdit, 0, len(lookup.Items))
 	for _, it := range lookup.Items {
 		edits = append(edits, RenameEdit{
@@ -736,6 +770,11 @@ func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args 
 	}
 
 	plan := partitionEdits(edits)
+	plan.Definition = &RenameEdit{Path: lookup.Target.FilePath, Line: lookup.Target.StartLine, Confidence: string(model.ConfidenceExact), Why: "the definition"}
+	if page.Offset == 0 {
+		plan.Skipped = s.skippedSites(ctx, lookup.RunID, lookup.Target)
+	}
+	s.fillSiteText(&plan)
 	resp.Summary = fmt.Sprintf(
 		"Rename %q (%s:%d) to %q: %d proven site(s) to change, %d to review by hand. Each entry is a file and a line; locate the identifier on it. The plan is not complete.",
 		args.Name, lookup.Target.FilePath, lookup.Target.StartLine, args.NewName, len(plan.Apply), len(plan.Review))
@@ -754,4 +793,77 @@ func sourceName(e registry.EdgeHit) string {
 		return e.SrcQualified
 	}
 	return e.SrcName
+}
+
+// skippedSites lists the references bound to the OTHER definitions that share
+// target's name: the ones a rename of target leaves alone. Best effort: a
+// failed read lists nothing, and the exact count stays in the binding note.
+func (s *Server) skippedSites(ctx context.Context, runID int64, target registry.SymbolCandidate) []RenameEdit {
+	others, _, err := s.deps.Registry.SymbolCandidates(ctx, runID, target.Name, maxSelectRows)
+	if err != nil {
+		return nil
+	}
+	var out []RenameEdit
+	for _, o := range others {
+		if o.ID == target.ID || len(out) >= maxSkippedSites {
+			continue
+		}
+		hits, _, err := s.deps.Registry.EdgePage(ctx, runID, o.ID, true, maxSkippedSites-len(out), 0, registry.EdgeFilter{})
+		if err != nil {
+			continue
+		}
+		for _, e := range hits {
+			out = append(out, RenameEdit{
+				Path: e.EvidenceFile, Line: e.EvidenceLine, Confidence: e.Confidence,
+				Why: fmt.Sprintf("bound to the other %s %s at %s:%d", o.Kind, o.Name, o.FilePath, o.StartLine),
+			})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return out[i].Line < out[j].Line
+	})
+	return out
+}
+
+// fillSiteText sets the source line of every site in the plan, reading each
+// file once. Lines are redacted and clipped; an environment, key or
+// credential file is never read.
+func (s *Server) fillSiteText(p *RenamePlan) {
+	root := s.deps.Config.RepoRoot
+	if root == "" {
+		return
+	}
+	files := map[string][]string{}
+	read := func(path string) []string {
+		if lines, ok := files[path]; ok {
+			return lines
+		}
+		var lines []string
+		if path != "" && !security.IsSecretBearingPath(path) {
+			if src, _, err := security.ReadFileContained(root, path); err == nil {
+				lines = strings.Split(string(src), "\n")
+			}
+		}
+		files[path] = lines
+		return lines
+	}
+	fill := func(e *RenameEdit) {
+		lines := read(e.Path)
+		if e.Line < 1 || e.Line > len(lines) {
+			return
+		}
+		text, _ := security.Redact(strings.TrimRight(lines[e.Line-1], "\r"))
+		e.Text = clip(text, maxSiteTextBytes)
+	}
+	for _, list := range [][]RenameEdit{p.Apply, p.Review, p.Skipped} {
+		for i := range list {
+			fill(&list[i])
+		}
+	}
+	if p.Definition != nil {
+		fill(p.Definition)
+	}
 }

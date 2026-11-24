@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Selftest bad page</title>
+<link rel="stylesheet" href="selftest.css">
+<link rel="stylesheet" href="bad.css">
+</head>
+<body class="bad">
+<main class="page">
+  <h1 class="h1">Bad spacing</h1>
+  <div class="grid three start">
+    <section class="card kpi"><span>Short</span></section>
+    <section class="card kpi long"><span>Taller card in the same row</span></section>
+    <section class="card kpi"><span>Short</span></section>
+  </div>
+  <section class="card">
+    <div class="card-h tall"><h2 class="h2">Tall header</h2><a class="btn big" href="#">Tall button</a></div>
+    <div class="row-i tall"><span>Row of 56</span></div>
+    <table class="tbl"><caption class="sr-only cap">Names</caption><thead><tr><th>Name</th></tr></thead><tbody><tr><td class="odd">Odd cell padding</td></tr></tbody></table>
+    <div class="clip">This text is far too long for its box and is cut without an ellipsis</div>
+    <div class="offtoken">Off-token colours</div>
+    <div style="margin:7px">Inline style in markup</div>
+    <span class="sr-only skewed">Hidden helper</span>
+    <details class="closed"><summary>Closed</summary><div class="inner closed-inner">Hidden content</div></details>
+    <details class="open" open><summary>Open</summary><div class="inner open-inner">Open content</div></details>
+  </section>
+  <section class="card narrow"><div class="wide"></div></section>
+  <div class="tabs"><a class="tall" href="#" aria-selected="true">Tall tab</a></div>
+  <div class="tall-content">Content that runs past the hidden page height</div>
+</main>
+</body>
+</html>

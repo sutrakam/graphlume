@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dependencies and security</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" style="height:960px">
+  <dc-import name="Rail" active="supply" hint-size="232px,960px"></dc-import>
+  <div class="main">
+    <dc-import name="TopBar" trail="Overview|Dependencies|golang.org/x/net" hint-size="100%,56px"></dc-import>
+    <main class="page">
+
+      <div class="r jb ae">
+        <div class="c g4"><h1 class="h1">Dependencies and security</h1><p class="sub">What your code is built on, and which known problems your real code paths can actually reach.</p></div>
+        <div class="r g8"><button class="btn" type="button">Export SBOM</button><button class="btn" type="button">Licence report</button></div>
+      </div>
+
+      <div class="tabs"><a class="on" href="Supply.dc.html">Security advisories<span class="n">14</span></a><a href="Supply.dc.html">All dependencies<span class="n">753</span></a><a href="Supply.dc.html">Licences<span class="n">2 issues</span></a></div>
+
+      <div class="grid" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:16px">
+        <div class="card kpi"><span class="med" style="color:var(--crit)">1</span><span class="sub sm">Critical, and reachable from your routes</span></div>
+        <div class="card kpi"><span class="med" style="color:var(--me)">4</span><span class="sub sm">High severity</span></div>
+        <div class="card kpi"><span class="med">9</span><span class="sub sm">Medium or lower</span></div>
+        <div class="card kpi"><span class="med" style="color:var(--ex)">10</span><span class="sub sm">Present but never reached by your code</span></div>
+      </div>
+
+      <div class="r g16 st fill">
+        <section class="card f1 c" style="min-width:0">
+          <div class="card-h"><h2 class="h2">Advisories, most urgent first</h2><button class="btn sm" type="button">Show: reachable first<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
+          <table class="tbl"><thead><tr><th>Package</th><th>Severity</th><th>Is it reached?<span class="bk part" style="margin-left:8px">Partial</span></th><th>Fixed in</th></tr></thead><tbody>
+            <tr class="sel"><td><span class="c"><span class="mono b">golang.org/x/net</span><span class="sub sm">v0.17.0 · HTTP/2 request handling</span></span></td><td><span class="chip crit">Critical</span></td><td><span class="chip crit">Yes · 3 routes</span></td><td class="mono sm">v0.23.0</td></tr>
+            <tr><td><span class="c"><span class="mono b">jsonwebtoken</span><span class="sub sm">v8.5.1 · billing-web</span></span></td><td><span class="chip warn">High</span></td><td><span class="chip warn">Yes · 1 route</span></td><td class="mono sm">v9.0.0</td></tr>
+            <tr><td><span class="c"><span class="mono b">gopkg.in/yaml.v2</span><span class="sub sm">v2.2.8 · config loading</span></span></td><td><span class="chip warn">High</span></td><td><span class="chip">At startup only</span></td><td class="mono sm">v2.4.0</td></tr>
+            <tr><td><span class="c"><span class="mono b">lodash</span><span class="sub sm">v4.17.15 · billing-web</span></span></td><td><span class="chip warn">High</span></td><td><span class="chip ok">No</span></td><td class="mono sm">v4.17.21</td></tr>
+            <tr><td><span class="c"><span class="mono b">github.com/lib/pq</span><span class="sub sm">v1.10.2 · database driver</span></span></td><td><span class="chip">Medium</span></td><td><span class="chip ok">No</span></td><td class="mono sm">v1.10.9</td></tr>
+          </tbody></table>
+        </section>
+
+        <aside class="c g16" style="width:420px;flex:none">
+          <section class="card c">
+            <div class="pad c g8" style="border-bottom:1px solid var(--line)">
+              <div class="r ac g8"><span class="chip crit">Critical</span><span class="lbl">Selected advisory</span></div>
+              <span class="b" style="font-size:15px">golang.org/x/net v0.17.0</span>
+              <p style="margin:0;line-height:1.55">A crafted HTTP/2 request can exhaust memory. <b>Real requests reach the affected code</b> through 3 of your routes.</p>
+            </div>
+            <div class="pad c g8">
+              <span class="lbl">How a request gets there</span>
+              <div class="c g6">
+                <a class="r ac g8" href="Graph.dc.html" style="text-decoration:none;color:inherit"><span class="kind r">rt</span><span class="mono sm">POST /v1/payments/{id}/capture</span></a>
+                <div class="r g8" style="padding-left:8px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M12 5v14M7 14l5 5 5-5"/></svg></div>
+                <a class="r ac g8" href="Symbol.dc.html" style="text-decoration:none;color:inherit"><span class="kind">fn</span><span class="mono sm">CaptureHandler.Serve</span></a>
+                <div class="r g8" style="padding-left:8px"><svg class="ic s" viewBox="0 0 24 24" style="color:var(--ink-3)" aria-hidden="true"><path d="M12 5v14M7 14l5 5 5-5"/></svg></div>
+                <div class="r ac g8"><span class="kind f">lib</span><span class="mono sm">http2.Server.ServeConn</span><span class="chip crit">Affected</span></div>
+              </div>
+              <span class="sub sm">Each step is a link you can open. <span class="cf ex" style="margin-left:2px"><i></i>Exact</span></span>
+            </div>
+            <div class="pad r g8" style="border-top:1px solid var(--line)"><button class="btn pri" type="button">Upgrade to v0.23.0</button><a class="btn" href="Pack.dc.html">Context pack for the fix</a></div>
+          </section>
+          <section class="card pad c g8">
+            <span class="lbl">Licences at a glance</span>
+            <div class="bar l"><i style="width:68%;background:var(--ex)"></i><i style="width:22%;background:var(--hi)"></i><i style="width:8%;background:#D9890B"></i><i style="width:2%;background:#B42318"></i></div>
+            <div class="r g12 w sm ink2"><span>Permissive 68%</span><span>Weak copyleft 22%</span><span>Review 8%</span><span style="color:var(--crit)">Blocked 2%</span></div>
+          </section>
+        </aside>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

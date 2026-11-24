@@ -1,0 +1,21 @@
+/* Navigation overlays: the scope picker and the inbox popover. Tokens only. */
+.nv-wrap { position: fixed; inset: 0; z-index: 150; }
+.nv-wrap .scrim { position: absolute; inset: 0; }
+.nv-dialog { position: absolute; left: 50%; top: 84px; transform: translateX(-50%); width: 520px; max-width: calc(100vw - 48px); max-height: calc(100vh - 108px); box-shadow: var(--sh-dialog); overflow: hidden; }
+.nv-top { border-bottom: 1px solid var(--line); flex: none; }
+.nv-inp .nv-search { flex: 1; min-width: 0; }
+.nv-body { flex: 1; min-height: 320px; overflow-y: auto; padding-bottom: var(--s2); }
+.nv-lbl { display: block; padding: var(--s3) var(--s4) var(--s2); }
+.nv-note { padding: var(--s2) var(--s4); margin: 0; }
+.nv-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: var(--s4); border-top: 1px solid var(--line); flex: none; }
+.nv-row { cursor: pointer; }
+.nv-row:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.nv-row.nv-ph { cursor: default; color: var(--ink-3); }
+.nv-row.nv-ph[data-ph="error"] { cursor: pointer; }
+.nv-check { color: var(--acc); }
+.nv-list { display: flex; flex-direction: column; }
+.nv-tree { display: flex; flex-direction: column; }
+
+.nv-inbox { position: fixed; top: var(--top); right: var(--right); left: auto; width: 420px; max-width: calc(100vw - 48px); z-index: 140; box-shadow: var(--sh-dialog); }
+.nv-inbox-body { min-height: 160px; }
+.nv-inbox-foot { border-top: 1px solid var(--line); border-bottom: 0; }

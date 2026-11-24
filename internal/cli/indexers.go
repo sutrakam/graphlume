@@ -132,6 +132,14 @@ This is pure inspection: it changes nothing and installs nothing.`,
 						status += ", degraded"
 					}
 				}
+				if !s.Blocked && len(s.MissingTools) == 0 {
+					for _, n := range s.Notes {
+						if !seenReason[n] {
+							seenReason[n] = true
+							blocked = append(blocked, string(s.Indexer)+" (will run): "+n)
+						}
+					}
+				}
 				name := string(s.Indexer)
 				if s.Project.Language == indexer.LangGo {
 					// resolve never runs scip-go: the type checker built into

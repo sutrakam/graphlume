@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -430,5 +431,96 @@ func TestAccuracyWithoutIndexNamesTheFix(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "graphlume init") {
 		t.Errorf("error %q does not name the fix", err)
+	}
+}
+
+func TestAccuracyCompareWithExternalCSV(t *testing.T) {
+	root := accuracyFixture(t, true)
+
+	// CSV with 4 right, 2 wrong (one wrong callee_name, one wrong callee_file),
+	// 4 omitted (missed), and 1 line outside truth (line 999).
+	csvContent := `caller_file,caller_line,callee_name,callee_file
+pkg/a.go,101,callee,pkg/a.go
+pkg/a.go,102,callee,pkg/a.go
+pkg/a.go,103,callee,pkg/a.go
+pkg/a.go,104,callee,pkg/a.go
+pkg/a.go,105,wrong_target,pkg/a.go
+pkg/a.go,106,callee,other_file.go
+pkg/a.go,999,callee,pkg/a.go
+`
+	csvPath := filepath.Join(root, "predictions.csv")
+	if err := os.WriteFile(csvPath, []byte(csvContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Text output test
+	textOut, err := runAccuracyCmd(t, root, "--compare", csvPath, "--label", "Other tool A")
+	if err != nil {
+		t.Fatalf("runAccuracyCmd --compare: %v\n%s", err, textOut)
+	}
+	if !strings.Contains(textOut, "TOOL COMPARISON: GO") {
+		t.Errorf("expected comparison heading in output:\n%s", textOut)
+	}
+	if !strings.Contains(textOut, "Other tool A") {
+		t.Errorf("expected tool label in output:\n%s", textOut)
+	}
+	if !strings.Contains(textOut, "66.7%") || !strings.Contains(textOut, "40.0%") || !strings.Contains(textOut, "50.0%") {
+		t.Errorf("expected rates (66.7%% precision, 40.0%% recall, 50.0%% F1) in output:\n%s", textOut)
+	}
+
+	// 2. JSON output test
+	jsonOut, err := runAccuracyCmd(t, root, "--compare", csvPath, "--label", "Other tool A", "--json")
+	if err != nil {
+		t.Fatalf("runAccuracyCmd --compare --json: %v\n%s", err, jsonOut)
+	}
+
+	var rep struct {
+		Comparison struct {
+			Label   string `json:"label"`
+			CSVFile string `json:"csv_file"`
+			Overall struct {
+				Candidate struct {
+					Adjudicated    int64   `json:"adjudicated_call_sites"`
+					Answered       int64   `json:"answered_call_sites"`
+					Missed         int64   `json:"missed_call_sites"`
+					TruePositives  int64   `json:"true_positives"`
+					FalsePositives int64   `json:"false_positives"`
+					Precision      float64 `json:"precision"`
+					Recall         float64 `json:"recall"`
+					F1             float64 `json:"f1"`
+				} `json:"candidate"`
+			} `json:"overall"`
+		} `json:"comparison"`
+	}
+
+	if err := json.Unmarshal([]byte(jsonOut), &rep); err != nil {
+		t.Fatalf("parse accuracy JSON with comparison: %v\n%s", err, jsonOut)
+	}
+
+	cand := rep.Comparison.Overall.Candidate
+	if cand.Adjudicated != 10 {
+		t.Errorf("adjudicated = %d, want 10", cand.Adjudicated)
+	}
+	if cand.Answered != 6 {
+		t.Errorf("answered = %d, want 6", cand.Answered)
+	}
+	if cand.Missed != 4 {
+		t.Errorf("missed = %d, want 4", cand.Missed)
+	}
+	if cand.TruePositives != 4 {
+		t.Errorf("true positives = %d, want 4", cand.TruePositives)
+	}
+	if cand.FalsePositives != 2 {
+		t.Errorf("false positives = %d, want 2", cand.FalsePositives)
+	}
+	wantPrec := 4.0 / 6.0
+	if diff := cand.Precision - wantPrec; diff > 1e-4 || diff < -1e-4 {
+		t.Errorf("precision = %f, want %f", cand.Precision, wantPrec)
+	}
+	if diff := cand.Recall - 0.40; diff > 1e-4 || diff < -1e-4 {
+		t.Errorf("recall = %f, want 0.40", cand.Recall)
+	}
+	if diff := cand.F1 - 0.50; diff > 1e-4 || diff < -1e-4 {
+		t.Errorf("f1 = %f, want 0.50", cand.F1)
 	}
 }

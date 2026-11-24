@@ -27,8 +27,15 @@ func statementsIn(path string, src []byte) []located {
 	if len(src) == 0 || len(src) > maxScanBytes {
 		return nil
 	}
-	if strings.HasSuffix(strings.ToLower(path), ".sql") {
+	lower := strings.ToLower(path)
+	if strings.HasSuffix(lower, ".sql") {
 		return sqlFileStatements(string(src))
+	}
+	// Markdown, documentation, and prose files do not run embedded SQL queries.
+	if strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".markdown") ||
+		strings.HasSuffix(lower, ".txt") || strings.HasSuffix(lower, ".rst") ||
+		strings.HasSuffix(lower, ".adoc") {
+		return nil
 	}
 
 	// A third job, and the one that covers most real data access: a file may

@@ -1,0 +1,4 @@
+/* Pieces shared by the Symbol and Routes-and-data screens (see ui.js). Tokens only; spacing 0/4/8/12/16/24/32. */
+.panel-intro { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s4); }
+.name-link { min-width: 0; max-width: 100%; }
+.name-link .lnk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

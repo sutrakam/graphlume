@@ -31,7 +31,8 @@ type ownersArgs struct {
 	Symbol string `json:"symbol" jsonschema:"The symbol you are changing, e.g. 'updateStatus' or 'TransactionService'."`
 	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
 	lineArg
-	Limit int `json:"limit,omitempty" jsonschema:"Most people to list. Default 5."`
+	Limit  int `json:"limit,omitempty" jsonschema:"Most people to list. Default 5."`
+	Months int `json:"months,omitempty" jsonschema:"How many months of history to read, counted back from the newest commit. Default 12 (at most 5000 commits)."`
 }
 
 const defaultOwners = 5
@@ -52,9 +53,9 @@ func (s *Server) findOwners(ctx context.Context, req *sdk.CallToolRequest, args 
 			"Pass a non-empty symbol name, then call owners again.",
 			"symbol must not be empty")
 	}
-	if args.Limit < 0 {
-		return failWith("invalid_argument", "Pass limit as a positive number, or omit it.",
-			"limit must not be negative")
+	if args.Limit < 0 || args.Months < 0 {
+		return failWith("invalid_argument", "Pass limit and months as positive numbers, or omit them.",
+			"limit and months must not be negative")
 	}
 	q := targetQuery("owners", args.Symbol, args.Path, args.Line)
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
@@ -79,6 +80,9 @@ func (s *Server) findOwners(ctx context.Context, req *sdk.CallToolRequest, args 
 	if args.Limit > 0 {
 		lim.MaxPeople = min(args.Limit, s.limits.MaxItems)
 	}
+	if args.Months > 0 {
+		lim.Months = args.Months
+	}
 	an, err := ownership.New(s.deps.Owners, ownership.WithLimits(lim))
 	if err != nil {
 		return failFrom(err, "find owners: %v", err)
@@ -91,9 +95,15 @@ func (s *Server) findOwners(ctx context.Context, req *sdk.CallToolRequest, args 
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
-		Summary: fmt.Sprintf("%d person(s) have recently changed code that a change to %s (%s:%d) reaches (%d symbol(s) in %d file(s)), from the last %d commit(s).",
+		Summary: fmt.Sprintf("%d person(s) have recently changed code that a change to %s (%s:%d) reaches (%d symbol(s) in %d file(s)), from %s.",
 			len(rep.People), sel.Target.Name, sel.Target.FilePath, sel.Target.StartLine,
-			rep.Reach.Symbols, rep.Reach.Files, rep.Window.CommitsRead),
+			rep.Reach.Symbols, rep.Reach.Files,
+			windowPhrase(rep.Window.Months, rep.Window.CommitsRead, rep.Window.PeriodCovered)),
+		History: &HistoryWindow{
+			Months: rep.Window.Months, Since: ymd(rep.Window.SinceUnix), From: ymd(rep.Window.OldestUnix),
+			To: ymd(rep.Window.NewestUnix), Commits: rep.Window.CommitsRead, Budget: rep.Window.Requested,
+			Covered: rep.Window.PeriodCovered, Partial: rep.Window.Partial, Shallow: rep.Window.Shallow,
+		},
 	}
 	// The people are ranked over what the change REACHES, so the answer is as
 	// good as that reach: when the callers could not be determined, the list
@@ -122,7 +132,11 @@ func (s *Server) findOwners(ctx context.Context, req *sdk.CallToolRequest, args 
 	if n := sel.note(q); n != "" {
 		resp.Notes = append(resp.Notes, n)
 	}
-	if !rep.Window.Exhausted {
+	if rep.Window.Partial {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"Partial: %d of %d commits were read before the history time budget ran out; ask again to read further.",
+			rep.Window.CommitsRead, rep.Window.Requested))
+	} else if !rep.Window.Exhausted && !rep.Window.PeriodCovered {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"Only the last %d commit(s) were read; earlier history exists and was not.", rep.Window.CommitsRead))
 	}

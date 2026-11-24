@@ -1,0 +1,9 @@
+/* Segmented control: 28 px segments in a 32 px track. */
+.seg { display: inline-flex; background: var(--sunk); border-radius: var(--rad-md); border: 2px solid var(--sunk); }
+.seg > button, .seg > a { border: 0; border-inline: 1px solid transparent; background: transparent; height: 28px; padding: 0 var(--s3); border-radius: var(--rad-sm); font: 500 var(--fs-12) var(--font); color: var(--ink-2); cursor: pointer; display: inline-flex; align-items: center; gap: var(--s2); text-decoration: none; white-space: nowrap; }
+.seg > .on { background: var(--surface); color: var(--ink); box-shadow: var(--sh-seg); }
+.seg.fit { width: fit-content; }
+/* Tab-list variant: a badge after the label */
+.bk { display: inline-flex; align-items: center; gap: var(--s1); height: 20px; padding: 0 var(--s2); border-radius: var(--rad-pill); background: var(--new-bg); color: var(--new); border: 1px dashed var(--new-dash); font: 600 var(--fs-11) var(--font); white-space: nowrap; }
+.bk.part { background: var(--me-bg); color: var(--me); border-color: var(--part-dash); }
+.seg > .bk, .seg > a .bk, .seg > button .bk { margin-left: var(--s1); }

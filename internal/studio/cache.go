@@ -1,0 +1,428 @@
+package studio
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The answer cache.
+//
+// Most of what Studio shows is the same few questions asked of one index: the
+// shell asks `overview` on every page load, Health asks its four checks every
+// time it is opened, and a person going back and forth between screens asks
+// each of them again. Every one of those answers is a function of the index,
+// the commit at HEAD and the arguments, and on a large index several of them
+// take a second or more to compute. So they are computed once per index
+// revision and kept, and the screens are answered from memory.
+//
+// Correctness rests on the revision: a string that changes whenever anything
+// an answer is drawn from may have changed (see Options.Revision). Every call
+// reads it first; when it differs from the one the cache was filled under, the
+// cache is emptied before the call is answered. An answer is never served
+// under a revision other than the one it was computed under.
+//
+// Security. A cached answer is served without asking the API again, so the
+// cache must sit behind every check that decides who may ask. Today that holds
+// by construction: Handler wraps the whole mux, cache included, in guard
+// (Host, Origin, Sec-Fetch-Site), and the API it is given has no per-caller
+// authorisation (the Studio is a loopback, single-person server). The cache
+// must never wrap an API that authorises per caller (tokens, roles, as
+// `serve --http` does): Options.PerCallerAuth says so and Handler refuses the
+// combination. As a second line, a request that carries any credential
+// (credentialHeaders) is never answered from, or stored in, the cache, and
+// every entry, warm-up ones included, is keyed under the one anonymous
+// identity, so no answer can cross from one caller identity to another.
+//
+// Only tools that read the index and the history are kept (cacheableTools);
+// a tool whose answer depends on the working tree, the session or the clock is
+// always forwarded. A tool's own error (is_error) is never kept, so a failure
+// is asked again next time.
+
+// RevisionHeader carries the revision an answer was computed under, so the
+// page can tell when what it remembers is out of date.
+const RevisionHeader = "X-Studio-Revision"
+
+// CacheHeader says how a tool call was answered: "hit", "miss" or "bypass"
+// (not cacheable, or no revision is known).
+const CacheHeader = "X-Studio-Cache"
+
+// revisionPath answers the current revision for the page's own cache.
+const revisionPath = studioPrefix + "revision"
+
+// credentialHeaders mark a request made as someone: it bypasses the cache.
+var credentialHeaders = []string{"Authorization", "Proxy-Authorization", "Cookie", SessionHeader, "X-Api-Key", "X-Auth-Token"}
+
+// anonymous is the identity every cache entry belongs to; see the package
+// security note. A cache that ever keyed by caller would put the caller here.
+const anonymous = "anon"
+
+// hasCredential reports whether r carries any credential.
+func hasCredential(r *http.Request) bool {
+	for _, h := range credentialHeaders {
+		if r.Header.Get(h) != "" {
+			return true
+		}
+	}
+	_, _, basic := r.BasicAuth()
+	return basic || r.URL.User != nil
+}
+
+// cacheableTools are the tools whose answer is a function of the index
+// revision, HEAD and the arguments alone.
+var cacheableTools = map[string]bool{
+	"overview": true, "coverage": true, "blindspots": true, "hotspots": true, "deadcode": true,
+	"structure": true, "folders": true, "endpoints": true, "tables": true, "events": true, "config": true,
+	"graph": true, "tour": true, "adr": true, "definition": true, "outline": true, "owners": true,
+	"explore": true, "callees": true,
+	"busfactor": true, "knowledge": true, "communities": true, "arch": true, "policy": true,
+	"lessons": true, "sbom": true, "licenses": true, "deps": true, "vulns": true, "references": true,
+	"callers": true, "tests": true, "impact": true, "missed": true,
+}
+
+const (
+	maxCacheEntries = 512
+	maxCacheBytes   = 48 << 20
+	// maxEntryBytes keeps one huge answer from evicting everything else.
+	maxEntryBytes = 8 << 20
+	// maxRemembered bounds the calls re-asked after the revision changes.
+	maxRemembered = 96
+	// maxBodyBytes mirrors the API's own limit on arguments.
+	maxBodyBytes = 1 << 20
+	// computeTimeout bounds one answer computed for the cache, which runs on
+	// after the person who asked has left the screen.
+	computeTimeout = 2 * time.Minute
+)
+
+type cachedAnswer struct {
+	status int
+	ctype  string
+	body   []byte
+	used   time.Time
+}
+
+type flight struct {
+	done chan struct{}
+	ans  *cachedAnswer
+}
+
+type answerCache struct {
+	api      http.Handler
+	revision func(context.Context) string
+
+	mu       sync.Mutex
+	rev      string
+	entries  map[string]*cachedAnswer
+	bytes    int
+	flights  map[string]*flight
+	recent   []warmCall // most recent first, distinct
+	rewarm   bool
+	warmBusy bool
+}
+
+// warmCall is one tool call the warm-up asks.
+type warmCall struct {
+	Tool string
+	Args string // canonical JSON
+}
+
+func newAnswerCache(api http.Handler, revision func(context.Context) string) *answerCache {
+	return &answerCache{
+		api: api, revision: revision,
+		entries: map[string]*cachedAnswer{}, flights: map[string]*flight{},
+	}
+}
+
+// canonicalArgs re-encodes a JSON object with sorted keys, so two calls that
+// differ only in key order or spacing share one entry. ok is false for a body
+// that is not a JSON object; the API answers that itself.
+func canonicalArgs(body []byte) (string, bool) {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return "{}", true
+	}
+	var v map[string]any
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil || v == nil {
+		return "", false
+	}
+	if dec.More() {
+		return "", false
+	}
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false) // a query with < or > keeps one spelling
+	if err := enc.Encode(v); err != nil {
+		return "", false
+	}
+	return strings.TrimSuffix(out.String(), "\n"), true
+}
+
+// currentRevision reads the revision and empties the cache when it moved.
+func (c *answerCache) currentRevision(ctx context.Context) string {
+	rev := c.revision(ctx)
+	if rev == "" {
+		return ""
+	}
+	c.mu.Lock()
+	if rev != c.rev {
+		changed := c.rev != ""
+		c.rev = rev
+		c.entries = map[string]*cachedAnswer{}
+		c.bytes = 0
+		c.flights = map[string]*flight{}
+		if changed {
+			c.rewarm = true
+		}
+	}
+	c.mu.Unlock()
+	return rev
+}
+
+// ServeHTTP answers a tool call from the cache when it can.
+func (c *answerCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	name, isCall := strings.CutPrefix(r.URL.Path, APIPrefix+"/tools/")
+	if !isCall || r.Method != http.MethodPost || !cacheableTools[name] || hasCredential(r) {
+		w.Header().Set(CacheHeader, "bypass")
+		c.api.ServeHTTP(w, r)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
+	if err != nil || len(body) > maxBodyBytes {
+		w.Header().Set(CacheHeader, "bypass")
+		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
+		c.api.ServeHTTP(w, r)
+		return
+	}
+	args, ok := canonicalArgs(body)
+	rev := ""
+	if ok {
+		rev = c.currentRevision(r.Context())
+	}
+	if !ok || rev == "" {
+		w.Header().Set(CacheHeader, "bypass")
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		c.api.ServeHTTP(w, r)
+		return
+	}
+	call := warmCall{Tool: name, Args: args}
+	c.remember(call)
+	fresh := strings.Contains(strings.ToLower(r.Header.Get("Cache-Control")), "no-cache")
+	ans, how := c.answer(r.Context(), rev, call, r.Host, fresh)
+	if ans == nil {
+		// The request was cancelled while waiting; nobody reads this.
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	h := w.Header()
+	if ans.ctype != "" {
+		h.Set("Content-Type", ans.ctype)
+	}
+	h.Set(CacheHeader, how)
+	h.Set(RevisionHeader, revisionToken(rev))
+	w.WriteHeader(ans.status)
+	_, _ = w.Write(ans.body)
+}
+
+// answer returns the cached answer to call, or computes it once however many
+// ask at the same time. The computation is not tied to the request that
+// started it: a person who leaves the screen does not throw away an answer
+// the next visit needs. It returns nil only when ctx ends first.
+func (c *answerCache) answer(ctx context.Context, rev string, call warmCall, host string, fresh bool) (*cachedAnswer, string) {
+	key := anonymous + "\x00" + call.Tool + "\x00" + call.Args
+	c.mu.Lock()
+	if rev != c.rev {
+		// The revision moved between reading it and getting here; answer
+		// this call without the cache rather than mix revisions.
+		c.mu.Unlock()
+		return c.compute(ctx, call, host), "bypass"
+	}
+	if e, ok := c.entries[key]; ok && !fresh {
+		e.used = time.Now()
+		c.mu.Unlock()
+		return e, "hit"
+	}
+	f, ok := c.flights[key]
+	if !ok {
+		f = &flight{done: make(chan struct{})}
+		c.flights[key] = f
+		go c.fill(rev, key, call, host, f)
+	}
+	c.mu.Unlock()
+	select {
+	case <-f.done:
+		return f.ans, "miss"
+	case <-ctx.Done():
+		return nil, "miss"
+	}
+}
+
+// fill computes one answer and keeps it when the tool did not report an error
+// and the revision has not moved meanwhile.
+func (c *answerCache) fill(rev, key string, call warmCall, host string, f *flight) {
+	ctx, cancel := context.WithTimeout(context.Background(), computeTimeout)
+	defer cancel()
+	ans := c.compute(ctx, call, host)
+	f.ans = ans
+	c.mu.Lock()
+	if c.flights[key] == f {
+		delete(c.flights, key)
+	}
+	if rev == c.rev && keepable(ans) {
+		if old, ok := c.entries[key]; ok {
+			c.bytes -= len(old.body)
+		}
+		c.entries[key] = ans
+		c.bytes += len(ans.body)
+		c.evictLocked()
+	}
+	c.mu.Unlock()
+	close(f.done)
+}
+
+// compute asks the API, in process.
+func (c *answerCache) compute(ctx context.Context, call warmCall, host string) *cachedAnswer {
+	req := httptest.NewRequest(http.MethodPost, APIPrefix+"/tools/"+call.Tool, strings.NewReader(call.Args)).WithContext(ctx)
+	req.Host = host
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	c.api.ServeHTTP(rec, req)
+	return &cachedAnswer{
+		status: rec.Code, ctype: rec.Header().Get("Content-Type"),
+		body: rec.Body.Bytes(), used: time.Now(),
+	}
+}
+
+// keepable: a whole 200 answer that is not the tool's own error.
+func keepable(a *cachedAnswer) bool {
+	if a == nil || a.status != http.StatusOK || len(a.body) > maxEntryBytes {
+		return false
+	}
+	var head struct {
+		IsError bool `json:"is_error"`
+	}
+	if json.Unmarshal(a.body, &head) != nil {
+		return false
+	}
+	return !head.IsError
+}
+
+// evictLocked drops the least recently used answers until the cache is within
+// its bounds.
+func (c *answerCache) evictLocked() {
+	for len(c.entries) > maxCacheEntries || c.bytes > maxCacheBytes {
+		var oldKey string
+		var oldest time.Time
+		for k, e := range c.entries {
+			if oldKey == "" || e.used.Before(oldest) {
+				oldKey, oldest = k, e.used
+			}
+		}
+		if oldKey == "" {
+			return
+		}
+		c.bytes -= len(c.entries[oldKey].body)
+		delete(c.entries, oldKey)
+	}
+}
+
+// remember keeps the calls people made, newest first, so a change of revision
+// can ask them again before anyone opens the screen.
+func (c *answerCache) remember(call warmCall) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, k := range c.recent {
+		if k == call {
+			if i == 0 {
+				return
+			}
+			copy(c.recent[1:i+1], c.recent[:i])
+			c.recent[0] = call
+			return
+		}
+	}
+	c.recent = append(c.recent, warmCall{})
+	copy(c.recent[1:], c.recent)
+	c.recent[0] = call
+	if len(c.recent) > maxRemembered {
+		c.recent = c.recent[:maxRemembered]
+	}
+}
+
+// warm asks calls in the background, a few at a time, so that the first visit
+// to each screen is answered from memory. It never delays a person's own
+// request by more than the work it shares with it: a call a person makes
+// while it runs joins the same computation.
+func (c *answerCache) warm(ctx context.Context, calls []warmCall, workers int) {
+	ch := make(chan warmCall)
+	var wg sync.WaitGroup
+	for range max(workers, 1) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for call := range ch {
+				rev := c.currentRevision(ctx)
+				if rev == "" {
+					continue
+				}
+				_, _ = c.answer(ctx, rev, call, "127.0.0.1", false)
+			}
+		}()
+	}
+	for _, call := range calls {
+		select {
+		case ch <- call:
+		case <-ctx.Done():
+			close(ch)
+			wg.Wait()
+			return
+		}
+	}
+	close(ch)
+	wg.Wait()
+}
+
+// watch re-asks the remembered calls after the revision moves, so a screen
+// opened after a re-index is as quick as before it. It polls the revision,
+// which is cheap, every interval until ctx ends.
+func (c *answerCache) watch(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		c.currentRevision(ctx)
+		c.mu.Lock()
+		again := c.rewarm && !c.warmBusy
+		var calls []warmCall
+		if again {
+			c.rewarm = false
+			c.warmBusy = true
+			calls = append(calls, c.recent...)
+		}
+		c.mu.Unlock()
+		if again {
+			c.warm(ctx, calls, 2)
+			c.mu.Lock()
+			c.warmBusy = false
+			c.mu.Unlock()
+		}
+	}
+}
+
+// revisionToken is the revision as the page sees it: short and opaque.
+func revisionToken(rev string) string {
+	sum := sha256.Sum256([]byte(rev))
+	return hex.EncodeToString(sum[:8])
+}

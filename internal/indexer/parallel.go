@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
@@ -21,14 +22,14 @@ import (
 // results keep plan order whatever order the runs finish in, so a caller sees
 // the same Indexes and Skipped either way. In exact mode the first failure in
 // plan order is returned, and the runs still in flight are cancelled.
-func executeParallel(ctx context.Context, plan Plan, runnable []Step, prov *Provisioner, exec *Executor, res Results, log *slog.Logger) (Results, error) {
+func executeParallel(ctx context.Context, plan Plan, runnable []Step, prov *Provisioner, exec *Executor, res Results, opts Options, log *slog.Logger) (Results, error) {
 
 	type job struct {
 		step Step
 		inst Installed
 	}
 	var jobs []job
-	for _, s := range runnable {
+	for idx, s := range runnable {
 		if err := ctx.Err(); err != nil {
 			return res, errs.Wrap(errs.KindCancelled, "indexer.Execute", err)
 		}
@@ -45,6 +46,9 @@ func executeParallel(ctx context.Context, plan Plan, runnable []Step, prov *Prov
 					Project: s.Project, Indexer: s.Indexer,
 					Reason: "could not install " + s.Pin.Ref(), Err: err,
 				})
+				if opts.OnStepDone != nil {
+					opts.OnStepDone(s, idx+1, len(runnable), 0, err)
+				}
 				continue
 			}
 			if !inst.Preexisting {
@@ -59,6 +63,7 @@ func executeParallel(ctx context.Context, plan Plan, runnable []Step, prov *Prov
 	type outcome struct {
 		out Execution
 		err error
+		dur time.Duration
 		// genuine is false for a run that failed because a failure elsewhere
 		// cancelled it (exact mode): reporting that error would hide the
 		// indexer that actually failed.
@@ -78,13 +83,21 @@ func executeParallel(ctx context.Context, plan Plan, runnable []Step, prov *Prov
 				return
 			}
 			defer func() { <-sem }()
+			if opts.OnStepStart != nil {
+				opts.OnStepStart(j.step, i+1, len(jobs))
+			}
 			log.Info("running indexer",
 				"indexer", string(j.step.Indexer),
 				"language", string(j.step.Project.Language),
 				"project_dir", j.step.Project.Dir)
+			stepStart := time.Now()
 			out, err := exec.Run(runCtx, j.inst, j.step.Project, plan.RepoRoot, res.OutputDir)
+			dur := time.Since(stepStart)
+			if opts.OnStepDone != nil {
+				opts.OnStepDone(j.step, i+1, len(jobs), dur, err)
+			}
 			genuine := err != nil && (runCtx.Err() == nil || ctx.Err() != nil)
-			outcomes[i] = outcome{out: out, err: err, genuine: genuine}
+			outcomes[i] = outcome{out: out, err: err, dur: dur, genuine: genuine}
 			if genuine && plan.Accuracy == config.AccuracyExact {
 				cancel()
 			}

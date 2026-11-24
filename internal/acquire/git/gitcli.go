@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,7 +57,16 @@ type binaryProbe struct {
 // store is refused by go-git and by git alike, and must stay "not a
 // repository" rather than read as one with no commits.
 func (r *Repo) historyViaBinary() bool {
-	if !r.isRepo || r.repo != nil || r.degraded == "" || r.probe == nil || gitBinary() == "" {
+	if r.repo != nil || r.degraded == "" {
+		return false
+	}
+	return r.binaryAccepts()
+}
+
+// binaryAccepts reports whether a git executable is on PATH and accepts this
+// repository. The check runs once per Repo.
+func (r *Repo) binaryAccepts() bool {
+	if !r.isRepo || r.probe == nil || gitBinary() == "" {
 		return false
 	}
 	r.probe.once.Do(func() {
@@ -66,6 +76,32 @@ func (r *Repo) historyViaBinary() bool {
 		r.probe.ok = err == nil
 	})
 	return r.probe.ok
+}
+
+// historyWalkEnv, set to "go-git", keeps the bulk commit walk on go-git even
+// when a git binary is available. It exists so the two readers can be compared
+// on the same repository; nothing sets it in normal use.
+const historyWalkEnv = "GRAPHLUME_HISTORY_WALK"
+
+// walkViaBinary reports whether the bulk commit walk (RecentCommits and its
+// variants) uses the git binary.
+//
+// It does whenever one is available, not only for repositories go-git
+// declines. go-git reads every tree object through its own packfile lookup,
+// and on a repository with many packfiles that lookup is the whole cost: 46 s
+// for 200 commits on a large never-repacked monorepo, where `git log
+// --name-only` read 500 in under 2 s. The answer is the same (both diff
+// against the first parent, without rename detection, and leave a shallow
+// boundary commit without paths), and TestRecentCommitsBinaryMatchesGoGit
+// compares them commit by commit.
+func (r *Repo) walkViaBinary() bool {
+	if r.historyViaBinary() {
+		return true
+	}
+	if r.repo == nil || os.Getenv(historyWalkEnv) == "go-git" {
+		return false
+	}
+	return r.binaryAccepts()
 }
 
 // HistoryAvailable reports whether commit history can be read at all.
@@ -111,6 +147,47 @@ func (r *Repo) gitReadOnly(ctx context.Context, args ...string) ([]byte, error) 
 	return out, nil
 }
 
+// gitStream starts a read-only git command and returns its standard output as
+// a stream. wait reaps the process and reports its failure, if any; call it
+// exactly once, after the stream is read or the context cancelled.
+func (r *Repo) gitStream(ctx context.Context, args ...string) (io.Reader, func() error, error) {
+	bin := gitBinary()
+	if bin == "" {
+		return nil, nil, errors.New("git: no git executable on PATH")
+	}
+	full := append([]string{
+		"-C", r.root,
+		"-c", "core.fsmonitor=false",
+		"-c", "log.showSignature=false",
+		"-c", "core.quotePath=false",
+		"--no-pager",
+	}, args...)
+	cmd := exec.CommandContext(ctx, bin, full...) //nolint:gosec // G204: fixed git subcommands with arguments this package builds
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, fmt.Errorf("git %s: %w", args[0], err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil, fmt.Errorf("git %s: %w", args[0], err)
+	}
+	wait := func() error {
+		// Drain what is left so the process is never blocked on a full pipe
+		// when it was not cancelled.
+		_, _ = io.Copy(io.Discard, out)
+		if err := cmd.Wait(); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(firstLineOf(stderr.String())))
+		}
+		return nil
+	}
+	return out, wait, nil
+}
+
 func firstLineOf(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		return s[:i]
@@ -125,54 +202,113 @@ const (
 )
 
 // recentCommitsCLI is recentCommits read with the git binary.
-func (r *Repo) recentCommitsCLI(ctx context.Context, limit int, withPaths bool) ([]Commit, error) {
+//
+// The output is read as it streams, one commit record at a time, so a walk
+// that runs past its deadline stops there with what it has (complete=false)
+// instead of buffering a log the caller can no longer use. skip is passed to
+// git as --skip, which counts in the same order the walk returns.
+func (r *Repo) recentCommitsCLI(ctx context.Context, limit int, withPaths bool, skip int, deadline time.Time) ([]Commit, bool, error) {
 	if _, err := r.gitReadOnly(ctx, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		}
-		return nil, nil // no commits yet, the same answer the go-git walk gives
+		return nil, true, nil // no commits yet, the same answer the go-git walk gives
 	}
 	args := []string{"log", "-n", strconv.Itoa(limit),
 		"--no-show-signature", "--no-ext-diff", "--no-textconv", "--no-renames",
-		"--format=" + recordSep + "%H" + fieldSep + "%an" + fieldSep + "%ae" + fieldSep + "%at" + fieldSep + "%B" + bodyEnd,
+		"--format=" + recordSep + "%H" + fieldSep + "%an" + fieldSep + "%ae" + fieldSep + "%at" + fieldSep + "%P" + fieldSep + "%B" + bodyEnd,
+	}
+	if skip > 0 {
+		args = append(args, "--skip="+strconv.Itoa(skip))
 	}
 	if withPaths {
 		args = append(args, "--name-only", "--diff-merges=first-parent")
 	}
 	args = append(args, "HEAD", "--")
-	out, err := r.gitReadOnly(ctx, args...)
+
+	wctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, wait, err := r.gitStream(wctx, args...)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	boundary := r.shallowSet()
-	commits := make([]Commit, 0, limit)
-	for _, rec := range strings.Split(string(out), recordSep) {
-		if strings.TrimSpace(rec) == "" {
-			continue
+	commits := make([]Commit, 0, min(limit, 1024))
+	complete := true
+
+	rd := bufio.NewReaderSize(stream, 256*1024)
+	// Each record starts with recordSep, so a record is complete when the next
+	// one begins or the stream ends.
+	if _, err := rd.ReadString(recordSep[0]); err != nil && !errors.Is(err, io.EOF) {
+		cancel()
+		_ = wait()
+		return nil, false, fmt.Errorf("git log: read: %w", err)
+	}
+	for {
+		rec, rerr := rd.ReadString(recordSep[0])
+		rec = strings.TrimSuffix(rec, recordSep)
+		if strings.TrimSpace(rec) != "" {
+			c, perr := parseRecord(rec, withPaths, boundary)
+			if perr != nil {
+				cancel()
+				_ = wait()
+				return nil, false, perr
+			}
+			commits = append(commits, c)
 		}
-		head, rest, _ := strings.Cut(rec, bodyEnd)
-		f := strings.SplitN(head, fieldSep, 5)
-		if len(f) < 5 {
-			return nil, fmt.Errorf("git log: unexpected record %q", firstLineOf(rec))
+		if rerr != nil {
+			if !errors.Is(rerr, io.EOF) {
+				cancel()
+				_ = wait()
+				return nil, false, fmt.Errorf("git log: read: %w", rerr)
+			}
+			break
 		}
-		when, _ := strconv.ParseInt(f[3], 10, 64)
-		c := Commit{
-			SHA: f[0], AuthorName: f[1], AuthorEmail: f[2], When: when,
-			Subject:         subject(f[4]),
-			Constraints:     extractAntiRegressionConstraints(f[4]),
-			ShallowBoundary: boundary[f[0]],
-		}
-		// A boundary commit has no parent to diff against; git would list its
-		// whole tree as "added", which credits one author with everything.
-		if withPaths && !c.ShallowBoundary {
-			c.Paths = parsePaths(rest)
-		}
-		commits = append(commits, c)
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			cancel()
+			_ = wait()
+			return nil, false, err
+		}
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			// The record just parsed is whole; the one being read is not.
+			complete = false
+			cancel()
+			_ = wait()
+			return commits, complete, nil
 		}
 	}
-	return commits, nil
+	if err := wait(); err != nil {
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
+		return nil, false, err
+	}
+	return commits, complete, nil
+}
+
+// parseRecord parses one `git log` record written by the format above.
+func parseRecord(rec string, withPaths bool, boundary map[string]bool) (Commit, error) {
+	head, rest, _ := strings.Cut(rec, bodyEnd)
+	f := strings.SplitN(head, fieldSep, 6)
+	if len(f) < 6 {
+		return Commit{}, fmt.Errorf("git log: unexpected record %q", firstLineOf(rec))
+	}
+	when, _ := strconv.ParseInt(f[3], 10, 64)
+	c := Commit{
+		SHA: f[0], AuthorName: f[1], AuthorEmail: f[2], When: when,
+		Subject:         subject(f[5]),
+		Constraints:     extractAntiRegressionConstraints(f[5]),
+		ShallowBoundary: boundary[f[0]],
+		// %P lists the parents a shallow clone fetched; a boundary commit
+		// shows none, and is not a merge for that.
+		Merge: len(strings.Fields(f[4])) > 1,
+	}
+	// A boundary commit has no parent to diff against; git would list its
+	// whole tree as "added", which credits one author with everything.
+	if withPaths && !c.ShallowBoundary {
+		c.Paths = parsePaths(rest)
+	}
+	return c, nil
 }
 
 func parsePaths(block string) []string {
@@ -182,6 +318,13 @@ func parsePaths(block string) []string {
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for sc.Scan() {
 		p := strings.TrimSpace(sc.Text())
+		// A path with a quote, a backslash or a control character is still
+		// C-quoted under core.quotePath=false; the go-git walk reports it raw.
+		if len(p) >= 2 && p[0] == '"' && p[len(p)-1] == '"' {
+			if uq, err := strconv.Unquote(p); err == nil {
+				p = uq
+			}
+		}
 		if p == "" || seen[p] {
 			continue
 		}

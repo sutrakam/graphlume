@@ -71,12 +71,19 @@ func (s *Server) resolutionCoverage(ctx context.Context, req *sdk.CallToolReques
 		// A compiler index changes what a low rate means, so each row says
 		// whether one read the language. Without the figures the rows stand.
 		checked := map[string]registry.CheckedLanguage{}
-		if cov, err := s.deps.Registry.CompilerCoverage(ctx, runID, gotypes.Detail); err == nil {
+		cov, covErr := s.deps.Registry.CompilerCoverage(ctx, runID, gotypes.Detail)
+		if covErr == nil {
 			for _, c := range cov {
 				checked[c.Language] = c
 			}
 		}
 		resp.Items = languageRows(langs, checked)
+		resp.Languages = languageCoverage(langs, checked, covErr == nil)
+		if covErr != nil {
+			resp.Notes = append(resp.Notes, fmt.Sprintf(
+				"What a compiler read in each language could not be counted (%v), so no language is "+
+					"called compiler-checked here; that is unknown, not none.", covErr))
+		}
 		if len(resp.Items) > 0 {
 			resp.Notes = append(resp.Notes,
 				"The rows are the same figures per language. An answer about a symbol is judged on its "+
@@ -87,17 +94,94 @@ func (s *Server) resolutionCoverage(ctx context.Context, req *sdk.CallToolReques
 	return s.reply(ctx, req, resp)
 }
 
-// languageRows renders each language's binding outcome, largest first.
+// Compiler tiers of a LanguageCoverage row.
+const (
+	// TierCompiler: a compiler read every file of the language that holds a
+	// definition. The only tier whose relationships may be called exact as a
+	// whole.
+	TierCompiler = "compiler"
+	// TierPartial: a compiler read some of the files and not others. The
+	// relationships it proved are exact; the rest were read by the parser.
+	TierPartial = "partial"
+	// TierParsed: no compiler read any file of the language.
+	TierParsed = "parsed"
+	// TierUnknown: what a compiler read could not be counted.
+	TierUnknown = "unknown"
+)
+
+// LanguageCoverage is one language's coverage row in numbers.
 //
-// The rows carry no confidence tier: they are counts, and grading counts would
-// put a verdict on a coverage report.
+// # Why the share and not a yes or no
 //
-// checked holds what a compiler read in each language. A language below the
-// floor that a compiler read is not one to install an indexer for: the
-// relationships the compiler proved are exact, and the rate counts only the
-// references left to name matching. The row says so instead of calling the
-// whole language unreliable.
-func languageRows(langs map[string]registry.LanguageBinding, checked map[string]registry.CheckedLanguage) []Item {
+// A language a compiler read in one file of two hundred is not a
+// compiler-checked language, and a surface that reduced "a compiler ran" to a
+// badge called it one. The tier is derived from the share and only
+// TierCompiler means the whole language; every other row carries the counts
+// so a reader sees how much was proved.
+type LanguageCoverage struct {
+	// Language is the index's name for it ("typescript"); Name is the display
+	// name the rows use ("TypeScript").
+	Language string `json:"language"`
+	Name     string `json:"name"`
+	// Files holds the files with at least one definition, the population a
+	// compiler could read. Definitions counts the code definitions in them.
+	Files       int64 `json:"files"`
+	Definitions int64 `json:"definitions"`
+	// Resolved and Bindable are the reference binding counts behind the rate.
+	Resolved int64 `json:"resolved"`
+	Bindable int64 `json:"bindable"`
+	// CompilerFiles is how many of Files a compiler read; CompilerShare is
+	// CompilerFiles / Files (0 when Files is 0).
+	CompilerFiles int64   `json:"compiler_files"`
+	CompilerShare float64 `json:"compiler_share"`
+	CompilerTool  string  `json:"compiler_tool,omitempty"`
+	// Tier is one of TierCompiler, TierPartial, TierParsed, TierUnknown.
+	Tier string `json:"tier"`
+}
+
+// languageCoverage is languageRows as numbers, in the same order. known is
+// false when the compiler figures could not be read: every tier is then
+// TierUnknown, never TierParsed, because a failed count is not a zero.
+func languageCoverage(langs map[string]registry.LanguageBinding, checked map[string]registry.CheckedLanguage, known bool) []LanguageCoverage {
+	names := sortedCodeLanguages(langs)
+	out := make([]LanguageCoverage, 0, len(names))
+	for _, name := range names {
+		l := langs[name]
+		row := LanguageCoverage{
+			Language: name, Name: capability.DisplayLanguage(name),
+			Files: l.Files, Definitions: l.Definitions,
+			Resolved: l.Resolved, Bindable: l.Bindable(),
+		}
+		c, ok := checked[name]
+		if ok && c.Files > 0 {
+			// The compiler figures count files holding a definition, which is
+			// the population that matters; LanguageBinding counts every file.
+			row.Files = c.Files
+		}
+		switch {
+		case !known:
+			row.Tier = TierUnknown
+		case !ok || c.Checked == 0:
+			row.Tier = TierParsed
+		default:
+			row.CompilerFiles = c.Checked
+			row.CompilerTool = c.Tool
+			if row.Files > 0 {
+				row.CompilerShare = float64(c.Checked) / float64(row.Files)
+			}
+			row.Tier = TierPartial
+			if c.Checked >= row.Files {
+				row.Tier = TierCompiler
+			}
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// sortedCodeLanguages lists the languages with definitions, most definitions
+// first: the order of the coverage rows.
+func sortedCodeLanguages(langs map[string]registry.LanguageBinding) []string {
 	names := make([]string, 0, len(langs))
 	for name, l := range langs {
 		if l.Definitions > 0 {
@@ -111,7 +195,21 @@ func languageRows(langs map[string]registry.LanguageBinding, checked map[string]
 		}
 		return names[i] < names[j]
 	})
+	return names
+}
 
+// languageRows renders each language's binding outcome, largest first.
+//
+// The rows carry no confidence tier: they are counts, and grading counts would
+// put a verdict on a coverage report.
+//
+// checked holds what a compiler read in each language. A language below the
+// floor that a compiler read is not one to install an indexer for: the
+// relationships the compiler proved are exact, and the rate counts only the
+// references left to name matching. The row says so instead of calling the
+// whole language unreliable.
+func languageRows(langs map[string]registry.LanguageBinding, checked map[string]registry.CheckedLanguage) []Item {
+	names := sortedCodeLanguages(langs)
 	items := make([]Item, 0, len(names))
 	for _, name := range names {
 		l := langs[name]
@@ -149,6 +247,11 @@ func languageRows(langs map[string]registry.LanguageBinding, checked map[string]
 				} else {
 					why += "; below the floor, so relationship answers in this language are unreliable"
 				}
+			} else if c, ok := checked[name]; ok && c.Checked > 0 && c.Checked < c.Files {
+				// Above the floor a compiler that read only part of the
+				// language is still worth saying: "a compiler ran" is not
+				// "the language is compiler-checked".
+				why += fmt.Sprintf("; compiler-checked in %d of %d file(s)", c.Checked, c.Files)
 			}
 		}
 		if l.ExtractsReferences() && l.Hierarchy == 0 {

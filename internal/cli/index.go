@@ -404,6 +404,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	}
 
 	var lastPct int64 = -1
+	bar := newProgressBar(cmd.OutOrStdout(), "Indexing files", g.Quiet || g.JSON)
 	runner := pipeline.NewRunner(walker, pipeline.Options{
 		Workers:      workers,
 		MemoryLimit:  limiter.SizingLimit(),
@@ -413,18 +414,22 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 			if g.Quiet || g.JSON {
 				return
 			}
+			bar.Update(done, total)
 			if total == 0 {
 				// Streaming: the total is not known until discovery ends.
-				if done%50_000 == 0 {
+				if !bar.isTerminal && done%50_000 == 0 {
 					log.Info("indexing", "files", done)
 				}
 				return
 			}
-			// Log on decile boundaries: a line per file would drown the
-			// output on a large repository.
-			if pct := done * 100 / total; pct/10 > lastPct/10 {
-				lastPct = pct
-				log.Info("indexing", "progress", fmt.Sprintf("%d%%", pct), "files", fmt.Sprintf("%d/%d", done, total))
+			// Log on decile boundaries only in non-interactive / CI mode:
+			// on an interactive terminal, the in-place progress bar already provides visual progress,
+			// and logging newlines corrupts the carriage-return animation.
+			if !bar.isTerminal {
+				if pct := done * 100 / total; pct/10 > lastPct/10 {
+					lastPct = pct
+					log.Info("indexing", "progress", fmt.Sprintf("%d%%", pct), "files", fmt.Sprintf("%d/%d", done, total))
+				}
 			}
 		},
 	})
@@ -434,6 +439,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	if err != nil {
 		return fmt.Errorf("indexing failed: %w", err)
 	}
+	bar.Finish(fmt.Sprintf("Indexed %d files (%d symbols) in %s", stats.FilesIndexed, stats.Symbols, time.Since(start).Round(10*time.Millisecond)))
 	// Refuse to publish or flush a run the user interrupted: a partial index that looks
 	// complete is worse than no new index at all.
 	if err := ctx.Err(); err != nil {
@@ -551,7 +557,7 @@ func renderIndexReport(cmd *cobra.Command, g *Global, r indexReport) error {
 	// A first index records references by name; callers, callees, impact and
 	// the portal's map read them only once resolve has bound them. Said here
 	// because an index that answers nothing looks like a broken tool.
-	if cmd.Name() == "index" && r.References > 0 {
+	if cmd.Name() == "index" && cmd.Annotations["caller"] != "init" && r.References > 0 {
 		_, _ = fmt.Fprintf(out, "\nNext: run `graphlume resolve` to bind these references into callers, callees and impact.\n")
 	}
 	return nil

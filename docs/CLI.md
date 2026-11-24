@@ -120,7 +120,7 @@ downloaded, where it comes from and about how big it is, then asks:
 | Offer | Default | On yes |
 |---|---|---|
 | A pinned, checksum-verified indexer (`scip-python`, `scip-typescript`, when `node` is present) | `[Y/n]` | installs the pinned version, its digest checked first |
-| A toolchain: the .NET SDK, Node.js, a JDK, Maven, Gradle | `[y/N]` | on macOS with Homebrew, runs the exact command shown (`brew install --cask dotnet-sdk`); otherwise prints the official download page. Then offers the indexer that needs it (`dotnet tool install --global scip-dotnet`, with `~/.dotnet/tools` put on `PATH` for the run) |
+| A toolchain: the .NET SDK, Node.js, a JDK, Maven, Gradle | `[y/N]` | on macOS with Homebrew, runs the exact command shown (`brew install --cask dotnet-sdk`); otherwise prints the official download page. Then offers the indexer that needs it (such as `scip-dotnet`, installed into `~/.graphlume/dotnet` with its SHA-256 digest checked first) |
 | C/C++: generate `compile_commands.json` | `[y/N]` | CMake: configures into `.graphlume/compdb` with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` and copies the file beside the code; make or SCons: runs the build under `bear` (installing `bear` with Homebrew first when missing). This runs the repository's own build scripts |
 
 A "no" is remembered in your user config (`accuracy.indexers.declined`), never
@@ -481,20 +481,19 @@ fails or runs past its limit (the smaller of `accuracy.indexers.timeout` and fiv
 minutes) is reported on one line with the tool's own first lines and does not
 fail `resolve`.
 
-**C and C++ (`scip-clang`) and Rust (`rust-analyzer scip`).** Both are the
+**C and C++ (`scip-clang`), Rust (`rust-analyzer scip`), and C# (`scip-dotnet`).** `scip-clang` and `rust-analyzer` are the
 user's own installs: GraphLume has no pinned release of either, so there is no
 version and digest to verify, and it never fetches them (`indexers pins` does not
-list them; `indexers install` skips them, saying they are user-installed). Both run only with `--allow-repo-build`: `scip-clang` runs the compilers and flags
-named in the repository's own `compile_commands.json`, and `cargo` runs its build
-scripts and macros, so the repository would choose what executes. A C or C++ project
+list them; `indexers install` skips them, saying they are user-installed). `scip-clang` runs only with `--allow-repo-build`: `scip-clang` runs the compilers and flags
+named in the repository's own `compile_commands.json`. A C or C++ project
 runs only with a `compile_commands.json` beside its `CMakeLists.txt` or
 `meson.build`; without one it is reported as "cannot run, because there is no
-compile_commands.json", with the command that makes one, and nothing is run. A
-Rust project is a single Cargo package; a Cargo workspace
-is reported as not run, with the `rust-analyzer scip` line to run yourself and
-`scip import`. These two have been exercised against stand-in programs that write
-a hand-made index, never against the real tools, so no accuracy is claimed for
-them.
+compile_commands.json", with the command that makes one, and nothing is run. For Rust,
+`rust-analyzer` runs safely by default without running the repository's build scripts or procedural
+macros (and keeping cargo offline); re-running with `--allow-repo-build` runs them. A Cargo
+workspace is indexed in a single run from its workspace root covering every member crate. `scip-dotnet`
+is pinned by version and checksum from NuGet, installed into `~/.graphlume/dotnet`; indexing C# projects
+requires `--allow-repo-build` because scip-dotnet evaluates projects through MSBuild and restores packages.
 
 **A missing indexer is said, not silent.** After `resolve`, and in `status`, a
 language with at least 10 files that have definitions, whose indexer is not
@@ -775,6 +774,28 @@ a parse failed or was stopped early, and then lists those files with the reason
 stored for each. Two more checks appear only when they have something to say:
 `size limit`, naming the largest files left out for their size, and `parse status
 age`, when rows written by an older version are still in the index.
+
+### `accuracy`
+
+**Answers:** how accurate is GraphLume on THIS repository, adjudicated against the compiler index you imported? Reports precision, recall and F1 per confidence tier and per language.
+
+Recall is restricted to call sites: lines where the parser recorded a call AND the compiler resolved that line to exactly one definition. There, the correct target is known, and a caller GraphLume did not produce is a caller it missed.
+
+| Flag | Effect |
+|---|---|
+| `--compare FILE` | path to a CSV of call predictions (`caller_file,caller_line,callee_name[,callee_file]`) from another tool to compare against the same compiler ground truth |
+| `--label NAME` | label for the external tool in the comparison report (default `"Other tool"`) |
+| `--json` | emit machine-readable JSON including coverage, miss causes and optional `comparison` |
+
+```
+$ graphlume accuracy
+```
+
+To compare against another tool's predictions:
+
+```
+$ graphlume accuracy --compare predictions.csv --label "External Indexer"
+```
 
 ### `version`
 
@@ -1220,6 +1241,13 @@ $ graphlume sbom -q | head -5
   "specVersion": "1.5",
   "version": 1,
 ```
+
+Each component carries the licence found for it on this machine, read as
+`graphlume licenses --json` reads it: the SPDX id or expression in the
+CycloneDX `licenses` field, and where it was read in the properties
+`graphlume:licenseSource`, `graphlume:licensePath` and
+`graphlume:licenseConfidence`. A licence not found is left out of `licenses`,
+and `graphlume:licenseReason` says why.
 
 Each component has a package URL for its ecosystem and the version exactly as
 the manifest or a lockfile states it. The property `graphlume:versionState`
@@ -2598,16 +2626,21 @@ without a committed run, is reported as failed without stopping the others;
 
 ### `licenses`
 
-**Answers:** regenerate `THIRD_PARTY.md` from the module graph, or verify it.
+**Answers:** regenerate `THIRD_PARTY.md` from the module graph, or verify it; with `--json`, the licence of every declared dependency.
 
 | Flag | Effect |
 |---|---|
-| `--check` | verify the committed file is current; non-zero exit if not — the form CI runs |
+| `--check` | verify the committed file lists the current module graph; non-zero exit if not — the form CI runs. The licence column is not compared, because it depends on what this machine's module cache holds |
+| `--json` | write nothing and run no toolchain: print each dependency the index declares with `license` (SPDX expression or `unknown`), `source` (`declared-metadata`, `license-file` or `unknown`), `path` of the evidence, `confidence` (exact, high, medium, low), `category` and, when unknown, `reason`; plus `summary` counts by category, source and confidence |
 
 ```
 $ graphlume licenses --check
 THIRD_PARTY.md is current (147 modules)
 ```
+
+`THIRD_PARTY.md` gains a Licence column, read from the local Go module cache.
+
+Licences are read only from files already on this machine; nothing is downloaded and no package manager is run. In order of trust: the dependency's own metadata (an installed `node_modules/<pkg>/package.json`, a `package-lock.json` licence field, a repository virtualenv's `*.dist-info/METADATA`, a crate's `Cargo.toml` in `$CARGO_HOME/registry/src`, a POM in `~/.m2/repository` or the Gradle cache), then licence files (`LICENSE*`, `COPYING*`) in the Go module cache, `vendor/` and `node_modules`, identified by a built-in classifier that prefers an `SPDX-License-Identifier` line and otherwise matches canonical texts and fingerprints of the common licences. A licence not found is `unknown` with the reason; it is never guessed from a package name. The same JSON is the [`licenses`](reference/mcp-tools.md#licenses) tool's result.
 
 ## Commands added with the full tool profile
 
@@ -2702,7 +2735,7 @@ concentrated first.
 
 ```bash
 graphlume bus-factor
-graphlume bus-factor --path internal/ --commits 2000
+graphlume bus-factor --path internal/ --months 6
 graphlume bus-factor --depth 1
 graphlume bus-factor --files --path internal/billing/
 ```
@@ -2718,7 +2751,7 @@ graphlume bus-factor --files --path internal/billing/
 
 ```
 $ graphlume bus-factor
-Knowledge distribution from the last 38 commit(s) (2025-06-16 to 2025-07-23) by 6 author name(s).
+Knowledge distribution from 38 commit(s) in the last 12 month(s) (2025-06-16 to 2025-07-23) by 6 author name(s).
 4 directory(ies) measured, 3 with a bus factor of 1. Most concentrated first.
 
 BUS FACTOR  DIRECTORY  COMMITS  PEOPLE  TOP CONTRIBUTOR  SHARE  THEIR LAST CHANGE  IDLE
@@ -2749,7 +2782,9 @@ What to keep in mind when reading it:
   read higher than it is. When two names committed from one address the output
   says which names, and still leaves them apart. Email addresses are never
   printed; a name that was itself recorded as an address is cut at the at sign.
-- The output says how many commits were read and the dates they span. A shallow
+- The output says how many commits were read and the dates they span: the
+  last `--months` months, or the newest `--commits` commits when that budget
+  runs out first, which the output also says. A shallow
   clone and a squash-merge workflow both distort the figures: the first has no
   history before its depth, the second records a whole branch as one commit
   under one name. On a shallow clone the command reads the commits the clone

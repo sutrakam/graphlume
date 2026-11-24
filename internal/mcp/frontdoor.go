@@ -217,7 +217,8 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 
 	case "endpoints", "api_endpoints":
 		return s.findAPIEndpoints(ctx, req, apiEndpointArgs{
-			Method: args.Kind, // can pass method e.g. GET
+			Method:  args.Kind, // can pass method e.g. GET
+			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset},
 		})
 
 	case "tables", "db_tables", "database":
@@ -226,7 +227,8 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			tbl = args.Query
 		}
 		return s.findDBAccess(ctx, req, dbAccessArgs{
-			Table: tbl,
+			Table:   tbl,
+			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset},
 		})
 
 	case "estate":
@@ -258,7 +260,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		})
 
 	case "blindspots", "untested":
-		return s.detectBlindspots(ctx, req, emptyArgs{})
+		return s.detectBlindspots(ctx, req, blindspotArgs{})
 
 	case "plan", "change_plan":
 		name := args.Name

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Selftest</title>
+<link rel="stylesheet" href="selftest.css">
+<script src="selftest.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <nav class="rail" aria-label="Main navigation">
+    <a href="#/" id="nav-home">Overview</a>
+    <a href="#/graph" id="nav-graph">Graph</a>
+    <a href="#/symbol" id="nav-symbol">Symbol</a>
+  </nav>
+  <div class="main">
+    <header class="top">
+      <button class="btn sm" type="button" aria-label="Back" id="back">&lt;</button>
+      <button class="btn sm" type="button" aria-label="Forward" id="fwd">&gt;</button>
+      <button class="btn" type="button" id="search">Search or run a command</button>
+    </header>
+    <main class="page" id="main"></main>
+  </div>
+</div>
+<div id="overlay"></div>
+</body>
+</html>

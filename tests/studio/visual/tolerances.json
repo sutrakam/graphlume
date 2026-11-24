@@ -1,0 +1,5 @@
+{
+  "_comment": "Per-screen tolerance for the visual diff against baseline/<Board>.png. Set once per screen and recorded here (plan 9.5). maxDiffPixelRatio is the share of pixels allowed to differ; threshold is the per-pixel colour distance (0 to 1).",
+  "default": { "maxDiffPixelRatio": 0.02, "threshold": 0.2 },
+  "boards": {}
+}

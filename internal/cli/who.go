@@ -299,10 +299,11 @@ type gitHistory struct {
 	note   string // why history is unavailable or partial, "" when it is not
 
 	// cachePath is where the last walk is kept between processes, "" to keep
-	// it in memory only. See cachedCommits.
+	// it in memory only. See loadCache.
 	cachePath string
-	mu        sync.Mutex
+	mu        sync.Mutex // guards memo
 	memo      *historyCache
+	walkMu    sync.Mutex // one walk at a time
 }
 
 // historyCache is one history walk, valid for exactly one HEAD.
@@ -311,13 +312,38 @@ type gitHistory struct {
 // 95 ms a commit through go-git on this repository: four seconds for 45
 // commits, on every `graphlume hotspots` and `graphlume owners` and on every
 // hotspots call. A commit never changes, so the walk is the same until
-// HEAD moves, and HEAD is one ref read. The cache is keyed on HEAD and the
-// requested limit and replaced, never merged, when either differs.
+// HEAD moves, and HEAD is one ref read. The cache is keyed on HEAD and
+// replaced, never merged, when HEAD differs.
+//
+// Limit is how many commits the walk set out to read. Partial says it stopped
+// at its time budget first: Commits is then the newest part of that walk, and
+// the next call continues it from len(Commits) rather than starting again. A
+// walk that is not partial and holds fewer than Limit commits read the whole
+// history, and answers any limit.
 type historyCache struct {
+	// Version is historyCacheVersion when written; a file from an older
+	// build, which did not record merges, is read again from git.
+	Version int                `json:"version,omitempty"`
 	Head    string             `json:"head"`
 	Limit   int                `json:"limit"`
+	Partial bool               `json:"partial,omitempty"`
 	Commits []ownership.Commit `json:"commits"`
 }
+
+// historyCacheVersion is the shape of historyCache. 2 records merges.
+const historyCacheVersion = 2
+
+// minHistoryWalk is the fewest commits a walk sets out to read. owners asks for
+// 200 and hotspots and busfactor for 500; walking 500 for the first of them
+// lets the other two answer from the cache instead of walking again.
+const minHistoryWalk = 500
+
+// historyWalkBudget is the wall-clock time one call may spend walking. A walk
+// that needs longer returns what it read, marked partial (see
+// ownership.Commit.Truncated), and the next call continues it. Well inside the
+// 60 s a tool call may take, so a request for 5,000 commits on a large
+// repository answers "partial, n of N" instead of timing out with nothing.
+var historyWalkBudget = 8 * time.Second
 
 func openHistory(g *Global) *gitHistory {
 	root := g.Config().RepoRoot
@@ -358,18 +384,43 @@ func openHistory(g *Global) *gitHistory {
 
 // Commits implements ownership.History.
 func (h *gitHistory) Commits(ctx stdctx.Context, limit int) ([]ownership.Commit, error) {
-	if limit > 5000 {
-		limit = 5000
+	if limit > acquiregit.MaxRecentCommits {
+		limit = acquiregit.MaxRecentCommits
 	}
-	if h.repo == nil {
+	if h.repo == nil || limit <= 0 {
 		return nil, nil
 	}
 	head, _ := h.repo.HeadSHA(ctx)
-	if cached := h.cachedCommits(head, limit); cached != nil {
-		return cached, nil
+
+	// Serialised: two tools asking at once (the Studio loads several panels
+	// together) would otherwise both walk the same commits.
+	h.walkMu.Lock()
+	defer h.walkMu.Unlock()
+
+	c := h.loadCache(head)
+	// The cache answers when it holds enough commits, or when its walk was
+	// whole and either covered this limit or ran out of history first.
+	if c != nil && (len(c.Commits) >= limit || (!c.Partial && (c.Limit >= limit || len(c.Commits) < c.Limit))) {
+		return truncate(c.Commits, limit), nil
 	}
 
-	cs, err := h.repo.RecentCommits(ctx, limit)
+	// Continue the remembered walk when it was cut short or set out to read
+	// fewer commits than this call needs; otherwise start from HEAD.
+	var have []ownership.Commit
+	if c != nil && (c.Partial || len(c.Commits) >= c.Limit) {
+		have = c.Commits
+	}
+	target := max(limit, minHistoryWalk, len(have))
+	budget := historyWalkBudget
+	if dl, ok := ctx.Deadline(); ok {
+		// Leave the caller half of what it has left for everything else.
+		if rest := time.Until(dl) / 2; rest < budget {
+			budget = max(rest, time.Second)
+		}
+	}
+	cs, complete, err := h.repo.RecentCommitsWithin(ctx, target-len(have), acquiregit.WalkOptions{
+		Skip: len(have), Budget: budget,
+	})
 	if err != nil {
 		if errors.Is(err, acquiregit.ErrNotRepository) {
 			return nil, nil
@@ -377,30 +428,44 @@ func (h *gitHistory) Commits(ctx stdctx.Context, limit int) ([]ownership.Commit,
 		return nil, fmt.Errorf("read history at %s: %w", h.repo.Root(), err)
 	}
 
-	out := make([]ownership.Commit, 0, len(cs))
+	all := make([]ownership.Commit, 0, len(have)+len(cs))
+	all = append(all, have...)
 	for _, c := range cs {
-		paths := rebasePaths(c.Paths, h.prefix)
-		out = append(out, ownership.Commit{
+		all = append(all, ownership.Commit{
 			SHA:         c.SHA,
 			AuthorName:  c.AuthorName,
 			AuthorEmail: c.AuthorEmail,
 			When:        c.When,
 			Subject:     c.Subject,
-			Paths:       paths,
+			Paths:       rebasePaths(c.Paths, h.prefix),
 
 			ShallowBoundary: c.ShallowBoundary,
+			Merge:           c.Merge,
 		})
 	}
-	h.storeCommits(head, limit, out)
+	h.storeCommits(&historyCache{Version: historyCacheVersion, Head: head, Limit: target, Partial: !complete, Commits: all})
+
+	out := truncate(all, limit)
+	if !complete && len(out) < limit && len(out) > 0 {
+		out[len(out)-1].Truncated = true
+	}
 	return out, nil
 }
 
-// cachedCommits returns the remembered walk for head and limit, or nil.
-//
-// A walk made with a LARGER limit answers a smaller one by truncation, since
-// commits come newest first. An unknown head (not a repository, a detached
-// state go-git cannot read) never matches, so nothing stale is served.
-func (h *gitHistory) cachedCommits(head string, limit int) []ownership.Commit {
+// truncate copies at most limit commits, so a caller marking or reordering
+// its copy cannot reach the cache.
+func truncate(cs []ownership.Commit, limit int) []ownership.Commit {
+	if len(cs) > limit {
+		cs = cs[:limit]
+	}
+	return append([]ownership.Commit(nil), cs...)
+}
+
+// loadCache returns the remembered walk for head, reading the file once per
+// process, or nil when there is none for this HEAD. An unknown head (not a
+// repository, a detached state that cannot be read) never matches, so nothing
+// stale is served.
+func (h *gitHistory) loadCache(head string) *historyCache {
 	if head == "" {
 		return nil
 	}
@@ -414,32 +479,25 @@ func (h *gitHistory) cachedCommits(head string, limit int) []ownership.Commit {
 			}
 		}
 	}
-	c := h.memo
-	if c == nil || c.Head != head || c.Limit < limit {
+	if h.memo == nil || h.memo.Head != head || h.memo.Version != historyCacheVersion {
 		return nil
 	}
-	// The walk returned fewer commits than its limit only when the whole
-	// history is shorter, so it also answers any larger request up to that
-	// limit; a request beyond it was rejected above.
-	if len(c.Commits) > limit {
-		return append([]ownership.Commit(nil), c.Commits[:limit]...)
-	}
-	return append([]ownership.Commit(nil), c.Commits...)
+	return h.memo
 }
 
 // storeCommits remembers a walk. A failure to write the file is ignored: the
 // cache is an optimisation, and the answer has already been computed.
-func (h *gitHistory) storeCommits(head string, limit int, commits []ownership.Commit) {
-	if head == "" {
+func (h *gitHistory) storeCommits(c *historyCache) {
+	if c.Head == "" {
 		return
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.memo = &historyCache{Head: head, Limit: limit, Commits: commits}
+	h.memo = c
 	if h.cachePath == "" {
 		return
 	}
-	if data, err := json.Marshal(h.memo); err == nil {
+	if data, err := json.Marshal(c); err == nil {
 		_ = os.WriteFile(h.cachePath, data, 0o600)
 	}
 }

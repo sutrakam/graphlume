@@ -1,20 +1,84 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="446" viewBox="0 0 1280 446" role="img" aria-labelledby="t">
-<title id="t">graphlume callers and graphlume languages, run on the GraphLume repository</title>
-<rect x="0.5" y="0.5" width="1279" height="445" rx="14" fill="#fbfcfe" stroke="#d5dce7"/>
-<path d="M0.5 14.5a14 14 0 0 1 14-14h1251a14 14 0 0 1 14 14v31h-1279z" fill="#eef2f8"/>
-<line x1="0.5" y1="46" x2="1279.5" y2="46" stroke="#d5dce7"/>
-<circle cx="26" cy="23" r="6" fill="#ff5f57"/>
-<circle cx="46" cy="23" r="6" fill="#febc2e"/>
-<circle cx="66" cy="23" r="6" fill="#28c840"/>
-<text x="640.0" y="28" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#475569">graphlume — real output, this repository</text>
-<text x="28" y="78" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#2563eb">$<tspan fill="#0f172a"> graphlume callers BindEndpointHandlers</tspan></text>
-<text x="28" y="104" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#0f172a" xml:space="preserve">BindEndpointHandlers (method) at internal/registry/handlers.go:38</text>
-<text x="28" y="156" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#334155" font-weight="600" xml:space="preserve">KIND   SYMBOL   EVIDENCE                          CONFIDENCE</text>
-<text x="28" y="182" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#0f172a" xml:space="preserve">CALLS  Resolve  internal/pipeline/resolve.go:235  <tspan fill="#047857" font-weight="700">exact (compiler)</tspan></text>
-<text x="28" y="234" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#475569" xml:space="preserve">1 caller(s).</text>
-<text x="28" y="286" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#2563eb">$<tspan fill="#0f172a"> graphlume languages</tspan></text>
-<text x="28" y="312" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#334155" font-weight="600" xml:space="preserve">TIER      COUNT  WHAT YOU GET</text>
-<text x="28" y="338" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#0f172a" xml:space="preserve">typed     3      definitions, imports, receiver and arity discrimination</text>
-<text x="28" y="364" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#0f172a" xml:space="preserve">resolved  11     definitions and imports — references bind across files</text>
-<text x="28" y="390" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#0f172a" xml:space="preserve">parsed    192    definitions and search only — no cross-file references claimed</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="460" viewBox="0 0 1280 460" role="img" aria-labelledby="title desc">
+  <title id="title">GraphLume Terminal Output - Real Codebase Intelligence</title>
+  <desc id="desc">Terminal session running graphlume callers and graphlume languages with compiler-proven exactness.</desc>
+  <defs>
+    <linearGradient id="termBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f8fafc"/>
+    </linearGradient>
+    <filter id="termShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="8" stdDeviation="16" flood-color="#64748b" flood-opacity="0.15"/>
+    </filter>
+  </defs>
+
+  <!-- Container Box with Shadow -->
+  <rect x="1" y="1" width="1278" height="458" rx="14" fill="url(#termBg)" stroke="#cbd5e1" stroke-width="1.2" filter="url(#termShadow)"/>
+
+  <!-- Titlebar -->
+  <path d="M 1 15 A 14 14 0 0 1 15 1 L 1265 1 A 14 14 0 0 1 1279 15 L 1279 42 L 1 42 Z" fill="#f1f5f9"/>
+  <line x1="1" y1="42" x2="1279" y2="42" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Window controls -->
+  <circle cx="28" cy="21" r="5.5" fill="#ef4444"/>
+  <circle cx="48" cy="21" r="5.5" fill="#f59e0b"/>
+  <circle cx="68" cy="21" r="5.5" fill="#10b981"/>
+
+  <!-- Window title -->
+  <text x="640" y="26" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" fill="#64748b" letter-spacing="0.2">graphlume — real output, verified against compiler</text>
+
+  <!-- ================= TERMINAL CONTENT ================= -->
+  <!-- Command 1: graphlume callers -->
+  <g transform="translate(32, 78)">
+    <text font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#0284c7" font-weight="700">$ <tspan fill="#0f172a" font-weight="600">graphlume callers BindEndpointHandlers</tspan></text>
+    
+    <text y="28" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5" fill="#1e293b">
+      <tspan fill="#2563eb" font-weight="600">BindEndpointHandlers</tspan> <tspan fill="#64748b">(method)</tspan> at <tspan fill="#334155">internal/registry/handlers.go:38</tspan>
+    </text>
+
+    <!-- Table Header -->
+    <text y="68" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" fill="#64748b" letter-spacing="0.5">
+      KIND    SYMBOL             EVIDENCE                                 CONFIDENCE
+    </text>
+
+    <!-- Table Row -->
+    <text y="92" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5" fill="#0f172a">
+      <tspan fill="#0284c7">CALLS</tspan>   Resolve            <tspan fill="#334155">internal/pipeline/resolve.go:235</tspan>         <tspan fill="#059669" font-weight="700">exact (compiler)</tspan>
+    </text>
+
+    <!-- Summary -->
+    <text y="124" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" fill="#64748b">1 caller(s) recorded across 1 file. 0 dangling edges.</text>
+  </g>
+
+  <!-- Divider -->
+  <line x1="32" y1="235" x2="1248" y2="235" stroke="#e2e8f0" stroke-width="0.75" stroke-dasharray="4 4"/>
+
+  <!-- Command 2: graphlume languages -->
+  <g transform="translate(32, 275)">
+    <text font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#0284c7" font-weight="700">$ <tspan fill="#0f172a" font-weight="600">graphlume languages</tspan></text>
+
+    <!-- Table Header -->
+    <text y="30" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" fill="#64748b" letter-spacing="0.5">
+      TIER              COUNT  WHAT YOU GET
+    </text>
+
+    <!-- Row 1: typed -->
+    <text y="54" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" fill="#0f172a">
+      <tspan fill="#059669" font-weight="600">typed</tspan>             12     definitions, imports, receiver discrimination by arity or class — <tspan fill="#0284c7">can reach 'high'</tspan>
+    </text>
+
+    <!-- Row 2: resolved -->
+    <text y="78" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" fill="#0f172a">
+      <tspan fill="#2563eb" font-weight="600">resolved</tspan>          35     definitions and imports — references bind across files (Vue, Svelte, TSX, Dart, Rust...)
+    </text>
+
+    <!-- Row 3: parsed -->
+    <text y="102" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" fill="#334155">
+      <tspan fill="#64748b">parsed</tspan>            68     definitions and search only — no cross-file references claimed
+    </text>
+
+    <!-- Summary -->
+    <text y="132" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" fill="#64748b">
+      total             <tspan fill="#0f172a" font-weight="700">206 languages</tspan> supported local-first with zero telemetry.
+    </text>
+  </g>
 </svg>

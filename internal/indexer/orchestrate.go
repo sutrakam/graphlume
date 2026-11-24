@@ -55,6 +55,12 @@ type Options struct {
 	// runner the flag is unnecessary — the build runs in a container — which is
 	// the honest recommendation to give a user who hits this.
 	AllowRepoBuild bool
+
+	// OnStepStart is called when an individual indexer begins running.
+	OnStepStart func(step Step, current, total int)
+
+	// OnStepDone is called when an individual indexer finishes running.
+	OnStepDone func(step Step, current, total int, d time.Duration, err error)
 }
 
 func (o Options) withDefaults() Options {
@@ -99,6 +105,12 @@ type Step struct {
 	// is careful to avoid.
 	Advisory string
 
+	// Notes say what this step covers and what it leaves out, in sentences for
+	// a user: a Cargo workspace's member count, and what a Rust run without the
+	// build opt-in cannot see. They are printed with the run so that a reduced
+	// proof is stated where it happens.
+	Notes []string
+
 	// MissingTools are the toolchain gaps blocking this step. A missing
 	// toolchain is not fixable by provisioning: GraphLume will install
 	// scip-java, it will not install a JDK.
@@ -136,6 +148,12 @@ type Plan struct {
 
 	NodeHeapMB  int
 	MaxParallel int
+
+	// AllowRepoBuild is the caller's opt-in to indexers that run the
+	// repository's own build, carried so that Execute builds the same
+	// commands the plan described: a Rust run without it is told not to run
+	// build scripts or procedural macros.
+	AllowRepoBuild bool
 
 	// MountLocalArtifacts carries the user's opt-in to giving a containerised
 	// build the host's artifact cache (~/.m2). USER config only: a repository
@@ -304,6 +322,7 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		MountLocalArtifacts: cfg.IndexerMountLocalArtifacts,
 		NodeHeapMB:          cfg.IndexerNodeHeapMB,
 		MaxParallel:         cfg.IndexerMaxParallel,
+		AllowRepoBuild:      opts.AllowRepoBuild,
 	}
 	if plan.Runner == "" {
 		plan.Runner = RunnerNative
@@ -346,9 +365,9 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 	allowed := languageFilter(cfg.IndexerLanguages)
 	found := map[Indexer]Installed{}
 	for _, p := range projects {
-		if p.Language == LangRust && cargoWorkspaceAbove(abs, projects, p) {
+		if p.Language == LangRust && cargoWorkspaceCovers(abs, projects, p) {
 			// A member crate is part of the workspace whose root is already a
-			// step, and that step says why none of them is indexed.
+			// step: one rust-analyzer run from the root reads all of them.
 			continue
 		}
 		plan.Steps = append(plan.Steps, planStep(ctx, p, plan, cfg, allowed, prov, opts, found))
@@ -423,10 +442,12 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 	// have compiled it, spends their trust on nothing.
 	step.Advisory = dependencyAdvisory(p, filepath.Join(plan.RepoRoot, p.Dir))
 
-	if why := releaseMismatch(pin, filepath.Join(plan.RepoRoot, p.Dir)); why != "" {
-		step.Blocked = true
-		step.Reason = why
-		return step
+	if plan.Runner == RunnerDocker {
+		if why := releaseMismatch(pin, filepath.Join(plan.RepoRoot, p.Dir)); why != "" {
+			step.Blocked = true
+			step.Reason = why
+			return step
+		}
 	}
 
 	if p.Language == LangCPP && !opts.AllowRepoBuild {
@@ -441,20 +462,49 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		return step
 	}
 
-	if p.Language == LangRust && !opts.AllowRepoBuild {
+	if p.Language == LangRust {
+		// Not blocked without the opt-in: rust-analyzer is run with its build
+		// scripts and procedural macros switched off and cargo kept offline,
+		// which executes nothing the repository wrote. The notes say what that
+		// costs the proof; --allow-repo-build runs them.
+		step.Notes = rustNotes(plan.RepoRoot, p, opts.AllowRepoBuild)
+	}
+
+	if p.Language == LangCSharp && !opts.AllowRepoBuild {
+		// scip-dotnet opens the project through MSBuild, which evaluates the
+		// repository's project files and runs the targets and tasks they (and
+		// the props and targets they import) define, and it runs
+		// `dotnet restore` first, which fetches NuGet packages over the
+		// network. Neither can be switched off to a point where the repository
+		// has no say, so it needs the same explicit opt-in as a Maven build.
 		step.Blocked = true
-		step.Reason = "indexing Rust runs cargo to load the package, which executes the repository's " +
-			"own build scripts and procedural macros, which executes code the repository chooses; " +
-			"re-run with --allow-repo-build"
+		step.Reason = "indexing C# loads the projects through MSBuild and restores their NuGet packages, " +
+			"which runs targets and tasks the repository defines and fetches packages over the network, " +
+			"which executes code the repository chooses; re-run with --allow-repo-build"
+		// Whether the indexer is installed is still worth knowing: it lets
+		// guided setup offer the pinned install, which runs nothing of the
+		// repository's.
+		if inst, available := availableOnce(ctx, prov, pin, found); available {
+			step.Installed = inst
+		} else {
+			step.NeedsProvision = true
+		}
 		return step
 	}
 
-	if p.Language == LangJava && plan.Runner != RunnerDocker && !opts.AllowRepoBuild {
-		step.Blocked = true
-		step.Reason = "indexing Java runs the repository's own Maven or Gradle build, which executes " +
-			"arbitrary code from the repository; re-run with the explicit build opt-in, " +
-			"or set accuracy.indexers.runner to docker to run it in a container"
-		return step
+	if p.Language == LangJava {
+		if isAndroidProject(filepath.Join(plan.RepoRoot, p.Dir)) {
+			step.Blocked = true
+			step.Reason = "Android Gradle project detected; scip-java does not index Android builds without the Android SDK. Tree-sitter indexing is active for its Java/Kotlin files."
+			return step
+		}
+		if plan.Runner != RunnerDocker && !opts.AllowRepoBuild {
+			step.Blocked = true
+			step.Reason = "indexing Java runs the repository's own Maven or Gradle build, which executes " +
+				"arbitrary code from the repository; re-run with the explicit build opt-in, " +
+				"or set accuracy.indexers.runner to docker to run it in a container"
+			return step
+		}
 	}
 
 	if inst, available := availableOnce(ctx, prov, pin, found); available {
@@ -635,6 +685,7 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 		RunnerKind: plan.Runner,
 	}
 	exec := &Executor{
+		AllowRepoBuild:      plan.AllowRepoBuild || opts.AllowRepoBuild,
 		Runner:              opts.Runner,
 		Audit:               opts.Audit,
 		Timeout:             plan.Timeout,
@@ -644,10 +695,10 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 	}
 
 	if plan.MaxParallel > 1 && len(runnable) > 1 {
-		return executeParallel(ctx, plan, runnable, prov, exec, res, log)
+		return executeParallel(ctx, plan, runnable, prov, exec, res, opts, log)
 	}
 
-	for _, s := range runnable {
+	for idx, s := range runnable {
 		if err := ctx.Err(); err != nil {
 			return res, errs.Wrap(errs.KindCancelled, "indexer.Execute", err)
 		}
@@ -667,6 +718,9 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 					Project: s.Project, Indexer: s.Indexer,
 					Reason: "could not install " + s.Pin.Ref(), Err: err,
 				})
+				if opts.OnStepDone != nil {
+					opts.OnStepDone(s, idx+1, len(runnable), 0, err)
+				}
 				continue
 			}
 			if !inst.Preexisting {
@@ -674,12 +728,21 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 			}
 		}
 
+		if opts.OnStepStart != nil {
+			opts.OnStepStart(s, idx+1, len(runnable))
+		}
+		stepStart := time.Now()
+
 		log.Info("running indexer",
 			"indexer", string(s.Indexer),
 			"language", string(s.Project.Language),
 			"project_dir", s.Project.Dir)
 
 		out, err := exec.Run(ctx, inst, s.Project, plan.RepoRoot, res.OutputDir)
+		dur := time.Since(stepStart)
+		if opts.OnStepDone != nil {
+			opts.OnStepDone(s, idx+1, len(runnable), dur, err)
+		}
 		if err != nil {
 			if plan.Accuracy == config.AccuracyExact {
 				return res, errs.Wrap(errs.KindOf(err), "indexer.Execute", err)
@@ -808,4 +871,25 @@ func pruneOutput(dir string, keep []Execution) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// isAndroidProject reports whether dir appears to be an Android Gradle project.
+// scip-java cannot compile Android applications without the Android SDK, custom
+// task bindings and AGP toolchain.
+func isAndroidProject(dir string) bool {
+	for _, m := range []string{"AndroidManifest.xml", "src/main/AndroidManifest.xml", "app/src/main/AndroidManifest.xml"} {
+		if _, err := os.Stat(filepath.Join(dir, m)); err == nil {
+			return true
+		}
+	}
+	for _, b := range []string{"build.gradle", "build.gradle.kts", "app/build.gradle", "app/build.gradle.kts"} {
+		data, err := os.ReadFile(filepath.Join(dir, b))
+		if err == nil {
+			s := string(data)
+			if strings.Contains(s, "com.android.") || strings.Contains(s, "android {") {
+				return true
+			}
+		}
+	}
+	return false
 }

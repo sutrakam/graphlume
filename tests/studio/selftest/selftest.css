@@ -1,0 +1,56 @@
+/* Self-test page for the Studio test harness. Mirrors the mock's tokens and spacing system. */
+:root{
+--bg:#F4F3EF;--surface:#FFFFFF;--sunk:#ECEBE6;--line:#E1DFD8;--line-2:#CFCCC3;--line-3:#8D92A0;
+--ink:#14161B;--ink-2:#444A57;--ink-3:#5E6472;
+--rail:#101218;--rail-2:#1A1D26;--rail-ink:#E8E9EE;--rail-ink-2:#A3A9B8;
+--acc:#3452F0;--acc-2:#2A43C9;--acc-bg:#E9EDFF;--on-acc:#FFFFFF;
+--ex:#0A7355;--ex-bg:#DDF3EA;
+--font:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font:13px/20px var(--font)}
+h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0;padding:0}
+ul,ol{list-style:none}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;margin:0;padding:0;background:none;border:0;cursor:pointer}
+.app{display:flex;height:960px;overflow:hidden}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.page{flex:1;min-height:0;padding:24px;display:flex;flex-direction:column;gap:16px;overflow:auto}
+.rail{width:232px;flex:none;background:var(--rail);color:var(--rail-ink);display:flex;flex-direction:column;padding:12px}
+.rail a{display:flex;align-items:center;height:32px;padding:0 8px;border-radius:8px;color:var(--rail-ink-2)}
+.rail a[aria-current="page"]{background:var(--rail-2);color:var(--rail-ink)}
+.rail a:focus-visible,.btn:focus-visible,.tabs>*:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.top{height:56px;flex:none;display:flex;align-items:center;gap:12px;padding:0 24px;background:var(--surface);border-bottom:1px solid var(--line)}
+[tabindex="-1"]:focus{outline:none}
+.h1{font-size:22px;line-height:28px;font-weight:650}
+.sub{color:var(--ink-3)}
+.head{display:flex;flex-direction:column;gap:4px}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grid{display:grid;gap:16px}
+.grid.three{grid-template-columns:1fr 1fr 1fr}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;min-width:0}
+.kpi{padding:16px;display:flex;flex-direction:column;gap:4px}
+.big{font-size:28px;line-height:32px;font-weight:650}
+.card-h{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:0 16px;border-bottom:1px solid var(--line)}
+.h2{font-size:14px;line-height:20px;font-weight:600}
+.row-i{display:flex;align-items:center;gap:12px;min-height:48px;padding:8px 16px;border-bottom:1px solid var(--line)}
+.row-i.tight{min-height:40px;padding:4px 16px}
+.row-i:last-child{border-bottom:0}
+.btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line-2);background:var(--surface);color:var(--ink);font-weight:500;white-space:nowrap}
+.btn.sm{height:28px;padding:0 8px;gap:4px;border-radius:6px;font-size:12px}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
+.btn[aria-pressed="true"]{background:var(--acc-bg);border-color:var(--acc)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line)}
+.tabs>*{height:40px;display:inline-flex;align-items:center;padding:0 12px;color:var(--ink-2);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs>[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--acc)}
+.chip{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:11px;background:var(--ex-bg);color:var(--ex);font-weight:500}
+.tbl{width:100%;border-collapse:collapse}
+.tbl th{font-size:11px;line-height:16px;text-transform:uppercase;color:var(--ink-3);text-align:left;padding:8px 16px;height:36px;border-bottom:1px solid var(--line)}
+.tbl td{padding:8px 16px;height:48px;border-bottom:1px solid var(--line)}
+.tbl tr:last-child td{border-bottom:0}
+.skeleton{height:48px;margin:0;background:var(--sunk);border-radius:8px}
+.scrim{position:fixed;left:0;top:0;right:0;bottom:0;display:flex;align-items:flex-start;justify-content:center;padding:96px 0 0 0}
+.dialog{width:560px;padding:16px;box-shadow:0 8px 24px var(--line-2)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}

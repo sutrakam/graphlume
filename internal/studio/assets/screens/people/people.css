@@ -1,0 +1,33 @@
+/* People and test coverage. Tokens only; spacing 0/4/8/12/16/24/32. */
+.people-panel { min-height: 0; }
+.people-aside { width: 340px; flex: none; }
+.people-left { min-width: 0; }
+.people-para { line-height: var(--lh-20); }
+.people-mod { text-decoration: none; color: inherit; }
+.people-mod:hover .lnk { text-decoration: underline; }
+.people-foot { margin-top: auto; min-height: 48px; padding: var(--s2) var(--s4); border-top: 1px solid var(--line); }
+.people-ask { display: inline-flex; align-items: center; min-width: 24px; }
+.people-drop { border: 1.5px dashed var(--line-3); border-radius: var(--rad-lg); padding: var(--s5) var(--s4); background: var(--paper-tint); }
+.people-chart { padding: var(--s2) var(--s4) var(--s4); }
+.people-svg { display: block; font-family: var(--font); fill: var(--ink); }
+.people-svg .sc-zone { fill: var(--crit-bg); }
+.people-svg .sc-zone-t { font-size: var(--fs-12); font-weight: 600; fill: var(--crit-ink); }
+.people-svg .sc-axis { fill: none; stroke: var(--line-2); }
+.people-svg .sc-ax { font-size: var(--fs-12); fill: var(--ink-3); }
+.people-svg .sc-lbl { font-size: var(--fs-12); font-weight: 600; fill: var(--ink); }
+.people-svg .sc-crit { fill: var(--crit); }
+.people-svg .sc-warn { fill: var(--dot-warn); }
+.people-svg .sc-ok { fill: var(--ex); }
+.people-chart-note { margin-top: var(--s2); }
+/* The view switch is a tab list drawn as a segmented control (the mock's markup). */
+.seg > a[role="tab"] { border-inline: 1px solid transparent; }
+/* A chart point is a button: the ring shows hover and keyboard focus. */
+.people-svg .sc-pt { cursor: pointer; outline: none; }
+.people-svg .sc-ring { fill: transparent; stroke: transparent; stroke-width: 2px; }
+.people-svg .sc-pt:hover .sc-ring { stroke: var(--line-3); }
+.people-svg .sc-pt:focus-visible .sc-ring { stroke: var(--acc); }
+.people-svg .sc-pt:focus-visible .sc-lbl { text-decoration: underline; }
+/* Ties a label that had to move away from its point back to it. */
+.people-svg .sc-lead { stroke: var(--line-3); stroke-width: 1px; }
+/* A label sits on a halo of the card's colour, so a leader line passing behind it never strikes through the text. */
+.people-svg .sc-lbl { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }

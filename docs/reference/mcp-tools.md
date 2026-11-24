@@ -28,15 +28,15 @@ mcp:
 | `compact` | 1: `graphlume` (front-door interface saving ~25 KB of prompt context; actions: context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots` |
-| `full` | 32: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `stats`, `estate` (registered only when an estate is configured, so 31 without one) |
+| `full` | 43: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 42 without an estate |
 
-The counts are what `graphlume tool list --profile <name>` prints. `estate` is listed only when the server has an estate: `graphlume serve --estate <file>`, `estate:` in user config, or `estate:` in `.graphlume.yml` (see [`estate`](#estate)).
+The counts are what `graphlume tool list --profile <name>` prints with an estate configured. `estate` is listed only when the server has an estate: `graphlume serve --estate <file>`, `estate:` in user config, or `estate:` in `.graphlume.yml` (see [`estate`](#estate)).
 
 ## Tools
 
 | Tool | Profile | Parameters | What it does |
 |---|---|---|---|
-| `context` | minimal (default) | `task` (required), `hub_degree_limit`, `max_files`, `min_confidence` | CALL THIS FIRST when you are about to change code, before exploring the repository by hand. |
+| `context` | minimal (default) | `task` (required), `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset` | CALL THIS FIRST when you are about to change code, before exploring the repository by hand. |
 | `overview` | minimal (default) | none | Call this FIRST, before any other GraphLume tool. |
 | `search` | minimal (default) | `query` (required), `limit` | Full-text search across indexed source. |
 | `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence` | Locate a symbol's definition by name. |
@@ -47,25 +47,36 @@ The counts are what `graphlume tool list --profile <name>` prints. `estate` is l
 | `impact` | standard | `symbol` (required), `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Before changing a symbol, find out what depends on it. |
 | `coverage` | standard | none | Ask this when a callers, references or impact result came back shorter than you expected, BEFORE concluding anything from it. |
 | `rename` | standard | `name` (required), `new_name` (required), `limit`, `line`, `min_confidence`, `offset`, `path` | Plan a symbol rename. |
-| `endpoints` | standard | `method` | List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. |
-| `tables` | standard | `table` | Report which code reads and which code writes each database table, with per-table read/write counts. |
-| `config` | standard | `key` (required) | Look up one configuration key by name: where it is declared and how many places read it, joined into a single mismatch check. |
+| `endpoints` | standard | `limit`, `method`, `offset`, `query`, `within` | List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. |
+| `tables` | standard | `limit`, `offset`, `query`, `table`, `within` | Report which code reads and which code writes each database table, with per-table read/write counts. |
+| `config` | standard | `key`, `limit`, `offset`, `query`, `status` | Look up one configuration key by name: where it is declared and how many places read it, joined into a single mismatch check; without a key, list every key a page at a time. |
 | `outline` | standard | `path` (required) | Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and docstrings. |
 | `diff` | standard | `diff` (required) | Compress unified git diffs into structured, token-efficient representations. |
 | `plan` | standard | `symbol` (required), `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Generate an ordered change plan for a symbol: the direct callers the index bound, a risk level, the test files found to cover it, and the steps in order. |
-| `blindspots` | standard | none | Audit the repository for code intelligence blindspots and hidden risks. |
+| `blindspots` | standard | `kind`, `limit`, `offset` | Audit the repository for code intelligence blindspots and hidden risks. |
 | `explore` | minimal (default) | `name` (required), `limit`, `line`, `min_confidence`, `path` | Deep-dive on a symbol in one call: returns its definition with verbatim line-numbered source excerpt, upstream callers, downstream callees, blast-radius impact summary, and linked HTTP routes. |
-| `changes` | full | `base` (required), `head`, `min_confidence` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
+| `changes` | full | `base` (required), `head`, `kind`, `limit`, `min_confidence`, `offset` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
 | `patch` | full | `content`, `diff`, `path` | Dry-run a change before writing it: pass a unified diff (one or more files), or one file's path and full new content. |
-| `owners` | full | `symbol` (required), `limit`, `line`, `path` | Find who has recent context on the code a change would touch: the people who have lately changed the symbols a change to this one can reach, ranked by how much of that code they have worked on. |
+| `owners` | full | `symbol` (required), `limit`, `line`, `months`, `path` | Find who has recent context on the code a change would touch: the people who have lately changed the symbols a change to this one can reach, ranked by how much of that code they have worked on. |
 | `callees` | full | `name` (required), `limit`, `line`, `min_confidence`, `offset`, `path` | List what a symbol calls: the definitions inside this repository that its body invokes, each with the file and line of the call and how the binding was established (exact, high, medium or low). |
 | `implementations` | full | `name` (required), `direct_only`, `limit`, `line`, `min_confidence`, `offset`, `path` | List a type's hierarchy in both directions: what implements or extends it, directly or through other subtypes, and what it implements or extends itself. |
 | `trace` | full | `from` (required), `to` (required), `exclude`, `from_line`, `from_path`, `kinds`, `max_depth`, `min_confidence`, `through`, `to_line`, `to_path`, `via`, `via_line`, `via_path` | Find how one symbol reaches another: the shortest chains of calls and references from 'from' to 'to', hop by hop, each hop with its file, line and confidence. |
 | `deadcode` | full | `include_exported`, `include_test_only`, `limit`, `min_certainty`, `path` | List definitions that nothing in the index calls or references, graded by how far that can be trusted. |
 | `hotspots` | full | `commits`, `include_tests`, `limit`, `path` | Rank files by how often they change against how much code they hold, from recent git history, and list for each the files that are usually committed with it. |
-| `busfactor` | full | `commits`, `depth`, `files`, `limit`, `min_commits`, `path` | Rank directories by how few people made their recent commits: bus factor, the largest contributor's share and how long ago they last changed it. |
+| `busfactor` | full | `commits`, `depth`, `files`, `limit`, `min_commits`, `months`, `offset`, `path` | Rank directories by how few people made their recent commits: bus factor, the largest contributor's share and how long ago they last changed it. |
 | `communities` | full | `limit`, `members`, `min_confidence`, `path` | Group files by how they refer to each other: one row per community, then its most-referenced files. |
 | `graph` | full | `query` (required), `limit` | Execute a guarded, read-only SQL query against the repository's code graph (tables: symbols, edges, files, file_edges, file_symbols, references, http_routes, data_access). |
+| `structure` | full | `depth`, `include_subfolders`, `limit`, `min_confidence`, `offset`, `owners`, `path` | Folder-level map of the repository: one row per folder with its files, definitions, how many relationships leave it and reach it from other folders, how much of its code a test reaches, who has recently changed it, and a relative risk grade, plus the relationships between folders by confidence tier. |
+| `policy` | full | `base`, `head` | Check the repository's own policy rules against the change between two git revisions and the index: symbols a change puts at risk, new dependency cycles, architecture violations and API contract findings. |
+| `arch` | full | `crossings`, `min_confidence` | Check the code against the architecture the repository declares in .graphlume.yml: components, allowed dependencies, and every crossing and violation with the file and line that proves it. |
+| `deps` | full | `all` | List the dependencies the project declares in its manifests and how many indexed files import each. |
+| `licenses` | full | none | Report the licence of each declared third-party dependency from files already on this machine, with its source, evidence path and confidence; a licence not found locally is unknown with the reason. |
+| `vulns` | full | `advisories`, `all`, `ignore`, `limit` | Check the declared dependencies against OSV advisories you supply as files in the repository, and say what the index shows about their use. |
+| `sbom` | full | `name` | Produce the CycloneDX software bill of materials of the declared dependencies. |
+| `tour` | full | `depth`, `limit`, `min_confidence`, `width` | A reading order for an unfamiliar codebase: entry points, then what each calls, breadth first. |
+| `adr` | full | `query` | List the architecture decision records the repository keeps, or show the ones matching a number or part of a title. |
+| `lessons` | full | `top` | Report what the recorded task lessons say the context keeps missing, and what keeps helping. |
+| `events` | full | `broker`, `topic` | List the event bus topics the code publishes to or consumes from, each with its producers and consumers. |
 | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
 | `estate` | full | `action` (required), `depth`, `limit`, `min_confidence`, `offset`, `path`, `symbol` | Ask across the repositories of a multi-repository estate: HTTP route links, shared tables and Go module links between members, and callers and impact of `member:symbol` across them. |
 
@@ -79,8 +90,11 @@ CALL THIS FIRST when you are about to change code, before exploring the reposito
 |---|---|---|---|
 | `task` | string | yes | Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally. |
 | `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
+| `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `max_files` | integer | no | Cap on returned items (default 20). Raise only if the default answer is genuinely too narrow. |
+| `max_tokens` | integer | no | Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 8000. A larger budget carries more source and more items; a smaller one fewer. |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
+| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 
 ### `overview`
 
@@ -197,27 +211,43 @@ Plan a symbol rename. Returns the edit SITES — a file and a line each, with no
 
 ### `endpoints`
 
-List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. Routes are recognised from the framework's own syntax — a Spring annotation, a Go router registration, a FastAPI or Flask decorator, an Express member call — never from a string that merely looks like a path, which is what keeps a log message mentioning 'GET /users' out of the result. Pass method to filter to one HTTP verb. NOT covered: OpenAPI documents, GraphQL schemas, gRPC service definitions and API-gateway configuration — a service defined entirely in those reports no endpoints here, which is a coverage limit, not a finding about the code. Prefer this over grepping route decorators by hand.
+List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. Routes are recognised from the framework's own syntax — a Spring annotation, a Go router registration, a FastAPI or Flask decorator, an Express member call — never from a string that merely looks like a path, which is what keeps a log message mentioning 'GET /users' out of the result. Pass method to filter to one HTTP verb, query to match part of a path or handler name, within to keep one folder; the answer is paged (limit, offset, next_offset) and states the total. NOT covered: OpenAPI documents, GraphQL schemas, gRPC service definitions and API-gateway configuration — a service defined entirely in those reports no endpoints here, which is a coverage limit, not a finding about the code. Prefer this over grepping route decorators by hand.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `method` | string | no | Filter to one HTTP method, e.g. GET. Case-insensitive. |
+| `query` | string | no | Keep only endpoints whose method and path, or handler name, contain this text, e.g. '/orders'. Case-insensitive. |
+| `within` | string | no | Keep only endpoints declared in this file or under this directory, e.g. 'services/billing/'. |
+| `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
+| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+
+Without arguments the answer is what it always was: the first 50 routes. `page.total` is how many match, and `page.next_offset` is the offset that reads on (see [Paging](#paging)).
 
 ### `tables`
 
-Report which code reads and which code writes each database table, with per-table read/write counts. Pass table to look up one table by name. READ and WRITE are counted separately: 'what touches this table' is a weaker question than 'what writes it', and the second is the one to check before changing a column. A table no migration here declares is still reported — that is the normal shape of a service reading a database another service owns. Some statements are assembled at run time; the response says how many, because whether that exact statement executes as written cannot be established by a static read. Prefer this over grepping for SQL string literals or ORM calls: those are exactly the queries this scan may also miss, and this tool says so instead of reporting a false all-clear.
+Report which code reads and which code writes each database table, with per-table read/write counts. Pass table to look up one table by name, query to match part of a name, or within to count only the code in one folder; the answer is paged (limit, offset, next_offset) and states the total. READ and WRITE are counted separately: 'what touches this table' is a weaker question than 'what writes it', and the second is the one to check before changing a column. A table no migration here declares is still reported — that is the normal shape of a service reading a database another service owns. Some statements are assembled at run time; the response says how many, because whether that exact statement executes as written cannot be established by a static read. Prefer this over grepping for SQL string literals or ORM calls: those are exactly the queries this scan may also miss, and this tool says so instead of reporting a false all-clear.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `table` | string | no | Filter to one table name. Case-insensitive. |
+| `query` | string | no | Keep only tables whose name contains this text, e.g. 'order'. Case-insensitive. |
+| `within` | string | no | Count only the reads and writes made by code in this file or under this directory, e.g. 'services/billing/'. A table no code there touches is left out. |
+| `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
+| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 
 ### `config`
 
-Look up one configuration key by name: where it is declared and how many places read it, joined into a single mismatch check. The two findings worth acting on are a key READ but nowhere DECLARED — the way a service fails at start-up — and a key declared and never read, which is either dead configuration or a lookup this scan cannot see. VALUES ARE NEVER READ: no field in the response can hold one, so a wrong redaction rule cannot leak one either; a key whose name looks like a credential is labelled sensitive by name alone. Declarations are read from .env, YAML, JSON, TOML and .properties files — Kubernetes, Helm, Terraform and CI definitions are not, so a key set only there reports as undeclared even though it works in production, which is a coverage limit, not a finding. Prefer this over grepping for the key string across the repository.
+Look up one configuration key by name: where it is declared and how many places read it, joined into a single mismatch check. Without key it lists every key, a page at a time, each with where it is declared, how often it is read and its status (undeclared, unread or declared), undeclared first; filter with query and status. The two findings worth acting on are a key READ but nowhere DECLARED — the way a service fails at start-up — and a key declared and never read, which is either dead configuration or a lookup this scan cannot see. VALUES ARE NEVER READ: no field in the response can hold one, so a wrong redaction rule cannot leak one either; a key whose name looks like a credential is labelled sensitive by name alone. Declarations are read from .env, YAML, JSON, TOML and .properties files — Kubernetes, Helm, Terraform and CI definitions are not, so a key set only there reports as undeclared even though it works in production, which is a coverage limit, not a finding. Prefer this over grepping for the key string across the repository.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `key` | string | yes | The configuration key to look up, e.g. DATABASE_URL. |
+| `key` | string | no | The configuration key to look up, e.g. DATABASE_URL. Omit it to list every key, a page at a time. |
+| `query` | string | no | Listing only: keep keys whose name contains this text. Case-insensitive. |
+| `status` | string | no | Listing only: keep keys in one state: undeclared (read, declared nowhere), unread (declared, read by no code) or declared (declared and read). |
+| `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
+| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+
+With a key the answer is unchanged. Without one, each row is a `config_key` item whose `why` starts with its status: `undeclared: 3 read(s), declared nowhere; read at <file>:<line>`, `unread: declared in <file>:<line>, ...` or `declared: 2 read(s); declared in <file>:<line>`. The summary counts each status; `page.total` is how many rows match.
 
 ### `outline`
 
@@ -253,7 +283,13 @@ Generate an ordered change plan for a symbol: the direct callers the index bound
 
 Audit the repository for code intelligence blindspots and hidden risks. Detects unresolved external and internal calls, untested critical functions with high fan-in, unmapped HTTP endpoints, orphan database tables, missing config declarations, and unparsed files. Use this to audit codebase health and find coverage gaps.
 
-No parameters.
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `kind` | string | no | Keep one category, a page at a time: unresolved_call, untested_critical, unmapped_endpoint, orphan_table, missing_config or unparsed_file. Omit it for every category. |
+| `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
+| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+
+Without arguments the answer is unchanged: every category, the rows over the answer's bound counted per category under `omitted`. With `kind` (or `limit` or `offset`) it lists that category's findings a page at a time, and `page.total` is how many there are (each category stops at 50).
 
 ### `explore`
 
@@ -275,7 +311,10 @@ Find out what a range of commits puts at risk: the symbols the change touched, e
 |---|---|---|---|
 | `base` | string | yes | The revision the change starts from: a branch, tag or commit, e.g. 'main' or 'origin/main'. |
 | `head` | string | no | The revision the change ends at. Default 'HEAD'. |
+| `kind` | string | no | Return only one list, to page through it with limit and offset: changed (the changed symbols), file (every changed file), reached (code that depends on the changes, tests excluded) or test (tests that reach them). Default: all lists together. |
+| `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `min_confidence` | string | no | Lowest confidence to follow: exact, high, medium or low. Default medium. Use 'high' when the result will gate a merge. |
+| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 
 ### `patch`
 
@@ -296,6 +335,7 @@ Find who has recent context on the code a change would touch: the people who hav
 | `symbol` | string | yes | The symbol you are changing, e.g. 'updateStatus' or 'TransactionService'. |
 | `limit` | integer | no | Most people to list. Default 5. |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
+| `months` | integer | no | How many months of history to read, counted back from the newest commit. Default 12 (at most 5000 commits). |
 | `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
 
 ### `callees`
@@ -379,8 +419,10 @@ the history read; one means a single person made half or more of them.
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | no | Only measure files under this path prefix, e.g. 'internal/billing/'. |
-| `commits` | integer | no | How many recent commits to read. Default 500. |
-| `limit` | integer | no | Most directories to return. Default 15. |
+| `months` | integer | no | How many months of history to measure, counted back from the newest commit. Default 12. |
+| `commits` | integer | no | The most recent commits to read to cover those months (the commit budget). Default 5000, which is also the maximum. |
+| `limit` | integer | no | Most directories to return. Default 15, maximum 200. |
+| `offset` | integer | no | Directories to skip, for the next page. The answer names the next offset when more measured directories exist. |
 | `min_commits` | integer | no | Fewest commits a directory needs before it is measured. Default 5. Directories below it are counted in the answer, not listed. |
 | `depth` | integer | no | Group by the first N path segments instead of by each file's own directory, e.g. 1 for top-level directories. Default 0. |
 | `files` | boolean | no | Measure each file instead of each directory. Default false. |
@@ -392,8 +434,12 @@ was. The summary gives the same figure for every commit read taken together.
 
 What the answer always states:
 
-- how many commits were read, the dates they span, and whether earlier history
-  was left unread;
+- the window: the months asked for (12 by default, counted back from the newest
+  commit), how many commits fell inside it, the dates they span, and whether the
+  commit budget ran out before the whole period was read. The structured answer
+  carries the same in `history_window` (`months`, `since`, `from`, `to`,
+  `commits`, `budget`, `covered`), and `page` gives the measured total and the
+  next offset;
 - how many directories had too few commits to measure. Those are unmeasured, not
   low risk, and an empty list means nothing could be measured;
 - how many directories the history touched that the index does not hold;
@@ -458,6 +504,183 @@ Execute a guarded, read-only SQL query against the repository's code graph (tabl
 |---|---|---|---|
 | `query` | string | yes | A read-only SQL query (SELECT or WITH) against index tables: symbols, edges, files, file_edges (edges summed per src_file_id, dst_file_id, kind, confidence; count n), file_symbols (definitions per file_id; count n), references, http_routes, data_access. |
 | `limit` | integer | no | Maximum rows to return (default: 50, maximum: 200). |
+
+### `structure`
+
+Folder-level map of the repository, read from the index's per-file relationship sums, so it answers in milliseconds on an index of a million edges. One row per folder at the requested depth, and the relationships between those folders. Use it to see how a repository is organised and which folders depend on which; use `impact` or `callers` for one symbol. Counts are of indexed files only, and a relationship the index could not bind is not counted.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | Folder to look inside, e.g. 'services/'. Default: the repository root. |
+| `depth` | integer | no | How many folder levels below path to group by. Default 1: the folders directly inside path. |
+| `include_subfolders` | boolean | no | Count everything below a listed folder in that folder's figures. Default true. False counts only the files directly in it. |
+| `limit` | integer | no | Most folders to list. Default 200. |
+| `offset` | integer | no | Folders to skip, for the next page. Use next_offset from the previous answer. |
+| `owners` | boolean | no | Name who has recently changed each folder, from git history. Default true. False skips reading history. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
+
+Unlike the other tools, the structured answer is not the usual envelope. `text` is a table; `result` is:
+
+```json
+{
+  "root": "services",
+  "folders": [
+    {"path": "services/checkout-api", "name": "checkout-api", "kind": "module", "language": "go",
+     "files": 18, "symbols": 117, "calls_out": 67, "calls_in": 22, "tested_pct": 61, "risk": "high",
+     "owners": [{"name": "A. Rao", "share": 0.41}]}
+  ],
+  "edges": [
+    {"from": "services/checkout-api", "to": "libs", "calls": 42, "exact": 42, "high": 0, "medium": 0, "low": 0}
+  ],
+  "truncated": false,
+  "next_offset": 200,
+  "total_folders": 12,
+  "min_confidence": "low",
+  "index_revision": 1,
+  "provenance": {},
+  "notes": []
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `root` | The folder asked about; `.` is the repository root. |
+| `folders[].kind` | `module` when the folder directly holds a `go.mod`, `package.json`, `pyproject.toml`, `Cargo.toml`, `pom.xml`, `build.gradle`, `composer.json` or similar manifest; otherwise `folder`. |
+| `folders[].self` | Present and true on the row for the files directly in `path`, whose `name` is `.`. |
+| `folders[].calls_out`, `calls_in` | Relationships (calls, instantiations, implements, reads, writes and the like, not plain references) between a file in this folder and a file in another. Relationships inside one folder are not counted. |
+| `folders[].tested_pct` | Share of the folder's files that define something and are reached by a relationship from a test file (found by file naming). Absent when the folder has no such file. A floor: tests that reach code through an interface or reflection are not seen. |
+| `folders[].risk` | `low`, `medium` or `high`, relative to the folders listed: how much of the cross-folder traffic lands on the folder, weighed against how little of it a test reaches. It orders the list; it is not a quality measure. |
+| `folders[].owners` | The names behind the most commits to the folder in the recent history, with their share. Names only. Absent when no history is available. |
+| `edges` | One row per ordered pair of folders with relationships between them, strongest first, at most 500. A folder outside `path` is named by its top-level folder. |
+| `truncated`, `next_offset` | The list was cut; pass `next_offset` as `offset` for the rest. |
+
+### `policy`
+
+Check the repository's own policy rules (the `policy:` block of `.graphlume.yml`) against the change between two git revisions and the index. Reads only. Answers what [`graphlume policy check`](../CLI.md#policy) answers; the structured result is the JSON that command prints with `--format json`.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `base` | string | no | Git revision to compare from. Default: origin/main, main or master. |
+| `head` | string | no | Git revision to compare to. Default HEAD. |
+
+A policy that fails its rules is a finding, not a tool failure: `passed` is false and `is_error` stays false. A repository with no `policy:` block has nothing to check, and the answer says so.
+
+### `arch`
+
+Check the code against the architecture the repository declares in `.graphlume.yml`. Reads only. The structured result is the JSON of `graphlume arch --json`; with no declared architecture it is `{"architecture_declared": false, ...}`.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `crossings` | boolean | no | Also list every component-to-component dependency in the text, not only the violations. The structured result has them either way. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
+
+### `deps`
+
+The dependencies the project declares in its manifests and how many indexed files import each. The structured result is the JSON of `graphlume deps --json`.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `all` | boolean | no | List every declared dependency in the text, not only the unused ones. The structured result lists every one either way. |
+
+### `licenses`
+
+The licence of each third-party dependency the index declares. It takes no parameters. The structured result is the JSON of `graphlume licenses --json`, the form of that command that writes no file and runs no toolchain (without `--json` it regenerates `THIRD_PARTY.md`, which a tool never does).
+
+Licences are read only from files already on this machine. Nothing is downloaded, no package manager is run, and no code is executed. Sources, in order of trust:
+
+| Source | Where |
+|---|---|
+| `declared-metadata` | npm: `node_modules/<pkg>/package.json` `license`/`licenses`, then the `license` field of `package-lock.json` / `npm-shrinkwrap.json` (pnpm and yarn lockfiles record none). Python: `*.dist-info/METADATA` (`License-Expression`, `License`, licence classifiers) in a virtualenv inside the repository (`.venv`, `venv`, `env`). Cargo: the crate's `Cargo.toml` `license` in `$CARGO_HOME/registry/src` (the version from `Cargo.lock`). Maven and Gradle: `<licenses>` in the POM in `~/.m2/repository` or the Gradle cache, following up to four parent POMs. |
+| `license-file` | `LICENSE*`, `LICENCE*`, `COPYING*` in the Go module cache (`$GOMODCACHE`, else `$GOPATH/pkg/mod`, else `~/go/pkg/mod`; read from the environment and Go's env file, never by running `go`), `vendor/`, `node_modules/<pkg>`, a wheel's licence files, and a crate's directory. |
+| `unknown` | None of the above was found; `reason` says what was looked for. |
+
+Licence text is identified by a built-in classifier: an `SPDX-License-Identifier` line first (exact), then canonical templates of MIT, MIT-0, ISC, 0BSD, BSD-2-Clause, BSD-3-Clause and Zlib with the holder and year as wildcards (exact, or high inside a longer file), then title-and-phrase fingerprints of Apache-2.0, MPL-2.0, GPL-2.0, GPL-3.0, LGPL-2.1, LGPL-3.0, AGPL-3.0, EPL-2.0, CC0-1.0 and Unlicense (high, medium or low), then standard licence notices (medium). A name alone is never turned into a licence unless it is an SPDX identifier or an unambiguous licence name; "BSD License" is not.
+
+```json
+{"index_revision": 1, "total": 11, "by_ecosystem": {"go": 7, "npm": 4}, "licenses_read": true,
+ "summary": {"by_category": {"permissive": 8, "weak_copyleft": 1, "strong_copyleft": 0, "other": 0, "unknown": 2},
+             "by_source": {"declared-metadata": 4, "license-file": 5, "unknown": 2},
+             "by_confidence": {"exact": 6, "high": 3}},
+ "dependencies": [{"name": "golang.org/x/sys", "version": "v0.50.0", "ecosystem": "go", "direct": false,
+                   "manifest": "go.mod", "line": 9, "license": "BSD-3-Clause", "source": "license-file",
+                   "path": "~/go/pkg/mod/golang.org/x/sys@v0.50.0/LICENSE", "confidence": "exact", "category": "permissive"},
+                  {"name": "lodash", "version": "^4.17.21", "ecosystem": "npm", "scope": "runtime", "direct": true,
+                   "manifest": "apps/web/package.json", "line": 13, "license": "unknown", "source": "unknown",
+                   "category": "unknown", "reason": "not installed under node_modules, and no package-lock.json records its licence"}],
+ "elapsed_ms": 41, "budget_spent": false, "note": "..."}
+```
+
+`license` is an SPDX expression or `"unknown"`; `declared` carries the metadata's own words when they are not one. `path` is repository-relative inside the repository and `~/`-relative under the home directory. `category` is `permissive`, `weak_copyleft`, `strong_copyleft`, `other` (a valid identifier the report does not place, such as a `LicenseRef-`) or `unknown`; an `OR` takes the least restrictive choice and an `AND` the most. The search is bounded at 20 seconds; anything not reached is `unknown` and `budget_spent` is true. The repository policy has no licence rules, so no row is reported as denied.
+
+### `vulns`
+
+Check the declared dependencies against OSV-format advisories you supply, and say what the index shows about their use. Nothing is downloaded and no advisories are built in. The structured result is the JSON of `graphlume vulns --json`; with no advisories it is `{"checked": false, ...}` and says where to get them.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `advisories` | array | no | OSV-format advisory files, or directories of them, inside the repository, e.g. ['security/osv.json']. Absolute paths, paths that leave the repository and symbolic links out of it are refused. |
+| `ignore` | array | no | Advisory ids or aliases to leave out. The report lists what was ignored. |
+| `all` | boolean | no | List the not-affected comparisons and every importing file in the text. |
+| `limit` | integer | no | Importing files and symbol references shown per finding in the text. Default 5. |
+
+The command's `--fail-on` gate is not offered: the exit status of a tool is not a pipeline's.
+
+### `sbom`
+
+The CycloneDX 1.5 SBOM of the declared dependencies. The structured result is the whole document, the same bytes `graphlume sbom` writes; the text lists the first components. A document over 8 MB is refused with a pointer to the command line.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | Name of the project the SBOM describes. Default: the root manifest's own module or package name. |
+
+### `tour`
+
+A reading order for the codebase: entry points, then what each calls. The structured result is the JSON of `graphlume tour --json`.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `limit` | integer | no | Most entry points to show. Default 8, at most 50. |
+| `depth` | integer | no | How many calls deep to follow from each entry point. Default 2, at most 6. |
+| `width` | integer | no | Most callees to follow from each symbol. Default 5, at most 20. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default high for this tool. |
+
+### `adr`
+
+The architecture decision records the repository keeps, or the ones matching a number or part of a title. The structured result is the JSON of `graphlume arch adr --json`: `{"adrs": [...]}`. A query that matches nothing is an answer, an empty list, not a failure.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `query` | string | no | An ADR number or part of its title or path. Default: list every record. |
+
+### `lessons`
+
+What the recorded task lessons say the context keeps missing. Reads the local `.graphlume/lessons.jsonl` that `graphlume lesson add` writes; this tool only reads it. The structured result is the JSON of `graphlume lesson report --json`.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `top` | integer | no | How many names to list in each ranking. Default 10, at most 100. |
+
+### `events`
+
+The event bus topics the code publishes to or consumes from (Kafka, RabbitMQ, SQS, SNS, Pub/Sub, JMS), each with the function, file, line and confidence of every producing and consuming site. Reads only. `graphlume events --json` prints an array; a tool's structured result is an object, so the array is `topics`, each element unchanged:
+
+```json
+{"index_revision": 1, "total": 2, "matched": 2,
+ "topics": [{"symbol_id": 9, "broker": "kafka", "topic": "orders.created", "fqn": "event:kafka:orders.created",
+             "producers": [{"symbol_id": 4, "symbol_name": "Publish", "symbol_fqn": "order.Publish",
+                            "file_path": "order/publish.go", "line": 12, "confidence": "high"}],
+             "consumers": []}],
+ "note": "..."}
+```
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `topic` | string | no | Keep only topics whose name or qualified name contains this text. Case-insensitive. |
+| `broker` | string | no | Keep only one broker, e.g. kafka, rabbitmq, sqs, sns, pubsub. Case-insensitive. |
+
+A topic with no producer here is published by another service or by nothing; a topic named only in configuration, or built at run time, is not listed.
+
+All ten run the command of the same name inside the server process. They need the report runner the command line supplies, so they exist wherever the CLI serves tools (`serve`, `serve --http`, `tool`, `ui`, `studio`) and not in a server embedded without it. Their text is the command's own text output (`tour` and `events` lay theirs out from the JSON, so the index is read once), framed and cut to 20 KB; their structured result is not the usual envelope but the command's JSON, unchanged.
 
 ### `stats`
 
@@ -721,7 +944,7 @@ The last two are a text check of the kind described under "A function passed as 
 
 ## Paging
 
-`references`, `callers`, `callees`, `implementations`, `rename`, `impact`, `tests` and `plan` take `limit` and `offset`.
+`references`, `callers`, `callees`, `implementations`, `rename`, `impact`, `tests`, `plan`, `endpoints`, `tables` and `config` (when it lists keys) take `limit` and `offset`.
 
 | Argument | Default | Maximum |
 |---|---|---|

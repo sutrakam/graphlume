@@ -1,0 +1,6 @@
+/* Toggle switch: 32 x 18. */
+.tog { width: 32px; height: 18px; border-radius: var(--rad-9); background: var(--line-3); position: relative; flex: none; border: 0; cursor: pointer; padding: 0; }
+.tog::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: var(--rad-full); background: var(--white); transition: transform .15s; }
+.tog.on { background: var(--acc); }
+.tog.on::after { transform: translateX(14px); }
+.tog[disabled] { opacity: .45; cursor: not-allowed; }

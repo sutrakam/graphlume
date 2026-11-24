@@ -36,15 +36,36 @@ import (
 
 type apiEndpointArgs struct {
 	Method string `json:"method,omitempty" jsonschema:"Filter to one HTTP method, e.g. GET. Case-insensitive."`
+	Query  string `json:"query,omitempty" jsonschema:"Keep only endpoints whose method and path, or handler name, contain this text, e.g. '/orders'. Case-insensitive."`
+	Within string `json:"within,omitempty" jsonschema:"Keep only endpoints declared in this file or under this directory, e.g. 'services/billing/'."`
+	pageArg
+}
+
+// pathWithin is EdgeFilter.Within for a path held in memory: within names a
+// directory (a trailing slash, or any prefix ending at a path separator) or
+// one file.
+func pathWithin(path, within string) bool {
+	w := strings.TrimPrefix(strings.TrimSpace(within), "./")
+	if w == "" {
+		return true
+	}
+	if strings.HasSuffix(w, "/") {
+		return strings.HasPrefix(path, w)
+	}
+	return path == w || strings.HasPrefix(path, w+"/")
 }
 
 func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest, args apiEndpointArgs) (*sdk.CallToolResult, *Response, error) {
+	page, err := s.page(args.pageArg, "endpoint(s)")
+	if err != nil {
+		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
 		return s.noRun(ctx, req, err)
 	}
 
-	endpoints, err := s.deps.Registry.EndpointReport(ctx, runID)
+	endpoints, err := s.endpointReport(ctx, runID)
 	if err != nil {
 		return failFrom(err, "endpoint report: %v", err)
 	}
@@ -62,12 +83,30 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 		live = append(live, e)
 	}
 
+	// One declaration can reach the report twice (a router file a second
+	// mount re-reads, say) with the same route, file, line and handler. It is
+	// one route: list it once, so a count never includes a copy.
+	live, folded := dedupeEndpoints(live)
+
 	if method := strings.ToUpper(strings.TrimSpace(args.Method)); method != "" {
 		var filtered []registry.Endpoint
 		for _, e := range live {
 			if strings.HasPrefix(strings.ToUpper(e.Signature), method+" ") {
 				filtered = append(filtered, e)
 			}
+		}
+		live = filtered
+	}
+	if q, w := strings.ToLower(strings.TrimSpace(args.Query)), args.Within; q != "" || strings.TrimSpace(w) != "" {
+		var filtered []registry.Endpoint
+		for _, e := range live {
+			if !pathWithin(e.FilePath, w) {
+				continue
+			}
+			if q != "" && !strings.Contains(strings.ToLower(e.Signature), q) && !strings.Contains(strings.ToLower(e.Handler), q) {
+				continue
+			}
+			filtered = append(filtered, e)
 		}
 		live = filtered
 	}
@@ -80,6 +119,7 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 	}
 
 	unhandled := 0
+	items := make([]Item, 0, len(live))
 	for _, e := range live {
 		why := "handler: " + e.Handler
 		if e.HandlerPath != "" && e.HandlerPath != e.FilePath {
@@ -90,7 +130,7 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 				"not name the function"
 			unhandled++
 		}
-		resp.Items = append(resp.Items, Item{
+		items = append(items, Item{
 			Kind: "endpoint",
 			Name: e.Signature,
 			Path: e.FilePath,
@@ -98,8 +138,11 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 			Why:  why,
 		})
 	}
+	paginate(resp, page, items)
 
-	if len(live) == 0 {
+	if len(live) == 0 && (args.Query != "" || strings.TrimSpace(args.Within) != "") {
+		resp.Notes = append(resp.Notes, "No endpoint matches the query and folder given. Call endpoints without them to see every route.")
+	} else if len(live) == 0 {
 		resp.Notes = append(resp.Notes, "No HTTP endpoints found. Route discovery covers "+
 			strings.Join(frameworkNames(), ", ")+". A service defined through OpenAPI, "+
 			"GraphQL, gRPC or gateway configuration will report nothing here — that is a "+
@@ -109,12 +152,37 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"%d endpoint(s) have no handler recorded.", unhandled))
 	}
+	if folded > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%d repeated listing(s) of the same route, file, line and handler were counted once.", folded))
+	}
 	if testFixtures > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"%d further route(s) are declared in test files and excluded — they are fixtures "+
 				"standing up a server for a test, not this service's API surface.", testFixtures))
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// dedupeEndpoints keeps the first of each route listed more than once with
+// the same signature, file, line and handler, in order, and says how many it
+// dropped.
+func dedupeEndpoints(in []registry.Endpoint) ([]registry.Endpoint, int) {
+	type key struct {
+		sig, file, handler, handlerPath string
+		line                            int
+	}
+	seen := make(map[key]bool, len(in))
+	out := in[:0:0]
+	for _, e := range in {
+		k := key{e.Signature, e.FilePath, e.Handler, e.HandlerPath, e.Line}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, e)
+	}
+	return out, len(in) - len(out)
 }
 
 // frameworkNames renders api.SupportedFrameworks() as strings, mirroring
@@ -131,26 +199,39 @@ func frameworkNames() []string {
 // ---------------------------------------------------------------- db access
 
 type dbAccessArgs struct {
-	Table string `json:"table,omitempty" jsonschema:"Filter to one table name. Case-insensitive."`
+	Table  string `json:"table,omitempty" jsonschema:"Filter to one table name. Case-insensitive."`
+	Query  string `json:"query,omitempty" jsonschema:"Keep only tables whose name contains this text, e.g. 'order'. Case-insensitive."`
+	Within string `json:"within,omitempty" jsonschema:"Count only the reads and writes made by code in this file or under this directory, e.g. 'services/billing/'. A table no code there touches is left out."`
+	pageArg
 }
 
 func (s *Server) findDBAccess(ctx context.Context, req *sdk.CallToolRequest, args dbAccessArgs) (*sdk.CallToolResult, *Response, error) {
+	page, err := s.page(args.pageArg, "table(s)")
+	if err != nil {
+		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
 		return s.noRun(ctx, req, err)
 	}
 
-	usage, err := s.deps.Registry.TableUsageReport(ctx, runID)
+	usage, err := s.deps.Registry.TableUsageReportWithin(ctx, runID, args.Within)
 	if err != nil {
 		return failFrom(err, "table usage report: %v", err)
 	}
 
-	if table := strings.ToLower(strings.TrimSpace(args.Table)); table != "" {
+	table := strings.ToLower(strings.TrimSpace(args.Table))
+	query := strings.ToLower(strings.TrimSpace(args.Query))
+	if table != "" || query != "" {
 		var filtered []registry.TableUsage
 		for _, u := range usage {
-			if u.Table == table {
-				filtered = append(filtered, u)
+			if table != "" && u.Table != table {
+				continue
 			}
+			if query != "" && !strings.Contains(strings.ToLower(u.Table), query) {
+				continue
+			}
+			filtered = append(filtered, u)
 		}
 		usage = filtered
 	}
@@ -162,6 +243,7 @@ func (s *Server) findDBAccess(ctx context.Context, req *sdk.CallToolRequest, arg
 	}
 
 	var external, uncertain int
+	items := make([]Item, 0, len(usage))
 	for _, u := range usage {
 		declared := "declared in this repository"
 		if !u.Declared {
@@ -170,15 +252,18 @@ func (s *Server) findDBAccess(ctx context.Context, req *sdk.CallToolRequest, arg
 			external++
 		}
 		uncertain += u.Uncertain
-		resp.Items = append(resp.Items, Item{
+		items = append(items, Item{
 			Kind: "table",
 			Name: u.Table,
 			Why:  fmt.Sprintf("%d read(s), %d write(s); %s", u.Readers, u.Writers, declared),
 		})
 	}
+	paginate(resp, page, items)
 
 	if len(usage) == 0 {
-		if args.Table != "" {
+		if query != "" || strings.TrimSpace(args.Within) != "" {
+			resp.Notes = append(resp.Notes, "No table matches the query and folder given. Call tables without them to see every table.")
+		} else if args.Table != "" {
 			resp.Notes = append(resp.Notes, fmt.Sprintf(
 				"No access recorded for table %q. SQL is recognised in .sql files and in "+
 					"string literals in source; queries built by an ORM's fluent API, or "+
@@ -209,21 +294,44 @@ func (s *Server) findDBAccess(ctx context.Context, req *sdk.CallToolRequest, arg
 // ---------------------------------------------------------------- config key
 
 type configKeyArgs struct {
-	Key string `json:"key" jsonschema:"The configuration key to look up, e.g. DATABASE_URL."`
+	Key    string `json:"key,omitempty" jsonschema:"The configuration key to look up, e.g. DATABASE_URL. Omit it to list every key, a page at a time."`
+	Query  string `json:"query,omitempty" jsonschema:"Listing only: keep keys whose name contains this text. Case-insensitive."`
+	Status string `json:"status,omitempty" jsonschema:"Listing only: keep keys in one state: undeclared (read, declared nowhere), unread (declared, read by no code) or declared (declared and read)."`
+	pageArg
+}
+
+// Config key states in a listing.
+const (
+	configDeclared   = "declared"
+	configUndeclared = "undeclared"
+	configUnread     = "unread"
+)
+
+// configStatus is the state of one key: read and declared nowhere, declared
+// and read by nothing, or both. A key a tool reads (GraphLume's own
+// configuration, a Compose file) is never "unread": no source line reads it,
+// by design.
+func configStatus(k registry.ConfigKeyUsage) string {
+	switch {
+	case !k.Declared:
+		return configUndeclared
+	case k.Readers == 0 && k.ReadBy == "":
+		return configUnread
+	default:
+		return configDeclared
+	}
 }
 
 func (s *Server) getConfigKey(ctx context.Context, req *sdk.CallToolRequest, args configKeyArgs) (*sdk.CallToolResult, *Response, error) {
 	if strings.TrimSpace(args.Key) == "" {
-		return failWith("invalid_argument",
-			"Pass a non-empty key, then call config again.",
-			"key must not be empty")
+		return s.listConfigKeys(ctx, req, args)
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
 		return s.noRun(ctx, req, err)
 	}
 
-	keys, err := s.deps.Registry.ConfigReport(ctx, runID)
+	keys, err := s.configReport(ctx, runID)
 	if err != nil {
 		return failFrom(err, "config report: %v", err)
 	}
@@ -275,6 +383,87 @@ func (s *Server) getConfigKey(ctx context.Context, req *sdk.CallToolRequest, arg
 			"This key's NAME indicates a credential. No configuration VALUE was read to "+
 				"produce this report — the response has no field that could hold one.")
 	}
+	return s.reply(ctx, req, resp)
+}
+
+// listConfigKeys is config without a key: every key the index knows, a page
+// at a time, keys read but declared nowhere first.
+func (s *Server) listConfigKeys(ctx context.Context, req *sdk.CallToolRequest, args configKeyArgs) (*sdk.CallToolResult, *Response, error) {
+	want := strings.ToLower(strings.TrimSpace(args.Status))
+	switch want {
+	case "", configDeclared, configUndeclared, configUnread:
+	default:
+		return failWith("invalid_argument",
+			"Pass status as declared, undeclared or unread, or omit it.",
+			"unknown status %q", clipRunes(args.Status, 40))
+	}
+	page, err := s.page(args.pageArg, "configuration key(s)")
+	if err != nil {
+		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+	}
+	runID, status, err := s.currentRun(ctx)
+	if err != nil {
+		return s.noRun(ctx, req, err)
+	}
+	keys, err := s.configReport(ctx, runID)
+	if err != nil {
+		return failFrom(err, "config report: %v", err)
+	}
+
+	q := strings.ToLower(strings.TrimSpace(args.Query))
+	counts := map[string]int{}
+	items := make([]Item, 0, min(len(keys), 1024))
+	for _, k := range keys {
+		st := configStatus(k)
+		if q != "" && !strings.Contains(strings.ToLower(k.Name), q) {
+			continue
+		}
+		counts[st]++
+		if want != "" && st != want {
+			continue
+		}
+		var why string
+		switch st {
+		case configUndeclared:
+			why = fmt.Sprintf("%s: %d read(s), declared nowhere; read at %s:%d", st, k.Readers, k.FilePath, k.Line)
+		case configUnread:
+			why = fmt.Sprintf("%s: declared in %s:%d, read by no code this scan recognises", st, k.FilePath, k.Line)
+		default:
+			why = fmt.Sprintf("%s: %d read(s); declared in %s:%d", st, k.Readers, k.FilePath, k.Line)
+			if k.ReadBy != "" && k.Readers == 0 {
+				why = fmt.Sprintf("%s: declared in %s:%d, read by %s rather than by code", st, k.FilePath, k.Line, k.ReadBy)
+			}
+		}
+		if k.Secret {
+			why += "; name indicates a credential"
+		}
+		items = append(items, Item{Kind: "config_key", Name: k.Name, Path: k.FilePath, Line: k.Line, Why: why})
+	}
+
+	resp := &Response{
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Summary: fmt.Sprintf("%d configuration key(s): %d read but declared nowhere, %d declared and never read, %d declared and read.",
+			counts[configUndeclared]+counts[configUnread]+counts[configDeclared],
+			counts[configUndeclared], counts[configUnread], counts[configDeclared]),
+	}
+	if want != "" {
+		resp.Summary += fmt.Sprintf(" Listing the %d %s.", len(items), want)
+	}
+	paginate(resp, page, items)
+	if len(items) == 0 {
+		resp.Notes = append(resp.Notes,
+			"No configuration key matches. Declarations are read from .env, YAML, JSON, TOML and "+
+				".properties files; usage from os.Getenv, @Value, process.env and similar lookups. "+
+				"Kubernetes, Helm, Terraform and CI definitions are not read.")
+	}
+	if counts[configUndeclared] > 0 {
+		resp.Notes = append(resp.Notes,
+			"READ BUT NOT DECLARED keys come first: a service that needs one and finds nothing declaring it fails at start-up. "+
+				"A key set only in Kubernetes, Helm, Terraform or CI is reported undeclared, which is a coverage limit.")
+	}
+	resp.Notes = append(resp.Notes,
+		"VALUES ARE NEVER READ: no field in this answer can hold one. Pass key to look one key up.")
 	return s.reply(ctx, req, resp)
 }
 

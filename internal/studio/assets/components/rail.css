@@ -1,0 +1,42 @@
+/* Sidebar, expanded 232 px. The nav item keeps a 1 px transparent border above and below so items sit 2 px apart without an off-scale margin. */
+.rail { width: 232px; flex: none; background: var(--rail); color: var(--rail-ink); display: flex; flex-direction: column; padding: var(--s3); gap: 0; font: var(--fs-13)/var(--lh-20) var(--font); border-right: 1px solid var(--rail-line); overflow-y: auto; overflow-x: hidden; min-height: 0; }
+/* The rail scrolls when it is taller than the window; its rows never squash (mock: 960 px fits exactly). */
+.rail > * { flex-shrink: 0; }
+.rb { display: flex; align-items: center; gap: var(--s2); height: 40px; padding: 0 var(--s1); }
+.rb .lg { width: 28px; height: 28px; border-radius: var(--rad-md); background: linear-gradient(140deg, var(--logo-1), var(--logo-2)); display: flex; align-items: center; justify-content: center; flex: none; color: var(--white); }
+.rb .nm { font-weight: 650; font-size: var(--fs-15); color: var(--white); letter-spacing: -.01em; flex: 1; }
+.rbtn { width: 28px; height: 28px; border-radius: var(--rad-sm); border: 0; background: transparent; color: var(--rail-ink-3); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; text-decoration: none; padding: 0; }
+.rbtn:hover { background: var(--rail-2); color: var(--white); }
+.rail :focus-visible { outline-color: var(--acc-lume); }
+.scope { display: flex; align-items: center; gap: var(--s2); height: 52px; margin: var(--s2) 0; padding: 0 var(--s2); border-radius: var(--rad-lg); background: var(--rail-2); border: 1px solid var(--rail-line); text-decoration: none; color: inherit; font: inherit; text-align: left; cursor: pointer; width: 100%; }
+.scope:hover { border-color: var(--rail-line-hover); }
+.scope .si { width: 32px; height: 32px; border-radius: var(--rad-md); background: var(--rail-icon-bg); color: var(--acc-lume); display: flex; align-items: center; justify-content: center; flex: none; }
+.scope .t { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.scope .t b { color: var(--white); font-weight: 600; font-size: var(--fs-13); line-height: var(--lh-18); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scope .t span { color: var(--rail-ink-2); font-size: var(--fs-12); line-height: var(--lh-16); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scope > .ic { color: var(--rail-ink-3); }
+.rsearch { display: flex; align-items: center; gap: var(--s2); height: 32px; padding: 0 var(--s3); border-radius: var(--rad-md); border: 1px solid var(--rail-line); background: transparent; color: var(--rail-ink-2); text-decoration: none; margin-bottom: var(--s2); font: inherit; cursor: pointer; width: 100%; text-align: left; }
+.rsearch:hover { background: var(--rail-2); color: var(--white); }
+.rsearch .kbd { margin-left: auto; background: transparent; border-color: var(--rail-line-hover); color: var(--rail-ink-3); }
+.nav-h { display: flex; align-items: center; gap: var(--s1); height: 28px; margin-top: var(--s2); padding: 0 var(--s2); font: 600 var(--fs-11)/var(--lh-16) var(--font); letter-spacing: .06em; text-transform: uppercase; color: var(--rail-ink-3); background: transparent; border: 0; width: 100%; cursor: pointer; text-align: left; }
+.nav-h:hover { color: var(--white); }
+.nav-h .ic { width: 12px; height: 12px; margin-left: auto; }
+.nav-h[aria-expanded="false"] .ic { transform: rotate(-90deg); }
+.nav-group[hidden] { display: none; }
+.nav { display: flex; align-items: center; gap: var(--s3); height: 34px; background-color: transparent; cursor: pointer; font: inherit; font-weight: 500; border-top: 1px solid transparent; border-bottom: 1px solid transparent; background-clip: padding-box; padding: 0 var(--s2); border-radius: var(--rad-md); color: var(--rail-ink-2); text-decoration: none; font-weight: 500; position: relative; }
+.nav:hover { background-color: var(--rail-2); color: var(--white); }
+.nav.on { background-color: var(--rail-3); color: var(--white); font-weight: 600; }
+.nav.on::before { content: ""; position: absolute; left: calc(-1 * var(--s3)); top: 6px; bottom: 6px; width: 3px; border-radius: 0 var(--rad-3) var(--rad-3) 0; background: var(--acc-lume); }
+.nav .ct { margin-left: auto; font-size: var(--fs-11); line-height: var(--lh-16); padding: 0 var(--s2); border-radius: var(--rad-md); background: var(--rail-chip); color: var(--rail-chip-ink); }
+.nav .ct.crit { background: var(--rail-crit-bg); color: var(--rail-crit-ink); }
+.rfoot { margin-top: auto; display: flex; flex-direction: column; gap: var(--s2); }
+.rstat { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); border-radius: var(--rad-lg); background: var(--rail-2); border: 1px solid var(--rail-line); text-decoration: none; color: inherit; }
+.rstat .bar { background: var(--rail-chip); height: 4px; }
+.rstat .bar > i.ok { background: var(--dot-ok); }
+.rstat .rstat-t { display: flex; align-items: center; gap: var(--s2); color: var(--white); font-weight: 600; }
+.rstat .rstat-d { color: var(--rail-ink-2); font-size: var(--fs-12); line-height: var(--lh-16); }
+.ruser { display: flex; align-items: center; gap: var(--s2); height: 40px; padding: 0 var(--s1); }
+.ruser .av { border-color: var(--rail); }
+.ruser .t { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.ruser .t b { color: var(--white); font-weight: 600; line-height: var(--lh-16); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ruser .t span { color: var(--rail-ink-3); font-size: var(--fs-12); line-height: var(--lh-16); }

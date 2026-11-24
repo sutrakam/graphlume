@@ -306,3 +306,42 @@ func TestAShallowCloneIsNotDescribedAsTheWholeHistory(t *testing.T) {
 		t.Errorf("depth 1: hotspots %+v, notes %q", only.Hotspots, notes)
 	}
 }
+
+// A walk cut by its time budget is not the whole history either.
+func TestAWalkCutByItsBudgetIsPartial(t *testing.T) {
+	s := fakeStructure{"a.go": file("a.go", 10)}
+	last := commit(1, "a.go")
+	last.Truncated = true
+	rep := rank(t, &fakeHistory{commits: []Commit{commit(3, "a.go"), commit(2, "a.go"), last}}, s, Options{})
+	notes := strings.Join(rep.Notes, "\n")
+	if !rep.Partial || !rep.WindowFull {
+		t.Errorf("partial %v, window full %v; want both true", rep.Partial, rep.WindowFull)
+	}
+	if !strings.Contains(notes, "Partial: 3 commit(s)") || strings.Contains(notes, "whole history") {
+		t.Errorf("notes = %q, want the partial walk stated and no whole-history claim", notes)
+	}
+	if len(rep.Hotspots) != 1 || rep.Hotspots[0].Commits != 3 {
+		t.Errorf("hotspots = %+v, want a.go ranked from the 3 commits read", rep.Hotspots)
+	}
+}
+
+// A merge repeats the changes of the commits it brought in, which are in the
+// window too: it is not counted again, so a count reproduces from
+// `git log -n <window> --name-only`.
+func TestAMergeIsNotCountedAsAChange(t *testing.T) {
+	s := fakeStructure{"a.go": file("a.go", 10), "b.go": file("b.go", 10)}
+	merge := commit(4, "a.go", "b.go")
+	merge.Merge = true
+	rep := rank(t, &fakeHistory{commits: []Commit{merge, commit(3, "a.go", "b.go"), commit(2, "a.go", "b.go"), commit(1, "a.go", "b.go")}}, s, Options{})
+	if rep.MergesSkipped != 1 || rep.CommitsRead != 4 {
+		t.Errorf("merges skipped %d of %d read, want 1 of 4", rep.MergesSkipped, rep.CommitsRead)
+	}
+	for _, h := range rep.Hotspots {
+		if h.Commits != 3 {
+			t.Errorf("%s: %d commits, want 3 (the merge is not a change)", h.Path, h.Commits)
+		}
+		if len(h.ChangesWith) != 1 || h.ChangesWith[0].Together != 3 {
+			t.Errorf("%s: changes with %+v, want the other file in 3 commits", h.Path, h.ChangesWith)
+		}
+	}
+}

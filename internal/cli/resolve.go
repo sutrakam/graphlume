@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/lsp"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -36,6 +37,7 @@ func newResolveCmd(g *Global) *cobra.Command {
 	var accuracy string
 	var allowBuild bool
 	var reResolve bool
+	var resolveTimeout time.Duration
 
 	cmd := &cobra.Command{
 		Use:   "resolve",
@@ -133,12 +135,25 @@ skips all of it.`,
 			// user who cannot tell them apart will read the first as a bug.
 			var infra pipeline.InfraBindSummary
 			var eventsMerged int
+			ui := NewUI(cmd.OutOrStdout())
+			var bar *progressBar
+			if !g.Quiet && !g.JSON {
+				bar = newProgressBar(cmd.OutOrStdout(), "Binding cross-file references", false)
+			}
 			stats, err := pipeline.Resolve(ctx, reg, run.ID, pipeline.ResolveOptions{
-				MinConfidence:  min,
-				BatchSize:      resolveBatchSize,
+				MinConfidence: min,
+				BatchSize:     resolveBatchSize,
+				OnProgress: func(done int64) {
+					if bar != nil {
+						bar.Update(done, run.FilesIndexed)
+					}
+				},
 				OnInfraUnits:   func(s pipeline.InfraBindSummary) { infra = s },
 				OnEventsMerged: func(n int) { eventsMerged = n },
 			})
+			if bar != nil {
+				bar.Finish("Bound references across codebase files")
+			}
 			if err != nil {
 				return err
 			}
@@ -164,6 +179,9 @@ skips all of it.`,
 			cfgUse, err := reg.BindConfigUsages(ctx, run.ID)
 			if err != nil {
 				return err
+			}
+			if !g.Quiet && !g.JSON && (access.Bound > 0 || cfgUse.Bound > 0) {
+				ui.Success("Linked %d database queries and %d configuration keys", access.Bound, cfgUse.Bound)
 			}
 
 			// SCIP auto-discovery: an index.scip in the project root or .graphlume/
@@ -194,6 +212,9 @@ skips all of it.`,
 					})
 				}
 				goOut = pipeline.CheckGoTypes(ctx, reg, run.ID, pipeline.GoTypesOptions{Root: cfg.RepoRoot})
+				if !g.Quiet && !g.JSON && goOut.Ran {
+					ui.Success("go/types: %d package(s) checked (%d exact edges confirmed/added)", goOut.Check.Packages, goOut.Import.Edges.Upgraded+goOut.Import.Edges.Inserted)
+				}
 				// The same for every other language that has a compiler
 				// indexer installed: run it, or reuse its last index when
 				// nothing it reads has changed, and import what it left.
@@ -201,6 +222,24 @@ skips all of it.`,
 				ciCfg.Accuracy = mode
 				ciOut = pipeline.RunCompilerIndexers(ctx, reg, run.ID, pipeline.CompilerIndexOptions{
 					Root: cfg.RepoRoot, Config: ciCfg, Logger: g.Log(), AllowRepoBuild: allowBuild,
+					Timeout: resolveTimeout,
+					OnStepStart: func(step indexer.Step, current, total int) {
+						if !g.Quiet && !g.JSON {
+							ui.Info("[%d/%d] Running %s on %s...", current, total, step.Indexer, step.Project.Dir)
+						}
+					},
+					OnStepDone: func(step indexer.Step, current, total int, d time.Duration, cached bool, err error) {
+						if g.Quiet || g.JSON {
+							return
+						}
+						if cached {
+							ui.Success("[%d/%d] %s on %s (reused cached SCIP index)", current, total, step.Indexer, step.Project.Dir)
+						} else if err != nil {
+							ui.Warn("[%d/%d] %s on %s: %s", current, total, step.Indexer, step.Project.Dir, err.Error())
+						} else {
+							ui.Success("[%d/%d] %s on %s finished in %s", current, total, step.Indexer, step.Project.Dir, d.Round(10*time.Millisecond))
+						}
+					},
 				})
 			}
 
@@ -442,6 +481,7 @@ skips all of it.`,
 	cmd.Flags().BoolVar(&noSCIP, "no-scip", false, "do not import an index.scip found in the project root or .graphlume/")
 	cmd.Flags().BoolVar(&withLSP, "lsp", false, "run configured language servers (LSP) to resolve ambiguous references")
 	cmd.Flags().BoolVar(&reResolve, "re-resolve", false, "reset non-compiler bindings and re-resolve all references")
+	cmd.Flags().DurationVar(&resolveTimeout, "timeout", 0, "bound on indexer subprocess runtime (default 10m; e.g. 15m)")
 	return cmd
 }
 

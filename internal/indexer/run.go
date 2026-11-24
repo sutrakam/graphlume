@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -56,6 +57,11 @@ type Executor struct {
 	// RunnerKind is "native" or "docker".
 	RunnerKind string
 
+	// AllowRepoBuild is the user's opt-in to running the repository's own
+	// build. For Rust it decides whether build scripts and procedural macros
+	// are switched off.
+	AllowRepoBuild bool
+
 	// NodeHeapMB configures maximum old space size in MB for Node-based indexers (scip-python, scip-typescript).
 	NodeHeapMB int
 }
@@ -107,7 +113,7 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 	}, runErr)
 	work := filepath.Join(outDir, slugFor(p))
 	for attempt := 0; attempt < 3; attempt++ {
-		retry, ok := fallbackCommand(inst, e.RunnerKind, cmd, res, runErr, work)
+		retry, ok := fallbackCommand(inst, e.RunnerKind, cmd, res, runErr, work, repoRoot)
 		if !ok {
 			break
 		}
@@ -156,6 +162,16 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 			WithField("language", string(p.Language)).
 			WithField("project_dir", p.Dir).
 			WithField("exit_code", res.ExitCode)
+	}
+
+	if inst.Indexer == SCIPRuby {
+		// scip-ruby writes index.scip in its working directory (projectDir).
+		defaultPath := filepath.Join(projectDir, "index.scip")
+		if _, err := os.Stat(defaultPath); err == nil && defaultPath != indexPath {
+			if err := moveOrCopy(defaultPath, indexPath); err != nil {
+				return ex, errs.Wrap(errs.KindInternal, "indexer.Run", err)
+			}
+		}
 	}
 
 	info, statErr := os.Stat(indexPath)
@@ -239,10 +255,20 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		if e.RunnerKind == RunnerDocker {
 			return e.dockerNodeCommand(inst, p, rel, repoRoot, outDir, indexPath)
 		}
+		// Convert any Svelte components into shadow TypeScript files so their script blocks are indexable.
+		_, _ = PrepareSvelteShadow(repoRoot, projectDir, outDir)
+
 		args := []string{"index", "--output", indexPath}
 		if !p.hasMarker("tsconfig.json") {
-			// Decided by a file NAME, never by its contents.
-			args = append(args, "--infer-tsconfig")
+			if dir, ok := workspaceStandIn(projectDir, repoRoot, filepath.Join(outDir, slugFor(p)+workspaceDirSuffix)); ok {
+				// A workspace root that was never installed: one program
+				// over every member, with each member's name mapped to its
+				// source, so an import of a sibling package is followed.
+				args = []string{"index", "--cwd", projectDir, "--output", indexPath, dir}
+			} else {
+				// Decided by a file NAME, never by its contents.
+				args = append(args, "--infer-tsconfig")
+			}
 		}
 		env := os.Environ()
 		if e.NodeHeapMB > 0 {
@@ -312,18 +338,41 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 	case SCIPRustAnalyzer:
 		// `rust-analyzer scip <path> --output <file>`. The path is the literal
 		// "." with Dir set, so no repository-derived string is an argument.
-		return Command{
-			Path: inst.Path,
-			Args: []string{"scip", ".", "--output", indexPath},
-			Dir:  projectDir,
-			Env:  os.Environ(),
-		}, nil
+		// In a Cargo workspace Dir is the workspace root, and one run reads
+		// every member crate.
+		args := []string{"scip", ".", "--output", indexPath}
+		// Never let rustup fetch a toolchain a rust-toolchain file names: that
+		// is a download the repository chose.
+		env := setEnv(os.Environ(), "RUSTUP_AUTO_INSTALL", "0")
+		if !e.AllowRepoBuild {
+			// Safe by default: build scripts (build.rs) and procedural macros
+			// are repository code that rust-analyzer would otherwise run while
+			// loading the workspace, and cargo would fetch crates over the
+			// network. A fixed configuration switches the first two off and
+			// the environment keeps cargo offline.
+			cfg := filepath.Join(outDir, slugFor(p)+".rust-analyzer.json")
+			if err := writeRustSafeConfig(cfg); err != nil {
+				return Command{}, errs.Wrap(errs.KindInternal, "indexer.Run", err)
+			}
+			args = append(args, "--config-path", cfg)
+			env = setEnv(env, "CARGO_NET_OFFLINE", "true")
+		}
+		return Command{Path: inst.Path, Args: args, Dir: projectDir, Env: env}, nil
 
 	case SCIPDotnet:
 		// `scip-dotnet index --output <file>`.
 		return Command{
 			Path: inst.Path,
 			Args: []string{"index", "--output", indexPath},
+			Dir:  projectDir,
+			Env:  os.Environ(),
+		}, nil
+
+	case SCIPRuby:
+		// scip-ruby indexes Ruby files starting from the project directory and outputs index.scip.
+		return Command{
+			Path: inst.Path,
+			Args: []string{"--gem-metadata", slugFor(p) + "@0.0.1", "."},
 			Dir:  projectDir,
 			Env:  os.Environ(),
 		}, nil
@@ -533,13 +582,9 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 }
 
 // findPythonVenv locates a virtual environment for projectDir, checking
-// projectDir/.venv, projectDir/venv, sibling services in monorepos, and repoRoot.
+// projectDir/.venv, projectDir/venv, OS-specific variants, sibling services in monorepos, and repoRoot.
 func findPythonVenv(projectDir, repoRoot string) string {
-	candidates := []string{
-		filepath.Join(projectDir, ".venv"),
-		filepath.Join(projectDir, "venv"),
-	}
-	for _, c := range candidates {
+	for _, c := range venvCandidates(projectDir) {
 		if isVenv(c) {
 			return c
 		}
@@ -551,13 +596,10 @@ func findPythonVenv(projectDir, repoRoot string) string {
 		if entries, err := os.ReadDir(parent); err == nil {
 			for _, e := range entries {
 				if e.IsDir() {
-					p := filepath.Join(parent, e.Name(), ".venv")
-					if isVenv(p) {
-						return p
-					}
-					p2 := filepath.Join(parent, e.Name(), "venv")
-					if isVenv(p2) {
-						return p2
+					for _, c := range venvCandidates(filepath.Join(parent, e.Name())) {
+						if isVenv(c) {
+							return c
+						}
 					}
 				}
 			}
@@ -566,14 +608,57 @@ func findPythonVenv(projectDir, repoRoot string) string {
 
 	// Repository root fallback
 	if repoRoot != "" && repoRoot != projectDir {
-		for _, name := range []string{".venv", "venv"} {
-			p := filepath.Join(repoRoot, name)
-			if isVenv(p) {
-				return p
+		for _, c := range venvCandidates(repoRoot) {
+			if isVenv(c) {
+				return c
 			}
 		}
 	}
 	return ""
+}
+
+func venvCandidates(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]bool)
+	add := func(p string) {
+		if p != "" && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+
+	// Platform hints first so host-native venvs take priority over cross-platform checkouts
+	switch runtime.GOOS {
+	case "darwin":
+		add(filepath.Join(dir, ".venv-mac"))
+		add(filepath.Join(dir, ".venv-darwin"))
+		add(filepath.Join(dir, "venv-mac"))
+	case "linux":
+		add(filepath.Join(dir, ".venv-linux"))
+		add(filepath.Join(dir, "venv-linux"))
+	case "windows":
+		add(filepath.Join(dir, ".venv-win"))
+		add(filepath.Join(dir, "venv-win"))
+	}
+
+	for _, name := range []string{".venv", "venv", ".env", "env", ".virtualenv"} {
+		add(filepath.Join(dir, name))
+	}
+
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() {
+				n := e.Name()
+				if strings.HasPrefix(n, ".venv") || strings.HasPrefix(n, "venv") {
+					add(filepath.Join(dir, n))
+				}
+			}
+		}
+	}
+	return out
 }
 
 func isVenv(dir string) bool {
@@ -583,7 +668,23 @@ func isVenv(dir string) bool {
 	}
 	bin := filepath.Join(dir, "bin")
 	scripts := filepath.Join(dir, "Scripts")
-	return exists(bin) || exists(scripts)
+	hasBin := exists(bin) || exists(scripts)
+	if !hasBin {
+		return false
+	}
+	// If a python executable exists in bin/Scripts, verify it resolves to a real target (not a dangling symlink).
+	for _, sub := range []string{"bin", "Scripts"} {
+		for _, name := range []string{"python", "python3", "python.exe"} {
+			p := filepath.Join(dir, sub, name)
+			if _, err := os.Lstat(p); err == nil {
+				if _, err := os.Stat(p); err != nil {
+					return false // Dangling symlink
+				}
+				return true
+			}
+		}
+	}
+	return true
 }
 
 // findPythonPath locates shared service or library directories to add to PYTHONPATH.
@@ -696,8 +797,10 @@ func hasPip(r Runner) bool {
 //     dangling symbolic link.
 //
 // work is the per-project base path under the output directory that these
-// workarounds write their files beside.
-func fallbackCommand(inst Installed, kind string, cmd Command, res Result, runErr error, work string) (Command, bool) {
+// workarounds write their files beside. repoRoot bounds the search for the
+// workspace the stand-in tsconfig maps (see tsworkspace.go); empty means the
+// project directory alone.
+func fallbackCommand(inst Installed, kind string, cmd Command, res Result, runErr error, work, repoRoot string) (Command, bool) {
 	if runErr != nil || res.ExitCode == 0 || res.TimedOut || kind == RunnerDocker {
 		return Command{}, false
 	}
@@ -709,9 +812,16 @@ func fallbackCommand(inst Installed, kind string, cmd Command, res Result, runEr
 		retry.Env = setEnv(append([]string(nil), cmd.Env...), "NODE_OPTIONS", fmt.Sprintf("--max-old-space-size=%d", largeNodeHeapMB))
 		return retry, true
 	}
+	if inst.Indexer == SCIPTypeScript && isWorkspaceStandIn(cmd.Args) && !nodeOutOfMemory(res) {
+		// The workspace stand-in failed for a reason of its own. The inferred
+		// tsconfig is what ran before it existed, so it is the one retry.
+		retry := cmd
+		retry.Args = []string{"index", "--output", argAfter(cmd.Args, "--output"), "--infer-tsconfig"}
+		return retry, true
+	}
 	if inst.Indexer == SCIPTypeScript && !hasArg(cmd.Args, "--cwd") && tsconfigUnusable(res) {
 		dir := work + "-tsconfig"
-		if err := writeStandInTsconfig(dir, cmd.Dir); err != nil {
+		if err := writeStandInTsconfig(dir, cmd.Dir, repoRoot); err != nil {
 			return Command{}, false
 		}
 		retry := cmd
@@ -807,19 +917,90 @@ func argAfter(args []string, name string) string {
 	return ""
 }
 
+// workspaceDirSuffix names the directory, beside an indexer's output, that
+// holds the tsconfig written for an uninstalled workspace root.
+const workspaceDirSuffix = "-workspace"
+
+// isWorkspaceStandIn reports whether args are the command built by
+// workspaceStandIn: the tsconfig directory it passes ends in the suffix.
+func isWorkspaceStandIn(args []string) bool {
+	return len(args) > 0 && hasArg(args, "--cwd") && strings.HasSuffix(args[len(args)-1], workspaceDirSuffix)
+}
+
+// workspaceStandIn writes the stand-in tsconfig for a project that is the root
+// of a JavaScript or TypeScript workspace whose packages were never installed,
+// and returns the directory it is in.
+//
+// Run from the root, one program covers every member and each member's name
+// maps to its source, so the compiler sees a call in apps/web and the function
+// in packages/ui it reaches as parts of one program and proves the edge in one
+// index. Measured on create-t3-turbo, that root run alone proved 89.1% of the
+// relationships; the per-package runs with the same map prove 77.6%, and the
+// two together 93.0%, so the root run is added to the per-package runs
+// rather than replacing them.
+//
+// It applies only where the inferred tsconfig would have been used (the root
+// has no tsconfig.json of its own, so none of its settings is lost) and only
+// where nothing is installed (no node_modules directory), because an installed
+// workspace already resolves its members through node_modules.
+func workspaceStandIn(projectDir, repoRoot, dir string) (string, bool) {
+	root, patterns, ok := findWorkspaceRoot(repoRoot, projectDir)
+	if !ok || filepath.Clean(root) != filepath.Clean(projectDir) || isRealDir(filepath.Join(projectDir, "node_modules")) {
+		return "", false
+	}
+	if len(workspaceMembers(repoRoot, root, patterns)) == 0 {
+		return "", false
+	}
+	if err := writeStandInTsconfig(dir, projectDir, repoRoot); err != nil {
+		return "", false
+	}
+	return dir, true
+}
+
 // writeStandInTsconfig writes the tsconfig the TypeScript fallback indexes
-// with: the project's own sources, JavaScript allowed, no emit, and the "~"
-// and "@" aliases Nuxt and Vue projects resolve imports through.
-func writeStandInTsconfig(dir, projectDir string) error {
+// with: the project's own sources, JavaScript allowed, no emit, the "~" and "@"
+// aliases Nuxt and Vue projects resolve imports through, the project's own
+// baseUrl and paths when its tsconfig chain has them, and one path entry for
+// each package of the workspace the project belongs to.
+//
+// The workspace entries are what an install would have linked into
+// node_modules: `import { x } from "@acme/ui"` resolves to the source of
+// packages/ui, so the compiler can name the definition the import reaches
+// rather than leaving the reference to a guess. The project's own aliases win
+// over the workspace's where both name the same key. See tsworkspace.go.
+func writeStandInTsconfig(dir, projectDir, repoRoot string) error {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
+	}
+	top := repoRoot
+	if top == "" {
+		top = projectDir
+	}
+	baseURL := projectDir
+	paths := map[string][]string{}
+	for _, alias := range []string{"~", "@", "~~", "@@"} {
+		paths[alias+"/*"] = []string{filepath.Join(projectDir, "*")}
+	}
+	var members []workspacePackage
+	if root, patterns, ok := findWorkspaceRoot(top, projectDir); ok {
+		members = workspaceMembers(top, root, patterns)
+		for k, v := range workspacePaths(members) {
+			paths[k] = v
+		}
+	}
+	own := readTsconfigPaths(top, projectDir, members)
+	if own.BaseURL != "" {
+		baseURL = own.BaseURL
+	}
+	for k, v := range own.Paths {
+		paths[k] = v
 	}
 	cfg := map[string]any{
 		"compilerOptions": map[string]any{
 			"allowJs": true, "checkJs": false, "noEmit": true, "skipLibCheck": true,
 			"target": "ESNext", "module": "ESNext", "moduleResolution": "Bundler", "jsx": "preserve",
-			"baseUrl": projectDir,
-			"paths":   map[string][]string{"~/*": {"./*"}, "@/*": {"./*"}, "~~/*": {"./*"}, "@@/*": {"./*"}},
+			"baseUrl": baseURL,
+			"paths":   paths,
 		},
 		"include": []string{
 			filepath.Join(projectDir, "**", "*.ts"), filepath.Join(projectDir, "**", "*.tsx"), filepath.Join(projectDir, "**", "*.js"),
@@ -855,8 +1036,48 @@ func failureHint(ix Indexer, diag string) string {
 		return "the project's tsconfig extends a file that comes from a workspace package which is not installed: run the package manager's install (npm install, pnpm install or yarn install) at the workspace root, then resolve again"
 	case ix == SCIPTypeScript && strings.Contains(diag, "inferTsconfig.js") && strings.Contains(diag, "ENOENT"):
 		return "scip-typescript stopped on a path it could not read, usually a symbolic link whose target is missing: remove or fix the link, or add a tsconfig.json to the project, then resolve again"
+	case ix == SCIPRustAnalyzer && (strings.Contains(diag, "config-path") || strings.Contains(diag, "unexpected flag")):
+		return "this rust-analyzer does not accept --config-path, which GraphLume uses to switch off build scripts and procedural macros: update it (rustup component add rust-analyzer, or rustup update)"
+	case ix == SCIPRustAnalyzer && strings.Contains(diag, "is not installed") && strings.Contains(diag, "toolchain"):
+		return "the repository names a Rust toolchain (rust-toolchain.toml) that is not installed, and GraphLume does not let rustup fetch it: install it with rustup, then resolve again"
+	case ix == SCIPRustAnalyzer && (strings.Contains(diag, "offline") || strings.Contains(diag, "failed to download") || strings.Contains(diag, "Failed to read Cargo metadata") || strings.Contains(diag, "failed to load workspace")):
+		return "cargo could not load the workspace without fetching crates, which GraphLume does not do unless --allow-repo-build is given: run `cargo fetch` yourself in the repository, or re-run with --allow-repo-build"
+	case ix == SCIPDotnet && strings.Contains(diag, "You must install or update .NET"):
+		return "scip-dotnet needs the .NET 10 runtime: install the .NET 10 SDK, then resolve again"
+	case ix == SCIPRuby && (strings.Contains(diag, "Failed to find .gemspec") || strings.Contains(diag, "gemspec")):
+		return "scip-ruby needs project metadata: add a .gemspec or sorbet/config to the project"
+	case ix == SCIPRuby && (strings.Contains(diag, "bundle") || strings.Contains(diag, "Bundler") || strings.Contains(diag, "Gemfile")):
+		return "scip-ruby could not resolve dependencies: run bundle install if gems are missing, then resolve again"
 	case ix == SCIPTypeScript && strings.Contains(diag, ".svelte-kit/tsconfig.json"):
 		return "the project's tsconfig extends .svelte-kit/tsconfig.json, which SvelteKit generates: run `npx svelte-kit sync` in the project, then resolve again"
+	case ix == SCIPJava && (strings.Contains(diag, "release version") || strings.Contains(diag, "UnsupportedClassVersionError") || strings.Contains(diag, "source release")):
+		return "the project requires a newer JDK than this environment provides: configure a compatible JDK or use a supported version"
+	case ix == SCIPJava && (strings.Contains(diag, "gradlew: not found") || strings.Contains(diag, "GradleWrapperMain")):
+		return "Gradle wrapper is missing or incomplete: run `gradle wrapper` to generate gradlew and wrapper jar"
+	case ix == SCIPJava && (strings.Contains(diag, "Could not resolve dependencies") || strings.Contains(diag, "offline mode") || strings.Contains(diag, "Could not transfer artifact") || strings.Contains(diag, "Non-resolvable parent POM")):
+		return "build dependencies could not be resolved offline: run with network access or mount host ~/.m2 repository"
 	}
 	return ""
+}
+
+func moveOrCopy(src, dst string) error {
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	sf, err := os.Open(filepath.Clean(src)) //nolint:gosec // temporary index file move
+	if err != nil {
+		return err
+	}
+	defer func() { _ = sf.Close() }()
+	df, err := os.Create(filepath.Clean(dst)) //nolint:gosec // temporary index file move
+	if err != nil {
+		return err
+	}
+	defer func() { _ = df.Close() }()
+	if _, err := io.Copy(df, sf); err != nil {
+		return err
+	}
+	_ = sf.Close()
+	_ = os.Remove(src)
+	return nil
 }

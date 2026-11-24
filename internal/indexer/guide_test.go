@@ -86,7 +86,7 @@ func TestSetupItemsKindsAndDefaults(t *testing.T) {
 	if it := byKey["toolchain:dotnet"]; it.DefaultYes || strings.Join(it.Commands[0], " ") != "brew install --cask dotnet-sdk" {
 		t.Errorf(".NET SDK offer: %+v", it)
 	}
-	if it := byKey["indexer:scip-dotnet"]; it.After != "toolchain:dotnet" || it.DefaultYes {
+	if it := byKey["indexer:scip-dotnet"]; it.After != "toolchain:dotnet" || !it.DefaultYes || it.Kind != SetupIndexer {
 		t.Errorf("scip-dotnet offer: %+v", it)
 	}
 	var build SetupItem
@@ -104,5 +104,72 @@ func TestSetupItemsKindsAndDefaults(t *testing.T) {
 		if it.Key == "toolchain:dotnet" && (len(it.Commands) != 0 || !strings.Contains(it.Manual, "dotnet.microsoft.com")) {
 			t.Errorf("linux .NET SDK offer: %+v", it)
 		}
+	}
+}
+
+func TestSetupItemsGoModDownload(t *testing.T) {
+	dir := writeTree(t, "go.mod")
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/m\n\ngo 1.22\n\nrequire rsc.io/quote v1.5.2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan := Plan{
+		RepoRoot: dir,
+		Steps: []Step{
+			{Project: Project{Language: LangGo, Dir: ".", Markers: []string{"go.mod"}}},
+		},
+	}
+	env := SetupEnv{
+		GOOS: "darwin",
+		LookPath: func(n string) (string, error) {
+			if n == "go" {
+				return "/usr/bin/go", nil
+			}
+			return "", errors.New("no")
+		},
+	}
+	items := SetupItems(plan, env)
+	if len(items) != 1 {
+		t.Fatalf("items = %+v, want 1 for go mod download", items)
+	}
+	it := items[0]
+	if it.Kind != SetupFetch || !it.DefaultYes || len(it.Commands) != 1 || strings.Join(it.Commands[0], " ") != "go mod download" {
+		t.Errorf("go mod download offer: %+v", it)
+	}
+}
+
+func TestSetupItemsJavaDocker(t *testing.T) {
+	plan := Plan{
+		RepoRoot: t.TempDir(),
+		Runner:   RunnerNative,
+		Steps: []Step{
+			{
+				Project:      Project{Language: LangJava, Dir: ".", Markers: []string{"pom.xml"}},
+				MissingTools: []Tool{ToolJava, ToolMaven},
+			},
+		},
+	}
+	env := SetupEnv{
+		GOOS: "darwin",
+		LookPath: func(n string) (string, error) {
+			if n == "docker" {
+				return "/usr/local/bin/docker", nil
+			}
+			return "", errors.New("no")
+		},
+	}
+	items := SetupItems(plan, env)
+	byKey := map[string]SetupItem{}
+	for _, it := range items {
+		byKey[it.Key] = it
+	}
+	dockerOffer, ok := byKey["indexer:scip-java:docker"]
+	if !ok {
+		t.Fatalf("expected docker offer for Java, got: %+v", items)
+	}
+	if dockerOffer.DefaultYes {
+		t.Errorf("expected DefaultYes=false for docker runner offer: %+v", dockerOffer)
+	}
+	if !strings.Contains(dockerOffer.Question, "Index Java in a container") {
+		t.Errorf("unexpected question: %s", dockerOffer.Question)
 	}
 }

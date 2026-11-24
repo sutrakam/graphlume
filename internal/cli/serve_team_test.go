@@ -164,8 +164,9 @@ func TestTeamTokensSeeTheirOwnScopeOnBothProtocols(t *testing.T) {
 
 	want := map[string][]string{
 		// The fixture configures no estate, so the one full-profile tool
-		// that needs one is not registered.
-		"wide":   withoutTools(devmcp.ToolsOf(config.MCPFull), devmcp.ConditionalTools()...),
+		// that needs one is not registered. The report tools need only the
+		// runner every server built here gets.
+		"wide":   withoutTools(devmcp.ToolsOf(config.MCPFull), "estate"),
 		"narrow": sortedCopy(devmcp.ToolsOf(config.MCPMinimal)),
 		"twin":   sortedCopy(devmcp.ToolsOf(config.MCPMinimal)),
 		"single": {"callers"},

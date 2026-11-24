@@ -393,6 +393,21 @@ func TestAWalkThatEndsAtAShallowBoundaryIsNotTheWholeHistory(t *testing.T) {
 	}
 }
 
+// A walk cut by its time budget says partial, n of N, and never "all".
+func TestAWalkCutByItsBudgetIsPartial(t *testing.T) {
+	commits := repeat(6, 0, "Robin Vega", "svc/a.go")
+	commits[len(commits)-1].Truncated = true
+
+	rep := analyze(t, commits, fakeIndex{"svc/a.go"}, Options{})
+	text := flat(rep)
+	if !rep.Partial || !rep.WindowFull {
+		t.Errorf("partial %v, window full %v; want both true", rep.Partial, rep.WindowFull)
+	}
+	if !strings.Contains(text, "Partial: 6 of") || strings.Contains(text, "All 6 commit(s) reachable") {
+		t.Errorf("want the partial walk stated and no whole-history claim:\n%s", text)
+	}
+}
+
 // The reader stops at the boundary and returns what is there, so a failure to
 // read history is a failure, in a shallow clone as anywhere else. This package
 // must not turn it into an answer, because the reader may fail on a shallow
@@ -544,5 +559,44 @@ func TestErrorsAreReturned(t *testing.T) {
 	boom := errors.New("boom")
 	if _, err := Analyze(ctx, &fakeHistory{err: boom}, fakeIndex{}, 1, Options{}); !errors.Is(err, boom) {
 		t.Errorf("err = %v, want it to wrap the history error", err)
+	}
+}
+
+// A busy repository's last few hundred commits can be two days and one name
+// everywhere. The window is a period (12 months by default) measured from the
+// newest commit, capped by the commit budget, and the report says which bound
+// the history read.
+func TestTheWindowIsAPeriodCappedByABudget(t *testing.T) {
+	idx := fakeIndex{"svc/a.go"}
+	// Newest first, as a walk returns them: five recent commits by Robin, five
+	// from 200 days earlier by Sam, five from 500 days earlier by Ash.
+	commits := join(repeat(5, 700, "Robin Vega", "svc/a.go"), repeat(5, 500, "Sam Okafor", "svc/a.go"),
+		repeat(5, 200, "Ash Berg", "svc/a.go"))
+
+	rep := analyze(t, commits, idx, Options{})
+	if rep.Months != DefaultMonths || !rep.PeriodCovered || rep.WindowFull || rep.CommitsRead != 10 {
+		t.Fatalf("default window: months %d, covered %v, full %v, read %d; want 12, true, false, 10",
+			rep.Months, rep.PeriodCovered, rep.WindowFull, rep.CommitsRead)
+	}
+	if len(rep.Areas) != 1 || rep.Areas[0].Contributors != 2 {
+		t.Fatalf("areas = %+v, want one area with the two names inside the window", rep.Areas)
+	}
+	if text := flat(rep); !strings.Contains(text, "The last 12 month(s) of history were read: 10 commit(s)") {
+		t.Errorf("the period read is not stated:\n%s", text)
+	}
+
+	// The budget runs out first: the period is not covered and the note says so.
+	short := analyze(t, commits, idx, Options{CommitWindow: 4})
+	if short.PeriodCovered || !short.WindowFull || short.CommitsRead != 4 {
+		t.Errorf("budget: covered %v, full %v, read %d", short.PeriodCovered, short.WindowFull, short.CommitsRead)
+	}
+	if text := flat(short); !strings.Contains(text, "the commit budget ran out before the 12-month window did") {
+		t.Errorf("a budget-capped window is not disclosed:\n%s", text)
+	}
+
+	// No time bound: every commit read counts.
+	all := analyze(t, commits, idx, Options{Months: -1})
+	if all.CommitsRead != 15 || all.Months != 0 {
+		t.Errorf("no time bound: read %d, months %d", all.CommitsRead, all.Months)
 	}
 }

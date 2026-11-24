@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cover, walkthrough and design system</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" style="height:1400px;padding:56px 64px;flex-direction:column;gap:32px">
+
+<header class="r jb ae">
+  <div class="c g12" style="max-width:780px">
+    <span class="lbl">GraphLume Studio · interactive UX mock</span>
+    <h1 style="margin:0;font-size:44px;line-height:50px;font-weight:650;letter-spacing:-.03em">See what your code touches, before you change it.</h1>
+    <p class="sub" style="font-size:16px;line-height:24px;max-width:660px">A calm, evidence-first workspace for understanding a codebase, planning safe changes and governing many services. Every screen is linked: click through to follow one real question from start to finish.</p>
+  </div>
+  <div class="c g8" style="align-items:flex-end">
+    <a class="btn pri" href="Home.dc.html">Start the walkthrough</a>
+    <span class="sub sm">All numbers are sample data from a fictional payments platform.</span>
+  </div>
+</header>
+
+<section class="c g16">
+  <div class="r jb ac"><h2 class="h2">Follow one question end to end</h2><span class="sub sm">“What breaks if I change how a payment is captured?”</span></div>
+  <div class="r ac g8">
+    <a class="card pad f1 c g8" href="Home.dc.html" style="text-decoration:none;color:inherit"><span class="chip acc" style="width:fit-content">1</span><span class="h3">Overview</span><span class="sub sm">Spot what needs attention today.</span></a>
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+    <a class="card pad f1 c g8" href="Graph.dc.html" style="text-decoration:none;color:inherit"><span class="chip acc" style="width:fit-content">2</span><span class="h3">Graph</span><span class="sub sm">Find the function and its neighbours.</span></a>
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+    <a class="card pad f1 c g8" href="Symbol.dc.html" style="text-decoration:none;color:inherit"><span class="chip acc" style="width:fit-content">3</span><span class="h3">Symbol page</span><span class="sub sm">Callers, tests, owners, decisions.</span></a>
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+    <a class="card pad f1 c g8" href="Review.dc.html" style="text-decoration:none;color:inherit"><span class="chip acc" style="width:fit-content">4</span><span class="h3">Pull request</span><span class="sub sm">See its blast radius and risk.</span></a>
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+    <a class="card pad f1 c g8" href="Refactor.dc.html" style="text-decoration:none;color:inherit"><span class="chip acc" style="width:fit-content">5</span><span class="h3">Dry run</span><span class="sub sm">Preview every edit before writing.</span></a>
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+    <a class="card pad f1 c g8" href="Pack.dc.html" style="text-decoration:none;color:inherit"><span class="chip acc" style="width:fit-content">6</span><span class="h3">Context pack</span><span class="sub sm">Hand the task to an agent.</span></a>
+  </div>
+</section>
+
+<section class="c g16">
+  <h2 class="h2">Every feature has one home</h2>
+  <div class="grid" style="grid-template-columns:repeat(5,minmax(0,1fr))">
+    <div class="card pad c g12">
+      <span class="lbl">Orient</span>
+      <div class="c g4"><a class="lnk" href="Home.dc.html">Overview</a><span class="sub sm">Freshness, quality, what needs you.</span></div>
+      <div class="c g4"><a class="lnk" href="Palette.dc.html">Search and commands</a><span class="sub sm">Find anything, run anything.</span></div>
+      <div class="c g4"><a class="lnk" href="Navigation.dc.html">Navigation, scope, inbox</a><span class="sub sm">Sidebar, folder scope, alerts.</span></div>
+      <div class="c g4"><a class="lnk" href="Onboarding.dc.html">First-run setup</a><span class="sub sm">Languages, tools, agents.</span></div>
+    </div>
+    <div class="card pad c g12">
+      <span class="lbl">Explore</span>
+      <div class="c g4"><a class="lnk" href="Graph.dc.html">Graph, folders to functions</a><span class="sub sm">Dive in level by level, trace paths.</span></div>
+      <div class="c g4"><a class="lnk" href="Structure.dc.html">Folders and modules</a><span class="sub sm">Roll-ups for every subfolder.</span></div>
+      <div class="c g4"><a class="lnk" href="Symbol.dc.html">Symbol page</a><span class="sub sm">One function, everything about it.</span></div>
+      <div class="c g4"><a class="lnk" href="Inventory.dc.html">Routes and data</a><span class="sub sm">Routes, tables, events, settings.</span></div>
+      <div class="c g4"><a class="lnk" href="Tour.dc.html">Guided tour and decisions</a><span class="sub sm">Learn a codebase in order.</span></div>
+    </div>
+    <div class="card pad c g12">
+      <span class="lbl">Change</span>
+      <div class="c g4"><a class="lnk" href="Pack.dc.html">Context pack builder</a><span class="sub sm">Just enough code for a task.</span></div>
+      <div class="c g4"><a class="lnk" href="Refactor.dc.html">Refactor dry run</a><span class="sub sm">Rename, move, patch, preview.</span></div>
+      <div class="c g4"><a class="lnk" href="Review.dc.html">PR review and compare</a><span class="sub sm">Impact of a diff or an index.</span></div>
+    </div>
+    <div class="card pad c g12">
+      <span class="lbl">Govern</span>
+      <div class="c g4"><a class="lnk" href="Policy.dc.html">Rules and architecture</a><span class="sub sm">Policy as code, with proof.</span></div>
+      <div class="c g4"><a class="lnk" href="Estate.dc.html">Services map</a><span class="sub sm">Cross-repo links and contracts.</span></div>
+      <div class="c g4"><a class="lnk" href="Supply.dc.html">Dependencies and security</a><span class="sub sm">Licences, advisories, SBOM.</span></div>
+      <div class="c g4"><a class="lnk" href="Ownership.dc.html">People and test coverage</a><span class="sub sm">Who knows it, what is untested.</span></div>
+    </div>
+    <div class="card pad c g12">
+      <span class="lbl">Operate</span>
+      <div class="c g4"><a class="lnk" href="Health.dc.html">Health</a><span class="sub sm">Index trust, blind spots, queries.</span></div>
+      <div class="c g4"><a class="lnk" href="Agents.dc.html">Agent activity</a><span class="sub sm">Calls, savings, setup.</span></div>
+      <div class="c g4"><a class="lnk" href="Settings.dc.html">Settings and admin</a><span class="sub sm">Indexing, alerts, tokens.</span></div>
+      <div class="c g4"><a class="lnk" href="Access.dc.html">Accessibility and states</a><span class="sub sm">Empty, error, tablet, keyboard.</span></div>
+      <div class="c g4"><a class="lnk" href="Backend.dc.html">Backend readiness</a><span class="sub sm">What each screen needs built.</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="c g16">
+  <h2 class="h2">Design rules that keep it readable</h2>
+  <div class="grid" style="grid-template-columns:1.1fr 1fr 1fr">
+    <div class="card pad c g12">
+      <span class="lbl">How certain is an answer?</span>
+      <div class="r ac g12"><span class="cf ex"><i></i>Exact</span><span class="ink2">Proved by the compiler. Safe to rely on.</span></div>
+      <div class="r ac g12"><span class="cf hi"><i></i>High</span><span class="ink2">Strong match. Rarely wrong.</span></div>
+      <div class="r ac g12"><span class="cf me"><i></i>Medium</span><span class="ink2">Likely. Worth a quick look.</span></div>
+      <div class="r ac g12"><span class="cf lo"><i></i>Low</span><span class="ink2">A name match only. Verify it.</span></div>
+      <span class="sub sm">Each grade has its own colour, shape and word, so colour is never the only signal.</span>
+    </div>
+    <div class="card pad c g12">
+      <span class="lbl">Four rules for every screen</span>
+      <div class="c g8">
+        <div class="r g10"><span class="chip acc">1</span><span class="ink2"><b style="color:var(--ink)">Say it in a sentence first.</b> Numbers come with a meaning.</span></div>
+        <div class="r g10"><span class="chip acc">2</span><span class="ink2"><b style="color:var(--ink)">Show the evidence.</b> Every claim links to file and line.</span></div>
+        <div class="r g10"><span class="chip acc">3</span><span class="ink2"><b style="color:var(--ink)">Say what we couldn’t see.</b> Limits sit next to the answer.</span></div>
+        <div class="r g12"><span class="chip acc">4</span><span class="ink2"><b style="color:var(--ink)">Every name is a link.</b> One click to the next question.</span></div>
+        <div class="r g12"><span class="bk">New</span><span class="ink2">Purple tags mark features that need new backend work.</span></div>
+      </div>
+    </div>
+    <div class="card pad c g12">
+      <span class="lbl">Colour, type, controls</span>
+      <div class="r g6">
+        <div class="f1 c g4"><div class="sw" style="height:36px;background:#14161B"></div><span class="sub sm">Ink</span></div>
+        <div class="f1 c g4"><div class="sw" style="height:36px;background:#F4F3EF"></div><span class="sub sm">Paper</span></div>
+        <div class="f1 c g4"><div class="sw" style="height:36px;background:#3452F0"></div><span class="sub sm">Action</span></div>
+        <div class="f1 c g4"><div class="sw" style="height:36px;background:#0A7355"></div><span class="sub sm">Exact</span></div>
+        <div class="f1 c g4"><div class="sw" style="height:36px;background:#955500"></div><span class="sub sm">Caution</span></div>
+        <div class="f1 c g4"><div class="sw" style="height:36px;background:#B42318"></div><span class="sub sm">Risk</span></div>
+      </div>
+      <div class="c" style="gap:4px"><span style="font-size:22px;font-weight:650;letter-spacing:-.015em">Inter, 22 semibold</span><span class="mono ink2">JetBrains Mono for code and paths</span></div>
+      <div class="r ac g8 w"><a class="btn pri sm" href="Home.dc.html">Primary</a><a class="btn sm" href="Home.dc.html">Secondary</a><span class="seg"><button class="on" type="button">Map</button><button type="button">Impact</button></span><button class="tog on" type="button" aria-label="Example toggle on"></button><span class="chip ok">Healthy</span></div>
+    </div>
+  </div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1400}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

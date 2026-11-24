@@ -305,6 +305,45 @@ func (r *Registry) AccuracyAdjudication(ctx context.Context, runID int64) (Adjud
 	return adj, nil
 }
 
+// TruthCallSite is one compiler-adjudicated call site with its single correct callee.
+type TruthCallSite struct {
+	CallerFile string `json:"caller_file"`
+	CallerLine int    `json:"caller_line"`
+	Language   string `json:"language"`
+	CalleeName string `json:"callee_name"`
+	CalleeFQN  string `json:"callee_fqn"`
+	CalleeFile string `json:"callee_file"`
+}
+
+// TruthCallSites returns every call site where the compiler resolved unambiguously
+// and the parser saw a call on that line.
+func (r *Registry) TruthCallSites(ctx context.Context, runID int64) ([]TruthCallSite, error) {
+	query := accuracyCTE + `
+		SELECT t.f, t.l, t.lang, t.name, COALESCE(ts.fqn, ''), COALESCE(tf.path, '')
+		  FROM truth t
+		  JOIN symbols ts ON ts.id = t.dst
+		  LEFT JOIN files tf ON tf.id = ts.file_id
+		 ORDER BY t.lang, t.f, t.l`
+	rows, err := r.db.QueryContext(ctx, query, runID, runID, runID, runID)
+	if err != nil {
+		return nil, fmt.Errorf("registry: truth call sites for run %d: %w", runID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []TruthCallSite
+	for rows.Next() {
+		var s TruthCallSite
+		if err := rows.Scan(&s.CallerFile, &s.CallerLine, &s.Language, &s.CalleeName, &s.CalleeFQN, &s.CalleeFile); err != nil {
+			return nil, fmt.Errorf("registry: truth call sites for run %d: %w", runID, err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("registry: truth call sites for run %d: %w", runID, err)
+	}
+	return out, nil
+}
+
 // accuracyOutcomes collapses each adjudicated call site to one verdict.
 func (r *Registry) accuracyOutcomes(ctx context.Context, runID int64) ([]CallSiteOutcome, error) {
 	rows, err := r.db.QueryContext(ctx, accuracyCTE+`

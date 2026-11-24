@@ -107,7 +107,7 @@ FP
 
   # 4. No `high` edge between languages with no shared module system. A Vue
   #    component cannot call a Python function; this shipped as an architecture
-  #    violation reading "the UI reaches into inventory-service".
+  #    violation reading "the UI reaches into catalog-service".
   bad=$(cd "$repo" && python3 - <<'PY' 2>/dev/null || echo 0
 import sqlite3
 OK={('typescript','tsx'),('typescript','javascript'),('typescript','vue'),

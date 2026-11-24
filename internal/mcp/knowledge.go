@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"math"
 	"path"
 	"strings"
 	"time"
@@ -27,8 +28,10 @@ import (
 
 type knowledgeArgs struct {
 	Path       string `json:"path,omitempty" jsonschema:"Only measure files under this path prefix, e.g. 'internal/billing/'."`
-	Commits    int    `json:"commits,omitempty" jsonschema:"How many recent commits to read. Default 500."`
-	Limit      int    `json:"limit,omitempty" jsonschema:"Most directories to return. Default 15."`
+	Months     int    `json:"months,omitempty" jsonschema:"How many months of history to measure, counted back from the newest commit. Default 12."`
+	Commits    int    `json:"commits,omitempty" jsonschema:"The most recent commits to read to cover those months (the commit budget). Default 5000, which is also the maximum."`
+	Limit      int    `json:"limit,omitempty" jsonschema:"Most directories to return. Default 15, maximum 200."`
+	Offset     int    `json:"offset,omitempty" jsonschema:"Directories to skip, for the next page. The answer names the next offset when more measured directories exist."`
 	MinCommits int    `json:"min_commits,omitempty" jsonschema:"Fewest commits a directory needs before it is measured. Default 5. Directories below it are counted in the answer, not listed."`
 	Depth      int    `json:"depth,omitempty" jsonschema:"Group by the first N path segments instead of by each file's own directory, e.g. 1 for top-level directories. Default 0."`
 	Files      bool   `json:"files,omitempty" jsonschema:"Measure each file instead of each directory. Default false."`
@@ -62,17 +65,17 @@ func (a knowledgeHistory) Commits(ctx context.Context, limit int) ([]knowledge.C
 	for _, c := range cs {
 		out = append(out, knowledge.Commit{
 			SHA: c.SHA, Author: c.AuthorName, AuthorEmail: c.AuthorEmail, When: c.When, Paths: c.Paths,
-			ShallowBoundary: c.ShallowBoundary,
+			ShallowBoundary: c.ShallowBoundary, Truncated: c.Truncated,
 		})
 	}
 	return out, nil
 }
 
 func (s *Server) listKnowledgeRisks(ctx context.Context, req *sdk.CallToolRequest, args knowledgeArgs) (*sdk.CallToolResult, *Response, error) {
-	if args.Commits < 0 || args.Limit < 0 || args.MinCommits < 0 || args.Depth < 0 {
+	if args.Commits < 0 || args.Limit < 0 || args.MinCommits < 0 || args.Depth < 0 || args.Months < 0 || args.Offset < 0 {
 		return failWith("invalid_argument",
-			"Pass commits, limit, min_commits and depth as positive numbers, or omit them.",
-			"commits, limit, min_commits and depth must not be negative")
+			"Pass months, commits, limit, offset, min_commits and depth as positive numbers, or omit them.",
+			"months, commits, limit, offset, min_commits and depth must not be negative")
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
@@ -90,14 +93,17 @@ func (s *Server) listKnowledgeRisks(ctx context.Context, req *sdk.CallToolReques
 	if limit == 0 {
 		limit = defaultKnowledgeItems
 	}
-	limit = min(limit, s.limits.MaxItems)
+	limit = min(limit, s.maxPage())
 	commitWindow := args.Commits
-	if commitWindow > 5000 {
-		commitWindow = 5000
+	if commitWindow > knowledge.DefaultCommitWindow {
+		commitWindow = knowledge.DefaultCommitWindow
 	}
 
+	// Every measured area is ranked, then paged here: the list is one row per
+	// directory, so it is small, and a total is only honest when it is counted.
 	rep, err := knowledge.Analyze(ctx, knowledgeHistory{s.deps.Owners}, s.deps.Registry, runID, knowledge.Options{
-		Limit:        limit,
+		Limit:        math.MaxInt32,
+		Months:       args.Months,
 		CommitWindow: commitWindow,
 		MinCommits:   args.MinCommits,
 		PathPrefix:   strings.TrimSpace(args.Path),
@@ -109,34 +115,96 @@ func (s *Server) listKnowledgeRisks(ctx context.Context, req *sdk.CallToolReques
 		return failFrom(err, "knowledge distribution: %v", err)
 	}
 
+	page := &Page{Offset: args.Offset, Limit: limit, noun: "measured " + unitNoun(rep.Unit), max: s.maxPage()}
+	listed := max(0, min(limit, len(rep.Areas)-args.Offset))
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
-		Summary:       knowledgeSummary(rep),
+		Summary:       knowledgeSummary(rep, listed),
+		History:       knowledgeWindow(rep),
 	}
+	var items []Item
 	for _, a := range rep.Areas {
 		name := path.Base(a.Path)
 		if a.Path == knowledge.Root {
 			name = "(top directory)"
 		}
-		resp.Items = append(resp.Items, Item{
+		items = append(items, Item{
 			Kind: string(rep.Unit), Name: name, Path: a.Path, Source: string(model.SourceGit),
 			Why: knowledgeWhy(a),
 		})
 	}
+	paginate(resp, page, items)
 	if len(rep.Areas) > 0 {
 		resp.Notes = append(resp.Notes,
 			"Rows are ordered most concentrated first: the lowest bus factor, then the largest share "+
 				"held by one name, then the most commits. 'idle' is the days between that person's last "+
 				"change there and the newest commit read. Use owners for who has context on one symbol.")
 	}
-	resp.Notes = append(resp.Notes, rep.Notes...)
+	for _, n := range rep.Notes {
+		// The capability ranked every area; the page says what is not shown.
+		if strings.Contains(n, "raise the limit or narrow by path") {
+			continue
+		}
+		resp.Notes = append(resp.Notes, n)
+	}
 	resp.Notes = append(resp.Notes, rep.Caveats...)
 	return s.reply(ctx, req, resp)
 }
 
+// HistoryWindow is the stretch of history a commit-based answer was measured
+// over: Months back from the newest commit (Since to To), at most Budget
+// commits. Covered says the whole period was read; false means the commit or
+// time budget ran out first and From is later than Since.
+type HistoryWindow struct {
+	Months  int    `json:"months,omitempty"`
+	Since   string `json:"since,omitempty"`
+	From    string `json:"from,omitempty"`
+	To      string `json:"to,omitempty"`
+	Commits int    `json:"commits"`
+	Budget  int    `json:"budget"`
+	Covered bool   `json:"covered"`
+	Partial bool   `json:"partial,omitempty"`
+	Shallow bool   `json:"shallow,omitempty"`
+}
+
+func ymd(unix int64) string {
+	if unix == 0 {
+		return ""
+	}
+	return time.Unix(unix, 0).UTC().Format("2006-01-02")
+}
+
+func knowledgeWindow(rep *knowledge.Report) *HistoryWindow {
+	return &HistoryWindow{
+		Months: rep.Months, Since: ymd(rep.SinceUnix), From: ymd(rep.OldestCommit), To: ymd(rep.NewestCommit),
+		Commits: rep.CommitsRead, Budget: rep.CommitWindow, Covered: rep.PeriodCovered,
+		Partial: rep.Partial, Shallow: rep.ShallowClone,
+	}
+}
+
+func unitNoun(u knowledge.Unit) string {
+	if u == knowledge.UnitFile {
+		return "file(s)"
+	}
+	return "directory(ies)"
+}
+
+// windowPhrase says what history the figures come from: "1,234 commit(s) in
+// the last 12 month(s)", or the newest n when the budget ran out first.
+func windowPhrase(months, read int, covered bool) string {
+	switch {
+	case months > 0 && covered:
+		return fmt.Sprintf("%d commit(s) in the last %d month(s)", read, months)
+	case months > 0:
+		return fmt.Sprintf("the newest %d commit(s) (the commit budget ran out before %d month(s))", read, months)
+	default:
+		return fmt.Sprintf("the last %d commit(s)", read)
+	}
+}
+
 // knowledgeSummary is the one-line answer.
-func knowledgeSummary(rep *knowledge.Report) string {
+func knowledgeSummary(rep *knowledge.Report, listed int) string {
 	unit := "directory(ies)"
 	if rep.Unit == knowledge.UnitFile {
 		unit = "file(s)"
@@ -145,8 +213,8 @@ func knowledgeSummary(rep *knowledge.Report) string {
 		return "No commit history could be read, so knowledge distribution was not measured."
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d of %d measured %s listed, most concentrated first, from the last %d commit(s)",
-		len(rep.Areas), rep.Measured, unit, rep.CommitsRead)
+	fmt.Fprintf(&b, "%d of %d measured %s listed, most concentrated first, from %s",
+		listed, rep.Measured, unit, windowPhrase(rep.Months, rep.CommitsRead, rep.PeriodCovered))
 	if o := rep.Overall; o != nil {
 		fmt.Fprintf(&b, " by %d author name(s)", o.Contributors)
 	}

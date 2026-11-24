@@ -3,9 +3,14 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
+
+	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
@@ -29,7 +34,18 @@ type changeArgs struct {
 	Head string `json:"head,omitempty" jsonschema:"The revision the change ends at. Default 'HEAD'."`
 
 	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to follow: exact, high, medium or low. Default medium. Use 'high' when the result will gate a merge."`
+
+	// Kind narrows the rows to one list so a long one can be paged. Without
+	// it the four lists share one page in a fixed order, and on a range that
+	// changes more than a page of symbols the code that depends on them and
+	// the tests were never reached.
+	Kind string `json:"kind,omitempty" jsonschema:"Return only one list, to page through it with limit and offset: changed (the changed symbols), file (every changed file), reached (code that depends on the changes, tests excluded) or test (tests that reach them). Default: all lists together."`
+
+	pageArg
 }
+
+// changeKinds are the values kind accepts.
+var changeKinds = map[string]bool{"changed": true, "file": true, "reached": true, "test": true}
 
 // registerChange adds changes. It needs the graph and a git repository;
 // without either it does not register, and the server says nothing about a
@@ -59,6 +75,17 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 	if err != nil {
 		return failFrom(err, "%v", err)
 	}
+	kind := strings.ToLower(strings.TrimSpace(args.Kind))
+	if kind != "" && !changeKinds[kind] {
+		return failWith("invalid_argument",
+			"Pass kind as changed, file, reached or test, or omit it for every list.",
+			"kind %q is not one of changed, file, reached, test", args.Kind)
+	}
+	paged := kind != "" || args.Limit > 0 || args.Offset > 0
+	page, err := s.page(args.pageArg, kind+" row(s)")
+	if err != nil {
+		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
 		return s.noRun(ctx, req, err)
@@ -69,14 +96,16 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 			"changes compares two git revisions. To ask about one symbol instead, call impact.")
 	}
 
-	rep, err := impact.AnalyzeDiff(ctx, s.capDeps, runID, impact.DiffRequest{
-		Changes:   s.headRepo,
-		BaseRev:   base,
-		HeadRev:   head,
-		Runs:      s.deps.Registry,
-		Revisions: s.headRepo,
-		IndexRoot: resolvedRoot(s.deps.Config.RepoRoot),
-		Options:   impact.Options{MinConfidence: minConf},
+	rep, err := s.diffs.analyze(ctx, s.headRepo, fmt.Sprintf("%d|%s", runID, minConf), base, head, func(ctx context.Context) (impact.DiffReport, error) {
+		return impact.AnalyzeDiff(ctx, s.capDeps, runID, impact.DiffRequest{
+			Changes:   s.headRepo,
+			BaseRev:   base,
+			HeadRev:   head,
+			Runs:      s.deps.Registry,
+			Revisions: s.headRepo,
+			IndexRoot: resolvedRoot(s.deps.Config.RepoRoot),
+			Options:   impact.Options{MinConfidence: minConf},
+		})
 	})
 	if err != nil {
 		// An unknown revision is the caller's to fix and is the common case:
@@ -114,12 +143,36 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 		rj := len(seeds[j].Report.Direct) + len(seeds[j].Report.Indirect)
 		return ri > rj
 	})
-	for _, seed := range seeds {
-		resp.Items = append(resp.Items, Item{
-			Kind: "changed", Name: seed.Name, FQN: seed.FQN, Path: seed.FilePath,
-			Why: fmt.Sprintf("%s in this range; %d direct, %d further", seed.ChangeKind,
-				len(seed.Report.Direct), len(seed.Report.Indirect)),
-		})
+	var items []Item
+	want := func(k string) bool { return kind == "" || kind == k }
+	if want("changed") {
+		for _, seed := range seeds {
+			items = append(items, Item{
+				Kind: "changed", Name: seed.Name, FQN: seed.FQN, Path: seed.FilePath,
+				Why: fmt.Sprintf("%s in this range; %d direct, %d further", seed.ChangeKind,
+					len(seed.Report.Direct), len(seed.Report.Indirect)),
+			})
+		}
+	}
+	// Every changed file, only when asked for: the summary counts them, and a
+	// reviewer paging through a large range needs the list, not the count.
+	if kind == "file" {
+		symbols := map[string]int{}
+		for _, seed := range rep.Seeds {
+			symbols[seed.FilePath]++
+		}
+		unindexed := map[string]bool{}
+		for _, f := range rep.UnindexedFiles {
+			unindexed[f] = true
+		}
+		for _, f := range rep.ChangedFiles {
+			ip := strings.TrimPrefix(f, rep.IndexRootPrefix)
+			why := fmt.Sprintf("changed in this range; %d changed symbol(s)", symbols[ip])
+			if unindexed[f] {
+				why = "changed in this range; not in the index"
+			}
+			items = append(items, Item{Kind: "file", Name: path.Base(f), Path: f, Why: why})
+		}
 	}
 	// Then what they reach, tests first, because "what do I run" is the next
 	// question and the answer is otherwise buried under ordinary callers.
@@ -128,16 +181,24 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 			if im.IsTest != (pass == 0) {
 				continue
 			}
-			kind := "reached"
+			k := "reached"
 			if im.IsTest {
-				kind = "test"
+				k = "test"
 			}
-			resp.Items = append(resp.Items, Item{
-				Kind: kind, Name: im.Name, FQN: im.FQN, Path: im.FilePath,
+			if !want(k) {
+				continue
+			}
+			items = append(items, Item{
+				Kind: k, Name: im.Name, FQN: im.FQN, Path: im.FilePath,
 				Confidence: string(im.Confidence),
 				Why:        fmt.Sprintf("%d hop(s) from a changed symbol", im.Depth),
 			})
 		}
+	}
+	if paged {
+		paginate(resp, page, items)
+	} else {
+		resp.Items = items
 	}
 
 	// Judged over the run: a range of commits spans whatever languages it
@@ -158,6 +219,11 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 	}
 	for _, u := range rep.Unknown {
 		resp.Notes = append(resp.Notes, fmt.Sprintf("NOT VISIBLE (%s): %s", u.Kind, u.Detail))
+	}
+	if rep.CoChangePartial {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"Partial co-change history: %d of 200 commits were read before the time budget ran out, so "+
+				"companion files committed with these changes may be missing.", rep.CoChangeCommitsRead))
 	}
 	if rep.Truncated {
 		resp.markTruncated(rep.TruncatedReason)
@@ -181,4 +247,84 @@ func joinSome(items []string, n int) string {
 		return strings.Join(items, ", ")
 	}
 	return fmt.Sprintf("%s and %d more", strings.Join(items[:n], ", "), len(items)-n)
+}
+
+// diffCache keeps the last few range analyses for a short while.
+//
+// One review asks for the same range several times in a row: the summary,
+// then a page of each list. Each answer re-ran the whole analysis, seconds on
+// a large range, so paging a list cost as much as opening the review. Entries
+// are keyed by the RESOLVED commits, so a branch that moved is a new key, and
+// expire after diffCacheTTL so a re-index is never answered from memory for
+// long. Concurrent asks for the same key share one analysis.
+type diffCache struct {
+	mu      sync.Mutex
+	entries map[string]*diffEntry
+}
+
+type diffEntry struct {
+	done chan struct{}
+	at   time.Time
+	rep  impact.DiffReport
+	err  error
+}
+
+const (
+	diffCacheTTL  = 2 * time.Minute
+	diffCacheSize = 8
+)
+
+func (c *diffCache) analyze(ctx context.Context, repo *acquiregit.Repo, scope, base, head string,
+	run func(context.Context) (impact.DiffReport, error)) (impact.DiffReport, error) {
+	b, berr := repo.ResolveRevision(ctx, base)
+	h, herr := repo.ResolveRevision(ctx, head)
+	if berr != nil || herr != nil {
+		return run(ctx) // the analysis reports the bad revision in its own words
+	}
+	key := scope + "|" + b + "|" + h
+
+	c.mu.Lock()
+	if c.entries == nil {
+		c.entries = map[string]*diffEntry{}
+	}
+	now := time.Now()
+	for k, e := range c.entries {
+		select {
+		case <-e.done:
+			if now.Sub(e.at) > diffCacheTTL || e.err != nil {
+				delete(c.entries, k)
+			}
+		default:
+		}
+	}
+	if e, ok := c.entries[key]; ok {
+		c.mu.Unlock()
+		select {
+		case <-e.done:
+			return e.rep, e.err
+		case <-ctx.Done():
+			return impact.DiffReport{}, ctx.Err()
+		}
+	}
+	if len(c.entries) >= diffCacheSize {
+		var oldest string
+		for k, e := range c.entries {
+			if oldest == "" || e.at.Before(c.entries[oldest].at) {
+				oldest = k
+			}
+		}
+		delete(c.entries, oldest)
+	}
+	e := &diffEntry{done: make(chan struct{}), at: now}
+	c.entries[key] = e
+	c.mu.Unlock()
+
+	// The analysis runs on its own context: a caller that gives up must not
+	// fail the callers sharing it. It is bounded by the analysis' own budgets.
+	rep, err := run(context.WithoutCancel(ctx))
+	c.mu.Lock()
+	e.rep, e.err, e.at = rep, err, time.Now()
+	c.mu.Unlock()
+	close(e.done)
+	return e.rep, e.err
 }

@@ -448,13 +448,14 @@ func TestRustStandInRunsOnlyWithTheBuildOptInAndIsImported(t *testing.T) {
 	}
 	onlyPath(t, bins)
 
-	// Without the opt-in: cargo would run the repository's build scripts.
+	// Without the opt-in: rust-analyzer runs with safe config (no build scripts/macros, offline).
 	out := RunCompilerIndexers(ctx, f.reg, f.runID, CompilerIndexOptions{Root: f.root, Config: allowAll()})
-	if len(out.Steps) != 1 || !strings.Contains(out.Steps[0].Skipped, "allow-repo-build") {
-		t.Fatalf("steps = %+v, want one skipped for the build opt-in", out.Steps)
+	if len(out.Steps) != 1 || !out.Steps[0].Ran || len(out.Steps[0].Notes) == 0 || !strings.Contains(out.Steps[0].Notes[0], "build scripts and procedural macros are not run") {
+		t.Fatalf("without build opt-in: %+v", out.Steps)
 	}
-	if _, err := os.Stat(logFile); err == nil {
-		t.Fatal("rust-analyzer ran without the build opt-in")
+	log := strings.TrimSpace(string(mustRead(t, logFile)))
+	if !strings.Contains(log, "--config-path") {
+		t.Errorf("invocation %q should pass --config-path when repo build is not allowed", log)
 	}
 
 	opts := CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true}
@@ -463,9 +464,13 @@ func TestRustStandInRunsOnlyWithTheBuildOptInAndIsImported(t *testing.T) {
 		t.Fatalf("pass = %+v, want rust-analyzer to have run and imported", out)
 	}
 	s := out.Steps[0]
-	log := strings.TrimSpace(string(mustRead(t, logFile)))
-	if !strings.HasSuffix(log, " scip . --output "+filepath.Join(f.root, ".graphlume", "scip", "rust.scip")) {
-		t.Errorf("invocation = %q, want `scip . --output <index>`", log)
+	lines := strings.Split(strings.TrimSpace(string(mustRead(t, logFile))), "\n")
+	lastLog := lines[len(lines)-1]
+	if !strings.HasSuffix(lastLog, " scip . --output "+filepath.Join(f.root, ".graphlume", "scip", "rust.scip")) {
+		t.Errorf("invocation = %q, want `scip . --output <index>`", lastLog)
+	}
+	if strings.Contains(lastLog, "--config-path") {
+		t.Errorf("invocation %q should not pass --config-path when repo build is allowed", lastLog)
 	}
 	if out.Proof.Files != 1 || s.Import.SymbolsMatched != 4 {
 		t.Errorf("proof %+v, import %+v: want one file covered and four symbols matched", out.Proof, s.Import)
@@ -488,12 +493,12 @@ func TestRustStandInRunsOnlyWithTheBuildOptInAndIsImported(t *testing.T) {
 	if len(second.Steps) != 1 || !second.Steps[0].Reused {
 		t.Fatalf("second pass %+v, want the index reused", second.Steps)
 	}
-	if n := strings.Count(string(mustRead(t, logFile)), "\n"); n != 1 {
-		t.Errorf("rust-analyzer ran %d times, want 1", n)
+	if n := strings.Count(string(mustRead(t, logFile)), "\n"); n != 2 {
+		t.Errorf("rust-analyzer ran %d times, want 2 (once with safe config, once with repo build allowed)", n)
 	}
 }
 
-func TestRustWorkspaceIsReportedNotAttempted(t *testing.T) {
+func TestRustWorkspaceRunsFromRootAndCoversMembers(t *testing.T) {
 	skipWithoutShell(t)
 	f := nativeRepo(t, "crates/a/src/lib.rs", "rust", map[string]string{
 		"Cargo.toml":               "[workspace]\nmembers = [\"crates/a\"]\n",
@@ -515,11 +520,14 @@ func TestRustWorkspaceIsReportedNotAttempted(t *testing.T) {
 	if len(out.Steps) != 1 {
 		t.Fatalf("steps = %+v, want one step for the workspace root and none for its members", out.Steps)
 	}
-	if !strings.Contains(out.Steps[0].Skipped, "Cargo workspace") || !strings.Contains(out.Steps[0].Skipped, "scip import") {
-		t.Errorf("reason %q should name the workspace and say how to index it yourself", out.Steps[0].Skipped)
+	if !out.Steps[0].Ran {
+		t.Fatalf("step = %+v, want rust-analyzer to have run on the workspace root", out.Steps[0])
 	}
-	if _, err := os.Stat(logFile); err == nil {
-		t.Error("rust-analyzer ran on a workspace")
+	if len(out.Steps[0].Notes) == 0 || !strings.Contains(out.Steps[0].Notes[0], "Cargo workspace: one run reads the root and its 1 member crate") {
+		t.Errorf("notes %v want Cargo workspace note", out.Steps[0].Notes)
+	}
+	if _, err := os.Stat(logFile); err != nil {
+		t.Errorf("rust-analyzer did not run on workspace: %v", err)
 	}
 }
 

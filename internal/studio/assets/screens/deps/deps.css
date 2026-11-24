@@ -1,0 +1,34 @@
+/* Dependencies and security. Tokens only; spacing 0/4/8/12/16/24/32. */
+.deps-body { min-height: 0; }
+.deps-panel { min-height: 0; }
+.deps-aside { width: 420px; flex: none; }
+.deps-table { min-width: 0; }
+.deps-kpi-crit { color: var(--crit); }
+.deps-kpi-warn { color: var(--me); }
+.deps-kpi-ok { color: var(--ex); }
+.deps-sec:not(:first-child) { border-top: 1px solid var(--line); }
+.deps-title { font-size: var(--fs-15); }
+.deps-para { line-height: var(--lh-20); }
+.deps-how { margin: 0; padding-left: var(--s4); }
+.deps-step { text-decoration: none; color: inherit; min-height: 28px; }
+.deps-step:hover .mono { text-decoration: underline; }
+.deps-foot { padding: var(--s2) var(--s4); border-top: 1px solid var(--line); min-height: 48px; margin-top: auto; }
+.deps-filter { width: 260px; }
+.lnk-row { text-decoration: none; color: inherit; }
+.lnk-row:hover .mono { text-decoration: underline; }
+.deps-menu { position: relative; }
+.deps-menu-list { position: absolute; right: 0; top: 100%; margin-top: var(--s1); z-index: 10; min-width: 200px; display: flex; flex-direction: column; padding: var(--s1); box-shadow: var(--sh-float); }
+.deps-menu-item { text-align: left; height: 32px; padding: 0 var(--s3); border: 0; background: transparent; border-radius: var(--rad-sm); font: 500 var(--fs-13) var(--font); color: var(--ink); cursor: pointer; }
+.deps-menu-item:hover { background: var(--hover); }
+.deps-menu-item[aria-pressed="true"] { background: var(--acc-bg); }
+.deps-unchecked { flex: 1; }
+.deps-caveats { margin-top: auto; padding: var(--s3) var(--s4); border-top: 1px solid var(--line); }
+
+/* A licence that was not found: the chip at its own width, the tool's reason under it. */
+.deps-unknown { align-items: flex-start; }
+
+/* Licence evidence: label over value, values wrap (paths are long). */
+.deps-dl { margin: 0; }
+.deps-dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* A reason names paths and module paths: let them break rather than widen the table past its card. */
+.deps-reason { overflow-wrap: anywhere; }

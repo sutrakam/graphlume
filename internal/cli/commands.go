@@ -182,6 +182,17 @@ All figures are read from the registry. Nothing is estimated.`,
 			}
 			if goFiles > 0 {
 				st.GoTypes = &goTypesStatus{GoFiles: goFiles, FilesWithProof: checked, ExactEdges: edges}
+				gtPath := filepath.Join(filepath.Dir(g.DBPath()), "scip", "gotypes.json")
+				if data, err := os.ReadFile(gtPath); err == nil {
+					var raw struct {
+						StubbedImports    int64 `json:"stubbed_imports"`
+						PackagesWithStubs int64 `json:"packages_with_stubs"`
+					}
+					if err := json.Unmarshal(data, &raw); err == nil {
+						st.GoTypes.StubbedImports = raw.StubbedImports
+						st.GoTypes.PackagesWithStubs = raw.PackagesWithStubs
+					}
+				}
 			}
 			langs, err := registry.New(db).CompilerCoverage(ctx, runID, gotypes.Detail)
 			if err != nil {
@@ -204,6 +215,7 @@ All figures are read from the registry. Nothing is estimated.`,
 			st.ParseFailures = summary.Abandoned()
 			st.PartialParses = summary.SyntaxErrors + summary.Incomplete + summary.LegacyPartial
 			st.IndexRun = runID
+			st.ScopeBreakdown = buildScopeBreakdown(ctx, db, runID, &st)
 			if finished > 0 {
 				st.LastIndexed = time.Unix(finished, 0).Format(time.RFC3339)
 			}
@@ -284,6 +296,17 @@ type statusReport struct {
 	SuggestedIndexers []indexer.Suggestion `json:"suggested_indexers,omitempty"`
 	MCPProfile        string               `json:"mcp_profile"`
 	Capabilities      []string             `json:"capabilities"`
+	// ScopeBreakdown categorizes files, symbols, and resolution scope by architectural role (code, UI, DB, config, docs).
+	ScopeBreakdown []ScopeTypeAnalysis `json:"scope_breakdown,omitempty"`
+}
+
+// ScopeTypeAnalysis breaks down files, symbols, and resolution provenance by architectural role.
+type ScopeTypeAnalysis struct {
+	Type            string  `json:"type"`
+	Files           int64   `json:"files"`
+	FilesPercentage float64 `json:"files_percentage"`
+	Symbols         int64   `json:"symbols"`
+	ResolutionScope string  `json:"resolution_scope"`
 }
 
 // storageStatus is the free space inside the index file.
@@ -311,9 +334,11 @@ func freeSpaceLine(s storageStatus) string {
 
 // goTypesStatus is the built-in Go type check's footprint in an index.
 type goTypesStatus struct {
-	GoFiles        int64 `json:"go_files"`
-	FilesWithProof int64 `json:"files_with_proven_edges"`
-	ExactEdges     int64 `json:"exact_edges"`
+	GoFiles           int64 `json:"go_files"`
+	FilesWithProof    int64 `json:"files_with_proven_edges"`
+	ExactEdges        int64 `json:"exact_edges"`
+	StubbedImports    int64 `json:"stubbed_imports,omitempty"`
+	PackagesWithStubs int64 `json:"packages_with_stubbed_imports,omitempty"`
 }
 
 func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) error {
@@ -322,7 +347,31 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 	}
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintf(w, "Project:\t%s\n", st.Project)
-	_, _ = fmt.Fprintf(w, "Index:\t%s\n", strings.ToUpper(st.IndexStatus))
+	if strings.ToLower(st.IndexStatus) == "degraded" && st.Parse != nil {
+		isOnlyData := true
+		dataCount := 0
+		for _, f := range st.Parse.IncompleteFiles {
+			if isDataOrMigrationFile(f.Path) {
+				dataCount++
+			} else {
+				isOnlyData = false
+			}
+		}
+		for _, f := range st.Parse.FailedFiles {
+			if isDataOrMigrationFile(f.Path) {
+				dataCount++
+			} else {
+				isOnlyData = false
+			}
+		}
+		if isOnlyData && dataCount > 0 {
+			_, _ = fmt.Fprintf(w, "Index:\tDEGRADED (codebase is intact; %d data/migration file reached parse ceiling)\n", dataCount)
+		} else {
+			_, _ = fmt.Fprintf(w, "Index:\t%s\n", strings.ToUpper(st.IndexStatus))
+		}
+	} else {
+		_, _ = fmt.Fprintf(w, "Index:\t%s\n", strings.ToUpper(st.IndexStatus))
+	}
 	if st.SchemaVersion > 0 {
 		_, _ = fmt.Fprintf(w, "Schema:\tv%d\n", st.SchemaVersion)
 	}
@@ -346,6 +395,14 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 		} else {
 			_, _ = fmt.Fprintf(w, "Relationships:\t%d\n", st.Edges)
 		}
+		if len(st.ScopeBreakdown) > 0 {
+			_, _ = fmt.Fprintln(w, "Scope Analysis:\t")
+			_, _ = fmt.Fprintf(w, "  TYPE\tFILES\t%% REPO\tSYMBOLS\tRESOLUTION SCOPE & PROVENANCE\n")
+			for _, sb := range st.ScopeBreakdown {
+				_, _ = fmt.Fprintf(w, "  %s\t%d\t%.1f%%\t%d\t%s\n",
+					sb.Type, sb.Files, sb.FilesPercentage, sb.Symbols, sb.ResolutionScope)
+			}
+		}
 		if st.Parse != nil {
 			for _, l := range parseSummaryLines(*st.Parse) {
 				_, _ = fmt.Fprintf(w, "%s:\t%s\n", l.Label, l.Value)
@@ -355,11 +412,15 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 			}
 		}
 		if g := st.GoTypes; g != nil {
+			stubWarning := ""
+			if g.StubbedImports > 0 {
+				stubWarning = fmt.Sprintf(" (%d stubbed import(s) in %d package(s))", g.StubbedImports, g.PackagesWithStubs)
+			}
 			if g.ExactEdges > 0 {
-				_, _ = fmt.Fprintf(w, "Go graph:\ttype-checked (go/types): %d exact edge(s) across %d of %d Go file(s)\n",
-					g.ExactEdges, g.FilesWithProof, g.GoFiles)
+				_, _ = fmt.Fprintf(w, "Go graph:\ttype-checked (go/types): %d exact edge(s) across %d of %d Go file(s)%s\n",
+					g.ExactEdges, g.FilesWithProof, g.GoFiles, stubWarning)
 			} else {
-				_, _ = fmt.Fprintf(w, "Go graph:\theuristic only (%d Go file(s), no type check on record): run 'graphlume resolve'\n", g.GoFiles)
+				_, _ = fmt.Fprintf(w, "Go graph:\theuristic only (%d Go file(s), no type check on record)%s: run 'graphlume resolve'\n", g.GoFiles, stubWarning)
 			}
 		}
 		for _, l := range st.Compiler {
@@ -428,6 +489,157 @@ func verdictLanguage(lang string) string {
 	return titleCase(lang)
 }
 
+func isDataOrMigrationFile(p string) bool {
+	clean := strings.ToLower(filepath.ToSlash(p))
+	ext := filepath.Ext(clean)
+	if ext == ".sql" || ext == ".csv" || ext == ".tsv" || ext == ".dump" || ext == ".bak" {
+		return true
+	}
+	if strings.Contains(clean, "/db/") || strings.Contains(clean, "/migrations/") || strings.Contains(clean, "/seeds/") || strings.Contains(clean, "/fixtures/") {
+		return true
+	}
+	return false
+}
+
+func buildScopeBreakdown(ctx context.Context, db *store.DB, runID int64, st *statusReport) []ScopeTypeAnalysis {
+	if st.Files == 0 {
+		return nil
+	}
+
+	langFiles := make(map[string]int64)
+	rows, err := db.QueryContext(ctx, `
+		SELECT COALESCE(language, ''), count(*)
+		FROM files
+		WHERE index_run_id = ?
+		GROUP BY language`, runID)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var lang string
+			var count int64
+			if err := rows.Scan(&lang, &count); err == nil {
+				langFiles[lang] = count
+			}
+		}
+	}
+
+	langSymbols := make(map[string]int64)
+	sRows, err := db.QueryContext(ctx, `
+		SELECT COALESCE(f.language, ''), count(s.id)
+		FROM symbols s
+		JOIN files f ON f.id = s.file_id AND f.index_run_id = s.index_run_id
+		WHERE s.index_run_id = ? AND s.kind <> 'file'
+		GROUP BY f.language`, runID)
+	if err == nil {
+		defer sRows.Close()
+		for sRows.Next() {
+			var lang string
+			var count int64
+			if err := sRows.Scan(&lang, &count); err == nil {
+				langSymbols[lang] = count
+			}
+		}
+	}
+
+	type bucket struct {
+		name    string
+		files   int64
+		symbols int64
+	}
+
+	buckets := map[string]*bucket{
+		"Code":            {name: "Code"},
+		"UI / Templates":  {name: "UI / Templates"},
+		"DB & Migrations": {name: "DB & Migrations"},
+		"Config & Infra":  {name: "Config & Infra"},
+		"Docs & Text":     {name: "Docs & Text"},
+	}
+
+	classify := func(lang string) string {
+		l := strings.ToLower(lang)
+		switch l {
+		case "go", "python", "typescript", "javascript", "java", "kotlin", "c", "cpp", "csharp", "rust", "ruby", "php", "swift", "scala", "dart", "zig", "elixir", "erlang", "haskell", "ocaml", "clojure", "julia", "lua", "perl", "r":
+			return "Code"
+		case "vue", "svelte", "html", "css", "scss", "less", "astro", "jinja", "twig", "erb":
+			return "UI / Templates"
+		case "sql", "csv", "tsv", "dump", "prisma", "graphql":
+			return "DB & Migrations"
+		case "markdown", "text", "asciidoc", "rst", "latex", "tex", "org":
+			return "Docs & Text"
+		case "yaml", "json", "toml", "dockerfile", "hcl", "terraform", "nginx", "bash", "shell", "zsh", "make", "gomod", "properties", "ini", "xml", "proto", "bazel", "cmake", "gradle", "kdl", "hyprlang", "env":
+			return "Config & Infra"
+		default:
+			if l == "" {
+				return "Other / Binary"
+			}
+			return "Config & Infra"
+		}
+	}
+
+	for lang, cnt := range langFiles {
+		cat := classify(lang)
+		if b, ok := buckets[cat]; ok {
+			b.files += cnt
+		}
+	}
+	for lang, cnt := range langSymbols {
+		cat := classify(lang)
+		if b, ok := buckets[cat]; ok {
+			b.symbols += cnt
+		}
+	}
+
+	order := []string{"Code", "UI / Templates", "DB & Migrations", "Config & Infra", "Docs & Text"}
+	var out []ScopeTypeAnalysis
+
+	for _, name := range order {
+		b := buckets[name]
+		if b.files == 0 && b.symbols == 0 {
+			continue
+		}
+		pct := float64(b.files) / float64(st.Files) * 100.0
+		var scopeDesc string
+		switch name {
+		case "Code":
+			var totalExact int64
+			if st.GoTypes != nil {
+				totalExact += st.GoTypes.ExactEdges
+			}
+			for _, l := range st.Compiler {
+				totalExact += l.ExactEdges
+			}
+			if totalExact > 0 && st.Edges > 0 {
+				exactPct := float64(totalExact) / float64(st.Edges) * 100.0
+				scopeDesc = fmt.Sprintf("%.1f%% compiler-proven across repo (%d exact edges), remainder AST heuristics", exactPct, totalExact)
+			} else {
+				scopeDesc = "AST heuristics (run 'graphlume resolve' for compiler proof)"
+			}
+		case "UI / Templates":
+			scopeDesc = "Component hierarchy, templates & UI bindings (Tree-sitter AST)"
+		case "DB & Migrations":
+			if st.Parse != nil && (st.Parse.Incomplete > 0 || st.Parse.TooLarge > 0) {
+				scopeDesc = fmt.Sprintf("Schema tables & SQL ops (%d file reached parse ceiling)", st.Parse.Incomplete)
+			} else {
+				scopeDesc = "Schema tables, column mappings & SQL ops (100% parsed)"
+			}
+		case "Config & Infra":
+			scopeDesc = "Declarative service topology, Docker, env keys & manifests"
+		case "Docs & Text":
+			scopeDesc = "Full-text search (FTS5) & symbol mention index"
+		}
+
+		out = append(out, ScopeTypeAnalysis{
+			Type:            name,
+			Files:           b.files,
+			FilesPercentage: pct,
+			Symbols:         b.symbols,
+			ResolutionScope: scopeDesc,
+		})
+	}
+
+	return out
+}
+
 // verdictMinFiles is how many files with definitions a language needs before
 // the verdict names it as parsed only. A handful of scripts in a repository of
 // another language is not what decides how far its answers can be trusted.
@@ -443,16 +655,21 @@ func qualityVerdict(st statusReport) string {
 	}
 	var exact int64
 	var parsedOnly []registry.CheckedLanguage
+	var partialLanguages []string
 	if g := st.GoTypes; g != nil {
 		exact += g.ExactEdges
 		if g.ExactEdges == 0 && g.GoFiles >= verdictMinFiles {
 			parsedOnly = append(parsedOnly, registry.CheckedLanguage{Language: "go", Files: g.GoFiles})
+		} else if g.ExactEdges > 0 && g.GoFiles > g.FilesWithProof {
+			partialLanguages = append(partialLanguages, fmt.Sprintf("Go (%d files unproven)", g.GoFiles-g.FilesWithProof))
 		}
 	}
 	for _, l := range st.Compiler {
 		exact += l.ExactEdges
 		if l.Checked == 0 && l.Files >= verdictMinFiles && hasCompilerIndexer(l.Language) {
 			parsedOnly = append(parsedOnly, l)
+		} else if l.Checked > 0 && l.Files > l.Checked {
+			partialLanguages = append(partialLanguages, fmt.Sprintf("%s (%d of %d files unproven)", verdictLanguage(l.Language), l.Files-l.Checked, l.Files))
 		}
 	}
 	sort.SliceStable(parsedOnly, func(i, j int) bool { return parsedOnly[i].Files > parsedOnly[j].Files })
@@ -475,7 +692,10 @@ func qualityVerdict(st statusReport) string {
 		}
 		fmt.Fprintf(&b, "\nParsed only, no compiler proof: %s%s.", strings.Join(names, ", "), more)
 	}
-	if exact == 0 || len(parsedOnly) > 0 {
+	if len(partialLanguages) > 0 {
+		fmt.Fprintf(&b, "\nPartial compiler coverage (indexer timed out or not resolved): %s.", strings.Join(partialLanguages, ", "))
+	}
+	if exact == 0 || len(parsedOnly) > 0 || len(partialLanguages) > 0 {
 		b.WriteString("\nRaise it: 'graphlume indexers list' shows what each language needs.")
 	}
 	return b.String()
@@ -536,11 +756,15 @@ func newDoctorCmd(g *Global) *cobra.Command {
 	var verifyIndex bool
 	var precision bool
 	var vacuum bool
+	var bundle bool
+	var bundleOut string
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Diagnose the environment and verify index integrity",
 		Long: `Checks that GraphLume's runtime prerequisites hold, and optionally
 validates the graph for structural defects.
+
+--bundle exports a sanitized issue diagnostic bundle (JSON) for reporting bugs.
 
 --verify-index runs the graph invariant gate: dangling edges, orphaned
 symbols, and edges claiming compiler certainty without compiler evidence.
@@ -564,6 +788,9 @@ Add --json to gate on it in CI; the report lands under "resolution_precision"
 alongside the checks. doctor's exit status is not affected by the measurement —
 see docs/accuracy.md for what the numbers do and do not mean.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if bundle {
+				return runGenerateBundle(cmd, g, bundleOut)
+			}
 			ctx := cmd.Context()
 			cfg := g.Config()
 			var checks []check
@@ -705,6 +932,8 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	cmd.Flags().BoolVar(&precision, "resolution-precision", false,
 		"measure the heuristic resolver against imported compiler facts")
 	cmd.Flags().BoolVar(&vacuum, "vacuum", false, "reclaim freelist pages and defragment index database")
+	cmd.Flags().BoolVarP(&bundle, "bundle", "b", false, "export a complete, sanitized issue diagnostic bundle (JSON) for reporting bugs")
+	cmd.Flags().StringVar(&bundleOut, "bundle-out", "", "output file path for --bundle")
 	return cmd
 }
 
@@ -799,20 +1028,49 @@ func parseChecks(cmd *cobra.Command, dbPath string) []check {
 	}
 	if s.Abandoned() > 0 {
 		parsed.Status = "warn"
-		parsed.Impact = "definitions in these files, and every edge through them, are missing from answers"
-		parsed.Remedy = "read the reason beside each file; a file stopped on a limit can be excluded or split"
+		isOnlyData := true
+		for _, f := range s.FailedFiles {
+			if !isDataOrMigrationFile(f.Path) {
+				isOnlyData = false
+				break
+			}
+		}
+		for _, f := range s.IncompleteFiles {
+			if !isDataOrMigrationFile(f.Path) {
+				isOnlyData = false
+				break
+			}
+		}
+		if isOnlyData && (len(s.FailedFiles) > 0 || len(s.IncompleteFiles) > 0) {
+			parsed.Impact = "codebase is intact; definitions in data/migration dumps reached parse ceiling"
+			parsed.Remedy = "add database migration dumps to .graphlumeignore, or raise index.budget_seconds in .graphlume.yml"
+		} else {
+			parsed.Impact = "definitions in these files, and every edge through them, are missing from answers"
+			parsed.Remedy = "read the reason beside each file; a file stopped on a limit can be excluded or split"
+		}
 		parsed.Examples = append(noteLines(s.FailedFiles, s.Failed, true),
 			noteLines(s.IncompleteFiles, s.Incomplete, true)...)
 	}
 	out := []check{parsed}
 
 	if s.TooLarge > 0 {
+		remedy := "raise index.max_file_bytes in " + config.RepoConfigName + ", or leave generated files out"
+		isOnlyData := true
+		for _, f := range s.LargestTooLarge {
+			if !isDataOrMigrationFile(f.Path) {
+				isOnlyData = false
+				break
+			}
+		}
+		if isOnlyData && len(s.LargestTooLarge) > 0 {
+			remedy = "data/migration files exceed size limit; add to .graphlumeignore, or raise index.max_file_bytes if search is needed"
+		}
 		out = append(out, check{
 			Name: "size limit", Status: "warn",
 			Detail: fmt.Sprintf("%d %s over the size limit %s not in the index",
 				s.TooLarge, files(s.TooLarge), isAre(s.TooLarge)),
 			Impact:   "nothing in these files can be found, by name or by text",
-			Remedy:   "raise index.max_file_bytes in " + config.RepoConfigName + ", or leave generated files out",
+			Remedy:   remedy,
 			Examples: noteLines(s.LargestTooLarge, s.TooLarge, false),
 		})
 	}

@@ -121,6 +121,44 @@ func IsTableFQN(fqn string) bool { return strings.HasPrefix(fqn, "table:") }
 // exposing the same path remain distinct nodes.
 func endpointFQN(path, signature string) string { return path + "#" + signature }
 
+// QualifiedEndpointFQN names an endpoint whose signature another endpoint of
+// the same file already has: "GET / [sub_router]". The qualifier follows the
+// signature after a space, which a route signature never contains past its
+// method.
+func QualifiedEndpointFQN(path, signature, qualifier string) string {
+	return endpointFQN(path, signature) + " [" + qualifier + "]"
+}
+
+// DerivedEndpointFQN names an endpoint a whole-run pass derives from a route
+// declared elsewhere: a router factory's route served at one call site, a
+// table loop's route for one row of an imported table.
+func DerivedEndpointFQN(path, signature, from string) string {
+	return endpointFQN(path, signature) + " [via " + from + "]"
+}
+
+// DerivedEndpointMarker is what every derived endpoint's FQN contains.
+const DerivedEndpointMarker = " [via "
+
+// IsDerivedEndpointFQN reports whether an endpoint's FQN is a derived one.
+func IsDerivedEndpointFQN(fqn string) bool { return strings.Contains(fqn, DerivedEndpointMarker) }
+
+// EndpointSignature recovers the route signature ("GET /users/{id}") an
+// endpoint's FQN was built from, without any qualifier.
+func EndpointSignature(fqn, path string) (string, bool) {
+	raw, ok := strings.CutPrefix(fqn, path+"#")
+	if !ok {
+		return "", false
+	}
+	method, rest, ok := strings.Cut(raw, " ")
+	if !ok {
+		return raw, true
+	}
+	if i := strings.Index(rest, " ["); i >= 0 {
+		rest = rest[:i]
+	}
+	return method + " " + rest, true
+}
+
 // File analyses one parsed file.
 //
 // symbols are the file's ordinary symbols, used for line-containment
@@ -139,12 +177,27 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 	// test file is not an endpoint or a requirement of this service.
 	testCode := capability.IsTestPath(path)
 
+	// Two routers in one file may each declare "GET /" and be mounted under
+	// different prefixes: they are two endpoints, not one. The first keeps the
+	// plain name, so adding a second router never renames the first; each
+	// later router's route is qualified by its router. The same route declared
+	// twice on one router is one endpoint, collapsed by FQN below.
+	routerOf := map[string]string{}
 	for _, route := range api.Extract(path, src) {
 		if testCode {
 			break
 		}
 		sig := route.Signature()
 		fqn := endpointFQN(path, sig)
+		if first, seen := routerOf[sig]; !seen {
+			routerOf[sig] = route.Router
+		} else if route.Router != first && route.Router != "" {
+			fqn = QualifiedEndpointFQN(path, sig, route.Router)
+		}
+		doc := ""
+		if route.Runtime {
+			doc = api.RuntimeRouteDoc
+		}
 		res.Symbols = append(res.Symbols, model.Symbol{
 			ID:   placeholderID(len(res.Symbols)),
 			Kind: model.KindEndpoint,
@@ -164,6 +217,7 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 			// bind it when the handler lives in another file. Same-file
 			// bindings are written at parse time and do not need it.
 			Signature: route.Handler,
+			Doc:       doc,
 		})
 		res.Exposures = append(res.Exposures, Exposure{
 			EndpointFQN: fqn,

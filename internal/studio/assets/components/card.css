@@ -1,0 +1,10 @@
+/* Card extras. The .card, .card-h, .pad and .kpi primitives live in base.css. */
+.card.c { display: flex; flex-direction: column; }
+.card.clip { overflow: hidden; }
+a.card { text-decoration: none; color: inherit; }
+a.card:hover { border-color: var(--line-2); }
+.card-h .card-h-actions { display: flex; align-items: center; gap: var(--s2); }
+.card-h .card-h-title { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.card-h > .card-h-sub { min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat { display: flex; flex-direction: column; }
+.card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s4); border-top: 1px solid var(--line); margin-top: auto; min-height: 48px; }

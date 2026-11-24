@@ -302,6 +302,20 @@ type TableUsage struct {
 // bound to no table has no edge, and those are exactly the rows that answer
 // "which databases does this service touch that it does not own".
 func (r *Registry) TableUsageReport(ctx context.Context, runID int64) ([]TableUsage, error) {
+	return r.TableUsageReportWithin(ctx, runID, "")
+}
+
+// TableUsageReportWithin is TableUsageReport counting only the accesses made
+// by files in within, a file or a directory ("services/billing/"), the way
+// EdgeFilter.Within reads it. A table no file there touches is not listed.
+// Empty within is the whole run.
+func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, within string) ([]TableUsage, error) {
+	from := `table_accesses a`
+	where, wargs := withinColumnSQL("f.path", within)
+	if where != "" {
+		from = `table_accesses a JOIN files f ON f.id = a.file_id`
+	}
+	args := append([]any{runID}, wargs...)
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT a.table_name,
 		       COALESCE(a.bound_symbol_id, 0),
@@ -309,10 +323,10 @@ func (r *Registry) TableUsageReport(ctx context.Context, runID int64) ([]TableUs
 		       SUM(CASE WHEN a.access IN ('WRITE','READ_WRITE') THEN 1 ELSE 0 END),
 		       COUNT(*),
 		       SUM(CASE WHEN a.certain = 0 THEN 1 ELSE 0 END)
-		  FROM table_accesses a
-		 WHERE a.index_run_id = ?
+		  FROM `+from+`
+		 WHERE a.index_run_id = ?`+where+`
 		 GROUP BY a.table_name, a.bound_symbol_id
-		 ORDER BY COUNT(*) DESC, a.table_name`, runID)
+		 ORDER BY COUNT(*) DESC, a.table_name`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: table usage: %w", err)
 	}

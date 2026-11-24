@@ -1,0 +1,33 @@
+/* Help and accessibility. Layout of the mock board; every value is a token. */
+.hp-states { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.hp-state { height: 196px; }
+.hp-state > .empty { height: 100%; }
+.hp-push { margin-top: auto; }
+.hp-fit { width: fit-content; }
+.hp-row2 { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr); }
+.hp-note { padding: var(--s3) var(--s4); }
+/* the table twin fits its card at any width: fixed columns, long names end in an ellipsis with the full text on hover */
+.hp-twin { table-layout: fixed; width: 100%; }
+.hp-twin th:nth-child(1) { width: 34%; }
+.hp-twin th:nth-child(2) { width: 30%; }
+.hp-twin th:nth-child(4) { width: 112px; } /* the widest badge ("Medium") and the cell padding */
+.hp-twin td { overflow: hidden; }
+.hp-cell { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hp-tablet { min-height: 168px; }
+.hp-tcopy { width: 290px; flex: none; }
+.hp-tstage { height: 100%; padding: var(--s2) 0; }
+.hp-tnote { max-width: 300px; }
+.hp-frame { display: flex; width: 520px; height: 100%; min-height: 128px; border: 2px solid var(--ink); border-radius: var(--rad-pill); overflow: hidden; background: var(--bg); }
+.hp-rail { display: flex; flex-direction: column; align-items: center; gap: var(--s2); width: 44px; background: var(--rail); padding: var(--s2) 0; flex: none; }
+.hp-logo { width: 20px; height: 20px; border-radius: var(--rad-sm); background: var(--logo-1); }
+.hp-ico { width: 18px; height: 18px; border-radius: var(--rad-5); background: var(--rail-chip); }
+.hp-canvas { position: relative; flex: 1; display: flex; flex-direction: column; }
+.hp-bar { padding: var(--s2); }
+.hp-node { position: absolute; width: 34px; height: 16px; border-radius: var(--rad-5); background: var(--surface); border: 1px solid var(--line-2); }
+.hp-node.a { left: 30%; top: 42%; }
+.hp-node.b { left: 58%; top: 50%; background: var(--acc-bg); border: 2px solid var(--acc); }
+.hp-node.c, .hp-node.d { display: none; background: var(--crit-bg); border-color: var(--crit); }
+.hp-node.c { left: 70%; top: 30%; }
+.hp-node.d { left: 76%; top: 62%; }
+.hp-impact .hp-node.c, .hp-impact .hp-node.d { display: block; }
+.hp-sheet { background: var(--surface); border: 1px solid var(--line); position: absolute; left: var(--s2); right: var(--s2); bottom: 0; height: 34px; border-radius: var(--rad-lg) var(--rad-lg) 0 0; padding: var(--s2) var(--s3); }

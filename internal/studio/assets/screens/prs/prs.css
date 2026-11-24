@@ -1,0 +1,42 @@
+/* Pull request review. Tokens only; spacing 0/4/8/12/16/24/32. */
+.pr-page { min-height: 0; flex: 1 1 0; }
+.pr-panel { min-height: 0; }
+.pr-in.inp { width: 240px; }
+.pr-risk { flex: none; }
+.pr-risk-word { width: 150px; flex: none; }
+.pr-level { display: block; }
+.pr-crit { color: var(--crit); } .pr-me { color: var(--me); } .pr-ex { color: var(--ex); } .pr-mut { color: var(--ink-3); }
+.pr-sentence { margin: 0; font-size: var(--fs-14); line-height: var(--lh-24); max-width: 760px; }
+.pr-tests { width: 200px; flex: none; }
+.pr-cols { min-height: 0; }
+.pr-pipeline { min-width: 0; min-height: 0; }
+.pr-chev { align-self: flex-start; padding-top: var(--s6); color: var(--ink-3); display: flex; }
+.pr-chev .ic { margin-top: var(--s6); }
+.pr-col { min-width: 0; min-height: 0; overflow: hidden; }
+.pr-col .card-h h2 { margin: 0; }
+/* the header stays one 48 px line at 1280: label and headline are cut with an ellipsis, never wrapped */
+.pr-col-h { flex: none; }
+.pr-col-head { min-width: 0; }
+.pr-col-head > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-col .row-i .row-main { min-width: 0; }
+.pr-col .row-i .row-title, .pr-col .row-i .row-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-more { flex: none; border-top: 1px solid var(--line); }
+.pr-more .btn { align-self: flex-start; }
+.pr-graph { flex: none; border-top: 1px solid var(--line); }
+.pr-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.pr-scroll > .row-i { flex: none; }
+.pr-col .row-i .row-title { font-weight: 400; font-family: var(--mono); font-size: var(--fs-12); line-height: var(--lh-16); }
+.pr-col-fn .row-i .row-title { font-weight: 600; }
+.pr-pad { padding: var(--s3) var(--s4); display: block; }
+.pr-aside { width: 300px; flex: none; min-height: 0; overflow: auto; }
+/* at 1280 the four lists get the room: the aside narrows and the file names stay readable */
+@media (max-width: 1365px) { .pr-aside { width: 256px; } .pr-chev { display: none; } }
+.pr-aside > * { flex: none; }
+.pr-actions { margin-top: auto; }
+.pr-limits .c > span { display: block; }
+.pr-person { min-width: 0; }
+.pr-person .sub { overflow-wrap: anywhere; }
+
+/* A failing rule inside the red banner: the banner's ink, underlined, so it reads as a link without a second colour. */
+.pr-rule { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.pr-rule:hover { text-decoration-thickness: 2px; }

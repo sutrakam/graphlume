@@ -167,6 +167,7 @@ func TestProvisionRefusesWithoutRecordedDigest(t *testing.T) {
 		pin := shipped
 		pin.TarballSHA256 = ""
 		pin.ImageDigest = ""
+		pin.ReleaseSHA256 = ""
 		t.Run(string(pin.Indexer), func(t *testing.T) {
 			r := newFakeRunner("npm", "docker")
 			r.handle("docker", func(Command) (Result, error) { return Result{ExitCode: 1}, nil })
@@ -488,6 +489,59 @@ func TestProvisionStandaloneRelease(t *testing.T) {
 	badPin.Binary = "scip-bad"
 	badPin.ReleaseSHA256 = sha256Of("completely different payload")
 	_, err = p.Ensure(context.Background(), badPin)
+	if !errors.Is(err, ErrChecksumMismatch) {
+		t.Fatalf("err = %v, want ErrChecksumMismatch", err)
+	}
+}
+
+func TestProvisionNuGetTool(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	const nupkgContent = "fake nupkg content"
+	goodSHA := sha256Of(nupkgContent)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(nupkgContent))
+	}))
+	defer ts.Close()
+
+	pin := Pin{
+		Indexer:       SCIPDotnet,
+		Language:      LangCSharp,
+		Version:       "0.2.16",
+		Binary:        "scip-dotnet",
+		VersionArgs:   []string{"--version"},
+		Channel:       ChannelNuGetTool,
+		NuGetPackage:  "scip-dotnet",
+		ReleaseURL:    ts.URL,
+		ReleaseSHA256: goodSHA,
+	}
+
+	r := newFakeRunner("dotnet")
+	r.handle("dotnet", func(c Command) (Result, error) {
+		r.install("scip-dotnet")
+		return Result{ExitCode: 0}, nil
+	})
+	r.handle("scip-dotnet", func(Command) (Result, error) {
+		return Result{Stdout: []byte("scip-dotnet 0.2.16\n")}, nil
+	})
+
+	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	inst, err := p.Ensure(context.Background(), pin)
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	if inst.Version != "0.2.16" {
+		t.Errorf("version = %q, want 0.2.16", inst.Version)
+	}
+
+	// Mismatched checksum
+	badPin := pin
+	badPin.ReleaseSHA256 = sha256Of("different content")
+	p2 := &Provisioner{Runner: newFakeRunner("dotnet"), Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	_, err = p2.Ensure(context.Background(), badPin)
 	if !errors.Is(err, ErrChecksumMismatch) {
 		t.Fatalf("err = %v, want ErrChecksumMismatch", err)
 	}

@@ -62,6 +62,15 @@ AI coding agents are excellent at writing code and poor at knowing **what else t
 | *"Which service calls this endpoint?"* | Cross-repository links between HTTP clients and routes, and between readers and writers of shared tables |
 | *"Is this PR safe to merge?"* | A PR blast-radius report, architecture and policy checks, and SARIF for GitHub code scanning |
 
+<br>
+
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
+  <img alt="GraphLume Architecture: Codebase to Engine to AI Coding Agents" src="docs/assets/architecture-light.svg" width="100%">
+</picture>
+</div>
+
 ---
 
 ## ⚡ Quickstart in 60 seconds

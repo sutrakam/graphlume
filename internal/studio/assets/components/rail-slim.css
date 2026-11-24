@@ -1,0 +1,12 @@
+/* Sidebar collapsed to 64 px. */
+.rail.slim { width: 64px; align-items: center; padding: var(--s3) var(--s2); }
+.rail.slim .nav { width: 44px; height: 36px; padding: 0; justify-content: center; margin-bottom: var(--s1); border-top: 0; border-bottom: 0; background-clip: border-box; }
+.rail.slim .nav.on::before { left: calc(-1 * var(--s2)); }
+.rail.slim .rbtn.expand { width: 36px; height: 36px; }
+.rail.slim .rbtn.expand .lg { width: 28px; height: 28px; border-radius: var(--rad-md); background: linear-gradient(140deg, var(--logo-1), var(--logo-2)); display: flex; align-items: center; justify-content: center; color: var(--white); }
+.rail.slim .nav.scope-b { background: var(--rail-2); border: 1px solid var(--rail-line); margin-top: var(--s2); }
+.rail.slim .nav.scope-b .ic { color: var(--acc-lume); }
+.rail.slim .nav .flag { position: absolute; top: 6px; right: 8px; width: 8px; height: 8px; border-radius: var(--rad-full); background: var(--dot-crit); border: 2px solid var(--rail); box-sizing: content-box; }
+.rsep { height: 1px; background: var(--rail-line); margin: var(--s2) 0; width: 100%; flex: none; }
+.rail.slim .rfoot { align-items: center; }
+.rail.slim .rfoot .av { border-color: var(--rail); }

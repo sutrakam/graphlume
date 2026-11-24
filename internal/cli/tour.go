@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -95,40 +97,226 @@ func buildTour(ctx context.Context, src tourSource, runID int64, opts tourOption
 	}
 
 	filter := registry.EdgeFilter{Kinds: []string{string(model.EdgeCalls)}, MinConfidence: opts.MinConfidence}
-	var stops []tourStop
-	for _, id := range order {
-		sym, ok, err := src.SymbolByID(ctx, runID, id)
+
+	// The stops are ordered by how much each entry point reaches, and a
+	// service with two thousand routes is two thousand walks of up to thirty
+	// queries each, for the few stops shown: most of a 3-second tour on a
+	// 26,000-file repository. So the walks share one cache of the callees read
+	// for each symbol, and an entry point is walked only while it could still
+	// make the list: one grouped count of the calls leaving each entry point
+	// bounds how much it can reach, the entry points are walked from the
+	// highest bound down, and the walk stops when no remaining bound can beat
+	// the last stop kept. The tour is the one walking every entry point gives.
+	counter, _ := src.(tourCounter)
+	src = &tourEdgeCache{tourSource: src, edges: map[int64][]registry.EdgeHit{}}
+
+	syms := make([]registry.SymbolHit, len(order))
+	known := make([]bool, len(order))
+	errs := make([]error, len(order))
+	tourParallel(len(order), func(i int) {
+		syms[i], known[i], errs[i] = src.SymbolByID(ctx, runID, order[i])
+	})
+	for _, err := range errs {
 		if err != nil {
 			return nil, err
 		}
-		if !ok {
+	}
+
+	type candidate struct {
+		i     int
+		bound int
+		where string
+	}
+	var counts map[int64]int
+	if counter != nil && opts.Stops > 0 {
+		counts, err = counter.OutgoingEdgeCounts(ctx, runID, order, filter)
+		if err != nil {
+			return nil, fmt.Errorf("tour: count calls: %w", err)
+		}
+	}
+	var cands []candidate
+	for i, id := range order {
+		if !known[i] {
 			continue
 		}
-		steps, err := tourSteps(ctx, src, runID, id, filter, opts)
-		if err != nil {
-			return nil, err
+		c := candidate{i: i, bound: math.MaxInt, where: fmt.Sprintf("%s:%d", syms[i].FilePath, syms[i].StartLine)}
+		if counts != nil {
+			c.bound = tourReachBound(counts[id], opts)
 		}
-		if len(steps) == 0 && len(entries[id].routes) == 0 {
-			continue // a main that calls nothing the index bound says nothing
-		}
-		sort.Strings(entries[id].routes)
-		stops = append(stops, tourStop{
-			Entry:  sym.Name,
-			Where:  fmt.Sprintf("%s:%d", sym.FilePath, sym.StartLine),
-			Routes: entries[id].routes,
-			Steps:  steps,
-		})
+		cands = append(cands, c)
 	}
-	sort.SliceStable(stops, func(i, j int) bool {
-		if len(stops[i].Steps) != len(stops[j].Steps) {
-			return len(stops[i].Steps) > len(stops[j].Steps)
+	sort.SliceStable(cands, func(a, b int) bool {
+		if cands[a].bound != cands[b].bound {
+			return cands[a].bound > cands[b].bound
 		}
-		return stops[i].Where < stops[j].Where
+		if cands[a].where != cands[b].where {
+			return cands[a].where < cands[b].where
+		}
+		return cands[a].i < cands[b].i
 	})
+
+	type ranked struct {
+		i    int
+		stop tourStop
+	}
+	// before is the order of the finished tour: most steps, then path, then
+	// the order the entry points were found in.
+	before := func(a, b ranked) bool {
+		if len(a.stop.Steps) != len(b.stop.Steps) {
+			return len(a.stop.Steps) > len(b.stop.Steps)
+		}
+		if a.stop.Where != b.stop.Where {
+			return a.stop.Where < b.stop.Where
+		}
+		return a.i < b.i
+	}
+	var kept []ranked
+	// beaten says no candidate from c on can enter a full list.
+	beaten := func(c candidate) bool {
+		if opts.Stops <= 0 || len(kept) < opts.Stops {
+			return false
+		}
+		last := kept[opts.Stops-1]
+		n := len(last.stop.Steps)
+		if c.bound != n {
+			return c.bound < n
+		}
+		if c.where != last.stop.Where {
+			return c.where > last.stop.Where
+		}
+		return c.i > last.i
+	}
+	const batch = tourWorkers * 4
+	for lo := 0; lo < len(cands); {
+		var take []candidate
+		for ; lo < len(cands) && len(take) < batch; lo++ {
+			if beaten(cands[lo]) {
+				lo = len(cands)
+				break
+			}
+			take = append(take, cands[lo])
+		}
+		found := make([]*tourStop, len(take))
+		werrs := make([]error, len(take))
+		tourParallel(len(take), func(k int) {
+			c := take[k]
+			found[k], werrs[k] = tourStopFor(ctx, src, runID, syms[c.i], order[c.i], entries[order[c.i]].routes, filter, opts)
+		})
+		for k, c := range take {
+			if werrs[k] != nil {
+				return nil, werrs[k]
+			}
+			if found[k] != nil {
+				kept = append(kept, ranked{i: c.i, stop: *found[k]})
+			}
+		}
+		sort.SliceStable(kept, func(a, b int) bool { return before(kept[a], kept[b]) })
+	}
+
+	stops := make([]tourStop, 0, len(kept))
+	for _, r := range kept {
+		stops = append(stops, r.stop)
+	}
 	if opts.Stops > 0 && len(stops) > opts.Stops {
 		stops = stops[:opts.Stops]
 	}
 	return stops, nil
+}
+
+// tourWorkers is how many entry points are walked at once.
+const tourWorkers = 4
+
+// tourCounter is the optional part of a tourSource that counts the
+// relationships leaving many symbols in one read. Without it every entry
+// point is walked.
+type tourCounter interface {
+	OutgoingEdgeCounts(ctx context.Context, runID int64, ids []int64, filter registry.EdgeFilter) (map[int64]int, error)
+}
+
+// tourReachBound is the most steps a walk from a symbol with calls outgoing
+// relationships can take: at most Width of them at the first level, and at
+// most Width more from each symbol at every level below.
+func tourReachBound(calls int, opts tourOptions) int {
+	first := min(calls, opts.Width)
+	total, level := 0, first
+	for d := 1; d <= opts.Depth; d++ {
+		if level > math.MaxInt/2-total {
+			return math.MaxInt
+		}
+		total += level
+		if d < opts.Depth {
+			if opts.Width > 0 && level > math.MaxInt/opts.Width {
+				return math.MaxInt
+			}
+			level *= opts.Width
+		}
+	}
+	return total
+}
+
+// tourParallel runs f for 0..n-1 on tourWorkers goroutines.
+func tourParallel(n int, f func(i int)) {
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < min(tourWorkers, n); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				f(i)
+			}
+		}()
+	}
+	for i := 0; i < n; i++ {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+}
+
+// tourStopFor builds the stop for one entry point, or nil when it says nothing.
+func tourStopFor(ctx context.Context, src tourSource, runID int64, sym registry.SymbolHit, id int64, routes []string, filter registry.EdgeFilter, opts tourOptions) (*tourStop, error) {
+	steps, err := tourSteps(ctx, src, runID, id, filter, opts)
+	if err != nil {
+		return nil, err
+	}
+	if len(steps) == 0 && len(routes) == 0 {
+		return nil, nil // a main that calls nothing the index bound says nothing
+	}
+	routes = append([]string(nil), routes...)
+	sort.Strings(routes)
+	return &tourStop{
+		Entry:  sym.Name,
+		Where:  fmt.Sprintf("%s:%d", sym.FilePath, sym.StartLine),
+		Routes: routes,
+		Steps:  steps,
+	}, nil
+}
+
+// tourEdgeCache remembers the callees read for each symbol during one tour.
+// Every read of one tour asks with the same limit and filter, so the symbol
+// alone is the key.
+type tourEdgeCache struct {
+	tourSource
+	mu    sync.Mutex
+	edges map[int64][]registry.EdgeHit
+}
+
+func (c *tourEdgeCache) OutgoingEdges(ctx context.Context, runID, symbolID int64, limit int, filter registry.EdgeFilter) ([]registry.EdgeHit, error) {
+	c.mu.Lock()
+	e, ok := c.edges[symbolID]
+	c.mu.Unlock()
+	if ok {
+		return e, nil
+	}
+	e, err := c.tourSource.OutgoingEdges(ctx, runID, symbolID, limit, filter)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	c.edges[symbolID] = e
+	c.mu.Unlock()
+	return e, nil
 }
 
 // tourSteps walks outwards from an entry point, breadth first, to opts.Depth,

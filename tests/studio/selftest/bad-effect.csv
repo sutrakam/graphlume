@@ -1,0 +1,3 @@
+board,id,kind,label,goes_to,state_handler,expected_effect,test_id,accessible_name,role,within,arrange
+Selftest,BAD-01,link,Graph,Graph,,route=#/symbol,,,,navigation:Main navigation,goto=#/
+Selftest,BAD-02,link,No such control,Graph,,route=#/graph,,,,,goto=#/

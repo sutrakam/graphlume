@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Graph explorer</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" style="height:960px">
+  <dc-import name="Rail" active="graph" hint-size="232px,960px"></dc-import>
+  <div class="main">
+    <dc-import name="TopBar" trail="Overview|Graph|PaymentService.Capture" hint-size="100%,56px"></dc-import>
+    <div class="scopebar" aria-label="Folder scope">
+      <span class="lbl">Scope</span>
+      <a href="Structure.dc.html">payments-platform</a><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      <a href="Structure.dc.html">services</a><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      <b>checkout-api</b>
+      <button class="btn ghost sm ico" type="button" aria-label="Pick a sibling folder"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <span class="sp"></span>
+      <span class="bk">New backend · folder graph, pins</span>
+      <a class="btn sm" href="Structure.dc.html" style="margin-left:8px">Open folder list</a>
+    </div>
+    <div class="f1 r" style="min-height:0">
+
+      <section class="f1 c" style="min-width:0;border-right:1px solid var(--line)" aria-label="Graph canvas">
+        <div class="r ac jb g12" style="height:52px;flex:none;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--line)">
+          <div class="seg" role="tablist" aria-label="Lens">
+            <button type="button" role="tab" class="{{ cFolders }}" onClick="{{ setFolders }}">Folders</button>
+            <button type="button" role="tab" class="{{ cMap }}" onClick="{{ setMap }}">Functions</button>
+            <button type="button" role="tab" class="{{ cImpact }}" onClick="{{ setImpact }}">Impact</button>
+            <button type="button" role="tab" class="{{ cMatrix }}" onClick="{{ setMatrix }}">Matrix</button>
+            <button type="button" role="tab" class="{{ cRisk }}" onClick="{{ setRisk }}">Risk</button>
+            <button type="button" role="tab" class="{{ cTrace }}" onClick="{{ setTrace }}">Trace a path</button>
+          </div>
+          <div class="r ac g8">
+            <button class="btn sm" type="button">Certainty<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+            <button class="btn sm" type="button">Links<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+            <span class="vr" style="height:20px;align-self:center"></span>
+            <button class="btn sm" type="button"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5M8 3h8l-1 7 3 3H6l3-3z"/></svg>Pin view</button>
+            <button class="btn sm" type="button"><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Export<svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          </div>
+        </div>
+
+        <div class="f1" style="position:relative;min-height:0;background:radial-gradient(circle,#D7D4CA 1px,transparent 1px) 0 0/22px 22px,#FBFAF7">
+
+          <svg viewBox="0 0 868 852" width="868" height="852" style="position:absolute;left:0;top:0;font-family:var(--font)" role="img" aria-label="Graph of PaymentService.Capture, its callers and callees">
+            <defs>
+              <marker id="aEx" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1l8 4-8 4z" fill="#0A7355"/></marker>
+              <marker id="aHi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1l8 4-8 4z" fill="#2F4FD6"/></marker>
+              <marker id="aMe" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1l8 4-8 4z" fill="#955500"/></marker>
+            </defs>
+
+            <sc-if value="{{ isMap }}" hint-placeholder-val="{{ false }}">
+              <g transform="translate(0,140)">
+                <text x="24" y="40" font-size="11" font-weight="600" letter-spacing=".06em" fill="#5E6472">CALLED BY · 12</text>
+                <text x="644" y="70" font-size="11" font-weight="600" letter-spacing=".06em" fill="#5E6472">CALLS · 7</text>
+
+                <path d="M224 92 C279 92 279 290 334 290" fill="none" stroke="#0A7355" stroke-width="1.8" marker-end="url(#aEx)"/>
+                <path d="M224 182 C279 182 279 290 334 290" fill="none" stroke="#0A7355" stroke-width="1.8" marker-end="url(#aEx)"/>
+                <path d="M224 272 C279 272 279 290 334 290" fill="none" stroke="#2F4FD6" stroke-width="1.8" marker-end="url(#aHi)"/>
+                <path d="M224 362 C279 362 279 290 334 290" fill="none" stroke="#955500" stroke-width="1.8" stroke-dasharray="6 5" marker-end="url(#aMe)"/>
+                <path d="M224 452 C279 452 279 290 334 290" fill="none" stroke="#0A7355" stroke-width="1.8" marker-end="url(#aEx)"/>
+
+                <path d="M534 290 C589 290 589 122 644 122" fill="none" stroke="#0A7355" stroke-width="1.8" marker-end="url(#aEx)"/>
+                <path d="M534 290 C589 290 589 212 644 212" fill="none" stroke="#3452F0" stroke-width="3.2" marker-end="url(#aEx)"/>
+                <path d="M534 290 C589 290 589 302 644 302" fill="none" stroke="#2F4FD6" stroke-width="1.8" marker-end="url(#aHi)"/>
+                <path d="M534 290 C589 290 589 392 644 392" fill="none" stroke="#955500" stroke-width="1.8" stroke-dasharray="6 5" marker-end="url(#aMe)"/>
+                <rect x="545" y="236" width="88" height="22" rx="11" fill="#14161B"/><text x="589" y="251" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">exact · line 171</text>
+
+                <g><rect x="24" y="70" width="200" height="44" rx="9" fill="#fff" stroke="#CFCCC3"/><rect x="34" y="84" width="18" height="16" rx="4" fill="#FFEFD0"/><text x="43" y="96" font-size="9.5" font-weight="700" fill="#955500" text-anchor="middle" font-family="JetBrains Mono">rt</text><text x="60" y="96" font-size="12" font-family="JetBrains Mono" fill="#14161B">POST …/capture</text></g>
+                <g><rect x="24" y="160" width="200" height="44" rx="9" fill="#fff" stroke="#CFCCC3"/><rect x="34" y="174" width="18" height="16" rx="4" fill="#E9EDFF"/><text x="43" y="186" font-size="9.5" font-weight="700" fill="#2A43C9" text-anchor="middle" font-family="JetBrains Mono">fn</text><text x="60" y="186" font-size="12" font-family="JetBrains Mono" fill="#14161B">CaptureHandler.Serve</text></g>
+                <g><rect x="24" y="250" width="200" height="44" rx="9" fill="#fff" stroke="#CFCCC3"/><rect x="34" y="264" width="18" height="16" rx="4" fill="#E9EDFF"/><text x="43" y="276" font-size="9.5" font-weight="700" fill="#2A43C9" text-anchor="middle" font-family="JetBrains Mono">fn</text><text x="60" y="276" font-size="12" font-family="JetBrains Mono" fill="#14161B">RetryWorker.Run</text></g>
+                <g><rect x="24" y="340" width="200" height="44" rx="9" fill="#fff" stroke="#CFCCC3"/><rect x="34" y="354" width="18" height="16" rx="4" fill="#E9EDFF"/><text x="43" y="366" font-size="9.5" font-weight="700" fill="#2A43C9" text-anchor="middle" font-family="JetBrains Mono">fn</text><text x="60" y="366" font-size="12" font-family="JetBrains Mono" fill="#14161B">BillingClient.Capture</text><text x="60" y="379" font-size="9.5" fill="#5E6472">in billing-web</text></g>
+                <g><rect x="24" y="430" width="200" height="44" rx="9" fill="#fff" stroke="#CFCCC3"/><rect x="34" y="444" width="18" height="16" rx="4" fill="#DDF3EA"/><text x="43" y="456" font-size="9.5" font-weight="700" fill="#0A7355" text-anchor="middle" font-family="JetBrains Mono">T</text><text x="60" y="456" font-size="12" font-family="JetBrains Mono" fill="#14161B">TestCapture_Happy</text></g>
+                <g><rect x="24" y="498" width="200" height="34" rx="9" fill="none" stroke="#8D92A0" stroke-dasharray="4 4"/><text x="124" y="519" font-size="12" font-weight="500" fill="#444A57" text-anchor="middle">+ 7 more callers</text></g>
+
+                <g><rect x="326" y="254" width="216" height="72" rx="12" fill="#E9EDFF" opacity=".7"/><rect x="334" y="262" width="200" height="56" rx="10" fill="#fff" stroke="#3452F0" stroke-width="2"/><text x="434" y="286" font-size="13" font-weight="600" font-family="JetBrains Mono" fill="#14161B" text-anchor="middle">PaymentService.Capture</text><text x="434" y="304" font-size="11" fill="#5E6472" text-anchor="middle">service.go:142 · focus</text></g>
+
+                <g><rect x="644" y="100" width="200" height="44" rx="9" fill="#fff" stroke="#CFCCC3"/><rect x="654" y="114" width="18" height="16" rx="4" fill="#E9EDFF"/><text x="663" y="126" font-size="9.5" font-weight="700" fill="#2A43C9" text-anchor="middle" font-family="JetBrains Mono">fn</text><text x="680" y="126" font-size="12" font-family="JetBrains Mono" fill="#14161B">Idempotency.Check</text></g>
+                <g><rect x="644" y="190" width="200" height="44" rx="9" fill="#fff" stroke="#3452F0" stroke-width="2"/><rect x="654" y="204" width="18" height="16" rx="4" fill="#E9EDFF"/><text x="663" y="216" font-size="9.5" font-weight="700" fill="#2A43C9" text-anchor="middle" font-family="JetBrains Mono">fn</text><text x="680" y="216" font-size="12" font-family="JetBrains Mono" fill="#14161B">Ledger.Post</text></g>
+                <g><rect x="644" y="280" width="200" height="44" rx="9" fill="#fff" stroke="#CFCCC3"/><rect x="654" y="294" width="18" height="16" rx="4" fill="#E9EDFF"/><text x="663" y="306" font-size="9.5" font-weight="700" fill="#2A43C9" text-anchor="middle" font-family="JetBrains Mono">fn</text><text x="680" y="306" font-size="12" font-family="JetBrains Mono" fill="#14161B">Gateway.Charge</text><text x="680" y="319" font-size="9.5" fill="#5E6472">3 implementations</text></g>
+                <g><rect x="644" y="370" width="200" height="44" rx="9" fill="#fff" stroke="#CFCCC3"/><rect x="654" y="384" width="18" height="16" rx="4" fill="#F3E4FA"/><text x="663" y="396" font-size="9.5" font-weight="700" fill="#6B2C8C" text-anchor="middle" font-family="JetBrains Mono">ev</text><text x="680" y="396" font-size="12" font-family="JetBrains Mono" fill="#14161B">payment.captured</text></g>
+                <g><rect x="644" y="440" width="200" height="34" rx="9" fill="none" stroke="#8D92A0" stroke-dasharray="4 4"/><text x="744" y="461" font-size="12" font-weight="500" fill="#444A57" text-anchor="middle">+ tables it can reach · 3</text></g>
+              </g>
+            </sc-if>
+
+            <sc-if value="{{ isImpact }}" hint-placeholder-val="{{ false }}">
+              <g>
+                <circle cx="434" cy="440" r="300" fill="#fff" fill-opacity=".5" stroke="#CFCCC3" stroke-dasharray="3 5"/>
+                <circle cx="434" cy="440" r="206" fill="#fff" fill-opacity=".6" stroke="#CFCCC3" stroke-dasharray="3 5"/>
+                <circle cx="434" cy="440" r="112" fill="#E9EDFF" fill-opacity=".55" stroke="#9AA9FF"/>
+                <text x="434" y="322" font-size="11" font-weight="600" fill="#444A57" text-anchor="middle">DIRECT · 12</text>
+                <text x="434" y="216" font-size="11" font-weight="600" fill="#444A57" text-anchor="middle">TWO STEPS AWAY · 24</text>
+                <text x="434" y="122" font-size="11" font-weight="600" fill="#444A57" text-anchor="middle">THREE STEPS AWAY · 14</text>
+                <sc-for list="{{ dots }}" as="d" hint-placeholder-count="12"><circle cx="{{ d.x }}" cy="{{ d.y }}" r="7" fill="{{ d.fill }}" stroke="{{ d.stroke }}" stroke-width="2" stroke-dasharray="{{ d.dash }}"/></sc-for>
+                <circle cx="434" cy="440" r="40" fill="#3452F0"/><text x="434" y="444" font-size="12" font-weight="600" fill="#fff" text-anchor="middle">Capture</text>
+              </g>
+            </sc-if>
+
+            <sc-if value="{{ isMatrix }}" hint-placeholder-val="{{ false }}">
+              <g>
+                <sc-for list="{{ colLabels }}" as="l" hint-placeholder-count="8"><text x="{{ l.x }}" y="156" font-size="11.5" font-weight="500" fill="#444A57" text-anchor="middle">{{ l.t }}</text></sc-for>
+                <sc-for list="{{ rowLabels }}" as="l" hint-placeholder-count="8"><text x="216" y="{{ l.y }}" font-size="11.5" font-weight="500" fill="#444A57" text-anchor="end">{{ l.t }}</text></sc-for>
+                <sc-for list="{{ cells }}" as="c" hint-placeholder-count="64"><g><rect x="{{ c.x }}" y="{{ c.y }}" width="60" height="60" rx="6" fill="{{ c.fill }}" stroke="{{ c.stroke }}" stroke-width="{{ c.sw }}"/><text x="{{ c.tx }}" y="{{ c.ty }}" font-size="12.5" font-weight="600" fill="{{ c.ink }}" text-anchor="middle">{{ c.n }}</text></g></sc-for>
+                <text x="230" y="690" font-size="12" fill="#5E6472">Rows call columns. Darker means more calls between the two groups.</text>
+              </g>
+            </sc-if>
+
+            <sc-if value="{{ isRisk }}" hint-placeholder-val="{{ false }}">
+              <g transform="translate(36,130)">
+                <rect x="0" y="0" width="400" height="300" rx="10" fill="#F8D4CF"/><text x="16" y="30" font-size="14" font-weight="600" fill="#7A1810">ledger</text><text x="16" y="50" font-size="12" fill="#7A1810">1,904 symbols · High risk</text>
+                <rect x="404" y="0" width="392" height="190" rx="10" fill="#FBE0B0"/><text x="420" y="30" font-size="14" font-weight="600" fill="#5C3500">payments</text><text x="420" y="50" font-size="12" fill="#5C3500">1,402 symbols · Medium-high</text>
+                <rect x="404" y="194" width="192" height="106" rx="10" fill="#FBE0B0"/><text x="420" y="224" font-size="14" font-weight="600" fill="#5C3500">gateway</text><text x="420" y="244" font-size="12" fill="#5C3500">640 · Medium</text>
+                <rect x="600" y="194" width="196" height="106" rx="10" fill="#DDF3EA"/><text x="616" y="224" font-size="14" font-weight="600" fill="#064B38">idempotency</text><text x="616" y="244" font-size="12" fill="#064B38">310 · Low</text>
+                <rect x="0" y="304" width="260" height="230" rx="10" fill="#DDF3EA"/><text x="16" y="334" font-size="14" font-weight="600" fill="#064B38">handlers</text><text x="16" y="354" font-size="12" fill="#064B38">1,120 symbols · Low</text>
+                <rect x="264" y="304" width="236" height="230" rx="10" fill="#DDF3EA"/><text x="280" y="334" font-size="14" font-weight="600" fill="#064B38">notify</text><text x="280" y="354" font-size="12" fill="#064B38">860 symbols · Low</text>
+                <rect x="504" y="304" width="292" height="230" rx="10" fill="#FBE0B0"/><text x="520" y="334" font-size="14" font-weight="600" fill="#5C3500">store</text><text x="520" y="354" font-size="12" fill="#5C3500">1,540 symbols · Medium</text>
+              </g>
+            </sc-if>
+
+            <sc-if value="{{ isFolders }}" hint-placeholder-val="{{ true }}">
+              <g transform="translate(0,40)">
+                <path d="M240 288 C290 288 290 398 330 398" fill="none" stroke="#955500" stroke-width="3" stroke-dasharray="7 5" marker-end="url(#aMe)"/>
+                <rect x="256" y="318" width="52" height="22" rx="11" fill="#fff" stroke="#CFCCC3"/><text x="282" y="333" font-size="11.5" font-weight="600" fill="#14161B" text-anchor="middle">12</text>
+                <path d="M550 380 C590 380 590 228 620 228" fill="none" stroke="#0A7355" stroke-width="6" marker-end="url(#aEx)"/>
+                <rect x="570" y="292" width="40" height="22" rx="11" fill="#fff" stroke="#CFCCC3"/><text x="590" y="307" font-size="11.5" font-weight="600" fill="#14161B" text-anchor="middle">41</text>
+                <path d="M550 398 C585 398 585 408 620 408" fill="none" stroke="#2F4FD6" stroke-width="4" marker-end="url(#aHi)"/>
+                <rect x="568" y="372" width="40" height="22" rx="11" fill="#fff" stroke="#CFCCC3"/><text x="588" y="387" font-size="11.5" font-weight="600" fill="#14161B" text-anchor="middle">18</text>
+                <path d="M550 420 C590 420 590 598 620 598" fill="none" stroke="#955500" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#aMe)"/>
+                <rect x="574" y="490" width="32" height="22" rx="11" fill="#fff" stroke="#CFCCC3"/><text x="590" y="505" font-size="11.5" font-weight="600" fill="#14161B" text-anchor="middle">9</text>
+                <path d="M440 446 L440 596" fill="none" stroke="#0A7355" stroke-width="10" marker-end="url(#aEx)"/>
+                <rect x="452" y="510" width="40" height="22" rx="11" fill="#fff" stroke="#CFCCC3"/><text x="472" y="525" font-size="11.5" font-weight="600" fill="#14161B" text-anchor="middle">96</text>
+
+                <g><rect x="40" y="250" width="200" height="76" rx="12" fill="#fff" stroke="#CFCCC3"/><text x="56" y="278" font-size="13" font-weight="600" font-family="JetBrains Mono" fill="#14161B">apps/billing-web</text><text x="56" y="298" font-size="12" fill="#5E6472">TypeScript · 3.8k symbols</text><text x="56" y="316" font-size="11.5" font-weight="600" fill="#2A43C9">▸ 6 folders inside</text></g>
+                <g><rect x="322" y="338" width="236" height="116" rx="14" fill="#E9EDFF" opacity=".7"/><rect x="330" y="346" width="220" height="100" rx="12" fill="#fff" stroke="#3452F0" stroke-width="2.4"/><text x="346" y="374" font-size="13" font-weight="600" font-family="JetBrains Mono" fill="#14161B">services/checkout-api</text><text x="346" y="394" font-size="12" fill="#5E6472">Go · 3.1k symbols · focus</text><text x="346" y="420" font-size="11.5" font-weight="600" fill="#2A43C9">▾ payments · api · worker · cmd</text></g>
+                <g><rect x="620" y="190" width="200" height="76" rx="12" fill="#fff" stroke="#CFCCC3"/><text x="636" y="218" font-size="13" font-weight="600" font-family="JetBrains Mono" fill="#14161B">services/ledger</text><text x="636" y="238" font-size="12" fill="#5E6472">Go · 1.9k symbols</text><text x="636" y="256" font-size="11.5" font-weight="600" fill="#2A43C9">▸ 3 folders inside</text></g>
+                <g><rect x="620" y="370" width="200" height="76" rx="12" fill="#fff" stroke="#CFCCC3"/><text x="636" y="398" font-size="13" font-weight="600" font-family="JetBrains Mono" fill="#14161B">services/risk-engine</text><text x="636" y="418" font-size="12" fill="#5E6472">Go · 1.0k symbols</text><text x="636" y="436" font-size="11.5" font-weight="600" fill="#2A43C9">▸ 2 folders inside</text></g>
+                <g><rect x="620" y="560" width="200" height="76" rx="12" fill="#fff" stroke="#CFCCC3"/><text x="636" y="588" font-size="13" font-weight="600" font-family="JetBrains Mono" fill="#14161B">services/notify</text><text x="636" y="608" font-size="12" fill="#5E6472">Go · 860 symbols</text><text x="636" y="626" font-size="11.5" font-weight="600" fill="#2A43C9">▸ 2 folders inside</text></g>
+                <g><rect x="330" y="600" width="220" height="76" rx="12" fill="#fff" stroke="#CFCCC3"/><text x="346" y="628" font-size="13" font-weight="600" font-family="JetBrains Mono" fill="#14161B">libs/payments-core</text><text x="346" y="648" font-size="12" fill="#5E6472">Go · 1.4k symbols</text><text x="346" y="666" font-size="11.5" font-weight="600" fill="#2A43C9">▸ 5 folders inside</text></g>
+              </g>
+            </sc-if>
+
+            <sc-if value="{{ isTrace }}" hint-placeholder-val="{{ false }}">
+              <g transform="translate(0,40)">
+                <text x="24" y="170" font-size="11" font-weight="600" letter-spacing=".06em" fill="#5E6472">SHORTEST PATH · 4 HOPS</text>
+                <path d="M174 230 H214" stroke="#0A7355" stroke-width="2.4" marker-end="url(#aEx)"/><path d="M364 230 H404" stroke="#0A7355" stroke-width="2.4" marker-end="url(#aEx)"/><path d="M554 230 H594" stroke="#0A7355" stroke-width="2.4" marker-end="url(#aEx)"/><path d="M744 230 H784" stroke="#2F4FD6" stroke-width="2.4" marker-end="url(#aHi)"/>
+                <g font-family="JetBrains Mono" font-size="11.5" fill="#14161B">
+                  <rect x="24" y="196" width="150" height="68" rx="10" fill="#fff" stroke="#CFCCC3"/><text x="36" y="222" font-weight="600">POST …/capture</text><text x="36" y="244" font-size="10.5" fill="#5E6472" font-family="Inter">api/routes.go:48</text>
+                  <rect x="214" y="196" width="150" height="68" rx="10" fill="#fff" stroke="#CFCCC3"/><text x="226" y="222" font-weight="600">CaptureHandler</text><text x="226" y="244" font-size="10.5" fill="#5E6472" font-family="Inter">api/capture.go:61</text>
+                  <rect x="404" y="196" width="150" height="68" rx="10" fill="#E9EDFF" stroke="#3452F0" stroke-width="2"/><text x="416" y="222" font-weight="600">Capture</text><text x="416" y="244" font-size="10.5" fill="#5E6472" font-family="Inter">service.go:142</text>
+                  <rect x="594" y="196" width="150" height="68" rx="10" fill="#fff" stroke="#CFCCC3"/><text x="606" y="222" font-weight="600">Ledger.Post</text><text x="606" y="244" font-size="10.5" fill="#5E6472" font-family="Inter">ledger/post.go:30</text>
+                  <rect x="784" y="196" width="60" height="68" rx="10" fill="#DDF3EA" stroke="#0A7355"/><text x="814" y="226" font-size="10.5" font-weight="600" text-anchor="middle">table</text><text x="814" y="244" font-size="9.5" text-anchor="middle" font-family="Inter">ledger_entries</text>
+                </g>
+                <g font-size="10.5" font-weight="600" text-anchor="middle"><text x="194" y="190" fill="#0A7355">exact</text><text x="384" y="190" fill="#0A7355">exact</text><text x="574" y="190" fill="#0A7355">exact</text><text x="764" y="190" fill="#2F4FD6">high</text></g>
+                <text x="24" y="330" font-size="11" font-weight="600" letter-spacing=".06em" fill="#5E6472">ANOTHER PATH · 5 HOPS</text>
+                <g font-family="JetBrains Mono" font-size="11.5" fill="#14161B" opacity=".75">
+                  <rect x="24" y="350" width="150" height="56" rx="10" fill="#fff" stroke="#CFCCC3" stroke-dasharray="4 4"/><text x="36" y="384">RetryWorker.Run</text>
+                  <rect x="214" y="350" width="150" height="56" rx="10" fill="#fff" stroke="#CFCCC3" stroke-dasharray="4 4"/><text x="226" y="384">Capture</text>
+                  <rect x="404" y="350" width="150" height="56" rx="10" fill="#fff" stroke="#CFCCC3" stroke-dasharray="4 4"/><text x="416" y="384">Idempotency</text>
+                  <rect x="594" y="350" width="150" height="56" rx="10" fill="#fff" stroke="#CFCCC3" stroke-dasharray="4 4"/><text x="606" y="384">Store.Update</text>
+                  <rect x="784" y="350" width="60" height="56" rx="10" fill="#fff" stroke="#CFCCC3" stroke-dasharray="4 4"/><text x="814" y="384" text-anchor="middle" font-size="10">payments</text>
+                </g>
+              </g>
+            </sc-if>
+          </svg>
+
+          <div class="card" style="position:absolute;left:16px;top:16px;width:300px;padding:12px 16px;box-shadow:0 4px 14px rgba(16,18,24,.08)">
+            <span class="lbl">What you’re seeing</span>
+            <div style="margin-top:4px;line-height:1.5">{{ insight }}</div>
+          </div>
+
+          <sc-if value="{{ isTrace }}" hint-placeholder-val="{{ false }}"><div class="float r ac g8" style="left:340px;top:16px;padding:8px 12px"><span class="sub sm">From</span><span class="inp mono">POST …/capture</span><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span class="sub sm">To</span><span class="inp mono">ledger_entries</span><button class="btn pri sm" type="button">Trace</button></div></sc-if>
+          <div class="card r ac g12" style="position:absolute;left:16px;bottom:16px;padding:8px 12px;box-shadow:0 4px 14px rgba(16,18,24,.08)" aria-label="Legend">
+            <span class="r ac g6 sm ink2"><svg width="26" height="8" aria-hidden="true"><path d="M0 4h26" stroke="#0A7355" stroke-width="2"/></svg>Exact</span>
+            <span class="r ac g6 sm ink2"><svg width="26" height="8" aria-hidden="true"><path d="M0 4h26" stroke="#2F4FD6" stroke-width="2"/></svg>High</span>
+            <span class="r ac g6 sm ink2"><svg width="26" height="8" aria-hidden="true"><path d="M0 4h26" stroke="#955500" stroke-width="2" stroke-dasharray="5 4"/></svg>Medium</span>
+            <span class="r ac g6 sm ink2"><svg width="26" height="8" aria-hidden="true"><path d="M0 4h26" stroke="#5C6270" stroke-width="2" stroke-dasharray="2 4"/></svg>Low</span>
+          </div>
+
+          <div class="c g6" style="position:absolute;right:16px;bottom:140px">
+            <button class="btn ico" type="button" aria-label="Zoom in"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button class="btn ico" type="button" aria-label="Zoom out"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+            <button class="btn ico" type="button" aria-label="Fit to screen"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+          </div>
+          <div class="card" style="position:absolute;right:16px;bottom:16px;width:168px;height:108px;padding:8px;box-shadow:0 4px 14px rgba(16,18,24,.08)" aria-label="Minimap">
+            <svg viewBox="0 0 150 90" width="150" height="90" aria-hidden="true"><rect width="150" height="90" rx="4" fill="#F4F3EF"/><g fill="#CFCCC3"><rect x="10" y="14" width="30" height="7" rx="2"/><rect x="10" y="28" width="30" height="7" rx="2"/><rect x="10" y="42" width="30" height="7" rx="2"/><rect x="10" y="56" width="30" height="7" rx="2"/><rect x="110" y="18" width="30" height="7" rx="2"/><rect x="110" y="32" width="30" height="7" rx="2"/><rect x="110" y="46" width="30" height="7" rx="2"/></g><rect x="60" y="36" width="30" height="10" rx="2" fill="#3452F0"/><rect x="4" y="6" width="142" height="78" rx="4" fill="none" stroke="#3452F0" stroke-width="1.5"/></svg>
+          </div>
+        </div>
+      </section>
+
+      <aside class="c" style="width:340px;flex:none;background:var(--surface);min-height:0" aria-label="Details of the selected item">
+        <div class="pad c g10" style="border-bottom:1px solid var(--line)">
+          <div class="r ac g8"><span class="kind">{{ selKind }}</span><span class="lbl">Selected {{ selWord }}</span></div>
+          <div class="c" style="gap:4px"><span class="mono b" style="font-size:14px">{{ selName }}</span><span class="mono mut">{{ selPath }}</span></div>
+          <div class="r g8"><a class="btn pri sm" href="Symbol.dc.html">Open full page</a><a class="btn sm" href="Pack.dc.html">Build context pack</a></div>
+        </div>
+        <div class="pad c g12" style="border-bottom:1px solid var(--line)">
+          <sc-if value="{{ isFolders }}" hint-placeholder-val="{{ true }}"><p style="margin:0">This folder holds <b>3,104 symbols</b>. It calls <b>4 other folders</b> and <b>7 folders depend on it</b>. Overall risk is <span class="chip warn">Medium</span></p></sc-if>
+          <sc-if value="{{ notFolders }}" hint-placeholder-val="{{ false }}"><p style="margin:0">Changing this affects <b>12 functions directly</b> and <b>38 more indirectly</b>. <b>9 tests</b> cover it. Overall risk is <span class="chip crit">High</span></p></sc-if>
+          <sc-if value="{{ isFolders }}" hint-placeholder-val="{{ true }}"><div class="r g16"><div class="c"><span class="med">214</span><span class="sub sm">Files</span></div><div class="c"><span class="med">168</span><span class="sub sm">Calls out</span></div><div class="c"><span class="med">52</span><span class="sub sm">Used by</span></div></div></sc-if>
+          <sc-if value="{{ notFolders }}" hint-placeholder-val="{{ false }}"><div class="r g16"><div class="c"><span class="med">12</span><span class="sub sm">Callers</span></div><div class="c"><span class="med">7</span><span class="sub sm">Calls</span></div><div class="c"><span class="med">9</span><span class="sub sm">Tests</span></div></div></sc-if>
+        </div>
+        <div class="pad c g8" style="border-bottom:1px solid var(--line)">
+          <span class="lbl">Selected link</span>
+          <div class="r ac jb"><span class="mono">Capture → Ledger.Post</span><span class="cf ex"><i></i>Exact</span></div>
+          <span class="sub sm">The Go type checker resolved this call, so it is not a guess. Evidence: <a class="lnk mono" href="Symbol.dc.html">service.go:171</a></span>
+        </div>
+        <div class="pad c g2" style="gap:4px;flex:1">
+          <span class="lbl" style="margin-bottom:4px">Keep exploring</span>
+          <a class="row-i" style="padding:8px 0;text-decoration:none;color:inherit" href="Symbol.dc.html"><span class="f1">All 12 callers</span><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>
+          <a class="row-i" style="padding:8px 0;text-decoration:none;color:inherit" href="Symbol.dc.html"><span class="f1">3 tables it can reach</span><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>
+          <a class="row-i" style="padding:8px 0;text-decoration:none;color:inherit" href="Symbol.dc.html"><span class="f1">9 tests that cover it</span><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>
+          <a class="row-i" style="padding:8px 0;text-decoration:none;color:inherit" href="Refactor.dc.html"><span class="f1">Plan a safe change</span><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>
+          <a class="row-i" style="padding:8px 0;text-decoration:none;color:inherit" href="Ownership.dc.html"><span class="f1">Who owns it</span><svg class="ic s" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>
+        </div>
+        <div class="pad"><div class="banner"><svg class="ic s" viewBox="0 0 24 24" style="margin-top:4px" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg><span><b>What we couldn’t see.</b> 1 call goes through reflection and can’t be traced.</span></div></div>
+      </aside>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const lens = (this.state && this.state.lens) || 'folders';
+    const set = (l) => () => this.setState({ lens: l });
+    const tier = (i) => { const v = (i * 7) % 10; return v < 6 ? 'ex' : v < 8 ? 'hi' : v < 9 ? 'me' : 'lo'; };
+    const style = { ex: ['#0A7355', '#0A7355', 'none'], hi: ['#2F4FD6', '#2F4FD6', 'none'], me: ['#FFEFD0', '#955500', 'none'], lo: ['#FFFFFF', '#5C6270', '2 2'] };
+    const dots = [];
+    [[12, 112, 0], [24, 206, 7], [14, 300, 3]].forEach(([n, r, off], ring) => {
+      for (let i = 0; i < n; i++) {
+        const a = ((i * 360) / n + off) * Math.PI / 180;
+        const s = style[tier(i + ring * 3)];
+        dots.push({ x: Math.round(434 + r * Math.cos(a)), y: Math.round(440 + r * Math.sin(a)), fill: s[0], stroke: s[1], dash: s[2] });
+      }
+    });
+    const mods = ['Handlers', 'Services', 'Domain', 'Ledger', 'Gateway', 'Notify', 'Store', 'Events'];
+    const M = [[0,31,2,0,0,0,3,0],[0,0,27,22,14,9,6,5],[0,0,0,4,0,0,2,0],[0,0,3,0,0,0,18,6],[0,0,0,0,0,0,1,0],[0,0,0,0,0,0,0,7],[0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0]];
+    const cells = [];
+    const x0 = 230, y0 = 170, s = 62;
+    M.forEach((row, r) => row.forEach((n, c) => {
+      const t = n / 31;
+      const bad = r === 0 && c === 6;
+      cells.push({ x: x0 + c * s, y: y0 + r * s, n: n || '', fill: n ? 'rgba(52,82,240,' + (0.12 + 0.88 * t).toFixed(2) + ')' : '#F1F0EB', stroke: bad ? '#B42318' : 'none', sw: bad ? 3 : 0, tx: x0 + c * s + 30, ty: y0 + r * s + 35, ink: t > 0.45 ? '#FFFFFF' : '#14161B' });
+    }));
+    const insights = {
+      folders: 'checkout-api calls 4 other folders. Thicker lines mean more calls. Double-click a folder to go inside it.',
+      trace: 'The shortest way from the route to the table is 4 hops, and every hop is proved. A second path goes through the retry worker.',
+      map: 'Capture is called by 12 things and calls 7. Click any box to follow it, or open its full page.',
+      impact: '38 functions could be affected by a change here. Closer rings are hit sooner.',
+      matrix: 'Handlers call Store directly 3 times. That breaks the rule “Layering”.',
+      risk: 'Bigger boxes hold more code. Redder boxes are riskier to change.'
+    };
+    return {
+      isFolders: lens === 'folders', notFolders: lens !== 'folders', selKind: lens === 'folders' ? 'Go' : 'fn', selWord: lens === 'folders' ? 'folder' : 'function', selName: lens === 'folders' ? 'services/checkout-api' : 'PaymentService.Capture', selPath: lens === 'folders' ? '214 files · Go module' : 'internal/payments/service.go:142', isTrace: lens === 'trace', isMap: lens === 'map', isImpact: lens === 'impact', isMatrix: lens === 'matrix', isRisk: lens === 'risk',
+      cFolders: lens === 'folders' ? 'on' : '', cTrace: lens === 'trace' ? 'on' : '', cMap: lens === 'map' ? 'on' : '', cImpact: lens === 'impact' ? 'on' : '', cMatrix: lens === 'matrix' ? 'on' : '', cRisk: lens === 'risk' ? 'on' : '',
+      setFolders: set('folders'), setTrace: set('trace'), setMap: set('map'), setImpact: set('impact'), setMatrix: set('matrix'), setRisk: set('risk'),
+      dots, cells,
+      colLabels: mods.map((t, c) => ({ t, x: x0 + c * s + 30 })),
+      rowLabels: mods.map((t, r) => ({ t, y: y0 + r * s + 35 })),
+      insight: insights[lens]
+    };
+  }
+}
+</script>
+</body>
+</html>

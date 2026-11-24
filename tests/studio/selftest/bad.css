@@ -1,0 +1,21 @@
+/* Deliberately wrong: every rule of the spacing audit must catch something here. */
+.bad .page{padding:20px;gap:10px;overflow:hidden;height:480px}
+.bad .kpi{padding:15px}
+.bad .card-h.tall{min-height:52px;height:52px}
+.bad .row-i.tall{height:56px}
+.bad .tbl td.odd{padding:6px 10px}
+.bad .btn.big{height:36px}
+.bad .tabs>.tall{height:44px}
+.bad .grid.start{align-items:start}
+.bad .grid.start .card.long{height:120px}
+.bad .clip{width:100px;overflow:hidden;white-space:nowrap}
+.bad .card.narrow{width:200px;position:relative}
+.bad .card.narrow .wide{width:400px;height:20px;background:var(--acc-bg)}
+.bad .offtoken{color:#123456;background:#FF00AA}
+.bad .tall-content{height:400px}
+/* Not audited (visually hidden, closed details) ... */
+.bad .skewed{padding:7px;margin:5px}
+.bad .cap{padding:6px 10px}
+.bad .closed-inner{margin:7px;padding:5px}
+/* ... and audited (the same mistake where a person can see it) */
+.bad .open-inner{margin:7px}

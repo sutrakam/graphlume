@@ -853,15 +853,21 @@ func (r *Registry) UnresolvedReferences(
 	if limit <= 0 {
 		limit = 100
 	}
+	// Files first, in path order, then each file's references by line. The
+	// order asked for starts with the path, so this walk can stop at the limit
+	// after reading a few files. Joined the other way round, SQLite read every
+	// unbound reference of the run and sorted them all to keep the first few:
+	// 1.4 million rows and 1.5 s on a 26,000-file repository, for 50.
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT sr.id, sr.name, sr.kind, sr.receiver, f.path,
 		       sr.start_line, sr.start_col, sr.resolution,
 		       COALESCE(sr.resolved_symbol_id, 0)
-		  FROM symbol_references sr
-		  JOIN files f ON f.id = sr.file_id
-		 WHERE sr.index_run_id = ? AND sr.resolution IN ('unresolved', 'ambiguous')
+		  FROM files f
+		 CROSS JOIN symbol_references sr ON sr.file_id = f.id
+		 WHERE f.index_run_id = ? AND sr.index_run_id = ?
+		   AND sr.resolution IN ('unresolved', 'ambiguous')
 		 ORDER BY f.path, sr.start_line, sr.start_col, sr.id
-		 LIMIT ?`, runID, limit)
+		 LIMIT ?`, runID, runID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("registry: unresolved references for run %d: %w", runID, err)
 	}

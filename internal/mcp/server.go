@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
@@ -97,6 +98,12 @@ type Deps struct {
 	// (serve --estate, estate: in user config, or an estate: in .graphlume.yml
 	// that resolves inside the repository).
 	Estate EstateService
+
+	// Reports runs the read-only reports behind policy, arch, deps, licenses,
+	// vulns, sbom, tour, adr and lessons: the CLI's own commands, in this
+	// process. Nil means none is available, and those tools are not
+	// registered. See reports.go.
+	Reports ReportRunner
 }
 
 // Server wraps the SDK server with GraphLume's tool set.
@@ -162,6 +169,11 @@ type Server struct {
 	// a running server.
 	headRepo *acquiregit.Repo
 
+	// diffs remembers recent range analyses for changes; see diffCache.
+	diffs diffCache
+	// packs remembers recent context packs; see packCache.
+	packs packCache
+
 	// frontEnds names the in-process sessions opened by NewInvoker, keyed by
 	// *sdk.ServerSession. Membership means two things: the audit log records
 	// the front end's name instead of "mcp", and reply() skips session dedup,
@@ -179,6 +191,10 @@ type Server struct {
 
 	// definitionCost memoises the schema cost of the exposed tools, which is
 	// fixed once the server is built. See toolDefinitionCost.
+	// ownersWarming is set while a background read of the commit history is
+	// running for structure; see warmOwners.
+	ownersWarming atomic.Bool
+
 	definitionMu   sync.Mutex
 	definitionCost *ToolDefinitionCost
 }
@@ -261,6 +277,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerTaskContext(allowed)
 	s.registerCapabilities(allowed)
 	s.registerStructure(allowed)
+	s.registerFolders(allowed)
 	s.registerChange(allowed)
 	s.registerOwners(allowed)
 	s.registerKnowledge(allowed)
@@ -268,6 +285,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerSessionStats(allowed)
 	s.registerSearchGraph(allowed)
 	s.registerEstate(allowed)
+	s.registerReports(allowed)
 	s.registerPrompts()
 	s.registerFrontdoor(allowed)
 
@@ -362,6 +380,8 @@ func fullOnlyTools() []string {
 		"hotspots",
 		"communities",
 		"graph",
+		// The folder view the Studio screens read; see folders.go.
+		"structure",
 		// Full-only on purpose: a tool that reports what a session cost must
 		// not add its own definition to every session that never asks. See
 		// registerSessionStats.
@@ -373,11 +393,13 @@ func fullOnlyTools() []string {
 func FullOnlyTools() []string { return fullOnlyTools() }
 
 // conditionalTools are `full`-profile tools registered only when what they
-// read is configured: estate needs an estate. They are named by ToolsOf, so a
+// read is configured: estate needs an estate, and the report tools (policy,
+// arch, deps, licenses, vulns, sbom, tour, adr, lessons) need the report runner
+// the CLI supplies. They are named by ToolsOf, so a
 // token's allow-list may name them, and are absent from a server built
 // without their dependency, like every tool whose dependency is missing.
 func conditionalTools() []string {
-	return []string{"estate"}
+	return append([]string{"estate"}, reportTools()...)
 }
 
 // ConditionalTools returns a copy of the full-profile tools that register only

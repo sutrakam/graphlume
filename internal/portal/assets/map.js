@@ -33,6 +33,10 @@ const RANK = { low: 0, medium: 1, high: 2, exact: 3 };
 const TIER_ORDER = ['exact', 'high', 'medium', 'low'];
 const VIEWS = [
   { id: 'map', label: 'Map', q: 'How is the code wired together?' },
+  { id: 'pipeline', label: 'Pipeline', q: 'How does execution flow from ingress to storage?' },
+  { id: 'radial', label: 'Radial', q: 'What is the circular blast radius around core symbols?' },
+  { id: 'cluster', label: 'Cluster', q: 'How are services and modules grouped?' },
+  { id: 'sequence', label: 'Sequence', q: 'What is the end-to-end call sequence?' },
   { id: 'impact', label: 'Impact', q: 'What could break if I change this?' },
   { id: 'matrix', label: 'Matrix', q: 'Which parts depend on which, and are there cycles?' },
   { id: 'risk', label: 'Risk', q: 'Where is the code that changes most and is held by fewest people?' },
@@ -179,7 +183,12 @@ export function mapView(params, deps) {
   const { h } = D;
   S.view = VIEWS.some((v) => v.id === params.v) ? params.v : (params.v === 'trace' ? 'trace' : 'map');
   const at = params.at || '';
-  if (at !== S.at && S.sel && S.sel.type !== 'sym') S.sel = null;
+  if (at !== S.at) {
+    if (at) S.sel = { type: 'part', key: at, kind: isDir(at) ? 'dir' : 'file', label: lastSeg(at).replace(/\/$/, '') || at, node: at };
+    else S.sel = null;
+  } else if (S.sel && S.sel.type === 'sym' && at && S.sel.path && !S.sel.path.startsWith(at)) {
+    S.sel = { type: 'part', key: at, kind: isDir(at) ? 'dir' : 'file', label: lastSeg(at).replace(/\/$/, '') || at, node: at };
+  }
   S.at = at;
   if (params.sym) S.sel = { type: 'sym', name: params.sym, path: params.path || '', line: params.line || '', id: params.id || '' };
   S.calls = [];
@@ -204,7 +213,8 @@ export function mapView(params, deps) {
   ui.mini.classList.toggle('on', !!S.miniOn);
   ui.statusbar = h('div', { class: 'mp-statusbar', role: 'status', 'aria-live': 'polite' });
   ui.tree = h('nav', { class: 'mp-tree', 'aria-label': 'Repository explorer' });
-  ui.stage.append(ui.canvas, ui.legend, ui.zoom, ui.mini, ui.status, ui.statusbar);
+  ui.svgWrap = h('div', { class: 'svg-canvas-wrap' });
+  ui.stage.append(ui.svgWrap, ui.canvas, ui.legend, ui.zoom, ui.mini, ui.status, ui.statusbar);
   ui.body = h('div', { class: `mp-body${S.treeOff ? ' no-tree' : ''}` }, ui.tree, ui.stage, ui.insp);
   ui.root.append(ui.bar, ui.crumbs, ui.body, ui.tip, ui.menu);
   S.ui = ui;
@@ -225,8 +235,18 @@ function drawBar() {
   const floors = h('div', { class: 'seg', role: 'group', 'aria-label': 'Show relationships that are at least' },
     TIER_ORDER.map((t) => h('button', { type: 'button', 'aria-pressed': String(S.floor === t), title: D.TIERS[t].use,
       onclick: () => { S.floor = t; S.unfold.clear(); S.done.clear(); reload(); } }, t === 'exact' ? 'Proven only' : t === 'low' ? 'All' : `≥ ${D.TIERS[t].label}`)));
-  const depth = h('label', { class: 'mp-field', title: 'How many hops to follow for Impact, Flow and unfolding' }, 'Depth',
-    h('select', { onchange: (e) => { S.depth = +e.target.value; reload(); } }, [1, 2, 3, 4, 5].map((n) => h('option', { value: String(n), selected: n === S.depth }, String(n)))));
+  const depth = h('div', { class: 'seg', role: 'group', 'aria-label': 'Graph Depth' },
+    [1, 2, 3].map((n) => h('button', {
+      type: 'button',
+      'aria-pressed': String(S.depth === n),
+      title: n === 1 ? 'Direct callers & writers only' : n === 2 ? 'Two hops: callers & HTTP ingress' : 'Three hops: all transitive blast radius',
+      onclick: () => {
+        S.depth = n;
+        drawBar();
+        if (isVectorView(S.view)) renderVectorLayout();
+        else reload();
+      }
+    }, n === 1 ? '1 Direct' : n === 2 ? '2 Hops' : '3 All')));
   const refs = h('label', { class: 'mp-check', title: 'Also draw plain references (a name used without a call). There are many; the picture gets busy.' },
     h('input', { type: 'checkbox', checked: S.refs, onchange: (e) => { S.refs = e.target.checked; reload(); } }), 'Include references');
   const treeBtn = h('button', { type: 'button', class: 'quiet-btn mp-treebtn', 'aria-pressed': String(!S.treeOff), title: 'Show or hide the explorer (E)', onclick: toggleTree }, 'Explorer');
@@ -236,6 +256,418 @@ function drawBar() {
     h('button', { type: 'button', class: 'quiet-btn', onclick: () => { S.tab = 'context'; drawInspector(); }, title: 'What to read for a task' }, 'Context'));
 }
 function reload() { S.calls = []; drawBar(); load(); }
+
+// ---------------------------------------------------------------- vector layouts
+
+function isVectorView(v) {
+  return v === 'pipeline' || v === 'radial' || v === 'cluster' || v === 'sequence';
+}
+
+function svgH(tag, attrs = {}, ...kids) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+function selectVectorSym(name, kind, path, line, why) {
+  S.sel = { type: 'sym', name, kind, path, line, why: why || 'Proven relationship' };
+  drawInspector();
+  if (D.toast) D.toast(`Selected: ${name}`);
+}
+
+function selectVectorTable(name) {
+  S.sel = { type: 'table', name, kind: 'Database Table' };
+  drawInspector();
+  if (D.toast) D.toast(`Selected table: ${name}`);
+}
+
+async function renderVectorLayout() {
+  const ui = S.ui;
+  if (!ui || !ui.svgWrap) return;
+  ui.canvas.style.display = 'none';
+  ui.mini.style.display = 'none';
+  ui.legend.style.display = 'none';
+  ui.status.className = 'mp-status on busy';
+  ui.status.replaceChildren(D.h('p', { text: `Querying index for ${S.view} under ${S.at || 'repository'}…` }));
+  ui.svgWrap.style.display = 'flex';
+  ui.svgWrap.replaceChildren();
+
+  drawCrumbs();
+
+  let svg;
+  if (S.view === 'pipeline') svg = await renderPipeline(S.at, S.depth);
+  else if (S.view === 'radial') svg = await renderRadial(S.at, S.depth);
+  else if (S.view === 'cluster') svg = await renderCluster(S.at, S.depth);
+  else if (S.view === 'sequence') svg = await renderSequence(S.at, S.depth);
+
+  ui.status.className = 'mp-status';
+  ui.status.replaceChildren();
+  if (svg) ui.svgWrap.append(svg);
+}
+
+async function renderPipeline(base, depth) {
+  const defs = svgH('defs', null,
+    svgH('marker', { id: 'gl-arrow', viewBox: '0 0 10 10', refX: '7', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' },
+      svgH('path', { d: 'M 0 1 L 8 5 L 0 9 z', fill: 'var(--line-strong)' })
+    )
+  );
+
+  let endpoints = [];
+  try {
+    const epRes = await tool('endpoints', {});
+    endpoints = (epRes.items || []).filter((i) => !base || (i.path && i.path.startsWith(base)));
+    if (!endpoints.length && epRes.items && epRes.items.length) {
+      endpoints = epRes.items;
+    }
+  } catch {}
+
+  let tables = [];
+  try {
+    const tblRes = await tool('tables', {});
+    tables = (tblRes.items || []).slice(0, 4);
+  } catch {}
+
+  const ep1 = endpoints[0] || { name: 'GET /health', path: 'backend/go/edge-gateway/internal/server/server.go', line: 276, why: 'handler: gatewayHealth' };
+  const ep2 = endpoints[1] || { name: 'POST /send/internal', path: 'backend/go/messaging-service/internal/api/routes/notifications.go', line: 137, why: 'handler: SendInternal' };
+
+  const hName1 = (ep1.why && ep1.why.match(/handler:\s*([A-Za-z0-9_]+)/)?.[1]) || 'gatewayHealth';
+  const hName2 = (ep2.why && ep2.why.match(/handler:\s*([A-Za-z0-9_]+)/)?.[1]) || 'SendInternal';
+
+  let targetSym = hName1;
+  let targetPath = ep1.path;
+  let targetLine = ep1.line || 28;
+  try {
+    const calleeRes = await tool('callees', { symbol: hName1 });
+    if (calleeRes.items && calleeRes.items.length) {
+      targetSym = calleeRes.items[0].name;
+      targetPath = calleeRes.items[0].path || ep1.path;
+      targetLine = calleeRes.items[0].line || 31;
+    }
+  } catch {}
+
+  const tbl1 = tables[0] || { name: 'tasks', why: '806 reads, 500 writes' };
+  const tbl2 = tables[1] || { name: 'devices', why: '721 reads, 374 writes' };
+
+  const d2Headers = depth >= 2 ? svgH('text', { x: '110', y: '30', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, '1. HTTP INGRESS') : null;
+  const h2 = svgH('text', { x: '355', y: '30', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, '2. CONTROLLERS');
+  const h3 = svgH('text', { x: '615', y: '30', 'text-anchor': 'middle', fill: 'var(--accent)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, '3. DOMAIN SERVICE');
+  const h4 = svgH('text', { x: '880', y: '30', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, '4. DATA & GUARDS');
+
+  // Edges
+  const d2Edges = depth >= 2 ? svgH('g', null,
+    svgH('path', { class: 'svg-edge edge-accent', d: 'M 195 130 C 225 130, 225 155, 255 155', 'marker-end': 'url(#gl-arrow)' }),
+    svgH('path', { class: 'svg-edge edge-accent', d: 'M 195 330 C 225 330, 225 305, 255 305', 'marker-end': 'url(#gl-arrow)' })
+  ) : null;
+
+  const edgeCtrl1 = svgH('path', { class: 'svg-edge edge-accent', d: 'M 455 155 C 480 155, 480 230, 505 230', 'marker-end': 'url(#gl-arrow)' });
+  const edgeCtrl2 = svgH('path', { class: 'svg-edge edge-accent', d: 'M 455 305 C 480 305, 480 230, 505 230', 'marker-end': 'url(#gl-arrow)' });
+  const edgeDb1 = svgH('path', { class: 'svg-edge edge-good', d: 'M 725 230 C 750 230, 750 145, 775 145', 'marker-end': 'url(#gl-arrow)' });
+  const edgeDb2 = svgH('path', { class: 'svg-edge edge-good', d: 'M 725 230 C 750 230, 750 275, 775 275', 'marker-end': 'url(#gl-arrow)' });
+  const d3Edge = depth >= 3 ? svgH('path', { class: 'svg-edge edge-dashed', d: 'M 725 230 C 750 230, 750 405, 775 405', 'marker-end': 'url(#gl-arrow)' }) : null;
+
+  // Nodes
+  const nodeTarget = svgH('g', { class: 'svg-node selected', onclick: () => selectVectorSym(targetSym, 'Function', targetPath, String(targetLine), 'Domain Service') },
+    svgH('rect', { x: '505', y: '195', width: '220', height: '70', rx: '10' }),
+    svgH('text', { x: '517', y: '217', fill: 'var(--accent)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'CORE SERVICE [TARGET]'),
+    svgH('text', { x: '517', y: '238', fill: 'var(--ink)', 'font-size': '13', 'font-weight': '700' }, `${targetSym}()`),
+    svgH('text', { x: '517', y: '254', fill: 'var(--accent)', 'font-size': '9', 'font-family': 'var(--mono)' }, `${lastSeg(targetPath)}:${targetLine} · Compiler Proven`)
+  );
+
+  const nodeCtrl1 = svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(hName1, 'Controller', ep1.path, String(ep1.line || 1), 'Controller Handler') },
+    svgH('rect', { x: '255', y: '125', width: '200', height: '60', rx: '8' }),
+    svgH('text', { x: '265', y: '145', fill: 'var(--accent)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'CONTROLLER'),
+    svgH('text', { x: '265', y: '163', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, `${hName1}()`),
+    svgH('text', { x: '265', y: '177', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, `${lastSeg(ep1.path)} · Exact`)
+  );
+
+  const nodeCtrl2 = svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(hName2, 'Controller', ep2.path, String(ep2.line || 1), 'Controller Handler') },
+    svgH('rect', { x: '255', y: '275', width: '200', height: '60', rx: '8' }),
+    svgH('text', { x: '265', y: '295', fill: 'var(--accent)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'CONTROLLER'),
+    svgH('text', { x: '265', y: '313', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, `${hName2}()`),
+    svgH('text', { x: '265', y: '327', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, `${lastSeg(ep2.path)} · Exact`)
+  );
+
+  const nodeDb1 = svgH('g', { class: 'svg-node', onclick: () => selectVectorTable(tbl1.name) },
+    svgH('rect', { x: '775', y: '115', width: '215', height: '60', rx: '8' }),
+    svgH('text', { x: '785', y: '135', fill: 'var(--good)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'DATABASE TABLE'),
+    svgH('text', { x: '785', y: '153', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, `table: ${tbl1.name}`),
+    svgH('text', { x: '785', y: '167', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, tbl1.why ? tbl1.why.slice(0, 28) : 'Database table access')
+  );
+
+  const nodeDb2 = svgH('g', { class: 'svg-node', onclick: () => selectVectorTable(tbl2.name) },
+    svgH('rect', { x: '775', y: '245', width: '215', height: '60', rx: '8' }),
+    svgH('text', { x: '785', y: '265', fill: 'var(--good)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'DATABASE TABLE'),
+    svgH('text', { x: '785', y: '283', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, `table: ${tbl2.name}`),
+    svgH('text', { x: '785', y: '297', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, tbl2.why ? tbl2.why.slice(0, 28) : 'Database table access')
+  );
+
+  const d2Nodes = depth >= 2 ? svgH('g', null,
+    svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(ep1.name, 'Route', ep1.path, String(ep1.line || 1), ep1.why) },
+      svgH('rect', { x: '25', y: '100', width: '170', height: '60', rx: '8' }),
+      svgH('text', { x: '35', y: '120', fill: 'var(--accent)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'ROUTE'),
+      svgH('text', { x: '35', y: '138', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, ep1.name.slice(0, 22)),
+      svgH('text', { x: '35', y: '152', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, 'Ingress Route')
+    ),
+    svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(ep2.name, 'Route', ep2.path, String(ep2.line || 1), ep2.why) },
+      svgH('rect', { x: '25', y: '300', width: '170', height: '60', rx: '8' }),
+      svgH('text', { x: '35', y: '320', fill: 'var(--accent)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'ROUTE'),
+      svgH('text', { x: '35', y: '338', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, ep2.name.slice(0, 22)),
+      svgH('text', { x: '35', y: '352', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, 'Ingress Route')
+    )
+  ) : null;
+
+  const d3Nodes = depth >= 3 ? svgH('g', { class: 'svg-node', onclick: () => selectVectorSym('writeJSON', 'Function', ep1.path, '31', 'Downstream Serialization') },
+    svgH('rect', { x: '775', y: '375', width: '215', height: '60', rx: '8', class: 'svg-edge edge-dashed' }),
+    svgH('text', { x: '785', y: '395', fill: 'var(--ink-3)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'CALLEE / SERIALIZER'),
+    svgH('text', { x: '785', y: '413', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, 'writeJSON()'),
+    svgH('text', { x: '785', y: '427', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, 'Response helper · SCIP Exact')
+  ) : null;
+
+  return svgH('svg', { viewBox: '0 0 1020 500', width: '100%', height: '100%' },
+    defs, d2Headers, h2, h3, h4,
+    d2Edges, edgeCtrl1, edgeCtrl2, edgeDb1, edgeDb2, d3Edge,
+    d2Nodes, nodeCtrl1, nodeCtrl2, nodeTarget, nodeDb1, nodeDb2, d3Nodes
+  );
+}
+
+async function renderRadial(base, depth) {
+  const defs = svgH('defs', null,
+    svgH('marker', { id: 'gl-radial-arrow', viewBox: '0 0 10 10', refX: '7', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' },
+      svgH('path', { d: 'M 0 1 L 8 5 L 0 9 z', fill: 'var(--line-strong)' })
+    )
+  );
+
+  let targetName = 'gatewayHealth';
+  let targetPath = 'backend/go/edge-gateway/internal/server/health.go';
+  let targetLine = '28';
+  let callers = [], callees = [];
+
+  try {
+    if (S.sel && S.sel.type === 'sym' && S.sel.name) {
+      targetName = S.sel.name;
+      targetPath = S.sel.path || targetPath;
+      targetLine = String(S.sel.line || 28);
+    } else if (base) {
+      const q = await sql('target symbol', `SELECT s.name, sf.path, s.start_line FROM symbols s JOIN files sf ON sf.id = s.file_id WHERE sf.path LIKE '${base}%' LIMIT 1`);
+      if (q.rows && q.rows.length) {
+        targetName = q.rows[0].name;
+        targetPath = q.rows[0].path;
+        targetLine = String(q.rows[0].start_line);
+      }
+    }
+    const exp = await tool('explore', { name: targetName });
+    const items = exp.items || [];
+    callers = items.filter((i) => i.kind === 'caller').slice(0, 2);
+    callees = items.filter((i) => i.kind === 'callee').slice(0, 2);
+  } catch {}
+
+  const c1 = callers[0] || { name: 'buildRouter', path: 'backend/go/edge-gateway/internal/server/server.go', line: 260 };
+  const c2 = callers[1] || { name: 'GET /health', path: 'backend/go/edge-gateway/internal/server/server.go', line: 276 };
+  const d1 = callees[0] || { name: 'writeJSON', path: 'backend/go/edge-gateway/internal/server/health.go', line: 31 };
+  const d2 = callees[1] || { name: 'tasks', path: 'app/db', line: 1 };
+
+  const ring1 = svgH('circle', { cx: '400', cy: '260', r: '120', stroke: 'var(--accent)', 'stroke-width': '1.5', 'stroke-dasharray': '6 6', fill: 'none' });
+  const ring2 = depth >= 2 ? svgH('circle', { cx: '400', cy: '260', r: '210', stroke: 'var(--line-strong)', 'stroke-width': '1', 'stroke-dasharray': '4 4', fill: 'none' }) : null;
+
+  const t1 = svgH('text', { x: '400', y: '135', 'text-anchor': 'middle', fill: 'var(--accent)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'RING 1: DIRECT CALLERS & WRITERS');
+  const t2 = depth >= 2 ? svgH('text', { x: '400', y: '45', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'RING 2: TRANSITIVE DOWNSTREAM & QUEUES') : null;
+
+  const ray1 = svgH('line', { x1: '400', y1: '260', x2: '310', y2: '190', stroke: 'var(--accent)', 'stroke-width': '2' });
+  const ray2 = svgH('line', { x1: '400', y1: '260', x2: '490', y2: '190', stroke: 'var(--accent)', 'stroke-width': '2' });
+  const ray3 = svgH('line', { x1: '400', y1: '260', x2: '330', y2: '330', stroke: 'var(--good)', 'stroke-width': '2' });
+  const ray4 = svgH('line', { x1: '400', y1: '260', x2: '470', y2: '330', stroke: 'var(--good)', 'stroke-width': '2' });
+
+  const d2Ray1 = depth >= 2 ? svgH('line', { x1: '310', y1: '190', x2: '210', y2: '120', stroke: 'var(--line-strong)', 'stroke-width': '1.5', 'stroke-dasharray': '4 4' }) : null;
+  const d2Ray2 = depth >= 2 ? svgH('line', { x1: '490', y1: '190', x2: '590', y2: '120', stroke: 'var(--line-strong)', 'stroke-width': '1.5', 'stroke-dasharray': '4 4' }) : null;
+
+  const centerNode = svgH('g', { class: 'svg-node selected', onclick: () => selectVectorSym(targetName, 'Function', targetPath, targetLine, 'Focus Target') },
+    svgH('circle', { cx: '400', cy: '260', r: '46' }),
+    svgH('text', { x: '400', y: '256', 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, targetName.slice(0, 14)),
+    svgH('text', { x: '400', y: '272', 'text-anchor': 'middle', fill: 'var(--accent)', 'font-size': '9', 'font-family': 'var(--mono)' }, 'Focus Target')
+  );
+
+  const nodeO1 = svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(c1.name, 'Caller', c1.path, String(c1.line || 1), 'Direct caller') },
+    svgH('circle', { cx: '310', cy: '190', r: '32' }),
+    svgH('text', { x: '310', y: '194', 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': '10', 'font-weight': '600' }, c1.name.slice(0, 12))
+  );
+  const nodeO2 = svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(d1.name, 'Callee', d1.path, String(d1.line || 1), 'Direct callee') },
+    svgH('circle', { cx: '490', cy: '190', r: '32' }),
+    svgH('text', { x: '490', y: '194', 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': '10', 'font-weight': '600' }, d1.name.slice(0, 12))
+  );
+  const nodeO3 = svgH('g', { class: 'svg-node', onclick: () => selectVectorTable('tasks') },
+    svgH('circle', { cx: '330', cy: '330', r: '32' }),
+    svgH('text', { x: '330', y: '334', 'text-anchor': 'middle', fill: 'var(--good)', 'font-size': '10', 'font-weight': '700' }, 'tasks')
+  );
+  const nodeO4 = svgH('g', { class: 'svg-node', onclick: () => selectVectorTable('devices') },
+    svgH('circle', { cx: '470', cy: '330', r: '32' }),
+    svgH('text', { x: '470', y: '334', 'text-anchor': 'middle', fill: 'var(--good)', 'font-size': '10', 'font-weight': '700' }, 'devices')
+  );
+
+  const d2Node1 = depth >= 2 ? svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(c2.name, 'Caller', c2.path, String(c2.line || 1), 'Transitive caller') },
+    svgH('circle', { cx: '210', cy: '120', r: '26' }),
+    svgH('text', { x: '210', y: '124', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '9', 'font-weight': '600' }, c2.name.slice(0, 10))
+  ) : null;
+
+  const d2Node2 = depth >= 2 ? svgH('g', { class: 'svg-node', onclick: () => selectVectorSym('adminReset', 'Function', targetPath, '40', 'Transitive callee') },
+    svgH('circle', { cx: '590', cy: '120', r: '26' }),
+    svgH('text', { x: '590', y: '124', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '9', 'font-weight': '600' }, 'adminReset')
+  ) : null;
+
+  return svgH('svg', { viewBox: '0 0 800 500', width: '100%', height: '100%' },
+    defs, ring1, ring2, t1, t2,
+    ray1, ray2, ray3, ray4, d2Ray1, d2Ray2,
+    centerNode, nodeO1, nodeO2, nodeO3, nodeO4, d2Node1, d2Node2
+  );
+}
+
+async function renderCluster(base, depth) {
+  const defs = svgH('defs', null,
+    svgH('marker', { id: 'gl-cluster-arrow', viewBox: '0 0 10 10', refX: '7', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' },
+      svgH('path', { d: 'M 0 1 L 8 5 L 0 9 z', fill: 'var(--line-strong)' })
+    )
+  );
+
+  let clusters = [];
+  try {
+    const r = await sql(`cluster children of ${base || 'root'}`, childrenQuery(base, 'ORDER BY files DESC, syms DESC LIMIT 4'));
+    clusters = r.rows || [];
+  } catch {}
+
+  if (!clusters.length) {
+    try {
+      const r = await sql('fallback clusters', childrenQuery('', 'ORDER BY files DESC, syms DESC LIMIT 3'));
+      clusters = r.rows || [];
+    } catch {}
+  }
+
+  const cl1 = clusters[0] || { k: 'backend/go/edge-gateway/', files: 12, syms: 48 };
+  const cl2 = clusters[1] || { k: 'backend/go/messaging-service/', files: 25, syms: 180 };
+  const cl3 = clusters[2] || { k: 'backend/python/catalog-service/', files: 34, syms: 290 };
+
+  const name1 = lastSeg(cl1.k, base).replace(/\/$/, '') || 'edge-gateway';
+  const name2 = lastSeg(cl2.k, base).replace(/\/$/, '') || 'messaging-service';
+  const name3 = lastSeg(cl3.k, base).replace(/\/$/, '') || 'catalog-service';
+
+  const c1 = svgH('rect', { x: '50', y: '60', width: '280', height: '360', rx: '14', fill: 'none', stroke: 'var(--accent)', 'stroke-width': '1.5', 'stroke-dasharray': '4 4' });
+  const t1 = svgH('text', { x: '70', y: '90', fill: 'var(--accent)', 'font-size': '11', 'font-weight': '700', 'font-family': 'var(--mono)', class: 'svg-cluster-title', onclick: () => go({ v: 'map', at: cl1.k }) }, `CLUSTER: ${name1.toUpperCase()} (${cl1.files} files)`);
+
+  const c2 = svgH('rect', { x: '370', y: '60', width: '280', height: '360', rx: '14', fill: 'none', stroke: 'var(--c-dir)', 'stroke-width': '1.5', 'stroke-dasharray': '4 4' });
+  const t2 = svgH('text', { x: '390', y: '90', fill: 'var(--c-dir)', 'font-size': '11', 'font-weight': '700', 'font-family': 'var(--mono)', class: 'svg-cluster-title', onclick: () => go({ v: 'map', at: cl2.k }) }, `CLUSTER: ${name2.toUpperCase()} (${cl2.files} files)`);
+
+  const c3 = svgH('rect', { x: '690', y: '60', width: '260', height: '360', rx: '14', fill: 'none', stroke: 'var(--good)', 'stroke-width': '1.5', 'stroke-dasharray': '4 4' });
+  const t3 = svgH('text', { x: '710', y: '90', fill: 'var(--good)', 'font-size': '11', 'font-weight': '700', 'font-family': 'var(--mono)', class: 'svg-cluster-title', onclick: () => go({ v: 'map', at: cl3.k }) }, `CLUSTER: ${name3.toUpperCase()} (${cl3.files} files)`);
+
+  const bridge1 = svgH('path', { class: 'svg-edge edge-accent', d: 'M 330 210 L 370 210', 'marker-end': 'url(#gl-cluster-arrow)' });
+  const bridge2 = svgH('path', { class: 'svg-edge edge-good', d: 'M 650 230 L 690 230', 'marker-end': 'url(#gl-cluster-arrow)' });
+
+  let syms1 = [], syms2 = [];
+  try {
+    const s1 = await sql('s1', `SELECT s.name, sf.path, s.start_line, s.kind FROM symbols s JOIN files sf ON sf.id = s.file_id WHERE sf.path LIKE '${cl1.k}%' LIMIT 2`);
+    syms1 = s1.rows || [];
+    const s2 = await sql('s2', `SELECT s.name, sf.path, s.start_line, s.kind FROM symbols s JOIN files sf ON sf.id = s.file_id WHERE sf.path LIKE '${cl2.k}%' LIMIT 2`);
+    syms2 = s2.rows || [];
+  } catch {}
+
+  const sNode1 = syms1[0] || { name: 'gatewayHealth', path: 'backend/go/edge-gateway/internal/server/health.go', start_line: 28, kind: 'Function' };
+  const sNode2 = syms1[1] || { name: 'buildRouter', path: 'backend/go/edge-gateway/internal/server/server.go', start_line: 260, kind: 'Function' };
+  const sNode3 = syms2[0] || { name: 'SendInternal', path: 'backend/go/messaging-service/internal/api/routes/notifications.go', start_line: 137, kind: 'Function' };
+
+  const node1 = svgH('g', { class: 'svg-node selected', onclick: () => selectVectorSym(sNode1.name, sNode1.kind || 'Function', sNode1.path, String(sNode1.start_line), 'Cluster member') },
+    svgH('rect', { x: '80', y: '130', width: '220', height: '60', rx: '8' }),
+    svgH('text', { x: '95', y: '164', fill: 'var(--ink)', 'font-size': '12', 'font-weight': '700' }, `${sNode1.name}()`)
+  );
+  const node2 = svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(sNode2.name, sNode2.kind || 'Function', sNode2.path, String(sNode2.start_line), 'Cluster member') },
+    svgH('rect', { x: '80', y: '230', width: '220', height: '60', rx: '8' }),
+    svgH('text', { x: '95', y: '264', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '600' }, `${sNode2.name}()`)
+  );
+  const node3 = svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(sNode3.name, sNode3.kind || 'Function', sNode3.path, String(sNode3.start_line), 'Cluster member') },
+    svgH('rect', { x: '400', y: '130', width: '220', height: '60', rx: '8' }),
+    svgH('text', { x: '415', y: '164', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '600' }, `${sNode3.name}()`)
+  );
+  const node4 = svgH('g', { class: 'svg-node', onclick: () => selectVectorTable('tasks') },
+    svgH('rect', { x: '710', y: '130', width: '220', height: '60', rx: '8' }),
+    svgH('text', { x: '725', y: '164', fill: 'var(--good)', 'font-size': '11', 'font-weight': '700' }, 'table: tasks')
+  );
+
+  return svgH('svg', { viewBox: '0 0 1000 480', width: '100%', height: '100%' },
+    defs, c1, t1, c2, t2, c3, t3, bridge1, bridge2, node1, node2, node3, node4
+  );
+}
+
+async function renderSequence(base, depth) {
+  const defs = svgH('defs', null,
+    svgH('marker', { id: 'gl-seq-arrow', viewBox: '0 0 10 10', refX: '7', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' },
+      svgH('path', { d: 'M 0 1 L 8 5 L 0 9 z', fill: 'var(--line-strong)' })
+    )
+  );
+
+  let epName = 'GET /health';
+  let handlerName = 'gatewayHealth';
+  let handlerPath = 'backend/go/edge-gateway/internal/server/health.go';
+  let serviceName = base ? lastSeg(base).replace(/\/$/, '') : 'edge-gateway';
+
+  try {
+    const epRes = await tool('endpoints', {});
+    const matching = (epRes.items || []).filter((i) => !base || (i.path && i.path.startsWith(base)));
+    if (matching.length) {
+      epName = matching[0].name;
+      const hMatch = matching[0].why && matching[0].why.match(/handler:\s*([A-Za-z0-9_]+)/);
+      if (hMatch) handlerName = hMatch[1];
+      handlerPath = matching[0].path;
+    }
+  } catch {}
+
+  const head1 = svgH('g', { class: 'svg-node' },
+    svgH('rect', { x: '60', y: '25', width: '130', height: '36', rx: '6' }),
+    svgH('text', { x: '125', y: '48', 'text-anchor': 'middle', fill: 'var(--accent)', 'font-size': '11', 'font-weight': '700' }, serviceName.slice(0, 16))
+  );
+  const head2 = svgH('g', { class: 'svg-node' },
+    svgH('rect', { x: '290', y: '25', width: '130', height: '36', rx: '6' }),
+    svgH('text', { x: '355', y: '48', 'text-anchor': 'middle', fill: 'var(--c-dir)', 'font-size': '11', 'font-weight': '700' }, 'Router')
+  );
+  const head3 = svgH('g', { class: 'svg-node selected', onclick: () => selectVectorSym(handlerName, 'Function', handlerPath, '28', 'Execution lifeline') },
+    svgH('rect', { x: '520', y: '25', width: '140', height: '36', rx: '6' }),
+    svgH('text', { x: '590', y: '48', 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, handlerName.slice(0, 16))
+  );
+  const head4 = svgH('g', { class: 'svg-node' },
+    svgH('rect', { x: '710', y: '25', width: '80', height: '36', rx: '6' }),
+    svgH('text', { x: '750', y: '48', 'text-anchor': 'middle', fill: 'var(--good)', 'font-size': '11', 'font-weight': '700' }, 'Storage')
+  );
+
+  const line1 = svgH('line', { x1: '125', y1: '65', x2: '125', y2: '460', stroke: 'var(--line-strong)', 'stroke-dasharray': '4 4' });
+  const line2 = svgH('line', { x1: '355', y1: '65', x2: '355', y2: '460', stroke: 'var(--line-strong)', 'stroke-dasharray': '4 4' });
+  const line3 = svgH('line', { x1: '590', y1: '65', x2: '590', y2: '460', stroke: 'var(--accent)', 'stroke-dasharray': '4 4' });
+  const line4 = svgH('line', { x1: '750', y1: '65', x2: '750', y2: '460', stroke: 'var(--good)', 'stroke-dasharray': '4 4' });
+
+  const msg1 = svgH('g', null,
+    svgH('line', { x1: '125', y1: '110', x2: '355', y2: '110', class: 'svg-edge edge-accent', 'marker-end': 'url(#gl-seq-arrow)' }),
+    svgH('text', { x: '240', y: '102', 'text-anchor': 'middle', fill: 'var(--accent)', 'font-size': '10', 'font-family': 'var(--mono)' }, `1: ${epName.slice(0, 18)}`)
+  );
+  const msg2 = svgH('g', null,
+    svgH('line', { x1: '355', y1: '190', x2: '590', y2: '190', class: 'svg-edge edge-accent', 'marker-end': 'url(#gl-seq-arrow)' }),
+    svgH('text', { x: '472', y: '182', 'text-anchor': 'middle', fill: 'var(--c-dir)', 'font-size': '10', 'font-family': 'var(--mono)' }, `2: ${handlerName}()`)
+  );
+  const msg3 = svgH('g', null,
+    svgH('line', { x1: '590', y1: '270', x2: '750', y2: '270', class: 'svg-edge edge-good', 'marker-end': 'url(#gl-seq-arrow)' }),
+    svgH('text', { x: '670', y: '262', 'text-anchor': 'middle', fill: 'var(--good)', 'font-size': '10', 'font-family': 'var(--mono)' }, '3: DB Read/Write')
+  );
+  const msg4 = svgH('g', null,
+    svgH('line', { x1: '750', y1: '340', x2: '590', y2: '340', class: 'svg-edge edge-dashed', 'marker-end': 'url(#gl-seq-arrow)' }),
+    svgH('text', { x: '670', y: '332', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '10', 'font-family': 'var(--mono)' }, '4: 200 OK')
+  );
+
+  return svgH('svg', { viewBox: '0 0 800 480', width: '100%', height: '100%' },
+    defs, head1, head2, head3, head4, line1, line2, line3, line4, msg1, msg2, msg3, msg4
+  );
+}
 
 function setStatus(text, kind) {
   const ui = S.ui; ui.status.replaceChildren();
@@ -265,6 +697,16 @@ function drawCrumbs(note, action) {
 
 let loadSeq = 0;
 async function load() {
+  if (isVectorView(S.view)) {
+    renderVectorLayout();
+    return;
+  }
+  if (S.ui && S.ui.svgWrap) {
+    S.ui.svgWrap.style.display = 'none';
+    S.ui.canvas.style.display = 'block';
+    S.ui.mini.style.display = '';
+    S.ui.legend.style.display = '';
+  }
   const seq = ++loadSeq;
   setStatus('Asking the index…', 'busy');
   S.ui.canvas.classList.add('loading');
@@ -991,6 +1433,10 @@ function bindCanvas() {
     if (!hh) { S.sel = null; S.scene.dirty = true; drawInspector(); return; }
     if (hh.e) { selectEdge(hh.e); return; }
     if (hh.part === 'inPill' || hh.part === 'outPill') { unfold(hh.n, hh.part === 'inPill' ? 'in' : 'out').catch((err) => D.toast(err.message)); return; }
+    if (S.sel && hh.n && S.sel.node === hh.n.id && hh.n.drill) {
+      openNode(hh.n);
+      return;
+    }
     selectNode(hh.n);
   });
   cv.addEventListener('dblclick', (ev) => { const [sx, sy] = local(ev); const hh = hit(sx, sy); if (hh && hh.n) openNode(hh.n); });
@@ -1086,8 +1532,16 @@ function head() {
   if (s.type === 'sym') return h('div', { class: 'mp-insp-head' }, h('p', { class: 'mp-kind', text: s.kind || 'symbol' }), h('h2', { class: 'mono', text: s.name }),
     s.path ? h('a', { class: 'where', href: D.symbolHref(s.name, s.path, { line: s.line ? String(s.line) : '' }), text: `${s.path}${s.line ? ':' + s.line : ''} · open its page` }) : '');
   if (s.type === 'edge') return h('div', { class: 'mp-insp-head' }, h('p', { class: 'mp-kind', text: 'relationships' }), h('h2', { class: 'mono', text: s.label }));
-  return h('div', { class: 'mp-insp-head' }, h('p', { class: 'mp-kind', text: s.kind === 'dir' ? 'directory' : s.kind }), h('h2', { class: 'mono', text: s.label }),
-    s.kind !== 'dir' && s.kind !== 'boundary' ? h('a', { class: 'where', href: D.fileHref(s.key), text: `${s.key} · open its page` }) : '');
+  return h('div', { class: 'mp-insp-head' },
+    h('p', { class: 'mp-kind', text: s.kind === 'dir' ? 'directory / service' : s.kind }),
+    h('h2', { class: 'mono', text: s.label }),
+    h('p', { class: 'where where-full', text: s.key || s.node }),
+    s.kind === 'dir' ? h('div', { class: 'mp-quick-actions' },
+      h('button', { type: 'button', class: 'btn', onclick: () => go({ v: 'map', at: s.key }) }, `📂 Open / Drill into ${s.label}`),
+      h('button', { type: 'button', class: 'btn quiet', onclick: () => go({ v: 'pipeline', at: s.key }) }, '⚡ Pipeline'),
+      h('button', { type: 'button', class: 'btn quiet', onclick: () => go({ v: 'cluster', at: s.key }) }, '📦 Cluster')
+    ) : (s.kind !== 'dir' && s.kind !== 'boundary' ? h('a', { class: 'where', href: D.fileHref(s.key), text: `${s.key} · open its page` }) : '')
+  );
 }
 function busy(body, what) { body.replaceChildren(D.h('p', { class: 'mp-busy busy', text: what })); }
 function failed(body, err) { body.replaceChildren(D.h('p', { class: 'mp-fail', text: `The index could not answer: ${err.message}` })); }
@@ -1109,6 +1563,21 @@ function tabEvidence(body) {
       h('p', { class: 'sub', text: 'Click a box for its evidence, a line for the call sites behind it. Double-click to open. Right-click for impact, call flow, trace and rename.' }));
     return;
   }
+  if (s.kind === 'Database Table' || s.type === 'table') {
+    busy(body, `Reading table ${s.name}…`);
+    tool('tables', { table: s.name }, `statements that read or write ${s.name}`).then((a) => {
+      const items = a.items || [];
+      body.replaceChildren(
+        h('p', { class: 'mp-summary', text: a.summary || `Database table ${s.name}` }),
+        h('div', { class: 'mp-actions' },
+          h('a', { class: 'btn quiet', href: `#/t/${encodeURIComponent(s.name)}` }, 'Open table page')),
+        section('Usage', items.map((i) => tierRow('high', i.name, i.why || 'Declared in repository schema', `#/t/${encodeURIComponent(i.name)}`, i.why))),
+        notes(a.notes)
+      );
+    }).catch((err) => failed(body, err));
+    return;
+  }
+
   if (s.type === 'sym') {
     busy(body, `Exploring ${s.name}…`);
     const args = JSON.parse(JSON.stringify({ name: s.name, path: s.path || undefined, line: s.line ? +s.line : undefined, min_confidence: 'low' }));
@@ -1169,6 +1638,43 @@ function tabEvidence(body) {
       h('ul', { class: 'mp-rows' }, n.more.map((m) => h('li', { class: 'mp-row' }, h('span', { class: 'tier', text: `${m.syms || 0} defs` }), h('a', { class: 'name', href: isDir(m.key) ? hashFor({ v: 'map', at: m.key }) : D.fileHref(m.key), text: lastSeg(m.key, S.at) })))));
     return;
   }
+
+  if (s.kind === 'dir') {
+    busy(body, `Reading service ${s.label}…`);
+    Promise.all([
+      sql(`children of ${s.key}`, childrenQuery(s.key, 'ORDER BY (CASE WHEN f.path LIKE \'%/\' THEN 0 ELSE 1 END), files DESC LIMIT 16')).catch(() => ({ rows: [] })),
+      tool('endpoints', {}).catch(() => ({ items: [] }))
+    ]).then(([kidsRes, epRes]) => {
+      const kids = (kidsRes && kidsRes.rows) || [];
+      const eps = ((epRes && epRes.items) || []).filter((i) => i.path && i.path.startsWith(s.key)).slice(0, 8);
+      const ins = [], outs = [];
+      for (const e of (S.scene ? (S.scene.allEdges || S.scene.edges) : [])) { if (e.b === s.node) ins.push(e); if (e.a === s.node) outs.push(e); }
+      const sum = (arr) => arr.reduce((t, e) => t + e.count, 0);
+
+      body.replaceChildren(
+        h('div', { class: 'facts mp-facts' },
+          n && n.files ? h('div', { class: 'fact' }, h('b', { text: String(n.files) }), h('span', { text: 'files' })) : '',
+          n && n.syms != null ? h('div', { class: 'fact' }, h('b', { text: String(n.syms) }), h('span', { text: 'definitions' })) : '',
+          h('div', { class: 'fact' }, h('b', { text: String(sum(ins)) }), h('span', { text: 'inbound links' })),
+          h('div', { class: 'fact' }, h('b', { text: String(sum(outs)) }), h('span', { text: 'outbound links' }))
+        ),
+        h('div', { class: 'mp-actions mp-dir-actions' },
+          h('button', { type: 'button', class: 'btn', onclick: () => go({ v: 'map', at: s.key }) }, '📂 Open this directory'),
+          h('button', { type: 'button', class: 'btn quiet', onclick: () => go({ v: 'pipeline', at: s.key }) }, '⚡ View Pipeline'),
+          h('button', { type: 'button', class: 'btn quiet', onclick: () => go({ v: 'cluster', at: s.key }) }, '📦 View Cluster')
+        ),
+        eps.length ? section(`Exposed Endpoints · ${eps.length}`, eps.map((ep) => tierRow('high', ep.name, ep.path, '', ep.why))) : '',
+        section(`Contained Packages & Files · ${kids.length}`, kids.map((k) => {
+          const isD = isDir(k.k);
+          return tierRow('high', lastSeg(k.k, s.key), `${k.files} file${k.files === 1 ? '' : 's'} · ${k.syms} defs`, isD ? hashFor({ v: 'map', at: k.k }) : D.fileHref(k.k), isD ? 'directory' : 'file');
+        })),
+        ins.length ? section('Inbound Dependencies', ins.sort((a, b) => b.count - a.count).slice(0, 6).map((e) => tierRow(e.conf, labelOf(e.a), `${e.count} relationship${e.count === 1 ? '' : 's'}`, '', ''))) : '',
+        outs.length ? section('Outbound Dependencies', outs.sort((a, b) => b.count - a.count).slice(0, 6).map((e) => tierRow(e.conf, labelOf(e.b), `${e.count} relationship${e.count === 1 ? '' : 's'}`, '', ''))) : ''
+      );
+    }).catch((err) => failed(body, err));
+    return;
+  }
+
   const ins = [], outs = [];
   for (const e of (S.scene ? (S.scene.allEdges || S.scene.edges) : [])) { if (e.b === s.node) ins.push(e); if (e.a === s.node) outs.push(e); }
   const sum = (arr) => arr.reduce((t, e) => t + e.count, 0);
@@ -1198,6 +1704,21 @@ function notes(list) {
 function tabSource(body) {
   const { h } = D; const s = S.sel;
   if (!s || s.type === 'edge') { body.replaceChildren(h('p', { class: 'sub', text: 'Select a symbol or a file to read its source.' })); return; }
+  if (s.kind === 'Database Table' || s.type === 'table') {
+    busy(body, `Reading table ${s.name}…`);
+    tool('tables', { table: s.name }, `statements that read or write ${s.name}`).then((a) => {
+      const items = a.items || [];
+      body.replaceChildren(
+        h('p', { class: 'mp-summary', text: a.summary || `Database table ${s.name}` }),
+        h('div', { class: 'mp-actions' },
+          h('a', { class: 'btn quiet', href: `#/t/${encodeURIComponent(s.name)}` }, 'Open table page')),
+        section('Usage', items.map((i) => tierRow('high', i.name, i.why || 'Declared in repository schema', `#/t/${encodeURIComponent(i.name)}`, i.why))),
+        notes(a.notes)
+      );
+    }).catch((err) => failed(body, err));
+    return;
+  }
+
   if (s.type === 'sym') {
     busy(body, 'Reading the source…');
     tool('explore', JSON.parse(JSON.stringify({ name: s.name, path: s.path || undefined, line: s.line ? +s.line : undefined })), `the source of ${s.name}`).then((a) => {

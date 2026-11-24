@@ -111,6 +111,10 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		deps.Owners = h
 	}
 
+	// The read-only reports (policy, arch, deps, vulns, sbom, tour, adr and
+	// lessons) are the commands of those names, run in this process.
+	deps.Reports = newReportRunner(cfg.RepoRoot)
+
 	auditPath := opts.AuditPath
 	if auditPath == "" {
 		auditPath = strings.TrimSpace(os.Getenv(auditLogEnv))
@@ -171,7 +175,7 @@ func (a hotspotHistory) Commits(ctx context.Context, limit int) ([]hotspots.Comm
 	out := make([]hotspots.Commit, 0, len(cs))
 	for _, c := range cs {
 		out = append(out, hotspots.Commit{
-			SHA: c.SHA, When: c.When, Paths: c.Paths, ShallowBoundary: c.ShallowBoundary,
+			SHA: c.SHA, When: c.When, Paths: c.Paths, ShallowBoundary: c.ShallowBoundary, Truncated: c.Truncated, Merge: c.Merge,
 		})
 	}
 	return out, nil

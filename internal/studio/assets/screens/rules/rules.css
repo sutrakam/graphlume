@@ -1,0 +1,30 @@
+/* Rules and architecture. Tokens only; spacing 0/4/8/12/16/24/32. */
+.rules-body { align-items: stretch; }
+.rules-nav { width: 370px; flex: none; overflow-y: auto; }
+.rules-group { padding: var(--s3) var(--s4) var(--s2); }
+.rules-nav .rules-row { text-decoration: none; }
+.rules-nav .rules-row { padding-top: var(--s1); padding-bottom: var(--s1); }
+.rules-nav .rules-row.on { box-shadow: inset 3px 0 0 var(--acc); }
+.rules-nav .rules-row:last-child { border-bottom: 0; }
+.rules-detail { min-width: 0; }
+.rules-head { border-bottom: 1px solid var(--line); }
+.rules-title { font-size: var(--fs-18); line-height: var(--lh-24); }
+.rules-lede { font-size: var(--fs-13); }
+.rules-diagram { padding: var(--s4); border-bottom: 1px solid var(--line); background: var(--paper-tint); }
+.rules-svg { display: block; font-family: var(--font); fill: var(--ink); }
+.rules-svg .lay-box { fill: var(--surface); stroke: var(--line-2); stroke-width: 1px; }
+.rules-svg .lay-name { font-size: var(--fs-13); font-weight: 600; fill: var(--ink); }
+.rules-svg .lay-ok { fill: none; stroke: var(--line-3); stroke-width: 2px; }
+.rules-svg .lay-bad { fill: none; stroke: var(--crit); stroke-width: 2.6px; stroke-dasharray: 7 5; }
+.rules-svg .lay-mk-ok { fill: var(--line-3); }
+.rules-svg .lay-mk-bad { fill: var(--crit); }
+.rules-svg .lay-pill { fill: var(--crit); }
+.rules-svg .lay-pill-t { font-size: var(--fs-11); font-weight: 600; fill: var(--white); }
+.rules-svg .lay-count { font-size: var(--fs-11); fill: var(--ink-3); }
+.rules-note { border-bottom: 1px solid var(--line); }
+.rules-detail .tbl { flex: none; }
+.rules-def { border-top: 1px solid var(--line); background: var(--paper-tint); }
+.rules-dl { margin: 0; }
+.rules-dt { width: 160px; flex: none; margin: 0; }
+.rules-dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.rules-foot { margin-top: auto; padding: var(--s3) var(--s4); border-top: 1px solid var(--line); background: var(--paper-tint); }

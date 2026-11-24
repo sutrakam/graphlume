@@ -34,6 +34,8 @@ const (
 	LangRust Language = "rust"
 	// LangCSharp is a C# (.NET) project, indexed by `scip-dotnet`.
 	LangCSharp Language = "csharp"
+	// LangRuby is a Ruby project, indexed by `scip-ruby`.
+	LangRuby Language = "ruby"
 )
 
 // Project is one buildable unit found in the repository.
@@ -100,6 +102,9 @@ var markerLanguages = map[string]Language{
 	"meson.build":           LangCPP,
 
 	"Cargo.toml": LangRust,
+
+	"Gemfile":  LangRuby,
+	"Rakefile": LangRuby,
 }
 
 // skipDirs are never descended into.
@@ -158,6 +163,7 @@ var sourceLanguages = map[string]Language{
 	".c":  LangCPP, ".cc": LangCPP, ".cpp": LangCPP, ".cxx": LangCPP,
 	".h": LangCPP, ".hh": LangCPP, ".hpp": LangCPP, ".hxx": LangCPP,
 	".cs": LangCSharp,
+	".rb": LangRuby,
 }
 
 // detect is Detect plus a count of source files per language (see
@@ -232,6 +238,8 @@ func detect(ctx context.Context, repoRoot string) ([]Project, map[Language]int, 
 		if !ok {
 			if strings.HasSuffix(base, ".csproj") || strings.HasSuffix(base, ".sln") {
 				lang, ok = LangCSharp, true
+			} else if strings.HasSuffix(base, ".gemspec") {
+				lang, ok = LangRuby, true
 			}
 		}
 		if !ok {
@@ -263,15 +271,64 @@ func detect(ctx context.Context, repoRoot string) ([]Project, map[Language]int, 
 			// here". scip-typescript indexes nothing in a directory with no .ts,
 			// .tsx, .js or .jsx files, and that run is a failed indexer, not a
 			// project. Keep the project only where such a file exists beneath it.
-			if lang == LangTypeScript && len(markers) == 1 && markers[0] == "package.json" &&
-				!hasSourceUnder(dir, jsSourceDirs) {
-				continue
+			if lang == LangTypeScript && len(markers) == 1 && markers[0] == "package.json" {
+				if !hasSourceUnder(dir, jsSourceDirs) {
+					continue
+				}
+				if dir == "." {
+					_, _, isWS := findWorkspaceRoot(repoRoot, ".")
+					if !isWS && !hasUnclaimedSource(dir, jsSourceDirs, found) {
+						continue
+					}
+				}
 			}
+
 			// A Visual Studio solution names projects in any language: a C++
 			// game's doom.sln is not C#. Without a .csproj, the solution is C#
 			// only where .cs files lie beneath it.
 			if lang == LangCSharp && onlySolutions(markers) && !hasSourceUnder(dir, csSourceDirs) {
 				continue
+			}
+			if lang == LangJava {
+				hasGradlew := false
+				hasMvnw := false
+				for _, m := range markers {
+					if m == "gradlew" {
+						hasGradlew = true
+					}
+					if m == "mvnw" {
+						hasMvnw = true
+					}
+				}
+				if !hasGradlew {
+					curr := filepath.Join(repoRoot, dir)
+					for i := 0; i < 4; i++ {
+						if _, err := os.Stat(filepath.Join(curr, "gradlew")); err == nil {
+							markers = append(markers, "gradlew")
+							break
+						}
+						parent := filepath.Dir(curr)
+						if parent == curr || len(parent) < len(repoRoot) {
+							break
+						}
+						curr = parent
+					}
+				}
+				if !hasMvnw {
+					curr := filepath.Join(repoRoot, dir)
+					for i := 0; i < 4; i++ {
+						if _, err := os.Stat(filepath.Join(curr, "mvnw")); err == nil {
+							markers = append(markers, "mvnw")
+							break
+						}
+						parent := filepath.Dir(curr)
+						if parent == curr || len(parent) < len(repoRoot) {
+							break
+						}
+						curr = parent
+					}
+				}
+				sort.Strings(markers)
 			}
 			projects = append(projects, Project{Language: lang, Dir: dir, Markers: markers})
 		}
@@ -326,6 +383,40 @@ var tsSourceExt = map[string]bool{".ts": true, ".tsx": true, ".js": true, ".jsx"
 func hasSourceUnder(dir string, sourceDirs []string) bool {
 	for _, sd := range sourceDirs {
 		if dir == "." || sd == dir || strings.HasPrefix(sd, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// hasUnclaimedSource reports whether any source directory belongs to dir and is
+// not contained within any subproject in found.
+func hasUnclaimedSource(dir string, sourceDirs []string, found map[string]map[Language][]string) bool {
+	for _, s := range sourceDirs {
+		if dir == "." {
+			// For the repository root with a bare package.json, scip-typescript --infer-tsconfig
+			// requires root source files or files in standard project directories (src, lib, app).
+			// Loose scripts in test tooling directories like postman/ or loadtest/ contain no
+			// program scip-typescript can index and make it exit 1 with "no files got indexed".
+			isRootSource := s == "." || strings.HasPrefix(s, "src/") || strings.HasPrefix(s, "lib/") ||
+				strings.HasPrefix(s, "app/") || s == "src" || s == "lib" || s == "app"
+			if !isRootSource {
+				continue
+			}
+		} else if s != dir && !strings.HasPrefix(s, dir+"/") {
+			continue
+		}
+		claimed := false
+		for otherDir := range found {
+			if otherDir == dir || otherDir == "." {
+				continue
+			}
+			if s == otherDir || strings.HasPrefix(s, otherDir+"/") {
+				claimed = true
+				break
+			}
+		}
+		if !claimed {
 			return true
 		}
 	}

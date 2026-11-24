@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
+	"github.com/satyendrakumarsingh/graphlume/internal/analyze/licenses"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/supplychain"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -107,6 +108,13 @@ component says so in the property graphlume:versionState:
   unpinned    no version constraint at all, or one managed elsewhere (a parent POM, a BOM)
   unresolved  a property placeholder, a Git or path source, a local replacement
 
+Every component also carries the licence found for it on this machine, read
+the way "graphlume licenses --json" reads it (nothing is downloaded): the SPDX
+id or expression in the CycloneDX licenses field, and where it was read in the
+properties graphlume:licenseSource, graphlume:licensePath and
+graphlume:licenseConfidence. A licence not found is left out of licenses and
+graphlume:licenseReason says why.
+
 A component that is not pinned or locked has a package URL WITHOUT a version:
 a range is not a release, and a scanner handed "pkg:npm/lodash@^4.17.20" looks
 up a release that does not exist.
@@ -142,6 +150,7 @@ poetry.lock, uv.lock, gradle.lockfile. pnpm-lock.yaml is not read.`,
 			if name == "" {
 				name = projectName(components, resolver)
 			}
+			attachLicenses(ctx, g.Config().RepoRoot, components)
 			bom, summary := supplychain.BuildSBOM(components, supplychain.SBOMOptions{
 				Name: name, Timestamp: timestamp, Lockfiles: resolver.LockfilesRead(),
 			})
@@ -174,6 +183,29 @@ poetry.lock, uv.lock, gradle.lockfile. pnpm-lock.yaml is not read.`,
 	cmd.Flags().StringVar(&name, "name", "",
 		"name of the project the SBOM describes (default: the root manifest's own module or package name)")
 	return cmd
+}
+
+// attachLicenses looks up each component's licence the way `licenses --json`
+// does, from files already on this machine, and carries it into the SBOM:
+// the SPDX id or expression in the CycloneDX licenses field, where it was read
+// in properties. Nothing is downloaded; a licence not found stays out of the
+// licenses field and its reason is a property.
+func attachLicenses(ctx stdctx.Context, root string, components []supplychain.Component) {
+	in := make([]licenses.Dependency, len(components))
+	for i, c := range components {
+		v := c.Version
+		if v == "" {
+			v = c.Declared
+		}
+		in[i] = licenses.Dependency{Name: c.Name, Version: v, Ecosystem: string(c.Ecosystem), Manifest: c.Manifest}
+	}
+	found, _ := licenses.Resolve(ctx, licenses.EnvFromOS(root), in)
+	for i := range components {
+		r := found[i]
+		components[i].License = &supplychain.ComponentLicense{
+			Expression: r.License, Source: r.Source, Path: r.Path, Confidence: r.Confidence, Reason: r.Reason,
+		}
+	}
 }
 
 // projectName picks the name the shallowest manifest declares for itself: the

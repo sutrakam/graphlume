@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Backend readiness map</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" style="height:960px;flex-direction:column;padding:32px;gap:24px">
+
+  <header class="head">
+    <div class="c"><span class="lbl">Backend readiness</span><h1 class="h1" style="font-size:28px;line-height:34px">What the screens need from the backend</h1><p class="sub" style="max-width:720px">Every feature in this mock, sorted by whether GraphLume already serves it. Screens that rely on something new carry a purple <span class="bk">New backend</span> tag, and partial ones an amber <span class="bk part">Partial</span> tag.</p></div>
+    <div class="r g16">
+      <div class="c"><span class="med" style="color:var(--ex)">13</span><span class="sub sm">Ready today</span></div>
+      <div class="c"><span class="med" style="color:var(--me)">6</span><span class="sub sm">Partly there</span></div>
+      <div class="c"><span class="med" style="color:var(--new)">9</span><span class="sub sm">Needs new backend</span></div>
+    </div>
+  </header>
+
+  <div class="grid fill" style="grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch">
+    <section class="card c">
+      <div class="card-h"><div class="r ac g8"><span class="dot ok"></span><h2 class="h2">Ready today</h2></div><span class="sub sm">Use existing tools</span></div>
+      <div class="row-i tight"><div class="c f1"><span class="b">Callers, impact, tests, explore</span></div><span class="mono sm mut">callers · impact</span></div>
+      <div class="row-i tight"><div class="c f1"><span class="b">Context pack</span></div><span class="mono sm mut">context · pack</span></div>
+      <div class="row-i tight"><div class="c f1"><span class="b">Refactor dry run</span></div><span class="mono sm mut">rename · patch</span></div>
+      <div class="row-i tight"><div class="c f1"><span class="b">PR impact, SARIF</span></div><span class="mono sm mut">changes · ci check</span></div>
+      <div class="row-i tight"><div class="c f1"><span class="b">Rules and architecture</span></div><span class="mono sm mut">policy check · arch</span></div>
+      <div class="row-i tight"><div class="c f1"><span class="b">Services map, contracts</span></div><span class="mono sm mut">estate · system</span></div>
+      <div class="row-i tight"><div class="c f1"><span class="b">Licences, SBOM</span></div><span class="mono sm mut">licenses · sbom</span></div>
+      <div class="row-i tight"><div class="c f1"><span class="b">People, bus factor, hot files</span></div><span class="mono sm mut">owners · busfactor</span></div>
+      <div class="row-i tight"><div class="c f1"><span class="b">Blind spots, unused code</span></div><span class="mono sm mut">blindspots · deadcode</span></div>
+      <div class="row-i tight"><div class="c f1"><span class="b">Routes, tables, events</span></div><span class="mono sm mut">endpoints · tables</span></div>
+      <div class="row-i tight"><div class="c f1"><span class="b">Trace a path</span></div><span class="mono sm mut">trace</span></div>
+      <div class="row-i tight"><div class="c f1"><span class="b">Tokens, roles, audit log</span></div><span class="mono sm mut">create-token</span></div>
+      <div class="row-i tight"><div class="c f1"><span class="b">Query the index (read-only)</span></div><span class="mono sm mut">graph</span></div>
+    </section>
+
+    <section class="card c">
+      <div class="card-h"><div class="r ac g8"><span class="dot warn"></span><h2 class="h2">Partly there</h2></div><span class="sub sm">Extend what exists</span></div>
+      <div class="row-i"><div class="c f1"><span class="b">Folder scope on every screen</span><span class="sub sm">Many tools take a path. Needs one shared scope parameter, with subfolders and cross-repo.</span></div></div>
+      <div class="row-i"><div class="c f1"><span class="b">Folder-level counts and graph</span><span class="sub sm">Bus factor and communities group by folder. No call counts between folders yet.</span></div></div>
+      <div class="row-i"><div class="c f1"><span class="b">Reachable security advisories</span><span class="sub sm">Advisories are listed. Joining them to routes through the call graph needs a new query.</span></div></div>
+      <div class="row-i"><div class="c f1"><span class="b">Several projects</span><span class="sub sm">A project registry exists. No switcher or per-project API.</span></div></div>
+      <div class="row-i"><div class="c f1"><span class="b">Ignore rules and settings</span><span class="sub sm">Config is file-based. No read and write API.</span></div></div>
+      <div class="row-i"><div class="c f1"><span class="b">Decisions and lessons</span><span class="sub sm">Can be added from the CLI. Linking to symbols and showing in the UI is new.</span></div></div>
+    </section>
+
+    <section class="card c">
+      <div class="card-h"><div class="r ac g8"><span class="dot" style="background:var(--new)"></span><h2 class="h2">Needs new backend</h2></div><span class="sub sm">Build</span></div>
+      <div class="row-i"><div class="c f1"><span class="b">Inbox, alerts, digests</span><span class="sub sm">Event stream, subscriptions, delivery to email, Slack and webhooks.</span></div></div>
+      <div class="row-i"><div class="c f1"><span class="b">Saved views, pins, recents</span><span class="sub sm">A small per-user store and share links.</span></div></div>
+      <div class="row-i"><div class="c f1"><span class="b">“Since you last looked” feed</span><span class="sub sm">A log of index events: refreshes, new failures.</span></div></div>
+      <div class="row-i"><div class="c f1"><span class="b">Compare two snapshots</span><span class="sub sm">Keep index snapshots and diff them structurally.</span></div></div>
+      <div class="row-i"><div class="c f1"><span class="b">Tokens saved</span><span class="sub sm">Today only usage is reported, by design. A saving needs an agreed estimate.</span></div></div>
+      <div class="row-i"><div class="c f1"><span class="b">Live activity stream</span><span class="sub sm">The audit log exists. Pushing it to the browser is new.</span></div></div>
+      <div class="row-i"><div class="c f1"><span class="b">Ask in plain words</span><span class="sub sm">Route a question to the right tools.</span></div></div>
+      <div class="row-i"><div class="c f1"><span class="b">Single sign-on and teams</span><span class="sub sm">Access is by token only today.</span></div></div>
+    </section>
+  </div>
+
+  <section class="card pad r ac g24">
+    <div class="c" style="width:200px"><span class="lbl">Suggested order</span><span class="sub sm">Each step unlocks screens.</span></div>
+    <div class="r g16 f1">
+      <div class="f1 c g4"><span class="chip acc" style="width:fit-content">1</span><span class="b">Scope and roll-ups</span><span class="sub sm">Folder tree, folder graph, shared scope parameter.</span></div>
+      <div class="f1 c g4"><span class="chip acc" style="width:fit-content">2</span><span class="b">Per-user store</span><span class="sub sm">Views, pins, recents, tour progress.</span></div>
+      <div class="f1 c g4"><span class="chip acc" style="width:fit-content">3</span><span class="b">Events and inbox</span><span class="sub sm">Activity feed, live stream, notifications.</span></div>
+      <div class="f1 c g4"><span class="chip acc" style="width:fit-content">4</span><span class="b">Insights</span><span class="sub sm">Snapshots and compare, reachable advisories, savings.</span></div>
+      <div class="f1 c g4"><span class="chip acc" style="width:fit-content">5</span><span class="b">Identity</span><span class="sub sm">Single sign-on, teams, plain-words questions.</span></div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

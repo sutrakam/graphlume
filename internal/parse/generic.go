@@ -418,10 +418,11 @@ func buildGenericParser(entry grammars.LangEntry, cfg parserConfig, lang *ts.Lan
 // with the square of the depth, and unlike the parse it has no clock to stop
 // it. 10,000 nested calls in one Erlang file (30 KB, parsed in well under a
 // second) took 28 s inside the query: 25 s of it comparing ancestor types. The
-// cost is about 0.25 microseconds times the depth squared, so 1,500 levels is
-// half a second, and hand-written code does not nest that deep. A file past it is recorded as partial, with the reason in
-// its parse note, and indexed for text search.
-const maxQueryDepth = 1500
+// cost is about 0.25 microseconds times the depth squared, so 10,000 levels is
+// a few seconds. Large real-world header files with thousands of sequential declarations
+// (e.g. OpenGL glext.h, qgl.h) can nest several thousand levels in tree-sitter grammars.
+// A file past 10,000 is recorded as partial, with the reason in its parse note, and indexed for text search.
+const maxQueryDepth = 10000
 
 // deeper reports whether the tree under root has more than limit levels.
 func deeper(root *ts.Node, limit int) bool {

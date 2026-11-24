@@ -1,0 +1,7 @@
+/* Avatar 24 px (32 px large) and overlapping stack. */
+.av { width: 24px; height: 24px; border-radius: var(--rad-full); display: inline-flex; align-items: center; justify-content: center; font: 600 var(--fs-10) var(--font); color: var(--white); background: var(--av-a); flex: none; border: 2px solid var(--surface); }
+.av.av-b { background: var(--av-b); } .av.av-c { background: var(--av-c); } .av.av-d { background: var(--av-d); } .av.av-e { background: var(--av-e); }
+.av.lg { width: 32px; height: 32px; font-size: var(--fs-11); }
+.avs { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 16px; padding-right: var(--s2); }
+.avs .av { justify-self: start; }
+.avs .av-more { background: var(--sunk); color: var(--ink-2); }

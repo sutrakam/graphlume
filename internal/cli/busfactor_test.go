@@ -33,7 +33,7 @@ func TestBusFactorMeasuresFromGitHistory(t *testing.T) {
 
 	flat := collapse(out)
 	for _, want := range []string{
-		"from the last 4 commit(s) (2023-11-15 to 2023-11-18) by 3 author name(s)",
+		"from 4 commit(s) in the last 12 month(s) (2023-11-15 to 2023-11-18) by 3 author name(s)",
 		"1 directory(ies) measured, 1 with a bus factor of 1",
 		"bus factor 1 across 4 commit(s) by 3 name(s)",
 		"All 4 commit(s) reachable from HEAD were read",

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
@@ -36,6 +37,17 @@ type Limits struct {
 	// caveats state it rather than leaving the number in a config file.
 	MaxCommits int
 
+	// Months is the time window: commits older than this many months before
+	// the newest commit read are left out, so the report is about who has
+	// worked on the code lately and not about whoever happened to land the
+	// last MaxCommits commits. On a busy repository a fixed commit count can be
+	// two days of history and one name everywhere; a period means the same
+	// thing on every repository. MaxCommits still caps the walk, and Window
+	// says which of the two bounds the history read. Measured against the
+	// newest commit, not the clock, so the same history gives the same report
+	// on any day.
+	Months int
+
 	// MaxPeople caps the ranked list. The count found is reported separately,
 	// so a cap never reads as "that is everybody".
 	MaxPeople int
@@ -48,10 +60,20 @@ type Limits struct {
 	MaxUntouchedFiles int
 }
 
+// DefaultMonths is the time window a report reads unless asked otherwise, and
+// DefaultCommitBudget the most commits it reads to cover it. The budget is the
+// history reader's own cap: the walk is cached per HEAD and continued across
+// calls, so a deep window costs one walk per HEAD rather than one per question.
+const (
+	DefaultMonths       = 12
+	DefaultCommitBudget = 5000
+)
+
 // DefaultLimits is what a caller gets when it asks for nothing.
 func DefaultLimits() Limits {
 	return Limits{
-		MaxCommits:          200,
+		MaxCommits:          DefaultCommitBudget,
+		Months:              DefaultMonths,
 		MaxPeople:           10,
 		MaxCommitsPerPerson: 5,
 		MaxFilesPerPerson:   10,
@@ -63,6 +85,9 @@ func (l Limits) withDefaults() Limits {
 	d := DefaultLimits()
 	if l.MaxCommits == 0 {
 		l.MaxCommits = d.MaxCommits
+	}
+	if l.Months == 0 {
+		l.Months = d.Months
 	}
 	if l.MaxPeople == 0 {
 		l.MaxPeople = d.MaxPeople
@@ -88,6 +113,7 @@ func (l Limits) Validate() error {
 		}
 	}
 	check("MaxCommits", l.MaxCommits)
+	check("Months", l.Months)
 	check("MaxPeople", l.MaxPeople)
 	check("MaxCommitsPerPerson", l.MaxCommitsPerPerson)
 	check("MaxFilesPerPerson", l.MaxFilesPerPerson)
@@ -254,6 +280,24 @@ type Window struct {
 	// history exists upstream that was never fetched. Never set together with
 	// Exhausted.
 	Shallow bool `json:"shallow"`
+
+	// Months is the time window asked for and SinceUnix where it starts:
+	// Months before the newest commit read. Commits older than that were read
+	// past and left out of every figure.
+	Months    int   `json:"months,omitempty"`
+	SinceUnix int64 `json:"since_unix,omitempty"`
+
+	// PeriodCovered is true when the whole time window was read: the walk
+	// reached a commit older than SinceUnix, or the beginning of history. False
+	// when the commit budget (or the time budget, see Partial) ran out first,
+	// so OldestUnix is later than SinceUnix and the window is shorter than
+	// asked.
+	PeriodCovered bool `json:"period_covered"`
+
+	// Partial is true when the walk stopped at its time budget before reading
+	// Requested commits: CommitsRead is what was read in time, and the rest of
+	// the window exists. Never set together with Exhausted.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // Untouched is the part of the blast radius no commit in the window touched.
@@ -325,7 +369,7 @@ func (a *Analyzer) Analyze(ctx context.Context, rep impact.Report) (Report, erro
 		return Report{}, fmt.Errorf("ownership: read the last %d commit(s) of history: %w", a.limits.MaxCommits, err)
 	}
 	commits = normalizeCommits(commits)
-	out.Window = windowOf(commits, a.limits.MaxCommits)
+	commits, out.Window = windowOf(commits, a.limits.MaxCommits, a.limits.Months)
 
 	if err := ctx.Err(); err != nil {
 		return Report{}, fmt.Errorf("ownership: analyze %s: %w", rep.Target.FQN, err)
@@ -423,23 +467,50 @@ func normalizeCommits(in []Commit) []Commit {
 	return out
 }
 
-func windowOf(commits []Commit, requested int) Window {
-	w := Window{Requested: requested, CommitsRead: len(commits)}
+// windowOf states the history the report saw, and returns the commits inside
+// its time window (newest first, as normalizeCommits orders them).
+func windowOf(commits []Commit, requested, months int) ([]Commit, Window) {
+	w := Window{Requested: requested, CommitsRead: len(commits), Months: months}
+	read := len(commits)
+	if months > 0 && read > 0 {
+		// commits are newest first (normalizeCommits). Measured from the newest
+		// commit, not the clock, so the same history gives the same window.
+		w.SinceUnix = time.Unix(commits[0].When, 0).UTC().AddDate(0, -months, 0).Unix()
+		keep := read
+		for keep > 0 && commits[keep-1].When < w.SinceUnix {
+			keep--
+		}
+		if keep < read {
+			// Read past the start of the window: the whole period is here.
+			w.PeriodCovered = true
+			commits = commits[:keep]
+			w.CommitsRead = keep
+		}
+	}
 	for i := range commits {
 		if commits[i].ShallowBoundary {
 			w.Shallow = true
-			break
+		}
+		if commits[i].Truncated {
+			w.Partial = true
 		}
 	}
 	// Fewer commits than asked for must not be read as "the whole history". In
 	// a shallow clone it is the clone depth, and saying "nobody is missing"
-	// there is exactly wrong: everybody older than the depth is.
-	w.Exhausted = len(commits) < requested && !w.Shallow
+	// there is exactly wrong: everybody older than the depth is. A walk cut by
+	// its time budget is the same mistake for a different reason.
+	// Read past the window's start, the history before it was left out on
+	// purpose: that is a covered period, not the whole history.
+	cut := w.PeriodCovered
+	w.Exhausted = read < requested && !w.Shallow && !w.Partial && !cut
+	if w.Exhausted && months > 0 {
+		w.PeriodCovered = true
+	}
 	if len(commits) > 0 {
 		w.NewestUnix = commits[0].When
 		w.OldestUnix = commits[len(commits)-1].When
 	}
-	return w
+	return commits, w
 }
 
 // tally accumulates one identity's touches while the commits are walked.
@@ -663,15 +734,32 @@ func (r Report) caveats() []string {
 				"commit changed is unknown too, since its parent is missing. "+
 				"`git fetch --unshallow` brings in the rest.",
 			plural(r.Window.CommitsRead, "commit", "commits")))
+	case r.Window.Partial:
+		out = append(out, fmt.Sprintf(
+			"Partial: %d of %d commits were read before the history time budget ran out. Anyone whose "+
+				"work on this code is older than that is absent from this report. Ask again to read further: "+
+				"the walk continues where it stopped.",
+			r.Window.CommitsRead, r.Window.Requested))
+	case r.Window.PeriodCovered && !r.Window.Exhausted:
+		out = append(out, fmt.Sprintf(
+			"The last %s of history were read (%s from HEAD), so nobody who changed this code in that "+
+				"period is missing. Work older than that is not counted, and absent reads exactly like never "+
+				"having touched it.",
+			plural(r.Window.Months, "month", "months"), plural(r.Window.CommitsRead, "commit", "commits")))
 	case r.Window.Exhausted:
 		out = append(out, fmt.Sprintf(
 			"The whole history was read (%s from HEAD), so nobody is missing because of the window.",
 			plural(r.Window.CommitsRead, "commit", "commits")))
 	default:
+		budget := ""
+		if r.Window.Months > 0 {
+			budget = fmt.Sprintf(", the commit budget, which ran out before the %s window did",
+				plural(r.Window.Months, "month", "months"))
+		}
 		out = append(out, fmt.Sprintf(
-			"Only the newest %s from HEAD were read. Anyone whose work on this code is older than "+
+			"Only the newest %s from HEAD were read%s. Anyone whose work on this code is older than "+
 				"that is absent from this report, and absent reads exactly like never having touched it.",
-			plural(r.Window.CommitsRead, "commit", "commits")))
+			plural(r.Window.CommitsRead, "commit", "commits"), budget))
 	}
 
 	out = append(out, fmt.Sprintf(

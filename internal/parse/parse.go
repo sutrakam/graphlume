@@ -124,7 +124,7 @@ type Reference struct {
 // bare name match.
 type Import struct {
 	// Path is the module/package as written, e.g. "com.pay.repository" or
-	// "./notification-service".
+	// "./messaging-service".
 	Path string
 
 	// Alias is the local binding, when the language supports renaming.

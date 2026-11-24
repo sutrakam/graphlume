@@ -155,9 +155,19 @@ type Response struct {
 	// that take `limit` and `offset`. Absent on tools that do not page.
 	Page *Page `json:"page,omitempty"`
 
+	// History is the stretch of git history an answer drawn from commits was
+	// measured over (busfactor, owners), so a reader can show the window
+	// beside the figures without parsing prose. Absent on other tools.
+	History *HistoryWindow `json:"history_window,omitempty"`
+
 	// itemCap overrides Limits.MaxItems for a tool with a `limit` of its own
 	// and no total to page against (search). Zero means no override.
 	itemCap int
+
+	// Languages is the coverage tool's per-language table in numbers: the same
+	// rows as Items, with how many of each language's files a compiler read.
+	// Absent on every other tool. See LanguageCoverage.
+	Languages []LanguageCoverage `json:"languages,omitempty"`
 
 	// Outcome names a result that is not the answer to the question asked, so
 	// a client can branch on it without reading prose. The one value today is
@@ -341,6 +351,10 @@ type Item struct {
 	// relevance justification. Spec requires explainability.
 	Why string `json:"why,omitempty"`
 
+	// Relevance is the context pack's composite score for the item, set by
+	// context only. Comparable within one pack, never across tasks.
+	Relevance float64 `json:"relevance,omitempty"`
+
 	// Excerpt is bounded repository content. Untrusted.
 	Excerpt string `json:"excerpt,omitempty"`
 
@@ -509,6 +523,17 @@ func (r *Response) Bound(l Limits) {
 		// older binary, or may be restored from a backup. This is the last
 		// point before content leaves the machine, and a leaked credential is
 		// not a defect you fix in the next release.
+		//
+		// An environment, key or credential file is never excerpted at all,
+		// whatever its suffix: .env.example included, since a template with a
+		// real value pasted in is the leak pattern matching cannot be trusted
+		// to catch line by line.
+		if r.Items[i].Excerpt != "" && security.IsSecretBearingPath(r.Items[i].Path) &&
+			!strings.HasPrefix(r.Items[i].Excerpt, "[REDACTED:"+string(security.CategorySensitiveFile)+"]") {
+			r.Items[i].Excerpt = ""
+			r.Notes = appendOnce(r.Notes,
+				"Environment, key and credential files are never excerpted; only their location is shown.")
+		}
 		if red, findings := security.Redact(r.Items[i].Excerpt); len(findings) > 0 {
 			r.Items[i].Excerpt = red
 			r.Notes = appendOnce(r.Notes,

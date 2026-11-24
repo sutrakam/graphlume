@@ -563,3 +563,59 @@ func TestAShallowCloneIsNotAnExhaustedWindow(t *testing.T) {
 		t.Errorf("the clone depth is not stated: %q", rep.Caveats)
 	}
 }
+
+// A walk cut by its time budget returns fewer commits than it asked for, the
+// same shape as a whole history. It must say partial, never "nobody is missing".
+func TestAWalkCutByItsBudgetIsPartialNotExhausted(t *testing.T) {
+	t.Parallel()
+	h := history()
+	h.commits[len(h.commits)-1].Truncated = true
+
+	rep := analyze(t, h, blastRadius())
+	if !rep.Window.Partial || rep.Window.Exhausted {
+		t.Fatalf("window = %+v, want partial and not exhausted", rep.Window)
+	}
+	if hasCaveatContaining(rep, "nobody is missing because of the window") {
+		t.Error("a partial walk was described as the whole history")
+	}
+	if !hasCaveatContaining(rep, "Partial:") {
+		t.Errorf("the partial walk is not stated: %q", rep.Caveats)
+	}
+}
+
+// TestTimeWindowLeavesOutOldWork. A fixed commit count on a busy repository is
+// a couple of days and one name everywhere; the window is a period instead,
+// measured from the newest commit, and commits older than it are read past and
+// left out. The report says the whole period was read.
+func TestTimeWindowLeavesOutOldWork(t *testing.T) {
+	t.Parallel()
+	const day = int64(86400)
+	newest := int64(1_700_000_000)
+	h := &fakeHistory{commits: []Commit{
+		{SHA: "n2", AuthorName: "Robin Vega", AuthorEmail: "robin@example.com", When: newest,
+			Paths: []string{"internal/api/handler.go"}},
+		{SHA: "n1", AuthorName: "Sam Okafor", AuthorEmail: "sam@example.com", When: newest - 200*day,
+			Paths: []string{"internal/api/handler.go"}},
+		{SHA: "o1", AuthorName: "Ash Berg", AuthorEmail: "ash@example.com", When: newest - 500*day,
+			Paths: []string{"internal/api/handler.go"}},
+	}}
+	rep := analyze(t, h, blastRadius(), WithLimits(Limits{Months: 12}))
+	if rep.Window.CommitsRead != 2 || !rep.Window.PeriodCovered || rep.Window.Months != 12 {
+		t.Fatalf("window = %+v, want the 2 commits of the last 12 months and the period covered", rep.Window)
+	}
+	if rep.Window.SinceUnix <= newest-366*day || rep.Window.SinceUnix >= newest-364*day {
+		t.Errorf("since = %d, want about a year before the newest commit", rep.Window.SinceUnix)
+	}
+	if rep.PeopleFound != 2 {
+		t.Errorf("people = %d, want the two names inside the window", rep.PeopleFound)
+	}
+	if !hasCaveatContaining(rep, "The last 12 months of history were read") {
+		t.Errorf("the covered period is not stated: %v", rep.Caveats)
+	}
+	if DefaultLimits().Months != DefaultMonths || DefaultMonths != 12 {
+		t.Errorf("default window = %d months, want 12", DefaultLimits().Months)
+	}
+	if _, err := New(h, WithLimits(Limits{Months: -1})); err == nil {
+		t.Error("a negative window was accepted")
+	}
+}

@@ -126,6 +126,53 @@ func cmakeRepo(t *testing.T) string {
 	return dir
 }
 
+func goRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"go.mod":  "module example.com/m\n\ngo 1.22\n\nrequire rsc.io/quote v1.5.2\n",
+		"main.go": "package main\nfunc main() {}\n",
+	})
+	return dir
+}
+
+func TestSetupGoModDownload(t *testing.T) {
+	h := newSetupHarness(t, true, "go")
+	out := h.run(goRepo(t), "\n", false, false)
+	mustContain(t, out, "go mod download", "[Y/n]")
+	if len(h.runner.ran) != 1 || h.runner.ran[0] != "go mod download" {
+		t.Fatalf("ran %v, want [go mod download]", h.runner.ran)
+	}
+}
+
+// In a repository with multiple Go modules, setup asks ONCE and runs download across all of them.
+func TestSetupMultiGoModDownloadBatched(t *testing.T) {
+	h := newSetupHarness(t, true, "go")
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"svc1/go.mod":  "module example.com/svc1\ngo 1.22\nrequire rsc.io/quote v1.5.2\n",
+		"svc1/main.go": "package main\nfunc main() {}\n",
+		"svc2/go.mod":  "module example.com/svc2\ngo 1.22\nrequire rsc.io/quote v1.5.2\n",
+		"svc2/main.go": "package main\nfunc main() {}\n",
+		"svc3/go.mod":  "module example.com/svc3\ngo 1.22\nrequire rsc.io/quote v1.5.2\n",
+		"svc3/main.go": "package main\nfunc main() {}\n",
+	})
+	out := h.run(dir, "\n", false, false)
+	mustContain(t, out, "Run `go mod download` across 3 Go modules", "built-in go/types")
+	// Must run go mod download 3 times (once per module), but asked only ONCE.
+	if len(h.runner.ran) != 3 {
+		t.Fatalf("ran %v, want 3 go mod download executions", h.runner.ran)
+	}
+}
+
+func TestSetupGoModDownloadNonInteractive(t *testing.T) {
+	h := newSetupHarness(t, false, "go")
+	out := h.run(goRepo(t), "", true, false)
+	if len(h.runner.ran) != 1 || h.runner.ran[0] != "go mod download" {
+		t.Fatalf("--yes ran %v, want [go mod download]\n%s", h.runner.ran, out)
+	}
+}
+
 func mustContain(t *testing.T, out string, wants ...string) {
 	t.Helper()
 	for _, w := range wants {
@@ -185,18 +232,18 @@ func TestSetupToolchainDefaultsToNoAndIsRemembered(t *testing.T) {
 }
 
 // Yes to the toolchain runs the Homebrew command, then offers the indexer that
-// depends on it, and puts ~/.dotnet/tools on PATH for this run.
+// depends on it, and provisions it.
 func TestSetupToolchainYesThenDependentIndexer(t *testing.T) {
 	h := newSetupHarness(t, true, "brew")
 	out := h.run(csharpRepo(t), "y\ny\n", false, false)
-	want := []string{"brew install --cask dotnet-sdk", "dotnet tool install --global scip-dotnet"}
+	want := []string{"brew install --cask dotnet-sdk"}
 	if strings.Join(h.runner.ran, "|") != strings.Join(want, "|") {
 		t.Fatalf("ran %v, want %v\n%s", h.runner.ran, want, out)
 	}
-	mustContain(t, out, ".dotnet/tools")
-	if !strings.Contains(os.Getenv("PATH"), filepath.Join(".dotnet", "tools")) {
-		t.Errorf("~/.dotnet/tools was not put on PATH for this run")
+	if len(h.provision) != 1 || h.provision[0] != "scip-dotnet" {
+		t.Errorf("provisioned %v, want [scip-dotnet]", h.provision)
 	}
+	mustContain(t, out, "Installed scip-dotnet 0.2.16")
 }
 
 // Without Homebrew a toolchain is not installed: its official page is printed.
@@ -238,6 +285,17 @@ func TestSetupYesScope(t *testing.T) {
 	mustContain(t, out, "--allow-repo-build")
 	if len(h.runner.ran) != 0 {
 		t.Fatalf("--yes ran %v", h.runner.ran)
+	}
+}
+
+// When interactive=true and yes=true, --yes takes effect without asking or reading stdin.
+func TestSetupInteractiveWithYesFlagDoesNotPrompt(t *testing.T) {
+	h := newSetupHarness(t, true)
+	// Empty input string: if it prompted, it would read EOF and fail/not install.
+	out := h.run(pythonRepo(t), "", true, false)
+	mustContain(t, out, "Installed scip-python")
+	if len(h.provision) != 1 || h.provision[0] != "scip-python" {
+		t.Fatalf("provisioned %v, want scip-python", h.provision)
 	}
 }
 

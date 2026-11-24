@@ -253,6 +253,14 @@ type Options struct {
 	// reads stored text, and a caller probing many symbols does not pay for it
 	// once per symbol.
 	CheckValueUse bool
+
+	// CoverageOnly answers only whether tests exist: Tests and Truncated are
+	// filled, and the evidence a reader of one symbol's report wants beside
+	// them (its error paths, and how the index bound references to it) is not
+	// gathered. A whole-repository audit probes hundreds of symbols and reads
+	// nothing else; the binding query alone was 0.8 s of one on a
+	// 26,000-file repository. Binding, Undetermined and ErrorPaths are zero.
+	CoverageOnly bool
 }
 
 // ProbeOptions bounds a discovery run that only needs to know WHETHER tests
@@ -401,9 +409,13 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 		addColocationHits(acc, idx, tgt)
 	}
 
-	errPaths, err := findErrorPaths(ctx, deps, idx, tgt)
-	if err != nil {
-		return TestReport{}, err
+	var errPaths []ErrorPath
+	if !opts.CoverageOnly {
+		var err error
+		errPaths, err = findErrorPaths(ctx, deps, idx, tgt)
+		if err != nil {
+			return TestReport{}, err
+		}
 	}
 
 	stats, err := deps.ResolutionStats(ctx, runID)
@@ -428,6 +440,9 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 		if t.Strongest == SignalGraph {
 			rep.ProvenByGraph++
 		}
+	}
+	if opts.CoverageOnly {
+		return rep, nil
 	}
 	rep.Binding, err = deps.TargetBinding(ctx, runID, tgt)
 	if err != nil {

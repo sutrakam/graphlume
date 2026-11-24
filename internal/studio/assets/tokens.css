@@ -1,0 +1,69 @@
+/* GraphLume Studio design tokens.
+   Ported from docs/design/studio-mock/studio.css. Every colour, radius, font size and shadow
+   used anywhere in Studio is a custom property defined here. Spacing is 0, 4, 8, 12, 16, 24
+   or 32 px and nothing else (a 1 px border excepted). */
+:root {
+  /* Surfaces and text */
+  --bg: #F4F3EF; --surface: #FFFFFF; --sunk: #ECEBE6;
+  --line: #E1DFD8; --line-2: #CFCCC3; --line-3: #8D92A0;
+  --ink: #14161B; --ink-2: #444A57; --ink-3: #5E6472;
+  --white: #FFFFFF;
+  --hover: #FAF9F6; --paper-tint: #FBFAF7; --dot-grid: #D7D4CA;
+
+  /* Dark rail */
+  --rail: #101218; --rail-2: #1A1D26; --rail-3: #252B3B; --rail-line: #262A35;
+  --rail-ink: #E8E9EE; --rail-ink-2: #A3A9B8; --rail-ink-3: #8A91A3;
+  --rail-line-hover: #3A4152; --rail-chip: #2C3243; --rail-chip-ink: #C9CEDA;
+  --rail-crit-bg: #5A1F1B; --rail-crit-ink: #FFB4AB; --rail-icon-bg: #232A3D;
+  --logo-1: #4C66FF; --logo-2: #2A43C9;
+
+  /* Action */
+  --acc: #3452F0; --acc-2: #2A43C9; --acc-bg: #E9EDFF; --acc-lume: #8CA0FF;
+
+  /* Certainty grades: each has colour, background, shape and word */
+  --ex: #0A7355; --ex-bg: #DDF3EA;
+  --hi: #2F4FD6; --hi-bg: #E6EBFF;
+  --me: #955500; --me-bg: #FFEFD0;
+  --lo: #5C6270; --lo-bg: #E9E8E4;
+
+  /* Status */
+  --crit: #B42318; --crit-bg: #FDE7E4; --ok: #0A7355;
+  --new: #6B2C8C; --new-bg: #F3E4FA;
+  --dot-ok: #12A37A; --dot-warn: #D9890B; --dot-crit: #D43B2E;
+
+  /* Banner ink and border pairs */
+  --warn-ink: #5C3500; --warn-line: #F2D9A6;
+  --info-ink: #1E2E8A; --info-line: #C9D3FF;
+  --crit-ink: #7A1810; --crit-line: #F3C2BD; --crit-line-btn: #F0C4BF;
+  --ok-ink: #064B38; --ok-line: #B6E3D1;
+  --new-ink: #4A1D63; --new-line: #D9B8EA; --new-dash: #B98AD0; --part-dash: #E0B96B;
+
+  /* Avatars and kinds */
+  --av-a: #4F5FD6; --av-b: #0A7355; --av-c: #9A4A00; --av-d: #7A3E9D; --av-e: #3A6EA5;
+  --kind-d-bg: #E4EEF8; --kind-d-ink: #1F5C99;
+
+  /* Code */
+  --code-bg: #0F1219; --code-ink: #D7DAE3; --code-ln: #8089A0;
+  --code-hl: rgba(124, 147, 255, .16); --code-add: rgba(18, 163, 122, .2); --code-del: rgba(212, 59, 46, .22);
+  --code-kw: #9FB4FF; --code-fx: #7FD6B0; --code-str: #F0C27A; --code-cm: #8A93AA; --code-ty: #E6A6D8;
+
+  /* Skeleton, scrim, shadows */
+  --sk-1: #E8E6DF; --sk-2: #F3F1EC;
+  --scrim: rgba(16, 18, 24, .5);
+  --sh-seg: 0 1px 2px rgba(16, 18, 24, .12), 0 0 0 1px var(--line);
+  --sh-float: 0 4px 16px rgba(16, 18, 24, .10);
+  --sh-dialog: 0 24px 60px rgba(16, 18, 24, .35);
+  --sh-focus: 0 0 0 3px var(--acc-bg);
+
+  /* Spacing scale */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+
+  /* Radii */
+  --rad-3: 3px; --rad-xs: 4px; --rad-5: 5px; --rad-sm: 6px; --rad-md: 8px; --rad-lg: 10px; --rad-chip: 11px; --rad-pill: 14px; --rad-9: 9px; --rad-full: 50%;
+
+  /* Type */
+  --font: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  --fs-10: 10px; --fs-11: 11px; --fs-12: 12px; --fs-13: 13px; --fs-14: 14px; --fs-15: 15px; --fs-17: 17px; --fs-18: 18px; --fs-22: 22px; --fs-24: 24px; --fs-28: 28px;
+  --lh-16: 16px; --lh-18: 18px; --lh-20: 20px; --lh-24: 24px; --lh-28: 28px; --lh-32: 32px;
+}

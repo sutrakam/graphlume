@@ -115,12 +115,12 @@ func TestRustNeedsCargoTheBuildOptInAndASinglePackage(t *testing.T) {
 		t.Errorf("without cargo: %q", p.Steps[0].Reason)
 	}
 	p = plan(single, Options{Runner: newFakeRunner("rust-analyzer", "cargo")})
-	if !p.Steps[0].Blocked || !strings.Contains(p.Steps[0].Reason, "executes code the repository chooses; re-run with --allow-repo-build") {
+	if p.Steps[0].Blocked || len(p.Steps[0].Notes) == 0 || !strings.Contains(p.Steps[0].Notes[0], "build scripts and procedural macros are not run") {
 		t.Errorf("without the opt-in: %+v", p.Steps[0])
 	}
 	r := newFakeRunner("rust-analyzer", "cargo")
 	p = plan(single, Options{Runner: r, AllowRepoBuild: true})
-	if p.Steps[0].Blocked || p.Steps[0].Indexer != SCIPRustAnalyzer {
+	if p.Steps[0].Blocked || p.Steps[0].Indexer != SCIPRustAnalyzer || len(p.Steps[0].Notes) != 0 {
 		t.Errorf("with the opt-in: %+v", p.Steps[0])
 	}
 	// The argv, from the executor, without running anything real.
@@ -160,8 +160,11 @@ func TestRustNeedsCargoTheBuildOptInAndASinglePackage(t *testing.T) {
 	for _, s := range p.Steps {
 		dirs = append(dirs, s.Project.Dir)
 	}
-	if len(p.Steps) != 1 || !p.Steps[0].Blocked || !strings.Contains(p.Steps[0].Reason, "Cargo workspace") {
-		t.Errorf("a workspace: steps in %v = %+v, want its root alone, blocked", dirs, p.Steps)
+	if len(p.Steps) != 2 || p.Steps[0].Project.Dir != "." || p.Steps[0].Blocked || p.Steps[1].Project.Dir != "solo" {
+		t.Errorf("a workspace: steps in %v = %+v, want . and solo", dirs, p.Steps)
+	}
+	if len(p.Steps[0].Notes) == 0 || !strings.Contains(p.Steps[0].Notes[0], "Cargo workspace: one run reads the root and its 2 member crates") {
+		t.Errorf("workspace step notes = %v", p.Steps[0].Notes)
 	}
 }
 
@@ -194,6 +197,51 @@ func TestUserInstalledIndexersAreNotInThePinTable(t *testing.T) {
 	}
 	if _, ok := PinFor(LangCSharp); !ok {
 		t.Error("no entry for C#")
+	}
+	if _, ok := PinFor(LangRuby); !ok {
+		t.Error("no entry for Ruby")
+	}
+}
+
+func TestRubyExecutionAndMoveIndex(t *testing.T) {
+	t.Parallel()
+	outDir := t.TempDir()
+	root := writeRepo(t, map[string]string{
+		"Gemfile": "source 'https://rubygems.org'\n",
+		"app.rb":  "def hello; puts 'hi'; end\n",
+	})
+	binPath := filepath.Join(outDir, "scip-ruby")
+	r := newFakeRunner(binPath, "scip-ruby")
+	r.handle("scip-ruby", func(c Command) (Result, error) {
+		hasMeta := false
+		for i, a := range c.Args {
+			if a == "--gem-metadata" && i+1 < len(c.Args) {
+				hasMeta = true
+				break
+			}
+		}
+		if !hasMeta {
+			return Result{ExitCode: 1, Stderr: []byte("missing --gem-metadata")}, nil
+		}
+		if err := os.WriteFile(filepath.Join(c.Dir, "index.scip"), minimalSCIPIndex, 0o600); err != nil {
+			return Result{ExitCode: 1}, err
+		}
+		return Result{ExitCode: 0}, nil
+	})
+
+	ex := &Executor{Runner: r, RunnerKind: RunnerNative}
+
+	p := Project{Language: LangRuby, Dir: "."}
+	inst := Installed{Indexer: SCIPRuby, Path: binPath, Version: "0.5.1"}
+	res, err := ex.Run(context.Background(), inst, p, root, outDir)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Bytes == 0 {
+		t.Errorf("res.Bytes = 0")
+	}
+	if _, err := os.Stat(res.IndexPath); err != nil {
+		t.Errorf("expected index at %s: %v", res.IndexPath, err)
 	}
 }
 

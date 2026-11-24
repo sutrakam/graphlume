@@ -141,6 +141,7 @@ func callsForEveryTool(target, path string) map[string]map[string]any {
 		"hotspots":        {},
 		"busfactor":       {},
 		"communities":     {},
+		"structure":       {},
 		"graph":           {"query": "SELECT count(*) FROM symbols"},
 		"stats":           {},
 	}

@@ -954,8 +954,16 @@ func (s *Server) findHotspots(ctx context.Context, req *sdk.CallToolRequest, arg
 		IndexRevision: runID,
 		IndexStatus:   status,
 		Summary: fmt.Sprintf("%d file(s) ranked by change frequency x size, from the last %d commit(s) "+
-			"touching %d indexed file(s).", len(rep.Hotspots), rep.CommitsRead, rep.FilesChanged),
+			"touching %d indexed file(s)%s.", len(rep.Hotspots), rep.CommitsRead, rep.FilesChanged,
+			mergesPhrase(rep.MergesSkipped)),
 		Notes: rep.Notes,
+	}
+	if rep.CommitsRead > 0 && len(rep.Hotspots) > 0 {
+		// The window stated so a count can be checked: git lists no paths for
+		// a merge, and the ranking does not count one.
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"A file's commit count reproduces with `git log -n %d --name-only --format= HEAD`: "+
+				"the commits in the window that touched it, merges not counted.", rep.CommitsRead))
 	}
 	for _, h := range rep.Hotspots {
 		// Name is the base name and Path the whole path: the two are bounded
@@ -983,6 +991,14 @@ func (s *Server) findHotspots(ctx context.Context, req *sdk.CallToolRequest, arg
 				"when you change the hotspot.")
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// mergesPhrase is the parenthesis that says how many merges a window held.
+func mergesPhrase(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; %d of them are merges and are not counted", n)
 }
 
 // hotspotWhy is the one-line account of a hotspot's rank.

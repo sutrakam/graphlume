@@ -64,6 +64,19 @@ func (a *Assembler) Assemble(ctx context.Context, reg Registry, g Graph, runID i
 	return assemble(ctx, a.cache, reg, g, runID, req)
 }
 
+// Warm builds the catalogue for runID ahead of the first request, so the
+// first context pack a person asks for is answered at warm speed. It is the
+// load every Assemble would do on a cold cache, done early; an error is
+// returned for the caller to log and otherwise ignore, since the first real
+// request will simply load it again.
+func (a *Assembler) Warm(ctx context.Context, reg Registry, runID int64) error {
+	if a == nil || a.cache == nil || reg == nil {
+		return nil
+	}
+	_, err := a.cache.get(ctx, reg, runID)
+	return err
+}
+
 func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph, runID int64, req Request) (Pack, error) {
 	if strings.TrimSpace(req.Task) == "" {
 		return Pack{}, ErrEmptyTask
@@ -662,8 +675,18 @@ func (b *builder) sortedUnits() []int64 {
 // choose applies admission, ranking, the marginal-value cut and the budget.
 func (b *builder) choose(ctx context.Context) ([]Item, []Exclusion, []string) {
 	var admitted, rejected []*candidate
+	secretFiles := map[string]bool{}
 	for _, id := range b.sortedUnits() {
 		c := b.units[id]
+		// Environment, key and credential files are never offered, however
+		// well they match: their names alone (DB_PASSWORD, the path of a
+		// key) are what an agent should not be handed, and a template copy
+		// of a real file is common enough that "only an example" is no
+		// defence. They are counted, never named.
+		if security.IsSecretBearingPath(c.path) {
+			secretFiles[c.path] = true
+			continue
+		}
 		c.via = admit(c, b.tuning.Thresholds)
 		if c.via == admitNone || c.score <= 0 {
 			rejected = append(rejected, c)
@@ -675,6 +698,11 @@ func (b *builder) choose(ctx context.Context) ([]Item, []Exclusion, []string) {
 
 	var notes []string
 	var excluded []Exclusion
+	if n := len(secretFiles); n > 0 {
+		notes = append(notes, fmt.Sprintf(
+			"%s left out: environment, key and credential files are never part of a context pack.",
+			plural(n, "matching secret-bearing file")))
+	}
 
 	// Marginal-value cut, applied before the budget. Stopping because the next
 	// item adds nothing is a better answer than stopping because a counter

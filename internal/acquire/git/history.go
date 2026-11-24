@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -51,6 +52,13 @@ type Commit struct {
 	// first commit, and nothing drawn from it may be described as the whole
 	// history. See ReachedShallowBoundary.
 	ShallowBoundary bool `json:"shallow_boundary,omitempty"`
+
+	// Merge marks a commit with more than one parent. Its Paths are the diff
+	// against the first parent, so they repeat the changes of the commits the
+	// merge brought in, which the walk also returns. A count of how often a
+	// file changed must skip merges, as `git log --name-only` does, or each
+	// merged change is counted twice.
+	Merge bool `json:"merge,omitempty"`
 }
 
 // ReachedShallowBoundary reports whether a walk ran into a shallow clone's
@@ -92,21 +100,14 @@ type FileRevision struct {
 // 10.4 s, for the reason objectview.go documents. Use RecentCommitsMeta
 // when only recency and authorship are needed, and persist the paths rather
 // than recomputing them for the same commits.
+//
+// Those figures hold for a repository with a handful of packfiles. On one with
+// a hundred or more (a large, never-repacked monorepo) go-git took
+// 19 s for 50 commits and 46 s for 200, while `git log --name-only` read 500 in
+// under 2 s; so the walk uses the git binary whenever one is on PATH (see
+// walkViaBinary). The result is also remembered per HEAD on this Repo, so a
+// server answering several questions about one revision walks once.
 func (r *Repo) RecentCommits(ctx context.Context, limit int) ([]Commit, error) {
-	return r.recentCommits(ctx, limit, true)
-}
-
-// RecentCommitsMeta is RecentCommits without the per-commit tree diff. Paths is
-// nil on every returned Commit.
-func (r *Repo) RecentCommitsMeta(ctx context.Context, limit int) ([]Commit, error) {
-	return r.recentCommits(ctx, limit, false)
-}
-
-// MaxRecentCommits is the safety ceiling on a commit walk so unbounded caller
-// arguments cannot exhaust memory or pin the CPU for minutes.
-const MaxRecentCommits = 5000
-
-func (r *Repo) recentCommits(ctx context.Context, limit int, withPaths bool) (out []Commit, err error) {
 	if !r.isRepo {
 		return nil, ErrNotRepository
 	}
@@ -116,41 +117,132 @@ func (r *Repo) recentCommits(ctx context.Context, limit int, withPaths bool) (ou
 	if limit > MaxRecentCommits {
 		limit = MaxRecentCommits
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	out, _, err := r.RecentCommitsWithin(ctx, limit, WalkOptions{})
+	return out, err
+}
+
+// RecentCommitsMeta is RecentCommits without the per-commit tree diff. Paths is
+// nil on every returned Commit.
+func (r *Repo) RecentCommitsMeta(ctx context.Context, limit int) ([]Commit, error) {
+	out, _, err := r.recentCommits(ctx, limit, false, WalkOptions{})
+	return out, err
+}
+
+// WalkOptions bounds and positions a commit walk with paths. The zero value is
+// RecentCommits: from HEAD, without a time budget.
+type WalkOptions struct {
+	// Skip passes over this many commits, newest first, before collecting any.
+	// The order is the walk's own, so Skip=len(previous) continues a walk that
+	// an earlier call stopped short, without diffing its commits again.
+	Skip int
+
+	// Budget is the wall-clock time the walk may spend. When it runs out the
+	// commits read so far are returned with complete=false, rather than the
+	// caller's deadline expiring with nothing to show for it. Zero means no
+	// budget beyond the context.
+	Budget time.Duration
+}
+
+// RecentCommitsWithin is RecentCommits under WalkOptions. complete is false
+// only when the budget ran out before limit commits were read and before the
+// history ended: the commits returned are then the newest part of the window,
+// in order, and a later call with Skip=len(commits) reads the rest.
+//
+// A walk from HEAD (Skip zero) is answered from, and when complete kept in,
+// the Repo's per-HEAD memo; see walkMemo.
+func (r *Repo) RecentCommitsWithin(ctx context.Context, limit int, opts WalkOptions) (commits []Commit, complete bool, err error) {
+	if !r.isRepo {
+		return nil, false, ErrNotRepository
 	}
-	if r.historyViaBinary() {
-		return r.recentCommitsCLI(ctx, limit, withPaths) // see gitcli.go
+	if limit <= 0 {
+		return nil, false, ErrUnboundedWalk
+	}
+	limit = min(limit, MaxRecentCommits)
+	var head string
+	if opts.Skip <= 0 {
+		head, _ = r.HeadSHA(ctx)
+		if cs, ok := r.walks.get(head, limit); ok {
+			return cs, true, nil
+		}
+	}
+	commits, complete, err = r.recentCommits(ctx, limit, true, opts)
+	if err == nil && complete && opts.Skip <= 0 {
+		r.walks.put(head, limit, commits)
+	}
+	return commits, complete, err
+}
+
+// MaxRecentCommits is the safety ceiling on a commit walk so unbounded caller
+// arguments cannot exhaust memory or pin the CPU for minutes.
+const MaxRecentCommits = 5000
+
+func (r *Repo) recentCommits(ctx context.Context, limit int, withPaths bool, opts WalkOptions) (out []Commit, complete bool, err error) {
+	if !r.isRepo {
+		return nil, false, ErrNotRepository
+	}
+	if limit <= 0 {
+		return nil, false, ErrUnboundedWalk
+	}
+	if limit > MaxRecentCommits {
+		limit = MaxRecentCommits
+	}
+	if opts.Skip < 0 {
+		opts.Skip = 0
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	var deadline time.Time
+	if opts.Budget > 0 {
+		deadline = time.Now().Add(opts.Budget)
+	}
+	if r.walkViaBinary() {
+		return r.recentCommitsCLI(ctx, limit, withPaths, opts.Skip, deadline) // see gitcli.go
 	}
 
 	// The whole walk reads from one pooled view, so the packfile is opened once
 	// rather than once per object. See objectview.go for the measurement.
 	view, err := r.objectView()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() {
 		if cerr := view.close(); cerr != nil && err == nil {
-			out, err = nil, cerr
+			out, complete, err = nil, false, cerr
 		}
 	}()
 
 	iter, cut, err := view.walk()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if iter == nil {
-		return nil, nil // no commits yet
+		return nil, true, nil // no commits yet
 	}
 	defer iter.Close()
 
-	out = make([]Commit, 0, limit)
+	// Skipped commits cost a commit read each and no tree diff.
+	for skipped := 0; skipped < opts.Skip; skipped++ {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		if _, err := iter.Next(); errors.Is(err, io.EOF) {
+			return nil, true, nil
+		} else if err != nil {
+			return nil, false, fmt.Errorf("git: walk commits: %w", err)
+		}
+	}
+
+	out = make([]Commit, 0, min(limit, 1024))
 	for len(out) < limit {
 		// Checked every iteration rather than only at entry: this loop is the
 		// unbounded-work hot spot, and a cancelled index run must stop here
 		// rather than after `limit` more tree diffs.
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, false, err
+		}
+		if !deadline.IsZero() && len(out) > 0 && time.Now().After(deadline) {
+			return out, false, nil
 		}
 
 		c, err := iter.Next()
@@ -158,7 +250,7 @@ func (r *Repo) recentCommits(ctx context.Context, limit int, withPaths bool) (ou
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("git: walk commits: %w", err)
+			return nil, false, fmt.Errorf("git: walk commits: %w", err)
 		}
 
 		commit := Commit{
@@ -169,20 +261,21 @@ func (r *Repo) recentCommits(ctx context.Context, limit int, withPaths bool) (ou
 			Subject:         subject(c.Message),
 			Constraints:     extractAntiRegressionConstraints(c.Message),
 			ShallowBoundary: cut.boundary(c),
+			Merge:           c.NumParents() > 1,
 		}
 		// A boundary commit whose first parent is missing has nothing to be
 		// diffed against; see Commit.Paths.
 		if withPaths && !cut.firstParentMissing(c) {
 			paths, perr := r.commitPaths(ctx, c)
 			if perr != nil {
-				return nil, perr
+				return nil, false, perr
 			}
 			commit.Paths = paths
 		}
 		out = append(out, commit)
 	}
 
-	return out, nil
+	return out, true, nil
 }
 
 // commitPaths lists the paths a commit touched, relative to its first parent.

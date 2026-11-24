@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
@@ -70,6 +71,20 @@ type Rooter interface {
 type HistorySource interface {
 	RecentCommits(ctx context.Context, limit int) ([]git.Commit, error)
 }
+
+// budgetedHistory is a HistorySource that can stop a walk at a time budget.
+// *git.Repo is one; a source that is not is walked without a budget.
+type budgetedHistory interface {
+	RecentCommitsWithin(ctx context.Context, limit int, opts git.WalkOptions) ([]git.Commit, bool, error)
+}
+
+// coChangeWindow and coChangeBudget bound the co-change read. Companions are
+// a hint beside the blast radius, so a slow history yields fewer of them
+// (CoChangePartial) rather than holding the whole answer past its deadline.
+const (
+	coChangeWindow = 200
+	coChangeBudget = 5 * time.Second
+)
 
 // Compile-time proof the production types satisfy the ports without adapters.
 var (
@@ -177,6 +192,11 @@ type DiffReport struct {
 	// CoChangedFiles lists companion files historically committed together with
 	// the changed files, capturing temporal coupling invisible to static ASTs.
 	CoChangedFiles []CoChangedFile `json:"co_changed_files,omitempty"`
+
+	// CoChangePartial says the history behind CoChangedFiles was cut by its
+	// time budget: CoChangeCommitsRead of the 200 commits it reads were read.
+	CoChangePartial     bool `json:"co_change_partial,omitempty"`
+	CoChangeCommitsRead int  `json:"co_change_commits_read,omitempty"`
 
 	// UnindexedFiles are changed paths the committed run holds no symbols for:
 	// non-code files, files added since the index was built, files whose parse
@@ -288,6 +308,20 @@ func AnalyzeDiff(ctx context.Context, deps capability.Deps, runID int64, req Dif
 		maxSeeds = DefaultMaxSeeds
 	}
 
+	// The co-change history does not depend on the diff, so it is read while
+	// the diff and the revision check run. Cancelled on any early return.
+	var coChange <-chan coChangeResult
+	if hs, ok := req.Changes.(HistorySource); ok {
+		hctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		ch := make(chan coChangeResult, 1)
+		go func() {
+			commits, complete := coChangeHistory(hctx, hs)
+			ch <- coChangeResult{commits, complete}
+		}()
+		coChange = ch
+	}
+
 	changes, err := req.Changes.ChangedSince(ctx, req.BaseRev, req.HeadRev)
 	if err != nil {
 		return DiffReport{}, fmt.Errorf("impact: changed files %s..%s: %w", req.BaseRev, req.HeadRev, err)
@@ -327,8 +361,12 @@ func AnalyzeDiff(ctx context.Context, deps capability.Deps, runID int64, req Dif
 	provenance = append(provenance, prefixUnknowns...)
 	rep.Unknown = append(rep.Unknown, provenance...)
 
-	if hs, ok := req.Changes.(HistorySource); ok && len(rep.ChangedFiles) > 0 {
-		rep.CoChangedFiles = computeCoChangedFiles(ctx, hs, rep.ChangedFiles)
+	if coChange != nil && len(rep.ChangedFiles) > 0 {
+		h := <-coChange
+		rep.CoChangedFiles = computeCoChangedFiles(h.commits, rep.ChangedFiles)
+		if !h.complete {
+			rep.CoChangePartial, rep.CoChangeCommitsRead = true, len(h.commits)
+		}
 	}
 
 	// Loaded before the empty-diff guard, not after, so IndexedSymbols is the
@@ -1086,9 +1124,31 @@ func (t *truncationSet) result() (bool, string) {
 	return true, strings.Join(parts, truncationSep)
 }
 
-func computeCoChangedFiles(ctx context.Context, hs HistorySource, changedFiles []string) []CoChangedFile {
-	commits, err := hs.RecentCommits(ctx, 200)
-	if err != nil || len(commits) == 0 {
+type coChangeResult struct {
+	commits  []git.Commit
+	complete bool
+}
+
+// coChangeHistory reads the co-change window, under coChangeBudget when the
+// source supports one. A failure yields no commits, as it always has: the
+// companions are optional and the rest of the report does not depend on them.
+func coChangeHistory(ctx context.Context, hs HistorySource) ([]git.Commit, bool) {
+	if bh, ok := hs.(budgetedHistory); ok {
+		commits, complete, err := bh.RecentCommitsWithin(ctx, coChangeWindow, git.WalkOptions{Budget: coChangeBudget})
+		if err != nil {
+			return nil, true
+		}
+		return commits, complete
+	}
+	commits, err := hs.RecentCommits(ctx, coChangeWindow)
+	if err != nil {
+		return nil, true
+	}
+	return commits, true
+}
+
+func computeCoChangedFiles(commits []git.Commit, changedFiles []string) []CoChangedFile {
+	if len(commits) == 0 {
 		return nil
 	}
 
