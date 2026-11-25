@@ -11,6 +11,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Jupyter notebooks (`.ipynb`) are indexed as the Python in their code cells, each definition at the line of the notebook that holds it. Markdown, outputs, magics (`%time`, `!pip`, `%%bash` cells) and help requests are left out. scip-python reads the same code, so calls in a notebook are proven `exact`.
 - `graphlume ui --open` opens the portal in the default browser.
 
+### Changed
+- Pinned indexers: scip-go v0.2.10, scip-python 0.6.8 (tarball SHA-256 recorded; SHA-512 and SHA-1 checked against the npm registry), scip-java 0.14.1.
+- Dependencies: go-git v5.19.3, the MCP Go SDK v1.8.0 (transport hardening), OpenTelemetry exporters v1.47.0, x/net v0.63.0, ProtonMail/go-crypto v1.5.2, circl v1.6.5; the release workflow's cosign-installer v4.1.4, pinned by commit. govulncheck reports no vulnerabilities.
+
 ### Fixed
 - `resolve` no longer goes silent while compiler indexers run: a live line (redrawn on a terminal, every 15 seconds in a log) names what is still running and for how long, and each finished run is counted as "k of N done". The import of their results and the final counting show the same way.
 - Go modules whose `go.mod` asks for a newer Go than the installed one are offered a download of that Go, named with its size, instead of a `go mod download` that could only fail.

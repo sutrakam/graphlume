@@ -178,7 +178,7 @@ var pins = []Pin{
 	{
 		Indexer:     SCIPGo,
 		Language:    LangGo,
-		Version:     "v0.2.7",
+		Version:     "v0.2.10",
 		Binary:      "scip-go",
 		VersionArgs: []string{"--version"},
 		Channel:     ChannelGoInstall,
@@ -200,15 +200,15 @@ var pins = []Pin{
 	{
 		Indexer:       SCIPPython,
 		Language:      LangPython,
-		Version:       "0.6.6",
+		Version:       "0.6.8",
 		Binary:        "scip-python",
 		VersionArgs:   []string{"--version"},
 		Channel:       ChannelNPM,
 		NPMPackage:    "@sourcegraph/scip-python",
-		TarballSHA256: "be8e0a1ec180423c60e9f2c2672c208f49a35ab690ac0f8f1259e4223dbd6e42",
+		TarballSHA256: "2fbf424f75d83bcc2815d37e3fba55272a1456f957c60a3fdbeaa93fcb015653",
 		Image:         "node",
 		ImageDigest:   "sha256:e13726ca604184d7a91fcacab1fc09eefd642dc28e79ac34e85540dd93b78cfb",
-		DockerEntry:   []string{"npx", "-y", "@sourcegraph/scip-python@0.6.6"},
+		DockerEntry:   []string{"npx", "-y", "@sourcegraph/scip-python@0.6.8"},
 	},
 	{
 		// scip-dotnet is a .NET tool: a NuGet package that `dotnet tool install`
@@ -368,7 +368,7 @@ func UserInstalled() []Pin { return append([]Pin(nil), userPins...) }
 // Pin provenance, verified. Each digest below was fetched and
 // checked, not copied from documentation:
 //
-//	scip-go          v0.2.7   MODULE PATH MOVED: github.com/sourcegraph/scip-go
+//	scip-go          v0.2.10  MODULE PATH MOVED (v0.2.7 onward): github.com/sourcegraph/scip-go
 //	                          now declares itself as github.com/scip-code/scip-go,
 //	                          so the old path fails with "module declares its
 //	                          path as". Confirmed present in the module proxy's version
@@ -379,7 +379,8 @@ func UserInstalled() []Pin { return append([]Pin(nil), userPins...) }
 //	                          against the registry's own sha512 integrity field,
 //	                          which matched — independent confirmation the
 //	                          artifact was not substituted in transit.
-//	scip-python      0.6.6    same method, same cross-check.
+//	scip-python      0.6.8    same method, same cross-check (2026-11-26: SHA-512
+//	                          and SHA-1 matched the registry's dist fields).
 //	scip-java        0.14.1   release SHA-256 (native) and OCI index digest from
 //	                          registry-1.docker.io (container); see the pin.
 //	                          NOTE: this repository's tags carry NO "v" prefix,

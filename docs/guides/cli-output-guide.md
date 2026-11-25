@@ -464,9 +464,9 @@ java      scip-java  blocked  .
 scip-java: indexing Java runs the repository's own Maven or Gradle build, which executes arbitrary code from the repository; `graphlume init` asks once for this repository, or resolve with --allow-repo-build, or run Java in a docker container (accuracy.indexers.containers)
 
 $ graphlume indexers pins
-scip-go	v0.2.7	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.7	-
+scip-go	v0.2.10	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.10	-
 scip-java	0.14.1	standalone-release	scip-java@0.14.1 (standalone release)	sha256:06be799e2d9914e142ede285bb21c0f077e9ea84b6a835c90893c2fb048eeb53
-scip-python	0.6.6	npm	@sourcegraph/scip-python@0.6.6	be8e0a1ec180423c60e9f2c2672c208f49a35ab690ac0f8f1259e4223dbd6e42
+scip-python	0.6.8	npm	@sourcegraph/scip-python@0.6.8	2fbf424f75d83bcc2815d37e3fba55272a1456f957c60a3fdbeaa93fcb015653
 scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14	92a88678bcc021e7ff2afd0ab2684c1094344796840e582578aa4595020cc3f5
 
 $ graphlume indexers install
