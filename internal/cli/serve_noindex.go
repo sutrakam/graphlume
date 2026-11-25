@@ -317,7 +317,9 @@ func pickWorkspaceRoot(rootURIs []string) string {
 	var firstDir string
 	for _, uri := range rootURIs {
 		dir := parseFileRootURI(uri)
-		if dir == "" || dir == string(filepath.Separator) {
+		if dir == "" || refuseBroadRoot(dir) != nil {
+			// The filesystem root, the home folder or the folder holding
+			// homes: never a project, whatever a client names.
 			continue
 		}
 		info, err := os.Stat(dir)

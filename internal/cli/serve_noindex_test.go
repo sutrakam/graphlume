@@ -207,3 +207,21 @@ func TestServeStartedInHomeSaysSoAndNeverSuggestsIndexingIt(t *testing.T) {
 		}
 	}
 }
+
+// TestWorkspaceRootsNeverPickHome: a client naming the home folder as a
+// workspace must not make it the project.
+func TestWorkspaceRootsNeverPickHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	project := filepath.Join(home, "src", "app")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := pickWorkspaceRoot([]string{"file://" + home}); got != "" {
+		t.Errorf("picked %q for a home-folder root", got)
+	}
+	if got := pickWorkspaceRoot([]string{"file://" + home, "file://" + project}); got != project {
+		t.Errorf("picked %q, want the project %q", got, project)
+	}
+}
