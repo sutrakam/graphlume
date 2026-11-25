@@ -106,3 +106,8 @@ on the build being released.
 | P2 | Linux x86-64 and ARM64 | CI and the release container | CI |
 | P4 | The container image | `init --index`, `status` and `serve` work as the installation guide runs them | Journey (`GRAPHLUME_IMAGE=<image>`) |
 | P3 | Windows | Paths, the PowerShell installer, no shell-only steps | CI (Windows job) |
+
+## After a release is published
+
+- Run `scripts/release/update-manifests.sh <tag>` so the package manifests carry the new checksums.
+- In `docs/getting-started/installation.md`, change the archive names and the `--version` examples to the new tag. `TestInstallationPageMatchesTheToolchainAndRelease` holds that page to the version the manifests point at, so the two move together.

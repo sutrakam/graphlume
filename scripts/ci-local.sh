@@ -72,9 +72,14 @@ pkgs=$(go list ./... | grep -v '/internal/cli$')
 # shellcheck disable=SC2086 # one package path per word
 go test -race -timeout 30m $pkgs
 
-# CI splits internal/cli across three runners; one machine runs it whole.
-current="internal/cli tests (race detector)"; step "$current"
-go test -race -timeout 30m ./internal/cli/
+# CI splits internal/cli across three runners (ci.yml test-cli), each with a
+# 25-minute bound. The same split and bound here, run one after another, so a
+# shard that would time out on a runner times out here first.
+for shard in 1 2 3; do
+  current="internal/cli tests, shard $shard of 3 (race detector)"; step "$current"
+  tests=$(go test -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$shard" 'NR % n == s % n')
+  go test -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
+done
 
 if [ "$QUICK" = 1 ]; then printf '\n\033[32mquick checks passed\033[0m\n'; exit 0; fi
 
