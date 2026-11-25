@@ -23,6 +23,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - A JDK, Maven or Gradle installed off PATH (JAVA_HOME, SDKMAN, Homebrew, an IDE's JDK, Android Studio's) is found and used instead of being offered for download.
 - The index summary prints one symbol count and human-readable durations; data files over the size limit get `index.exclude` advice, and an oversized binary is reported as binary.
 - `init` reports agent guidance in one line.
+- An agent whose GraphLume server starts outside any project (a desktop client in the home folder, with no workspace named) is told so, and never told to build an index there. The guidance GraphLume writes for agents now says to check `graphlume status` before building and never to start a second index; projects set up by an older version get the new guidance on their next `init` or `install`, with text around it untouched.
+- "Another index is running" names the holder's command and how long it has run.
+- `init` and `doctor` warn when the index is on a network file system, where SQLite's write-ahead log can corrupt it.
 
 ## [1.0.0] - 2026-11-25
 

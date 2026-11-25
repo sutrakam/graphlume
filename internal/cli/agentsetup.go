@@ -91,8 +91,11 @@ about code that already exists, prefer it to grep and to opening files.
   proof a symbol is unused; do not delete or narrow one on that evidence.
 - A ` + "`COVERAGE TOO LOW`" + ` or ` + "`COVERAGE UNKNOWN`" + ` note outranks the list beneath it.
   Run ` + "`graphlume resolve`" + ` and ask again rather than reporting that list.
-- "No index has been built" is a missing index, not a broken tool. Run
-  ` + "`graphlume index`" + `, then ` + "`graphlume resolve`" + `, and ask again.
+- "No index" answers name the project folder the server looked in. If that is
+  not this project, the server was started elsewhere: tell the user, do not
+  build an index. Otherwise run ` + "`graphlume status`" + ` there first, build with
+  ` + "`graphlume init --index`" + ` only if it reports no index, and never start a
+  second index while one is running: on a large repository it takes minutes.
 - ` + "`symbol`" + ` matches whole names only; use ` + "`search`" + ` for partial ones.
   Generated, oversized and excluded files are not indexed, so absence from the
   index is not absence from the repository.

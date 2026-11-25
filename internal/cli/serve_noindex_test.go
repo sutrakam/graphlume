@@ -172,3 +172,38 @@ func TestPickWorkspaceRootPrefersIndexedRoot(t *testing.T) {
 		t.Errorf("pickWorkspaceRoot unindexed = %q, want %q", gotUnindexed, unindexed)
 	}
 }
+
+// TestServeStartedInHomeSaysSoAndNeverSuggestsIndexingIt: a desktop client
+// started the server in the home directory and named no workspace; the
+// answer told the agent to build an index there, and the agent rebuilt a
+// project's index for twenty minutes.
+func TestServeStartedInHomeSaysSoAndNeverSuggestsIndexingIt(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	g := testGlobal(t, home)
+	ctx := context.Background()
+	srv, stop, err := openPendingAgentServer(ctx, g, agentServerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	inv, err := srv.NewInvoker(ctx, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = inv.Close() }()
+	res, err := inv.Call(ctx, srv.Tools()[0], json.RawMessage(`{}`))
+	if err != nil || res.IsError {
+		t.Fatalf("call: %v %+v", err, res)
+	}
+	if !strings.Contains(res.Text, "started outside any project") || !strings.Contains(res.Text, "--project") {
+		t.Errorf("the answer does not say the server started outside a project:\n%s", res.Text)
+	}
+	for _, bad := range []string{"graphlume init", "graphlume index", "cd "} {
+		if strings.Contains(res.Text, bad) {
+			t.Errorf("the answer suggests %q in the home directory:\n%s", bad, res.Text)
+		}
+	}
+}

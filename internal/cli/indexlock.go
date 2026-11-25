@@ -51,15 +51,19 @@ func lockIndex(ctx stdctx.Context, dbPath string) (func(), error) {
 	lock, err := lockWithin(ctx, lockPath, indexLockWait)
 	if err != nil {
 		if errors.Is(err, fs.ErrLocked) {
-			return nil, fmt.Errorf("another index is running (%s, lock %s); waited %s. "+
-				"Let it finish, or stop it, then run this again",
-				lockHolder(lockPath), lockPath, indexLockWait)
+			return nil, fmt.Errorf("another index is running (%s); waited %s. "+
+				"Let it finish: starting a second one would do the same work again. "+
+				"`graphlume status` shows the index once it is done. Lock: %s",
+				lockHolder(lockPath), indexLockWait, lockPath)
 		}
 		return nil, fmt.Errorf("take the index lock: %w", err)
 	}
 	// Best effort: names this process for whoever has to wait on it via .pid sidecar.
 	pidPath := lockPath + ".pid"
-	_ = os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
+	// pid, then the command, then when it started: what a waiting command
+	// prints, so a person (or an agent) can tell a rebuild from a stray hook.
+	_ = os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())+"\n"+lockCommand()+"\n"+
+		strconv.FormatInt(time.Now().Unix(), 10)+"\n"), 0o600)
 	return func() {
 		_ = os.Remove(pidPath)
 		_ = lock.Unlock()
@@ -76,8 +80,32 @@ func lockHolder(lockPath string) string {
 			return "holder unknown"
 		}
 	}
-	if pid := strings.TrimSpace(string(b)); pid != "" {
-		return "pid " + pid
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	pid := strings.TrimSpace(lines[0])
+	if pid == "" {
+		return "holder unknown"
 	}
-	return "holder unknown"
+	out := "pid " + pid
+	if len(lines) > 1 && strings.TrimSpace(lines[1]) != "" {
+		out += ", " + strings.TrimSpace(lines[1])
+	}
+	if len(lines) > 2 {
+		if started, err := strconv.ParseInt(strings.TrimSpace(lines[2]), 10, 64); err == nil {
+			out += ", running for " + time.Since(time.Unix(started, 0)).Round(time.Second).String()
+		}
+	}
+	return out
+}
+
+// lockCommand is this process's command as a person typed it, bounded.
+func lockCommand() string {
+	args := os.Args
+	if len(args) > 0 {
+		args = append([]string{filepath.Base(args[0])}, args[1:]...)
+	}
+	cmd := strings.Join(args, " ")
+	if len(cmd) > 120 {
+		cmd = cmd[:120] + "…"
+	}
+	return strings.ReplaceAll(cmd, "\n", " ")
 }

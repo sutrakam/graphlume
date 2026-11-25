@@ -171,6 +171,11 @@ func newInitCmd(g *Global) *cobra.Command {
 			if !hasProjectFiles(cfg.RepoRoot) {
 				_, _ = fmt.Fprintf(out, "No source files in %s yet, so the index will be empty. Run graphlume index after you add code.\n", cfg.RepoRoot)
 			}
+			if fsName, network := store.NetworkFileSystem(filepath.Dir(primary)); network {
+				ui.Warn("The index is on a network file system (%s). SQLite's write-ahead log is not safe there: "+
+					"two machines, or a container and its host, using this index can corrupt it. "+
+					"Keep the project on a local disk if you can.", fsName)
+			}
 
 			if withAgents {
 				home, err := os.UserHomeDir()

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -355,6 +356,7 @@ func TestGuidanceIsReportedOnce(t *testing.T) {
 	for lines, want := range map[string]string{
 		"created AGENTS.md with guidance\nappended guidance to CLAUDE.md\n":              "Agent guidance: created AGENTS.md; added to CLAUDE.md",
 		"guidance already present in AGENTS.md\nguidance already present in CLAUDE.md\n": "Agent guidance already in AGENTS.md, CLAUDE.md",
+		"guidance already present in AGENTS.md\nupdated guidance in CLAUDE.md\n":         "Agent guidance: updated in CLAUDE.md",
 		"": "",
 	} {
 		if got := guidanceSummary(lines); got != want {
@@ -427,5 +429,90 @@ func TestAYesToAJavaBuildIsRememberedAndInstalls(t *testing.T) {
 	s2.offer(it)
 	if len(installed) != 0 {
 		t.Error("a repository build was agreed to without a yes")
+	}
+}
+
+// TestOldGuidanceBlockIsReplaced: a project set up by an older version keeps
+// the guidance it was given unless the block is replaced; v1.0.0's told agents
+// to rebuild an index whenever a server started outside the project said
+// there was none.
+func TestOldGuidanceBlockIsReplaced(t *testing.T) {
+	root := t.TempDir()
+	old := agentGuidanceOpen + "\n## GraphLume\n- \"No index has been built\" ... Run `graphlume index`.\n" + agentGuidanceClose + "\n"
+	user := "# Team notes\n\nKeep this line.\n\n"
+	after := "\n## After\nAnd this one.\n"
+	if err := os.WriteFile(filepath.Join(root, "CLAUDE.md"), []byte(user+old+after), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := ensureBlock(&out, root, "CLAUDE.md", agentGuidance, agentGuidanceOpen, agentGuidanceClose, false, false); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(root, "CLAUDE.md"))
+	got := string(b)
+	if !strings.HasPrefix(got, user) || !strings.HasSuffix(got, after) {
+		t.Errorf("text around the block changed:\n%s", got)
+	}
+	if strings.Contains(got, "Run `graphlume index`.") || !strings.Contains(got, "graphlume status") {
+		t.Errorf("the old block was not replaced:\n%s", got)
+	}
+	if strings.Count(got, agentGuidanceOpen) != 1 {
+		t.Errorf("%d guidance blocks, want 1", strings.Count(got, agentGuidanceOpen))
+	}
+	if !strings.Contains(out.String(), "updated guidance in CLAUDE.md") {
+		t.Errorf("output: %q", out.String())
+	}
+	// A second run changes nothing.
+	out.Reset()
+	if err := ensureBlock(&out, root, "CLAUDE.md", agentGuidance, agentGuidanceOpen, agentGuidanceClose, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "already present") {
+		t.Errorf("second run: %q", out.String())
+	}
+}
+
+// TestABlockWithNoEndMarkerIsLeftAlone: a hand-edited block that lost its end
+// marker is not guessed at.
+func TestABlockWithNoEndMarkerIsLeftAlone(t *testing.T) {
+	root := t.TempDir()
+	body := "notes\n" + agentGuidanceOpen + "\nedited by hand, end marker deleted\n"
+	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := ensureBlock(&out, root, "AGENTS.md", agentGuidance, agentGuidanceOpen, agentGuidanceClose, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "AGENTS.md")); string(b) != body {
+		t.Errorf("the file changed:\n%s", b)
+	}
+	if !strings.Contains(out.String(), "no end marker") {
+		t.Errorf("output: %q", out.String())
+	}
+}
+
+// TestTheLockHolderIsNamedWithItsCommandAndAge: "another index is running
+// (pid 4242)" did not say whether it was a twenty-minute rebuild or a stray
+// hook, so people and agents started a second one.
+func TestTheLockHolderIsNamedWithItsCommandAndAge(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "reindex.lock")
+	started := time.Now().Add(-90 * time.Second).Unix()
+	if err := os.WriteFile(lock+".pid", []byte(fmt.Sprintf("4242\ngraphlume resolve\n%d\n", started)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := lockHolder(lock)
+	for _, want := range []string{"pid 4242", "graphlume resolve", "running for 1m3"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("holder %q lacks %q", got, want)
+		}
+	}
+	// A sidecar from an older version holds only the pid.
+	if err := os.WriteFile(lock+".pid", []byte("77\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := lockHolder(lock); got != "pid 77" {
+		t.Errorf("old sidecar: %q", got)
 	}
 }

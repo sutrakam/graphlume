@@ -173,6 +173,9 @@ const noIndexSummary = "GraphLume is running, but this project has no index yet,
 // what to run, where, and what happens next.
 func (p *pendingServer) absent(openErr error) *sdk.CallToolResult {
 	root, db := p.location()
+	if err := refuseBroadRoot(root); err != nil {
+		return p.startedOutside(root)
+	}
 	steps := p.steps()
 	notes := []string{
 		"Project: " + root,
@@ -381,5 +384,29 @@ func (p *pendingServer) middleware(next sdk.MethodHandler) sdk.MethodHandler {
 			return res, err
 		}
 		return p.absent(openErr), nil
+	}
+}
+
+const startedOutsideSummary = "GraphLume was started outside any project, so no tool can answer."
+
+// startedOutside is the answer when the server's folder is the home
+// directory or the filesystem root and the client named no indexed workspace.
+// Telling an agent to build an index there sent it to index a whole home
+// directory, or to rebuild a project's index from the wrong place.
+func (p *pendingServer) startedOutside(root string) *sdk.CallToolResult {
+	notes := []string{
+		"Started in: " + root + " (not a project folder)",
+		"Start the agent in the project's folder, or give GraphLume's server entry --project <the project's path>.",
+		"Do not build an index here. If the project already has one (graphlume status in its folder says so), nothing needs rebuilding.",
+	}
+	text := startedOutsideSummary + "\n\n" + strings.Join(notes, "\n") + "\n"
+	structured, _ := json.Marshal(devmcp.Response{
+		Summary:     startedOutsideSummary,
+		IndexStatus: "absent",
+		Notes:       notes,
+	})
+	return &sdk.CallToolResult{
+		Content:           []sdk.Content{&sdk.TextContent{Text: text}},
+		StructuredContent: json.RawMessage(structured),
 	}
 }

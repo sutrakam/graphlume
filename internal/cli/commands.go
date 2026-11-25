@@ -857,6 +857,13 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				_ = mem.Close()
 			}
 
+			// Where the index lives. SQLite's WAL is unsafe on a network file
+			// system (see store.NetworkFileSystem).
+			if fsName, network := store.NetworkFileSystem(filepath.Dir(g.DBPath())); network {
+				checks = append(checks, check{Name: "index location", Status: "warn",
+					Detail: "on a network file system (" + fsName + "): two machines, or a container and its host, using this index can corrupt it; keep the project on a local disk"})
+			}
+
 			// Config provenance. Worth surfacing: it tells the user which
 			// settings could have come from the repository.
 			userPath, _ := config.UserConfigPath()

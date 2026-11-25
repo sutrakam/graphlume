@@ -105,31 +105,33 @@ func injectAgentGuidance(cmd *cobra.Command, root string, dryRun, noAgentsMD boo
 // out, so `init` can say it in one line instead.
 func injectAgentGuidanceTo(out io.Writer, root string, dryRun, noAgentsMD bool) error {
 	if !noAgentsMD {
-		if err := ensureBlock(out, root, guidanceCreate, agentGuidance, agentGuidanceOpen, true, dryRun); err != nil {
+		if err := ensureBlock(out, root, guidanceCreate, agentGuidance, agentGuidanceOpen, agentGuidanceClose, true, dryRun); err != nil {
 			return err
 		}
 	}
 	for _, name := range guidanceUpdate {
-		if err := ensureBlock(out, root, name, agentGuidance, agentGuidanceOpen, false, dryRun); err != nil {
+		if err := ensureBlock(out, root, name, agentGuidance, agentGuidanceOpen, agentGuidanceClose, false, dryRun); err != nil {
 			return err
 		}
 	}
 	// Aider has no MCP client. It reads CONVENTIONS.md when started with
 	// --read, so it gets the command-line block.
 	_, aiderErr := exec.LookPath("aider")
-	return ensureBlock(out, root, "CONVENTIONS.md", cliGuidance, cliGuidanceOpen, aiderErr == nil, dryRun)
+	return ensureBlock(out, root, "CONVENTIONS.md", cliGuidance, cliGuidanceOpen, cliGuidanceClose, aiderErr == nil, dryRun)
 }
 
 // ensureBlock appends block to root/name unless it already contains marker.
-// A missing file is created only when create is true.
-func ensureBlock(out io.Writer, root, name, block, marker string, create, dryRun bool) error {
+// A block GraphLume wrote earlier (between marker and closer) that differs
+// from block is replaced in place, so a changed instruction reaches projects
+// set up by an older version; text around it is never touched. A missing file
+// is created only when create is true.
+func ensureBlock(out io.Writer, root, name, block, marker, closer string, create, dryRun bool) error {
 	path := filepath.Join(root, name)
 	content, err := os.ReadFile(path) //nolint:gosec // a fixed name under the project root
 	switch {
 	case err == nil:
 		if strings.Contains(string(content), marker) {
-			_, _ = fmt.Fprintf(out, "guidance already present in %s\n", name)
-			return nil
+			return refreshBlock(out, path, name, string(content), block, marker, closer, dryRun)
 		}
 		if dryRun {
 			_, _ = fmt.Fprintf(out, "would append guidance to %s\n", name)
@@ -449,13 +451,15 @@ func userLevelSpec(spec agentServerSpec, root string) agentServerSpec {
 // `init` prints: it reported every file and then the same thing again as a
 // summary, and a fifth run of `init --all` said it all a fifth time.
 func guidanceSummary(lines string) string {
-	var created, appended, present []string
+	var created, appended, updated, present []string
 	for _, l := range strings.Split(strings.TrimSpace(lines), "\n") {
 		switch {
 		case strings.HasPrefix(l, "created ") && strings.HasSuffix(l, " with guidance"):
 			created = append(created, strings.TrimSuffix(strings.TrimPrefix(l, "created "), " with guidance"))
 		case strings.HasPrefix(l, "appended guidance to "):
 			appended = append(appended, strings.TrimPrefix(l, "appended guidance to "))
+		case strings.HasPrefix(l, "updated guidance in "):
+			updated = append(updated, strings.TrimPrefix(l, "updated guidance in "))
 		case strings.HasPrefix(l, "guidance already present in "):
 			present = append(present, strings.TrimPrefix(l, "guidance already present in "))
 		}
@@ -467,6 +471,9 @@ func guidanceSummary(lines string) string {
 	if len(appended) > 0 {
 		parts = append(parts, "added to "+strings.Join(appended, ", "))
 	}
+	if len(updated) > 0 {
+		parts = append(parts, "updated in "+strings.Join(updated, ", "))
+	}
 	if len(parts) == 0 {
 		if len(present) == 0 {
 			return ""
@@ -474,4 +481,35 @@ func guidanceSummary(lines string) string {
 		return "Agent guidance already in " + strings.Join(present, ", ")
 	}
 	return "Agent guidance: " + strings.Join(parts, "; ")
+}
+
+// refreshBlock replaces the GraphLume block in content with block when they
+// differ. Only the first block, from marker to closer inclusive, is replaced;
+// a block with no closer is left alone rather than guessed at.
+func refreshBlock(out io.Writer, path, name, content, block, marker, closer string, dryRun bool) error {
+	start := strings.Index(content, marker)
+	end := strings.Index(content[start:], closer)
+	if end < 0 {
+		_, _ = fmt.Fprintf(out, "guidance in %s has no end marker, so it was left as it is\n", name)
+		return nil
+	}
+	end += start + len(closer)
+	if strings.HasPrefix(content[end:], "\n") {
+		end++
+	}
+	current := content[start:end]
+	if strings.TrimSpace(current) == strings.TrimSpace(block) {
+		_, _ = fmt.Fprintf(out, "guidance already present in %s\n", name)
+		return nil
+	}
+	if dryRun {
+		_, _ = fmt.Fprintf(out, "would update guidance in %s\n", name)
+		return nil
+	}
+	updated := content[:start] + block + content[end:]
+	if err := os.WriteFile(path, []byte(updated), 0o600); err != nil { //nolint:gosec // a fixed name under the project root
+		return fmt.Errorf("update guidance in %s: %w", name, err)
+	}
+	_, _ = fmt.Fprintf(out, "updated guidance in %s\n", name)
+	return nil
 }
