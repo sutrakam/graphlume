@@ -61,6 +61,12 @@ type Options struct {
 	// StrategyExplicit.
 	PathPrefix string
 
+	// Skip, when set, leaves out a document whose repo-relative path it
+	// returns true for, counting it in Stats.DocumentsSkipped. Background
+	// enrichment skips files that changed after the indexer read them: their
+	// positions describe text that is no longer there.
+	Skip func(repoPath string) bool
+
 	// MaxBytes caps the index size. Zero means DefaultMaxBytes; negative means
 	// no cap.
 	MaxBytes int64
@@ -104,8 +110,10 @@ type Stats struct {
 
 	BytesRead int64
 
-	Documents          int64
-	DocumentsMatched   int64
+	Documents        int64
+	DocumentsMatched int64
+	// DocumentsSkipped counts documents Options.Skip left out.
+	DocumentsSkipped   int64
 	DocumentsUnmatched int64
 	// UnmatchedPaths is a bounded sample of document paths that matched no
 	// indexed file, in encounter order.
@@ -354,6 +362,10 @@ func (run *ingestRun) visitDocument(ctx context.Context, d *scippb.Document) err
 		if len(run.st.UnmatchedPaths) < run.opts.MaxUnmatchedSamples {
 			run.st.UnmatchedPaths = append(run.st.UnmatchedPaths, d.GetRelativePath())
 		}
+		return nil
+	}
+	if run.opts.Skip != nil && run.opts.Skip(repoPath) {
+		run.st.DocumentsSkipped++
 		return nil
 	}
 	run.st.DocumentsMatched++

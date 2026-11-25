@@ -69,6 +69,15 @@ type CompilerIndexOptions struct {
 	// index, applying the proof), which on a large repository takes minutes
 	// and otherwise shows nothing.
 	OnPhase func(what string)
+
+	// BeforeImport, when set, is called after the indexers have run and
+	// before anything is written to the registry. Background enrichment runs
+	// the indexers with no lock held and takes the write lock here: it
+	// returns the run to import into (the committed run now, which a full
+	// index may have replaced), and a function releasing the lock. Documents
+	// whose file is not, byte for byte, what it was when this call began are
+	// then skipped (see CompilerIndexOutcome.Changed).
+	BeforeImport func(ctx context.Context) (runID int64, release func(), err error)
 }
 
 // CompilerIndexStep is what happened to one project's compiler indexer.
@@ -118,6 +127,13 @@ type CompilerIndexOutcome struct {
 	// Note explains an empty outcome: fast mode, no project found.
 	Note string
 	Err  error
+
+	// Changed lists the files that changed while the indexers ran (only when
+	// BeforeImport is set): their documents were not imported, and the
+	// projects holding them need another run.
+	Changed []string
+	// ImportedInto is the run the compiler facts were written to.
+	ImportedInto int64
 }
 
 // Imported is how many steps landed an index.
@@ -143,7 +159,8 @@ func (o CompilerIndexOutcome) Imported() int {
 // indexer's own first lines and does not stop the others, and none of it stops
 // `resolve`.
 func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int64, opts CompilerIndexOptions) CompilerIndexOutcome {
-	defer reg.MarkMutated(ctx, runID)
+	// A closure: the run imported into can change at BeforeImport.
+	defer func() { reg.MarkMutated(ctx, runID) }()
 	var out CompilerIndexOutcome
 	cfg := opts.Config
 	if cfg.Accuracy == config.AccuracyFast {
@@ -375,6 +392,29 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		}
 	}
 
+	var skip func(string) bool
+	if opts.BeforeImport != nil {
+		target, release, err := opts.BeforeImport(ctx)
+		if err != nil {
+			out.Err = err
+			return out
+		}
+		defer release()
+		current, err := reg.Files(ctx, target)
+		if err != nil {
+			out.Err = err
+			return out
+		}
+		changed := changedFiles(files, current)
+		for p := range changed {
+			out.Changed = append(out.Changed, p)
+		}
+		sort.Strings(out.Changed)
+		skip = func(p string) bool { return changed[p] }
+		runID = target
+	}
+	out.ImportedInto = runID
+
 	proof := scipimport.NewProof()
 	shared := &scipimport.SharedTables{}
 	for _, own := range ownPackages(opts.Root, files) {
@@ -402,7 +442,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		}
 		start := time.Now()
 		impOpts := scip.Options{
-			RepoRoot: opts.Root, MaxBytes: scip.DefaultMaxBytes,
+			RepoRoot: opts.Root, MaxBytes: scip.DefaultMaxBytes, Skip: skip,
 		}
 		if cs.Dir != "" && cs.Dir != "." {
 			impOpts.PathPrefix = cs.Dir
@@ -1011,4 +1051,22 @@ func cargoPackageName(manifest string) string {
 		}
 	}
 	return ""
+}
+
+// changedFiles returns the paths of now whose content is not what it was in
+// before: a different hash, or absent from before. A file absent from before
+// was created after the indexers' snapshot, so the version an indexer read is
+// unknown and it is treated as changed.
+func changedFiles(before, now []model.File) map[string]bool {
+	was := make(map[string]string, len(before))
+	for _, f := range before {
+		was[f.Path] = f.ContentHash
+	}
+	changed := map[string]bool{}
+	for _, f := range now {
+		if h, ok := was[f.Path]; !ok || h != f.ContentHash {
+			changed[f.Path] = true
+		}
+	}
+	return changed
 }
