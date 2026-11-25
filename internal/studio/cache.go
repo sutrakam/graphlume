@@ -254,7 +254,11 @@ func (c *answerCache) answer(ctx context.Context, rev string, call warmCall, hos
 	if !ok {
 		f = &flight{done: make(chan struct{})}
 		c.flights[key] = f
-		go c.fill(rev, key, call, host, f)
+		// Not the request's context: the flight is shared by every request
+		// waiting on this key, and the first one hanging up must not cancel
+		// the answer the others are waiting for. fill bounds itself with
+		// computeTimeout.
+		go c.fill(rev, key, call, host, f) //nolint:gosec // G118: see above
 	}
 	c.mu.Unlock()
 	select {

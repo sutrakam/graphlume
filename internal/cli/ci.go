@@ -25,7 +25,6 @@ func newCICmd(g *Global) *cobra.Command {
 		Short: "Continuous Integration gates, PR blast-radius checks and SARIF export",
 		Long: `Continuous Integration automated safety gates and pull-request checkers.
 
-  graphlume ci run --base origin/main
   graphlume ci check --base origin/main
   graphlume ci check --base origin/main --format sarif --out graphlume.sarif
   graphlume ci check --base main --head HEAD --format markdown --out pr-comment.md
@@ -33,60 +32,6 @@ func newCICmd(g *Global) *cobra.Command {
 	}
 
 	cmd.AddCommand(newCICheckCmd(g))
-	cmd.AddCommand(newCIRunCmd(g))
-	return cmd
-}
-
-func newCIRunCmd(g *Global) *cobra.Command {
-	var (
-		base             string
-		head             string
-		format           string
-		outPath          string
-		failOnViolations bool
-	)
-
-	cmd := &cobra.Command{
-		Use:   "run",
-		Short: "Run all configured CI verification checks in one shot",
-		Long: `Orchestrates all enabled CI/CD gates (PR impact, policy check, architecture check)
-and emits a unified summary report and SARIF file.
-
-Exit code is non-zero (2) if any blocking policy violation is encountered.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			// run delegates to the check pipeline with unified execution
-			checkCmd := newCICheckCmd(g)
-			checkCmd.SetOut(cmd.OutOrStdout())
-			checkCmd.SetErr(cmd.ErrOrStderr())
-			checkCmd.SetContext(cmd.Context())
-
-			flags := []string{}
-			if base != "" {
-				flags = append(flags, "--base", base)
-			}
-			if head != "" {
-				flags = append(flags, "--head", head)
-			}
-			if format != "" {
-				flags = append(flags, "--format", format)
-			}
-			if outPath != "" {
-				flags = append(flags, "--out", outPath)
-			}
-			if failOnViolations {
-				flags = append(flags, "--fail-on-violations")
-			}
-			checkCmd.SetArgs(flags)
-			return checkCmd.Execute()
-		},
-	}
-
-	cmd.Flags().StringVar(&base, "base", "", "base git ref (default: origin/main or HEAD~1)")
-	cmd.Flags().StringVar(&head, "head", "HEAD", "head git ref")
-	cmd.Flags().StringVar(&format, "format", "markdown", "output format: markdown or sarif")
-	cmd.Flags().StringVar(&outPath, "out", "", "write report to file instead of stdout")
-	cmd.Flags().BoolVar(&failOnViolations, "fail-on-violations", false, "exit with code 2 if violations are found")
 	return cmd
 }
 

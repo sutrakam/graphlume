@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // testGlobal is the state a command gets for a project, without running one.
@@ -158,17 +156,17 @@ func TestPickWorkspaceRootPrefersIndexedRoot(t *testing.T) {
 	if err := os.WriteFile(projectIndexPath(indexed), []byte("stub"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := pickWorkspaceRoot([]*sdk.Root{
-		{URI: "file:///"},
-		{URI: "file://" + unindexed},
-		{URI: "file://" + indexed},
+	got := pickWorkspaceRoot([]string{
+		"file:///",
+		"file://" + unindexed,
+		"file://" + indexed,
 	})
 	if got != indexed {
 		t.Errorf("pickWorkspaceRoot = %q, want %q", got, indexed)
 	}
-	gotUnindexed := pickWorkspaceRoot([]*sdk.Root{
-		{URI: "https://example.com/ignored"},
-		{URI: "file://" + unindexed},
+	gotUnindexed := pickWorkspaceRoot([]string{
+		"https://example.com/ignored",
+		"file://" + unindexed,
 	})
 	if gotUnindexed != unindexed {
 		t.Errorf("pickWorkspaceRoot unindexed = %q, want %q", gotUnindexed, unindexed)

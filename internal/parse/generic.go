@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
+	"github.com/satyendrakumarsingh/graphlume/internal/notebook"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -522,6 +523,17 @@ func (p *genericParser) Parse(ctx context.Context, path string, src []byte) (*Re
 	if len(src) == 0 {
 		skip(res, model.ParseReasonEmpty, "")
 		return res, nil
+	}
+	if p.entry.Name == "python" && notebook.Is(path) {
+		// The notebook's code cells, on the lines the notebook has them; the
+		// outputs and markdown are not code and are left out (so a notebook
+		// is measured against the size limit by its code, not its plots).
+		py, ok := notebook.ToPython(src)
+		if !ok {
+			skip(res, model.ParseReasonTextOnly, "a notebook with no code cells, or not saved one source line per JSON line as Jupyter saves it")
+			return res, nil
+		}
+		src = py
 	}
 	// Size before grammar: a file whose text is all that can be indexed obeys
 	// the same limit as one that would be parsed.

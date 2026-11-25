@@ -400,6 +400,9 @@ var extraExtensions = map[string]string{
 	".plsql": "sql",
 	".pgsql": "sql",
 	".vh":    "verilog",
+	// A Jupyter notebook's code is Python; the parser reads it through
+	// internal/notebook, which keeps every line where the notebook has it.
+	".ipynb": "python",
 }
 
 // extDefaults caches what the library says for a bare extension, so that the

@@ -883,7 +883,7 @@ func isAndroidProject(dir string) bool {
 		}
 	}
 	for _, b := range []string{"build.gradle", "build.gradle.kts", "app/build.gradle", "app/build.gradle.kts"} {
-		data, err := os.ReadFile(filepath.Join(dir, b))
+		data, err := os.ReadFile(filepath.Join(dir, b)) //nolint:gosec // G304: a fixed build-file name inside the project directory
 		if err == nil {
 			s := string(data)
 			if strings.Contains(s, "com.android.") || strings.Contains(s, "android {") {

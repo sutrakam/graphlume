@@ -175,7 +175,7 @@ type memDBInfo struct {
 }
 
 func openMemDB(ctx context.Context) (memDBInfo, error) {
-	mem, err := store.Open(ctx, store.Options{})
+	mem, err := openScratchMemory(ctx)
 	if err != nil {
 		return memDBInfo{}, err
 	}

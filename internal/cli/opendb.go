@@ -99,6 +99,13 @@ func openWritableCurrent(ctx stdctx.Context, path string) (*store.DB, error) {
 	return db, nil
 }
 
+// openScratchMemory opens a private, empty in-memory database, for asking
+// what this build's SQLite supports (its version, FTS5). It holds no index,
+// so there is no schema version to assert.
+func openScratchMemory(ctx stdctx.Context) (*store.DB, error) {
+	return store.Open(ctx, store.Options{})
+}
+
 // openMigratedMemory opens a private in-memory database at this build's
 // schema, the reference a downloaded index is compared against.
 func openMigratedMemory(ctx stdctx.Context) (*store.DB, error) {

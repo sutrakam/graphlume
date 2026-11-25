@@ -169,7 +169,7 @@ func runUI(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	}
 
 	if opts.Open {
-		go openInBrowser(shown)
+		go openBrowser(shown)
 	}
 
 	httpSrv := &http.Server{
@@ -268,8 +268,12 @@ func isLoopbackAddr(host string) bool {
 	return false
 }
 
-// openInBrowser launches the given URL in the user's default browser.
-// Uses direct OS executables with fixed arguments, avoiding shell invocation.
+// openBrowser is how --open opens the portal; a test replaces it.
+var openBrowser = openInBrowser
+
+// openInBrowser opens url in the default browser. Each launcher gets the URL as
+// one argument and no shell reads it: on Windows `cmd /c start` would split a
+// URL at `&`, so the URL handler is called directly.
 func openInBrowser(url string) {
 	if url == "" {
 		return
@@ -279,7 +283,7 @@ func openInBrowser(url string) {
 	case "darwin":
 		cmd = exec.Command("open", url)
 	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", url)
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
 	default:
 		cmd = exec.Command("xdg-open", url)
 	}

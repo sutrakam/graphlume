@@ -705,4 +705,3 @@ func goModDownloadItem(repoRoot string, projectDirs []string) SetupItem {
 		DefaultYes: true,
 	}
 }
-

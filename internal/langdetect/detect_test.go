@@ -577,3 +577,18 @@ func FuzzDetect(f *testing.F) {
 		}
 	})
 }
+
+// TestNotebookIsPython: a Jupyter notebook is parsed as the Python in its code
+// cells (see internal/notebook), so it is detected as Python.
+func TestNotebookIsPython(t *testing.T) {
+	if got := FromName("analysis/report.ipynb"); got != "python" {
+		t.Errorf("FromName(report.ipynb) = %q, want python", got)
+	}
+	d, err := New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Detect("analysis/report.ipynb", []byte(`{"cells": []}`), nil); got.Language != "python" {
+		t.Errorf("Detect(report.ipynb) = %+v, want python", got)
+	}
+}

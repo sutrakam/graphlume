@@ -183,7 +183,7 @@ All figures are read from the registry. Nothing is estimated.`,
 			if goFiles > 0 {
 				st.GoTypes = &goTypesStatus{GoFiles: goFiles, FilesWithProof: checked, ExactEdges: edges}
 				gtPath := filepath.Join(filepath.Dir(g.DBPath()), "scip", "gotypes.json")
-				if data, err := os.ReadFile(gtPath); err == nil {
+				if data, err := os.ReadFile(gtPath); err == nil { //nolint:gosec // G304: a fixed name beside the index this command opened
 					var raw struct {
 						StubbedImports    int64 `json:"stubbed_imports"`
 						PackagesWithStubs int64 `json:"packages_with_stubs"`

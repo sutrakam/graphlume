@@ -400,6 +400,9 @@ func TestEveryToolAnswerStaysBoundedAtScale(t *testing.T) {
 		"graph":       {"query": "SELECT count(*) FROM symbols"},
 		"stats":       {},
 		"explore":     {"name": ordinary},
+		// The widest grouping: every folder level, counted with its
+		// subfolders, and who changed it.
+		"structure": {"depth": 3},
 	}
 
 	tools, err := inv.Tools(ctx)

@@ -260,11 +260,20 @@ func (p *pendingServer) resolveRootFromSession(ctx context.Context, call *sdk.Ca
 	}
 	rctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
-	res, err := call.Session.ListRoots(rctx, &sdk.ListRootsParams{})
+	// Roots are deprecated from protocol 2026-07-28 (SEP-2577) but remain the
+	// only way an agent that started us outside its workspace says where that
+	// workspace is; clients on earlier protocol versions still send them.
+	res, err := call.Session.ListRoots(rctx, &sdk.ListRootsParams{}) //nolint:staticcheck // SA1019: see above
 	if err != nil || res == nil || len(res.Roots) == 0 {
 		return
 	}
-	picked := pickWorkspaceRoot(res.Roots)
+	uris := make([]string, 0, len(res.Roots))
+	for _, r := range res.Roots {
+		if r != nil {
+			uris = append(uris, r.URI)
+		}
+	}
+	picked := pickWorkspaceRoot(uris)
 	if picked == "" {
 		return
 	}
@@ -301,13 +310,10 @@ func parseFileRootURI(raw string) string {
 	return abs
 }
 
-func pickWorkspaceRoot(roots []*sdk.Root) string {
+func pickWorkspaceRoot(rootURIs []string) string {
 	var firstDir string
-	for _, r := range roots {
-		if r == nil {
-			continue
-		}
-		dir := parseFileRootURI(r.URI)
+	for _, uri := range rootURIs {
+		dir := parseFileRootURI(uri)
 		if dir == "" || dir == string(filepath.Separator) {
 			continue
 		}

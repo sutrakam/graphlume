@@ -171,58 +171,9 @@ QUICK START:
 		newVulnsCmd(g),
 		newCICmd(g),
 		newPolicyCmd(g),
-		newCompletionCmd(),
 	)
 	applyCommandGroups(root)
 	return root
-}
-
-func newCompletionCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "completion [bash|zsh|fish|powershell]",
-		Short: "Generate shell completion scripts",
-		Long: `Generate shell autocompletion scripts for GraphLume commands.
-
-To load completions:
-
-Bash:
-  $ source <(graphlume completion bash)
-  # To load completions for each session, add to ~/.bashrc:
-  # test -x "$(which graphlume)" && source <(graphlume completion bash)
-
-Zsh:
-  # If shell completion is not already enabled in your environment:
-  $ echo "autoload -U compinit; compinit" >> ~/.zshrc
-  # To load completions for each session:
-  $ graphlume completion zsh > "${fpath[1]}/_graphlume"
-
-Fish:
-  $ graphlume completion fish | source
-  # To load completions for each session:
-  $ graphlume completion fish > ~/.config/fish/completions/graphlume.fish
-
-PowerShell:
-  PS> graphlume completion powershell | Out-String | Invoke-Expression
-`,
-		DisableFlagsInUseLine: true,
-		ValidArgs:             []string{"bash", "zsh", "fish", "powershell"},
-		Args:                  cobra.ExactValidArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			switch args[0] {
-			case "bash":
-				return cmd.Root().GenBashCompletion(cmd.OutOrStdout())
-			case "zsh":
-				return cmd.Root().GenZshCompletion(cmd.OutOrStdout())
-			case "fish":
-				return cmd.Root().GenFishCompletion(cmd.OutOrStdout(), true)
-			case "powershell":
-				return cmd.Root().GenPowerShellCompletionWithDesc(cmd.OutOrStdout())
-			default:
-				return fmt.Errorf("unsupported shell %q: want bash, zsh, fish, or powershell", args[0])
-			}
-		},
-	}
-	return cmd
 }
 
 func (g *Global) setup(cmd *cobra.Command) error {

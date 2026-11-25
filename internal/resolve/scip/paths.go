@@ -290,5 +290,10 @@ func cleanDocumentPath(p string) (string, bool) {
 	if strings.HasSuffix(c, ".vue.ts") {
 		c = strings.TrimSuffix(c, ".ts")
 	}
+	if strings.HasSuffix(c, ".ipynb.py") {
+		// The mirror scip-python read in place of the notebook (see
+		// pipeline.stageIpynbMirrors); its lines are the notebook's.
+		c = strings.TrimSuffix(c, ".py")
+	}
 	return c, true
 }

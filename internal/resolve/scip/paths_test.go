@@ -238,3 +238,18 @@ func TestSvelteShadowPathRemapping(t *testing.T) {
 		t.Errorf("suffix Badge: got (%q, %s, %v), want (src/lib/Badge.svelte, StrategySuffix, true)", got, strategy, ok)
 	}
 }
+
+// TestNotebookMirrorMapsToTheNotebook: scip-python reads a.ipynb.py, the
+// mirror of a.ipynb; its findings belong to the notebook the graph holds.
+func TestNotebookMirrorMapsToTheNotebook(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"ml/a.ipynb.py": "ml/a.ipynb",
+		"ml/a.py":       "ml/a.py",
+		"ml/ipynb.py":   "ml/ipynb.py",
+	} {
+		if got, ok := cleanDocumentPath(in); !ok || got != want {
+			t.Errorf("cleanDocumentPath(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+}

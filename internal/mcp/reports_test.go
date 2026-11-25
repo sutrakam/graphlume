@@ -273,7 +273,7 @@ func TestADRQueryAfterDoubleDashAndNoMatchIsAnAnswer(t *testing.T) {
 		t.Errorf("adrs = %v", out["adrs"])
 	}
 	call := f.jsonCall("arch")
-	if call == nil || len(call) < 2 || call[len(call)-2] != "--" || call[len(call)-1] != "-zzz" {
+	if len(call) < 2 || call[len(call)-2] != "--" || call[len(call)-1] != "-zzz" {
 		t.Errorf("command = %v; the query must follow --", call)
 	}
 }

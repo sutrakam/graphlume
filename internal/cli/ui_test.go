@@ -306,3 +306,56 @@ func (s *syncBuffer) String() string {
 	defer s.mu.Unlock()
 	return s.b.String()
 }
+
+// TestUIOpenOpensTheServedURL: --open hands the browser the URL the portal is
+// already listening on. Not parallel: it replaces the package's launcher.
+func TestUIOpenOpensTheServedURL(t *testing.T) {
+	dir := t.TempDir()
+	seedIndex(t, dir)
+	opened := make(chan string, 1)
+	was := openBrowser
+	openBrowser = func(u string) { opened <- u }
+	t.Cleanup(func() { openBrowser = was })
+
+	ctx, cancel := stdctx.WithCancel(stdctx.Background())
+	defer cancel()
+	buf := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() { done <- execUI(ctx, dir, buf, "--port", "0", "--json", "--open") }()
+
+	url := waitForURL(t, buf)
+	select {
+	case got := <-opened:
+		if got != url {
+			t.Errorf("--open opened %q, the portal is at %q", got, url)
+		}
+		if body := getText(t, got); !strings.Contains(body, "<title>GraphLume") {
+			t.Error("the opened URL does not serve the portal")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("--open opened nothing")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("ui exited with %v", err)
+	}
+}
+
+// TestUIWithoutOpenOpensNothing: the browser is opened only when asked.
+func TestUIWithoutOpenOpensNothing(t *testing.T) {
+	dir := t.TempDir()
+	seedIndex(t, dir)
+	was := openBrowser
+	openBrowser = func(u string) { t.Errorf("opened %s without --open", u) }
+	t.Cleanup(func() { openBrowser = was })
+
+	ctx, cancel := stdctx.WithCancel(stdctx.Background())
+	buf := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() { done <- execUI(ctx, dir, buf, "--port", "0", "--json") }()
+	_ = waitForURL(t, buf)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("ui exited with %v", err)
+	}
+}
