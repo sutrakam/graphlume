@@ -15,7 +15,7 @@ curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh 
 To choose the directory or a specific release, pass the script its options:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh -s -- --dir /usr/local/bin --version v1.0.0
+curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh -s -- --dir /usr/local/bin --version v1.0.1
 ```
 
 It needs `curl`, `tar` and `awk`, and writing to `/usr/local/bin` needs permission to do so.
@@ -29,7 +29,7 @@ irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1 | iex
 To choose the directory or a specific release, run the script as a block so it can take parameters:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1))) -Dir C:\Tools\graphlume -Version v1.0.0
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1))) -Dir C:\Tools\graphlume -Version v1.0.1
 ```
 
 ---
@@ -48,16 +48,16 @@ go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
 
 Download precompiled, checksummed binaries from the [GitHub Releases page](https://github.com/satyendrakumarsingh/graphlume/releases):
 
-The archive names carry the release tag. For v1.0.0, the current release:
+The archive names carry the release tag. For v1.0.1, the current release:
 
 | Target | Architecture | Archive |
 |---|---|---|
 | **macOS Universal** | Apple Silicon & Intel x86_64 in one binary | `graphlume-mac.zip` |
-| **macOS ARM64** | Apple Silicon | `graphlume_v1.0.0_darwin_arm64.tar.gz` |
-| **macOS AMD64** | Intel x86_64 | `graphlume_v1.0.0_darwin_amd64.tar.gz` |
-| **Linux AMD64** | x86_64 servers & containers | `graphlume_v1.0.0_linux_amd64.tar.gz` |
-| **Linux ARM64** | AWS Graviton, Raspberry Pi, ARM servers | `graphlume_v1.0.0_linux_arm64.tar.gz` |
-| **Windows AMD64** | Windows 10 / 11 x86_64 | `graphlume_v1.0.0_windows_amd64.zip`, or the bare `graphlume.exe` |
+| **macOS ARM64** | Apple Silicon | `graphlume_v1.0.1_darwin_arm64.tar.gz` |
+| **macOS AMD64** | Intel x86_64 | `graphlume_v1.0.1_darwin_amd64.tar.gz` |
+| **Linux AMD64** | x86_64 servers & containers | `graphlume_v1.0.1_linux_amd64.tar.gz` |
+| **Linux ARM64** | AWS Graviton, Raspberry Pi, ARM servers | `graphlume_v1.0.1_linux_arm64.tar.gz` |
+| **Windows AMD64** | Windows 10 / 11 x86_64 | `graphlume_v1.0.1_windows_amd64.zip`, or the bare `graphlume.exe` |
 
 Every archive holds the binary, `LICENSE`, `NOTICE` and `README.md` at its top level, with no enclosing directory. Unpack it and move `graphlume` (or `graphlume.exe`) to a directory on your `PATH`. A binary downloaded with a browser on macOS is quarantined; `xattr -d com.apple.quarantine graphlume` clears it.
 
@@ -151,7 +151,7 @@ graphlume version
 ```
 Expected output, with your release, commit, build time and platform:
 ```text
-graphlume v1.0.0 (commit 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b, built 2026-11-12T09:30:00Z, darwin/arm64)
+graphlume v1.0.1 (commit 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b, built 2026-11-12T09:30:00Z, darwin/arm64)
 ```
 A build from source or `go install` prints `graphlume dev (commit none, built unknown, darwin/arm64)`.
 

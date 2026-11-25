@@ -5,7 +5,7 @@ All notable changes to GraphLume are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.1] - 2026-11-26
 
 ### Added
 - Compiler proof is added in the background. At a terminal, `resolve` and `init` finish once the graph is usable (about 4 minutes instead of 18 on a 22,000-file monorepo) and `graphlume enrich` runs the compiler indexers with no lock held, importing what they prove under the index lock. Files changed meanwhile are left out and their projects run again. `graphlume enrich status|wait|stop` show and control it; agents' answers say which projects are not proven yet; the next command says once if it failed or stopped. Foreground stays the behaviour without a terminal, in CI, in containers, on network file systems, and with `--foreground`, `GRAPHLUME_ENRICH=foreground` or `accuracy.enrichment: foreground`.
