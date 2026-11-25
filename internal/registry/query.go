@@ -155,7 +155,7 @@ func withinColumnSQL(col, within string) (string, []any) {
 // column: ranking it for ORDER BY has to happen in SQL regardless of how the
 // WHERE floor is expressed. internal/registry is free to import pkg/model —
 // it already does, in clientcalls.go, candidates.go and completeness.go, and
-// per CLAUDE.md §1 this package is the adapter that returns pkg/model types —
+// per docs/development.md §1 this package is the adapter that returns pkg/model types —
 // so nothing here duplicates this table to avoid that import; it duplicates
 // it because ORDER BY needs a rank on a SQL column no matter what. The WHERE
 // floor itself does NOT go through this CASE a second time: EdgeFilter.

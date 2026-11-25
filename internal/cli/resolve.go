@@ -211,7 +211,12 @@ skips all of it.`,
 						AllowRepoBuild: allowBuild,
 					})
 				}
+				stopGo := func() {}
+				if !g.Quiet && !g.JSON && hasGoFiles(ctx, reg, run.ID) {
+					stopGo = whileRunning(ui, "Type-checking Go packages")
+				}
 				goOut = pipeline.CheckGoTypes(ctx, reg, run.ID, pipeline.GoTypesOptions{Root: cfg.RepoRoot})
+				stopGo()
 				if !g.Quiet && !g.JSON && goOut.Ran {
 					ui.Success("go/types: %d package(s) checked (%d exact edges confirmed/added)", goOut.Check.Packages, goOut.Import.Edges.Upgraded+goOut.Import.Edges.Inserted)
 				}
@@ -220,32 +225,48 @@ skips all of it.`,
 				// nothing it reads has changed, and import what it left.
 				ciCfg := cfg
 				ciCfg.Accuracy = mode
+				var progress *compilerProgress
+				if !g.Quiet && !g.JSON {
+					progress = newCompilerProgress(ui)
+				}
 				ciOut = pipeline.RunCompilerIndexers(ctx, reg, run.ID, pipeline.CompilerIndexOptions{
 					Root: cfg.RepoRoot, Config: ciCfg, Logger: g.Log(), AllowRepoBuild: allowBuild,
 					Timeout: resolveTimeout,
-					OnStepStart: func(step indexer.Step, current, total int) {
-						if !g.Quiet && !g.JSON {
-							ui.Info("[%d/%d] Running %s on %s...", current, total, step.Indexer, step.Project.Dir)
+					OnStepStart: func(step indexer.Step, _, total int) {
+						if progress != nil {
+							progress.started(step, total)
 						}
 					},
-					OnStepDone: func(step indexer.Step, current, total int, d time.Duration, cached bool, err error) {
-						if g.Quiet || g.JSON {
-							return
+					OnStepDone: func(step indexer.Step, _, total int, d time.Duration, cached bool, err error) {
+						switch {
+						case progress == nil:
+						case cached:
+							progress.reused(step)
+						default:
+							progress.finished(step, total, d, err)
 						}
-						if cached {
-							ui.Success("[%d/%d] %s on %s (reused cached SCIP index)", current, total, step.Indexer, step.Project.Dir)
-						} else if err != nil {
-							ui.Warn("[%d/%d] %s on %s: %s", current, total, step.Indexer, step.Project.Dir, err.Error())
-						} else {
-							ui.Success("[%d/%d] %s on %s finished in %s", current, total, step.Indexer, step.Project.Dir, d.Round(10*time.Millisecond))
+					},
+					OnPhase: func(what string) {
+						if progress != nil {
+							progress.phaseStarted(what)
 						}
 					},
 				})
+				if progress != nil {
+					progress.stop()
+				}
 			}
 
+			// Counting and summing over every edge: on a repository with
+			// millions of references this takes a while, and is the last
+			// thing before the report.
+			stopFinishing := func() {}
+			if !g.Quiet && !g.JSON {
+				stopFinishing = whileRunning(ui, "Counting edges and saving the graph's figures")
+			}
 			ciMode := cfg
 			ciMode.Accuracy = mode
-			sugg := suggestedIndexers(ctx, reg, run.ID, ciMode)
+			sugg := withoutUnindexable(suggestedIndexers(ctx, reg, run.ID, ciMode), ciOut.Steps)
 
 			// Counted from the table, after every pass above has written to
 			// it, so the edge figures describe the graph a query will now
@@ -253,23 +274,27 @@ skips all of it.`,
 			// per-tier reference counts.
 			edgeTiers, edgeTotal, err := reg.ReferenceEdgeTiers(ctx, run.ID)
 			if err != nil {
+				stopFinishing()
 				return err
 			}
 
 			// Every pass above has written; store the figures every relationship
 			// answer opens with, so a question does not recompute them.
 			if err := reg.RefreshRunStats(ctx, run.ID); err != nil {
+				stopFinishing()
 				return err
 			}
 			// And the file rollups the Map reads, summed from the same edges.
 			rollupStart := time.Now()
 			if err := reg.RefreshFileRollup(ctx, run.ID); err != nil {
+				stopFinishing()
 				return err
 			}
 			g.Log().Debug("file rollup summed", "duration_ms", time.Since(rollupStart).Milliseconds())
 			// Rewriting references and edges frees pages; give them back
 			// when there are enough to be worth it.
 			reclaimed := g.compactPolicy().after(ctx, reg)
+			stopFinishing()
 
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), map[string]any{
@@ -468,7 +493,7 @@ skips all of it.`,
 			renderGoTypes(out, mode, goOut)
 			renderCompilerIndexers(out, mode, ciOut)
 			renderSuggestedIndexers(out, g.Quiet, sugg)
-			fmt.Fprintf(out, "  Duration:    %dms\n", time.Since(start).Milliseconds())
+			fmt.Fprintf(out, "  Duration:    %s\n", roundForPeople(time.Since(start)))
 			writeReclaimed(out, "  ", reclaimed)
 			return nil
 		},

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"runtime"
 	"strconv"
+	"strings"
 )
 
 // Why this file exists.
@@ -75,6 +76,17 @@ func (v goVersion) String() string {
 }
 
 // newer reports whether v is a strictly later release than other.
+// toolchain is v as a GOTOOLCHAIN value. From Go 1.21 a toolchain is named
+// with its patch release: "go1.26" is a language version, GOTOOLCHAIN=go1.26
+// fails ("is a language version but not a toolchain version"), and a go
+// directive without a patch therefore names the first release, go1.26.0.
+func (v goVersion) toolchain() string {
+	if v.major == 1 && v.minor >= 21 && v.patch == 0 {
+		return "go1." + strconv.Itoa(v.minor) + ".0"
+	}
+	return v.String()
+}
+
 func (v goVersion) newer(other goVersion) bool {
 	switch {
 	case v.major != other.major:
@@ -148,7 +160,37 @@ func goIndexToolchain(projectDir string) string {
 	}
 	want, ok := goModRelease(projectDir)
 	if !ok || !want.newer(self) {
-		return self.String()
+		return self.toolchain()
 	}
-	return want.String()
+	return want.toolchain()
+}
+
+// installedGo is the release of the go command on PATH, read from its version
+// banner ("go version go1.24.2 darwin/arm64"). ok is false when there is no Go
+// or the banner could not be read.
+func installedGo(tc Toolchain) (goVersion, bool) {
+	st, found := tc.Tools[ToolGo]
+	if !found || !st.Present {
+		return goVersion{}, false
+	}
+	for _, f := range strings.Fields(st.Version) {
+		if v, ok := parseGoVersion(f); ok {
+			return v, true
+		}
+	}
+	return goVersion{}, false
+}
+
+// goRunToolchain is the GOTOOLCHAIN for a scip-go run when the installed Go is
+// known: "local", the Go already on the machine, unless the project's go
+// directive asks for a newer release, and then exactly that release. Running
+// with GraphLume's own release instead made every machine with an older Go
+// download a whole toolchain that nobody had been told about. The properties
+// above still hold: the toolchain directive is never read, the version is
+// rebuilt from integers, and the result is never older than the installed Go.
+func goRunToolchain(projectDir string, installed goVersion) string {
+	if want, ok := goModRelease(projectDir); ok && want.newer(installed) {
+		return want.toolchain()
+	}
+	return "local"
 }

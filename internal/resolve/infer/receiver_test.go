@@ -82,7 +82,7 @@ func TestReceiverMustMatchAWholeOwnerSegment(t *testing.T) {
 // The test it replaces, TestUnconfirmedReceiverFallsThroughRatherThanExcluding,
 // required `db.Save()` to bind, at high, to a free function `Save` in the
 // same package: the receiver could not be confirmed, so it was ignored and the
-// name decided. That is the defect docs/verification/2026-11-12 measured as
+// name decided. That is the defect the 12 November 2026 measurement run recorded as
 // the largest source of wrong high-confidence edges in every language: a Go
 // `errors.New(...)` bound to the repository's own `New`, `w.Header().Get` to a
 // package variable. A18's lesson holds, in the form it was actually about:

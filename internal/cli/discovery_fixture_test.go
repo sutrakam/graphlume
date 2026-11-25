@@ -15,7 +15,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
-// fixtureIndex builds the public Studio fixture with its own script into a
+// fixtureIndex builds the public demo-workspace fixture with its own script into a
 // temporary directory and indexes it.
 func fixtureIndex(t *testing.T) string {
 	t.Helper()
@@ -25,7 +25,7 @@ func fixtureIndex(t *testing.T) string {
 		}
 	}
 	_, file, _, _ := runtime.Caller(0)
-	script := filepath.Join(filepath.Dir(file), "..", "studio", "testdata", "make-workspace.sh")
+	script := filepath.Join(filepath.Dir(file), "testdata", "demo-workspace", "make-workspace.sh")
 	if _, err := os.Stat(script); err != nil {
 		t.Skipf("fixture script not found: %v", err)
 	}
@@ -104,7 +104,7 @@ func fixtureRegistry(t *testing.T, root string) (*registry.Registry, int64) {
 // noCounts hides OutgoingEdgeCounts, so buildTour walks every entry point.
 type noCounts struct{ tourSource }
 
-func TestDiscoveryToolsOnTheStudioFixture(t *testing.T) {
+func TestDiscoveryToolsOnTheDemoWorkspace(t *testing.T) {
 	root := fixtureIndex(t)
 	ctx := stdctx.Background()
 
@@ -351,4 +351,25 @@ func TestDiscoveryToolsOnTheStudioFixture(t *testing.T) {
 			}
 		}
 	})
+}
+
+// --path picks a definition by its file, as explore and callers do. Capture is
+// a method (indexed as PaymentService.Capture) with four same-named
+// definitions; tests and owners must find it by its plain name and a path.
+func TestPathChoosesAMethodByItsFile(t *testing.T) {
+	root := fixtureIndex(t)
+	out, err := run(t, root, "tests", "Capture", "--path", "payments/service.go")
+	if err != nil {
+		t.Fatalf("tests --path: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "TestCapture_Happy") {
+		t.Errorf("tests --path did not list the method's tests:\n%s", out)
+	}
+	out, err = run(t, root, "owners", "Capture", "--path", "payments/service.go")
+	if err != nil {
+		t.Fatalf("owners --path: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "services/checkout-api/internal/payments/service.go") {
+		t.Errorf("owners --path answered for another definition:\n%s", out)
+	}
 }

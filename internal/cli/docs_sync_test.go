@@ -7,11 +7,11 @@ import (
 	"testing"
 )
 
-// TestGateWorkflowMatchesUserGuide: the guide tells users to copy the workflow
-// the repository ships. The two had already diverged once, so the guide's YAML
-// block must contain the shipped file verbatim.
+// TestGateWorkflowMatchesUserGuide: the guide tells users to copy the example
+// workflow the repository ships, so the guide's YAML block must contain
+// docs/examples/graphlume-gate.yml verbatim.
 func TestGateWorkflowMatchesUserGuide(t *testing.T) {
-	wf, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "graphlume-gate.yml"))
+	wf, err := os.ReadFile(filepath.Join("..", "..", "docs", "examples", "graphlume-gate.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func TestGateWorkflowMatchesUserGuide(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(guide), string(wf)) {
-		t.Error("docs/USER_GUIDE.md does not contain .github/workflows/graphlume-gate.yml verbatim; update the guide's YAML block")
+		t.Error("docs/USER_GUIDE.md does not contain docs/examples/graphlume-gate.yml verbatim; update the guide's YAML block")
 	}
 }
 

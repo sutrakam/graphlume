@@ -119,7 +119,6 @@ QUICK START:
 		newSystemCmd(g),
 		newWorkspaceCmd(g),
 		newUICmd(g),
-		newStudioCmd(g),
 		newHooksCmd(g),
 		newAutoIndexCmd(g),
 		newCoverageCmd(g),
@@ -180,7 +179,9 @@ func (g *Global) setup(cmd *cobra.Command) error {
 	if err := checkLimitFlags(cmd); err != nil {
 		return err
 	}
-	level := "info"
+	// Diagnostics stay out of what a person reads unless they ask for them:
+	// commands print their own progress and results.
+	level := "warn"
 	if g.Verbose {
 		level = "debug"
 	}
@@ -197,6 +198,13 @@ func (g *Global) setup(cmd *cobra.Command) error {
 			return fmt.Errorf("determine working directory: %w", err)
 		}
 		root = wd
+		if servesAnIndex[cmd.Name()] {
+			// An agent started from a user-level config runs this in its
+			// working folder, which may be below the project root.
+			if found := nearestIndexedRoot(wd); found != "" {
+				root = found
+			}
+		}
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -208,6 +216,11 @@ func (g *Global) setup(cmd *cobra.Command) error {
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("project root %q is not a directory", abs)
+	}
+	if projectCommands[cmd.Name()] {
+		if err := refuseBroadRoot(abs); err != nil {
+			return err
+		}
 	}
 
 	cfg, err := config.Load(abs)
@@ -336,5 +349,70 @@ func newVersionCmd(g *Global) *cobra.Command {
 				Version, Commit, BuildTime, osName(), archName())
 			return nil
 		},
+	}
+}
+
+// projectCommands are the commands that walk, index or register the project
+// root. Run in a home directory they would read every folder in it (on macOS
+// that asks for Music, Photos and the rest) and register the whole home
+// directory with every agent, so they refuse a root that cannot be a project.
+var projectCommands = map[string]bool{
+	"init": true, "setup": true, "install": true, "index": true,
+	"resolve": true, "watch": true, "auto-index": true,
+}
+
+// refuseBroadRoot reports an error when root is a home directory, the
+// directory that holds home directories, or a filesystem root.
+func refuseBroadRoot(root string) error {
+	clean := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			p = r
+		}
+		return filepath.Clean(p)
+	}
+	r := clean(root)
+	why := ""
+	if filepath.Dir(r) == r {
+		why = "the root of the filesystem"
+	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+		h := clean(home)
+		switch r {
+		case h:
+			why = "your home directory"
+		case filepath.Dir(h):
+			why = "the folder that holds home directories"
+		}
+	}
+	if why == "" {
+		return nil
+	}
+	return fmt.Errorf("%s is %s, not a project: GraphLume indexes one repository at a time. "+
+		"cd into a project and run the command there, or pass --project <path to the project>", r, why)
+}
+
+// errInterrupted ends a command the user stopped with Ctrl-C. It has already
+// said what it stopped, so no "error:" line follows; 130 is the shell's code
+// for a process ended by SIGINT.
+var errInterrupted = &ExitCodeError{Code: 130, Silent: true}
+
+// servesAnIndex are the commands an agent or a person starts from anywhere
+// inside a project, which therefore look upward for its index.
+var servesAnIndex = map[string]bool{"serve": true, "ui": true}
+
+// nearestIndexedRoot is the closest directory at or above dir that has a
+// GraphLume index, or "" when none does before the home directory or the
+// filesystem root.
+func nearestIndexedRoot(dir string) string {
+	home, _ := os.UserHomeDir()
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if refuseBroadRoot(d) != nil || (home != "" && d == filepath.Clean(home)) {
+			return ""
+		}
+		if _, err := os.Stat(projectIndexPath(d)); err == nil {
+			return d
+		}
+		if filepath.Dir(d) == d {
+			return ""
+		}
 	}
 }

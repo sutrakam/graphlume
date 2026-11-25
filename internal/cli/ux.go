@@ -21,7 +21,10 @@ const (
 	ansiGreen  = "\033[32m"
 	ansiYellow = "\033[33m"
 	ansiRed    = "\033[31m"
-	ansiClear  = "\033[2K\r"
+	// Return, then erase: a reader that splits on carriage returns (a log,
+	// a pty) otherwise sees a bare erase sequence as a line of its own on
+	// every redraw.
+	ansiClear = "\r\033[2K"
 )
 
 // colorSupported reports whether w is an interactive terminal that accepts ANSI escapes.
@@ -69,6 +72,21 @@ func (u *UI) Success(format string, args ...any) {
 }
 
 // Info prints a cyan info item: ℹ Text
+// infoTo, successTo and warnTo print as Info, Success and Warn do, to w: the
+// live status line (compiler_progress.go) prints through them while it holds
+// the writer.
+func (u *UI) infoTo(w io.Writer, format string, args ...any) {
+	(&UI{w: w, color: u.color}).Info(format, args...)
+}
+
+func (u *UI) successTo(w io.Writer, format string, args ...any) {
+	(&UI{w: w, color: u.color}).Success(format, args...)
+}
+
+func (u *UI) warnTo(w io.Writer, format string, args ...any) {
+	(&UI{w: w, color: u.color}).Warn(format, args...)
+}
+
 func (u *UI) Info(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	if u.color {
@@ -183,11 +201,21 @@ func printInstallSummary(w io.Writer, results []installResult) {
 	var active []string
 	configuredCount := 0
 
+	// One agent can have several config files (a project one, an older
+	// location): count agents, and say how many files that took.
+	agents := map[string]bool{}
 	for _, r := range results {
 		if r.Action == "updated" || r.Action == "created" || r.Action == "unchanged" {
 			configuredCount++
-			if len(active) < 5 {
-				active = append(active, r.Client)
+			name := r.Client
+			if i := strings.Index(name, " ("); i > 0 {
+				name = name[:i]
+			}
+			if !agents[name] {
+				agents[name] = true
+				if len(active) < 5 {
+					active = append(active, name)
+				}
 			}
 		}
 	}
@@ -197,12 +225,15 @@ func printInstallSummary(w io.Writer, results []installResult) {
 	}
 
 	sample := strings.Join(active, ", ")
-	if configuredCount > len(active) {
-		sample += fmt.Sprintf(", +%d more", configuredCount-len(active))
+	if len(agents) > len(active) {
+		sample += fmt.Sprintf(", +%d more", len(agents)-len(active))
 	}
-
-	ui.Success("Configured %d coding agent integrations (%s)", configuredCount, sample)
-	_, _ = fmt.Fprintf(w, "  %s\n", ui.Dim("(run with --verbose to view all configuration file paths)"))
+	files := ""
+	if configuredCount != len(agents) {
+		files = fmt.Sprintf(" in %d config files", configuredCount)
+	}
+	ui.Success("Registered GraphLume with %d coding %s%s (%s)", len(agents), plural(len(agents), "agent", "agents"), files, sample)
+	_, _ = fmt.Fprintf(w, "  %s\n", ui.Dim("(graphlume install --list shows the file changed for each agent)"))
 }
 
 // NextSteps prints an enterprise-grade next steps guide.

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
@@ -53,7 +54,43 @@ func (execSetupRunner) Run(ctx context.Context, dir string, argv []string, out i
 	c.Dir = dir
 	c.Stdout, c.Stderr = out, out
 	c.Stdin = nil
+	extra := setupEnvFrom(ctx)
+	if filepath.Base(argv[0]) == "go" && os.Getenv("GOTOOLCHAIN") == "" && !hasEnvKey(extra, "GOTOOLCHAIN") {
+		// The offer named the dependencies it downloads, not a Go toolchain.
+		// Without this, a go.mod that asks for a newer Go makes the go command
+		// fetch a whole toolchain, unannounced. A user who set GOTOOLCHAIN keeps
+		// it, and an offer that named the Go it downloads sets it (extra).
+		extra = append(extra, "GOTOOLCHAIN=local")
+	}
+	if len(extra) > 0 {
+		c.Env = append(os.Environ(), extra...)
+	}
 	return c.Run()
+}
+
+type setupEnvKey struct{}
+
+// withSetupEnv carries an offer's environment (indexer.SetupItem.Env) to the
+// runner without widening the setupRunner interface.
+func withSetupEnv(ctx context.Context, env []string) context.Context {
+	if len(env) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, setupEnvKey{}, env)
+}
+
+func setupEnvFrom(ctx context.Context) []string {
+	env, _ := ctx.Value(setupEnvKey{}).([]string)
+	return append([]string(nil), env...)
+}
+
+func hasEnvKey(env []string, key string) bool {
+	for _, e := range env {
+		if strings.HasPrefix(e, key+"=") {
+			return true
+		}
+	}
+	return false
 }
 
 // Seams for tests: whether a person is at the terminal, and what runs.
@@ -89,9 +126,12 @@ type guidedSetup struct {
 // the plan changed.
 func runGuidedSetup(ctx context.Context, g *Global, in io.Reader, out io.Writer, yes, allowBuild bool) bool {
 	cfg := g.Config()
+	// The scan reads the whole tree and says nothing until it is done, which
+	// on a large repository is long enough to look like a hang.
+	_, _ = fmt.Fprintf(out, "\nLooking for the languages in %s and the compiler indexers they can use...\n", cfg.RepoRoot)
 	plan, err := indexer.NewPlanWith(ctx, cfg.RepoRoot, cfg, indexer.Options{AllowRepoBuild: allowBuild})
 	if err != nil {
-		_, _ = fmt.Fprintf(out, "\nCould not plan compiler indexers (%v); indexing without them.\n", err)
+		_, _ = fmt.Fprintf(out, "Could not plan compiler indexers (%v); indexing without them.\n", err)
 		return false
 	}
 	run := newSetupRunner()
@@ -169,7 +209,7 @@ func (s *guidedSetup) describe(it indexer.SetupItem) {
 	row("Download", it.Download)
 	row("From", it.Source)
 	row("Size", it.Size)
-	if it.Kind == indexer.SetupIndexer && it.Install != nil {
+	if (it.Kind == indexer.SetupIndexer || it.Kind == indexer.SetupContainer || it.Kind == indexer.SetupBuildConsent) && it.Install != nil {
 		row("Command", "installs "+it.Install.Ref+" into "+it.Install.Where())
 	} else {
 		row("Command", it.Manual)
@@ -181,10 +221,13 @@ func (s *guidedSetup) describe(it indexer.SetupItem) {
 
 // decide returns whether to act on an offer.
 func (s *guidedSetup) decide(it indexer.SetupItem) bool {
-	if s.yes && (it.Kind == indexer.SetupIndexer || it.Kind == indexer.SetupFetch) {
+	if s.yes && (it.Kind == indexer.SetupIndexer || it.Kind == indexer.SetupFetch || it.Kind == indexer.SetupContainer) {
 		return true
 	}
 	if s.allowBuild && it.Kind == indexer.SetupRepoBuild && len(it.Prereq) == 0 {
+		return true
+	}
+	if s.allowBuild && it.Kind == indexer.SetupBuildConsent {
 		return true
 	}
 	if s.interactive {
@@ -195,11 +238,13 @@ func (s *guidedSetup) decide(it indexer.SetupItem) bool {
 		return ok
 	}
 	switch it.Kind {
-	case indexer.SetupIndexer, indexer.SetupFetch:
+	case indexer.SetupIndexer, indexer.SetupFetch, indexer.SetupContainer:
 		if s.yes {
 			return true
 		}
 		s.printf("    Not run: no terminal to ask. --yes accepts it.\n")
+	case indexer.SetupBuildConsent:
+		s.printf("    Not run: running a repository's build needs a yes at a terminal, or --allow-repo-build.\n")
 	case indexer.SetupRepoBuild:
 		if s.allowBuild && len(it.Prereq) == 0 {
 			return true
@@ -224,7 +269,13 @@ func (s *guidedSetup) ask(q string, def bool) (yes bool, answered bool) {
 	}
 	for {
 		s.printf("  %s %s ", q, hint)
-		line, err := s.in.ReadString('\n')
+		line, err := s.readLine()
+		if s.ctx.Err() != nil {
+			// Ctrl-C at the question: stop here, install nothing more.
+			s.printf("\n  Stopped. Nothing else was installed.\n")
+			s.interactive = false
+			return false, false
+		}
 		ans := strings.ToLower(strings.TrimSpace(line))
 		if err != nil && ans == "" {
 			s.printf("\n")
@@ -240,6 +291,26 @@ func (s *guidedSetup) ask(q string, def bool) (yes bool, answered bool) {
 			return false, true
 		}
 		s.printf("  Please answer y or n.\n")
+	}
+}
+
+// readLine reads one answer, or gives up when the context is cancelled: the
+// terminal read itself cannot be interrupted, so it runs on its own goroutine.
+func (s *guidedSetup) readLine() (string, error) {
+	type answer struct {
+		line string
+		err  error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		line, err := s.in.ReadString('\n')
+		got <- answer{line, err}
+	}()
+	select {
+	case a := <-got:
+		return a.line, a.err
+	case <-s.ctx.Done():
+		return "", s.ctx.Err()
 	}
 }
 
@@ -283,27 +354,40 @@ func (s *guidedSetup) offer(it indexer.SetupItem) {
 
 func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
 	switch it.Kind {
+	case indexer.SetupContainer:
+		if it.Install == nil {
+			return fmt.Errorf("GraphLume cannot do this here; %s", it.Manual)
+		}
+		lang := string(it.Install.Language)
+		if s.configPath == "" {
+			return fmt.Errorf("no user config to record this in; %s", it.Manual)
+		}
+		if err := config.AddContainerLanguage(s.configPath, lang); err != nil {
+			return fmt.Errorf("record %s in %s: %w", lang, s.configPath, err)
+		}
+		// This run's resolve reads the configuration already loaded.
+		s.cfg.IndexerContainers = append(s.cfg.IndexerContainers, lang)
+		s.g.cfg.IndexerContainers = append(s.g.cfg.IndexerContainers, lang)
+		s.printf("    %s runs in a container from now on (accuracy.indexers.containers in %s).\n", it.Language, s.configPath)
+		return s.provision(it)
 	case indexer.SetupIndexer:
-		plan := indexer.Plan{ProvisionPolicy: s.cfg.ProvisionPolicy, Runner: s.cfg.IndexerRunner, Timeout: s.cfg.IndexerTimeout}
-		if plan.ProvisionPolicy == config.ProvisionNever {
-			return errors.New("accuracy.indexers.provision is never in your user config")
+		return s.provision(it)
+	case indexer.SetupBuildConsent:
+		if it.Install == nil {
+			return fmt.Errorf("nothing to install; %s", it.Manual)
 		}
-		if plan.ProvisionPolicy == "" {
-			plan.ProvisionPolicy = config.ProvisionPrompt
+		lang := string(it.Install.Language)
+		if s.configPath == "" {
+			return fmt.Errorf("no user config to record this in; %s", it.Manual)
 		}
-		if plan.Runner == "" {
-			plan.Runner = indexer.RunnerNative
+		if err := config.AllowRepoBuild(s.configPath, s.cfg.RepoRoot, lang); err != nil {
+			return fmt.Errorf("record the answer in %s: %w", s.configPath, err)
 		}
-		done, failed := setupProvision(s.ctx, plan, []indexer.Install{*it.Install}, indexer.Options{
-			AssumeYes: true, Logger: s.g.Log(), Audit: indexer.LogAudit{Logger: s.g.Log()},
-		})
-		if len(failed) > 0 {
-			return fmt.Errorf("could not install %s: %w", failed[0].Install.Indexer, failed[0].Err)
-		}
-		for _, d := range done {
-			s.printf("    Installed %s %s.\n", d.Indexer, d.Version)
-		}
-		return nil
+		rb := config.RepoBuild{Path: s.cfg.RepoRoot, Languages: []string{lang}}
+		s.cfg.IndexerRepoBuilds = append(s.cfg.IndexerRepoBuilds, rb)
+		s.g.cfg.IndexerRepoBuilds = append(s.g.cfg.IndexerRepoBuilds, rb)
+		s.printf("    Remembered for this repository in %s.\n", s.configPath)
+		return s.provision(it)
 	case indexer.SetupToolchain, indexer.SetupUserIndexer, indexer.SetupFetch:
 		if len(it.Commands) == 0 {
 			return fmt.Errorf("GraphLume cannot install this here; %s", it.Manual)
@@ -318,10 +402,17 @@ func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
 		if len(it.Dirs) > 0 {
 			dirs = it.Dirs
 		}
-		for _, d := range dirs {
-			if err := s.runAll(d, it.Commands); err != nil {
+		if len(it.Env) > 0 {
+			prev := s.ctx
+			s.ctx = withSetupEnv(s.ctx, it.Env)
+			defer func() { s.ctx = prev }()
+		}
+		if len(dirs) == 1 {
+			if err := s.runAll(dirs[0], it.Commands); err != nil {
 				return err
 			}
+		} else if err := s.runEach(dirs, it.Commands); err != nil {
+			return err
 		}
 		s.present[it.Key] = true
 		s.printf("    Done.\n")
@@ -358,6 +449,98 @@ func (s *guidedSetup) runAll(dir string, cmds [][]string) error {
 			return fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
 		}
 	}
+	return nil
+}
+
+// heartbeat prints "<what>, <n>s" every heartbeatEvery until the returned
+// function is called, so a long step never runs silent.
+func (s *guidedSetup) heartbeat(what string) (stop func()) {
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	began := time.Now()
+	ticks, stopTicker := heartbeatTicker(heartbeatEvery)
+	go func() {
+		defer close(finished)
+		defer stopTicker()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticks:
+				s.printf("    %s, %ds\n", what, int(time.Since(began).Seconds()))
+			}
+		}
+	}()
+	return func() { close(done); <-finished }
+}
+
+// heartbeatEvery is how often a long setup step says it is still running, and
+// heartbeatTicker makes the ticks; tests replace it to tick on demand.
+var (
+	heartbeatEvery  = 15 * time.Second
+	heartbeatTicker = func(d time.Duration) (<-chan time.Time, func()) {
+		t := time.NewTicker(d)
+		return t.C, t.Stop
+	}
+)
+
+// runEach runs the same commands in several directories. The command is
+// printed once; after it, one progress line names the directory being worked
+// on: rewritten in place on a terminal, one line per directory otherwise, so
+// a log still says which directory a failure came from.
+func (s *guidedSetup) runEach(dirs []string, cmds [][]string) error {
+	names := make([]string, 0, len(cmds))
+	for _, argv := range cmds {
+		names = append(names, strings.Join(argv, " "))
+	}
+	s.printf("    $ %s  (in each of %d directories)\n", strings.Join(names, " && "), len(dirs))
+	live := colorSupported(s.out)
+	var failed []string
+	var firstErr error
+	for i, d := range dirs {
+		rel, err := filepath.Rel(s.cfg.RepoRoot, d)
+		if err != nil || rel == "" {
+			rel = d
+		}
+		if live {
+			s.printf("\r\033[K    [%d/%d] %s", i+1, len(dirs), filepath.ToSlash(rel))
+		} else {
+			s.printf("    [%d/%d] %s\n", i+1, len(dirs), filepath.ToSlash(rel))
+		}
+		for _, argv := range cmds {
+			var said strings.Builder
+			if err := s.run.Run(s.ctx, d, argv, &said); err != nil {
+				failed = append(failed, filepath.ToSlash(rel))
+				if firstErr == nil {
+					last := strings.TrimSpace(said.String())
+					if i := strings.LastIndexByte(last, '\n'); i >= 0 {
+						last = last[i+1:]
+					}
+					firstErr = fmt.Errorf("%s in %s: %w: %s", strings.Join(argv, " "), filepath.ToSlash(rel), err, last)
+				}
+				break
+			}
+		}
+		if err := s.ctx.Err(); err != nil {
+			if live {
+				s.printf("\n")
+			}
+			return err
+		}
+	}
+	if live {
+		s.printf("\r\033[K")
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	// When every directory failed, the caller reports that one failure; when
+	// only some did, the rest still gained full type-checking, so say which.
+	if len(failed) == len(dirs) {
+		return firstErr
+	}
+	s.printf("    %d of %d directories could not be prepared; they stay graded rather than proven. First failure: %v\n",
+		len(failed), len(dirs), firstErr)
 	return nil
 }
 
@@ -421,4 +604,45 @@ func setupHints(ctx context.Context, g *Global, out io.Writer) {
 	_, _ = fmt.Fprintln(out, "\nCompiler indexers would prove most relationships for these languages:")
 	_, _ = fmt.Fprintln(out, strings.Join(lines, "\n"))
 	_, _ = fmt.Fprintln(out, "Run 'graphlume init --indexers' in a terminal to be walked through them, or see 'graphlume indexers list'.")
+}
+
+// provision installs an offer's pinned indexer, saying so first and every
+// heartbeatEvery while it runs: a download can take a minute, and silence
+// that long reads as a hang.
+func (s *guidedSetup) provision(it indexer.SetupItem) error {
+	plan := indexer.Plan{ProvisionPolicy: s.cfg.ProvisionPolicy, Runner: s.cfg.IndexerRunner, Timeout: s.cfg.IndexerTimeout}
+	for _, l := range s.cfg.IndexerContainers {
+		if plan.Containers == nil {
+			plan.Containers = map[indexer.Language]bool{}
+		}
+		plan.Containers[indexer.Language(l)] = true
+	}
+	if plan.ProvisionPolicy == config.ProvisionNever {
+		return errors.New("accuracy.indexers.provision is never in your user config")
+	}
+	if plan.ProvisionPolicy == "" {
+		plan.ProvisionPolicy = config.ProvisionPrompt
+	}
+	if plan.Runner == "" {
+		plan.Runner = indexer.RunnerNative
+	}
+	s.printf("    Installing %s (%s)...\n", it.Install.Ref, it.Size)
+	what := "still installing " + string(it.Install.Indexer)
+	if it.Install.Pin.Channel == indexer.ChannelDocker {
+		// docker pull is run quietly and says nothing for minutes; the size
+		// is what tells a person how long to expect.
+		what = "still downloading the " + string(it.Install.Indexer) + " image (" + it.Size + ")"
+	}
+	stop := s.heartbeat(what)
+	done, failed := setupProvision(s.ctx, plan, []indexer.Install{*it.Install}, indexer.Options{
+		AssumeYes: true, Logger: s.g.Log(), Audit: indexer.LogAudit{Logger: s.g.Log()},
+	})
+	stop()
+	if len(failed) > 0 {
+		return fmt.Errorf("could not install %s: %w", failed[0].Install.Indexer, failed[0].Err)
+	}
+	for _, d := range done {
+		s.printf("    Installed %s %s.\n", d.Indexer, d.Version)
+	}
+	return nil
 }

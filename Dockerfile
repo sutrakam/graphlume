@@ -69,12 +69,12 @@ LABEL org.opencontainers.image.title="GraphLume" \
       org.opencontainers.image.url="https://github.com/satyendrakumarsingh/graphlume" \
       org.opencontainers.image.source="https://github.com/satyendrakumarsingh/graphlume" \
       org.opencontainers.image.documentation="https://github.com/satyendrakumarsingh/graphlume/tree/main/docs" \
-      org.opencontainers.image.vendor="Satyendra Singh" \
+      org.opencontainers.image.vendor="Sutrakam" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${COMMIT}" \
       org.opencontainers.image.created="${BUILD_TIME}" \
-      io.modelcontextprotocol.server.name="io.github.satyendrakumarsingh/graphlume"
+      io.modelcontextprotocol.server.name="io.github.sutrakam/graphlume"
 
 COPY --from=build /rootfs/ /
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

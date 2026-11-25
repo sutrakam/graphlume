@@ -14,6 +14,9 @@ import (
 // run: the file is recorded as partial, says why, and costs a fraction of a
 // second.
 func TestAnAbsurdlyNestedFileIsRecordedAsPartialQuickly(t *testing.T) {
+	if raceEnabled {
+		t.Skip("wall-clock sensitive: the race detector slows parsing past the allowance on small CI runners; CI runs this test without -race")
+	}
 	depth := 4 * maxQueryDepth
 	src := "-module(deep).\nf() -> " + strings.Repeat("f(", depth) + strings.Repeat(")", depth) + ".\n"
 	p := NewRegistry().ForLanguage("erlang")

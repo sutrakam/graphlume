@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
 
 // oneLine collapses runs of whitespace, so an assertion about a sentence does
@@ -282,5 +283,30 @@ func TestLanguagesSaysWhichAreTextOnly(t *testing.T) {
 	}
 	if !strings.Contains(oneLine(human), "no definition query: full-text search only, no symbols") {
 		t.Errorf("the human output does not say that text-only languages yield no symbols:\n%s", human)
+	}
+}
+
+// TestTooLargeDataFilesAreNotAdvisedIn: 52 SQL and CSV exports over the limit
+// came with the advice to raise it, which would parse a 63 MB dump for nothing.
+func TestTooLargeDataFilesAreNotAdvisedIn(t *testing.T) {
+	t.Parallel()
+	notes := func(paths ...string) []registry.FileNote {
+		out := make([]registry.FileNote, 0, len(paths))
+		for _, p := range paths {
+			out = append(out, registry.FileNote{Path: p, SizeBytes: 50 << 20})
+		}
+		return out
+	}
+	data := tooLargeAdvice(notes("script/infra/db/a.sql", "script/infra/db/axis/b.csv", "script/infra/db/2026/c.sql"))
+	if !strings.Contains(data, `"script/infra/db/**"`) || strings.Contains(data, "max_file_bytes") {
+		t.Errorf("data files: %q, want index.exclude for script/infra/db/**", data)
+	}
+	code := tooLargeAdvice(notes("gen/huge.go", "gen/other.ts", "x.sql"))
+	if !strings.Contains(code, "max_file_bytes") {
+		t.Errorf("mostly code: %q, want the size limit advice", code)
+	}
+	spread := tooLargeAdvice(notes("a/x.sql", "b/y.csv"))
+	if strings.Contains(spread, `"/**"`) || !strings.Contains(spread, "index.exclude") {
+		t.Errorf("data in different folders: %q, want exclude advice without a root glob", spread)
 	}
 }

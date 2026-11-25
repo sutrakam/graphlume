@@ -24,7 +24,6 @@
       </svg>
       <span class="brand-name">GraphLume</span>
     </a>
-    <span class="studio-badge">Studio</span>
   </div>
   <span class="project-chip" id="project" title="The project this index describes">…</span>
   <span class="crumb-sep" aria-hidden="true">/</span>
@@ -39,7 +38,7 @@
     <div class="jump" id="jump" role="listbox" aria-label="Results and commands"></div>
   </form>
   <div class="top-right">
-    <button class="top-action-btn" type="button" id="reindex-btn" title="Incremental re-index">⚡ Re-Index</button>
+    <button class="top-action-btn" type="button" id="reindex-btn" title="Reload the index state. To update the index, run graphlume index or graphlume watch">↻ Refresh</button>
     <button class="top-action-btn" type="button" id="doctor-btn" title="Diagnose environment and index integrity">🩺 Doctor</button>
     <a class="index-chip" href="#/health" id="index-state" title="Index revision and status">index…</a>
     <button class="quiet-btn icon-btn" type="button" id="keys-btn" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
@@ -73,14 +72,14 @@
     <div class="side-group">
       <span class="side-heading">Health &amp; Quality</span>
       <a href="#/blindspots" data-section="blindspots"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 18.8A10 10 0 0112 19c-4.5 0-8.3-3-9.5-7a10 10 0 011.6-3M3 3l18 18"/></svg><span class="n">Blindspots</span><span class="d">Code intelligence risks</span></a>
-      <a href="#/doctor" data-section="doctor"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12l2 2 4-4m5.6-4A12 12 0 0112 3a12 12 0 01-8.6 3A12 12 0 003 9c0 5.6 3.8 10.3 9 11.6 5.2-1.3 9-6 9-11.6 0-1-.1-2-.4-3z"/></svg><span class="n">Doctor Integrity</span><span class="d">SCIP &amp; environment check</span></a>
+      <a href="#/doctor" data-section="doctor"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12l2 2 4-4m5.6-4A12 12 0 0112 3a12 12 0 01-8.6 3A12 12 0 003 9c0 5.6 3.8 10.3 9 11.6 5.2-1.3 9-6 9-11.6 0-1-.1-2-.4-3z"/></svg><span class="n">Index Health</span><span class="d">State &amp; completeness</span></a>
       <a href="#/health" data-section="health"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg><span class="n">Hotspots &amp; Churn</span><span class="d">Unused code &amp; bus factor</span></a>
     </div>
 
     <div class="side-group">
-      <span class="side-heading">Agent Studio</span>
-      <a href="#/feed" data-section="feed"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.4-4 8-9 8a9.9 9.9 0 01-4.3-1L3 20l1.4-3.7C3.5 15 3 13.6 3 12c0-4.4 4-8 9-8s9 3.6 9 8z"/></svg><span class="n">Live MCP Feed</span><span class="d">Agent calls &amp; token costs</span></a>
-      <a href="#/sql" data-section="sql"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7v10c0 2.2 3.6 4 8 4s8-1.8 8-4V7M4 7c0 2.2 3.6 4 8 4s8-1.8 8-4M4 7c0-2.2 3.6-4 8-4s8 1.8 8 4m0 5c0 2.2-3.6 4-8 4s-8-1.8-8-4"/></svg><span class="n">SQL Query Studio</span><span class="d">Read-only SQLite query</span></a>
+      <span class="side-heading">Agents</span>
+      <a href="#/feed" data-section="feed"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.4-4 8-9 8a9.9 9.9 0 01-4.3-1L3 20l1.4-3.7C3.5 15 3 13.6 3 12c0-4.4 4-8 9-8s9 3.6 9 8z"/></svg><span class="n">Tool Activity</span><span class="d">Calls, time &amp; answer sizes</span></a>
+      <a href="#/sql" data-section="sql"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7v10c0 2.2 3.6 4 8 4s8-1.8 8-4V7M4 7c0 2.2 3.6 4 8 4s8-1.8 8-4M4 7c0-2.2 3.6-4 8-4s8 1.8 8 4m0 5c0 2.2-3.6 4-8 4s-8-1.8-8-4"/></svg><span class="n">SQL Query</span><span class="d">Read-only SQLite query</span></a>
       <a href="#/agents" data-section="agents"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="3"/><path d="M9 11v2M15 11v2M12 3v3"/></svg><span class="n">Agents &amp; Setup</span><span class="d">MCP server instructions</span></a>
     </div>
 

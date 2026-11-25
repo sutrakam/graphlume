@@ -7,7 +7,7 @@
 # unverified binary is not worth shipping.
 set -eu
 
-REPO="${REPO:-satyendrakumarsingh/graphlume}"
+REPO="${REPO:-sutrakam/graphlume}"
 INSTALL_DIR="${HOME}/.local/bin"
 VERSION="latest"
 
@@ -48,6 +48,11 @@ case "$arch" in
   arm64|aarch64) arch="arm64" ;;
   *) echo "error: unsupported architecture: $arch" >&2; exit 1 ;;
 esac
+# A shell running under Rosetta on Apple silicon reports x86_64; the native
+# arm64 build is the right one for that machine.
+if [ "$os" = "darwin" ] && [ "$arch" = "amd64" ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = "1" ]; then
+  arch="arm64"
+fi
 
 if [ "$VERSION" = "latest" ]; then
   VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
@@ -111,6 +116,5 @@ case ":${PATH}:" in
 esac
 
 echo ""
-echo "Next: cd into a repository and run"
-echo "  graphlume init && graphlume index && graphlume resolve"
-echo "  graphlume install     # register with your coding agent"
+echo "Next: cd into a project and run"
+echo "  graphlume init --all   # index it and connect your coding agents"

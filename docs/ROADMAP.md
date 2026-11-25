@@ -8,18 +8,18 @@ date; items move to the [CHANGELOG](../CHANGELOG.md) when they ship.
 | Item | Status | Why it matters |
 |---|---|---|
 | Tagged releases with binaries | **Shipped** | `install.sh`, `install.ps1` and the offline archives resolve a published release. |
-| Homebrew formula updated by the release job | **Shipped** | The release job renders `graphlume.rb` from the release's `SHA256SUMS` (`scripts/release/render-homebrew-formula.sh`) and opens a pull request on `satyendrakumarsingh/homebrew-tap`. It needs a `HOMEBREW_TAP_TOKEN` secret. `packaging/homebrew/graphlume.rb` is the rendered v1.0.0 formula. |
-| Container image on GHCR | **Shipped** | Published at `ghcr.io/satyendrakumarsingh/graphlume` on release. CI users pull a pinned multi-arch container image. |
-| Windows package (winget / Scoop) | **Shipped** | Package manifests published in `manifests/` for Scoop and Windows Package Manager. |
-| Signed releases, SBOM and provenance | **Shipped** | Release artifacts signed via Cosign keyless OIDC with Syft SPDX SBOMs and GitHub in-toto provenance attestations. |
-| Listing in the MCP registry | **Shipped** | `mcp-registry.json` and `smithery.yaml` configured for official MCP discovery. |
+| Homebrew formula | Planned | The release job already renders `graphlume.rb` from the release's `SHA256SUMS` (`scripts/release/render-homebrew-formula.sh`). Publishing it waits on a `sutrakam/homebrew-tap` repository and a `HOMEBREW_TAP_TOKEN` secret; until then the job only renders and checks it. |
+| Container image on GHCR | **Shipped** | `ghcr.io/sutrakam/graphlume`, for `linux/amd64` and `linux/arm64`, published by the release job. |
+| Windows packages (winget, Scoop) | Planned | Manifests are in `packaging/winget` and `packaging/scoop`, and `scripts/release/update-manifests.sh` fills them in from a release's checksums. They are not yet submitted to winget-pkgs or a Scoop bucket. |
+| Signed releases, SBOM and provenance | **Shipped** | Checksums signed with Sigstore cosign (keyless), a CycloneDX SBOM per platform, and GitHub build-provenance attestations. See [Verifying a release](operations/verifying-a-release.md). |
+| Listing in MCP registries | Planned | `server.json` (the official MCP registry) and `smithery.yaml` describe the server; neither listing is published yet. |
 | MCPB bundle | **Shipped** | Builds and attaches `.mcpb` bundle assets for one-click desktop installs. |
 
 ## Integrations
 
 | Item | Status | Why it matters |
 |---|---|---|
-| Reusable GitHub Action (`uses: satyendrakumarsingh/graphlume@v1`) | **Shipped** | Composite action in `action.yml` runs index, SCIP import, PR impact, SARIF and sticky comments in one step. |
+| Reusable GitHub Action (`uses: sutrakam/graphlume@v1`) | **Shipped** | Composite action in `action.yml` runs index, SCIP import, PR impact, SARIF and sticky comments in one step. |
 | Install links for agents | **Shipped** | `graphlume install --links` prints 1-click deep-links for Cursor (`cursor://`), VS Code (`vscode://`), Windsurf and LM Studio. |
 | Editor extension (VS Code) | **Shipped** | Blast radius, graph queries and callers inline in `editors/vscode`, reading from the local SQLite index. |
 | Recorded demo | Planned | A short screen recording of an agent calling `context` and `impact`. |
@@ -29,7 +29,7 @@ date; items move to the [CHANGELOG](../CHANGELOG.md) when they ship.
 | Item | Status | Why it matters |
 |---|---|---|
 | Vue 3 SFC SCIP indexing | **Shipped** | Synthesizes `.vue.ts` mirrors with whitespace masking to preserve 1:1 line/column coordinates for `scip-typescript`. |
-| Compact MCP frontdoor profile | **Shipped** | Exposes a single unified `graphlume` router tool, about 550 tokens of schema against 9,100 for the full profile (`graphlume tool list`). |
+| Compact MCP frontdoor profile | **Shipped** | Exposes a single unified `graphlume` router tool, about 720 tokens of schema against 12,770 for the full profile (`graphlume tool list`). |
 | Temporal git coupling for impact | **Shipped** | Mines commit co-change history to boost PR blast-radius recall and discover coupled companion files. |
 | Test discovery through interface dispatch | **Shipped** | `tests` and `untested_critical` follow a method to the interface or base-class methods it implements, and report the tests that call those as `interface_dispatch`. |
 | Declarative graph query (`graph`) | **Shipped** | Guarded read-only SQL graph query tool via MCP (`graph`), CLI (`graphlume query`) and compact frontdoor (`action: query`), matching what other code-graph tools offer. |
@@ -39,6 +39,10 @@ date; items move to the [CHANGELOG](../CHANGELOG.md) when they ship.
 
 ## Known issues
 
-Found while writing the [CLI output guide](guides/cli-output-guide.md) and the [portal guide](guides/portal-guide.md) by running every command and screen. Every issue found then has been fixed; see the [CHANGELOG](../CHANGELOG.md). New ones go here.
+Found by running every command and portal screen while writing the guides.
+
+| Issue | Status |
+|---|---|
+| The portal's graph view can draw boxes on top of each other on a dense neighbourhood. The lists and tables on the same page are unaffected. | Open |
 
 Suggestions and votes: [open a discussion](https://github.com/satyendrakumarsingh/graphlume/discussions).

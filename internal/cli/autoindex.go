@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
-	"github.com/spf13/cobra"
 )
 
 func newAutoIndexCmd(g *Global) *cobra.Command {

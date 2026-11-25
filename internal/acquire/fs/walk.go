@@ -647,6 +647,12 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 	if d.SizeBytes > w.maxFileSize {
 		d.setDetection(w.detector.Detect(rel, nil, siblings))
 		d.Skipped, d.SkipReason = true, SkipTooLarge
+		// A spreadsheet or archive over the limit is binary first: raising
+		// the limit would never index it, so "too large" was the wrong
+		// advice. The same sniff as a file under the limit, of its head only.
+		if headIsBinary(full) {
+			d.SkipReason = SkipBinary
+		}
 		return d
 	}
 
@@ -690,6 +696,20 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 		d.setDetection(w.detector.Detect(rel, nil, siblings))
 	}
 	return d
+}
+
+// headIsBinary reports whether the first binarySniffLen bytes of a file hold a
+// NUL, the test hashFileHead applies. A file that cannot be read is not called
+// binary.
+func headIsBinary(name string) bool {
+	f, err := os.Open(name) //nolint:gosec // G304: a path the walker found under the root
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	buf := make([]byte, binarySniffLen)
+	n, _ := io.ReadFull(f, buf)
+	return bytes.IndexByte(buf[:n], 0) >= 0
 }
 
 // errTooLarge signals that a file outgrew the limit between stat and read.
@@ -802,4 +822,12 @@ func (w *Walker) included(rel string) bool {
 		}
 	}
 	return false
+}
+
+// Excluded reports whether rel, repository-relative and slash-separated, is
+// left out by the configured index.exclude patterns: the same rule the walk
+// applies, so a caller planning work on a directory skips exactly what the
+// index skips.
+func (w *Walker) Excluded(rel string, isDir bool) bool {
+	return w.configExcluded(rel, isDir)
 }

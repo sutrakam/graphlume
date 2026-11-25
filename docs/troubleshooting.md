@@ -29,13 +29,23 @@ indexes on its own.
 the message — you are probably in a subdirectory, or the wrong repository. Use
 `--project /path/to/repo` to be explicit.
 
-### `error: index already exists at /path/.graphlume/index.db (use --force to recreate)`
+### `GraphLume is already set up for "<project>"`
 
-**Cause.** `init` refuses to overwrite. It is not idempotent, deliberately: the
-index is expensive to rebuild.
+**Cause.** `init` ran on a project that already has an index. It keeps the
+index: running `init` again is safe.
 
-**Fix.** Nothing, usually — run `graphlume index` instead. `graphlume init --force`
-deletes the database and starts over, losing everything indexed.
+**Fix.** Nothing. `graphlume index` updates the index, `graphlume init --all`
+updates it and refreshes the agent registrations, and `graphlume init --force`
+deletes it and starts over.
+
+### `error: <path> is your home directory, not a project`
+
+**Cause.** `init`, `setup`, `install`, `index`, `resolve` and `watch` refuse a
+home directory, the folder that holds home directories, and a filesystem root.
+Run there, they would read every folder in it (on macOS, that asks for access to
+Music, Photos and the rest) and register the whole home directory with every agent.
+
+**Fix.** `cd` into a project and run the command there, or pass `--project <path>`.
 
 ### `error: no committed index — run 'graphlume index' first`
 
@@ -389,7 +399,8 @@ which is why the timeout is bounded rather than infinite.
 **Cause.** The index file is corrupt or is not a SQLite database. As above, this
 is raw driver text, not a GraphLume message.
 
-**Fix.** `graphlume init --force` and re-index. The registry is a derived
+**Fix.** `graphlume init --all`. It finds the damage, moves the damaged file aside
+as `index.db.damaged-<time>`, and builds a new index. The index is a derived
 artefact; there is nothing in it that cannot be rebuilt from the repository.
 
 ### `error: create index directory: permission denied`

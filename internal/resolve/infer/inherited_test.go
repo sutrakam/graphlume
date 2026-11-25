@@ -13,7 +13,7 @@ import (
 // fakeAncestry is the Ancestry port backed by a fixed hierarchy.
 //
 // Deliberately tiny — one method, a map literal per test. A port a fake cannot
-// cheaply implement has stopped being a test aid (CLAUDE.md §1), and this is
+// cheaply implement has stopped being a test aid (docs/development.md §1), and this is
 // the check on whether Ancestry stayed small enough.
 type fakeAncestry struct {
 	// edges maps a type to its DIRECT supertypes, lowercased keys so the fake

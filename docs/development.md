@@ -19,7 +19,7 @@ Go. It shapes the dependency list:
 |---|---|---|
 | `modernc.org/sqlite` | Storage | Pure-Go SQLite. FTS5 is enabled via a codegen flag but **undocumented**, so a guarantee test pins it per platform |
 | `github.com/odvcencio/gotreesitter` | Parsing | 206 grammars, no C runtime |
-| `github.com/go-git/go-git/v5` | History | In-process git; GraphLume never shells out to a `git` binary |
+| `github.com/go-git/go-git/v5` | History | In-process git, so no `git` binary is required; when one is present, it is used only to speed up long history walks |
 | `github.com/scip-code/scip/bindings/go/scip` | Compiler-backed resolution | SCIP index ingestion |
 | `google.golang.org/protobuf` | SCIP wire format | SCIP indexes are protobuf; pulled in by the above |
 | `github.com/modelcontextprotocol/go-sdk` | MCP | The protocol `graphlume serve` speaks |
@@ -34,10 +34,9 @@ they back the `cgo_parser` build tag, which needs a C toolchain and is
 deliberately excluded from the default matrix. `go.mod` is the authoritative
 list; the table above names only the dependencies whose choice needed a reason.
 
-CI proves the promise rather than asserting it: a dedicated job builds all five
-release targets (`darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64`,
-`windows/amd64`) from one runner with `CGO_ENABLED=0`, and runs the full test
-suite with CGO disabled.
+CI proves the promise rather than asserting it: its `build` job compiles all
+five release targets (`darwin/amd64`, `darwin/arm64`, `linux/amd64`,
+`linux/arm64`, `windows/amd64`) from one runner with `CGO_ENABLED=0`.
 
 New dependencies get pushback, especially ones requiring CGO. `internal/acquire/fs`
 implements `.gitignore` semantics in about 250 lines rather than taking a
@@ -48,22 +47,36 @@ directory of the file it came from.
 ## Before opening a PR
 
 ```bash
+scripts/ci-local.sh           # everything the CI workflow runs, in the same order
+scripts/ci-local.sh --quick   # lint and the race-detector tests only
+```
+
+`scripts/ci-local.sh` mirrors `.github/workflows/ci.yml` step for step and stops
+at the first failure, so a green local run is a green CI run.
+
+Tests prove the code; they do not prove what a person sees. For any change to
+setup, registration, indexing output or the index's lifecycle, also run
+`python3 scripts/first-run.py`: it runs GraphLume as a new user would, in a
+throwaway home directory and a real terminal, and checks every case in the
+[release checklist](operations/release-checklist.md). A case that is not in the
+checklist is not covered; add it there and to the script together. The steps, by hand:
+
+```bash
 gofmt -l .          # must print nothing
 go vet ./...
 go vet -tags soak ./tests/soak/...          # go vet ./... cannot see these
 go vet -tags perf ./internal/context/...
-go test -race ./...
 golangci-lint run
+go test -race ./...
 ```
 
-Two things about how CI splits this, because "CI is green" means different things
-for different lines above:
-
-- **`gofmt`, `go vet`, the tagged vets, `golangci-lint` and `go mod tidy` run on
-  Linux only**, in a single `lint` job.
-- **`go test -race ./...` runs on Linux, macOS and Windows.** That matrix is not
-  ceremony: the FTS5 guarantee depends on a per-platform codegen flag, and the
-  symlink-containment tests exercise genuinely different code paths per OS.
+How CI runs it: the workflow is started by hand (Actions → CI → Run workflow),
+never by a push, and its jobs form one chain on Linux (`lint`, then `test`, then
+`build`), so the first failure stops everything after it. Two optional inputs add
+the full suite on Windows and the slow gates (fuzz, scale, soak, latency and real
+repositories). The FTS5 guarantee depends on a per-platform codegen flag, and the
+symlink-containment tests take different code paths per OS, so tick the Windows
+input for a change that touches either.
 
 The enabled linters and the reason each is on are in `.golangci.yml`. Two worth
 knowing: `errcheck`, because unchecked errors hide failures in an indexer, and
@@ -90,24 +103,23 @@ adding to any of them.
 go test -race ./...
 ```
 
-Runs on every commit, on three operating systems. This is the tier that must stay
-fast, so everything slow is deliberately kept out of it.
+Runs in every CI run, on Linux, and on Windows when that input is ticked. This
+is the tier that must stay fast, so everything slow is deliberately kept out of it.
 
 The race detector is not optional here. Indexing is concurrent by construction —
 a bounded worker pool over a concurrent directory walk, writing into a serialised
 sink — and a data race in that machinery produces a nondeterministic index rather
 than a crash, which is the hardest kind of bug to attribute later.
 
-The FTS5 guarantee test lives in `tests/integration/` and is also run by name on
-every platform:
+The FTS5 guarantee test lives in `tests/integration/`. To run it on its own:
 
 ```bash
 go test -race -v -run 'TestFTS5' ./tests/integration/...
 ```
 
 It exists because `modernc.org/sqlite` enables FTS5 through an undocumented
-codegen flag whose settings are per-platform. Verifying only on Linux would leave
-Windows users to discover a broken search layer themselves.
+codegen flag whose settings are per-platform, which is why the Windows run
+matters for any change near storage or search.
 
 ### Tier 2 — CGO-free build matrix
 
@@ -117,8 +129,9 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/graphlume
 ```
 
 Breaking this breaks `go install` for everyone without a C toolchain, and breaks
-cross-compilation. Note that this job runs the tests **without** `-race`, because
-the race detector requires CGO.
+cross-compilation. CI cross-compiles every release target this way; run the
+CGO-free test pass locally when you touch platform or storage code, since the
+race detector, which the CI test job uses, needs CGO.
 
 ### Tier 3 — soak
 
@@ -182,7 +195,7 @@ symbols and 505 orphaned FTS rows.
 
 ### Tier 4 — fuzzing
 
-Nightly and on demand, never blocking a PR.
+On demand (Actions → CI → Run workflow, with "slow gates" ticked), never blocking a PR.
 
 ```bash
 go test -fuzz FuzzSplitIdentifier -fuzztime 5m ./internal/search/
@@ -208,7 +221,7 @@ Two mechanics that catch people out:
   `internal/analyze/db`, `internal/analyze/deps` and `internal/trace`. Always
   pass the package path.
 
-**Only `FuzzSplitIdentifier` runs in CI** (nightly, `-fuzztime 5m`). Every other
+**Only `FuzzSplitIdentifier` runs in CI** (on demand, `-fuzztime 5m`). Every other
 target exists and passes on demand, but nothing schedules it. Treat "the fuzz
 suite is green" as a claim about one target unless you ran the rest yourself.
 
@@ -224,7 +237,7 @@ of the fix, not as an artefact.
 
 ### Tier 5 — latency gates
 
-Nightly and on demand, behind the `perf` build tag.
+On demand, behind the `perf` build tag.
 
 ```bash
 go test -tags perf -timeout 25m -v -run 'TestP95|TestCatalogueCacheRemoves' ./internal/context/
@@ -236,21 +249,16 @@ gets switched off. Building the 94,000-symbol registry these tests need also too
 `internal/context` from 26 s to 578 s under `-race`, which is a cost every
 unrelated pull request would otherwise have paid.
 
-**As of this writing the package does not build under the tag.** `go vet -tags
-perf ./internal/context/...` fails with `latency_test.go:127:2: declared and not
-used: testCache`, which means the CI `lint` job's "vet the tagged builds" step is
-red. Do not read "the latency gate passes" into a green default matrix — the
-default matrix cannot see this file. See
-[performance.md](performance.md#context-assembly-at-scale) for what happens when
-it is patched enough to run.
+The CI `lint` job vets the package under the tag on every run, so it always
+compiles; the gate itself runs only when the slow gates are requested. See
+[performance.md](performance.md#context-assembly-at-scale) for what it measures.
 
 ### Tagged code rots silently
 
 `soak`, `perf`, `cgo_parser` and `graphlume_nootlp` each hide code from every
 default `go build` and `go test`. That is what makes the tiers work, and it is
-also how a tagged file stops compiling for weeks without anyone noticing — the
-first symptom is a nightly job failing at 3am, days after the commit that broke
-it.
+also how a tagged file stops compiling for weeks without anyone noticing, until
+a slow-gate run fails long after the commit that broke it.
 
 CI compensates by vetting the tagged builds explicitly:
 
@@ -259,18 +267,20 @@ go vet -tags soak ./tests/soak/...
 go vet -tags perf ./internal/context/...
 ```
 
-`cgo_parser` needs a C toolchain and is vetted in the separate
-`cgo-backend.yml` workflow instead. **Run the two above locally before pushing a
-change to any tagged file** — `go vet ./...` will not tell you.
+`cgo_parser` needs a C toolchain; the release workflow builds it for Linux, so
+a change to a `cgo_parser` file must be built locally with
+`CGO_ENABLED=1 go build -tags cgo_parser ./...` before it is tagged. **Run the
+two vets above before pushing a change to any tagged file**: `go vet ./...` will
+not tell you.
 
 ### A note on `tests/`
 
-`tests/architecture`, `tests/integration` and `tests/soak` hold real suites.
-`tests/bench`, `tests/e2e`, `tests/golden` and `tests/unit` are currently empty
-directories. They mark intended homes; do not read them as coverage that exists.
+`tests/` holds the suites that cross package lines: `tests/architecture`
+(layering), `tests/integration`, `tests/scale` and `tests/soak`. Unit tests live
+beside the code they test.
 
 `tests/architecture/layering_test.go` is worth knowing about specifically,
-because it is `CLAUDE.md` §1 and §4.2 executed rather than audited: the domain
+because it is [§1 and §4.2](#engineering-rules) executed rather than audited: the domain
 core's purity, the Repository adapter's import direction, confinement of the SQL
 driver, and the absence of the process-wide cache that violated §4.2. Every
 assertion names the clause it enforces, so a failure points at the rule rather
@@ -293,7 +303,7 @@ go test ./tests/architecture/
 | Graph invariants | Dangling edges, orphans, cross-run edges, unproven `exact` claims | `graphlume doctor --verify-index` |
 | Migration tests | Fresh / upgrade / interrupted / edited-migration | `go test ./internal/store/...` |
 | Config security tests | Repo-supplied config gaining execution | `go test -run TestRepoCannot ./internal/config/... ./internal/indexer/...` |
-| Layering | `CLAUDE.md` §1 and §4.2 drifting from the code | `go test ./tests/architecture/` |
+| Layering | [§1 and §4.2](#engineering-rules) drifting from the code | `go test ./tests/architecture/` |
 | Redaction and path containment | Secrets or escaped paths reaching the index | `go test ./internal/security/...` |
 | Fuzzing | Panics and hangs on hostile input | See above |
 | CGO-free build matrix | Breaking `go install` for users without a C compiler | `CGO_ENABLED=0 go build ./...` |
@@ -340,9 +350,8 @@ This is the principle the whole gate list rests on, from `CONTRIBUTING.md`:
 
 Every gate above has been observed failing on an injected defect, not just
 passing. `TestDoctorDetectsDanglingEdges` is the pattern to copy: it deliberately
-writes a dangling edge and asserts the invariant check reports it. CI runs it as
-a named security gate precisely because it is the test that keeps the other
-tests honest.
+writes a dangling edge and asserts the invariant check reports it: it is the
+test that keeps the other tests honest.
 
 Applied to the smaller cases:
 
@@ -353,6 +362,38 @@ Applied to the smaller cases:
   pass.
 - **Anything security-relevant** — write the test that proves the attack
   *fails*, not just that the happy path works.
+
+## Engineering rules
+
+Code comments cite these rules by number, for example "docs/development.md §4.2".
+`tests/architecture` enforces the ones a test can check.
+
+**§1 Layering.** `pkg/model` is the domain core and imports no adapter and no
+third-party package. Dependencies point inward: analysis and reporting packages
+do not import the packages above them. A port (interface) is declared at its
+consumer, and adapters return `pkg/model` types.
+
+**§2 Data access and construction.** SQL lives in `internal/registry`; no
+`*sql.DB`, `*sql.Rows` or driver value leaks out of it. Components with
+optional settings are built with functional options.
+
+**§3 Single responsibility and one door.** Each package has one job, and each
+shared invariant has one entry point. Every command opens the index through
+`openWritable` or `openReadOnly` in `internal/cli/opendb.go`, so the schema
+version is always asserted. Interfaces are small (interface segregation), and
+high-level code depends on ports, not concrete types (dependency inversion).
+
+**§4.1 Cancellation.** Long-running work honours `context.Context`
+cancellation and returns promptly.
+
+**§4.2 No package-level mutable state.** Caches and registries are owned by a
+value that is passed in, never held in a package-level variable.
+
+**§4.3 Wrapped errors.** Errors returned through a port are wrapped with
+context (`fmt.Errorf("...: %w", err)`), so the caller can still match them.
+
+**§4.4 Bounded resources.** Buffers, queues, caches and query results have an
+explicit bound, so one degenerate input cannot exhaust memory.
 
 ## Package boundaries
 
@@ -388,6 +429,21 @@ internal/mcp          the MCP server.
 internal/config       the two-file trust split.
 internal/observe      logging, spans, metrics, attribute redaction.
 internal/errs         error taxonomy.
+internal/langdetect   which grammar reads a file.
+internal/lsp          language servers, for `resolve --lsp`.
+internal/diffgraph    what changed about the code's facts between two runs.
+internal/diffmini     `minimize-diff`: a diff compressed for an agent.
+internal/prune        `outline`: signatures without bodies.
+internal/edit         rename and move; the only package that writes source.
+internal/verify       checks a finished change against its task contract.
+internal/policy       the `policy:` block and its rule catalogue.
+internal/docs         generated architecture documents.
+internal/export       the graph in interchange formats.
+internal/report       SARIF and pull-request Markdown.
+internal/multirepo    a read-only view across several indexes.
+internal/restapi      the agent tools as HTTP and JSON, with OpenAPI.
+internal/portal       the read-only web portal.
+internal/autorun      the outcome of the last hook-started re-index.
 internal/cli          command assembly. Owns no domain logic.
 ```
 
@@ -412,8 +468,8 @@ than by review**, so breaking one fails a test rather than surviving to `main`:
   about package managers; a caller-supplied `registry.ImportMatcher` keeps the
   decision with the caller.
 
-See `CLAUDE.md` §1 and [architecture.md](architecture.md) for the statement those
-tests enforce.
+See [§1](#engineering-rules) and [architecture.md](architecture.md) for the
+statement those tests enforce.
 
 ## Adding language support
 

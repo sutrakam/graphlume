@@ -26,7 +26,7 @@ import (
 // be queried through its own surfaces is a tool whose ceiling is whatever its
 // authors thought of.
 //
-// The whole command is an adapter, in the CLAUDE.md §1 sense: it reads through
+// The whole command is an adapter, in the docs/development.md §1 sense: it reads through
 // internal/registry, builds the domain-shaped metrics.Graph, and hands it to
 // internal/export. internal/export never learns that SQLite exists, which is
 // what keeps it testable against a graph literal.

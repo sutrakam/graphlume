@@ -57,7 +57,7 @@ type Federator struct {
 	isTestPath       func(string) bool
 }
 
-// Option configures a Federator. Functional options per CLAUDE.md §2.
+// Option configures a Federator. Functional options per docs/development.md §2.
 type Option func(*Federator) error
 
 // WithMaxEdges caps the cross-repository edges reported.
@@ -140,7 +140,7 @@ func WithStaleAfter(d time.Duration) Option {
 //
 // Injected rather than read from time.Now inside the logic, so the staleness
 // sentences are testable without sleeping and without a package-level variable
-// (CLAUDE.md §4.2).
+// (docs/development.md §4.2).
 func WithClock(now func() time.Time) Option {
 	return func(f *Federator) error {
 		if now == nil {

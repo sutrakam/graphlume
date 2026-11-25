@@ -1,35 +1,26 @@
 name: GraphLume Change-Safety Gate
 
+# GraphLume checking itself. Manual only, and only for the repository owner.
 on:
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
-  push:
-    branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   # Lowest blindspot / architecture severity that fails the build: high|medium|low.
   GRAPHLUME_FAIL_ON: high
-  # auto: install the pinned compiler-backed indexers this repository needs and
-  # import their facts as `exact` before impact runs. fast: skip that stage; the
-  # report stays heuristic and says so.
+  # auto: import compiler-backed facts first; fast: heuristic edges only.
   GRAPHLUME_ACCURACY: auto
 
 jobs:
   gate:
     name: Change-Safety Verification
+    if: github.triggering_actor == 'satyendrakumarsingh'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -51,26 +42,18 @@ jobs:
       - name: Build GraphLume
         run: go build -trimpath -ldflags="-s -w" -o ./bin/graphlume ./cmd/graphlume
 
-      # resolve is not optional: without it the index holds definitions but no
-      # call graph, and every impact and blindspot result below would be empty
-      # for the wrong reason.
       - name: Index and Resolve
         run: |
           ./bin/graphlume init
           ./bin/graphlume index
           ./bin/graphlume resolve
 
-      # The cache key is the pin table itself, so it changes exactly when a
-      # pinned version or digest does.
       - name: Pin Compiler Indexers
         if: env.GRAPHLUME_ACCURACY == 'auto'
         run: |
           mkdir -p graphlume-out
           ./bin/graphlume indexers pins > graphlume-out/indexer-pins.txt
 
-      # Only scip-go is cached: it is built by `go install` into GOPATH/bin,
-      # which setup-go puts on PATH. npm and container indexers are fetched and
-      # digest-verified on every run.
       - name: Cache Compiler Indexers
         if: env.GRAPHLUME_ACCURACY == 'auto'
         uses: actions/cache@v6
@@ -78,9 +61,6 @@ jobs:
           path: ~/go/bin/scip-go
           key: graphlume-indexers-${{ runner.os }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('graphlume-out/indexer-pins.txt') }}
 
-      # An accuracy upgrade, never a requirement: if an indexer is missing, blocked
-      # or produces an index that will not import, the edges stay heuristic and the
-      # report says so.
       - name: Import Compiler Facts
         if: env.GRAPHLUME_ACCURACY == 'auto'
         run: |
@@ -110,9 +90,6 @@ jobs:
       - name: Verify Index Integrity
         run: ./bin/graphlume doctor --verify-index
 
-      # Reports are collected and published BEFORE the gate runs, so a failing
-      # gate still leaves the reviewer a comment and code-scanning alerts that
-      # say why.
       - name: Collect Findings
         run: |
           mkdir -p graphlume-out
@@ -133,8 +110,6 @@ jobs:
           fi
           cat graphlume-out/pr-report.md >> "$GITHUB_STEP_SUMMARY"
 
-      # A fork pull request's token is read-only and cannot write security
-      # events; the PR comment and step summary still carry the findings.
       - name: Upload SARIF to Code Scanning
         if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
         uses: github/codeql-action/upload-sarif@v4
@@ -142,8 +117,6 @@ jobs:
           sarif_file: graphlume-out/graphlume.sarif
           category: graphlume
 
-      # Same-repository pull requests only: a fork's token cannot write
-      # comments, and this job never runs fork code with write permissions.
       - name: Post Sticky PR Comment
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         env:

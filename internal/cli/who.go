@@ -60,7 +60,7 @@ them turns into an accusation the first time something breaks.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path, _ := cmd.Flags().GetString("path")
-			return runWho(cmd, g, qualifyWithPath(strings.TrimSpace(args[0]), path))
+			return runWho(cmd, g, strings.TrimSpace(args[0]), path)
 		},
 	}
 
@@ -72,7 +72,7 @@ them turns into an accusation the first time something breaks.`,
 	return cmd
 }
 
-func runWho(cmd *cobra.Command, g *Global, target string) error {
+func runWho(cmd *cobra.Command, g *Global, target, path string) error {
 	ctx := cmd.Context()
 	target = strings.TrimSpace(target)
 	if target == "" {
@@ -84,6 +84,9 @@ func runWho(cmd *cobra.Command, g *Global, target string) error {
 		return err
 	}
 	defer s.close()
+	if target, err = targetName(ctx, s, target, path); err != nil {
+		return err
+	}
 
 	var opts impact.Options
 	if n, _ := cmd.Flags().GetInt("depth"); n > 0 {
@@ -392,7 +395,7 @@ func (h *gitHistory) Commits(ctx stdctx.Context, limit int) ([]ownership.Commit,
 	}
 	head, _ := h.repo.HeadSHA(ctx)
 
-	// Serialised: two tools asking at once (the Studio loads several panels
+	// Serialised: two tools asking at once (the web portal loads several panels
 	// together) would otherwise both walk the same commits.
 	h.walkMu.Lock()
 	defer h.walkMu.Unlock()

@@ -15,9 +15,9 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/ownership"
 )
 
-// studioWorkspace builds the public Studio fixture (26 commits by four
+// demoWorkspace builds the public demo-workspace fixture (26 commits by four
 // authors) with its own script and indexes it.
-func studioWorkspace(t *testing.T) string {
+func demoWorkspace(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("the fixture script needs git")
@@ -26,7 +26,7 @@ func studioWorkspace(t *testing.T) string {
 		t.Skip("the fixture script needs bash")
 	}
 	_, file, _, _ := runtime.Caller(0)
-	script := filepath.Join(filepath.Dir(file), "..", "studio", "testdata", "make-workspace.sh")
+	script := filepath.Join(filepath.Dir(file), "testdata", "demo-workspace", "make-workspace.sh")
 	if _, err := os.Stat(script); err != nil {
 		t.Skipf("fixture script not found: %v", err)
 	}
@@ -78,10 +78,10 @@ func historyAnswers(t *testing.T, root string) map[string]string {
 	return out
 }
 
-// TestHistoryWalkOnTheStudioWorkspace shares one indexed fixture between the
+// TestHistoryWalkOnTheDemoWorkspace shares one indexed fixture between the
 // history-walk checks, since building it is most of their cost.
-func TestHistoryWalkOnTheStudioWorkspace(t *testing.T) {
-	root := studioWorkspace(t)
+func TestHistoryWalkOnTheDemoWorkspace(t *testing.T) {
+	root := demoWorkspace(t)
 	t.Run("answers are unchanged", func(t *testing.T) { historyToolsAnswerTheSame(t, root) })
 	t.Run("a budgeted walk continues", func(t *testing.T) { historyWalkContinuesAfterItsBudgetRunsOut(t, root) })
 }

@@ -64,6 +64,11 @@ type CompilerIndexOptions struct {
 
 	// OnStepDone is called when an indexer step finishes or is reported cached.
 	OnStepDone func(step indexer.Step, current, total int, d time.Duration, cached bool, err error)
+
+	// OnPhase names the work after the indexers have run (importing each
+	// index, applying the proof), which on a large repository takes minutes
+	// and otherwise shows nothing.
+	OnPhase func(what string)
 }
 
 // CompilerIndexStep is what happened to one project's compiler indexer.
@@ -372,10 +377,21 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 	for _, own := range ownPackages(opts.Root, files) {
 		proof.AddOwn(own[0], own[1])
 	}
+	toImport := 0
+	for i := range out.Steps {
+		if cs := &out.Steps[i]; cs.Skipped == "" && (cs.Ran || cs.Reused) {
+			toImport++
+		}
+	}
+	imported := 0
 	for i := range out.Steps {
 		cs := &out.Steps[i]
 		if cs.Skipped != "" || (!cs.Ran && !cs.Reused) {
 			continue
+		}
+		imported++
+		if opts.OnPhase != nil {
+			opts.OnPhase(fmt.Sprintf("Importing %s's index of %s (%d of %d)", cs.Indexer, dirLabelOf(cs.Dir), imported, toImport))
 		}
 		if err := ctx.Err(); err != nil {
 			out.Err = err
@@ -397,6 +413,9 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		}
 	}
 	if out.Imported() > 0 && out.Err == nil {
+		if opts.OnPhase != nil {
+			opts.OnPhase("Applying what the compilers proved to the graph")
+		}
 		st, withdrawn, err := proof.Apply(ctx, reg, runID)
 		out.Proof, out.Withdrawn = st, withdrawn
 		if err != nil {

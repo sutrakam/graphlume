@@ -10,7 +10,7 @@ import (
 
 // The ports this engine depends on.
 //
-// CLAUDE.md §3 names the Context Engine explicitly under Dependency Inversion:
+// docs/development.md §3 names the Context Engine explicitly under Dependency Inversion:
 // a high-level module must depend on abstractions, never on a concrete driver.
 // Taking *registry.Registry and *graph.Graph would mean the ranking
 // and budgeting logic — the part of this product with the most judgement in it

@@ -83,7 +83,7 @@ func parsePyTable(expr string) (pyTable, bool) {
 		return pyTable{}, false
 	}
 	open, last := expr[0], expr[len(expr)-1]
-	if !(open == '(' && last == ')') && !(open == '[' && last == ']') && !(open == '{' && last == '}') {
+	if (open != '(' || last != ')') && (open != '[' || last != ']') && (open != '{' || last != '}') {
 		return pyTable{}, false
 	}
 	parts := splitTopLevelArgs(expr[1:len(expr)-1] + ")")

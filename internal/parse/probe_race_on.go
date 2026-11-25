@@ -8,3 +8,8 @@ package parse
 // stretch a parse that is only slow under the detector ran out of it, and the
 // verdict of a file depended on how busy the machine was while the tests ran.
 const probeScale = 4
+
+// raceEnabled reports whether this build has the race detector. Tests whose
+// verdict depends on a wall-clock allowance skip under it; CI runs them
+// without -race.
+const raceEnabled = true

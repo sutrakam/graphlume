@@ -166,8 +166,7 @@ func CategoryOf(expr string) Category {
 	toks := strings.Fields(strings.ReplaceAll(strings.ReplaceAll(expr, "(", " ( "), ")", " ) "))
 	pos := 0
 	var parseOr func() Category
-	var parseAtom func() Category
-	parseAtom = func() Category {
+	parseAtom := func() Category {
 		if pos >= len(toks) {
 			return Unknown
 		}

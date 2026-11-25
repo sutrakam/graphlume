@@ -13,7 +13,7 @@ import (
 // folder it was asked about: the file list, the relationships summed by
 // directory, and the files a test reaches. None of it depends on the folder,
 // only on the index run and the confidence floor, and on a large index it is
-// most of the cost of a call (about half a second on 27,000 files). Studio
+// most of the cost of a call (about half a second on 27,000 files). The web portal
 // asks structure for one folder after another as a person drills in, so the
 // base is kept for the run and floor and every later folder is a walk over
 // memory. A new run is a new key; the old entries are dropped.

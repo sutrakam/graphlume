@@ -205,10 +205,10 @@ on this build:
 
 | Profile | Tools | Schema per request |
 |---|---|---|
-| `compact` | 1 (`graphlume`) | under 300 tokens (saves ~25 KB of prompt context) |
-| `minimal` (default for `serve`) | 7 | about 2,000 tokens |
-| `standard` | 18 | about 5,000 tokens |
-| `full` | 28 | about 8,400 tokens |
+| `compact` | 1 (`graphlume`, a front door to all the others) | about 720 tokens |
+| `minimal` (default for `serve`) | 8 | about 2,420 tokens |
+| `standard` | 19 | about 6,120 tokens |
+| `full` | 42 | about 12,770 tokens |
 
 Tokens are estimated as bytes divided by four. Set the profile in `.graphlume.yml`:
 
@@ -220,8 +220,8 @@ The REST endpoint follows the same profile, because an OpenAPI document handed
 to a model is a list of functions with the same cost.
 
 A client that also forwards each tool's output schema to its model pays a
-little more: about 10,200 tokens on `full`. Every tool advertises one compact
-output schema; a full copy per tool used to make that figure about 21,500.
+little more: about 15,000 tokens on `full`. Every tool advertises one compact
+output schema rather than a full copy per tool.
 `graphlume tool list --json` reports both as `schema_bytes` and `wire_bytes`.
 
 ## Audit log

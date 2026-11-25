@@ -548,7 +548,7 @@ func (s LanguageSpec) IsTestFile(filePath string) bool { return s.TestFiles.Matc
 // LanguageSpec strategies.
 //
 // A struct built by NewSpecs, held by the Resolver, and NEVER a package-level
-// registry: CLAUDE.md §4.2 forbids global mutable state, and a registry other
+// registry: docs/development.md §4.2 forbids global mutable state, and a registry other
 // packages could register into would also make resolution depend on init order,
 // which is exactly the class of defect that produced three different registry
 // digests over byte-identical source.
@@ -630,7 +630,7 @@ func (s *Specs) IsGenericName(name string) bool {
 // language, and a table where each row is complete is one a reviewer can check
 // by reading a row.
 //
-// The shared slices below are LOCALS, not package-level vars. CLAUDE.md §4.2
+// The shared slices below are LOCALS, not package-level vars. docs/development.md §4.2
 // forbids global mutable state, and a package-level `[]string` is mutable
 // however firmly its comment says otherwise — one stray append reaching it
 // would change resolution for every language at once, silently, at a distance.

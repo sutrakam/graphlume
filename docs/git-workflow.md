@@ -3,11 +3,16 @@
 ## Branching
 
 `main` is the only long-lived branch. Work happens on a topic branch and lands
-through a pull request; CI gates the merge.
+through a pull request. CI is started by hand from the Actions tab and must be
+green before a merge.
 
-There is no release branch and no version tag yet — `graphlume version` reports
-`dev`/`none`/`unknown` from a source build, and real values are injected with
-`-ldflags` at release time. Nothing in the repository depends on branch naming.
+Releases are tags on `main`: `vX.Y.Z` for each release, and a moving `v1` tag for
+the GitHub Action, which follows the latest `v1.x.y`. The release workflow runs
+from the tag, and only after two gates pass on the commit being tagged: the CI
+workflow, and `python3 scripts/first-run.py`, which runs every case in the
+[release checklist](operations/release-checklist.md) the way a new user would. A source build reports `dev`/`none`/`unknown` from
+`graphlume version`; real values are injected with `-ldflags` at release time.
+Nothing in the repository depends on branch naming.
 
 ## Commit messages
 
@@ -62,11 +67,7 @@ format.
   implemented" list. Overstating readiness is how a project loses the trust it
   needs most in its first weeks.
 
-**Trailers** — none. A commit carries its author and nothing else: do not add a
-`Co-Authored-By` line or any other attribution for an AI assistant or a tool,
-in commit messages, tag messages or pull-request text. To check a branch before
-pushing, `git log --format='%an | %cn%n%(trailers)'` should show only its
-author.
+**Trailers** — none. A commit carries its author and nothing else.
 
 ### Worked shape
 
@@ -98,10 +99,7 @@ than 6,531 MB peak.
 ## Before you commit
 
 ```bash
-gofmt -l .          # must print nothing
-go vet ./...
-go test -race ./...
-golangci-lint run
+scripts/ci-local.sh --quick   # gofmt, vet, golangci-lint, tidy, licences, race tests
 ```
 
 **If you touched a file behind a build tag, `go vet ./...` did not compile it.**
@@ -112,10 +110,11 @@ go vet -tags soak ./tests/soak/...
 go vet -tags perf ./internal/context/...
 ```
 
-`cgo_parser` is the third tag; it needs a C toolchain and is vetted in the
-separate `cgo-backend.yml` workflow. The failure mode this prevents is a tagged
-file that stopped compiling weeks ago and whose only symptom is a nightly job
-failing long after the commit that broke it.
+`cgo_parser` is the third tag; it needs a C toolchain and only the release
+workflow builds it, so build it yourself (`CGO_ENABLED=1 go build -tags
+cgo_parser ./...`) after changing a file behind it. The failure mode this
+prevents is a tagged file that stopped compiling weeks ago and is found only when
+a release fails.
 
 And, when the change touches the graph, the parser, the registry or the walker:
 
@@ -126,11 +125,11 @@ graphlume doctor --verify-index
 Run it against a **copy** of the repository, not the working tree — every
 GraphLume command writes `.graphlume/` into the directory it is pointed at.
 
-CI enforces all of the above on Linux, macOS and Windows, plus a `CGO_ENABLED=0`
-build of all five release targets, plus `go mod tidy` producing no diff, plus
-`govulncheck`. Running them locally first is faster than a CI round trip; running
-them locally is not a substitute for CI, because the platform matrix is where the
-FTS5 guarantee actually gets tested.
+CI enforces all of the above on Linux, plus a `CGO_ENABLED=0` build of all five
+release targets, `go mod tidy` producing no diff and `govulncheck`;
+`scripts/ci-local.sh` without `--quick` runs the same steps locally. For a change
+near storage, search or paths, also tick the Windows input when you start CI:
+that run is where the FTS5 guarantee and the Windows path handling are tested.
 
 If you fixed a bug, the commit must also contain a test that **fails before your
 change**. See [development.md](development.md#prove-your-check-can-fail).

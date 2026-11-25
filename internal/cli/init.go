@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -73,8 +75,24 @@ func newInitCmd(g *Global) *cobra.Command {
 			dir := filepath.Join(cfg.RepoRoot, IndexDir)
 			primary := filepath.Join(dir, IndexFile)
 
+			existed := false
 			if _, err := os.Stat(primary); err == nil && !force {
-				return fmt.Errorf("index already exists at %s (use --force to recreate)", primary)
+				// Running init again is how people check their setup, so it
+				// reuses the index rather than failing. A damaged index is
+				// moved aside and rebuilt; nothing is deleted.
+				if moved, err := setAsideIfCorrupt(ctx, primary); err != nil {
+					return err
+				} else if moved != "" {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The index at %s was damaged. It was moved to %s, and a new one is built now.\n", primary, moved)
+				} else {
+					existed = true
+					if !withIndex && !withAgents && !withRules && !withIndexers {
+						_, _ = fmt.Fprintf(cmd.OutOrStdout(), "GraphLume is already set up for %q (index at %s).\n"+
+							"  Update the index:   graphlume index\n  Connect agents:     graphlume init --all\n  Start over:         graphlume init --force\n",
+							cfg.ProjectName, primary)
+						return nil
+					}
+				}
 			} else if err == nil && force {
 				if err := os.Remove(primary); err != nil {
 					return fmt.Errorf("remove existing index: %w", err)
@@ -141,8 +159,15 @@ func newInitCmd(g *Global) *cobra.Command {
 
 			out := cmd.OutOrStdout()
 			ui := NewUI(out)
-			_, _ = fmt.Fprintf(out, "Initialized GraphLume for %q (schema v%d, %d %s applied)\n", cfg.ProjectName, version, len(applied),
-				plural(len(applied), "migration", "migrations"))
+			if existed {
+				_, _ = fmt.Fprintf(out, "Using the existing GraphLume index for %q (schema v%d); it is updated below.\n", cfg.ProjectName, version)
+			} else {
+				_, _ = fmt.Fprintf(out, "Initialized GraphLume for %q (schema v%d, %d %s applied)\n", cfg.ProjectName, version, len(applied),
+					plural(len(applied), "migration", "migrations"))
+			}
+			if !hasProjectFiles(cfg.RepoRoot) {
+				_, _ = fmt.Fprintf(out, "No source files in %s yet, so the index will be empty. Run graphlume index after you add code.\n", cfg.RepoRoot)
+			}
 
 			if withAgents {
 				home, err := os.UserHomeDir()
@@ -177,10 +202,11 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 
 			if withRules {
-				if err := injectAgentGuidance(cmd, cfg.RepoRoot, false, false); err != nil {
+				var said strings.Builder
+				if err := injectAgentGuidanceTo(&said, cfg.RepoRoot, false, false); err != nil {
 					g.Log().Warn("inject agent guidance", "error", err)
-				} else {
-					ui.Success("Injected code intelligence guidance into AGENTS.md and instruction files.")
+				} else if line := guidanceSummary(said.String()); line != "" {
+					ui.Success("%s", line)
 				}
 			}
 
@@ -191,6 +217,9 @@ func newInitCmd(g *Global) *cobra.Command {
 			if withIndexers || (withIndex && setupInteractive()) {
 				runGuidedSetup(ctx, g, cmd.InOrStdin(), out, assumeYes, allowBuild)
 				setupRan = true
+				if ctx.Err() != nil {
+					return errInterrupted
+				}
 			}
 
 			if withIndex {
@@ -223,6 +252,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				setupHints(ctx, g, out)
 			}
 
+			if !insideGitRepository(cfg.RepoRoot) {
+				_, _ = fmt.Fprintf(out, "\nNote: %s is not a git repository, so answers that read history (owners, hotspots, bus-factor, impact over commits) are unavailable.\n", cfg.RepoRoot)
+			}
 			if !withIndex {
 				ui.NextSteps(cfg.ProjectName)
 			} else {
@@ -245,4 +277,63 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")
 	cmd.Flags().StringVar(&profileFlag, "profile", "compact", "MCP profile to configure for agents (compact, minimal, standard, full)")
 	return cmd
+}
+
+// setAsideIfCorrupt moves a damaged index, with its WAL and shared-memory
+// files, to a dated backup beside it and returns the backup's path. An index
+// that opens and passes SQLite's quick check is left alone ("" is returned).
+func setAsideIfCorrupt(ctx context.Context, primary string) (string, error) {
+	damaged := false
+	db, err := store.Open(ctx, store.Options{Path: primary, ReadOnly: true})
+	if err != nil {
+		damaged = true
+	} else {
+		var verdict string
+		if err := db.DB.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&verdict); err != nil || verdict != "ok" {
+			damaged = true
+		}
+		_ = db.Close()
+	}
+	if !damaged {
+		return "", nil
+	}
+	backup := primary + ".damaged-" + time.Now().UTC().Format("20060102T150405Z")
+	if err := os.Rename(primary, backup); err != nil {
+		return "", fmt.Errorf("move the damaged index aside: %w", err)
+	}
+	for _, ext := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(primary + ext); err == nil {
+			_ = os.Rename(primary+ext, backup+ext)
+		}
+	}
+	return backup, nil
+}
+
+// hasProjectFiles reports whether root holds anything besides what GraphLume
+// and the agents it configures write there.
+func hasProjectFiles(root string) bool {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return true
+	}
+	own := map[string]bool{".git": true, IndexDir: true, "AGENTS.md": true, "CLAUDE.md": true, ".mcp.json": true,
+		".cursor": true, ".vscode": true, ".graphlume.yml": true, ".gitignore": true}
+	for _, e := range entries {
+		if !own[e.Name()] {
+			return true
+		}
+	}
+	return false
+}
+
+// insideGitRepository reports whether root or a directory above it has .git.
+func insideGitRepository(root string) bool {
+	for dir := root; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil { //nolint:gosec // G703: the project root and its parents, joined with a fixed name
+			return true
+		}
+		if filepath.Dir(dir) == dir {
+			return false
+		}
+	}
 }

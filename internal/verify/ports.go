@@ -10,7 +10,7 @@ import (
 // ArchitectureSource re-checks the declared architecture against the index as
 // it stands AFTER the change.
 //
-// One method, declared here at the consumer per CLAUDE.md §1, and satisfied in
+// One method, declared here at the consumer per docs/development.md §1, and satisfied in
 // production by a two-line closure over internal/capability/architecture.Check.
 // That package already answers "does this code break a declared rule?", already
 // attributes every violation to a file and a line, and already carries the

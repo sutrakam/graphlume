@@ -507,10 +507,10 @@ func advisoryPath(root, p string) (string, error) {
 	}
 	abs, err := security.ValidatePath(root, filepath.ToSlash(p))
 	if err != nil {
-		return "", fmt.Errorf("advisory path %q is not inside the repository: %v", p, err)
+		return "", fmt.Errorf("advisory path %q is not inside the repository: %w", p, err)
 	}
 	if _, err := os.Stat(abs); err != nil { //nolint:gosec // G703: contained under the repository root by ValidatePath
-		return "", fmt.Errorf("advisory path %q cannot be read: %v", p, err)
+		return "", fmt.Errorf("advisory path %q cannot be read: %w", p, err)
 	}
 	return abs, nil
 }

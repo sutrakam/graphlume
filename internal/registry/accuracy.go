@@ -16,7 +16,7 @@ import (
 // defensible the moment the portal needs the same numbers: two copies of a
 // measurement are two measurements, and the failure mode is not a compile error
 // — it is `graphlume accuracy` and /api/accuracy publishing different F1 scores
-// for one index, for a reason nobody can locate. CLAUDE.md §2 puts SQL here;
+// for one index, for a reason nobody can locate. docs/development.md §2 puts SQL here;
 // this is that rule applied to the one query where drift would be silent.
 //
 // # What this returns, and what it deliberately does not

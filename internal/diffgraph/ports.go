@@ -8,7 +8,7 @@ import (
 )
 
 // IndexSource is the port this package needs from the index, declared here at
-// the consumer rather than imported as a concrete type — CLAUDE.md §1 and §3,
+// the consumer rather than imported as a concrete type — docs/development.md §1 and §3,
 // and the pattern already set by internal/context/ports.go.
 //
 // Six methods, and each one is load-bearing for a class of fact this package

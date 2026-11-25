@@ -165,7 +165,7 @@ func runUI(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	httpSrv := &http.Server{
 		Handler: handler,
 		// A local server still gets scanned, and an idle half-open connection
-		// should not be able to hold a slot forever (CLAUDE.md §4.4).
+		// should not be able to hold a slot forever (docs/development.md §4.4).
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      120 * time.Second,

@@ -98,7 +98,12 @@ that nothing exists. If the index is missing, run ` + "`graphlume index`" + ` th
 // missing, unless noAgentsMD is true) and into every agent-specific instruction file the repository
 // already has. Files that already carry the block are left alone.
 func injectAgentGuidance(cmd *cobra.Command, root string, dryRun, noAgentsMD bool) error {
-	out := cmd.OutOrStdout()
+	return injectAgentGuidanceTo(cmd.OutOrStdout(), root, dryRun, noAgentsMD)
+}
+
+// injectAgentGuidanceTo is injectAgentGuidance writing its per-file lines to
+// out, so `init` can say it in one line instead.
+func injectAgentGuidanceTo(out io.Writer, root string, dryRun, noAgentsMD bool) error {
 	if !noAgentsMD {
 		if err := ensureBlock(out, root, guidanceCreate, agentGuidance, agentGuidanceOpen, true, dryRun); err != nil {
 			return err
@@ -224,7 +229,11 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: "could not read: " + err.Error()})
 			continue
 		}
-		merged, err := mergeClientConfig(c, existing, spec)
+		entry := spec
+		if !isProjectScoped(c, root) {
+			entry = userLevelSpec(spec, root)
+		}
+		merged, err := mergeClientConfig(c, existing, entry)
 		if err != nil {
 			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: err.Error() + "; see " + c.Docs})
 			continue
@@ -414,4 +423,55 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 	cmd.Flags().BoolVar(&localOnly, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json, ...)")
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")
 	return cmd
+}
+
+// userLevelSpec is the entry for a config shared by every project on the
+// machine (~/.claude.json, ~/.cursor/mcp.json, ...). It names no project:
+// `graphlume serve` finds the index from the folder the agent runs in. Pinning
+// it to root made the last project set up answer for every other one.
+func userLevelSpec(spec agentServerSpec, root string) agentServerSpec {
+	out := spec
+	out.Args = nil
+	for i := 0; i < len(spec.Args); i++ {
+		a := spec.Args[i]
+		if (a == "--project" || a == "--audit-log") && i+1 < len(spec.Args) {
+			if a == "--project" || strings.HasPrefix(spec.Args[i+1], root) {
+				i++
+				continue
+			}
+		}
+		out.Args = append(out.Args, a)
+	}
+	return out
+}
+
+// guidanceSummary turns injectAgentGuidance's per-file lines into the one line
+// `init` prints: it reported every file and then the same thing again as a
+// summary, and a fifth run of `init --all` said it all a fifth time.
+func guidanceSummary(lines string) string {
+	var created, appended, present []string
+	for _, l := range strings.Split(strings.TrimSpace(lines), "\n") {
+		switch {
+		case strings.HasPrefix(l, "created ") && strings.HasSuffix(l, " with guidance"):
+			created = append(created, strings.TrimSuffix(strings.TrimPrefix(l, "created "), " with guidance"))
+		case strings.HasPrefix(l, "appended guidance to "):
+			appended = append(appended, strings.TrimPrefix(l, "appended guidance to "))
+		case strings.HasPrefix(l, "guidance already present in "):
+			present = append(present, strings.TrimPrefix(l, "guidance already present in "))
+		}
+	}
+	var parts []string
+	if len(created) > 0 {
+		parts = append(parts, "created "+strings.Join(created, ", "))
+	}
+	if len(appended) > 0 {
+		parts = append(parts, "added to "+strings.Join(appended, ", "))
+	}
+	if len(parts) == 0 {
+		if len(present) == 0 {
+			return ""
+		}
+		return "Agent guidance already in " + strings.Join(present, ", ")
+	}
+	return "Agent guidance: " + strings.Join(parts, "; ")
 }

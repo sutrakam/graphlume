@@ -133,7 +133,7 @@ $ graphlume --json status
 | **Change safely** | What does this commit range put at risk? | [`impact`](#graphlume-impact) |
 | | Steps to change X | [`plan-change`](#graphlume-plan-change) |
 | | Rename X everywhere it is safe to | [`rename`](#graphlume-rename) |
-| | Who should review a change to X? | [`who`](#graphlume-who) |
+| | Who should review a change to X? | [`owners`](#graphlume-owners) |
 | | Which facts changed between two runs? | [`diff`](#graphlume-diff) |
 | **Across the stack** | HTTP routes | [`api`](#graphlume-api) |
 | | Tables, and who reads or writes them | [`db`](#graphlume-db) |
@@ -145,7 +145,7 @@ $ graphlume --json status
 | | Calls between repositories | [`system`](#graphlume-system) |
 | | Client calls that no longer match a route | [`system contracts`](#graphlume-system-contracts) |
 | **Quality and governance** | Does the code break declared rules? | [`arch`](#graphlume-arch) |
-| | Where is the index blind? | [`missed`](#graphlume-missed) |
+| | Where is the index blind? | [`blindspots`](#graphlume-blindspots) |
 | | How accurate is the index here? | [`accuracy`](#graphlume-accuracy) |
 | | Does context retrieval find the right code? | [`bench`](#graphlume-bench) |
 | | Is the setup healthy? | [`doctor`](#graphlume-doctor) |
@@ -156,8 +156,8 @@ $ graphlume --json status
 | | Context for a task | [`context`](#graphlume-context) |
 | | Turn a request into a task contract | [`compile`](#graphlume-compile) |
 | | Check a change against the contract | [`verify`](#graphlume-verify) |
-| | Signatures only, no bodies | [`prune`](#graphlume-prune) |
-| | Shrink a diff for an agent | [`diff-minimize`](#graphlume-diff-minimize) |
+| | Signatures only, no bodies | [`outline`](#graphlume-outline) |
+| | Shrink a diff for an agent | [`minimize-diff`](#graphlume-minimize-diff) |
 | **Reports and export** | PR comment or SARIF for CI | [`report`](#graphlume-report) |
 | | Architecture docs | [`docs`](#graphlume-docs) |
 | | Graph for other tools | [`export`](#graphlume-export) |
@@ -220,7 +220,7 @@ Indexed payment-platform
   Symbols:       49
   References:    63 (bound by `graphlume resolve`)
   Imports:       3
-  Duration:      321ms
+  Duration:      321ms (parsing, then writing the index)
 
 $ graphlume index        # after editing one file
 Updated payment-platform (revision 2)
@@ -461,17 +461,17 @@ Toolchain:     java: openjdk version "25.0.2" 2026-01-20 LTS, mvn: present
 LANGUAGE  INDEXER    STATUS   PATH
 java      scip-java  blocked  .
 
-scip-java: indexing Java runs the repository's own Maven or Gradle build, which executes arbitrary code from the repository; re-run with the explicit build opt-in, or set accuracy.indexers.runner to docker to run it in a container
+scip-java: indexing Java runs the repository's own Maven or Gradle build, which executes arbitrary code from the repository; `graphlume init` asks once for this repository, or resolve with --allow-repo-build, or run Java in a docker container (accuracy.indexers.containers)
 
 $ graphlume indexers pins
 scip-go	v0.2.7	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.7	-
-scip-java	0.12.2	docker	sourcegraph/scip-java@sha256:a05564b9c9951660fc7069b431f1a18f4575b570b7ce09a14936729832c1fc8d	sha256:a05564b9c9951660fc7069b431f1a18f4575b570b7ce09a14936729832c1fc8d
+scip-java	0.14.1	standalone-release	scip-java@0.14.1 (standalone release)	sha256:06be799e2d9914e142ede285bb21c0f077e9ea84b6a835c90893c2fb048eeb53
 scip-python	0.6.6	npm	@sourcegraph/scip-python@0.6.6	be8e0a1ec180423c60e9f2c2672c208f49a35ab690ac0f8f1259e4223dbd6e42
 scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14	92a88678bcc021e7ff2afd0ab2684c1094344796840e582578aa4595020cc3f5
 
 $ graphlume indexers install
 
-  scip-java        skipped: indexing Java runs the repository's own Maven or Gradle build, which executes arbitrary code from the repository; re-run with the explicit build opt-in, or set accuracy.indexers.runner to docker to run it in a container
+  scip-java        skipped: indexing Java runs the repository's own Maven or Gradle build, which executes arbitrary code from the repository; `graphlume init` asks once for this repository, or resolve with --allow-repo-build, or run Java in a docker container (accuracy.indexers.containers)
 ```
 
 **How to read it:**

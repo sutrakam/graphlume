@@ -512,7 +512,7 @@ func agentIndexChecks(ctx stdctx.Context, g *Global) []check {
 		// setting that adds them, without being told his default is wrong.
 		if !slices.Contains(tools, "impact") {
 			c.Impact = "impact and tests are not exposed on this profile; the guidance falls back to callers"
-			c.Remedy = "set mcp.profile: standard in .graphlume.yml (or .graphlume.yml) to add them"
+			c.Remedy = "set mcp.profile: standard in .graphlume.yml to add them"
 		}
 		out = append(out, c)
 	}

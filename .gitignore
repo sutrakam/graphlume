@@ -54,7 +54,6 @@ graphlume-out/
 # Sensitive environment and key files
 .env
 .env.*
-!.env.example
 *.pem
 *.key
 *.cert
@@ -67,3 +66,4 @@ editors/vscode/*.vsix
 # Maintainer notes kept on disk and never published.
 docs/internal/
 docs/archive/
+/scripts/compat/out/

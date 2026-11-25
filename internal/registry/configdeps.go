@@ -419,7 +419,7 @@ type DependencyUsage struct {
 // ImportMatcher decides whether an import path uses a declared dependency.
 //
 // A PORT, injected rather than imported, and the reason is the layering rule in
-// CLAUDE.md §1: this package is domain/core and may not depend on the analysis
+// docs/development.md §1: this package is domain/core and may not depend on the analysis
 // layer. Knowing that `github.com/go-git/go-git/v5/plumbing` uses the module
 // `github.com/go-git/go-git/v5`, or that a Rust crate spells its hyphens as
 // underscores, is ecosystem knowledge that belongs in internal/analyze/deps.

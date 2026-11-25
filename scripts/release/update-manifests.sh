@@ -39,7 +39,7 @@
 # shellcheck disable=SC2016
 set -euo pipefail
 
-REPO="satyendrakumarsingh/graphlume"
+REPO="sutrakam/graphlume"
 ZERO_HASH="0000000000000000000000000000000000000000000000000000000000000000"
 
 usage() { sed -n '2,/^$/p' "$0" | sed -e 's/^# \{0,1\}//'; }
@@ -138,7 +138,7 @@ echo "updated ${scoop#"$root"/}"
 
 # --- winget ------------------------------------------------------------------
 winget="$root/packaging/winget"
-id="SatyendraKumarSingh.GraphLume"
+id="Sutrakam.GraphLume"
 for f in "$winget/$id.yaml" "$winget/$id.installer.yaml" "$winget/$id.locale.en-US.yaml"; do
   set_yaml "$f" PackageVersion "$ver"
 done
@@ -149,7 +149,7 @@ set_yaml "$winget/$id.locale.en-US.yaml" ReleaseNotesUrl "https://github.com/${R
 echo "updated ${winget#"$root"/}/$id.*.yaml"
 
 # --- Homebrew ----------------------------------------------------------------
-# The release job copies this file into satyendrakumarsingh/homebrew-tap.
+# The release job copies this file into sutrakam/homebrew-tap.
 brew="$root/packaging/homebrew/graphlume.rb"
 "$(dirname "$0")/render-homebrew-formula.sh" "$tag" "$sums" > "$tmp/formula"
 cat "$tmp/formula" > "$brew"

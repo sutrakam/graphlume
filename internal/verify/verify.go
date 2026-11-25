@@ -348,7 +348,7 @@ func (r Report) countStanding(s Standing) int {
 	return n
 }
 
-// Option configures a Verifier. Functional options per CLAUDE.md §2: the two
+// Option configures a Verifier. Functional options per docs/development.md §2: the two
 // things a caller might supply are independent, and a config struct would make
 // the zero value ambiguous between "no architecture declared" and "do not
 // check".
@@ -375,7 +375,7 @@ func WithMinConfidence(c model.Confidence) Option {
 }
 
 // Verifier checks changes against contracts. All state is here and injected;
-// there is no package-level anything (CLAUDE.md §4.2).
+// there is no package-level anything (docs/development.md §4.2).
 type Verifier struct {
 	arch          ArchitectureSource
 	runID         int64

@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/spf13/cobra"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/coverage"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/spf13/cobra"
 )
 
 func newCoverageCmd(g *Global) *cobra.Command {

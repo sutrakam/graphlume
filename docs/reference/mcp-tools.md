@@ -697,7 +697,7 @@ index_revision: 1  status: ready
 note: This is usage, not a saving. GraphLume has no measurement that supports a token saving, so none is reported and none should be inferred from these figures.
 ...
 session: transport=mcp calls=7 failed=2 answer_bytes=32603 est_answer_tokens=8153 structured_bytes=40621 time_ms=136.8 since=2026-11-12T09:35:35Z
-tool_definitions: profile=full tools=26 schema_bytes=25883 est_tokens_per_request=6484
+tool_definitions: profile=full tools=42 schema_bytes=50991 est_tokens_per_request=12766
 usage: callers calls=3 failed=1 answer_bytes=8138 est_answer_tokens=2035 time_ms=14.4 slowest_ms=8.0
 usage: (unregistered) calls=1 failed=1 answer_bytes=0 est_answer_tokens=0 time_ms=0.0 slowest_ms=0.0
 usage: overview calls=1 failed=0 answer_bytes=958 est_answer_tokens=240 time_ms=13.0 slowest_ms=13.0

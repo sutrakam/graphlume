@@ -69,11 +69,12 @@ func TestInitWizardFlags(t *testing.T) {
 		t.Errorf("expected AGENTS.md to NOT exist without --rules")
 	}
 
-	// Re-running without --force should fail
+	// Re-running without --force keeps the index and succeeds.
 	cmd2 := newInitCmd(g)
 	cmd2.SetArgs([]string{})
-	if err := cmd2.Execute(); err == nil {
-		t.Errorf("expected error when running init twice without --force, got nil")
+	cmd2.SetOut(&out)
+	if err := cmd2.Execute(); err != nil {
+		t.Errorf("running init twice must succeed and keep the index, got %v", err)
 	}
 
 	// Re-running with --force and --all should succeed and create AGENTS.md

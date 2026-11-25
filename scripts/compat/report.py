@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turns the raw output of run.sh into results.json and README.md.
 
-    python3 -I scripts/compat/report.py <raw-dir> [--out docs/verification/compat] [--date YYYY-MM-DD]
+    python3 -I scripts/compat/report.py <raw-dir> [--out scripts/compat/out] [--date YYYY-MM-DD]
 
 Nothing is estimated here: every figure is read from what GraphLume printed.
 """

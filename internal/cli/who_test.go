@@ -47,6 +47,13 @@ func execWho(t *testing.T, root string, jsonOut bool, args ...string) (string, e
 // than the one we ship.
 func whoFixture(t *testing.T) string {
 	t.Helper()
+	// The history walk stops at historyWalkBudget of wall-clock time. These
+	// tests assert what four commits say, not how fast git answers, so a slow
+	// or loaded machine (a CI runner under -race) must not cut the walk short.
+	// TestHistoryWalk* covers the budget itself.
+	saved := historyWalkBudget
+	historyWalkBudget = 2 * time.Minute
+	t.Cleanup(func() { historyWalkBudget = saved })
 	root := queryFixture(t)
 
 	// go-git reports the resolved worktree root; on macOS t.TempDir() lives

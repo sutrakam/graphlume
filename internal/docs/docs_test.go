@@ -524,7 +524,7 @@ func TestViolationIsVisible(t *testing.T) {
 	}
 }
 
-// TestPortErrorsAreWrapped: CLAUDE.md §4.3.
+// TestPortErrorsAreWrapped: docs/development.md §4.3.
 func TestPortErrorsAreWrapped(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("registry exploded")
@@ -541,7 +541,7 @@ func TestPortErrorsAreWrapped(t *testing.T) {
 	}
 }
 
-// TestContextCancellation: CLAUDE.md §4.1 — honour cancellation, do not just
+// TestContextCancellation: docs/development.md §4.1 — honour cancellation, do not just
 // accept a ctx and ignore it.
 func TestContextCancellation(t *testing.T) {
 	t.Parallel()

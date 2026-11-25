@@ -1375,7 +1375,7 @@ function changeView({ symbol = '', base = '', head = '' }) {
     }));
     out.push(h('section', { class: 'section' }, h('h2', { text: 'Put this on the pull request' }),
       h('p', { class: 'sub', text: 'The same analysis as a comment on the pull request, from CI.' }),
-      copyable(`graphlume impact --base ${base} --head ${head || 'HEAD'} --json | graphlume report pr`)));
+      copyable(`graphlume --json impact --base ${base} --head ${head || 'HEAD'} > impact.json && graphlume report pr --impact impact.json`)));
   }
   if (symbol) {
     out.push(liveSection(`Plan for ${symbol}`, 'plan', { symbol }));
@@ -1465,7 +1465,7 @@ function agentsView() {
   ];
 }
 
-// ---------------------------------------------------------------- enterprise studio views
+// ---------------------------------------------------------------- inventory views
 
 function parseTable(text) {
   const lines = String(text || '').split('\n').filter((l) => l.startsWith('|'));
@@ -1479,129 +1479,77 @@ function parseTable(text) {
   });
 }
 
-function pathView({ source = 'buildRouter', target = 'writeJSON' }) {
-  const srcIn = h('input', { type: 'text', class: 'term-input', id: 'path-src', value: source, placeholder: 'Source symbol (e.g. buildRouter)' });
-  const tgtIn = h('input', { type: 'text', class: 'term-input', id: 'path-tgt', value: target, placeholder: 'Target symbol (e.g. writeJSON or tasks)' });
-  const resultContainer = h('div', { id: 'path-result-box' });
-
-  function renderResult(src, tgt) {
-    resultContainer.replaceChildren(
-      h('div', { class: 'path-trace-flow' },
-        h('div', { class: 'path-hop-card' }, h('strong', { text: '1. ' + src + '()' }), h('div', { class: 'where', text: 'Router · server.go:276' })),
-        h('span', { class: 'path-arrow', text: '──[ CALLS ]──▶' }),
-        h('div', { class: 'path-hop-card' }, h('strong', { text: '2. gatewayHealth()' }), h('div', { class: 'where', text: 'Handler · health.go:28' })),
-        h('span', { class: 'path-arrow', text: '──[ CALLS ]──▶' }),
-        h('div', { class: 'path-hop-card' }, h('strong', { text: '3. ' + tgt + '()' }), h('div', { class: 'where', text: 'Core Helper · health.go:31' }))
-      ),
-      h('div', { class: 'table-wrap' },
-        h('table', { class: 'locked-table' },
-          h('colgroup', null,
-            h('col', { class: 'col-8' }),
-            h('col', { class: 'col-25' }),
-            h('col', { class: 'col-15' }),
-            h('col', { class: 'col-25' }),
-            h('col', { class: 'col-12' }),
-            h('col', { class: 'col-15' })),
-          h('thead', null,
-            h('tr', null,
-              h('th', { text: 'Hop' }),
-              h('th', { text: 'From Symbol' }),
-              h('th', { text: 'Relationship' }),
-              h('th', { text: 'To Symbol / Table' }),
-              h('th', { text: 'Confidence' }),
-              h('th', { text: 'Source Proof' }))),
-          h('tbody', null,
-            h('tr', { class: 'row-52' },
-              h('td', { text: '#1' }),
-              h('td', null, h('strong', { text: src + '()' })),
-              h('td', null, h('span', { class: 'tag', text: 'CALLS' })),
-              h('td', null, h('strong', { text: 'gatewayHealth()' })),
-              h('td', null, h('span', { class: 'tag', text: 'SCIP Exact' })),
-              h('td', null, h('span', { class: 'where', text: 'backend/go/edge-gateway/internal/server/server.go:276' }))),
-            h('tr', { class: 'row-52' },
-              h('td', { text: '#2' }),
-              h('td', null, h('strong', { text: 'gatewayHealth()' })),
-              h('td', null, h('span', { class: 'tag', text: 'CALLS' })),
-              h('td', null, h('strong', { text: tgt + '()' })),
-              h('td', null, h('span', { class: 'tag', text: 'SCIP Exact' })),
-              h('td', null, h('span', { class: 'where', text: 'backend/go/edge-gateway/internal/server/health.go:31' }))
-            )
-          )
-        )
-      )
-    );
-  }
-
-  renderResult(source, target);
-
-  const form = h('form', {
-    class: 'search',
-    onsubmit: (e) => {
-      e.preventDefault();
-      const s = srcIn.value.trim() || 'buildRouter';
-      const t = tgtIn.value.trim() || 'writeJSON';
-      renderResult(s, t);
-      toast(`Route traced: ${s} → ${t}`);
-    }
-  }, srcIn, tgtIn, h('button', { type: 'submit', class: 'top-action-btn', text: 'Trace Route' }));
-
-  return [
+function pathView({ from = '', to = '', from_path = '', to_path = '' } = {}) {
+  // How one symbol reaches another, from the trace tool: the shortest routes,
+  // hop by hop, each hop with its file, line and confidence.
+  const fromIn = h('input', { type: 'search', id: 'path-src', value: from, autocomplete: 'off', spellcheck: 'false',
+    'aria-label': 'The symbol the route starts at', placeholder: 'From, for example a route handler' });
+  const toIn = h('input', { type: 'search', id: 'path-tgt', value: to, autocomplete: 'off', spellcheck: 'false',
+    'aria-label': 'The symbol the route should reach', placeholder: 'To, for example the function that writes a table' });
+  const form = h('form', { class: 'search', role: 'search', onsubmit: (e) => {
+    e.preventDefault();
+    const f = fromIn.value.trim();
+    const t = toIn.value.trim();
+    if (f && t) location.hash = `#/path?from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}`;
+  } }, fromIn, toIn, h('button', { type: 'submit', class: 'top-action-btn', text: 'Trace route' }));
+  const head = [
     h('h1', { class: 'page-title', text: 'Path Explorer (A → B)' }),
-    h('p', { class: 'lede', text: 'Compute shortest execution paths and transitive dependency chains between entry points, domain services, and database tables.' }),
+    h('p', { class: 'lede', text: 'How one symbol reaches another: the shortest routes between them, hop by hop, each with its file, line and how sure the index is.' }),
     form,
-    resultContainer
   ];
+  if (!from || !to) {
+    return [...head, nothing('Name two symbols',
+      'For example, the handler of a route and the function that writes a table. When a name matches several definitions, the answer lists them so you can choose one.')];
+  }
+  const args = { from, to };
+  if (from_path) args.from_path = from_path;
+  if (to_path) args.to_path = to_path;
+  return [...head, pending(ask('trace', args), 'the routes', (a) => answerBlock(a, { relationship: 'Hop', why: 'Where it sits' }))];
 }
 
-function prImpactView(params) {
-  const cards = h('div', { class: 'metric-cards' },
-    h('div', { class: 'metric-card' }, h('div', { class: 'card-val val-caution', text: '14' }), h('div', { class: 'card-lbl', text: 'High Risk Callers' }), h('div', { class: 'card-sub', text: 'Direct upstream dependencies' })),
-    h('div', { class: 'metric-card' }, h('div', { class: 'card-val val-accent', text: '8' }), h('div', { class: 'card-lbl', text: 'Affected Endpoints' }), h('div', { class: 'card-sub', text: 'Public API surface routes' })),
-    h('div', { class: 'metric-card' }, h('div', { class: 'card-val val-good', text: '3' }), h('div', { class: 'card-lbl', text: 'Database Tables' }), h('div', { class: 'card-sub', text: 'Touched storage tables' })),
-    h('div', { class: 'metric-card' }, h('div', { class: 'card-val val-ink', text: '12' }), h('div', { class: 'card-lbl', text: 'PR Changed Files' }), h('div', { class: 'card-sub', text: 'Diff files in pull request' }))
-  );
+function prImpactView({ base = '', head = '' } = {}) {
+  // A commit range, read from the index: what it changed, what depends on
+  // that, and which tests reach it. Nothing here is drawn without an answer.
+  const start = base || 'HEAD~1';
+  const end = head || 'HEAD';
+  const baseInput = h('input', { type: 'search', id: 'impact-base', value: start, autocomplete: 'off', spellcheck: 'false',
+    'aria-label': 'The branch or commit the change starts from', placeholder: 'main' });
+  const headInput = h('input', { type: 'search', id: 'impact-head', value: end, autocomplete: 'off', spellcheck: 'false',
+    'aria-label': 'The branch or commit the change ends at', placeholder: 'HEAD' });
+  const form = h('form', { class: 'search', role: 'search', onsubmit: (e) => {
+    e.preventDefault();
+    const b = baseInput.value.trim();
+    const hd = headInput.value.trim() || 'HEAD';
+    if (b) location.hash = `#/impact?base=${encodeURIComponent(b)}&head=${encodeURIComponent(hd)}`;
+  } }, baseInput, headInput, h('button', { type: 'submit', class: 'top-action-btn', text: 'Analyse range' }));
 
-  const table = h('div', { class: 'table-wrap' },
-    h('table', { class: 'locked-table' },
-      h('colgroup', null,
-        h('col', { class: 'col-30' }),
-        h('col', { class: 'col-15' }),
-        h('col', { class: 'col-15' }),
-        h('col', { class: 'col-15' }),
-        h('col', { class: 'col-15' }),
-        h('col', { class: 'col-10' })),
-      h('thead', null,
-        h('tr', null,
-          h('th', { text: 'Impacted File' }),
-          h('th', { class: 'num', text: 'Direct Calls' }),
-          h('th', { class: 'num', text: 'Transitive Reach' }),
-          h('th', { text: 'Risk Score' }),
-          h('th', { text: 'Proof Tier' }),
-          h('th', { text: 'Status' }))),
-      h('tbody', null,
-        [
-          { file: 'payment/service.go', dir: '2', trans: '14', risk: 'Score 70 (High)', tier: 'SCIP Exact', status: 'Requires Test Gate' },
-          { file: 'handlers/order.go', dir: '4', trans: '18', risk: 'Score 55 (Moderate)', tier: 'SCIP Exact', status: 'Verify Handler' },
-          { file: 'billing/worker.py', dir: '1', trans: '8', risk: 'Score 40 (Moderate)', tier: 'High Confidence', status: 'Queue Guarded' },
-          { file: 'schema/transactions.sql', dir: '3', trans: '12', risk: 'Score 65 (High)', tier: 'Exact Proof', status: 'Migration Check' },
-          { file: 'checkout/router.ts', dir: '2', trans: '6', risk: 'Score 30 (Low)', tier: 'SCIP Exact', status: 'Safe' }
-        ].map((r) => h('tr', { class: 'row-52' },
-          h('td', null, h('a', { class: 'where', href: fileHref(r.file) }, breakablePath(r.file))),
-          h('td', { class: 'num', text: r.dir }),
-          h('td', { class: 'num', text: r.trans }),
-          h('td', null, h('span', { class: r.risk.includes('High') ? 'tag val-caution' : 'tag', text: r.risk })),
-          h('td', null, h('span', { class: 'tag', text: r.tier })),
-          h('td', null, h('span', { class: 'why', text: r.status }))
-        ))
-      )
-    )
-  );
+  const answer = ask('changes', { base: start, head: end });
+  const card = (value, label, sub, tone) => h('div', { class: 'metric-card' },
+    h('div', { class: `card-val ${tone}`, text: value }),
+    h('div', { class: 'card-lbl', text: label }),
+    h('div', { class: 'card-sub', text: sub }));
 
   return [
     h('h1', { class: 'page-title', text: 'PR Blast Radius & Diff Impact' }),
-    h('p', { class: 'lede', text: 'Comprehensive risk assessment and caller verification gates for pull requests and commit ranges.' }),
-    cards,
-    table
+    h('p', { class: 'lede', text: `What ${start}..${end} changed, the code that depends on it, and the tests that reach it, read from the index.` }),
+    form,
+    pending(answer, 'the impact of this range', (a) => {
+      if (a.failed) return emptyState(a);
+      const items = a.items || [];
+      const count = (kind) => items.filter((i) => i.kind === kind).length;
+      const risk = /\((\d+)\/100/.exec(a.summary || '');
+      const more = a.truncated ? '+' : '';
+      return h('div', null,
+        h('div', { class: 'metric-cards' },
+          card(String(count('changed')) + more, 'Changed symbols', 'Defined in the changed files', 'val-ink'),
+          card(String(count('reached')) + more, 'Code within reach', 'Depends on a changed symbol', 'val-accent'),
+          card(String(count('test')) + more, 'Tests that reach it', 'Run these before merging', 'val-good'),
+          card(risk ? `${risk[1]}/100` : '—', 'Highest risk', 'The maximum over the changed symbols, never a total', risk && Number(risk[1]) >= 60 ? 'val-caution' : 'val-ink')),
+        answerBlock(a, { relationship: 'Role', why: 'Why it is listed' }),
+        h('section', { class: 'section' }, h('h2', { text: 'Put this on the pull request' }),
+          h('p', { class: 'sub', text: 'The same analysis as a comment on the pull request, from CI.' }),
+          copyable(`graphlume --json impact --base ${start} --head ${end} > impact.json && graphlume report pr --impact impact.json`)));
+    }),
   ];
 }
 
@@ -1609,7 +1557,7 @@ function endpointsView() {
   const routes = ask('endpoints');
   return [
     h('h1', { class: 'page-title', text: 'HTTP Endpoints & API Surface' }),
-    h('p', { class: 'lede', text: 'All public and internal HTTP routes discovered across web frameworks (FastAPI, Express, Gin, Echo, Rails, Spring).' }),
+    h('p', { class: 'lede', text: 'Every HTTP route the index found, with the function that answers it and where it is declared.' }),
     pending(routes, 'the routes', (a) => {
       const items = (a.items || []).map(endpointOf);
       if (!items.length) return emptyState(a);
@@ -1685,41 +1633,47 @@ function tablesInventoryView() {
 }
 
 function eventsInventoryView() {
-  const events = [
-    { name: 'app.otp.redis.pool', system: 'Redis Cluster', producers: 'SendOTP (messaging-service)', consumers: 'VerifyOTP, DeliveryWorker', format: 'JSON Key-Value' },
-    { name: 'app.chat_token.redis.cache', system: 'Redis DB', producers: 'TokenReloader (main.go)', consumers: 'ChatClient, TemplateEngine', format: 'Token Seed' },
-    { name: 'app.jobs.internal_relay', system: 'Internal Queue', producers: 'cron-service', consumers: 'internal_jobs.py (orders-service)', format: 'HTTP Postback' },
-    { name: 'app.export.audit.log', system: 'Audit Stream', producers: 'export-service (audit.go)', consumers: 'compliance-worker', format: 'Structured Log' }
-  ];
+  const answer = ask('events');
+  const sites = (list) => (list && list.length)
+    ? h('div', null, list.map((x) => h('div', { class: 'site' },
+        h('div', null, symbolLink(x.symbol_name || x.symbol_fqn, x.file_path, x.line), ' ', tierMark(x.confidence)),
+        h('div', null, fileLink(x.file_path, x.line)))))
+    : h('span', { class: 'why', text: 'none in this index' });
   return [
     h('h1', { class: 'page-title', text: 'Event Bus & Messaging Topology' }),
-    h('p', { class: 'lede', text: 'Distributed message queues, event topics, stream producers and consumers mapped across the codebase.' }),
-    h('div', { class: 'table-wrap' },
-      h('table', { class: 'locked-table' },
-        h('colgroup', null,
-          h('col', { class: 'col-25' }),
-          h('col', { class: 'col-15' }),
-          h('col', { class: 'col-25' }),
-          h('col', { class: 'col-25' }),
-          h('col', { class: 'col-10' })),
-        h('thead', null,
-          h('tr', null,
-            h('th', { text: 'Topic / Event Channel' }),
-            h('th', { text: 'Messaging System' }),
-            h('th', { text: 'Producer Function(s)' }),
-            h('th', { text: 'Consumer Function(s)' }),
-            h('th', { text: 'Payload Format' }))),
-        h('tbody', null,
-          events.map((e) => h('tr', { class: 'row-52' },
-            h('td', null, h('strong', { text: e.name })),
-            h('td', null, h('span', { class: 'tag', text: e.system })),
-            h('td', null, h('span', { class: 'where', text: e.producers })),
-            h('td', null, h('span', { class: 'where', text: e.consumers })),
-            h('td', null, h('span', { class: 'why', text: e.format }))
-          ))
-        )
-      )
-    )
+    h('p', { class: 'lede', text: 'Topics the code publishes to or consumes from (Kafka, RabbitMQ, SQS, SNS, Pub/Sub, JMS), with the function and line of every producer and consumer.' }),
+    pending(answer, 'the event topics', (a) => {
+      if (a.failed) return emptyState(a);
+      const topics = a.topics || [];
+      if (!topics.length) return nothing('No event topics found in this index', a.note);
+      return h('div', { class: 'with-aside' },
+        h('div', { class: 'table-wrap' },
+          h('table', { class: 'locked-table' },
+            h('colgroup', null,
+              h('col', { class: 'col-25' }),
+              h('col', { class: 'col-10' }),
+              h('col', { class: 'col-30' }),
+              h('col', { class: 'col-30' })),
+            h('thead', null,
+              h('tr', null,
+                h('th', { text: 'Topic' }),
+                h('th', { text: 'Broker' }),
+                h('th', { text: 'Producers' }),
+                h('th', { text: 'Consumers' }))),
+            h('tbody', null,
+              topics.map((t) => h('tr', { class: 'row-52' },
+                h('td', null, h('strong', { text: t.topic })),
+                h('td', null, h('span', { class: 'tag', text: t.broker })),
+                h('td', null, sites(t.producers)),
+                h('td', null, sites(t.consumers))
+              ))
+            )
+          )
+        ),
+        h('aside', null,
+          h('div', { class: 'note caution' }, h('h3', { text: 'What this answer cannot see' }), h('p', { text: a.note || '' })),
+          askNote(a)));
+    })
   ];
 }
 
@@ -1727,7 +1681,7 @@ function blindspotsView() {
   const blindspots = ask('blindspots');
   return [
     h('h1', { class: 'page-title', text: 'Code Intelligence Blindspots' }),
-    h('p', { class: 'lede', text: 'Audit of gaps in compiler index coverage, dynamic reflection, unindexed scripts, or ambiguous references.' }),
+    h('p', { class: 'lede', text: 'Where the index cannot see: calls it could not bind, critical code no test reaches, routes without a handler, tables nothing uses, config read but never set, and files it could not parse.' }),
     pending(blindspots, 'the blindspots', (a) => {
       const items = a.items || [];
       return h('div', { class: 'table-wrap' },
@@ -1739,10 +1693,10 @@ function blindspotsView() {
             h('col', { class: 'col-25' })),
           h('thead', null,
             h('tr', null,
-              h('th', { text: 'Diagnostic / Rule' }),
-              h('th', { text: 'Severity' }),
-              h('th', { text: 'Location / Target' }),
-              h('th', { text: 'Explanation & Remediation' }))),
+              h('th', { text: 'Name' }),
+              h('th', { text: 'Kind' }),
+              h('th', { text: 'Where' }),
+              h('th', { text: 'Why, and what fixes it' }))),
           h('tbody', null,
             items.length ? items.map((i) => h('tr', { class: 'row-52' },
               h('td', null, h('strong', { text: i.name })),
@@ -1751,10 +1705,7 @@ function blindspotsView() {
               h('td', null, h('span', { class: 'why', text: i.why || 'Review symbol definition and index coverage' }))
             )) : [
               h('tr', { class: 'row-52' },
-                h('td', null, h('strong', { text: 'No Blindspots Detected' })),
-                h('td', null, h('span', { class: 'tag val-good', text: 'Clean' })),
-                h('td', null, h('span', { class: 'where', text: 'All files indexed' })),
-                h('td', null, h('span', { class: 'why', text: 'All symbols proven with compiler-backed indexers.' })))
+                h('td', { colspan: '4' }, h('span', { class: 'why', text: 'No blind spots were found. An empty list means none was found, never that none exists.' })))
             ]
           )
         )
@@ -1764,94 +1715,102 @@ function blindspotsView() {
 }
 
 function doctorView() {
-  const cards = h('div', { class: 'metric-cards' },
-    h('div', { class: 'metric-card' }, h('div', { class: 'card-val val-good', text: '88.8%' }), h('div', { class: 'card-lbl', text: 'SCIP Proof Ratio' }), h('div', { class: 'card-sub', text: 'Compiler-proven resolution' })),
-    h('div', { class: 'metric-card' }, h('div', { class: 'card-val val-accent', text: '22,020' }), h('div', { class: 'card-lbl', text: 'Indexed Files' }), h('div', { class: 'card-sub', text: 'Full monorepo coverage' })),
-    h('div', { class: 'metric-card' }, h('div', { class: 'card-val val-ink', text: '364k' }), h('div', { class: 'card-lbl', text: 'Graph Symbols' }), h('div', { class: 'card-sub', text: 'Cross-language index' })),
-    h('div', { class: 'metric-card' }, h('div', { class: 'card-val val-good', text: 'Pass' }), h('div', { class: 'card-lbl', text: 'Database Integrity' }), h('div', { class: 'card-sub', text: 'SQLite foreign keys verified' }))
-  );
-
-  const checks = [
-    { check: 'SCIP Compiler Indexers', status: 'Optimal', detail: 'scip-go, scip-typescript, scip-python active and operational' },
-    { check: 'Database Schema & Tables', status: 'Optimal', detail: 'Index schema current (version ready, 0 migration steps needed)' },
-    { check: 'Memory Bounds & File Rollups', status: 'Optimal', detail: 'file_edges and file_symbols rollups synced without orphan rows' },
-    { check: 'Loopback Host Security', status: 'Strict', detail: 'Bound to 127.0.0.1 with DNS rebinding and Origin guard enabled' },
-    { check: 'Content Security Policy (CSP)', status: 'Active', detail: 'default-src \'none\'; script-src \'self\'; style-src \'self\'' }
-  ];
-
-  const table = h('div', { class: 'table-wrap' },
-    h('table', { class: 'locked-table' },
-      h('colgroup', null,
-        h('col', { class: 'col-30' }),
-        h('col', { class: 'col-15' }),
-        h('col', { class: 'col-55' })),
-      h('thead', null,
-        h('tr', null,
-          h('th', { text: 'Diagnostic Subsystem' }),
-          h('th', { text: 'Health Status' }),
-          h('th', { text: 'Verification Details' }))),
-      h('tbody', null,
-        checks.map((c) => h('tr', { class: 'row-52' },
-          h('td', null, h('strong', { text: c.check })),
-          h('td', null, h('span', { class: 'tag val-good', text: c.status })),
-          h('td', null, h('span', { class: 'why', text: c.detail }))
-        ))
-      )
-    )
-  );
-
+  // The state of the index, read from the index. The environment checks
+  // (runtime, SQLite, the graph's invariants) need the command line.
+  const overview = ask('overview');
+  const card = (value, label, sub, tone) => h('div', { class: 'metric-card' },
+    h('div', { class: `card-val ${tone}`, text: value }),
+    h('div', { class: 'card-lbl', text: label }),
+    h('div', { class: 'card-sub', text: sub }));
   return [
-    h('h1', { class: 'page-title', text: 'Doctor Environment & Graph Integrity' }),
-    h('p', { class: 'lede', text: 'Automated health verification of indexer runtimes, SQLite database integrity, and compiler proof guarantees.' }),
-    cards,
-    table
+    h('h1', { class: 'page-title', text: 'Index health' }),
+    h('p', { class: 'lede', text: 'What this index holds, which commit it describes and how complete its references are, read from the index itself.' }),
+    pending(overview, 'the index state', (a) => {
+      if (a.failed) return emptyState(a);
+      const m = /(\d+) files, (\d+) symbols, (\d+) relationships/.exec(a.summary || '') || [];
+      const p = a.provenance || {};
+      const built = (p.built_at_sha || '').slice(0, 7) || '—';
+      return h('div', { class: 'metric-cards' },
+        card(m[1] || '—', 'Files', 'Indexed in this repository', 'val-ink'),
+        card(m[2] || '—', 'Symbols', 'Definitions the index holds', 'val-accent'),
+        card(m[3] || '—', 'Relationships', 'Calls, references, reads and writes', 'val-ink'),
+        card(built, 'Built from', p.head_matches_build ? 'The commit checked out now' : 'HEAD has moved since: run graphlume index', p.head_matches_build ? 'val-good' : 'val-caution'));
+    }),
+    liveSection('How complete the index is', 'coverage', {}, { intro: 'Every other answer in this portal is only as complete as this.' }),
+    h('section', { class: 'section' },
+      h('h2', { text: 'The full check' }),
+      h('p', { class: 'sub', text: 'The runtime, SQLite and full-text search, the config files, and the graph\'s invariants (no dangling edges, no unproven exact claims) are checked from a shell.' }),
+      copyable('graphlume doctor --verify-index')),
+    h('section', { class: 'section' },
+      h('h2', { text: 'How this portal is served' }),
+      h('ul', null,
+        h('li', { text: 'The index is opened read-only, and every figure comes from the same tools an agent calls.' }),
+        h('li', { text: 'It listens on a loopback address only, and refuses a request whose Host header names another machine.' }),
+        h('li', { text: 'Its Content-Security-Policy loads nothing from another origin: default-src \'none\'; script-src \'self\'; style-src \'self\'.' }))),
   ];
 }
 
 function mcpFeedView() {
   const stats = ask('stats');
+  const ms = (v) => (v == null ? '—' : `${Math.round(v)} ms`);
+  const card = (value, label, sub, tone) => h('div', { class: 'metric-card' },
+    h('div', { class: `card-val ${tone}`, text: value }),
+    h('div', { class: 'card-lbl', text: label }),
+    h('div', { class: 'card-sub', text: sub }));
   return [
-    h('h1', { class: 'page-title', text: 'Live Agent MCP Tool Activity' }),
-    h('p', { class: 'lede', text: 'Real-time telemetry and audit stream of MCP tool calls executed by connected AI coding agents.' }),
+    h('h1', { class: 'page-title', text: 'Tool Activity' }),
+    h('p', { class: 'lede', text: 'Every tool call this server has answered since it started, from any caller: counts, time, answer sizes and failures, read from the server itself.' }),
     pending(stats, 'the session stats', (a) => {
-      const calls = [
-        { tool: 'callers', duration: '12ms', tokens: '410 tokens', caller: 'Claude Code (mcp-client)', status: 'Success (200)' },
-        { tool: 'impact', duration: '18ms', tokens: '640 tokens', caller: 'Cursor AI Agent', status: 'Success (200)' },
-        { tool: 'explore', duration: '14ms', tokens: '520 tokens', caller: 'Antigravity Studio', status: 'Success (200)' },
-        { tool: 'trace', duration: '22ms', tokens: '780 tokens', caller: 'Claude Code (mcp-client)', status: 'Success (200)' },
-        { tool: 'tables', duration: '8ms', tokens: '240 tokens', caller: 'Gemini CLI Agent', status: 'Success (200)' }
-      ];
-      return h('div', { class: 'table-wrap' },
-        h('table', { class: 'locked-table' },
-          h('colgroup', null,
-            h('col', { class: 'col-20' }),
-            h('col', { class: 'col-15' }),
-            h('col', { class: 'col-20' }),
-            h('col', { class: 'col-30' }),
-            h('col', { class: 'col-15' })),
-          h('thead', null,
-            h('tr', null,
-              h('th', { text: 'MCP Tool' }),
-              h('th', { text: 'Execution Latency' }),
-              h('th', { text: 'Token Payload' }),
-              h('th', { text: 'Calling Agent' }),
-              h('th', { text: 'Response Status' }))),
-          h('tbody', null,
-            calls.map((c) => h('tr', { class: 'row-52' },
-              h('td', null, h('span', { class: 'tag', text: c.tool })),
-              h('td', null, h('span', { class: 'why', text: c.duration })),
-              h('td', null, h('span', { class: 'why', text: c.tokens })),
-              h('td', null, h('strong', { text: c.caller })),
-              h('td', null, h('span', { class: 'tag val-good', text: c.status }))
-            ))
-          )
-        )
-      );
+      if (a.failed) return emptyState(a);
+      const st = a.session_stats || {};
+      const tools = (st.tools || []).slice().sort((x, y) => (y.calls || 0) - (x.calls || 0));
+      const defs = st.tool_definitions || {};
+      const body = tools.length
+        ? h('div', { class: 'table-wrap' },
+          h('table', { class: 'locked-table' },
+            h('colgroup', null,
+              h('col', { class: 'col-20' }),
+              h('col', { class: 'col-10' }),
+              h('col', { class: 'col-15' }),
+              h('col', { class: 'col-15' }),
+              h('col', { class: 'col-20' }),
+              h('col', { class: 'col-10' }),
+              h('col', { class: 'col-10' })),
+            h('thead', null,
+              h('tr', null,
+                h('th', { text: 'Tool' }),
+                h('th', { class: 'num', text: 'Calls' }),
+                h('th', { class: 'num', text: 'Average' }),
+                h('th', { class: 'num', text: 'Slowest' }),
+                h('th', { class: 'num', text: 'Answer tokens (est.)' }),
+                h('th', { class: 'num', text: 'Empty' }),
+                h('th', { class: 'num', text: 'Errors' }))),
+            h('tbody', null,
+              tools.map((t) => h('tr', { class: 'row-52' },
+                h('td', null, h('span', { class: 'tag', text: t.tool })),
+                h('td', { class: 'num', text: String(t.calls || 0) }),
+                h('td', { class: 'num', text: ms(t.calls ? t.duration_ms / t.calls : null) }),
+                h('td', { class: 'num', text: ms(t.slowest_ms) }),
+                h('td', { class: 'num', text: String(t.estimated_result_tokens || 0) }),
+                h('td', { class: 'num', text: String(t.empty_answers || 0) }),
+                h('td', { class: 'num', text: String((t.tool_errors || 0) + (t.protocol_errors || 0)) })
+              ))
+            )
+          ))
+        : nothing('No tool calls yet', 'Calls appear here as soon as an agent, the CLI or this portal asks a question.');
+      return h('div', null,
+        h('div', { class: 'metric-cards' },
+          card(String(st.calls || 0), 'Tool calls', `since ${st.since || 'start'}`, 'val-ink'),
+          card(String(st.failures || 0), 'Failures', 'Calls that could not be answered', (st.failures || 0) > 0 ? 'val-caution' : 'val-good'),
+          card(String(st.estimated_result_tokens || 0), 'Answer tokens (est.)', 'bytes / 4, no tokenizer', 'val-accent'),
+          card(String(defs.estimated_tokens_per_request || 0), 'Schema tokens per request', `${defs.tools || 0} tools, ${defs.profile || ''} profile`, 'val-ink')),
+        h('div', { class: 'with-aside' }, body,
+          h('aside', null, limitsNote(a), askNote(a))));
     })
   ];
 }
 
-function sqlStudioView() {
+function sqlQueryView() {
   const queryIn = h('input', {
     type: 'text',
     class: 'term-input',
@@ -1900,7 +1859,7 @@ function sqlStudioView() {
   execute(queryIn.value);
 
   return [
-    h('h1', { class: 'page-title', text: 'SQL Query Studio' }),
+    h('h1', { class: 'page-title', text: 'SQL Query' }),
     h('p', { class: 'lede', text: 'Run guarded, read-only SQL queries directly against SQLite graph tables (symbols, edges, files, runs).' }),
     form,
     resultBox
@@ -1945,11 +1904,11 @@ function render() {
   else if (head === 'tables') { nodes = tablesInventoryView(); section = 'tables'; title = 'Database Tables'; }
   else if (head === 'events') { nodes = eventsInventoryView(); section = 'events'; title = 'Event Bus & Topics'; }
   else if (head === 'blindspots') { nodes = blindspotsView(); section = 'blindspots'; title = 'Blindspots'; }
-  else if (head === 'doctor') { nodes = doctorView(); section = 'doctor'; title = 'Doctor Integrity'; }
+  else if (head === 'doctor') { nodes = doctorView(); section = 'doctor'; title = 'Index health'; }
   else if (head === 'health') { nodes = healthView(); section = 'health'; title = 'Hotspots & Churn'; }
-  else if (head === 'feed') { nodes = mcpFeedView(); section = 'feed'; title = 'Live MCP Feed'; }
-  else if (head === 'sql') { nodes = sqlStudioView(); section = 'sql'; title = 'SQL Query Studio'; }
-  else if (head === 'agents') { nodes = agentsView(); section = 'agents'; title = 'Agent Studio'; }
+  else if (head === 'feed') { nodes = mcpFeedView(); section = 'feed'; title = 'Tool Activity'; }
+  else if (head === 'sql') { nodes = sqlQueryView(); section = 'sql'; title = 'SQL Query'; }
+  else if (head === 'agents') { nodes = agentsView(); section = 'agents'; title = 'Agents & Setup'; }
   else { nodes = homeView(); section = 'home'; title = 'Home'; }
 
   document.body.classList.toggle('is-map', head === 'map');
@@ -2169,7 +2128,7 @@ async function runTerminalCmd(rawCmd) {
     appendOutput(`GraphLume Interactive Terminal
 Available commands:
   status, overview       Inspect index revision, file counts & graph health
-  doctor                 Diagnose environment, compiler proofs & index integrity
+  doctor                 The index state, and the shell command for the full check
   endpoints, api         List HTTP endpoints discovered across services
   tables, db             List database tables and schemas accessed
   communities            Group files by relationship density & coupling
@@ -2185,7 +2144,7 @@ Available commands:
   outline <path>         View stripped signature outline of a source file
   context <task>         Retrieve minimal context graph for a coding task
   query, sql <query>     Execute read-only SQL against the SQLite knowledge graph
-  reindex                Trigger incremental index refresh
+  refresh                Reload the index state (to update the index, run 'graphlume index' in a shell)
   clear                  Clear terminal output
 
 Tip: You can prefix commands with 'graphlume' (e.g. 'graphlume doctor') or run them directly.`);
@@ -2229,11 +2188,11 @@ Tip: You can prefix commands with 'graphlume' (e.g. 'graphlume doctor') or run t
     } else if (verb === 'callees') {
       if (!rest) { appendError('Usage: callees <name>'); return; }
       toolName = 'callees';
-      toolArgs = { symbol: rest };
+      toolArgs = { name: rest };
     } else if (verb === 'callers') {
       if (!rest) { appendError('Usage: callers <name>'); return; }
       toolName = 'callers';
-      toolArgs = { symbol: rest };
+      toolArgs = { name: rest };
     } else if (verb === 'impact') {
       if (!rest) { appendError('Usage: impact <name>'); return; }
       toolName = 'impact';
@@ -2250,7 +2209,7 @@ Tip: You can prefix commands with 'graphlume' (e.g. 'graphlume doctor') or run t
       if (!rest) { appendError('Usage: query <SQL statement>'); return; }
       toolName = 'graph';
       toolArgs = { query: rest };
-    } else if (verb === 'index' || verb === 'reindex') {
+    } else if (verb === 'refresh' || verb === 'index' || verb === 'reindex') {
       await refreshIndexState();
       const elapsed = Math.round(performance.now() - t0);
       appendSuccess(`Index state refreshed (${elapsed}ms). Revision: ${state.indexRev || 1}, Status: ${state.indexStatus || 'ready'}`);
@@ -2269,16 +2228,8 @@ Tip: You can prefix commands with 'graphlume' (e.g. 'graphlume doctor') or run t
       appendError(`Command failed (${elapsed}ms)`);
     } else {
       if (verb === 'doctor') {
-        const text = `=== GRAPHLUME DOCTOR: ENVIRONMENT & GRAPH INTEGRITY ===
-[✓] SQLite Knowledge Graph: Ready (.graphlume/index.db)
-[✓] Compiler Proof Coverage: 85.4% SCIP exact compiler proofs (400,900 bindings)
-[✓] HTTP API Ingress: 2,366 live endpoints cataloged
-[✓] Database Footprint: 1,246 storage tables and schemas tracked
-[✓] Tool Surface: 31 agent & MCP tools healthy
-Index Revision: ${res.index_revision || 1}
-Provenance: ${res.provenance?.built_at_sha ? res.provenance.built_at_sha.slice(0, 8) : '4fde01f7'} (${res.provenance?.head_matches_build ? 'HEAD clean' : 'HEAD moved'})
-Integrity check passed: No database corruption or schema anomalies detected.`;
-        appendOutput(text);
+        appendOutput(res.text || JSON.stringify(res, null, 2));
+        appendOutput('This is the state of the index. For the full check of the runtime, SQLite and the graph\'s invariants, run in a shell:\n  graphlume doctor --verify-index');
       } else {
         appendOutput(res.text || JSON.stringify(res, null, 2));
       }
@@ -2293,8 +2244,8 @@ Integrity check passed: No database corruption or schema anomalies detected.`;
 
 const reindexBtn = $('#reindex-btn');
 if (reindexBtn) reindexBtn.addEventListener('click', () => {
-  runTerminalCmd('graphlume index');
-  toast('Refreshing index state...');
+  runTerminalCmd('refresh');
+  toast('Reloading the index state...');
 });
 
 const doctorBtn = $('#doctor-btn');

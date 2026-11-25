@@ -72,7 +72,6 @@ button { font: inherit; color: inherit; }
   padding: 0 16px; background: var(--sheet); border-bottom: 1px solid var(--line);
 }
 .top-brand { display: flex; align-items: center; gap: 8px; }
-.studio-badge { font: 700 10px var(--mono); text-transform: uppercase; letter-spacing: .08em; padding: 2px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent); }
 .crumb-sep { color: var(--ink-3); margin: 0 2px; }
 .top-crumb { font-size: 13px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
 .brand { display: flex; align-items: center; gap: 10px; height: 100%; min-width: 0; text-decoration: none; color: var(--ink); }
@@ -625,3 +624,7 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
   border-radius: 4px; padding: 6px 14px; font-size: 12px; font-weight: 600;
   cursor: pointer;
 }
+
+/* One producer or consumer: the function, then its file and line. */
+.site + .site { margin-top: 10px; }
+.site .where { overflow-wrap: anywhere; }

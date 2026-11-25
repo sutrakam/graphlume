@@ -18,7 +18,6 @@ scripts
 *.md
 !THIRD_PARTY.md
 llms.txt
-llms-full.txt
 install.sh
 install.ps1
 smithery.yaml

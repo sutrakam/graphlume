@@ -8,28 +8,28 @@ GraphLume ships as a single, self-contained binary with **zero external runtime 
 
 ### macOS & Linux
 ```bash
-curl -fsSL https://raw.githubusercontent.com/satyendrakumarsingh/graphlume/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh
 ```
 *Downloads the release archive for your OS and architecture, verifies its SHA-256 against the release's `SHA256SUMS` (there is no flag to skip this), installs `graphlume` to `~/.local/bin`, and on macOS removes the quarantine flag. If `~/.local/bin` is not on your `PATH` the script prints the line to add.*
 
 To choose the directory or a specific release, pass the script its options:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/satyendrakumarsingh/graphlume/main/install.sh | sh -s -- --dir /usr/local/bin --version v1.0.0
+curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh -s -- --dir /usr/local/bin --version v1.0.0
 ```
 
 It needs `curl`, `tar` and `awk`, and writing to `/usr/local/bin` needs permission to do so.
 
 ### Windows (PowerShell)
 ```powershell
-irm https://raw.githubusercontent.com/satyendrakumarsingh/graphlume/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1 | iex
 ```
 *Downloads `graphlume_<tag>_windows_amd64.zip`, verifies its SHA-256 against the release's `SHA256SUMS`, installs `graphlume.exe` to `%LOCALAPPDATA%\Programs\graphlume` and adds that directory to your user `PATH`. Open a new terminal afterwards.*
 
 To choose the directory or a specific release, run the script as a block so it can take parameters:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/satyendrakumarsingh/graphlume/main/install.ps1))) -Dir C:\Tools\graphlume -Version v1.0.0
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1))) -Dir C:\Tools\graphlume -Version v1.0.0
 ```
 
 ---
@@ -74,19 +74,20 @@ A checksum shows the download is intact, not who built it. `SHA256SUMS` is signe
 ## 4. Container Image
 
 ```bash
-docker pull ghcr.io/satyendrakumarsingh/graphlume:latest
+docker pull ghcr.io/sutrakam/graphlume:latest
 ```
 
-The image is built for `linux/amd64` and `linux/arm64`, holds the static binary and nothing else (no shell, no package manager), and runs as a non-root user (uid 65532). Tags carry no `v`: release `v1.0.2` is `:1.0.2`, `:1.0` and `:latest`.
+The image is built for `linux/amd64` and `linux/arm64`, holds the static binary and nothing else (no shell, no package manager, no language toolchains), and runs as a non-root user (uid 65532). Without a Go toolchain, Go's standard-library imports are left as stubs, so fewer Go relationships are compiler-proven than with a native install. Tags carry no `v`: release `v1.0.2` is `:1.0.2`, `:1.0` and `:latest`.
 
 GraphLume keeps its index inside the repository, in `.graphlume/`. Mount the repository at `/workspace`, which is the working directory:
 
 ```bash
-# Index, then serve over stdio to an MCP client
-docker run --rm -v "$PWD:/workspace" ghcr.io/satyendrakumarsingh/graphlume init
-docker run --rm -v "$PWD:/workspace" ghcr.io/satyendrakumarsingh/graphlume index
-docker run --rm -v "$PWD:/workspace" ghcr.io/satyendrakumarsingh/graphlume resolve
-docker run --rm -i -v "$PWD:/workspace" ghcr.io/satyendrakumarsingh/graphlume serve
+# Create and build the index, then serve it over stdio to an MCP client
+docker run --rm -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
+docker run --rm -i -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume serve
+
+# Later, bring the index up to date
+docker run --rm -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume index
 ```
 
 On Linux the container user must be able to write `.graphlume/` in your checkout, so run it as yourself by adding `--user "$(id -u):$(id -g)"` to each command. Docker Desktop on macOS and Windows maps ownership for you.
@@ -96,7 +97,7 @@ To keep the source tree read-only and the index out of it, mount the repository 
 ```bash
 mkdir -p .graphlume
 docker run --rm -v "$PWD:/workspace:ro" -v graphlume-index:/workspace/.graphlume \
-  ghcr.io/satyendrakumarsingh/graphlume index
+  ghcr.io/sutrakam/graphlume init --index
 ```
 
 Inside the container the project is named `workspace`, after the mount point, unless `.graphlume.yml` sets `project.name`.
@@ -107,10 +108,10 @@ Inside the container the project is named `workspace`, after the mount point, un
 
 ### Scoop
 
-> **Available from the next release.** The manifest is `packaging/scoop/graphlume.json` in this repository. It is not in a Scoop bucket yet, so it is installed by URL.
+> The manifest is `packaging/scoop/graphlume.json` in this repository, updated with each release's checksums after the release is published. It is not in a Scoop bucket yet, so it is installed by URL.
 
 ```powershell
-scoop install https://raw.githubusercontent.com/satyendrakumarsingh/graphlume/main/packaging/scoop/graphlume.json
+scoop install https://raw.githubusercontent.com/sutrakam/graphlume/main/packaging/scoop/graphlume.json
 ```
 
 Scoop downloads the release archive, checks it against the SHA-256 in the manifest and puts `graphlume` on your `PATH`.
@@ -120,7 +121,7 @@ Scoop downloads the release archive, checks it against the SHA-256 in the manife
 > **Not available yet.** The manifests are in `packaging/winget/` and are submitted to the community repository ([microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)) after the next release. The command below works once that submission is accepted, which is a review this project does not control.
 
 ```powershell
-winget install SatyendraKumarSingh.GraphLume
+winget install Sutrakam.GraphLume
 ```
 
 ---
@@ -138,7 +139,7 @@ An `.mcpb` file is a one-file extension for Claude Desktop and other clients tha
 | Linux x86_64 | `graphlume_<tag>_linux_amd64.mcpb` |
 | Linux ARM64 | `graphlume_<tag>_linux_arm64.mcpb` |
 
-The bundle serves an index; it does not build one. The repository you pick must already have been indexed with `graphlume init`, `graphlume index` and `graphlume resolve`, which needs the command-line tool from one of the methods above. Pointed at a repository with no index, the server still starts: it lists its tools and answers every call with the commands to run and the directory to run them in, and it begins answering from the index as soon as one exists, with no restart. It never starts indexing on its own. (Releases up to v1.0.0 exit instead, with `no index at … run 'graphlume init' and 'graphlume index' first`, which a client shows only as a server that disconnected.)
+The bundle serves an index; it does not build one. The repository you pick must already have been indexed with `graphlume init --all`, which needs the command-line tool from one of the methods above. Pointed at a repository with no index, the server still starts: it lists its tools and answers every call with the commands to run and the directory to run them in, and it begins answering from the index as soon as one exists, with no restart. It never starts indexing on its own.
 
 ---
 
@@ -157,5 +158,5 @@ A build from source or `go install` prints `graphlume dev (commit none, built un
 ---
 
 ## Next Steps
-- Follow the [60-Second Quickstart](quickstart.md) to index your first repository.
-- Wire your coding environment with the [Agent Integration Guide](agent-integration.md).
+- Follow the [60-Second Quickstart](../USER_GUIDE.md) to index your first repository.
+- Wire your coding environment with the [Agent Integration Guide](../agent-integration.md).

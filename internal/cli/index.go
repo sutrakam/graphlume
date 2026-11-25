@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
@@ -231,7 +232,7 @@ func tryIncremental(cmd *cobra.Command, g *Global, showDigest, rehash bool) (boo
 		if report.Digest != "" {
 			_, _ = fmt.Fprintf(out, "  Digest:    %s\n", report.Digest)
 		}
-		_, _ = fmt.Fprintf(out, "  Duration:  %dms\n", report.DurationMS)
+		_, _ = fmt.Fprintf(out, "  Duration:  %s\n", roundForPeople(time.Duration(report.DurationMS)*time.Millisecond))
 		writeReclaimed(out, "  ", report.Reclaimed)
 	}
 	return true, nil
@@ -342,7 +343,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		} else if info.IsRepo {
 			gitRev = info.HeadSHA
 			if info.Dirty {
-				log.Warn("working tree has uncommitted changes; the index describes files on disk, not the commit")
+				log.Info("working tree has uncommitted changes; the index describes files on disk, not the commit")
 			}
 		}
 	}
@@ -403,7 +404,9 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		log.Info("streaming discovery", "previous_files", prev.FilesDiscovered, "threshold", pipeline.StreamingThreshold)
 	}
 
-	var lastPct int64 = -1
+	// Parse workers report progress concurrently; progMu serialises the
+	// callback so the progress bar is updated by one at a time.
+	var progMu sync.Mutex
 	bar := newProgressBar(cmd.OutOrStdout(), "Indexing files", g.Quiet || g.JSON)
 	runner := pipeline.NewRunner(walker, pipeline.Options{
 		Workers:      workers,
@@ -414,23 +417,18 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 			if g.Quiet || g.JSON {
 				return
 			}
+			progMu.Lock()
+			defer progMu.Unlock()
 			bar.Update(done, total)
 			if total == 0 {
 				// Streaming: the total is not known until discovery ends.
 				if !bar.isTerminal && done%50_000 == 0 {
-					log.Info("indexing", "files", done)
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "  indexed %d files\n", done)
 				}
 				return
 			}
-			// Log on decile boundaries only in non-interactive / CI mode:
-			// on an interactive terminal, the in-place progress bar already provides visual progress,
-			// and logging newlines corrupts the carriage-return animation.
-			if !bar.isTerminal {
-				if pct := done * 100 / total; pct/10 > lastPct/10 {
-					lastPct = pct
-					log.Info("indexing", "progress", fmt.Sprintf("%d%%", pct), "files", fmt.Sprintf("%d/%d", done, total))
-				}
-			}
+			// Without a terminal the bar itself prints a line at each
+			// quarter; a second set of lines here said the same thing twice.
 		},
 	})
 
@@ -439,7 +437,10 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	if err != nil {
 		return fmt.Errorf("indexing failed: %w", err)
 	}
-	bar.Finish(fmt.Sprintf("Indexed %d files (%d symbols) in %s", stats.FilesIndexed, stats.Symbols, time.Since(start).Round(10*time.Millisecond)))
+	// No symbol count here: this is what the parsers returned, and the
+	// summary below counts the rows stored, which another pass adds to. Two
+	// different numbers for one thing, a few lines apart, read as a bug.
+	bar.Finish(fmt.Sprintf("Parsed %d files in %s", stats.FilesIndexed, roundForPeople(time.Since(start))))
 	// Refuse to publish or flush a run the user interrupted: a partial index that looks
 	// complete is worse than no new index at all.
 	if err := ctx.Err(); err != nil {
@@ -552,7 +553,7 @@ func renderIndexReport(cmd *cobra.Command, g *Global, r indexReport) error {
 	if r.Digest != "" {
 		_, _ = fmt.Fprintf(out, "  Digest:        %s\n", r.Digest)
 	}
-	_, _ = fmt.Fprintf(out, "  Duration:      %dms\n", r.DurationMS)
+	_, _ = fmt.Fprintf(out, "  Duration:      %s (parsing, then writing the index)\n", roundForPeople(time.Duration(r.DurationMS)*time.Millisecond))
 	writeReclaimed(out, "  ", r.Reclaimed)
 	// A first index records references by name; callers, callees, impact and
 	// the portal's map read them only once resolve has bound them. Said here

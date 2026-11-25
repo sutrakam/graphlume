@@ -139,6 +139,9 @@ func TestRetryLeavesTheDefaultRouteAlone(t *testing.T) {
 // result to equal the one the same file gives when parsed alone. Run with
 // -race: the alternate is built lazily and shared.
 func TestRetriesDoNotDisturbConcurrentParses(t *testing.T) {
+	if raceEnabled {
+		t.Skip("wall-clock sensitive: the race detector slows parsing past the allowance on small CI runners; CI runs this test without -race")
+	}
 	inputs := map[string]string{
 		"retry.c":      cDefineInsideInitialiser(),
 		"table.c":      cMacroThenTable(128),

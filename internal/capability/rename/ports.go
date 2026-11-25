@@ -7,7 +7,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
-// The ports a rename reads through, declared here at the consumer (CLAUDE.md
+// The ports a rename reads through, declared here at the consumer (docs/development.md
 // §1). *registry.Registry satisfies all three; a test fake satisfies them in a
 // few lines each.
 

@@ -39,7 +39,7 @@ for tool in jq zip unzip tar; do
 done
 
 ver="${1#v}"
-# The bundle manifest requires a semantic version, which "canary-<sha>" is not.
+# The bundle manifest requires a semantic version.
 case "$ver" in
   [0-9]*.[0-9]*.[0-9]*) ;;
   *)

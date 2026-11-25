@@ -460,7 +460,7 @@ does not widen its MCP tool surface.
 
 | You want | Go to |
 |---|---|
-| A route through the tool for your role | [GUIDE.md](GUIDE.md) |
+| A route through the tool for your role | [GUIDE.md](USER_GUIDE.md) |
 | Flags and exit codes | [CLI.md](CLI.md) |
 | To reproduce a published number | [BENCHMARKING.md](BENCHMARKING.md) |
 | The full reference | [user-manual.md](user-manual.md) |

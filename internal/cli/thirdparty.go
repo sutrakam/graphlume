@@ -42,9 +42,21 @@ func listModules(root string) ([]moduleInfo, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "list", "-m", "-json", "all")
 	cmd.Dir = root
+	// The installed Go answers, unless the user chose otherwise: with the
+	// default (auto), a go.mod asking for a newer Go made this download a
+	// whole toolchain without a word.
+	if strings.TrimSpace(os.Getenv("GOTOOLCHAIN")) == "" {
+		cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("go list -m: %w", err)
+		msg := strings.TrimSpace(stderr.String())
+		if strings.Contains(msg, "requires go >=") {
+			msg += " — install that Go, or set GOTOOLCHAIN=auto to let the go command download it"
+		}
+		return nil, fmt.Errorf("go list -m: %w: %s", err, msg)
 	}
 
 	var mods []moduleInfo

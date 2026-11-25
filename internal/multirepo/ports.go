@@ -9,7 +9,7 @@ import (
 
 // MemberSource is the port this package needs from ONE member's index,
 // declared here at the consumer rather than imported as a concrete type —
-// CLAUDE.md §1 and §3, and the pattern already set by internal/diffgraph/ports.go
+// docs/development.md §1 and §3, and the pattern already set by internal/diffgraph/ports.go
 // and internal/context/ports.go.
 //
 // Six methods, each load-bearing for something the report would otherwise have

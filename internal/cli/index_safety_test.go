@@ -195,7 +195,8 @@ func TestCorruptIndexIsNamedAndDoctorFails(t *testing.T) {
 					t.Errorf("%v succeeded on a corrupt index:\n%s", args, out)
 					continue
 				}
-				for _, want := range []string{"corrupt", "init --force"} {
+				// The repair is one command, which keeps the damaged file.
+				for _, want := range []string{"corrupt", "init --all", "backup"} {
 					if !strings.Contains(err.Error(), want) {
 						t.Errorf("%v: error %q lacks %q", args, err, want)
 					}

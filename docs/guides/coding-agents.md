@@ -140,6 +140,7 @@ The path form puts the token in the URL, which proxies may log; prefer the
 header wherever the client supports it.
 
 
+## Guidance files
 
 An MCP server alone does not make an agent use it; the agent also needs to know
 *when* to ask. `graphlume install --rules` adds a short, marked block:

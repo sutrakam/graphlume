@@ -400,6 +400,7 @@ func TestEveryToolAnswerStaysBoundedAtScale(t *testing.T) {
 		"graph":       {"query": "SELECT count(*) FROM symbols"},
 		"stats":       {},
 		"explore":     {"name": ordinary},
+		"structure":   {},
 	}
 
 	tools, err := inv.Tools(ctx)

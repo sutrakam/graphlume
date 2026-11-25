@@ -66,7 +66,7 @@ func newLanguagesCmd(g *Global) *cobra.Command {
 
 A tier says what the parser is built to do, not how well it does it. How much
 of a language's definitions and calls are actually found was measured by hand
-and varies widely within every tier: see docs/verification.
+and varies widely within every tier: see BENCHMARKS.md.
 
 The groups are derived from what the parser can do at run time, not from a
 list, so this output always matches what the binary can actually do.`,

@@ -1,20 +1,13 @@
+# Manual only, and only for the repository owner. Run CI on main, push a v* tag
+# on the commit it passed, then run this workflow from that tag (Actions ->
+# Release -> Run workflow -> Use workflow from: Tags -> vX.Y.Z). verify refuses
+# a commit CI has not passed; the jobs after release add
+# signatures, SBOMs, MCP bundles, the container image and the Homebrew formula.
 name: Release
 
 on:
-  push:
-    tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"
-      - "v[0-9]+.[0-9]+.[0-9]+-*"
-    branches:
-      - main
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag (e.g. v1.0.0)"
-        required: false
-        type: string
 
-# Nothing is granted at the top: each job below asks for exactly what it uses.
 permissions: {}
 
 concurrency:
@@ -23,24 +16,45 @@ concurrency:
 
 env:
   GO_VERSION: "1.26.11"
-  IMAGE: ghcr.io/satyendrakumarsingh/graphlume
+  IMAGE: ghcr.io/sutrakam/graphlume
 
-# The order of the jobs is the point of this file.
-#
-#   release      builds the archives and SHA256SUMS and publishes the GitHub
-#                release. It depends on no service except GitHub itself.
-#   provenance   signs SHA256SUMS, attests the archives and attaches SBOMs.
-#   bundle       builds the MCP bundles (.mcpb) and attaches them.
-#   image        builds, pushes, signs and attests the container image.
-#   homebrew     opens the formula bump on the tap (releases only).
-#
-# The last four all `need` release, so they start only once the release
-# exists. If Sigstore, GHCR or the Go module proxy is down, the release is
-# still out with its checksums; what is missing is the signature, the image or
-# the bundle, the failed job is red, and re-running that job alone adds it.
 jobs:
+  verify:
+    name: Verify before publishing
+    if: github.triggering_actor == 'satyendrakumarsingh' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # read the CI runs for this commit
+    steps:
+      - uses: actions/checkout@v7
+      # The release publishes only a commit the CI workflow has already passed.
+      # Running the whole suite again here repeated that work on a busier
+      # runner, where a timing test could fail a release CI had cleared.
+      - name: CI passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          runs="$(gh run list -R "$GITHUB_REPOSITORY" -w CI --commit "$sha" --status success --json databaseId --jq length)"
+          if [ "$runs" -lt 1 ]; then
+            echo "::error::CI has not passed on $sha. Run the CI workflow on main and wait for it to pass, then run this release again."
+            exit 1
+          fi
+          echo "CI passed on $sha ($runs run(s))."
+      - uses: actions/setup-go@v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: gofmt and vet
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+
   release:
     name: Build & Publish Release
+    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -64,11 +78,6 @@ jobs:
       - name: Resolve Version and Tag
         id: vars
         shell: bash
-        # The ref and the dispatch input reach the script as environment
-        # variables, never as text pasted into it: a tag name is chosen by
-        # whoever starts the run, and pasted text would be run as shell.
-        env:
-          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
@@ -86,18 +95,10 @@ jobs:
               TAG_NAME="$GITHUB_REF_NAME"
             fi
             IS_PRERELEASE="false"
-            TITLE="GraphLume ${VERSION}"
-          elif [ -n "$INPUT_TAG" ]; then
-            VERSION="$INPUT_TAG"
-            TAG_NAME="$INPUT_TAG"
-            IS_PRERELEASE="false"
+            [[ "$TAG_NAME" == *-* ]] && IS_PRERELEASE="true"
             TITLE="GraphLume ${VERSION}"
           else
-            SHORT_SHA=$(git rev-parse --short HEAD)
-            VERSION="canary-${SHORT_SHA}"
-            TAG_NAME="canary"
-            IS_PRERELEASE="true"
-            TITLE="GraphLume Canary (${SHORT_SHA})"
+            echo "::error::a release needs a v* tag"; exit 1
           fi
           {
             echo "version=${VERSION}"
@@ -134,9 +135,6 @@ jobs:
           echo "==> Creating universal macOS binary (graphlume-mac.zip)"
           sudo apt-get update && sudo apt-get install -y llvm zip
           mkdir -p dist/universal_mac
-          # Ubuntu's llvm package installs the tools with a version suffix
-          # (llvm-lipo-18 on 24.04) and an unsuffixed name only on some
-          # images, so take whichever exists rather than fail with exit 127.
           lipo="$(command -v llvm-lipo || find /usr/bin /usr/lib/llvm-*/bin -name 'llvm-lipo*' -type f -o -name 'llvm-lipo*' -type l 2>/dev/null | sort -V | tail -n1)"
           if [ -z "$lipo" ]; then echo "::error::llvm-lipo not found after installing llvm"; exit 1; fi
           "$lipo" -create -output dist/universal_mac/graphlume dist/darwin_amd64/graphlume dist/darwin_arm64/graphlume
@@ -155,13 +153,6 @@ jobs:
           cp LICENSE NOTICE README.md dist/linux_arm64/
           tar -czf "dist/graphlume_${VERSION}_linux_arm64.tar.gz" -C dist/linux_arm64 graphlume LICENSE NOTICE README.md
 
-          # Optional cgo builds: the same binary with the C tree-sitter runtime
-          # (-tags cgo_parser) instead of the pure-Go one, for faster cold
-          # indexing. They are extra assets with a _cgo suffix; the default
-          # downloads, installers and package managers keep the pure-Go
-          # CGO_ENABLED=0 builds, which need no C runtime on the target.
-          # Linux only: this job runs on Linux, and a darwin cgo build needs a
-          # macOS runner.
           echo "==> Building linux/amd64 (cgo parser)"
           sudo apt-get install -y gcc-aarch64-linux-gnu
           mkdir -p dist/linux_amd64_cgo
@@ -185,9 +176,6 @@ jobs:
           rm -rf dist/darwin_amd64 dist/darwin_arm64 dist/universal_mac dist/linux_amd64 dist/linux_arm64 dist/linux_amd64_cgo dist/linux_arm64_cgo dist/windows_amd64
 
           echo "==> Generating SHA256 checksums"
-          # Every name here starts with "graphlume", so none can be read as an
-          # option. The names must stay bare: installers and package managers
-          # look an archive up in SHA256SUMS by its exact file name.
           # shellcheck disable=SC2035
           (cd dist && shasum -a 256 *.tar.gz *.zip *.exe > SHA256SUMS)
           cat dist/SHA256SUMS
@@ -196,7 +184,7 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ steps.vars.outputs.version }}
-        run: ./script/verify-stamp.sh "$VERSION"
+        run: ./scripts/release/verify-stamp.sh "$VERSION"
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v7
@@ -209,6 +197,16 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
 
+      - name: Release Notes from the Changelog
+        shell: bash
+        env:
+          TAG_NAME: ${{ steps.vars.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          v="${TAG_NAME#v}"
+          awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {on=1; next} on && /^## \[/ {exit} on {print}' CHANGELOG.md > dist/RELEASE_NOTES.md
+          if [ ! -s dist/RELEASE_NOTES.md ]; then echo "::error::CHANGELOG.md has no section for $v"; exit 1; fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
@@ -216,7 +214,7 @@ jobs:
           name: ${{ steps.vars.outputs.title }}
           draft: false
           prerelease: ${{ steps.vars.outputs.is_prerelease == 'true' }}
-          generate_release_notes: true
+          body_path: dist/RELEASE_NOTES.md
           files: |
             dist/*.tar.gz
             dist/*.zip
@@ -225,61 +223,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Optional macOS builds with the cgo tree-sitter runtime (-tags cgo_parser).
-  # They need a macOS runner: cgo cannot be cross-compiled to darwin from the
-  # Linux release job. arm64 is native here, amd64 is built with clang's
-  # -arch x86_64. They are extra *_cgo assets beside the pure-Go archives,
-  # with their own checksum file; installers keep using the pure-Go builds.
-  macos-cgo:
-    name: macOS cgo-parser builds
-    needs: release
-    runs-on: macos-latest
-    timeout-minutes: 30
-    permissions:
-      contents: write # upload the extra assets to the release
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.release.outputs.tag_name }}
-      - uses: actions/setup-go@v7
-        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
-      - name: Build darwin cgo archives
-        shell: bash
-        env:
-          VERSION: ${{ needs.release.outputs.version }}
-        run: |
-          set -euo pipefail
-          build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          commit=$(git rev-parse HEAD)
-          pkg="github.com/satyendrakumarsingh/graphlume/internal/cli"
-          ldflags="-s -w -X ${pkg}.Version=${VERSION} -X ${pkg}.Commit=${commit} -X ${pkg}.BuildTime=${build_time}"
-          mkdir -p dist
-          for arch in arm64 amd64; do
-            out="dist/darwin_${arch}_cgo"
-            mkdir -p "$out"
-            cc="clang"
-            if [[ "$arch" == "amd64" ]]; then cc="clang -arch x86_64"; fi
-            CC="$cc" CGO_ENABLED=1 GOOS=darwin GOARCH="$arch" \
-              go build -tags cgo_parser -trimpath -ldflags "$ldflags" -o "$out/graphlume" ./cmd/graphlume
-            file "$out/graphlume"
-            cp LICENSE NOTICE README.md "$out/"
-            tar -czf "dist/graphlume_${VERSION}_darwin_${arch}_cgo.tar.gz" -C "$out" graphlume LICENSE NOTICE README.md
-          done
-          ./dist/darwin_arm64_cgo/graphlume version
-          # Bare names on purpose, as in the release job: installers look an
-          # archive up in the sums file by its exact file name.
-          # shellcheck disable=SC2035
-          (cd dist && shasum -a 256 *_cgo.tar.gz > SHA256SUMS-darwin-cgo && cat SHA256SUMS-darwin-cgo)
-      - name: Attach to the release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.release.outputs.tag_name }}
-        run: gh release upload "$TAG" dist/*_cgo.tar.gz dist/SHA256SUMS-darwin-cgo --clobber
-
-  # Signature, provenance and SBOMs for what the release job just published.
-  # Runs for the canary too: it is the same code path a tag takes, so a push to
-  # main is what shows it still works before a tag depends on it.
   provenance:
     name: Sign, Attest & SBOM
     needs: release
@@ -298,9 +241,6 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
-      # The same files the release job uploaded, byte for byte: the artifact is
-      # that job's dist/ directory. Nothing is rebuilt here, so what gets
-      # signed and attested is what users download.
       - name: Download Release Artifacts
         uses: actions/download-artifact@v8
         with:
@@ -314,11 +254,6 @@ jobs:
           set -euo pipefail
           cd dist
           sha256sum -c SHA256SUMS
-
-      # Every step from here on runs whether or not the one before it worked,
-      # as long as the artifacts are intact. A Sigstore outage must not cost
-      # the release its SBOMs, nor the other way round. The job still ends red
-      # if any of them fails, which is the signal to re-run it.
 
       - name: Setup Go Environment
         id: go
@@ -336,11 +271,6 @@ jobs:
           set -euo pipefail
           ./scripts/release/sbom.sh "$VERSION" dist sbom
 
-      # Not for the canary. Its assets carry the commit in their names, so
-      # softprops never replaces them and the canary release already keeps
-      # every archive it was ever given; five more files per push to main
-      # would only add to that. The canary still generates the SBOMs above,
-      # which is the part that can break.
       - name: Attach SBOMs to the Release
         if: ${{ !cancelled() && steps.sbom.outcome == 'success' && needs.release.outputs.is_prerelease == 'false' }}
         shell: bash
@@ -348,14 +278,11 @@ jobs:
           set -euo pipefail
           gh release upload "$TAG_NAME" sbom/*.cdx.json --clobber
 
-      # Pinned to a full version: cosign-installer publishes no moving v4 tag.
       - name: Install cosign
         id: cosign
         if: ${{ !cancelled() && steps.check.outcome == 'success' }}
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
 
-      # Keyless: the certificate names this workflow file and ref, and the
-      # signature is recorded in the public Rekor log. There is no key to keep.
       - name: Sign SHA256SUMS
         if: ${{ !cancelled() && steps.cosign.outcome == 'success' }}
         shell: bash
@@ -381,8 +308,6 @@ jobs:
         with:
           subject-path: sbom/*.cdx.json
 
-  # One .mcpb per platform, built from the archives above. Releases only: the
-  # bundle manifest needs a semantic version, which a canary does not have.
   bundle:
     name: MCP Bundles
     needs: release
@@ -428,12 +353,6 @@ jobs:
         with:
           subject-path: mcpb/*.mcpb
 
-  # The Homebrew formula lives in satyendrakumarsingh/homebrew-tap. This job
-  # renders it from the release's SHA256SUMS and opens a pull request on the
-  # tap; merging that PR is what publishes it.
-  # It needs HOMEBREW_TAP_TOKEN, a token that may push branches to the tap
-  # and open pull requests there. Without it the job says so and succeeds:
-  # the release is out either way.
   homebrew:
     name: Homebrew Formula
     needs: release
@@ -443,7 +362,7 @@ jobs:
     permissions: {}
     env:
       TAG_NAME: ${{ needs.release.outputs.tag_name }}
-      TAP: satyendrakumarsingh/homebrew-tap
+      TAP: sutrakam/homebrew-tap
       GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
       - name: Checkout Repository
@@ -493,8 +412,6 @@ jobs:
               --body "Formula rendered from the ${TAG_NAME} SHA256SUMS by the release workflow."
           fi
 
-  # The container image. Pushed for a tag and nothing else: a canary image
-  # would be one more thing called "latest" that is not a release.
   image:
     name: Container Image
     needs: release
@@ -510,9 +427,6 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
-      # 1.2.3 gets :1.2.3, :1.2 and :latest. A pre-release such as 1.3.0-rc1
-      # gets only its own tag, so it never becomes what `docker pull` returns
-      # by default.
       - name: Resolve Image Tags
         id: meta
         shell: bash
@@ -529,9 +443,6 @@ jobs:
             echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } >> "$GITHUB_OUTPUT"
 
-      # No QEMU step. The Dockerfile compiles on the runner's own architecture
-      # and cross-compiles for the target, and its final stage only copies
-      # files, so nothing in the arm64 image is ever executed during the build.
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -542,10 +453,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # provenance and sbom are BuildKit's own attestations. They are off so
-      # the image has one provenance statement, the GitHub one below, and so
-      # the manifest list holds two platforms rather than two platforms plus
-      # two "unknown/unknown" entries.
       - name: Build and Push
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -567,7 +474,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
 
-      # Signed by digest, never by tag: a tag can be moved after signing.
       - name: Sign the Image
         if: ${{ !cancelled() && steps.cosign.outcome == 'success' }}
         shell: bash
@@ -577,9 +483,6 @@ jobs:
           set -euo pipefail
           cosign sign --yes "${IMAGE}@${DIGEST}"
 
-      # create-storage-record is an organisation-only API; this repository
-      # belongs to a user account, so it is switched off rather than left to
-      # be skipped at run time.
       - name: Attest Build Provenance (image)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/attest-build-provenance@v4

@@ -200,7 +200,7 @@ type accuracyReport struct {
 // ------------------------------------------------------------- gathering
 //
 // The SQL is NOT here. It is internal/registry.AccuracyAdjudication, which is
-// where CLAUDE.md §2 puts a query, and this command is one of its two callers —
+// where docs/development.md §2 puts a query, and this command is one of its two callers —
 // the portal's /api/accuracy is the other.
 //
 // It does not live here, although the argument for that is that this is one
@@ -213,7 +213,7 @@ type accuracyReport struct {
 // accuracyAdjudicator is the read surface this command needs: the verdicts and
 // the coverage they were computed over, never a rate.
 //
-// Declared here at the consumer (CLAUDE.md §1) and satisfied by
+// Declared here at the consumer (docs/development.md §1) and satisfied by
 // *registry.Registry. The rates stay bench.AccuracyOf's job, so a port that
 // returned them would make it possible for this command and the portal to fold
 // the same outcomes two different ways.

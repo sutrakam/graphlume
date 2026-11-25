@@ -11,6 +11,9 @@ import (
 // is not: the retry parses the whole file again for nothing (see
 // maskRetryErrorLimit).
 func TestSwiftMaskRetryIsSkippedForAFileWithManyErrors(t *testing.T) {
+	if raceEnabled {
+		t.Skip("wall-clock sensitive: the race detector slows parsing past the allowance on small CI runners; CI runs this test without -race")
+	}
 	const attr = "typealias Handler = @escaping @Sendable (_ data: Int) -> Void\nfunc keep(_ h: @Sendable (_ d: Int) -> Void) {}\n"
 	heavy := attr + strings.Repeat("let a = = 1\nfunc f() { if { } }\n", 200)
 

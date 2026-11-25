@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -44,6 +45,14 @@ type Executor struct {
 	Runner Runner
 	Audit  AuditSink
 
+	// InstalledGo is the release of the go command on PATH ("go1.24.2"),
+	// empty when unknown. scip-go runs with it unless a project needs newer.
+	InstalledGo string
+
+	// Log receives the notice that names a Go release before scip-go makes
+	// the go command download it. Nil discards it.
+	Log *slog.Logger
+
 	// MountLocalArtifacts gives a containerised build the invoking user's
 	// artifact cache. Off unless user config asked for it; see
 	// config.UserConfig for what it costs.
@@ -54,8 +63,13 @@ type Executor struct {
 	// only one who knows how many they are willing to wait.
 	Timeout time.Duration
 
-	// RunnerKind is "native" or "docker".
+	// RunnerKind is "native" or "docker"; Containers overrides it to docker
+	// for the languages it names.
 	RunnerKind string
+	Containers map[Language]bool
+	// Toolchain is what the plan probed; a native Java run is given the JDK,
+	// Maven and Gradle it found off PATH.
+	Toolchain Toolchain
 
 	// AllowRepoBuild is the user's opt-in to running the repository's own
 	// build. For Rust it decides whether build scripts and procedural macros
@@ -113,7 +127,7 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 	}, runErr)
 	work := filepath.Join(outDir, slugFor(p))
 	for attempt := 0; attempt < 3; attempt++ {
-		retry, ok := fallbackCommand(inst, e.RunnerKind, cmd, res, runErr, work, repoRoot)
+		retry, ok := fallbackCommand(inst, e.kindFor(p.Language), cmd, res, runErr, work, repoRoot)
 		if !ok {
 			break
 		}
@@ -248,11 +262,11 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			// nothing at all until now: see gotoolchain.go for the failure and
 			// for why raising the pin to the project's `go` directive — and to
 			// nothing else — keeps the guarantee.
-			Env: goEnv("GOTOOLCHAIN=" + goIndexToolchain(projectDir)),
+			Env: goEnv("GOTOOLCHAIN=" + e.goToolchain(projectDir)),
 		}, nil
 
 	case SCIPTypeScript:
-		if e.RunnerKind == RunnerDocker {
+		if e.kindFor(p.Language) == RunnerDocker {
 			return e.dockerNodeCommand(inst, p, rel, repoRoot, outDir, indexPath)
 		}
 		// Convert any Svelte components into shadow TypeScript files so their script blocks are indexable.
@@ -277,7 +291,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		return Command{Path: inst.Path, Args: args, Dir: projectDir, Env: env}, nil
 
 	case SCIPPython:
-		if e.RunnerKind == RunnerDocker {
+		if e.kindFor(p.Language) == RunnerDocker {
 			return e.dockerNodeCommand(inst, p, rel, repoRoot, outDir, indexPath)
 		}
 		args := []string{
@@ -378,7 +392,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		}, nil
 
 	case SCIPJava:
-		if e.RunnerKind == RunnerDocker {
+		if e.kindFor(p.Language) == RunnerDocker {
 			return e.dockerJavaCommand(inst, p, rel, repoRoot, outDir, indexPath)
 		}
 		// Native scip-java drives Maven or Gradle over the repository's own
@@ -389,7 +403,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			Path: inst.Path,
 			Args: javaArgs(p, indexPath),
 			Dir:  projectDir,
-			Env:  os.Environ(),
+			Env:  jvmEnv(os.Environ(), e.Toolchain),
 		}, nil
 	}
 	return Command{}, errs.New(errs.KindInternal, "indexer.Run",
@@ -1081,3 +1095,33 @@ func moveOrCopy(src, dst string) error {
 	_ = os.Remove(src)
 	return nil
 }
+
+// goToolchain picks GOTOOLCHAIN for a scip-go run: relative to the installed Go
+// when the plan recorded it, and as before when it did not.
+//
+// A download is never silent: when the result is a release other than the
+// installed one, it is named first, with how to refuse it. GOTOOLCHAIN=local in
+// the user's environment refuses it, and scip-go then runs with the installed
+// Go (a module that needs newer stays graded rather than proven).
+func (e *Executor) goToolchain(projectDir string) string {
+	if strings.TrimSpace(os.Getenv("GOTOOLCHAIN")) == "local" {
+		return "local"
+	}
+	v := goIndexToolchain(projectDir)
+	installed, known := parseGoVersion(e.InstalledGo)
+	if known {
+		v = goRunToolchain(projectDir, installed)
+	}
+	if v != "local" && (!known || v != installed.toolchain()) && e.Log != nil {
+		have := e.InstalledGo
+		if have == "" {
+			have = "an unknown release"
+		}
+		e.Log.Warn(fmt.Sprintf("scip-go: %s asks for %s and your Go is %s, so the go command downloads %s "+
+			"(an official release, checksum-verified, about 70 MB) to index it. Set GOTOOLCHAIN=local to prevent this.",
+			projectDir, v, have, v))
+	}
+	return v
+}
+
+func (e *Executor) kindFor(lang Language) string { return runnerFor(e.RunnerKind, e.Containers, lang) }
