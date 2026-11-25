@@ -297,8 +297,11 @@ type UserConfig struct {
 	// Trusted, so it may name a file anywhere.
 	Estate   string `yaml:"estate"`
 	Accuracy struct {
-		Mode     AccuracyMode `yaml:"mode"`
-		Indexers struct {
+		Mode AccuracyMode `yaml:"mode"`
+		// Enrichment is where resolve runs the compiler indexers at a
+		// terminal: background (the default) or foreground.
+		Enrichment EnrichmentMode `yaml:"enrichment"`
+		Indexers   struct {
 			Provision ProvisionPolicy `yaml:"provision"`
 			Runner    string          `yaml:"runner"` // native | docker
 			// Containers names languages indexed in a container whatever
@@ -392,6 +395,8 @@ type Config struct {
 	IndexerContainers []string
 	// IndexerRepoBuilds is accuracy.indexers.repo_builds.
 	IndexerRepoBuilds []RepoBuild
+	// Enrichment is accuracy.enrichment.
+	Enrichment EnrichmentMode
 
 	// IndexerMountLocalArtifacts mirrors
 	// UserConfig.Accuracy.Indexers.MountLocalArtifacts. Only user config can
@@ -719,6 +724,9 @@ func applyUser(cfg *Config, uc UserConfig) {
 	}
 	cfg.IndexerContainers = append([]string(nil), uc.Accuracy.Indexers.Containers...)
 	cfg.IndexerRepoBuilds = append([]RepoBuild(nil), uc.Accuracy.Indexers.RepoBuilds...)
+	if uc.Accuracy.Enrichment != "" {
+		cfg.Enrichment = uc.Accuracy.Enrichment
+	}
 	if len(uc.Accuracy.Indexers.Languages) > 0 {
 		cfg.IndexerLanguages = uc.Accuracy.Indexers.Languages
 	}
@@ -827,6 +835,11 @@ func (c Config) Validate() error {
 	if c.IndexerRunner != "native" && c.IndexerRunner != "docker" {
 		return fmt.Errorf("accuracy.indexers.runner %q: want native or docker", c.IndexerRunner)
 	}
+	switch c.Enrichment {
+	case "", EnrichmentBackground, EnrichmentForeground:
+	default:
+		return fmt.Errorf("accuracy.enrichment %q: want background or foreground", c.Enrichment)
+	}
 	for _, l := range c.IndexerContainers {
 		switch strings.ToLower(strings.TrimSpace(l)) {
 		case "java", "typescript", "python":
@@ -922,3 +935,14 @@ func canonicalDir(p string) string {
 	}
 	return filepath.Clean(p)
 }
+
+// EnrichmentMode is accuracy.enrichment.
+type EnrichmentMode string
+
+const (
+	// EnrichmentBackground lets resolve finish once the graph is usable and
+	// leaves the compiler indexers to a background process, at a terminal.
+	EnrichmentBackground EnrichmentMode = "background"
+	// EnrichmentForeground makes resolve run them itself, as before.
+	EnrichmentForeground EnrichmentMode = "foreground"
+)

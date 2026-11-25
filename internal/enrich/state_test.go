@@ -122,13 +122,13 @@ func TestACorruptStateIsNoState(t *testing.T) {
 // TestAForgedPidIsNotOwned: a pid planted in a cloned repository's state may
 // name any process; only a GraphLume enricher is ever signalled.
 func TestAForgedPidIsNotOwned(t *testing.T) {
-	if Owned(os.Getpid()) {
+	if Owned(os.Getpid(), "") {
 		t.Error("this process (not an enricher) counted as owned")
 	}
-	if Owned(1) {
+	if Owned(1, "") {
 		t.Error("pid 1 counted as owned")
 	}
-	if Owned(0) || Owned(-5) {
+	if Owned(0, "") || Owned(-5, "") {
 		t.Error("non-positive pids counted as owned")
 	}
 }

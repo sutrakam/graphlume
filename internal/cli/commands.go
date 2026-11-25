@@ -19,6 +19,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
@@ -241,6 +242,9 @@ func deferredHint(st statusReport) string {
 }
 
 type statusReport struct {
+	// Enrichment is the background compiler enrichment's state, when one
+	// has run.
+	Enrichment *enrich.State `json:"enrichment,omitempty"`
 	// ChangedSinceIndex counts files that differ from the last index; -1 when
 	// it could not be measured.
 	ChangedSinceIndex int `json:"changed_since_index"`
@@ -354,9 +358,13 @@ type goTypesStatus struct {
 }
 
 func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) error {
+	if es, ok := enrich.Load(filepath.Dir(g.DBPath())); ok {
+		st.Enrichment = &es
+	}
 	if g.JSON {
 		return emitJSON(cmd.OutOrStdout(), st)
 	}
+	announceEnrichment(g, cmd.OutOrStdout())
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintf(w, "Project:\t%s\n", st.Project)
 	if strings.ToLower(st.IndexStatus) == "degraded" && st.Parse != nil {
@@ -456,6 +464,9 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 		}
 		if st.LastIndexed != "" {
 			_, _ = fmt.Fprintf(w, "Last indexed:\t%s\n", st.LastIndexed)
+		}
+		if line := enrichSummary(enrich.Load(filepath.Dir(g.DBPath()))); line != "" {
+			_, _ = fmt.Fprintf(w, "Compiler enrichment:\t%s (graphlume enrich status)\n", line)
 		}
 		if a := st.LastAutoIndex; a != nil {
 			took := (time.Duration(a.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)

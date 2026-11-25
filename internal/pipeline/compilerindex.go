@@ -159,8 +159,14 @@ func (o CompilerIndexOutcome) Imported() int {
 // indexer's own first lines and does not stop the others, and none of it stops
 // `resolve`.
 func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int64, opts CompilerIndexOptions) CompilerIndexOutcome {
-	// A closure: the run imported into can change at BeforeImport.
-	defer func() { reg.MarkMutated(ctx, runID) }()
+	// A closure: the run imported into can change at BeforeImport. With
+	// BeforeImport the mark is made there, while its lock is still held.
+	marked := false
+	defer func() {
+		if !marked {
+			reg.MarkMutated(ctx, runID)
+		}
+	}()
 	var out CompilerIndexOutcome
 	cfg := opts.Config
 	if cfg.Accuracy == config.AccuracyFast {
@@ -399,7 +405,13 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			out.Err = err
 			return out
 		}
-		defer release()
+		marked = true
+		defer func() {
+			// Inside the lock: a write after release could land between
+			// another writer's read and write.
+			reg.MarkMutated(ctx, runID)
+			release()
+		}()
 		current, err := reg.Files(ctx, target)
 		if err != nil {
 			out.Err = err

@@ -1,0 +1,416 @@
+package cli
+
+import (
+	stdctx "context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
+)
+
+// Background compiler enrichment.
+//
+// On a large repository the compiler indexers take most of resolve's time
+// (about 11 of 18 minutes on a 22,000-file monorepo), and nothing in the graph
+// waits for them: tree-sitter and heuristic resolution already answer, at
+// lower confidence. At a terminal, resolve therefore finishes once that graph
+// is ready and leaves the indexers to `graphlume enrich`, a detached process
+// that runs them with no lock held and writes what they proved under the
+// index lock only while it imports. Everywhere a background process would be
+// killed or unwatched (CI, a container, no terminal, a network file system,
+// --foreground, GRAPHLUME_ENRICH=foreground), resolve runs them itself as
+// before.
+
+const (
+	enrichLockName = "enrich.lock"
+	enrichRerun    = "rerun"
+	// enrichPasses bounds how often one enrichment re-runs projects whose
+	// files kept changing while it ran.
+	enrichPasses = 3
+)
+
+// enrichLockRetries is how many times importing waits indexLockWait for the
+// index lock before giving up for this pass; a var for tests.
+var enrichLockRetries = 4
+
+// backgroundEnrichment decides whether resolve leaves the compiler indexers
+// to a background process.
+func backgroundEnrichment(g *Global, foreground bool) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("GRAPHLUME_ENRICH"))) {
+	case "foreground":
+		return false
+	case "background":
+		return !foreground && !inCIOrContainer() && !onNetworkFS(g)
+	}
+	if foreground || g.JSON || g.Config().Enrichment == config.EnrichmentForeground {
+		return false
+	}
+	return setupInteractive() && !inCIOrContainer() && !onNetworkFS(g)
+}
+
+func inCIOrContainer() bool {
+	if os.Getenv("CI") != "" || os.Getenv("GRAPHLUME_IN_CONTAINER") != "" {
+		return true
+	}
+	_, err := os.Stat("/.dockerenv")
+	return err == nil
+}
+
+func onNetworkFS(g *Global) bool {
+	_, net := store.NetworkFileSystem(filepath.Dir(g.DBPath()))
+	return net
+}
+
+func newEnrichCmd(g *Global) *cobra.Command {
+	var allowBuild, detached bool
+	var timeout time.Duration
+	cmd := &cobra.Command{
+		Use:   "enrich",
+		Short: "Run the compiler indexers and add what they prove to the index",
+		Long: `Runs the compiler indexers installed for this repository and writes what
+they prove into the index, raising edges to exact.
+
+resolve starts this in the background at a terminal, once the graph is usable;
+you rarely run it yourself. The indexers run with no lock held, so watch, git
+hooks and agent edits keep the index current meanwhile; a file changed while
+its indexer ran is left out and its project runs again.
+
+  graphlume enrich status   what is running, what finished, what failed
+  graphlume enrich wait     wait for it to finish (scripts, CI checks)
+  graphlume enrich stop     stop it; what it already wrote stays`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runEnrich(cmd.Context(), g, cmd.OutOrStdout(), enrichOptions{AllowBuild: allowBuild, Detached: detached, Timeout: timeout})
+		},
+	}
+	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let indexers that run the repository's own build run (see resolve --allow-repo-build)")
+	cmd.Flags().DurationVar(&timeout, "timeout", 0, "bound on each indexer subprocess (default 10m)")
+	cmd.Flags().BoolVar(&detached, "detached", false, "")
+	_ = cmd.Flags().MarkHidden("detached")
+	cmd.AddCommand(newEnrichStatusCmd(g), newEnrichWaitCmd(g), newEnrichStopCmd(g))
+	return cmd
+}
+
+type enrichOptions struct {
+	AllowBuild bool
+	Detached   bool
+	Timeout    time.Duration
+}
+
+// enrichRecorder keeps the state file current from the indexers' callbacks
+// and a heartbeat. Saves are serialised; a failed save is logged, never fatal.
+type enrichRecorder struct {
+	dir string
+	mu  sync.Mutex
+	s   enrich.State
+	log func(string, ...any)
+}
+
+func (r *enrichRecorder) update(f func(*enrich.State)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	f(&r.s)
+	r.s.Heartbeat = enrich.Now().Unix()
+	if err := enrich.Save(r.dir, r.s); err != nil {
+		r.log("could not record enrichment state", "error", err)
+	}
+}
+
+func (r *enrichRecorder) step(project, ix string, f func(*enrich.Step)) {
+	r.update(func(s *enrich.State) {
+		for i := range s.Steps {
+			if s.Steps[i].Project == project && s.Steps[i].Indexer == ix {
+				f(&s.Steps[i])
+				return
+			}
+		}
+		st := enrich.Step{Project: project, Indexer: ix}
+		f(&st)
+		s.Steps = append(s.Steps, st)
+	})
+}
+
+func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions) error {
+	dbPath := g.DBPath()
+	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+	}
+	indexDir := filepath.Dir(dbPath)
+	if err := os.MkdirAll(enrich.Dir(indexDir), 0o700); err != nil {
+		return err
+	}
+	lock, err := fs.TryLock(filepath.Join(enrich.Dir(indexDir), enrichLockName))
+	if err != nil {
+		if errors.Is(err, fs.ErrLocked) {
+			// One enricher at a time. It re-plans before it finishes, so
+			// asking again is enough.
+			_ = os.WriteFile(filepath.Join(enrich.Dir(indexDir), enrichRerun), nil, 0o600)
+			pid := "unknown"
+			if s, ok := enrich.Load(indexDir); ok {
+				pid = fmt.Sprint(s.PID)
+			}
+			_, _ = fmt.Fprintf(out, "Compiler enrichment is already running (pid %s); it runs again for the latest changes before it finishes.\n", pid)
+			return nil
+		}
+		return err
+	}
+	defer func() { _ = lock.Unlock() }()
+
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if opts.Detached {
+		lowerPriority()
+	}
+
+	exe, _ := os.Executable()
+	rec := &enrichRecorder{dir: indexDir, log: func(m string, kv ...any) { g.Log().Warn(m, kv...) }}
+	now := enrich.Now().Unix()
+	rec.update(func(s *enrich.State) {
+		*s = enrich.State{PID: os.Getpid(), Executable: exe, BinaryVersion: Version, Started: now, Phase: enrich.PhaseRunning}
+	})
+
+	// Heartbeat: a live enricher whose indexer runs for minutes still says so.
+	beatStop := make(chan struct{})
+	beatDone := make(chan struct{})
+	go func() {
+		defer close(beatDone)
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-beatStop:
+				return
+			case <-t.C:
+				rec.update(func(*enrich.State) {})
+			}
+		}
+	}()
+	defer func() { close(beatStop); <-beatDone }()
+
+	finish := func(phase enrich.Phase, msg string) {
+		rec.update(func(s *enrich.State) {
+			s.Phase, s.Error, s.Finished = phase, msg, enrich.Now().Unix()
+		})
+	}
+
+	db, err := openWritable(ctx, g, dbPath)
+	if err != nil {
+		finish(enrich.PhaseFailed, err.Error())
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	reg := registry.New(db)
+	cfg := g.Config()
+	if cfg.Accuracy == config.AccuracyFast {
+		finish(enrich.PhaseDone, "")
+		return nil
+	}
+
+	for pass := 1; pass <= enrichPasses; pass++ {
+		_ = os.Remove(filepath.Join(enrich.Dir(indexDir), enrichRerun))
+		run, err := reg.CurrentRun(ctx)
+		if err != nil {
+			finish(enrich.PhaseFailed, err.Error())
+			return err
+		}
+		rec.update(func(s *enrich.State) { s.BaseRun = run.ID; s.Phase = enrich.PhaseRunning })
+		outcome := pipeline.RunCompilerIndexers(ctx, reg, run.ID, pipeline.CompilerIndexOptions{
+			Root: cfg.RepoRoot, Config: cfg, Logger: g.Log(), AllowRepoBuild: opts.AllowBuild || cfg.RepoBuildAllowed("java"),
+			Timeout: opts.Timeout,
+			OnStepStart: func(step indexer.Step, _, _ int) {
+				rec.step(step.Project.Dir, string(step.Indexer), func(st *enrich.Step) {
+					st.Status, st.Started, st.Finished, st.Code, st.Detail = "running", enrich.Now().Unix(), 0, "", ""
+				})
+			},
+			OnStepDone: func(step indexer.Step, _, _ int, _ time.Duration, cached bool, err error) {
+				rec.step(step.Project.Dir, string(step.Indexer), func(st *enrich.Step) {
+					st.Finished = enrich.Now().Unix()
+					switch {
+					case cached:
+						st.Status = "reused"
+					case err != nil:
+						st.Status, st.Detail = "failed", firstLine(err.Error())
+						st.Code = pipeline.StepCode(st.Detail)
+					default:
+						st.Status = "done"
+					}
+				})
+			},
+			BeforeImport: func(ctx stdctx.Context) (int64, func(), error) {
+				rec.update(func(s *enrich.State) { s.Phase = enrich.PhaseImporting })
+				unlock, err := lockIndexRetrying(ctx, dbPath)
+				if err != nil {
+					return 0, nil, err
+				}
+				cur, err := reg.CurrentRun(ctx)
+				if err != nil {
+					unlock()
+					return 0, nil, err
+				}
+				return cur.ID, unlock, nil
+			},
+		})
+		for _, cs := range outcome.Steps {
+			if cs.Skipped != "" {
+				code := pipeline.StepCode(cs.Skipped)
+				rec.step(cs.Dir, cs.Indexer, func(st *enrich.Step) {
+					if st.Status == "" || st.Status == "queued" || st.Status == "done" {
+						st.Status = "skipped"
+					}
+					st.Code, st.Detail = code, cs.Skipped
+				})
+			}
+		}
+		if ctx.Err() != nil {
+			finish(enrich.PhaseStopped, "stopped")
+			return nil
+		}
+		if outcome.Err != nil {
+			finish(enrich.PhaseFailed, outcome.Err.Error())
+			return outcome.Err
+		}
+		if err := refreshFiguresLocked(ctx, reg, dbPath, outcome.ImportedInto); err != nil {
+			g.Log().Warn("could not refresh the stored figures after enrichment", "error", err)
+		}
+		rec.update(func(s *enrich.State) { s.Changed = len(outcome.Changed) })
+		_, rerun := os.Stat(filepath.Join(enrich.Dir(indexDir), enrichRerun))
+		if len(outcome.Changed) == 0 && rerun != nil {
+			break
+		}
+		// Files changed while the indexers ran, or another resolve asked:
+		// let the edits settle, then run the projects again. Their cache keys
+		// moved, so only they re-run.
+		select {
+		case <-ctx.Done():
+			finish(enrich.PhaseStopped, "stopped")
+			return nil
+		case <-time.After(5 * time.Second):
+		}
+	}
+	finish(enrich.PhaseDone, "")
+	return nil
+}
+
+// lockIndexRetrying takes the index lock for an import, waiting behind other
+// writers (watch, hooks, an incremental index) a few times before giving up.
+func lockIndexRetrying(ctx stdctx.Context, dbPath string) (func(), error) {
+	var lastErr error
+	for i := 0; i < enrichLockRetries; i++ {
+		unlock, err := lockIndex(ctx, dbPath)
+		if err == nil {
+			return unlock, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	return nil, fmt.Errorf("busy: %w", lastErr)
+}
+
+// refreshFiguresLocked recomputes the stored figures every answer opens with,
+// under the index lock.
+func refreshFiguresLocked(ctx stdctx.Context, reg *registry.Registry, dbPath string, runID int64) error {
+	if runID == 0 {
+		return nil
+	}
+	unlock, err := lockIndexRetrying(ctx, dbPath)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := reg.RefreshRunStats(ctx, runID); err != nil {
+		return err
+	}
+	return reg.RefreshFileRollup(ctx, runID)
+}
+
+// spawnEnricher starts `graphlume enrich` detached from this terminal, its
+// output in .graphlume/logs/enrich.log.
+func spawnEnricher(g *Global, allowBuild bool) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	logPath, err := enrichLogPath(filepath.Dir(g.DBPath()))
+	if err != nil {
+		return err
+	}
+	logf, err := openLogFile(logPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = logf.Close() }()
+	args := []string{"enrich", "--detached", "--project", g.Config().RepoRoot}
+	if allowBuild {
+		args = append(args, "--allow-repo-build")
+	}
+	c := exec.Command(exe, args...) //nolint:gosec // G204: this binary, re-run with fixed arguments
+	c.Dir = g.Config().RepoRoot
+	c.Stdin = nil
+	c.Stdout, c.Stderr = logf, logf
+	detach(c)
+	if err := c.Start(); err != nil {
+		return err
+	}
+	return c.Process.Release()
+}
+
+// enrichLogPath is .graphlume/logs/enrich.log, refusing a logs entry that is
+// not a real directory (a symbolic link shipped in a repository).
+func enrichLogPath(indexDir string) (string, error) {
+	dir := filepath.Join(indexDir, "logs")
+	if fi, err := os.Lstat(dir); err == nil && !fi.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", dir)
+	} else if err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(dir, "enrich.log"), nil
+}
+
+// maxLogBytes caps a log: past it, the log starts again.
+const maxLogBytes = 4 << 20
+
+// openLogFile appends to path, starting it again past maxLogBytes, and never
+// follows a symbolic link.
+func openLogFile(path string) (*os.File, error) {
+	if fi, err := os.Lstat(path); err == nil {
+		if !fi.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s is not a regular file", path)
+		}
+		if fi.Size() > maxLogBytes {
+			_ = os.Rename(path, path+".1")
+		}
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY|noFollow, 0o600) //nolint:gosec // G304: a fixed name under the index directory, checked above
+}
+
+// startBackgroundEnrichment starts the enricher and says so; a failure to
+// start is reported with the command that does the same in the foreground.
+func startBackgroundEnrichment(g *Global, ui *UI, out io.Writer, allowBuild bool) {
+	if err := spawnEnricher(g, allowBuild); err != nil {
+		ui.Warn("Could not start compiler enrichment in the background (%v). Run graphlume enrich to add compiler proof now.", err)
+		return
+	}
+	_, _ = fmt.Fprintln(out)
+	ui.Success("Ready. The compiler indexers are adding proof in the background; graphlume enrich status shows their progress.")
+}

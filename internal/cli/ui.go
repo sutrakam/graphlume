@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -86,11 +88,15 @@ the assets are embedded, and the page's Content-Security-Policy forbids loading
 anything from another origin, so it works offline on a machine with no Node.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runUI(cmd, g, uiOptions{Host: host, Port: port, PrintOnly: printOnly, Open: openBrowser})
+			p, err := uiPort(port, cmd.Flags().Changed("port"))
+			if err != nil {
+				return err
+			}
+			return runUI(cmd, g, uiOptions{Host: host, Port: p, PrintOnly: printOnly, Open: openBrowser})
 		},
 	}
 
-	cmd.Flags().IntVar(&port, "port", defaultUIPort, "port to listen on (0 picks a free one)")
+	cmd.Flags().IntVar(&port, "port", defaultUIPort, "port to listen on (0 picks a free one; default $GRAPHLUME_UI_PORT, else 7777)")
 	cmd.Flags().StringVar(&host, "host", defaultUIHost,
 		"loopback address to bind (127.0.0.1, ::1 or localhost); the portal has no login and is never served beyond this machine")
 	cmd.Flags().BoolVar(&printOnly, "print-url", false,
@@ -288,4 +294,22 @@ func openInBrowser(url string) {
 		cmd = exec.Command("xdg-open", url)
 	}
 	_ = cmd.Start()
+}
+
+// uiPort is the port to serve on: --port when given, else GRAPHLUME_UI_PORT,
+// else the default. A port taken by another program is common enough (7777
+// is a popular development port) that a person sets theirs once.
+func uiPort(flag int, flagSet bool) (int, error) {
+	if flagSet {
+		return flag, nil
+	}
+	env := strings.TrimSpace(os.Getenv("GRAPHLUME_UI_PORT"))
+	if env == "" {
+		return flag, nil
+	}
+	p, err := strconv.Atoi(env)
+	if err != nil || p < 0 || p > 65535 {
+		return 0, fmt.Errorf("GRAPHLUME_UI_PORT=%q: want a port number from 0 to 65535", env)
+	}
+	return p, nil
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/ownership"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -643,6 +646,9 @@ func (s *Server) reply(ctx context.Context, req *sdk.CallToolRequest, r *Respons
 		if note := s.stagingNote(ctx, r.IndexRevision); note != "" {
 			r.Notes = append(r.Notes, note)
 		}
+		if note := s.enrichmentNote(); note != "" {
+			r.Notes = append(r.Notes, note)
+		}
 	}
 	if r.Provenance == nil {
 		r.Provenance = s.provenanceFor(ctx, r.IndexRevision)
@@ -772,4 +778,33 @@ func (s *Server) stagingNote(ctx context.Context, committedID int64) string {
 	return fmt.Sprintf("A newer index (run %d) is being built. This answer is from run %d and may "+
 		"not reflect recent edits; ask again when indexing finishes. If no index is running, "+
 		"a previous one was interrupted.", staging.ID, committedID)
+}
+
+// enrichmentNote says, while compiler enrichment runs in the background,
+// that this answer can still gain proof, and where: the projects whose
+// compiler indexer has not finished keep heuristic edges until it does.
+func (s *Server) enrichmentNote() string {
+	if s.deps.Config.RepoRoot == "" {
+		return ""
+	}
+	st, ok := enrich.Load(filepath.Join(s.deps.Config.RepoRoot, ".graphlume"))
+	if !ok || !st.Running() {
+		return ""
+	}
+	done, total := st.Done()
+	pending := st.Pending()
+	where := ""
+	if len(pending) > 0 {
+		shown := pending
+		if len(shown) > 4 {
+			shown = shown[:4]
+		}
+		where = " Edges in " + strings.Join(shown, ", ")
+		if len(pending) > len(shown) {
+			where += fmt.Sprintf(" and %d more", len(pending)-len(shown))
+		}
+		where += " are heuristic until their indexer finishes."
+	}
+	return fmt.Sprintf("Compiler proof is still being added in the background (%d of %d indexers done): "+
+		"an edge below exact here may become exact, or be withdrawn, soon.%s", done, total, where)
 }

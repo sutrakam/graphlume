@@ -880,6 +880,31 @@ the hook when you want nothing running in the background.
 
 ## Compiler-backed accuracy
 
+### `enrich`
+
+**Answers:** is compiler proof still being added, and how did it end? At a
+terminal, `resolve` (and `init`) finishes once the graph is usable and leaves
+the compiler indexers to a background `graphlume enrich`. It runs them with no
+lock held, so `watch`, git hooks and agent edits keep the index current
+meanwhile, and writes what they prove under the index lock only while it
+imports. A file changed while its indexer ran is left out, and its project runs
+again. Agents' answers say, while it runs, which projects are not proven yet.
+
+```
+graphlume enrich status            # progress, and how each indexer ended (with a code)
+graphlume enrich wait --timeout 10m   # exit 0 finished, 1 failed or stopped, 2 timed out
+graphlume enrich stop              # what it already wrote stays
+graphlume enrich                   # run it now, in this terminal
+```
+
+It runs in the foreground instead (inside `resolve`, as before) without a
+terminal, in CI (`CI` set), in a container, on a network file system, with
+`resolve --foreground`, with `GRAPHLUME_ENRICH=foreground`, or with
+`accuracy.enrichment: foreground` in the user config. Its output goes to
+`.graphlume/logs/enrich.log`. Step codes: `toolchain_missing`,
+`version_mismatch`, `missing_deps`, `compile_error`, `timeout`, `killed`,
+`build_consent`, `android`, `busy`, `stopped`, `no_sources`, `excluded`.
+
 ### `indexers`
 
 **Answers:** which compiler-backed indexers apply here, and can this machine run
@@ -3282,7 +3307,7 @@ uncertain or a guess. There is a Light and Dark theme toggle. See the
 
 | Flag | Effect |
 |---|---|
-| `--port N` | port to listen on; `0` picks a free one (default `7777`) |
+| `--port N` | port to listen on; `0` picks a free one (default `$GRAPHLUME_UI_PORT`, else `7777`) |
 | `--host ADDR` | loopback address to bind: `127.0.0.1`, `::1` or `localhost`; any other address is refused |
 | `--print-url` | print the URL that would be served and exit |
 

@@ -38,6 +38,7 @@ func newResolveCmd(g *Global) *cobra.Command {
 	var allowBuild bool
 	var reResolve bool
 	var resolveTimeout time.Duration
+	var foreground bool
 
 	cmd := &cobra.Command{
 		Use:   "resolve",
@@ -83,6 +84,7 @@ servers that evaluate project build files).`,
 			if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
 			}
+			announceEnrichment(g, cmd.OutOrStdout())
 			unlock, err := lockIndex(ctx, dbPath)
 			if err != nil {
 				return err
@@ -208,6 +210,9 @@ servers that evaluate project build files).`,
 			var lspOut lsp.BridgeOutcome
 			var goOut pipeline.GoTypesOutcome
 			var ciOut pipeline.CompilerIndexOutcome
+			// background: the compiler indexers are left to `graphlume
+			// enrich`, started once this command has written its result.
+			background := false
 			if mode != config.AccuracyFast {
 				if withLSP {
 					lspOut = lsp.RunLSPBridge(ctx, reg, run.ID, lsp.BridgeOptions{
@@ -230,35 +235,38 @@ servers that evaluate project build files).`,
 				// nothing it reads has changed, and import what it left.
 				ciCfg := cfg
 				ciCfg.Accuracy = mode
+				background = backgroundEnrichment(g, foreground)
 				var progress *compilerProgress
 				if !g.Quiet && !g.JSON {
 					progress = newCompilerProgress(ui)
 				}
-				ciOut = pipeline.RunCompilerIndexers(ctx, reg, run.ID, pipeline.CompilerIndexOptions{
-					Root: cfg.RepoRoot, Config: ciCfg, Logger: g.Log(), AllowRepoBuild: allowBuild,
-					Timeout: resolveTimeout,
-					OnStepStart: func(step indexer.Step, _, total int) {
-						if progress != nil {
-							progress.started(step, total)
-						}
-					},
-					OnStepDone: func(step indexer.Step, _, total int, d time.Duration, cached bool, err error) {
-						switch {
-						case progress == nil:
-						case cached:
-							progress.reused(step)
-						default:
-							progress.finished(step, total, d, err)
-						}
-					},
-					OnPhase: func(what string) {
-						if progress != nil {
-							progress.phaseStarted(what)
-						}
-					},
-				})
-				if progress != nil {
-					progress.stop()
+				if !background {
+					ciOut = pipeline.RunCompilerIndexers(ctx, reg, run.ID, pipeline.CompilerIndexOptions{
+						Root: cfg.RepoRoot, Config: ciCfg, Logger: g.Log(), AllowRepoBuild: allowBuild,
+						Timeout: resolveTimeout,
+						OnStepStart: func(step indexer.Step, _, total int) {
+							if progress != nil {
+								progress.started(step, total)
+							}
+						},
+						OnStepDone: func(step indexer.Step, _, total int, d time.Duration, cached bool, err error) {
+							switch {
+							case progress == nil:
+							case cached:
+								progress.reused(step)
+							default:
+								progress.finished(step, total, d, err)
+							}
+						},
+						OnPhase: func(what string) {
+							if progress != nil {
+								progress.phaseStarted(what)
+							}
+						},
+					})
+					if progress != nil {
+						progress.stop()
+					}
 				}
 			}
 
@@ -496,10 +504,15 @@ servers that evaluate project build files).`,
 			scipOut.render(out)
 			renderLSPBridge(out, lspOut)
 			renderGoTypes(out, mode, goOut)
-			renderCompilerIndexers(out, mode, ciOut)
+			if !background {
+				renderCompilerIndexers(out, mode, ciOut)
+			}
 			renderSuggestedIndexers(out, g.Quiet, sugg)
 			fmt.Fprintf(out, "  Duration:    %s\n", roundForPeople(time.Since(start)))
 			writeReclaimed(out, "  ", reclaimed)
+			if background {
+				startBackgroundEnrichment(g, ui, out, allowBuild)
+			}
 			return nil
 		},
 	}
@@ -509,6 +522,7 @@ servers that evaluate project build files).`,
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false,
 		"let the compiler pass run indexers that execute code the repository chooses: Java without Docker (Maven, Gradle), C/C++ (the compilers named in compile_commands.json) and Rust (cargo build scripts and macros)")
 	cmd.Flags().BoolVar(&noSCIP, "no-scip", false, "do not import an index.scip found in the project root or .graphlume/")
+	cmd.Flags().BoolVar(&foreground, "foreground", false, "run the compiler indexers before returning, even at a terminal (they otherwise finish in the background; see graphlume enrich)")
 	cmd.Flags().BoolVar(&withLSP, "lsp", false, "run configured language servers (LSP) to resolve ambiguous references")
 	cmd.Flags().BoolVar(&reResolve, "re-resolve", false, "reset non-compiler bindings and re-resolve all references")
 	cmd.Flags().DurationVar(&resolveTimeout, "timeout", 0, "bound on indexer subprocess runtime (default 10m; e.g. 15m)")

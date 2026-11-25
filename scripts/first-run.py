@@ -382,7 +382,7 @@ def main():
 
     # ---------------------------------------------------------------- D
     print("D. Output")
-    if want("D3") or want("D4") or want("D5"):
+    if want("D3") or want("D4") or want("D5") or want("J2"):
         e = Env(work, "d")
         d = sample(work, "d")
         r = run_plain(gl, d, ["init", "--all", "--yes"], e.env)
@@ -399,6 +399,66 @@ def main():
         if want("D5"):
             n = len(re.findall(r"Next Steps|Next steps", r.text))
             record("D5", n <= 1, f"next-steps block shown {n} time(s)")
+
+        if want("J2"):
+            # No terminal: the compiler indexers run before init returns,
+            # never in a background process nobody watches.
+            bg = "in the background" in r.text
+            record("J2", not bg, "foreground without a terminal" if not bg else "background chosen without a terminal")
+
+    # ---------------------------------------------------------------- J
+    print("J. Background enrichment")
+    if want("J1"):
+        # At a terminal: init returns once the graph is usable, the compiler
+        # indexers finish in the background, and status and enrich agree.
+        e = Env(work, "j1", fresh_machine=True)
+        d = monorepo(work, "j1")
+        r = run_tty(gl, d, ["init", "--all"], e.env, answer="y", timeout=900)
+        ok = common_checks("J1", r)
+        bg = "adding proof in the background" in r.text
+        w = run_plain(gl, d, ["enrich", "wait", "--timeout", "10m"], e.env, timeout=700)
+        st = run_plain(gl, d, ["status"], e.env)
+        finished = re.search(r"Compiler enrichment:\s+finished", st.text) is not None
+        es = run_plain(gl, d, ["enrich", "status"], e.env)
+        done = es.text.count(" done ") + es.text.count(" reused ")
+        record("J1", r.code == 0 and ok and bg and w.code == 0 and finished and done >= 1,
+               f"init exit {r.code}; background announced: {bg}; wait exit {w.code}; status finished: {finished}; indexers done: {done}")
+        # Stop and kill -9 while one runs: the index stays consistent and the
+        # next resolve picks it up again. Only checked if an enrichment is
+        # still running when asked (a fast machine may finish first).
+        if want("J3"):
+            subprocess.run([gl, "index", "--full"], cwd=d, env=e.env, capture_output=True)
+            subprocess.run([gl, "resolve", "--foreground", "--accuracy", "fast"], cwd=d, env=e.env, capture_output=True)
+            p = subprocess.Popen([gl, "enrich"], cwd=d, env=e.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            seen_running = False
+            for _ in range(50):
+                js = subprocess.run([gl, "--json", "enrich", "status"], cwd=d, env=e.env, capture_output=True, text=True)
+                if '"running": true' in js.stdout:
+                    seen_running = True
+                    break
+                time.sleep(0.1)
+            if seen_running:
+                stop = run_plain(gl, d, ["enrich", "stop"], e.env)
+                p.wait(timeout=30)
+                es = run_plain(gl, d, ["enrich", "status"], e.env)
+                stopped = "stopped" in es.text
+                p2 = subprocess.Popen([gl, "enrich"], cwd=d, env=e.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(1.0)
+                p2.kill()
+                p2.wait(timeout=10)
+                es2 = run_plain(gl, d, ["enrich", "status"], e.env)
+                doc = run_plain(gl, d, ["doctor", "--verify-index"], e.env)
+                fin = run_plain(gl, d, ["enrich"], e.env, timeout=700)
+                es3 = run_plain(gl, d, ["enrich", "status"], e.env)
+                record("J3", stop.code == 0 and stopped and ("interrupted" in es2.text or "finished" in es2.text)
+                       and doc.code == 0 and fin.code == 0 and "finished" in es3.text,
+                       f"stop exit {stop.code} ({stop.text.strip()[-160:]}), stopped {stopped}; after kill: {es2.text.splitlines()[0][:80] if es2.text else ''}; verify exit {doc.code}; rerun exit {fin.code}")
+            else:
+                p.wait(timeout=700)
+                record("J3", True, "enrichment finished before it could be stopped (not exercised)")
+        again = run_plain(gl, d, ["enrich", "stop"], e.env)
+        record("J1/stop", again.code == 0 and "No compiler enrichment is running" in again.text,
+               "stop after the end says nothing is running" if again.code == 0 else again.text[:120])
 
     # ---------------------------------------------------------------- E
     print("E. Downloads")

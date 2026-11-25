@@ -359,3 +359,27 @@ func TestUIWithoutOpenOpensNothing(t *testing.T) {
 		t.Fatalf("ui exited with %v", err)
 	}
 }
+
+// TestUIPortComesFromTheFlagThenTheEnvironment: --port wins, then
+// GRAPHLUME_UI_PORT, then 7777; a bad value is refused, not ignored.
+func TestUIPortComesFromTheFlagThenTheEnvironment(t *testing.T) {
+	t.Setenv("GRAPHLUME_UI_PORT", "")
+	if p, err := uiPort(defaultUIPort, false); err != nil || p != defaultUIPort {
+		t.Errorf("default: %d %v", p, err)
+	}
+	t.Setenv("GRAPHLUME_UI_PORT", "8088")
+	if p, err := uiPort(defaultUIPort, false); err != nil || p != 8088 {
+		t.Errorf("environment: %d %v", p, err)
+	}
+	if p, err := uiPort(9000, true); err != nil || p != 9000 {
+		t.Errorf("flag over environment: %d %v", p, err)
+	}
+	t.Setenv("GRAPHLUME_UI_PORT", "http")
+	if _, err := uiPort(defaultUIPort, false); err == nil {
+		t.Error("a non-number was accepted")
+	}
+	t.Setenv("GRAPHLUME_UI_PORT", "70000")
+	if _, err := uiPort(defaultUIPort, false); err == nil {
+		t.Error("an out-of-range port was accepted")
+	}
+}

@@ -1,0 +1,203 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+)
+
+// enrichSummary is one line for status, the next command and the MCP notes,
+// or "" when there is nothing to say.
+func enrichSummary(s enrich.State, ok bool) string {
+	if !ok {
+		return ""
+	}
+	done, total := s.Done()
+	switch {
+	case s.Running():
+		line := fmt.Sprintf("running, %d of %d indexers done", done, total)
+		if p := s.Pending(); len(p) > 0 {
+			line += "; still running: " + strings.Join(firstStrings(p, 3), ", ")
+			if len(p) > 3 {
+				line += fmt.Sprintf(" and %d more", len(p)-3)
+			}
+		}
+		return line
+	case s.Interrupted():
+		return fmt.Sprintf("interrupted at %d of %d indexers (its process is gone); graphlume resolve starts it again", done, total)
+	case s.Phase == enrich.PhaseStopped:
+		return fmt.Sprintf("stopped at %d of %d indexers", done, total)
+	case s.Phase == enrich.PhaseFailed:
+		return "failed: " + s.Error
+	case s.Phase == enrich.PhaseDone:
+		ago := time.Duration(enrich.Now().Unix()-s.Finished) * time.Second
+		line := fmt.Sprintf("finished %s ago, %d of %d indexers", roundForPeople(ago).Round(time.Second), total-len(s.Failed()), total)
+		if f := s.Failed(); len(f) > 0 {
+			line += fmt.Sprintf(", %d failed (%s)", len(f), failedList(f))
+		}
+		return line
+	}
+	return ""
+}
+
+func failedList(f []enrich.Step) string {
+	parts := make([]string, 0, len(f))
+	for i, st := range f {
+		if i == 3 {
+			parts = append(parts, fmt.Sprintf("+%d more", len(f)-3))
+			break
+		}
+		p := st.Indexer + " on " + st.Project
+		if st.Code != "" {
+			p += ": " + st.Code
+		}
+		parts = append(parts, p)
+	}
+	return strings.Join(parts, "; ")
+}
+
+func newEnrichStatusCmd(g *Global) *cobra.Command {
+	return &cobra.Command{
+		Use:   "status",
+		Short: "Show the compiler enrichment's progress and outcome",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			s, ok := enrich.Load(filepath.Dir(g.DBPath()))
+			if g.JSON {
+				return emitJSON(cmd.OutOrStdout(), map[string]any{"present": ok, "running": ok && s.Running(), "interrupted": ok && s.Interrupted(), "state": s})
+			}
+			writeEnrichStatus(cmd.OutOrStdout(), s, ok)
+			return nil
+		},
+	}
+}
+
+func writeEnrichStatus(w io.Writer, s enrich.State, ok bool) {
+	if !ok {
+		_, _ = fmt.Fprintln(w, "No compiler enrichment has run for this index.")
+		return
+	}
+	_, _ = fmt.Fprintf(w, "Compiler enrichment: %s\n", enrichSummary(s, ok))
+	for _, st := range s.Steps {
+		line := fmt.Sprintf("  %-9s %s on %s", st.Status, st.Indexer, st.Project)
+		if st.Started > 0 && st.Finished == 0 {
+			line += fmt.Sprintf(" (%s)", roundForPeople(time.Duration(enrich.Now().Unix()-st.Started)*time.Second))
+		} else if st.Started > 0 && st.Finished >= st.Started {
+			line += fmt.Sprintf(" (%s)", roundForPeople(time.Duration(st.Finished-st.Started)*time.Second))
+		}
+		if st.Code != "" {
+			line += " [" + st.Code + "]"
+		}
+		if st.Detail != "" && st.Status != "done" && st.Status != "reused" {
+			line += ": " + st.Detail
+		}
+		_, _ = fmt.Fprintln(w, line)
+	}
+	if s.Changed > 0 {
+		_, _ = fmt.Fprintf(w, "  %d file(s) changed while the indexers ran; their projects ran again.\n", s.Changed)
+	}
+}
+
+func newEnrichWaitCmd(g *Global) *cobra.Command {
+	var timeout time.Duration
+	cmd := &cobra.Command{
+		Use:   "wait",
+		Short: "Wait for the compiler enrichment to finish",
+		Long: `Waits until the background compiler enrichment ends, then prints how it
+ended. Exits 0 when it finished, 1 when it failed or stopped, 2 when --timeout
+passed first. With no enrichment running it returns at once.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			dir := filepath.Dir(g.DBPath())
+			deadline := time.Now().Add(timeout)
+			for {
+				s, ok := enrich.Load(dir)
+				if !ok || !s.Running() {
+					writeEnrichStatus(cmd.OutOrStdout(), s, ok)
+					if ok && (s.Phase == enrich.PhaseFailed || s.Phase == enrich.PhaseStopped || s.Interrupted()) {
+						return &ExitCodeError{Code: 1, Silent: true}
+					}
+					return nil
+				}
+				if timeout > 0 && time.Now().After(deadline) {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Still running after %s: %s\n", timeout, enrichSummary(s, ok))
+					return &ExitCodeError{Code: 2, Silent: true}
+				}
+				select {
+				case <-cmd.Context().Done():
+					return cmd.Context().Err()
+				case <-time.After(time.Second):
+				}
+			}
+		},
+	}
+	cmd.Flags().DurationVar(&timeout, "timeout", 0, "give up after this long (0 waits until it ends)")
+	return cmd
+}
+
+func newEnrichStopCmd(g *Global) *cobra.Command {
+	return &cobra.Command{
+		Use:   "stop",
+		Short: "Stop the compiler enrichment; what it already wrote stays",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			dir := filepath.Dir(g.DBPath())
+			s, ok := enrich.Load(dir)
+			if !ok || !s.Running() {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No compiler enrichment is running.")
+				return nil
+			}
+			if !enrich.Owned(s.PID, s.Executable) {
+				return fmt.Errorf("process %d named in the enrichment state is not a GraphLume enricher run by you; nothing was signalled", s.PID)
+			}
+			if err := enrich.Terminate(s.PID); err != nil {
+				return fmt.Errorf("stop pid %d: %w", s.PID, err)
+			}
+			// An indexer that forked a daemon (Gradle, Maven) gets a few seconds
+			// to let go of its output before it is killed (indexer.waitDelay),
+			// and several may be stopping at once.
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Stopping the compiler enrichment (pid %d)...\n", s.PID)
+			for i := 0; i < 300; i++ {
+				// The enricher records how it ended; a process that has exited
+				// can still answer kill(0) until its parent reaps it.
+				if cur, ok := enrich.Load(dir); !enrich.Alive(s.PID) || (ok && cur.Phase.Terminal()) {
+					_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Stopped. What it had written stays; graphlume resolve starts it again.")
+					return nil
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			return errors.New("asked it to stop, and it is still running after 30s")
+		},
+	}
+}
+
+// announceEnrichment says once, on the next command a person runs, how a
+// background enrichment ended when something did not go as planned: a
+// failure, a stop, an interruption. A clean finish needs no announcement;
+// status shows it.
+func announceEnrichment(g *Global, w io.Writer) {
+	if g.Quiet || g.JSON {
+		return
+	}
+	dir := filepath.Dir(g.DBPath())
+	s, ok := enrich.Load(dir)
+	if !ok || s.Announced || s.Running() {
+		return
+	}
+	bad := s.Interrupted() || s.Phase == enrich.PhaseFailed || s.Phase == enrich.PhaseStopped || len(s.Failed()) > 0
+	if !bad {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "Compiler enrichment %s. graphlume enrich status has the details.\n\n", enrichSummary(s, ok))
+	if !s.Interrupted() {
+		s.Announced = true
+		_ = enrich.Save(dir, s)
+	}
+}

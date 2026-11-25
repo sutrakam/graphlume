@@ -119,6 +119,7 @@ QUICK START:
 		newSystemCmd(g),
 		newWorkspaceCmd(g),
 		newUICmd(g),
+		newEnrichCmd(g),
 		newHooksCmd(g),
 		newAutoIndexCmd(g),
 		newCoverageCmd(g),

@@ -1975,6 +1975,7 @@ lines; nothing about your index changes.
 ```yaml
 accuracy:
   mode: auto                    # fast | auto | exact
+  enrichment: background        # background | foreground: where resolve runs compiler indexers at a terminal
   indexers:
     provision: prompt           # never | prompt | auto
     runner: native              # native | docker
