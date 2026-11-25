@@ -1147,6 +1147,10 @@ func coChangeHistory(ctx context.Context, hs HistorySource) ([]git.Commit, bool)
 	return commits, true
 }
 
+// maxCoChangeCommitFiles excludes larger commits from co-change companions;
+// it matches hotspots.DefaultMaxCommitFiles.
+const maxCoChangeCommitFiles = 30
+
 func computeCoChangedFiles(commits []git.Commit, changedFiles []string) []CoChangedFile {
 	if len(commits) == 0 {
 		return nil
@@ -1161,6 +1165,13 @@ func computeCoChangedFiles(commits []git.Commit, changedFiles []string) []CoChan
 	coOccur := make(map[string]int)
 
 	for _, c := range commits {
+		// A commit touching hundreds of files (a formatter, a vendored
+		// update, an initial import) says nothing about which files belong
+		// together, and would make every file in it a companion of the change.
+		// The same rule as hotspots' coupling.
+		if len(c.Paths) > maxCoChangeCommitFiles {
+			continue
+		}
 		touchesChanged := false
 		for _, p := range c.Paths {
 			if changedSet[filepath.ToSlash(p)] {

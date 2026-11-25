@@ -1102,35 +1102,59 @@ func fetchVerified(ctx context.Context, url, want, dest string, mode os.FileMode
 		},
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return errs.Wrap(errs.KindInvalid, "indexer.fetchVerified", err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return errs.Wrap(errs.KindTransient, "indexer.fetchVerified", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return errs.New(errs.KindTransient, "indexer.fetchVerified",
-			fmt.Sprintf("download %s: HTTP %d", url, resp.StatusCode))
-	}
-
+	// A large release (scip-java's is 85 MB) over an ordinary connection is
+	// reset part way often enough to matter. Each retry asks only for what is
+	// missing (HTTP Range); a server that ignores the range sends the whole
+	// file again, which starts the file over. The digest is taken over the
+	// finished file, so a resumed download is checked exactly like one that
+	// never stopped.
 	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode) //nolint:gosec // G304: a temporary name under a directory GraphLume owns
 	if err != nil {
 		return errs.Wrap(errs.KindInternal, "indexer.fetchVerified", err)
 	}
-	hasher := sha256.New()
-	_, copyErr := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(resp.Body, maxDownloadBytes))
+	var have int64
+	var lastErr error
+	for attempt := 0; attempt < downloadAttempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				_ = f.Close()
+				_ = os.Remove(dest)
+				return errs.Wrap(errs.KindTransient, "indexer.fetchVerified", ctx.Err())
+			case <-time.After(time.Duration(attempt) * time.Second):
+			}
+		}
+		next, done, err := fetchPart(ctx, client, url, f, have)
+		have = next
+		if err == nil && done {
+			lastErr = nil
+			break
+		}
+		lastErr = err
+		var perm *permanentDownloadError
+		if errors.As(err, &perm) {
+			break
+		}
+	}
 	closeErr := f.Close()
-	if copyErr != nil {
+	if lastErr != nil {
 		_ = os.Remove(dest)
-		return errs.Wrap(errs.KindTransient, "indexer.fetchVerified", copyErr)
+		return errs.Wrap(errs.KindTransient, "indexer.fetchVerified", lastErr)
 	}
 	if closeErr != nil {
 		_ = os.Remove(dest)
 		return errs.Wrap(errs.KindInternal, "indexer.fetchVerified", closeErr)
+	}
+	hasher := sha256.New()
+	got, err := os.Open(dest) //nolint:gosec // G304: the file just written, under a directory GraphLume owns
+	if err != nil {
+		return errs.Wrap(errs.KindInternal, "indexer.fetchVerified", err)
+	}
+	_, hashErr := io.Copy(hasher, got)
+	_ = got.Close()
+	if hashErr != nil {
+		_ = os.Remove(dest)
+		return errs.Wrap(errs.KindInternal, "indexer.fetchVerified", hashErr)
 	}
 	observed := hex.EncodeToString(hasher.Sum(nil))
 	if !equalHex(observed, want) {
@@ -1274,4 +1298,50 @@ func pullTimeout(run time.Duration) time.Duration {
 		return run
 	}
 	return imagePullTimeout
+}
+
+// downloadAttempts bounds the retries of one verified download.
+const downloadAttempts = 4
+
+// permanentDownloadError is a failure no retry fixes (a 404, a refused URL).
+type permanentDownloadError struct{ msg string }
+
+func (e *permanentDownloadError) Error() string { return e.msg }
+
+// fetchPart downloads url from byte offset have onwards into f. It returns
+// how many bytes f now holds, whether the file is complete, and an error. A
+// server that answers a range request with the whole file (200) restarts it.
+func fetchPart(ctx context.Context, client *http.Client, url string, f *os.File, have int64) (int64, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return have, false, &permanentDownloadError{err.Error()}
+	}
+	if have > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return have, false, err
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusPartialContent && have > 0:
+		// Appending at have.
+	case resp.StatusCode == http.StatusOK:
+		if have > 0 {
+			if err := f.Truncate(0); err != nil {
+				return 0, false, err
+			}
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				return 0, false, err
+			}
+		}
+		have = 0
+	case resp.StatusCode >= 400 && resp.StatusCode < 500:
+		return have, false, &permanentDownloadError{fmt.Sprintf("download %s: HTTP %d", url, resp.StatusCode)}
+	default:
+		return have, false, fmt.Errorf("download %s: HTTP %d", url, resp.StatusCode)
+	}
+	n, err := io.Copy(f, io.LimitReader(resp.Body, maxDownloadBytes-have))
+	return have + n, err == nil, err
 }

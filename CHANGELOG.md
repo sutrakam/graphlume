@@ -21,6 +21,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Dependencies: go-git v5.19.3, the MCP Go SDK v1.8.0 (transport hardening), OpenTelemetry exporters v1.47.0, x/net v0.63.0, ProtonMail/go-crypto v1.5.2, circl v1.6.5; the release workflow's cosign-installer v4.1.4, pinned by commit. govulncheck reports no vulnerabilities.
 
 ### Fixed
+- An indexer download cut part way (an 85 MB release over an ordinary connection was reset twice) resumes where it stopped, up to four attempts, and the finished file is checked against its pinned SHA-256 as before.
+- `impact`'s co-changed companions ignore commits touching more than 30 files, as `hotspots` already did: one formatter commit made every file a companion of the change.
 - A long-running `serve` or `ui` answered `impact`, `path` and other traversals from the edges it loaded at start: its in-memory graph was cached per run, on the belief that a committed run never changes, but `resolve` and incremental indexing write it in place. Every pass that changes a run now moves its mutation sequence, and the graph reloads when it moves.
 - `resolve` no longer goes silent while compiler indexers run: a live line (redrawn on a terminal, every 15 seconds in a log) names what is still running and for how long, and each finished run is counted as "k of N done". The import of their results and the final counting show the same way.
 - Go modules whose `go.mod` asks for a newer Go than the installed one are offered a download of that Go, named with its size, instead of a `go mod download` that could only fail.
