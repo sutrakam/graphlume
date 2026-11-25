@@ -13,7 +13,7 @@
 #   4. refuse the export if it still names an excluded path, the private
 #      module path, or a personal or employer address;
 #   5. build and vet it; with --verify, run scripts/ci-local.sh inside it,
-#      the same gate as the public CI;
+#      the same gate as the public CI, and the VS Code extension's tests;
 #   6. with --compare, summarise how it differs from a public checkout.
 set -euo pipefail
 
@@ -83,6 +83,14 @@ if [ "$verify" = 1 ]; then
   (cd "$out" && git init -q && git add -A && git -c user.name=publish -c user.email=publish@localhost commit -qm export && bash scripts/ci-local.sh) \
     || die "scripts/ci-local.sh failed on the export"
   rm -rf "$out/.git"
+  # The VS Code extension is not in ci.yml or the release; its tests run here.
+  if command -v npm >/dev/null 2>&1; then
+    (cd "$out/editors/vscode" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test >/dev/null) \
+      || die "the VS Code extension's tests failed on the export"
+    rm -rf "$out/editors/vscode/node_modules" "$out/editors/vscode/out"
+  else
+    printf 'publish: npm not found, so the VS Code extension was not tested\n' >&2
+  fi
 fi
 
 # 6. Compare.
