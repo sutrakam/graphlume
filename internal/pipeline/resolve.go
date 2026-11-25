@@ -371,7 +371,7 @@ func Resolve(
 // wiring, not a fact about the query: registry.Supertypes takes the run
 // explicitly like every other read in that file, and the port takes only the
 // names. Two lines here are cheaper than a second run-scoped type in the
-// adapter, and they keep the dependency pointing the way CLAUDE.md §1 requires
+// adapter, and they keep the dependency pointing the way the layering rules require
 // — the consumer declares the interface, the pipeline supplies something that
 // fits it, and internal/resolve/infer never learns that a registry exists.
 type runAncestry struct {

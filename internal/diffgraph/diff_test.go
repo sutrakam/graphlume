@@ -492,7 +492,7 @@ func TestEqualDigestsWithDifferencesIsFlagged(t *testing.T) {
 	}
 }
 
-// TestCompareHonoursCancellation — CLAUDE.md §4.1.
+// TestCompareHonoursCancellation — docs/development.md §4.1.
 func TestCompareHonoursCancellation(t *testing.T) {
 	src := newFakeSource()
 	baseline(src, 1, 0, 0)

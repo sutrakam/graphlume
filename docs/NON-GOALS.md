@@ -366,14 +366,14 @@ value is in the joins — "what breaks if I change this?" needs symbols *and* AP
 require a second store, a second source of truth, or a non-reproducible pass is
 a candidate for this page rather than for the roadmap.
 
-See [GUIDE.md](GUIDE.md) for what it does do, and [FAQ.md](FAQ.md) for the
+See [GUIDE.md](USER_GUIDE.md) for what it does do, and [FAQ.md](FAQ.md) for the
 questions these decisions raise.
 
 ## Semantic (embedding-based) code search — not now, and the condition that would change it
 
 **What it is.** Convert code into vectors and retrieve by meaning rather than by
 keyword, so "where do we handle refunds?" finds code about chargebacks. Three of
-the eight projects surveyed in `docs/internal/research/` have it.
+the eight comparable open-source code-graph tools we studied have it.
 
 **Why it is not built here**, in the order the reasons actually matter:
 

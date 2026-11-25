@@ -459,7 +459,7 @@ func limitSummary(limits []infra.Limit) string {
 // The conversion back into infra.File is deliberate and is the reason the
 // registry does not return that type itself. internal/registry is the
 // repository adapter; it must not import an analyzer to shape its results
-// (CLAUDE.md §1, which records the ImportMatcher this rule already produced
+// (docs/development.md §1, which records the ImportMatcher this rule already produced
 // once). So it returns its own rows and this command — which imports both —
 // adapts them, which also means the two report paths render through ONE
 // renderer and cannot drift into two different truths about one repository.

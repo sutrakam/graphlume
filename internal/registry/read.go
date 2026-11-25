@@ -278,7 +278,7 @@ const supertypeChunk = 512
 // can ask about: `Handler` may be declared by fifty classes in a repository,
 // and this query unions what all of them extend. Sixty-four is far above any
 // real union — Java allows one superclass and a handful of interfaces — while
-// keeping a query on a degenerate name bounded (CLAUDE.md §4.4). The rows kept
+// keeping a query on a degenerate name bounded (docs/development.md §4.4). The rows kept
 // are the alphabetically first, so which ones survive the cap does not depend
 // on the query plan.
 const maxSupertypesPerName = 64
@@ -289,7 +289,7 @@ const maxSupertypesPerName = 64
 // declares (see inherited.go): `Payment` -> `[Auditable, BasePayment]`, so the
 // deferred inherited-dispatch pass can walk up a hierarchy. It answers in
 // NAMES, not rows or symbol ids, because a name is the whole question the port
-// asks — leaking a *sql.Rows or a driver value outward is what CLAUDE.md §1/§2
+// asks — leaking a *sql.Rows or a driver value outward is what docs/development.md §1/§2
 // hold this adapter to.
 //
 // "Supertype" means both channels, EXTENDS and IMPLEMENTS: a method reached

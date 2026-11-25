@@ -11,7 +11,7 @@ import (
 //
 // A call resolves through a module system, and two languages that share none
 // cannot reach each other's definitions however well a name matches. Measured
-// on eight public projects (docs/verification/2026-11-12): a C macro call bound
+// on eight public projects (the 12 November 2026 measurement run): a C macro call bound
 // to a JSON key, libc `write` to a Python function, `req.text()` to a Prisma
 // column named `text`, `importlib.metadata.version()` to a `version` key in a
 // YAML file, and every JavaScript `low` binding to a dependency line in

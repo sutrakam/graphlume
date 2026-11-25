@@ -11,7 +11,16 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Jupyter notebooks (`.ipynb`) are indexed as the Python in their code cells, each definition at the line of the notebook that holds it. Markdown, outputs, magics (`%time`, `!pip`, `%%bash` cells) and help requests are left out. scip-python reads the same code, so calls in a notebook are proven `exact`.
 - `graphlume ui --open` opens the portal in the default browser.
 
-## [1.0.0] - 2026-11-22
+### Fixed
+- `resolve` no longer goes silent while compiler indexers run: a live line (redrawn on a terminal, every 15 seconds in a log) names what is still running and for how long, and each finished run is counted as "k of N done". The import of their results and the final counting show the same way.
+- Go modules whose `go.mod` asks for a newer Go than the installed one are offered a download of that Go, named with its size, instead of a `go mod download` that could only fail.
+- Java is indexed without Docker: scip-java 0.14.1's release (85 MB, SHA-256 pinned) runs on the JDK and Maven or Gradle already on the machine. Because that runs the repository's build, `graphlume init` asks once per repository and remembers the answer (`accuracy.indexers.repo_builds`). The container image moves to 0.14.1 as well: multi-arch, so it runs natively on Apple silicon, with JDK 25 (Java 18 to 25 projects were refused under the old JDK 17 image).
+- Java is offered a container for Java alone (`accuracy.indexers.containers`), only when a Docker daemon answers; otherwise setup says what to start or install. Android projects are recognised before any tool check and are no longer sent to install a JDK, Maven or Docker.
+- A JDK, Maven or Gradle installed off PATH (JAVA_HOME, SDKMAN, Homebrew, an IDE's JDK, Android Studio's) is found and used instead of being offered for download.
+- The index summary prints one symbol count and human-readable durations; data files over the size limit get `index.exclude` advice, and an oversized binary is reported as binary.
+- `init` reports agent guidance in one line.
+
+## [1.0.0] - 2026-11-25
 
 First public release. GraphLume is a local code graph for AI coding agents,
 served over MCP, a CLI, a REST API and a web portal.
@@ -42,12 +51,12 @@ served over MCP, a CLI, a REST API and a web portal.
 - Non-interactive flags (`--yes` and `--allow-repo-build`) bypass interactive terminal prompts during guided setup, enabling reliable automated and headless execution.
 - Increased Tree-sitter definition query depth ceiling from 1,500 to 10,000, allowing large C and C++ header files with thousands of declarations (e.g. OpenGL `qgl.h`, `glext.h`) to parse cleanly without hitting budget cuts.
 - Optimized SCIP resolution memory retention when loading symbol tables in large multi-crate repositories.
-- `scripts/compat` runs GraphLume cold on a pinned corpus of public repositories, one per stack, as a release gate; `docs/verification/compat` holds the latest record.
+- `scripts/compat` runs GraphLume cold on a pinned corpus of public repositories, one per stack, as a release gate.
 
 - The number of parse workers follows the machine: half the CPUs, from 4 to 8, held lower when the soft memory limit cannot hold that many. `--workers` overrides it.
 
 ### MCP tools
-- 43 tools with single-word names, in four profiles: `compact` (one front-door tool), `minimal` (8, the default), `standard` (19) and `full` (43, `estate` included when an estate is configured; 42 without an estate). `graphlume tool list --profile <name>` prints each.
+- 42 tools with single-word names, in four profiles: `compact` (one front-door tool), `minimal` (8, the default for `serve`), `standard` (19) and `full` (42, plus `estate` when an estate is configured). `graphlume tool list --profile <name>` prints each.
 - Understanding: `context` (a bounded pack for a task), `explore` (definition, callers, callees, routes and covering tests in one call), `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `callees`, `implementations`, `outline`, `graph`.
 - Change safety: `impact`, `tests`, `plan`, `diff`, `blindspots`, `rename`, `patch`, `changes`, `coverage`.
 - Structure and health: `endpoints`, `tables`, `config`, `trace` (with waypoints), `deadcode`, `hotspots`, `busfactor`, `owners`, `communities`, `stats`.
@@ -89,8 +98,8 @@ served over MCP, a CLI, a REST API and a web portal.
 - `index pull` downloads the index CI built for a commit with your own `gh` login and installs it only after checking its manifest, checksum, schema and integrity.
 
 ### Packaging
-- Static, CGO-free binaries for macOS (arm64, amd64, universal), Linux (amd64, arm64) and Windows (amd64), with `install.sh` and `install.ps1`. Optional cgo tree-sitter builds exist for Linux and macOS.
-- Homebrew (`satyendrakumarsingh/tap`), Scoop, winget, a `go install` path and a static, non-root container image on GHCR. The release job renders the Homebrew formula from the release's `SHA256SUMS`.
+- Static, CGO-free binaries for macOS (arm64, amd64, universal), Linux (amd64, arm64) and Windows (amd64), with `install.sh` and `install.ps1`. Optional cgo tree-sitter builds exist for Linux.
+- A `go install` path and a static, non-root container image on GHCR, with packaging prepared for Homebrew, Scoop and winget. The release job renders the Homebrew formula from the release's `SHA256SUMS`.
 - MCP bundles (`.mcpb`) for Claude Desktop, an MCP registry entry (`server.json`) and a Smithery configuration.
 - Releases are signed with Sigstore and carry build provenance attestations and CycloneDX SBOMs; third-party CI actions are pinned to a commit.
-- Documentation covers the CLI, the MCP tools, the REST protocols, the portal, accuracy and benchmark records, security and troubleshooting, with `llms.txt` and `llms-full.txt` for agents.
+- Documentation covers the CLI, the MCP tools, the REST protocols, the portal, accuracy and benchmark records, security and troubleshooting, with `llms.txt` for agents.

@@ -238,6 +238,13 @@ func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
 			arch = "arm64"
 		}
 	}
+	// As install.sh does: a process under Rosetta on Apple silicon reports
+	// x86_64, and the machine still gets the arm64 archive.
+	if osName == "darwin" && arch == "amd64" {
+		if out, err := exec.Command("sysctl", "-n", "sysctl.proc_translated").Output(); err == nil && strings.TrimSpace(string(out)) == "1" {
+			arch = "arm64"
+		}
+	}
 
 	const version = "v9.9.9"
 	release := t.TempDir()

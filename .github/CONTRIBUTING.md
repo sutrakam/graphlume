@@ -16,15 +16,15 @@ If that works, you have a complete development environment.
 ## Before opening a PR
 
 ```bash
-gofmt -l .          # must print nothing
-go vet ./...
-go test -race ./...
-golangci-lint run
+scripts/ci-local.sh
 ```
 
-CI runs these on Linux, macOS and Windows. It also builds all five release
-targets with `CGO_ENABLED=0`, because breaking that breaks `go install` for
-everyone without a C toolchain.
+It runs what the CI workflow runs, in the same order, and stops at the first
+failure: gofmt, vet (including the tagged builds), golangci-lint, `go mod tidy`,
+the licence inventory, the race-detector tests, an end-to-end run on this
+repository, the fixture benchmark, a `CGO_ENABLED=0` build of all five release
+targets and govulncheck. `--quick` stops after the tests. CI itself is started
+by a maintainer from the Actions tab.
 
 ## Architecture in one minute
 

@@ -19,20 +19,20 @@ Every number on this page comes from a result file in this repository or from a 
 
 | | Result | Source |
 |---|---|---|
-| `high`-confidence edges that are correct | **405 / 420 (96%)**, hand-checked on 14 projects the work was not tuned on | [verification, 13 Nov](docs/verification/2026-11-13/README.md#summary) |
+| `high`-confidence edges that are correct | **405 / 420 (96%)**, hand-checked on 14 projects the work was not tuned on | hand-checked, 13 Nov 2026 |
 | Calls found in the sampled files | **450 / 529 (85%)** | same |
 | Definitions found, 14 languages | **3,081 / 3,106**, 12 spurious | same |
-| Callers of one symbol in a 1.5-million-symbol index | **0.66 s** from a new process (Linux kernel) | [large repositories](docs/verification/2026-11-13/README.md#large-repositories-on-the-final-build) |
+| Callers of one symbol in a 1.5-million-symbol index | **0.66 s** from a new process (Linux kernel) | large-repository run, 13 Nov 2026 |
 | Re-index after a two-file edit, django (7,090 files) | **0.83–1.06 s** | [performance](docs/performance.md#the-update-path-on-django) |
 | Re-index with nothing changed, django | **0.13–0.21 s** | same |
-| MCP schema an agent loads per request | **680 tokens** (`compact`) to 9,367 (`full`) | `graphlume tool list --profile <p>` |
+| MCP schema an agent loads per request | **720 tokens** (`compact`) to 12,770 (`full`) | `graphlume tool list --profile <p>` |
 | Relationships in this repository proved by the Go compiler | **59,911 of 61,568 (97.3%)** | `graphlume status` |
 
 ---
 
 ## Accuracy
 
-Correctness was judged **by hand**, one sampled edge at a time, on 14 open-source projects in 14 languages that the resolver was not tuned on. Two rounds were run with fresh samples. Full tables, per-project numbers and every wrong edge are in [the 13 November record](docs/verification/2026-11-13/README.md).
+Correctness was judged **by hand**, one sampled edge at a time, on 14 open-source projects in 14 languages that the resolver was not tuned on. Two rounds were run with fresh samples.
 
 | Confidence tier | What the tier promises | Measured, round 2 |
 |---|---|---|
@@ -66,7 +66,7 @@ Cloned at depth 1, indexed and resolved on `darwin/arm64`. Source: [performance,
 
 ### Three very large repositories
 
-Build `ac82f38`, each cloned at depth 1 and indexed from nothing. Source: [large repositories on the final build](docs/verification/2026-11-13/README.md#large-repositories-on-the-final-build), with the raw output in `docs/verification/2026-11-13/large-repositories/`.
+Build `ac82f38`, each cloned at depth 1 and indexed from nothing. Measured on 13 November 2026.
 
 | | VS Code | Elasticsearch | Linux kernel |
 |---|---:|---:|---:|
@@ -90,7 +90,7 @@ Time to answer, from a **new process** each time (a running MCP server keeps its
 | Dead code, first five | 2.99 s | 7.73 s | 4.63 s |
 | Task context | 7.50 s | 13.96 s | 31.28 s |
 
-An earlier build indexed **Kubernetes** (16,486 files, 274,838 symbols) in 260 s at 2.39 GB peak and resolved it in 57 s at 0.27 GB ([record](docs/verification/2026-11-13/README.md#kubernetes-build-bdc86c9)).
+An earlier build indexed **Kubernetes** (16,486 files, 274,838 symbols) in 260 s at 2.39 GB peak and resolved it in 57 s at 0.27 GB.
 
 ---
 
@@ -115,10 +115,10 @@ Every MCP tool's schema is sent to the model on every request, so the profile yo
 
 | Profile | Tools | Schema per request |
 |---|---:|---:|
-| `compact` | 1 (a front door to all of them) | **~680 tokens** |
-| `minimal` (default) | 8 | ~2,314 tokens |
-| `standard` | 19 | ~5,395 tokens |
-| `full` | 31 | ~9,367 tokens |
+| `compact` | 1 (a front door to all of them) | **~720 tokens** |
+| `minimal` (default for `serve`) | 8 | ~2,420 tokens |
+| `standard` | 19 | ~6,120 tokens |
+| `full` | 42 | ~12,770 tokens |
 
 Answers are bounded and paged: a list carries at most a page of rows and says how many it left out, so a function with thousands of callers does not flood the context.
 
@@ -154,7 +154,7 @@ How to read it:
 
 These come from the same records as the wins above.
 
-- **The Linux kernel is read poorly.** Kernel C is written in macros the grammar cannot see through: 35,894 of 84,603 files have syntax errors, and only 43.8% of the references that name something indexed are bound. Answers there open with `UNRELIABLE` and the percentage, but the counts are not useful ([record](docs/verification/2026-11-13/README.md#large-repositories-on-the-final-build)).
+- **The Linux kernel is read poorly.** Kernel C is written in macros the grammar cannot see through: 35,894 of 84,603 files have syntax errors, and only 43.8% of the references that name something indexed are bound. Answers there open with `UNRELIABLE` and the percentage, but the counts are not useful.
 - **Resolving Elasticsearch takes 35 minutes**, seven times as long as the kernel. Java has the most candidates per name, and the cause was not investigated.
 - **Task context is slow from a new process** and grows with the index: 7.5 s, 14 s and 31 s on the three very large repositories. A running server keeps its catalogue in memory.
 - **`low` edges are right two times in three.** That is why they are labelled `low` and never mixed with `exact`.
@@ -185,4 +185,4 @@ scripts/bench/cold-index.sh  /path/to/graphlume /path/to/repo
 scripts/bench/incremental.sh /path/to/graphlume /path/to/repo path/in/repo/a.py path/in/repo/b.py
 ```
 
-The methods behind each number, including what each one does not measure, are in [docs/performance.md](docs/performance.md), [docs/BENCHMARKING.md](docs/BENCHMARKING.md) and the [verification records](docs/verification/2026-11-13/README.md).
+The methods behind each number, including what each one does not measure, are in [docs/performance.md](docs/performance.md) and [docs/BENCHMARKING.md](docs/BENCHMARKING.md).

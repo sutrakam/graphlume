@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
 )
@@ -91,6 +92,11 @@ type Step struct {
 	// installed before this step could run.
 	NeedsProvision bool
 
+	// NeedsBuildConsent means the step is blocked only because running it
+	// runs the repository's own build, which the user has not agreed to for
+	// this repository. Every tool it needs is present.
+	NeedsBuildConsent bool
+
 	// Advisory is a condition that degrades the index without stopping it.
 	//
 	// It exists because the worst outcome here is not a failure, it is a
@@ -140,11 +146,14 @@ type Plan struct {
 	// policyOrDefault.
 	ProvisionPolicy config.ProvisionPolicy
 
-	Runner    string
-	Timeout   time.Duration
-	Projects  []Project
-	Toolchain Toolchain
-	Steps     []Step
+	Runner string
+	// Containers names languages indexed in a container whatever Runner says
+	// (accuracy.indexers.containers). Use RunnerFor.
+	Containers map[Language]bool
+	Timeout    time.Duration
+	Projects   []Project
+	Toolchain  Toolchain
+	Steps      []Step
 
 	NodeHeapMB  int
 	MaxParallel int
@@ -318,6 +327,7 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		Accuracy:            cfg.Accuracy,
 		ProvisionPolicy:     cfg.ProvisionPolicy,
 		Runner:              cfg.IndexerRunner,
+		Containers:          containerLanguages(cfg.IndexerContainers),
 		Timeout:             cfg.IndexerTimeout,
 		MountLocalArtifacts: cfg.IndexerMountLocalArtifacts,
 		NodeHeapMB:          cfg.IndexerNodeHeapMB,
@@ -339,7 +349,13 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		return plan, nil
 	}
 
-	projects, sources, err := detect(ctx, abs)
+	// Detection skips what index.exclude leaves out: scip-typescript once ran
+	// over an excluded folder and its index matched nothing.
+	var excluded func(string, bool) bool
+	if w, werr := afs.NewWalker(abs, cfg); werr == nil {
+		excluded = w.Excluded
+	}
+	projects, sources, err := detectExcluding(ctx, abs, excluded)
 	if err != nil {
 		return plan, err
 	}
@@ -350,7 +366,7 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		return plan, nil
 	}
 
-	plan.Toolchain = Probe(ctx, opts.Runner, opts.Audit, toolsFor(projects, plan.Runner)...)
+	plan.Toolchain = Probe(ctx, opts.Runner, opts.Audit, toolsFor(projects, plan.RunnerFor)...)
 
 	prov := &Provisioner{
 		Runner:     opts.Runner,
@@ -360,6 +376,7 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		Timeout:    plan.Timeout,
 		AssumeYes:  opts.AssumeYes,
 		RunnerKind: plan.Runner,
+		Containers: plan.Containers,
 	}
 
 	allowed := languageFilter(cfg.IndexerLanguages)
@@ -420,10 +437,18 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		return step
 	}
 
-	if missing := plan.Toolchain.Missing(RequiredTools(p, plan.Runner)...); len(missing) > 0 {
+	// Before the tools: an Android project is not indexed whatever is
+	// installed, so a JDK or Docker offered for it is an errand.
+	if p.Language == LangJava && isAndroidProject(filepath.Join(plan.RepoRoot, p.Dir)) {
+		step.Blocked = true
+		step.Reason = "Android Gradle project detected; scip-java does not index Android builds without the Android SDK. Tree-sitter indexing is active for its Java/Kotlin files."
+		return step
+	}
+
+	if missing := plan.Toolchain.Missing(RequiredTools(p, plan.RunnerFor(p.Language))...); len(missing) > 0 {
 		step.MissingTools = missing
 		step.Blocked = true
-		step.Reason = missingToolsReason(missing, plan.Runner)
+		step.Reason = missingToolsReason(missing, plan.RunnerFor(p.Language))
 		return step
 	}
 
@@ -442,7 +467,7 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 	// have compiled it, spends their trust on nothing.
 	step.Advisory = dependencyAdvisory(p, filepath.Join(plan.RepoRoot, p.Dir))
 
-	if plan.Runner == RunnerDocker {
+	if plan.RunnerFor(p.Language) == RunnerDocker {
 		if why := releaseMismatch(pin, filepath.Join(plan.RepoRoot, p.Dir)); why != "" {
 			step.Blocked = true
 			step.Reason = why
@@ -493,16 +518,12 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 	}
 
 	if p.Language == LangJava {
-		if isAndroidProject(filepath.Join(plan.RepoRoot, p.Dir)) {
-			step.Blocked = true
-			step.Reason = "Android Gradle project detected; scip-java does not index Android builds without the Android SDK. Tree-sitter indexing is active for its Java/Kotlin files."
-			return step
-		}
-		if plan.Runner != RunnerDocker && !opts.AllowRepoBuild {
+		if plan.RunnerFor(LangJava) != RunnerDocker && !opts.AllowRepoBuild && !cfg.RepoBuildAllowed(string(LangJava)) {
 			step.Blocked = true
 			step.Reason = "indexing Java runs the repository's own Maven or Gradle build, which executes " +
-				"arbitrary code from the repository; re-run with the explicit build opt-in, " +
-				"or set accuracy.indexers.runner to docker to run it in a container"
+				"arbitrary code from the repository; `graphlume init` asks once for this repository, " +
+				"or resolve with --allow-repo-build, or run Java in a docker container (accuracy.indexers.containers)"
+			step.NeedsBuildConsent = true
 			return step
 		}
 	}
@@ -518,7 +539,7 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		step.Reason = pin.Binary + " is not installed; it is user-installed, and GraphLume does not install it (no pinned release of it): " + pin.InstallHint
 		return step
 	}
-	if pin.Channel == ChannelDocker && plan.Runner != RunnerDocker {
+	if pin.Channel == ChannelDocker && plan.RunnerFor(p.Language) != RunnerDocker {
 		// Installing scip-java natively means letting coursier fetch JVM
 		// artifacts and wiring it into the build — a host mutation with a much
 		// larger surface than `go install` or `npm i -g`, and one this package
@@ -564,8 +585,9 @@ func missingToolsReason(missing []Tool, runner string) string {
 				"`dotnet tool install --global scip-dotnet`"
 		}
 		if t == ToolJava || t == ToolMaven || t == ToolGradle {
-			return reason + ": install it and run resolve again, or set accuracy.indexers.runner to docker, " +
-				"which builds in a container and needs none of them on this machine"
+			return reason + " (looked on PATH and where JDKs, Maven and Gradle are usually installed): " +
+				"install it and run graphlume init --all again, or run Java in a container " +
+				"(accuracy.indexers.containers: [java]), which needs none of them on this machine"
 		}
 	}
 	return reason
@@ -683,16 +705,27 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 		Timeout:    plan.Timeout,
 		AssumeYes:  opts.AssumeYes,
 		RunnerKind: plan.Runner,
+		Containers: plan.Containers,
 	}
+	if v, ok := installedGo(plan.Toolchain); ok {
+		prov.InstalledGo = v.String()
+	}
+	prov.Log = log
 	exec := &Executor{
 		AllowRepoBuild:      plan.AllowRepoBuild || opts.AllowRepoBuild,
 		Runner:              opts.Runner,
 		Audit:               opts.Audit,
 		Timeout:             plan.Timeout,
 		RunnerKind:          plan.Runner,
+		Containers:          plan.Containers,
+		Toolchain:           plan.Toolchain,
 		MountLocalArtifacts: plan.MountLocalArtifacts,
 		NodeHeapMB:          plan.NodeHeapMB,
 	}
+	if v, ok := installedGo(plan.Toolchain); ok {
+		exec.InstalledGo = v.String()
+	}
+	exec.Log = log
 
 	if plan.MaxParallel > 1 && len(runnable) > 1 {
 		return executeParallel(ctx, plan, runnable, prov, exec, res, opts, log)
@@ -892,4 +925,19 @@ func isAndroidProject(dir string) bool {
 		}
 	}
 	return false
+}
+
+// RunnerFor is the runner the indexer for lang uses under this plan.
+func (p Plan) RunnerFor(lang Language) string { return runnerFor(p.Runner, p.Containers, lang) }
+
+// containerLanguages reads accuracy.indexers.containers.
+func containerLanguages(names []string) map[Language]bool {
+	if len(names) == 0 {
+		return nil
+	}
+	out := make(map[Language]bool, len(names))
+	for _, n := range names {
+		out[Language(strings.ToLower(strings.TrimSpace(n)))] = true
+	}
+	return out
 }

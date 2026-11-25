@@ -248,7 +248,9 @@ func TestThePageCallsOnlyToolsTheServerRegisters(t *testing.T) {
 		t.Fatalf("cannot read the tool registrations in internal/mcp: %v", err)
 	}
 	registered := map[string]bool{}
-	name := regexp.MustCompile(`Name:\s+"([a-z][a-z_]*)"`)
+	// Two registration forms: a tool literal (Name: "callers") and a report
+	// tool registered by name (addTool(s, allowed, add("events"), ...)).
+	name := regexp.MustCompile(`Name:\s+"([a-z][a-z_]*)"|addTool\(s, allowed, add\("([a-z][a-z_]*)"\)`)
 	for _, src := range sources {
 		if strings.HasSuffix(src, "_test.go") {
 			continue
@@ -258,7 +260,7 @@ func TestThePageCallsOnlyToolsTheServerRegisters(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range name.FindAllStringSubmatch(string(b), -1) {
-			registered[m[1]] = true
+			registered[m[1]+m[2]] = true
 		}
 	}
 	if len(registered) < 10 {

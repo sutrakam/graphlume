@@ -278,6 +278,22 @@ const targetLookupLimit = 50
 // in three services are the normal case in real code, and answering for
 // whichever one sorted first — while looking exactly like a definite answer —
 // is how a person ends up deleting the wrong one.
+// targetName is the name a capability should be asked about. With --path it
+// picks among same-named definitions the way explore does and returns that
+// definition's qualified name, so a method (indexed as Type.Method in its
+// file) is found by its plain name. Without --path, or for a name that is
+// already qualified, the name is returned unchanged.
+func targetName(ctx stdctx.Context, s *session, name, path string) (string, error) {
+	if strings.TrimSpace(path) == "" || strings.Contains(name, ":") {
+		return name, nil
+	}
+	hit, _, err := resolveTarget(ctx, s, name, path)
+	if err != nil {
+		return "", err
+	}
+	return hit.FQN, nil
+}
+
 func resolveTarget(ctx stdctx.Context, s *session, name, path string) (registry.SymbolHit, []registry.SymbolHit, error) {
 	syms, err := s.reg.FindSymbolsByName(ctx, s.runID, name, "", targetLookupLimit)
 	if err != nil {

@@ -8,7 +8,7 @@ checks every marker.
 It is the regression suite for one defect: a call that has a receiver or a
 qualifier being bound as if it had none. Each file is a wrong binding the
 verification of 12 November 2026 found on a public project
-(`docs/verification/2026-11-12`), reduced to the lines that caused it. It is not
+(the 12 November 2026 measurement run), reduced to the lines that caused it. It is not
 a sample application, and nothing here is meant to compile.
 
 ## The markers

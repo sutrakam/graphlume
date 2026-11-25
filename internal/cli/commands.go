@@ -15,11 +15,13 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -183,7 +185,7 @@ All figures are read from the registry. Nothing is estimated.`,
 			if goFiles > 0 {
 				st.GoTypes = &goTypesStatus{GoFiles: goFiles, FilesWithProof: checked, ExactEdges: edges}
 				gtPath := filepath.Join(filepath.Dir(g.DBPath()), "scip", "gotypes.json")
-				if data, err := os.ReadFile(gtPath); err == nil { //nolint:gosec // G304: a fixed name beside the index this command opened
+				if data, err := os.ReadFile(gtPath); err == nil { //nolint:gosec // G304: the index's own sidecar file
 					var raw struct {
 						StubbedImports    int64 `json:"stubbed_imports"`
 						PackagesWithStubs int64 `json:"packages_with_stubs"`
@@ -220,6 +222,9 @@ All figures are read from the registry. Nothing is estimated.`,
 				st.LastIndexed = time.Unix(finished, 0).Format(time.RFC3339)
 			}
 			st.LastAutoIndex = autorun.Read(filepath.Dir(g.DBPath()))
+			st.ChangedSinceIndex = changedSinceIndex(ctx, g, db, runID)
+			hooks := AllHooksStatus(cfg.RepoRoot)
+			st.KeptCurrentByHooks = hooks.PostCommit.Installed && hooks.PostMerge.Installed && hooks.PostCheckout.Installed
 			return renderStatus(cmd, g, st, strings.TrimPrefix(deferredHint(st), "\n"))
 		},
 	}
@@ -236,6 +241,13 @@ func deferredHint(st statusReport) string {
 }
 
 type statusReport struct {
+	// ChangedSinceIndex counts files that differ from the last index; -1 when
+	// it could not be measured.
+	ChangedSinceIndex int `json:"changed_since_index"`
+	// KeptCurrentByHooks reports whether the managed git hooks re-index on
+	// commit, merge and checkout.
+	KeptCurrentByHooks bool `json:"kept_current_by_hooks"`
+
 	Project       string `json:"project"`
 	IndexPath     string `json:"index_path"`
 	IndexStatus   string `json:"index_status"`
@@ -452,6 +464,20 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 			} else {
 				_, _ = fmt.Fprintf(w, "Last auto-index:\t%s, FAILED: %s (the index may be behind; see .graphlume/logs/auto-index.log, then run 'graphlume index')\n", a.At, a.Error)
 			}
+		}
+	}
+	if st.IndexStatus == "ready" || st.IndexStatus == "degraded" {
+		switch {
+		case st.ChangedSinceIndex > 0:
+			_, _ = fmt.Fprintf(w, "Changed since:\t%d %s changed since the last index; run 'graphlume index' to update it\n",
+				st.ChangedSinceIndex, plural(st.ChangedSinceIndex, "file has", "files have"))
+		case st.ChangedSinceIndex == 0:
+			_, _ = fmt.Fprintf(w, "Changed since:\tnothing; the index matches the files on disk\n")
+		}
+		if st.KeptCurrentByHooks {
+			_, _ = fmt.Fprintf(w, "Kept current:\tby git hooks after every commit, merge and checkout\n")
+		} else {
+			_, _ = fmt.Fprintf(w, "Kept current:\tby agents, which re-index edited files before answering; for the CLI and portal run 'graphlume hooks install' or 'graphlume watch'\n")
 		}
 	}
 	if st.IndexSizeBytes > 0 {
@@ -957,7 +983,7 @@ func indexHealthCheck(cmd *cobra.Command, dbPath string) *check {
 	switch {
 	case errors.As(err, &corrupt):
 		c.Detail = dbPath + " is corrupt: " + corrupt.Cause.Error()
-		c.Remedy = "run 'graphlume init --force', then 'graphlume index', to rebuild it"
+		c.Remedy = "run 'graphlume init --all': it moves the damaged file aside as a backup and builds a new index"
 	case errors.As(err, &newer):
 		c.Remedy = "upgrade graphlume, or rebuild with 'graphlume init --force' then 'graphlume index'"
 	}
@@ -1958,4 +1984,30 @@ Safe and idempotent; does not rebuild or clear existing indexed data.`,
 		},
 	}
 	return cmd
+}
+
+// changedSinceIndex counts the files on disk that differ from run, compared
+// as the build that made the index would (so an upgrade alone does not count).
+// It returns -1 when the comparison cannot be made.
+func changedSinceIndex(ctx context.Context, g *Global, db *store.DB, runID int64) int {
+	reg := registry.New(db)
+	run, err := reg.CurrentRun(ctx)
+	if err != nil || run.ID != runID {
+		return -1
+	}
+	walker, err := fs.NewWalker(g.Config().RepoRoot, g.Config())
+	if err != nil {
+		return -1
+	}
+	changes, err := pipeline.DiffWith(ctx, reg, run.ID, walker, run.ProducerVersion, pipeline.DiffOptions{})
+	if err != nil {
+		return -1
+	}
+	n := 0
+	for _, ch := range changes {
+		if ch.Kind != pipeline.ChangeSame {
+			n++
+		}
+	}
+	return n
 }

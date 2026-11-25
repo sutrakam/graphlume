@@ -9,7 +9,7 @@
 # registration, no rule injection), records the exit code, wall time, peak
 # resident memory and the `status` output, then deletes the clone and its
 # .graphlume directory. Raw output goes to <workdir>/raw/<id>/; report.py turns
-# it into docs/verification/compat/results.json and README.md.
+# it into scripts/compat/out/results.json and README.md.
 #
 # Cold means: a throwaway HOME (so no indexer from an earlier run or from the
 # developer's machine is found on PATH or under ~/.graphlume), and a PATH with

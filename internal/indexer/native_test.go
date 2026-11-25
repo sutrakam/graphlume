@@ -287,10 +287,13 @@ func TestSuggestNamesMissingIndexersAboveTheThreshold(t *testing.T) {
 	}
 }
 
-func TestSuggestSaysWhyJavaIsNotInstalledByCommand(t *testing.T) {
+// TestSuggestInstallsJavaNatively: scip-java 0.14.1 ships a checksum-pinned
+// release that runs on the host JDK, so natively Java is installed like any
+// other indexer; it used to be told to switch every language to Docker.
+func TestSuggestInstallsJavaNatively(t *testing.T) {
 	t.Parallel()
 	got := Suggest(context.Background(), newFakeRunner(), nativeCfg(), []LanguageFiles{{"java", 30}})
-	if len(got) != 1 || got[0].Pinned || !strings.Contains(got[0].Command, "runner to docker") {
-		t.Errorf("java = %+v: natively the container pin is not something `indexers install` does", got)
+	if len(got) != 1 || !got[0].Pinned || got[0].Command != "graphlume indexers install" {
+		t.Errorf("java = %+v: want the pinned native install", got)
 	}
 }

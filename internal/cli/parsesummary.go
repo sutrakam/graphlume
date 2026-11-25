@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -77,9 +78,8 @@ func parseSummaryLines(s registry.ParseSummary) []summaryLine {
 	if s.TooLarge > 0 {
 		out = append(out, summaryLine{
 			Label: "Too large",
-			Value: fmt.Sprintf("%d %s over the size limit, not parsed and not searchable "+
-				"(raise index.max_file_bytes in .graphlume.yml to include them)",
-				s.TooLarge, files(s.TooLarge)),
+			Value: fmt.Sprintf("%d %s over the size limit, not parsed and not searchable %s",
+				s.TooLarge, files(s.TooLarge), tooLargeAdvice(s.LargestTooLarge)),
 			Detail: noteLines(s.LargestTooLarge, s.TooLarge, false),
 		})
 	}
@@ -171,4 +171,49 @@ func reasonList(reasons []registry.ReasonCount) string {
 		parts = append(parts, fmt.Sprintf("%s %d", r.Reason, r.Files))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// dataExtensions are files that hold data rather than code. A database dump
+// over the size limit is not a gap in the code graph, and raising the limit to
+// parse a 60 MB SQL export would cost minutes and add nothing.
+var dataExtensions = map[string]bool{
+	".sql": true, ".csv": true, ".tsv": true, ".json": true, ".jsonl": true, ".ndjson": true,
+	".xml": true, ".log": true, ".txt": true, ".dump": true, ".bak": true, ".parquet": true,
+}
+
+// tooLargeAdvice is what to do about the files over the limit, judged from the
+// largest of them: when most are data, keep them out of the index (naming the
+// folder they share); otherwise raise the limit.
+func tooLargeAdvice(largest []registry.FileNote) string {
+	var data []string
+	for _, n := range largest {
+		if dataExtensions[strings.ToLower(path.Ext(n.Path))] {
+			data = append(data, n.Path)
+		}
+	}
+	if len(largest) == 0 || len(data)*2 < len(largest) {
+		return "(raise index.max_file_bytes in .graphlume.yml to include them)"
+	}
+	where := commonDir(data)
+	if where == "" {
+		return "(most are data files such as SQL or CSV exports, not code: list their folders under index.exclude in .graphlume.yml to stop reading them)"
+	}
+	return fmt.Sprintf("(most are data files such as SQL or CSV exports, not code: add %q to index.exclude in .graphlume.yml to stop reading them)", where+"/**")
+}
+
+// commonDir is the deepest folder every path is in, or "" for the root.
+func commonDir(paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	dir := path.Dir(paths[0])
+	for _, p := range paths[1:] {
+		for dir != "." && dir != "/" && !strings.HasPrefix(p, dir+"/") {
+			dir = path.Dir(dir)
+		}
+	}
+	if dir == "." || dir == "/" {
+		return ""
+	}
+	return dir
 }

@@ -88,7 +88,32 @@ func renderCompilerIndexers(out io.Writer, mode config.AccuracyMode, o pipeline.
 		}
 	}
 	printedSkip := map[string]bool{}
+	// Several projects that one indexer read without error are one block, with
+	// totals, rather than the same two lines once per project.
+	type okGroup struct {
+		steps []pipeline.CompilerIndexStep
+	}
+	okGroups := map[string]*okGroup{}
 	for _, s := range o.Steps {
+		if s.Skipped == "" && s.Err == nil {
+			k := s.Indexer + "\x00" + s.Language
+			if okGroups[k] == nil {
+				okGroups[k] = &okGroup{}
+			}
+			okGroups[k].steps = append(okGroups[k].steps, s)
+		}
+	}
+	printedOK := map[string]bool{}
+	for _, s := range o.Steps {
+		if g := okGroups[s.Indexer+"\x00"+s.Language]; s.Skipped == "" && s.Err == nil && g != nil && len(g.steps) > 1 {
+			k := s.Indexer + "\x00" + s.Language
+			if printedOK[k] {
+				continue
+			}
+			printedOK[k] = true
+			renderCompilerGroup(out, g.steps)
+			continue
+		}
 		label := fmt.Sprintf("%s at %s", s.Indexer, dirLabel(s.Dir))
 		if s.Version != "" {
 			label = fmt.Sprintf("%s %s at %s", s.Indexer, s.Version, dirLabel(s.Dir))
@@ -221,4 +246,58 @@ func renderSuggestedIndexers(out io.Writer, quiet bool, sugg []indexer.Suggestio
 		fmt.Fprintf(out, "  %-12s %s: %d files with definitions, no %s installed. It would add %s. To get it: %s\n",
 			"Suggested:", s.Language, s.Files, s.Indexer, s.Adds, s.Command)
 	}
+}
+
+// renderCompilerGroup prints the projects one compiler indexer read without
+// error as one block: which projects, then the totals.
+func renderCompilerGroup(out io.Writer, steps []pipeline.CompilerIndexStep) {
+	first := steps[0]
+	name := first.Indexer
+	if first.Version != "" {
+		name += " " + first.Version
+	}
+	dirs := make([]string, 0, len(steps))
+	var files int64
+	var proven, raised, added int
+	var took time.Duration
+	for _, s := range steps {
+		dirs = append(dirs, dirLabel(s.Dir))
+		files += s.Import.Ingest.DocumentsMatched
+		proven += s.Import.Promote.Promoted
+		raised += s.Import.Edges.Upgraded
+		added += s.Import.Edges.Inserted
+		took += s.ImportTime
+	}
+	where := strings.Join(dirs, ", ")
+	if len(dirs) > 4 {
+		where = strings.Join(dirs[:4], ", ") + fmt.Sprintf(" and %d more", len(dirs)-4)
+	}
+	fmt.Fprintf(out, "  %-12s %s (%s): read %d projects (%s); imported in %s\n", "Compiler:",
+		name, first.Language, len(steps), where, dur(took))
+	fmt.Fprintf(out, "               %d files covered, %d calls proven, %d edges raised to exact, %d new\n",
+		files, proven, raised, added)
+}
+
+// withoutUnindexable drops the suggestion for a language whose every project
+// the plan found cannot be indexed by installing anything: four Android
+// Gradle projects were told to switch to the container runner, which cannot
+// index Android either. The step's own line already says why.
+func withoutUnindexable(sugg []indexer.Suggestion, steps []pipeline.CompilerIndexStep) []indexer.Suggestion {
+	android := map[string]bool{}
+	other := map[string]bool{}
+	for _, s := range steps {
+		if strings.HasPrefix(s.Skipped, "Android") {
+			android[s.Language] = true
+		} else {
+			other[s.Language] = true
+		}
+	}
+	out := sugg[:0]
+	for _, s := range sugg {
+		if l := string(s.Language); android[l] && !other[l] {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
 }

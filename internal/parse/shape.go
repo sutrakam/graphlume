@@ -15,7 +15,7 @@ import (
 // that the source wrote `errors.New(...)`, and a resolver that is not told
 // binds the call to the package's own `New`, because the name matches and
 // nothing says otherwise. Hand-checked on eight public projects
-// (docs/verification/2026-11-12) that was the largest source of wrong
+// (the 12 November 2026 measurement run) that was the largest source of wrong
 // high-confidence edges in every language measured: about 170 standard-library
 // calls bound to gin's own functions, 1,025 Java local variables bound to a
 // helper method of the same name, 193 Rust delegations bound to themselves.

@@ -55,13 +55,28 @@ func TestInitCreatesIndex(t *testing.T) {
 	}
 }
 
-func TestInitRefusesToClobber(t *testing.T) {
+// TestInitNeverClobbers: a second init keeps the index and says it is already
+// set up (people run it again to check their setup); only --force recreates it.
+func TestInitNeverClobbers(t *testing.T) {
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run(t, root, "init"); err == nil {
-		t.Fatal("second init should refuse without --force")
+	db := filepath.Join(root, IndexDir, IndexFile)
+	before, err := os.Stat(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, root, "init")
+	if err != nil {
+		t.Fatalf("a second init must succeed: %v", err)
+	}
+	if !strings.Contains(out, "already set up") {
+		t.Errorf("a second init must say the project is already set up:\n%s", out)
+	}
+	after, err := os.Stat(db)
+	if err != nil || !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
+		t.Error("a second init without --force replaced the index")
 	}
 	if _, err := run(t, root, "init", "--force"); err != nil {
 		t.Fatalf("init --force should succeed: %v", err)

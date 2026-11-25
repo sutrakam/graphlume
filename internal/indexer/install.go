@@ -54,6 +54,8 @@ func (i Install) Where() string {
 		return "GraphLume's own bin directory, digest checked first"
 	case ChannelGoInstall:
 		return "Go's install directory, checked by the Go checksum database"
+	case ChannelDocker:
+		return "Docker's local images, pulled by digest"
 	}
 	return "this machine"
 }
@@ -101,7 +103,12 @@ func Provision(ctx context.Context, plan Plan, installs []Install, opts Options)
 		Timeout:    plan.Timeout,
 		AssumeYes:  opts.AssumeYes,
 		RunnerKind: plan.Runner,
+		Containers: plan.Containers,
 	}
+	if v, ok := installedGo(plan.Toolchain); ok {
+		prov.InstalledGo = v.String()
+	}
+	prov.Log = opts.log()
 	var done []Installed
 	var failed []ProvisionFailure
 	for _, in := range installs {

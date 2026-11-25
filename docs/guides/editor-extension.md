@@ -75,7 +75,7 @@ covers commits only. Uncommitted changes are never in the index.
 
 Each row shows the confidence tier the tool reported: `exact`, `high`,
 `medium` or `low`. The tiers are explained in
-[accuracy and provenance](../reference/accuracy-and-benchmarks.md).
+[accuracy and provenance](../accuracy.md).
 
 The first group in the view holds what GraphLume said about its own answer:
 the truncation reason, how many results it left out, every note, its verdict

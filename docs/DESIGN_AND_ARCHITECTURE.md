@@ -224,5 +224,5 @@ Every pull request and commit must pass automated verification:
 3. **Race Detection**: `go test -race ./...` on core concurrency paths.
 4. **Zero-Warning Static Analysis**: `golangci-lint` enforces strict style, complexity, and deadcode rules.
 5. **Protocol Parity**: `TestRESTAndMCPReturnTheSameAnswer` asserts that the REST endpoint and an MCP client receive the same text for the same call.
-6. **Scale**: `go test ./tests/scale/` asserts bounded answers, bounded memory and linear time at 5,000 symbols on every push, and at 250,000 nightly.
+6. **Scale**: `go test ./tests/scale/` asserts bounded answers, bounded memory and linear time at 5,000 symbols in every CI run, and at 250,000 on demand.
 7. **Contrast**: `TestThemesMeetContrast` holds both portal themes to WCAG AA.

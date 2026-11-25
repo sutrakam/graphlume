@@ -1,4 +1,4 @@
-// Package architecture enforces CLAUDE.md §1 as a test rather than an audit.
+// Package architecture enforces the layering rules as tests rather than an audit.
 //
 // These rules had been checked by hand twice and re-litigated both times,
 // which is the argument for the file existing: a standard nothing executes
@@ -42,10 +42,10 @@ func TestDomainCoreIsPure(t *testing.T) {
 	allowed := map[string]bool{"fmt": true, "strings": true, "time": true, "errors": true}
 	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/pkg/model") {
 		if strings.Contains(imp, "github.com/satyendrakumarsingh/graphlume/internal") {
-			t.Errorf("CLAUDE.md §1: pkg/model imports %q — the domain core must not depend on any adapter", imp)
+			t.Errorf("layering rule: pkg/model imports %q — the domain core must not depend on any adapter", imp)
 		}
 		if !allowed[imp] && strings.Contains(imp, ".") {
-			t.Errorf("CLAUDE.md §1: pkg/model imports the third-party package %q", imp)
+			t.Errorf("layering rule: pkg/model imports the third-party package %q", imp)
 		}
 	}
 }
@@ -72,7 +72,7 @@ func TestRepositoryAdapterDoesNotDependUpward(t *testing.T) {
 			continue
 		}
 		if !permitted[imp] {
-			t.Errorf("CLAUDE.md §1: internal/registry imports %q, which sits above it. "+
+			t.Errorf("layering rule: internal/registry imports %q, which sits above it. "+
 				"An adapter may depend on the domain, never on a higher layer — inject a "+
 				"port instead (see registry.ImportMatcher).", imp)
 		}
@@ -104,7 +104,7 @@ func TestSQLDriverIsConfinedToTheStore(t *testing.T) {
 	} {
 		for _, imp := range imports(t, pkg) {
 			if strings.Contains(imp, "sqlite") || strings.Contains(imp, "database/sql") {
-				t.Errorf("CLAUDE.md §1: %s imports %q — analysis and reporting packages "+
+				t.Errorf("layering rule: %s imports %q — analysis and reporting packages "+
 					"must not know about the database at all", pkg, imp)
 			}
 		}
@@ -123,12 +123,12 @@ func TestNoPackageLevelMutableStateInTheEngines(t *testing.T) {
 	out, err := exec.Command("grep", "-rn", "--include=*.go",
 		"^var defaultCatalogueCache", "../../internal/").Output()
 	if err == nil && len(out) > 0 {
-		t.Errorf("CLAUDE.md §4.2: a process-wide cache is back:\n%s\n"+
+		t.Errorf("no process-wide caches: a process-wide cache is back:\n%s\n"+
 			"State belongs to a struct, injected by its owner — see context.Assembler.", out)
 	}
 }
 
-// TestCLIOpensTheIndexThroughOneDoor enforces CLAUDE.md §3 (SRP/DRY) for the
+// TestCLIOpensTheIndexThroughOneDoor enforces the single-door rule for the
 // one invariant that has already broken silently: schema currency.
 //
 // Calling store.Migrate only from `graphlume init` would leave every other command
@@ -153,6 +153,7 @@ func TestCLIOpensTheIndexThroughOneDoor(t *testing.T) {
 		"commands.go": "init creates the database and migrates it explicitly",
 		"init.go":     "init creates the database and migrates it explicitly",
 		"setup.go":    "setup creates the database and migrates it explicitly",
+		"bundle.go":   "probes a throwaway in-memory database for the SQLite version and FTS5; never opens the index",
 	}
 
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
@@ -167,7 +168,7 @@ func TestCLIOpensTheIndexThroughOneDoor(t *testing.T) {
 		if _, ok := exempt[file]; ok {
 			continue
 		}
-		t.Errorf("CLAUDE.md §3: %s calls store.Open directly — use openWritable or "+
+		t.Errorf("single-door rule: %s calls store.Open directly — use openWritable or "+
 			"openReadOnly (internal/cli/opendb.go) so the schema version is asserted", line)
 	}
 }

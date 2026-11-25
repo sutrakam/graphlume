@@ -10,7 +10,7 @@ import "context"
 // The first is dependency direction. internal/acquire/git is an acquisition
 // adapter that pulls go-git into everything it touches; a capability that named
 // its types in its own signatures would drag a git implementation into the
-// dependency graph of every consumer and every test double. CLAUDE.md §1 puts
+// dependency graph of every consumer and every test double. docs/development.md §1 puts
 // the interface at the consumer, and this is the consumer.
 //
 // The second is the one that would actually cause a bug. Paths here must already

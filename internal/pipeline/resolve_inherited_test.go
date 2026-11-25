@@ -309,7 +309,7 @@ func TestResolveIsDeterministicWithInheritedDispatch(t *testing.T) {
 
 // --- assertions over the registry's own reads ------------------------------
 //
-// The registry deliberately exposes no *sql.DB (CLAUDE.md §1/§2), so these go
+// The registry deliberately exposes no *sql.DB (by the layering rules), so these go
 // through its read queries rather than reaching past them.
 
 func symbolByID(t *testing.T, reg *registry.Registry, runID, id int64) model.Symbol {

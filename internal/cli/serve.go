@@ -135,6 +135,11 @@ someone other than you.`,
 				}
 				serverOpts.Profile = p
 			}
+			// The profile this server runs with: --profile wins over mcp.profile.
+			profile := cfg.MCPProfile
+			if serverOpts.Profile != "" {
+				profile = serverOpts.Profile
+			}
 			open := openAgentServer
 			// A client that launched this over a pipe cannot show the user an
 			// exit message, so on a project with no index it gets a running
@@ -177,13 +182,13 @@ someone other than you.`,
 			if listTools {
 				if g.JSON {
 					return emitJSON(cmd.OutOrStdout(), map[string]any{
-						"profile": string(cfg.MCPProfile),
+						"profile": string(profile),
 						"tools":   srv.Tools(),
 						"version": devmcp.Version,
 					})
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "MCP profile %q exposes %d tool(s):\n",
-					cfg.MCPProfile, len(srv.Tools()))
+					profile, len(srv.Tools()))
 				for _, t := range srv.Tools() {
 					fmt.Fprintf(cmd.OutOrStdout(), "  %s\n", t)
 				}
@@ -215,7 +220,7 @@ someone other than you.`,
 				}
 				g.Log().Info("serving MCP over HTTP",
 					"project", cfg.ProjectName,
-					"profile", string(cfg.MCPProfile),
+					"profile", string(profile),
 					"tools", len(srv.Tools()))
 				// The REST API rides on the same listener. It calls the tools
 				// through an in-process client, so it is the MCP surface in a
@@ -228,7 +233,7 @@ someone other than you.`,
 				api := restapi.Handler(inv, restapi.Info{
 					Project: cfg.ProjectName,
 					Version: Version,
-					Profile: string(cfg.MCPProfile),
+					Profile: string(profile),
 				})
 				return serveHTTP(ctx, srv.SDK(), api, httpServeOptions{
 					Addr:         httpAddr,
@@ -242,7 +247,7 @@ someone other than you.`,
 			// write to it corrupts the protocol stream.
 			g.Log().Info("serving MCP on stdio",
 				"project", cfg.ProjectName,
-				"profile", string(cfg.MCPProfile),
+				"profile", string(profile),
 				"tools", len(srv.Tools()))
 
 			// IOTransport rather than StdioTransport, so the client's stream

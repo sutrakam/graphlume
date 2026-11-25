@@ -13,11 +13,25 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
-func TestLiveClangdIntegration(t *testing.T) {
-	clangdPath, err := exec.LookPath("clangd")
+// liveServer returns the path of a language server that is on PATH and
+// actually runs. A rustup proxy for a component that is not installed is on
+// PATH but exits with an error, so presence alone is not enough.
+func liveServer(t *testing.T, name string) string {
+	t.Helper()
+	path, err := exec.LookPath(name)
 	if err != nil {
-		t.Skip("clangd not found on PATH, skipping live LSP test")
+		t.Skipf("%s not found on PATH, skipping live LSP test", name)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, path, "--version").CombinedOutput(); err != nil { //nolint:gosec // G204: a language server found on PATH, run with a fixed flag
+		t.Skipf("%s is on PATH but does not run (%v: %s), skipping live LSP test", name, err, out)
+	}
+	return path
+}
+
+func TestLiveClangdIntegration(t *testing.T) {
+	clangdPath := liveServer(t, "clangd")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -196,10 +210,7 @@ int main() {
 }
 
 func TestLiveRustAnalyzerIntegration(t *testing.T) {
-	raPath, err := exec.LookPath("rust-analyzer")
-	if err != nil {
-		t.Skip("rust-analyzer not found on PATH, skipping live LSP test")
-	}
+	raPath := liveServer(t, "rust-analyzer")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

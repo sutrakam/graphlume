@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -42,6 +43,14 @@ const (
 	// SetupFetch fetches module dependencies over the network without running
 	// repository code (`go mod download`). Default yes.
 	SetupFetch SetupKind = "fetch"
+	// SetupContainer runs one language's indexer in a container from now on
+	// (accuracy.indexers.containers in the user config) and pulls its pinned
+	// image. The build it runs stays inside the container. Default yes.
+	SetupContainer SetupKind = "container"
+	// SetupBuildConsent records the user's yes to running this repository's
+	// own build for a language's indexer (accuracy.indexers.repo_builds) and
+	// installs the indexer. Asked once per repository; default no.
+	SetupBuildConsent SetupKind = "build-consent"
 )
 
 // SetupItem is one yes/no offer.
@@ -88,6 +97,11 @@ type SetupItem struct {
 	// commands run (Homebrew's keg-only rustup), so that a command finds what
 	// the one before it installed and the resolve that follows finds the tool.
 	PathAdd string
+
+	// Env is added to the environment of Commands. A go command that may
+	// download the Go a go.mod asks for is given GOTOOLCHAIN here, after the
+	// offer has named that download.
+	Env []string
 
 	// CopyFrom and CopyTo move a compilation database a build tree wrote into
 	// the project directory, where detection looks for it.
@@ -179,6 +193,94 @@ var toolchainOffers = map[Tool]toolchainOffer{
 		name: "Go (go)", brew: []string{"brew", "install", "go"},
 		url: "https://go.dev/dl/", size: "about 60 MB download, about 250 MB installed",
 	},
+}
+
+// javaItem is the offer that gets Java a compiler indexer, best route first:
+// natively when a JDK and the project's build tool are here (found off PATH
+// too), since scip-java's release runs on them; otherwise in a container when
+// a Docker daemon answers; otherwise what to install.
+func javaItem(plan Plan, s Step, env SetupEnv) SetupItem {
+	if !s.NeedsBuildConsent {
+		return javaContainerItem(plan, env, s.MissingTools)
+	}
+	pin := s.Pin
+	tool := "Maven"
+	if b := javaBuildTool(s.Project); b == "gradle" {
+		tool = "Gradle"
+	}
+	in := Install{Indexer: pin.Indexer, Language: LangJava, Ref: pin.Ref(), Source: pin.Source(), Pin: pin}
+	where := "your JDK"
+	if st, ok := plan.Toolchain.Tools[ToolJava]; ok && st.Path != "" {
+		where = "the JDK at " + filepath.Dir(filepath.Dir(st.Path))
+	}
+	return SetupItem{
+		Key:      "build:java:" + s.Project.Dir,
+		Kind:     SetupBuildConsent,
+		Language: LanguageLabel(LangJava),
+		Question: fmt.Sprintf("Index Java by running this repository's %s build with scip-java?", tool),
+		Missing:  "your yes to run this repository's " + tool + " build: scip-java indexes Java by compiling it",
+		Download: "scip-java " + pin.Version + " (pinned release, SHA-256 checked) into GraphLume's own bin directory",
+		Source:   pin.Source(),
+		Size:     "about 85 MB, once",
+		Manual:   "graphlume resolve --allow-repo-build",
+		Install:  &in,
+		Dir:      plan.RepoRoot,
+		Notes: []string{
+			"It runs the build as building the project would: its plugins and build scripts run on this machine. Say yes only for code you trust.",
+			"It runs on " + where + "; no container and no new JDK.",
+			"Asked once for this repository: the answer is kept in your user config (accuracy.indexers.repo_builds).",
+		},
+		DefaultYes: false,
+	}
+}
+
+// javaContainerItem is the way Java gets a compiler indexer: scip-java is
+// installed only as a container image, and run natively it would execute the
+// repository's Maven or Gradle build on this machine. With a Docker daemon
+// answering, it offers to run Java alone in a container; without one it says
+// what to start or install. Every other language keeps its own runner.
+func javaContainerItem(plan Plan, env SetupEnv, missing []Tool) SetupItem {
+	pin, _ := PinFor(LangJava)
+	it := SetupItem{
+		Key:      "container:java",
+		Kind:     SetupContainer,
+		Language: LanguageLabel(LangJava),
+		Missing:  "scip-java, the Java compiler indexer, which GraphLume runs only in a container",
+		Download: pin.Image + " (pinned by digest)",
+		Source:   "the image's registry, pulled by Docker and checked against the pinned digest",
+		Size:     "about 1.8 GB download, once",
+		Manual:   "add java to accuracy.indexers.containers in your user config, then run graphlume indexers install",
+		Notes: []string{
+			"Only Java runs in the container; every other language keeps running as it does now.",
+			"Maven or Gradle runs inside the container, so no JDK, Maven or Gradle is needed here.",
+		},
+		DefaultYes: true,
+	}
+	if plan.Toolchain.Has(ToolDocker) {
+		in := Install{Indexer: pin.Indexer, Language: LangJava, Ref: pin.Image + "@" + pin.ImageDigest, Source: it.Source, Pin: pin}
+		it.Install = &in
+		it.Question = "Index Java in a container from now on?"
+		return it
+	}
+	// No question: nothing GraphLume can do here would work yet. Natively
+	// scip-java needs a JDK and the build tool; say which are missing.
+	names := make([]string, 0, len(missing))
+	for _, t := range missing {
+		names = append(names, toolLabel(t))
+	}
+	it.Missing = "a JDK and the project's build tool, or Docker"
+	if len(names) > 0 {
+		it.Missing = strings.Join(names, " and ") + " (not found on PATH or where they are usually installed), or Docker"
+	}
+	it.Notes = []string{
+		"Install them (a JDK from https://adoptium.net, Maven from https://maven.apache.org) and run graphlume init --all again: scip-java then runs on them, with no container.",
+	}
+	if env.has("docker") {
+		it.Notes = append(it.Notes, "Or start Docker Desktop (or the docker service): Java is then offered in a container, which needs no JDK here.")
+	} else {
+		it.Notes = append(it.Notes, "Or install Docker (https://docs.docker.com/get-docker/): Java is then offered in a container, which needs no JDK here.")
+	}
+	return it
 }
 
 // indexerSize is the approximate installed size of a pinned indexer.
@@ -301,6 +403,9 @@ func SetupItems(plan Plan, env SetupEnv) []SetupItem {
 	var items []SetupItem
 	seen := map[string]bool{}
 	add := func(it SetupItem) {
+		if it.Install != nil && it.Install.Indexer == SCIPGo {
+			it = withGoToolchainNote(it, plan.Toolchain)
+		}
 		if !seen[it.Key] {
 			seen[it.Key] = true
 			items = append(items, it)
@@ -323,7 +428,9 @@ func SetupItems(plan Plan, env SetupEnv) []SetupItem {
 	}
 	if len(goModDirs) > 0 {
 		if env.has("go") {
-			add(goModDownloadItem(plan.RepoRoot, goModDirs))
+			for _, it := range goModDownloadItems(plan.RepoRoot, goModDirs, plan.Toolchain, os.Getenv("GOTOOLCHAIN")) {
+				add(it)
+			}
 		} else {
 			if it, ok := toolchainItem(ToolGo, LangGo, env); ok {
 				add(it)
@@ -338,21 +445,10 @@ func SetupItems(plan Plan, env SetupEnv) []SetupItem {
 		if s.Project.Language == LangGo {
 			continue
 		}
-		if s.Project.Language == LangJava && env.has("docker") && plan.Runner != RunnerDocker {
-			add(SetupItem{
-				Key:      "indexer:scip-java:docker",
-				Kind:     SetupUserIndexer,
-				Language: LanguageLabel(LangJava),
-				Question: "Index Java in a container (repo build runs isolated)?",
-				Missing:  "accuracy.indexers.runner is native; container runner isolates the build",
-				Download: "sourcegraph/scip-java pinned image",
-				Manual:   "graphlume config set accuracy.indexers.runner docker",
-				Notes: []string{
-					"scip-java runs in a container with the repository mounted read-only",
-					"requires no host JDK, Maven or Gradle",
-				},
-				DefaultYes: false,
-			})
+		if s.Project.Language == LangJava && s.Blocked && plan.RunnerFor(LangJava) != RunnerDocker &&
+			!strings.HasPrefix(s.Reason, "Android") {
+			add(javaItem(plan, s, env))
+			continue
 		}
 		lang := s.Project.Language
 		switch {
@@ -671,6 +767,63 @@ func hasGoModDependencies(modFile string) bool {
 	return bytes.Contains(raw, []byte("require"))
 }
 
+// goModDownloadItems offers `go mod download` so go/types reads real
+// dependencies. A module whose go.mod asks for a newer Go than the installed one
+// cannot be fetched with the installed Go: `go mod download` there either
+// downloads that Go, unannounced, or (GOTOOLCHAIN=local) fails. Those modules
+// get their own offer that names the Go it downloads, and runs with GOTOOLCHAIN
+// set to it; the rest get the plain offer. A user who set GOTOOLCHAIN=local has
+// refused such downloads, and is told what to install instead.
+func goModDownloadItems(repoRoot string, projectDirs []string, tc Toolchain, gotoolchain string) []SetupItem {
+	installed, known := installedGo(tc)
+	var plain, newer []string
+	var want goVersion
+	for _, pd := range projectDirs {
+		v, ok := goModRelease(filepath.Join(repoRoot, filepath.FromSlash(pd)))
+		if known && ok && v.newer(installed) {
+			newer = append(newer, pd)
+			if v.newer(want) {
+				want = v
+			}
+			continue
+		}
+		plain = append(plain, pd)
+	}
+	var out []SetupItem
+	if len(plain) > 0 {
+		out = append(out, goModDownloadItem(repoRoot, plain))
+	}
+	if len(newer) == 0 {
+		return out
+	}
+	it := goModDownloadItem(repoRoot, newer)
+	it.Key = "fetch:go-mod-download:" + want.toolchain()
+	modules := "this module's go.mod asks"
+	if len(newer) > 1 {
+		modules = fmt.Sprintf("these %d modules' go.mod files ask", len(newer))
+	}
+	it.Missing = fmt.Sprintf("Go %s: %s for it, and your Go is %s", want.String()[2:], modules, installed.String())
+	it.Download = fmt.Sprintf("Go %s (an official Go release, checksum-verified, about 70 MB), then the dependencies in go.mod", want.String()[2:])
+	it.Size = "about 70 MB, plus the declared modules"
+	it.Notes = []string{
+		fmt.Sprintf("The go command keeps that Go in its module cache; your installed %s is not changed.", installed.String()),
+		fmt.Sprintf("To use your own instead, install Go %s (https://go.dev/dl/) and run graphlume init --all again.", want.String()[2:]),
+	}
+	it.Manual = "GOTOOLCHAIN=" + want.toolchain() + " go mod download"
+	if strings.TrimSpace(gotoolchain) == "local" {
+		// The user refused toolchain downloads: no question, only the advice.
+		it.Question = ""
+		it.Notes = []string{fmt.Sprintf("GOTOOLCHAIN=local is set, so the go command will not download Go %s. Install it (https://go.dev/dl/), or unset GOTOOLCHAIN, and run graphlume init --all again.", want.String()[2:])}
+		return append(out, it)
+	}
+	it.Question = fmt.Sprintf("Let the go command download Go %s and fetch the dependencies?", want.String()[2:])
+	if len(newer) > 1 {
+		it.Question = fmt.Sprintf("Let the go command download Go %s and fetch the dependencies of %d modules?", want.String()[2:], len(newer))
+	}
+	it.Env = []string{"GOTOOLCHAIN=" + want.toolchain()}
+	return append(out, it)
+}
+
 func goModDownloadItem(repoRoot string, projectDirs []string) SetupItem {
 	var dirs []string
 	for _, pd := range projectDirs {
@@ -704,4 +857,34 @@ func goModDownloadItem(repoRoot string, projectDirs []string) SetupItem {
 		Notes:      []string{"Fetches module dependencies without running repository code, so go/types can check packages with full fidelity instead of stubbed imports."},
 		DefaultYes: true,
 	}
+}
+
+// withGoToolchainNote says, in the offer itself, when installing scip-go makes
+// the go command download a newer Go first: the pinned build is made with the
+// release GraphLume was built with, and an older installed Go fetches it.
+func withGoToolchainNote(it SetupItem, tc Toolchain) SetupItem {
+	self, ok := parseGoVersion(runtime.Version())
+	if !ok {
+		return it
+	}
+	installed, ok := installedGo(tc)
+	if !ok || !self.newer(installed) {
+		return it
+	}
+	it.Download += ", built with " + self.String() + ": your " + installed.String() +
+		" first downloads " + self.String() + " (an official Go release, checksum-verified, about 70 MB)"
+	return it
+}
+
+// toolLabel is a tool as people name it.
+func toolLabel(t Tool) string {
+	switch t {
+	case ToolJava:
+		return "a JDK (java)"
+	case ToolMaven:
+		return "Maven (mvn)"
+	case ToolGradle:
+		return "Gradle"
+	}
+	return string(t)
 }

@@ -2,6 +2,7 @@ package indexer
 
 import (
 	"context"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -90,6 +91,11 @@ type ToolStatus struct {
 	// ProbeErr explains a version probe that did not work. It is diagnostic
 	// only: a tool whose banner could not be parsed is still present.
 	ProbeErr string
+
+	// OffPath is true for a JDK, Maven or Gradle found where it is usually
+	// installed rather than on PATH (jvmtools.go); a run is given its
+	// directory.
+	OffPath bool
 }
 
 // Toolchain is the result of probing.
@@ -169,8 +175,15 @@ func probeOne(ctx context.Context, r Runner, audit AuditSink, t Tool) ToolStatus
 	st := ToolStatus{Tool: t}
 	pathTo, err := r.LookPath(string(t))
 	if err != nil {
-		st.ProbeErr = "not found on PATH"
-		return st
+		off := ""
+		if searchesOffPath(r) {
+			off = findOffPath(t)
+		}
+		if off == "" {
+			st.ProbeErr = "not found on PATH"
+			return st
+		}
+		pathTo, st.OffPath = off, true
 	}
 	st.Path = pathTo
 	st.Present = true
@@ -181,6 +194,20 @@ func probeOne(ctx context.Context, r Runner, audit AuditSink, t Tool) ToolStatus
 	}
 
 	cmd := Command{Path: pathTo, Args: p.args, Timeout: probeTimeout, Env: nil}
+	if t == ToolGo {
+		// Asked from inside a project whose go.mod wants a newer Go, `go
+		// version` switches toolchains: it downloads one, or fails, and the
+		// installed release reads as unknown. Ask about the installed Go only.
+		cmd.Env = envWith(os.Environ(), "GOTOOLCHAIN=local")
+		cmd.Dir = os.TempDir()
+	}
+	if t == ToolCargo {
+		// cargo is usually a rustup proxy, which reads a rust-toolchain file
+		// in the working directory and installs the toolchain it names. Ask
+		// about the installed one, and never install.
+		cmd.Env = envWith(os.Environ(), "RUSTUP_AUTO_INSTALL=0")
+		cmd.Dir = os.TempDir()
+	}
 	res, runErr := r.Run(ctx, cmd)
 	recordErr(audit, ActionProbe, AuditRecord{Tool: t, Result: res}, runErr)
 	if runErr != nil {
@@ -313,7 +340,7 @@ func RequiredTools(p Project, runner string) []Tool {
 
 // toolsFor collects every tool a set of projects could need, so that Probe runs
 // once per tool rather than once per project.
-func toolsFor(projects []Project, runner string) []Tool {
+func toolsFor(projects []Project, runnerFor func(Language) string) []Tool {
 	seen := map[Tool]bool{}
 	var out []Tool
 	add := func(t Tool) {
@@ -323,8 +350,14 @@ func toolsFor(projects []Project, runner string) []Tool {
 		}
 	}
 	for _, p := range projects {
-		for _, t := range RequiredTools(p, runner) {
+		for _, t := range RequiredTools(p, runnerFor(p.Language)) {
 			add(t)
+		}
+		if p.Language == LangJava {
+			// Whether a Docker daemon answers decides whether Java can be
+			// offered in a container (guide.go), so it is asked even when
+			// Java would run natively.
+			add(ToolDocker)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })

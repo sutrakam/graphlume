@@ -157,3 +157,59 @@ func mapValue(m *yaml.Node, key string) *yaml.Node {
 	}
 	return nil
 }
+
+// containersPath is accuracy.indexers.containers in the user config.
+var containersPath = []string{"accuracy", "indexers", "containers"}
+
+// AddContainerLanguage adds lang to accuracy.indexers.containers in the user
+// config at path, so its indexer runs in a container from now on.
+func AddContainerLanguage(path, lang string) error {
+	doc, err := readUserDoc(path)
+	if err != nil {
+		return err
+	}
+	seq := ensureSeq(doc, containersPath)
+	for _, n := range seq.Content {
+		if n.Value == lang {
+			return nil
+		}
+	}
+	seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: lang})
+	return writeUserDoc(path, doc)
+}
+
+// AllowRepoBuild records in the user config at path that the user agreed to
+// run the build of the repository at root for lang's indexer.
+func AllowRepoBuild(path, root, lang string) error {
+	if uc, err := readUserConfigFile(path); err == nil {
+		cfg := Config{RepoRoot: root, IndexerRepoBuilds: uc.Accuracy.Indexers.RepoBuilds}
+		if cfg.RepoBuildAllowed(lang) {
+			return nil
+		}
+	}
+	doc, err := readUserDoc(path)
+	if err != nil {
+		return err
+	}
+	seq := ensureSeq(doc, []string{"accuracy", "indexers", "repo_builds"})
+	entry := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "path"},
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: root},
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "languages"},
+		{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle, Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: lang},
+		}},
+	}}
+	seq.Content = append(seq.Content, entry)
+	return writeUserDoc(path, doc)
+}
+
+// readUserConfigFile parses the user config at path.
+func readUserConfigFile(path string) (UserConfig, error) {
+	var uc UserConfig
+	b, err := os.ReadFile(path) //nolint:gosec // G304: the user's own config file
+	if err != nil {
+		return uc, err
+	}
+	return uc, yaml.Unmarshal(b, &uc)
+}

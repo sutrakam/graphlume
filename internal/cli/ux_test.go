@@ -59,12 +59,17 @@ func TestPrintInstallSummary(t *testing.T) {
 		{Client: "Cursor", Action: "updated"},
 		{Client: "VS Code", Action: "unchanged"},
 		{Client: "Windsurf", Action: "created"},
+		{Client: "Claude Code (this project)", Action: "created"},
 	}
 
 	printInstallSummary(&buf, results)
 	out := buf.String()
-	if !strings.Contains(out, "Configured 4 coding agent integrations") {
-		t.Errorf("expected count 4, got:\n%s", out)
+	// Two files for Claude Code are one agent, not two.
+	if !strings.Contains(out, "Registered GraphLume with 4 coding agents in 5 config files") {
+		t.Errorf("expected 4 agents in 5 files, got:\n%s", out)
+	}
+	if strings.Count(out, "Claude Code") != 1 {
+		t.Errorf("an agent is named twice:\n%s", out)
 	}
 	if !strings.Contains(out, "Claude Code") {
 		t.Errorf("expected sample client names, got:\n%s", out)

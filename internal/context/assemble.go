@@ -34,7 +34,7 @@ var ErrEmptyTask = errors.New("context: task must not be empty")
 // that disagree; nothing here can detect that, so the caller owns it.
 // Assembler owns the catalogue cache.
 //
-// It exists because CLAUDE.md §4.2 forbids package-level mutable state, and the
+// It exists because docs/development.md §4.2 forbids package-level mutable state, and the
 // cache would otherwise be exactly that: a process-wide var, shared by every caller,
 // invisible in every signature. The rule is right here for a concrete reason —
 // a global cache is shared by tests that never asked for it, cannot be sized or

@@ -118,7 +118,7 @@ type Server struct {
 	// lifetime. This is the one place the cache genuinely pays: an agent asks
 	// several questions of one index in a session, and rebuilding the catalogue
 	// per request cost 1.34s at 94,000 symbols. It is a field rather than a
-	// package-level var because CLAUDE.md §4.2 forbids the latter, and because
+	// package-level var because docs/development.md §4.2 forbids the latter, and because
 	// "which index is this cache serving?" should be answerable from the type.
 	assembler *devctx.Assembler
 
@@ -148,7 +148,7 @@ type Server struct {
 	//
 	// Bounded to the current run plus the one before it (runMetaOrder tracks
 	// insertion order): this is an insert-only map on a long-lived server, and
-	// CLAUDE.md §4.4 requires bounded buffers. Two entries are enough — a
+	// docs/development.md §4.4 requires bounded buffers. Two entries are enough — a
 	// response only ever needs the run current at the moment it was built —
 	// and keeping one extra tolerates a reindex racing an in-flight request.
 	runMetaMu    sync.RWMutex
@@ -380,7 +380,7 @@ func fullOnlyTools() []string {
 		"hotspots",
 		"communities",
 		"graph",
-		// The folder view the Studio screens read; see folders.go.
+		// The folder view the web portal reads; see folders.go.
 		"structure",
 		// Full-only on purpose: a tool that reports what a session cost must
 		// not add its own definition to every session that never asks. See
@@ -559,7 +559,7 @@ func (s *Server) currentRun(ctx context.Context) (int64, string, error) {
 // registry read.
 //
 // Bounded to the current run plus the previous one: a long-lived server
-// across many reindexes must not grow this map without bound (CLAUDE.md
+// across many reindexes must not grow this map without bound (docs/development.md
 // §4.4), and nothing past the current run is ever looked up again.
 func (s *Server) rememberRunMeta(runID int64, gitRevision string, startedUnix, finishedUnix int64, exactShare float64) {
 	s.runMetaMu.Lock()

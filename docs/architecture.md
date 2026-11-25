@@ -87,10 +87,10 @@ imports would become a dependency of every consumer of `model.Edge`,
 **`internal/registry` is the Repository adapter, not domain core.** It owns SQL
 and imports `database/sql` by design; what it must never do is leak that
 outward. It returns `pkg/model` types, never a `*sql.Rows`, a driver value or a
-query string. `CLAUDE.md` §1 and §2 are the authoritative statement of this, and
-The registry is an adapter, not part of the domain: it is built on SQLite and
-implements the Repository Pattern, so it cannot also have zero dependencies
-on SQLite.
+query string. [Engineering rules](development.md#engineering-rules) §1 and §2
+are the authoritative statement of this. The registry is an adapter, not part of
+the domain: it is built on SQLite and implements the Repository Pattern, so it
+cannot also have zero dependencies on SQLite.
 
 The arrow only points one way. An adapter may depend on the domain; the domain
 and the layers above an adapter must not depend back on it. When the registry

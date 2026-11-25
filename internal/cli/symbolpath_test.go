@@ -37,18 +37,3 @@ func TestTestsAndOwnersAcceptPath(t *testing.T) {
 		t.Fatalf("owners --path: %v\n%s", err, out)
 	}
 }
-
-func TestQualifyWithPath(t *testing.T) {
-	cases := []struct{ name, path, want string }{
-		{"Run", "", "Run"},
-		{"Run", "a/run.go", "a/run.go:Run"},
-		{"Svc.Run", "a/svc.go", "a/svc.go:Svc.Run"},
-		{"a/run.go:Run", "b/run.go", "a/run.go:Run"}, // already qualified: left alone
-		{"Run", "./a/run.go", "a/run.go:Run"},
-	}
-	for _, c := range cases {
-		if got := qualifyWithPath(c.name, c.path); got != c.want {
-			t.Errorf("qualifyWithPath(%q, %q) = %q, want %q", c.name, c.path, got, c.want)
-		}
-	}
-}

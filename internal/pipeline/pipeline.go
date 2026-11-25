@@ -92,7 +92,7 @@ type Sink interface {
 // Optional rather than part of Sink because most sinks are test doubles with
 // nothing to record it on, and widening the one interface the pipeline's
 // persistence contract consists of would make every one of them implement a
-// method it has no use for (CLAUDE.md §3, ISP).
+// method it has no use for (docs/development.md §3, ISP).
 //
 // The Runner calls it exactly once, after the worker pool is joined and the
 // counters are final. A sink that returns an error here fails the run: a

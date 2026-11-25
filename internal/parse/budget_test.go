@@ -13,7 +13,7 @@ import (
 )
 
 // The reproductions below are the files recorded in
-// docs/verification/2026-11-12 and docs/performance.md as taking quadratic time
+// the 12 November 2026 measurement run and docs/performance.md as taking quadratic time
 // or worse with gotreesitter v0.50.1. Each is built here, not checked in, so
 // the sizes can be varied and nobody else's source is copied into the tree.
 

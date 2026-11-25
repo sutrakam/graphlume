@@ -74,7 +74,10 @@ func newSetupHarness(t *testing.T, interactive bool, tools ...string) *setupHarn
 	if err := os.WriteFile(filepath.Join(bin, "node"), []byte("#!/bin/sh\necho v22.0.0\n"), 0o700); err != nil { //nolint:gosec // test stand-in executable
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin:/bin")
+	// PATH holds only the stand-ins: a toolchain the machine happens to have
+	// (GitHub's Ubuntu image ships the .NET SDK in /usr/bin) must not change
+	// what setup offers. The stand-ins name /bin/sh directly.
+	t.Setenv("PATH", bin)
 	t.Setenv("HOME", t.TempDir())
 	cfgHome := t.TempDir()
 	t.Setenv("GRAPHLUME_CONFIG_HOME", cfgHome)

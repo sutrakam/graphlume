@@ -13,7 +13,7 @@ import (
 // The receivers fixture (fixtures/receivers) is the regression suite for one
 // defect: a call that has a receiver or a qualifier being bound as if it had
 // none. Every marked line is a wrong binding found on a public project
-// (docs/verification/2026-11-12), and the marker says what the index must
+// (the 12 November 2026 measurement run), and the marker says what the index must
 // hold for it instead. fixtures/receivers/README.md states the grammar.
 //
 // The suite is deliberately end to end — parse, store, resolve, read the

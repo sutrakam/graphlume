@@ -167,10 +167,15 @@ func RunLSPBridge(ctx context.Context, reg *registry.Registry, runID int64, opts
 // serverEnv is the environment a language server runs with on top of the
 // inherited one. gopls would otherwise download the toolchain a go.mod names
 // and could update go.mod and go.sum; both are the repository deciding what
-// runs or changes on this machine.
+// runs or changes on this machine. rust-analyzer, through rustup, would
+// likewise install the toolchain a rust-toolchain file names, and cargo would
+// fetch crates.
 func serverEnv(lang indexer.Language) []string {
-	if lang == indexer.LangGo {
+	switch lang {
+	case indexer.LangGo:
 		return []string{"GOTOOLCHAIN=local", "GOFLAGS=-mod=readonly", "GOPROXY=off"}
+	case indexer.LangRust:
+		return []string{"RUSTUP_AUTO_INSTALL=0", "CARGO_NET_OFFLINE=true"}
 	}
 	return nil
 }

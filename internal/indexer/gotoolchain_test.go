@@ -23,9 +23,9 @@ func TestGoIndexToolchainRaisesToTheProjectDirective(t *testing.T) {
 
 	dir := writeRepo(t, map[string]string{"go.mod": "module x\n\ngo " +
 		strings.TrimPrefix(newer.String(), "go") + "\n"})
-	if got := goIndexToolchain(dir); got != newer.String() {
+	if got := goIndexToolchain(dir); got != newer.toolchain() {
 		t.Errorf("goIndexToolchain = %q, want %q: a project that needs a newer Go must get one, "+
-			"or it produces no index at all", got, newer.String())
+			"or it produces no index at all", got, newer.toolchain())
 	}
 }
 

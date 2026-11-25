@@ -11,7 +11,7 @@ import (
 
 // Generator derives documents from an index.
 //
-// Constructed with functional options per CLAUDE.md §2, and holds no mutable
+// Constructed with functional options per docs/development.md §2, and holds no mutable
 // state: Derive takes everything that varies per call as an argument, so one
 // Generator is safe to share and two concurrent Derives cannot see each other.
 type Generator struct {

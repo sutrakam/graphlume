@@ -1,6 +1,6 @@
 name: 'GraphLume Change-Safety Action'
 description: 'Code graph, PR blast radius, architecture checks and SARIF reports for pull requests. Local and deterministic.'
-author: 'Satyendra Singh'
+author: 'Sutrakam'
 
 branding:
   icon: 'shield'
@@ -8,9 +8,9 @@ branding:
 
 inputs:
   version:
-    description: 'GraphLume release version to use (e.g. v1.4.0 or latest)'
+    description: 'GraphLume release version to use (e.g. v1.0.0 or latest)'
     required: false
-    default: 'v1.4.0'
+    default: 'v1.0.0'
   fail-on:
     description: 'Lowest blindspot or architecture severity that fails the check (high | medium | low | none)'
     required: false
@@ -59,13 +59,14 @@ runs:
       shell: bash
       env:
         VERSION: ${{ inputs.version }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
         if command -v graphlume >/dev/null 2>&1; then
           echo "Using existing graphlume binary: $(command -v graphlume)"
           graphlume version || true
         else
           mkdir -p "${RUNNER_TEMP}/bin"
-          "${{ github.action_path }}/install.sh" --dir "${RUNNER_TEMP}/bin" --version "$VERSION"
+          "${ACTION_PATH}/install.sh" --dir "${RUNNER_TEMP}/bin" --version "$VERSION"
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
           export PATH="${RUNNER_TEMP}/bin:$PATH"
           graphlume version || true
@@ -132,10 +133,12 @@ runs:
     - name: Compute Pull Request Impact
       if: github.event_name == 'pull_request'
       shell: bash
+      env:
+        BASE_REF: ${{ github.base_ref }}
       run: |
-        if [ -n "${{ github.base_ref }}" ]; then
-          git fetch origin "${{ github.base_ref }}" --depth=1 || true
-          graphlume --json impact --base "origin/${{ github.base_ref }}" --head HEAD > graphlume-out/impact.json || true
+        if [ -n "$BASE_REF" ]; then
+          git fetch origin "$BASE_REF" --depth=1 || true
+          graphlume --json impact --base "origin/$BASE_REF" --head HEAD > graphlume-out/impact.json || true
         fi
 
     - name: Render PR and SARIF Reports

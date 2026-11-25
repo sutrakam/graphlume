@@ -14,7 +14,7 @@ import (
 
 // verifyDB opens a second, read-only connection to a fixture's database.
 //
-// The registry deliberately exposes no *sql.DB — CLAUDE.md §2 holds it to
+// The registry deliberately exposes no *sql.DB — docs/development.md §2 holds it to
 // returning domain models rather than drivers — and adding an accessor so a
 // test can peer inside would weaken the adapter for every caller. Opening the
 // file separately keeps the assertion in the test where it belongs.

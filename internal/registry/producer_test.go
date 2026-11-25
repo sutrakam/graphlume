@@ -69,7 +69,7 @@ func TestAnUnstampedRunReportsUnknownRatherThanMatching(t *testing.T) {
 
 // TestWithProducerVersionIsTheOnlyWayIn keeps the layering honest: the version
 // lives in the CLI and is injected, because an adapter that reached upward for
-// it would invert the dependency arrow (CLAUDE.md §1).
+// it would invert the dependency arrow (docs/development.md §1).
 func TestWithProducerVersionIsTheOnlyWayIn(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	if r.producerVersion != "" {

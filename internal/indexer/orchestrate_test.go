@@ -726,7 +726,7 @@ func TestExecuteWritesIntoACallerOutputDirAndLeavesItAlone(t *testing.T) {
 // A missing JVM build tool names the way out that needs none of them.
 func TestMissingBuildToolReasonOffersTheContainerRoute(t *testing.T) {
 	got := missingToolsReason([]Tool{ToolGradle}, RunnerNative)
-	for _, want := range []string{"gradle is not installed", "install it", "runner to docker"} {
+	for _, want := range []string{"gradle is not installed", "install it", "containers: [java]"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason %q lacks %q", got, want)
 		}

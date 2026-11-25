@@ -708,7 +708,6 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 			if name == "" {
 				return errors.New("symbol must not be empty")
 			}
-			name = qualifyWithPath(name, path)
 			var opts tests.Options
 			if minConfidence != "" {
 				opts.MinConfidence = model.Confidence(minConfidence)
@@ -721,6 +720,9 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 				return err
 			}
 			defer s.close()
+			if name, err = targetName(ctx, s, name, path); err != nil {
+				return err
+			}
 
 			deps := capability.NewDeps(s.reg, graph.NewForRun(s.db, s.runID))
 			opts.CheckValueUse = true
@@ -822,15 +824,4 @@ func countProven(hits []tests.TestHit) int {
 		}
 	}
 	return n
-}
-
-// qualifyWithPath turns a name and a --path into the file:name form the
-// symbol lookups accept, so every command picks a definition the same way.
-// A name that is already qualified is left as it is.
-func qualifyWithPath(name, path string) string {
-	path = strings.TrimPrefix(strings.TrimSpace(strings.ReplaceAll(path, `\`, "/")), "./")
-	if path == "" || strings.Contains(name, ":") {
-		return name
-	}
-	return path + ":" + name
 }

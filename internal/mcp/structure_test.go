@@ -57,6 +57,10 @@ func newFullServer(t *testing.T, seed func(context.Context, *registry.Registry, 
 
 	cfg := config.Defaults()
 	cfg.ProjectName = "testproj"
+	// Its own empty folder: with no root the server opened the directory the
+	// test ran in, the GraphLume checkout itself, and a shallow clone of it
+	// (the release job's) changed what the history tools reported.
+	cfg.RepoRoot = t.TempDir()
 	cfg.MCPProfile = config.MCPFull
 	deps := Deps{Registry: reg, Graph: graph.New(db), Config: cfg}
 	for _, o := range opts {

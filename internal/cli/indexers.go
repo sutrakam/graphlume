@@ -279,17 +279,29 @@ key changes.
 // writePins renders one tab-separated line per pin. Every line has five fields;
 // an absent digest is "-" so a consumer splitting on tabs never sees a short row.
 func writePins(w io.Writer, pins []indexer.Pin) error {
-	for _, p := range pins {
-		digest := p.TarballSHA256
-		if p.ImageDigest != "" {
-			digest = p.ImageDigest
-		}
+	line := func(p indexer.Pin, channel indexer.Channel, ref, digest string) error {
 		if digest == "" {
 			digest = "-"
 		}
-		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
-			p.Indexer, p.Version, p.Channel, p.Ref(), digest); err != nil {
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", p.Indexer, p.Version, channel, ref, digest); err != nil {
 			return fmt.Errorf("write pins: %w", err)
+		}
+		return nil
+	}
+	for _, p := range pins {
+		// The digest that verifies the artifact the line names: the release
+		// file, the npm tarball or the image, never another route's.
+		digest := p.TarballSHA256
+		switch {
+		case p.Channel == indexer.ChannelStandaloneRelease && p.ReleaseSHA256 != "":
+			digest = "sha256:" + p.ReleaseSHA256
+		case p.Channel == indexer.ChannelDocker && p.ImageDigest != "":
+			digest = p.ImageDigest
+		}
+		// One line per pin: callers key caches on it. A pin's container image
+		// shares its version, and --json lists the image digest too.
+		if err := line(p, p.Channel, p.Ref(), digest); err != nil {
+			return err
 		}
 	}
 	return nil

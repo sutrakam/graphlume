@@ -318,7 +318,7 @@ func TestSystemStitchesGoModuleCallsAcrossMembers(t *testing.T) {
 // TestSystemGoCommandsAreDocumented: a subcommand nobody can find in the
 // reference is a subcommand nobody runs.
 func TestSystemGoCommandsAreDocumented(t *testing.T) {
-	for _, doc := range []string{"CLI.md", filepath.Join("reference", "cli.md")} {
+	for _, doc := range []string{"CLI.md"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "docs", doc))
 		if err != nil {
 			t.Fatal(err)

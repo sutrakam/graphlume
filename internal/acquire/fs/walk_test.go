@@ -756,3 +756,22 @@ func TestWalkStreamMatchesWalk(t *testing.T) {
 		t.Errorf("the walk did not stop on the callback's error: %d calls for %d files", calls, len(want))
 	}
 }
+
+// TestWalkCallsAnOversizedBinaryBinary: an 18 MiB .xlsx was listed as "too
+// large" with the advice to raise the size limit, which would never index a
+// spreadsheet. Its head is sniffed like any file's, and it is binary.
+func TestWalkCallsAnOversizedBinaryBinary(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"export.xlsx": "PK\x03\x04\x14\x00\x00\x00" + strings.Repeat("z", 4096),
+		"dump.sql":    strings.Repeat("INSERT INTO t VALUES (1);\n", 200),
+	})
+	got := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024))
+	if x, _ := lookup(got, "export.xlsx"); x.SkipReason != SkipBinary || x.ContentHash != "" {
+		t.Errorf("export.xlsx: reason %q hash %q, want binary and unhashed", x.SkipReason, x.ContentHash)
+	}
+	if d, _ := lookup(got, "dump.sql"); d.SkipReason != SkipTooLarge {
+		t.Errorf("dump.sql: reason %q, want %q", d.SkipReason, SkipTooLarge)
+	}
+}

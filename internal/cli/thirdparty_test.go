@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -26,5 +29,48 @@ func TestRenderThirdPartyIsDeterministicAndSorted(t *testing.T) {
 	}
 	if renderThirdParty(mods) != got {
 		t.Fatal("renderThirdParty is not deterministic")
+	}
+}
+
+// fakeGo puts a go on PATH that reports the GOTOOLCHAIN it was given as a
+// module version, so a test can see the environment listModules chose.
+func fakeGo(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake go is a shell script")
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\nprintf '{\"Path\":\"example.com/m\",\"Version\":\"%s\"}' \"${GOTOOLCHAIN:-unset}\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+}
+
+// TestLicensesUseTheInstalledGo: with GOTOOLCHAIN unset, a go.mod asking for a
+// newer Go made `licenses` download a toolchain without a word.
+func TestLicensesUseTheInstalledGo(t *testing.T) {
+	fakeGo(t)
+	t.Setenv("GOTOOLCHAIN", "")
+	mods, err := listModules(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mods) != 1 || mods[0].Version != "local" {
+		t.Fatalf("go list ran with GOTOOLCHAIN=%v, want local", mods)
+	}
+}
+
+// TestLicensesHonourTheUsersToolchainChoice: GOTOOLCHAIN=auto is how a user
+// lets the go command fetch the Go a go.mod needs; it is not overridden.
+func TestLicensesHonourTheUsersToolchainChoice(t *testing.T) {
+	fakeGo(t)
+	t.Setenv("GOTOOLCHAIN", "auto")
+	mods, err := listModules(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mods) != 1 || mods[0].Version != "auto" {
+		t.Fatalf("go list ran with GOTOOLCHAIN=%v, want auto", mods)
 	}
 }

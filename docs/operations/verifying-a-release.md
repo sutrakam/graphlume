@@ -54,7 +54,7 @@ Set the tag once and download what you want to check:
 TAG=v1.0.2
 ARCHIVE="graphlume_${TAG}_linux_amd64.tar.gz"
 
-gh release download "$TAG" --repo satyendrakumarsingh/graphlume \
+gh release download "$TAG" --repo sutrakam/graphlume \
   --pattern "$ARCHIVE" --pattern SHA256SUMS --pattern SHA256SUMS.sigstore.json
 ```
 
@@ -113,8 +113,8 @@ who could replace the archive could replace `SHA256SUMS` beside it.
 
 ```bash
 gh attestation verify "$ARCHIVE" \
-  --repo satyendrakumarsingh/graphlume \
-  --signer-workflow satyendrakumarsingh/graphlume/.github/workflows/release.yml \
+  --repo sutrakam/graphlume \
+  --signer-workflow sutrakam/graphlume/.github/workflows/release.yml \
   --source-ref "refs/tags/${TAG}"
 ```
 
@@ -143,7 +143,7 @@ modules and the Go standard library version that were linked in. The property
 inside the archive:
 
 ```bash
-gh release download "$TAG" --repo satyendrakumarsingh/graphlume \
+gh release download "$TAG" --repo sutrakam/graphlume \
   --pattern "graphlume_${TAG}_linux_amd64.cdx.json"
 
 jq -r '.metadata.properties[] | select(.name == "cdx:gomod:binary:hash:SHA-256") | .value' \
@@ -155,30 +155,30 @@ The two hashes are the same. The SBOM has its own provenance attestation:
 
 ```bash
 gh attestation verify "graphlume_${TAG}_linux_amd64.cdx.json" \
-  --repo satyendrakumarsingh/graphlume
+  --repo sutrakam/graphlume
 ```
 
 ## The container image
 
-The image is `ghcr.io/satyendrakumarsingh/graphlume`, for `linux/amd64` and
+The image is `ghcr.io/sutrakam/graphlume`, for `linux/amd64` and
 `linux/arm64`. Its tags carry no `v`: the release `v1.0.2` is `:1.0.2`, and
 also `:1.0` and `:latest`.
 
 ```bash
-IMAGE=ghcr.io/satyendrakumarsingh/graphlume:${TAG#v}
+IMAGE=ghcr.io/sutrakam/graphlume:${TAG#v}
 
 cosign verify "$IMAGE" \
   --certificate-identity "https://github.com/satyendrakumarsingh/graphlume/.github/workflows/release.yml@refs/tags/${TAG}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 gh attestation verify "oci://${IMAGE}" \
-  --repo satyendrakumarsingh/graphlume \
-  --signer-workflow satyendrakumarsingh/graphlume/.github/workflows/release.yml
+  --repo sutrakam/graphlume \
+  --signer-workflow sutrakam/graphlume/.github/workflows/release.yml
 ```
 
 Both resolve the tag to a digest and verify the digest. A tag can be moved, so
 once verified, pin what you run to the digest `cosign verify` printed:
-`ghcr.io/satyendrakumarsingh/graphlume@sha256:…`.
+`ghcr.io/sutrakam/graphlume@sha256:…`.
 
 `gh attestation verify` reads the image from the registry, and its help states
 that you must already be signed in to that registry; run `docker login ghcr.io`
@@ -187,12 +187,12 @@ first if it reports an authentication error.
 ## The MCP bundles
 
 ```bash
-gh release download "$TAG" --repo satyendrakumarsingh/graphlume \
+gh release download "$TAG" --repo sutrakam/graphlume \
   --pattern "graphlume_${TAG}_darwin_universal.mcpb" --pattern MCPB_SHA256SUMS
 
 sha256sum -c MCPB_SHA256SUMS --ignore-missing
 gh attestation verify "graphlume_${TAG}_darwin_universal.mcpb" \
-  --repo satyendrakumarsingh/graphlume
+  --repo sutrakam/graphlume
 ```
 
 `MCPB_SHA256SUMS` is not signed with cosign; the attestation is what
@@ -206,18 +206,15 @@ from, so it depends on how the release was made.
 
 | How the run started | `--certificate-identity` ends with | `--source-ref` |
 |---|---|---|
-| A `v*` tag was pushed (every normal release) | `release.yml@refs/tags/<tag>` | `refs/tags/<tag>` |
-| The `canary` pre-release, built on each push to `main` | `release.yml@refs/heads/main` | `refs/heads/main` |
-| A maintainer ran the workflow by hand from `main` with a tag name | `release.yml@refs/heads/main` | `refs/heads/main` |
+| The Release workflow, run by hand from a `v*` tag (every release) | `release.yml@refs/tags/<tag>` | `refs/tags/<tag>` |
 
-In all three the issuer is `https://token.actions.githubusercontent.com` and
+The issuer is `https://token.actions.githubusercontent.com` and
 the identity starts with
 `https://github.com/satyendrakumarsingh/graphlume/.github/workflows/`.
 
 If a release fails verification with the tag identity, do not reach for a
 looser one. Open the run that produced it (the repository's **Actions** tab,
-workflow **Release**) and read which ref it started from. The canary publishes
-a signature and archive attestations but no SBOMs, bundles or image.
+workflow **Release**) and read which ref it started from.
 
 ## What this does and does not prove
 

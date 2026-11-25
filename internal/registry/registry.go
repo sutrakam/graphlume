@@ -72,7 +72,7 @@ type Registry struct {
 	//
 	// Injected rather than read from the binary here because the version lives
 	// in the CLI layer, and an adapter must not depend upward on it
-	// (CLAUDE.md §1).
+	// (docs/development.md §1).
 	producerVersion string
 }
 
@@ -154,7 +154,7 @@ func (r *Registry) BeginRun(ctx context.Context, accuracyMode, gitRev string) (*
 // does not.
 //
 // Plain scalars, and a registry-owned struct rather than a pipeline type, for
-// the reason CLAUDE.md §1 gives: the dependency runs pipeline -> registry, and
+// the reason docs/development.md §1 gives: the dependency runs pipeline -> registry, and
 // an adapter that imported the layer above it to name its own parameter would
 // invert the arrow. The pipeline translates its Reconciliation into this; the
 // registry never learns what a Reconciliation is.
@@ -174,7 +174,7 @@ type Completeness struct {
 func (c Completeness) Partial() bool { return c.State == model.IndexStatePartial }
 
 // CommitOption adjusts what CommitRun records. Functional options rather than a
-// wider signature (CLAUDE.md §2): completeness is knowledge some callers have
+// wider signature (docs/development.md §2): completeness is knowledge some callers have
 // and some genuinely do not, and a caller that cannot measure coverage must not
 // be forced to invent a number for it.
 type CommitOption func(*commitConfig)

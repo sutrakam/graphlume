@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -233,54 +234,43 @@ var pins = []Pin{
 		InstallHint:   "install the .NET SDK first (" + dotnetSDKHint + "), then run `graphlume indexers install`",
 	},
 	{
-		// scip-java runs as a build-tool plugin, so "installing" it natively
-		// means letting coursier fetch JVM artifacts and then letting Maven or
-		// Gradle execute the repository's own build. The container is the
-		// supported path here precisely because that blast radius belongs in a
-		// container; see Options.AllowRepoBuild.
-		Indexer:     SCIPJava,
-		Language:    LangJava,
-		Version:     "0.12.2",
-		Binary:      "scip-java",
-		VersionArgs: []string{"version"},
-		Channel:     ChannelDocker,
-		Image:       "sourcegraph/scip-java",
-		ImageDigest: "sha256:a05564b9c9951660fc7069b431f1a18f4575b570b7ce09a14936729832c1fc8d",
-		DockerEntry: []string{"scip-java"},
-		// Verified by running javac inside this exact digest:
-		//   javac 17.0.16
-		//   error: release version 25 not supported
+		// scip-java drives the project's own Maven or Gradle build with a
+		// compiler plugin that records what javac resolved. Two ways to run
+		// it, both pinned:
 		//
-		// 17 ON PURPOSE. The obvious fix — pin a
-		// newer image that ships a newer JDK — is unavailable: there is no
-		// such image to pin. Every tag sourcegraph/scip-java publishes was
-		// enumerated and the newest two were pulled BY DIGEST and asked
-		// directly:
+		// Natively, the release launcher: one file, a POSIX sh preamble that
+		// execs `$JAVA_HOME/bin/java -jar` on itself, followed by the jar.
+		// It runs on the host JDK and the host's Maven or Gradle (found off
+		// PATH too, jvmtools.go), so the Java release ceiling is the
+		// project's own JDK. Verified 2026-11-25: downloaded from
+		// github.com/scip-code/scip-java/releases/tag/v0.14.1, 84,819,140
+		// bytes; SHA-256 matches the release's .sha256 file and the GitHub
+		// API digest. The build is the repository's code, so a native run
+		// needs the user's yes for this repository (accuracy.indexers.
+		// repo_builds, or --allow-repo-build).
 		//
-		//	0.12.3          sha256:2ad40207c69b0758fc0be783314fbb802232358acd648b5ecc2f870e372ee618
-		//	latest-snapshot sha256:6617151d1896aef91884773d6c9ea482a1bf1c85c6f52a1215780852e9be3b33
-		//
-		//	$ docker run --rm --entrypoint javac sourcegraph/scip-java@<digest> --version
-		//	javac 17.0.16          # both
-		//	$ docker image inspect ... --format '{{.Config.Env}}'
-		//	JAVA_VERSION=jdk-17.0.16+8
-		//	$ ls /usr/lib/jvm /opt/java   # one JDK in the image, no alternative
-		//
-		// The project's own Dockerfile on main already reads
-		// `FROM eclipse-temurin:25`, so this is a publishing lag, not a
-		// decision: no image built from it has been pushed (newest tag
-		// latest-snapshot, 2026-06-30). Bumping the digest would move the pin
-		// without moving the ceiling — a supply-chain decision bought for
-		// nothing — so the pin stays where a verified digest and a verified
-		// ceiling agree.
-		//
-		// The consequence is honest and visible rather than silent: a Java 25
-		// project is reported as blocked by the preflight in release.go
-		// instead of failing seven minutes into a Maven build. Java precision
-		// stays UNMEASURED for releases above 17, and no claim in this
-		// repository should say otherwise until an image exists that changes
-		// this number.
-		MaxLanguageRelease: 17,
+		// In a container, the image: an OCI index for linux/amd64 and
+		// linux/arm64 (the 0.12.2 image was amd64 only and ran under
+		// emulation on Apple silicon, at 2.7 GB). Verified 2026-11-25 from
+		// registry-1.docker.io: index digest below; the config of both
+		// platform images reads JAVA_VERSION=jdk-25.0.5+8 and PATH carries
+		// /opt/maven/bin and /opt/gradle/bin; history copies
+		// scip-java-docker-script.sh to /usr/bin/scip-java. Nothing was run.
+		Indexer:       SCIPJava,
+		Language:      LangJava,
+		Version:       "0.14.1",
+		Binary:        "scip-java",
+		VersionArgs:   []string{"--version"},
+		Channel:       ChannelStandaloneRelease,
+		ReleaseURL:    "https://github.com/scip-code/scip-java/releases/download/v0.14.1/scip-java-v0.14.1",
+		ReleaseSHA256: "06be799e2d9914e142ede285bb21c0f077e9ea84b6a835c90893c2fb048eeb53",
+		Image:         "sourcegraph/scip-java",
+		ImageDigest:   "sha256:73da20ce90986c63cd79627de6c3216012d7b0fcbd3eb881cba349dda8fd8c51",
+		DockerEntry:   []string{"scip-java"},
+		InstallHint:   "graphlume indexers install (downloads the pinned scip-java release; it runs on your JDK)",
+		// The JDK in the image. Applies to the container only: natively the
+		// project builds with the host JDK it was written for.
+		MaxLanguageRelease: 25,
 	},
 	{
 		// scip-ruby is a Sorbet-based standalone binary indexer for Ruby.
@@ -390,19 +380,19 @@ func UserInstalled() []Pin { return append([]Pin(nil), userPins...) }
 //	                          which matched — independent confirmation the
 //	                          artifact was not substituted in transit.
 //	scip-python      0.6.6    same method, same cross-check.
-//	scip-java        0.12.2   manifest digest from registry-1.docker.io.
+//	scip-java        0.14.1   release SHA-256 (native) and OCI index digest from
+//	                          registry-1.docker.io (container); see the pin.
 //	                          NOTE: this repository's tags carry NO "v" prefix,
 //	                          and 0.10.5 was never published at all (0.10.4 is
 //	                          the highest 0.10.x). A pin of "v0.10.5"
 //	                          would fail with "manifest unknown".
 //
-// Re-verified against the newer tags, and DELIBERATELY NOT BUMPED.
-// The method below reproduced this exact digest for 0.12.2, which is what makes
-// the two newer digests it produced trustworthy — and both of those images ship
-// the same JDK 17 as this one. See MaxLanguageRelease above for the full
-// enumeration and the commands. A version bump is authorisation for every
-// GraphLume user to execute new third-party code; there is no benefit here to
-// weigh against that.
+// scip-java was held at 0.12.2 while every newer image still shipped JDK 17:
+// a bump is authorisation for every GraphLume user to execute new third-party
+// code, and there was nothing to weigh against that. 0.14.1 changed both
+// facts: its image carries JDK 25 for amd64 and arm64, and its release ships a
+// launcher that runs on the host JDK with no container. It was bumped on the
+// owner's decision, with the verification recorded on the pin.
 //
 // To refresh:
 //
@@ -557,7 +547,16 @@ type Provisioner struct {
 	AssumeYes bool
 
 	// Runner selection: under RunnerDocker nothing is installed on the host.
+	// Containers names languages whose indexer runs in a container whatever
+	// RunnerKind says (accuracy.indexers.containers).
 	RunnerKind string
+	Containers map[Language]bool
+
+	// InstalledGo is the release of the go command on PATH, empty when
+	// unknown, and Log receives the notice that names a Go release before
+	// `go install` downloads it. Nil discards it.
+	InstalledGo string
+	Log         *slog.Logger
 }
 
 // Available reports whether the indexer can already be used, without installing
@@ -566,7 +565,7 @@ type Provisioner struct {
 // This is what makes `Plan` free of side effects and what implements "if a tool
 // is already on PATH, use it and record the version rather than installing".
 func (p *Provisioner) Available(ctx context.Context, pin Pin) (Installed, bool) {
-	if p.RunnerKind == RunnerDocker && (pin.Channel == ChannelDocker || pin.Image != "") {
+	if p.kindFor(pin.Language) == RunnerDocker && (pin.Channel == ChannelDocker || pin.Image != "") {
 		return p.dockerAvailable(ctx, pin)
 	}
 	// Under the native runner a container-channel indexer can still be USED if
@@ -652,12 +651,12 @@ func (p *Provisioner) Ensure(ctx context.Context, pin Pin) (Installed, error) {
 	}
 
 	mutates := pin.Channel != ChannelDocker
-	if p.RunnerKind == RunnerDocker {
+	if p.kindFor(pin.Language) == RunnerDocker {
 		mutates = false
 	}
 	ref := pin.Ref()
 	reqChannel := pin.Channel
-	if p.RunnerKind == RunnerDocker && pin.Image != "" {
+	if p.kindFor(pin.Language) == RunnerDocker && pin.Image != "" {
 		reqChannel = ChannelDocker
 		if pin.ImageDigest != "" {
 			ref = pin.Image + "@" + pin.ImageDigest
@@ -675,7 +674,7 @@ func (p *Provisioner) Ensure(ctx context.Context, pin Pin) (Installed, error) {
 		return Installed{}, err
 	}
 
-	if p.RunnerKind == RunnerDocker && pin.Image != "" {
+	if p.kindFor(pin.Language) == RunnerDocker && pin.Image != "" {
 		return p.dockerPull(ctx, pin)
 	}
 
@@ -799,7 +798,7 @@ func (p *Provisioner) goInstall(ctx context.Context, pin Pin) (Installed, error)
 		Path:    goBin,
 		Args:    []string{"install", pin.Module + "@" + pin.Version},
 		Dir:     scratch,
-		Env:     goEnv(),
+		Env:     goEnv(p.goInstallToolchain(pin)),
 		Timeout: p.timeout(),
 	}
 	res, runErr := p.Runner.Run(ctx, cmd)
@@ -928,7 +927,7 @@ func (p *Provisioner) dockerPull(ctx context.Context, pin Pin) (Installed, error
 	ref := pin.Image + "@" + pin.ImageDigest
 	cmd := Command{
 		Path: docker, Args: []string{"pull", "--quiet", ref},
-		Env: os.Environ(), Timeout: p.timeout(),
+		Env: os.Environ(), Timeout: pullTimeout(p.timeout()),
 	}
 	res, runErr := p.Runner.Run(ctx, cmd)
 	recordErr(p.Audit, ActionProvision, AuditRecord{
@@ -1215,4 +1214,63 @@ func (p *Provisioner) nugetInstall(ctx context.Context, pin Pin) (Installed, err
 			fmt.Errorf("dotnet tool install %s exited %d: %s", pin.Ref(), res.ExitCode, res.Diagnostic()))
 	}
 	return p.locateInstalled(pin)
+}
+
+// goInstallToolchain is the GOTOOLCHAIN entry for `go install` of a pinned
+// indexer. The build uses the release GraphLume was built with, so an older
+// installed Go makes the go command download that release first: it is named
+// here before that happens, and GOTOOLCHAIN=local in the user's environment
+// refuses it (the build then uses the installed Go, and may fail if the
+// indexer needs newer).
+func (p *Provisioner) goInstallToolchain(pin Pin) string {
+	if strings.TrimSpace(os.Getenv("GOTOOLCHAIN")) == "local" {
+		return "GOTOOLCHAIN=local"
+	}
+	self, ok := parseGoVersion(runtime.Version())
+	if !ok {
+		return "GOTOOLCHAIN=" + runtime.Version()
+	}
+	if installed, known := parseGoVersion(p.InstalledGo); (!known || self.newer(installed)) && p.Log != nil {
+		have := p.InstalledGo
+		if have == "" {
+			have = "an unknown release"
+		}
+		p.Log.Warn(fmt.Sprintf("installing %s builds it with %s and your Go is %s, so the go command downloads %s "+
+			"first (an official release, checksum-verified, about 70 MB). Set GOTOOLCHAIN=local to prevent this.",
+			pin.Indexer, self.toolchain(), have, self.toolchain()))
+	}
+	return "GOTOOLCHAIN=" + self.toolchain()
+}
+
+// runnerFor is the runner an indexer for lang uses: a container for a language
+// the user named in accuracy.indexers.containers, otherwise the configured
+// runner. Java is the reason: its only installable indexer is a container
+// image, and moving every language into containers to index it slowed and
+// broke the others.
+func runnerFor(kind string, containers map[Language]bool, lang Language) string {
+	if containers[lang] {
+		return RunnerDocker
+	}
+	if kind == "" {
+		return RunnerNative
+	}
+	return kind
+}
+
+func (p *Provisioner) kindFor(lang Language) string {
+	return runnerFor(p.RunnerKind, p.Containers, lang)
+}
+
+// imagePullTimeout bounds a docker pull. The indexer run timeout (10 minutes
+// by default) is for an indexer reading a project; scip-java's image is a
+// 2.7 GB download, which on an ordinary connection outlasts it, and was killed
+// at 10 minutes with most of it fetched. Docker keeps the layers it finished,
+// so a pull that is stopped still resumes.
+const imagePullTimeout = time.Hour
+
+func pullTimeout(run time.Duration) time.Duration {
+	if run > imagePullTimeout {
+		return run
+	}
+	return imagePullTimeout
 }

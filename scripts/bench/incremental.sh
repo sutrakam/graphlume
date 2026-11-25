@@ -66,7 +66,17 @@ timed() {
   local real rss printed
   real=$(awk '$2 == "real" { print $1 }' "$scratch/err")
   rss=$(awk '/maximum resident set size/ { printf "%.0f", $1 / 1048576 }' "$scratch/err")
-  printed=$(grep -Eo '(Duration: +[0-9]+ms|[0-9]+ms\))' "$scratch/out" | grep -Eo '[0-9]+' | tail -1 || true)
+  # "Duration: 4m8.25s" (a Go duration) or "(123ms)", converted to whole ms.
+  printed=$(grep -Eo '(Duration: +[0-9hms.]+|[0-9]+ms\))' "$scratch/out" | tail -1 |
+    sed -E 's/^Duration: +//; s/\)$//' | awk '{ ms = 0; s = $0
+      while (match(s, /^[0-9.]+(h|ms|m|s)/)) {
+        tok = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1)
+        if (tok ~ /ms$/) ms += tok + 0
+        else if (tok ~ /h$/) ms += tok * 3600000
+        else if (tok ~ /m$/) ms += tok * 60000
+        else ms += tok * 1000
+      }
+      if (ms > 0) printf "%d\n", ms }' || true)
   printf '%-22s wall %7ss   printed %7s ms   peak RSS %5s MB\n' "$label" "$real" "${printed:--}" "$rss"
 }
 

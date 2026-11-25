@@ -14,8 +14,13 @@ Contents
 - [The layout](#the-layout)
 - [How to read an answer](#how-to-read-an-answer)
 - [Pages](#pages)
-  - [Home](#home), [Map](#map), [Explore](#explore), [Change](#change),
-    [Health](#health), [Agents](#agents)
+  - [Home](#home)
+  - [Architecture](#architecture): Visual Graph, Path Explorer, Deep Explorer
+  - [Change and risk](#change-and-risk): PR Blast Radius, Refactor Planner
+  - [Surface inventory](#surface-inventory): HTTP Endpoints, Database Tables, Event Bus and Topics
+  - [Health and quality](#health-and-quality): Blindspots, Index Health, Hotspots and Churn
+  - [Agents](#agents): Tool Activity, SQL Query, Agents and Setup
+  - [The console](#the-console)
   - [Search results](#search-results)
   - [A symbol](#a-symbol), [a file](#a-file), [a route](#a-route),
     [a table](#a-table)
@@ -64,32 +69,31 @@ no npm, no build step and no CDN, so it works offline.
 
 ## The layout
 
-
-- **Header.** The GraphLume logo and name, the project this index describes,
-  a search box and two controls on the right: the index chip (revision, the
-  commit it was built from, and "HEAD moved" when the checkout has moved since;
-  it opens the [Health](#health) page) and a Light or Dark theme toggle. Both
-  themes use Google's palette and pass the contrast test in `internal/portal`.
-- **Search and jump.** The search box searches functions, types, files,
-  routes, tables and text, and also lists the portal's own commands (open a
-  Map view, go to a section). Press `⌘K` (`Ctrl K`) or `/` to jump to it, the
-  arrow keys to choose and Enter to open. Enter with nothing chosen runs the
-  full search.
-- **Sidebar.** Six sections: [Home](#home), [Map](#map), [Explore](#explore),
-  [Change](#change), [Health](#health) and [Agents](#agents). On the Map it
-  narrows to icons so the canvas gets the width. The foot of the sidebar says
-  "Read-only. Served from this machine only."
-- **Pages.** Every function, type, file, route and table has its own page,
-  reached from search or from a link on another page.
+- **Header.** The GraphLume logo, the project this index describes, the search
+  box, **Refresh** (reloads the index state; to update the index itself, run
+  `graphlume index` or keep `graphlume watch` running), **Doctor** (shows the
+  index state in the console), the index chip (revision, the commit it was built
+  from, and "HEAD moved" when the checkout has moved since), keyboard shortcuts
+  (`?`), the theme toggle and **Console**.
+- **Search and jump.** The search box finds functions, types, files, routes,
+  tables and text, and lists the portal's own pages. Press `⌘K` (`Ctrl K`) or `/`
+  to jump to it, the arrow keys to choose and Enter to open.
+- **Sidebar.** Fourteen pages in five groups: Architecture, Change and risk,
+  Surface inventory, Health and quality, and Agents.
+- **Pages of their own.** Every function, type, file, route and table has a
+  page, reached from search or from a link on another page.
 
 | Address | Page |
 |---|---|
 | `#/` | Home |
-| `#/map?v=&at=&sym=&path=&line=` | Map. `v` is `impact`, `matrix`, `risk`, `flow`, `communities` or `trace`; `at` is a directory (ending in `/`) or a file. |
-| `#/explore` | Explore |
-| `#/change` | Change. `?base=` and `?symbol=` fill in the two forms. |
-| `#/health` | Health |
-| `#/agents` | Agents |
+| `#/map?v=&at=&sym=&path=&line=` | Visual Graph. `v` is the view; `at` is a directory (ending in `/`) or a file. |
+| `#/path?from=&to=&from_path=&to_path=` | Path Explorer |
+| `#/explore` | Deep Explorer |
+| `#/impact?base=&head=` | PR Blast Radius |
+| `#/change?base=&symbol=` | Refactor Planner |
+| `#/endpoints`, `#/tables`, `#/events` | HTTP Endpoints, Database Tables, Event Bus and Topics |
+| `#/blindspots`, `#/doctor`, `#/health` | Blindspots, Index Health, Hotspots and Churn |
+| `#/feed`, `#/sql`, `#/agents` | Tool Activity, SQL Query, Agents and Setup |
 | `#/search?q=` | Search results |
 | `#/s/<name>?path=&tab=` | A symbol |
 | `#/f/<path>` | A file |
@@ -129,111 +133,104 @@ switch, so you can hide the weaker rows.
 
 ### Home
 
-The first page. It asks "What do you want to know about <project>?" and offers
-two buttons: Search the code and Plan a change. Below that:
+The first page asks "What do you want to know about <project>?", with **Search
+the code** and **Plan a change**. Below that: questions that open the Visual
+Graph set up to answer them, the state of this index, how to read an answer, and
+links that start from a task.
 
-- **The state of this index.** Files, definitions and relationships indexed;
-  how many of the references the index could connect are connected; and how
-  many things it could not see.
-- **How to read an answer.** The four marks above.
-- **Start from a task.** Links to Plan a change safely, Find your way around and
-  Connect your coding agent.
+### Architecture
 
-### Map
-
-The Map draws the index as a picture. Every box and line on it is the answer
-to a tool call, and the **Agent** tab beside it lists those calls as commands
-an agent can run for the same answer. The `graph` tool returns at most 200
-rows, so each level is aggregated to what is on screen, and the note under
-the question says when something was cut.
+**Visual Graph** draws the index as a picture. Every box and line is a tool
+answer, and the **Agent** tab beside it lists those calls as commands an agent
+can run for the same answer. The `graph` tool returns at most 200 rows, so each
+level is aggregated to what is on screen, and the note under the question says
+when something was cut.
 
 | View | Question it answers | Drawn from |
 |---|---|---|
-| Map | How is the code wired together? Directories, then files, then the functions in one file. Press ◀ n / n ▶ on a function to draw its callers or callees from other files. | `graph` |
+| Map | How is the code wired together? Directories, then files, then the functions in one file. | `graph` |
+| Pipeline, Radial, Cluster, Sequence | The same relationships, laid out by stage, by distance, by group and in call order | `graph` |
 | Impact | What could break if I change this? Rings by distance, each box bordered by the weakest link on its path. | `impact` |
-| Matrix | Which parts depend on which, and which pairs use each other? | `graph` |
-| Risk | Where does change concentrate? Area is size, colour is the hotspot score, hatching marks a directory one person holds. | `hotspots`, `busfactor` |
-| Flow | What does an entry point call, layer by layer? Starts at the selected function, or at the first route's handler. | `endpoints`, `graph` |
+| Matrix | Which parts depend on which? | `graph` |
+| Risk | Where does change concentrate? Area is size, colour is the hotspot score. | `hotspots`, `busfactor` |
+| Flow | What does an entry point call, layer by layer? | `endpoints`, `graph` |
 | Communities | Which files belong together? | `communities` |
-| Trace | How does one symbol reach another? A name that matches several definitions lists them; pick one. | `trace` |
+| Trace | How does one symbol reach another? | `trace` |
 
 Lines are coloured and dashed by how sure the index is: solid for proven and
-very likely, dashed for uncertain, dotted for a guess. **Show** sets the floor
-for every view. **Depth** caps Impact, Flow and unfolding. A level with many
-parts is laid out as an aligned grid with only its strongest lines drawn;
-hover or select a box to draw all of its lines, or press **Draw all**.
+very likely, dashed for uncertain, dotted for a guess. The confidence buttons set
+the floor for every view, and the depth buttons cap Impact, Flow and unfolding.
+On a dense level some boxes can overlap; select a box to read its lines, or
+use the lists on the other pages, which are unaffected. The panel on the right
+reads the selection: **Evidence**, **Source**, **Rename** (a dry-run plan, its
+reach and its tests; it writes nothing) and **Agent**. Press `?` for every
+shortcut.
 
-The panel on the right reads the selection: **Evidence** (callers and callees
-with the file and line of each binding, from `explore`, or every binding
-behind a line, from `graph`), **Source**, **Rename** (the `rename` plan, the
-`impact` reach and the `tests` that reach it, read together into a gate; it
-writes nothing) and **Agent**. **Context** compiles what to read for a task
-described in words (`context`).
+**Path Explorer** asks the `trace` tool how one symbol reaches another: the
+shortest routes, hop by hop, each with its file, line and confidence. When a
+name matches several definitions, it lists them with their files and lines;
+open the page again with `from_path` (or `to_path`) in the address to choose one.
 
-The **Explorer** on the left lists directories and files like an editor's
-sidebar; opening one moves the Map to it, and the path to where you are stays
-expanded. The status bar under the canvas says how many boxes and lines are
-drawn, the confidence floor, the depth, the zoom and how long the last answer
-took.
+**Deep Explorer** lists the routes the code exposes, with the function that
+answers each, and the tables it uses, with how many statements read and write
+each one. Every row leads to its own page.
 
-Keys on the Map: `1`–`6` switch views, `F` fits, `E` shows or hides the
-explorer, `Backspace` goes up a level, `Esc` clears the selection. Press `?`
-anywhere for every shortcut. Right-click a box for impact, flow, trace and
-rename.
+### Change and risk
 
-### Explore
+**PR Blast Radius** reviews a commit range (default `HEAD~1..HEAD`; enter any
+branch or commit): how many symbols it changed, how much code depends on them,
+the tests that reach them and the highest risk, followed by every row with why
+it is listed. It ends with the `graphlume impact` and `graphlume report pr` commands
+that puts the same analysis on a pull request.
 
+**Refactor Planner** has two forms. **Review a branch** reviews everything from a
+branch or commit up to the current HEAD. **Plan a change to one thing** lists the
+edits in order (verify the baseline, modify the target, update each caller,
+verify the tests) and the tests to run first, each with how it reaches the target.
 
-How the codebase is laid out.
+### Surface inventory
 
-- **Routes it exposes.** Each HTTP route the index found, the function that
-  answers it, and where it is declared. Open a route to see the tables it
-  reaches and the tests that cover it.
-- **Tables it uses.** Each table the code reads or writes, with the number of
-  statements that read it and write to it. Open a table to see what reads it,
-  what writes to it and the routes that lead there.
+- **HTTP Endpoints.** Every route the index found: method, path, the function
+  that answers it and where it is declared.
+- **Database Tables.** Every table the code reads or writes, with the number of
+  statements that read and write it, and whether it is declared in this
+  repository. **Inspect** opens the table's page.
+- **Event Bus and Topics.** Every topic on Kafka, RabbitMQ, SQS, SNS, Pub/Sub or
+  JMS, with the function, file and line of each producer and consumer.
 
-### Change
+### Health and quality
 
-
-What a change puts at risk. There are two forms. Press Enter to run either.
-
-- **Review a branch.** Enter a branch or commit. The page reviews everything
-  from there up to the current HEAD.
-- **Plan a change to one thing.** Enter a function, method or type.
-
-
-A plan lists the edits in order (verify the baseline, modify the target, update
-each caller, verify the tests) and then the tests to run first. Each test shows
-how it reaches the target and how sure the index is.
-
-### Health
-
-
-Where the codebase needs attention. Three lists, most useful first: where change concentrates, what looks unused,
-and what the index could not see.
-
-- **How complete the index is.** The share of references connected to a
-  definition, and why the rest are not: several definitions matched, or the
-  target is outside the repository. Every other answer in the portal is only as
-  complete as this one.
-- **Hotspots.** Files that are both large and changed often. This needs git
-  history. Without it the page says that nothing can be ranked.
-- **Unused code.** Definitions nothing calls, checked against the source text as
-  well as the graph.
-- **What the index could not see.** Each kind of gap, such as calls it could not
-  connect, with what fixes it.
+- **Blindspots.** Where the index cannot see: calls it could not bind, critical
+  code no test reaches, routes without a handler, tables nothing uses, config
+  read but never set, and files it could not parse, each with what fixes it.
+- **Index Health.** Files, symbols and relationships; the commit the index was
+  built from and whether HEAD has moved since; how complete its references are,
+  per language. The environment checks (runtime, SQLite, the graph's invariants)
+  need a shell: the page gives the `graphlume doctor --verify-index` command.
+- **Hotspots and Churn.** How complete the index is, files that are both large
+  and changed often (this needs git history), definitions that look unused, and
+  what the index could not see.
 
 ### Agents
 
+- **Tool Activity.** Every tool call the portal's server has answered since it
+  started: calls, failures, average and slowest time, and answer sizes in
+  estimated tokens per tool, plus what the tool schema costs on every request.
+- **SQL Query.** A read-only SQL query against the index's tables (symbols,
+  edges, files, runs), through the guarded `graph` tool.
+- **Agents and Setup.** Four ways in, each with a Copy button: agents on this
+  machine (`graphlume install --rules`), agents that need a URL
+  (`graphlume serve --http`), anything that calls HTTP, and a shell
+  (`graphlume tool call`). Then what each tool costs in context.
 
-- **Four ways in.** The command for agents on this machine
-  (`graphlume install --rules`), for agents that need a URL
-  (`graphlume serve --http`), for anything that calls HTTP, and for a shell.
-  Each has a Copy button.
-- **What each tool costs.** Every tool an agent can see spends context on each
-  request. The page lists each tool with the tokens its description costs and
-  what it returns, and says how many the default profile exposes.
+### The console
+
+**Console** opens a drawer at the bottom of the page that answers short commands
+through the same tools: `status`, `doctor`, `endpoints`, `tables`, `communities`,
+`hotspots`, `deadcode`, `busfactor`, `blindspots`, `symbol <name>`,
+`explore <name>`, `callers <name>`, `callees <name>`, `impact <name>`,
+`outline <path>`, `context <task>`, `query <SQL>`, `refresh` and `clear`. Type
+`help` for the list. Like the rest of the portal, it reads and never writes.
 
 ### Search results
 
@@ -325,4 +322,4 @@ which uses tokens.
 
 **A list is empty or short.** Read "What this answer cannot see" beside it. An
 empty list means nothing was found in the index, not that nothing exists. The
-Health page shows how complete the index is.
+Index Health page shows how complete the index is.

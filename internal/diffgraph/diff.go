@@ -45,7 +45,7 @@ type Differ struct {
 	maxCaveatPaths   int
 }
 
-// Option configures a Differ. Functional options per CLAUDE.md §2 — the
+// Option configures a Differ. Functional options per docs/development.md §2 — the
 // alternative is a config struct that grows a field per caller.
 type Option func(*Differ) error
 

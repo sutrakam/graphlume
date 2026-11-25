@@ -135,7 +135,7 @@ func (l Limits) Validate() error {
 
 // Analyzer joins a blast radius to a repository's history.
 //
-// Constructed with functional options per CLAUDE.md §2 and holding no mutable
+// Constructed with functional options per docs/development.md §2 and holding no mutable
 // state, so one Analyzer is safe to share and two concurrent Analyze calls
 // cannot observe each other.
 type Analyzer struct {

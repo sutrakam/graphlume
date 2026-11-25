@@ -33,7 +33,7 @@ has been run; every output block is real output, not an illustration.
 - **Health and configuration:** [Checking status](#checking-status) · [Diagnosing with `doctor`](#diagnosing-with-doctor) · [Configuration reference](#configuration-reference) · [Troubleshooting](#troubleshooting)
 
 Per-command flags are in [CLI.md](CLI.md); task-shaped walkthroughs are in
-[GUIDE.md](GUIDE.md).
+[GUIDE.md](USER_GUIDE.md).
 
 ---
 
@@ -87,14 +87,19 @@ committed.
 `init` also verifies FTS5 is present in this SQLite build before migrating, so a
 broken build is reported here rather than as mangled search results later.
 
-Re-running `init` on an existing index refuses:
+Re-running `init` on an existing index keeps it:
 
 ```
 $ graphlume init
-error: index already exists at /path/to/repo/.graphlume/index.db (use --force to recreate)
+GraphLume is already set up for "repo" (index at /path/to/repo/.graphlume/index.db).
+  Update the index:   graphlume index
+  Connect agents:     graphlume init --all
+  Start over:         graphlume init --force
 ```
 
-`--force` deletes the database and recreates it. Everything indexed is lost.
+`init --all` on an existing index updates it instead of starting again, and a
+damaged index is moved aside as a backup and rebuilt. `--force` deletes the
+database and recreates it.
 
 ### Choosing the project root
 
@@ -119,7 +124,7 @@ Indexed payment-platform
   Symbols:       41
   References:    55 (bound by `graphlume resolve`)
   Imports:       3
-  Duration:      270ms
+  Duration:      270ms (parsing, then writing the index)
 ```
 
 `graphlume index` is **incremental by default**. It compares the working tree
@@ -1973,6 +1978,10 @@ accuracy:
   indexers:
     provision: prompt           # never | prompt | auto
     runner: native              # native | docker
+    containers: [java]          # []string. Languages indexed in a container whatever runner says
+    repo_builds:                # repositories whose own build you agreed to run, per language
+      - path: /Users/me/src/shop
+        languages: [java]
     languages: [java, go]       # []string
     timeout: "10m"              # Go duration string. Bounds one indexer subprocess
     mount_local_artifacts: false # bool. Give a containerised build the host's ~/.m2
@@ -1985,7 +1994,9 @@ accuracy:
 |---|---|---|
 | `accuracy.mode` | `auto` | `fast`: tree-sitter only. `auto`: compiler-backed where a toolchain exists. `exact`: compiler-backed everywhere, fails loudly otherwise |
 | `accuracy.indexers.provision` | `prompt` | `never`: download nothing. `prompt`: ask before each download. `auto`: download without asking, checksums still verified |
-| `accuracy.indexers.runner` | `native` | `native` or `docker` |
+| `accuracy.indexers.runner` | `native` | `native` or `docker`, for every language |
+| `accuracy.indexers.repo_builds` | unset | Written by `graphlume init` when you agree to index Java by running a repository's Maven or Gradle build: asked once per repository, then `resolve` runs scip-java there without `--allow-repo-build`. User config only; a repository cannot grant itself this |
+| `accuracy.indexers.containers` | unset | `java`, `typescript` or `python`: these run in a container and the rest keep `runner`. `graphlume init` adds `java` when you accept the offer, since scip-java is installed only as a container image |
 | `accuracy.indexers.languages` | unset | Restrict which languages get compiler-backed indexing |
 | `accuracy.indexers.timeout` | `10m` | Bounds one indexer subprocess. Applied to the resolved config; an unparseable duration falls back to the default |
 | `accuracy.indexers.mount_local_artifacts` | `false` | Lets a containerised build read and write your `~/.m2`. Off by default: it hands an untrusted repository's build one directory of your machine |

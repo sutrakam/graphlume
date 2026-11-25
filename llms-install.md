@@ -1,115 +1,116 @@
-# GraphLume MCP Server Installation Guide for AI Agents
+# Installing GraphLume: instructions for an AI coding agent
 
-This guide is designed for AI coding assistants (Claude Code, Cursor, Codex, Windsurf, Cline, Roo Code, GitHub Copilot) to install and configure the GraphLume Model Context Protocol (MCP) server.
+Follow these steps in order to install GraphLume, index the current repository
+and register it as an MCP server for the agents on this machine. Every command
+below was tested. Ask the user before step 2 if your instructions require
+approval to install software.
 
-## Overview
-
-GraphLume is a local-first, compiler-verified code graph engine. It provides AI agents with instant symbol lookups, call hierarchies (callers/callees), blast radius calculations, API routes, database tables, and automated secret redaction over the Model Context Protocol (MCP).
-
-## Automated Setup (Recommended)
-
-GraphLume can automatically detect and configure all installed AI agents with a single command:
+## 1. Check whether it is already installed
 
 ```bash
-# Preview changes without modifying files
-graphlume install --dry-run
-
-# Automatically write configs and agent guidance rules
-graphlume install --rules
+graphlume version
 ```
 
-To configure a specific agent:
+If this prints a version, skip to step 3.
+
+## 2. Install the binary
+
+macOS and Linux:
+
 ```bash
-graphlume install --only claude-code --rules
-graphlume install --only cursor --rules
+curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh
 ```
 
----
+Windows (PowerShell):
 
-## Manual Configuration
+```powershell
+irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1 | iex
+```
 
-If configuring manually, add GraphLume to your agent's MCP settings configuration file.
+The script verifies the download against the release checksums and installs to
+`~/.local/bin` on macOS and Linux. If `graphlume version` is not found
+afterwards, add that directory to `PATH`. With Go 1.26 or later you can instead
+run `go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest`.
 
-### 1. Claude Code
-**Config Location:** `~/.claude.json`
+## 3. Index the repository and register the server
+
+From the repository root:
+
+```bash
+graphlume init --all --yes
+```
+
+This builds the index in `.graphlume/`, binds references with the compilers
+available, registers the MCP server with every agent it detects and adds a
+guidance block to `AGENTS.md`. Without a terminal, `--yes` accepts only the
+small, pinned, checksum-verified compiler indexers; it never installs a
+toolchain or runs the repository's build.
+
+To register only this project, without touching the user's home directory, add
+`--local`. To preview the agent configs first, run `graphlume install --dry-run`.
+
+## 4. Verify
+
+```bash
+graphlume status
+graphlume agent --check
+```
+
+`status` must say `Index: READY`. `agent --check` must show `ok` for the index,
+the MCP registration and the guidance. Each warning names the command that fixes
+it. Then tell the user to restart their agent so it loads the new server.
+
+## Manual registration
+
+If step 3 did not detect the agent, register the server by hand. Every client
+runs the same command: `graphlume serve`, with `--project <repository path>`
+before `serve` when the client does not start in the repository.
+
+Claude Code:
+
+```bash
+claude mcp add graphlume -- graphlume serve
+```
+
+Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`), Windsurf
+(`~/.codeium/windsurf/mcp_config.json`), Claude Desktop, Cline, Roo Code and
+other clients that read `mcpServers`:
 
 ```json
 {
   "mcpServers": {
     "graphlume": {
       "command": "graphlume",
-      "args": ["serve", "--mcp"]
+      "args": ["serve"]
     }
   }
 }
 ```
 
-### 2. Cursor
-**Config Location:** `~/.cursor/mcp.json` or `.cursor/mcp.json` (project-level)
-
-```json
-{
-  "mcpServers": {
-    "graphlume": {
-      "command": "graphlume",
-      "args": ["serve", "--mcp"]
-    }
-  }
-}
-```
-
-### 3. Codex CLI
-**Config Location:** `~/.codex/config.toml`
+Codex CLI (`~/.codex/config.toml`):
 
 ```toml
 [mcp_servers.graphlume]
 command = "graphlume"
-args = ["serve", "--mcp"]
+args = ["serve"]
 ```
 
-### 4. VS Code (Cline / Roo Code)
-**Config Location:** 
-- Cline: `~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json`
-- Roo Code: `~/Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json`
+`graphlume install --list` prints the exact file and format for every supported
+agent on this machine.
 
-```json
-{
-  "mcpServers": {
-    "graphlume": {
-      "command": "graphlume",
-      "args": ["serve", "--mcp"],
-      "disabled": false,
-      "autoApprove": []
-    }
-  }
-}
-```
+## Choosing the tool set
 
-### 5. Windsurf / Devin Desktop
-**Config Location:** `~/.codeium/windsurf/mcp_config.json`
+`graphlume serve` exposes 8 tools (`minimal`, about 2,420 tokens of schema).
+Add `--profile standard` (19 tools, adds impact, tests and rename planning),
+`--profile full` (42 tools) or `--profile compact` (one front-door tool, about
+720 tokens) to the `args`. `graphlume init --all` registers `compact`.
 
-```json
-{
-  "mcpServers": {
-    "graphlume": {
-      "command": "graphlume",
-      "args": ["serve", "--mcp"]
-    }
-  }
-}
-```
-
----
-
-## Verifying Server Status
-
-Run the doctor command in any indexed workspace to verify the installation:
+## Removing it
 
 ```bash
-graphlume doctor
+graphlume clean --dry-run
+graphlume clean --agents
 ```
 
-Check agent tool readiness:
-```bash
-graphlume agent check
-```
+`clean --agents` removes the registration from every agent. `graphlume uninstall
+--self` removes everything, including the binary.

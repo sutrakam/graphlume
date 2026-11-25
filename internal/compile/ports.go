@@ -22,7 +22,7 @@ import (
 //     the handler and not its four callers has bounded the edit and not the
 //     consequence.
 //
-// Both arrive through interfaces declared HERE, at the consumer, per CLAUDE.md
+// Both arrive through interfaces declared HERE, at the consumer, per docs/development.md
 // §1 — and here that is not only style. internal/capability/architecture and
 // internal/capability/impact both reach the SQLite driver transitively, and
 // tests/architecture/layering_test.go holds this package to the rule that a

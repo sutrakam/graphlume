@@ -17,7 +17,7 @@
 #   scripts/release/sbom.sh <version> <dist-dir> <out-dir>
 #
 #   <version>   the version in the archive names, exactly as published
-#               (v1.2.3, or canary-<sha> for a canary build)
+#               (v1.2.3)
 #   <dist-dir>  the directory holding the release archives
 #   <out-dir>   where the SBOMs are written (created if missing)
 #

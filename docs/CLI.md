@@ -2,7 +2,7 @@
 
 One entry per command: the question it answers, its flags, one example that was
 actually run, and the exit code where it is load-bearing. This is a lookup table.
-For "which of these do I need", start at [GUIDE.md](GUIDE.md); for the reasoning
+For "which of these do I need", start at [GUIDE.md](USER_GUIDE.md); for the reasoning
 and the longer worked examples, [user-manual.md](user-manual.md).
 
 Where a command's own `--help` argues its design, that argument is not repeated
@@ -169,7 +169,7 @@ C# stays graded, not proven, until a compiler indexer runs for it. graphlume ind
 $ graphlume init --all
 Initialized GraphLume for "payfix2" (schema v1, 1 migration applied)
 Registered GraphLume MCP server in detected coding agents.
-Injected code intelligence guidance into AGENTS.md and instruction files.
+✔ Agent guidance: created AGENTS.md; added to CLAUDE.md
 
 Indexing codebase files...
 Indexed payfix2
@@ -269,7 +269,7 @@ $ graphlume index --full --digest
   Text only:      7 files searchable by text, no definitions (no definition query for the language): yaml 3, html 2, dockerfile 1, gomod 1
   Skipped:        8 files not indexed: no_grammar 8
   Digest:        747fbf7969c177e83eeb413fa7f568e843936546d22db05c7b888354d39cb52e
-  Duration:      10895ms
+  Duration:      10.9s (parsing, then writing the index)
 ```
 
 *This output was captured before YAML, JSON, HTML and Markdown gained definition queries. On a current build those languages are parsed and yield symbols, so a `Text only` row lists fewer of them (for example Dockerfile, `go.mod` and diffs).*
@@ -413,7 +413,7 @@ itself. Treat the index as you treat the repository that produced it.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: satyendrakumarsingh/graphlume@v1
+- uses: sutrakam/graphlume@v1
   with:
     upload-index: 'true'        # artifact: graphlume-index-<github.sha>
     index-retention-days: '30'  # 1-90; 0 keeps the repository default
@@ -438,7 +438,7 @@ which does not exist until every file has been parsed.
 | `--min-confidence high\|medium\|low` | drop bindings weaker than this instead of recording them |
 | `--no-scip` | do not import an `index.scip` found in the project root or `.graphlume/` |
 | `--accuracy fast\|auto\|exact` | override the configured accuracy mode for this run; `fast` skips the Go type check and the compiler indexers below |
-| `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` without Docker (Maven, Gradle), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does |
+| `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` without Docker (Maven, Gradle; `graphlume init` asks once per repository instead), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does |
 
 Resolution itself never produces `exact`; that is reserved for compiler-backed
 data and is enforced in Go, in a SQL `CHECK`, and again at commit time.
@@ -551,7 +551,7 @@ $ graphlume resolve
   Edges:       11720  (one per caller and definition; references between the same pair share one)
   Data access: 476 statement(s), 458 bound to a declared table, 450 edges
   Config:      32 read(s), 2 bound to a declared key, 2 edges
-  Duration:    1260ms
+  Duration:    1.26s
 ```
 
 The summary counts two different things and keeps them apart. The tiers under
@@ -825,7 +825,7 @@ bundled without a definition query is not in a tier at all: it is listed as
 `text only`: files in that language are indexed for full-text search and yield
 no symbols. How much each language
 actually yields was checked by hand; see
-[verification](verification/2026-11-13/README.md) (and the [first record](verification/2026-11-12/README.md)).
+[verification](../BENCHMARKS.md) (and the [first record](../BENCHMARKS.md)).
 
 ```
 $ graphlume languages
@@ -929,7 +929,7 @@ installing, and an indexer with no recorded digest is never fetched at all.
 | `--yes` | install without prompting (still verifies digests) |
 | `--ask-again` | forget the setup offers you declined during `init` (`accuracy.indexers.declined` in your user config), so `init` asks again; installs nothing |
 | `--out-dir DIR` | write the `.scip` files into `DIR` (created if absent, must be empty) instead of a temporary directory, so a script knows where to find them |
-| `--allow-repo-build` | permit running code the repository chooses (Java's Maven or Gradle build, C/C++ via `compile_commands.json`, Rust's cargo build scripts and macros). Refused by default; prefer `accuracy.indexers.runner=docker` for Java |
+| `--allow-repo-build` | permit running code the repository chooses (Java's Maven or Gradle build, C/C++ via `compile_commands.json`, Rust's cargo build scripts and macros). Refused by default; prefer running Java in a container (`accuracy.indexers.containers: [java]`, which `graphlume init` offers) |
 
 `indexers pins` prints one tab-separated line per indexer this build may
 install, with five fields: name, version, channel, the reference it installs,
@@ -939,7 +939,7 @@ and the digest it verifies (`-` where the channel verifies itself, as
 ```
 $ graphlume indexers pins
 scip-go	v0.2.7	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.7	-
-scip-java	0.12.2	docker	sourcegraph/scip-java@sha256:a05564b9...	sha256:a05564b9...
+scip-java	0.14.1	standalone-release	scip-java@0.14.1 (standalone release)	sha256:06be799e...
 scip-python	0.6.6	npm	@sourcegraph/scip-python@0.6.6	be8e0a1e...
 scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14	92a88678...
 ```
@@ -2319,7 +2319,7 @@ _…and 18 more._
 
 Neither subcommand sets a failing exit code for findings; gating stays with
 `arch --fail-on` and `missed --fail-on`, so a workflow can publish first and
-enforce afterwards. See the [CI guide](USER_GUIDE.md#7-cicd-integration-github-actions-change-safety-gate).
+enforce afterwards. See the [CI guide](USER_GUIDE.md#13-gate-pull-requests-in-ci).
 
 ### `export`
 
@@ -3134,7 +3134,7 @@ log; that is why the stdio case differs.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (frontdoor single tool, ~550 tokens), `minimal` (~2.1k tokens), `standard` (~5.4k tokens), `full` (~9.1k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~720 tokens), `minimal` (8 tools, ~2.4k tokens, the default), `standard` (19 tools, ~6.1k tokens), `full` (42 tools, ~12.8k tokens) |
 | `--list-tools` | print the exposed tools and exit |
 | `--http host:port` | serve MCP over Streamable HTTP at `/mcp` instead of stdio, for clients that only accept a remote server |
 | `--allow-remote` | with `--http`, allow a non-loopback listen address |

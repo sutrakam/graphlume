@@ -83,7 +83,7 @@ func keysOf(m map[string]Reference) []string {
 // shares (model.ReceiverBare and its siblings).
 //
 // Each source is a wrong binding the verification record lists
-// (docs/verification/2026-11-12), reduced to the line that caused it. The
+// (the 12 November 2026 measurement run), reduced to the line that caused it. The
 // resolver could not get any of them right while the parser reported the same
 // thing — an empty receiver — for a bare call, a chained one and a qualified
 // one.

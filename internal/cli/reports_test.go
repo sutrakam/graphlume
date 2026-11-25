@@ -64,7 +64,7 @@ func TestCappedBufferKeepsTheStartAndSaysItCut(t *testing.T) {
 }
 
 // The report tools answer with what the commands print, over a real index,
-// through the same invoker the REST endpoint and Studio use.
+// through the same invoker the REST endpoint and the web portal use.
 func TestReportToolsRunTheCommandsOverARealIndex(t *testing.T) {
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{

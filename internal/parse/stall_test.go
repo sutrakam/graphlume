@@ -62,8 +62,11 @@ func TestFirstParseAllowance(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.cfg.probeMicros(tc.language, tc.size); got != tc.want {
-				t.Errorf("allowance = %d us, want %d us", got, tc.want)
+			// The allowance never exceeds the file's full budget, which
+			// matters under -race, where probeScale stretches it fourfold.
+			want := min(tc.want, tc.cfg.budgetMicros(tc.language, tc.size))
+			if got := tc.cfg.probeMicros(tc.language, tc.size); got != want {
+				t.Errorf("allowance = %d us, want %d us", got, want)
 			}
 		})
 	}

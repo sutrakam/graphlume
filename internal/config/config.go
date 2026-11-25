@@ -299,12 +299,22 @@ type UserConfig struct {
 	Accuracy struct {
 		Mode     AccuracyMode `yaml:"mode"`
 		Indexers struct {
-			Provision   ProvisionPolicy `yaml:"provision"`
-			Runner      string          `yaml:"runner"` // native | docker
-			Languages   []string        `yaml:"languages"`
-			Timeout     string          `yaml:"timeout"`
-			MaxParallel int             `yaml:"max_parallel"`
-			NodeHeapMB  int             `yaml:"node_heap_mb"`
+			Provision ProvisionPolicy `yaml:"provision"`
+			Runner    string          `yaml:"runner"` // native | docker
+			// Containers names languages indexed in a container whatever
+			// Runner says: java, typescript or python. USER CONFIG ONLY, like
+			// Runner. `graphlume init` adds java when you accept it.
+			Containers []string `yaml:"containers"`
+			// RepoBuilds records the repositories whose own build the user
+			// agreed to run for a language's indexer (Java: Maven or
+			// Gradle), so the question is asked once per repository rather
+			// than on every resolve. USER CONFIG ONLY: a repository can
+			// never grant itself this.
+			RepoBuilds  []RepoBuild `yaml:"repo_builds"`
+			Languages   []string    `yaml:"languages"`
+			Timeout     string      `yaml:"timeout"`
+			MaxParallel int         `yaml:"max_parallel"`
+			NodeHeapMB  int         `yaml:"node_heap_mb"`
 
 			// MountLocalArtifacts lets a containerised build read and write the
 			// invoking user's local artifact cache (~/.m2).
@@ -377,6 +387,11 @@ type Config struct {
 	Accuracy        AccuracyMode
 	ProvisionPolicy ProvisionPolicy
 	IndexerRunner   string
+	// IndexerContainers is accuracy.indexers.containers: languages indexed
+	// in a container whatever IndexerRunner says.
+	IndexerContainers []string
+	// IndexerRepoBuilds is accuracy.indexers.repo_builds.
+	IndexerRepoBuilds []RepoBuild
 
 	// IndexerMountLocalArtifacts mirrors
 	// UserConfig.Accuracy.Indexers.MountLocalArtifacts. Only user config can
@@ -702,6 +717,8 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if uc.Accuracy.Indexers.Runner != "" {
 		cfg.IndexerRunner = uc.Accuracy.Indexers.Runner
 	}
+	cfg.IndexerContainers = append([]string(nil), uc.Accuracy.Indexers.Containers...)
+	cfg.IndexerRepoBuilds = append([]RepoBuild(nil), uc.Accuracy.Indexers.RepoBuilds...)
 	if len(uc.Accuracy.Indexers.Languages) > 0 {
 		cfg.IndexerLanguages = uc.Accuracy.Indexers.Languages
 	}
@@ -810,6 +827,13 @@ func (c Config) Validate() error {
 	if c.IndexerRunner != "native" && c.IndexerRunner != "docker" {
 		return fmt.Errorf("accuracy.indexers.runner %q: want native or docker", c.IndexerRunner)
 	}
+	for _, l := range c.IndexerContainers {
+		switch strings.ToLower(strings.TrimSpace(l)) {
+		case "java", "typescript", "python":
+		default:
+			return fmt.Errorf("accuracy.indexers.containers %q: want java, typescript or python (the indexers with a container image)", l)
+		}
+	}
 	if c.MaxGraphDepth < 1 || c.MaxGraphDepth > 10 {
 		return fmt.Errorf("context.max_graph_depth %d: want 1..10 (unbounded traversal is a DoS on large repos)", c.MaxGraphDepth)
 	}
@@ -858,4 +882,43 @@ func (c Config) validatePolicy() error {
 		return nil
 	}
 	return &policy.ValidationError{Problems: problems}
+}
+
+// RepoBuild is one repository whose own build the user agreed to run, and for
+// which languages.
+type RepoBuild struct {
+	Path      string   `yaml:"path"`
+	Languages []string `yaml:"languages"`
+}
+
+// RepoBuildAllowed reports whether the user agreed to run this repository's
+// own build for lang's indexer (accuracy.indexers.repo_builds). The repository
+// is cfg.RepoRoot, compared after resolving symbolic links.
+func (c Config) RepoBuildAllowed(lang string) bool {
+	root := canonicalDir(c.RepoRoot)
+	if root == "" {
+		return false
+	}
+	for _, rb := range c.IndexerRepoBuilds {
+		if canonicalDir(rb.Path) != root {
+			continue
+		}
+		for _, l := range rb.Languages {
+			if strings.EqualFold(strings.TrimSpace(l), lang) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func canonicalDir(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" || !filepath.IsAbs(p) {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	return filepath.Clean(p)
 }

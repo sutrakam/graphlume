@@ -5,7 +5,7 @@ import "sync"
 // walkMemo remembers the last RecentCommits walk of one Repo.
 //
 // A commit never changes, so a walk from one HEAD is the same walk until HEAD
-// moves. A long-lived Repo (the MCP server's, the Studio's) is asked for the
+// moves. A long-lived Repo (the MCP server's, the web portal's) is asked for the
 // same window by several tools in a row, and without this each of them paid
 // for the walk again. Keyed on HEAD, replaced rather than merged when HEAD
 // moves, and a walk with a larger limit answers a smaller one by truncation

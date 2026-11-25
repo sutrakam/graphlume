@@ -28,7 +28,11 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	for _, k := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME"} {
+	// Every variable that points a command at a config outside HOME goes too:
+	// with CODEX_HOME set in the developer's shell, the suite wrote a test
+	// directory into their real ~/.codex/config.toml.
+	for _, k := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "CODEX_HOME", "KIMI_CODE_HOME",
+		"APPDATA", "LOCALAPPDATA", "GRAPHLUME_CONFIG_HOME", "GRAPHLUME_AUDIT_LOG", "GRAPHLUME_MCP_TOKEN"} {
 		_ = os.Unsetenv(k)
 	}
 	_ = os.Setenv("HOME", home)

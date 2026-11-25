@@ -169,6 +169,13 @@ var sourceLanguages = map[string]Language{
 // detect is Detect plus a count of source files per language (see
 // sourceLanguages), from the same walk.
 func detect(ctx context.Context, repoRoot string) ([]Project, map[Language]int, error) {
+	return detectExcluding(ctx, repoRoot, nil)
+}
+
+// detectExcluding is detect that skips the directories excluded reports true
+// for (index.exclude): the index has none of their files, so a project or a
+// source file there is nothing a compiler indexer should be planned for.
+func detectExcluding(ctx context.Context, repoRoot string, excluded func(rel string, isDir bool) bool) ([]Project, map[Language]int, error) {
 	info, err := os.Stat(repoRoot)
 	if err != nil {
 		return nil, nil, errs.Wrap(errs.KindNotFound, "indexer.Detect", err)
@@ -220,6 +227,12 @@ func detect(ctx context.Context, repoRoot string) ([]Project, map[Language]int, 
 			if strings.Count(rel, "/")+1 > maxDetectDepth {
 				return fs.SkipDir
 			}
+			if excluded != nil && excluded(rel, true) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if excluded != nil && excluded(rel, false) {
 			return nil
 		}
 
