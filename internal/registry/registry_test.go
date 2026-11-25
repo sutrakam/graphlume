@@ -897,3 +897,30 @@ func TestNoCommittedRunIsNotAnError(t *testing.T) {
 		t.Errorf("CurrentRun on an empty store = %v, want ErrNoCommittedRun", err)
 	}
 }
+
+// TestMarkMutatedMovesTheSequenceEvenWhenCanceled: snapshots of a run are
+// keyed on its mutation sequence, so a pass that wrote and was then canceled
+// must still move it.
+func TestMarkMutatedMovesTheSequenceEvenWhenCanceled(t *testing.T) {
+	r, db := newTestRegistry(t)
+	ctx := context.Background()
+	run, err := r.BeginRun(ctx, "auto", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := func() int64 {
+		var n int64
+		if err := db.QueryRowContext(ctx, `SELECT mutation_seq FROM index_runs WHERE id = ?`, run.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := seq()
+	r.MarkMutated(ctx, run.ID)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	r.MarkMutated(canceled, run.ID)
+	if got := seq(); got != before+2 {
+		t.Errorf("mutation_seq = %d, want %d", got, before+2)
+	}
+}

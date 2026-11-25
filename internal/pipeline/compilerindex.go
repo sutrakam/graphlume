@@ -143,6 +143,7 @@ func (o CompilerIndexOutcome) Imported() int {
 // indexer's own first lines and does not stop the others, and none of it stops
 // `resolve`.
 func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int64, opts CompilerIndexOptions) CompilerIndexOutcome {
+	defer reg.MarkMutated(ctx, runID)
 	var out CompilerIndexOutcome
 	cfg := opts.Config
 	if cfg.Accuracy == config.AccuracyFast {

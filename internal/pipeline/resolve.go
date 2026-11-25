@@ -104,6 +104,7 @@ func Resolve(
 	opts ResolveOptions,
 ) (infer.Stats, error) {
 	var stats infer.Stats
+	defer reg.MarkMutated(ctx, runID)
 
 	batch := opts.BatchSize
 	if batch <= 0 {

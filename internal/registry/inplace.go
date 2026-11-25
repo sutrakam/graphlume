@@ -133,3 +133,13 @@ func (r *Registry) MarkUpdated(ctx context.Context, runID, passStartedUnix int64
 	}
 	return nil
 }
+
+// MarkMutated moves runID's mutation sequence. Every pass that writes a
+// committed run in place (resolve, go/types, compiler imports, incremental
+// index) calls it when it is done, so readers that keep a snapshot of the run
+// (the CSR adjacency, the context catalogue) reload instead of answering from
+// what the run held before. A canceled context still marks it: whatever the
+// pass wrote before stopping is in the run.
+func (r *Registry) MarkMutated(ctx context.Context, runID int64) {
+	_, _ = r.db.ExecContext(context.WithoutCancel(ctx), `UPDATE index_runs SET mutation_seq = mutation_seq + 1 WHERE id = ?`, runID)
+}

@@ -47,6 +47,7 @@ type GoTypesOutcome struct {
 // graph is already complete and a type checker that could not run must not
 // take resolve down with it.
 func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts GoTypesOptions) GoTypesOutcome {
+	defer reg.MarkMutated(ctx, runID)
 	var out GoTypesOutcome
 	files, err := reg.Files(ctx, runID)
 	if err != nil {

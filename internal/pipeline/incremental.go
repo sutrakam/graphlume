@@ -268,6 +268,7 @@ func Incremental(
 	opts IncrementalOptions,
 ) (_ IncrementalStats, retErr error) {
 	var stats IncrementalStats
+	defer reg.MarkMutated(ctx, runID)
 
 	// Panics recovered while this pass parses are added to the run's count.
 	// The counter is process-wide, so the pass records its own difference.
@@ -498,6 +499,7 @@ func Refresh(
 	walker *fs.Walker,
 	opts RefreshOptions,
 ) (IncrementalStats, error) {
+	defer reg.MarkMutated(ctx, runID)
 	now := opts.Now
 	if now == nil {
 		now = time.Now

@@ -59,3 +59,38 @@ func TestWithCSRMatchesSQLTraverse(t *testing.T) {
 		})
 	}
 }
+
+// TestCSRSeesEdgesWrittenInPlace: the snapshot was kept for the run's life on
+// the belief that a committed run's edges never change, but resolve and
+// incremental indexing write them in place. A long-running server then
+// answered impact and paths from the edges it loaded at start. A pass that
+// changes edges moves the run's mutation sequence, and the snapshot follows.
+func TestCSRSeesEdgesWrittenInPlace(t *testing.T) {
+	sqlGraph := build(t, []tedge{e(1, 2), e(3, 4)})
+	csrGraph := New(sqlGraph.db, WithCSR())
+	ctx := context.Background()
+	q := Query{Roots: []int64{1}, Direction: Outgoing, MaxDepth: 4}
+
+	before, err := csrGraph.Traverse(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(before.Nodes); !reflect.DeepEqual(got, []int64{1, 2}) {
+		t.Fatalf("before: %v", got)
+	}
+	runID, err := sqlGraph.run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertEdges(t, sqlGraph.db, runID, []tedge{e(2, 3)})
+	if _, err := sqlGraph.db.ExecContext(ctx, `UPDATE index_runs SET mutation_seq = mutation_seq + 1 WHERE id = ?`, runID); err != nil {
+		t.Fatal(err)
+	}
+	after, err := csrGraph.Traverse(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(after.Nodes); !reflect.DeepEqual(got, []int64{1, 2, 3, 4}) {
+		t.Fatalf("after an in-place edge: %v, want 1 2 3 4 (the snapshot is stale)", got)
+	}
+}

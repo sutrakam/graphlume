@@ -121,11 +121,12 @@ type Graph struct {
 	// Off by default: loading costs one pass over the edge table, which only
 	// pays back for a long-lived process (MCP server, portal) that traverses
 	// repeatedly. csrMu guards csr, which holds a single run's snapshot; a
-	// committed run's edges never change, so it is keyed by run id and dropped
-	// when the committed run moves on.
+	// committed run is written in place, so it is keyed by run id and the
+	// run's mutation_seq, and reloaded when either moves.
 	useCSR bool
 	csrMu  sync.Mutex
 	csr    *CSRGraph
+	csrSeq int64 // the run's mutation_seq csr was loaded at
 }
 
 // Option configures a Graph at construction.
@@ -171,16 +172,23 @@ func (g *Graph) Warm(ctx context.Context) error {
 // csrFor returns the CSR snapshot for runID, loading it if the cached one
 // belongs to a different run.
 func (g *Graph) csrFor(ctx context.Context, runID int64) (*CSRGraph, error) {
+	// A committed run is written in place (resolve, incremental index,
+	// compiler enrichment), and every pass that changes its edges moves
+	// mutation_seq: the snapshot is for one (run, sequence) pair.
+	var seq int64
+	if err := g.db.QueryRowContext(ctx, `SELECT mutation_seq FROM index_runs WHERE id = ?`, runID).Scan(&seq); err != nil {
+		return nil, fmt.Errorf("csr: read mutation sequence of run %d: %w", runID, err)
+	}
 	g.csrMu.Lock()
 	defer g.csrMu.Unlock()
-	if g.csr != nil && g.csr.runID == runID {
+	if g.csr != nil && g.csr.runID == runID && g.csrSeq == seq {
 		return g.csr, nil
 	}
 	c, err := g.LoadCSR(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
-	g.csr = c
+	g.csr, g.csrSeq = c, seq
 	return c, nil
 }
 
