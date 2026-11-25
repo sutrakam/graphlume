@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -48,9 +50,10 @@ const (
 
 func newUICmd(g *Global) *cobra.Command {
 	var (
-		port      int
-		host      string
-		printOnly bool
+		port        int
+		host        string
+		printOnly   bool
+		openBrowser bool
 	)
 
 	cmd := &cobra.Command{
@@ -83,7 +86,7 @@ the assets are embedded, and the page's Content-Security-Policy forbids loading
 anything from another origin, so it works offline on a machine with no Node.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runUI(cmd, g, uiOptions{Host: host, Port: port, PrintOnly: printOnly})
+			return runUI(cmd, g, uiOptions{Host: host, Port: port, PrintOnly: printOnly, Open: openBrowser})
 		},
 	}
 
@@ -92,6 +95,8 @@ anything from another origin, so it works offline on a machine with no Node.`,
 		"loopback address to bind (127.0.0.1, ::1 or localhost); the portal has no login and is never served beyond this machine")
 	cmd.Flags().BoolVar(&printOnly, "print-url", false,
 		"print the URL that would be served and exit, without listening")
+	cmd.Flags().BoolVar(&openBrowser, "open", false,
+		"open the portal URL in your default web browser after starting")
 
 	return cmd
 }
@@ -100,6 +105,7 @@ type uiOptions struct {
 	Host      string
 	Port      int
 	PrintOnly bool
+	Open      bool
 }
 
 func runUI(cmd *cobra.Command, g *Global, opts uiOptions) error {
@@ -160,6 +166,10 @@ func runUI(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		fmt.Fprintln(out, "             Requests whose Host header is not a loopback address are refused, so a")
 		fmt.Fprintln(out, "             page on the internet cannot use your browser to read this index.")
 		fmt.Fprintln(out, "\nPress Ctrl-C to stop.")
+	}
+
+	if opts.Open {
+		go openInBrowser(shown)
 	}
 
 	httpSrv := &http.Server{
@@ -256,4 +266,22 @@ func isLoopbackAddr(host string) bool {
 		return ip.IsLoopback()
 	}
 	return false
+}
+
+// openInBrowser launches the given URL in the user's default browser.
+// Uses direct OS executables with fixed arguments, avoiding shell invocation.
+func openInBrowser(url string) {
+	if url == "" {
+		return
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", url)
+	case "windows":
+		cmd = exec.Command("cmd", "/c", "start", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	_ = cmd.Start()
 }

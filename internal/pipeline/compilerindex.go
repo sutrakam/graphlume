@@ -298,6 +298,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		written = append(written, stagePythonExcludes(opts.Root, toRunProjects(toRun))...)
 		written = append(written, stageVueMirrors(opts.Root, toRunProjects(toRun))...)
 		written = append(written, stageSvelteMirrors(opts.Root, toRunProjects(toRun))...)
+		written = append(written, stageIpynbMirrors(opts.Root, toRunProjects(toRun))...)
 		// Recorded before the indexers run, so a run killed in the middle
 		// leaves a ledger the next run can clean up from (see staging.go).
 		if err := writeStagingLedger(dir, written, tsInferred); err != nil && opts.Logger != nil {
