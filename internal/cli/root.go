@@ -119,7 +119,6 @@ QUICK START:
 		newSystemCmd(g),
 		newWorkspaceCmd(g),
 		newUICmd(g),
-		newStudioCmd(g),
 		newHooksCmd(g),
 		newAutoIndexCmd(g),
 		newCoverageCmd(g),
@@ -172,6 +171,9 @@ QUICK START:
 		newCICmd(g),
 		newPolicyCmd(g),
 	)
+	for _, mk := range optionalCommands {
+		root.AddCommand(mk(g))
+	}
 	applyCommandGroups(root)
 	return root
 }
@@ -417,3 +419,9 @@ func nearestIndexedRoot(dir string) string {
 		}
 	}
 }
+
+// optionalCommands are commands a file registers for itself (in an init
+// function), so a build that leaves the file out simply has no such command
+// and nothing else changes. The public export leaves out the Studio this way
+// (scripts/publish.sh).
+var optionalCommands []func(*Global) *cobra.Command

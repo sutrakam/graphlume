@@ -21,6 +21,8 @@ import (
 
 // `graphlume studio` — the new web application, in development. Hidden until
 // the cutover from `graphlume ui`. It is served on loopback only, like `ui`.
+func init() { optionalCommands = append(optionalCommands, newStudioCmd) }
+
 func newStudioCmd(g *Global) *cobra.Command {
 	var (
 		addr        string

@@ -1,0 +1,47 @@
+# Paths the public export (scripts/publish.sh) leaves out.
+# One per line: a directory ends in "/", a file is its exact path, and a
+# trailing "*" matches any suffix. Everything else in the repository is
+# published.
+
+# Private product work: Studio and its tests.
+internal/studio/
+internal/cli/studio.go
+tests/studio/
+
+# Internal documents: verification logs, designs, plans, strategy.
+docs/verification/
+docs/design/
+docs/plans/
+docs/architecture-gtm-audit-2026-11-25.md
+docs/competitive-cto-strategy-2026-11-25.md
+
+# Superseded documents the public tree reorganised (their content lives in
+# docs/CLI.md, docs/USER_GUIDE.md, docs/performance.md, docs/troubleshooting.md,
+# docs/accuracy.md, docs/agent-integration.md and docs/architecture.md).
+docs/GUIDE.md
+docs/concepts/
+docs/corpus.md
+docs/getting-started/agent-integration.md
+docs/getting-started/quickstart.md
+docs/operations/performance.md
+docs/operations/troubleshooting.md
+docs/reference/accuracy-and-benchmarks.md
+docs/reference/cli.md
+docs/assets/architecture-*
+docs/assets/demo-dark.svg
+docs/assets/demo-light.svg
+docs/assets/hero-dark.svg
+docs/assets/hero-light.svg
+
+# Local tooling and data.
+.env.example
+benchmarks/
+script/
+scripts/gen-llms-full.sh
+scripts/playwright/
+scripts/pre-push.sh
+scripts/sync-cli-reference.sh
+scripts/publish.sh
+scripts/publish-exclude.txt
+llms-full.txt
+packaging/winget/SatyendraKumarSingh.GraphLume*
