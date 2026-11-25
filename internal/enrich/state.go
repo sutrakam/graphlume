@@ -191,3 +191,14 @@ func (s State) Failed() []Step {
 
 // Now is the clock; tests replace it.
 var Now = func() time.Time { return time.Now() }
+
+// selfName is this binary's file name: an enricher is this program, so a
+// renamed GraphLume is recognised by its own name, never by a name a state
+// file supplies.
+func selfName() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "graphlume"
+	}
+	return filepath.Base(exe)
+}

@@ -5,7 +5,6 @@ package enrich
 import (
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -28,12 +27,12 @@ func Alive(pid int) bool { return pid > 0 && tasklist(pid) != "" }
 
 // Owned reports whether pid is a GraphLume process. Windows offers no cheap
 // command-line read without extra APIs, so the image name is the check.
-func Owned(pid int, exe string) bool {
+func Owned(pid int) bool {
 	if pid <= 0 || pid == os.Getpid() {
 		return false
 	}
 	image := strings.ToLower(tasklist(pid))
-	return strings.HasPrefix(image, "graphlume") || (exe != "" && image == strings.ToLower(filepath.Base(exe)))
+	return image != "" && (strings.HasPrefix(image, "graphlume") || image == strings.ToLower(selfName()))
 }
 
 // Terminate ends pid. Windows has no SIGTERM to hand to a console process

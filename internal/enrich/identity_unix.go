@@ -29,11 +29,11 @@ var commandLine = func(pid int) (string, error) {
 }
 
 // Owned reports whether pid is a GraphLume enricher run by this user: the
-// same uid, and a command line naming a graphlume executable (or exe, the
-// executable the enricher recorded for itself, for a renamed binary) with the
-// enrich command as an argument. A pid read from a state file is only acted
-// on when this holds.
-func Owned(pid int, exe string) bool {
+// same uid, and a command line naming a graphlume executable (or this very
+// binary, when it is renamed) with the enrich command as an argument. A pid
+// read from a state file is only acted on when this holds. Nothing the state
+// file says is trusted as identity: it can be shipped in a repository.
+func Owned(pid int) bool {
 	if pid <= 0 || pid == os.Getpid() {
 		return false
 	}
@@ -49,7 +49,7 @@ func Owned(pid int, exe string) bool {
 		return false
 	}
 	base := filepath.Base(fields[0])
-	if !strings.HasPrefix(base, "graphlume") && (exe == "" || base != filepath.Base(exe)) {
+	if !strings.HasPrefix(base, "graphlume") && base != selfName() {
 		return false
 	}
 	for _, f := range fields[1:] {

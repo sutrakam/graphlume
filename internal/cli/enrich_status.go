@@ -154,7 +154,7 @@ func newEnrichStopCmd(g *Global) *cobra.Command {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No compiler enrichment is running.")
 				return nil
 			}
-			if !enrich.Owned(s.PID, s.Executable) {
+			if !enrich.Owned(s.PID) {
 				return fmt.Errorf("process %d named in the enrichment state is not a GraphLume enricher run by you; nothing was signalled", s.PID)
 			}
 			if err := enrich.Terminate(s.PID); err != nil {

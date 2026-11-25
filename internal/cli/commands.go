@@ -794,6 +794,7 @@ func newDoctorCmd(g *Global) *cobra.Command {
 	var precision bool
 	var vacuum bool
 	var size bool
+	var locks bool
 	var bundle bool
 	var bundleOut string
 	cmd := &cobra.Command{
@@ -828,6 +829,14 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if bundle {
 				return runGenerateBundle(cmd, g, bundleOut)
+			}
+			if locks {
+				r := inspectLocks(g.DBPath())
+				if g.JSON {
+					return emitJSON(cmd.OutOrStdout(), r)
+				}
+				writeLocks(cmd.OutOrStdout(), r)
+				return nil
 			}
 			if size {
 				s, err := measureIndexSize(cmd.Context(), g.DBPath())
@@ -988,6 +997,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	cmd.Flags().BoolVar(&precision, "resolution-precision", false,
 		"measure the heuristic resolver against imported compiler facts")
 	cmd.Flags().BoolVar(&vacuum, "vacuum", false, "reclaim freelist pages and defragment index database")
+	cmd.Flags().BoolVar(&locks, "locks", false, "report who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck")
 	cmd.Flags().BoolVar(&size, "size", false, "report where the space under .graphlume goes: each table with its indexes, the write-ahead log, free pages and compiler indexes")
 	cmd.Flags().BoolVarP(&bundle, "bundle", "b", false, "export a complete, sanitized issue diagnostic bundle (JSON) for reporting bugs")
 	cmd.Flags().StringVar(&bundleOut, "bundle-out", "", "output file path for --bundle")
