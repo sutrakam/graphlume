@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -71,9 +73,10 @@ type pendingServer struct {
 	root string // absolute project root, as the user must cd to it
 	db   string // where the index will be
 
-	mu       sync.Mutex
-	live     *devmcp.Invoker // the real server, once an index exists
-	liveStop func()
+	mu           sync.Mutex
+	rootsChecked bool
+	live         *devmcp.Invoker // the real server, once an index exists
+	liveStop     func()
 	// liveErr is why an index file that now exists could not be opened, kept
 	// so the answer can say so; retried no more often than retryAfter.
 	liveErr    error
@@ -137,10 +140,17 @@ func openPendingAgentServer(ctx context.Context, g *Global, opts agentServerOpti
 	return srv, cleanup, nil
 }
 
+func (p *pendingServer) location() (root, db string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.root, p.db
+}
+
 // steps are the commands that build an index, in the directory to run them in.
 func (p *pendingServer) steps() []string {
+	root, _ := p.location()
 	return []string{
-		"cd " + cdTarget(p.root),
+		"cd " + cdTarget(root),
 		"graphlume init",
 		"graphlume index",
 		"graphlume resolve",
@@ -162,25 +172,27 @@ const noIndexSummary = "GraphLume is running, but this project has no index yet,
 // absent is the answer to a tool call while there is no index: what is wrong,
 // what to run, where, and what happens next.
 func (p *pendingServer) absent(openErr error) *sdk.CallToolResult {
+	root, db := p.location()
+	steps := p.steps()
 	notes := []string{
-		"Project: " + p.root,
-		"Build the index by running these in a terminal: " + strings.Join(p.steps(), " && "),
+		"Project: " + root,
+		"Build the index by running these in a terminal: " + strings.Join(steps, " && "),
 		"Then ask again. This server uses the index as soon as it exists and does not need restarting.",
 		"GraphLume does not start indexing on its own: nothing has been read from this project yet, " +
 			"and an empty answer here says nothing about the code.",
 	}
 	var text strings.Builder
 	text.WriteString(noIndexSummary + "\n\n")
-	text.WriteString("Project: " + p.root + "\n")
+	text.WriteString("Project: " + root + "\n")
 	text.WriteString("Run these in a terminal, then ask again:\n\n")
-	for _, s := range p.steps() {
+	for _, s := range steps {
 		text.WriteString("  " + s + "\n")
 	}
 	text.WriteString("\nThis server uses the index as soon as it exists and does not need restarting. " +
 		"GraphLume does not start indexing on its own, so nothing has been read from this project yet " +
 		"and this answer says nothing about the code.\n")
 	if openErr != nil {
-		note := fmt.Sprintf("An index file now exists at %s but could not be opened: %v", p.db, openErr)
+		note := fmt.Sprintf("An index file now exists at %s but could not be opened: %v", db, openErr)
 		notes = append(notes, note)
 		text.WriteString("\n" + note + "\n")
 	}
@@ -230,6 +242,89 @@ func (p *pendingServer) liveInvoker() (*devmcp.Invoker, error) {
 	return inv, nil
 }
 
+// resolveRootFromSession queries MCP client roots when the server was started
+// without --project (e.g. desktop clients spawning from "/").
+func (p *pendingServer) resolveRootFromSession(ctx context.Context, call *sdk.CallToolRequest) {
+	if call == nil || call.Session == nil || p.g.Project != "" {
+		return
+	}
+	p.mu.Lock()
+	checked := p.rootsChecked
+	p.rootsChecked = true
+	p.mu.Unlock()
+	if checked {
+		return
+	}
+	if call.ClientCapabilities() == nil {
+		return
+	}
+	rctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	res, err := call.Session.ListRoots(rctx, &sdk.ListRootsParams{})
+	if err != nil || res == nil || len(res.Roots) == 0 {
+		return
+	}
+	picked := pickWorkspaceRoot(res.Roots)
+	if picked == "" {
+		return
+	}
+	cfg, err := config.Load(picked)
+	if err != nil {
+		return
+	}
+	if cfg.ProjectName == "" {
+		cfg.ProjectName = filepath.Base(picked)
+	}
+	p.mu.Lock()
+	p.g.Project = picked
+	p.g.cfg = cfg
+	p.root = picked
+	p.db = projectIndexPath(picked)
+	p.mu.Unlock()
+	p.g.Log().Info("bound MCP server to client workspace root", "root", picked)
+}
+
+func parseFileRootURI(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "file" || u.Path == "" {
+		return ""
+	}
+	p := filepath.FromSlash(u.Path)
+	// Windows file:///C:/path leaves a leading slash before drive letter.
+	if len(p) >= 3 && p[0] == '\\' && p[2] == ':' {
+		p = p[1:]
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return ""
+	}
+	return abs
+}
+
+func pickWorkspaceRoot(roots []*sdk.Root) string {
+	var firstDir string
+	for _, r := range roots {
+		if r == nil {
+			continue
+		}
+		dir := parseFileRootURI(r.URI)
+		if dir == "" || dir == string(filepath.Separator) {
+			continue
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(projectIndexPath(dir)); err == nil {
+			return dir
+		}
+		if firstDir == "" {
+			firstDir = dir
+		}
+	}
+	return firstDir
+}
+
 // middleware answers tools/call. Everything else (initialize, tools/list)
 // passes through to the placeholder server, which lists the real tool set.
 func (p *pendingServer) middleware(next sdk.MethodHandler) sdk.MethodHandler {
@@ -250,6 +345,8 @@ func (p *pendingServer) middleware(next sdk.MethodHandler) sdk.MethodHandler {
 		if !ok || call.Params == nil {
 			return next(ctx, method, req)
 		}
+
+		p.resolveRootFromSession(ctx, call)
 
 		inv, openErr := p.liveInvoker()
 		if inv != nil {

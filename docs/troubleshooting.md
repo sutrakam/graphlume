@@ -47,10 +47,9 @@ committed. `graphlume status` shows `Index: EMPTY`.
 
 **Fix.** `graphlume index`.
 
-**Caveat worth knowing.** `resolve` and `watch` discard the underlying error at
-this point, so a genuine database failure — locked, corrupt, permissions — is
-reported with this same message and will send you down the wrong path. If
-`graphlume index` also fails, read *that* error: it does not swallow the cause.
+If the underlying SQLite database cannot be opened or read (locked, corrupt,
+or permissions), `index`, `resolve`, and `watch` surface the database error
+instead of reporting `no committed index`.
 
 ### `error: project root "/some/path" is not a directory`
 
@@ -177,8 +176,9 @@ $ graphlume index --workers -1
 error: --workers -1: must be zero (use the default) or positive
 ```
 
-**Fix.** Add `--full` if you need the flag to do something. Nothing warns you
-that a valid-but-inapplicable flag was ignored, which is the remaining gap.
+**Fix.** Add `--full` if you need the flag to do something. On an incremental
+run without `--full`, `graphlume index` emits a warning on stderr unless
+`--quiet` is set.
 
 Two related behaviours:
 

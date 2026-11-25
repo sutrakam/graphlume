@@ -92,7 +92,7 @@ export default async function rules(ctx) {
       Chip({ tone: 'ok', label: built.counts.pass + ' pass' }),
       Chip({ tone: 'warn', label: plural(built.counts.warn, 'warning') }),
       Chip({ tone: 'crit', label: built.counts.fail + ' fail' }),
-      ctx.writes ? Button({ label: 'Edit rules file' }) : null);
+      ctx.writes ? Button({ label: 'Edit rules file', onClick: () => ctx.toast('Editing .graphlume.yml from Studio is not enabled yet; edit it locally.') }) : null);
 
     lastBuilt = built;
     mount(body, ruleList(built, selected), ruleDetail(selected, policy, arch, have));

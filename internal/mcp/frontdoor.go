@@ -9,26 +9,29 @@ import (
 )
 
 type frontdoorArgs struct {
-	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore' (single-turn deep dive on a symbol with code, callers, callees, blast-radius and routes), 'context' (task-oriented context pack), 'search' (code search), 'symbol' (find/get symbol definitions), 'callers' (find upstream callers), 'callees' (find downstream callees), 'references' (find usage references), 'impact' (blast-radius impact analysis), 'tests' (find tests covering a symbol), 'diff' (compress git diff), 'overview' (project overview), 'query' (read-only declarative graph query), 'estate' (multi-repository links, callers or impact; only when the server has an estate configured; put links, callers or impact in kind and member:symbol in name)."`
+	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'impact', 'tests', 'diff', 'overview', 'query', 'outline', 'endpoints', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'replace_body', 'insert_after', 'safe_delete', 'paths', 'mentions', 'projects', or 'estate' (put links, callers or impact in kind and member:symbol in name)."`
 
-	Query   string `json:"query,omitempty" jsonschema:"Search query or natural language task description."`
-	Project string `json:"project,omitempty" jsonschema:"Project identifier or repository name for multi-project workspaces."`
-	Name    string `json:"name,omitempty" jsonschema:"Symbol name to look up or analyze."`
+	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, or target symbol for 'paths'."`
+	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze."`
+	NewName string `json:"new_name,omitempty" jsonschema:"Replacement identifier for 'rename'."`
 	Path    string `json:"path,omitempty" jsonschema:"File path to disambiguate or scope the query."`
 	Line    int    `json:"line,omitempty" jsonschema:"1-based line number for precise symbol selection."`
 
 	Diff    string `json:"diff,omitempty" jsonschema:"Unified git diff text for impact or diff compression."`
-	Content string `json:"content,omitempty" jsonschema:"Proposed file content for speculative dryrun patch analysis."`
-	Within  string `json:"within,omitempty" jsonschema:"Path filter for call sites in callers or references (e.g. 'src/')."`
-	Kind    string `json:"kind,omitempty" jsonschema:"Optional symbol kind filter: class, interface, function, method, field, constant."`
+	Content string `json:"content,omitempty" jsonschema:"Proposed file content for patch dry-run or symbol edit actions."`
+	Within  string `json:"within,omitempty" jsonschema:"Path filter for call sites or items in callers, references, endpoints, or tables (e.g. 'src/')."`
+	Kind    string `json:"kind,omitempty" jsonschema:"Optional filter: symbol kind, HTTP method for 'endpoints', blindspot category for 'blindspots', or sub-action for 'estate'."`
+	Status  string `json:"status,omitempty" jsonschema:"Status filter for 'config' listing: undeclared, unread, or declared."`
 
-	MinConfidence string   `json:"min_confidence,omitempty" jsonschema:"Confidence floor: exact, high, medium, or low."`
-	Limit         int      `json:"limit,omitempty" jsonschema:"Maximum items to return."`
-	Offset        int      `json:"offset,omitempty" jsonschema:"Pagination offset."`
-	DryRun        bool     `json:"dry_run,omitempty" jsonschema:"If true, returns preview and diff without modifying files on disk."`
-	Via           string   `json:"via,omitempty" jsonschema:"Intermediate symbol for path searches."`
-	Exclude       []string `json:"exclude,omitempty" jsonschema:"Symbol names to exclude from path searches."`
-	MaxDepth      int      `json:"max_depth,omitempty" jsonschema:"Maximum hops for path searches (default 6)."`
+	MinConfidence  string   `json:"min_confidence,omitempty" jsonschema:"Confidence floor: exact, high, medium, or low."`
+	Limit          int      `json:"limit,omitempty" jsonschema:"Maximum items to return."`
+	Offset         int      `json:"offset,omitempty" jsonschema:"Pagination offset."`
+	MaxTokens      int      `json:"max_tokens,omitempty" jsonschema:"Estimated token budget for 'context' (1000 to 64000, default 8000)."`
+	HubDegreeLimit int      `json:"hub_degree_limit,omitempty" jsonschema:"Stop graph walks from expanding through symbols with more than this many edges (0 = off)."`
+	DryRun         bool     `json:"dry_run,omitempty" jsonschema:"If true, returns preview and diff without modifying files on disk."`
+	Via            string   `json:"via,omitempty" jsonschema:"Intermediate symbol for path searches."`
+	Exclude        []string `json:"exclude,omitempty" jsonschema:"Symbol names to exclude from path searches."`
+	MaxDepth       int      `json:"max_depth,omitempty" jsonschema:"Maximum hops for 'paths' (default 6) or 'tests' (1 to 8, default 4)."`
 }
 
 func (s *Server) registerFrontdoor(allowed map[string]bool) {
@@ -46,7 +49,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	action := strings.ToLower(strings.TrimSpace(args.Action))
 	if action == "" {
 		return failWith("invalid_argument",
-			"Specify an action: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'impact', 'tests', 'diff', 'overview', 'query', 'outline', 'endpoints', 'tables', 'blindspots', 'plan', 'rename', 'config', or 'patch'.",
+			"Specify an action: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'impact', 'tests', 'diff', 'overview', 'query', 'outline', 'endpoints', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'replace_body', 'insert_after', 'safe_delete', 'paths', 'mentions', 'projects', or 'estate'.",
 			"action is required")
 	}
 
@@ -75,9 +78,11 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			task = args.Name
 		}
 		return s.getTaskContext(ctx, req, taskContextArgs{
-			Task:             task,
-			MaxFiles:         args.Limit,
-			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
+			Task:              task,
+			MaxFiles:          args.Limit,
+			MaxTokens:         args.MaxTokens,
+			minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
+			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
 		})
 
 	case "search":
@@ -165,11 +170,12 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			name = args.Query
 		}
 		return s.impactAnalysis(ctx, req, impactArgs{
-			Symbol:        name,
-			Path:          args.Path,
-			lineArg:       lineArg{Line: args.Line},
-			MinConfidence: args.MinConfidence,
-			pageArg:       pageArg{Limit: args.Limit, Offset: args.Offset},
+			Symbol:            name,
+			Path:              args.Path,
+			lineArg:           lineArg{Line: args.Line},
+			MinConfidence:     args.MinConfidence,
+			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
+			pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset},
 		})
 
 	case "tests":
@@ -184,12 +190,14 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		}
 		return s.findTests(ctx, req, testsArgs{
 			targetArgs: targetArgs{
-				Symbol:           name,
-				Path:             args.Path,
-				lineArg:          lineArg{Line: args.Line},
-				minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
-				pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset},
+				Symbol:            name,
+				Path:              args.Path,
+				lineArg:           lineArg{Line: args.Line},
+				minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
+				hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
+				pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset},
 			},
+			MaxDepth: args.MaxDepth,
 		})
 
 	case "diff":
@@ -218,16 +226,16 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	case "endpoints", "api_endpoints":
 		return s.findAPIEndpoints(ctx, req, apiEndpointArgs{
 			Method:  args.Kind, // can pass method e.g. GET
+			Query:   args.Query,
+			Within:  args.Within,
 			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset},
 		})
 
 	case "tables", "db_tables", "database":
-		tbl := args.Name
-		if tbl == "" {
-			tbl = args.Query
-		}
 		return s.findDBAccess(ctx, req, dbAccessArgs{
-			Table:   tbl,
+			Table:   args.Name,
+			Query:   args.Query,
+			Within:  args.Within,
 			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset},
 		})
 
@@ -260,7 +268,10 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		})
 
 	case "blindspots", "untested":
-		return s.detectBlindspots(ctx, req, blindspotArgs{})
+		return s.detectBlindspots(ctx, req, blindspotArgs{
+			Kind:    args.Kind,
+			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset},
+		})
 
 	case "plan", "change_plan":
 		name := args.Name
@@ -268,33 +279,38 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			name = args.Query
 		}
 		return s.planChange(ctx, req, targetArgs{
-			Symbol:           name,
+			Symbol:            name,
+			Path:              args.Path,
+			lineArg:           lineArg{Line: args.Line},
+			minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
+			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
+			pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset},
+		})
+
+	case "rename":
+		newName := args.NewName
+		if newName == "" {
+			newName = args.Query
+		}
+		return s.planRename(ctx, req, renameArgs{
+			Name:             args.Name,
+			NewName:          newName,
 			Path:             args.Path,
 			lineArg:          lineArg{Line: args.Line},
 			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
 			pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset},
 		})
 
-	case "rename":
-		name := args.Name
-		if name == "" {
-			name = args.Query
-		}
-		return s.planRename(ctx, req, renameArgs{
-			Name:             name,
-			NewName:          args.Query,
-			Path:             args.Path,
-			lineArg:          lineArg{Line: args.Line},
-			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
-		})
-
 	case "config", "config_key":
-		key := args.Name
-		if key == "" {
-			key = args.Query
+		status := args.Status
+		if status == "" {
+			status = args.Kind
 		}
 		return s.getConfigKey(ctx, req, configKeyArgs{
-			Key: key,
+			Key:     args.Name,
+			Query:   args.Query,
+			Status:  status,
+			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset},
 		})
 
 	case "patch", "dryrun":

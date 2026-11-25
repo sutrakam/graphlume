@@ -114,7 +114,7 @@ function renderTop() {
     canGoBack: router.canGoBack(), canGoForward: router.canGoForward(),
     onBack: () => router.back(), onForward: () => router.forward(),
     onSearch: () => openPalette(),
-    writes: s.writes, onReindex: () => {},
+    writes: s.writes, onReindex: () => toast('Re-index from Studio is not enabled yet; run "graphlume index" in a terminal.'),
     unread: s.unread,
     onInbox: () => { const bell = document.querySelector('.top .bell'); if (bell) toggleInbox(bell); },
   }));

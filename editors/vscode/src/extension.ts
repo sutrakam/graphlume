@@ -430,6 +430,8 @@ export function activate(context: vscode.ExtensionContext): void {
     results,
     lenses,
     vscode.commands.registerCommand('graphlume.showCallers', (argument?: unknown) => ask('callers', argument)),
+    vscode.commands.registerCommand('graphlume.showCallees', (argument?: unknown) => ask('callees', argument)),
+    vscode.commands.registerCommand('graphlume.exploreSymbol', (argument?: unknown) => ask('explore', argument)),
     vscode.commands.registerCommand('graphlume.showImpact', (argument?: unknown) => ask('impact', argument)),
     vscode.commands.registerCommand('graphlume.showTests', (argument?: unknown) => ask('tests', argument)),
     vscode.commands.registerCommand('graphlume.showImplementations', (argument?: unknown) => ask('implementations', argument)),

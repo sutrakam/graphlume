@@ -66,7 +66,12 @@ command line sets. When a language with many files has no
 indexer installed, resolve says so and prints the command; it never installs. It installs nothing and runs nothing the plan marks blocked. Each index is
 written under .graphlume/scip/ and imported; one whose inputs have not changed
 since it was written is imported again without being re-run. --accuracy fast
-skips all of it.`,
+skips all of it.
+
+Pass --lsp to also query installed language servers (clangd, gopls, pyright,
+typescript-language-server, rust-analyzer, jdtls, csharp-ls, ruby-lsp,
+phpactor) for remaining ambiguous call sites (requires --allow-repo-build for
+servers that evaluate project build files).`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			cfg := g.Config()

@@ -35,21 +35,22 @@ GraphLume is a local-first, compiler-verified code knowledge graph and token opt
 - **100% Local & Zero Dependencies**: Single static Go binary (`CGO_ENABLED=0`), embedded SQLite FTS5 database, zero telemetry, and zero network calls while indexing or serving.
 
 ## Facts & Invariants
-- Command: `graphlume`. Built with pure Go (Go 1.26+); zero CGO dependencies.
-- Protocol: MCP over stdio (`graphlume serve --mcp`), or Streamable HTTP with `graphlume serve --http 127.0.0.1:7788`.
-- Agent Autoconfiguration: `graphlume install --rules` automatically configures 30+ coding agents (Claude Code, Cursor, Codex, Copilot CLI, Gemini CLI, Windsurf, Devin Desktop, Antigravity, Zed, Goose, Kiro, Junie, Amp, Qwen Code, Continue, etc.).
+- Command: `graphlume`. Single Go binary; embedded SQLite FTS5 database.
+- Protocol: MCP over stdio (`graphlume serve`), or Streamable HTTP with `graphlume serve --http 127.0.0.1:7788` (plus OpenAPI 3.1 REST API).
+- Agent Autoconfiguration: `graphlume init --all` (or `graphlume setup`) configures 40+ coding agents (Claude Code, Cursor, Codex CLI, VS Code & Copilot, Gemini CLI, Windsurf, Zed, JetBrains, Cline, Roo Code, Kilo Code, Goose, Amp, Continue, etc.).
 - Confidence tiers:
-  - `exact`: Compiler-proven edge (SCIP indexers: `scip-typescript`, `scip-python`, `scip-go`, `scip-clang`, `scip-java`).
-  - `high`: Syntax-tree binding where receiver type and imports align (measured 98.7%–100% against compiler indices).
-  - `medium`: Inferred call relationship across modules.
-  - `low`: Heuristic name matching (hidden by default).
-- Languages: Definitions extracted for 91 languages (206 bundled grammars). Typed resolution for Go, TypeScript, Python, Java, C++, C#, Kotlin, Scala, Rust, Ruby, PHP.
+  - `exact`: Compiler-proven edge (Go's type checker out of the box, or pinned SCIP indexers: `scip-typescript` including Vue/Svelte TS mirrors, `scip-python`, `scip-java`, `scip-dotnet`, `scip-ruby`, `scip-clang`, `rust-analyzer`).
+  - `high`: Syntax-tree binding where receiver type and imports align (96% measured accuracy across 14 benchmarked projects).
+  - `medium`: Scope and package-boundary call relationship (96% measured accuracy).
+  - `low`: Heuristic name matching (66% measured accuracy; treat as a lead).
+- Languages: 206 languages across four tiers (12 Typed, 35 Resolved, 68 Parsed, 91 Text only).
 - Privacy: 100% local. Zero telemetry. No network requests while indexing or serving code.
 
-## MCP Tools (32 Total)
-- `minimal` profile (8 tools): `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore`.
-- `standard` profile (adds 11 tools): `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots`.
-- `full` profile (adds 13 tools): `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `stats`, and `estate` (links, callers and impact across a multi-repository estate; registered only when `graphlume serve --estate FILE` or `estate:` in config names one).
+## MCP Tools (43 Total; 42 without an estate)
+- `compact` profile (1 tool): `graphlume` front-door interface (~680 tokens) supporting `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `callees`, `explore`, `tests`, `impact`, `coverage`, `implementations`, `outline`, `plan`, `diff`, `endpoints`, `tables`, `config`, `blindspots`, `rename`, `trace`, `hotspots`, `deadcode`, `owners`, `query`, and `estate`.
+- `minimal` profile (8 tools, default): `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore`.
+- `standard` profile (19 tools; adds 11): `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots`.
+- `full` profile (43 tools; adds 24): `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `estate` (registered only when an estate is configured), plus the report tools (`policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`).
 
 ## Quickstart for Agents
 - Start MCP Server (stdio): `graphlume serve --mcp`
@@ -4810,6 +4811,13 @@ $ graphlume sbom -q | head -5
   "version": 1,
 ```
 
+Each component carries the licence found for it on this machine, read as
+`graphlume licenses --json` reads it: the SPDX id or expression in the
+CycloneDX `licenses` field, and where it was read in the properties
+`graphlume:licenseSource`, `graphlume:licensePath` and
+`graphlume:licenseConfidence`. A licence not found is left out of `licenses`,
+and `graphlume:licenseReason` says why.
+
 Each component has a package URL for its ecosystem and the version exactly as
 the manifest or a lockfile states it. The property `graphlume:versionState`
 says how much is known:
@@ -6187,16 +6195,21 @@ without a committed run, is reported as failed without stopping the others;
 
 ### `licenses`
 
-**Answers:** regenerate `THIRD_PARTY.md` from the module graph, or verify it.
+**Answers:** regenerate `THIRD_PARTY.md` from the module graph, or verify it; with `--json`, the licence of every declared dependency.
 
 | Flag | Effect |
 |---|---|
-| `--check` | verify the committed file is current; non-zero exit if not — the form CI runs |
+| `--check` | verify the committed file lists the current module graph; non-zero exit if not — the form CI runs. The licence column is not compared, because it depends on what this machine's module cache holds |
+| `--json` | write nothing and run no toolchain: print each dependency the index declares with `license` (SPDX expression or `unknown`), `source` (`declared-metadata`, `license-file` or `unknown`), `path` of the evidence, `confidence` (exact, high, medium, low), `category` and, when unknown, `reason`; plus `summary` counts by category, source and confidence |
 
 ```
 $ graphlume licenses --check
 THIRD_PARTY.md is current (147 modules)
 ```
+
+`THIRD_PARTY.md` gains a Licence column, read from the local Go module cache.
+
+Licences are read only from files already on this machine; nothing is downloaded and no package manager is run. In order of trust: the dependency's own metadata (an installed `node_modules/<pkg>/package.json`, a `package-lock.json` licence field, a repository virtualenv's `*.dist-info/METADATA`, a crate's `Cargo.toml` in `$CARGO_HOME/registry/src`, a POM in `~/.m2/repository` or the Gradle cache), then licence files (`LICENSE*`, `COPYING*`) in the Go module cache, `vendor/` and `node_modules`, identified by a built-in classifier that prefers an `SPDX-License-Identifier` line and otherwise matches canonical texts and fingerprints of the common licences. A licence not found is `unknown` with the reason; it is never guessed from a package name. The same JSON is the [`licenses`](reference/mcp-tools.md#licenses) tool's result.
 
 ## Commands added with the full tool profile
 
@@ -6291,7 +6304,7 @@ concentrated first.
 
 ```bash
 graphlume bus-factor
-graphlume bus-factor --path internal/ --commits 2000
+graphlume bus-factor --path internal/ --months 6
 graphlume bus-factor --depth 1
 graphlume bus-factor --files --path internal/billing/
 ```
@@ -6307,7 +6320,7 @@ graphlume bus-factor --files --path internal/billing/
 
 ```
 $ graphlume bus-factor
-Knowledge distribution from the last 38 commit(s) (2025-06-16 to 2025-07-23) by 6 author name(s).
+Knowledge distribution from 38 commit(s) in the last 12 month(s) (2025-06-16 to 2025-07-23) by 6 author name(s).
 4 directory(ies) measured, 3 with a bus factor of 1. Most concentrated first.
 
 BUS FACTOR  DIRECTORY  COMMITS  PEOPLE  TOP CONTRIBUTOR  SHARE  THEIR LAST CHANGE  IDLE
@@ -6338,7 +6351,9 @@ What to keep in mind when reading it:
   read higher than it is. When two names committed from one address the output
   says which names, and still leaves them apart. Email addresses are never
   printed; a name that was itself recorded as an address is cut at the at sign.
-- The output says how many commits were read and the dates they span. A shallow
+- The output says how many commits were read and the dates they span: the
+  last `--months` months, or the newest `--commits` commits when that budget
+  runs out first, which the output also says. A shallow
   clone and a squash-merge workflow both distort the figures: the first has no
   history before its depth, the second records a whole branch as one commit
   under one name. On a shallow clone the command reads the commits the clone

@@ -45,6 +45,8 @@
   },
   "activationEvents": [
     "onCommand:graphlume.showCallers",
+    "onCommand:graphlume.showCallees",
+    "onCommand:graphlume.exploreSymbol",
     "onCommand:graphlume.showImpact",
     "onCommand:graphlume.showTests",
     "onCommand:graphlume.showImplementations",
@@ -60,6 +62,16 @@
       {
         "command": "graphlume.showCallers",
         "title": "Show callers",
+        "category": "GraphLume"
+      },
+      {
+        "command": "graphlume.showCallees",
+        "title": "Show callees",
+        "category": "GraphLume"
+      },
+      {
+        "command": "graphlume.exploreSymbol",
+        "title": "Explore symbol",
         "category": "GraphLume"
       },
       {
@@ -108,19 +120,29 @@
           "group": "4_graphlume@1"
         },
         {
-          "command": "graphlume.showImpact",
+          "command": "graphlume.showCallees",
           "when": "editorTextFocus && resourceScheme == file",
           "group": "4_graphlume@2"
         },
         {
-          "command": "graphlume.showTests",
+          "command": "graphlume.exploreSymbol",
           "when": "editorTextFocus && resourceScheme == file",
           "group": "4_graphlume@3"
         },
         {
-          "command": "graphlume.showImplementations",
+          "command": "graphlume.showImpact",
           "when": "editorTextFocus && resourceScheme == file",
           "group": "4_graphlume@4"
+        },
+        {
+          "command": "graphlume.showTests",
+          "when": "editorTextFocus && resourceScheme == file",
+          "group": "4_graphlume@5"
+        },
+        {
+          "command": "graphlume.showImplementations",
+          "when": "editorTextFocus && resourceScheme == file",
+          "group": "4_graphlume@6"
         }
       ],
       "view/title": [

@@ -297,6 +297,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		written := writePythonSourceRoots(opts.Root, toRunProjects(toRun))
 		written = append(written, stagePythonExcludes(opts.Root, toRunProjects(toRun))...)
 		written = append(written, stageVueMirrors(opts.Root, toRunProjects(toRun))...)
+		written = append(written, stageSvelteMirrors(opts.Root, toRunProjects(toRun))...)
 		// Recorded before the indexers run, so a run killed in the middle
 		// leaves a ledger the next run can clean up from (see staging.go).
 		if err := writeStagingLedger(dir, written, tsInferred); err != nil && opts.Logger != nil {
@@ -579,7 +580,7 @@ func dirLabelOf(d string) string {
 func languageFamily(l indexer.Language) map[string]bool {
 	switch l {
 	case indexer.LangTypeScript:
-		return map[string]bool{"typescript": true, "tsx": true, "javascript": true, "jsx": true}
+		return map[string]bool{"typescript": true, "tsx": true, "javascript": true, "jsx": true, "vue": true, "svelte": true}
 	case indexer.LangPython:
 		return map[string]bool{"python": true}
 	case indexer.LangJava:

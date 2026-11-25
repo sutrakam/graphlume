@@ -98,6 +98,9 @@ revision in place.`,
 					return err
 				}
 				if done {
+					if (workers > 0 || accuracy != "") && !g.Quiet && !g.JSON {
+						NewUI(cmd.ErrOrStderr()).Warn("--workers and --accuracy apply only to full rebuilds (--full); incremental update kept the existing run settings")
+					}
 					return nil
 				}
 				// No committed revision to update — fall through to a full build.
@@ -168,8 +171,11 @@ func tryIncremental(cmd *cobra.Command, g *Global, showDigest, rehash bool) (boo
 	reg := registry.New(db)
 	current, err := reg.CurrentRun(ctx)
 	if err != nil {
-		// No committed revision yet: this is a first index, not an error.
-		return false, nil
+		if errors.Is(err, registry.ErrNoCommittedRun) {
+			// No committed revision yet: this is a first index, not an error.
+			return false, nil
+		}
+		return false, fmt.Errorf("read current index revision: %w", err)
 	}
 
 	walker, err := fs.NewWalker(cfg.RepoRoot, cfg)

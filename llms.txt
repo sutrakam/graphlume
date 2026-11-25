@@ -27,21 +27,22 @@ GraphLume is a local-first, compiler-verified code knowledge graph and token opt
 - **100% Local & Zero Dependencies**: Single static Go binary (`CGO_ENABLED=0`), embedded SQLite FTS5 database, zero telemetry, and zero network calls while indexing or serving.
 
 ## Facts & Invariants
-- Command: `graphlume`. Built with pure Go (Go 1.26+); zero CGO dependencies.
-- Protocol: MCP over stdio (`graphlume serve --mcp`), or Streamable HTTP with `graphlume serve --http 127.0.0.1:7788`.
-- Agent Autoconfiguration: `graphlume install --rules` automatically configures 30+ coding agents (Claude Code, Cursor, Codex, Copilot CLI, Gemini CLI, Windsurf, Devin Desktop, Antigravity, Zed, Goose, Kiro, Junie, Amp, Qwen Code, Continue, etc.).
+- Command: `graphlume`. Single Go binary; embedded SQLite FTS5 database.
+- Protocol: MCP over stdio (`graphlume serve`), or Streamable HTTP with `graphlume serve --http 127.0.0.1:7788` (plus OpenAPI 3.1 REST API).
+- Agent Autoconfiguration: `graphlume init --all` (or `graphlume setup`) configures 40+ coding agents (Claude Code, Cursor, Codex CLI, VS Code & Copilot, Gemini CLI, Windsurf, Zed, JetBrains, Cline, Roo Code, Kilo Code, Goose, Amp, Continue, etc.).
 - Confidence tiers:
-  - `exact`: Compiler-proven edge (SCIP indexers: `scip-typescript`, `scip-python`, `scip-go`, `scip-clang`, `scip-java`).
-  - `high`: Syntax-tree binding where receiver type and imports align (measured 98.7%–100% against compiler indices).
-  - `medium`: Inferred call relationship across modules.
-  - `low`: Heuristic name matching (hidden by default).
-- Languages: Definitions extracted for 91 languages (206 bundled grammars). Typed resolution for Go, TypeScript, Python, Java, C++, C#, Kotlin, Scala, Rust, Ruby, PHP.
+  - `exact`: Compiler-proven edge (Go's type checker out of the box, or pinned SCIP indexers: `scip-typescript` including Vue/Svelte TS mirrors, `scip-python`, `scip-java`, `scip-dotnet`, `scip-ruby`, `scip-clang`, `rust-analyzer`).
+  - `high`: Syntax-tree binding where receiver type and imports align (96% measured accuracy across 14 benchmarked projects).
+  - `medium`: Scope and package-boundary call relationship (96% measured accuracy).
+  - `low`: Heuristic name matching (66% measured accuracy; treat as a lead).
+- Languages: 206 languages across four tiers (12 Typed, 35 Resolved, 68 Parsed, 91 Text only).
 - Privacy: 100% local. Zero telemetry. No network requests while indexing or serving code.
 
-## MCP Tools (32 Total)
-- `minimal` profile (8 tools): `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore`.
-- `standard` profile (adds 11 tools): `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots`.
-- `full` profile (adds 13 tools): `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `stats`, and `estate` (links, callers and impact across a multi-repository estate; registered only when `graphlume serve --estate FILE` or `estate:` in config names one).
+## MCP Tools (43 Total; 42 without an estate)
+- `compact` profile (1 tool): `graphlume` front-door interface (~680 tokens) supporting `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `callees`, `explore`, `tests`, `impact`, `coverage`, `implementations`, `outline`, `plan`, `diff`, `endpoints`, `tables`, `config`, `blindspots`, `rename`, `trace`, `hotspots`, `deadcode`, `owners`, `query`, and `estate`.
+- `minimal` profile (8 tools, default): `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore`.
+- `standard` profile (19 tools; adds 11): `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots`.
+- `full` profile (43 tools; adds 24): `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `estate` (registered only when an estate is configured), plus the report tools (`policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`).
 
 ## Quickstart for Agents
 - Start MCP Server (stdio): `graphlume serve --mcp`

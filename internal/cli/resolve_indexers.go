@@ -42,7 +42,12 @@ func compilerIndexersJSON(mode config.AccuracyMode, o pipeline.CompilerIndexOutc
 				m["error"] = s.Err.Error()
 			} else {
 				m["files_covered"] = s.Import.Ingest.DocumentsMatched
+				m["symbols_matched"] = s.Import.SymbolsMatched
+				m["symbols_unmatched"] = s.Import.SymbolsUnmatched
 				m["calls_proven"] = s.Import.Promote.Promoted
+				m["calls_ambiguous"] = s.Import.Promote.Ambiguous
+				m["calls_name_mismatch"] = s.Import.Promote.NameMismatch
+				m["calls_receivers"] = s.Import.Promote.Receivers
 				m["edges_raised_to_exact"] = s.Import.Edges.Upgraded
 				m["edges_new"] = s.Import.Edges.Inserted
 				m["relations_attributed_to_top_level"] = s.Import.Reattributed
@@ -112,6 +117,15 @@ func renderCompilerIndexers(out io.Writer, mode config.AccuracyMode, o pipeline.
 			fmt.Fprintf(out, "               %d files covered, %d calls proven, %d edges raised to exact, %d new\n",
 				s.Import.Ingest.DocumentsMatched, s.Import.Promote.Promoted,
 				s.Import.Edges.Upgraded, s.Import.Edges.Inserted)
+			if s.Import.Promote.Ambiguous > 0 || s.Import.Promote.NameMismatch > 0 || s.Import.Promote.Receivers > 0 {
+				fmt.Fprintf(out, "               %d call line(s) stayed REFERENCES (%d ambiguous pairing, %d name mismatch, %d receiver targets)\n",
+					s.Import.Promote.Ambiguous+s.Import.Promote.NameMismatch+s.Import.Promote.Receivers,
+					s.Import.Promote.Ambiguous, s.Import.Promote.NameMismatch, s.Import.Promote.Receivers)
+			}
+			if s.Import.SymbolsMatched == 0 && s.Import.SymbolsUnmatched > 0 {
+				fmt.Fprintf(out, "               warning: 0 of %d compiler definition(s) matched the index (check commit or path prefix)\n",
+					s.Import.SymbolsUnmatched)
+			}
 			if s.Import.Reattributed > 0 || s.Import.Resolutions.Corrected > 0 {
 				fmt.Fprintf(out, "               %d relations outside any indexed definition attached to a top level or an enclosing definition, %d references moved to the definition the compiler named\n",
 					s.Import.Reattributed, s.Import.Resolutions.Corrected)

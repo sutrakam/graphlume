@@ -96,6 +96,8 @@ test('the extension activates on its commands and on a workspace with .graphlume
 test('the four questions and the index command are contributed and registered', () => {
   const titles = Object.fromEntries(manifest.contributes.commands.map((c) => [c.command, c.title]));
   assert.equal(titles['graphlume.showCallers'], 'Show callers');
+  assert.equal(titles['graphlume.showCallees'], 'Show callees');
+  assert.equal(titles['graphlume.exploreSymbol'], 'Explore symbol');
   assert.equal(titles['graphlume.showImpact'], 'Show what this could break');
   assert.equal(titles['graphlume.showTests'], 'Show tests that reach this');
   assert.equal(titles['graphlume.showImplementations'], 'Show implementations');

@@ -41,7 +41,7 @@ served over MCP, a CLI, a REST API and a web portal.
 - The number of parse workers follows the machine: half the CPUs, from 4 to 8, held lower when the soft memory limit cannot hold that many. `--workers` overrides it.
 
 ### MCP tools
-- 32 tools with single-word names, in four profiles: `compact` (one front-door tool), `minimal` (8, the default), `standard` (19) and `full` (32, `estate` included when an estate is configured). `graphlume tool list --profile <name>` prints each.
+- 43 tools with single-word names, in four profiles: `compact` (one front-door tool), `minimal` (8, the default), `standard` (19) and `full` (43, `estate` included when an estate is configured; 42 without an estate). `graphlume tool list --profile <name>` prints each.
 - Understanding: `context` (a bounded pack for a task), `explore` (definition, callers, callees, routes and covering tests in one call), `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `callees`, `implementations`, `outline`, `graph`.
 - Change safety: `impact`, `tests`, `plan`, `diff`, `blindspots`, `rename`, `patch`, `changes`, `coverage`.
 - Structure and health: `endpoints`, `tables`, `config`, `trace` (with waypoints), `deadcode`, `hotspots`, `busfactor`, `owners`, `communities`, `stats`.

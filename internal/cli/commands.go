@@ -724,7 +724,7 @@ func compilerHint(lang string) string {
 // looking for one.
 func hasCompilerIndexer(lang string) bool {
 	switch lang {
-	case "go", "typescript", "tsx", "javascript", "jsx", "python", "java", "kotlin", "scala", "c", "cpp", "rust", "csharp", "c_sharp":
+	case "go", "typescript", "tsx", "javascript", "jsx", "vue", "svelte", "python", "java", "kotlin", "scala", "c", "cpp", "rust", "csharp", "c_sharp", "ruby":
 		return true
 	}
 	return false

@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -10,6 +12,8 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -226,6 +230,7 @@ func newInitCmd(g *Global) *cobra.Command {
 			if !withIndex {
 				ui.NextSteps(cfg.ProjectName)
 			} else {
+				printInitQualitySummary(ctx, g, out)
 				ui.Header("GraphLume is ready!")
 				ui.NextSteps(cfg.ProjectName)
 			}
@@ -245,4 +250,36 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")
 	cmd.Flags().StringVar(&profileFlag, "profile", "compact", "MCP profile to configure for agents (compact, minimal, standard, full)")
 	return cmd
+}
+
+func printInitQualitySummary(ctx context.Context, g *Global, out io.Writer) {
+	db, err := openReadOnly(ctx, g.DBPath())
+	if err != nil {
+		return
+	}
+	defer func() { _ = db.Close() }()
+
+	reg := registry.New(db)
+	run, err := reg.CurrentRun(ctx)
+	if err != nil {
+		return
+	}
+	var edges int64
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM edges WHERE index_run_id = ?`, run.ID).Scan(&edges); err != nil || edges == 0 {
+		return
+	}
+	st := statusReport{Edges: edges}
+	if goFiles, checked, exactEdges, err := reg.GoTypesCoverage(ctx, run.ID, gotypes.Detail); err == nil && goFiles > 0 {
+		st.GoTypes = &goTypesStatus{GoFiles: goFiles, FilesWithProof: checked, ExactEdges: exactEdges}
+	}
+	if langs, err := reg.CompilerCoverage(ctx, run.ID, gotypes.Detail); err == nil {
+		for _, l := range langs {
+			if l.Language != "go" && !documentLanguage[l.Language] {
+				st.Compiler = append(st.Compiler, l)
+			}
+		}
+	}
+	if v := qualityVerdict(st); v != "" {
+		_, _ = fmt.Fprintf(out, "\n%s\n", v)
+	}
 }

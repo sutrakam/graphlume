@@ -10,9 +10,9 @@ date; items move to the [CHANGELOG](../CHANGELOG.md) when they ship.
 | Tagged releases with binaries | **Shipped** | `install.sh`, `install.ps1` and the offline archives resolve a published release. |
 | Homebrew formula updated by the release job | **Shipped** | The release job renders `graphlume.rb` from the release's `SHA256SUMS` (`scripts/release/render-homebrew-formula.sh`) and opens a pull request on `satyendrakumarsingh/homebrew-tap`. It needs a `HOMEBREW_TAP_TOKEN` secret. `packaging/homebrew/graphlume.rb` is the rendered v1.0.0 formula. |
 | Container image on GHCR | **Shipped** | Published at `ghcr.io/satyendrakumarsingh/graphlume` on release. CI users pull a pinned multi-arch container image. |
-| Windows package (winget / Scoop) | **Shipped** | Package manifests published in `manifests/` for Scoop and Windows Package Manager. |
+| Windows package (winget / Scoop) | **Shipped** | Package manifests published in `packaging/` for Scoop and Windows Package Manager. |
 | Signed releases, SBOM and provenance | **Shipped** | Release artifacts signed via Cosign keyless OIDC with Syft SPDX SBOMs and GitHub in-toto provenance attestations. |
-| Listing in the MCP registry | **Shipped** | `mcp-registry.json` and `smithery.yaml` configured for official MCP discovery. |
+| Listing in the MCP registry | **Shipped** | `server.json` and `smithery.yaml` configured for official MCP discovery. |
 | MCPB bundle | **Shipped** | Builds and attaches `.mcpb` bundle assets for one-click desktop installs. |
 
 ## Integrations

@@ -35,6 +35,8 @@ Command Palette or the editor's context menu.
 | Command | Asks GraphLume | Tool |
 |---|---|---|
 | **GraphLume: Show callers** | Which functions call this | `callers` |
+| **GraphLume: Show callees** | Which functions or methods this calls | `callees` |
+| **GraphLume: Explore symbol** | Definition, callers, callees, routes, and covering tests in one view | `explore` |
 | **GraphLume: Show what this could break** | Direct and indirect dependents, with a risk level. The level reads `unknown`, not `low`, when the callers could not be determined | `impact` |
 | **GraphLume: Show tests that reach this** | Tests that reach the symbol through the call graph | `tests` |
 | **GraphLume: Show implementations** | What implements or extends a type, and what it implements or extends | `implementations` |

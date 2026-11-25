@@ -255,9 +255,6 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		if e.RunnerKind == RunnerDocker {
 			return e.dockerNodeCommand(inst, p, rel, repoRoot, outDir, indexPath)
 		}
-		// Convert any Svelte components into shadow TypeScript files so their script blocks are indexable.
-		_, _ = PrepareSvelteShadow(repoRoot, projectDir, outDir)
-
 		args := []string{"index", "--output", indexPath}
 		if !p.hasMarker("tsconfig.json") {
 			if dir, ok := workspaceStandIn(projectDir, repoRoot, filepath.Join(outDir, slugFor(p)+workspaceDirSuffix)); ok {

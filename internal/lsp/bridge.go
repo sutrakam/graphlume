@@ -200,7 +200,9 @@ func mapFileLanguage(l string) indexer.Language {
 		return indexer.LangCSharp
 	case "ruby", "rb":
 		return indexer.LangRuby
-	case "typescript", "ts", "javascript", "js":
+	case "php":
+		return langPHP
+	case "typescript", "tsx", "ts", "javascript", "jsx", "js":
 		return indexer.LangTypeScript
 	default:
 		return ""

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // testGlobal is the state a command gets for a project, without running one.
@@ -144,5 +146,31 @@ func TestCdTargetQuotesOnlyWhenNeeded(t *testing.T) {
 		if got := cdTarget(in); got != want {
 			t.Errorf("cdTarget(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestPickWorkspaceRootPrefersIndexedRoot(t *testing.T) {
+	unindexed := t.TempDir()
+	indexed := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(indexed, IndexDir), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(projectIndexPath(indexed), []byte("stub"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := pickWorkspaceRoot([]*sdk.Root{
+		{URI: "file:///"},
+		{URI: "file://" + unindexed},
+		{URI: "file://" + indexed},
+	})
+	if got != indexed {
+		t.Errorf("pickWorkspaceRoot = %q, want %q", got, indexed)
+	}
+	gotUnindexed := pickWorkspaceRoot([]*sdk.Root{
+		{URI: "https://example.com/ignored"},
+		{URI: "file://" + unindexed},
+	})
+	if gotUnindexed != unindexed {
+		t.Errorf("pickWorkspaceRoot unindexed = %q, want %q", gotUnindexed, unindexed)
 	}
 }

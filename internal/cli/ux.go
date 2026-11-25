@@ -104,6 +104,43 @@ func (u *UI) Bold(text string) string {
 	return text
 }
 
+// Section prints a bold section heading.
+func (u *UI) Section(title string) {
+	if u.color {
+		_, _ = fmt.Fprintf(u.w, "\n%s%s%s\n", ansiBold, title, ansiReset)
+	} else {
+		_, _ = fmt.Fprintf(u.w, "\n%s\n", title)
+	}
+}
+
+// Badge formats a confidence tier with semantic ANSI color on interactive terminals.
+func (u *UI) Badge(confidence string) string {
+	if !u.color {
+		return confidence
+	}
+	switch strings.ToLower(strings.TrimSpace(confidence)) {
+	case "exact":
+		return ansiGreen + ansiBold + confidence + ansiReset
+	case "high":
+		return ansiCyan + confidence + ansiReset
+	case "medium":
+		return ansiYellow + confidence + ansiReset
+	case "low":
+		return ansiDim + confidence + ansiReset
+	default:
+		return confidence
+	}
+}
+
+// KV prints an aligned key-value pair.
+func (u *UI) KV(label, value string) {
+	if u.color {
+		_, _ = fmt.Fprintf(u.w, "  %s%-16s%s %s\n", ansiDim, label+":", ansiReset, value)
+	} else {
+		_, _ = fmt.Fprintf(u.w, "  %-16s %s\n", label+":", value)
+	}
+}
+
 // progressBar renders an in-place dynamic progress indicator on interactive terminals.
 type progressBar struct {
 	w          io.Writer

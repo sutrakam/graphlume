@@ -120,4 +120,43 @@ func TestFrontdoorCompactProfile(t *testing.T) {
 	if !strings.Contains(text, "fly_to_moon") || !strings.Contains(text, "endpoints") || !strings.Contains(text, "blindspots") {
 		t.Errorf("expected helpful error for invalid action, got: %s", text)
 	}
+
+	// 8. Empty action names all supported action families including estate
+	res, err = fs.sess.CallTool(ctx, &sdk.CallToolParams{
+		Name:      "graphlume",
+		Arguments: map[string]any{"action": ""},
+	})
+	if err != nil {
+		t.Fatalf("call empty action: %v", err)
+	}
+	emptyText := res.Content[0].(*sdk.TextContent).Text
+	if !strings.Contains(emptyText, "estate") || !strings.Contains(emptyText, "paths") {
+		t.Errorf("empty action error missing actions: %s", emptyText)
+	}
+
+	// 9. Parameter forwarding checks (endpoints, tables, config, blindspots, rename, context, tests)
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"context", map[string]any{"action": "context", "query": "entry", "max_tokens": 2000, "hub_degree_limit": 25, "limit": 5}},
+		{"tests", map[string]any{"action": "tests", "name": "entry", "max_depth": 2, "hub_degree_limit": 25}},
+		{"impact", map[string]any{"action": "impact", "name": "entry", "hub_degree_limit": 25}},
+		{"endpoints", map[string]any{"action": "endpoints", "kind": "GET", "query": "/health", "within": "src/"}},
+		{"tables", map[string]any{"action": "tables", "query": "orders", "within": "src/"}},
+		{"config", map[string]any{"action": "config", "query": "PORT", "status": "undeclared", "limit": 10}},
+		{"blindspots", map[string]any{"action": "blindspots", "kind": "unresolved_call", "limit": 10}},
+		{"rename", map[string]any{"action": "rename", "name": "entry", "new_name": "startEntry"}},
+	} {
+		r, callErr := fs.sess.CallTool(ctx, &sdk.CallToolParams{
+			Name:      "graphlume",
+			Arguments: tc.args,
+		})
+		if callErr != nil {
+			t.Fatalf("%s: %v", tc.name, callErr)
+		}
+		if len(r.Content) == 0 {
+			t.Fatalf("%s: empty content", tc.name)
+		}
+	}
 }

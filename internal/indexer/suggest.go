@@ -41,6 +41,7 @@ type Suggestion struct {
 // this binary reads it, so nothing is ever missing.
 var indexerLanguage = map[string]Language{
 	"typescript": LangTypeScript, "tsx": LangTypeScript, "javascript": LangTypeScript, "jsx": LangTypeScript,
+	"vue": LangTypeScript, "svelte": LangTypeScript,
 	"python": LangPython,
 	"java":   LangJava, "kotlin": LangJava, "scala": LangJava,
 	"c": LangCPP, "cpp": LangCPP,

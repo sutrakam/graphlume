@@ -633,9 +633,11 @@ func toolDescriptions() map[string]string {
 			"Enables custom topological filtering and multi-hop queries without multi-roundtrip MCP calls.",
 
 		"graphlume": "Compact front-door code intelligence interface. Executes targeted code intelligence actions " +
-			"(context, search, symbol, callers, callees, references, impact, tests, diff, overview, query) through a single unified schema, " +
-			"saving over 25 KB of agent token context. Use action='context' for task-oriented context packing, 'search' for regex/code " +
-			"search, 'symbol' for definitions, 'callers'/'callees'/'references' for graph traversal, 'impact'/'tests' for blast-radius analysis, and 'query' for declarative graph queries.",
+			"(explore, context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, " +
+			"outline, endpoints, tables, blindspots, plan, rename, config, patch, paths, mentions, projects, estate) " +
+			"through a single unified schema, saving over 25 KB of agent token context. Use action='context' for task-oriented " +
+			"context packing, 'explore' for single-turn symbol deep dives, 'search' for regex/code search, 'symbol' for definitions, " +
+			"'callers'/'callees'/'references' for graph traversal, 'impact'/'tests'/'plan' for blast-radius analysis, and 'query' for SQL graph queries.",
 	}
 }
 

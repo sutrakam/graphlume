@@ -63,10 +63,13 @@ target is known, and an edge GraphLume did not produce is a caller it missed.
 
 It needs a run holding both the heuristic graph and compiler facts:
 
-    graphlume index && graphlume resolve
-    scip-go --output index.scip
-    graphlume scip import index.scip
+    graphlume index
+    graphlume indexers install
+    graphlume resolve
     graphlume accuracy
+
+C and C++ projects also need a compile_commands.json from the build; if you
+already built a .scip file externally, load it with 'graphlume scip import'.
 
 A language with no SCIP index imported reports NOT MEASURED. It is never shown
 as 0% and never dropped from the table: an unmeasured language that reads like a

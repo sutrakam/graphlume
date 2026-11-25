@@ -37,4 +37,11 @@ func TestQualityVerdict(t *testing.T) {
 	if !strings.Contains(proven, "88% of relationships are compiler-proven") || strings.Contains(proven, "Raise it") {
 		t.Errorf("fully checked verdict = %q", proven)
 	}
+
+	sfcAndRuby := qualityVerdict(statusReport{Edges: 200, Compiler: []registry.CheckedLanguage{
+		{Language: "ruby", Files: 40}, {Language: "svelte", Files: 25},
+	}})
+	if !strings.Contains(sfcAndRuby, "Ruby (40 files)") || !strings.Contains(sfcAndRuby, "Svelte (25 files)") {
+		t.Errorf("ruby/svelte missing from qualityVerdict: %q", sfcAndRuby)
+	}
 }

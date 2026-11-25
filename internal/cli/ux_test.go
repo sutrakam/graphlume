@@ -104,3 +104,43 @@ func TestDoctorBundleGeneration(t *testing.T) {
 		t.Errorf("bundle content missing github URL:\n%s", content)
 	}
 }
+
+func TestUIHelpersAndBadges(t *testing.T) {
+	var buf bytes.Buffer
+	plain := &UI{w: &buf, color: false}
+	plain.Section("Summary")
+	plain.KV("Confidence", plain.Badge("exact"))
+	if !strings.Contains(buf.String(), "Summary") || !strings.Contains(buf.String(), "Confidence:") || !strings.Contains(buf.String(), "exact") {
+		t.Errorf("unexpected plain UI output:\n%s", buf.String())
+	}
+
+	colored := &UI{w: &buf, color: true}
+	if !strings.Contains(colored.Badge("exact"), ansiGreen) || !strings.Contains(colored.Badge("high"), ansiCyan) {
+		t.Errorf("colored badges missing ANSI sequences")
+	}
+}
+
+func TestIncrementalIndexWarnsOnIgnoredFlags(t *testing.T) {
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{
+		"main.go": "package main\nfunc main() {}\n",
+	})
+	if out, err := run(t, root, "init"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	if out, err := run(t, root, "index"); err != nil {
+		t.Fatalf("index: %v\n%s", err, out)
+	}
+
+	cmd := NewRoot()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--project", root, "index", "--workers", "2"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("incremental index: %v\n%s\n%s", err, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "--workers and --accuracy apply only to full rebuilds (--full)") {
+		t.Errorf("expected warning on stderr when --workers passed without --full, got:\n%s", stderr.String())
+	}
+}

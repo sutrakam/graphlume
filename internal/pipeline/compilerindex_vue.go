@@ -61,6 +61,20 @@ func maskNonScript(b []byte) {
 // TypeScript projects before running scip-typescript, enabling compiler ground truth
 // for Vue Single File Components. Returns the list of created mirror paths for cleanup.
 func stageVueMirrors(root string, projects []indexer.Project) []string {
+	return stageSFCMirrors(root, projects, ".vue")
+}
+
+// stageSvelteMirrors writes temporary .svelte.ts mirror files alongside .svelte
+// files in TypeScript projects before running scip-typescript, enabling compiler
+// ground truth for Svelte components. Returns the list of created mirror paths
+// for cleanup.
+func stageSvelteMirrors(root string, projects []indexer.Project) []string {
+	return stageSFCMirrors(root, projects, ".svelte")
+}
+
+// stageSFCMirrors writes temporary <file>.ts mirror files alongside single-file
+// component files (such as .vue and .svelte) in TypeScript projects.
+func stageSFCMirrors(root string, projects []indexer.Project, ext string) []string {
 	var out []string
 	for _, p := range projects {
 		if p.Language != indexer.LangTypeScript {
@@ -73,17 +87,17 @@ func stageVueMirrors(root string, projects []indexer.Project) []string {
 			}
 			if d.IsDir() {
 				name := d.Name()
-				if name == "node_modules" || name == ".nuxt" || name == ".output" || name == ".git" {
+				if name == "node_modules" || name == ".nuxt" || name == ".svelte-kit" || name == ".output" || name == ".git" || name == "dist" || name == "build" {
 					return filepath.SkipDir
 				}
 				return nil
 			}
-			if !strings.HasSuffix(d.Name(), ".vue") {
+			if !strings.HasSuffix(d.Name(), ext) {
 				return nil
 			}
-			src, err := os.ReadFile(path) //nolint:gosec // staging Vue mirrors in project dir
+			src, err := os.ReadFile(path) //nolint:gosec // staging SFC mirrors in project dir
 			if err != nil || len(src) == 0 {
-				return nil //nolint:nilerr // unreadable Vue file is skipped in staging
+				return nil //nolint:nilerr // unreadable SFC file is skipped in staging
 			}
 			tsSrc, ok := transformVueToTS(src)
 			if !ok {
@@ -92,7 +106,7 @@ func stageVueMirrors(root string, projects []indexer.Project) []string {
 			// O_EXCL: a file already at this path is the user's, never ours
 			// to overwrite (and never ours to remove afterwards).
 			mirrorPath := path + ".ts"
-			w, err := os.OpenFile(mirrorPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // staging Vue mirrors in project dir
+			w, err := os.OpenFile(mirrorPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // staging SFC mirrors in project dir
 			if err != nil {
 				return nil //nolint:nilerr // exists or unwritable: skipped, not overwritten
 			}

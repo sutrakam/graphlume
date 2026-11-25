@@ -65,7 +65,7 @@ export default async function help(ctx) {
   const off = Card({ pad: true, label: 'Something is off', class: 'hp-state c g8' },
     h('span', { class: 'lbl' }, 'Something is off'),
     exampleBanner(),
-    ctx.writes ? Button({ label: 'Re-index now', size: 'sm', class: 'hp-push hp-fit' }) : null);
+    ctx.writes ? Button({ label: 'Re-index now', size: 'sm', class: 'hp-push hp-fit', onClick: () => ctx.toast('Re-index from Studio is not enabled yet; run "graphlume index" in a terminal.') }) : null);
 
   let shown = false;
   const hidden = h('span', { class: 'sub sm' }, '3 low-certainty results are hidden by your filter.');
