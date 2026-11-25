@@ -740,6 +740,7 @@ version re-parses every file and rewrites them.
 | `--verify-index` | run the graph invariant gate: dangling edges, orphaned symbols, edges claiming compiler certainty without compiler evidence |
 | `--resolution-precision` | adjudicate the heuristic resolver against compiler facts already imported into this index |
 | `--vacuum` | reclaim freelist pages and defragment index database. Not needed for an index this build creates, which reclaims its own free space after each write |
+| `--size` | where the space under `.graphlume` goes: each table with its indexes and row count, the write-ahead log, free pages, and compiler indexes beside the database. `--json` for scripts |
 
 `--resolution-precision` needs a run holding both heuristic and compiler edges,
 so import a SCIP index first. It reports precision, never recall, and it reports

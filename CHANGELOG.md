@@ -8,6 +8,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## [Unreleased]
 
 ### Added
+- `graphlume doctor --size` reports where the space under `.graphlume` goes: each table with its indexes and row count, the write-ahead log, free pages and the compiler indexes beside the database.
 - Jupyter notebooks (`.ipynb`) are indexed as the Python in their code cells, each definition at the line of the notebook that holds it. Markdown, outputs, magics (`%time`, `!pip`, `%%bash` cells) and help requests are left out. scip-python reads the same code, so calls in a notebook are proven `exact`.
 - `graphlume ui --open` opens the portal in the default browser.
 
