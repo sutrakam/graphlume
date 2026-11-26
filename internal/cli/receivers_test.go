@@ -364,3 +364,29 @@ func checkHierarchyMarker(t *testing.T, db *sql.DB, defs map[string]receiverDef,
 		t.Errorf("%s:%d: %s produced no hierarchy edge to %s", m.file, m.line, m.name, m.target)
 	}
 }
+
+// The first resolve of a fresh index reports the same reference figures as
+// every later resolve of it: they are read after go/types has written, not
+// before.
+func TestResolveSummaryIsTheSameEveryRun(t *testing.T) {
+	root := fixtureCopy(t, "receivers")
+	if out, err := run(t, root, "index", "--full"); err != nil { // a fresh run, never resolved
+		t.Fatalf("index: %v\n%s", err, out)
+	}
+	resolved := func() string {
+		out, err := run(t, root, "resolve", "--foreground")
+		if err != nil {
+			t.Fatalf("resolve: %v\n%s", err, out)
+		}
+		for _, l := range strings.Split(out, "\n") {
+			if strings.Contains(l, "Resolved:") {
+				return strings.TrimSpace(l)
+			}
+		}
+		t.Fatalf("no Resolved line:\n%s", out)
+		return ""
+	}
+	if a, b := resolved(), resolved(); a != b {
+		t.Fatalf("second resolve says %q, first said %q", b, a)
+	}
+}

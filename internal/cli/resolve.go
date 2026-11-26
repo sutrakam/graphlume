@@ -309,6 +309,14 @@ servers that evaluate project build files).`,
 				stopFinishing()
 				return err
 			}
+			// The reference figures too are read after every pass: go/types
+			// and the compiler imports add and bind references, and reading
+			// them before those passes made the first resolve of an index
+			// report one reference fewer than every later resolve of it.
+			if rs, err = reg.ResolutionStats(ctx, run.ID); err != nil {
+				stopFinishing()
+				return err
+			}
 			// And the file rollups the Map reads, summed from the same edges.
 			rollupStart := time.Now()
 			if err := reg.RefreshFileRollup(ctx, run.ID); err != nil {
