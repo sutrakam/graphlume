@@ -1370,23 +1370,32 @@ added context.
 
 ### `api`
 
-**Answers:** what HTTP endpoints does this service expose, and what handles
-each? No flags beyond the global ones.
+**Answers:** what endpoints does this service expose, and what handles each?
+HTTP routes, gRPC methods, GraphQL resolvers, WebSocket endpoints and the tools
+an MCP server registers are all listed, the last four with their own verb
+(`RPC`, `QUERY` or `MUTATION`, `WS`, `TOOL`). No flags beyond the global ones.
 
 Routes are discovered from the framework's own spelling — a Spring annotation, a
 Go router registration, a FastAPI or Flask decorator, a Django `path()` in a
 urlconf, an Express member call, a NestJS controller decorator — never from
 strings that merely look like paths. Django routes are reported at `medium`
 confidence, since the `include()` mount prefix is not visible from the file.
-**Not covered:** OpenAPI documents, GraphQL schemas, gRPC service definitions,
-API-gateway configuration.
+A `.proto` service's methods, GraphQL resolvers (NestJS, Spring, gqlgen,
+Strawberry, Graphene, Ariadne, Apollo-style maps), WebSocket endpoints and MCP
+tools are read the same way and bound to the function that runs them. Outbound
+calls are never listed here: they are joined to these routes (`consumes`, then
+`exposes`), so `path` follows a client function into the handler it reaches and
+`system` compares them across repositories. A Go gateway's prefix table links the gateway to the
+routes under that prefix that the named service declares; a prefix whose service
+declares none is reported as unbound.
+**Not covered:** OpenAPI documents and API-gateway configuration files.
 
 ```
 $ graphlume api
 METHOD & PATH           HANDLER         DECLARED AT
 POST /payment/callback  handleCallback  …/controller/CallbackController.java:21
 
-1 endpoint(s). Discovery covers spring, go-http, go-router, fastapi, flask, django, express, nest, nextjs.
+1 endpoint(s). Discovery covers spring, go-http, go-router, fastapi, flask, django, express, nest, nextjs, csharp-minimal, rust-actix, rust-axum, grpc, graphql, websocket, mcp.
 5 further route(s) are declared in test files and are not counted above — they
 are fixtures, not this service's API.
 ```
@@ -1398,6 +1407,12 @@ or writes each. `READ`, `WRITE`, `READ_WRITE`, `DDL` and `UNKNOWN` are kept
 distinct — "what touches this table" is a mildly useful question, "what *writes*
 it" is the one asked before changing a column. Neither takes flags beyond the
 global ones.
+
+Reads and writes are found in SQL text (including SQL held in a constant or
+written in pieces) and through ORM models: SQLAlchemy, GORM, JPA and Prisma.
+A SQLAlchemy model imported from another file reaches its table through its
+import path, and a model that two files map to different tables is left
+unbound, not guessed.
 
 Tables nothing here declares are still reported: that is the normal shape of a
 service reading a database another service owns.
@@ -1855,7 +1870,9 @@ These run against the committed index. Each takes the global `--json`.
 consumes from them?
 
 `graphlume events` lists them across Kafka, RabbitMQ/AMQP, SQS, SNS, Google
-Cloud Pub/Sub and ActiveMQ (STOMP/JMS). `graphlume events topic <name>` lists the functions that publish
+Cloud Pub/Sub, ActiveMQ (STOMP/JMS), MQTT, Redis pub/sub and streams, NATS,
+Socket.IO, Celery, BullMQ and Temporal. MQTT topics keep their `/` levels and
+`+`/`#` wildcards. `graphlume events topic <name>` lists the functions that publish
 to or consume from one. Event topology is not an MCP tool.
 
 ### `missed`
@@ -3486,7 +3503,7 @@ log; that is why the stdio case differs.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~720 tokens), `minimal` (8 tools, ~2.4k tokens, the default), `standard` (19 tools, ~6.1k tokens), `full` (42 tools, ~12.8k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~810 tokens), `minimal` (8 tools, ~2.4k tokens, the default), `standard` (19 tools, ~6.1k tokens), `full` (48 tools, ~14.3k tokens) |
 | `--list-tools` | print the exposed tools and exit |
 | `--http host:port` | serve MCP over Streamable HTTP at `/mcp` instead of stdio, for clients that only accept a remote server |
 | `--allow-remote` | with `--http`, allow a non-loopback listen address |

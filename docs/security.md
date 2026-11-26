@@ -304,10 +304,13 @@ By default, nothing GraphLume does makes a network request.
 
 - Storage is a local SQLite file at `.graphlume/index.db`, which `init`
   `.gitignore`s so it is never committed.
-- Git access is in-process through `go-git`. GraphLume deliberately does **not**
-  shell out to a `git` binary: it may be absent, it behaves differently across
-  versions, and spawning subprocesses from a tool that runs over untrusted
-  repositories is an attack surface the project declines to open.
+- Git history is read in-process through `go-git`. A `git` binary is run only to
+  *read*, and only where go-git cannot: a repository using an extension go-git
+  does not implement (linked worktrees turn one on), and the working tree's
+  status and diff that `prompt` and `handoff` need. Every such call is a fixed
+  subcommand with the repository's own fsmonitor, signature, external-diff and
+  textconv hooks turned off, and git never prompts or takes an optional lock. A
+  binary that is absent makes those answers unresolved, never wrong.
 - The single binary has no update check, no analytics, and no telemetry
   destination configured.
 
@@ -353,6 +356,81 @@ suite runs with telemetry disabled.
 
 Errors recorded on spans carry only `error.type` (the Go type name). The error
 *string* is never exported, because an error message routinely contains a path.
+
+## What the tools that take a path can read
+
+An MCP caller is not trusted to name only files it should see. `outline` and
+`skeleton`, which return a file's text, and `precheck`, which takes content for
+a path, hold every path to the repository:
+
+- An absolute path, a `..` path, a drive or UNC path, and a symlink that leads
+  out of the repository are refused.
+- Anything under `.graphlume/` (the audit log, which holds other sessions' ids
+  and task text) or `.git/` (its config) is refused, by name and through a link.
+- Environment files, key files and credential files are refused, whatever their
+  extension.
+- A file over `index.max_file_bytes` is refused, and a FIFO, socket or device is
+  not opened at all.
+
+The same holds over `serve --http`, where the caller is a remote token holder.
+
+## The audit log records no arguments
+
+`--audit-log` writes one JSON line per call. Since 1.0.1 a line holds the tool,
+the outcome, sizes and timings, the arguments' **shape** (each top-level name,
+its JSON type and its size; a name that is not an identifier is written as
+`(invalid)`) and `arg_hash`, a salted SHA-256 of the tool and its canonical
+arguments, so a repeated call can be spotted without recording what was asked.
+The arguments themselves are never written: the one place an event is recorded
+reduces it, so no caller can persist them.
+
+The salt is per user, not per process or repository: `audit.salt`, mode 0600 in
+a 0700 directory, beside the user configuration (`GRAPHLUME_CONFIG_HOME` when
+set). It is created exclusively, so concurrent servers agree on one, and it is
+tightened if someone made it readable. Hashes match across restarts, and a log
+that is shared does not carry a salt.
+
+Logs written before 1.0.1 may hold raw arguments (task text, pasted diffs).
+`graphlume stats` says when a log does, and `graphlume stats --purge-args FILE`
+rewrites it without them, keeping every other field and the owner-only mode.
+Stop servers writing to the log first: the rewrite replaces the file, so one
+still appending to the old file loses those lines. The log has no built-in size
+or age limit; it follows a rename-style rotation such as logrotate's.
+
+## Snapshots are untrusted input
+
+`graphlume snapshot pull --from FILE` installs an index someone else built, so
+the file is treated as hostile. It reads a local file only: nothing is
+downloaded. Before the live index is touched:
+
+1. The file's SHA-256 must match `--sha` or `FILE.sha256`; there is no way to
+   skip the check.
+2. It may hold only `index.db` and `manifest.json`, as regular files, within
+   size caps enforced on the bytes *decompressed* (a compression bomb stops at
+   the cap), and no path may leave the staging directory.
+3. `index.db` must match the SHA-256 and size in the manifest, open read-only at
+   exactly this build's schema version, and carry no table, trigger or view this
+   build does not create.
+4. It must pass `PRAGMA integrity_check` and the graph invariants that
+   `doctor --verify-index` runs.
+
+Only then is it swapped in, under the index lock that writers take, and an
+existing index is replaced only with `--force` (kept as `index.db.bak` until the
+new one is in place). A corrupt, oversized or tampered file leaves the current
+index untouched. `snapshot pack` copies the database with `VACUUM INTO`, so
+committed write-ahead-log frames are in the file, and holds the index lock only
+for the copy.
+
+## Prompt grounding is opt-in
+
+`graphlume prompt` and the `prompt` tool add candidate symbols, tests and changed
+files to a prompt only when you turn grounding on (`prompt_grounding.enabled` in
+the *user* config, `--ground`, or `GRAPHLUME_PROMPT_GROUNDING=1`, which wins).
+A repository's own `.graphlume.yml` cannot turn it on. Grounding makes no
+network request: it reads the local index and runs read-only `git`. What it adds
+is wrapped in `<graphlume_context readonly>` with control characters removed,
+every path is checked to exist, and a prompt it cannot ground in its time budget
+is returned unchanged.
 
 ## What is NOT protected
 

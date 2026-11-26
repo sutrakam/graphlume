@@ -28,7 +28,7 @@ mcp:
 
 | Profile | Tools |
 |---|---|
-| `compact` | 1: `graphlume` (front-door interface saving ~25 KB of prompt context; actions: context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, and estate when an estate is configured) |
+| `compact` | 1: `graphlume` (front-door interface saving over 25 KB of prompt context; actions: context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots` |
 | `full` | 49: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 48 without an estate |
@@ -267,7 +267,7 @@ With a key the answer is unchanged. Without one, each row is a `config_key` item
 
 ### `outline`
 
-Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and docstrings. Use this instead of reading an entire large file (reducing 10,000 tokens to 300 tokens) when you only need to inspect declarations, API contracts, or symbol signatures.
+Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and docstrings. Use this instead of reading an entire large file when you only need to inspect declarations, API contracts, or symbol signatures. The answer reports the reduction it measured.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -704,7 +704,8 @@ Reports what the calling session has used so far. It takes no arguments and
 does not count the call that asks.
 
 This is a real answer, from an MCP session over stdio that had made seven
-calls (the remaining notes are elided):
+calls, recorded on an earlier build when the full profile had 42 tools (the
+remaining notes are elided):
 
 ```text
 === SYSTEM METADATA ===

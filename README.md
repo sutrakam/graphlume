@@ -17,7 +17,7 @@ every answer backed by `file:line` evidence and a confidence level.
 [![CI](https://img.shields.io/github/actions/workflow/status/sutrakam/graphlume/ci.yml?label=CI&style=flat-square&color=111315)](https://github.com/satyendrakumarsingh/graphlume/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sutrakam/graphlume?label=release&style=flat-square&color=0A7468)](https://github.com/satyendrakumarsingh/graphlume/releases/latest)
 [![Go Reference](https://img.shields.io/badge/go-reference-111315?style=flat-square&logo=go&logoColor=white)](https://pkg.go.dev/github.com/satyendrakumarsingh/graphlume)
-[![MCP tools](https://img.shields.io/badge/MCP-42_tools-111315?style=flat-square)](docs/reference/mcp-tools.md)
+[![MCP tools](https://img.shields.io/badge/MCP-48_tools-111315?style=flat-square)](docs/reference/mcp-tools.md)
 [![Languages](https://img.shields.io/badge/languages-206-111315?style=flat-square)](#languages)
 [![License](https://img.shields.io/badge/license-Apache--2.0-111315?style=flat-square)](LICENSE)
 
@@ -58,7 +58,8 @@ Think of it as the **change-safety layer for AI coding agents**. Agents such as 
 | *Who calls `UpdateStatus`?* | Every call site with `file:line`, each marked `exact (compiler)`, `high`, `medium` or `low` |
 | *What breaks if I change it?* | Direct and indirect dependents, the tests that reach them, a risk score, and what it **could not** see |
 | *Where do I start on the webhook retry bug?* | A bounded context pack: the few files, symbols, tests and tables that matter |
-| *Which service calls this endpoint?* | Links between HTTP clients and routes, and between services that share tables, across repositories |
+| *Which service calls this endpoint?* | HTTP, gRPC, GraphQL, WebSocket and MCP calls joined to the route that serves them, through gateway route tables, down to the tables it reads and writes, across repositories |
+| *What did my session change?* | The indexed definitions your working-tree diff touched, their callers and the tests to run, within a token budget |
 | *Is this pull request safe to merge?* | A blast-radius report, architecture and policy checks, and SARIF for GitHub code scanning |
 
 ## See it in action
@@ -195,11 +196,11 @@ Six pillars, each a set of commands with a matching MCP tool:
 | Pillar | What it answers | Key commands |
 |---|---|---|
 | **Understand the code** | Who calls this, what it calls, how A reaches B, where to start reading | `callers` `references` `explore` `path` `tour` |
-| **Change it safely** | What a change breaks, which tests to run, whether a finished change matches its task | `impact` `pr-impact` `plan-change` `rename` `compile` → `verify` |
+| **Change it safely** | What a change breaks, which tests to run, whether a finished change matches its task | `scope` `impact` `pr-impact` `plan-change` `rename` `compile` → `verify` `handoff` |
 | **See the whole system** | Routes, tables, events, config and deployments, and links across repositories | `api` `db` `events` `infra` `system` `trace` |
-| **Govern and secure** | Architecture and policy as failing checks, blind spots, owners, dependencies, licences, vulnerabilities, SBOM | `arch` `policy` `ci check` `blindspots` `owners` `vulns` `sbom` |
-| **Spend fewer tokens** | Exactly the context a task needs, within a budget | `context` `pack` `minimize-diff` `serve --profile compact` |
-| **Keep it current, share it** | A fresh index as you edit, a CI-built index, a team server, graph exports and generated docs | `watch` `hooks install` `index pull` `serve --http` `docs` |
+| **Govern and secure** | Architecture and policy as failing checks, blind spots, owners, dependencies, licences, vulnerabilities, SBOM | `arch` `policy` `ci check` `blindspots` `owners` `vulns` `sbom` `stats` |
+| **Spend fewer tokens** | Exactly the context a task needs, within a budget | `context` `scope` `pack` `outline` `minimize-diff` `serve --profile compact` |
+| **Keep it current, share it** | A fresh index as you edit, a CI-built index, a team server, graph exports and generated docs | `watch` `hooks install` `index pull` `snapshot` `serve --http` `docs` |
 
 <details>
 <summary><b>All commands by pillar</b>, and the MCP tool profiles</summary>
@@ -231,6 +232,10 @@ Know what a change touches before it is made, and check it after.
 | `tests`, `coverage import` | Which tests reach a symbol, and what your coverage reports say about it (Go, LCOV, Cobertura, JaCoCo) |
 | `compile` → `verify` | Turn a one-line request into an explicit task contract, then check the finished change against it: scope, rules and blast radius |
 | `diff` | What changed in the code's facts between two indexed runs |
+| `scope` | Before you code: the entry files for a task, the tests to run (strongest evidence first) and the files not to open in full |
+| `handoff` | After you code: the working tree's changed definitions, their callers and the tests to run, within `--budget`. It maps lines onto definitions only when the index holds the content of the revision it diffs against, and otherwise lists files and says so |
+
+Three more tools are MCP-only, for an agent's edit loop: `skeleton` (a file's signatures with the bodies pruned, with the reduction it measured), `precheck` (a syntax check of Go code an agent is about to write, before it touches the disk; other languages come back unverified, never passed) and `taint` (call paths from entry points to sensitive calls such as SQL and process execution, as leads to inspect: never `exact`).
 
 #### 3. See the whole system
 
@@ -238,13 +243,25 @@ Follow a change past the function boundary into routes, data, events and deploym
 
 | Command | Answers |
 |---|---|
-| `api` | Which HTTP endpoints this service exposes, and the handler behind each |
-| `db` | Which code reads and writes each database table |
+| `api` | Which endpoints this service exposes (HTTP, gRPC, GraphQL, WebSocket and MCP tools), and the handler behind each |
+| `db` | Which code reads and writes each database table, through raw SQL and through ORM models (SQLAlchemy, GORM, JPA and Prisma; SQLAlchemy models are resolved across files) |
 | `events` | Which topics the code publishes to or consumes from: Kafka, RabbitMQ, SQS, SNS, Pub/Sub, ActiveMQ, MQTT, Redis, NATS, Socket.IO, Celery, BullMQ, Temporal |
 | `config` | Where each configuration key is declared and what reads it |
 | `infra` | The services, ports and settings in Dockerfiles, Compose, Kubernetes, Helm and Terraform |
 | `system`, `workspace` | Callers, impact and broken HTTP contracts across several repositories and services |
 | `trace` | Which indexed code an exported OpenTelemetry or Jaeger trace actually reached |
+
+**Requests followed across services.** An outbound call is joined to the route that answers it, so an agent can follow a request from a client in one service, through a gateway, into a handler and down to the table it writes. Every join says how sure it is and why; a call that matches no route is shown as unbound, never guessed.
+
+| Protocol | Calls read from | Joined to |
+|---|---|---|
+| **HTTP** | Python (`requests`, `httpx`, `aiohttp`, `urllib`), Java and Kotlin (`RestTemplate`, `WebClient`, OpenFeign, Ktor, the JDK client), C# (`HttpClient`), Ruby (HTTParty, Faraday, `Net::HTTP`), PHP (Guzzle, Laravel `Http`, curl), Rust (`reqwest`, `ureq`), Go and JavaScript (`net/http`, `fetch`, `axios`, `got`, `undici`) | Routes from the frameworks `graphlume api` lists. A URL built from a base and a path is matched by its path |
+| **Gateway tables** | A Go gateway's prefix table (`{Prefix: "/api/users", ServiceName: "user-service"}`) | Every route under that prefix that the named service declares |
+| **gRPC** | Generated stubs in Go, Python, Java and C# | A `.proto` service's methods, bound to the method that implements each |
+| **GraphQL** | Client operations (`gql` tags, `graphql()` calls, `.graphql` documents) | Resolvers in NestJS, Spring, gqlgen, Strawberry, Graphene, Ariadne and Apollo-style maps |
+| **WebSocket** | `new WebSocket(...)`, `websockets.connect`, Go `Dial`, Java and C# clients | FastAPI/Starlette, Spring, NestJS and Node `ws` endpoints |
+| **MCP** | `call_tool`, `callTool`, `CallTool` with a literal name | Tools a server registers (Python, TypeScript, Go and Java SDKs) |
+| **Messaging** | `publish`, `subscribe` and their equivalents | Topics, channels and subjects for MQTT, Redis, NATS and the brokers `events` lists |
 
 #### 4. Govern and secure
 
@@ -252,8 +269,9 @@ Turn architecture and policy into checks that fail a build, and see the supply c
 
 | Command | Answers |
 |---|---|
-| `arch`, `policy`, `ci check` | Does the code respect declared boundaries, blast-radius limits and no-new-cycle rules? Non-zero exit and SARIF on violation |
+| `arch`, `policy`, `ci check` | Does the code respect declared boundaries? Rules: `forbid_edge` (no dependency from these files to those, with a minimum confidence), `acyclic_packages` (no package cycles), `no_new_cycles`, `max_blast_radius` and `max_out_degree`. Each violation names its `file:line`; non-zero exit and SARIF on violation |
 | `blindspots` | Where is the index weak: unparsed files, unresolved references, budget timeouts |
+| `stats` | What agents used: calls, answer sizes, time and failures per tool from an audit log, with loops and failure streaks flagged. The log records a salted hash and the shape of each call's arguments, never the arguments |
 | `dead-code`, `hotspots` | What nothing calls, and which files change most against their size |
 | `owners`, `bus-factor` | Who knows the code a change lands in, and where knowledge sits with one person |
 | `deps`, `licenses`, `vulns`, `sbom` | Declared dependencies and whether they are imported, their licences, advisories that affect them, and a CycloneDX SBOM |
@@ -266,10 +284,11 @@ Give the agent exactly what a task needs, and nothing it does not.
 | Command | Answers |
 |---|---|
 | `context` | A ranked context pack for a plain-English task, inside a token budget |
+| `prompt` | What prompt grounding would add to a short prompt: candidate symbols, tests and the diff scope. **Off by default**: turn it on with `--ground`, `prompt_grounding.enabled: true` or `GRAPHLUME_PROMPT_GROUNDING=1` (which wins over both). `prompt --hook` is a Claude Code `UserPromptSubmit` hook |
 | `pack` | The repository, or part of it, as one XML, Markdown or JSON prompt with secrets redacted |
 | `minimize-diff` | A unified diff compressed for an agent |
 | `lesson` | A local memory of what context missed, so ranking improves over time |
-| `serve --profile compact` | One front-door MCP tool of about 720 tokens instead of the full schema |
+| `serve --profile compact` | One front-door MCP tool of about 810 tokens instead of the full schema |
 
 > [!TIP]
 > Every answer is bounded and paged, so a function with 5,000 callers never floods the context.
@@ -282,6 +301,7 @@ Fresh on your machine, shared across your team and CI.
 |---|---|
 | `watch`, `hooks install` | Re-index as you edit, or after every commit, merge and checkout |
 | `index export`, `index pull` | Build the index once in CI and install the verified copy for your commit |
+| `snapshot pack`, `snapshot pull --from` | Pack the index into one checksummed file and install it from a local file. The file is untrusted: its checksum, contents, schema version and integrity are checked, and the live index is replaced only if every check passes |
 | `serve --http`, `serve create-token` | A shared server with named, scoped, expiring tokens and an audit log |
 | `export` | The symbol graph as DOT or GraphML for Graphviz, Gephi, yEd or Cytoscape |
 | `docs` | `ARCHITECTURE.md` and `CAPABILITIES.md` generated from the graph, with Mermaid diagrams |
@@ -296,7 +316,7 @@ Fresh on your machine, shared across your team and CI.
 | `minimal` | 8 | `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19 | minimal plus `impact`, `tests`, `plan`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `coverage`, `blindspots` |
 | `full` | 48 | standard plus `trace`, `callees`, `implementations`, `changes`, `patch`, `owners`, `hotspots`, `deadcode`, `communities`, `structure`, `tour`, `arch`, `policy`, `deps`, `licenses`, `vulns`, `sbom`, `events`, `graph`, the session tools `scope`, `prompt` and `handoff`, `skeleton`, `precheck`, `taint` and more |
-| `compact` | 1 | a single front-door tool of about 720 tokens |
+| `compact` | 1 | a single front-door tool of about 810 tokens |
 
 > [!NOTE]
 > `graphlume serve` uses `minimal` unless told otherwise; `init --all` registers agents with `compact` and `setup` with `standard`. Change it with `--profile <name>` or `mcp.profile` in `.graphlume.yml`. With `graphlume serve --estate`, the `estate` tool adds callers and impact across a multi-repository estate. Full reference: [MCP tools](docs/reference/mcp-tools.md) and [CLI reference](docs/CLI.md).
@@ -403,10 +423,14 @@ All inputs and outputs are in [`action.yml`](action.yml).
 
 ## Why the answers can be trusted
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/numbers-dark.png">
-  <img alt="GraphLume by the numbers: 96% of high-confidence edges correct (405 of 420) and 85% of calls found (450 of 529); 206 languages: 12 typed, 35 resolved, 68 parsed, 91 text only; 42 MCP tools: minimal 8, standard 19, full 42; no network requests" src="docs/assets/numbers-light.png" width="100%">
-</picture>
+| | |
+|---|---|
+| `high`-confidence edges that are correct | **405 of 420 (96%)** |
+| Calls in the sampled files that were found | **450 of 529 (85%)** |
+| Languages, by depth | **206**: 12 typed, 35 resolved, 68 parsed, 91 text only |
+| MCP tools, by profile | `minimal` 8, `standard` 19, `full` 48, `compact` 1 |
+| Network requests made while indexing or answering | **0** |
+
 
 > [!IMPORTANT]
 > **Every relationship carries a confidence level and its evidence.** `exact` means a compiler proved it, and nothing else may claim it; this is enforced in the code, in the database schema and at commit time. `high`, `medium` and `low` are graded heuristics. When a name could mean too many things, GraphLume refuses to guess and says so.
@@ -414,7 +438,7 @@ All inputs and outputs are in [`action.yml`](action.yml).
 An empty answer is reported as "nothing found", never "nothing breaks". Truncated traversals, unresolved references and files that could not be parsed are named in the answer, so the agent knows when to look further.
 
 <details>
-<summary><b>Full measurements</b> (text version of the chart above, plus definitions and scale)</summary>
+<summary><b>Full measurements</b> (definitions and scale)</summary>
 
 Measured by hand on 14 open-source projects the work was not tuned on:
 
@@ -424,7 +448,7 @@ Measured by hand on 14 open-source projects the work was not tuned on:
 | Calls in the sampled files that were found | **450 / 529 (85%)** |
 | Definitions found in 14 languages | **3,081 / 3,106**, with 12 spurious |
 | Definitions in 36 further languages | **97% precision**, 85% recall |
-| Kubernetes (16,486 files, 274,838 symbols) | Indexed in 260 s; references resolved in 57 s |
+| Kubernetes (16,486 files, 274,838 symbols), an earlier build | Indexed in 260 s; references resolved in 57 s |
 
 </details>
 
@@ -470,9 +494,11 @@ Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VEC
 
 ## Security and privacy
 
-- **No network.** Indexing and queries make no network requests: no telemetry, no cloud service, no API keys.
+- **No network.** Indexing and queries make no network requests: no telemetry, no cloud service, no API keys. Prompt grounding is off until you turn it on, and `snapshot pull` reads a local file only.
 - **Secrets are redacted** (`.env*` files, keys and credential patterns) before anything is stored or returned.
 - **Safe on untrusted repositories.** A repository's own `.graphlume.yml` can only choose what to index; running a compiler indexer is allowed only by your user configuration. Reads are confined to the repository root, so symlink escapes, `../` paths and FIFOs are refused.
+- **Agents' arguments are not logged.** The audit log records a salted hash and the shape of each call's arguments (names, types and sizes), never the arguments. Tools that take a path refuse anything outside the repository, and `.graphlume/` and `.git/` are never served.
+- **Snapshots are untrusted input.** `snapshot pull` checks the file's checksum, contents, schema version and integrity before it touches the live index, and a corrupt or oversized file leaves it unchanged.
 - **Verifiable releases.** Every release ships SHA-256 checksums signed with Sigstore, build-provenance attestations and CycloneDX SBOMs. See [verifying a release](docs/operations/verifying-a-release.md).
 
 Report a vulnerability privately as described in [SECURITY.md](.github/SECURITY.md). Details: [security model](docs/security.md).

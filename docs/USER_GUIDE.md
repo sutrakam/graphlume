@@ -256,7 +256,7 @@ A profile decides how many tools, and how much tool schema, enter the agent's co
 
 | Profile | Tools | Use it when |
 |---|---:|---|
-| `compact` | 1 | Context is tight. A single front-door tool of about 720 tokens routes every question |
+| `compact` | 1 | Context is tight. A single front-door tool of about 810 tokens routes every question |
 | `minimal` | 8 | You want the core reads: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19 | The agent also edits code: adds `impact`, `tests`, `plan`, `rename`, `blindspots` and the API, database and config tools |
 | `full` | 48 | You want everything, including history, architecture, policy, dependencies, events and the session tools `scope`, `prompt` and `handoff` (about 14,300 tokens of schema) |
@@ -307,7 +307,7 @@ For each agent's details, see [Coding agents](guides/coding-agents.md).
 |---|---|
 | `minimal` | `context` · `overview` · `search` · `symbol` · `definition` · `references` · `callers` · `explore` |
 | `standard` | `impact` · `tests` · `plan` · `rename` · `blindspots` · `endpoints` · `tables` · `config` · `outline` · `diff` · `coverage` |
-| `full` | `callees` · `implementations` · `trace` · `changes` · `patch` · `owners` · `hotspots` · `deadcode` · `busfactor` · `communities` · `structure` · `tour` · `arch` · `adr` · `policy` · `deps` · `licenses` · `vulns` · `sbom` · `events` · `graph` · `lessons` · `stats` |
+| `full` | `callees` · `implementations` · `trace` · `changes` · `patch` · `owners` · `hotspots` · `deadcode` · `busfactor` · `communities` · `structure` · `tour` · `arch` · `adr` · `policy` · `deps` · `licenses` · `vulns` · `sbom` · `events` · `graph` · `lessons` · `stats` · `scope` · `prompt` · `handoff` · `skeleton` · `precheck` · `taint` |
 
 With `graphlume serve --estate FILE`, the `full` profile also exposes `estate`, which answers callers and impact across several repositories. Each tool's arguments: `graphlume tool describe <tool>`, or the [MCP tools reference](reference/mcp-tools.md).
 
@@ -496,12 +496,30 @@ kafka   payment.refunded  1          0          event:kafka:payment.refunded
 
 | Command | Answers |
 |---|---|
-| `api` | The HTTP endpoints the code exposes, and their handlers |
-| `db` · `db table <name>` | Tables, and what reads and writes each one |
-| `events` · `events topic <name>` | Topics on Kafka, RabbitMQ, SQS/SNS, Pub/Sub and ActiveMQ, with producers and consumers |
+| `api` | The endpoints the code exposes (HTTP, gRPC, GraphQL, WebSocket and MCP tools), and their handlers |
+| `db` · `db table <name>` | Tables, and what reads and writes each one, in SQL and through ORM models |
+| `events` · `events topic <name>` | Topics on Kafka, RabbitMQ, SQS/SNS, Pub/Sub, ActiveMQ, MQTT, Redis, NATS and more, with producers and consumers |
 | `config` · `config --all` | Configuration keys: where each is declared and what reads it (mismatches by default) |
 | `infra` | Services, ports and config from Dockerfiles, Compose, Kubernetes, Helm and Terraform. `--key <NAME>` says what a key change restarts; values are never read |
 | `deps` | Declared dependencies, and whether anything imports them |
+
+### Follow a request across services
+
+Outbound calls are joined to the route that answers them, so `path` can follow a request from a client in one service into the handler that serves it and on to the tables it touches:
+
+```bash
+graphlume path load get_user
+```
+
+```text
+load (orders/client.py:2)  ->  get_user (users/app.py:11)
+
+Route 1 (2 hop(s)):
+  1.  load                  -consumes->  GET /api/users/{uid}  orders/client.py:3  medium (source_code)
+  2.  GET /api/users/{uid}  -exposes->   get_user              users/app.py:10     high (source_code)
+```
+
+The calls are read from the HTTP clients of Python, Java, Kotlin, C#, Ruby, PHP, Rust, Go and JavaScript, from generated gRPC stubs, GraphQL operations, WebSocket connections and MCP `call_tool` calls, and from a Go gateway's prefix table. A URL built from a base and a path is matched by its path. A call that matches no route is shown as unbound, never guessed; `blindspots` lists it. Across several repositories, `graphlume system` compares the calls with the routes the members declare.
 
 ---
 
@@ -687,6 +705,8 @@ The task is the first argument, in quotes. `context` ranks the code the task nee
 | `minimize-diff [patch]` | A unified diff compressed for an agent to read |
 | `outline <file>` | Signatures and doc comments only |
 
+### Scope, ground and hand off a session
+
 Three commands bracket a coding session:
 
 ```bash
@@ -696,6 +716,10 @@ graphlume handoff --goal "retry limit"                     # after: what changed
 ```
 
 `scope` briefs the task before any code is read: the entry files, the tests to run (strongest evidence first) and the files not to open in full. `prompt` shows what prompt grounding adds; grounding is off unless you turn it on (`--ground`, `prompt_grounding.enabled: true`, or `GRAPHLUME_PROMPT_GROUNDING=1`, which wins over both), and `prompt --hook` is the Claude Code `UserPromptSubmit` hook. `handoff` reads the working tree's diff and lists the indexed definitions it changed, their callers and the tests to run, within `--budget`; it maps lines onto definitions only when the index holds the content of the revision it diffs against, and otherwise lists files only and says so.
+
+**Prompt grounding is opt-in.** Nothing is added to a prompt until you turn it on, in the user config (`prompt_grounding.enabled: true`), with `--ground`, or with `GRAPHLUME_PROMPT_GROUNDING=1`. The environment variable wins over the flag, and the flag over the config, so `GRAPHLUME_PROMPT_GROUNDING=0` turns it off even with `--ground`. A grounded prompt is wrapped in `<graphlume_context readonly>`, sorted so the same index gives the same bytes, and names generated, vendored, lock and oversized files under `do_not_read`. It has a time budget (`--timeout-ms`, 50 to 5000 ms) and falls back to the unmodified prompt when it runs out. To ground every prompt in Claude Code, register `graphlume prompt --hook`; [Coding agents](guides/coding-agents.md#grounding-prompts-with-a-hook-claude-code) has the settings and the hook's contract.
+
+**Handoff is for the next session.** `handoff` lists changed definitions (deleted ones first), their callers with compiler-proven `exact` callers kept apart from inferred ones, and the tests to run, strongest evidence first. An empty section means unresolved, not absent. `--budget` (100 to 20000 estimated tokens, default 1500) bounds the text and the capsule says how many entries each section left out; `--json` carries the complete lists. On a very large index each edit makes the next call slower, because the index is refreshed first: see Known limitations in the [changelog](../CHANGELOG.md).
 
 ---
 

@@ -502,9 +502,9 @@ func toolDescriptions() map[string]string {
 
 		"outline": "Get a token-efficient structural outline of a source file by pruning " +
 			"implementation bodies while preserving all imports, types, interfaces, structs, function " +
-			"signatures, and docstrings. Use this instead of reading an entire large file (reducing " +
-			"10,000 tokens to 300 tokens) when you only need to inspect declarations, API contracts, " +
-			"or symbol signatures.",
+			"signatures, and docstrings. Use this instead of reading an entire large file when you only " +
+			"need to inspect declarations, API contracts, or symbol signatures. The answer reports the " +
+			"reduction it measured.",
 
 		"diff": "Compress unified git diffs into structured, token-efficient representations. " +
 			"Strips redundant index hashes and file timestamps, extracts enclosing symbol headers, and " +
