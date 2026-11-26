@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"fmt"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 
@@ -66,12 +65,7 @@ carries the complete lists under "handoff".
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
-			if g.JSON {
-				return emitJSON(out, res.Structured)
-			}
-			_, err = fmt.Fprintln(out, res.Text)
-			return err
+			return printToolAnswer(cmd, g, res)
 		},
 	}
 	cmd.Flags().StringVar(&base, "base", "", "Base revision to diff against (default: the revision the index was built at, else HEAD)")
