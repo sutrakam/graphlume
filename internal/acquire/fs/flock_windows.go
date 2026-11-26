@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"golang.org/x/sys/windows"
 )
@@ -24,7 +25,7 @@ type FileLock struct {
 // lock covers one byte at offset 0 and, like flock, is released by the OS when
 // the process exits.
 func TryLock(path string) (*FileLock, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open lockfile %s: %w", path, err)
 	}
@@ -46,7 +47,7 @@ func (l *FileLock) Unlock() error {
 	if l == nil || l.file == nil {
 		return nil
 	}
-	defer l.file.Close()
+	defer func() { _ = l.file.Close() }()
 	var ol windows.Overlapped
 	return windows.UnlockFileEx(windows.Handle(l.file.Fd()), 0, 1, 0, &ol)
 }
