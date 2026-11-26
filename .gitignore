@@ -63,6 +63,10 @@ editors/vscode/node_modules/
 editors/vscode/out/
 editors/vscode/*.vsix
 
+# Rendered previews of README and the user guide.
+.readme-preview.html
+.guide-preview.html
+
 # Maintainer notes kept on disk and never published.
 docs/internal/
 docs/archive/

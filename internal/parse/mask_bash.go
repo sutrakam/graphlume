@@ -43,7 +43,7 @@ func findBashForWithoutIn(src []byte) []maskSpan {
 // `${1:?mint_jwt: ROLE is required (ADMIN|CENTRAL|FE)}` stops the script with
 // that message when the argument is missing. The grammar reads the message as
 // shell words, so the `(`, `|` and `)` in it are a subshell and a pipe, and the
-// function around the line (pulse's jwt.sh: 6 error nodes) is lost.
+// function around the line (6 error nodes in one real script) is lost.
 //
 // The mask overwrites those characters, and `;`, `&`, `<` and `>`, with `_`
 // inside such a message only (a space would leave one before the closing brace,

@@ -34,6 +34,11 @@ docs/assets/hero-dark.svg
 docs/assets/hero-light.svg
 
 # Local tooling and data.
+# .mcp.json is this checkout's own agent configuration: it names the
+# maintainer's absolute paths, so it is never published.
+.mcp.json
+.readme-preview.html
+.guide-preview.html
 .env.example
 benchmarks/
 script/

@@ -9,7 +9,7 @@ strings are left alone.
 
 ## Known and not recovered
 
-One real file (pulse's `sku-catalog.ts`) fails as a whole although each statement
+One real file (a product catalogue module) fails as a whole although each statement
 in it parses on its own; the cause was not found. A file whose own source is broken
 (an `import {` inside another import, an unescaped apostrophe in a string, a
 corrupt byte in a comment) is reported partial and nothing can be recovered.

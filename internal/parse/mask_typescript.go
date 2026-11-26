@@ -6,8 +6,8 @@ package parse
 // the grammar reads the word as that keyword wherever it can. A variable that
 // happens to be called `using` then breaks the statement it is in: `const using
 // = files.filter(...)` is read, but `using.length` and `return using` are not,
-// and the parser gives up on the rest of the enclosing block. In the one pulse
-// file that does this, two error nodes cost the definitions after them.
+// and the parser gives up on the rest of the enclosing block. In the one real
+// file seen doing this, two error nodes cost the definitions after them.
 //
 // The mask renames each such `using` to `usinG`, the same length with the same
 // newlines, so every offset and line number is unchanged. A declaration (`using`

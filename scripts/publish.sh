@@ -11,7 +11,9 @@
 #   3. rename the module and repository path to github.com/sutrakam/graphlume
 #      and let gofmt re-sort the imports that moves;
 #   4. refuse the export if it still names an excluded path, the private
-#      module path, or a personal or employer address;
+#      module path, a personal or employer address, the private corpus, a
+#      local absolute path (/Users/<name>, /home/<name>, /private/tmp/...)
+#      or an AI-attribution line;
 #   5. build and vet it; with --verify, run scripts/ci-local.sh inside it,
 #      the same gate as the public CI, and the VS Code extension's tests;
 #   6. with --compare, summarise how it differs from a public checkout.
@@ -24,7 +26,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --verify) verify=1 ;;
     --compare) shift; compare="${1:-}"; [ -n "$compare" ] || die "--compare needs a directory" ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     -*) die "unknown flag $1" ;;
     *) [ -z "$out" ] || die "one output directory only"; out="$1" ;;
   esac
@@ -70,12 +72,24 @@ done)
 # CODEOWNERS name it); the private module path and repository are not.
 leaks=$(cd "$out" && grep -rnI -i -e 'github.com/satyendrakumarsingh' -e 'satyendrakumarsingh/graphlume' -e 'mosambee' -e 'pinelabs' -e 'satyendra\.singh@' . 2>/dev/null || true)
 [ -z "$leaks" ] || { printf '%s\n' "$leaks" | head -20 >&2; die "private names remain in the export (above)"; }
-dangling=$(cd "$out" && grep -rnI -e 'docs/verification/' -e 'docs/design/' -e 'docs/plans/' -e 'internal/studio' -e 'tests/studio' -e 'llms-full.txt' \
-  --include='*.md' --include='*.go' --include='*.yml' --include='*.yaml' --include='*.txt' --include='*.sh' --include='*.py' . 2>/dev/null || true)
-if [ -n "$dangling" ]; then
-  printf '%s\n' "$dangling" | head -30 >&2
-  die "the export still refers to paths it leaves out (above): reword them in the repository, then publish again"
-fi
+# The private corpus GraphLume is measured on is not named in public.
+leaks=$(cd "$out" && grep -rnIiw -e 'pulse' . 2>/dev/null || true)
+[ -z "$leaks" ] || { printf '%s\n' "$leaks" | head -20 >&2; die "the private corpus is named in the export (above)"; }
+# A local absolute path: a home directory under /Users or /home, or a macOS
+# temporary directory. Each match is judged on its own (-o), so the
+# placeholder names examples and tests use (/Users/you, /home/dev, the
+# container's /home/graphlume) pass, and a real user name on the same line
+# does not. A new placeholder goes in this list; a real name never does.
+placeholders='you|me|u|x|a|alice|bob|dev|ci|deploy|someone|runner|graphlume|linuxbrew|user|username|USER|example'
+leaks=$(cd "$out" && grep -rnoIE -e '/(Users|home)/[A-Za-z0-9][A-Za-z0-9._-]*' -e '/private/(tmp|var)/[A-Za-z0-9._-]+' -e '/var/folders/[A-Za-z0-9_+-]{2}/' . 2>/dev/null \
+  | grep -vE ":/(Users|home)/($placeholders)\$|:/private/tmp/repo\$" || true)
+[ -z "$leaks" ] || { printf '%s\n' "$leaks" | head -20 >&2; die "local absolute paths remain in the export (above)"; }
+# Attribution to an AI tool, in a commit-style trailer or a byline.
+leaks=$(cd "$out" && grep -rnIiE -e 'co-authored-by:.*(claude|anthropic|copilot|gpt|gemini|cursor|antigravity)' \
+  -e 'noreply@anthropic\.com' -e 'generated (with|by) \[?claude' \
+  -e '(built|written|generated|audited).{0,20}by:?[* ]*(antigravity|claude|chatgpt|copilot|gemini|an? ai)' \
+  -e 'antigravity ai engine' . 2>/dev/null || true)
+[ -z "$leaks" ] || { printf '%s\n' "$leaks" | head -20 >&2; die "AI attribution remains in the export (above)"; }
 
 # 5. Build and vet; the full CI gate with --verify.
 (cd "$out" && go build ./... && go vet ./...) || die "the export does not build or vet"

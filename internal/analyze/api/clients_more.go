@@ -21,7 +21,7 @@ import (
 // /api/users/{p}/role — what the binding pass needs to find the route that
 // answers it. Calls in test files are not reported for these languages: a
 // test client calling the service under test is not a dependency between
-// services, and pulse-sized repositories have hundreds of them.
+// services, and large repositories have hundreds of them.
 
 const (
 	ClientPythonHTTP Client = "python-http" // requests, httpx, aiohttp
