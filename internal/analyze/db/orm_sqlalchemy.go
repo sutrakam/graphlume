@@ -1,6 +1,10 @@
 package db
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+)
 
 // SQLAlchemy (and Flask-SQLAlchemy).
 //
@@ -148,29 +152,13 @@ func (e pyEntityIndex) lookup(name string) (mapping, bool) {
 	return mapping{}, false
 }
 
-// EntityRefPrefix marks a staged "table" that is really a reference to an ORM
-// model declared in another file: EntityRef(module, class). The binding pass
-// (registry.BindTableAccesses) resolves it to the table that class declares
-// with __tablename__, or leaves it unbound when the repository says nothing
-// or says two different things.
-const EntityRefPrefix = "@entity:"
-
-// EntityRef names an ORM model by the module it was imported from and its
-// class name.
-func EntityRef(module, class string) string { return EntityRefPrefix + module + ":" + class }
+// EntityRef and ParseEntityRef are model.EntityRef and model.ParseEntityRef:
+// the format lives in the domain so the registry can read it without depending
+// on this package.
+func EntityRef(module, class string) string { return model.EntityRef(module, class) }
 
 // ParseEntityRef splits an EntityRef; ok is false for an ordinary table name.
-func ParseEntityRef(s string) (module, class string, ok bool) {
-	if !strings.HasPrefix(s, EntityRefPrefix) {
-		return "", "", false
-	}
-	rest := s[len(EntityRefPrefix):]
-	i := strings.LastIndexByte(rest, ':')
-	if i < 0 {
-		return "", "", false
-	}
-	return rest[:i], rest[i+1:], true
-}
+func ParseEntityRef(s string) (module, class string, ok bool) { return model.ParseEntityRef(s) }
 
 // pyImports reads `from a.b import C, D as E` (parenthesised or not, relative
 // or absolute) into local name -> (module, original name).

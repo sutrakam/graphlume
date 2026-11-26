@@ -7,7 +7,6 @@ import (
 	"path"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/db"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -130,7 +129,7 @@ func (r *Registry) BindTableAccesses(ctx context.Context, runID int64) (AccessBi
 		// A model declared in another file: resolve it to the table that
 		// model's own file declares.
 		viaModel := ""
-		if mod, class, isRef := db.ParseEntityRef(table); isRef {
+		if mod, class, isRef := model.ParseEntityRef(table); isRef {
 			st.Models++
 			resolved, how := models.resolve(mod, class, filePaths[fileID])
 			if resolved == "" {
