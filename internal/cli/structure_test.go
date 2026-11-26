@@ -929,8 +929,11 @@ func TestEveryAgentToolHasACommand(t *testing.T) {
 		"handoff":  "handoff",
 		// taint has no command of its own; `graphlume policy` does not
 		// reach it. It is reached as `graphlume tool call taint`.
-		"taint":    "tool",
-		"skeleton": "outline",
+		"taint": "tool",
+		// skeleton has no command of its own: `graphlume outline` lists
+		// definitions from the index and never calls the pruner. It is
+		// reached as `graphlume tool call skeleton`.
+		"skeleton": "tool",
 		// precheck has no command of its own: `graphlume verify` checks a
 		// change against its contract, which is a different question. It is
 		// reached as `graphlume tool call precheck`.
