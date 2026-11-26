@@ -88,3 +88,30 @@ func TestTaintToolRefusesOutOfRangeBudgets(t *testing.T) {
 		}
 	}
 }
+
+// A repeated analysis of an unchanged index is answered from the last one,
+// and concurrent callers run one at a time; a write to the run changes the
+// stamp, so the next call walks the new graph.
+func TestTaintIsReusedUntilTheIndexChanges(t *testing.T) {
+	fs := newFullServer(t, seedTaint)
+	first, _ := taintResponse(t, fs)
+	done := make(chan Response, 4)
+	for i := 0; i < 4; i++ {
+		go func() {
+			r, _ := taintResponse(t, fs)
+			done <- r
+		}()
+	}
+	for i := 0; i < 4; i++ {
+		if r := <-done; len(r.Items) != len(first.Items) || r.Summary != first.Summary {
+			t.Fatalf("a concurrent call answered differently: %+v vs %+v", r.Items, first.Items)
+		}
+	}
+	if fs.srv.taint.key == "" {
+		t.Fatal("the analysis was not kept")
+	}
+	fs.srv.taint.put("other|0|0", fs.srv.taint.rep)
+	if _, ok := fs.srv.taint.get("stale|0|0"); ok {
+		t.Fatal("a report was served for another index state")
+	}
+}

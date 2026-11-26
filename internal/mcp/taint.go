@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/taint"
 
@@ -37,22 +38,84 @@ func (s *Server) runTaint(ctx context.Context, call *sdk.CallToolRequest, args t
 	if err != nil {
 		return s.noRun(ctx, call, err)
 	}
+	// One analysis at a time per server: each loads every file, symbol and
+	// edge of the run, and four at once took a 17,700-file server from
+	// 845 MB to 2.4 GB. A caller waits only as long as its own context.
+	select {
+	case s.taint.sem() <- struct{}{}:
+	case <-ctx.Done():
+		return failFrom(ctx.Err(), "taint: waiting for another analysis: %v", ctx.Err())
+	}
+	defer func() { <-s.taint.sem() }()
+	stamp, _ := s.runStamp.Load().(string)
+	key := fmt.Sprintf("%s|%d|%d", stamp, args.MaxCallDepth, args.MaxStatesPerSource)
+	rep, ok := s.taint.get(key)
+	if !ok {
+		var fail *sdk.CallToolResult
+		if rep, fail = s.analyzeTaint(ctx, runID, args); fail != nil {
+			return fail, nil, nil
+		}
+		s.taint.put(key, rep)
+	}
+	return s.taintReply(ctx, call, runID, status, rep)
+}
+
+// taintCache holds the last whole-index analysis, keyed by the index state
+// it read and its options: the analysis is a function of those alone, so a
+// repeated call on an unchanged index is answered without walking it again.
+type taintCache struct {
+	once sync.Once
+	ch   chan struct{}
+	mu   sync.Mutex
+	key  string
+	rep  taint.Report
+}
+
+func (c *taintCache) sem() chan struct{} {
+	c.once.Do(func() { c.ch = make(chan struct{}, 1) })
+	return c.ch
+}
+
+func (c *taintCache) get(key string) (taint.Report, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if key == "" || c.key != key {
+		return taint.Report{}, false
+	}
+	return c.rep, true
+}
+
+func (c *taintCache) put(key string, rep taint.Report) {
+	if strings.HasPrefix(key, "|") {
+		return // no stamp: the index state is unknown, so nothing is kept
+	}
+	c.mu.Lock()
+	c.key, c.rep = key, rep
+	c.mu.Unlock()
+}
+
+// analyzeTaint reads the run and walks it.
+func (s *Server) analyzeTaint(ctx context.Context, runID int64, args taintArgs) (taint.Report, *sdk.CallToolResult) {
+	fail := func(err error, format string) (taint.Report, *sdk.CallToolResult) {
+		res, _, _ := failFrom(err, format, err)
+		return taint.Report{}, res
+	}
 	files, err := s.deps.Registry.Files(ctx, runID)
 	if err != nil {
-		return failFrom(err, "read files: %v", err)
+		return fail(err, "read files: %v")
 	}
 	symbols, err := s.deps.Registry.Symbols(ctx, runID)
 	if err != nil {
-		return failFrom(err, "read symbols: %v", err)
+		return fail(err, "read symbols: %v")
 	}
 	edges, err := s.deps.Registry.Edges(ctx, runID)
 	if err != nil {
-		return failFrom(err, "read edges: %v", err)
+		return fail(err, "read edges: %v")
 	}
 	rules := taint.DefaultRules()
 	refs, err := s.deps.Registry.ReferencesNamed(ctx, runID, taint.SinkNames(rules))
 	if err != nil {
-		return failFrom(err, "read call sites: %v", err)
+		return fail(err, "read call sites: %v")
 	}
 	filePath := make(map[int64]string, len(files))
 	for _, f := range files {
@@ -69,6 +132,14 @@ func (s *Server) runTaint(ctx context.Context, call *sdk.CallToolRequest, args t
 		MaxCallDepth:       args.MaxCallDepth,
 		MaxStatesPerSource: args.MaxStatesPerSource,
 	})
+	if err := ctx.Err(); err != nil {
+		// A walk cut short by the caller is partial: never kept.
+		return fail(err, "taint: %v")
+	}
+	return rep, nil
+}
+
+func (s *Server) taintReply(ctx context.Context, call *sdk.CallToolRequest, runID int64, status string, rep taint.Report) (*sdk.CallToolResult, *Response, error) {
 	items := make([]Item, 0, len(rep.Findings))
 	for _, f := range rep.Findings {
 		hops := make([]string, 0, len(f.Path))
@@ -95,6 +166,6 @@ func (s *Server) runTaint(ctx context.Context, call *sdk.CallToolRequest, args t
 		IndexStatus:   status,
 		Summary:       summary,
 		Items:         items,
-		Notes:         rep.Blindspots,
+		Notes:         append([]string(nil), rep.Blindspots...), // the cached report is shared
 	})
 }

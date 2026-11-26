@@ -159,6 +159,14 @@ type Server struct {
 	runMeta      map[int64]runMeta
 	runMetaOrder []int64
 
+	// runStamp is the stamp of the index state the last currentRun read: it
+	// changes with every write to the run, so a result computed from the
+	// whole index can be reused while it holds (see taint.go).
+	runStamp atomic.Value // string
+
+	// taint serialises whole-index taint analyses and keeps the last one.
+	taint taintCache
+
 	// headRepo is a git handle opened once for the server's lifetime, used to
 	// read HEAD fresh on every request via HeadSHA.
 	//
@@ -577,6 +585,7 @@ func (s *Server) currentRun(ctx context.Context) (int64, string, error) {
 	// keyed by ID, so without this a session kept answering from the symbol
 	// index it loaded first, however the code changed underneath it.
 	s.capDeps.Freshen(stamp)
+	s.runStamp.Store(stamp)
 	s.rememberRunMeta(run.ID, run.GitRevision, run.StartedUnix, run.FinishedUnix, exactShare)
 	return run.ID, string(run.Status), nil
 }
