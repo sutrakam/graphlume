@@ -120,6 +120,8 @@ QUICK START:
 		newWorkspaceCmd(g),
 		newUICmd(g),
 		newEnrichCmd(g),
+		newWhyCmd(g),
+		newLogsCmd(g),
 		newHooksCmd(g),
 		newAutoIndexCmd(g),
 		newCoverageCmd(g),

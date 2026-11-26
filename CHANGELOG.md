@@ -8,6 +8,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## [Unreleased]
 
 ### Added
+- `graphlume why <from> <to>` explains a recorded relationship: kind, confidence, what produced it and the file and line that justify it.
+- `graphlume logs [enrich|auto-index] [-n N] [--follow]` reads what background work wrote.
 - `graphlume enrich status` shows, per indexer, the files it covered, its peak memory and how long its import took: why one project takes minutes is visible from the status.
 - Every graded MCP answer's verdict carries an edit gate, `safe`, `review` or `blocked`, derived from its status, for agents to branch on before an automated edit.
 

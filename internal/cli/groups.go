@@ -50,12 +50,12 @@ func commandGroupOf() map[string]string {
 	return map[string]string{
 		// Set up and keep current.
 		"init": groupSetup, "setup": groupSetup, "index": groupSetup, "resolve": groupSetup, "migrate": groupSetup,
-		"scip": groupSetup, "indexers": groupSetup, "enrich": groupSetup, "install": groupSetup,
+		"scip": groupSetup, "indexers": groupSetup, "enrich": groupSetup, "logs": groupSetup, "install": groupSetup,
 		"agent": groupSetup, "hooks": groupSetup, "watch": groupSetup, "clean": groupSetup, "uninstall": groupSetup,
 
 		// Ask the graph.
 		"context": groupAsk, "search": groupAsk, "symbol": groupAsk, "explore": groupAsk,
-		"references": groupAsk, "callers": groupAsk, "callees": groupAsk,
+		"references": groupAsk, "callers": groupAsk, "callees": groupAsk, "why": groupAsk,
 		"implementations": groupAsk, "path": groupAsk, "tour": groupAsk, "mentions": groupAsk, "tests": groupAsk,
 		"outline": groupAsk, "api": groupAsk, "db": groupAsk,
 		"config": groupAsk, "deps": groupAsk, "events": groupAsk, "infra": groupAsk,

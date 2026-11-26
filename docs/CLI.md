@@ -905,6 +905,16 @@ terminal, in CI (`CI` set), in a container, on a network file system, with
 `version_mismatch`, `missing_deps`, `compile_error`, `timeout`, `killed`,
 `build_consent`, `android`, `busy`, `stopped`, `no_sources`, `excluded`.
 
+### `why` and `logs`
+
+`graphlume why <from> <to>` lists every edge from a symbol named `<from>` to one
+named `<to>`: its kind, its confidence, its source (compiler or heuristic, with
+the rule) and the `file:line` that justifies it. No edge means unresolved, not
+proof of no call.
+
+`graphlume logs [enrich|auto-index] [-n N] [--follow]` prints the end of a log
+under `.graphlume/logs`.
+
 ### `indexers`
 
 **Answers:** which compiler-backed indexers apply here, and can this machine run
