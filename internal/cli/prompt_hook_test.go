@@ -75,7 +75,7 @@ func TestPromptHookGolden(t *testing.T) {
 	var b strings.Builder
 	for _, c := range cases {
 		t.Setenv("GRAPHLUME_PROMPT_GROUNDING", c.env)
-		stdout, stderr, err := runHook(t, root, strings.NewReader(c.stdin), "prompt", "--hook", "--timeout-ms", "10000")
+		stdout, stderr, err := runHook(t, root, strings.NewReader(c.stdin), "prompt", "--hook", "--timeout-ms", "5000")
 		b.WriteString("=== " + c.name + "\n")
 		b.WriteString("--- stdin\n" + c.stdin + "\n")
 		b.WriteString("--- stdout\n" + stdout)

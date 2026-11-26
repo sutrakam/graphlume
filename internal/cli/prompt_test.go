@@ -122,3 +122,13 @@ func TestGroundFlagOverridesAnOffMode(t *testing.T) {
 		t.Error("--ground did not ground with mode: off in the user config")
 	}
 }
+
+func TestPromptTimeoutFlagIsBounded(t *testing.T) {
+	writeUserGrounding(t, nil)
+	t.Setenv("GRAPHLUME_PROMPT_GROUNDING", "")
+	for _, ms := range []string{"-5", "10", "60000"} {
+		if out, err := run(t, t.TempDir(), "prompt", "--timeout-ms", ms, "fix it"); err == nil {
+			t.Errorf("--timeout-ms %s was accepted:\n%s", ms, out)
+		}
+	}
+}

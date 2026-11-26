@@ -389,6 +389,14 @@ type PromptGroundingConfig struct {
 	EnvOverride *bool
 }
 
+// The bounds of prompt_grounding.timeout_ms and `prompt --timeout-ms`.
+// Below 50 ms no lookup finishes; above 5 s a prompt hook stalls the person
+// typing.
+const (
+	MinPromptTimeoutMS = 50
+	MaxPromptTimeoutMS = 5000
+)
+
 // PromptGroundingEnv is the environment variable that turns prompt grounding
 // on or off for one shell or one hook, whatever the flags and config say.
 const PromptGroundingEnv = "GRAPHLUME_PROMPT_GROUNDING"
@@ -886,7 +894,9 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if uc.PromptGrounding.MaxTokens > 0 {
 		cfg.PromptGrounding.MaxTokens = uc.PromptGrounding.MaxTokens
 	}
-	if uc.PromptGrounding.TimeoutMS > 0 {
+	if uc.PromptGrounding.TimeoutMS != 0 {
+		// Applied when set at all, so a negative value reaches Validate and
+		// is refused instead of being quietly replaced by the default.
 		cfg.PromptGrounding.TimeoutMS = uc.PromptGrounding.TimeoutMS
 	}
 	if uc.PromptGrounding.IncludeDiff != nil {
@@ -1015,6 +1025,9 @@ func (c Config) Validate() error {
 	}
 	if c.PromptGrounding.MaxTokens < 0 || c.PromptGrounding.MaxTokens > 64000 {
 		return fmt.Errorf("prompt_grounding.max_tokens %d: want 0..64000", c.PromptGrounding.MaxTokens)
+	}
+	if t := c.PromptGrounding.TimeoutMS; t != 0 && (t < MinPromptTimeoutMS || t > MaxPromptTimeoutMS) {
+		return fmt.Errorf("prompt_grounding.timeout_ms %d: want %d..%d", t, MinPromptTimeoutMS, MaxPromptTimeoutMS)
 	}
 	// Zero is "not set" for a Config built by hand (tests, embedders); Load
 	// always fills the default in.

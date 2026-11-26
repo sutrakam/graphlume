@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -279,5 +280,29 @@ func TestPromptGroundingIsOffUntilTurnedOn(t *testing.T) {
 	t.Setenv(PromptGroundingEnv, "maybe")
 	if _, err := Load(repo); err == nil || !strings.Contains(err.Error(), PromptGroundingEnv) {
 		t.Fatalf("%s=maybe: err = %v, want a refusal naming the variable", PromptGroundingEnv, err)
+	}
+}
+
+// prompt_grounding.timeout_ms is bounded: zero is "use the default", and
+// anything outside 50..5000 ms, a negative value included, is refused.
+func TestPromptGroundingTimeoutIsBounded(t *testing.T) {
+	for _, tc := range []struct {
+		ms int
+		ok bool
+	}{{0, true}, {50, true}, {200, true}, {5000, true}, {49, false}, {5001, false}, {-1, false}, {1 << 30, false}} {
+		home := t.TempDir()
+		t.Setenv("GRAPHLUME_CONFIG_HOME", home)
+		t.Setenv(PromptGroundingEnv, "")
+		body := fmt.Sprintf("prompt_grounding:\n  timeout_ms: %d\n", tc.ms)
+		if err := os.WriteFile(filepath.Join(home, "config.yml"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load(t.TempDir())
+		if tc.ok && err != nil {
+			t.Errorf("timeout_ms %d was refused: %v", tc.ms, err)
+		}
+		if !tc.ok && (err == nil || !strings.Contains(err.Error(), "timeout_ms")) {
+			t.Errorf("timeout_ms %d was accepted (err %v)", tc.ms, err)
+		}
 	}
 }

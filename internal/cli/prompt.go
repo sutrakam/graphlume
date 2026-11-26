@@ -103,7 +103,11 @@ so the prompt is still sent, without added context.`,
 			if maxTokens <= 0 {
 				maxTokens = cfg.MaxTokens
 			}
-			if timeoutMS <= 0 {
+			if timeoutMS != 0 && (timeoutMS < config.MinPromptTimeoutMS || timeoutMS > config.MaxPromptTimeoutMS) {
+				return fmt.Errorf("%w: --timeout-ms %d: want %d to %d", errInvalidArgument,
+					timeoutMS, config.MinPromptTimeoutMS, config.MaxPromptTimeoutMS)
+			}
+			if timeoutMS == 0 {
 				timeoutMS = cfg.TimeoutMS
 			}
 			includeDiff := cfg.IncludeDiff && !noDiff
@@ -166,7 +170,7 @@ so the prompt is still sent, without added context.`,
 	cmd.Flags().BoolVar(&noGround, "no-ground", false, "Disable grounding and pass the raw prompt through (GRAPHLUME_PROMPT_GROUNDING still wins)")
 	cmd.Flags().StringVar(&modeStr, "mode", "", "Grounding mode: off, auto, or always")
 	cmd.Flags().IntVar(&maxTokens, "max-tokens", 0, "Maximum estimated token budget (bytes/4)")
-	cmd.Flags().IntVar(&timeoutMS, "timeout-ms", 0, "Maximum grounding budget in milliseconds")
+	cmd.Flags().IntVar(&timeoutMS, "timeout-ms", 0, "Maximum grounding budget in milliseconds, 50 to 5000 (default: the user config, else 200)")
 	cmd.Flags().BoolVar(&noDiff, "no-diff", false, "Do not include uncommitted git diff files")
 	cmd.Flags().BoolVar(&hookOut, "hook", false, "Emit UserPromptSubmit hook JSON payload")
 	cmd.Flags().StringVar(&scopeDir, "scope", "", "Scope candidate symbols to a directory prefix")
