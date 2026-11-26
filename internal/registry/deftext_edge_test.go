@@ -69,3 +69,11 @@ func TestDefinitionTextCapSparesShortBodies(t *testing.T) {
 		t.Fatalf("the short definition lost its body: %q", texts[0])
 	}
 }
+
+// The spelling internal/analyze uses for a file's top-level caller; its
+// TestFileCallerSpelling pins the same string.
+func TestFileCallerSpelling(t *testing.T) {
+	if got := FileCallerFQN("svc/a.js"); got != "svc/a.js:(top level of svc/a.js)" {
+		t.Fatalf("FileCallerFQN = %q", got)
+	}
+}

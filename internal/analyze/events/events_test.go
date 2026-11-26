@@ -605,3 +605,37 @@ io.on("connection", (socket) => {
 		t.Errorf("a lifecycle event read as a message: %v", got)
 	}
 }
+
+// Recall cases the edge pass found missing.
+func TestEventRecallGaps(t *testing.T) {
+	cases := []struct {
+		path, src string
+		want      string // broker direction topic
+	}{
+		{"p.py", "channel.basic_publish(exchange=\"\", routing_key=\"rq\", body=b)\n", "rabbitmq publish rq"},
+		{"P.java", "class P {\n  private final KafkaTemplate<String, String> t;\n  void f() { t.send(\"orders\", v); }\n}\n", "kafka publish orders"},
+		{"c.py", "from kafka import KafkaConsumer\nconsumer = KafkaConsumer(\"audit-log\", bootstrap_servers=s)\n", "kafka consume audit-log"},
+		{"s.ts", "await sqs.send(new SendMessageCommand({ QueueUrl: \"https://sqs.us-east-1.amazonaws.com/1/jobs\", MessageBody: b }));\n", "sqs publish jobs"},
+	}
+	for _, c := range cases {
+		var got []string
+		for _, b := range Extract(c.path, []byte(c.src)) {
+			got = append(got, string(b.Broker)+" "+string(b.Direction)+" "+b.Topic)
+		}
+		found := false
+		for _, g := range got {
+			found = found || g == c.want
+		}
+		if !found {
+			t.Errorf("%s: bindings %v, want %q", c.path, got, c.want)
+		}
+	}
+}
+
+func TestEveryBrokerHasADisplayName(t *testing.T) {
+	for _, b := range SupportedBrokers() {
+		if b.DisplayName() == string(b) {
+			t.Errorf("broker %q has no display name", b)
+		}
+	}
+}

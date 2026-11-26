@@ -14,6 +14,10 @@
 //   - AWS SQS & SNS (boto3, aws-sdk-go, Spring Cloud AWS)
 //   - Google Cloud Pub/Sub (cloud.google.com/go/pubsub, google-cloud-pubsub)
 //   - ActiveMQ over STOMP or JMS (go-stomp, stomp.py, @stomp/stompjs, Spring JMS)
+//   - Redis pub/sub and streams, NATS, MQTT, Socket.IO, and the task queues
+//     Celery, BullMQ and Temporal
+//
+// SupportedBrokers is the full list; the events command prints it.
 package events
 
 import (
@@ -63,6 +67,39 @@ type EventBinding struct {
 	EdgeKind     model.EdgeKind   `json:"edge_kind"` // PUBLISHES | CONSUMES
 }
 
+// DisplayName is how a report names the broker.
+func (b Broker) DisplayName() string {
+	switch b {
+	case BrokerKafka:
+		return "Kafka"
+	case BrokerRabbitMQ:
+		return "RabbitMQ"
+	case BrokerSQS:
+		return "AWS SQS"
+	case BrokerSNS:
+		return "AWS SNS"
+	case BrokerPubSub:
+		return "GCP Pub/Sub"
+	case BrokerActiveMQ:
+		return "ActiveMQ (STOMP/JMS)"
+	case BrokerCelery:
+		return "Celery"
+	case BrokerBullMQ:
+		return "BullMQ"
+	case BrokerTemporal:
+		return "Temporal"
+	case BrokerRedis:
+		return "Redis pub/sub and streams"
+	case BrokerNATS:
+		return "NATS"
+	case BrokerMQTT:
+		return "MQTT"
+	case BrokerSocketIO:
+		return "Socket.IO"
+	}
+	return string(b)
+}
+
 // SupportedBrokers lists the event brokers GraphLume inspects.
 func SupportedBrokers() []Broker {
 	return []Broker{
@@ -86,28 +123,39 @@ var (
 	// Kafka patterns
 	reSpringKafkaListener = regexp.MustCompile(`@KafkaListener\s*\(\s*topics\s*=\s*["']([^"']+)["']`)
 	reSpringKafkaSend     = regexp.MustCompile(`kafkaTemplate\.send\s*\(\s*["']([^"']+)["']`)
-	reSaramaProducer      = regexp.MustCompile(`(?:ProducerMessage\s*\{[^}]*Topic:|Producer[^{]*\{[^}]*Topic:)\s*["']([^"']+)["']`)
-	reKafkaGoWriter       = regexp.MustCompile(`(?:kafka\.Writer\s*\{[^}]*Topic:|kafka\.WriterConfig\s*\{[^}]*Topic:)\s*["']([^"']+)["']`)
-	reKafkaGoReader       = regexp.MustCompile(`(?:kafka\.ReaderConfig\s*\{[^}]*Topic:|kafka\.NewReader\s*\([^)]*Topic:|Consumer[^{]*\{[^}]*Topic:)\s*["']([^"']+)["']`)
-	reKafkaJSSend         = regexp.MustCompile(`(?:producer|producer\(\))\.send\s*\(\s*\{[^}]*topic:\s*["']([^"']+)["']`)
-	reKafkaJSSubscribe    = regexp.MustCompile(`consumer\.subscribe\s*\(\s*\{[^}]*topic:\s*["']([^"']+)["']`)
-	rePythonKafkaSend     = regexp.MustCompile(`(?:producer|client)\.send\s*\(\s*["']([^"']+)["']`)
-	reProducerCtx         = regexp.MustCompile(`(?i)(?:ProducerMessage|kafka\.Writer|Producer)`)
-	reConsumerCtx         = regexp.MustCompile(`(?i)(?:Consumer|ReaderConfig|kafka\.Reader)`)
-	reTopicField          = regexp.MustCompile(`(?i)\b(?:Topic)\s*:\s*["']([^"']+)["']`)
+	// A KafkaTemplate held in a field or variable of any name: `t.send("x", v)`.
+	reKafkaTemplateVar = regexp.MustCompile(`\bKafkaTemplate\s*(?:<[^>]*>)?\s+(\w+)\s*[;=)]`)
+	reTemplateSend     = regexp.MustCompile(`\b(\w+)\.send\s*\(\s*["']([^"']+)["']`)
+	// kafka-python / confluent: KafkaConsumer("topic", ...), at any scope.
+	rePyKafkaConsumer  = regexp.MustCompile(`\bKafkaConsumer\s*\(\s*["']([^"']+)["']`)
+	reSaramaProducer   = regexp.MustCompile(`(?:ProducerMessage\s*\{[^}]*Topic:|Producer[^{]*\{[^}]*Topic:)\s*["']([^"']+)["']`)
+	reKafkaGoWriter    = regexp.MustCompile(`(?:kafka\.Writer\s*\{[^}]*Topic:|kafka\.WriterConfig\s*\{[^}]*Topic:)\s*["']([^"']+)["']`)
+	reKafkaGoReader    = regexp.MustCompile(`(?:kafka\.ReaderConfig\s*\{[^}]*Topic:|kafka\.NewReader\s*\([^)]*Topic:|Consumer[^{]*\{[^}]*Topic:)\s*["']([^"']+)["']`)
+	reKafkaJSSend      = regexp.MustCompile(`(?:producer|producer\(\))\.send\s*\(\s*\{[^}]*topic:\s*["']([^"']+)["']`)
+	reKafkaJSSubscribe = regexp.MustCompile(`consumer\.subscribe\s*\(\s*\{[^}]*topic:\s*["']([^"']+)["']`)
+	rePythonKafkaSend  = regexp.MustCompile(`(?:producer|client)\.send\s*\(\s*["']([^"']+)["']`)
+	reProducerCtx      = regexp.MustCompile(`(?i)(?:ProducerMessage|kafka\.Writer|Producer)`)
+	reConsumerCtx      = regexp.MustCompile(`(?i)(?:Consumer|ReaderConfig|kafka\.Reader)`)
+	reTopicField       = regexp.MustCompile(`(?i)\b(?:Topic)\s*:\s*["']([^"']+)["']`)
 
 	// RabbitMQ / AMQP patterns
 	reSpringRabbitListener = regexp.MustCompile(`@RabbitListener\s*\(\s*queues\s*=\s*["']([^"']+)["']`)
 	reRabbitTemplateSend   = regexp.MustCompile(`rabbitTemplate\.convertAndSend\s*\(\s*["']([^"']+)["']`)
 	reAmqpPublish          = regexp.MustCompile(`(?:\.Publish|\.PublishWithContext)\s*\(\s*["']([^"']*)["']\s*,\s*["']([^"']+)["']`)
 	reAmqpConsume          = regexp.MustCompile(`\.Consume\s*\(\s*["']([^"']+)["']`)
-	rePikaPublish          = regexp.MustCompile(`basic_publish\s*\([^)]*exchange\s*=\s*["']([^"']+)["']`)
-	rePikaConsume          = regexp.MustCompile(`basic_consume\s*\([^)]*queue\s*=\s*["']([^"']+)["']`)
+	rePikaPublish          = regexp.MustCompile(`basic_publish\s*\([^)]*exchange\s*=\s*["']([^"']*)["']`)
+	// The default exchange ("") delivers to the queue the routing key names.
+	rePikaRoutingKey = regexp.MustCompile(`routing_key\s*=\s*["']([^"']+)["']`)
+	rePikaConsume    = regexp.MustCompile(`basic_consume\s*\([^)]*queue\s*=\s*["']([^"']+)["']`)
 
 	// AWS SQS / SNS patterns
 	reSpringSqsListener = regexp.MustCompile(`@SqsListener\s*\(\s*["']([^"']+)["']`)
 	reSnsPublish        = regexp.MustCompile(`(?:snsClient\.publish|sns\.publish)\s*\([^)]*TopicArn\s*[:=]\s*["']([^"']+)["']`)
-	reSqsSend           = regexp.MustCompile(`(?:sqsClient\.sendMessage|sqs\.send_message|sqs\.SendMessage)\s*\([^)]*(?:QueueUrl|QueueName)\s*[:=]\s*["']([^"']+)["']`)
+	// AWS SDK for JavaScript v3: client.send(new SendMessageCommand({ QueueUrl: "..." })).
+	reSqsV3Send    = regexp.MustCompile(`new\s+(?:SendMessage|SendMessageBatch)Command\s*\(\s*\{[^}]*QueueUrl\s*:\s*["'\x60]([^"'\x60]+)["'\x60]`)
+	reSqsV3Receive = regexp.MustCompile(`new\s+ReceiveMessageCommand\s*\(\s*\{[^}]*QueueUrl\s*:\s*["'\x60]([^"'\x60]+)["'\x60]`)
+	reSnsV3Publish = regexp.MustCompile(`new\s+PublishCommand\s*\(\s*\{[^}]*TopicArn\s*:\s*["'\x60]([^"'\x60]+)["'\x60]`)
+	reSqsSend      = regexp.MustCompile(`(?:sqsClient\.sendMessage|sqs\.send_message|sqs\.SendMessage)\s*\([^)]*(?:QueueUrl|QueueName)\s*[:=]\s*["']([^"']+)["']`)
 
 	// Google Cloud Pub/Sub patterns
 	rePubSubPublish = regexp.MustCompile(`(?:\.Topic\s*\(\s*["']([^"']+)["']\s*\)\.Publish|publisher\.publish\s*\(\s*["']([^"']+)["'])`)
@@ -240,6 +288,12 @@ func Extract(filePath string, src []byte) []EventBinding {
 		strings.Contains(lowerSrc, "socket_io") || strings.Contains(lowerSrc, "@websocketgateway")
 	usesRedis := strings.Contains(lowerSrc, "redis")
 	usesNATS := strings.Contains(lowerSrc, "nats")
+	kafkaTemplates := map[string]bool{}
+	if usesKafka {
+		for _, m := range reKafkaTemplateVar.FindAllStringSubmatch(string(src), -1) {
+			kafkaTemplates[m[1]] = true
+		}
+	}
 	genericBroker := BrokerKafka
 	if usesActiveMQ && !usesKafka {
 		genericBroker = BrokerActiveMQ
@@ -312,6 +366,36 @@ func Extract(filePath string, src []byte) []EventBinding {
 				Line:       lineNum,
 				Confidence: model.ConfidenceHigh,
 				EdgeKind:   model.EdgeConsumes,
+			})
+		}
+		if m := quotedFind(reTemplateSend, trimmed, quoted); len(m) > 2 && kafkaTemplates[m[1]] && m[1] != "kafkaTemplate" {
+			bindings = append(bindings, EventBinding{
+				Broker: BrokerKafka, Direction: DirectionPublish, Topic: m[2], Function: currentFunc,
+				Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: model.EdgePublishes,
+			})
+		}
+		if m := quotedFind(rePyKafkaConsumer, trimmed, quoted); len(m) > 1 {
+			bindings = append(bindings, EventBinding{
+				Broker: BrokerKafka, Direction: DirectionConsume, Topic: m[1], Function: currentFunc,
+				Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: model.EdgeConsumes,
+			})
+		}
+		if m := quotedFind(reSqsV3Send, trimmed, quoted); len(m) > 1 {
+			bindings = append(bindings, EventBinding{
+				Broker: BrokerSQS, Direction: DirectionPublish, Topic: cleanQueueName(m[1]), Function: currentFunc,
+				Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: model.EdgePublishes,
+			})
+		}
+		if m := quotedFind(reSqsV3Receive, trimmed, quoted); len(m) > 1 {
+			bindings = append(bindings, EventBinding{
+				Broker: BrokerSQS, Direction: DirectionConsume, Topic: cleanQueueName(m[1]), Function: currentFunc,
+				Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: model.EdgeConsumes,
+			})
+		}
+		if m := quotedFind(reSnsV3Publish, trimmed, quoted); len(m) > 1 {
+			bindings = append(bindings, EventBinding{
+				Broker: BrokerSNS, Direction: DirectionPublish, Topic: cleanTopicArn(m[1]), Function: currentFunc,
+				Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: model.EdgePublishes,
 			})
 		}
 		if m := quotedFind(reSpringKafkaSend, trimmed, quoted); len(m) > 1 {
@@ -463,11 +547,15 @@ func Extract(filePath string, src []byte) []EventBinding {
 				EdgeKind:   model.EdgePublishes,
 			})
 		}
-		if m := quotedFind(rePikaPublish, trimmed, quoted); len(m) > 1 {
+		if m := quotedFind(rePikaPublish, trimmed, quoted); len(m) > 1 && (m[1] != "" || rePikaRoutingKey.MatchString(trimmed)) {
+			topic := m[1]
+			if topic == "" {
+				topic = rePikaRoutingKey.FindStringSubmatch(trimmed)[1]
+			}
 			bindings = append(bindings, EventBinding{
 				Broker:     BrokerRabbitMQ,
 				Direction:  DirectionPublish,
-				Topic:      m[1],
+				Topic:      topic,
 				Function:   currentFunc,
 				Line:       lineNum,
 				Confidence: model.ConfidenceHigh,

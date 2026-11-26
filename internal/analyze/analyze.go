@@ -340,9 +340,30 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 		})
 	}
 
+	topLevel := false
 	for _, b := range events.Extract(path, src) {
 		if b.SrcSymbolFQN == "" {
 			b.SrcSymbolFQN = enclosing.at(b.Line)
+		}
+		if b.Function == "" && b.SrcSymbolFQN == "" {
+			// Published or subscribed at the top level of the file (a
+			// module-level KafkaConsumer, an mqtt.js script): the file's
+			// own code is the producer or consumer, so the topic is not left
+			// with none. The synthetic caller resolve creates for top-level
+			// calls is the same symbol.
+			b.SrcSymbolFQN = fileCallerFQN(path)
+			if !topLevel {
+				topLevel = true
+				res.Symbols = append(res.Symbols, model.Symbol{
+					ID:         placeholderID(len(res.Symbols)),
+					Kind:       model.KindFile,
+					Name:       fileCallerName(path),
+					FQN:        fileCallerFQN(path),
+					Range:      model.Range{Start: model.Position{Line: 1}, End: model.Position{Line: 1}},
+					Confidence: model.ConfidenceHigh,
+					Source:     model.SourceSourceCode,
+				})
+			}
 		}
 		res.EventBindings = append(res.EventBindings, b)
 		res.Symbols = append(res.Symbols, model.Symbol{
@@ -468,6 +489,13 @@ func newEnclosureIndex(path string, symbols []model.Symbol) *enclosureIndex {
 	})
 	return idx
 }
+
+// fileCallerName and fileCallerFQN spell the synthetic caller of a file's top
+// level exactly as registry.FileCallerName and registry.FileCallerFQN do
+// (analyze cannot import the registry). Both packages pin the spelling in a
+// test (TestFileCallerSpelling), so they cannot drift apart.
+func fileCallerName(path string) string { return "(top level of " + path + ")" }
+func fileCallerFQN(path string) string  { return path + ":" + fileCallerName(path) }
 
 func (e *enclosureIndex) at(line int) string {
 	best := ""

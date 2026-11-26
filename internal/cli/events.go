@@ -15,7 +15,7 @@ import (
 func newEventsCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "events",
-		Short: "Inspect event bus topology (Kafka, RabbitMQ, SQS, SNS, Pub/Sub)",
+		Short: "Inspect event bus topology (Kafka, RabbitMQ, SQS/SNS, Pub/Sub, MQTT, Redis, NATS and more)",
 		Long: `Reports the distributed event bus topology across message brokers.
 Discovers topics, queues, exchanges, and which functions publish to or consume from them.
 
@@ -45,7 +45,11 @@ Supported brokers:
 			}
 
 			out := cmd.OutOrStdout()
-			fmt.Fprintln(out, "Supported event brokers: Kafka, RabbitMQ, AWS SQS/SNS, GCP Pub/Sub, ActiveMQ (STOMP/JMS)")
+			names := make([]string, 0, len(events.SupportedBrokers()))
+			for _, b := range events.SupportedBrokers() {
+				names = append(names, b.DisplayName())
+			}
+			fmt.Fprintln(out, "Supported event brokers: "+strings.Join(names, ", "))
 			fmt.Fprintln(out)
 
 			if len(report) == 0 {
