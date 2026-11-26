@@ -16,29 +16,30 @@ type Pin struct {
 }
 
 // DefaultModelID is the model `semantic enable` uses unless told otherwise:
-// a static model distilled from a code embedding model (plan §3).
-const DefaultModelID = "potion-code-16m-v2-int8"
+// a static model trained on code (plan §3). blink-8m-int8 is the small
+// general-English fallback the eval compares against.
+const DefaultModelID = "blink-code-16m-int8"
 
 var pins = []Pin{
 	{
-		ModelID:        "potion-code-16m-v2-int8",
-		AssetName:      "potion-code-16m-v2-int8.glsm",
-		UpstreamRepo:   "minishlab/potion-code-16M-v2",
-		UpstreamCommit: "e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b",
+		ModelID:        "blink-code-16m-int8",
+		AssetName:      "blink-code-16m-int8.glsm",
+		UpstreamRepo:   "minishlab/blink-code-16M",
+		UpstreamCommit: "2ffade466e57c827b49480cdb20aa69569467f6d",
 		License:        "MIT",
 		Dim:            256,
-		SHA256:         "a767ddcc3b0af2c7ec69903011706baf9e9eff12557f3ea2c98f8d39c3fda152",
-		Size:           17026658,
+		SHA256:         "80c31de83d69bb246dbe03d0af4cab38a87e30173530b6011ba2cfce76c7f136",
+		Size:           16763550,
 	},
 	{
-		ModelID:        "potion-base-8m-int8",
-		AssetName:      "potion-base-8m-int8.glsm",
-		UpstreamRepo:   "minishlab/potion-base-8M",
-		UpstreamCommit: "bf8b056651a2c21b8d2565580b8569da283cab23",
+		ModelID:        "blink-8m-int8",
+		AssetName:      "blink-8m-int8.glsm",
+		UpstreamRepo:   "minishlab/blink-8M",
+		UpstreamCommit: "593ed556e9a417e80b3b251a28ba8f412bed026e",
 		License:        "MIT",
 		Dim:            256,
-		SHA256:         "f6c764589b277cfe8b291d6adf70ea5bada731e288d88c0a5e1d4535adfe1c20",
-		Size:           7898190,
+		SHA256:         "28443b705780dd4d95cc2f94f0225fa17756b8c6711d86f1b242714dbdcd0f89",
+		Size:           8019473,
 	},
 }
 

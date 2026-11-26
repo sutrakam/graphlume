@@ -65,3 +65,27 @@ func TestPinnedAssetMatchesItsFile(t *testing.T) {
 		t.Errorf("%s: header provenance %s@%s %s dim %d disagrees with the pin", pin.ModelID, h.UpstreamRepo, h.UpstreamCommit, h.License, h.Dim)
 	}
 }
+
+// TestDefaultModelIsBlinkCode pins the plan §3 choice: blink-code-16M at a
+// fixed upstream commit, with blink-8M as the small fallback.
+func TestDefaultModelIsBlinkCode(t *testing.T) {
+	if DefaultModelID != "blink-code-16m-int8" {
+		t.Fatalf("default model is %q", DefaultModelID)
+	}
+	want := map[string]string{
+		"blink-code-16m-int8": "minishlab/blink-code-16M@2ffade466e57c827b49480cdb20aa69569467f6d",
+		"blink-8m-int8":       "minishlab/blink-8M@593ed556e9a417e80b3b251a28ba8f412bed026e",
+	}
+	ps := Pins()
+	if len(ps) != len(want) {
+		t.Errorf("%d pins, want exactly %d", len(ps), len(want))
+	}
+	for _, p := range ps {
+		if got := p.UpstreamRepo + "@" + p.UpstreamCommit; got != want[p.ModelID] {
+			t.Errorf("%s: pinned to %s, want %s", p.ModelID, got, want[p.ModelID])
+		}
+		if p.AssetName != p.ModelID+".glsm" || p.Dim != 256 || p.License != "MIT" {
+			t.Errorf("%s: unexpected pin %+v", p.ModelID, p)
+		}
+	}
+}

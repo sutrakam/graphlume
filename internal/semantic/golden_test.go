@@ -177,11 +177,7 @@ func TestRealModelMatchesReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := m.ModelID()
-	goldenName := map[string]string{"potion-code-16m-v2-int8": "potion-code-16m-v2.json", "potion-base-8m-int8": "potion-base-8m.json"}[name]
-	if goldenName == "" {
-		goldenName = name + ".json"
-	}
-	g := loadGolden(t, filepath.Join(dir, goldenName))
+	g := loadGolden(t, filepath.Join(dir, name+".json"))
 	p := checkGolden(t, m, g, 0.999)
 	t.Logf("%s: %d cases; worst cosine %.6f (%q); largest component difference %.5f", name, len(g.Cases), p.worstCos, p.worstText, p.maxAbsDiff)
 }
