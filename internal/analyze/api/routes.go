@@ -382,6 +382,12 @@ var (
 // controller whose real route is `/payment/callback` — a route that does not
 // exist, which is the failure this package is built to avoid.
 func extractSpring(lines []string) []Route {
+	// A @FeignClient interface's mappings are the requests it sends
+	// (extractFeign reads them as client calls), not routes this service
+	// answers.
+	if feignClientAnno.MatchString(strings.Join(lines, "\n")) {
+		return nil
+	}
 	var out []Route
 	var classPrefix string
 	sawClassAnnotation := false
@@ -476,10 +482,16 @@ var (
 	// r.Get("/path", handler) — chi, gin, echo, fiber all share this shape.
 	goRouterVerb = regexp.MustCompile(`(?:^|[^\w.])(\w+)\s*\.\s*(Get|Post|Put|Patch|Delete|GET|POST|PUT|PATCH|DELETE)\s*\(\s*"([^"]*)"\s*,\s*([\w.]+)?`)
 	// mux.Handle("/path", ...).Methods("POST") — gorilla/mux.
-	goMuxMethods = regexp.MustCompile(`\.Methods\s*\(\s*"([A-Z]+)"`)
+	goMuxMethods = regexp.MustCompile(`\.Methods\s*\(\s*("[A-Za-z]+"(?:\s*,\s*"[A-Za-z]+")*)\s*\)`)
 	// r.Use(middleware1, middleware2)
 	goRouterUse = regexp.MustCompile(`(?:^|[^\w.])(\w+)\s*\.\s*Use\s*\(\s*([^)]+)\)`)
 )
+
+// goClientReceivers are receivers whose Get/Post/... are outbound HTTP calls:
+// net/http's package functions and the common client libraries' defaults.
+var goClientReceivers = map[string]bool{
+	"http": true, "resty": true, "req": true, "grequests": true, "fasthttp": true,
+}
 
 func extractGo(lines []string) []Route {
 	var out []Route
@@ -512,9 +524,17 @@ func extractGo(lines []string) []Route {
 			continue
 		}
 
-		if m := goRouterVerb.FindStringSubmatch(trimmed); m != nil {
+		// Every registration on the line: echo's `e.GET(..); e.DELETE(..)`
+		// is two routes.
+		registered := false
+		for _, m := range goRouterVerb.FindAllStringSubmatch(trimmed, -1) {
 			verb := strings.ToUpper(m[2])
 			routePath := m[3]
+			if !httpMethods[verb] || goClientReceivers[m[1]] || strings.Contains(routePath, "://") {
+				// http.Get("http://...") and client.Post(url) are outbound
+				// calls, not routes: a route is a path, never a URL.
+				continue
+			}
 			if site, ok := sites[i+1]; ok {
 				switch {
 				case site.Var.Prefix != "":
@@ -528,20 +548,21 @@ func extractGo(lines []string) []Route {
 					routePath = "/"
 				}
 			}
-			if httpMethods[verb] {
-				var mws []string
-				if active, ok := routerMiddlewares[m[1]]; ok {
-					mws = append([]string{}, active...)
-				}
-				out = append(out, Route{
-					Method: verb, Path: routePath, Handler: lastIdent(m[4]),
-					Middlewares: mws,
-					Framework:   FrameworkGoChi, Line: i + 1,
-					Confidence: model.ConfidenceHigh,
-					Router:     owners[i],
-				})
-				continue
+			var mws []string
+			if active, ok := routerMiddlewares[m[1]]; ok {
+				mws = append([]string{}, active...)
 			}
+			out = append(out, Route{
+				Method: verb, Path: routePath, Handler: lastIdent(m[4]),
+				Middlewares: mws,
+				Framework:   FrameworkGoChi, Line: i + 1,
+				Confidence: model.ConfidenceHigh,
+				Router:     owners[i],
+			})
+			registered = true
+		}
+		if registered {
+			continue
 		}
 
 		if m := goHandleFunc.FindStringSubmatch(trimmed); m != nil {
@@ -570,12 +591,27 @@ func extractGo(lines []string) []Route {
 			// to verbs this package does not report means the registration is not
 			// one of the endpoints it claims to cover, so it is skipped outright
 			// rather than reported as answering every method.
+			//
+			// .Methods("GET", "PUT") restricts it to each verb named: one
+			// route per verb.
 			if mm := goMuxMethods.FindStringSubmatch(trimmed); mm != nil {
-				verb := strings.ToUpper(mm[1])
-				if !httpMethods[verb] {
+				var verbs []string
+				for _, q := range quotedString.FindAllStringSubmatch(mm[1], -1) {
+					verbs = append(verbs, strings.ToUpper(q[1]))
+				}
+				ok := len(verbs) > 0
+				for _, v := range verbs {
+					ok = ok && httpMethods[v]
+				}
+				if !ok {
 					continue
 				}
-				r.Method = verb
+				for _, v := range verbs {
+					rv := r
+					rv.Method = v
+					out = append(out, rv)
+				}
+				continue
 			}
 			out = append(out, r)
 		}
@@ -1017,12 +1053,30 @@ var expressNoiseReceivers = map[string]bool{
 	"Promise": true, "window": true, "document": true, "process": true,
 }
 
+// expressClientReceivers are HTTP client objects: axios.post('/api/x', body)
+// is a request this code sends, not a route it serves. `this.http.get(...)`
+// (Angular's HttpClient) reads as receiver "http".
+var expressClientReceivers = map[string]bool{
+	"axios": true, "http": true, "https": true, "got": true, "superagent": true,
+	"request": true, "ky": true, "fetch": true, "$http": true, "httpClient": true,
+	"HttpClient": true, "needle": true, "undici": true,
+}
+
+// expressClientDecl finds a variable bound to an HTTP client instance:
+// `const api = axios.create(...)`, `const c = got.extend(...)`.
+var expressClientDecl = regexp.MustCompile(`\b([a-zA-Z_$][\w$]*)\s*=\s*(?:await\s+)?(?:axios|got|ky|superagent)\s*\.\s*(?:create|extend|agent)\s*\(`)
+
 func extractExpress(lines []string) []Route {
 	var out []Route
 	// Mounts within the file, with any middleware between the path and the
 	// router: app.use('/api', auth, api).
-	mountPrefixes := ExpressRouters([]byte(strings.Join(lines, "\n"))).Prefixes
+	src := strings.Join(lines, "\n")
+	mountPrefixes := ExpressRouters([]byte(src)).Prefixes
 	var appMiddlewares []string
+	clients := map[string]bool{}
+	for _, m := range expressClientDecl.FindAllStringSubmatch(src, -1) {
+		clients[m[1]] = true
+	}
 
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -1040,7 +1094,7 @@ func extractExpress(lines []string) []Route {
 			continue
 		}
 		receiver := sm[1]
-		if expressNoiseReceivers[receiver] {
+		if expressNoiseReceivers[receiver] || expressClientReceivers[receiver] || clients[receiver] {
 			continue
 		}
 		verb := strings.ToUpper(sm[2])
@@ -1056,6 +1110,9 @@ func extractExpress(lines []string) []Route {
 			continue
 		}
 		path := pm[1]
+		if strings.Contains(path, "://") {
+			continue // a URL is something this code requests, never a route it serves
+		}
 		if pfx, ok := mountPrefixes[receiver]; ok && pfx != "" {
 			path = joinRoutePath(pfx, path)
 		}
@@ -1457,18 +1514,24 @@ func extractRust(lines []string) []Route {
 			})
 			continue
 		}
-		// Axum route: .route("/path", get(handler).post(handler2))
-		if m := rustAxumRoute.FindStringSubmatch(trimmed); m != nil {
-			routePath := m[1]
-			fullCall, _ := readBalancedParen(lines, i, 10)
-			verbs := rustAxumVerb.FindAllStringSubmatch(fullCall, -1)
-			for _, vm := range verbs {
-				verb := strings.ToUpper(vm[1])
-				handler := vm[2]
+		// Axum route: .route("/path", get(handler).post(handler2)). Each
+		// .route( on the line is read to its own closing paren: one-line
+		// chains `.route("/a", get(a)).route("/b", post(b))` are two routes,
+		// and reading the line whole gave /a both handlers.
+		for _, loc := range rustAxumRoute.FindAllStringSubmatchIndex(trimmed, -1) {
+			routePath := trimmed[loc[2]:loc[3]]
+			var rest strings.Builder
+			rest.WriteString(trimmed[loc[0]:])
+			for j := i + 1; j < len(lines) && j < i+10; j++ {
+				rest.WriteString(" ")
+				rest.WriteString(lines[j])
+			}
+			call := balancedSegment(rest.String())
+			for _, vm := range rustAxumVerb.FindAllStringSubmatch(call, -1) {
 				out = append(out, Route{
-					Method:     verb,
+					Method:     strings.ToUpper(vm[1]),
 					Path:       routePath,
-					Handler:    handler,
+					Handler:    vm[2],
 					Framework:  FrameworkRustAxum,
 					Line:       i + 1,
 					Confidence: model.ConfidenceHigh,
@@ -1477,6 +1540,38 @@ func extractRust(lines []string) []Route {
 		}
 	}
 	return out
+}
+
+// balancedSegment returns s up to and including the paren that closes its
+// first '(', skipping parens inside string literals; all of s when it never
+// closes.
+func balancedSegment(s string) string {
+	depth := 0
+	var quote rune
+	escaped := false
+	for i, r := range s {
+		switch {
+		case quote != 0:
+			switch {
+			case escaped:
+				escaped = false
+			case r == '\\':
+				escaped = true
+			case r == quote:
+				quote = 0
+			}
+		case r == '"':
+			quote = r
+		case r == '(':
+			depth++
+		case r == ')':
+			depth--
+			if depth == 0 {
+				return s[:i+1]
+			}
+		}
+	}
+	return s
 }
 
 func rustHandlerAfter(lines []string, from int) string {
