@@ -758,7 +758,13 @@ func extractIndexArtifact(zipPath, dir string) (*indexManifest, error) {
 	if !seen[indexArtifactDB] || !seen[indexArtifactMani] {
 		return nil, fmt.Errorf("refusing the artifact: it must contain both %s and %s", indexArtifactDB, indexArtifactMani)
 	}
+	return checkExtractedArtifact(dir)
+}
 
+// checkExtractedArtifact reads the manifest of an unpacked artifact and checks
+// index.db against the size and SHA-256 it states. It is shared by every way
+// an artifact arrives: a downloaded zip and a snapshot archive.
+func checkExtractedArtifact(dir string) (*indexManifest, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, indexArtifactMani)) //nolint:gosec // G304: a fixed name in the extraction directory
 	if err != nil {
 		return nil, err
