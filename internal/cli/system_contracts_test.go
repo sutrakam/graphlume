@@ -290,31 +290,31 @@ func TestSystemContractsAStaleMemberIsSaidAndWeakensFindings(t *testing.T) {
 	}
 }
 
-// TestSystemContractsSayWhenAMembersCallsAreNotExtracted: a Java member makes
-// calls nothing here reads. The report must say that, rather than show a
+// TestSystemContractsSayWhenAMembersCallsAreNotExtracted: a Swift member makes
+// calls nothing here reads (Java's are read since 1.0.1). The report must say that, rather than show a
 // member with zero calls and leave the reader to conclude it makes none.
 func TestSystemContractsSayWhenAMembersCallsAreNotExtracted(t *testing.T) {
 	api := apiIndex(t)
-	javaSvc := seedMember(t, []string{
+	swiftSvc := seedMember(t, []string{
 		`INSERT INTO index_runs(id, status, committed, started_unix, finished_unix,
 		                        git_revision, accuracy_mode, producer_version,
 		                        index_state, files_discovered, files_indexed)
 		   VALUES(1,'ready',1,1000,2000,'77aa77aa77','auto','test-build','complete',2,2)`,
 		`INSERT INTO files(id, index_run_id, path, language, content_hash)
-		   VALUES(10,1,'src/main/java/Billing.java','java','h1')`,
+		   VALUES(10,1,'Sources/Billing.swift','swift','h1')`,
 		`INSERT INTO files(id, index_run_id, path, language, content_hash)
 		   VALUES(11,1,'src/main/resources/application.yml','yaml','h2')`,
 	})
 	here := isolate(t)
 
-	out, err := runSystemCLI(t, here, "contracts", "--member", "billing="+javaSvc, "--member", "api="+api)
+	out, err := runSystemCLI(t, here, "contracts", "--member", "billing="+swiftSvc, "--member", "api="+api)
 	if err != nil {
 		t.Fatalf("system contracts: %v\n%s", err, out)
 	}
 	flatOut := strings.Join(strings.Fields(out), " ")
 	for _, want := range []string{
 		"CALLS NOT READ IN",
-		"outbound calls are not extracted from java (1 file)",
+		"outbound calls are not extracted from swift (1 file)",
 		"No language in this member has client-call extraction at all",
 		"Calls made from billing are partly or wholly unread",
 	} {
