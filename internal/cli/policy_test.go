@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -527,5 +528,85 @@ func TestCICheckPolicyArchitectureSeverityOverridesTheLegacyGate(t *testing.T) {
 	r.setConfig(t, archBlock+"policy:\n  architecture: {severity: warning}\n")
 	if out, code := exitCode(t, r.root, "ci", "check", "--base", "HEAD~1", "--fail-on-violations"); code != 0 {
 		t.Fatalf("policy.architecture at severity warning governs, so the build must pass, got %d\n%s", code, out)
+	}
+}
+
+// forbid_edge and acyclic_packages run over the whole index, need no diff to
+// find what they report, and reach SARIF with their rule ids and the
+// file:line of each dependency.
+func TestPolicyForbidEdgeAndAcyclicPackagesInSARIF(t *testing.T) {
+	r := cycleRepo(t)
+	r.setConfig(t, "policy:\n"+
+		"  forbid_edge:\n"+
+		"    - name: c never calls d\n"+
+		"      from: c/**\n"+
+		"      to: d/**\n"+
+		"  acyclic_packages: {severity: warning}\n")
+
+	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1", "--format", "sarif")
+	if code != 2 {
+		t.Fatalf("a forbidden edge must fail the check, got exit %d\n%s", code, out)
+	}
+	var log struct {
+		Runs []struct {
+			Tool struct {
+				Driver struct {
+					Rules []struct {
+						ID string `json:"id"`
+					} `json:"rules"`
+				} `json:"driver"`
+			} `json:"tool"`
+			Results []struct {
+				RuleID    string                `json:"ruleId"`
+				Level     string                `json:"level"`
+				Message   struct{ Text string } `json:"message"`
+				Locations []struct {
+					PhysicalLocation struct {
+						ArtifactLocation struct{ URI string }    `json:"artifactLocation"`
+						Region           struct{ StartLine int } `json:"region"`
+					} `json:"physicalLocation"`
+				} `json:"locations"`
+			} `json:"results"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal([]byte(out), &log); err != nil {
+		t.Fatalf("not SARIF JSON: %v\n%s", err, out)
+	}
+	rules := map[string]bool{}
+	for _, rl := range log.Runs[0].Tool.Driver.Rules {
+		rules[rl.ID] = true
+	}
+	for _, id := range []string{"graphlume.policy.forbid-edge", "graphlume.policy.acyclic-packages"} {
+		if !rules[id] {
+			t.Errorf("SARIF does not declare %s:\n%s", id, out)
+		}
+	}
+	for _, res := range log.Runs[0].Results {
+		if len(res.Locations) == 0 {
+			t.Fatalf("%s has no location", res.RuleID)
+		}
+		loc := res.Locations[0].PhysicalLocation
+		where := loc.ArtifactLocation.URI + ":" + strconv.Itoa(loc.Region.StartLine)
+		switch res.RuleID {
+		case "graphlume.policy.forbid-edge":
+			// c/c.go imports m/d on line 3 and calls d.D() on line 5.
+			if res.Level != "error" || (where != "c/c.go:3" && where != "c/c.go:5") {
+				t.Errorf("forbid_edge result: %s %s %q", res.Level, where, res.Message.Text)
+			}
+		case "graphlume.policy.acyclic-packages":
+			if res.Level != "warning" || !strings.HasPrefix(res.Message.Text, "package cycle: ") || loc.Region.StartLine == 0 {
+				t.Errorf("acyclic_packages result: %s %s %q", res.Level, where, res.Message.Text)
+			}
+		}
+	}
+	var cycles []string
+	for _, res := range log.Runs[0].Results {
+		if res.RuleID == "graphlume.policy.acyclic-packages" {
+			cycles = append(cycles, res.Message.Text)
+		}
+	}
+	// Both cycles, the untouched c <-> d one included, in path order.
+	if len(cycles) != 2 || !strings.HasPrefix(cycles[0], "package cycle: a -> b -> a") || !strings.HasPrefix(cycles[1], "package cycle: c -> d -> c") {
+		t.Errorf("cycles: %q", cycles)
 	}
 }

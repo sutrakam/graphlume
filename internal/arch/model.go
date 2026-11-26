@@ -695,3 +695,32 @@ func (r *Resolver) ComponentOf(path string) string {
 // Model returns the underlying model, for callers that hold only a Resolver and
 // need to evaluate a rule.
 func (r *Resolver) Model() *Model { return &r.model }
+
+// MatchPath reports whether the repository path p matches pattern, in the
+// glob dialect components use (see matchSegs): `**` as a whole segment spans
+// zero or more segments, `*` and `?` stay inside one. It is the one glob
+// matcher for repository paths in rules read from .graphlume.yml, so a
+// policy and the architecture model can never disagree on what a pattern
+// covers.
+func MatchPath(pattern, p string) bool {
+	var buf [maxPathSegments]string
+	segs, ok := splitPath(p, buf[:0])
+	return ok && matchSegs(pattern, segs)
+}
+
+// PatternProblem returns why pattern could never match a path, or "".
+func PatternProblem(pattern string) string {
+	switch {
+	case strings.TrimSpace(pattern) == "":
+		return "is empty"
+	case len(pattern) > maxPatternBytes:
+		return fmt.Sprintf("is %d bytes, over the %d-byte limit, and would never match", len(pattern), maxPatternBytes)
+	}
+	if _, ok := splitPattern(pattern, make([]string, 0, maxPatternSegments)); !ok {
+		return fmt.Sprintf("has more than %d path segments and would never match", maxPatternSegments)
+	}
+	if strings.ContainsAny(pattern, "[]{}\\") {
+		return "uses [ ], { } or \\, which this glob dialect does not have (only *, ? and **), so it would never match"
+	}
+	return ""
+}

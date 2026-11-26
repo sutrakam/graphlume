@@ -1565,6 +1565,18 @@ policy:
     estate: ci/estate.yml      # inside the repository
     fail_on: [method_mismatch, path_variable_mismatch]
     severity: warning
+  max_out_degree:
+    scope: internal/service    # a directory, or a glob
+    limit: 40
+  forbid_edge:
+    - name: handlers do not touch the store
+      from: internal/api/**
+      to: internal/store/**
+      kinds: [CALLS, IMPORTS]  # default: every dependency kind
+      min_confidence: high     # exact | high | medium | low (default medium)
+  acyclic_packages:
+    scope: internal/**         # default: every package
+    severity: warning
 ```
 
 Every rule takes `severity: error` (the default) or `warning`; warnings are
@@ -1578,6 +1590,9 @@ leaves the repository.
 | `max_blast_radius` | the diff puts more `symbols` or `files` at risk than the bound, counting only dependants reached at or above `min_confidence`. A bound of `0` is strict; an omitted bound is not checked. |
 | `no_new_cycles` | a dependency cycle contains a dependency **written in a changed file**. See below. |
 | `architecture` | the `architecture:` block has violations; they count at this rule's severity instead of their own. Needs an `architecture:` block. |
+| `max_out_degree` | a definition under `scope` depends on more distinct definitions than `limit`, counting dependency edges (calls, imports, references, instantiations, extends, implements) at or above `min_confidence` (default `medium`). A directory scope matches whole path segments: `internal/api` never covers `internal/apikeys`. |
+| `forbid_edge` | a dependency runs from a file matching `from` to a file matching `to`: one violation per dependency, at the `file:line` that writes it, counting `kinds` (default every dependency kind) at or above `min_confidence` (`exact`, `high`, `medium` or `low`; default `medium`). A list of up to 64 entries. Globs: `**` spans directories, `*` and `?` stay inside one. |
+| `acyclic_packages` | the index holds a dependency cycle between packages (directories), wherever it is: unlike `no_new_cycles`, no diff is needed. Tarjan's strongly connected components over edges at or above `min_confidence` (default `medium`); one violation per cycle, naming a shortest cycle through its alphabetically first package, at the `file:line` of its first dependency, with the weakest edge's confidence. The same index always gives the same cycles in the same order. |
 | `contracts` | the estate's HTTP calls and routes disagree in one of the `fail_on` kinds (`method_mismatch`, `path_variable_mismatch`, `no_matching_route`, `base_path_unverified`; default the first two). The estate path must stay inside the repository, symlinks included; the members' index paths come from the estate file, as for `system contracts`. A member that cannot be read is a printed note, not a violation. |
 
 **What `no_new_cycles` can and cannot claim.** GraphLume has one index, built
@@ -1608,8 +1623,8 @@ run.
 
 `--format sarif` writes SARIF 2.1.0 for GitHub code scanning. Each rule type is
 a SARIF rule with a stable id (`graphlume.policy.max-blast-radius`,
-`.no-new-cycles`, `.architecture`, `.contracts`), declared even when it has no
-results. A violation about the change as a whole is anchored to a changed file,
+`.no-new-cycles`, `.architecture`, `.contracts`, `.max-out-degree`,
+`.forbid-edge`, `.acyclic-packages`), declared even when it has no results. A violation about the change as a whole is anchored to a changed file,
 because code scanning drops results with no location; a contract finding in
 another repository is anchored to the estate file, and its real location is in
 the message.

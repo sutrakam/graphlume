@@ -183,13 +183,52 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 		res.Notes = append(res.Notes, notes...)
 	}
 
+	// The whole-graph rules read the index once between them.
+	var graph *depGraph
+	getGraph := func() (*depGraph, error) {
+		if graph != nil {
+			return graph, nil
+		}
+		g, err := loadDepGraph(ctx, env.Reg, env.RunID)
+		if err != nil {
+			return nil, err
+		}
+		graph = g
+		return g, nil
+	}
+
 	if r := p.MaxOutDegree; r != nil {
-		vs, err := maxOutDegree(ctx, env.Reg, env.RunID, *r)
+		g, err := getGraph()
 		if err != nil {
 			return res, fmt.Errorf("max_out_degree: %w", err)
 		}
 		res.Evaluated = append(res.Evaluated, policy.RuleMaxOutDegree)
+		res.Violations = append(res.Violations, maxOutDegree(g, *r)...)
+	}
+
+	if len(p.ForbidEdge) > 0 {
+		g, err := getGraph()
+		if err != nil {
+			return res, fmt.Errorf("forbid_edge: %w", err)
+		}
+		vs, notes := forbidEdges(g, p.ForbidEdge)
+		res.Evaluated = append(res.Evaluated, policy.RuleForbidEdge)
 		res.Violations = append(res.Violations, vs...)
+		res.Notes = append(res.Notes, notes...)
+	}
+
+	if r := p.Acyclic; r != nil {
+		g, err := getGraph()
+		if err != nil {
+			return res, fmt.Errorf("acyclic_packages: %w", err)
+		}
+		vs, notes, err := acyclicPackages(ctx, g, *r)
+		if err != nil {
+			return res, fmt.Errorf("acyclic_packages: %w", err)
+		}
+		res.Evaluated = append(res.Evaluated, policy.RuleAcyclic)
+		res.Violations = append(res.Violations, vs...)
+		res.Notes = append(res.Notes, notes...)
 	}
 
 	sort.SliceStable(res.Violations, func(i, j int) bool {

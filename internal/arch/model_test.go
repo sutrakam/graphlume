@@ -533,3 +533,29 @@ func TestResolverAgreesWithTheModelAndIsSafeForConcurrentUse(t *testing.T) {
 		t.Fatal("Resolver.Model() did not return the underlying model")
 	}
 }
+
+func TestMatchPathAndPatternProblem(t *testing.T) {
+	for _, c := range []struct {
+		pattern, path string
+		want          bool
+	}{
+		{"internal/api/**", "internal/api/handler.go", true},
+		{"internal/api/**", "internal/api", true},
+		{"internal/api/**", "internal/apikeys/key.go", false},
+		{"internal/*/store.go", "internal/billing/store.go", true},
+		{"internal/*/store.go", "internal/billing/sub/store.go", false},
+		{"**/*_test.go", "a/b/c_test.go", true},
+	} {
+		if got := MatchPath(c.pattern, c.path); got != c.want {
+			t.Errorf("MatchPath(%q, %q) = %v, want %v", c.pattern, c.path, got, c.want)
+		}
+	}
+	for _, bad := range []string{"", "  ", "a/[b", "a/[bc]/d", "a/{b,c}", strings.Repeat("a/", 100)} {
+		if PatternProblem(bad) == "" {
+			t.Errorf("PatternProblem(%q) found nothing", bad)
+		}
+	}
+	if p := PatternProblem("internal/**/store/*.go"); p != "" {
+		t.Errorf("a valid pattern was refused: %s", p)
+	}
+}

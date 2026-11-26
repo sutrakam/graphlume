@@ -25,6 +25,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/arch"
 )
 
 // Severity says whether a violation fails the check.
@@ -55,7 +57,13 @@ const (
 	RuleArchitecture   = "architecture"
 	RuleContracts      = "contracts"
 	RuleMaxOutDegree   = "max_out_degree"
+	RuleForbidEdge     = "forbid_edge"
+	RuleAcyclic        = "acyclic_packages"
 )
+
+// MaxRulesPerList bounds the entries of a list-valued rule (forbid_edge):
+// each is evaluated against every edge of the index.
+const MaxRulesPerList = 64
 
 // Cycle levels for no_new_cycles.
 const (
@@ -84,7 +92,44 @@ type Policy struct {
 	Architecture   *ArchRule       `yaml:"architecture" json:"architecture,omitempty"`
 	Contracts      *Contracts      `yaml:"contracts" json:"contracts,omitempty"`
 	MaxOutDegree   *MaxOutDegree   `yaml:"max_out_degree" json:"max_out_degree,omitempty"`
+	// ForbidEdge is a list: each entry forbids one kind of dependency.
+	ForbidEdge []ForbidEdge     `yaml:"forbid_edge" json:"forbid_edge,omitempty"`
+	Acyclic    *AcyclicPackages `yaml:"acyclic_packages" json:"acyclic_packages,omitempty"`
 }
+
+// ForbidEdge fails when a dependency runs from a file matching From to a
+// file matching To. From and To are globs in the architecture block's
+// dialect (`**` spans directories, `*` does not).
+type ForbidEdge struct {
+	// Name labels the rule in messages; optional.
+	Name string `yaml:"name" json:"name,omitempty"`
+	From string `yaml:"from" json:"from"`
+	To   string `yaml:"to" json:"to"`
+	// Kinds are the edge kinds that count (CALLS, IMPORTS, REFERENCES,
+	// INSTANTIATES, EXTENDS, IMPLEMENTS). Default: all of them.
+	Kinds []string `yaml:"kinds" json:"kinds,omitempty"`
+	// MinConfidence is the weakest edge that counts: exact, high, medium or
+	// low. Default medium: a low edge is a name match that may not exist.
+	MinConfidence string   `yaml:"min_confidence" json:"min_confidence,omitempty"`
+	Severity      Severity `yaml:"severity" json:"severity,omitempty"`
+}
+
+// AcyclicPackages fails on every dependency cycle between packages
+// (directories) in the index, wherever it is: unlike no_new_cycles it does
+// not need a diff.
+type AcyclicPackages struct {
+	// Scope limits the packages considered to those matching this glob, or
+	// under this directory. Default: every package.
+	Scope         string   `yaml:"scope" json:"scope,omitempty"`
+	MinConfidence string   `yaml:"min_confidence" json:"min_confidence,omitempty"`
+	Severity      Severity `yaml:"severity" json:"severity,omitempty"`
+}
+
+// DependencyKinds are the edge kinds that make one unit of code depend on
+// another, and the only kinds max_out_degree, forbid_edge and
+// acyclic_packages count. The rest (CONTAINS, DOCUMENTS, EXPOSES, READS,
+// WRITES, TESTED_BY, ...) are structure, routes or data, not dependencies.
+var DependencyKinds = []string{"CALLS", "EXTENDS", "IMPLEMENTS", "IMPORTS", "INSTANTIATES", "REFERENCES"}
 
 // MaxOutDegree fails or warns when any symbol in Scope has more distinct
 // outgoing dependencies than Limit.
@@ -128,7 +173,8 @@ type Contracts struct {
 
 // Empty reports whether no rule is configured.
 func (p Policy) Empty() bool {
-	return p.MaxBlastRadius == nil && p.NoNewCycles == nil && p.Architecture == nil && p.Contracts == nil && p.MaxOutDegree == nil
+	return p.MaxBlastRadius == nil && p.NoNewCycles == nil && p.Architecture == nil && p.Contracts == nil &&
+		p.MaxOutDegree == nil && len(p.ForbidEdge) == 0 && p.Acyclic == nil
 }
 
 // Configured lists the configured rule types in catalogue order.
@@ -145,6 +191,15 @@ func (p Policy) Configured() []string {
 	}
 	if p.Contracts != nil {
 		out = append(out, RuleContracts)
+	}
+	if p.MaxOutDegree != nil {
+		out = append(out, RuleMaxOutDegree)
+	}
+	if len(p.ForbidEdge) > 0 {
+		out = append(out, RuleForbidEdge)
+	}
+	if p.Acyclic != nil {
+		out = append(out, RuleAcyclic)
 	}
 	return out
 }
@@ -239,10 +294,57 @@ func (p Policy) Validate() error {
 		}
 	}
 
+	if len(p.ForbidEdge) > MaxRulesPerList {
+		problems = append(problems, fmt.Sprintf("policy.forbid_edge: %d entries, over the %d limit", len(p.ForbidEdge), MaxRulesPerList))
+	}
+	for i, r := range p.ForbidEdge {
+		label := fmt.Sprintf("policy.forbid_edge[%d]", i)
+		sev(RuleForbidEdge, r.Severity)
+		for _, g := range []struct{ field, pattern string }{{"from", r.From}, {"to", r.To}} {
+			if msg := arch.PatternProblem(g.pattern); msg != "" {
+				problems = append(problems, fmt.Sprintf("%s.%s %q: %s", label, g.field, g.pattern, msg))
+			}
+		}
+		for j, k := range r.Kinds {
+			if !isDependencyKind(k) {
+				problems = append(problems, fmt.Sprintf("%s.kinds[%d] %q: want one of %s", label, j, k, strings.Join(DependencyKinds, ", ")))
+			}
+		}
+		problems = confidenceProblem(problems, label, r.MinConfidence)
+	}
+
+	if r := p.Acyclic; r != nil {
+		sev(RuleAcyclic, r.Severity)
+		if strings.TrimSpace(r.Scope) != "" {
+			if msg := arch.PatternProblem(r.Scope); msg != "" {
+				problems = append(problems, fmt.Sprintf("policy.acyclic_packages.scope %q: %s", r.Scope, msg))
+			}
+		}
+		problems = confidenceProblem(problems, "policy.acyclic_packages", r.MinConfidence)
+	}
+
 	if len(problems) == 0 {
 		return nil
 	}
 	return &ValidationError{Problems: problems}
+}
+
+func isDependencyKind(k string) bool {
+	for _, d := range DependencyKinds {
+		if k == d {
+			return true
+		}
+	}
+	return false
+}
+
+// confidenceProblem checks a min_confidence on the repository's tier scale.
+func confidenceProblem(problems []string, label, c string) []string {
+	switch c {
+	case "", "exact", "high", "medium", "low":
+		return problems
+	}
+	return append(problems, fmt.Sprintf("%s.min_confidence %q: want exact, high, medium or low", label, c))
 }
 
 // EstatePathProblem returns why an estate path named by a repository's own
@@ -305,6 +407,21 @@ func Catalogue() []RuleInfo {
 			Name: RuleContracts, ID: "graphlume.policy.contracts",
 			Summary: "compares this estate's HTTP calls with the routes its members declare and fails on the listed finding kinds",
 			Example: "contracts:\n  estate: ci/estate.yml    # inside the repository\n  fail_on: [method_mismatch, path_variable_mismatch]",
+		},
+		{
+			Name: RuleMaxOutDegree, ID: "graphlume.policy.max-out-degree",
+			Summary: "fails when a definition in scope depends on more distinct definitions than the limit, counting dependency edges (calls, imports, references, instantiations, extends, implements) at or above min_confidence",
+			Example: "max_out_degree:\n  scope: internal/service  # a directory or a glob\n  limit: 40\n  min_confidence: medium   # exact | high | medium | low (default medium)",
+		},
+		{
+			Name: RuleForbidEdge, ID: "graphlume.policy.forbid-edge",
+			Summary: "fails on every dependency from a file matching from to a file matching to, at the file and line of the dependency, counting edges at or above min_confidence",
+			Example: "forbid_edge:\n  - name: handlers do not touch the store\n    from: internal/api/**\n    to: internal/store/**\n    kinds: [CALLS, IMPORTS]  # default: every dependency kind\n    min_confidence: high     # exact | high | medium | low (default medium)",
+		},
+		{
+			Name: RuleAcyclic, ID: "graphlume.policy.acyclic-packages",
+			Summary: "fails on every dependency cycle between packages (directories) in the index, one violation per cycle with its path, whether or not the change touches it",
+			Example: "acyclic_packages:\n  scope: internal/**       # default: every package\n  min_confidence: medium   # exact | high | medium | low (default medium)",
 		},
 	}
 }
