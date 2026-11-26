@@ -36,3 +36,36 @@ func TestEdgeDefinitionTextOfAOneLineFileIsBounded(t *testing.T) {
 			len(content), total, float64(total)/float64(len(content)), limit)
 	}
 }
+
+// With the parser's columns, each definition on a shared line keeps exactly
+// its own body: no neighbour's words, and the whole of its own.
+func TestDefinitionTextUsesColumnsOnASharedLine(t *testing.T) {
+	content := "function alpha(){return betaHelper()};function gamma(){return deltaValue}"
+	split := strings.Index(content, "function gamma")
+	spans := []DefinitionSpan{
+		{ID: 1, Name: "alpha", Start: 1, End: 1, StartCol: 0, EndCol: split},
+		{ID: 2, Name: "gamma", Start: 1, End: 1, StartCol: split, EndCol: len(content)},
+	}
+	texts := definitionTexts(content, spans)
+	if !strings.Contains(texts[0], "helper") || strings.Contains(texts[0], "delta") {
+		t.Fatalf("alpha's text = %q, want its own body only", texts[0])
+	}
+	if !strings.Contains(texts[1], "delta") || strings.Contains(texts[1], "helper") {
+		t.Fatalf("gamma's text = %q, want its own body only", texts[1])
+	}
+}
+
+// The cap falls on the longest bodies first: a short definition next to a
+// huge one keeps all of its words.
+func TestDefinitionTextCapSparesShortBodies(t *testing.T) {
+	long := strings.Repeat("filler ", 4000)
+	content := "short(){return uniqueWord}\n" + long
+	spans := []DefinitionSpan{{ID: 1, Name: "short", Start: 1, End: 1}}
+	for i := 0; i < 50; i++ {
+		spans = append(spans, DefinitionSpan{ID: int64(i + 2), Name: fmt.Sprintf("g%d", i), Start: 1, End: 2})
+	}
+	texts := definitionTexts(content, spans)
+	if !strings.Contains(texts[0], "unique") {
+		t.Fatalf("the short definition lost its body: %q", texts[0])
+	}
+}

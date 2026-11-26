@@ -142,7 +142,9 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 		}
 		fqnToID[sym.FQN] = id
 		if registry.HasDefinitionText(sym.Kind) {
-			defSpans = append(defSpans, registry.DefinitionSpan{ID: id, Name: sym.Name, Start: sym.Range.Start.Line, End: sym.Range.End.Line})
+			defSpans = append(defSpans, registry.DefinitionSpan{ID: id, Name: sym.Name,
+				Start: sym.Range.Start.Line, End: sym.Range.End.Line,
+				StartCol: sym.Range.Start.Col, EndCol: sym.Range.End.Col})
 		}
 		if sym.Name != "" {
 			// Also keyed by bare name, so a route naming its handler

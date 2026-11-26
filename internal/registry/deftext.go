@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
@@ -19,12 +20,15 @@ import (
 // defs_fts holds one row per function or method, so a context pack can rank
 // the definition that uses the task's words rather than the file around it.
 
-// DefinitionSpan is one definition whose body is indexed: its symbol id, name and
-// 1-based inclusive line range.
+// DefinitionSpan is one definition whose body is indexed: its symbol id, name,
+// 1-based inclusive line range and, when the parser knew them, the 0-based
+// byte columns where it starts on its first line and ends on its last
+// (EndCol 0 means "to the end of the line").
 type DefinitionSpan struct {
-	ID         int64
-	Name       string
-	Start, End int
+	ID               int64
+	Name             string
+	Start, End       int
+	StartCol, EndCol int
 }
 
 // HasDefinitionText reports whether a symbol of this kind gets a defs_fts
@@ -34,33 +38,127 @@ func HasDefinitionText(k model.EntityKind) bool {
 	return k == model.KindFunction || k == model.KindMethod
 }
 
+// definitionTextBudget is how many bytes of body text, across all of a
+// file's definitions, are expanded and stored, as a multiple of the file's
+// size. Definitions that nest or share a line (a minified file holds all of
+// them on one) would otherwise each copy the same text: N definitions on one
+// L-byte line cost O(N x L) time and FTS storage, which did not finish on a
+// 590 KB one-line file of 20,000 functions.
+const definitionTextBudget = 2
+
 // definitionTexts returns the indexed text of each span: the identifier parts
 // of its name and body, de-duplicated. The file is split into lines once.
+// A span is cut to its columns when they are known, and the bodies together
+// are held to definitionTextBudget times the file's size by capping the
+// longest ones first, so a definition shorter than the cap keeps all of it.
 func definitionTexts(content string, spans []DefinitionSpan) []string {
 	if len(spans) == 0 {
 		return nil
 	}
 	lines := strings.Split(content, "\n")
-	out := make([]string, len(spans))
+	bodies := make([]string, len(spans))
+	lens := make([]int, len(spans))
+	total := 0
 	for i, sp := range spans {
-		start, end := sp.Start, sp.End
-		if start < 1 {
-			start = 1
+		bodies[i] = spanBody(lines, sp)
+		lens[i] = len(bodies[i])
+		total += lens[i]
+	}
+	limit := definitionTextBudget * len(content)
+	capLen := -1 // no cap
+	if total > limit {
+		capLen = waterLevel(lens, limit)
+	}
+	out := make([]string, len(spans))
+	var b strings.Builder
+	for i, sp := range spans {
+		body := bodies[i]
+		if capLen >= 0 && len(body) > capLen {
+			body = cutAtWord(body, capLen)
 		}
-		if end > len(lines) {
-			end = len(lines)
-		}
-		var b strings.Builder
+		b.Reset()
 		b.WriteString(sp.Name)
-		if start <= end {
-			for _, l := range lines[start-1 : end] {
-				b.WriteByte('\n')
-				b.WriteString(l)
-			}
+		if body != "" {
+			b.WriteByte('\n')
+			b.WriteString(body)
 		}
 		out[i] = search.ExpandIdentifiers(b.String())
 	}
 	return out
+}
+
+// spanBody is the text of the span's lines, cut to its columns where they are
+// known and fall inside the line (redaction can shorten a line, so a column
+// past its end means the end).
+func spanBody(lines []string, sp DefinitionSpan) string {
+	start, end := sp.Start, sp.End
+	if start < 1 {
+		start = 1
+	}
+	if end > len(lines) {
+		end = len(lines)
+	}
+	if start > end {
+		return ""
+	}
+	seg := lines[start-1 : end]
+	first, last := 0, len(seg)-1
+	from := 0
+	if sp.StartCol > 0 && sp.StartCol < len(seg[first]) {
+		from = sp.StartCol
+	}
+	to := len(seg[last])
+	if sp.EndCol > 0 && sp.EndCol < to && (first != last || sp.EndCol > from) {
+		to = sp.EndCol
+	}
+	if first == last {
+		return seg[0][from:to]
+	}
+	var b strings.Builder
+	b.WriteString(seg[first][from:])
+	for _, l := range seg[1:last] {
+		b.WriteByte('\n')
+		b.WriteString(l)
+	}
+	b.WriteByte('\n')
+	b.WriteString(seg[last][:to])
+	return b.String()
+}
+
+// waterLevel returns the largest cap c such that the sum of min(len, c) over
+// lens is at most limit.
+func waterLevel(lens []int, limit int) int {
+	sorted := append([]int(nil), lens...)
+	sort.Ints(sorted)
+	remaining := limit
+	for i, l := range sorted {
+		left := len(sorted) - i
+		if l*left > remaining {
+			return remaining / left
+		}
+		remaining -= l
+	}
+	return sorted[len(sorted)-1]
+}
+
+// cutAtWord shortens s to at most n bytes, backing off to the start of a word
+// so no partial identifier (or partial UTF-8 sequence) is indexed.
+func cutAtWord(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if len(s) <= n {
+		return s
+	}
+	cut := n
+	for cut > 0 && isWordByte(s[cut]) && isWordByte(s[cut-1]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || c >= 0x80 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // DefinitionSpansOf picks the symbols that get definition text, in order.
@@ -68,7 +166,9 @@ func DefinitionSpansOf(symbols []model.Symbol) []DefinitionSpan {
 	var out []DefinitionSpan
 	for _, s := range symbols {
 		if s.ID > 0 && HasDefinitionText(s.Kind) {
-			out = append(out, DefinitionSpan{ID: s.ID, Name: s.Name, Start: s.Range.Start.Line, End: s.Range.End.Line})
+			out = append(out, DefinitionSpan{ID: s.ID, Name: s.Name,
+				Start: s.Range.Start.Line, End: s.Range.End.Line,
+				StartCol: s.Range.Start.Col, EndCol: s.Range.End.Col})
 		}
 	}
 	return out
@@ -176,7 +276,7 @@ func (r *Registry) BackfillDefinitionText(ctx context.Context, runID int64) (int
 
 	spans := map[int64][]DefinitionSpan{}
 	srows, err := tx.QueryContext(ctx, `
-		SELECT s.file_id, s.id, s.name, s.start_line, s.end_line
+		SELECT s.file_id, s.id, s.name, s.start_line, s.end_line, s.start_col, s.end_col
 		  FROM symbols s
 		 WHERE s.index_run_id = ? AND s.kind IN (?, ?)
 		 ORDER BY s.file_id, s.id`,
@@ -187,7 +287,7 @@ func (r *Registry) BackfillDefinitionText(ctx context.Context, runID int64) (int
 	for srows.Next() {
 		var fileID int64
 		var sp DefinitionSpan
-		if err := srows.Scan(&fileID, &sp.ID, &sp.Name, &sp.Start, &sp.End); err != nil {
+		if err := srows.Scan(&fileID, &sp.ID, &sp.Name, &sp.Start, &sp.End, &sp.StartCol, &sp.EndCol); err != nil {
 			_ = srows.Close()
 			return 0, fmt.Errorf("registry: backfill definitions: scan: %w", err)
 		}
