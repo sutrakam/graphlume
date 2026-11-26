@@ -11,6 +11,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/arch"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
 	"github.com/satyendrakumarsingh/graphlume/internal/policy"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -97,7 +98,16 @@ var dependencyKinds = func() map[model.EdgeKind]bool {
 // file's own imports and calls) included. They are in the registry's order;
 // every rule sorts what it reports (see edgeBefore), which is far cheaper
 // than sorting every edge of a large index.
+// dependencyEdgeSource is the registry's one-query read of the dependency
+// edges with both ends joined (registry.DependencyEdges).
+type dependencyEdgeSource interface {
+	DependencyEdges(ctx context.Context, runID int64, kinds []string) ([]registry.DependencyEdge, error)
+}
+
 func loadDepGraph(ctx context.Context, reg Registry, runID int64) (*depGraph, error) {
+	if ds, ok := reg.(dependencyEdgeSource); ok {
+		return loadDepGraphJoined(ctx, reg, ds, runID)
+	}
 	files, err := reg.Files(ctx, runID)
 	if err != nil {
 		return nil, fmt.Errorf("read files: %w", err)
@@ -188,6 +198,58 @@ func loadDepGraph(ctx context.Context, reg Registry, runID int64) (*depGraph, er
 			}
 			add(t.Edge, symInfo{name: p, file: intern(p)})
 		}
+	}
+	return g, nil
+}
+
+// loadDepGraphJoined is loadDepGraph from the registry's joined read: the
+// same edges, top-level ones included, without loading every file and symbol
+// of the run into maps first.
+func loadDepGraphJoined(ctx context.Context, reg Registry, ds dependencyEdgeSource, runID int64) (*depGraph, error) {
+	edges, err := ds.DependencyEdges(ctx, runID, policy.DependencyKinds)
+	if err != nil {
+		return nil, fmt.Errorf("read dependency edges: %w", err)
+	}
+	g := &depGraph{edges: make([]depEdge, 0, len(edges))}
+	fileIdx := map[string]int{}
+	dirIdx := map[string]int{}
+	var fileDir []int
+	intern := func(p string) int {
+		if i, ok := fileIdx[p]; ok {
+			return i
+		}
+		d := path.Dir(p)
+		di, ok := dirIdx[d]
+		if !ok {
+			di = len(g.dirs)
+			dirIdx[d] = di
+			g.dirs = append(g.dirs, d)
+		}
+		i := len(g.files)
+		fileIdx[p] = i
+		g.files = append(g.files, p)
+		fileDir = append(fileDir, di)
+		return i
+	}
+	for _, e := range edges {
+		sp, dp := filepath.ToSlash(e.SrcPath), filepath.ToSlash(e.DstPath)
+		if sp == "" || dp == "" {
+			continue
+		}
+		sf, df := intern(sp), intern(dp)
+		srcName, srcLine := e.SrcName, e.SrcLine
+		if e.SrcTopLevel {
+			// A file's top level is named by its path, as loadDepGraph does.
+			srcName, srcLine = sp, 0
+		}
+		d := depEdge{SrcID: e.SrcID, DstID: e.DstID, Kind: e.Kind, Confidence: e.Confidence, rank: e.Confidence.Rank(),
+			srcName: srcName, dstName: e.DstName, srcFile: sf, dstFile: df,
+			srcDir: fileDir[sf], dstDir: fileDir[df], srcLine: srcLine,
+			path: filepath.ToSlash(e.EvidenceFile), line: e.EvidenceLine}
+		if d.path == "" {
+			d.path, d.line = sp, srcLine
+		}
+		g.edges = append(g.edges, d)
 	}
 	return g, nil
 }
@@ -288,9 +350,14 @@ func acyclicPackages(ctx context.Context, g *depGraph, r policy.AcyclicPackages)
 	type dirPair struct{ from, to int }
 	best := map[dirPair]pkgHop{}
 	scoped := newMemo(g.dirs, func(d string) bool { return inScope(r.Scope, d) })
+	// A Go test file's imports are not part of its package's import graph:
+	// go builds a package's tests as a separate unit, so a cycle closed only
+	// by _test.go files (fs -> config -> context -> fs, through a test of fs)
+	// is legal and builds. Counting them reported cycles no build has.
+	goTest := newMemo(g.files, func(f string) bool { return strings.HasSuffix(f, "_test.go") })
 	for k := range g.edges {
 		e := &g.edges[k]
-		if e.srcDir == e.dstDir || !e.atLeast(floor) || !scoped.get(e.srcDir) || !scoped.get(e.dstDir) {
+		if e.srcDir == e.dstDir || !e.atLeast(floor) || !scoped.get(e.srcDir) || !scoped.get(e.dstDir) || goTest.get(e.srcFile) {
 			continue
 		}
 		h := pkgHop{e.path, e.line, e.Confidence, e.rank}

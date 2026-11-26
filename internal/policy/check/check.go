@@ -148,6 +148,20 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 		res.Violations = append(res.Violations, blastRadius(*r, d, floor)...)
 	}
 
+	// The whole-graph rules read the index once between them.
+	var graph *depGraph
+	getGraph := func() (*depGraph, error) {
+		if graph != nil {
+			return graph, nil
+		}
+		g, err := loadDepGraph(ctx, env.Reg, env.RunID)
+		if err != nil {
+			return nil, err
+		}
+		graph = g
+		return g, nil
+	}
+
 	if r := p.NoNewCycles; r != nil {
 		// The cycle rule needs the changed files, which only the diff holds,
 		// but not any particular floor: the default is fine.
@@ -155,7 +169,7 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 		if err != nil {
 			return res, fmt.Errorf("no_new_cycles: %w", err)
 		}
-		vs, notes, err := cycles(ctx, env.Reg, env.RunID, *r, d)
+		vs, notes, err := cycles(ctx, getGraph, *r, d)
 		if err != nil {
 			return res, fmt.Errorf("no_new_cycles: %w", err)
 		}
@@ -181,20 +195,6 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 		res.Evaluated = append(res.Evaluated, policy.RuleContracts)
 		res.Violations = append(res.Violations, vs...)
 		res.Notes = append(res.Notes, notes...)
-	}
-
-	// The whole-graph rules read the index once between them.
-	var graph *depGraph
-	getGraph := func() (*depGraph, error) {
-		if graph != nil {
-			return graph, nil
-		}
-		g, err := loadDepGraph(ctx, env.Reg, env.RunID)
-		if err != nil {
-			return nil, err
-		}
-		graph = g
-		return g, nil
 	}
 
 	if r := p.MaxOutDegree; r != nil {

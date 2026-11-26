@@ -211,3 +211,37 @@ func itoa(i int) string {
 	}
 	return string(b)
 }
+
+// A cycle closed only by a Go test file's import is not a package cycle: go
+// builds a package's tests as their own unit, so it compiles.
+func TestAcyclicPackagesIgnoresGoTestImports(t *testing.T) {
+	edge := func(src, dst int64, file string) model.Edge {
+		return model.Edge{SrcID: src, DstID: dst, Kind: model.EdgeImports, Confidence: model.ConfidenceHigh,
+			Evidence: model.Evidence{FilePath: file, Range: model.Range{Start: model.Position{Line: 3}}}}
+	}
+	reg := fakeFanoutReg{
+		files: []model.File{
+			{ID: 1, Path: "internal/fs/walk.go"},
+			{ID: 2, Path: "internal/fs/hidden_test.go"},
+			{ID: 3, Path: "internal/config/config.go"},
+		},
+		symbols: []model.Symbol{
+			{ID: 10, FileID: 1, Name: "Walk"},
+			{ID: 11, FileID: 2, Name: "TestHidden"},
+			{ID: 30, FileID: 3, Name: "Load"},
+		},
+		edges: []model.Edge{
+			edge(30, 10, "internal/config/config.go"),  // config -> fs
+			edge(11, 30, "internal/fs/hidden_test.go"), // fs's test -> config
+		},
+	}
+	if got := evaluate(t, reg, policy.Policy{Acyclic: &policy.AcyclicPackages{}}).Violations; len(got) != 0 {
+		t.Fatalf("a test-only import made a package cycle: %+v", got)
+	}
+	// The same import from production code is a cycle.
+	reg.files[1].Path = "internal/fs/hidden.go"
+	reg.edges[1].Evidence.FilePath = "internal/fs/hidden.go"
+	if got := evaluate(t, reg, policy.Policy{Acyclic: &policy.AcyclicPackages{}}).Violations; len(got) != 1 {
+		t.Fatalf("a production import cycle was missed: %+v", got)
+	}
+}

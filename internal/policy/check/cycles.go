@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
 	"github.com/satyendrakumarsingh/graphlume/internal/policy"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -72,59 +71,29 @@ type hop struct {
 // directory a node, which is a Go package exactly and a reasonable proxy
 // elsewhere. A dependency between two symbols is a dependency between their
 // files (or directories); one inside a single node is ignored.
-func cycles(ctx context.Context, reg Registry, runID int64, r policy.NoNewCycles, d impact.DiffReport) ([]Violation, []string, error) {
+//
+// A change that touches no indexed file cannot create a cycle, so the graph
+// is not read at all then; otherwise it is the dependency graph the other
+// whole-graph rules share (getGraph), read once per evaluation. Reading its
+// own copy of every file, symbol and edge cost 4.7 s on a 17,700-file index,
+// with the same cost for an empty diff.
+func cycles(ctx context.Context, getGraph func() (*depGraph, error), r policy.NoNewCycles, d impact.DiffReport) ([]Violation, []string, error) {
 	level := r.Level
 	if level == "" {
 		level = policy.LevelPackage
 	}
-	files, err := reg.Files(ctx, runID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read files: %w", err)
-	}
-	symbols, err := reg.Symbols(ctx, runID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read symbols: %w", err)
-	}
-	edges, err := reg.Edges(ctx, runID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read edges: %w", err)
-	}
-
-	filePath := make(map[int64]string, len(files))
-	for _, f := range files {
-		filePath[f.ID] = f.Path
-	}
-	symFile := make(map[int64]string, len(symbols))
-	for _, s := range symbols {
-		symFile[s.ID] = filePath[s.FileID]
-	}
-
-	// Edges that start at a file's own top level (a script's calls, an
-	// import-time call) have no symbol to start from; without them a cycle
-	// closed by a top-level import would be invisible.
-	type fileEdge struct {
-		model.Edge
-		src string
-	}
-	all := make([]fileEdge, 0, len(edges))
-	for _, e := range edges {
-		all = append(all, fileEdge{e, symFile[e.SrcID]})
-	}
-	if tl, ok := reg.(architecture.TopLevelSource); ok {
-		top, err := tl.TopLevelEdges(ctx, runID)
-		if err != nil {
-			return nil, nil, fmt.Errorf("read top-level edges: %w", err)
-		}
-		for _, t := range top {
-			all = append(all, fileEdge{t.Edge, t.CallerPath})
-		}
-	}
-
 	changed := map[string]bool{}
 	for _, c := range d.ChangedFiles {
 		if p, ok := indexSpace(d.IndexRootPrefix, c); ok {
 			changed[p] = true
 		}
+	}
+	if len(changed) == 0 {
+		return nil, nil, nil
+	}
+	g, err := getGraph()
+	if err != nil {
+		return nil, nil, err
 	}
 
 	node := func(file string) string {
@@ -134,25 +103,20 @@ func cycles(ctx context.Context, reg Registry, runID int64, r policy.NoNewCycles
 		return path.Dir(file)
 	}
 
+	floor := cycleFloor.Rank()
 	best := map[pair]hop{}
 	nodes := map[string]bool{}
-	for _, fe := range all {
-		if !cycleKinds[fe.Kind] || !fe.Confidence.AtLeast(cycleFloor) {
+	for k := range g.edges {
+		e := &g.edges[k]
+		if !cycleKinds[e.Kind] || !e.atLeast(floor) {
 			continue
 		}
-		dstFile, ok := symFile[fe.DstID]
-		if !ok || fe.src == "" || dstFile == "" {
-			continue
-		}
-		from, to := node(fe.src), node(dstFile)
+		from, to := node(g.files[e.srcFile]), node(g.files[e.dstFile])
 		if from == to {
 			continue
 		}
-		ev := fe.Evidence.FilePath
-		if ev == "" {
-			ev = fe.src
-		}
-		h := hop{path: ev, line: fe.Evidence.Range.Start.Line, changed: changed[ev]}
+		ev := e.path
+		h := hop{path: ev, line: e.line, changed: changed[ev]}
 		k := pair{from, to}
 		cur, seen := best[k]
 		// A changed-file line is preferred over an unchanged one for the same
@@ -177,8 +141,8 @@ func cycles(ctx context.Context, reg Registry, runID int64, r policy.NoNewCycles
 	for _, v := range adj {
 		sort.Strings(v)
 	}
-	g := metrics.NewGraph(ns, es)
-	comps, err := metrics.Components(ctx, g)
+	mg := metrics.NewGraph(ns, es)
+	comps, err := metrics.Components(ctx, mg)
 	if err != nil {
 		return nil, nil, err
 	}
