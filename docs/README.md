@@ -19,7 +19,7 @@ lists every document, grouped by what you are trying to do.
 |---|---|
 | [CLI reference](CLI.md) | Every command and flag, with exit codes |
 | [Reading the output](guides/cli-output-guide.md) | What each command prints and how to read it |
-| [MCP tools](reference/mcp-tools.md) | The 42 agent tools: arguments, profiles and how to read an answer |
+| [MCP tools](reference/mcp-tools.md) | The 48 agent tools: arguments, profiles and how to read an answer |
 | [Protocols](guides/protocols.md) | The same tools over MCP, HTTP with OpenAPI, and the shell; team servers and tokens |
 | [The web portal](guides/portal-guide.md) | Every page of `graphlume ui` and how to read it |
 | [Editor extension](guides/editor-extension.md) | Callers, impact, tests and implementations in VS Code |

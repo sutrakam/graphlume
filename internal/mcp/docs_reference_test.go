@@ -212,3 +212,43 @@ func TestSkeletonClaimsOnlyMeasuredReductions(t *testing.T) {
 		}
 	}
 }
+
+// TestReadmeAndGuideStateTheToolCounts: README.md and the user guide said 42
+// tools and "full | 42" after the full profile had grown to 48 (prompt,
+// handoff, taint, skeleton, precheck and scope). Their per-profile rows and
+// the totals they state are held to what the server registers as the CLI
+// serves it (report tools on, no estate).
+func TestReadmeAndGuideStateTheToolCounts(t *testing.T) {
+	count := map[string]int{}
+	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull} {
+		fs := newFullServer(t, seedChain, withProfile(p), withReports(&fakeReports{}))
+		res, err := fs.sess.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count[string(p)] = len(res.Tools)
+	}
+	full := count[string(config.MCPFull)]
+	for _, rel := range []string{"README.md", filepath.Join("docs", "USER_GUIDE.md")} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := string(raw)
+		for profile, n := range count {
+			row := regexp.MustCompile("(?m)^\\| `" + profile + "` \\| (\\d+) \\|").FindStringSubmatch(page)
+			if row == nil {
+				t.Errorf("%s has no profile row for %s", rel, profile)
+				continue
+			}
+			if row[1] != fmt.Sprint(n) {
+				t.Errorf("%s says the %s profile has %s tools; the server registers %d", rel, profile, row[1], n)
+			}
+		}
+		for _, m := range regexp.MustCompile(`(\d+) tools in (?:four profiles|all)`).FindAllStringSubmatch(page, -1) {
+			if m[1] != fmt.Sprint(full) {
+				t.Errorf("%s says %q; the full profile registers %d", rel, m[0], full)
+			}
+		}
+	}
+}
