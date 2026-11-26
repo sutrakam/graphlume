@@ -223,7 +223,11 @@ func LooksLikeSQL(s string) bool {
 	case strings.HasPrefix(up, "UPDATE "):
 		return strings.Contains(up, " SET ") && strings.Contains(up, "=")
 	case strings.HasPrefix(up, "DELETE "):
-		return strings.Contains(up, " FROM ") && (hasClause(up) || hasParam(t))
+		// `DELETE FROM t` with no WHERE is the highest-risk write there is,
+		// and was invisible: only a clause or a parameter admitted a DELETE.
+		// The same discriminator as a bare SELECT admits it: one identifier
+		// after FROM and nothing else.
+		return strings.Contains(up, " FROM ") && (hasClause(up) || hasParam(t) || deletesAllFromATable(up))
 	case strings.HasPrefix(up, "CREATE TABLE"):
 		return strings.Contains(up, "(")
 	case strings.HasPrefix(up, "CREATE INDEX"), strings.HasPrefix(up, "CREATE UNIQUE INDEX"):
@@ -312,7 +316,19 @@ func selectsFromATable(up string) bool {
 	if len(proj) != 1 {
 		return false
 	}
-	return isIdentifierish(rest[0]) && isIdentifierish(proj[0])
+	// A one-letter column is a column: `SELECT a FROM t` is not English, so
+	// the article "A" is not a reason to reject the projection (it still is
+	// after FROM).
+	return isIdentifierish(rest[0]) && (proj[0] == "A" || isIdentifierish(proj[0]))
+}
+
+// deletesAllFromATable admits `DELETE FROM t` (any case, optionally ending
+// in ';'): exactly one identifier after FROM, as selectsFromATable requires.
+// "delete from the list" fails on the article, "delete items from cart" on
+// the shape.
+func deletesAllFromATable(up string) bool {
+	fields := strings.Fields(strings.TrimSuffix(strings.TrimSpace(up), ";"))
+	return len(fields) == 3 && fields[0] == "DELETE" && fields[1] == "FROM" && isIdentifierish(fields[2])
 }
 
 // isIdentifierish reports whether a token could name a table or a column.

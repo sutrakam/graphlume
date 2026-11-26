@@ -194,6 +194,9 @@ func TestLooksLikeSQLRejectsProse(t *testing.T) {
 		"",
 		"a short one",
 		"deleteUserById",
+		"delete from the list",
+		"delete items from cart",
+		"select it from storage",
 	}
 	for _, s := range reject {
 		if LooksLikeSQL(s) {
@@ -206,6 +209,13 @@ func TestLooksLikeSQLRejectsProse(t *testing.T) {
 		"insert into transaction_events (id) values (?)",
 		"UPDATE transactions SET status = ? WHERE id = ?",
 		"CREATE TABLE transactions (id INT)",
+		// An unconditional delete, in any case and with a terminator, and the
+		// single-column select of a one-letter column: real statements the
+		// gate used to drop.
+		"DELETE FROM v_d",
+		"delete from v_f",
+		"DELETE FROM v_e;",
+		"SELECT a FROM v_a",
 	}
 	for _, s := range accept {
 		if !LooksLikeSQL(s) {
@@ -443,5 +453,15 @@ func TestLooksLikeSQLNeverPanicsOnShortStatements(t *testing.T) {
 				_, _ = Parse(in)
 			}
 		}()
+	}
+}
+
+// A full-table delete is a write of that table, however it is spelled.
+func TestUnconditionalDeleteIsAWrite(t *testing.T) {
+	for _, q := range []string{"DELETE FROM v_d", "delete from v_f", "DELETE FROM v_e;"} {
+		st, ok := Parse(q)
+		if !ok || st.Access != AccessWrite || len(st.Tables) != 1 {
+			t.Errorf("%q: %+v ok=%v", q, st, ok)
+		}
 	}
 }
