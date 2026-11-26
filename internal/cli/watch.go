@@ -212,21 +212,36 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 			}
 			start := time.Now()
 
-			// Bulk-switch fallback: when a git checkout/rebase dirties >200 files
-			// in one debounce window, run a full index pass rather than 200+
-			// incremental file diffs.
-			const watchBulkThreshold = 200
+			// Bulk-switch fallback: when a git checkout or rebase dirties
+			// more than watchBulkThreshold files in one debounce window, run
+			// a full index pass rather than that many incremental ones. It
+			// builds in place under the same write lock as every other
+			// writer (the store's model: a new run, committed at the end,
+			// so a failed pass leaves the current run as it was); there is
+			// no temporary database and no file swap.
 			if len(batch) > watchBulkThreshold {
 				log.Info("bulk filesystem change detected; running full reindex", "events", len(batch))
-				reCmd := &cobra.Command{}
-				reCmd.SetContext(ctx)
-				reCmd.SetOut(out)
-				reCmd.SetErr(errOut)
-				if rerr := runIndex(reCmd, g, 0, false, "", nil); rerr != nil {
-					log.Error("bulk reindex failed; index left unchanged", "error", rerr)
-				} else if refreshed, curErr := reg.CurrentRun(ctx); curErr == nil {
-					current = refreshed
-					log.Info("bulk reindex completed", "symbols", current.SymbolsFound, "took", time.Since(start).Round(time.Millisecond))
+				err := bulkReindex(ctx, lockPath, watchLockWait, func() error {
+					reCmd := &cobra.Command{}
+					reCmd.SetContext(ctx)
+					reCmd.SetOut(out)
+					reCmd.SetErr(errOut)
+					return runIndex(reCmd, g, 0, false, "", nil)
+				})
+				switch {
+				case errors.Is(err, fs.ErrLocked):
+					log.Warn("another index update held the lock; the bulk change will be picked up next", "events", len(batch))
+				case err != nil:
+					if ctx.Err() != nil {
+						printStopped()
+						return nil
+					}
+					log.Error("bulk reindex failed; the current index run is unchanged", "error", err)
+				default:
+					if refreshed, curErr := reg.CurrentRun(ctx); curErr == nil {
+						current = refreshed
+						log.Info("bulk reindex completed", "symbols", current.SymbolsFound, "took", time.Since(start).Round(time.Millisecond))
+					}
 				}
 				continue
 			}
@@ -267,6 +282,23 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 				"took", time.Since(start).Round(time.Millisecond))
 		}
 	}
+}
+
+// watchBulkThreshold is how many changed paths in one debounce window make
+// the watcher rebuild instead of refreshing file by file.
+const watchBulkThreshold = 200
+
+// bulkReindex runs a full index pass under the index's write lock. Without
+// the lock the pass would race a git hook's or the server's writer, and
+// would reclaim "abandoned" runs that may belong to a live writer. It
+// returns fs.ErrLocked when another writer holds the lock past wait.
+func bulkReindex(ctx context.Context, lockPath string, wait time.Duration, run func() error) error {
+	lock, err := lockWithin(ctx, lockPath, wait)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Unlock() }()
+	return run()
 }
 
 // watchLockWait is how long a watcher pass waits for another writer (a git

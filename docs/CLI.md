@@ -610,6 +610,16 @@ coalesced. Each file updates in its own transaction, so an agent querying
 concurrently always sees a file either entirely before or entirely after a
 change.
 
+**A branch switch.** When one debounce window holds more than 200 changed
+paths (a checkout, a rebase), `watch` runs a full index pass instead of one
+refresh per file. It builds in place, as `graphlume index --full` does: a new
+run under the index's write lock, committed only at the end, so a failed or
+interrupted pass leaves the current run answering. There is no temporary
+database and no file swap, which would separate a live database from its
+write-ahead log. If another writer (a git hook, the server's edit check) holds
+the lock for more than two minutes, the pass is skipped and the next one picks
+the changes up.
+
 **Start-up.** `watch` registers every directory, then reconciles the index with
 the tree, then prints its banner:
 
