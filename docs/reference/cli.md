@@ -167,7 +167,7 @@ C# stays graded, not proven, until a compiler indexer runs for it. graphlume ind
 
 ```
 $ graphlume init --all
-Initialized GraphLume for "payfix2" (schema v1, 1 migration applied)
+Initialized GraphLume for "payfix2" (schema v2, 2 migrations applied)
 Registered GraphLume MCP server in detected coding agents.
 ✔ Agent guidance: created AGENTS.md; added to CLAUDE.md
 
@@ -360,7 +360,7 @@ index, and `DIR/manifest.json`:
 ```json
 {
   "format": "graphlume-index-artifact/v1",
-  "schema_version": 1,
+  "schema_version": 2,
   "commit": "<git HEAD, 40 hex>",
   "committed_run_id": 3,
   "registry_digest": "…",

@@ -1,0 +1,133 @@
+package cli
+
+import (
+	stdctx "context"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
+)
+
+// semanticRuntime is the consented semantic model for one process, loaded
+// at most once.
+//
+// It never touches the network: the model is found with fetch.Locate, which
+// reads the cache only. It FAILS OPEN: with no consent it is silently off;
+// with consent but a missing, corrupt or mismatched model it is off with
+// exactly one diagnostic for the life of the process, and every command
+// carries on with lexical results. Nothing here can make `index`, `resolve`,
+// `watch` or `serve` fail.
+type semanticRuntime struct {
+	consent  config.SemanticConsent
+	cacheDir string
+	lookup   func(id string) (semantic.Pin, bool)
+	warn     func(msg string)
+
+	once  sync.Once
+	model *semantic.Model
+	pin   semantic.Pin
+	diag  string
+
+	warnOnce sync.Once
+}
+
+func newSemanticRuntime(consent config.SemanticConsent, cacheDir string, warn func(string)) *semanticRuntime {
+	if warn == nil {
+		warn = func(string) {}
+	}
+	return &semanticRuntime{consent: consent, cacheDir: cacheDir, lookup: semantic.LookupPin, warn: warn}
+}
+
+// semanticRuntime returns this command's runtime, built on first use from
+// the user config's consent.
+func (g *Global) semanticRuntime() *semanticRuntime {
+	g.semOnce.Do(func() {
+		log := g.Log()
+		g.sem = newSemanticRuntime(g.cfg.Semantic, "", func(msg string) {
+			log.Warn(msg)
+		})
+	})
+	return g.sem
+}
+
+// Model returns the loaded model and its pin, or nil when semantic search is
+// off for this process. The first failure is reported once through warn.
+func (s *semanticRuntime) Model() (*semantic.Model, semantic.Pin) {
+	if s == nil {
+		return nil, semantic.Pin{}
+	}
+	s.once.Do(s.load)
+	if s.model == nil && s.diag != "" {
+		s.warnOnce.Do(func() { s.warn(s.diag) })
+	}
+	return s.model, s.pin
+}
+
+func (s *semanticRuntime) load() {
+	if !s.consent.Enabled {
+		return // never opted in: off, and nothing to say
+	}
+	id := strings.TrimSpace(s.consent.Model)
+	if id == "" {
+		id = semantic.DefaultModelID
+	}
+	pin, ok := s.lookup(id)
+	if !ok {
+		s.diag = fmt.Sprintf("semantic search is off: this build does not know the model %q your user config names; "+
+			"results are lexical only (run `graphlume semantic enable`)", id)
+		return
+	}
+	path, err := fetch.Locate(s.consent, pin, s.cacheDir)
+	if err != nil {
+		s.diag = fmt.Sprintf("semantic search is off: %v; results are lexical only", err)
+		return
+	}
+	m, err := semantic.Load(path, semantic.Expect{ModelID: pin.ModelID, Dim: pin.Dim})
+	if err != nil {
+		s.diag = fmt.Sprintf("semantic search is off: the cached model %s cannot be read (%v); results are lexical only "+
+			"(run `graphlume semantic enable` to fetch it again)", path, err)
+		return
+	}
+	s.model, s.pin = m, pin
+}
+
+// stale reports whether semantic search is on and runID's vectors were not
+// last brought up to date for this run with this model.
+func (s *semanticRuntime) stale(ctx stdctx.Context, reg *registry.Registry, runID int64) bool {
+	m, pin := s.Model()
+	if m == nil {
+		return false
+	}
+	meta, err := reg.SemanticMeta(ctx)
+	if err != nil {
+		return true
+	}
+	return meta["model_id"] != pin.ModelID || meta["model_sha256"] != pin.SHA256 ||
+		meta["run_id"] != strconv.FormatInt(runID, 10)
+}
+
+// embed brings runID's vectors up to date when semantic search is on. A
+// failure is reported once and never returned: the index it describes is
+// already correct, and lexical search does not need the vectors.
+func (s *semanticRuntime) embed(ctx stdctx.Context, reg *registry.Registry, runID int64) (pipeline.EmbedStats, bool) {
+	m, pin := s.Model()
+	if m == nil {
+		return pipeline.EmbedStats{}, false
+	}
+	st, err := pipeline.EmbedRun(ctx, reg, runID, pipeline.EmbedOptions{
+		Model: m, ModelSHA256: pin.SHA256, MaxSymbols: s.consent.MaxSymbols,
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			s.warn(fmt.Sprintf("semantic vectors were not updated (%v); results stay lexical until the next pass", err))
+		}
+		return st, false
+	}
+	return st, true
+}

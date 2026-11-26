@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/observe"
@@ -42,6 +43,10 @@ type Global struct {
 
 	cfg config.Config
 	log *slog.Logger
+
+	// sem is the semantic model for this command, loaded on first use.
+	semOnce sync.Once
+	sem     *semanticRuntime
 }
 
 // IndexDir is where GraphLume stores its registry inside a project.
@@ -67,8 +72,11 @@ func (g *Global) DBPath() string {
 }
 
 // NewRoot builds the root command tree.
-func NewRoot() *cobra.Command {
-	g := &Global{}
+func NewRoot() *cobra.Command { return newRoot(&Global{}) }
+
+// newRoot builds the command tree over g, so a test can hand a command state
+// (a semantic runtime) it would otherwise build itself.
+func newRoot(g *Global) *cobra.Command {
 
 	root := &cobra.Command{
 		Use:     "graphlume",

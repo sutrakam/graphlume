@@ -185,7 +185,7 @@ func tryIncremental(cmd *cobra.Command, g *Global, showDigest, rehash bool) (boo
 		return false, fmt.Errorf("prepare discovery: %w", err)
 	}
 
-	stats, reclaimed, err := refreshIndex(ctx, reg, current, walker, cfg.RepoRoot, rehash, g.compactPolicy())
+	stats, reclaimed, err := refreshIndex(ctx, reg, current, walker, cfg.RepoRoot, rehash, g.compactPolicy(), g.semanticRuntime())
 	if err != nil {
 		return false, fmt.Errorf("incremental update failed: %w", err)
 	}
@@ -471,6 +471,11 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		}
 	}
 
+	// Semantic vectors for the new revision, while it is still invisible, so
+	// a reader never sees it without them. Off unless the user consented;
+	// a failure is reported once and never stops the publish.
+	g.semanticRuntime().embed(ctx, reg, run.ID)
+
 	if err := reg.CommitRun(ctx, run.ID, registry.WithRecoveredPanics(parse.RecoveredPanics.Load())); err != nil {
 		return fmt.Errorf("publish index revision: %w", err)
 	}
@@ -604,6 +609,7 @@ func refreshIndex(
 	repoRoot string,
 	rehash bool,
 	compact compactPolicy,
+	sem *semanticRuntime,
 ) (pipeline.IncrementalStats, int64, error) {
 	stats, err := pipeline.Refresh(ctx, reg, current.ID, walker, pipeline.RefreshOptions{
 		RunningAs: Version,
@@ -618,6 +624,12 @@ func refreshIndex(
 			return stats, 0, err
 		}
 		current.GitRevision = rev
+	}
+	// The changed files' symbols were replaced, and their vectors went with
+	// them; embed the new ones in the same locked pass. A pass that changed
+	// nothing writes nothing, unless the vectors are not this run's yet.
+	if stats.Added+stats.Modified+stats.Deleted > 0 || sem.stale(ctx, reg, current.ID) {
+		sem.embed(ctx, reg, current.ID)
 	}
 	var reclaimed int64
 	if stats.Added+stats.Modified+stats.Deleted > 0 {

@@ -169,9 +169,11 @@ Add `NNNN_name.sql` with the next version number instead. Filenames must match
 order, each in its own transaction so an interrupted run resumes from the last
 fully-applied version.
 
-The first release ships one migration, `0001_schema`, which creates the whole
-schema, so `graphlume init` reports schema v1 and the next migration is
-`0002_`. Its comments say why each table, column and index exists; read the
+The first release shipped one migration, `0001_schema`, which creates the whole
+schema. `0002_semantic` adds the two tables of opt-in semantic search
+(`symbol_embeddings`, `semantic_meta`), so `graphlume init` reports schema v2
+and the next migration is `0003_`. Their comments say why each table, column and
+index exists; read the
 relevant one before adding to it. Several tables follow one pattern (extract a
 fact during indexing, stage it, bind it in a second pass), and the comment
 above `symbol_references` explains it.

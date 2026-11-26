@@ -1,0 +1,258 @@
+package cli
+
+import (
+	"bytes"
+	stdctx "context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
+)
+
+// tinyAsset is the committed 16-dimension test model, pinned the way a real
+// model is, so the runtime's whole path (consent, cache, verify, load) runs
+// with no download and no multi-megabyte file.
+func tinyAsset(t *testing.T) ([]byte, semantic.Pin) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "semantic", "testdata", "tiny.glsm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	return data, semantic.Pin{
+		ModelID: "tiny-test-int8", AssetName: "tiny-test-int8.glsm", Dim: 16,
+		SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)),
+	}
+}
+
+type warnings struct {
+	mu   sync.Mutex
+	msgs []string
+}
+
+func (w *warnings) add(m string) { w.mu.Lock(); w.msgs = append(w.msgs, m); w.mu.Unlock() }
+func (w *warnings) all() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]string(nil), w.msgs...)
+}
+
+// tinyRuntime is a runtime consenting to the tiny model, with the cache dir
+// given (the asset is written there when data is not nil).
+func tinyRuntime(t *testing.T, data []byte, pin semantic.Pin) (*semanticRuntime, *warnings) {
+	t.Helper()
+	cache := t.TempDir()
+	if data != nil {
+		if err := os.WriteFile(filepath.Join(cache, pin.AssetName), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := &warnings{}
+	rt := newSemanticRuntime(config.SemanticConsent{
+		Enabled: true, Model: pin.ModelID, ConsentedSHA256: pin.SHA256, MaxSymbols: 1000,
+	}, cache, w.add)
+	rt.lookup = func(id string) (semantic.Pin, bool) { return pin, id == pin.ModelID }
+	return rt, w
+}
+
+func TestSemanticOffWithoutConsentIsSilent(t *testing.T) {
+	w := &warnings{}
+	rt := newSemanticRuntime(config.SemanticConsent{}, t.TempDir(), w.add)
+	if m, _ := rt.Model(); m != nil {
+		t.Fatal("a model was loaded with no consent")
+	}
+	if got := w.all(); len(got) != 0 {
+		t.Fatalf("no consent produced diagnostics: %q", got)
+	}
+}
+
+func TestMissingModelFallsBackToLexicalWithOneDiagnostic(t *testing.T) {
+	_, pin := tinyAsset(t)
+	rt, w := tinyRuntime(t, nil, pin)
+	for i := 0; i < 3; i++ {
+		if m, _ := rt.Model(); m != nil {
+			t.Fatal("a missing model loaded")
+		}
+	}
+	reg, _ := embedFixture(t)
+	if _, ok := rt.embed(stdctx.Background(), reg, 1); ok {
+		t.Fatal("embed reported vectors written without a model")
+	}
+	got := w.all()
+	if len(got) != 1 {
+		t.Fatalf("want exactly one diagnostic, got %d: %q", len(got), got)
+	}
+	if !strings.Contains(got[0], "lexical only") || !strings.Contains(got[0], "semantic enable") {
+		t.Errorf("the diagnostic does not say what happens and how to fix it: %q", got[0])
+	}
+}
+
+func TestCorruptCachedModelFallsBack(t *testing.T) {
+	data, pin := tinyAsset(t)
+	bad := append([]byte(nil), data...)
+	bad[len(bad)/2] ^= 0xff
+	rt, w := tinyRuntime(t, bad, pin)
+	if m, _ := rt.Model(); m != nil {
+		t.Fatal("a corrupt model loaded")
+	}
+	rt.Model()
+	got := w.all()
+	if len(got) != 1 || !strings.Contains(got[0], "lexical only") {
+		t.Fatalf("want one lexical-only diagnostic, got %q", got)
+	}
+}
+
+// embedFixture is an in-memory index with two functions in run 1.
+func embedFixture(t *testing.T) (*registry.Registry, *store.DB) {
+	t.Helper()
+	ctx := stdctx.Background()
+	db, err := store.OpenMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for _, s := range []string{
+		`INSERT INTO index_runs(id, status, started_unix) VALUES(1, 'indexing', 0)`,
+		`INSERT INTO files(id, index_run_id, path, content_hash) VALUES(1, 1, 'pay.go', 'h')`,
+		`INSERT INTO symbols(id, index_run_id, file_id, kind, name, fqn, confidence, source)
+		 VALUES(1, 1, 1, 'function', 'CapturePayment', 'pay.go:CapturePayment', 'high', 'source_code')`,
+		`INSERT INTO symbols(id, index_run_id, file_id, kind, name, fqn, confidence, source)
+		 VALUES(2, 1, 1, 'function', 'refundOrder', 'pay.go:refundOrder', 'high', 'source_code')`,
+	} {
+		if _, err := db.ExecContext(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return registry.New(db), db
+}
+
+func TestConsentedModelEmbedsTheRun(t *testing.T) {
+	data, pin := tinyAsset(t)
+	rt, w := tinyRuntime(t, data, pin)
+	reg, _ := embedFixture(t)
+	st, ok := rt.embed(stdctx.Background(), reg, 1)
+	if !ok || st.Kept != 2 {
+		t.Fatalf("embed = %+v, %v; want both functions", st, ok)
+	}
+	if got := w.all(); len(got) != 0 {
+		t.Fatalf("a working model produced diagnostics: %q", got)
+	}
+	if rt.stale(stdctx.Background(), reg, 1) {
+		t.Error("the vectors just written read as stale")
+	}
+	if !rt.stale(stdctx.Background(), reg, 2) {
+		t.Error("vectors written for run 1 read as current for run 2")
+	}
+}
+
+// runWithRuntime runs one command over a Global whose semantic runtime is rt.
+func runWithRuntime(t *testing.T, rt *semanticRuntime, projectRoot string, args ...string) (string, error) {
+	t.Helper()
+	g := &Global{}
+	g.semOnce.Do(func() { g.sem = rt })
+	root := newRoot(g)
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(append([]string{"--project", projectRoot, "--quiet"}, args...))
+	err := root.ExecuteContext(stdctx.Background())
+	return out.String(), err
+}
+
+func vectorCount(t *testing.T, root string) (int, map[string]string) {
+	t.Helper()
+	ctx := stdctx.Background()
+	db, err := store.Open(ctx, store.Options{Path: filepath.Join(root, IndexDir, IndexFile), ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRowContext(ctx, `
+		SELECT count(*) FROM symbol_embeddings e JOIN symbols s ON s.id = e.symbol_id
+		  JOIN index_runs r ON r.id = s.index_run_id WHERE r.committed = 1`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := registry.New(db).SemanticMeta(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run int64
+	if err := db.QueryRowContext(ctx, `SELECT id FROM index_runs WHERE committed = 1`).Scan(&run); err != nil {
+		t.Fatal(err)
+	}
+	meta["committed"] = strconv.FormatInt(run, 10)
+	return n, meta
+}
+
+// TestIndexWritesVectorsOnEveryWritePath: the full build embeds the staging
+// run before it is published, and an incremental update embeds the replaced
+// file's new symbols, both under the index lock the commands already hold.
+func TestIndexWritesVectorsOnEveryWritePath(t *testing.T) {
+	data, pin := tinyAsset(t)
+	rt, w := tinyRuntime(t, data, pin)
+	root := isolate(t)
+	src := "package main\n\nfunc capturePayment() { refund() }\n\nfunc refund() {}\n"
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}, {"index"}} {
+		if out, err := runWithRuntime(t, rt, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	n, meta := vectorCount(t, root)
+	if n != 2 || meta["run_id"] != meta["committed"] {
+		t.Fatalf("after index: %d vectors, meta run %s, committed %s; want 2 for the published run", n, meta["run_id"], meta["committed"])
+	}
+
+	src += "\nfunc settleBatch() {}\n"
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runWithRuntime(t, rt, root, "index"); err != nil {
+		t.Fatalf("incremental index: %v\n%s", err, out)
+	}
+	if n, _ := vectorCount(t, root); n != 3 {
+		t.Fatalf("after the incremental update: %d vectors, want 3", n)
+	}
+	if out, err := runWithRuntime(t, rt, root, "resolve"); err != nil {
+		t.Fatalf("resolve: %v\n%s", err, out)
+	}
+	if n, _ := vectorCount(t, root); n != 3 {
+		t.Fatalf("after resolve: %d vectors, want 3", n)
+	}
+	if got := w.all(); len(got) != 0 {
+		t.Fatalf("diagnostics on a working model: %q", got)
+	}
+}
+
+// TestIndexWithMissingModelStillSucceeds: fail open.
+func TestIndexWithMissingModelStillSucceeds(t *testing.T) {
+	_, pin := tinyAsset(t)
+	rt, w := tinyRuntime(t, nil, pin)
+	root := isolate(t)
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nfunc a() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}, {"index"}, {"resolve"}} {
+		if out, err := runWithRuntime(t, rt, root, args...); err != nil {
+			t.Fatalf("%v with a missing model failed: %v\n%s", args, err, out)
+		}
+	}
+	if n, _ := vectorCount(t, root); n != 0 {
+		t.Fatalf("%d vectors without a model", n)
+	}
+	if got := w.all(); len(got) != 1 {
+		t.Fatalf("want one diagnostic across index and resolve, got %q", got)
+	}
+}

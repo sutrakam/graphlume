@@ -213,6 +213,7 @@ func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
 	}); err != nil {
 		return devmcp.RefreshOutcome{LastCheck: began, Err: fmt.Errorf("re-index changed files: %w", err)}
 	}
+	r.g.semanticRuntime().embed(ctx, r.reg, run.ID)
 	r.g.Log().Info("re-indexed files changed since the last answer", "files", len(paths), "took", time.Since(began).Round(time.Millisecond))
 	return devmcp.RefreshOutcome{LastCheck: began, Refreshed: paths}
 }
@@ -354,6 +355,8 @@ func (r *editRefresher) drain(
 			failure = err
 		} else if err := r.reg.MarkUpdated(ctx, run.ID, began.Unix()); err != nil {
 			failure = err
+		} else {
+			r.g.semanticRuntime().embed(ctx, r.reg, run.ID)
 		}
 	}
 	r.bgMu.Lock()

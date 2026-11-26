@@ -101,7 +101,7 @@ $ graphlume --json status
   "project": "payment-platform",
   "index_path": "/work/payment-platform/.graphlume/index.db",
   "index_status": "ready",
-  "schema_version": 1,
+  "schema_version": 2,
   "index_run": 3,
   "git_revision": "eae0f8a662b912761434ed4a606c74d33f111471",
   "files": 18,
