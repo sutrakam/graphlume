@@ -119,6 +119,11 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	if auditPath == "" {
 		auditPath = strings.TrimSpace(os.Getenv(auditLogEnv))
 	}
+	if auditPath != "" && !filepath.IsAbs(auditPath) && cfg.RepoRoot != "" {
+		// A relative path is the project's: a committed .mcp.json names
+		// .graphlume/audit.jsonl, whatever directory the agent starts in.
+		auditPath = filepath.Join(cfg.RepoRoot, auditPath)
+	}
 	if auditPath != "" {
 		f, err := openAuditFile(auditPath)
 		if err != nil {

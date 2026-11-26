@@ -369,3 +369,32 @@ func TestManualStepsQuoteAProjectPathWithSpaces(t *testing.T) {
 		}
 	}
 }
+
+// A project's own MCP config is committed by teams, so it carries no path of
+// this machine: no --project, and the audit log relative to the project.
+func TestProjectConfigCarriesNoLocalPath(t *testing.T) {
+	isolateHome(t)
+	root := isolate(t)
+	if out, err := run(t, root, "init"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	if out, err := run(t, root, "install", "--local", "--create", "--no-rules"); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(filepath.Join(root, ".mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, _ := filepath.EvalSymlinks(root)
+	if strings.Contains(string(b), root) || (real != "" && strings.Contains(string(b), real)) {
+		t.Fatalf(".mcp.json names this machine's project path:\n%s", b)
+	}
+	if !strings.Contains(string(b), ".graphlume/audit.jsonl") || strings.Contains(string(b), "--project") {
+		t.Fatalf(".mcp.json should name the audit log relative to the project and no --project:\n%s", b)
+	}
+	// The user-level spec still drops the project, and the relative audit
+	// path resolves against the project root when serve opens it.
+	if got := projectLevelSpec(agentServerSpec{Args: []string{"--project", root, "serve", "--audit-log", filepath.Join(root, ".graphlume", "audit.jsonl")}}, root); strings.Join(got.Args, " ") != "serve --audit-log .graphlume/audit.jsonl" {
+		t.Fatalf("projectLevelSpec = %v", got.Args)
+	}
+}

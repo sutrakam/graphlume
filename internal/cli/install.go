@@ -232,7 +232,9 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 			continue
 		}
 		entry := spec
-		if !isProjectScoped(c, root) {
+		if isProjectScoped(c, root) {
+			entry = projectLevelSpec(spec, root)
+		} else {
 			entry = userLevelSpec(spec, root)
 		}
 		merged, err := mergeClientConfig(c, existing, entry)
@@ -438,6 +440,34 @@ func userLevelSpec(spec agentServerSpec, root string) agentServerSpec {
 		a := spec.Args[i]
 		if (a == "--project" || a == "--audit-log") && i+1 < len(spec.Args) {
 			if a == "--project" || strings.HasPrefix(spec.Args[i+1], root) {
+				i++
+				continue
+			}
+		}
+		out.Args = append(out.Args, a)
+	}
+	return out
+}
+
+// projectLevelSpec is the entry for a config inside the project (.mcp.json,
+// .cursor/mcp.json, ...), a file teams commit. It carries no path of this
+// machine: the agent starts the server in the project, so `graphlume serve`
+// finds the index from there, and the audit log is named relative to the
+// project root, where serve resolves it. Absolute paths made the committed
+// file one person's.
+func projectLevelSpec(spec agentServerSpec, root string) agentServerSpec {
+	out := spec
+	out.Args = nil
+	for i := 0; i < len(spec.Args); i++ {
+		a := spec.Args[i]
+		if a == "--project" && i+1 < len(spec.Args) {
+			i++
+			continue
+		}
+		if a == "--audit-log" && i+1 < len(spec.Args) {
+			p := spec.Args[i+1]
+			if rel, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
+				out.Args = append(out.Args, a, filepath.ToSlash(rel))
 				i++
 				continue
 			}
