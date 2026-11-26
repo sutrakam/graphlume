@@ -33,7 +33,7 @@ type Execution struct {
 	Duration time.Duration
 	// PeakRSS is the indexer's peak resident memory in bytes, when the OS
 	// reports it (0 otherwise): what decides how many can run at once.
-	PeakRSS int64
+	PeakRSS  int64
 	TimedOut bool
 
 	// Diagnostic is a bounded excerpt of the tool's output, kept only for a

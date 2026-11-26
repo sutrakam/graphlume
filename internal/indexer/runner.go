@@ -147,7 +147,7 @@ type Result struct {
 	// PeakRSS is the process's peak resident memory in bytes, 0 when the OS
 	// does not report it.
 	PeakRSS int64
-	Stderr []byte
+	Stderr  []byte
 
 	// StdoutDropped and StderrDropped count bytes discarded past the cap.
 	// Non-zero means what you are reading is a prefix; say so before quoting

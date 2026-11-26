@@ -19,7 +19,7 @@ func peakRSS(ps *os.ProcessState) int64 {
 		return 0
 	}
 	if runtime.GOOS == "darwin" {
-		return int64(ru.Maxrss)
+		return int64(ru.Maxrss) //nolint:unconvert // Maxrss is int32 on some 32-bit platforms
 	}
-	return int64(ru.Maxrss) * 1024
+	return int64(ru.Maxrss) * 1024 //nolint:unconvert // as above
 }
