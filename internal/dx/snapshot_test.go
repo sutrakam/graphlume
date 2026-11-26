@@ -252,3 +252,15 @@ func FuzzExtractSnapshot(f *testing.F) {
 		}
 	})
 }
+
+// An archive missing every expected file is refused with the same message
+// every time, naming the missing files in order.
+func TestExtractSnapshotNamesMissingFilesInOrder(t *testing.T) {
+	allowed := map[string]int64{"index.db": 1 << 20, "manifest.json": 4096, "a.txt": 10}
+	for i := 0; i < 20; i++ {
+		err := ExtractSnapshot(bytes.NewReader(buildTarGz(t)), t.TempDir(), allowed)
+		if err == nil || !strings.HasSuffix(err.Error(), "it has no a.txt and no index.db and no manifest.json") {
+			t.Fatalf("run %d: %v", i, err)
+		}
+	}
+}

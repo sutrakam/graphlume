@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -261,10 +262,16 @@ func ExtractSnapshot(r io.Reader, dir string, allowed map[string]int64) error {
 			return err
 		}
 	}
+	// Sorted, so a snapshot missing two files names the same one every time.
+	missing := make([]string, 0, len(allowed))
 	for name := range allowed {
 		if !seen[name] {
-			return fmt.Errorf("%w: it has no %s", ErrSnapshotRefused, name)
+			missing = append(missing, name)
 		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: it has no %s", ErrSnapshotRefused, strings.Join(missing, " and no "))
 	}
 	// After the tar's end a snapshot holds at most the zero padding tar
 	// writers add to fill a record. Reading it to the end also makes the gzip
