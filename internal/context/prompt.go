@@ -281,6 +281,42 @@ func promptFlightKey(runID int64, opts PromptOptions) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// fastLookupMaxNames bounds the exact-name lookups of the fast path; each is
+// one indexed query.
+const fastLookupMaxNames = 8
+
+// fastLookupNames are the words of the prompt to look up as definition names,
+// most specific first: the code-shaped identifiers, then plain words as
+// typed ("Transaction", "save"). A plain word ParseTask keeps only as a
+// low-weight term is still often the exact name of a class or method. A
+// lower-case action verb ("fix", "change") is not looked up; a capitalised
+// one ("Handle") is, since that is how a name is written in a sentence.
+func fastLookupNames(raw string, intent Intent) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(n string) {
+		if !seen[n] && len(out) < fastLookupMaxNames {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	for _, id := range intent.Identifiers {
+		add(id)
+	}
+	body, _ := liftQuoted(raw)
+	for _, tok := range fields(body) {
+		lower := strings.ToLower(tok)
+		if len([]rune(tok)) < minTermRunes || stopwords[lower] || isAllDigits(lower) {
+			continue
+		}
+		if taskVerbs[lower] && tok == lower {
+			continue
+		}
+		add(tok)
+	}
+	return out
+}
+
 func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph, runID int64, opts PromptOptions) (PromptSpec, error) {
 	spec := PromptSpec{
 		RawPrompt:        opts.RawPrompt,
@@ -304,7 +340,7 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 	if fast, ok := reg.(fastPromptSource); ok && opts.FastColdStart {
 		intent := ParseTask(opts.RawPrompt)
 		seenSym := make(map[string]bool)
-		for _, id := range intent.Identifiers {
+		for _, id := range fastLookupNames(opts.RawPrompt, intent) {
 			if len(spec.Symbols) >= 5 {
 				break
 			}
@@ -341,15 +377,22 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 			}
 		}
 
+		// Any of the task's subject words, not all of them: an implicit
+		// AND over every term, verbs included, made "fix the Transaction
+		// class" match no file. bm25 still ranks files holding more of the
+		// words first. Action verbs say what to do, not where.
 		var qParts []string
 		for _, t := range intent.Terms {
 			if len(qParts) >= 4 {
 				break
 			}
+			if t.Weight <= weightVerb {
+				continue
+			}
 			qParts = append(qParts, t.Text)
 		}
 		if len(qParts) > 0 {
-			matches, serr := reg.SearchFiles(ctx, strings.Join(qParts, " "), 8)
+			matches, serr := reg.SearchFiles(ctx, strings.Join(qParts, " OR "), 8)
 			if serr != nil {
 				spec.noteError(serr)
 			} else {

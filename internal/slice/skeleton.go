@@ -1,7 +1,6 @@
 package slice
 
 import (
-	"bytes"
 	"fmt"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/prune"
@@ -34,14 +33,10 @@ func SkeletonFile(path string, src []byte) (*SkeletonResult, error) {
 		Placeholder:    "/* ... omitted */",
 	}
 
-	pruned, err := prune.PruneFileWithOptions(path, src, opts)
+	pruned, count, err := prune.PruneFileCounted(path, src, opts)
 	if err != nil {
 		return nil, fmt.Errorf("prune %s: %w", path, err)
 	}
-
-	// Count number of truncated bodies
-	placeholderBytes := []byte(opts.Placeholder)
-	count := bytes.Count(pruned, placeholderBytes)
 
 	skeletonLen := len(pruned)
 	var reduction float64

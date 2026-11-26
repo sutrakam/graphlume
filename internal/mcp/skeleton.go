@@ -65,8 +65,24 @@ func (s *Server) runSkeleton(ctx context.Context, call *sdk.CallToolRequest, arg
 		Why:     summary,
 	}
 
+	// The skeleton is read from the file on disk, not from the index; the
+	// run is still named, so the provenance line describes the index that
+	// exists instead of claiming there is none.
+	var runID int64
+	status := "absent"
+	if s.deps.Registry != nil {
+		runID, status, _ = s.currentRun(ctx)
+	}
+	prov := s.provenanceFor(ctx, runID)
+	if prov != nil {
+		prov.Caveat = "The skeleton is read from the file in the working tree as it is now, not from the index. " + prov.Caveat
+	}
 	return s.reply(ctx, call, &Response{
-		Summary: summary,
-		Items:   []Item{item},
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Summary:       summary,
+		Items:         []Item{item},
+		Provenance:    prov,
+		wholeExcerpt:  true,
 	})
 }

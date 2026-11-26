@@ -165,6 +165,12 @@ type Response struct {
 	// and no total to page against (search). Zero means no override.
 	itemCap int
 
+	// wholeExcerpt is set by a tool whose one item IS the answer (skeleton,
+	// outline): its excerpt is bounded by the response's total size, not by
+	// the per-excerpt limits meant for a list of matches, which cut an 11 KB
+	// file's skeleton to its first import.
+	wholeExcerpt bool
+
 	// Languages is the coverage tool's per-language table in numbers: the same
 	// rows as Items, with how many of each language's files a compiler read.
 	// Absent on every other tool. See LanguageCoverage.
@@ -557,7 +563,12 @@ func (r *Response) Bound(l Limits) {
 				"Credentials were removed from the excerpts below. Their locations are "+
 					"reported, never their values.")
 		}
-		r.Items[i].Excerpt = boundExcerpt(r.Items[i].Excerpt, l)
+		el := l
+		if r.wholeExcerpt && l.MaxTotalBytes > 0 {
+			el.MaxExcerptLines = 0
+			el.MaxExcerptBytes = max(l.MaxExcerptBytes, l.MaxTotalBytes-wholeExcerptReserve)
+		}
+		r.Items[i].Excerpt = boundExcerpt(r.Items[i].Excerpt, el)
 
 		// Clip metadata before anything is measured. These fields are rendered
 		// verbatim, so an unbounded Why makes the total unbounded too.
@@ -587,6 +598,10 @@ func (r *Response) Bound(l Limits) {
 		r.recordOmission(prior, all)
 	}
 }
+
+// wholeExcerptReserve is the part of MaxTotalBytes kept for the metadata,
+// notes and provenance around a whole excerpt.
+const wholeExcerptReserve = 4096
 
 // omissionNotePrefix identifies the note recordOmission owns, so a recompute
 // replaces its own previous sentence instead of stacking a second one beside it.

@@ -1342,6 +1342,7 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 				Excerpt: string(pruned),
 			},
 		},
+		wholeExcerpt: true,
 	}
 	return s.reply(ctx, req, resp)
 }

@@ -127,33 +127,33 @@ so the prompt is still sent, without added context.`,
 			}
 			defer s.close()
 
+			timeout := time.Duration(timeoutMS) * time.Millisecond
+			if timeout <= 0 {
+				timeout = 200 * time.Millisecond
+			}
+			callCtx, cancelCall := context.WithTimeout(ctx, timeout)
+			defer cancelCall()
 			var headSHA, builtAtSHA, dirtyFP string
 			var diffFiles []string
 			if run, rerr := s.reg.CurrentRun(ctx); rerr == nil && run != nil {
 				builtAtSHA = run.GitRevision
 			}
 			if g.cfg.RepoRoot != "" {
-				gitCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
-				if sha, gerr := acquiregit.RevParse(gitCtx, g.cfg.RepoRoot, "HEAD"); gerr == nil {
-					headSHA = sha
-				}
-				if includeDiff {
-					if entries, raw, gerr := acquiregit.WorkingTreeStatus(gitCtx, g.cfg.RepoRoot); gerr == nil {
-						dirtyFP = string(raw)
-						for _, e := range entries {
-							diffFiles = append(diffFiles, e.Path)
-						}
-					}
-				}
+				// git and the lookup share one budget: git gets at most half of
+				// it, and this caller stops waiting for the lookup when the whole
+				// budget is spent, so a fallback answers within the configured
+				// timeout instead of after git's time plus the lookup's.
+				gitCtx, cancel := context.WithTimeout(callCtx, min(150*time.Millisecond, timeout/2))
+				headSHA, diffFiles, dirtyFP = acquiregit.GroundingState(gitCtx, g.cfg.RepoRoot, includeDiff)
 				cancel()
 			}
 
-			spec, err := devctx.GroundPrompt(ctx, devctx.NewAssembler(), s.reg, graph.New(s.db), s.runID, devctx.PromptOptions{
+			spec, err := devctx.GroundPrompt(callCtx, devctx.NewAssembler(), s.reg, graph.New(s.db), s.runID, devctx.PromptOptions{
 				RawPrompt:        raw,
 				Enabled:          enabled,
 				Mode:             mode,
 				MaxTokens:        maxTokens,
-				Timeout:          time.Duration(timeoutMS) * time.Millisecond,
+				Timeout:          timeout,
 				IncludeDiff:      includeDiff,
 				ScopeDir:         scopeDir,
 				RepoRoot:         g.cfg.RepoRoot,

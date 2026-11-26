@@ -92,11 +92,45 @@ func repoPrefix(ctx context.Context, root string) (string, error) {
 // for a given tree state, so usable as a fingerprint). A rename from outside
 // root is reported as an addition.
 func WorkingTreeStatus(ctx context.Context, root string) ([]StatusEntry, []byte, error) {
+	return workingTreeStatus(ctx, root, "normal")
+}
+
+// GroundingState is what prompt grounding reads from git: HEAD and, when
+// withChanges, the tracked files changed in the working tree with the raw
+// status as their fingerprint. The two reads run concurrently under ctx, and
+// a failed read leaves its result empty: these are hints, never required.
+// Untracked files are not listed, because finding them walks every
+// directory, which is most of what status costs on a large checkout (60 ms
+// without, 160-200 ms with, on a 17,700-file tree).
+func GroundingState(ctx context.Context, root string, withChanges bool) (head string, changed []string, fingerprint string) {
+	var wg sync.WaitGroup
+	if withChanges {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			entries, raw, err := workingTreeStatus(ctx, root, "no")
+			if err != nil {
+				return
+			}
+			fingerprint = string(raw)
+			for _, e := range entries {
+				changed = append(changed, e.Path)
+			}
+		}()
+	}
+	if sha, err := RevParse(ctx, root, "HEAD"); err == nil {
+		head = sha
+	}
+	wg.Wait()
+	return head, changed, fingerprint
+}
+
+func workingTreeStatus(ctx context.Context, root, untracked string) ([]StatusEntry, []byte, error) {
 	prefix, err := repoPrefix(ctx, root)
 	if err != nil {
 		return nil, nil, err
 	}
-	out, err := readOnlyGit(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--", ".")
+	out, err := readOnlyGit(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files="+untracked, "--", ".")
 	if err != nil {
 		return nil, nil, err
 	}

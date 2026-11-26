@@ -70,33 +70,29 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 		includeDiff = *args.IncludeDiff
 	}
 
-	runID, _, err := s.currentRun(ctx)
+	runID, status, err := s.currentRun(ctx)
 	if err != nil {
 		return s.reply(ctx, call, &Response{Summary: "Prompt grounding skipped: index unavailable."})
 	}
 
+	callCtx, cancelCall := context.WithTimeout(ctx, timeout)
+	defer cancelCall()
 	var headSHA, builtAtSHA, dirtyFP string
 	var diffFiles []string
 	if run, rerr := s.deps.Registry.CurrentRun(ctx); rerr == nil && run != nil {
 		builtAtSHA = run.GitRevision
 	}
 	if s.deps.Config.RepoRoot != "" {
-		gitCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
-		if sha, gerr := acquiregit.RevParse(gitCtx, s.deps.Config.RepoRoot, "HEAD"); gerr == nil {
-			headSHA = sha
-		}
-		if includeDiff {
-			if entries, raw, gerr := acquiregit.WorkingTreeStatus(gitCtx, s.deps.Config.RepoRoot); gerr == nil {
-				dirtyFP = string(raw)
-				for _, e := range entries {
-					diffFiles = append(diffFiles, e.Path)
-				}
-			}
-		}
+		// git and the lookup share one budget: git gets at most half of
+		// it, and this caller stops waiting for the lookup when the whole
+		// budget is spent, so a fallback answers within the configured
+		// timeout instead of after git's time plus the lookup's.
+		gitCtx, cancel := context.WithTimeout(callCtx, min(150*time.Millisecond, timeout/2))
+		headSHA, diffFiles, dirtyFP = acquiregit.GroundingState(gitCtx, s.deps.Config.RepoRoot, includeDiff)
 		cancel()
 	}
 
-	spec, err := devctx.GroundPrompt(ctx, s.assembler, s.deps.Registry, s.deps.Graph, runID, devctx.PromptOptions{
+	spec, err := devctx.GroundPrompt(callCtx, s.assembler, s.deps.Registry, s.deps.Graph, runID, devctx.PromptOptions{
 		RawPrompt:        args.Task,
 		Enabled:          pg.Enabled,
 		Mode:             mode,
@@ -109,6 +105,11 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 		BuiltAtSHA:       builtAtSHA,
 		DirtyFingerprint: dirtyFP,
 		DiffFiles:        diffFiles,
+		// The same indexed lookups the CLI and the hook use: exact names,
+		// then file text. The full context assembler walks the call graph
+		// and does not finish inside a grounding budget on a large index
+		// (0 of 200 prompts grounded within 200 ms on 17,700 files).
+		FastColdStart: true,
 	})
 	if err != nil {
 		return failFrom(err, "prompt grounding failed: %v", err)
@@ -129,9 +130,11 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 		summary = fmtPromptNotGrounded(spec)
 	}
 	return s.reply(ctx, call, &Response{
-		Summary: summary,
-		Items:   items,
-		Notes:   promptNotes(spec),
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Summary:       summary,
+		Items:         items,
+		Notes:         promptNotes(spec),
 	})
 }
 

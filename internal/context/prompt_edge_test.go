@@ -39,3 +39,22 @@ func TestEdgeFastGroundingFindsPlainNamedDefinitions(t *testing.T) {
 		}
 	}
 }
+
+// The fast path looks a capitalised verb up as a name ("Handle"), never a
+// lower-case action verb ("fix"), and keeps code-shaped identifiers first.
+func TestFastLookupNames(t *testing.T) {
+	got := fastLookupNames("fix the Handle function in svc for parse_config", ParseTask("fix the Handle function in svc for parse_config"))
+	want := map[string]bool{"Handle": true, "function": true, "svc": true, "parse_config": true}
+	if len(got) == 0 || got[0] != "parse_config" {
+		t.Fatalf("identifiers must come first: %v", got)
+	}
+	for _, n := range got {
+		if n == "fix" || n == "the" {
+			t.Fatalf("%q must not be looked up as a name: %v", n, got)
+		}
+		delete(want, n)
+	}
+	if len(want) > 0 {
+		t.Fatalf("missing names %v from %v", want, got)
+	}
+}
