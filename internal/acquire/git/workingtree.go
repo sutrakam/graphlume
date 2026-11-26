@@ -3,6 +3,8 @@ package git
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -90,6 +92,61 @@ func RevParse(ctx context.Context, root, rev string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// BlobsAt reads each path's content as committed at rev, with one
+// `git cat-file --batch` and no filter or textconv (the bytes git stores). A
+// path rev does not hold, or one whose name holds a newline (which the batch
+// protocol cannot carry), is left out of the map.
+func BlobsAt(ctx context.Context, root, rev string, paths []string) (map[string][]byte, error) {
+	if strings.HasPrefix(rev, "-") {
+		return nil, errBadRevision(rev)
+	}
+	var in bytes.Buffer
+	var asked []string
+	for _, p := range paths {
+		if p == "" || strings.ContainsAny(p, "\n\r") {
+			continue
+		}
+		in.WriteString(rev + ":" + p + "\n")
+		asked = append(asked, p)
+	}
+	out := make(map[string][]byte, len(asked))
+	if len(asked) == 0 {
+		return out, nil
+	}
+	raw, err := readOnlyGitInput(ctx, root, &in, "cat-file", "--batch")
+	if err != nil {
+		return nil, err
+	}
+	return parseCatFileBatch(raw, asked)
+}
+
+// parseCatFileBatch splits `git cat-file --batch` output, one record per
+// asked path in order: "<oid> <type> <size>\n<content>\n", or
+// "<name> missing\n" (or "ambiguous") for a name with no object.
+func parseCatFileBatch(raw []byte, asked []string) (map[string][]byte, error) {
+	out := make(map[string][]byte, len(asked))
+	for _, p := range asked {
+		nl := bytes.IndexByte(raw, '\n')
+		if nl < 0 {
+			return nil, errors.New("git cat-file: output ended early")
+		}
+		header := strings.Fields(string(raw[:nl]))
+		raw = raw[nl+1:]
+		if len(header) != 3 {
+			continue // missing or ambiguous: no content follows
+		}
+		size, err := strconv.Atoi(header[2])
+		if err != nil || size < 0 || size+1 > len(raw) {
+			return nil, fmt.Errorf("git cat-file: bad record header %q", strings.Join(header, " "))
+		}
+		if header[1] == "blob" {
+			out[p] = raw[:size:size]
+		}
+		raw = raw[size+1:]
+	}
+	return out, nil
 }
 
 // errBadRevision refuses a revision git would read as an option.

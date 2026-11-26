@@ -129,6 +129,11 @@ func (r *Repo) gitReadOnly(ctx context.Context, args ...string) ([]byte, error) 
 // readOnlyGit runs a read-only git command in root with every option that
 // can make git run a program the repository configures turned off.
 func readOnlyGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	return readOnlyGitInput(ctx, root, nil, args...)
+}
+
+// readOnlyGitInput is readOnlyGit with stdin as the command's standard input.
+func readOnlyGitInput(ctx context.Context, root string, stdin io.Reader, args ...string) ([]byte, error) {
 	bin := gitBinary()
 	if bin == "" {
 		return nil, errors.New("git: no git executable on PATH")
@@ -141,6 +146,7 @@ func readOnlyGit(ctx context.Context, root string, args ...string) ([]byte, erro
 	}, args...)
 	cmd := exec.CommandContext(ctx, bin, full...) //nolint:gosec // G204: fixed git subcommands with arguments this package builds
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	cmd.Stdin = stdin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

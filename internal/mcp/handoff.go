@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
@@ -232,12 +234,44 @@ type handoffGit struct {
 	revParse func(ctx context.Context, root, rev string) (string, error)
 	diff     func(ctx context.Context, root, base string) ([]byte, error)
 	status   func(ctx context.Context, root string) ([]acquiregit.StatusEntry, []byte, error)
+	// baseHashes returns, per path rev holds, the content hashes (as the
+	// index computes them) its committed bytes may have on disk.
+	baseHashes func(ctx context.Context, root, rev string, paths []string) (map[string][]string, error)
 }
 
 var realHandoffGit = handoffGit{
-	revParse: acquiregit.RevParse,
-	diff:     acquiregit.WorkingTreeDiff,
-	status:   acquiregit.WorkingTreeStatus,
+	revParse:   acquiregit.RevParse,
+	diff:       acquiregit.WorkingTreeDiff,
+	status:     acquiregit.WorkingTreeStatus,
+	baseHashes: gitBaseHashes,
+}
+
+// gitBaseHashes reads each path at rev and returns its content hash
+// candidates.
+func gitBaseHashes(ctx context.Context, root, rev string, paths []string) (map[string][]string, error) {
+	blobs, err := acquiregit.BlobsAt(ctx, root, rev, paths)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]string, len(blobs))
+	for p, b := range blobs {
+		out[p] = contentHashCandidates(b)
+	}
+	return out, nil
+}
+
+// contentHashCandidates is the content hash of a committed blob as checked
+// out: its bytes as stored and, when it has line ends, with CRLF line ends
+// (core.autocrlf), so a clean Windows checkout still matches.
+func contentHashCandidates(blob []byte) []string {
+	out := []string{fs.HashBytes(blob)}
+	if bytes.IndexByte(blob, '\n') >= 0 {
+		crlf := bytes.ReplaceAll(bytes.ReplaceAll(blob, []byte("\r\n"), []byte("\n")), []byte("\n"), []byte("\r\n"))
+		if h := fs.HashBytes(crlf); h != out[0] {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 func (s *Server) buildHandoff(ctx context.Context, call *sdk.CallToolRequest, args handoffArgs) (*sdk.CallToolResult, *Response, error) {
@@ -417,21 +451,83 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 			"and their callers are not. Run graphlume index to align them.", mappingUnaligned, shortSHA(baseSHA), what))
 		return nil, nil
 	}
+
+	indexed, err := s.deps.Registry.Files(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("read the index's files: %w", err)
+	}
+	// The run is stamped with HEAD, but index, watch and refresh read the
+	// files on disk: an index built over uncommitted edits holds the edited
+	// line numbers. Lines map only when every indexed file the diff touches
+	// holds the base's content.
+	if why := s.indexHoldsBase(ctx, root, baseSHA, files, indexed, g); why != "" {
+		c.LineMapping = mappingUnaligned
+		c.Caveats = append(c.Caveats, fmt.Sprintf("%s: %s, so the index's line numbers are not %s's and cannot be "+
+			"mapped onto indexed definitions. Changed files are listed; changed definitions and their callers are "+
+			"not. Index a tree without those edits to map them.", mappingUnaligned, why, shortSHA(baseSHA)))
+		return nil, nil
+	}
 	c.LineMapping = mappingAligned
-	return s.mapHunks(ctx, runID, files, c)
+	return s.mapHunks(ctx, runID, files, indexed, c)
+}
+
+// indexHoldsBase returns "" when every indexed file the diff changes holds,
+// in the index, the content it has at base; otherwise why not. A check that
+// cannot be made is a reason too: unverified is not aligned.
+func (s *Server) indexHoldsBase(ctx context.Context, root, base string, files []fileDiff, indexed []model.File, g handoffGit) string {
+	hashOf := make(map[string]string, len(indexed))
+	for _, f := range indexed {
+		hashOf[filepath.ToSlash(f.Path)] = f.ContentHash
+	}
+	var check []string
+	for _, f := range files {
+		if f.added() {
+			continue
+		}
+		if _, ok := hashOf[f.OldPath]; ok {
+			check = append(check, f.OldPath)
+		}
+	}
+	if len(check) == 0 {
+		return ""
+	}
+	if g.baseHashes == nil {
+		return "the index's content could not be compared with " + shortSHA(base)
+	}
+	want, err := g.baseHashes(ctx, root, base, check)
+	if err != nil {
+		return fmt.Sprintf("the index's content could not be compared with %s (%v)", shortSHA(base), err)
+	}
+	var differ []string
+	for _, p := range check {
+		match := false
+		for _, h := range want[p] {
+			if h != "" && h == hashOf[p] {
+				match = true
+				break
+			}
+		}
+		if !match {
+			differ = append(differ, p)
+		}
+	}
+	if len(differ) == 0 {
+		return ""
+	}
+	named := strings.Join(differ[:min(len(differ), 3)], ", ")
+	if len(differ) > 3 {
+		named += fmt.Sprintf(" and %d more", len(differ)-3)
+	}
+	return fmt.Sprintf("the index read %s with uncommitted edits, not as committed at %s", named, shortSHA(base))
 }
 
 // mapHunks maps each hunk's OLD side onto the definitions indexed at the old
 // path. A deleted file's definitions are all deleted; a definition whose
 // every line a pure deletion removed is deleted; any other touch modifies.
-func (s *Server) mapHunks(ctx context.Context, runID int64, files []fileDiff, c *HandoffCapsule) ([]model.Symbol, error) {
+func (s *Server) mapHunks(ctx context.Context, runID int64, files []fileDiff, indexed []model.File, c *HandoffCapsule) ([]model.Symbol, error) {
 	syms, err := s.deps.Registry.Symbols(ctx, runID)
 	if err != nil {
 		return nil, fmt.Errorf("read the index's definitions: %w", err)
-	}
-	indexed, err := s.deps.Registry.Files(ctx, runID)
-	if err != nil {
-		return nil, fmt.Errorf("read the index's files: %w", err)
 	}
 	pathOf := make(map[int64]string, len(indexed))
 	for _, f := range indexed {

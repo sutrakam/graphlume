@@ -23,8 +23,9 @@ callers split into compiler-proven (exact) and inferred, the tests to run,
 changes no indexed definition covers, and every changed file.
 
 Lines are mapped onto definitions only when the diff is against the revision
-the index was built at (the default base). Against any other base the capsule
-says line_mapping_unaligned and lists files only. An empty caller or test
+the index was built at (the default base) and the index holds that revision's
+content. Against any other base, or over an index built from uncommitted
+edits, the capsule says line_mapping_unaligned and lists files only. An empty caller or test
 section is unresolved, not absent. The text fits --budget (bytes/4); --json
 carries the complete lists under "handoff".
 

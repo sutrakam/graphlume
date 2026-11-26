@@ -796,9 +796,12 @@ tree's git diff and the index, for the next session or the next agent.
 
 Lines are mapped onto definitions only when the diff's base is the revision the
 index was built at, which is the default. If that revision is gone (a rebase, a
-shallow clone) the diff falls back to `HEAD`; against any base other than the
-built revision, the capsule says `line_mapping_unaligned`, lists files only,
-and marks the definition, caller and test sections unresolved. A section that
+shallow clone) the diff falls back to `HEAD`. The run is stamped with `HEAD`,
+but `index`, `watch` and refresh read the files on disk, so each indexed file
+the diff touches must also hold the base's content in the index. Against any
+base other than the built revision, or over an index built from uncommitted
+edits, the capsule says `line_mapping_unaligned`, lists files only, and marks
+the definition, caller and test sections unresolved. A section that
 found nothing says `none found (unresolved, not absent)` when nothing could be
 looked up; a failed git step or lookup is a caveat, never a silent gap.
 

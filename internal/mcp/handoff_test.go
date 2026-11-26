@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
@@ -149,6 +150,17 @@ func fakeGit(refs map[string]string, diff string, diffedAgainst *string) handoff
 		status: func(context.Context, string) ([]acquiregit.StatusEntry, []byte, error) {
 			return []acquiregit.StatusEntry{{X: '?', Y: '?', Path: "scratch.go"}}, nil, nil
 		},
+		// The base holds what seedChain indexed.
+		baseHashes: func(_ context.Context, _, _ string, paths []string) (map[string][]string, error) {
+			seeded := map[string]string{"svc/flow.go": "c1", "svc/store.go": "c2"}
+			out := map[string][]string{}
+			for _, p := range paths {
+				if h, ok := seeded[p]; ok {
+					out[p] = []string{h}
+				}
+			}
+			return out, nil
+		},
 	}
 }
 
@@ -269,6 +281,50 @@ rename to svc/flow2.go
 	}
 	if len(c.ChangedFiles) != 1 || c.ChangedFiles[0] != "renamed svc/flow.go -> svc/flow2.go" {
 		t.Fatalf("changed files = %v", c.ChangedFiles)
+	}
+}
+
+// TestHandoffIndexOfOtherContentIsNotAligned: the index was built at the
+// base revision's commit, but from a working tree whose files differed from
+// it (index, watch and refresh read the disk and stamp HEAD). Its line
+// numbers are not the base's, so nothing may be mapped, and a failed check is
+// not taken as a match.
+func TestHandoffIndexOfOtherContentIsNotAligned(t *testing.T) {
+	srv := newHandoffServer(t)
+	refs := map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}
+
+	g := fakeGit(refs, editMiddle, nil)
+	g.baseHashes = func(context.Context, string, string, []string) (map[string][]string, error) {
+		return map[string][]string{"svc/flow.go": {"not-c1"}}, nil
+	}
+	c, text := runHandoff(t, srv, handoffArgs{}, g)
+	if c.LineMapping != mappingUnaligned || len(c.ChangedSymbols) != 0 {
+		t.Fatalf("index of other content mapped lines: mapping %q, changed %+v", c.LineMapping, c.ChangedSymbols)
+	}
+	if !strings.Contains(text, "svc/flow.go") || !strings.Contains(text, "uncommitted") {
+		t.Fatalf("the text must name the file and why:\n%s", text)
+	}
+	if !strings.Contains(strings.Join(c.Unresolved, ","), "changed_symbols") {
+		t.Fatalf("changed definitions must be unresolved: %v", c.Unresolved)
+	}
+
+	g.baseHashes = func(context.Context, string, string, []string) (map[string][]string, error) {
+		return nil, errors.New("cat-file boom")
+	}
+	c, text = runHandoff(t, srv, handoffArgs{}, g)
+	if c.LineMapping != mappingUnaligned || len(c.ChangedSymbols) != 0 || !strings.Contains(text, "cat-file boom") {
+		t.Fatalf("an unverifiable index was mapped: mapping %q, changed %+v\n%s", c.LineMapping, c.ChangedSymbols, text)
+	}
+}
+
+func TestHandoffContentHashCandidates(t *testing.T) {
+	lf := []byte("a\nb\n")
+	got := contentHashCandidates(lf)
+	if len(got) != 2 || got[0] != fs.HashBytes(lf) || got[1] != fs.HashBytes([]byte("a\r\nb\r\n")) {
+		t.Fatalf("candidates for an LF blob = %v", got)
+	}
+	if got := contentHashCandidates([]byte("no newline")); len(got) != 1 {
+		t.Fatalf("a blob with no newline has one form: %v", got)
 	}
 }
 

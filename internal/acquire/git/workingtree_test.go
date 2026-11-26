@@ -83,6 +83,34 @@ func TestWorkingTreeStatusOnARealRepository(t *testing.T) {
 	if _, err := RevParse(context.Background(), dir, "no-such-ref"); err == nil {
 		t.Fatal("RevParse resolved a revision that does not exist")
 	}
+
+	// BlobsAt reads committed bytes, not the working tree's, and leaves out
+	// what the revision does not hold.
+	blobs, err := BlobsAt(context.Background(), dir, "HEAD", []string{"alpha.go", "gamma.go", "beta.go", "a\nb"})
+	if err != nil {
+		t.Fatalf("BlobsAt: %v", err)
+	}
+	want := map[string][]byte{"alpha.go": []byte("package a\n"), "beta.go": []byte("package a\n")}
+	if !reflect.DeepEqual(blobs, want) {
+		t.Fatalf("BlobsAt = %q, want %q", blobs, want)
+	}
+	if _, err := BlobsAt(context.Background(), dir, "--output=/tmp/x", []string{"alpha.go"}); err == nil {
+		t.Fatal("a revision that is an option was passed to git")
+	}
+}
+
+func TestParseCatFileBatch(t *testing.T) {
+	raw := []byte("aaa blob 3\nx\ny\nHEAD:gone missing\nbbb blob 0\n\n")
+	got, err := parseCatFileBatch(raw, []string{"one", "gone", "empty"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string][]byte{"one": []byte("x\ny"), "empty": {}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("parseCatFileBatch = %q, want %q", got, want)
+	}
+	if _, err := parseCatFileBatch([]byte("aaa blob 99\nshort\n"), []string{"p"}); err == nil {
+		t.Fatal("a record shorter than its size was accepted")
+	}
 }
 
 func FuzzParsePorcelainZ(f *testing.F) {
