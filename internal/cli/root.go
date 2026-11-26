@@ -258,6 +258,12 @@ func (g *Global) setup(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
+	// Settings the config read and deliberately ignored (a repository's
+	// semantic: key) are said out loud, even under --quiet: a setting that
+	// silently does nothing is how a user ends up debugging it.
+	for _, w := range cfg.Warnings {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "graphlume: warning: "+w)
+	}
 	if cfg.ProjectName == "" {
 		cfg.ProjectName = filepath.Base(abs)
 	}

@@ -168,6 +168,12 @@ type RepoConfig struct {
 
 	Capabilities []string `yaml:"capabilities"`
 
+	// Semantic is captured and ignored, with a warning (see applyRepo). It
+	// is accepted rather than refused by KnownFields because a repository
+	// may reasonably document the setting for its contributors; it still
+	// changes nothing.
+	Semantic yaml.Node `yaml:"semantic"`
+
 	Context struct {
 		MaxFiles      int `yaml:"max_files"`
 		MaxSymbols    int `yaml:"max_symbols"`
@@ -346,6 +352,10 @@ type UserConfig struct {
 
 	// PromptGrounding configures opt-in automatic prompt grounding.
 	PromptGrounding PromptGroundingUserConfig `yaml:"prompt_grounding,omitempty"`
+
+	// Semantic is the consent to download and use the semantic search
+	// model. USER CONFIG ONLY; see SemanticConsent.
+	Semantic SemanticConsent `yaml:"semantic,omitempty"`
 }
 
 // PromptGroundingMode selects when automatic prompt grounding applies.
@@ -546,6 +556,15 @@ type Config struct {
 
 	// PromptGrounding controls opt-in automatic prompt grounding.
 	PromptGrounding PromptGroundingConfig
+
+	// Semantic is the user config's semantic: block. Nothing in the
+	// repository config can change it.
+	Semantic SemanticConsent
+
+	// Warnings are settings that were read and deliberately ignored, one
+	// line each, for the CLI to print. Never an error: ignoring them is the
+	// safe behaviour.
+	Warnings []string
 }
 
 // DefaultMaxFileBytes is the size limit when a repository sets none: 2 MiB.
@@ -602,6 +621,8 @@ func Defaults() Config {
 			TimeoutMS:   200,
 			IncludeDiff: true,
 		},
+		// Semantic search is off until the user consents to its model.
+		Semantic: SemanticConsent{MaxSymbols: DefaultSemanticMaxSymbols},
 	}
 }
 
@@ -906,6 +927,10 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if uc.PromptGrounding.IncludeDiff != nil {
 		cfg.PromptGrounding.IncludeDiff = *uc.PromptGrounding.IncludeDiff
 	}
+	cfg.Semantic = uc.Semantic
+	if cfg.Semantic.MaxSymbols == 0 {
+		cfg.Semantic.MaxSymbols = DefaultSemanticMaxSymbols
+	}
 }
 
 // applyRepo merges untrusted repository settings.
@@ -962,6 +987,12 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	}
 	cfg.Policy = rc.Policy
 	cfg.RepoEstate = strings.TrimSpace(rc.Estate)
+	// semantic: is read only so it can be refused out loud. Turning semantic
+	// search on downloads a model, which a cloned repository must never be
+	// able to cause; turning it off is the user's call too.
+	if rc.Semantic.Kind != 0 {
+		cfg.Warnings = append(cfg.Warnings, semanticRepoWarning(RepoConfigName))
+	}
 	// Nothing here touches redaction either, and now it cannot: the repo struct
 	// has no security block, so `security: {redact_secrets: false}` is rejected
 	// by the decoder rather than accepted and ignored.
@@ -978,6 +1009,9 @@ func (c Config) Validate() error {
 	}
 	if err := c.validatePolicy(); err != nil {
 		return err
+	}
+	if c.Semantic.MaxSymbols < 0 {
+		return fmt.Errorf("semantic.max_symbols is %d; it must be positive (omit it for %d)", c.Semantic.MaxSymbols, DefaultSemanticMaxSymbols)
 	}
 	if c.RepoEstate != "" {
 		if msg := policy.EstatePathProblem(c.RepoEstate); msg != "" {
