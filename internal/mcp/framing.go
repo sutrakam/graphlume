@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/satyendrakumarsingh/graphlume/internal/verify"
 )
 
 // appendOnce adds a note unless it is already present, so a redaction caveat
@@ -174,6 +175,11 @@ type Response struct {
 	// "ambiguous_name": the name matched several definitions, nothing was
 	// analysed, and Items lists the candidates. Empty on an ordinary answer.
 	Outcome string `json:"outcome,omitempty"`
+
+	// Precheck is precheck's verdict, present only on that tool's response.
+	// Its passed is null when nothing could check the language, which Items
+	// (an empty list either way) cannot say.
+	Precheck *verify.PrecheckResult `json:"precheck,omitempty"`
 }
 
 // Page is the position of a list answer within the full result.

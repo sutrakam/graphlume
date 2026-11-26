@@ -583,8 +583,11 @@ func toolDescriptions() map[string]string {
 		"skeleton": "Adaptive signature-only body pruning: strip implementation bodies from files to " +
 			"achieve 70-90% token reduction while preserving types, signatures, and docstrings.",
 
-		"verify_symbols": "Perform pre-write compiler and LSP diagnostics verification on in-memory shadow overlays " +
-			"without modifying files on disk, falling back gracefully to static AST validation if the language server times out or fails.",
+		"precheck": "Check proposed file content in memory before writing it, without touching the disk. " +
+			"For Go it is a syntax check only (go/parser, verifier go_syntax): undefined names, types and " +
+			"imports are NOT checked, so a pass means the file parses, not that it compiles. Every other " +
+			"language comes back unverified (passed null, reason unverified_language), which is not a pass. " +
+			"Run the project's own compiler or tests for anything more.",
 
 		"scope": "Pre-coding scoping brief: combines entity extraction, risk tier, implicit conventions, " +
 			"negative context denylist, and recommended verification tests.",

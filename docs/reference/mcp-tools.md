@@ -31,7 +31,7 @@ mcp:
 | `compact` | 1: `graphlume` (front-door interface saving ~25 KB of prompt context; actions: context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots` |
-| `full` | 49: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint_check`, `skeleton`, `verify_symbols`, `scope`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 48 without an estate |
+| `full` | 49: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint_check`, `skeleton`, `precheck`, `scope`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 48 without an estate |
 
 The counts are what `graphlume tool list --profile <name>` prints with an estate configured. `estate` is listed only when the server has an estate: `graphlume serve --estate <file>`, `estate:` in user config, or `estate:` in `.graphlume.yml` (see [`estate`](#estate)).
 
@@ -85,7 +85,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `handoff` | full | `base`, `budget`, `goal` | Generate a deterministic, token-budgeted session handoff capsule from git diff and the index. |
 | `taint_check` | full | `max_call_depth`, `max_visited_states` | Run bounded inter-procedural security taint analysis over the symbol call graph. |
 | `skeleton` | full | `path` (required) | Adaptive signature-only body pruning to achieve 70-90% token reduction. |
-| `verify_symbols` | full | `file_path` (required), `proposed_content` (required) | Pre-write compiler and LSP diagnostics verification on in-memory shadow overlays. |
+| `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
 | `scope` | full | `task` (required) | Pre-coding scoping brief combining entity extraction, risk tier, conventions, and tests. |
 | `estate` | full | `action` (required), `depth`, `limit`, `min_confidence`, `offset`, `path`, `symbol` | Ask across the repositories of a multi-repository estate: HTTP route links, shared tables and Go module links between members, and callers and impact of `member:symbol` across them. |
 
@@ -790,14 +790,29 @@ Adaptive signature-only body pruning to achieve 70-90% token reduction.
 |---|---|---|---|
 | `path` | string | yes | File to skeletonize, relative to the repository root. A path outside the repository (absolute, `..`, a drive or UNC path, or a symlink that leads out), an environment, key or credential file, and a file over `index.max_file_bytes` are refused. |
 
-### `verify_symbols`
+### `precheck`
 
-Pre-write compiler and LSP diagnostics verification on in-memory shadow overlays.
+Check the content an agent is about to write, in memory, before it reaches the
+disk. Nothing is written.
+
+What it checks is what it says, and no more:
+
+- **Go:** a syntax check with `go/parser` (`verifier: go_syntax`). Undefined
+  names, types and imports are not checked, so a pass means the file parses,
+  not that it compiles.
+- **Every other language:** `verifier: none`, `passed: null`, `reason:
+  unverified_language`. Nothing here reads that language, and that is never
+  reported as a pass.
+
+The structured result carries the verdict under `precheck` (`verifier`,
+`passed`, `reason`, `scope`, `latency_ms`, `diagnostics`); each diagnostic is
+also an item with its line. The path is held to the repository and the content
+to `index.max_file_bytes`, as a read would be.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `file_path` | string | yes | File path being modified |
-| `proposed_content` | string | yes | Proposed replacement or new file content |
+| `file_path` | string | yes | File being modified, relative to the repository root; its extension chooses the checker |
+| `proposed_content` | string | yes | The complete proposed file content |
 
 ### `scope`
 

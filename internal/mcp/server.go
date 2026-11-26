@@ -21,6 +21,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/verify"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -172,6 +173,10 @@ type Server struct {
 	// a running server.
 	headRepo *acquiregit.Repo
 
+	// prechecker serves precheck. One for the server's lifetime, shared with
+	// scoped views, so its breaker sees every call rather than one each.
+	prechecker *verify.PreWriteChecker
+
 	// diffs remembers recent range analyses for changes; see diffCache.
 	diffs diffCache
 	// packs remembers recent context packs; see packCache.
@@ -248,30 +253,33 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	// and caches. They are safe for concurrent use and keyed by run, so three
 	// scopes over one index cost one symbol table in memory and not three.
 	var (
-		headRepo  *acquiregit.Repo
-		assembler *devctx.Assembler
-		capDeps   capability.Deps
+		headRepo   *acquiregit.Repo
+		assembler  *devctx.Assembler
+		capDeps    capability.Deps
+		prechecker *verify.PreWriteChecker
 	)
 	if share != nil {
-		headRepo, assembler, capDeps = share.headRepo, share.assembler, share.capDeps
+		headRepo, assembler, capDeps, prechecker = share.headRepo, share.assembler, share.capDeps, share.prechecker
 	} else {
 		headRepo, _ = acquiregit.Open(deps.Config.RepoRoot)
 		assembler = devctx.NewAssembler()
 		capDeps = capability.NewDeps(deps.Registry, deps.Graph)
+		prechecker = verify.NewPreWriteChecker()
 	}
 
 	allowed := toolFilter(deps.Config.MCPProfile, deps.AllowTools)
 	s := &Server{
-		sdk:       sdk.NewServer(impl, &sdk.ServerOptions{Instructions: instructionsFor(allowed)}),
-		deps:      deps,
-		limits:    limits,
-		assembler: assembler,
-		ledgers:   newLedgerBook(),
-		capDeps:   capDeps,
-		runMeta:   make(map[int64]runMeta),
-		headRepo:  headRepo,
-		usage:     newUsageBook(),
-		now:       time.Now,
+		sdk:        sdk.NewServer(impl, &sdk.ServerOptions{Instructions: instructionsFor(allowed)}),
+		deps:       deps,
+		limits:     limits,
+		assembler:  assembler,
+		ledgers:    newLedgerBook(),
+		capDeps:    capDeps,
+		runMeta:    make(map[int64]runMeta),
+		headRepo:   headRepo,
+		prechecker: prechecker,
+		usage:      newUsageBook(),
+		now:        time.Now,
 	}
 
 	if err := s.registerTools(); err != nil {
@@ -282,7 +290,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerHandoff(allowed)
 	s.registerTaintCheck(allowed)
 	s.registerSkeleton(allowed)
-	s.registerVerifySymbols(allowed)
+	s.registerPrecheck(allowed)
 	s.registerTaskScope(allowed)
 	s.registerCapabilities(allowed)
 	s.registerStructure(allowed)
@@ -399,7 +407,7 @@ func fullOnlyTools() []string {
 		"handoff",
 		"taint_check",
 		"skeleton",
-		"verify_symbols",
+		"precheck",
 		"scope",
 	}
 }

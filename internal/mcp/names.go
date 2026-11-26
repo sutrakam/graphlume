@@ -60,7 +60,7 @@ var validToolNames = map[string]bool{
 	"handoff":         true,
 	"taint_check":     true,
 	"skeleton":        true,
-	"verify_symbols":  true,
+	"precheck":        true,
 	"scope":           true,
 }
 

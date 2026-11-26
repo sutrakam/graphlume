@@ -37,11 +37,11 @@ func TestPathTakingToolsStayInsideTheRepository(t *testing.T) {
 	}
 	for _, p := range escapes {
 		for tool, args := range map[string]map[string]any{
-			"outline":        {"path": p},
-			"skeleton":       {"path": p},
-			"verify_symbols": {"file_path": p, "proposed_content": "package p\n"},
+			"outline":  {"path": p},
+			"skeleton": {"path": p},
+			"precheck": {"file_path": p, "proposed_content": "package p\n"},
 		} {
-			if tool == "verify_symbols" && p == "pkg/notes.go" {
+			if tool == "precheck" && p == "pkg/notes.go" {
 				continue // nothing is read; a link inside the root is a name like any other
 			}
 			res := callTool(t, fs.sess, tool, args)
@@ -63,8 +63,8 @@ func TestPathTakingToolsCapContent(t *testing.T) {
 	fs := newFullServer(t, seedChain, withRepoRoot(root), func(d *Deps) { d.Config.MaxFileBytes = 1024 })
 	huge := "package p\n" + strings.Repeat("// x\n", 1000)
 	for tool, args := range map[string]map[string]any{
-		"verify_symbols": {"file_path": "pkg/ok.go", "proposed_content": huge},
-		"patch":          {"path": "pkg/ok.go", "content": huge},
+		"precheck": {"file_path": "pkg/ok.go", "proposed_content": huge},
+		"patch":    {"path": "pkg/ok.go", "content": huge},
 	} {
 		res := callTool(t, fs.sess, tool, args)
 		if !res.IsError || !strings.Contains(resultText(res), "limit") {

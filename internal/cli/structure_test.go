@@ -915,22 +915,25 @@ func TestEveryAgentToolHasACommand(t *testing.T) {
 		// `graphlume tool call structure`, and `tool` is a command.
 		"structure": "tool",
 		// The report tools run the command of the same name.
-		"policy":         "policy",
-		"arch":           "arch",
-		"adr":            "arch",
-		"deps":           "deps",
-		"licenses":       "licenses",
-		"vulns":          "vulns",
-		"sbom":           "sbom",
-		"tour":           "tour",
-		"lessons":        "lesson",
-		"events":         "events",
-		"prompt":         "prompt",
-		"handoff":        "handoff",
-		"taint_check":    "policy",
-		"skeleton":       "outline",
-		"verify_symbols": "verify",
-		"scope":          "scope",
+		"policy":      "policy",
+		"arch":        "arch",
+		"adr":         "arch",
+		"deps":        "deps",
+		"licenses":    "licenses",
+		"vulns":       "vulns",
+		"sbom":        "sbom",
+		"tour":        "tour",
+		"lessons":     "lesson",
+		"events":      "events",
+		"prompt":      "prompt",
+		"handoff":     "handoff",
+		"taint_check": "policy",
+		"skeleton":    "outline",
+		// precheck has no command of its own: `graphlume verify` checks a
+		// change against its contract, which is a different question. It is
+		// reached as `graphlume tool call precheck`.
+		"precheck": "tool",
+		"scope":    "scope",
 	}
 	root := NewRoot()
 	commands := map[string]bool{}

@@ -148,7 +148,7 @@ func callsForEveryTool(target, path string) map[string]map[string]any {
 		"handoff":         {},
 		"taint_check":     {},
 		"skeleton":        {"path": path},
-		"verify_symbols":  {"file_path": path, "proposed_content": "package p\nfunc F() {}\n"},
+		"precheck":        {"file_path": path, "proposed_content": "package p\nfunc F() {}\n"},
 		"scope":           {"task": "fix " + target},
 	}
 }
