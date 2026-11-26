@@ -387,6 +387,10 @@ type PromptGroundingConfig struct {
 	// is not. It outranks every other source, a command-line flag included:
 	// precedence is environment, then flag, then user config, then default.
 	EnvOverride *bool
+	// EnvError is why GRAPHLUME_PROMPT_GROUNDING could not be read, "" when
+	// it could. Load does not fail on it: only grounding refuses, so a typo
+	// in this opt-in switch cannot stop status, index or serve.
+	EnvError string
 }
 
 // The bounds of prompt_grounding.timeout_ms and `prompt --timeout-ms`.
@@ -649,11 +653,11 @@ func Load(repoRoot string) (Config, error) {
 	// The environment is read whether or not a user config file exists: a
 	// person with no config at all must still be able to switch grounding
 	// on or off for a shell or a hook.
-	envGround, err := promptGroundingFromEnv()
-	if err != nil {
-		return cfg, err
+	if envGround, err := promptGroundingFromEnv(); err != nil {
+		cfg.PromptGrounding.EnvError = err.Error()
+	} else {
+		applyPromptGroundingEnv(&cfg.PromptGrounding, envGround)
 	}
-	applyPromptGroundingEnv(&cfg.PromptGrounding, envGround)
 
 	repoConfigFile := filepath.Join(repoRoot, RepoConfigName)
 

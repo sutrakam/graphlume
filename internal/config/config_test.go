@@ -277,9 +277,19 @@ func TestPromptGroundingIsOffUntilTurnedOn(t *testing.T) {
 		t.Fatalf("Resolve(--no-ground) = %v, %s; want the environment to win", on, src)
 	}
 
+	// A typo is refused where grounding is used, not by Load: it must not
+	// stop status, index or serve, which never ground a prompt.
 	t.Setenv(PromptGroundingEnv, "maybe")
-	if _, err := Load(repo); err == nil || !strings.Contains(err.Error(), PromptGroundingEnv) {
-		t.Fatalf("%s=maybe: err = %v, want a refusal naming the variable", PromptGroundingEnv, err)
+	cfg, err = Load(repo)
+	if err != nil {
+		t.Fatalf("%s=maybe made Load fail: %v", PromptGroundingEnv, err)
+	}
+	pg := cfg.PromptGrounding
+	if !strings.Contains(pg.EnvError, PromptGroundingEnv) || !strings.Contains(pg.EnvError, "maybe") {
+		t.Fatalf("EnvError = %q, want a refusal naming the variable and its value", pg.EnvError)
+	}
+	if pg.Enabled || pg.EnvOverride != nil {
+		t.Fatalf("an unreadable %s changed grounding: %+v", PromptGroundingEnv, pg)
 	}
 }
 

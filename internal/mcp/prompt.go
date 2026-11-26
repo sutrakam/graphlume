@@ -6,6 +6,7 @@ import (
 	"time"
 
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -37,6 +38,12 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 	}
 
 	pg := s.deps.Config.PromptGrounding
+	if pg.EnvError != "" {
+		return failWith("invalid_argument",
+			"The server's environment sets "+config.PromptGroundingEnv+" to something that is not a yes or a no. "+
+				"Set it to 1 or 0, or unset it, and restart the server; calling again unchanged will fail identically.",
+			"prompt grounding is refused: %s", pg.EnvError)
+	}
 	mode := devctx.PromptMode(pg.Mode)
 	if args.Mode != "" {
 		mode = devctx.PromptMode(strings.ToLower(strings.TrimSpace(args.Mode)))

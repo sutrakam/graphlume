@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
@@ -91,13 +92,24 @@ func TestGroundingEnvBeatsFlagAndConfig(t *testing.T) {
 	}
 }
 
-// A value that is neither a yes nor a no is refused, not ignored.
+// A value that is neither a yes nor a no is refused, not ignored, by the
+// command that grounds. Every other command still runs: a typo in this
+// opt-in switch made status, index and serve fail too.
 func TestGroundingEnvRejectsAnUnknownValue(t *testing.T) {
 	writeUserGrounding(t, nil)
 	t.Setenv("GRAPHLUME_PROMPT_GROUNDING", "sometimes")
-	out, err := run(t, t.TempDir(), "--json", "prompt", "fix it")
+	root := t.TempDir()
+	out, err := run(t, root, "--json", "prompt", "fix it")
 	if err == nil {
 		t.Fatalf("GRAPHLUME_PROMPT_GROUNDING=sometimes was accepted:\n%s", out)
+	}
+	if !strings.Contains(out+err.Error(), "GRAPHLUME_PROMPT_GROUNDING") {
+		t.Fatalf("the refusal does not name the variable: %v\n%s", err, out)
+	}
+	for _, args := range [][]string{{"init"}, {"status"}, {"index"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v failed over a grounding typo: %v\n%s", args, err, out)
+		}
 	}
 }
 

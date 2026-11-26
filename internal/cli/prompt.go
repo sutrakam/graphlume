@@ -70,6 +70,9 @@ so the prompt is still sent, without added context.`,
 			ctx := cmd.Context()
 
 			cfg := g.cfg.PromptGrounding
+			if cfg.EnvError != "" {
+				return fmt.Errorf("%w: %s", errInvalidArgument, cfg.EnvError)
+			}
 			if ground && noGround {
 				return fmt.Errorf("%w: --ground and --no-ground contradict each other", errInvalidArgument)
 			}
