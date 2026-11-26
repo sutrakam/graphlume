@@ -193,20 +193,28 @@ func (s *Server) scopeTests(ctx context.Context, runID int64, targets []devctx.I
 			out = append(out, scopeTest{hit: h, of: it.Name})
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i].hit, out[j].hit
-		if a.Confidence.Rank() != b.Confidence.Rank() {
-			return a.Confidence.Rank() > b.Confidence.Rank()
-		}
-		// A shorter proven call path is stronger evidence; zero is no path.
-		return depthKey(a.Depth) < depthKey(b.Depth)
-	})
+	rankTests(out)
 	if len(out) > scopeMaxTests {
 		out = out[:scopeMaxTests]
 	}
 	return out, failures
 }
 
+// rankTests orders tests found for several targets strongest evidence
+// first, as the tests capability orders one target's: the stronger signal's
+// confidence, then the shorter proven call path. Stable, so ties keep the
+// order the targets were asked in.
+func rankTests(ts []scopeTest) {
+	sort.SliceStable(ts, func(i, j int) bool {
+		a, b := ts[i].hit, ts[j].hit
+		if a.Confidence.Rank() != b.Confidence.Rank() {
+			return a.Confidence.Rank() > b.Confidence.Rank()
+		}
+		return depthKey(a.Depth) < depthKey(b.Depth)
+	})
+}
+
+// depthKey orders call depths with zero, no call path, last.
 func depthKey(d int) int {
 	if d <= 0 {
 		return int(^uint(0) >> 1)

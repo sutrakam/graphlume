@@ -539,6 +539,7 @@ func (s *Server) handoffCallersAndTests(ctx context.Context, runID int64, change
 	var failures []string
 	seenCaller := map[string]bool{}
 	seenTest := map[string]bool{}
+	var found []scopeTest
 	for _, sym := range changed {
 		tgt := capability.Target{Query: sym.FQN, SymbolID: sym.ID, Name: sym.Name, FQN: sym.FQN,
 			Kind: string(sym.Kind), Exported: sym.Exported, Confidence: sym.Confidence, Source: sym.Source}
@@ -573,12 +574,17 @@ func (s *Server) handoffCallersAndTests(ctx context.Context, runID int64, change
 			continue
 		}
 		for _, t := range tr.Tests {
-			p := filepath.ToSlash(t.FilePath)
-			if p != "" && !seenTest[p] {
+			if p := filepath.ToSlash(t.FilePath); p != "" && !seenTest[p] {
 				seenTest[p] = true
-				c.RecommendedTests = append(c.RecommendedTests, p)
+				found = append(found, scopeTest{hit: t, of: sym.Name})
 			}
 		}
+	}
+	// Strongest evidence first across every changed definition, not in the
+	// order the definitions were changed.
+	rankTests(found)
+	for _, t := range found {
+		c.RecommendedTests = append(c.RecommendedTests, filepath.ToSlash(t.hit.FilePath))
 	}
 	for i, f := range failures {
 		if i == 3 {

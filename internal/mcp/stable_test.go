@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/tests"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/slice"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -205,5 +206,32 @@ func TestStableCacheEvictsTheOldest(t *testing.T) {
 	get("run0") // oldest: evicted, so rebuilt
 	if builds != before+1 {
 		t.Fatal("the oldest entry was not evicted")
+	}
+}
+
+// Tests found for several definitions are ordered strongest evidence first:
+// a proven, direct call outranks a file-name match whichever definition it
+// was found for; ties keep the order the definitions were asked in.
+func TestRankTestsOrdersByEvidence(t *testing.T) {
+	hit := func(path string, conf model.Confidence, depth int) scopeTest {
+		var h tests.TestHit
+		h.FilePath, h.Confidence, h.Depth = path, conf, depth
+		return scopeTest{hit: h}
+	}
+	ts := []scopeTest{
+		hit("a_name_match_test.go", model.ConfidenceLow, 0),
+		hit("b_deep_test.go", model.ConfidenceHigh, 3),
+		hit("c_direct_test.go", model.ConfidenceHigh, 1),
+		hit("d_unpathed_test.go", model.ConfidenceHigh, 0),
+		hit("e_exact_test.go", model.ConfidenceExact, 2),
+	}
+	rankTests(ts)
+	var got []string
+	for _, x := range ts {
+		got = append(got, x.hit.FilePath)
+	}
+	want := []string{"e_exact_test.go", "c_direct_test.go", "b_deep_test.go", "d_unpathed_test.go", "a_name_match_test.go"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
