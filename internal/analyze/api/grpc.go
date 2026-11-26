@@ -72,6 +72,25 @@ var (
 	grpcCall = regexp.MustCompile(`([A-Za-z_][\w.]*)\s*\.\s*(\w+)\s*\(`)
 )
 
+// notGRPCClient are the service names a stub pattern reads off client types
+// that are not gRPC stubs, even in a file that uses gRPC too.
+var notGRPCClient = map[string]bool{
+	"Http": true, "HTTP": true, "Web": true, "Tcp": true, "Udp": true, "Smtp": true,
+	"Rest": true, "Redis": true, "Mongo": true, "S3": true, "Storage": true, "Grpc": true,
+	"Sql": true, "Ftp": true, "Ldap": true, "Kafka": true, "Pubsub": true, "PubSub": true,
+}
+
+// mentionsGRPC reports whether a file names gRPC at all: an import of the
+// grpc package or a generated *_grpc module, a GrpcChannel, a Grpc.* namespace.
+func mentionsGRPC(lines []string) bool {
+	for _, l := range lines {
+		if strings.Contains(strings.ToLower(l), "grpc") {
+			return true
+		}
+	}
+	return false
+}
+
 // extractGRPCCalls reads stub calls in one file: the stubs it creates, then
 // each call of a method on one of them.
 func extractGRPCCalls(lang string, lines []string) []Call {
@@ -88,9 +107,21 @@ func extractGRPCCalls(lang string, lines []string) []Call {
 	default:
 		return nil
 	}
+	// The stub patterns are generic (`new XClient(`, `NewXClient(`,
+	// `XStub(`): every C# `new HttpClient()` read as a gRPC stub, and each
+	// call on it as an RPC. A generated stub is only taken where gRPC is
+	// named in the file (its package, a channel, a *_grpc module), or, in
+	// C#, in the generated spelling Service.ServiceClient.
+	grpcFile := mentionsGRPC(lines)
 	stubs := map[string]string{} // receiver's last identifier -> service
 	for _, line := range lines {
 		for _, m := range stubRe.FindAllStringSubmatch(line, -1) {
+			if notGRPCClient[m[2]] {
+				continue
+			}
+			if !grpcFile && !(lang == "csharp" && strings.Contains(m[0], m[2]+"."+m[2]+"Client")) {
+				continue
+			}
 			stubs[lastIdent(m[1])] = m[2]
 		}
 	}

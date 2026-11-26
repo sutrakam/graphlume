@@ -118,6 +118,8 @@ var (
 		{re: regexp.MustCompile(`\b(?:ureq|Request)\s*::\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientRustHTTP, verbs: plainVerbs},
 		// reqwest::get(url) / client.post(url)
 		{re: regexp.MustCompile(`(?P<recv>reqwest|[A-Za-z_][\w.]*)\s*(?:::|\.)\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientRustHTTP, verbs: plainVerbs},
+		// reqwest::Client::new().post(url), the client built and used at once.
+		{re: regexp.MustCompile(`\bClient\s*::\s*new\s*\(\s*\)\s*\.\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientRustHTTP, verbs: plainVerbs},
 	}
 )
 
@@ -170,6 +172,16 @@ var httpReceiverWords = []string{"http", "client", "requests", "session", "rest"
 // substring test would misfire ("forgot"): matched exactly.
 var shortClients = map[string]bool{"got": true, "ky": true, "superagent": true, "needle": true, "undici": true, "https": true}
 
+// boundName is the variable a receiver names: its last segment, without a
+// PHP sigil (`$this->c` is c, `self.s` is s).
+func boundName(recv string) string {
+	r := recv
+	if i := strings.LastIndexAny(r, ".:>"); i >= 0 {
+		r = r[i+1:]
+	}
+	return strings.TrimLeft(r, "$")
+}
+
 func httpReceiver(recv string) bool {
 	r := strings.ToLower(recv)
 	// Laravel's facade, whatever is chained on it: Http::withToken($t)->post.
@@ -191,11 +203,53 @@ func httpReceiver(recv string) bool {
 	return false
 }
 
+// clientBindings find variables bound to an HTTP client instance, so a call
+// on one counts whatever the variable is named: `s = requests.Session()`,
+// `async with aiohttp.ClientSession() as s`, `let c = reqwest::Client::new()`,
+// `$g = new \GuzzleHttp\Client()`. Recognising the receiver by its name
+// alone missed every client held in a short variable.
+var clientBindings = map[string][]*regexp.Regexp{
+	"python": {
+		regexp.MustCompile(`\b(\w+)\s*=\s*(?:requests\.Session|requests\.session|httpx\.(?:Async)?Client|aiohttp\.ClientSession|ClientSession|AsyncClient)\s*\(`),
+		regexp.MustCompile(`\bwith\s+(?:requests\.Session|httpx\.(?:Async)?Client|aiohttp\.ClientSession|ClientSession|AsyncClient)\s*\([^)]*\)\s+as\s+(\w+)`),
+	},
+	"rust": {
+		regexp.MustCompile(`\blet\s+(?:mut\s+)?(\w+)\s*(?::\s*[\w:]+\s*)?=\s*reqwest::(?:blocking::)?Client(?:Builder)?::(?:new|builder)\b`),
+	},
+	"php": {
+		regexp.MustCompile(`(\$\w+)\s*=\s*new\s+\\?(?:GuzzleHttp\\)?Client\s*\(`),
+	},
+	"java": {
+		regexp.MustCompile(`\b(\w+)\s*=\s*(?:new\s+RestTemplate\s*\(|WebClient\s*\.\s*(?:create|builder)\s*\(|HttpClient\s*\(|new\s+OkHttpClient\s*\()`),
+	},
+	"ruby": {
+		regexp.MustCompile(`\b(\w+)\s*=\s*(?:Faraday\.new|Net::HTTP\.new|HTTPClient\.new)\b`),
+	},
+}
+
+// boundClients returns the variables of the file bound to an HTTP client.
+func boundClients(lang string, lines []string) map[string]bool {
+	res := clientBindings[lang]
+	if len(res) == 0 {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, l := range lines {
+		for _, re := range res {
+			for _, m := range re.FindAllStringSubmatch(l, -1) {
+				out[strings.TrimLeft(m[1], "$")] = true
+			}
+		}
+	}
+	return out
+}
+
 func extractRuleClients(lang string, lines []string) []Call {
 	rules := rulesFor(lang)
 	if len(rules) == 0 {
 		return nil
 	}
+	bound := boundClients(lang, lines)
 	var out []Call
 	seen := map[int]bool{} // one call per line: the first rule that matches wins
 	for i, line := range lines {
@@ -222,7 +276,7 @@ func extractRuleClients(lang string, lines []string) []Call {
 						verbName = line[m[2*gi]:m[2*gi+1]]
 					}
 				}
-				if r.re.SubexpIndex("recv") >= 0 && !httpReceiver(recv) {
+				if r.re.SubexpIndex("recv") >= 0 && !httpReceiver(recv) && !bound[boundName(recv)] {
 					continue
 				}
 				rest := line[m[1]:]
@@ -256,6 +310,11 @@ func extractRuleClients(lang string, lines []string) []Call {
 					continue
 				}
 				path, dynamic, ok := templateURL(args[urlArg])
+				if lang == "php" {
+					if p, pok := concatPath(args[urlArg], true); pok {
+						path, dynamic, ok = p, false, true
+					}
+				}
 				if !ok {
 					continue
 				}
@@ -329,6 +388,114 @@ var (
 	phpVar = regexp.MustCompile(`\$[A-Za-z_]\w*(?:->\w+)*`)
 )
 
+// concatPath reads a URL built by concatenation — "/api/users/" + id,
+// baseUrl + "/api/x/" + id + "/items", `/api/users/${id}`, or PHP's
+// "/api/users/" . $id — into the path a route declares, each operand that is
+// not a literal becoming {p}, the same form an f-string's placeholder takes.
+// A leading operand that is not a literal is the base URL and is dropped.
+// ok is false unless the whole argument is literals and operands joined by
+// the operator and the result is a path.
+func concatPath(arg string, phpDot bool) (string, bool) {
+	ops := splitConcat(strings.TrimSpace(arg), phpDot)
+	if len(ops) == 0 {
+		return "", false
+	}
+	var b strings.Builder
+	literals := 0
+	for i, op := range ops {
+		op = strings.TrimSpace(op)
+		if op == "" {
+			return "", false
+		}
+		if lit, ok := concatLiteral(op); ok {
+			b.WriteString(lit)
+			literals++
+			continue
+		}
+		if i == 0 {
+			continue // the base URL
+		}
+		if !strings.HasSuffix(b.String(), "{p}") {
+			b.WriteString("{p}")
+		}
+	}
+	if literals == 0 {
+		return "", false
+	}
+	body := b.String()
+	if i := strings.Index(body, "://"); i >= 0 {
+		rest := body[i+3:]
+		if j := strings.IndexByte(rest, '/'); j >= 0 {
+			body = rest[j:]
+		} else {
+			body = "/"
+		}
+	}
+	p, _, ok := normalisePath(body)
+	return p, ok
+}
+
+// concatLiteral reads one quoted operand: '...' or "..." whole, or a JS
+// template with each ${...} as {p}.
+func concatLiteral(op string) (string, bool) {
+	if len(op) < 2 {
+		return "", false
+	}
+	q := op[0]
+	if (q != '"' && q != '\'' && q != '`') || op[len(op)-1] != q {
+		return "", false
+	}
+	body := op[1 : len(op)-1]
+	if strings.IndexByte(body, q) >= 0 && !strings.Contains(body, "\\") {
+		return "", false // two literals glued, not one
+	}
+	if q == '`' {
+		body = tmplPlaceholder.ReplaceAllString(body, "{p}")
+	}
+	return body, true
+}
+
+// splitConcat splits s at its top-level concatenation operators: '+', or
+// PHP's '.', outside quotes and brackets. nil when s holds none and is not
+// a lone template literal.
+func splitConcat(s string, phpDot bool) []string {
+	var parts []string
+	depth, start := 0, 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && quote != '`' {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'', '`':
+			quote = c
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case '+', '.':
+			if depth != 0 || (c == '.' && !phpDot) {
+				continue
+			}
+			parts = append(parts, s[start:i])
+			start = i + 1
+		}
+	}
+	parts = append(parts, s[start:])
+	if len(parts) == 1 && !(strings.HasPrefix(s, "`") && strings.Contains(s, "${")) {
+		return nil
+	}
+	return parts
+}
+
 // templateURL reduces a URL argument to the path a route would declare.
 //
 // ok is false when the argument cannot be a URL — `session.get(User, 1)` — so
@@ -354,6 +521,13 @@ func templateURL(arg string) (path string, dynamic, ok bool) {
 			return "", false, false
 		}
 		a = strings.TrimSpace(a[i+1:])
+	}
+	// "/api/users/" + id, baseUrl + "/api/x/" + id: every operand that is
+	// not a literal is a {p}, wherever it sits. Reading only up to the first
+	// literal gave "/api/users/" for the first, which then bound to the list
+	// route GET /api/users at high confidence.
+	if p, ok := concatPath(a, false); ok {
+		return p, false, true
 	}
 	// `BASE_URL + "/api/x"` / `baseUrl + "/api/x/" + id`: the base is a host.
 	if j := strings.IndexByte(a, '+'); j > 0 && !strings.ContainsAny(a[:j], "\"'`") {

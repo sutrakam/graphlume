@@ -183,3 +183,40 @@ $x = file_get_contents("https://users/api/users/1");
 let r = ureq::post("http://users/api/users").send_json(body)?;
 `, "POST /api/users")
 }
+
+// A literal followed by a concatenated value is the path with a parameter,
+// spelled as Python's f-strings are: "/api/users/" + id is /api/users/{p},
+// never the list route /api/users/.
+func TestConcatenatedURLsKeepTheParameter(t *testing.T) {
+	for _, c := range []struct{ path, src, want string }{
+		{"A.java", "class A { Object one(String id){ return rest.getForObject(\"http://server/api/users/\" + id, Object.class); } }\n", "GET /api/users/{p}"},
+		{"B.java", "class B { Object one(String id){ return rest.getForObject(baseUrl + \"/api/users/\" + id + \"/orders\", Object.class); } }\n", "GET /api/users/{p}/orders"},
+		{"c.php", "<?php\nfunction f($client, $id) { return $client->get(\"/api/users/\" . $id); }\n", "GET /api/users/{p}"},
+	} {
+		calls := ExtractCalls(c.path, []byte(c.src))
+		if len(calls) != 1 || calls[0].Signature() != c.want || calls[0].Dynamic {
+			t.Errorf("%s: calls %v, want %q", c.path, callSignatures(calls), c.want)
+		}
+	}
+}
+
+// A client is recognised by what the variable is bound to, not only by what
+// it is named.
+func TestClientsBoundToShortNames(t *testing.T) {
+	for _, c := range []struct{ path, src, want string }{
+		{"r1.rs", "fn f() { let c = reqwest::Client::new(); c.post(\"http://server/api/r1\").send(); }\n", "POST /api/r1"},
+		{"r3.rs", "fn f() { reqwest::Client::new().post(\"http://server/api/r3\").send(); }\n", "POST /api/r3"},
+		{"p1.py", "async def f():\n    async with aiohttp.ClientSession() as s:\n        await s.get('http://server/api/p1')\n", "GET /api/p1"},
+		{"p3.py", "def f():\n    s = requests.Session()\n    return s.get('http://server/api/p3')\n", "GET /api/p3"},
+		{"g1.php", "<?php\n$g = new \\GuzzleHttp\\Client();\n$g->get('http://server/api/g1');\n", "GET /api/g1"},
+	} {
+		calls := ExtractCalls(c.path, []byte(c.src))
+		if len(calls) != 1 || calls[0].Signature() != c.want {
+			t.Errorf("%s: calls %v, want %q", c.path, callSignatures(calls), c.want)
+		}
+	}
+	// A short variable bound to something else is still not a client.
+	if calls := ExtractCalls("d.py", []byte("def f(d):\n    s = dict()\n    return s.get('/x')\n")); len(calls) != 0 {
+		t.Errorf("a dict's get reported as an HTTP call: %v", callSignatures(calls))
+	}
+}

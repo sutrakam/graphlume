@@ -51,3 +51,27 @@ var client = new UserService.UserServiceClient(channel);
 var u = await client.GetUserAsync(new GetUserRequest { Id = id });
 `, "RPC /UserService/GetUser")
 }
+
+// An HttpClient is not a gRPC stub: its calls are HTTP calls, never
+// "RPC /Http/<Method>".
+func TestHTTPClientIsNotAGRPCStub(t *testing.T) {
+	src := "using System.Net.Http;\npublic class C {\n  private readonly HttpClient _http = new HttpClient();\n" +
+		"  public async System.Threading.Tasks.Task<string> F(){ return await _http.GetStringAsync(\"http://server/api/c1\"); }\n}\n"
+	for _, c := range ExtractCalls("C.cs", []byte(src)) {
+		if c.Client == ClientGRPC {
+			t.Fatalf("an HttpClient call read as gRPC: %s", c.Signature())
+		}
+	}
+	// Even in a file that also uses gRPC.
+	src = "using Grpc.Net.Client;\nclass D {\n  void F() {\n    var http = new HttpClient();\n    var users = new UserService.UserServiceClient(GrpcChannel.ForAddress(\"x\"));\n" +
+		"    http.GetStringAsync(\"/a\");\n    users.GetUser(req);\n  }\n}\n"
+	var rpcs []string
+	for _, c := range ExtractCalls("D.cs", []byte(src)) {
+		if c.Client == ClientGRPC {
+			rpcs = append(rpcs, c.Signature())
+		}
+	}
+	if len(rpcs) != 1 || rpcs[0] != "RPC /UserService/GetUser" {
+		t.Fatalf("gRPC calls = %v, want only RPC /UserService/GetUser", rpcs)
+	}
+}
