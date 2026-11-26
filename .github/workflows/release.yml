@@ -2,7 +2,9 @@
 # on the commit it passed, then run this workflow from that tag (Actions ->
 # Release -> Run workflow -> Use workflow from: Tags -> vX.Y.Z). verify refuses
 # a commit CI has not passed; the jobs after release add
-# signatures, SBOMs, MCP bundles, the container image and the Homebrew formula.
+# signatures, SBOMs, MCP bundles, the container image, the Homebrew formula,
+# the Scoop manifest and the MCP Registry entry. They are jobs here because a
+# release made with GITHUB_TOKEN starts no `on: release` workflow.
 name: Release
 
 on:
@@ -411,6 +413,129 @@ jobs:
               --title "graphlume ${TAG_NAME}" \
               --body "Formula rendered from the ${TAG_NAME} SHA256SUMS by the release workflow."
           fi
+
+  scoop:
+    name: Scoop Manifest
+    needs: release
+    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    env:
+      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      BUCKET: sutrakam/scoop-bucket
+      GH_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: graphlume-release-${{ needs.release.outputs.version }}
+          path: dist
+
+      - name: Render the Manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          ./scripts/release/update-manifests.sh "$TAG_NAME" dist/SHA256SUMS
+          cp packaging/scoop/graphlume.json "$RUNNER_TEMP/graphlume.json"
+
+      - name: Open the Bump on the Bucket
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::SCOOP_BUCKET_TOKEN is not set; the manifest was rendered and not published."
+            exit 0
+          fi
+          branch="graphlume-${TAG_NAME}"
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${BUCKET}.git" "$RUNNER_TEMP/bucket"
+          cd "$RUNNER_TEMP/bucket"
+          git checkout -b "$branch"
+          mkdir -p bucket
+          cp "$RUNNER_TEMP/graphlume.json" bucket/graphlume.json
+          git add bucket/graphlume.json
+          if git diff --cached --quiet; then
+            echo "The bucket already has this manifest."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "graphlume ${TAG_NAME}"
+          git push -q --force origin "$branch"
+          if gh pr view "$branch" --repo "$BUCKET" >/dev/null 2>&1; then
+            echo "The pull request for ${branch} is already open; its branch was updated."
+          else
+            gh pr create --repo "$BUCKET" --head "$branch" --base main \
+              --title "graphlume ${TAG_NAME}" \
+              --body "Manifest rendered from the ${TAG_NAME} SHA256SUMS by the release workflow."
+          fi
+
+  # The registry checks that the bundles and the image server.json names exist,
+  # so this waits for both. A published version cannot be changed or deleted.
+  mcp-registry:
+    name: MCP Registry
+    needs: [release, bundle, image]
+    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # checkout
+      id-token: write # the OIDC token that proves ownership of io.github.sutrakam/*
+    env:
+      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      MCP_PUBLISHER_VERSION: v1.8.16
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Fill server.json From the Release Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/release/update-manifests.sh "$TAG_NAME"
+          if grep -q '0\{64\}' server.json; then
+            echo "::error::server.json still has a placeholder fileSha256; MCPB_SHA256SUMS is missing a bundle."
+            exit 1
+          fi
+
+      - name: Check Whether This Version Is Listed
+        id: listed
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="$(jq -r '.name | @uri' server.json)"
+          version="$(jq -r .version server.json)"
+          code="$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.modelcontextprotocol.io/v0.1/servers/${name}/versions/${version}")"
+          case "$code" in
+            200) echo "listed=true" >> "$GITHUB_OUTPUT"; echo "::notice::${version} is already in the MCP Registry." ;;
+            404) echo "listed=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::the MCP Registry answered ${code}"; exit 1 ;;
+          esac
+
+      - name: Install cosign
+        if: ${{ steps.listed.outputs.listed == 'false' }}
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Publish to the MCP Registry
+        if: ${{ steps.listed.outputs.listed == 'false' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "$base/$archive"
+          curl -fsSL -o "$RUNNER_TEMP/$archive.sigstore.json" "$base/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$RUNNER_TEMP/$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$RUNNER_TEMP/$archive"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" mcp-publisher
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish
 
   image:
     name: Container Image

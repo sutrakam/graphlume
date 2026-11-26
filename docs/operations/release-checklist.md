@@ -107,6 +107,17 @@ on the build being released.
 | P4 | The container image | `init --index`, `status` and `serve` work as the installation guide runs them | Journey (`GRAPHLUME_IMAGE=<image>`) |
 | P3 | Windows | Paths, the PowerShell installer, no shell-only steps | CI (Windows job) |
 
+## What the release publishes to package managers
+
+| Channel | Release job | Needed once |
+|---|---|---|
+| Homebrew (`sutrakam/homebrew-tap`) | `homebrew` opens a pull request; merge it | Secret `HOMEBREW_TAP_TOKEN`: a fine-grained token on the tap, Contents and Pull requests read and write |
+| Scoop (`sutrakam/scoop-bucket`) | `scoop` opens a pull request; merge it | The public bucket repository, and secret `SCOOP_BUCKET_TOKEN` with the same permissions on it |
+| MCP Registry | `mcp-registry` publishes `io.github.sutrakam/graphlume` | Nothing: it authenticates with the workflow's OIDC token. A published version cannot be changed or deleted |
+| winget | None | Submit `packaging/winget/Sutrakam.GraphLume*` to `microsoft/winget-pkgs` by pull request |
+
+A job whose secret is not set renders its file, says so in a notice and succeeds.
+
 ## After a release is published
 
 - Run `scripts/release/update-manifests.sh <tag>` so the package manifests carry the new checksums.

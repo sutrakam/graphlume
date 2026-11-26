@@ -8,11 +8,11 @@ date; items move to the [CHANGELOG](../CHANGELOG.md) when they ship.
 | Item | Status | Why it matters |
 |---|---|---|
 | Tagged releases with binaries | **Shipped** | `install.sh`, `install.ps1` and the offline archives resolve a published release. |
-| Homebrew formula | Planned | The release job already renders `graphlume.rb` from the release's `SHA256SUMS` (`scripts/release/render-homebrew-formula.sh`). Publishing it waits on a `sutrakam/homebrew-tap` repository and a `HOMEBREW_TAP_TOKEN` secret; until then the job only renders and checks it. |
+| Homebrew formula | Planned | The release job already renders `graphlume.rb` from the release's `SHA256SUMS` (`scripts/release/render-homebrew-formula.sh`). `sutrakam/homebrew-tap` exists; the job opens a pull request on it for each release once the `HOMEBREW_TAP_TOKEN` secret is set, and only renders and checks the formula until then. |
 | Container image on GHCR | **Shipped** | `ghcr.io/sutrakam/graphlume`, for `linux/amd64` and `linux/arm64`, published by the release job. |
-| Windows packages (winget, Scoop) | Planned | Manifests are in `packaging/winget` and `packaging/scoop`, and `scripts/release/update-manifests.sh` fills them in from a release's checksums. They are not yet submitted to winget-pkgs or a Scoop bucket. |
+| Windows packages (winget, Scoop) | Planned | Manifests are in `packaging/winget` and `packaging/scoop`, and `scripts/release/update-manifests.sh` fills them in from a release's checksums. The release job opens a pull request on `sutrakam/scoop-bucket` once that repository and the `SCOOP_BUCKET_TOKEN` secret exist. Neither channel is published yet. |
 | Signed releases, SBOM and provenance | **Shipped** | Checksums signed with Sigstore cosign (keyless), a CycloneDX SBOM per platform, and GitHub build-provenance attestations. See [Verifying a release](operations/verifying-a-release.md). |
-| Listing in MCP registries | Planned | `server.json` (the official MCP registry) and `smithery.yaml` describe the server; neither listing is published yet. |
+| Listing in MCP registries | Planned | The release job publishes `server.json` to the official MCP registry; no version is listed yet. |
 | MCPB bundle | **Shipped** | Builds and attaches `.mcpb` bundle assets for one-click desktop installs. |
 
 ## Integrations
