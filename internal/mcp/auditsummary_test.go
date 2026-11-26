@@ -215,7 +215,7 @@ func TestSummarizeAuditHonoursTheTimeRange(t *testing.T) {
 func TestAuditSummaryNeverCarriesArgumentsOrSessions(t *testing.T) {
 	log := auditLine(t, AuditEvent{
 		Time: "2026-11-12T09:00:00Z", Session: "sess-7f3a", Transport: "mcp", Tool: "context",
-		Arguments: json.RawMessage(`{"task":"rotate the billing signing key"}`), DurationMS: 40, Outcome: "ok", ResultBytes: 900,
+		LegacyArguments: json.RawMessage(`{"task":"rotate the billing signing key"}`), DurationMS: 40, Outcome: "ok", ResultBytes: 900,
 	})
 	sum, err := SummarizeAudit(strings.NewReader(log), AuditSummaryOptions{})
 	if err != nil {

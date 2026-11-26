@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -27,6 +28,7 @@ func newStatsCmd(g *Global) *cobra.Command {
 		slowest int
 		session string
 		export  string
+		purge   bool
 	)
 	cmd := &cobra.Command{
 		Use:   "stats [audit-log]",
@@ -57,9 +59,15 @@ the counting differs: an MCP session counts a file once however many answers
 name it, while each 'graphlume tool call' is a session of its own and counts
 it again.
 
-Only numbers, tool names and transports are printed. The arguments in the log,
-which say what someone was working on, are never read into the summary. Days
-are UTC. --since and --until take a date (2026-11-01) or an RFC 3339 time;
+Only numbers, tool names and transports are printed. The log itself records no
+call arguments, only their shape (names, types, sizes) and a salted hash. Logs
+written before 1.0.1 kept the arguments as sent; stats says when a log holds
+such events, and --purge-args rewrites the file without them:
+
+  graphlume stats --purge-args .graphlume/audit.jsonl
+
+Stop any server writing to the log first: the file is replaced, and lines a
+server appends to the old file meanwhile are not carried over. Days are UTC. --since and --until take a date (2026-11-01) or an RFC 3339 time;
 --since is inclusive and --until exclusive.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -88,6 +96,23 @@ are UTC. --since and --until take a date (2026-11-01) or an RFC 3339 time;
 				return fmt.Errorf("no audit log named: pass a file, or set %s. "+
 					"Record one with 'graphlume serve --audit-log FILE' or "+
 					"'graphlume tool call <tool> --audit-log FILE'", auditLogEnv)
+			}
+
+			if purge {
+				if path == "-" {
+					return fmt.Errorf("%w: --purge-args rewrites a file; name one", errInvalidArgument)
+				}
+				rep, err := purgeAuditFile(path)
+				if err != nil {
+					return err
+				}
+				if g.JSON {
+					return emitJSON(cmd.OutOrStdout(), rep)
+				}
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(),
+					"Rewrote %s: removed the arguments from %s event(s); %s line(s) that were not readable events were dropped.\n",
+					path, humanCount(rep.Purged), humanCount(rep.Dropped))
+				return nil
 			}
 
 			var in io.Reader
@@ -127,7 +152,57 @@ are UTC. --since and --until take a date (2026-11-01) or an RFC 3339 time;
 		fmt.Sprintf("how many of the slowest calls to list (at most %d)", devmcp.MaxSlowestCalls))
 	cmd.Flags().StringVar(&session, "session", "", "filter events to a single session ID")
 	cmd.Flags().StringVar(&export, "export", "", "export format: csv or json (argument-free)")
+	cmd.Flags().BoolVar(&purge, "purge-args", false,
+		"rewrite the log without the call arguments that versions before 1.0.1 recorded")
 	return cmd
+}
+
+// purgeAuditFile rewrites an audit log in place without legacy arguments. The
+// new file is written beside the old one with the same owner-only mode and
+// renamed over it, so a failure part-way leaves the original as it was.
+func purgeAuditFile(path string) (devmcp.AuditPurgeReport, error) {
+	var rep devmcp.AuditPurgeReport
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return rep, fmt.Errorf("open audit log: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return rep, fmt.Errorf("%w: %s is not a regular file", errInvalidArgument, path)
+	}
+	in, err := os.Open(path) //nolint:gosec // G304: a path the user typed on their own command line
+	if err != nil {
+		return rep, fmt.Errorf("open audit log: %w", err)
+	}
+	defer func() { _ = in.Close() }()
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".purge-*")
+	if err != nil {
+		return rep, fmt.Errorf("rewrite audit log: %w", err)
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return rep, err
+	}
+	rep, err = devmcp.PurgeAuditArguments(in, tmp)
+	if err != nil {
+		return rep, err
+	}
+	if err := tmp.Sync(); err != nil {
+		return rep, err
+	}
+	if err := tmp.Close(); err != nil {
+		return rep, err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return rep, fmt.Errorf("replace audit log: %w", err)
+	}
+	ok = true
+	return rep, nil
 }
 
 func renderAuditCSV(out io.Writer, sum devmcp.AuditSummary) {
@@ -239,6 +314,12 @@ func renderAuditFootnotes(out io.Writer, sum devmcp.AuditSummary) {
 	}
 	if sum.SkippedLines > 0 {
 		fmt.Fprintf(out, "%s line(s) were not audit events and were skipped.\n", humanCount(sum.SkippedLines))
+	}
+	if sum.LegacyArgumentEvents > 0 {
+		fmt.Fprintln(out, wrapText(fmt.Sprintf("NOTE: %s event(s) in this log were written by a GraphLume "+
+			"version before 1.0.1, which recorded each call's input as sent. Current versions record only its "+
+			"shape and a salted hash. Run 'graphlume stats --purge-args FILE' to remove the old values.",
+			humanCount(sum.LegacyArgumentEvents)), 88))
 	}
 }
 

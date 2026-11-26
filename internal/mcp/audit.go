@@ -1,13 +1,17 @@
 package mcp
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -27,6 +31,18 @@ import (
 // the user names, never sent anywhere. It records the call, not the answer —
 // the answer is repository content, and copying it into a second file would
 // double the places private source can leak from.
+//
+// Nor does it record the arguments. A task description or a symbol name says
+// what someone is working on, and a pasted task can carry a credential. An
+// event keeps the arguments' shape (each top-level name, its JSON type and its
+// size) and a salted hash of them, which is enough to see that an agent asked
+// the same thing three times without being able to say what it asked. The salt
+// is per user and persistent (LoadOrCreateAuditSalt), so the hashes of one
+// user's logs compare across restarts and nobody else's do.
+//
+// Logs written before 1.0.1 kept the arguments themselves. They are still
+// read (LegacyArguments), counted by SummarizeAudit so `graphlume stats` can
+// say so, and removed by PurgeAuditArguments (`graphlume stats --purge-args`).
 
 // AuditEvent is one tool call.
 type AuditEvent struct {
@@ -43,10 +59,13 @@ type AuditEvent struct {
 	// either would be a second place to take a credential from.
 	TokenName string `json:"token_name,omitempty"`
 	Tool      string `json:"tool"`
-	// Arguments are the call's arguments as sent, cut at auditArgBytes.
-	Arguments  json.RawMessage `json:"arguments,omitempty"`
-	ArgsCut    bool            `json:"arguments_truncated,omitempty"`
-	DurationMS int64           `json:"duration_ms"`
+	// ArgShape is the call's arguments without their values: each top-level
+	// name, its JSON type and its size. Names that are not identifiers are
+	// replaced, since a client chooses them.
+	ArgShape []AuditArg `json:"arg_shape,omitempty"`
+	// ArgBytes is the size of the arguments as sent.
+	ArgBytes   int64 `json:"arg_bytes,omitempty"`
+	DurationMS int64 `json:"duration_ms"`
 	// Outcome is "ok", "tool_error" (the tool answered with isError) or
 	// "protocol_error" (the call never reached a handler).
 	Outcome string `json:"outcome"`
@@ -67,15 +86,36 @@ type AuditEvent struct {
 	// session it shows whether the agent believed it (see
 	// SessionStats.SearchAfterEmpty).
 	Empty bool `json:"empty,omitempty"`
-	// ArgHash is an 8-hex-char salted SHA-256 prefix of (tool, canonical args)
-	// used for privacy-safe loop detection without exposing raw arguments.
+	// ArgHash is an 8-hex-char prefix of the salted SHA-256 of the tool and
+	// its canonical arguments: equal for the same call, whatever the key
+	// order, and meaningless without the salt. Used to spot repeated calls.
 	ArgHash string `json:"arg_hash,omitempty"`
+
+	// LegacyArguments and LegacyArgsCut are read from logs written before
+	// 1.0.1, which kept the arguments as sent. They are never written: Record
+	// clears both.
+	LegacyArguments json.RawMessage `json:"arguments,omitempty"`
+	LegacyArgsCut   bool            `json:"arguments_truncated,omitempty"`
+
+	// rawArgs are the arguments as sent, held only until Record has hashed
+	// and shaped them. Unexported, so never marshalled.
+	rawArgs json.RawMessage
 }
 
-// auditArgBytes bounds the arguments kept per event. A task description or a
-// pasted diff can be large, and an audit log that grows by a megabyte per call
-// is one that gets turned off.
-const auditArgBytes = 2048
+// AuditArg is one top-level argument of a call, without its value.
+type AuditArg struct {
+	Name  string `json:"name"`
+	Type  string `json:"type"` // string, number, boolean, object, array or null
+	Bytes int64  `json:"bytes"`
+}
+
+// maxAuditArgs bounds the argument names kept per event. A registered tool
+// takes a handful; more is a client inventing names, and the log must not grow
+// with them.
+const maxAuditArgs = 32
+
+// maxAuditArgName bounds one argument name.
+const maxAuditArgName = 64
 
 // auditToolBytes bounds the tool name kept per event. A registered name is a
 // few words; a longer one is something a client invented, and the name is the
@@ -109,35 +149,170 @@ func (a *AuditLog) SetSalt(salt []byte) {
 	a.salt = append([]byte(nil), salt...)
 }
 
-// LoadOrCreateAuditSalt loads a 32-byte salt from dir/audit.salt or creates it
-// with 0600 permissions.
+// auditSaltFile is the salt's file name in the user's GraphLume directory.
+const auditSaltFile = "audit.salt"
+
+// LoadOrCreateAuditSalt returns the 32-byte salt kept in dir/audit.salt,
+// creating it (mode 0600, in a 0700 directory) the first time. Two servers
+// starting at once agree on one salt: the file is created exclusively, and the
+// loser reads the winner's.
+//
+// The salt is the user's, not the repository's: it sits in the user's
+// configuration directory, never in a checkout that may be shared or
+// committed.
 func LoadOrCreateAuditSalt(dir string) ([]byte, error) {
-	p := filepath.Join(dir, "audit.salt")
-	if b, err := os.ReadFile(p); err == nil && len(b) >= 32 {
-		return b[:32], nil
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("create %s: %w", dir, err)
 	}
-	salt := make([]byte, 32)
-	if _, err := rand.Read(salt); err != nil {
+	p := filepath.Join(dir, auditSaltFile)
+	for attempt := 0; attempt < 3; attempt++ {
+		if salt, err := readAuditSalt(p); err == nil {
+			return salt, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		salt := make([]byte, 32)
+		if _, err := rand.Read(salt); err != nil {
+			return nil, err
+		}
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // G304: a fixed name in the user's config directory
+		if errors.Is(err, os.ErrExist) {
+			continue // another process created it first; read theirs
+		}
+		if err != nil {
+			return nil, fmt.Errorf("create the audit salt: %w", err)
+		}
+		_, werr := f.Write(salt)
+		serr := f.Sync()
+		cerr := f.Close()
+		if err := errors.Join(werr, serr, cerr); err != nil {
+			_ = os.Remove(p)
+			return nil, fmt.Errorf("write the audit salt: %w", err)
+		}
+		return salt, nil
+	}
+	return nil, errors.New("the audit salt file keeps changing; is another process rewriting it?")
+}
+
+// readAuditSalt reads a salt file, refusing one that is not a regular file of
+// at least 32 bytes, and tightening one that others can read.
+func readAuditSalt(p string) ([]byte, error) {
+	fi, err := os.Lstat(p)
+	if err != nil {
 		return nil, err
 	}
-	_ = os.MkdirAll(dir, 0o700)
-	if err := os.WriteFile(p, salt, 0o600); err != nil {
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", p)
+	}
+	b, err := os.ReadFile(p) //nolint:gosec // G304: a fixed name in the user's config directory
+	if err != nil {
 		return nil, err
 	}
-	return salt, nil
+	if len(b) < 32 {
+		// Being written by the process that created it, or damaged. Either
+		// way not a salt yet; the caller retries.
+		return nil, fmt.Errorf("%s holds %d bytes, want 32: %w", p, len(b), os.ErrNotExist)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		_ = os.Chmod(p, 0o600)
+	}
+	return b[:32], nil
 }
 
 // ComputeArgHash returns an 8-hex-char salted SHA-256 prefix of tool and args.
+// The arguments are canonicalised first (keys sorted, insignificant space
+// dropped), so the same call hashes the same however the client spelled it.
 func ComputeArgHash(salt []byte, tool string, args json.RawMessage) string {
 	h := sha256.New()
 	h.Write(salt)
 	h.Write([]byte(tool))
 	h.Write([]byte{0})
 	if len(args) > 0 {
-		h.Write(args)
+		h.Write(canonicalArgs(args))
 	}
 	sum := h.Sum(nil)
 	return hex.EncodeToString(sum[:4])
+}
+
+// canonicalArgs re-encodes JSON with sorted keys. Numbers keep their text.
+// Anything that is not JSON is hashed as sent.
+func canonicalArgs(args json.RawMessage) []byte {
+	dec := json.NewDecoder(bytes.NewReader(args))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return args
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return args
+	}
+	return b
+}
+
+// argShape is args without their values. Only a JSON object has names; any
+// other value is recorded as one unnamed entry of its type.
+func argShape(args json.RawMessage) []AuditArg {
+	trimmed := bytes.TrimSpace(args)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var fields map[string]json.RawMessage
+	if trimmed[0] != '{' || json.Unmarshal(trimmed, &fields) != nil {
+		return []AuditArg{{Name: "", Type: jsonType(trimmed), Bytes: int64(len(trimmed))}}
+	}
+	names := make([]string, 0, len(fields))
+	for n := range fields {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	shape := make([]AuditArg, 0, min(len(names), maxAuditArgs))
+	for _, n := range names {
+		if len(shape) == maxAuditArgs {
+			shape = append(shape, AuditArg{Name: "(more)", Type: "omitted", Bytes: int64(len(names) - maxAuditArgs)})
+			break
+		}
+		v := bytes.TrimSpace(fields[n])
+		shape = append(shape, AuditArg{Name: auditArgName(n), Type: jsonType(v), Bytes: int64(len(v))})
+	}
+	return shape
+}
+
+// auditArgName keeps a name that looks like a parameter and replaces any other:
+// the client chooses the keys, and a key can carry as much as a value.
+func auditArgName(n string) string {
+	if n == "" || len(n) > maxAuditArgName {
+		return "(invalid)"
+	}
+	for i := 0; i < len(n); i++ {
+		c := n[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-' {
+			return "(invalid)"
+		}
+	}
+	return n
+}
+
+func jsonType(v []byte) string {
+	if len(v) == 0 {
+		return "invalid"
+	}
+	switch v[0] {
+	case '"':
+		return "string"
+	case '{':
+		return "object"
+	case '[':
+		return "array"
+	case 't', 'f':
+		return "boolean"
+	case 'n':
+		return "null"
+	}
+	if v[0] == '-' || (v[0] >= '0' && v[0] <= '9') {
+		return "number"
+	}
+	return "invalid"
 }
 
 // Record writes one event. A write failure is dropped: refusing to answer an
@@ -147,10 +322,20 @@ func (a *AuditLog) Record(ev AuditEvent) {
 	if a == nil || a.w == nil {
 		return
 	}
+	// The arguments are reduced to their shape and hash here, at the one
+	// place an event is written, so no caller can persist them by setting a
+	// field: the legacy fields are cleared whatever they hold.
+	if len(ev.rawArgs) > 0 {
+		ev.ArgShape = argShape(ev.rawArgs)
+		ev.ArgBytes = int64(len(ev.rawArgs))
+	}
+	raw := ev.rawArgs
+	ev.rawArgs, ev.LegacyArguments, ev.LegacyArgsCut = nil, nil, false
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if ev.ArgHash == "" && len(a.salt) > 0 {
-		ev.ArgHash = ComputeArgHash(a.salt, ev.Tool, ev.Arguments)
+		ev.ArgHash = ComputeArgHash(a.salt, ev.Tool, raw)
 	}
 	line, err := json.Marshal(ev)
 	if err != nil {
@@ -179,24 +364,8 @@ func (s *Server) auditEvent(call *sdk.CallToolRequest, m callMeasure, scratch *c
 	if call.Session != nil {
 		ev.Session = call.Session.ID()
 	}
-	ev.Arguments, ev.ArgsCut = auditArguments(call.Params.Arguments)
+	ev.rawArgs = call.Params.Arguments
 	return ev
-}
-
-// auditArguments is a call's arguments as the log keeps them: whole when
-// small, cut and marked when not, and dropped when they are not JSON.
-func auditArguments(args json.RawMessage) (kept json.RawMessage, cut bool) {
-	switch {
-	case len(args) == 0:
-		return nil, false
-	case len(args) > auditArgBytes:
-		// A cut JSON document is not JSON, so it is stored as a string.
-		s, _ := json.Marshal(string(args[:auditArgBytes]))
-		return s, true
-	case json.Valid(args):
-		return args, false
-	}
-	return nil, false
 }
 
 // recordUnknownTool records a call from an in-process front end that named no
@@ -224,7 +393,7 @@ func (s *Server) recordUnknownTool(ss *sdk.ServerSession, name string, args json
 			ev.Transport, ev.TokenName = f.name, f.tokenName
 		}
 	}
-	ev.Arguments, ev.ArgsCut = auditArguments(args)
+	ev.rawArgs = args
 	log.Record(ev)
 }
 

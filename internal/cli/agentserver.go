@@ -127,6 +127,14 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		}
 		closers = append(closers, func() { _ = f.Close() })
 		deps.Audit = devmcp.NewAuditLog(f)
+		// The argument hash is salted per user and the salt persists, so a
+		// user's logs compare across restarts. Without it the log still
+		// records no arguments; only the hashes stop matching across runs.
+		if salt, err := loadAuditSalt(); err == nil {
+			deps.Audit.SetSalt(salt)
+		} else {
+			g.Log().Warn("audit log: the argument hash salt could not be kept; hashes will not compare across restarts", "error", err)
+		}
 	}
 
 	srv, err := devmcp.New(deps)
@@ -135,6 +143,16 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		return nil, nil, err
 	}
 	return srv, cleanup, nil
+}
+
+// loadAuditSalt is the user's audit salt, kept beside the user configuration
+// (GRAPHLUME_CONFIG_HOME when set), never in the repository.
+func loadAuditSalt() ([]byte, error) {
+	p, err := config.UserConfigPath()
+	if err != nil {
+		return nil, err
+	}
+	return devmcp.LoadOrCreateAuditSalt(filepath.Dir(p))
 }
 
 // openAuditFile opens the audit log for appending, readable only by the user:

@@ -262,7 +262,7 @@ func TestAuditRecordsTheTokenNameAndNothingAClientClaims(t *testing.T) {
 		t.Errorf("REST call recorded as %+v, want token_name ci-bot over rest", events[0])
 	}
 	if ev := events[1]; ev.TokenName != "ci-bot" || ev.Transport != "rest" || ev.Tool != "hotspots" ||
-		ev.Outcome != "protocol_error" || !strings.Contains(string(ev.Arguments), "limit") {
+		ev.Outcome != "protocol_error" || !hasAuditArg(ev.ArgShape, "limit", "number") {
 		t.Errorf("refused REST call recorded as %+v, want hotspots / protocol_error under ci-bot", ev)
 	}
 	if len(events[2].Tool) != auditToolBytes {

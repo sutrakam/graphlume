@@ -109,6 +109,11 @@ type AuditSummary struct {
 	TokenBasis    Basis  `json:"token_basis"`
 	TokenEstimate string `json:"token_estimate"`
 
+	// LegacyArgumentEvents counts events, anywhere in the file, written by a
+	// version before 1.0.1 that kept the call's arguments as sent. Only the
+	// count is reported; `graphlume stats --purge-args` removes them.
+	LegacyArgumentEvents int64 `json:"legacy_argument_events,omitempty"`
+
 	SessionCount       int64    `json:"session_count,omitempty"`
 	LoopCount          int64    `json:"loop_count,omitempty"`
 	FailureStreakCount int64    `json:"failure_streak_count,omitempty"`
@@ -329,11 +334,11 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 	sessions := make(map[string]bool)
 	loopWindow := make(map[string][]time.Time)
 	var (
-		first, last       time.Time
-		slowest           []AuditCall
-		citedFiles        int64
-		citedBytes        int64
-		consecBad         int64
+		first, last time.Time
+		slowest     []AuditCall
+		citedFiles  int64
+		citedBytes  int64
+		consecBad   int64
 	)
 
 	br := bufio.NewReaderSize(r, 64<<10)
@@ -356,6 +361,9 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 		if !ok {
 			sum.SkippedLines++
 			continue
+		}
+		if len(ev.LegacyArguments) > 0 || ev.LegacyArgsCut {
+			sum.LegacyArgumentEvents++
 		}
 		if (!opts.Since.IsZero() && when.Before(opts.Since)) || (!opts.Until.IsZero() && !when.Before(opts.Until)) {
 			sum.OutsideRange++
@@ -541,4 +549,75 @@ func readAuditLine(br *bufio.Reader) (line []byte, tooLong bool, err error) {
 			return line, tooLong, nil
 		}
 	}
+}
+
+// AuditPurgeReport says what PurgeAuditArguments did.
+type AuditPurgeReport struct {
+	// Lines is every line read. Purged is the events whose arguments were
+	// removed. Dropped is the lines that were not audit events, or too long to
+	// read, and were left out because what they hold cannot be checked.
+	Lines   int64 `json:"lines"`
+	Purged  int64 `json:"purged"`
+	Dropped int64 `json:"dropped"`
+}
+
+// PurgeAuditArguments copies an audit log from r to w without the arguments
+// older versions recorded. Each event keeps every other field, gains the
+// argument shape when it had none, and loses "arguments" and
+// "arguments_truncated". The hash is not recomputed: the salt that would make
+// it comparable did not exist when the event was written.
+//
+// A line that is not a JSON object is dropped rather than copied, since it may
+// be an event cut off mid-write that still carries its arguments.
+func PurgeAuditArguments(r io.Reader, w io.Writer) (AuditPurgeReport, error) {
+	var rep AuditPurgeReport
+	br := bufio.NewReaderSize(r, 64<<10)
+	bw := bufio.NewWriterSize(w, 64<<10)
+	for {
+		line, tooLong, err := readAuditLine(br)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return rep, fmt.Errorf("read audit log: %w", err)
+		}
+		rep.Lines++
+		if len(bytes.TrimSpace(line)) == 0 && !tooLong {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if tooLong || json.Unmarshal(line, &fields) != nil || fields == nil {
+			rep.Dropped++
+			continue
+		}
+		args, had := fields["arguments"]
+		_, hadCut := fields["arguments_truncated"]
+		if had || hadCut {
+			rep.Purged++
+			if _, ok := fields["arg_shape"]; !ok && had {
+				var shape []AuditArg
+				if trimmed := bytes.TrimSpace(args); len(trimmed) > 0 && trimmed[0] == '"' {
+					// Cut arguments were stored as a string; their shape
+					// is unknown, only their size.
+					shape = []AuditArg{{Type: "truncated", Bytes: int64(len(trimmed))}}
+				} else {
+					shape = argShape(args)
+				}
+				if b, err := json.Marshal(shape); err == nil && len(shape) > 0 {
+					fields["arg_shape"] = b
+				}
+			}
+			delete(fields, "arguments")
+			delete(fields, "arguments_truncated")
+		}
+		out, err := json.Marshal(fields)
+		if err != nil {
+			rep.Dropped++
+			continue
+		}
+		if _, err := bw.Write(append(out, '\n')); err != nil {
+			return rep, err
+		}
+	}
+	return rep, bw.Flush()
 }

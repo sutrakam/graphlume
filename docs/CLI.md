@@ -3122,9 +3122,12 @@ tail -n 500 audit.jsonl | graphlume stats -
 | `--since DATE` | count only calls at or after this date or RFC 3339 time |
 | `--until DATE` | count only calls before this date or RFC 3339 time |
 | `--slowest N` | how many of the slowest calls to list (default 10, at most 100) |
+| `--purge-args` | rewrite the log without the call arguments that versions before 1.0.1 recorded; every other field is kept. Stop servers writing to the log first |
 
 With no file it reads the one named by `GRAPHLUME_AUDIT_LOG`; `-` reads
-standard input. It needs no index.
+standard input. It needs no index. When a log holds events from before 1.0.1,
+which recorded each call's arguments as sent, the summary says so and names
+`--purge-args`.
 
 ```
 $ graphlume stats audit.jsonl --slowest 3

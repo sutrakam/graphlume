@@ -1,0 +1,239 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// auditCanaries are argument values no audit log may contain: what someone was
+// working on, and a credential pasted into a task.
+var auditCanaries = []string{"updateStatus", "rotate-the-billing-key", "sk_live_51HcanaryCANARY0000000000", "zzUnknownProbe"}
+
+// TestAuditNeverPersistsRawArguments is the regression for the audit log
+// writing every call's arguments as sent, next to an arg_hash that therefore
+// protected nothing. Each call path (a protocol client, an in-process front
+// end, a name no tool has) must leave only the hash and the argument shape.
+func TestAuditNeverPersistsRawArguments(t *testing.T) {
+	var buf bytes.Buffer
+	fs := newFullServer(t, seedPaymentGraph, withAudit(NewAuditLog(&buf)))
+	ctx := context.Background()
+
+	callTool(t, fs.sess, "impact", map[string]any{"symbol": "updateStatus"})
+	callTool(t, fs.sess, "context", map[string]any{
+		"task": "rotate-the-billing-key using sk_live_51HcanaryCANARY0000000000 " + strings.Repeat("x", 4000),
+	})
+	inv, err := fs.srv.NewInvoker(ctx, "rest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = inv.Call(ctx, "search", json.RawMessage(`{"query":"updateStatus"}`))
+	_, _ = inv.Call(ctx, "no_such_tool", json.RawMessage(`{"q":"zzUnknownProbe"}`))
+	_ = inv.Close()
+
+	text := buf.String()
+	for _, c := range auditCanaries {
+		if strings.Contains(text, c) {
+			t.Errorf("the audit log contains the argument value %q:\n%s", c, text)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("recorded %d events, want 4:\n%s", len(lines), text)
+	}
+	for _, line := range lines {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(line), &raw); err != nil {
+			t.Fatalf("audit line is not JSON: %v\n%s", err, line)
+		}
+		for _, banned := range []string{"arguments", "arguments_truncated"} {
+			if _, ok := raw[banned]; ok {
+				t.Errorf("an event carries %q: %s", banned, line)
+			}
+		}
+		for _, want := range []string{"arg_hash", "arg_shape"} {
+			if _, ok := raw[want]; !ok {
+				t.Errorf("an event lacks %q: %s", want, line)
+			}
+		}
+	}
+}
+
+// TestAuditArgHashIsStableAndSalted: the same call hashes the same under one
+// salt whatever the key order or spacing, differently under another salt, and
+// differently for different arguments. That is what makes loop detection work
+// across a restart without the hash naming what was asked.
+func TestAuditArgHashIsStableAndSalted(t *testing.T) {
+	a := bytes.Repeat([]byte{1}, 32)
+	b := bytes.Repeat([]byte{2}, 32)
+	h1 := ComputeArgHash(a, "search", json.RawMessage(`{"query":"Login","limit":5}`))
+	h2 := ComputeArgHash(a, "search", json.RawMessage(`{ "limit": 5, "query": "Login" }`))
+	if h1 != h2 {
+		t.Errorf("key order changed the hash: %s vs %s", h1, h2)
+	}
+	if h1 == ComputeArgHash(b, "search", json.RawMessage(`{"query":"Login","limit":5}`)) {
+		t.Error("a different salt gave the same hash")
+	}
+	if h1 == ComputeArgHash(a, "search", json.RawMessage(`{"query":"Logout","limit":5}`)) {
+		t.Error("different arguments gave the same hash")
+	}
+	if h1 == ComputeArgHash(a, "symbol", json.RawMessage(`{"query":"Login","limit":5}`)) {
+		t.Error("a different tool gave the same hash")
+	}
+}
+
+// TestAuditArgShapeKeepsNoValues: the shape names each argument, its type and
+// size, and replaces a key that is not an identifier, since a client can put
+// anything in a key.
+func TestAuditArgShapeKeepsNoValues(t *testing.T) {
+	shape := argShape(json.RawMessage(`{"task":"secret plan","limit":3,"x y=sk_live_1":true,"opts":{"a":1},"ids":[1,2],"z":null}`))
+	want := map[string]string{"task": "string", "limit": "number", "(invalid)": "boolean", "opts": "object", "ids": "array", "z": "null"}
+	if len(shape) != len(want) {
+		t.Fatalf("shape = %+v", shape)
+	}
+	for _, a := range shape {
+		if want[a.Name] != a.Type {
+			t.Errorf("%q recorded as %q, want %q", a.Name, a.Type, want[a.Name])
+		}
+	}
+	raw, _ := json.Marshal(shape)
+	for _, private := range []string{"secret", "sk_live", "x y"} {
+		if strings.Contains(string(raw), private) {
+			t.Errorf("the shape carries %q: %s", private, raw)
+		}
+	}
+	var many strings.Builder
+	many.WriteString("{")
+	for i := 0; i < 100; i++ {
+		if i > 0 {
+			many.WriteString(",")
+		}
+		fmt.Fprintf(&many, `"k%03d":1`, i)
+	}
+	many.WriteString("}")
+	if got := argShape(json.RawMessage(many.String())); len(got) != maxAuditArgs+1 {
+		t.Errorf("a call with 100 arguments kept %d shape entries, want %d", len(got), maxAuditArgs+1)
+	}
+}
+
+// TestAuditRecordClearsLegacyArguments: no caller can persist arguments by
+// setting the field old logs are read into.
+func TestAuditRecordClearsLegacyArguments(t *testing.T) {
+	var buf bytes.Buffer
+	NewAuditLog(&buf).Record(AuditEvent{
+		Time: "2026-11-12T09:00:00Z", Tool: "search", Outcome: "ok",
+		LegacyArguments: json.RawMessage(`{"query":"rotate-the-billing-key"}`), LegacyArgsCut: true,
+	})
+	if strings.Contains(buf.String(), "rotate-the-billing-key") || strings.Contains(buf.String(), "arguments") {
+		t.Errorf("Record wrote legacy arguments: %s", buf.String())
+	}
+}
+
+// TestAuditSaltPersistsPerUser: one salt per directory, created once with
+// owner-only permissions, and the same one for every process that asks, even
+// when they ask at the same moment.
+func TestAuditSaltPersistsPerUser(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "graphlume")
+	const n = 8
+	salts := make([][]byte, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			salts[i], errs[i] = LoadOrCreateAuditSalt(dir)
+		}(i)
+	}
+	wg.Wait()
+	for i := 0; i < n; i++ {
+		if errs[i] != nil {
+			t.Fatalf("LoadOrCreateAuditSalt: %v", errs[i])
+		}
+		if len(salts[i]) != 32 || !bytes.Equal(salts[i], salts[0]) {
+			t.Fatalf("concurrent callers got different salts")
+		}
+	}
+	again, err := LoadOrCreateAuditSalt(dir)
+	if err != nil || !bytes.Equal(again, salts[0]) {
+		t.Fatalf("the salt changed between loads (%v)", err)
+	}
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(filepath.Join(dir, auditSaltFile))
+		if err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("salt file mode = %v (%v), want 0600", fi.Mode().Perm(), err)
+		}
+		di, err := os.Stat(dir)
+		if err != nil || di.Mode().Perm()&0o077 != 0 {
+			t.Errorf("salt directory mode = %v (%v), want owner-only", di.Mode().Perm(), err)
+		}
+		// A salt someone made readable is tightened on the next load.
+		if err := os.Chmod(filepath.Join(dir, auditSaltFile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadOrCreateAuditSalt(dir); err != nil {
+			t.Fatal(err)
+		}
+		if fi, _ := os.Stat(filepath.Join(dir, auditSaltFile)); fi.Mode().Perm() != 0o600 {
+			t.Errorf("a readable salt was not tightened: %v", fi.Mode().Perm())
+		}
+	}
+}
+
+// TestPurgeAuditArgumentsRewritesOldLogs: an old log keeps every event and
+// every field but the arguments, gains their shape, and a summary of it no
+// longer reports legacy events.
+func TestPurgeAuditArgumentsRewritesOldLogs(t *testing.T) {
+	old := `{"time":"2026-11-12T09:00:00Z","transport":"mcp","tool":"context","arguments":{"task":"rotate-the-billing-key"},"duration_ms":4,"outcome":"ok","result_bytes":10,"future_field":7}
+{"time":"2026-11-12T09:01:00Z","transport":"mcp","tool":"context","arguments":"{\"task\":\"sk_live_51HcanaryCANARY0000000000","arguments_truncated":true,"duration_ms":4,"outcome":"ok","result_bytes":10}
+{"time":"2026-11-12T09:02:00Z","transport":"mcp","tool":"search","arg_shape":[{"name":"query","type":"string","bytes":9}],"arg_hash":"0a0b0c0d","duration_ms":4,"outcome":"ok","result_bytes":10}
+{"time":"2026-11-12T09:03:00Z","tool":"search","arguments":{"query":"updateStatus"
+`
+	before, err := SummarizeAudit(strings.NewReader(old), AuditSummaryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.LegacyArgumentEvents != 2 {
+		t.Errorf("legacy events = %d, want 2", before.LegacyArgumentEvents)
+	}
+
+	var out bytes.Buffer
+	rep, err := PurgeAuditArguments(strings.NewReader(old), &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Lines != 4 || rep.Purged != 2 || rep.Dropped != 1 {
+		t.Errorf("report = %+v, want 4 lines, 2 purged, 1 dropped", rep)
+	}
+	for _, c := range auditCanaries {
+		if strings.Contains(out.String(), c) {
+			t.Errorf("the purged log still contains %q:\n%s", c, out.String())
+		}
+	}
+	if strings.Contains(out.String(), `"arguments`) {
+		t.Errorf("the purged log still has argument fields:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), `"future_field":7`) {
+		t.Errorf("a field this build does not know was lost:\n%s", out.String())
+	}
+	after, err := SummarizeAudit(bytes.NewReader(out.Bytes()), AuditSummaryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Calls != 3 || after.LegacyArgumentEvents != 0 || after.ResultBytes != before.ResultBytes {
+		t.Errorf("after purge: calls=%d legacy=%d bytes=%d; before: calls=%d bytes=%d",
+			after.Calls, after.LegacyArgumentEvents, after.ResultBytes, before.Calls, before.ResultBytes)
+	}
+	// Purging is idempotent.
+	var twice bytes.Buffer
+	if rep, err := PurgeAuditArguments(bytes.NewReader(out.Bytes()), &twice); err != nil || rep.Purged != 0 || twice.String() != out.String() {
+		t.Errorf("a second purge changed the log (%+v, %v)", rep, err)
+	}
+}

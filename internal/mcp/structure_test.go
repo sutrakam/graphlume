@@ -761,8 +761,12 @@ func TestAuditLogRecordsEveryCallWithoutTheAnswer(t *testing.T) {
 	if events[0].Transport != "mcp" || events[0].Outcome != "ok" || events[0].ResultBytes == 0 {
 		t.Errorf("first event = %+v", events[0])
 	}
-	if !strings.Contains(string(events[0].Arguments), "updateStatus") {
-		t.Errorf("arguments were not recorded: %s", events[0].Arguments)
+	// The arguments are recorded as their shape and a hash, never as sent.
+	if !hasAuditArg(events[0].ArgShape, "symbol", "string") || events[0].ArgHash == "" {
+		t.Errorf("the arguments' shape and hash were not recorded: %+v", events[0])
+	}
+	if strings.Contains(buf.String(), "updateStatus") {
+		t.Errorf("the audit log contains an argument value:\n%s", buf.String())
 	}
 	if events[1].Outcome != "tool_error" {
 		t.Errorf("a rejected call should be recorded as tool_error, got %q", events[1].Outcome)
@@ -776,21 +780,35 @@ func TestAuditLogRecordsEveryCallWithoutTheAnswer(t *testing.T) {
 	}
 }
 
-func TestAuditLogTruncatesLargeArguments(t *testing.T) {
+func TestAuditLogRecordsTheSizeOfLargeArguments(t *testing.T) {
 	var buf bytes.Buffer
 	fs := newFullServer(t, seedChain, withAudit(NewAuditLog(&buf)))
-	callTool(t, fs.sess, "context", map[string]any{"task": strings.Repeat("payment callback ", 400)})
+	task := strings.Repeat("payment callback ", 400)
+	callTool(t, fs.sess, "context", map[string]any{"task": task})
 
 	var ev AuditEvent
 	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &ev); err != nil {
 		t.Fatalf("audit line is not JSON: %v\n%s", err, buf.String())
 	}
-	if !ev.ArgsCut {
-		t.Error("oversized arguments should be marked truncated")
+	if ev.ArgBytes < int64(len(task)) {
+		t.Errorf("arg_bytes = %d, want at least the task's %d bytes", ev.ArgBytes, len(task))
 	}
-	if len(ev.Arguments) > auditArgBytes+512 {
-		t.Errorf("arguments were not cut: %d bytes kept", len(ev.Arguments))
+	if !hasAuditArg(ev.ArgShape, "task", "string") {
+		t.Errorf("the task argument's shape was not recorded: %+v", ev.ArgShape)
 	}
+	if buf.Len() > 2048 || strings.Contains(buf.String(), "payment callback") {
+		t.Errorf("a large argument was copied into the log (%d bytes):\n%s", buf.Len(), buf.String())
+	}
+}
+
+// hasAuditArg reports a recorded argument of that name and type.
+func hasAuditArg(shape []AuditArg, name, typ string) bool {
+	for _, a := range shape {
+		if a.Name == name && a.Type == typ {
+			return true
+		}
+	}
+	return false
 }
 
 func TestNilAuditLogIsSafe(t *testing.T) {

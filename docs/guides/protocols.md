@@ -234,7 +234,7 @@ export GRAPHLUME_AUDIT_LOG=~/.graphlume-audit.jsonl    # or for every invocation
 ```
 
 ```json
-{"time":"2026-11-12T09:15:20Z","transport":"cli","tool":"callers","arguments":{"name":"openReadOnly"},"duration_ms":182,"outcome":"ok","result_bytes":1824,"structured_bytes":2490,"cited_files":9,"cited_file_bytes":154677}
+{"time":"2026-11-12T09:15:20Z","transport":"cli","tool":"callers","arg_shape":[{"name":"name","type":"string","bytes":14}],"arg_bytes":23,"duration_ms":182,"outcome":"ok","result_bytes":1824,"structured_bytes":2490,"cited_files":9,"cited_file_bytes":154677,"arg_hash":"3f9a0c1e"}
 ```
 
 | Field | Meaning |
@@ -242,15 +242,17 @@ export GRAPHLUME_AUDIT_LOG=~/.graphlume-audit.jsonl    # or for every invocation
 | `transport` | `mcp`, `rest` or `cli` |
 | `token_name` | The name of the token that made the call, on a server started with `--tokens-file`. Never the token or its hash. Absent otherwise |
 | `tool` | The tool that was called |
-| `arguments` | As sent, cut at 2 KB and marked `arguments_truncated` |
+| `arg_shape`, `arg_bytes` | The call's arguments without their values: each top-level name, its JSON type and its size, and the total size. A name that is not an identifier is recorded as `(invalid)` |
+| `arg_hash` | 8 hex digits of a salted SHA-256 of the tool and its arguments (keys sorted), so a repeated call can be spotted without recording what was asked. The salt is yours: `audit.salt`, mode 0600, beside your user configuration (`GRAPHLUME_CONFIG_HOME` when set), never in the repository |
 | `outcome` | `ok`, `tool_error` or `protocol_error`. A call to a tool outside the token's scope is recorded as `protocol_error`, like a call to a tool that does not exist |
 | `result_bytes` | The size of the answer's text |
 | `structured_bytes` | The size of the structured copy of the same answer |
 | `cited_files`, `cited_file_bytes` | How many indexed files this answer named that no earlier answer in the same session had, and their total size when indexed. Left out when zero |
 
-The log records the call and never the answer. The answer is repository content,
-and copying it into a second file would double the places private source can
-leak from. The sizes are numbers only: the paths of the cited files are part of
+The log records the call and never the answer, and never the arguments' values.
+The answer is repository content, and copying it into a second file would double
+the places private source can leak from; the arguments say what someone was
+working on, and a pasted task can carry a credential. The sizes are numbers only: the paths of the cited files are part of
 the answer and are not written. The file is created readable only by you.
 
 ### Reading it back
@@ -262,6 +264,15 @@ never the arguments.
 ```bash
 graphlume stats .graphlume/audit.jsonl
 graphlume stats --since 2026-11-01 --json
+```
+
+Logs written before 1.0.1 kept each call's arguments as sent, cut at 2 KB.
+`graphlume stats` says when a log holds such events, and `--purge-args`
+rewrites the file without them, keeping every other field. Stop any server
+writing to the log first: the file is replaced.
+
+```bash
+graphlume stats --purge-args .graphlume/audit.jsonl
 ```
 
 An agent can ask for the same accounting of its own session with the
