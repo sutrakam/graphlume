@@ -866,6 +866,7 @@ func (r *Registry) UnresolvedReferences(
 		 CROSS JOIN symbol_references sr ON sr.file_id = f.id
 		 WHERE f.index_run_id = ? AND sr.index_run_id = ?
 		   AND sr.resolution IN ('unresolved', 'ambiguous')
+		   AND sr.kind <> 'documents'
 		 ORDER BY f.path, sr.start_line, sr.start_col, sr.id
 		 LIMIT ?`, runID, runID, limit)
 	if err != nil {

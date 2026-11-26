@@ -209,10 +209,9 @@ func (d *Detector) Detect(ctx context.Context, runID int64, opts Options) (*Repo
 	}
 
 	rep := &Report{
-		RunID:        runID,
-		ByKind:       make(map[BlindspotKind]int),
-		Blindspots:   []Blindspot{},
-		Completeness: capability.NewCompleteness(stats, symbols, false, ""),
+		RunID:      runID,
+		ByKind:     make(map[BlindspotKind]int),
+		Blindspots: []Blindspot{},
 	}
 	add := func(bs []Blindspot) {
 		for _, b := range bs {
@@ -246,24 +245,48 @@ func (d *Detector) Detect(ctx context.Context, runID int64, opts Options) (*Repo
 		}
 	}
 	sort.Slice(rep.Capped, func(i, j int) bool { return rep.Capped[i] < rep.Capped[j] })
+	// A capped category was cut at the limit: the report is truncated, and
+	// says so where a reader of the completeness block looks.
+	reason := ""
+	if len(rep.Capped) > 0 {
+		names := make([]string, len(rep.Capped))
+		for i, k := range rep.Capped {
+			names[i] = string(k)
+		}
+		reason = fmt.Sprintf("%s stopped at %d finding(s) each; raise the limit to see more", strings.Join(names, ", "), opts.MaxItemsPerKind)
+	}
+	rep.Completeness = capability.NewCompleteness(stats, symbols, len(rep.Capped) > 0, reason)
 	return rep, nil
 }
 
 // 1. Unresolved Call Sites
+//
+// Shell builtins are dropped after the query, so it reads past the limit to
+// still return a full page: reading exactly the limit returned fewer
+// findings than asked for whenever a builtin was among them, and the
+// category then did not read as capped though it was.
 func (d *Detector) unresolvedCalls(ctx context.Context, runID int64, opts Options) []Blindspot {
-	unresolved, err := d.reg.UnresolvedReferences(ctx, runID, opts.MaxItemsPerKind)
+	fetch := opts.MaxItemsPerKind * 2
+	unresolved, err := d.reg.UnresolvedReferences(ctx, runID, fetch)
 	if err != nil {
 		return nil
 	}
 	var out []Blindspot
 	for _, u := range unresolved {
+		if len(out) >= opts.MaxItemsPerKind {
+			break
+		}
 		isShell := strings.HasSuffix(u.Path, ".sh") || strings.HasSuffix(u.Path, ".bash") || strings.HasSuffix(u.Path, ".zsh")
 		if isShell && isShellBuiltinOrCommand[u.Name] {
 			continue // Skip standard shell builtins and system utilities
 		}
-		desc := fmt.Sprintf("Call to %q could not be bound to any definition", u.Name)
+		what := "Call to"
+		if u.Kind != "" && u.Kind != "call" {
+			what = "Reference (" + u.Kind + ") to"
+		}
+		desc := fmt.Sprintf("%s %q could not be bound to any definition", what, u.Name)
 		if u.Receiver != "" {
-			desc = fmt.Sprintf("Call to %s.%s could not be bound", u.Receiver, u.Name)
+			desc = fmt.Sprintf("%s %s.%s could not be bound", what, u.Receiver, u.Name)
 		}
 		remediation := "Verify import paths or install SCIP indexer for full external library binding."
 		if isShell {

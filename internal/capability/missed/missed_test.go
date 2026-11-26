@@ -140,6 +140,11 @@ func TestDetectorFindsBlindspotsPositive(t *testing.T) {
 	if err := w.AddReference(ctx, fileID, ref); err != nil {
 		t.Fatal(err)
 	}
+	// A Markdown mention is a "documents" reference, not a call: it is never
+	// an unresolved call.
+	if err := w.AddReference(ctx, fileID, registry.Reference{FileID: fileID, Name: "c_sharp", Kind: "documents", Line: 3}); err != nil {
+		t.Fatal(err)
+	}
 
 	// 3. Add an undeclared config usage
 	cfgUsage := registry.ConfigUsage{
@@ -200,6 +205,15 @@ func TestDetectorFindsBlindspotsPositive(t *testing.T) {
 	}
 	if len(tight.Capped) != len(tight.ByKind) || len(tight.Capped) == 0 {
 		t.Errorf("Capped = %v, ByKind = %v; want every kind with a finding marked capped", tight.Capped, tight.ByKind)
+	}
+	if !tight.Completeness.Truncated || rep.Completeness.Truncated {
+		t.Errorf("completeness.truncated: %v at limit 1, %v at the default; want true then false",
+			tight.Completeness.Truncated, rep.Completeness.Truncated)
+	}
+	for _, b := range rep.Blindspots {
+		if b.Target == "c_sharp" {
+			t.Errorf("a documents reference was reported as a blindspot: %+v", b)
+		}
 	}
 
 	var foundUnparsed, foundConfig, foundUnresolved bool
