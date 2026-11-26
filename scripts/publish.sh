@@ -10,7 +10,7 @@
 #   2. drop the paths in scripts/publish-exclude.txt;
 #   3. rename the module and repository path to github.com/sutrakam/graphlume
 #      and let gofmt re-sort the imports that moves;
-#   4. refuse the export if it still names an excluded path, the private
+#   4. refuse the export if it still refers to an excluded path, the private
 #      module path, a personal or employer address, the private corpus, a
 #      local absolute path (/Users/<name>, /home/<name>, /private/tmp/...)
 #      or an AI-attribution line;
@@ -72,6 +72,15 @@ done)
 # CODEOWNERS name it); the private module path and repository are not.
 leaks=$(cd "$out" && grep -rnI -i -e 'github.com/satyendrakumarsingh' -e 'satyendrakumarsingh/graphlume' -e 'mosambee' -e 'pinelabs' -e 'satyendra\.singh@' . 2>/dev/null || true)
 [ -z "$leaks" ] || { printf '%s\n' "$leaks" | head -20 >&2; die "private names remain in the export (above)"; }
+# Nothing published may point at a path the export leaves out: a link would
+# be dead, and a test or script that reads one would fail in the public CI.
+dangling=$(cd "$out" && grep -rnI -e 'docs/verification/' -e 'docs/design/' -e 'docs/plans/' -e 'internal/studio' -e 'tests/studio' \
+  -e 'llms-full.txt' -e 'docs/reference/cli.md' \
+  --include='*.md' --include='*.go' --include='*.yml' --include='*.yaml' --include='*.txt' --include='*.sh' --include='*.py' . 2>/dev/null || true)
+if [ -n "$dangling" ]; then
+  printf '%s\n' "$dangling" | head -30 >&2
+  die "the export still refers to paths it leaves out (above): reword them in the repository, then publish again"
+fi
 # The private corpus GraphLume is measured on is not named in public.
 leaks=$(cd "$out" && grep -rnIiw -e 'pulse' . 2>/dev/null || true)
 [ -z "$leaks" ] || { printf '%s\n' "$leaks" | head -20 >&2; die "the private corpus is named in the export (above)"; }

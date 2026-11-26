@@ -206,8 +206,8 @@ func TestInstallationPageMatchesTheToolchainAndRelease(t *testing.T) {
 }
 
 // TestEveryCommandIsDocumented: every command `graphlume --help` lists has a
-// heading in the CLI reference, docs/CLI.md (docs/reference/cli.md is a copy
-// scripts/sync-cli-reference.sh writes, and is not published, so it is not
+// heading in the CLI reference, docs/CLI.md (the copy under docs/reference/
+// is written from it by a sync script and is not published, so it is not
 // read here), and every command a coding agent is told to run has a mention
 // in the user guide. prompt, handoff and snapshot were registered
 // and in --help, yet appeared in no reference page, and nothing noticed.
@@ -240,7 +240,7 @@ func TestEveryCommandIsDocumented(t *testing.T) {
 			continue
 		}
 		if !documented(headings, c.Name()) {
-			t.Errorf("docs/CLI.md has no heading for the %q command; add a ### `%s` section, then run scripts/sync-cli-reference.sh",
+			t.Errorf("docs/CLI.md has no heading for the %q command; add a ### `%s` section, then sync the reference copy",
 				c.Name(), c.Name())
 		}
 	}
