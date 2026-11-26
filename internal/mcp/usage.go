@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"sort"
@@ -540,8 +541,30 @@ func scratchFrom(ctx context.Context) *callScratch {
 }
 
 // defaultToolTimeout bounds how long a single tool call may run when the client
-// did not supply its own deadline.
-const defaultToolTimeout = 60 * time.Second
+// did not supply its own deadline. A variable only so a test can shorten it.
+var defaultToolTimeout = 60 * time.Second
+
+const serverTimeoutHint = "The call ran out of time on the server; the caller did not cancel it. This is a " +
+	"failure: retry once with a narrower request, and report it if it happens again."
+
+// firstErrorLine is the message line of a failWith result: the line after
+// its error_code line, or the whole text when there is none.
+func firstErrorLine(tr *sdk.CallToolResult) string {
+	for _, c := range tr.Content {
+		t, ok := c.(*sdk.TextContent)
+		if !ok {
+			continue
+		}
+		lines := strings.Split(t.Text, "\n")
+		for i, l := range lines {
+			if strings.HasPrefix(l, "error_code: ") && i+1 < len(lines) {
+				return lines[i+1]
+			}
+		}
+		return strings.TrimSpace(t.Text)
+	}
+	return ""
+}
 
 // usageMiddleware measures every tools/call once, and hands the measurement to
 // the session's counters and, when one is configured, to the audit log.
@@ -561,10 +584,12 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 		}
 
 		// Enforce a per-tool deadline if client context did not specify one.
+		serverDeadline := false
 		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithTimeout(ctx, defaultToolTimeout)
 			defer cancel()
+			serverDeadline = true
 		}
 
 		scratch := &callScratch{}
@@ -586,6 +611,18 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 			}()
 			res, err = next(context.WithValue(ctx, callScratchKey{}, scratch), method, req)
 		}()
+
+		// The server's own deadline expiring is a failure of this call, not
+		// a cancellation by the caller: the tool reports it as "cancelled"
+		// (that is what an expired context looks like from inside), whose
+		// hint tells the agent to ignore it.
+		if serverDeadline && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if tr, ok := res.(*sdk.CallToolResult); ok && tr != nil && tr.IsError && err == nil {
+				res, _, _ = failWith("timeout", serverTimeoutHint,
+					"%s did not finish within the server's %s limit for one call (%s)",
+					call.Params.Name, defaultToolTimeout, firstErrorLine(tr))
+			}
+		}
 
 		elapsed := s.now().Sub(start)
 
