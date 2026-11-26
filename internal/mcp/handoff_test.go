@@ -62,6 +62,45 @@ new file mode 100644
 	}
 }
 
+// TestHandoffParseUnifiedDiffIgnoresHeaderLikeBodyLines: with --unified=0
+// a removed SQL/Lua/Haskell comment ("-- text") is emitted as "--- text" and
+// an added "++ text" as "+++ text". Inside a hunk those are content, not file
+// headers, and must not overwrite the file's paths.
+func TestHandoffParseUnifiedDiffIgnoresHeaderLikeBodyLines(t *testing.T) {
+	diff := `diff --git a/m.lua b/m.lua
+index 111..222 100644
+--- a/m.lua
++++ b/m.lua
+@@ -3 +2,0 @@ local M = {}
+--- Greets a user.
+@@ -8 +7 @@ function M.bye(name)
+-  return "bye " .. name
++  return "goodbye " .. name
+diff --git a/m.sql b/m.sql
+index 333..444 100644
+--- a/m.sql
++++ b/m.sql
+@@ -2 +2 @@ CREATE TABLE a (id int);
+--- drop the old index
++++ keep the old index
+`
+	files := parseUnifiedDiff(diff)
+	if len(files) != 2 {
+		t.Fatalf("want 2 files, got %d: %+v", len(files), files)
+	}
+	lua := files[0]
+	if lua.OldPath != "m.lua" || lua.NewPath != "m.lua" || lua.renamed() {
+		t.Fatalf("a removed '-- ' line rewrote the file's paths: %+v", lua)
+	}
+	if len(lua.Hunks) != 2 || lua.Hunks[0] != (diffHunk{3, 1, 2, 0}) || lua.Hunks[1] != (diffHunk{8, 1, 7, 1}) {
+		t.Fatalf("m.lua hunks: %+v", lua.Hunks)
+	}
+	sql := files[1]
+	if sql.OldPath != "m.sql" || sql.NewPath != "m.sql" || sql.renamed() || len(sql.Hunks) != 1 {
+		t.Fatalf("header-like body lines rewrote m.sql: %+v", sql)
+	}
+}
+
 // newHandoffServer is a server over seedChain whose index was built at
 // builtSHA.
 func newHandoffServer(t *testing.T) *Server {

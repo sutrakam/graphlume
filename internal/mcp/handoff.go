@@ -166,17 +166,27 @@ func diffPath(raw, prefix string) string {
 // parseUnifiedDiff reads `git diff -M --unified=0` output into files. Old
 // and new paths are kept apart, so a deleted file keeps the path its
 // definitions are indexed under, and a rename is old path -> new path.
+//
+// A file's headers all come before its first hunk. Once a hunk starts, every
+// line up to the next "diff --git" is content: a removed "-- comment" (SQL,
+// Lua, Haskell) is emitted as "--- comment" and an added "++ x" as "+++ x",
+// and neither may be read as a path. No content line starts with "diff " or
+// "@@ " (each starts with '-', '+', ' ' or '\'), so those two still parse.
 func parseUnifiedDiff(text string) []fileDiff {
 	var out []fileDiff
 	cur := -1
+	inHunk := false
 	for _, line := range strings.Split(text, "\n") {
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			out = append(out, fileDiff{})
 			cur = len(out) - 1
+			inHunk = false
 			// Paths come from the lines below; this header is ambiguous when
 			// a path holds a space.
 		case cur < 0:
+			continue
+		case inHunk && !strings.HasPrefix(line, "@@ "):
 			continue
 		case strings.HasPrefix(line, "rename from "):
 			out[cur].OldPath = filepath.ToSlash(strings.TrimPrefix(line, "rename from "))
@@ -187,6 +197,7 @@ func parseUnifiedDiff(text string) []fileDiff {
 		case strings.HasPrefix(line, "+++ "):
 			out[cur].NewPath = diffPath(strings.TrimPrefix(line, "+++ "), "b/")
 		case strings.HasPrefix(line, "@@ "):
+			inHunk = true
 			m := hunkHeaderRe.FindStringSubmatch(line)
 			if len(m) < 5 {
 				continue
