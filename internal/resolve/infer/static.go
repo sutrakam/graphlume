@@ -842,7 +842,13 @@ func pickModuleMember(
 	}
 	var modules []module
 	for _, i := range imports.members[ref.Receiver] {
-		modules = append(modules, module{imports.imports[i], []string{ref.Receiver}})
+		// `from app.services import non_po_reasons as svc`: the receiver is
+		// the local name, and the module is the name it was exported under.
+		seg := ref.Receiver
+		if ren, ok := imports.renamed[ref.Receiver]; ok && ren.entry == i {
+			seg = strings.ToLower(ren.exported)
+		}
+		modules = append(modules, module{imports.imports[i], []string{seg}})
 	}
 	if len(modules) == 0 {
 		// `import httpx`: the receiver is the whole of an absolute import path.

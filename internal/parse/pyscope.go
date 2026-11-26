@@ -910,12 +910,30 @@ func (w *pyWalker) recordMembers(n *ts.Node) {
 		if c == nil || c == module || n.FieldNameForChild(i, w.lang) != "name" {
 			continue
 		}
-		if w.typeOf(c) != "dotted_name" || c.NamedChildCount() != 1 {
+		alias := ""
+		switch w.typeOf(c) {
+		case "dotted_name":
+			if c.NamedChildCount() != 1 {
+				continue
+			}
+			alias = memberAliasPrefix + w.text(c)
+		case "aliased_import":
+			// `from app.services import non_po_reasons as svc`: the member
+			// under its local name, as a renamed member is recorded
+			// elsewhere (".local=exported"). Dropping it left `svc.f()` with
+			// no import to bind through, and it bound by name alone to an f
+			// in another service.
+			name, local := w.field(c, "name"), w.field(c, "alias")
+			if name == nil || local == nil || w.typeOf(name) != "dotted_name" || name.NamedChildCount() != 1 {
+				continue
+			}
+			alias = renamedMember(w.text(local), w.text(name))
+		default:
 			continue
 		}
 		start := c.StartPoint()
 		end := c.EndPoint()
-		imp := Import{Path: path, Alias: memberAliasPrefix + w.text(c)}
+		imp := Import{Path: path, Alias: alias}
 		imp.Range.Start.Line, imp.Range.Start.Col = int(start.Row)+1, int(start.Column)
 		imp.Range.End.Line, imp.Range.End.Col = int(end.Row)+1, int(end.Column)
 		w.facts.members = append(w.facts.members, imp)
