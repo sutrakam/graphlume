@@ -215,7 +215,8 @@ func ValidatePath(repoRoot, requested string) (string, error) {
 		return "", fmt.Errorf("%w: NUL byte in path", ErrOutsideRoot)
 	}
 	if filepath.IsAbs(requested) || filepath.VolumeName(requested) != "" ||
-		strings.HasPrefix(requested, "/") || strings.HasPrefix(requested, `\`) {
+		strings.HasPrefix(requested, "/") || strings.HasPrefix(requested, `\`) ||
+		hasDriveLetter(requested) {
 		return "", fmt.Errorf("%w: %q", ErrAbsolutePath, requested)
 	}
 
@@ -242,6 +243,19 @@ func ValidatePath(repoRoot, requested string) (string, error) {
 		return "", fmt.Errorf("%w: %q", ErrOutsideRoot, requested)
 	}
 	return resolved, nil
+}
+
+// hasDriveLetter reports a Windows drive prefix ("C:\\x", "C:/x", "C:x") on
+// every OS. filepath.VolumeName recognises one only on Windows, but the path
+// arrives from a client, and a client on Windows talking to a server on Unix
+// sends exactly that. Refusing it everywhere keeps the answer the same
+// whichever machine serves it.
+func hasDriveLetter(p string) bool {
+	if len(p) < 2 || p[1] != ':' {
+		return false
+	}
+	c := p[0] | 0x20
+	return c >= 'a' && c <= 'z'
 }
 
 // resolveExisting evaluates symlinks as far down the path as it can, then

@@ -2,9 +2,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/slice"
@@ -13,7 +13,7 @@ import (
 )
 
 type skeletonArgs struct {
-	Path string `json:"path" jsonschema:"File path to skeletonize (relative to repo root or absolute). Prunes implementation bodies to achieve 70-90% token reduction while preserving signatures, types, and comments."`
+	Path string `json:"path" jsonschema:"File to skeletonize, relative to the repository root (an absolute path inside the root is accepted). Implementation bodies are pruned; signatures, types and doc comments are kept. Files outside the repository, credential files and files over index.max_file_bytes are refused."`
 }
 
 func (s *Server) registerSkeleton(allowed map[string]bool) {
@@ -30,20 +30,29 @@ func (s *Server) runSkeleton(ctx context.Context, call *sdk.CallToolRequest, arg
 			"path must not be empty")
 	}
 
-	repoRoot := s.deps.Config.RepoRoot
-	fullPath := args.Path
-	if !filepath.IsAbs(fullPath) && repoRoot != "" {
-		fullPath = filepath.Join(repoRoot, fullPath)
+	// The path is untrusted: contained to the repository, capped in size and
+	// read through os.Root. See readRepoFile.
+	f, err := s.readRepoFile(args.Path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return failWith("not_found", "Pass the path of a file in the repository, relative to its root.",
+				"skeleton: %v", err)
+		}
+		return failWith("invalid_argument",
+			"Pass a path relative to the repository root that stays inside it, then call skeleton again.",
+			"skeleton: %v", err)
+	}
+	// A credentials file is never served, pruned or not: a skeleton of a .env
+	// is the .env, since unknown formats pass through almost verbatim.
+	if f.isSecretBearing() {
+		return failWith("invalid_argument",
+			"Environment, key and credential files are never served; name a source file instead.",
+			"skeleton: %s is a credentials file; its contents are never served", f.Rel)
 	}
 
-	src, err := os.ReadFile(fullPath)
+	res, err := slice.SkeletonFile(f.Rel, f.Src)
 	if err != nil {
-		return failFrom(err, "read file %s: %v", args.Path, err)
-	}
-
-	res, err := slice.SkeletonFile(args.Path, src)
-	if err != nil {
-		return failFrom(err, "skeletonize %s: %v", args.Path, err)
+		return failFrom(err, "skeletonize %s: %v", f.Rel, err)
 	}
 
 	summary := fmt.Sprintf("Skeleton for %s: %d bytes -> %d bytes (%.1f%% reduction, %d bodies pruned)",

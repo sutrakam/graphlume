@@ -3,7 +3,6 @@ package mcp
 import (
 	stdctx "context"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/missed"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/planchange"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/tests"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -150,8 +150,10 @@ func (s *Server) analyzePatch(ctx stdctx.Context, req *sdk.CallToolRequest, args
 			if !indexed[p] {
 				return "", fmt.Errorf("%s is not a file in the index", p)
 			}
-			if full, ok := insideRoot(root, p); ok {
-				if b, err := os.ReadFile(full); err == nil { //nolint:gosec // an indexed file, resolved inside the repository root
+			if _, ok := insideRoot(root, p); ok {
+				// Read through os.Root and capped: the file may have been
+				// swapped for a symlink since it was indexed.
+				if b, _, err := security.ReadFileContained(root, p, security.WithMaxBytes(s.maxServedFileBytes())); err == nil {
 					return string(b), nil
 				}
 			}
@@ -163,6 +165,10 @@ func (s *Server) analyzePatch(ctx stdctx.Context, req *sdk.CallToolRequest, args
 				"the diff does not apply: %v", err)
 		}
 	case strings.TrimSpace(args.Path) != "" && strings.TrimSpace(args.Content) != "":
+		if limit := s.maxServedFileBytes(); int64(len(args.Content)) > limit {
+			return failWith("invalid_argument", "Pass content no larger than index.max_file_bytes.",
+				"content is %d bytes, over the %d-byte limit", len(args.Content), limit)
+		}
 		patches = []dryrun.FilePatch{{Path: strings.TrimPrefix(args.Path, "./"), Content: args.Content}}
 	default:
 		return failWith("invalid_argument", "Pass diff, or path and content, then call patch again.",

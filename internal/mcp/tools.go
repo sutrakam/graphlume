@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
@@ -1255,19 +1254,14 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 	}
 
 	// The path comes from an agent, and an agent's arguments derive from
-	// content it read, so it is untrusted: contain it to the repository root
-	// (rejects "../", absolute paths outside the root, and symlink escapes).
-	// An absolute path inside the root is accepted by rebasing it first, which
-	// keeps callers that echo back the paths the index reports working.
-	requested := args.Path
-	if filepath.IsAbs(requested) && s.deps.Config.RepoRoot != "" {
-		if rel, relErr := filepath.Rel(s.deps.Config.RepoRoot, requested); relErr == nil {
-			requested = rel
-		}
-	}
-	// ReadFileContained validates, then reads through os.Root so a component
-	// swapped for a symlink between check and open cannot escape either.
-	src, resolved, err := security.ReadFileContained(s.deps.Config.RepoRoot, requested)
+	// content it read, so it is untrusted: readRepoFile contains it to the
+	// repository root (rejects "../", absolute, drive and UNC paths outside the
+	// root, and symlink escapes), reads through os.Root so a component swapped
+	// for a symlink between check and open cannot escape either, and caps the
+	// size at index.max_file_bytes. An absolute path inside the root is
+	// rebased, which keeps callers that echo back the paths the index reports
+	// working.
+	f, err := s.readRepoFile(args.Path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return failFrom(err, "read file %q: %v", args.Path, err)
@@ -1276,14 +1270,15 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 			"Pass a path relative to the project root that stays inside it, then call outline again.",
 			"path %q is not readable: %v", args.Path, err)
 	}
+	src, requested := f.Src, f.Rel
 
 	// Credential files are never served, outlined or not: the same policy and
 	// notice as security.RedactFile. Both the requested name and the resolved
 	// target are checked, so a link named notes.txt pointing at .env is caught.
-	if security.IsSensitivePath(requested) || security.IsSensitivePath(resolved) {
+	if security.IsSensitivePath(requested) || security.IsSensitivePath(f.ResolvedRel) {
 		notice, _ := security.RedactFile(requested, string(src))
 		if !security.IsSensitivePath(requested) {
-			notice, _ = security.RedactFile(filepath.Base(resolved), string(src))
+			notice, _ = security.RedactFile(f.ResolvedRel, string(src))
 		}
 		return s.reply(ctx, req, &Response{
 			IndexRevision: runID,

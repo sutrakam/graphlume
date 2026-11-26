@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -25,6 +26,22 @@ func (s *Server) registerVerifySymbols(allowed map[string]bool) {
 func (s *Server) runVerifySymbols(ctx context.Context, call *sdk.CallToolRequest, args verifySymbolsArgs) (*sdk.CallToolResult, *Response, error) {
 	if strings.TrimSpace(args.FilePath) == "" {
 		return failWith("invalid_argument", "Pass a file path to verify.", "file_path must not be empty")
+	}
+
+	// Nothing is read from disk here, but the path is echoed and chooses the
+	// checker, and the content is parsed in memory: hold both to the limits a
+	// read would meet, so a name outside the repository or a content bomb is
+	// refused before any work.
+	if root := s.deps.Config.RepoRoot; root != "" {
+		if _, err := security.ValidatePath(root, repoRelative(root, args.FilePath)); err != nil {
+			return failWith("invalid_argument",
+				"Pass a path relative to the repository root that stays inside it.",
+				"file_path: %v", repoFileError(err, s.maxServedFileBytes()))
+		}
+	}
+	if limit := s.maxServedFileBytes(); int64(len(args.ProposedContent)) > limit {
+		return failWith("invalid_argument", "Pass content no larger than index.max_file_bytes.",
+			"proposed_content is %d bytes, over the %d-byte limit", len(args.ProposedContent), limit)
 	}
 
 	checker := verify.NewPreWriteChecker()

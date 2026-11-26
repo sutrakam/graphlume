@@ -788,7 +788,7 @@ Adaptive signature-only body pruning to achieve 70-90% token reduction.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | File path to skeletonize |
+| `path` | string | yes | File to skeletonize, relative to the repository root. A path outside the repository (absolute, `..`, a drive or UNC path, or a symlink that leads out), an environment, key or credential file, and a file over `index.max_file_bytes` are refused. |
 
 ### `verify_symbols`
 

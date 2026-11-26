@@ -8,11 +8,11 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"path/filepath"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/edit"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -72,8 +72,9 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 	if repoRoot == "" {
 		repoRoot, _ = os.Getwd()
 	}
-	absPath := filepath.Join(repoRoot, filepath.FromSlash(target.FilePath))
-	contentBytes, err := os.ReadFile(absPath) //nolint:gosec // G304: an indexed file of this repository
+	// The path is the index's, but the file on disk may have been swapped for
+	// a symlink since it was indexed: read it contained, through os.Root.
+	contentBytes, _, err := security.ReadFileContained(repoRoot, target.FilePath, security.WithMaxBytes(s.maxServedFileBytes()))
 	if err != nil {
 		return failFrom(err, "read %s: %v", target.FilePath, err)
 	}
@@ -213,8 +214,9 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 	if repoRoot == "" {
 		repoRoot, _ = os.Getwd()
 	}
-	absPath := filepath.Join(repoRoot, filepath.FromSlash(target.FilePath))
-	contentBytes, err := os.ReadFile(absPath) //nolint:gosec // G304: an indexed file of this repository
+	// The path is the index's, but the file on disk may have been swapped for
+	// a symlink since it was indexed: read it contained, through os.Root.
+	contentBytes, _, err := security.ReadFileContained(repoRoot, target.FilePath, security.WithMaxBytes(s.maxServedFileBytes()))
 	if err != nil {
 		return failFrom(err, "read %s: %v", target.FilePath, err)
 	}
@@ -335,8 +337,9 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 	if repoRoot == "" {
 		repoRoot, _ = os.Getwd()
 	}
-	absPath := filepath.Join(repoRoot, filepath.FromSlash(target.FilePath))
-	contentBytes, err := os.ReadFile(absPath) //nolint:gosec // G304: an indexed file of this repository
+	// The path is the index's, but the file on disk may have been swapped for
+	// a symlink since it was indexed: read it contained, through os.Root.
+	contentBytes, _, err := security.ReadFileContained(repoRoot, target.FilePath, security.WithMaxBytes(s.maxServedFileBytes()))
 	if err != nil {
 		return failFrom(err, "read %s: %v", target.FilePath, err)
 	}

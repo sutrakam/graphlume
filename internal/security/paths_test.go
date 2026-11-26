@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -114,11 +113,11 @@ func TestValidatePathRejectsTraversal(t *testing.T) {
 		}
 	}
 
-	if runtime.GOOS == "windows" {
-		for _, p := range []string{`C:\Windows\System32`, `C:foo`, `\\server\share`} {
-			if _, err := ValidatePath(root, p); !errors.Is(err, ErrAbsolutePath) {
-				t.Errorf("ValidatePath(root, %q) accepted a volume-qualified path", p)
-			}
+	// Volume-qualified paths are refused on every OS: the client sending one
+	// may be on Windows while this server is not.
+	for _, p := range []string{`C:\Windows\System32`, `C:foo`, `c:/windows/win.ini`, `\\server\share`} {
+		if _, err := ValidatePath(root, p); !errors.Is(err, ErrAbsolutePath) {
+			t.Errorf("ValidatePath(root, %q) accepted a volume-qualified path", p)
 		}
 	}
 }
