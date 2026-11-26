@@ -9,7 +9,7 @@ import (
 
 // A half-open storm, repeated: in every cycle the breaker trips, the
 // cooldown passes, and 128 callers race Allow while others read State and
-// record outcomes for calls that were never admitted. Exactly one caller is
+// read State. Exactly one caller is
 // admitted per cycle, and the breaker ends each cycle in the state its probe
 // decided. Run under -race -count=20.
 func TestEdgeHalfOpenStormAdmitsOneProbePerCycle(t *testing.T) {
@@ -24,7 +24,11 @@ func TestEdgeHalfOpenStormAdmitsOneProbePerCycle(t *testing.T) {
 	cb.Now = clock
 
 	for cycle := 0; cycle < 200; cycle++ {
-		cb.RecordFailure()
+		trip, ok := cb.Allow()
+		if !ok {
+			t.Fatalf("cycle %d: a closed breaker refused", cycle)
+		}
+		trip.Failure()
 		if cb.State() != StateOpen {
 			t.Fatalf("cycle %d: state %v after a failure, want open", cycle, cb.State())
 		}
@@ -32,6 +36,7 @@ func TestEdgeHalfOpenStormAdmitsOneProbePerCycle(t *testing.T) {
 
 		const callers = 128
 		var admitted atomic.Int32
+		var probe atomic.Pointer[Admission]
 		var wg sync.WaitGroup
 		start := make(chan struct{})
 		for i := 0; i < callers; i++ {
@@ -42,8 +47,9 @@ func TestEdgeHalfOpenStormAdmitsOneProbePerCycle(t *testing.T) {
 				if i%16 == 0 {
 					_ = cb.State()
 				}
-				if cb.Allow() {
+				if a, ok := cb.Allow(); ok {
 					admitted.Add(1)
+					probe.Store(&a)
 				}
 			}(i)
 		}
@@ -53,20 +59,21 @@ func TestEdgeHalfOpenStormAdmitsOneProbePerCycle(t *testing.T) {
 			t.Fatalf("cycle %d: half-open admitted %d callers, want 1", cycle, got)
 		}
 		if cycle%2 == 0 {
-			cb.RecordSuccess()
+			probe.Load().Success()
 			if cb.State() != StateClosed {
 				t.Fatalf("cycle %d: a successful probe left the breaker %v", cycle, cb.State())
 			}
 		} else {
-			cb.RecordFailure()
-			if cb.State() != StateOpen || cb.Allow() {
+			probe.Load().Failure()
+			if _, ok := cb.Allow(); cb.State() != StateOpen || ok {
 				t.Fatalf("cycle %d: a failed probe left the breaker %v and admitting", cycle, cb.State())
 			}
 			advance(11 * time.Second)
-			if !cb.Allow() {
+			again, ok := cb.Allow()
+			if !ok {
 				t.Fatalf("cycle %d: no probe after the second cooldown", cycle)
 			}
-			cb.RecordSuccess()
+			again.Success()
 		}
 	}
 }
@@ -86,11 +93,11 @@ func TestEdgeBreakerRealClockStormTerminates(t *testing.T) {
 		go func(g int) {
 			defer wg.Done()
 			for n := 0; time.Now().Before(deadline); n++ {
-				if cb.Allow() {
+				if a, ok := cb.Allow(); ok {
 					if (g+n)%3 == 0 {
-						cb.RecordSuccess()
+						a.Success()
 					} else {
-						cb.RecordFailure()
+						a.Failure()
 					}
 				}
 			}
@@ -117,15 +124,17 @@ func TestEdgeStaleSuccessDoesNotCloseHalfOpen(t *testing.T) {
 	cb.Cooldown = 10 * time.Second
 	cb.Now = func() time.Time { return now }
 
-	if !cb.Allow() { // the slow call, admitted while closed
+	slow, ok := cb.Allow() // the slow call, admitted while closed
+	if !ok {
 		t.Fatal("closed breaker refused")
 	}
-	cb.RecordFailure() // another call fails: open
+	other, _ := cb.Allow()
+	other.Failure() // another call fails: open
 	now = now.Add(11 * time.Second)
-	if !cb.Allow() { // the probe
+	if _, ok := cb.Allow(); !ok { // the probe
 		t.Fatal("no probe after the cooldown")
 	}
-	cb.RecordSuccess() // ...but this is the slow call from before, not the probe
+	slow.Success() // ...but this is the slow call from before, not the probe
 	if cb.State() == StateClosed {
 		t.Fatalf("a call admitted before the breaker opened closed it while the probe was unanswered " +
 			"(see finding: breaker cannot tell the probe's outcome from a stale caller's)")

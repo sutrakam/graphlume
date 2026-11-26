@@ -93,10 +93,12 @@ func NewPreWriteChecker() *PreWriteChecker {
 // check and anything else comes back unverified.
 func (p *PreWriteChecker) Check(ctx context.Context, path, content string) PrecheckResult {
 	start := time.Now()
-	if p.server != nil && p.cb.Allow() {
-		if res, ok := p.viaServer(ctx, path, content); ok {
-			res.LatencyMs = time.Since(start).Milliseconds()
-			return res
+	if p.server != nil {
+		if adm, admitted := p.cb.Allow(); admitted {
+			if res, ok := p.viaServer(ctx, adm, path, content); ok {
+				res.LatencyMs = time.Since(start).Milliseconds()
+				return res
+			}
 		}
 	}
 	res := checkSyntax(path, content)
@@ -106,7 +108,7 @@ func (p *PreWriteChecker) Check(ctx context.Context, path, content string) Prech
 
 // viaServer runs the language server under the deadline. ok is false when it
 // failed or timed out, which the breaker records.
-func (p *PreWriteChecker) viaServer(ctx context.Context, path, content string) (PrecheckResult, bool) {
+func (p *PreWriteChecker) viaServer(ctx context.Context, adm observe.Admission, path, content string) (PrecheckResult, bool) {
 	sctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
 	type outcome struct {
@@ -120,14 +122,14 @@ func (p *PreWriteChecker) viaServer(ctx context.Context, path, content string) (
 	}()
 	select {
 	case <-sctx.Done():
-		p.cb.RecordFailure()
+		adm.Failure()
 		return PrecheckResult{}, false
 	case o := <-ch:
 		if o.err != nil {
-			p.cb.RecordFailure()
+			adm.Failure()
 			return PrecheckResult{}, false
 		}
-		p.cb.RecordSuccess()
+		adm.Success()
 		passed := !hasError(o.diags)
 		return PrecheckResult{
 			Verifier:    "language_server",

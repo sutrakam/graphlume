@@ -15,26 +15,28 @@ func TestOTLPCircuitBreakerTripsAndRecovers(t *testing.T) {
 	cb.Now = func() time.Time { return now }
 
 	for i := 0; i < 5; i++ {
-		if !cb.Allow() {
+		a, ok := cb.Allow()
+		if !ok {
 			t.Fatalf("expected breaker closed at step %d", i)
 		}
-		cb.RecordFailure()
+		a.Failure()
 	}
 	if cb.State() != StateOpen {
 		t.Fatalf("expected StateOpen after 5 failures, got %v", cb.State())
 	}
-	if cb.Allow() {
+	if _, ok := cb.Allow(); ok {
 		t.Fatalf("expected Allow()=false while open")
 	}
 
 	now = now.Add(61 * time.Second)
-	if !cb.Allow() {
+	probe, ok := cb.Allow()
+	if !ok {
 		t.Fatalf("expected Allow()=true after cooldown (half-open)")
 	}
 	if cb.State() != StateHalfOpen {
 		t.Fatalf("expected StateHalfOpen, got %v", cb.State())
 	}
-	cb.RecordSuccess()
+	probe.Success()
 	if cb.State() != StateClosed {
 		t.Fatalf("expected StateClosed after half-open success, got %v", cb.State())
 	}
@@ -53,7 +55,8 @@ func TestHalfOpenAdmitsOneProbe(t *testing.T) {
 	cb.FailThreshold = 1
 	cb.Cooldown = 10 * time.Second
 	cb.Now = clock
-	cb.RecordFailure()
+	trip, _ := cb.Allow()
+	trip.Failure()
 	if cb.State() != StateOpen {
 		t.Fatalf("state = %v, want open", cb.State())
 	}
@@ -61,6 +64,7 @@ func TestHalfOpenAdmitsOneProbe(t *testing.T) {
 
 	const callers = 64
 	var admitted atomic.Int32
+	var probe atomic.Pointer[Admission]
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for i := 0; i < callers; i++ {
@@ -68,8 +72,9 @@ func TestHalfOpenAdmitsOneProbe(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			if cb.Allow() {
+			if a, ok := cb.Allow(); ok {
 				admitted.Add(1)
+				probe.Store(&a)
 			}
 		}()
 	}
@@ -78,23 +83,26 @@ func TestHalfOpenAdmitsOneProbe(t *testing.T) {
 	if got := admitted.Load(); got != 1 {
 		t.Fatalf("half-open admitted %d callers, want exactly 1", got)
 	}
-	if cb.Allow() {
+	if _, ok := cb.Allow(); ok {
 		t.Fatal("a second caller was admitted while the probe is in flight")
 	}
 
 	// The probe fails: open again, nobody admitted until the next cooldown.
-	cb.RecordFailure()
-	if cb.State() != StateOpen || cb.Allow() {
+	probe.Load().Failure()
+	if _, ok := cb.Allow(); cb.State() != StateOpen || ok {
 		t.Fatalf("after a failed probe: state %v, want open and refusing", cb.State())
 	}
 
 	// Next cooldown: one probe again; it succeeds and the breaker closes.
 	advance(11 * time.Second)
-	if !cb.Allow() || cb.Allow() {
+	second, ok1 := cb.Allow()
+	if _, ok2 := cb.Allow(); !ok1 || ok2 {
 		t.Fatal("want exactly one probe after the second cooldown")
 	}
-	cb.RecordSuccess()
-	if cb.State() != StateClosed || !cb.Allow() || !cb.Allow() {
+	second.Success()
+	_, ok1 = cb.Allow()
+	_, ok2 := cb.Allow()
+	if cb.State() != StateClosed || !ok1 || !ok2 {
 		t.Fatalf("after a successful probe: state %v, want closed and admitting", cb.State())
 	}
 }
@@ -107,17 +115,29 @@ func TestHalfOpenProbeThatNeverReportsIsReplaced(t *testing.T) {
 	cb.FailThreshold = 1
 	cb.Cooldown = 10 * time.Second
 	cb.Now = func() time.Time { return now }
-	cb.RecordFailure()
+	trip, _ := cb.Allow()
+	trip.Failure()
 	now = now.Add(11 * time.Second)
-	if !cb.Allow() {
+	first, ok := cb.Allow()
+	if !ok {
 		t.Fatal("want the first probe admitted")
 	}
 	now = now.Add(5 * time.Second)
-	if cb.Allow() {
+	if _, ok := cb.Allow(); ok {
 		t.Fatal("a second probe was admitted before the first timed out")
 	}
 	now = now.Add(6 * time.Second)
-	if !cb.Allow() {
+	replacement, ok := cb.Allow()
+	if !ok {
 		t.Fatal("a probe that never reported wedged the breaker half-open")
+	}
+	// The replaced probe answering late decides nothing; the replacement does.
+	first.Success()
+	if cb.State() != StateHalfOpen {
+		t.Fatalf("a replaced probe's late answer moved the breaker to %v", cb.State())
+	}
+	replacement.Success()
+	if cb.State() != StateClosed {
+		t.Fatalf("the replacement probe's success left the breaker %v", cb.State())
 	}
 }
