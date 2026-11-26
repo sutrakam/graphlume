@@ -336,7 +336,7 @@ type UserConfig struct {
 			// which is the difference between exact confidence and none.
 			MountLocalArtifacts bool `yaml:"mount_local_artifacts"`
 
-	// Declined lists the setup offers this user answered no to in
+			// Declined lists the setup offers this user answered no to in
 			// `graphlume init`, so they are not asked again. It is written by
 			// RememberDeclined and cleared by ForgetDeclined (`graphlume
 			// indexers install --ask-again`). USER config only, like everything

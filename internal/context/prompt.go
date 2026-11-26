@@ -64,17 +64,21 @@ type GroundedSymbol struct {
 
 // PromptSpec is the output of GroundPrompt.
 type PromptSpec struct {
-	Grounded        bool             `json:"grounded"`
-	Reason          string           `json:"reason"`
-	RawPrompt       string           `json:"raw_prompt"`
-	GroundedPrompt  string           `json:"grounded_prompt,omitempty"`
-	IndexStale      bool             `json:"index_stale"`
-	StaleWarning    string           `json:"stale_warning,omitempty"`
+	Grounded         bool             `json:"grounded"`
+	Reason           string           `json:"reason"`
+	RawPrompt        string           `json:"raw_prompt"`
+	GroundedPrompt   string           `json:"grounded_prompt,omitempty"`
+	IndexStale       bool             `json:"index_stale"`
+	StaleWarning     string           `json:"stale_warning,omitempty"`
 	Symbols          []GroundedSymbol `json:"symbols,omitempty"`
 	Tests            []string         `json:"tests,omitempty"`
 	DiffFiles        []string         `json:"diff_files,omitempty"`
 	PolicyGuardrails []string         `json:"policy_guardrails,omitempty"`
 	EstimatedTokens  int              `json:"estimated_tokens"`
+	// Error carries the text of a lookup failure that made grounding fall
+	// back to the raw prompt. Grounding fails open, so the prompt still goes
+	// through, but the failure is reported rather than swallowed.
+	Error string `json:"error,omitempty"`
 }
 
 // HookPayload returns a JSON payload suitable for IDE UserPromptSubmit hooks.
@@ -172,6 +176,26 @@ func GroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph, ru
 	return v.(PromptSpec), nil
 }
 
+// fallBack records why grounding could not run: the time budget ran out, or
+// the index lookup itself failed. The error text is kept either way.
+func fallBack(ctx context.Context, spec PromptSpec, err error) PromptSpec {
+	spec.Error = err.Error()
+	if ctx.Err() != nil {
+		spec.Reason = "timeout_fallback"
+	} else {
+		spec.Reason = "index_unavailable"
+	}
+	return spec
+}
+
+// noteError keeps the first lookup failure; later ones are usually the same
+// cause (a cancelled context, a closed database) repeated.
+func (p *PromptSpec) noteError(err error) {
+	if err != nil && p.Error == "" {
+		p.Error = err.Error()
+	}
+}
+
 func promptFlightKey(opts PromptOptions) string {
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%s|%d|%v|%s|%s|%s|%s",
@@ -209,6 +233,7 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 			}
 			hits, herr := fast.FindSymbolsByName(ctx, runID, id, "", 5)
 			if herr != nil {
+				spec.noteError(herr)
 				continue
 			}
 			for _, hit := range hits {
@@ -247,7 +272,10 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 			qParts = append(qParts, t.Text)
 		}
 		if len(qParts) > 0 {
-			if matches, serr := reg.SearchFiles(ctx, strings.Join(qParts, " "), 8); serr == nil {
+			matches, serr := reg.SearchFiles(ctx, strings.Join(qParts, " "), 8)
+			if serr != nil {
+				spec.noteError(serr)
+			} else {
 				for _, m := range matches {
 					cleanPath := sanitizePromptText(filepath.ToSlash(m.Path))
 					if cleanPath == "" || (scope != "" && !strings.HasPrefix(cleanPath, scope)) {
@@ -291,12 +319,9 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 			},
 		})
 		if err != nil {
-			if ctx.Err() != nil {
-				spec.Reason = "timeout_fallback"
-				return spec, nil
-			}
-			spec.Reason = "index_unavailable"
-			return spec, nil
+			// Grounding fails open: the caller still gets the raw prompt,
+			// with the reason and the error text, never a blocked prompt.
+			return fallBack(ctx, spec, err), nil
 		}
 
 		for _, it := range pack.Items {

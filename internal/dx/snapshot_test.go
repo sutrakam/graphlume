@@ -205,7 +205,11 @@ func trailingGarbage(t *testing.T) []byte {
 func assertOnlyInside(t testing.TB, base, dst string) {
 	t.Helper()
 	_ = filepath.Walk(base, func(p string, info os.FileInfo, err error) error {
-		if err != nil || p == base || p == dst {
+		if err != nil {
+			t.Errorf("walk %s: %v", p, err)
+			return nil
+		}
+		if p == base || p == dst {
 			return nil
 		}
 		if filepath.Dir(p) != dst {

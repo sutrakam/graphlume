@@ -3,6 +3,7 @@ package context
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,48 @@ func (s slowRegistry) CatalogueFingerprint(ctx context.Context, runID int64) (re
 		return s.Registry.CatalogueFingerprint(ctx, runID)
 	case <-ctx.Done():
 		return registry.Fingerprint{}, ctx.Err()
+	}
+}
+
+// brokenRegistry fails every catalogue lookup the way a closed or corrupt
+// index does.
+type brokenRegistry struct {
+	Registry
+}
+
+var errClosedIndex = errors.New("database is closed")
+
+func (brokenRegistry) CatalogueFingerprint(context.Context, int64) (registry.Fingerprint, error) {
+	return registry.Fingerprint{}, errClosedIndex
+}
+
+func (brokenRegistry) Files(context.Context, int64) ([]model.File, error) {
+	return nil, errClosedIndex
+}
+
+func (brokenRegistry) Symbols(context.Context, int64) ([]model.Symbol, error) {
+	return nil, errClosedIndex
+}
+
+// A lookup failure is not a timeout: grounding falls back to the raw prompt
+// (it fails open) but reports index_unavailable with the error text, rather
+// than swallowing it.
+func TestPromptLookupErrorIsSurfaced(t *testing.T) {
+	reg, g, runID := paymentFixture(t)
+	spec, err := GroundPrompt(context.Background(), NewAssembler(), brokenRegistry{Registry: reg}, g, runID, PromptOptions{
+		RawPrompt: "fix the broken payment callback lookup",
+		Enabled:   true,
+		Mode:      PromptModeAlways,
+		Timeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatalf("GroundPrompt must fail open, got error %v", err)
+	}
+	if spec.Grounded || spec.Reason != "index_unavailable" {
+		t.Fatalf("expected index_unavailable, got %+v", spec)
+	}
+	if !strings.Contains(spec.Error, "database is closed") {
+		t.Fatalf("lookup error was swallowed: Error = %q", spec.Error)
 	}
 }
 
@@ -72,6 +115,9 @@ func TestPromptTimeoutGracefulFallback(t *testing.T) {
 	}
 	if spec.Grounded || spec.Reason != "timeout_fallback" {
 		t.Fatalf("expected timeout_fallback, got %+v", spec)
+	}
+	if spec.Error == "" {
+		t.Fatalf("timeout fallback must say why: Error is empty")
 	}
 	if elapsed > 200*time.Millisecond {
 		t.Fatalf("timeout fallback took too long: %v", elapsed)

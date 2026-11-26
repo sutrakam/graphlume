@@ -21,10 +21,10 @@ type ScopeBrief struct {
 
 // ScopeOptions configures scoping parameters.
 type ScopeOptions struct {
-	Task             string
-	CandidateFiles   []string
-	RepoConventions  []string
-	RiskScore        float64
+	Task                string
+	CandidateFiles      []string
+	RepoConventions     []string
+	RiskScore           float64
 	TestRecommendations []string
 }
 

@@ -2,6 +2,7 @@ package verify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"go/parser"
 	"go/scanner"
@@ -129,7 +130,8 @@ func (p *PreWriteChecker) staticFallback(path string, content string, elapsed ti
 		fset := token.NewFileSet()
 		_, err := parser.ParseFile(fset, path, content, parser.AllErrors)
 		if err != nil {
-			if sList, ok := err.(scanner.ErrorList); ok {
+			var sList scanner.ErrorList
+			if errors.As(err, &sList) {
 				for _, se := range sList {
 					diags = append(diags, VerifyDiag{
 						Line:     se.Pos.Line,

@@ -110,9 +110,6 @@ func (s *Server) buildHandoff(ctx context.Context, call *sdk.CallToolRequest, ar
 	builtAtSHA := ""
 	if run != nil {
 		builtAtSHA = run.GitRevision
-		if run.ParseFailures > 0 || run.IndexState == model.IndexStatePartial {
-			// Recorded in caveats below.
-		}
 	}
 
 	capsule := HandoffCapsule{
@@ -241,7 +238,7 @@ func (s *Server) buildHandoff(ctx context.Context, call *sdk.CallToolRequest, ar
 							evLine = hit.Evidence[0].Range.Start.Line
 						}
 						gs := devctx.GroundedSymbol{
-							Name: hit.Symbol.Name, File: filepath.ToSlash(hit.FilePath), StartLine: evLine, Confidence: string(hit.Confidence),
+							Name: hit.Name, File: filepath.ToSlash(hit.FilePath), StartLine: evLine, Confidence: string(hit.Confidence),
 						}
 						k := fmt.Sprintf("%s:%s:%d", gs.Name, gs.File, gs.StartLine)
 						if hit.Confidence == model.ConfidenceExact {

@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,21 +163,35 @@ server appends to the old file meanwhile are not carried over. Days are UTC. --s
 // purgeAuditFile rewrites an audit log in place without legacy arguments. The
 // new file is written beside the old one with the same owner-only mode and
 // renamed over it, so a failure part-way leaves the original as it was.
+//
+// Every file operation goes through an os.Root opened on the log's directory,
+// so the check that the log is a regular file, the read, the temporary file
+// and the rename all act on that one directory: a symbolic link swapped in
+// between the check and the rename cannot redirect the rewrite elsewhere.
 func purgeAuditFile(path string) (devmcp.AuditPurgeReport, error) {
 	var rep devmcp.AuditPurgeReport
-	fi, err := os.Lstat(path)
+	dir, name := filepath.Split(filepath.Clean(path))
+	if dir == "" {
+		dir = "."
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return rep, fmt.Errorf("open audit log: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	fi, err := root.Lstat(name)
 	if err != nil {
 		return rep, fmt.Errorf("open audit log: %w", err)
 	}
 	if !fi.Mode().IsRegular() {
 		return rep, fmt.Errorf("%w: %s is not a regular file", errInvalidArgument, path)
 	}
-	in, err := os.Open(path) //nolint:gosec // G304: a path the user typed on their own command line
+	in, err := root.Open(name)
 	if err != nil {
 		return rep, fmt.Errorf("open audit log: %w", err)
 	}
 	defer func() { _ = in.Close() }()
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".purge-*")
+	tmpName, tmp, err := createPurgeTemp(root, name)
 	if err != nil {
 		return rep, fmt.Errorf("rewrite audit log: %w", err)
 	}
@@ -182,12 +199,9 @@ func purgeAuditFile(path string) (devmcp.AuditPurgeReport, error) {
 	defer func() {
 		if !ok {
 			_ = tmp.Close()
-			_ = os.Remove(tmp.Name())
+			_ = root.Remove(tmpName)
 		}
 	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		return rep, err
-	}
 	rep, err = devmcp.PurgeAuditArguments(in, tmp)
 	if err != nil {
 		return rep, err
@@ -198,11 +212,33 @@ func purgeAuditFile(path string) (devmcp.AuditPurgeReport, error) {
 	if err := tmp.Close(); err != nil {
 		return rep, err
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := root.Rename(tmpName, name); err != nil {
 		return rep, fmt.Errorf("replace audit log: %w", err)
 	}
 	ok = true
 	return rep, nil
+}
+
+// createPurgeTemp creates an owner-only temporary file beside name inside
+// root. O_EXCL makes a name collision a retry, never an overwrite.
+func createPurgeTemp(root *os.Root, name string) (string, *os.File, error) {
+	var lastErr error
+	for range 16 {
+		var b [8]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return "", nil, err
+		}
+		tmpName := "." + name + ".purge-" + hex.EncodeToString(b[:])
+		f, err := root.OpenFile(tmpName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			return tmpName, f, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", nil, err
+		}
+		lastErr = err
+	}
+	return "", nil, lastErr
 }
 
 func renderAuditCSV(out io.Writer, sum devmcp.AuditSummary) {

@@ -56,12 +56,12 @@ var validToolNames = map[string]bool{
 	"lessons":         true,
 	"events":          true,
 	"graphlume":       true,
-	"prompt":         true,
-	"handoff":        true,
-	"taint_check":    true,
-	"skeleton":       true,
-	"verify_symbols": true,
-	"scope":          true,
+	"prompt":          true,
+	"handoff":         true,
+	"taint_check":     true,
+	"skeleton":        true,
+	"verify_symbols":  true,
+	"scope":           true,
 }
 
 var validPromptNames = map[string]bool{
