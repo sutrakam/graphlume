@@ -8,6 +8,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## [Unreleased]
 
 ### Added
+- `graphlume enrich status` shows, per indexer, the files it covered, its peak memory and how long its import took: why one project takes minutes is visible from the status.
 - Every graded MCP answer's verdict carries an edit gate, `safe`, `review` or `blocked`, derived from its status, for agents to branch on before an automated edit.
 
 ## [1.0.1] - 2026-11-26

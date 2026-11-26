@@ -144,6 +144,9 @@ type Result struct {
 	// HEAD of the stream: a tool that cannot start says so in its first line,
 	// and that is the failure this package has to diagnose most often.
 	Stdout []byte
+	// PeakRSS is the process's peak resident memory in bytes, 0 when the OS
+	// does not report it.
+	PeakRSS int64
 	Stderr []byte
 
 	// StdoutDropped and StderrDropped count bytes discarded past the cap.
@@ -283,10 +286,12 @@ func (r ExecRunner) Run(ctx context.Context, c Command) (Result, error) {
 
 	start := time.Now()
 	err := cmd.Run()
+	peak := peakRSS(cmd.ProcessState)
 	res := Result{
 		Argv:          c.Argv(),
 		Dir:           c.Dir,
 		Duration:      time.Since(start),
+		PeakRSS:       peak,
 		Stdout:        stdout.bytes(),
 		Stderr:        stderr.bytes(),
 		StdoutDropped: stdout.droppedBytes(),

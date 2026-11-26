@@ -45,6 +45,11 @@ type Step struct {
 	Detail   string `json:"detail,omitempty"`
 	Started  int64  `json:"started_unix,omitempty"`
 	Finished int64  `json:"finished_unix,omitempty"`
+	// What the run cost, for finding why one project is slow: the files the
+	// indexer covered, its peak memory, and how long the import took.
+	Documents int64 `json:"documents,omitempty"`
+	PeakRSS   int64 `json:"peak_rss_bytes,omitempty"`
+	ImportMS  int64 `json:"import_ms,omitempty"`
 }
 
 // State is the content of state.json.

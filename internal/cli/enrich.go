@@ -268,6 +268,13 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 			},
 		})
 		for _, cs := range outcome.Steps {
+			if cs.Ran || cs.Reused {
+				rec.step(cs.Dir, cs.Indexer, func(st *enrich.Step) {
+					st.Documents = cs.Import.Ingest.DocumentsMatched
+					st.PeakRSS = cs.PeakRSS
+					st.ImportMS = cs.ImportTime.Milliseconds()
+				})
+			}
 			if cs.Skipped != "" {
 				code := pipeline.StepCode(cs.Skipped)
 				rec.step(cs.Dir, cs.Indexer, func(st *enrich.Step) {
