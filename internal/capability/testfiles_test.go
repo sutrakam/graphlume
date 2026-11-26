@@ -213,3 +213,15 @@ func TestIsRunnableTestFollowsPytestNaming(t *testing.T) {
 		}
 	}
 }
+
+// A field of a test class is not a test a runner can run, though it lives
+// in a test file; the test methods beside it are.
+func TestFieldsOfATestClassAreNotRunnable(t *testing.T) {
+	file := "src/test/java/com/pay/service/TransactionServiceTest.java"
+	if IsRunnableTest("field", "service", file) || IsRunnableTest("constant", "AMOUNT", file) {
+		t.Fatal("a field of a test class counted as a runnable test")
+	}
+	if !IsRunnableTest("method", "chargesTheCard", file) {
+		t.Fatal("a test method in a test file is runnable")
+	}
+}

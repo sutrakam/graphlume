@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // Test classification lives in the shared package rather than in
@@ -329,6 +330,15 @@ func dedupeStrings(in []string) []string {
 func IsRunnableTest(kind, name, filePath string) bool {
 	if kind == "test" {
 		return true
+	}
+	// A runner runs code: a field, constant or variable of a test class (a
+	// `service` under test, a fixture value) is never a test, though it
+	// lives in a test file.
+	switch model.EntityKind(kind) {
+	case model.KindField, model.KindConstant, model.KindVariable, model.KindTypeAlias,
+		model.KindInterface, model.KindColumn, model.KindTable, model.KindEvent,
+		model.KindConfiguration, model.KindDependency, model.KindEndpoint:
+		return false
 	}
 	if strings.HasSuffix(filePath, "_test.go") {
 		for _, p := range []string{"Test", "Benchmark", "Fuzz", "Example"} {
