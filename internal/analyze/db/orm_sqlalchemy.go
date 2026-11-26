@@ -400,8 +400,13 @@ func pyColumnArgs(toks []token, match []int, from, to int) []string {
 // and is not guessed at. The annotated form `order: Order = ...` is read too,
 // because an annotation is a statement of type rather than an inference from
 // one.
-func pyVarTypes(toks []token) map[string]string {
-	out := make(map[string]string)
+//
+// Every binding is kept with its line, and a use reads the nearest one before
+// it: `row` is bound to a different model in each of a dozen functions in one
+// file, and a single file-wide answer put `db.add(row)` against the wrong
+// table.
+func pyVarTypes(toks []token) pyVars {
+	out := pyVars{}
 	for i := 0; i+2 < len(toks); i++ {
 		if toks[i].kind != tokIdent || isTypeName(toks[i].text) {
 			continue
@@ -409,12 +414,43 @@ func pyVarTypes(toks []token) map[string]string {
 		switch {
 		case isPunct(toks[i+1], "=") && toks[i+2].kind == tokIdent &&
 			isTypeName(toks[i+2].text) && i+3 < len(toks) && isPunct(toks[i+3], "("):
-			out[toks[i].text] = toks[i+2].text
+			out[toks[i].text] = append(out[toks[i].text], varAt{line: toks[i].line, ty: toks[i+2].text})
 		case isPunct(toks[i+1], ":") && toks[i+2].kind == tokIdent && isTypeName(toks[i+2].text):
-			out[toks[i].text] = toks[i+2].text
+			out[toks[i].text] = append(out[toks[i].text], varAt{line: toks[i].line, ty: toks[i+2].text})
 		}
 	}
 	return out
+}
+
+type varAt struct {
+	line int
+	ty   string
+}
+
+// pyVars maps a variable to its typed bindings in source order.
+type pyVars map[string][]varAt
+
+// at is the type of name's nearest binding at or before line, or, when it is
+// bound only below (a Go struct field, a Java field declared after the method
+// that uses it), its first binding.
+func (v pyVars) at(name string, line int) (string, bool) {
+	list := v[name]
+	if len(list) == 0 {
+		return "", false
+	}
+	ty := list[0].ty
+	for _, b := range list {
+		if b.line > line {
+			break
+		}
+		ty = b.ty
+	}
+	return ty, true
+}
+
+// add records a typed binding.
+func (v pyVars) add(name string, line int, ty string) {
+	v[name] = append(v[name], varAt{line: line, ty: ty})
 }
 
 // pySessionHandles collects identifiers bound to a Session.
@@ -471,13 +507,13 @@ func pySessionHandles(toks []token) map[string]bool {
 }
 
 // pyChainAccess classifies one chain.
-func pyChainAccess(c chain, ents pyEntityIndex, vars map[string]string, handles map[string]bool) (ORMStatement, bool) {
+func pyChainAccess(c chain, ents pyEntityIndex, vars pyVars, handles map[string]bool) (ORMStatement, bool) {
 	// A Core constructor: `select(Order)`, `insert(orders)`. Recognised on its
 	// own, because it is a statement in its own right and is usually handed to
 	// `session.execute(...)` where the outer chain names no entity.
 	if len(c.segs) >= 1 && c.segs[0].called {
 		if access, ok := pyConstructors[c.segs[0].name]; ok {
-			if m, ok := pyEntityFrom(c.segs[0].args, ents, vars); ok {
+			if m, ok := pyEntityFrom(c.segs[0].args, ents, vars, c.line); ok {
 				return mustEmit("sqlalchemy", "sqlalchemy."+c.segs[0].name, pyTerminalOverride(c, access), c.line, m)
 			}
 		}
@@ -488,7 +524,7 @@ func pyChainAccess(c chain, ents pyEntityIndex, vars map[string]string, handles 
 	if len(c.segs) >= 1 && c.segs[0].called && pyConstructors[c.segs[0].name] != "" {
 		for _, sg := range c.segs[1:] {
 			if sg.called && pyJoins[sg.name] {
-				if m, ok := pyEntityFrom(sg.args, ents, vars); ok {
+				if m, ok := pyEntityFrom(sg.args, ents, vars, c.line); ok {
 					return mustEmit("sqlalchemy", "sqlalchemy."+sg.name, pyTerminalOverride(c, pyConstructors[c.segs[0].name]), c.line, m)
 				}
 			}
@@ -529,7 +565,7 @@ func pyChainAccess(c chain, ents pyEntityIndex, vars map[string]string, handles 
 		default:
 			continue
 		}
-		if m, ok := pyEntityFrom(s.args, ents, vars); ok {
+		if m, ok := pyEntityFrom(s.args, ents, vars, c.line); ok {
 			return mustEmit("sqlalchemy", "sqlalchemy."+s.name, pyTerminalOverride(c, access), c.line, m)
 		}
 	}
@@ -552,7 +588,7 @@ func pyTerminalOverride(c chain, base Access) Access {
 }
 
 // pyEntityFrom resolves an argument list to a declared table.
-func pyEntityFrom(args []token, ents pyEntityIndex, vars map[string]string) (mapping, bool) {
+func pyEntityFrom(args []token, ents pyEntityIndex, vars pyVars, line int) (mapping, bool) {
 	for _, t := range args {
 		if t.kind != tokIdent {
 			continue
@@ -560,7 +596,7 @@ func pyEntityFrom(args []token, ents pyEntityIndex, vars map[string]string) (map
 		if m, ok := ents.lookup(t.text); ok {
 			return m, true
 		}
-		if ty, ok := vars[t.text]; ok {
+		if ty, ok := vars.at(t.text, line); ok {
 			if m, ok := ents.lookup(ty); ok {
 				return m, true
 			}

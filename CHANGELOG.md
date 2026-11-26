@@ -65,6 +65,7 @@ edit gate, and the commands for seeing what GraphLume is doing (`ps`, `logs`,
 - **Gateway route tables.** A Go gateway's prefix table (`{Prefix: "/api/users", ServiceName: "user-service"}`, or a base URL such as `cfg.UserServiceURL`) links the gateway to every route under that prefix that the named service declares, so a request is followed from the gateway into the service that answers it. A prefix whose service declares no matching route here is reported as unbound, never guessed.
 
 ### Fixed
+- An ORM write through a variable reused across functions (`row = User(...)` in one, `row = Request(...)` in another, then `db.add(row)`) was put against whichever model the file bound last, a wrong table. SQLAlchemy, GORM and JPA now read each use against the variable's nearest binding.
 - SQL held in a module-level constant (`_FIND_SQL = text("...")`) is credited to every function in the file that uses it, so a route reaches the table through the function that runs the query; before, only the constant did.
 - SQL written in pieces — Python's implicit concatenation across lines, `"..." + "..."` in Java, JavaScript and C# — is read as one statement; read apart, the piece naming the table often did not look like SQL.
 - A route shown in a Python docstring's usage notes is no longer indexed as a real endpoint (one was bound to a handler of the same name in another service).

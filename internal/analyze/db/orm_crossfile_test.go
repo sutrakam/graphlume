@@ -89,3 +89,31 @@ func TestEveryConsecutiveImportIsRead(t *testing.T) {
 		}
 	}
 }
+
+// TestAVariableReusedAcrossFunctionsTakesItsNearestBinding: `row` is a
+// different model in each function; db.add(row) writes the one bound just
+// above it.
+func TestAVariableReusedAcrossFunctionsTakesItsNearestBinding(t *testing.T) {
+	src := `from sqlalchemy.ext.asyncio import AsyncSession
+from app.models import User, Request
+
+
+async def make_user(db: AsyncSession):
+    row = User(name="a")
+    db.add(row)
+
+
+async def make_request(db: AsyncSession):
+    row = Request(kind="b")
+    db.add(row)
+`
+	byLine := map[int]string{}
+	for _, st := range ORMStatements("app/services/x.py", []byte(src)) {
+		for _, tb := range st.Tables {
+			byLine[st.Line] = tb
+		}
+	}
+	if byLine[7] != EntityRef("app.models", "user") || byLine[12] != EntityRef("app.models", "request") {
+		t.Errorf("writes %v", byLine)
+	}
+}
