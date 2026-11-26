@@ -28,6 +28,21 @@ func fileExists(p string) bool {
 	return err == nil && !info.IsDir()
 }
 
+// readRegularFile reads p only when it is a regular file (following a
+// symlink). A FIFO would block os.ReadFile in open(2) until a writer appears,
+// and a device can be endless, so anything else is refused before it is
+// opened.
+func readRegularFile(p string) ([]byte, error) {
+	info, err := os.Stat(p) //nolint:gosec // G703: a path the local user typed
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", p)
+	}
+	return os.ReadFile(p) //nolint:gosec // the file argument is typed by the local user running the CLI
+}
+
 func newPruneCmd(g *Global) *cobra.Command {
 	var (
 		noDocstrings bool
@@ -46,7 +61,7 @@ cannot prune (Markdown, YAML), which come back unchanged.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			filePath := args[0]
-			src, err := os.ReadFile(resolveUserPath(g.Config().RepoRoot, filePath)) //nolint:gosec // the file argument is typed by the local user running the CLI
+			src, err := readRegularFile(resolveUserPath(g.Config().RepoRoot, filePath))
 			if err != nil {
 				return fmt.Errorf("read file: %w", err)
 			}

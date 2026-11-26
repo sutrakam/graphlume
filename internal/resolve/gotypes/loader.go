@@ -418,6 +418,10 @@ func (l *loader) scanDir(u *unit) bool {
 		if e.IsDir() || !strings.HasSuffix(n, ".go") {
 			continue
 		}
+		if !regularFile(u.dir, e) {
+			u.rejected++
+			continue
+		}
 		ok, err := l.host.MatchFile(u.dir, n)
 		if err != nil || !ok {
 			u.rejected++
@@ -994,6 +998,22 @@ func (l *loader) moduleDir(m *module, p string) string {
 	return ""
 }
 
+// regularFile reports whether a directory entry is a regular file, following
+// a symlink. A FIFO, socket or device named *.go is not source, and opening a
+// FIFO blocks in open(2) until a writer appears: neither the context nor the
+// run's Timeout can interrupt that, so such entries are never opened.
+func regularFile(dir string, e os.DirEntry) bool {
+	t := e.Type()
+	if t.IsRegular() {
+		return true
+	}
+	if t&os.ModeSymlink == 0 {
+		return false
+	}
+	fi, err := os.Stat(filepath.Join(dir, e.Name()))
+	return err == nil && fi.Mode().IsRegular()
+}
+
 func hasGoFiles(dir string) bool {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
@@ -1037,7 +1057,7 @@ func (l *loader) loadExt(dir, p string, std bool, from *importer) *types.Package
 	var cands []string
 	for _, e := range ents {
 		n := e.Name()
-		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
+		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") || !regularFile(dir, e) {
 			continue
 		}
 		cands = append(cands, n)
