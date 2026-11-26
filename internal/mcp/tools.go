@@ -567,7 +567,8 @@ func toolDescriptions() map[string]string {
 			"Counts cover the current session only and leave out this call.",
 
 		"prompt": "Opt-in automatic prompt grounding: enrich a short or ambiguous task prompt with " +
-			"exact candidate symbols, verification tests, and uncommitted diff scope from the index " +
+			"candidate symbols (each with its own confidence; only a compiler-proven one is exact), " +
+			"verification tests, and uncommitted diff scope from the index " +
 			"under strict timeout and token bounds. Off unless the user turned it on " +
 			"(prompt_grounding.enabled in the user config, or GRAPHLUME_PROMPT_GROUNDING=1); " +
 			"when off, the task comes back unmodified with reason disabled.",

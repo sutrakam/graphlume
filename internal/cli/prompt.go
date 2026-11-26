@@ -31,7 +31,7 @@ func newPromptCmd(g *Global) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "prompt [task]",
-		Short: "Opt-in prompt grounding: enrich a short prompt with exact symbols, tests, and diff scope",
+		Short: "Opt-in prompt grounding: enrich a short prompt with candidate symbols, tests, and diff scope",
 		Long: `Deterministically grounds a raw prompt against the GraphLume code index.
 
 Grounding is off by default. Turn it on with prompt_grounding.enabled: true in
