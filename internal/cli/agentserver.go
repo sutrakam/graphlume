@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -130,8 +132,9 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 			cleanup()
 			return nil, nil, err
 		}
-		closers = append(closers, func() { _ = f.Close() })
-		deps.Audit = devmcp.NewAuditLog(f)
+		w := &reopeningFile{path: auditPath, f: f, checkEvery: time.Second}
+		closers = append(closers, func() { _ = w.Close() })
+		deps.Audit = devmcp.NewAuditLog(w)
 		// The argument hash is salted per user and the salt persists, so a
 		// user's logs compare across restarts. Without it the log still
 		// records no arguments; only the hashes stop matching across runs.
@@ -158,6 +161,51 @@ func loadAuditSalt() ([]byte, error) {
 		return nil, err
 	}
 	return devmcp.LoadOrCreateAuditSalt(filepath.Dir(p))
+}
+
+// reopeningFile appends to the file at path and follows a rename-style
+// rotation: at most once per checkEvery, a write checks that path still
+// names the open file, and when it does not (logrotate renamed or removed
+// it) the path is opened anew. Without it the server kept writing to the
+// rotated file for the rest of its life; copytruncate was the only rotation
+// that worked.
+type reopeningFile struct {
+	mu         sync.Mutex
+	path       string
+	f          *os.File
+	checkEvery time.Duration
+	checked    time.Time
+}
+
+func (r *reopeningFile) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if now := time.Now(); now.Sub(r.checked) >= r.checkEvery {
+		r.checked = now
+		if !r.stillNamed() {
+			if nf, err := openAuditFile(r.path); err == nil {
+				_ = r.f.Close()
+				r.f = nf
+			}
+		}
+	}
+	return r.f.Write(p)
+}
+
+// stillNamed reports whether path names the file being written.
+func (r *reopeningFile) stillNamed() bool {
+	open, err := r.f.Stat()
+	if err != nil {
+		return false
+	}
+	named, err := os.Stat(r.path) //nolint:gosec // G703: the path is the user's own flag or environment value
+	return err == nil && os.SameFile(open, named)
+}
+
+func (r *reopeningFile) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.f.Close()
 }
 
 // openAuditFile opens the audit log for appending, readable only by the user:
