@@ -1,35 +1,58 @@
 package slice
 
-import "testing"
+import (
+	"fmt"
+	"math/rand"
+	"strings"
+	"testing"
+)
 
+func shuffled(r *rand.Rand, in []string) []string {
+	out := append([]string(nil), in...)
+	r.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+	return out
+}
+
+// The prefix is byte-identical, and so is its hash, however the inputs are
+// ordered: 50 runs, each with every list shuffled and a different turn.
 func TestCachePrefixByteStability(t *testing.T) {
 	base := CachePackInput{
-		Conventions: []string{"logger: slog.ErrorContext", "error_wrap: fmt.Errorf(%w)"},
-		ArchRules:   []string{"no-handler-to-db", "acyclic-internal"},
-		DoNotRead:   []string{"api/billing.pb.go", "package-lock.json"},
-		Skeletons: []SkeletonEntry{
-			{FilePath: "b.go", StartLine: 20, Name: "B", Content: "func B()"},
-			{FilePath: "a.go", StartLine: 10, Name: "A", Content: "func A()"},
-		},
-		Edges:      []string{"A -> B", "C -> D"},
-		UserPrompt: "turn 1 prompt",
+		Rules:     []string{"no-handler-to-db", "acyclic-internal", "inspect targets before grep"},
+		DoNotRead: []string{"api/billing.pb.go (ext:.pb.go)", "package-lock.json (lockfile:package-lock.json)"},
+		Structure: []string{"candidate: B (b.go:20)", "candidate: A (a.go:10)", "test: a_test.go"},
 	}
-
 	first := PackCacheAligned(base)
+	if first.PrefixSHA256 == "" || !strings.HasPrefix(first.Prefix, "<tier1_repo_invariants>\n") {
+		t.Fatalf("unexpected prefix:\n%s", first.Prefix)
+	}
+	r := rand.New(rand.NewSource(1))
 	for i := 0; i < 50; i++ {
-		shuffled := CachePackInput{
-			Conventions: []string{base.Conventions[1], base.Conventions[0]},
-			ArchRules:   []string{base.ArchRules[1], base.ArchRules[0]},
-			DoNotRead:   []string{base.DoNotRead[1], base.DoNotRead[0]},
-			Skeletons:   []SkeletonEntry{base.Skeletons[1], base.Skeletons[0]},
-			Edges:       []string{base.Edges[1], base.Edges[0]},
-			DiffHunks:   []string{"@@ -1,1 +1,2 @@"},
-			UserPrompt:  "different prompt each turn",
+		in := CachePackInput{
+			Rules:     shuffled(r, base.Rules),
+			DoNotRead: shuffled(r, append(base.DoNotRead, base.DoNotRead[0])), // a duplicate too
+			Structure: shuffled(r, base.Structure),
+			Volatile:  []string{fmt.Sprintf("turn %d", i)},
 		}
-		got := PackCacheAligned(shuffled)
-		if got.PrefixSHA256 != first.PrefixSHA256 {
-			t.Fatalf("run %d: PrefixSHA256 drifted: %s != %s", i, got.PrefixSHA256, first.PrefixSHA256)
+		got := PackCacheAligned(in)
+		if got.Prefix != first.Prefix || got.PrefixSHA256 != first.PrefixSHA256 {
+			t.Fatalf("run %d: the prefix drifted:\n%s\nwant\n%s", i, got.Prefix, first.Prefix)
 		}
+		if !strings.HasSuffix(got.FullText, fmt.Sprintf("turn %d\n", i)) || !strings.HasPrefix(got.FullText, first.Prefix) {
+			t.Fatalf("run %d: the volatile tail is not after the prefix:\n%s", i, got.FullText)
+		}
+	}
+}
+
+// The volatile tier is never part of the hash, and an empty answer has an
+// empty prefix.
+func TestCachePrefixExcludesTheVolatileTier(t *testing.T) {
+	a := PackCacheAligned(CachePackInput{Rules: []string{"r"}, Volatile: []string{"one"}})
+	b := PackCacheAligned(CachePackInput{Rules: []string{"r"}, Volatile: []string{"two"}})
+	if a.PrefixSHA256 != b.PrefixSHA256 {
+		t.Fatal("the volatile tier changed the prefix hash")
+	}
+	if e := PackCacheAligned(CachePackInput{}); e.Prefix != "" || e.FullText != "" {
+		t.Fatalf("empty input rendered %q", e.FullText)
 	}
 }
 
@@ -43,10 +66,49 @@ func TestGeneratedFileClassification(t *testing.T) {
 	if c := ClassifyFile("web/package-lock.json", 50000, nil); c.Kind != "lockfile" {
 		t.Fatalf("expected lockfile, got %+v", c)
 	}
-	if c := ClassifyFile("testdata/big.json", 300*1024, nil); c.Kind != "fixture" {
-		t.Fatalf("expected fixture for >250KB, got %+v", c)
+	if c := ClassifyFile("testdata/big.json", 300*1024, nil); c.Kind != "oversized" {
+		t.Fatalf("expected oversized for >250KB, got %+v", c)
 	}
 	if c := ClassifyFile("internal/app/main.go", 2048, []byte("package main\n")); c.Kind != "source" {
 		t.Fatalf("expected source, got %+v", c)
+	}
+	// A directory merely named like vendor is not vendored code.
+	if c := ClassifyFile("internal/vendoring/plan.go", 100, nil); c.Kind != "source" {
+		t.Fatalf("expected source for internal/vendoring, got %+v", c)
+	}
+}
+
+// DoNotRead is sorted by path whatever the input order, de-duplicated, and
+// capped with the total kept.
+func TestDoNotReadIsSortedAndCapped(t *testing.T) {
+	files := []FileInfo{
+		{Path: "web/yarn.lock", Size: 10},
+		{Path: "src/main.go", Size: 10},
+		{Path: "api/a.pb.go", Size: 10},
+		{Path: "vendor/x/y.go", Size: 10},
+		{Path: "api/a.pb.go", Size: 10},
+		{Path: "data/huge.csv", Size: 1 << 20},
+	}
+	r := rand.New(rand.NewSource(7))
+	var want string
+	for i := 0; i < 50; i++ {
+		in := append([]FileInfo(nil), files...)
+		r.Shuffle(len(in), func(a, b int) { in[a], in[b] = in[b], in[a] })
+		shown, total := DoNotRead(in, 3)
+		if total != 4 || len(shown) != 3 {
+			t.Fatalf("got %d shown of %d, want 3 of 4: %+v", len(shown), total, shown)
+		}
+		var b strings.Builder
+		for _, c := range shown {
+			b.WriteString(c.String() + "\n")
+		}
+		if i == 0 {
+			want = b.String()
+			if !strings.HasPrefix(want, "api/a.pb.go (ext:.pb.go)\ndata/huge.csv") {
+				t.Fatalf("not sorted by path:\n%s", want)
+			}
+		} else if b.String() != want {
+			t.Fatalf("run %d: order changed:\n%s\nwant\n%s", i, b.String(), want)
+		}
 	}
 }

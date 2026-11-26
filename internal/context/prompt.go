@@ -18,6 +18,8 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/satyendrakumarsingh/graphlume/internal/slice"
 )
 
 // PromptMode selects when automatic prompt grounding runs.
@@ -75,7 +77,14 @@ type PromptSpec struct {
 	Tests            []string         `json:"tests,omitempty"`
 	DiffFiles        []string         `json:"diff_files,omitempty"`
 	PolicyGuardrails []string         `json:"policy_guardrails,omitempty"`
-	EstimatedTokens  int              `json:"estimated_tokens"`
+	// DoNotRead names the files grounding found but left out because they are
+	// generated, vendored, lock or oversized files, each with why.
+	DoNotRead []string `json:"do_not_read,omitempty"`
+	// CachePrefixSHA256 is the SHA-256 of the grounded block's stable prefix:
+	// the same for the same index and candidates in any order, so a client
+	// can tell that a prompt-cache prefix still holds.
+	CachePrefixSHA256 string `json:"cache_prefix_sha256,omitempty"`
+	EstimatedTokens   int    `json:"estimated_tokens"`
 	// Error carries the text of a lookup failure that made grounding fall
 	// back to the raw prompt. Grounding fails open, so the prompt still goes
 	// through, but the failure is reported rather than swallowed.
@@ -203,6 +212,7 @@ func (p PromptSpec) clone() PromptSpec {
 	p.Tests = append([]string(nil), p.Tests...)
 	p.DiffFiles = append([]string(nil), p.DiffFiles...)
 	p.PolicyGuardrails = append([]string(nil), p.PolicyGuardrails...)
+	p.DoNotRead = append([]string(nil), p.DoNotRead...)
 	return p
 }
 
@@ -429,67 +439,139 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 		}
 	}
 
+	markDoNotRead(&spec, opts.RepoRoot)
+
 	if len(spec.Symbols) == 0 && len(spec.Tests) == 0 && len(spec.DiffFiles) == 0 && !spec.IndexStale {
 		spec.Reason = "no_matches"
 		return spec, nil
 	}
 
-	grounded := formatGroundedBlock(spec, opts.MaxTokens)
+	grounded, prefixSHA := formatGroundedBlock(spec, opts.MaxTokens)
 	spec.Grounded = true
 	spec.Reason = "grounded"
 	spec.GroundedPrompt = grounded
+	spec.CachePrefixSHA256 = prefixSHA
 	spec.EstimatedTokens = (len(grounded) + 3) / 4
 	return spec, nil
 }
 
-func formatGroundedBlock(spec PromptSpec, maxTokens int) string {
+// promptDoNotReadLimit bounds the do_not_read lines a grounded prompt carries.
+const promptDoNotReadLimit = 5
+
+// markDoNotRead classifies every file the grounding names. A candidate or
+// test in a generated, vendored, lock or oversized file is taken out of the
+// lists and named under do_not_read instead: pointing an agent at a file and
+// telling it not to read that file would be two answers. Changed files stay
+// listed, since the person changed them.
+func markDoNotRead(spec *PromptSpec, root string) {
+	seen := map[string]bool{}
+	var infos []slice.FileInfo
+	add := func(p string) {
+		if seen[p] {
+			return
+		}
+		seen[p] = true
+		fi := slice.FileInfo{Path: p}
+		if root != "" {
+			if head, size, err := security.ReadHeadContained(root, p, 512); err == nil {
+				fi.Head, fi.Size = head, size
+			}
+		}
+		infos = append(infos, fi)
+	}
+	for _, s := range spec.Symbols {
+		add(s.File)
+	}
+	for _, t := range spec.Tests {
+		add(t)
+	}
+	for _, d := range spec.DiffFiles {
+		add(d)
+	}
+	neg, total := slice.DoNotRead(infos, 0)
+	if total == 0 {
+		return
+	}
+	bad := make(map[string]bool, len(neg))
+	for _, c := range neg {
+		bad[c.FilePath] = true
+		if len(spec.DoNotRead) < promptDoNotReadLimit {
+			spec.DoNotRead = append(spec.DoNotRead, c.String())
+		}
+	}
+	keptSyms := spec.Symbols[:0]
+	for _, s := range spec.Symbols {
+		if !bad[s.File] {
+			keptSyms = append(keptSyms, s)
+		}
+	}
+	spec.Symbols = keptSyms
+	keptTests := spec.Tests[:0]
+	for _, t := range spec.Tests {
+		if !bad[t] {
+			keptTests = append(keptTests, t)
+		}
+	}
+	spec.Tests = keptTests
+}
+
+// promptGuardrail is the rule every grounded prompt carries.
+const promptGuardrail = "Inspect named targets via outline/explore before full-repo grep."
+
+// formatGroundedBlock lays the grounding out stable tiers first (see
+// slice.PackCacheAligned) and fits it within maxTokens*4 bytes, dropping the
+// lowest-priority lines first: policy guardrails, then the outline rule, then
+// changed files, tests and candidates, each from its lowest-ranked end. The
+// do_not_read lines and the stale banner are never dropped. It returns the
+// block and the SHA-256 of its stable prefix.
+func formatGroundedBlock(spec PromptSpec, maxTokens int) (string, string) {
+	const open, closing = "<graphlume_context readonly=\"true\">\n", "</graphlume_context>"
 	maxBytes := maxTokens * 4
-	var b strings.Builder
-	b.WriteString("<graphlume_context readonly=\"true\">\n")
-	if spec.StaleWarning != "" {
-		b.WriteString(spec.StaleWarning + "\n")
+	n := struct{ policy, rule, diff, tests, syms int }{
+		len(spec.PolicyGuardrails), 1, len(spec.DiffFiles), len(spec.Tests), len(spec.Symbols),
 	}
-	if len(spec.Symbols) > 0 {
-		b.WriteString("Target candidates:\n")
-		for _, s := range spec.Symbols {
-			line := fmt.Sprintf("- %s (%s:%d, confidence=%s)\n", s.Name, s.File, s.StartLine, s.Confidence)
-			if b.Len()+len(line)+64 > maxBytes {
-				break
+	for {
+		in := slice.CachePackInput{DoNotRead: spec.DoNotRead}
+		if n.rule > 0 {
+			in.Rules = append(in.Rules, promptGuardrail)
+		}
+		for _, pg := range spec.PolicyGuardrails[:n.policy] {
+			if clean := sanitizePromptText(pg); clean != "" {
+				in.Rules = append(in.Rules, "policy: "+clean)
 			}
-			b.WriteString(line)
+		}
+		for _, s := range spec.Symbols[:n.syms] {
+			in.Structure = append(in.Structure, fmt.Sprintf("candidate: %s (%s:%d, confidence=%s)", s.Name, s.File, s.StartLine, s.Confidence))
+		}
+		for _, t := range spec.Tests[:n.tests] {
+			in.Structure = append(in.Structure, "test: "+t)
+		}
+		if spec.StaleWarning != "" {
+			in.Volatile = append(in.Volatile, spec.StaleWarning)
+		}
+		for _, d := range spec.DiffFiles[:n.diff] {
+			in.Volatile = append(in.Volatile, "uncommitted: "+d)
+		}
+		out := slice.PackCacheAligned(in)
+		text := open + out.FullText + closing
+		if len(text) <= maxBytes {
+			return text, out.PrefixSHA256
+		}
+		switch {
+		case n.policy > 0:
+			n.policy--
+		case n.rule > 0:
+			n.rule--
+		case n.diff > 0:
+			n.diff--
+		case n.tests > 0:
+			n.tests--
+		case n.syms > 0:
+			n.syms--
+		default:
+			// Only the never-dropped lines are left: over budget, but
+			// complete about what it cannot drop.
+			return text, out.PrefixSHA256
 		}
 	}
-	if len(spec.Tests) > 0 {
-		b.WriteString("Verification tests:\n")
-		for _, t := range spec.Tests {
-			line := fmt.Sprintf("- %s\n", t)
-			if b.Len()+len(line)+64 > maxBytes {
-				break
-			}
-			b.WriteString(line)
-		}
-	}
-	if len(spec.DiffFiles) > 0 {
-		b.WriteString("Uncommitted diff files:\n")
-		for _, d := range spec.DiffFiles {
-			line := fmt.Sprintf("- %s\n", d)
-			if b.Len()+len(line)+64 > maxBytes {
-				break
-			}
-			b.WriteString(line)
-		}
-	}
-	guardrail := "Guardrail: Inspect named targets via outline/explore before full-repo grep.\n"
-	if b.Len()+len(guardrail)+32 <= maxBytes {
-		b.WriteString(guardrail)
-	}
-	for _, pg := range spec.PolicyGuardrails {
-		line := "Policy: " + sanitizePromptText(pg) + "\n"
-		if b.Len()+len(line)+32 > maxBytes {
-			break
-		}
-		b.WriteString(line)
-	}
-	b.WriteString("</graphlume_context>")
-	return b.String()
 }

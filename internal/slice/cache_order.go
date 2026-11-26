@@ -3,45 +3,49 @@ package slice
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"sort"
 	"strings"
 )
 
-// SkeletonEntry is a Tier-2 semi-stable structural item.
-type SkeletonEntry struct {
-	FilePath  string `json:"file_path"`
-	StartLine int    `json:"start_line"`
-	Name      string `json:"name"`
-	Content   string `json:"content"`
-}
-
-// CachePackInput holds the three stability tiers for prompt-cache alignment.
+// CachePackInput is what an answer holds, split by how often it changes.
+//
+// A model provider caches a prompt by its prefix: the longest run of leading
+// bytes that matches an earlier request is not paid for again. An answer whose
+// repository-wide facts come first, in the same bytes every time, keeps that
+// prefix; one that leads with what changed this turn loses it on every call.
+// So the layout is fixed: tier 1 (true of the repository until its rules or
+// files change), then tier 2 (true until the code changes), then tier 3
+// (true of this turn only).
 type CachePackInput struct {
-	// Tier 1 (Immutable / Repo-Wide)
-	Conventions []string
-	ArchRules   []string
-	DoNotRead   []string
+	// Tier 1: repository-wide rules and the files not to read. Rendered as
+	// "rule: " and "do_not_read: " lines, each list sorted and de-duplicated.
+	Rules     []string
+	DoNotRead []string
 
-	// Tier 2 (Semi-Stable / Structural)
-	Skeletons []SkeletonEntry
-	Edges     []string
+	// Tier 2: lines that describe the code and change only when it does,
+	// rendered as given, sorted and de-duplicated.
+	Structure []string
 
-	// Tier 3 (Volatile / Per-Turn)
-	StaleBanner string
-	DiffHunks   []string
-	UserPrompt  string
+	// Tier 3: lines true of this turn only, rendered in the order given and
+	// never part of the prefix or its hash.
+	Volatile []string
 }
 
-// CachePackOutput contains the packed text and the SHA-256 digest of the
-// immutable+semi-stable prefix (Tier 1 + Tier 2).
+// CachePackOutput is the laid-out text.
 type CachePackOutput struct {
-	Prefix       string `json:"prefix"`
+	// Prefix is tier 1 and tier 2: byte-identical for the same inputs in any
+	// order.
+	Prefix string `json:"prefix"`
+	// VolatileTail is tier 3.
 	VolatileTail string `json:"volatile_tail"`
-	FullText     string `json:"full_text"`
+	// FullText is Prefix followed by VolatileTail.
+	FullText string `json:"full_text"`
+	// PrefixSHA256 is the SHA-256 of Prefix, so a client can tell an
+	// unchanged prefix without comparing it.
 	PrefixSHA256 string `json:"prefix_sha256"`
 }
 
+// sortedUnique trims, drops empty entries and duplicates, and sorts.
 func sortedUnique(in []string) []string {
 	if len(in) == 0 {
 		return nil
@@ -60,20 +64,16 @@ func sortedUnique(in []string) []string {
 	return out
 }
 
-// PackCacheAligned produces a deterministic three-tier prompt layout where
-// Tier 1 and Tier 2 are byte-identical across runs for identical repo states.
+// PackCacheAligned lays out an answer stable tiers first. Tiers 1 and 2 are
+// sorted, so the prefix and its hash do not depend on the order the inputs
+// arrived in, nor on any map iteration behind them.
 func PackCacheAligned(in CachePackInput) CachePackOutput {
 	var p strings.Builder
 
-	// Tier 1: Immutable repo-wide conventions, rules, denylist
-	convs := sortedUnique(in.Conventions)
-	rules := sortedUnique(in.ArchRules)
+	rules := sortedUnique(in.Rules)
 	deny := sortedUnique(in.DoNotRead)
-	if len(convs) > 0 || len(rules) > 0 || len(deny) > 0 {
+	if len(rules) > 0 || len(deny) > 0 {
 		p.WriteString("<tier1_repo_invariants>\n")
-		for _, c := range convs {
-			p.WriteString("convention: " + c + "\n")
-		}
 		for _, r := range rules {
 			p.WriteString("rule: " + r + "\n")
 		}
@@ -83,25 +83,10 @@ func PackCacheAligned(in CachePackInput) CachePackOutput {
 		p.WriteString("</tier1_repo_invariants>\n")
 	}
 
-	// Tier 2: Semi-stable structural skeletons & edges sorted by (file_path, start_line)
-	skels := append([]SkeletonEntry(nil), in.Skeletons...)
-	sort.Slice(skels, func(i, j int) bool {
-		if skels[i].FilePath != skels[j].FilePath {
-			return skels[i].FilePath < skels[j].FilePath
-		}
-		if skels[i].StartLine != skels[j].StartLine {
-			return skels[i].StartLine < skels[j].StartLine
-		}
-		return skels[i].Name < skels[j].Name
-	})
-	edges := sortedUnique(in.Edges)
-	if len(skels) > 0 || len(edges) > 0 {
+	if structure := sortedUnique(in.Structure); len(structure) > 0 {
 		p.WriteString("<tier2_structure>\n")
-		for _, sk := range skels {
-			fmt.Fprintf(&p, "## %s:%d (%s)\n%s\n", sk.FilePath, sk.StartLine, sk.Name, strings.TrimSpace(sk.Content))
-		}
-		for _, e := range edges {
-			p.WriteString("edge: " + e + "\n")
+		for _, s := range structure {
+			p.WriteString(s + "\n")
 		}
 		p.WriteString("</tier2_structure>\n")
 	}
@@ -109,18 +94,11 @@ func PackCacheAligned(in CachePackInput) CachePackOutput {
 	prefix := p.String()
 	sum := sha256.Sum256([]byte(prefix))
 
-	// Tier 3: Volatile per-turn context
 	var v strings.Builder
-	if in.StaleBanner != "" {
-		v.WriteString(strings.TrimSpace(in.StaleBanner) + "\n")
-	}
-	for _, h := range in.DiffHunks {
-		if h = strings.TrimSpace(h); h != "" {
-			v.WriteString(h + "\n")
+	for _, line := range in.Volatile {
+		if line = strings.TrimSpace(line); line != "" {
+			v.WriteString(line + "\n")
 		}
-	}
-	if in.UserPrompt != "" {
-		v.WriteString(in.UserPrompt)
 	}
 	tail := v.String()
 

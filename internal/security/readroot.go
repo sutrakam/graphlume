@@ -101,3 +101,37 @@ func ReadFileContained(repoRoot, requested string, opts ...ReadOption) (data []b
 	}
 	return data, resolved, nil
 }
+
+// ReadHeadContained returns up to the first n bytes of requested (a path
+// relative to repoRoot) and the file's size, with the same containment and
+// regular-file checks as ReadFileContained. It is for classifying a file by
+// its header without reading the whole of it.
+func ReadHeadContained(repoRoot, requested string, n int) (head []byte, size int64, err error) {
+	if _, err := ValidatePath(repoRoot, requested); err != nil {
+		return nil, 0, err
+	}
+	root, err := os.OpenRoot(repoRoot)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: %q: %w", ErrBadRoot, repoRoot, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	f, err := openForRead(root, filepath.Clean(filepath.FromSlash(requested)))
+	if err != nil {
+		return nil, 0, fmt.Errorf("read %q within %q: %w", requested, repoRoot, err)
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, 0, fmt.Errorf("read %q within %q: %w", requested, repoRoot, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("read %q within %q: %w (%s)", requested, repoRoot, ErrNotRegular, fi.Mode().Type())
+	}
+	head = make([]byte, max(n, 0))
+	k, err := io.ReadFull(f, head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, 0, fmt.Errorf("read %q within %q: %w", requested, repoRoot, err)
+	}
+	return head[:k], fi.Size(), nil
+}
