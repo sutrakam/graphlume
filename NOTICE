@@ -34,3 +34,14 @@ Compiler-backed indexers (scip-java, scip-typescript, scip-python, scip-go,
 scip-clang) are optionally downloaded at runtime at the user's explicit
 direction. They are not bundled with or redistributed by this project. Their
 respective licenses apply.
+
+The optional semantic search models (blink-code-16m-int8 and blink-8m-int8) are
+downloaded only at the user's explicit direction and are not part of the
+binary. Each is a GraphLume conversion of MinishLab model weights, whose model
+cards declare the MIT license:
+
+  minishlab/blink-code-16M  commit 2ffade466e57c827b49480cdb20aa69569467f6d  MIT
+  minishlab/blink-8M        commit 593ed556e9a417e80b3b251a28ba8f412bed026e  MIT
+
+The licence text travels with each downloaded file (<asset>.LICENSE). See
+THIRD_PARTY.md for the asset digests.

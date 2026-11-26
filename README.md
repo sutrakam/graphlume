@@ -211,6 +211,7 @@ Find any symbol and see how it connects, without reading files end to end.
 | Command | Answers |
 |---|---|
 | `search`, `symbol` | Where is it defined? Full-text and exact-name lookup |
+| `semantic enable` | Where is the code that does X, when no name says so? Opt-in, local, off by default; a hit is a place to start, never a proof |
 | `callers`, `callees`, `references` | Who calls this, what does it call, and where is it used, each with `file:line` and a confidence |
 | `implementations` | What implements or extends this type, and what it implements |
 | `explore` | Definition, callers, callees and routes for one symbol in a single call |
@@ -471,6 +472,7 @@ Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VEC
 ## Security and privacy
 
 - **No network.** Indexing and queries make no network requests: no telemetry, no cloud service, no API keys.
+- **Downloads only on your yes.** The optional semantic search model is one small pinned file, verified against a SHA-256 compiled into the binary, fetched only after you opt in (a repository cannot opt you in, and no agent tool can). `GRAPHLUME_OFFLINE=1` forbids it. See [the security model](docs/security.md#the-semantic-search-model).
 - **Secrets are redacted** (`.env*` files, keys and credential patterns) before anything is stored or returned.
 - **Safe on untrusted repositories.** A repository's own `.graphlume.yml` can only choose what to index; running a compiler indexer is allowed only by your user configuration. Reads are confined to the repository root, so symlink escapes, `../` paths and FIFOs are refused.
 - **Verifiable releases.** Every release ships SHA-256 checksums signed with Sigstore, build-provenance attestations and CycloneDX SBOMs. See [verifying a release](docs/operations/verifying-a-release.md).

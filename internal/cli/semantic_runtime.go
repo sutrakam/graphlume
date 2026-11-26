@@ -38,11 +38,19 @@ type semanticRuntime struct {
 	warnOnce sync.Once
 }
 
+// The models this build knows, as seams: tests pin a tiny committed model
+// instead of the real asset, so the whole consent and download path runs
+// against httptest with no multi-megabyte file.
+var (
+	lookupSemanticPin   = semantic.LookupPin
+	semanticDefaultName = semantic.DefaultModelID
+)
+
 func newSemanticRuntime(consent config.SemanticConsent, cacheDir string, warn func(string)) *semanticRuntime {
 	if warn == nil {
 		warn = func(string) {}
 	}
-	return &semanticRuntime{consent: consent, cacheDir: cacheDir, lookup: semantic.LookupPin, warn: warn}
+	return &semanticRuntime{consent: consent, cacheDir: cacheDir, lookup: lookupSemanticPin, warn: warn}
 }
 
 // semanticRuntime returns this command's runtime, built on first use from
@@ -55,6 +63,16 @@ func (g *Global) semanticRuntime() *semanticRuntime {
 		})
 	})
 	return g.sem
+}
+
+// useSemanticConsent replaces this command's consent and drops the runtime
+// built from the old one, so the next use loads the model the new consent
+// names. `init` and `semantic enable` call it after they record consent, so
+// the index pass that follows in the same process embeds.
+func (g *Global) useSemanticConsent(c config.SemanticConsent) {
+	g.cfg.Semantic = c
+	g.semOnce = sync.Once{}
+	g.sem = nil
 }
 
 // Model returns the loaded model and its pin, or nil when semantic search is

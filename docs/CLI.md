@@ -108,8 +108,9 @@ Most commands are 0 on success and 1 on error. Four gate:
 **Answers:** initializes GraphLume for the project: creates `.graphlume/` and
 applies the SQLite registry schema. When passed `--all`, it runs the end-to-end
 onboarding wizard (walks you through the compiler indexers the project's
-languages need, indexes files, resolves symbols, auto-registers agents, and injects code
-intelligence guidance).
+languages need, offers the optional semantic search model, indexes files,
+resolves symbols, auto-registers agents, and injects code intelligence
+guidance).
 
 `--indexers` (and so `--all`) runs a guided setup before indexing, and `--index`
 offers it too when a person is at the terminal. Compiler indexers prove most
@@ -123,6 +124,17 @@ downloaded, where it comes from and about how big it is, then asks:
 | A toolchain: the .NET SDK, Node.js, a JDK, Maven, Gradle | `[y/N]` | on macOS with Homebrew, runs the exact command shown (`brew install --cask dotnet-sdk`); otherwise prints the official download page. Then offers the indexer that needs it (such as `scip-dotnet`, installed into `~/.graphlume/dotnet` with its SHA-256 digest checked first) |
 | C/C++: generate `compile_commands.json` | `[y/N]` | CMake: configures into `.graphlume/compdb` with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` and copies the file beside the code; make or SCons: runs the build under `bear` (installing `bear` with Homebrew first when missing). This runs the repository's own build scripts |
 
+`--all` ends its setup with one more offer, **semantic search**, which is off
+until you say yes (see [`semantic`](#semantic-enable-semantic-disable-semantic-status)).
+At a terminal it names the model, its size, where it is downloaded from and its
+SHA-256, and asks `[Y/n]`. Without a terminal it downloads only with `--yes`
+(the file is small, pinned and verified, the same class as the indexers `--yes`
+accepts); with neither it prints one line saying how to enable it and makes no
+network request. `--semantic` downloads without a question, because the flag is
+the consent, and `--no-semantic` skips the offer. A model that fails its
+checksum is never kept and consent is not recorded: `--semantic` then exits
+non-zero, while `--all` warns and carries on with everything else.
+
 A "no" is remembered in your user config (`accuracy.indexers.declined`), never
 in the repository, and is not asked again; `graphlume indexers install
 --ask-again` forgets those answers. Without a terminal (CI) nothing is asked
@@ -135,12 +147,14 @@ the compiler; it never stops the onboarding.
 
 | Flag | Effect |
 |---|---|
-| `--all` | run full onboarding wizard (guided compiler indexer setup, index, resolve, register agents, inject rules); implies `--index`, `--agents`, `--rules` and `--indexers` |
+| `--all` | run full onboarding wizard (guided compiler indexer setup, semantic search offer, index, resolve, register agents, inject rules); implies `--index`, `--agents`, `--rules` and `--indexers` |
 | `--index` | run initial indexing and symbol resolution passes |
 | `--agents` | auto-register MCP server with detected coding agents |
 | `--rules` | inject agent guidance into `AGENTS.md` and `.cursorrules` |
 | `--indexers` | walk through the compiler indexers detected languages need, before indexing (implied by `--all`); says what each download is and asks first |
-| `--yes` | without a terminal, accept the default-yes offers: only the small pinned, checksum-verified indexers; never a toolchain or a repository build |
+| `--semantic` | turn on [semantic search](#semantic-enable-semantic-disable-semantic-status): download the small pinned model, verify it and embed the index, without asking (the flag is the consent). On an existing repository this is `semantic enable` |
+| `--no-semantic` | with `--all`, do everything except the semantic search model |
+| `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
 | `--allow-repo-build` | let setup generate `compile_commands.json` by running the repository's own build, and let resolve run indexers that execute code the repository chooses |
 | `--profile PROFILE` | MCP profile to configure for agents (`compact`, `minimal`, `standard`, `full`; default `compact`) |
 | `--force` | recreate the index if it already exists |
@@ -756,6 +770,12 @@ file, so the line reads `(reclaimed automatically)` and there is nothing to run.
 without auto-vacuum is left as it is, and `graphlume doctor --vacuum` compacts
 either kind. See [performance.md](performance.md#automatic-compaction).
 
+`Semantic search` is one line: `off (opt-in: graphlume semantic enable)`, or, when
+it is on, the model, how many of the eligible symbols have vectors, the bytes
+they take, and whether they are current with the index (`STALE` with the reason
+when they are not). `--json` carries it under `semantic`; [`semantic
+status`](#semantic-enable-semantic-disable-semantic-status) has the detail.
+
 Below `Relationships`, one `<Language> graph:` line per language with
 definitions says whether a compiler stands behind it: `Go graph:` for the
 built-in type check, `Typescript graph:` or `Python graph:` when `resolve` ran
@@ -1119,6 +1139,66 @@ Which indexers may be installed, and whether installation may happen without
 prompting, is controlled by your **user** config (`~/.config/graphlume/config.yml`)
 and never by the repository. A cloned repo must not be able to decide what runs
 on your machine.
+
+### `semantic enable`, `semantic disable`, `semantic status`
+
+**Answers:** can I find code by what it does, when no name in the question
+matches a name in the code? Semantic search embeds each function, method, type,
+class, interface and route handler (its split name, its container, its signature
+and the first line of its doc) with a small static model that runs on this
+machine, and uses the closest matches only to choose where a search or a context
+pack starts. A semantic hit is a *discovery mode* (`semantic_seed`), never a
+confidence: everything reached from it still comes from the graph with its own
+edge confidence, and a semantic hit is never `exact`.
+
+It is **off until you turn it on**, and the one download that turning it on
+makes is the only network access semantic search has:
+
+- The model is one pinned file, converted by GraphLume from the upstream weights
+  and verified against a SHA-256 compiled into the binary. `semantic status`
+  and the question `init --all` asks name the model, its size, its source and
+  the digest.
+- It is fetched into `~/.graphlume/models` only after you say yes: running
+  `semantic enable`, `init --semantic`, `init --all --yes`, or a yes at the
+  `init --all` prompt. The yes is recorded in your **user** config
+  (`semantic:`), never in the repository. A repository's `.graphlume.yml` cannot
+  enable it (a `semantic:` key there is ignored with a warning), and no MCP tool
+  can enable it or download anything.
+- `GRAPHLUME_OFFLINE=1` forbids the download (the cache or `--model-dir` only).
+  `GRAPHLUME_MODEL_MIRROR=URL` downloads from `URL/<file name>` instead of the
+  release; the checksum still applies. `--model-dir DIR` installs a file you
+  copied there, for an air-gapped machine.
+- A missing, corrupt or mismatched model never blocks `index`, `context` or
+  `search`: one diagnostic is printed and results are lexical.
+
+| Command | What it does |
+|---|---|
+| `semantic enable [--yes] [--model-dir DIR]` | Fetch and verify the model if it is not cached, record consent, then embed the **existing** index in place. The index run is unchanged; nothing is re-indexed. Safe to run again: only symbols whose text changed are embedded again. `--yes` accepts a changed pinned model without a question (a new GraphLume that pins a different file asks again; without a terminal and without `--yes` it stops) |
+| `semantic disable [--purge-model]` | Clear the consent and delete this repository's vectors. `--purge-model` also removes the cached model and its licence. Other repositories keep their unused vectors until you run it in each |
+| `semantic status [--json]` | Whether it is on, the model and its source, vectors against eligible symbols, bytes, the `max_symbols` cap when it leaves symbols out, and whether the vectors are current with the index run |
+
+```
+$ graphlume semantic status        # fixtures/payment-platform, after `semantic enable`
+Semantic search: on
+  Model:    blink-code-16m-int8
+  Source:   minishlab/blink-code-16M@2ffade466e57c827b49480cdb20aa69569467f6d (MIT license), https://github.com/sutrakam/graphlume/releases/download/models-v1/blink-code-16m-int8.glsm
+  Cached:   ~/.graphlume/models/blink-code-16m-int8.glsm (verified)
+  Vectors:  29 of 29 eligible symbols, 9.3 KiB (328 bytes each)
+  Current:  yes, written for index run 1
+```
+
+A vector costs 328 bytes: 256 bytes of int8 values, 32 bytes of sign bits for the
+shortlist, a 32-byte hash of the embedded text and an 8-byte scale. The model
+release URL above is the one this build pins; the `models-v1` release is
+published by the project owner, and until then `GRAPHLUME_MODEL_MIRROR` or
+`--model-dir` is how the file reaches a machine.
+
+Vectors are written under the same index lock as every other write, on every
+write path: a full index, an incremental update, `resolve` and `watch`. The cap,
+`semantic.max_symbols` in your user config (default 300000), keeps exported and
+top-level symbols first when a repository has more; `status` names the number
+left out. See [security](security.md#the-semantic-search-model) for the trust
+model.
 
 ### `scip import`
 

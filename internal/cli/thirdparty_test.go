@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
 )
 
 func TestRenderThirdPartyIsDeterministicAndSorted(t *testing.T) {
@@ -72,5 +74,49 @@ func TestLicensesHonourTheUsersToolchainChoice(t *testing.T) {
 	}
 	if len(mods) != 1 || mods[0].Version != "auto" {
 		t.Fatalf("go list ran with GOTOOLCHAIN=%v, want auto", mods)
+	}
+}
+
+// TestThirdPartyAndNoticeNameEveryPinnedModel: the model GraphLume downloads
+// on request is third-party material under its own licence. The inventory
+// is generated from the pins, and THIRD_PARTY.md and NOTICE must name each
+// one with its upstream repository, commit, licence and asset digest, so
+// adding a pin without saying whose weights it is fails the build.
+func TestThirdPartyAndNoticeNameEveryPinnedModel(t *testing.T) {
+	rendered := renderThirdParty(nil)
+	committed, err := os.ReadFile(filepath.Join("..", "..", "THIRD_PARTY.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notice, err := os.ReadFile(filepath.Join("..", "..", "NOTICE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := semantic.Pins()
+	if len(pins) == 0 {
+		t.Fatal("no pinned models")
+	}
+	for _, p := range pins {
+		for name, doc := range map[string]string{"generated inventory": rendered, "THIRD_PARTY.md": string(committed)} {
+			for _, want := range []string{p.ModelID, p.UpstreamRepo, p.UpstreamCommit, p.License, p.SHA256} {
+				if !strings.Contains(doc, want) {
+					t.Errorf("%s does not name %q for the pinned model %s", name, want, p.ModelID)
+				}
+			}
+		}
+		for _, want := range []string{p.UpstreamRepo, p.UpstreamCommit, p.License} {
+			if !strings.Contains(string(notice), want) {
+				t.Errorf("NOTICE does not name %q for the pinned model %s", want, p.ModelID)
+			}
+		}
+	}
+	// --check compares module rows only; the model section must not look like one.
+	for _, row := range inventoryRows(rendered) {
+		t.Errorf("the model section added a module row to the inventory: %q", row)
+	}
+	// The committed section is the generated one, byte for byte.
+	section := rendered[strings.Index(rendered, "## Model weights"):]
+	if !strings.Contains(string(committed), section) {
+		t.Error("THIRD_PARTY.md's model section differs from what `graphlume licenses` writes; run it")
 	}
 }

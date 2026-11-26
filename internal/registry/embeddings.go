@@ -206,6 +206,53 @@ func (t *EmbeddingTx) Rollback() {
 	_ = t.tx.Rollback()
 }
 
+// DropEmbeddings deletes every vector of every run and the semantic_meta
+// record that describes them, in one transaction, and reports how many
+// vectors there were. It is what `graphlume semantic disable` does to an
+// index: a reader sees the vectors or none, never part of them. The caller
+// holds the index lock, as for every write.
+func (r *Registry) DropEmbeddings(ctx context.Context) (int64, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("registry: begin drop embeddings: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `DELETE FROM symbol_embeddings`)
+	if err != nil {
+		return 0, fmt.Errorf("registry: drop embeddings: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM semantic_meta`); err != nil {
+		return 0, fmt.Errorf("registry: drop semantic meta: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("registry: commit drop embeddings: %w", err)
+	}
+	return n, nil
+}
+
+// CountEmbeddable counts the run's symbols of the given kinds: how many
+// symbols semantic search could embed, before the cap.
+func (r *Registry) CountEmbeddable(ctx context.Context, runID int64, kinds []string) (int64, error) {
+	if len(kinds) == 0 {
+		return 0, nil
+	}
+	sorted := append([]string(nil), kinds...)
+	sort.Strings(sorted)
+	kindList, err := json.Marshal(sorted)
+	if err != nil {
+		return 0, fmt.Errorf("registry: count embeddable: %w", err)
+	}
+	var n int64
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT count(*) FROM symbols s
+		 WHERE s.index_run_id = ? AND s.kind IN (SELECT value FROM json_each(?))`,
+		runID, string(kindList)).Scan(&n); err != nil {
+		return 0, fmt.Errorf("registry: count embeddable: %w", err)
+	}
+	return n, nil
+}
+
 // SemanticMeta returns semantic_meta, empty when semantic search has never
 // written a vector.
 func (r *Registry) SemanticMeta(ctx context.Context) (map[string]string, error) {

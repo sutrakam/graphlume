@@ -125,6 +125,7 @@ QUICK START:
 		newInitCmd(g),
 		newIndexCmd(g),
 		newIndexersCmd(g),
+		newSemanticCmd(g),
 		newResolveCmd(g),
 		newSCIPCmd(g),
 		newServeCmd(g),
