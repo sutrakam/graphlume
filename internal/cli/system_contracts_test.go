@@ -131,7 +131,7 @@ func TestSystemContractsFindDriftAcrossTwoIndexes(t *testing.T) {
 	// The coverage statement comes from the extractors themselves.
 	flatOut := strings.Join(strings.Fields(out), " ")
 	for _, want := range []string{
-		"Outbound calls: fetch, axios, go-net-http.", "Routes: spring,", "base URL",
+		"Outbound calls: fetch, axios, go-net-http,", "grpc, graphql, websocket, mcp. Routes: spring,", "configuration file such as Kong or nginx", "base URL",
 		"1 further call in test files was set aside",
 	} {
 		if !strings.Contains(flatOut, want) {

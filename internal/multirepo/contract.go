@@ -1031,7 +1031,7 @@ func (f *Federator) contractCaveats() []string {
 		coverage = fmt.Sprintf("Only what the indexer extracts is compared. Outbound calls: %s. "+
 			"Routes: %s. A call made through any other client, a renamed client instance or a "+
 			"generated SDK, and a route declared any other way (an OpenAPI document, a gateway "+
-			"configuration, gRPC, GraphQL) are invisible, and their absence here is not evidence.",
+			"configuration file such as Kong or nginx) are invisible, and their absence here is not evidence.",
 			orNone(strings.Join(f.extractedClients, ", ")), orNone(strings.Join(f.extractedRoutes, ", ")))
 	}
 	return []string{
