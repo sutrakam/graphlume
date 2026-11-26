@@ -182,3 +182,33 @@ func TestExportedTableIsDocumented(t *testing.T) {
 		t.Error("a Go file with no recorded language should still be recognised by its extension")
 	}
 }
+
+// TestSkeletonClaimsOnlyMeasuredReductions: the description shipped to agents
+// and the reference page promised "70-90% token reduction". Measured on this
+// repository it ranges from 0% (Markdown and YAML pass through unchanged) to
+// about 80% (a Go file that is mostly bodies). Every answer reports its own
+// measured reduction; the description must not promise a range.
+func TestSkeletonClaimsOnlyMeasuredReductions(t *testing.T) {
+	desc := toolDescriptions()["skeleton"]
+	page := toolReference(t)
+	start := strings.Index(page, "### `skeleton`\n")
+	if start < 0 {
+		t.Fatal("docs/reference/mcp-tools.md has no skeleton section")
+	}
+	section := page[start:]
+	if end := strings.Index(section[1:], "\n### "); end >= 0 {
+		section = section[:end+1]
+	}
+	row := regexp.MustCompile("(?m)^\\| `skeleton` \\|.*$").FindString(page)
+	promise := regexp.MustCompile(`\d+\s*[-–]\s*\d+\s*%|achieve`)
+	for where, text := range map[string]string{"tool description": desc, "reference section": section, "reference row": row} {
+		if promise.MatchString(text) {
+			t.Errorf("the skeleton %s promises a reduction it does not measure: %q", where, promise.FindString(text))
+		}
+	}
+	for where, text := range map[string]string{"tool description": desc, "reference section": section} {
+		if !strings.Contains(text, "unchanged") {
+			t.Errorf("the skeleton %s must say formats it cannot prune pass through unchanged", where)
+		}
+	}
+}

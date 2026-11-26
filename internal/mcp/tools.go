@@ -591,8 +591,11 @@ func toolDescriptions() map[string]string {
 			"interfaces, reflection, eval) are not followed and are listed in the notes, so an empty " +
 			"result means unresolved, not clean.",
 
-		"skeleton": "Adaptive signature-only body pruning: strip implementation bodies from files to " +
-			"achieve 70-90% token reduction while preserving types, signatures, and docstrings.",
+		"skeleton": "Signature-only view of one file: implementation bodies are stripped, types, " +
+			"signatures and doc comments kept. The saving depends on how much of the file is bodies and " +
+			"each answer reports its own measured byte reduction (on this project's own files: 58% for a " +
+			"Go config package, 27% for a JavaScript bundle, 4% for a shell script); formats it cannot " +
+			"prune (Markdown, YAML) come back unchanged.",
 
 		"precheck": "Check proposed file content in memory before writing it, without touching the disk. " +
 			"For Go it is a syntax check only (go/parser, verifier go_syntax): undefined names, types and " +

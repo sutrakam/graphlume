@@ -19,7 +19,8 @@ type SkeletonResult struct {
 
 // SkeletonFile creates a signature-only, body-stripped skeleton of the file at path.
 // It preserves imports, types, structs, interfaces, signatures, and docstrings
-// while pruning implementation bodies to achieve a 70% to 90% token reduction.
+// while pruning implementation bodies. The reduction is measured per file and
+// reported in ReductionPct; a format prune cannot read comes back unchanged.
 func SkeletonFile(path string, src []byte) (*SkeletonResult, error) {
 	origLen := len(src)
 	if origLen == 0 {

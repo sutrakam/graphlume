@@ -84,7 +84,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `prompt` | full | `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
 | `handoff` | full | `base`, `budget`, `goal` | Token-budgeted handoff from the working tree's diff: changed definitions (deleted first), their callers, tests to run, and every changed file. |
 | `taint` | full | `max_call_depth`, `max_states_per_source` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
-| `skeleton` | full | `path` (required) | Adaptive signature-only body pruning to achieve 70-90% token reduction. |
+| `skeleton` | full | `path` (required) | Signature-only view of one file, implementation bodies stripped; each answer reports its measured reduction. |
 | `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
 | `scope` | full | `max_files`, `task` (required) | Brief a task before coding: entry files, tests to run, files not to read and hotspots. |
 | `estate` | full | `action` (required), `depth`, `limit`, `min_confidence`, `offset`, `path`, `symbol` | Ask across the repositories of a multi-repository estate: HTTP route links, shared tables and Go module links between members, and callers and impact of `member:symbol` across them. |
@@ -862,7 +862,13 @@ out are listed in the notes.
 
 ### `skeleton`
 
-Adaptive signature-only body pruning to achieve 70-90% token reduction.
+A signature-only view of one file: implementation bodies are stripped, and
+types, signatures and doc comments are kept. The saving depends on how much of
+the file is bodies, and every answer reports its own measured byte reduction.
+Measured on this project's own files: `internal/registry/registry.go` 53.2%,
+`internal/config/config.go` 58.0%, `internal/mcp/tools.go` 79.9%, the portal's
+JavaScript bundle 26.5% and `scripts/publish.sh` 3.5%. Formats it cannot prune, such as Markdown and YAML,
+come back unchanged (0%).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
