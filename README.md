@@ -240,7 +240,7 @@ Follow a change past the function boundary into routes, data, events and deploym
 |---|---|
 | `api` | Which HTTP endpoints this service exposes, and the handler behind each |
 | `db` | Which code reads and writes each database table |
-| `events` | Which topics the code publishes to or consumes from: Kafka, RabbitMQ, SQS, SNS, Pub/Sub |
+| `events` | Which topics the code publishes to or consumes from: Kafka, RabbitMQ, SQS, SNS, Pub/Sub, ActiveMQ, MQTT, Redis, NATS, Socket.IO, Celery, BullMQ, Temporal |
 | `config` | Where each configuration key is declared and what reads it |
 | `infra` | The services, ports and settings in Dockerfiles, Compose, Kubernetes, Helm and Terraform |
 | `system`, `workspace` | Callers, impact and broken HTTP contracts across several repositories and services |
