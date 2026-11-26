@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -27,7 +30,7 @@ func newPromptCmd(g *Global) *cobra.Command {
 		scopeDir  string
 	)
 	cmd := &cobra.Command{
-		Use:   "prompt <task>",
+		Use:   "prompt [task]",
 		Short: "Opt-in prompt grounding: enrich a short prompt with exact symbols, tests, and diff scope",
 		Long: `Deterministically grounds a raw prompt against the GraphLume code index.
 
@@ -38,16 +41,50 @@ GRAPHLUME_PROMPT_GROUNDING=0 turns it off even with --ground. When grounding is
 off the prompt is printed unchanged.
 
   graphlume prompt --ground "fix payment callback timeout"
-  graphlume prompt --hook "fix payment callback timeout"
-  graphlume prompt --no-ground "fix payment callback timeout"`,
-		Args: cobra.ExactArgs(1),
+  graphlume prompt --no-ground "fix payment callback timeout"
+  echo '{"hook_event_name":"UserPromptSubmit","prompt":"fix it"}' | graphlume prompt --hook
+
+Hook mode (--hook) is a Claude Code UserPromptSubmit hook. With no task
+argument it reads the hook's JSON from standard input:
+
+  {"hook_event_name": "UserPromptSubmit", "prompt": "fix payment callback timeout", ...}
+
+"prompt" is required; "hook_event_name", when present, must be
+UserPromptSubmit; every other field (session_id, cwd, transcript_path, ...) is
+ignored. The project is --project, else the working directory, which is the
+project when Claude Code runs the hook. Input over 1 MiB is refused, and so is
+a terminal: --hook never waits for typing. Input that does not arrive within
+3 seconds is an error, not a hang.
+
+It writes one line of JSON to standard output and exits 0:
+
+  {"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"<graphlume_context ...>"}}
+
+when the prompt was grounded, and {} (no added context) when it was not:
+grounding off, nothing matched, or the index could not answer. In the last
+case the reason is written to standard error. Unreadable input exits 1 with
+the reason on standard error; Claude Code treats that as a non-blocking error,
+so the prompt is still sent, without added context.`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			raw := args[0]
 
 			cfg := g.cfg.PromptGrounding
 			if ground && noGround {
 				return fmt.Errorf("%w: --ground and --no-ground contradict each other", errInvalidArgument)
+			}
+			var raw string
+			switch {
+			case len(args) == 1:
+				raw = args[0]
+			case hookOut:
+				in, err := readHookInput(ctx, cmd.InOrStdin(), hookInputTimeout)
+				if err != nil {
+					return err
+				}
+				raw = in
+			default:
+				return fmt.Errorf("%w: pass the task to ground, or --hook with the hook's JSON on standard input", errInvalidArgument)
 			}
 			enabled, source := cfg.Resolve(ground, noGround)
 			mode := devctx.PromptMode(cfg.Mode)
@@ -78,7 +115,7 @@ off the prompt is printed unchanged.
 
 			s, err := openQuery(ctx, g)
 			if err != nil {
-				spec := devctx.PromptSpec{Grounded: false, Reason: "index_unavailable", RawPrompt: raw}
+				spec := devctx.PromptSpec{Grounded: false, Reason: "index_unavailable", RawPrompt: raw, Error: err.Error()}
 				return writePromptResult(cmd, g, spec, hookOut)
 			}
 			defer s.close()
@@ -139,8 +176,84 @@ off the prompt is printed unchanged.
 	return cmd
 }
 
+// hookInputLimit caps the hook's JSON. A prompt is text a person typed; a
+// megabyte is far past any of them and short of anything that could hurt.
+const hookInputLimit = 1 << 20
+
+// hookInputTimeout bounds the wait for the hook's JSON. Claude Code writes it
+// at once; a standard input that stays open and silent is a misconfigured
+// hook, and an error says so where a hang would only stall the prompt.
+var hookInputTimeout = 3 * time.Second
+
+// hookInput is the part of a UserPromptSubmit hook's JSON this command reads.
+type hookInput struct {
+	HookEventName string  `json:"hook_event_name"`
+	Prompt        *string `json:"prompt"`
+}
+
+const userPromptSubmit = "UserPromptSubmit"
+
+// readHookInput reads and validates a UserPromptSubmit hook's JSON from in
+// and returns its prompt. It refuses a terminal at once, gives up after
+// timeout, and caps the input at hookInputLimit.
+func readHookInput(ctx context.Context, in io.Reader, timeout time.Duration) (string, error) {
+	if f, ok := in.(*os.File); ok {
+		if fi, err := f.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+			return "", fmt.Errorf("%w: --hook reads the hook's JSON from standard input, which is a terminal "+
+				"or a device, not a pipe: pipe the JSON in, or pass the task as an argument", errInvalidArgument)
+		}
+	}
+	type result struct {
+		data []byte
+		err  error
+	}
+	// Buffered, so the reader can finish and exit after a timeout here.
+	done := make(chan result, 1)
+	go func() {
+		data, err := io.ReadAll(io.LimitReader(in, hookInputLimit+1))
+		done <- result{data, err}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	var r result
+	select {
+	case r = <-done:
+	case <-timer.C:
+		return "", fmt.Errorf("%w: --hook: no input on standard input after %s: "+
+			"the hook's JSON must be piped in", errInvalidArgument, timeout)
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	if r.err != nil {
+		return "", fmt.Errorf("--hook: read standard input: %w", r.err)
+	}
+	if len(r.data) > hookInputLimit {
+		return "", fmt.Errorf("%w: --hook: the input is over %d bytes", errInvalidArgument, hookInputLimit)
+	}
+	if len(bytes.TrimSpace(r.data)) == 0 {
+		return "", fmt.Errorf("%w: --hook: standard input is empty; the hook's JSON must be piped in", errInvalidArgument)
+	}
+	var hi hookInput
+	if err := json.Unmarshal(r.data, &hi); err != nil {
+		return "", fmt.Errorf("%w: --hook: standard input is not the hook's JSON: %w", errInvalidArgument, err)
+	}
+	if hi.HookEventName != "" && hi.HookEventName != userPromptSubmit {
+		return "", fmt.Errorf("%w: --hook answers %s, not %q", errInvalidArgument, userPromptSubmit, hi.HookEventName)
+	}
+	if hi.Prompt == nil {
+		return "", fmt.Errorf("%w: --hook: the hook's JSON has no \"prompt\" field", errInvalidArgument)
+	}
+	return *hi.Prompt, nil
+}
+
 func writePromptResult(cmd *cobra.Command, g *Global, spec devctx.PromptSpec, hookOut bool) error {
 	out := cmd.OutOrStdout()
+	// A lookup that failed is reported, not swallowed. Under --json it is in
+	// the document's error field; otherwise it goes to standard error, where
+	// it cannot be mistaken for the prompt or the hook's output.
+	if spec.Error != "" && (hookOut || !g.JSON) {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "graphlume prompt: not grounded (%s): %s\n", spec.Reason, spec.Error)
+	}
 	if hookOut {
 		b, err := spec.HookPayload()
 		if err != nil {

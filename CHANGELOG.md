@@ -34,6 +34,7 @@ edit gate, and the commands for seeing what GraphLume is doing (`ps`, `logs`,
 - Every graded answer's verdict carries an edit gate, `safe`, `review` or `blocked`, derived from its status, for agents to branch on before an automated edit.
 - An agent whose GraphLume server starts outside any project (a desktop client in the home folder, with no workspace named) is told so, and never told to build an index there.
 - Prompt grounding (`graphlume prompt` and the `prompt` tool) is off until it is turned on: `prompt_grounding.enabled: true` in the user config, `--ground`, or `GRAPHLUME_PROMPT_GROUNDING=1`. The environment variable is read with or without a user config file and wins over the flags, which win over the config; a value that is not a yes or a no is refused.
+- `graphlume prompt --hook` works as a Claude Code `UserPromptSubmit` hook: it reads the hook's JSON from standard input and writes `hookSpecificOutput.additionalContext`, or `{}` when it adds nothing. It refuses a terminal at once, caps input at 1 MiB and gives up after 3 seconds of silence instead of hanging; a lookup that fails is reported on standard error (or in `--json`'s `error` field) rather than dropped. The contract is pinned by a golden test.
 - The guidance GraphLume writes for agents says to check `graphlume status` before building and never to start a second index. Projects set up by an older version get it on their next `init` or `install`, with text around it untouched; `init` reports it in one line.
 
 ### Seeing what GraphLume is doing

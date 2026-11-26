@@ -1,6 +1,7 @@
 package context
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -95,7 +96,16 @@ func (p PromptSpec) HookPayload() ([]byte, error) {
 	}{}
 	payload.HookSpecificOutput.HookEventName = "UserPromptSubmit"
 	payload.HookSpecificOutput.AdditionalContext = p.GroundedPrompt
-	return json.Marshal(payload)
+	// The context is shown to the model as written: <graphlume_context> is
+	// kept as is rather than escaped to \u003c, which is valid JSON but
+	// unreadable in a hook log.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(payload); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
 var (

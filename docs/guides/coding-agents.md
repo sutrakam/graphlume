@@ -154,6 +154,39 @@ An MCP server alone does not make an agent use it; the agent also needs to know
 
 Running it again replaces the block in place; nothing else in the file changes.
 
+## Grounding prompts with a hook (Claude Code)
+
+`graphlume prompt --hook` is a Claude Code `UserPromptSubmit` hook: before a
+prompt reaches the model it adds the symbols, tests and changed files the index
+links to it. Grounding is off until you turn it on, so enable it in the user
+config (`prompt_grounding.enabled: true`) or in the hook's environment, and
+register the hook in `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "GRAPHLUME_PROMPT_GROUNDING=1 graphlume prompt --hook" } ] }
+    ]
+  }
+}
+```
+
+The hook reads the JSON Claude Code sends on standard input (`prompt` is
+required; `hook_event_name`, when present, must be `UserPromptSubmit`; other
+fields are ignored) and writes one line of JSON:
+
+```json
+{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"<graphlume_context readonly=\"true\">…</graphlume_context>"}}
+```
+
+or `{}` when it added nothing (grounding off, no match, or the index could not
+answer, in which case the reason goes to standard error). It exits 0 in those
+cases. Input that is not the hook's JSON, a terminal on standard input, input
+over 1 MiB, or no input within 3 seconds exits 1 with the reason on standard
+error; Claude Code treats that as a non-blocking error and sends the prompt
+without added context. `graphlume prompt --help` has the full contract.
+
 ## How `graphlume install` edits config files
 
 - It adds or replaces one entry named `graphlume` and keeps every other server and
