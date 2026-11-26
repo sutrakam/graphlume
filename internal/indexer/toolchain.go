@@ -171,6 +171,22 @@ func Probe(ctx context.Context, r Runner, audit AuditSink, tools ...Tool) Toolch
 	return tc
 }
 
+// probeCommand is a version query that asks about what is installed, from a
+// directory that is not the project, and is never allowed to fetch anything.
+// `go version` and `scip-go --version` (which runs `go list -m`) inside a
+// project whose go.mod wants a newer Go switch toolchains: they download one
+// (a network fetch, against no-network-by-default) or stall until the probe
+// timeout, 10 s on every resolve. cargo and rust-analyzer are usually rustup
+// proxies, which read a rust-toolchain file in the working directory and
+// install the toolchain it names.
+func probeCommand(path string, args []string) Command {
+	return Command{
+		Path: path, Args: args, Timeout: probeTimeout,
+		Env: envWith(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "RUSTUP_AUTO_INSTALL=0"),
+		Dir: os.TempDir(),
+	}
+}
+
 func probeOne(ctx context.Context, r Runner, audit AuditSink, t Tool) ToolStatus {
 	st := ToolStatus{Tool: t}
 	pathTo, err := r.LookPath(string(t))
@@ -193,21 +209,7 @@ func probeOne(ctx context.Context, r Runner, audit AuditSink, t Tool) ToolStatus
 		return st
 	}
 
-	cmd := Command{Path: pathTo, Args: p.args, Timeout: probeTimeout, Env: nil}
-	if t == ToolGo {
-		// Asked from inside a project whose go.mod wants a newer Go, `go
-		// version` switches toolchains: it downloads one, or fails, and the
-		// installed release reads as unknown. Ask about the installed Go only.
-		cmd.Env = envWith(os.Environ(), "GOTOOLCHAIN=local")
-		cmd.Dir = os.TempDir()
-	}
-	if t == ToolCargo {
-		// cargo is usually a rustup proxy, which reads a rust-toolchain file
-		// in the working directory and installs the toolchain it names. Ask
-		// about the installed one, and never install.
-		cmd.Env = envWith(os.Environ(), "RUSTUP_AUTO_INSTALL=0")
-		cmd.Dir = os.TempDir()
-	}
+	cmd := probeCommand(pathTo, p.args)
 	res, runErr := r.Run(ctx, cmd)
 	recordErr(audit, ActionProbe, AuditRecord{Tool: t, Result: res}, runErr)
 	if runErr != nil {

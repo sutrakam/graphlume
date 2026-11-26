@@ -192,3 +192,45 @@ func TestCargoProbeNeverInstallsAToolchain(t *testing.T) {
 		t.Error("cargo --version ran in the project directory, where a rust-toolchain file picks the toolchain")
 	}
 }
+
+// scip-go --version runs `go list -m` in its working directory: inside a
+// project whose go.mod wants a newer Go it tried to download that toolchain
+// and stalled resolve for the 10 s probe timeout. Every probe, of a tool or
+// of an installed indexer, runs outside the project with toolchain switching
+// and module fetches off.
+func TestEveryProbeIsLocalAndOffline(t *testing.T) {
+	t.Parallel()
+	check := func(what string, seen Command) {
+		t.Helper()
+		for _, kv := range []string{"GOTOOLCHAIN=local", "GOPROXY=off", "RUSTUP_AUTO_INSTALL=0"} {
+			if !containsEnv(seen.Env, kv) {
+				t.Errorf("%s probe ran without %s", what, kv)
+			}
+		}
+		if seen.Dir == "" {
+			t.Errorf("%s probe ran in the project directory", what)
+		}
+	}
+	for _, tool := range []Tool{ToolGo, ToolCargo, ToolNode} {
+		r := newFakeRunner(string(tool))
+		var seen Command
+		r.handle(string(tool), func(c Command) (Result, error) {
+			seen = c
+			return Result{Stdout: []byte("1.0.0\n")}, nil
+		})
+		_ = probeOne(context.Background(), r, nil, tool)
+		check(string(tool), seen)
+	}
+
+	r := newFakeRunner("scip-go")
+	var seen Command
+	r.handle("scip-go", func(c Command) (Result, error) {
+		seen = c
+		return Result{Stdout: []byte("0.2.7\n")}, nil
+	})
+	p := &Provisioner{Runner: r}
+	if _, ok := p.Available(context.Background(), Pin{Indexer: SCIPGo, Binary: "scip-go", VersionArgs: []string{"--version"}}); !ok {
+		t.Fatal("scip-go on PATH was not available")
+	}
+	check("scip-go", seen)
+}

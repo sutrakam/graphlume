@@ -578,9 +578,7 @@ func (p *Provisioner) Available(ctx context.Context, pin Pin) (Installed, bool) 
 	}
 	inst := Installed{Indexer: pin.Indexer, Path: pathTo, Preexisting: true}
 	if len(pin.VersionArgs) > 0 {
-		res, runErr := p.Runner.Run(ctx, Command{
-			Path: pathTo, Args: pin.VersionArgs, Timeout: probeTimeout,
-		})
+		res, runErr := p.Runner.Run(ctx, probeCommand(pathTo, pin.VersionArgs))
 		recordErr(p.Audit, ActionProbe, AuditRecord{
 			Indexer: pin.Indexer, Language: pin.Language, Result: res,
 		}, runErr)
