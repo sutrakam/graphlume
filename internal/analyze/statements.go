@@ -182,7 +182,7 @@ func embeddedStatements(src string) []located {
 	var out []located
 	seen := make(map[string]struct{})
 
-	for _, lit := range stringLiterals(src) {
+	for _, lit := range joinAdjacent(src, stringLiterals(src)) {
 		text := strings.TrimSpace(lit.text)
 		if !db.LooksLikeSQL(text) {
 			continue
@@ -207,6 +207,10 @@ func embeddedStatements(src string) []located {
 type literal struct {
 	text string
 	line int
+	// open is the offset of the opening quote, close the offset just past the
+	// closing one: what lies between two literals decides whether they are
+	// one string written in pieces.
+	open, close int
 }
 
 // stringLiterals extracts quoted strings from source, tracking line numbers.
@@ -239,7 +243,7 @@ func stringLiterals(src string) []literal {
 			if end < 0 {
 				return out
 			}
-			out = append(out, literal{text: src[start:end], line: line})
+			out = append(out, literal{text: src[start:end], line: line, open: i, close: end + 3})
 			line += strings.Count(src[i:end], "\n")
 			i = end + 2
 			continue
@@ -269,7 +273,7 @@ func stringLiterals(src string) []literal {
 			}
 		}
 		if j < len(src) && src[j] == quote {
-			out = append(out, literal{text: src[start:j], line: startLine})
+			out = append(out, literal{text: src[start:j], line: startLine, open: i, close: j + 1})
 		}
 		i = j
 	}
@@ -297,4 +301,56 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return string(b[i:])
+}
+
+// joinAdjacent glues together literals that are one string written in
+// pieces: Python's implicit concatenation
+//
+//	q = ("SELECT id FROM tasks "
+//	     "WHERE status = :s")
+//
+// and `+` between literals in Java, JavaScript and C#. Read apart, the piece
+// that names the table may not look like SQL and the piece that does names no
+// table, so the statement was lost. A run is joined only across white space,
+// a line continuation, a `+`, or a string prefix (f, r, b, u); anything else
+// between two literals ends it. The joined literal keeps the first piece's
+// line.
+func joinAdjacent(src string, lits []literal) []literal {
+	if len(lits) < 2 {
+		return lits
+	}
+	out := make([]literal, 0, len(lits))
+	cur := lits[0]
+	for _, next := range lits[1:] {
+		if next.open >= cur.close && onlyJoiners(src[cur.close:next.open]) {
+			cur.text += " " + next.text
+			cur.close = next.close
+			continue
+		}
+		out = append(out, cur)
+		cur = next
+	}
+	return append(out, cur)
+}
+
+func onlyJoiners(between string) bool {
+	plus := 0
+	for i := 0; i < len(between); i++ {
+		switch c := between[i]; c {
+		case ' ', '\t', '\n', '\r', '\\':
+		case '+':
+			plus++
+		case 'f', 'F', 'r', 'R', 'b', 'B', 'u', 'U':
+			// a prefix belongs to the next literal only when it sits right
+			// before its quote
+			last := i == len(between)-1
+			twoLetter := i == len(between)-2 && strings.ContainsRune("rRfF", rune(between[i+1]))
+			if !last && !twoLetter {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return plus <= 1
 }

@@ -395,6 +395,7 @@ jobs:
 | `accuracy` | `auto` | `auto` imports compiler facts first; `fast` uses heuristic edges only |
 | `comment-pr` | `true` | Post or update the sticky pull request report |
 | `upload-index` | `false` | Upload the verified index as an artifact for `graphlume index pull` |
+| `upload-scip` | `false` | Upload the compiler indexes as an artifact for `graphlume scip pull` |
 
 </details>
 

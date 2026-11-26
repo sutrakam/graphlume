@@ -905,6 +905,47 @@ terminal, in CI (`CI` set), in a container, on a network file system, with
 `version_mismatch`, `missing_deps`, `compile_error`, `timeout`, `killed`,
 `build_consent`, `android`, `busy`, `stopped`, `no_sources`, `excluded`.
 
+### `why` and `logs`
+
+`graphlume why <from> <to>` lists every edge from a symbol named `<from>` to one
+named `<to>`: its kind, its confidence, its source (compiler or heuristic, with
+the rule) and the `file:line` that justifies it. No edge means unresolved, not
+proof of no call.
+
+`graphlume logs [enrich|auto-index] [-n N] [--follow]` prints the end of a log
+under `.graphlume/logs`.
+
+### `--trace-file`
+
+Any command takes `--trace-file <path>`: when it ends, successful or not, it
+writes where its time went as a Chrome trace. Open the file in
+`chrome://tracing` or [ui.perfetto.dev](https://ui.perfetto.dev). The command is
+the outer span; inside it sit the index lock wait, parsing, binding, the Go type
+check, each compiler indexer on a lane of its own, the imports and the final
+edge count. The file stays on your machine; nothing is sent anywhere.
+
+```bash
+graphlume resolve --foreground --trace-file resolve.json
+```
+
+### `--pprof`
+
+`--pprof cpu|heap|block|mutex` writes a Go profile of the command when it ends,
+to `--pprof-out` (default `graphlume-<kind>.pprof`). Attach it to a report of a
+slow or memory-hungry run; read it with `go tool pprof <file>`.
+
+### `ps` and `reload`
+
+`graphlume ps` lists the GraphLume servers (`serve`), watchers, portals (`ui`)
+and background enrichers this user is running for the project (`--all` for
+every project): pid, address, uptime and version. Each process records itself
+in `run/` beside the user config while it runs; an entry whose process is gone,
+or is not a GraphLume process, is dropped.
+
+`graphlume reload [pid]` makes a running `serve --tokens-file` server read its
+tokens file again without dropping a connection (SIGHUP; restart on Windows).
+Nothing else needs a reload: a server reads the index afresh for each answer.
+
 ### `indexers`
 
 **Answers:** which compiler-backed indexers apply here, and can this machine run
@@ -1013,6 +1054,24 @@ duration: 2.218s
 Paths are the usual failure. If the matched-document count is zero, pass
 `--path-prefix`. `0 upgraded from heuristic` is expected, not a failure — see
 [FAQ.md](FAQ.md#why-does-scip-import-say-0-upgraded-from-heuristic).
+
+### `scip pull`
+
+**Answers:** can I use the compiler indexes CI built instead of running the
+indexers here? Downloads the artifact `graphlume-scip-<sha>` (the Action's
+`upload-scip` input) with your own `gh` login and imports each index's documents
+whose source file has, in this index, the content hash CI recorded. Edited files
+are left out; an index with no unchanged file reports `stale_artifact`. When all
+of a project's files match and the indexer version is the same, the next
+`resolve` uses CI's index instead of running the indexer.
+
+```bash
+graphlume scip pull [--commit SHA] [--repo OWNER/NAME] [--lookback N] [--from DIR]
+```
+
+`--from DIR` imports an artifact already downloaded and unpacked, with no
+network. The download is checked like `index pull`'s: only flat `.scip` and
+`.key` files, in pairs, within a 4 GiB cap.
 
 ---
 
@@ -2551,9 +2610,15 @@ are not compared. Calls made from test files are counted and set aside: a test
 calling a server it started is not a client of this system.
 
 The report begins with the members. For each it lists the languages its
-outbound calls were read in and the ones they were not: calls are extracted
-from Go and the JavaScript family (`fetch`, `axios`, `net/http`), so a Java or
-Python member makes calls this report cannot see, and says so. When the route
+outbound calls were read in and the ones they were not. Calls are extracted
+from Go (`net/http`, and gateway route tables), the JavaScript family (`fetch`,
+`axios`, Node `http`), Python (`requests`, `httpx`, `aiohttp`, `urllib`),
+Java and Kotlin (`RestTemplate`, `WebClient`, OpenFeign, Ktor,
+`java.net.http`), C# (`HttpClient`, `WebClient`), Ruby (HTTParty, Faraday,
+`Net::HTTP`), PHP (Guzzle, Laravel `Http`, curl) and Rust (`reqwest`,
+`ureq`), plus gRPC stubs in Go, Python, Java and C#; a
+member written in another language makes calls this report cannot see, and
+says so. When the route
 side is incomplete — a member whose index is missing, partial or older than
 `--stale-after`, or a member holding a language routes are not extracted from
 — every finding loses one confidence tier and the report names the member that
@@ -3280,8 +3345,9 @@ that has already passed.
 
 With `--tokens-file`, `serve` takes a token only as `Authorization: Bearer`, a
 tool outside a token's scope does not exist for it, `GRAPHLUME_MCP_TOKEN` is
-ignored, and the file is read once at start: restart to add or revoke a token.
-A malformed file stops the server. Running it behind a reverse proxy, and what
+ignored, and the file is read at start and again on `graphlume reload` (on
+Windows, restart): a revoked token is refused on its next request. A malformed
+file stops the server at start; on a reload it leaves the tokens as they were. Running it behind a reverse proxy, and what
 shared mode does not do (no SSO, no per-repository permissions, no user
 directory): [sharing one index with a team](guides/protocols.md#sharing-one-index-with-a-team).
 

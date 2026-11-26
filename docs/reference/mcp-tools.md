@@ -2,6 +2,9 @@
 
 GraphLume runs as an MCP server over stdio (`graphlume --project <repo> serve`). This page lists the tools the server registers, taken from the server's own `tools/list` response. `TestToolReferenceMatchesTheServer` fails when the page and the server disagree about which tools exist, which profile exposes each, or what arguments each takes.
 
+
+**Edit gate.** Every graded answer's `verdict` carries `edit`: `safe` when every row is compiler-proven, coverage is good and nothing was cut; `blocked` when a proposed patch breaks the build or coverage is too low for the rows to stand; `review` for everything between. It is derived from `verdict.status`, so the two never disagree, and an agent can branch on it before an automated edit.
+
 ## Contents
 
 - [Profiles](#profiles)

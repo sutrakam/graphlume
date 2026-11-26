@@ -287,7 +287,8 @@ Each token also has a role: `viewer` (the default) never writes, even on a
 server started with `--allow-edits`; `editor` may write when the server allows
 edits; `admin` may also list every project registered on the server's machine.
 A role only narrows what the server allows.
-The file is read once at start and a malformed one stops the server. See
+The file is read at start, when a malformed one stops the server, and again on
+`graphlume reload`, when a malformed one leaves the loaded tokens in place. See
 [sharing one index with a team](guides/protocols.md#sharing-one-index-with-a-team),
 including what it is not: there is no SSO, no user directory and no
 per-repository permission.

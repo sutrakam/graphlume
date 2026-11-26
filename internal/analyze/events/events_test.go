@@ -526,3 +526,82 @@ func TestDedupeBindingsKeepsDistinctSitesAndTheHigherConfidence(t *testing.T) {
 		t.Errorf("want the higher confidence kept, got %s", got[0].Confidence)
 	}
 }
+
+func TestRedisAndNATSChannels(t *testing.T) {
+	py := `import redis
+r = redis.Redis()
+def breach(task):
+    r.publish("TASK_SLA_BREACHED", task.id)
+def listen():
+    p = r.pubsub()
+    p.subscribe("TASK_SLA_BREACHED")
+    r.xadd("audit-stream", {"a": 1})
+`
+	got := map[string]bool{}
+	for _, b := range Extract("svc/sla.py", []byte(py)) {
+		got[string(b.Broker)+" "+string(b.Direction)+" "+b.Topic] = true
+	}
+	for _, want := range []string{"redis publish TASK_SLA_BREACHED", "redis consume TASK_SLA_BREACHED", "redis publish audit-stream"} {
+		if !got[want] {
+			t.Errorf("missing %q; got %v", want, got)
+		}
+	}
+	goSrc := `package x
+import "github.com/nats-io/nats.go"
+func run(nc *nats.Conn) {
+	nc.Publish("orders.created", data)
+	nc.QueueSubscribe("orders.created", "workers", handle)
+}
+`
+	got = map[string]bool{}
+	for _, b := range Extract("x.go", []byte(goSrc)) {
+		got[string(b.Broker)+" "+string(b.Direction)+" "+b.Topic] = true
+	}
+	for _, want := range []string{"nats publish orders.created", "nats consume orders.created"} {
+		if !got[want] {
+			t.Errorf("missing %q; got %v", want, got)
+		}
+	}
+	// A file that never names redis or nats: a generic .publish("x") is not
+	// read as either.
+	for _, b := range Extract("y.py", []byte(`bus.publish("x")`+"\n")) {
+		if b.Broker == BrokerRedis || b.Broker == BrokerNATS {
+			t.Errorf("read %+v without the library in the file", b)
+		}
+	}
+}
+
+func TestMQTTAndSocketIO(t *testing.T) {
+	collect := func(path, src string) map[string]bool {
+		got := map[string]bool{}
+		for _, b := range Extract(path, []byte(src)) {
+			got[string(b.Broker)+" "+string(b.Direction)+" "+b.Topic] = true
+		}
+		return got
+	}
+	got := collect("device/telemetry.py", `import paho.mqtt.client as mqtt
+def send(c):
+    c.publish("devices/42/telemetry", payload)
+def listen(c):
+    c.subscribe("devices/+/commands")
+`)
+	for _, w := range []string{"mqtt publish devices/42/telemetry", "mqtt consume devices/+/commands"} {
+		if !got[w] {
+			t.Errorf("missing %q: %v", w, got)
+		}
+	}
+	got = collect("server/chat.ts", `import { Server } from "socket.io";
+io.on("connection", (socket) => {
+  socket.on("chat:message", (m) => io.to(room).emit("chat:message", m));
+  socket.emit("welcome", {});
+});
+`)
+	for _, w := range []string{"socketio consume chat:message", "socketio publish chat:message", "socketio publish welcome"} {
+		if !got[w] {
+			t.Errorf("missing %q: %v", w, got)
+		}
+	}
+	if got["socketio consume connection"] {
+		t.Errorf("a lifecycle event read as a message: %v", got)
+	}
+}

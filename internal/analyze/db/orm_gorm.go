@@ -199,7 +199,7 @@ func gormOperation(c chain) (string, Access) {
 }
 
 // gormTables resolves the table or tables a chain targets.
-func gormTables(c chain, overrides gormOverrides, vars map[string]string) ([]string, bool) {
+func gormTables(c chain, overrides gormOverrides, vars pyVars) ([]string, bool) {
 	// 1. Stated outright. `Table("orders o")` carries an alias; the table is
 	//    the first field, and nothing else in that string is a name.
 	if seg, ok := c.call("Table"); ok {
@@ -250,7 +250,7 @@ func gormTables(c chain, overrides gormOverrides, vars map[string]string) ([]str
 			if t.kind != tokIdent {
 				continue
 			}
-			if ty, ok := vars[t.text]; ok {
+			if ty, ok := vars.at(t.text, c.line); ok {
 				if m, ok := overrides.table[ty]; ok {
 					return []string{m}, false
 				}
@@ -368,8 +368,8 @@ func gormTableNameMethods(toks []token, match []int) gormOverrides {
 //
 // Only those forms. `u := repo.Load()` states no type and is not guessed at;
 // treating `Load` as an entity would put a table called `loads` in the graph.
-func goVarTypes(toks []token) map[string]string {
-	out := make(map[string]string)
+func goVarTypes(toks []token) pyVars {
+	out := pyVars{}
 	for i := 1; i+1 < len(toks); i++ {
 		name, at := "", -1
 		switch {
@@ -390,7 +390,7 @@ func goVarTypes(toks []token) map[string]string {
 			continue
 		}
 		if ty := goDeclaredType(toks, at); ty != "" {
-			out[name] = ty
+			out.add(name, toks[i].line, ty)
 		}
 	}
 	return out

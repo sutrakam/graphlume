@@ -92,6 +92,9 @@ anything from another origin, so it works offline on a machine with no Node.`,
 			if err != nil {
 				return err
 			}
+			if !printOnly {
+				defer registerProcess(g, "ui", net.JoinHostPort(host, strconv.Itoa(p)), "")()
+			}
 			return runUI(cmd, g, uiOptions{Host: host, Port: p, PrintOnly: printOnly, Open: openBrowser})
 		},
 	}

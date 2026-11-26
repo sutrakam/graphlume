@@ -31,6 +31,9 @@ type Execution struct {
 	Argv     []string
 	ExitCode int
 	Duration time.Duration
+	// PeakRSS is the indexer's peak resident memory in bytes, when the OS
+	// reports it (0 otherwise): what decides how many can run at once.
+	PeakRSS  int64
 	TimedOut bool
 
 	// Diagnostic is a bounded excerpt of the tool's output, kept only for a
@@ -144,6 +147,7 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 		Argv:     res.Argv,
 		ExitCode: res.ExitCode,
 		Duration: res.Duration,
+		PeakRSS:  res.PeakRSS,
 		TimedOut: res.TimedOut,
 	}
 	if runErr != nil {

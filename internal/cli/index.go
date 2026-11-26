@@ -15,6 +15,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -439,7 +440,9 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	})
 
 	log.Debug("parse workers", "workers", runner.Workers())
+	endParse := phasetrace.Begin("index", "parse files")
 	stats, err := runner.Run(ctx, sink)
+	endParse()
 	if err != nil {
 		return fmt.Errorf("indexing failed: %w", err)
 	}

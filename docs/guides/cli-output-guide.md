@@ -1433,8 +1433,12 @@ WHAT THIS IS NOT
 - **COULD NOT JOIN.** Calls to routes no member declares (a missing member, or
   an external API), calls that match several members, and endpoints nobody in
   the list calls.
-- Outbound calls are recognised for `fetch`, `axios` and Go `net/http`. Java
-  `RestTemplate`, Python `requests` and generated clients are not.
+- Outbound calls are recognised for `fetch` and `axios`, Go `net/http` and
+  gateway route tables, Python `requests`/`httpx`/`aiohttp`, Java and Kotlin
+  `RestTemplate`/`WebClient`/OpenFeign/Ktor, C# `HttpClient`, Ruby
+  HTTParty/Faraday/`Net::HTTP`, PHP Guzzle/Laravel `Http`/curl, Rust
+  `reqwest`/`ureq`, the standard-library clients of each, and gRPC stubs
+  (Go, Python, Java, C#). Other generated REST clients are not.
 
 **Useful flags:** `--member name=path/to/index.db` (repeat), `--members estate.yml`,
 `--stale-after 168h`.

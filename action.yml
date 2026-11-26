@@ -39,6 +39,10 @@ inputs:
     description: 'Upload the verified index as an Actions artifact named graphlume-index-<commit sha>, so developers and agents can run "graphlume index pull" instead of indexing locally. Use it on push events: on pull_request runs the commit is a merge commit nobody has checked out.'
     required: false
     default: 'false'
+  upload-scip:
+    description: 'Upload the compiler indexes resolve built (.graphlume/scip) as an Actions artifact named graphlume-scip-<commit sha>, so "graphlume scip pull" imports them on a laptop for the files that have not changed, instead of running the indexers there. Use it on push events, as upload-index.'
+    required: false
+    default: 'false'
   index-retention-days:
     description: 'Days GitHub keeps the uploaded index artifact (1-90; 0 uses the repository default)'
     required: false
@@ -121,6 +125,19 @@ runs:
         path: ${{ runner.temp }}/graphlume-index-artifact
         retention-days: ${{ inputs.index-retention-days }}
         if-no-files-found: error
+        compression-level: 6
+
+    - name: Upload Compiler Index Artifact
+      if: inputs.upload-scip == 'true' && hashFiles('.graphlume/scip/*.key') != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: graphlume-scip-${{ github.sha }}
+        path: |
+          .graphlume/scip/*.scip
+          .graphlume/scip/*.key
+        include-hidden-files: true
+        retention-days: ${{ inputs.index-retention-days }}
+        if-no-files-found: warn
         compression-level: 6
 
     - name: Collect Architectural and Blindspot Findings

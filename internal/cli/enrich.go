@@ -172,6 +172,7 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 		return err
 	}
 	defer func() { _ = lock.Unlock() }()
+	defer registerProcess(g, "enrich", "", "")()
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -231,15 +232,18 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 			return err
 		}
 		rec.update(func(s *enrich.State) { s.BaseRun = run.ID; s.Phase = enrich.PhaseRunning })
+		traced := newTraceSteps()
 		outcome := pipeline.RunCompilerIndexers(ctx, reg, run.ID, pipeline.CompilerIndexOptions{
 			Root: cfg.RepoRoot, Config: cfg, Logger: g.Log(), AllowRepoBuild: opts.AllowBuild || cfg.RepoBuildAllowed("java"),
 			Timeout: opts.Timeout,
 			OnStepStart: func(step indexer.Step, _, _ int) {
+				traced.started(step)
 				rec.step(step.Project.Dir, string(step.Indexer), func(st *enrich.Step) {
 					st.Status, st.Started, st.Finished, st.Code, st.Detail = "running", enrich.Now().Unix(), 0, "", ""
 				})
 			},
 			OnStepDone: func(step indexer.Step, _, _ int, _ time.Duration, cached bool, err error) {
+				traced.finished(step)
 				rec.step(step.Project.Dir, string(step.Indexer), func(st *enrich.Step) {
 					st.Finished = enrich.Now().Unix()
 					switch {
@@ -255,6 +259,7 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 			},
 			BeforeImport: func(ctx stdctx.Context) (int64, func(), error) {
 				rec.update(func(s *enrich.State) { s.Phase = enrich.PhaseImporting })
+				traced.nextPhase("import what the indexers proved")
 				unlock, err := lockIndexRetrying(ctx, dbPath)
 				if err != nil {
 					return 0, nil, err
@@ -267,7 +272,15 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 				return cur.ID, unlock, nil
 			},
 		})
+		traced.close()
 		for _, cs := range outcome.Steps {
+			if cs.Ran || cs.Reused {
+				rec.step(cs.Dir, cs.Indexer, func(st *enrich.Step) {
+					st.Documents = cs.Import.Ingest.DocumentsMatched
+					st.PeakRSS = cs.PeakRSS
+					st.ImportMS = cs.ImportTime.Milliseconds()
+				})
+			}
 			if cs.Skipped != "" {
 				code := pipeline.StepCode(cs.Skipped)
 				rec.step(cs.Dir, cs.Indexer, func(st *enrich.Step) {

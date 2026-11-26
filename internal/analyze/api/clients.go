@@ -49,6 +49,7 @@ package api
 // a Path that happens to be non-empty.
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"regexp"
 	"strings"
 
@@ -70,7 +71,8 @@ const (
 // file makes none, or that it uses a client not in this list, and a user must be
 // able to tell those apart.
 func SupportedClients() []Client {
-	return []Client{ClientFetch, ClientAxios, ClientGoNetHTTP}
+	return []Client{ClientFetch, ClientAxios, ClientGoNetHTTP, ClientGateway,
+		ClientPythonHTTP, ClientJavaHTTP, ClientDotnetHTTP, ClientRubyHTTP, ClientPHPHTTP, ClientRustHTTP, ClientNodeHTTP, ClientGRPC, ClientGraphQL, ClientWebSocket, ClientMCP}
 }
 
 // Call is one discovered outbound HTTP request.
@@ -100,6 +102,12 @@ type Call struct {
 	// Dynamic marks a target assembled rather than literal. Path then holds the
 	// literal prefix, which may be empty.
 	Dynamic bool
+	// Upstream is the service a gateway route-table entry forwards Path (a
+	// prefix) to; set only for Client == ClientGateway. See gateway.go.
+	Upstream string
+	// CallerFQN is the enclosing definition named from the file's parsed
+	// symbols (analyze.AttributeCalls). Preferred over Caller when set.
+	CallerFQN string
 }
 
 // Signature renders a call the way a person writes it in a ticket.
@@ -126,19 +134,39 @@ func (c Call) Signature() string {
 // query set. Where a call is spread across lines, the parts on later lines are
 // not read, and the result is an unresolved path rather than a wrong one.
 func ExtractCalls(path string, src []byte) []Call {
-	lang := languageOf(path)
-	if lang != "go" && lang != "js" {
-		// Java and Python declare routes here but their clients are not covered.
-		// Returning nothing is the honest answer; SupportedClients says so.
-		return nil
-	}
+	lang := callLanguage(path)
 	lines := strings.Split(string(src), "\n")
 
 	var calls []Call
-	if lang == "go" {
+	switch lang {
+	case "proto":
+		return nil
+	case "graphql":
+		// An operations document: every root field is a call.
+		return extractGraphQLOperations(lang, string(src))
+	case "go":
 		calls = extractGoClient(lines)
-	} else {
+		calls = append(calls, extractGoGatewayRoutes(string(src))...)
+		calls = append(calls, extractGRPCCalls(lang, lines)...)
+		calls = append(calls, extractProtocolCalls(lang, string(src), lines)...)
+	case "js":
 		calls = extractJSClient(lines)
+		calls = append(calls, extractRuleClients("jscore", lines)...)
+		calls = append(calls, extractProtocolCalls(lang, string(src), lines)...)
+	default:
+		// Python, Java/Kotlin, C#, Ruby, PHP, Rust: see clients_more.go. Their
+		// callers are named from the parsed symbols (analyze.AttributeCalls),
+		// which knows Python's indentation and every other language's scopes.
+		if capability.IsTestPath(path) {
+			return nil
+		}
+		calls = extractRuleClients(lang, lines)
+		if lang == "java" {
+			calls = append(calls, extractFeign(string(src), lines)...)
+		}
+		calls = append(calls, extractGRPCCalls(lang, lines)...)
+		calls = append(calls, extractProtocolCalls(lang, string(src), lines)...)
+		return withTarget(calls)
 	}
 	return withTarget(attributeCalls(lang, lines, calls))
 }

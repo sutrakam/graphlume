@@ -7,33 +7,78 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [1.0.1] - 2026-11-26
 
-### Added
-- Compiler proof is added in the background. At a terminal, `resolve` and `init` finish once the graph is usable (about 4 minutes instead of 18 on a 22,000-file monorepo) and `graphlume enrich` runs the compiler indexers with no lock held, importing what they prove under the index lock. Files changed meanwhile are left out and their projects run again. `graphlume enrich status|wait|stop` show and control it; agents' answers say which projects are not proven yet; the next command says once if it failed or stopped. Foreground stays the behaviour without a terminal, in CI, in containers, on network file systems, and with `--foreground`, `GRAPHLUME_ENRICH=foreground` or `accuracy.enrichment: foreground`.
-- Stable codes for why a project's compiler indexer proved nothing (`toolchain_missing`, `version_mismatch`, `missing_deps`, `compile_error`, `timeout`, `killed`, `build_consent`, `android`, `busy`, `stopped`, `no_sources`, `excluded`), in `enrich status` and `status --json`.
-- `graphlume doctor --locks` names who holds the index and enrichment locks, with the write-ahead log's size: the first thing to look at when something seems stuck.
-- `GRAPHLUME_UI_PORT` sets the portal's default port; `graphlume ui --port` still wins.
-- `graphlume doctor --size` reports where the space under `.graphlume` goes: each table with its indexes and row count, the write-ahead log, free pages and the compiler indexes beside the database.
+Everything since 1.0.0, in one release: compiler proof moves to the
+background, CI can hand its compiler indexes to every developer, agents get an
+edit gate, and the commands for seeing what GraphLume is doing (`ps`, `logs`,
+`why`, `--trace-file`, `--pprof`, `doctor --locks`, `doctor --size`) arrive.
+
+### Compiler proof in the background
+- At a terminal, `resolve` and `init` finish once the graph is usable (about 4 minutes instead of 18 on a 22,000-file monorepo) and `graphlume enrich` runs the compiler indexers with no lock held, importing what they prove under the index lock. Files changed meanwhile are left out and their projects run again. Foreground stays the behaviour without a terminal, in CI, in containers, on network file systems, and with `--foreground`, `GRAPHLUME_ENRICH=foreground` or `accuracy.enrichment: foreground`.
+- `graphlume enrich status|wait|stop` show and control it. Agents' answers say which projects are not proven yet; the next command says once if enrichment failed or stopped.
+- `enrich status` shows, per indexer, the files it covered, its peak memory and how long its import took, so why one project takes minutes is visible.
+- Stable codes say why a project's compiler indexer proved nothing (`toolchain_missing`, `version_mismatch`, `missing_deps`, `compile_error`, `timeout`, `killed`, `build_consent`, `android`, `busy`, `stopped`, `no_sources`, `excluded`), in `enrich status` and `status --json`.
+- `resolve` no longer goes silent while compiler indexers run: a live line (redrawn on a terminal, every 15 seconds in a log) names what is still running and for how long, counts finished runs as "k of N done", and shows the import and final counting the same way.
+
+### Compiler indexes from CI
+- `graphlume scip pull` imports the compiler indexes CI built (the Action's new `upload-scip` input) for the files unchanged since, matched by content hash. `resolve` uses CI's index instead of running the indexer when every file of a project matches. A file edited since is left out; an index with no unchanged file reports `stale_artifact`.
+
+### Languages and indexers
 - Jupyter notebooks (`.ipynb`) are indexed as the Python in their code cells, each definition at the line of the notebook that holds it. Markdown, outputs, magics (`%time`, `!pip`, `%%bash` cells) and help requests are left out. scip-python reads the same code, so calls in a notebook are proven `exact`.
-- `graphlume ui --open` opens the portal in the default browser.
+- Java is indexed without Docker: scip-java 0.14.1's release (85 MB, SHA-256 pinned) runs on the JDK and Maven or Gradle already on the machine. Because that runs the repository's build, `graphlume init` asks once per repository and remembers the answer (`accuracy.indexers.repo_builds`).
+- Java is offered a container for Java alone (`accuracy.indexers.containers`), only when a Docker daemon answers; otherwise setup says what to start or install. The image moves to scip-java 0.14.1: multi-arch, so it runs natively on Apple silicon, with JDK 25 (Java 18 to 25 projects were refused under the old JDK 17 image).
+- A JDK, Maven or Gradle installed off PATH (JAVA_HOME, SDKMAN, Homebrew, an IDE's JDK, Android Studio's) is found and used instead of being offered for download. Android projects are recognised before any tool check and are no longer sent to install a JDK, Maven or Docker.
+- Go modules whose `go.mod` asks for a newer Go than the installed one are offered a download of that Go, named with its size, instead of a `go mod download` that could only fail.
+- An indexer download cut part way resumes where it stopped, up to four attempts, and the finished file is checked against its pinned SHA-256 as before.
+
+### Agents and MCP
+- Every graded answer's verdict carries an edit gate, `safe`, `review` or `blocked`, derived from its status, for agents to branch on before an automated edit.
+- An agent whose GraphLume server starts outside any project (a desktop client in the home folder, with no workspace named) is told so, and never told to build an index there.
+- The guidance GraphLume writes for agents says to check `graphlume status` before building and never to start a second index. Projects set up by an older version get it on their next `init` or `install`, with text around it untouched; `init` reports it in one line.
+
+### Seeing what GraphLume is doing
+- `graphlume ps` lists the servers, watchers, portals and enrichers running for the project (`--all` for every project).
+- `graphlume logs [enrich|auto-index] [-n N] [--follow]` reads what background work wrote.
+- `graphlume why <from> <to>` explains a recorded relationship: kind, confidence, what produced it and the file and line that justify it.
+- `--trace-file <path>` on any command writes where its time went as a Chrome trace (lock waits, parsing, binding, each compiler indexer on its own lane, imports), written even when the command fails.
+- `--pprof cpu|heap|block|mutex` (and `--pprof-out`) on any command writes a Go profile when it ends.
+- `graphlume doctor --locks` names who holds the index and enrichment locks, with the write-ahead log's size. "Another index is running" names the holder's command and how long it has run.
+- `graphlume doctor --size` reports where the space under `.graphlume` goes: each table with its indexes and row count, the write-ahead log, free pages and the compiler indexes beside the database.
+- `init` and `doctor` warn when the index is on a network file system, where SQLite's write-ahead log can corrupt it.
+
+### Serving and the portal
+- `graphlume reload` makes a running `serve --tokens-file` read its tokens file again: an added token works and a removed one is refused without a restart. A file that no longer parses leaves the loaded tokens in place.
+- `graphlume ui --open` opens the portal in the default browser. `GRAPHLUME_UI_PORT` sets its default port; `--port` still wins.
 
 ### Changed
 - Pinned indexers: scip-go v0.2.10, scip-python 0.6.8 (tarball SHA-256 recorded; SHA-512 and SHA-1 checked against the npm registry), scip-java 0.14.1.
 - Dependencies: go-git v5.19.3, the MCP Go SDK v1.8.0 (transport hardening), OpenTelemetry exporters v1.47.0, x/net v0.63.0, ProtonMail/go-crypto v1.5.2, circl v1.6.5; the release workflow's cosign-installer v4.1.4, pinned by commit. govulncheck reports no vulnerabilities.
+- The index summary prints one symbol count and human-readable durations; data files over the size limit get `index.exclude` advice, and an oversized binary is reported as binary.
+
+- **Requests followed across services.** Outbound HTTP calls are now read from Python (`requests`, `httpx`, `aiohttp`, and the standard library's `urllib` and `http.client`), Java and Kotlin (`RestTemplate`, `WebClient`, OpenFeign clients, Ktor, and the JDK's `java.net.http.HttpClient` and `HttpURLConnection`), C# (`HttpClient`, `WebClient`, `WebRequest`), Ruby (HTTParty, Faraday, `Net::HTTP`), PHP (Guzzle, Laravel `Http`, curl, `file_get_contents` of a URL), Rust (`reqwest`, `ureq`, `http`) and Node's own `http`/`https` with got, ky, superagent, needle and undici, as well as Go and JavaScript `fetch`/`axios`. Where a request states its verb on a later line (`.POST(...)`, `setRequestMethod("PUT")`, `CURLOPT_CUSTOMREQUEST`) it is read from there. A URL built from a base and a path (`f"{settings.USER_SERVICE_URL}/api/users/{uid}"`, `baseUrl + "/api/users/" + id`, `$"{_base}/api/users/{id}"`) is matched by its path. Calls are attributed to the function that makes them from the parsed symbols, in every language. Calls in test files are not counted as dependencies.
+- **gRPC.** A `.proto` service's methods are routes (`RPC /UserService/GetUser`), bound to the method that implements each one, and calls through generated stubs in Go, Python, Java and C# (`NewUserServiceClient(conn)`, `UserServiceStub(channel)`, `UserServiceGrpc.newBlockingStub(ch)`, `new UserService.UserServiceClient(ch)`) are joined to them like HTTP calls.
+- **GraphQL.** Resolvers are routes (`QUERY /graphql/getUser`, `MUTATION /graphql/createUser`) bound to the resolver that runs them — NestJS `@Query`/`@Mutation`, Spring `@QueryMapping`/`@MutationMapping`, gqlgen, Strawberry, Graphene, Ariadne and Apollo-style resolver maps — and the root fields a client operation selects (`gql` tags, `graphql()` calls, `.graphql` documents) are calls joined to them.
+- **WebSocket.** Endpoints are routes (`WS /ws/tasks/{id}`): FastAPI/Starlette `@websocket`, Spring `@ServerEndpoint` and `addHandler`, NestJS `@WebSocketGateway`, Node `ws` servers. Connections (`new WebSocket(...)`, `websockets.connect`, Go `Dial`, Java and C# clients) are calls to them; socket.io and NestJS gateway messages are events (`emit` publishes, `on`/`@SubscribeMessage` consumes).
+- **MCP.** Tools a Model Context Protocol server registers are routes (`TOOL /mcp/tools/restart_service`) bound to the function that implements each (Python `@mcp.tool()`, the TypeScript SDK's `server.tool`/`registerTool`, Go `AddTool`, the Java SDK's `Tool`), and `call_tool`/`callTool`/`CallTool` with a literal name is a call to it, so an agent's tool call is followed into the code behind it.
+- **MQTT.** Paho (Go, Python, Java) and mqtt.js `publish`/`subscribe`, topics kept with their `/` levels and `+`/`#` wildcards.
+- The `endpoints` tool's `method` filter takes these kinds too (`RPC`, `QUERY`, `WS`, `TOOL`), and Studio shows them as routes.
+- **Redis and NATS messaging.** Redis pub/sub channels and streams (`publish`/`subscribe`, `xadd`/`xreadgroup`, Spring's `convertAndSend` and `ChannelTopic`) and NATS subjects (`Publish`, `Subscribe`, `QueueSubscribe`) are read as event publications and subscriptions, alongside Kafka, RabbitMQ, SQS/SNS, Pub/Sub, ActiveMQ, Celery, BullMQ and Temporal.
+- **Gateway route tables.** A Go gateway's prefix table (`{Prefix: "/api/users", ServiceName: "user-service"}`, or a base URL such as `cfg.UserServiceURL`) links the gateway to every route under that prefix that the named service declares, so a request is followed from the gateway into the service that answers it. A prefix whose service declares no matching route here is reported as unbound, never guessed.
 
 ### Fixed
-- An indexer download cut part way (an 85 MB release over an ordinary connection was reset twice) resumes where it stopped, up to four attempts, and the finished file is checked against its pinned SHA-256 as before.
+- An ORM write through a variable reused across functions (`row = User(...)` in one, `row = Request(...)` in another, then `db.add(row)`) was put against whichever model the file bound last, a wrong table. SQLAlchemy, GORM and JPA now read each use against the variable's nearest binding.
+- SQL held in a module-level constant (`_FIND_SQL = text("...")`) is credited to every function in the file that uses it, so a route reaches the table through the function that runs the query; before, only the constant did.
+- SQL written in pieces — Python's implicit concatenation across lines, `"..." + "..."` in Java, JavaScript and C# — is read as one statement; read apart, the piece naming the table often did not look like SQL.
+- A route shown in a Python docstring's usage notes is no longer indexed as a real endpoint (one was bound to a handler of the same name in another service).
+- Two Go mount functions in one file declaring the same route (`MountWhatsApp` and `MountEmail`, each with `GET /`) are kept as separate endpoints; the second set was dropped.
+- The portal's Pipeline and Sequence follow a call to an interface method into the methods that implement it (from Go type-checking or a compiler index).
+- SQLAlchemy `select(...).select_from(Model)` and `.join(Model)` read that model's table.
+- Strawberry schemas assembled from mixin classes (`class ReportsMutation`) and resolvers with multi-line decorators are read.
+- SQLAlchemy reads and writes were missed in the commonest FastAPI layout. A session passed as a parameter (`db: AsyncSession`), or opened with `async with SessionLocal() as s`, was not recognised, and a model imported from another file (`from app.domain.models import User`) was dropped because its `__tablename__` is in that file. Both are now read: the model is resolved to its table across the repository through its import path, else the nearest declaring file, and left unbound when two files map it to different tables. `resolve` reports how many accesses went through such models.
+- The portal's Pipeline, Radial, Cluster and Sequence views drew a fixed sample of one demo repository (its routes, handlers and tables) whenever a query came back empty, and fixed nodes even when it did not. They now draw only the index: Pipeline and Sequence follow each route through its handler to the tables it reaches first (up to 12 calls deep, crossing services only where an HTTP call matches a declared route, and showing in amber the HTTP calls that match none); Radial centres on the selected or most-used definition; Cluster shows the largest parts with their most-used definitions and the relationships between them. Nothing to draw is said, never filled in.
+- Portal: breadcrumbs, the command palette and the number keys reach every view; the console's `refresh` reports the index's real revision and status (it failed every time); failures on the blind spots, SQL and directory panels are shown as failures, not as empty answers; no panel invents a confidence, a count, a verb, a status or a handler the index did not give.
+- Studio: the help sheet lists the six graph views and the search and scope shortcuts, and the palette reaches Help, First-run setup and Admin.
+- A long-running `serve` or `ui` answered `impact`, `path` and other traversals from the edges it loaded at start: its in-memory graph was cached per run, on the belief that a committed run never changes, but `resolve` and incremental indexing write it in place. The graph now reloads whenever a run changes.
 - `impact`'s co-changed companions ignore commits touching more than 30 files, as `hotspots` already did: one formatter commit made every file a companion of the change.
-- A long-running `serve` or `ui` answered `impact`, `path` and other traversals from the edges it loaded at start: its in-memory graph was cached per run, on the belief that a committed run never changes, but `resolve` and incremental indexing write it in place. Every pass that changes a run now moves its mutation sequence, and the graph reloads when it moves.
-- `resolve` no longer goes silent while compiler indexers run: a live line (redrawn on a terminal, every 15 seconds in a log) names what is still running and for how long, and each finished run is counted as "k of N done". The import of their results and the final counting show the same way.
-- Go modules whose `go.mod` asks for a newer Go than the installed one are offered a download of that Go, named with its size, instead of a `go mod download` that could only fail.
-- Java is indexed without Docker: scip-java 0.14.1's release (85 MB, SHA-256 pinned) runs on the JDK and Maven or Gradle already on the machine. Because that runs the repository's build, `graphlume init` asks once per repository and remembers the answer (`accuracy.indexers.repo_builds`). The container image moves to 0.14.1 as well: multi-arch, so it runs natively on Apple silicon, with JDK 25 (Java 18 to 25 projects were refused under the old JDK 17 image).
-- Java is offered a container for Java alone (`accuracy.indexers.containers`), only when a Docker daemon answers; otherwise setup says what to start or install. Android projects are recognised before any tool check and are no longer sent to install a JDK, Maven or Docker.
-- A JDK, Maven or Gradle installed off PATH (JAVA_HOME, SDKMAN, Homebrew, an IDE's JDK, Android Studio's) is found and used instead of being offered for download.
-- The index summary prints one symbol count and human-readable durations; data files over the size limit get `index.exclude` advice, and an oversized binary is reported as binary.
-- `init` reports agent guidance in one line.
-- An agent whose GraphLume server starts outside any project (a desktop client in the home folder, with no workspace named) is told so, and never told to build an index there. The guidance GraphLume writes for agents now says to check `graphlume status` before building and never to start a second index; projects set up by an older version get the new guidance on their next `init` or `install`, with text around it untouched.
-- "Another index is running" names the holder's command and how long it has run.
-- `init` and `doctor` warn when the index is on a network file system, where SQLite's write-ahead log can corrupt it.
 
 ## [1.0.0] - 2026-11-25
 

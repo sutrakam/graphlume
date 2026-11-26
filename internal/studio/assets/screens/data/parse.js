@@ -33,7 +33,7 @@ export function splitRouteKey(key) {
   return m ? { name: m[1], path: m[2], line: Number(m[3]) } : null;
 }
 
-const VERBS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'ANY'];
+const VERBS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'ANY', 'RPC', 'QUERY', 'MUTATION', 'SUBSCRIPTION', 'WS', 'TOOL'];
 
 /** @returns {{method: string, route: string}} "POST /v1/x" -> { method: 'POST', route: '/v1/x' }; no verb gives method '' */
 export function splitRoute(name) {

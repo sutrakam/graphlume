@@ -23,14 +23,16 @@ import { COMFORT, readComfort, setComfort } from './comfort.js';
 
 const KEYS = [
   ['Search or run a command', ['⌘ K']],
-  ['Switch graph view', ['1 – 4']],
+  ['Search', ['/']],
+  ['Pick the folder in scope', ['⌘ O']],
+  ['Switch graph view', ['1 – 6']],
   ['Fit graph to screen', ['F']],
   ['Up one level', ['Backspace']],
   ['Back · forward', ['[', ']']],
   ['All shortcuts', ['?']],
 ];
 
-const MOST_CALLED = "SELECT s.name AS name, s.fqn AS fqn, f.path AS path, s.start_line AS line, COUNT(*) AS n FROM edges e JOIN symbols s ON s.id = e.dst_id JOIN files f ON f.id = s.file_id WHERE e.kind = 'CALLS' GROUP BY s.id ORDER BY n DESC, s.name LIMIT 1";
+const MOST_CALLED = "SELECT s.name AS name, s.fqn AS fqn, f.path AS path, s.start_line AS line, COUNT(*) AS n FROM edges e JOIN symbols s ON s.id = e.dst_id JOIN files f ON f.id = s.file_id WHERE e.kind = 'CALLS' AND e.index_run_id = (SELECT max(id) FROM index_runs WHERE status IN ('ready','degraded')) GROUP BY s.id ORDER BY n DESC, s.name LIMIT 1";
 
 const capitalise = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 

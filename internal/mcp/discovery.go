@@ -35,7 +35,7 @@ import (
 // ---------------------------------------------------------------- endpoints
 
 type apiEndpointArgs struct {
-	Method string `json:"method,omitempty" jsonschema:"Filter to one HTTP method, e.g. GET. Case-insensitive."`
+	Method string `json:"method,omitempty" jsonschema:"Filter to one method, e.g. GET; or to one protocol's routes: RPC (gRPC), QUERY/MUTATION/SUBSCRIPTION (GraphQL), WS (WebSocket), TOOL (MCP). Case-insensitive."`
 	Query  string `json:"query,omitempty" jsonschema:"Keep only endpoints whose method and path, or handler name, contain this text, e.g. '/orders'. Case-insensitive."`
 	Within string `json:"within,omitempty" jsonschema:"Keep only endpoints declared in this file or under this directory, e.g. 'services/billing/'."`
 	pageArg

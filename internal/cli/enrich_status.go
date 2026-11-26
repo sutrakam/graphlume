@@ -92,6 +92,19 @@ func writeEnrichStatus(w io.Writer, s enrich.State, ok bool) {
 		} else if st.Started > 0 && st.Finished >= st.Started {
 			line += fmt.Sprintf(" (%s)", roundForPeople(time.Duration(st.Finished-st.Started)*time.Second))
 		}
+		var cost []string
+		if st.Documents > 0 {
+			cost = append(cost, fmt.Sprintf("%d files", st.Documents))
+		}
+		if st.PeakRSS > 0 {
+			cost = append(cost, humanBytes(st.PeakRSS)+" peak")
+		}
+		if st.ImportMS > 0 {
+			cost = append(cost, "import "+roundForPeople(time.Duration(st.ImportMS)*time.Millisecond).String())
+		}
+		if len(cost) > 0 {
+			line += ", " + strings.Join(cost, ", ")
+		}
 		if st.Code != "" {
 			line += " [" + st.Code + "]"
 		}

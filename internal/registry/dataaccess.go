@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -39,6 +40,11 @@ type AccessBindStats struct {
 	// UnboundTables is a bounded, sorted sample of the table names that did not
 	// bind, so the number above can be acted on.
 	UnboundTables []string
+	// Models counts accesses through an ORM model declared in another file;
+	// ModelsBound is how many of them resolved to the table that model
+	// declares. The rest name a class no file here maps to a table, or one
+	// that two files map to different tables.
+	Models, ModelsBound int64
 }
 
 // maxUnboundSamples bounds the retained sample.
@@ -97,6 +103,10 @@ func (r *Registry) BindTableAccesses(ctx context.Context, runID int64) (AccessBi
 	if err != nil {
 		return st, err
 	}
+	models, err := r.ormModels(ctx, runID)
+	if err != nil {
+		return st, err
+	}
 
 	var (
 		bindings []accessBinding
@@ -116,6 +126,21 @@ func (r *Registry) BindTableAccesses(ctx context.Context, runID int64) (AccessBi
 		}
 		st.Total++
 
+		// A model declared in another file: resolve it to the table that
+		// model's own file declares.
+		viaModel := ""
+		if mod, class, isRef := model.ParseEntityRef(table); isRef {
+			st.Models++
+			resolved, how := models.resolve(mod, class, filePaths[fileID])
+			if resolved == "" {
+				// Counted in Models - ModelsBound, not in Unbound: it names a
+				// class, not a table another service owns.
+				bindings = append(bindings, accessBinding{id: id, boundTo: 0})
+				continue
+			}
+			table, viaModel = resolved, how
+		}
+
 		tableID, ok := tables[strings.ToLower(table)]
 		if !ok {
 			st.Unbound++
@@ -126,6 +151,9 @@ func (r *Registry) BindTableAccesses(ctx context.Context, runID int64) (AccessBi
 			continue
 		}
 		st.Bound++
+		if viaModel != "" {
+			st.ModelsBound++
+		}
 		bindings = append(bindings, accessBinding{id: id, boundTo: tableID})
 
 		if srcID == 0 {
@@ -137,6 +165,16 @@ func (r *Registry) BindTableAccesses(ctx context.Context, runID int64) (AccessBi
 
 		conf := model.ConfidenceHigh
 		detail := verb + " (literal SQL)"
+		if viaModel != "" {
+			// The verb is read from the source; the table comes from the
+			// model's __tablename__ in another file. Matched through the
+			// import path it is as sure as a literal; matched by class name
+			// alone it is one step weaker.
+			detail = verb + " (" + viaModel + ")"
+			if strings.HasPrefix(viaModel, "ORM model by name") {
+				conf = model.ConfidenceMedium
+			}
+		}
 		if certain == 0 {
 			// A run-time fragment. The table is real and the verb is real; what
 			// is uncertain is whether this exact statement ever executes as
@@ -461,4 +499,138 @@ func (r *Registry) ReplaceFileAnalysis(
 		}
 	}
 	return tx.Commit()
+}
+
+// ormModelDecl is one class that declares its table (`__tablename__`).
+type ormModelDecl struct{ path, table string }
+
+// ormModelIndex maps a lowercased class name to every declaration of it.
+type ormModelIndex map[string][]ormModelDecl
+
+// ormModels reads the run's ORM model declarations: the classes whose body
+// states a table, joined to the declaration statement the extractor staged on
+// the class's own lines.
+func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT lower(s.name), f.path, lower(ta.table_name), s.start_line
+		  FROM table_accesses ta
+		  JOIN files f ON f.id = ta.file_id
+		  JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id
+		       AND s.kind = 'class' AND ta.start_line BETWEEN s.start_line AND s.end_line
+		 WHERE ta.index_run_id = ? AND ta.verb = 'sqlalchemy.__tablename__'
+		 ORDER BY f.path, ta.start_line, s.start_line DESC`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("registry: read ORM models: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := ormModelIndex{}
+	seen := map[string]bool{}
+	for rows.Next() {
+		var class, p, table string
+		var line int
+		if err := rows.Scan(&class, &p, &table, &line); err != nil {
+			return nil, err
+		}
+		// One declaration per (file, table): the innermost class containing
+		// the line came first (start_line DESC).
+		key := p + "\x00" + table
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out[class] = append(out[class], ormModelDecl{path: p, table: table})
+	}
+	return out, rows.Err()
+}
+
+// resolve finds the table an ORM model imported as `from module import class`
+// into the file at from declares. It returns "" when nothing here declares
+// that class's table, or when the candidates disagree and nothing breaks the
+// tie: an unbound access is a visible gap, a wrong table an invisible lie.
+//
+// The import path decides first (`app.domain.models` -> a file ending in
+// app/domain/models.py, `..models` relative to the importing file). Failing
+// that — a model re-exported through a package — the declaring file nearest
+// the importing one in the tree wins, and the edge is marked as matched by
+// name.
+func (idx ormModelIndex) resolve(module, class, from string) (table, how string) {
+	cands := idx[strings.ToLower(class)]
+	if len(cands) == 0 {
+		return "", ""
+	}
+	want := moduleFiles(module, from)
+	var byImport []ormModelDecl
+	for _, c := range cands {
+		for _, w := range want {
+			if c.path == w || strings.HasSuffix(c.path, "/"+w) {
+				byImport = append(byImport, c)
+				break
+			}
+		}
+	}
+	pick := func(list []ormModelDecl) string {
+		// Nearest to the importing file; a tie between different tables is
+		// refused.
+		best, bestTables := -1, map[string]bool{}
+		for _, c := range list {
+			n := commonDirDepth(c.path, from)
+			if n > best {
+				best, bestTables = n, map[string]bool{c.table: true}
+			} else if n == best {
+				bestTables[c.table] = true
+			}
+		}
+		if len(bestTables) != 1 {
+			return ""
+		}
+		for t := range bestTables {
+			return t
+		}
+		return ""
+	}
+	if len(byImport) > 0 {
+		if t := pick(byImport); t != "" {
+			return t, "ORM model " + class + " imported from " + module
+		}
+		return "", ""
+	}
+	if t := pick(cands); t != "" {
+		return t, "ORM model by name: " + class
+	}
+	return "", ""
+}
+
+// moduleFiles turns a Python module path into the files that could define it,
+// relative to the repository root for an absolute import (matched as a path
+// suffix) and resolved against the importing file for a relative one.
+func moduleFiles(module, from string) []string {
+	rel := strings.TrimLeft(module, ".")
+	dots := len(module) - len(rel)
+	parts := strings.ReplaceAll(rel, ".", "/")
+	base := parts
+	if dots > 0 {
+		dir := path.Dir(from)
+		for i := 1; i < dots; i++ {
+			dir = path.Dir(dir)
+		}
+		base = path.Join(dir, parts)
+		if dir == "." {
+			base = parts
+		}
+	}
+	if base == "" {
+		return nil
+	}
+	return []string{base + ".py", base + "/__init__.py"}
+}
+
+// commonDirDepth counts the leading directories two paths share.
+func commonDirDepth(a, b string) int {
+	as := strings.Split(path.Dir(a), "/")
+	bs := strings.Split(path.Dir(b), "/")
+	n := 0
+	for n < len(as) && n < len(bs) && as[n] == bs[n] {
+		n++
+	}
+	return n
 }

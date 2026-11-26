@@ -832,6 +832,7 @@ jobs:
 | `sarif-out` | `graphlume-out/graphlume.sarif` | Where the SARIF report is written |
 | `pr-report-out` | `graphlume-out/pr-report.md` | Where the Markdown report is written |
 | `upload-index` | `false` | Upload the index as `graphlume-index-<sha>` for `graphlume index pull`. Use it on `push` runs |
+| `upload-scip` | `false` | Upload the compiler indexes as `graphlume-scip-<sha>` for `graphlume scip pull`. Use it on `push` runs |
 
 **In any other CI,** run the same check with the CLI:
 

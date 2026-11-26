@@ -37,6 +37,10 @@ const (
 	BrokerCelery   Broker = "celery"
 	BrokerBullMQ   Broker = "bullmq"
 	BrokerTemporal Broker = "temporal"
+	BrokerRedis    Broker = "redis" // pub/sub channels and streams
+	BrokerNATS     Broker = "nats"
+	BrokerMQTT     Broker = "mqtt"
+	BrokerSocketIO Broker = "socketio" // socket.io and NestJS gateway messages
 )
 
 // Direction distinguishes publishing from consuming.
@@ -71,6 +75,10 @@ func SupportedBrokers() []Broker {
 		BrokerCelery,
 		BrokerBullMQ,
 		BrokerTemporal,
+		BrokerRedis,
+		BrokerNATS,
+		BrokerMQTT,
+		BrokerSocketIO,
 	}
 }
 
@@ -147,6 +155,25 @@ var (
 	rePyClass            = regexp.MustCompile(`^class\s+([A-Za-z_]\w*)`)
 	// client.execute_workflow(GreetingWorkflow.run, ...) and start_workflow,
 	// by the class or by its registered name.
+	// Redis pub/sub and streams, and NATS. The method names are generic
+	// (publish, subscribe), so these are tried only in a file that names the
+	// client library, and only with a literal channel.
+	reChanPublish   = regexp.MustCompile(`\.(?:publish|Publish)\s*\(\s*(?:ctx\s*,\s*)?["']([^"'\s/]+)["']`)
+	reChanSubscribe = regexp.MustCompile(`\.(?:p?subscribe|P?Subscribe|QueueSubscribe|queue_subscribe)\s*\(\s*(?:ctx\s*,\s*)?["']([^"'\s/]+)["']`)
+	reRedisConvert  = regexp.MustCompile(`[Rr]edisTemplate\s*\.\s*convertAndSend\s*\(\s*"([^"]+)"`)
+	reRedisTopicObj = regexp.MustCompile(`new\s+(?:ChannelTopic|PatternTopic)\s*\(\s*"([^"]+)"`)
+	reRedisXAdd     = regexp.MustCompile(`\.(?:xadd|XAdd)\s*\(\s*(?:ctx\s*,\s*)?(?:&redis\.XAddArgs\s*\{[^}]*?Stream\s*:\s*)?["']([^"']+)["']`)
+	reRedisXRead    = regexp.MustCompile(`\.(?:xreadgroup|xread|XReadGroup|XRead)\s*\(.*?(?:Streams\s*:\s*\[\]string\s*\{\s*|streams\s*=\s*\{\s*|\{\s*)["']([^"']+)["']`)
+
+	// MQTT (paho in Go/Python/Java, mqtt.js): topics keep their / and the
+	// + and # wildcards.
+	reMQTTPublish   = regexp.MustCompile(`\.(?:publish|Publish)\s*\(\s*["']([^"'\s]+)["']`)
+	reMQTTSubscribe = regexp.MustCompile(`\.(?:subscribe|Subscribe|message_callback_add)\s*\(\s*["']([^"'\s]+)["']`)
+	// socket.io / python-socketio / NestJS gateways.
+	reSIOEmit    = regexp.MustCompile(`\.(?:emit|to\s*\([^)]*\)\s*\.emit)\s*\(\s*['"]([^'"]+)['"]`)
+	reSIOOn      = regexp.MustCompile(`(?:\.on|@\w+\.on)\s*\(\s*['"]([^'"]+)['"]`)
+	reNestSubMsg = regexp.MustCompile(`@SubscribeMessage\s*\(\s*['"]([^'"]+)['"]`)
+
 	reTemporalPyClient  = regexp.MustCompile(`\.(?:execute|start)_workflow\s*\(\s*(?:["']([^"']+)["']|([A-Za-z0-9_]+))`)
 	reTemporalPyExecute = regexp.MustCompile(`\bworkflow\.execute_(?:activity|child_workflow)\s*\(\s*([A-Za-z0-9_]+)`)
 	reTemporalTSExecute = regexp.MustCompile(`(?:workflowClient\.start|client\.workflow\.start)\s*\(\s*([A-Za-z0-9_]+)`)
@@ -180,7 +207,7 @@ func Extract(filePath string, src []byte) []EventBinding {
 
 	ext := strings.ToLower(filepath.Ext(filePath))
 	switch ext {
-	case ".go", ".java", ".py", ".ts", ".js":
+	case ".go", ".java", ".py", ".ts", ".js", ".tsx", ".jsx", ".mjs", ".kt", ".cs", ".rb", ".php":
 		// Process supported languages
 	default:
 		return nil
@@ -208,6 +235,11 @@ func Extract(filePath string, src []byte) []EventBinding {
 		queueVars = bullQueueVars(string(src))
 	}
 	usesTemporal := strings.Contains(lowerSrc, "temporal") || strings.Contains(lowerSrc, "cadence")
+	usesMQTT := strings.Contains(lowerSrc, "mqtt") || strings.Contains(lowerSrc, "paho")
+	usesSIO := strings.Contains(lowerSrc, "socket.io") || strings.Contains(lowerSrc, "socketio") ||
+		strings.Contains(lowerSrc, "socket_io") || strings.Contains(lowerSrc, "@websocketgateway")
+	usesRedis := strings.Contains(lowerSrc, "redis")
+	usesNATS := strings.Contains(lowerSrc, "nats")
 	genericBroker := BrokerKafka
 	if usesActiveMQ && !usesKafka {
 		genericBroker = BrokerActiveMQ
@@ -541,7 +573,61 @@ func Extract(filePath string, src []byte) []EventBinding {
 		amq(reJmsListener, DirectionConsume, model.EdgeConsumes)
 		amq(reJmsTemplateSend, DirectionPublish, model.EdgePublishes)
 
-		// 6. Celery task queues (Python)
+		// 6a. MQTT topics, and socket.io / gateway messages.
+		if quoted && usesMQTT && !usesRedis && !usesNATS {
+			for _, x := range []struct {
+				re   *regexp.Regexp
+				dir  Direction
+				kind model.EdgeKind
+			}{{reMQTTPublish, DirectionPublish, model.EdgePublishes}, {reMQTTSubscribe, DirectionConsume, model.EdgeConsumes}} {
+				if m := x.re.FindStringSubmatch(trimmed); len(m) > 1 {
+					bindings = append(bindings, EventBinding{Broker: BrokerMQTT, Direction: x.dir, Topic: m[1], Function: currentFunc,
+						Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: x.kind})
+				}
+			}
+		}
+		if quoted && usesSIO {
+			if m := reSIOEmit.FindStringSubmatch(trimmed); len(m) > 1 && !sioReserved[m[1]] {
+				bindings = append(bindings, EventBinding{Broker: BrokerSocketIO, Direction: DirectionPublish, Topic: m[1], Function: currentFunc,
+					Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: model.EdgePublishes})
+			}
+			for _, re := range []*regexp.Regexp{reSIOOn, reNestSubMsg} {
+				if m := re.FindStringSubmatch(trimmed); len(m) > 1 && !sioReserved[m[1]] {
+					bindings = append(bindings, EventBinding{Broker: BrokerSocketIO, Direction: DirectionConsume, Topic: m[1], Function: currentFunc,
+						Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: model.EdgeConsumes})
+				}
+			}
+		}
+
+		// 6b. Redis pub/sub and streams, NATS subjects.
+		if quoted && (usesRedis || usesNATS) && !strings.Contains(trimmed, "/queue/") && !strings.Contains(trimmed, "/topic/") {
+			broker := BrokerRedis
+			if usesNATS && (!usesRedis || strings.Contains(lowerTrimmed, "nats") || strings.Contains(lowerTrimmed, "nc.") || strings.Contains(lowerTrimmed, "js.")) {
+				broker = BrokerNATS
+			}
+			ch := func(re *regexp.Regexp, b Broker, dir Direction, kind model.EdgeKind) {
+				if m := re.FindStringSubmatch(trimmed); len(m) > 1 {
+					bindings = append(bindings, EventBinding{
+						Broker: b, Direction: dir, Topic: m[1], Function: currentFunc,
+						Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: kind,
+					})
+				}
+			}
+			if !rePubSubPublish.MatchString(trimmed) && !reStompJSPublish.MatchString(trimmed) {
+				ch(reChanPublish, broker, DirectionPublish, model.EdgePublishes)
+			}
+			if !rePubSubConsume.MatchString(trimmed) && !reStompPySubscribe.MatchString(trimmed) {
+				ch(reChanSubscribe, broker, DirectionConsume, model.EdgeConsumes)
+			}
+			if usesRedis {
+				ch(reRedisConvert, BrokerRedis, DirectionPublish, model.EdgePublishes)
+				ch(reRedisTopicObj, BrokerRedis, DirectionConsume, model.EdgeConsumes)
+				ch(reRedisXAdd, BrokerRedis, DirectionPublish, model.EdgePublishes)
+				ch(reRedisXRead, BrokerRedis, DirectionConsume, model.EdgeConsumes)
+			}
+		}
+
+		// 7. Celery task queues (Python)
 		if usesCelery && ext == ".py" {
 			if m := reCeleryTaskDec.FindStringSubmatch(trimmed); len(m) > 0 {
 				pendingCelery, pendingCeleryName = true, ""
@@ -769,4 +855,12 @@ func enclosingFunc(line string) []string {
 		return nil
 	}
 	return reEnclosingFunc.FindStringSubmatch(line)
+}
+
+// sioReserved are socket.io's own lifecycle events, not messages between
+// services.
+var sioReserved = map[string]bool{
+	"connection": true, "connect": true, "disconnect": true, "disconnecting": true,
+	"error": true, "connect_error": true, "reconnect": true, "message": true,
+	"close": true, "open": true, "ping": true, "pong": true, "data": true, "end": true,
 }

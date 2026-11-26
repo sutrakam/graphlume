@@ -362,7 +362,7 @@ func javaFirstTypeArg(toks []token, from, to int) string {
 }
 
 // jpaSessionAccesses reads EntityManager and Hibernate Session calls.
-func jpaSessionAccesses(toks []token, match []int, ents jpaEntityIndex, vars map[string]string) []ORMStatement {
+func jpaSessionAccesses(toks []token, match []int, ents jpaEntityIndex, vars pyVars) []ORMStatement {
 	var out []ORMStatement
 	for _, c := range chainsIn(toks, match) {
 		if !jpaChainQualifies(c, vars) {
@@ -396,12 +396,12 @@ func jpaSessionAccesses(toks []token, match []int, ents jpaEntityIndex, vars map
 
 // jpaChainQualifies requires the receiver to be DECLARED as a persistence
 // handle somewhere in the file. A name is not evidence; a type is.
-func jpaChainQualifies(c chain, vars map[string]string) bool {
+func jpaChainQualifies(c chain, vars pyVars) bool {
 	for _, s := range c.segs {
 		if s.called {
 			continue
 		}
-		if jpaHandleTypes[vars[s.name]] {
+		if ty, _ := vars.at(s.name, c.line); jpaHandleTypes[ty] {
 			return true
 		}
 	}
@@ -410,7 +410,7 @@ func jpaChainQualifies(c chain, vars map[string]string) bool {
 
 // javaEntityArg finds the entity an operation was handed: a class literal
 // (`Order.class`), or an argument whose declared type is a class.
-func javaEntityArg(args []token, vars map[string]string) string {
+func javaEntityArg(args []token, vars pyVars) string {
 	for i := 0; i+2 < len(args); i++ {
 		if args[i].kind == tokIdent && isPunct(args[i+1], ".") &&
 			args[i+2].kind == tokIdent && args[i+2].text == "class" &&
@@ -422,7 +422,7 @@ func javaEntityArg(args []token, vars map[string]string) string {
 		if t.kind != tokIdent {
 			continue
 		}
-		if ty, ok := vars[t.text]; ok && isTypeName(ty) && !jpaHandleTypes[ty] {
+		if ty, ok := vars.at(t.text, t.line); ok && isTypeName(ty) && !jpaHandleTypes[ty] {
 			return ty
 		}
 	}
@@ -435,8 +435,8 @@ func javaEntityArg(args []token, vars map[string]string) string {
 // this reads declarations rather than inferring from initialisers. `List<Order>
 // orders` resolves to `Order`, because the element type is the one that names a
 // table.
-func javaVarTypes(toks []token) map[string]string {
-	out := make(map[string]string)
+func javaVarTypes(toks []token) pyVars {
+	out := pyVars{}
 	for i := 1; i+1 < len(toks); i++ {
 		name := toks[i]
 		if name.kind != tokIdent || isTypeName(name.text) {
@@ -449,7 +449,7 @@ func javaVarTypes(toks []token) map[string]string {
 		prev := toks[i-1]
 		switch {
 		case prev.kind == tokIdent && isTypeName(prev.text):
-			out[name.text] = prev.text
+			out.add(name.text, name.line, prev.text)
 		case isPunct(prev, ">"):
 			// A generic: walk back to the opening angle bracket and take the
 			// last type named inside it.
@@ -463,7 +463,7 @@ func javaVarTypes(toks []token) map[string]string {
 				}
 			}
 			if last != "" {
-				out[name.text] = last
+				out.add(name.text, name.line, last)
 			}
 		}
 	}

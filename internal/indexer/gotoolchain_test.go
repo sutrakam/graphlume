@@ -115,7 +115,9 @@ func TestSCIPGoCommandCarriesAPinnedToolchain(t *testing.T) {
 	if got == "" || got == "auto" || strings.HasSuffix(got, "+auto") {
 		t.Errorf("GOTOOLCHAIN = %q; must name one release so no third party chooses the compiler", got)
 	}
-	if _, ok := parseGoVersion(got); !ok && got != runtime.Version() {
+	// "local" is a pin too: the installed Go, chosen when the environment
+	// sets GOTOOLCHAIN=local (the official Go images do) or it is new enough.
+	if _, ok := parseGoVersion(got); !ok && got != runtime.Version() && got != "local" {
 		t.Errorf("GOTOOLCHAIN = %q is not a Go release identifier", got)
 	}
 }

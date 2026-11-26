@@ -41,6 +41,7 @@ The index stays queryable throughout: each file is updated in its own
 transaction, so an agent querying concurrently always sees a file either
 entirely before or entirely after a change.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			defer registerProcess(g, "watch", "", "")()
 			return runWatch(cmd, g, debounce)
 		},
 	}

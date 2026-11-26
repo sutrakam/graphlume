@@ -253,6 +253,7 @@ const CAVEATS = {
   unverified: 'Some of these uses may be bound to the wrong definition. Check them before relying on them.',
   low: 'Most uses in this language could not be connected, so this is a small part of them.',
   none: 'Nothing in this language could be connected, so the index cannot say what uses it.',
+  unknown: 'The index did not say how complete these numbers are, so treat them as a lower bound.',
 };
 function caveatFor(level, why) {
   const line = CAVEATS[level] || 'The index cannot stand behind these numbers.';
@@ -404,11 +405,11 @@ function homeView() {
       const m = /(\d+) files, (\d+) symbols, (\d+) relationships/.exec(t);
       return m && `${count(m[1])} files, ${count(m[2])} definitions and ${count(m[3])} relationships are indexed`;
     }, 'See the routes it exposes and the tables it uses.'),
-    statusRow('coverage', '#/health', 'Measuring how complete the index is', (t) => {
+    statusRow('coverage', '#/doctor', 'Measuring how complete the index is', (t) => {
       const m = /\(([\d.]+)%\)/.exec(t);
       return m && `${Math.round(Number(m[1]))}% of the references the index could connect are connected`;
     }, 'Every answer here is only as complete as this. The rest are listed as what the index could not see.'),
-    statusRow('blindspots', '#/health', 'Looking for what the index could not see', (t) => {
+    statusRow('blindspots', '#/blindspots', 'Looking for what the index could not see', (t) => {
       const m = /^(\d+)/.exec(t);
       return m && `${count(m[1])} things the index could not see`;
     }, 'Mostly calls into libraries. Each kind is listed with what fixes it.'));
@@ -418,7 +419,7 @@ function homeView() {
   ask('coverage').then((a) => {
     const weak = (a.items || []).filter((i) => i.kind === 'language' && /below the floor/.test(i.why || '') && !/compiler-checked by/.test(i.why || ''));
     if (!weak.length) return;
-    attention.append(h('li', null, h('a', { class: 'row-link', href: '#/health' },
+    attention.append(h('li', null, h('a', { class: 'row-link', href: '#/doctor' },
       h('span', { class: 't', text: `${weak.map((i) => i.name).join(', ')}: most references are not bound yet` }),
       h('span', { class: 's', text: 'Answers about callers and impact in these languages are guesses. Install their compiler indexers (graphlume indexers list shows which), then run graphlume resolve.' }))));
   }).catch(() => {});
@@ -582,7 +583,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     if (reach.status !== 'fulfilled') return;
     const r = reach.value;
     const rel = r.reliability || {};
-    const level = rel.level || 'good';
+    const level = rel.level || 'unknown'; // no level is not a good one
     // "45 direct, 535 indirect; at least 6 more ... Risk moderate or higher (...)":
     // the counts and the risk can have a clause between them.
     const m = REACH_SENTENCE.exec(r.summary || '');
@@ -731,7 +732,7 @@ const count = (answer, rows) => `${rows.length}${answer.truncated ? '+' : ''}`;
 function endpointOf(item) {
   const m = /^handler: (\S+)(?: \((.+)\))?$/.exec(item.why || '');
   const spaceIdx = (item.name || '').indexOf(' ');
-  const method = spaceIdx > 0 ? item.name.slice(0, spaceIdx) : 'GET';
+  const method = spaceIdx > 0 ? item.name.slice(0, spaceIdx) : 'ANY'; // no verb stated: never guess one
   const routePath = spaceIdx > 0 ? item.name.slice(spaceIdx + 1) : (item.name || '');
   return {
     method,
@@ -739,9 +740,9 @@ function endpointOf(item) {
     signature: item.name || '',
     declPath: item.path || '',
     declLine: item.line,
-    handler: m ? m[1] : (item.why && !item.why.includes('no handler') ? item.why : '—'),
+    handler: m ? m[1] : '', // empty reads as "not recorded", never as a link
     handlerPath: m && m[2] ? m[2] : (item.path || ''),
-    confidence: item.confidence || 'proven',
+    confidence: item.confidence || '',
   };
 }
 
@@ -1619,9 +1620,9 @@ function tablesInventoryView() {
               const m = /(\d+) read\(s\), (\d+) write\(s\); (.*)/.exec(i.why || '');
               return h('tr', { class: 'row-52' },
                 h('td', null, h('a', { class: 'name', href: tableHref(i.name) }, breakableName(i.name))),
-                h('td', { class: 'num', text: m ? m[1] : '0' }),
-                h('td', { class: 'num', text: m ? m[2] : '0' }),
-                h('td', null, h('span', { class: 'why', text: m ? (/^declared/.test(m[3]) ? 'in this repository' : 'external schema') : (i.why || '') })),
+                h('td', { class: 'num', text: m ? m[1] : '—' }),
+                h('td', { class: 'num', text: m ? m[2] : '—' }),
+                h('td', null, h('span', { class: 'why', text: m ? (/^declared/.test(m[3]) ? 'in this repository' : 'used but not declared here: probably owned by another service') : (i.why || '') })),
                 h('td', null, h('button', { type: 'button', class: 'top-action-btn', onclick: () => { location.hash = tableHref(i.name); }, text: 'Inspect' }))
               );
             })
@@ -1683,6 +1684,7 @@ function blindspotsView() {
     h('h1', { class: 'page-title', text: 'Code Intelligence Blindspots' }),
     h('p', { class: 'lede', text: 'Where the index cannot see: calls it could not bind, critical code no test reaches, routes without a handler, tables nothing uses, config read but never set, and files it could not parse.' }),
     pending(blindspots, 'the blindspots', (a) => {
+      if (a.failed) return emptyState(a);
       const items = a.items || [];
       return h('div', { class: 'table-wrap' },
         h('table', { class: 'locked-table' },
@@ -1700,9 +1702,9 @@ function blindspotsView() {
           h('tbody', null,
             items.length ? items.map((i) => h('tr', { class: 'row-52' },
               h('td', null, h('strong', { text: i.name })),
-              h('td', null, h('span', { class: 'tag', text: i.kind || 'Warning' })),
-              h('td', null, h('a', { class: 'where', href: fileHref(i.where || '') }, breakablePath(i.where || i.name))),
-              h('td', null, h('span', { class: 'why', text: i.why || 'Review symbol definition and index coverage' }))
+              h('td', null, i.kind ? h('span', { class: 'tag', text: i.kind }) : h('span', { class: 'muted', text: '—' })),
+              h('td', null, i.where ? h('a', { class: 'where', href: fileHref(i.where) }, breakablePath(i.where)) : h('span', { class: 'muted', text: 'no single file' })),
+              h('td', null, h('span', { class: 'why', text: i.why || '' }))
             )) : [
               h('tr', { class: 'row-52' },
                 h('td', { colspan: '4' }, h('span', { class: 'why', text: 'No blind spots were found. An empty list means none was found, never that none exists.' })))
@@ -1814,7 +1816,7 @@ function sqlQueryView() {
   const queryIn = h('input', {
     type: 'text',
     class: 'term-input',
-    value: 'SELECT kind, count(*) AS count FROM symbols GROUP BY kind ORDER BY count DESC LIMIT 10;',
+    value: "SELECT kind, count(*) AS count FROM symbols WHERE index_run_id = (SELECT max(id) FROM index_runs WHERE status IN ('ready','degraded')) GROUP BY kind ORDER BY count DESC LIMIT 10",
     placeholder: 'Enter read-only SQL query (e.g. SELECT * FROM symbols LIMIT 10)...'
   });
   const resultBox = h('div', { id: 'sql-result-container' });
@@ -1822,14 +1824,17 @@ function sqlQueryView() {
   async function execute(sql) {
     resultBox.replaceChildren(h('p', { class: 'sub', text: 'Executing query against graph index...' }));
     try {
-      const a = await ask('graph', { query: sql });
+      const LIMIT = 200;
+      const a = await ask('graph', { query: sql, limit: LIMIT });
+      if (a.failed) { resultBox.replaceChildren(emptyState(a)); return; }
       const rows = parseTable(a.text || '');
       if (!rows.length) {
-        resultBox.replaceChildren(h('p', { class: 'sub', text: 'Query returned 0 rows or plain output: ' + (a.text || 'Done') }));
+        resultBox.replaceChildren(h('p', { class: 'sub', text: 'The query returned no rows.' }));
         return;
       }
       const cols = Object.keys(rows[0]);
       resultBox.replaceChildren(
+        rows.length >= LIMIT ? h('p', { class: 'note caution', text: `Only the first ${LIMIT} rows are shown; the query may return more. Add a LIMIT or narrow the WHERE clause.` }) : '',
         h('div', { class: 'table-wrap' },
           h('table', { class: 'locked-table' },
             h('thead', null,
@@ -1946,7 +1951,7 @@ function onThisPage(main) {
 /* The keys the portal answers, in one sheet: press ? anywhere. */
 const KEYS = [
   ['Anywhere', [['⌘K or Ctrl K', 'Search, or run a command'], ['/', 'Search'], ['↑ ↓ then Enter', 'Choose a result'], ['Esc', 'Close or clear'], ['?', 'This sheet']]],
-  ['On the Map', [['1 – 6', 'Map, Impact, Matrix, Risk, Flow, Communities'], ['F', 'Fit to the screen'], ['E', 'Show or hide the explorer'], ['Backspace', 'Up one level'], ['Scroll · drag', 'Zoom · move'], ['Double-click', 'Open a box'], ['Right-click', 'Impact, flow, trace, rename']]],
+  ['On the Map', [['1 – 9, 0', 'Map, Pipeline, Radial, Cluster, Sequence, Impact, Matrix, Risk, Flow, Communities'], ['F', 'Fit to the screen'], ['E', 'Show or hide the explorer'], ['Backspace', 'Up one level'], ['Scroll · drag', 'Zoom · move'], ['Double-click', 'Open a box'], ['Right-click', 'Impact, flow, trace, rename']]],
 ];
 function showKeys() {
   let dlg = $('#keys');
@@ -1966,11 +1971,15 @@ function showKeys() {
    exact name (symbol), files whose text matches (search) and the portal's own
    commands. Enter on nothing selected runs the full search page. */
 const COMMANDS = [
-  ['Map: directories and files', '#/map'], ['Map: impact rings of a symbol', '#/map?v=impact'],
-  ['Map: dependency matrix', '#/map?v=matrix'], ['Map: risk treemap', '#/map?v=risk'],
+  ['Map: directories and files', '#/map'],
+  ['Map: request pipeline, route to table', '#/map?v=pipeline'], ['Map: radial, what uses and is used by a symbol', '#/map?v=radial'],
+  ['Map: clusters of the largest parts', '#/map?v=cluster'], ['Map: call sequence across services', '#/map?v=sequence'],
+  ['Map: impact rings of a symbol', '#/map?v=impact'], ['Map: dependency matrix', '#/map?v=matrix'], ['Map: risk treemap', '#/map?v=risk'],
   ['Map: call flow lanes', '#/map?v=flow'], ['Map: communities', '#/map?v=communities'],
-  ['Explore routes and tables', '#/explore'], ['Plan a change', '#/change'],
-  ['Health: hotspots, unused code, blind spots', '#/health'], ['Connect an agent', '#/agents'], ['Home', '#/home'],
+  ['Path between two symbols', '#/path'], ['Explore routes and tables', '#/explore'], ['Blast radius of a change (PR impact)', '#/impact'],
+  ['Plan a change', '#/change'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'],
+  ['Blind spots', '#/blindspots'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
+  ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Home', '#/home'],
 ];
 const jump = { items: [], at: -1, seq: 0 };
 function jumpRow(kind, text, where, href) {
@@ -2032,16 +2041,21 @@ if (!/Mac|iPhone|iPad/.test(navigator.platform)) $('#q-key').textContent = 'Ctrl
    since it was built. It asks overview, like any other figure on the page. */
 const indexState = { rev: null };
 function refreshIndexState() {
-  call('overview').then((a) => {
-    const p = a.provenance || {};
+  // Resolves with what the index said, so the console can report it; never
+  // fills in a revision or status the index did not give.
+  return call('overview').then((a) => {
     const chip = $('#index-state');
+    if (a.failed) throw new Error(a.text || 'overview could not answer');
+    const p = a.provenance || {};
     const sha = String(p.built_at_sha || '').slice(0, 7);
-    chip.textContent = `rev ${a.index_revision ?? '?'}${sha ? ' · ' + sha : ''} · ${p.head_matches_build === false ? 'HEAD moved' : (a.index_status || 'ready')}`;
+    const status = p.head_matches_build === false ? 'HEAD moved' : (a.index_status || 'status unknown');
+    chip.textContent = `rev ${a.index_revision ?? '?'}${sha ? ' · ' + sha : ''} · ${status}`;
     chip.className = `index-chip${p.head_matches_build === false ? ' stale' : ''}`;
-    chip.title = p.caveat || `Index revision ${a.index_revision}; ${Math.round((p.exact_share || 0) * 100)}% of bound references proven by a compiler.`;
+    chip.title = p.caveat || `Index revision ${a.index_revision ?? 'unknown'}; ${p.exact_share == null ? 'the share proven by a compiler is unknown' : `${Math.round(p.exact_share * 100)}% of bound references proven by a compiler`}.`;
     if (indexState.rev != null && indexState.rev !== a.index_revision) toast('The index was rebuilt. Answers below may be from the previous revision; reload the page to refresh them.');
     indexState.rev = a.index_revision;
-  }).catch(() => { const chip = $('#index-state'); chip.textContent = 'index unreachable'; chip.className = 'index-chip down'; });
+    return { rev: a.index_revision, status, sha };
+  }).catch((e) => { const chip = $('#index-state'); chip.textContent = 'index unreachable'; chip.className = 'index-chip down'; throw e; });
 }
 
 $('#keys-btn').addEventListener('click', () => showKeys());
@@ -2209,10 +2223,15 @@ Tip: You can prefix commands with 'graphlume' (e.g. 'graphlume doctor') or run t
       if (!rest) { appendError('Usage: query <SQL statement>'); return; }
       toolName = 'graph';
       toolArgs = { query: rest };
-    } else if (verb === 'refresh' || verb === 'index' || verb === 'reindex') {
-      await refreshIndexState();
+    } else if (verb === 'index' || verb === 'reindex') {
+      appendError("The portal reads the index; it never builds it. Run 'graphlume index' (or 'graphlume resolve') in a shell, then 'refresh' here.");
+      if (status) status.textContent = 'Ready';
+      return;
+    } else if (verb === 'refresh') {
+      const st = await refreshIndexState();
       const elapsed = Math.round(performance.now() - t0);
-      appendSuccess(`Index state refreshed (${elapsed}ms). Revision: ${state.indexRev || 1}, Status: ${state.indexStatus || 'ready'}`);
+      appendSuccess(`Index state read (${elapsed}ms): revision ${st.rev ?? 'unknown'}${st.sha ? ', built from ' + st.sha : ''}, ${st.status}.`);
+      if (status) status.textContent = 'Ready';
       return;
     } else {
       toolName = verb;
@@ -2277,4 +2296,4 @@ if (termForm) termForm.addEventListener('submit', (e) => {
 fetch(API, { headers: { Accept: 'application/json' } }).then((r) => r.json())
   .then((info) => { if (info.project) $('#project').textContent = info.project; })
   .catch(() => {})
-  .finally(() => { addEventListener('hashchange', render); render(); refreshIndexState(); setInterval(() => { if (!document.hidden) refreshIndexState(); }, 60000); });
+  .finally(() => { addEventListener('hashchange', render); render(); refreshIndexState().catch(() => {}); setInterval(() => { if (!document.hidden) refreshIndexState().catch(() => {}); }, 60000); });

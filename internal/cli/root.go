@@ -13,6 +13,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/observe"
+	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 
 	"github.com/spf13/cobra"
@@ -27,10 +28,17 @@ var (
 
 // Global holds flags shared by every command.
 type Global struct {
-	JSON    bool
-	Verbose bool
-	Quiet   bool
-	Project string
+	// TraceFile, set by --trace-file, is where the command's phases are
+	// written as a Chrome trace when it ends.
+	TraceFile string
+	// Pprof and PprofOut, set by --pprof and --pprof-out, ask for a Go
+	// profile of the command.
+	Pprof    string
+	PprofOut string
+	JSON     bool
+	Verbose  bool
+	Quiet    bool
+	Project  string
 
 	cfg config.Config
 	log *slog.Logger
@@ -84,6 +92,14 @@ QUICK START:
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if g.TraceFile != "" {
+				phasetrace.Enable(cmd.CommandPath())
+			}
+			if g.Pprof != "" {
+				if err := startPprof(g.Pprof, g.PprofOut); err != nil {
+					return err
+				}
+			}
 			return g.setup(cmd)
 		},
 	}
@@ -93,6 +109,9 @@ QUICK START:
 	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose logging")
 	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "suppress all logging")
 	pf.StringVar(&g.Project, "project", "", "project root (default: current directory)")
+	pf.StringVar(&g.Pprof, "pprof", "", "write a Go profile of this command when it ends: cpu|heap|block|mutex (read it with go tool pprof)")
+	pf.StringVar(&g.PprofOut, "pprof-out", "", "where --pprof writes (default graphlume-<kind>.pprof)")
+	pf.StringVar(&g.TraceFile, "trace-file", "", "write where this command's time went to this file, as a Chrome trace (open it in chrome://tracing or ui.perfetto.dev); local only")
 
 	root.AddCommand(
 		newInitCmd(g),
@@ -120,6 +139,10 @@ QUICK START:
 		newWorkspaceCmd(g),
 		newUICmd(g),
 		newEnrichCmd(g),
+		newWhyCmd(g),
+		newLogsCmd(g),
+		newPsCmd(g),
+		newReloadCmd(g),
 		newHooksCmd(g),
 		newAutoIndexCmd(g),
 		newCoverageCmd(g),
@@ -315,6 +338,21 @@ func Execute(ctx context.Context) int {
 // --json, as a JSON object on stdout too, so a consumer parsing stdout is
 // never handed empty input.
 func executeRoot(ctx context.Context, root *cobra.Command, stdout, stderr io.Writer) int {
+	// Written whether the command succeeded or not: a failed slow run is the
+	// one most worth reading.
+	defer func() {
+		if p, _ := root.PersistentFlags().GetString("trace-file"); p != "" && phasetrace.Enabled() {
+			if err := phasetrace.Write(p); err != nil {
+				_, _ = fmt.Fprintln(stderr, "error: write the trace:", err)
+			}
+			phasetrace.Disable()
+		}
+		if path, err := stopPprof(); err != nil {
+			_, _ = fmt.Fprintln(stderr, "error: write the profile:", err)
+		} else if path != "" {
+			_, _ = fmt.Fprintln(stderr, "Profile written to "+path+"; read it with: go tool pprof "+path)
+		}
+	}()
 	if err := root.ExecuteContext(ctx); err != nil {
 		// A corrupt index surfaces as a bare driver error from wherever the
 		// first query ran; say what it means and how to recover.

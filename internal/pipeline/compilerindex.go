@@ -104,6 +104,8 @@ type CompilerIndexStep struct {
 
 	// RunTime is how long the indexer ran; zero when it was reused.
 	RunTime time.Duration
+	// PeakRSS is the indexer's peak memory in bytes, when the OS reports it.
+	PeakRSS int64
 	// ImportTime is how long reading the index into the graph took.
 	ImportTime time.Duration
 
@@ -288,7 +290,9 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 				mode += "+no-build-scripts"
 			}
 			key := cacheKey(opts.Root, s, cs.Version, mode, files)
-			if cachedIndexValid(dir, s.Project, key) {
+			adopted := !cachedIndexValid(dir, s.Project, key) &&
+				adoptPulled(opts.Root, dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed))
+			if adopted || cachedIndexValid(dir, s.Project, key) {
 				cs.Reused = true
 				if opts.OnStepDone != nil {
 					opts.OnStepDone(s, len(out.Steps)+1, len(plan.Steps), 0, true, nil)
@@ -378,7 +382,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			cs := &out.Steps[p.idx]
 			id := projectID(p.step.Project)
 			if e, ok := byKey[id]; ok {
-				cs.Ran, cs.RunTime = true, e.Duration
+				cs.Ran, cs.RunTime, cs.PeakRSS = true, e.Duration, e.PeakRSS
 				if werr := writeCacheKey(dir, p.step.Project, p.key, files, cs.Version, toolFingerprint(p.step.Installed)); werr != nil && opts.Logger != nil {
 					opts.Logger.Warn("could not record the indexer cache key", "dir", dir, "error", werr)
 				}

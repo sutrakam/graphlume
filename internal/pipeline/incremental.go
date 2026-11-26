@@ -654,7 +654,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	// Outbound calls for the same reason and with the same hazard: they are
 	// deleted with the old file row, so a component re-indexed on save would
 	// otherwise lose every API call it makes until the next full index.
-	facts.Calls = api.ExtractCalls(relPath, src)
+	facts.Calls = analyze.AttributeCalls(relPath, api.ExtractCalls(relPath, src), res.Symbols)
 	if infra.Candidate(relPath) {
 		facts.Infra, facts.HasInfra = infra.Parse(relPath, src)
 	}
@@ -787,11 +787,14 @@ func writeIncrementalAnalysis(
 	calls := make([]registry.ClientCall, 0, len(facts.Calls))
 	for _, c := range facts.Calls {
 		var srcID int64
-		if c.Caller != "" {
+		if c.CallerFQN != "" {
+			srcID = byFQN[c.CallerFQN]
+		}
+		if srcID == 0 && c.Caller != "" {
 			srcID = byFQN["\x00"+c.Caller]
 		}
 		calls = append(calls, registry.ClientCall{
-			Method: c.Method, Path: c.Path, Client: string(c.Client),
+			Method: c.Method, Path: c.Path, Client: clientLabel(c),
 			SrcID: srcID, Line: c.Line, Dynamic: c.Dynamic, Confidence: c.Confidence,
 		})
 	}
@@ -865,4 +868,13 @@ func languageForPath(parsers parse.Registry, relPath string) string {
 		return p.Language()
 	}
 	return ""
+}
+
+// clientLabel is what a staged call stores as its client: the convention that
+// matched, or, for a gateway route-table entry, the service it forwards to.
+func clientLabel(c api.Call) string {
+	if c.Upstream != "" {
+		return registry.GatewayClient(c.Upstream)
+	}
+	return string(c.Client)
 }
