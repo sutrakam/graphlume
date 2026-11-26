@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
 )
 
 // indexLockWait is how long `index` and `resolve` wait for another writer.
@@ -48,7 +49,9 @@ func lockIndex(ctx stdctx.Context, dbPath string) (func(), error) {
 		return func() {}, nil
 	}
 	lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
+	endWait := phasetrace.Begin("lock", "wait for the index lock")
 	lock, err := lockWithin(ctx, lockPath, indexLockWait)
+	endWait()
 	if err != nil {
 		if errors.Is(err, fs.ErrLocked) {
 			return nil, fmt.Errorf("another index is running (%s); waited %s. "+
