@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
+	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
@@ -127,16 +127,14 @@ so the prompt is still sent, without added context.`,
 			}
 			if g.cfg.RepoRoot != "" {
 				gitCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
-				if out, gerr := exec.CommandContext(gitCtx, "git", "-C", g.cfg.RepoRoot, "rev-parse", "HEAD").Output(); gerr == nil {
-					headSHA = strings.TrimSpace(string(out))
+				if sha, gerr := acquiregit.RevParse(gitCtx, g.cfg.RepoRoot, "HEAD"); gerr == nil {
+					headSHA = sha
 				}
 				if includeDiff {
-					if out, gerr := exec.CommandContext(gitCtx, "git", "-C", g.cfg.RepoRoot, "status", "--porcelain=v1").Output(); gerr == nil {
-						dirtyFP = string(out)
-						for _, ln := range strings.Split(strings.TrimSpace(dirtyFP), "\n") {
-							if len(ln) > 3 {
-								diffFiles = append(diffFiles, strings.TrimSpace(ln[3:]))
-							}
+					if entries, raw, gerr := acquiregit.WorkingTreeStatus(gitCtx, g.cfg.RepoRoot); gerr == nil {
+						dirtyFP = string(raw)
+						for _, e := range entries {
+							diffFiles = append(diffFiles, e.Path)
 						}
 					}
 				}

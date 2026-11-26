@@ -2,10 +2,10 @@ package mcp
 
 import (
 	"context"
-	"os/exec"
 	"strings"
 	"time"
 
+	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -75,16 +75,14 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 	}
 	if s.deps.Config.RepoRoot != "" {
 		gitCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
-		if out, gerr := exec.CommandContext(gitCtx, "git", "-C", s.deps.Config.RepoRoot, "rev-parse", "HEAD").Output(); gerr == nil {
-			headSHA = strings.TrimSpace(string(out))
+		if sha, gerr := acquiregit.RevParse(gitCtx, s.deps.Config.RepoRoot, "HEAD"); gerr == nil {
+			headSHA = sha
 		}
 		if includeDiff {
-			if out, gerr := exec.CommandContext(gitCtx, "git", "-C", s.deps.Config.RepoRoot, "status", "--porcelain=v1").Output(); gerr == nil {
-				dirtyFP = string(out)
-				for _, line := range strings.Split(strings.TrimSpace(dirtyFP), "\n") {
-					if len(line) > 3 {
-						diffFiles = append(diffFiles, strings.TrimSpace(line[3:]))
-					}
+			if entries, raw, gerr := acquiregit.WorkingTreeStatus(gitCtx, s.deps.Config.RepoRoot); gerr == nil {
+				dirtyFP = string(raw)
+				for _, e := range entries {
+					diffFiles = append(diffFiles, e.Path)
 				}
 			}
 		}

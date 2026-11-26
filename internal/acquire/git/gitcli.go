@@ -123,12 +123,18 @@ func (r *Repo) HistorySource() string {
 // gitReadOnly runs a read-only git command in the repository and returns its
 // standard output.
 func (r *Repo) gitReadOnly(ctx context.Context, args ...string) ([]byte, error) {
+	return readOnlyGit(ctx, r.root, args...)
+}
+
+// readOnlyGit runs a read-only git command in root with every option that
+// can make git run a program the repository configures turned off.
+func readOnlyGit(ctx context.Context, root string, args ...string) ([]byte, error) {
 	bin := gitBinary()
 	if bin == "" {
 		return nil, errors.New("git: no git executable on PATH")
 	}
 	full := append([]string{
-		"-C", r.root,
+		"-C", root,
 		"-c", "core.fsmonitor=false",
 		"-c", "log.showSignature=false",
 		"--no-pager",
