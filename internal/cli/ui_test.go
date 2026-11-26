@@ -76,6 +76,15 @@ func TestUIPrintURLUsesLoopbackByDefault(t *testing.T) {
 	}
 }
 
+// --print-url names only a URL the portal would serve on: a host it refuses
+// to bind is refused here too.
+func TestUIPrintURLRefusesANonLoopbackHost(t *testing.T) {
+	t.Parallel()
+	if out, err := runUICommand(t, t.TempDir(), "--host", "0.0.0.0", "--print-url"); err == nil {
+		t.Fatalf("ui --host 0.0.0.0 --print-url printed %q", strings.TrimSpace(out))
+	}
+}
+
 func TestUIRejectsAnOutOfRangePort(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

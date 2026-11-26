@@ -129,16 +129,17 @@ func runUI(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	}
 	loopback := isLoopbackAddr(opts.Host)
 
-	if opts.PrintOnly {
-		fmt.Fprintf(out, "http://%s/\n", net.JoinHostPort(opts.Host, fmt.Sprint(opts.Port)))
-		return nil
-	}
-
 	// The portal has no login and calls the tool endpoint without a token, so
-	// it is never served beyond this machine.
+	// it is never served beyond this machine. Checked before --print-url too:
+	// printing a URL the portal would refuse to serve on is a wrong answer.
 	if !loopback {
 		return fmt.Errorf("--host %s: the portal is served on a loopback address only (127.0.0.1, ::1 or localhost); "+
 			"it renders the structure of your codebase and has no login", opts.Host)
+	}
+
+	if opts.PrintOnly {
+		fmt.Fprintf(out, "http://%s/\n", net.JoinHostPort(opts.Host, fmt.Sprint(opts.Port)))
+		return nil
 	}
 
 	dbPath := g.DBPath()
