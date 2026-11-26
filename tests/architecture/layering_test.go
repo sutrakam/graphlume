@@ -172,3 +172,25 @@ func TestCLIOpensTheIndexThroughOneDoor(t *testing.T) {
 			"openReadOnly (internal/cli/opendb.go) so the schema version is asserted", line)
 	}
 }
+
+// TestSemanticModelCannotDialOrGrade enforces two invariants of the opt-in
+// semantic search plan: loading and running the embedding model makes no
+// network request (the download, when consented to, lives elsewhere), and a
+// semantic hit is a discovery mode, never a confidence tier — so the package
+// that produces vectors must not reach the network or the confidence model.
+func TestSemanticModelCannotDialOrGrade(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "github.com/satyendrakumarsingh/graphlume/internal/semantic").Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		switch {
+		case dep == "net" || strings.HasPrefix(dep, "net/"):
+			t.Errorf("semantic invariant: internal/semantic depends on %q — the model must never touch the network", dep)
+		case dep == "github.com/satyendrakumarsingh/graphlume/pkg/model":
+			t.Errorf("semantic invariant: internal/semantic depends on pkg/model — a semantic hit is a discovery mode, not a confidence")
+		case dep == "github.com/satyendrakumarsingh/graphlume/internal/mcp":
+			t.Errorf("semantic invariant: internal/semantic depends on internal/mcp")
+		}
+	}
+}
