@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -173,16 +174,36 @@ func GroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph, ru
 		opts.Timeout = 200 * time.Millisecond
 	}
 
-	key := promptFlightKey(opts)
-	v, err, _ := promptFlight.Do(key, func() (any, error) {
-		runCtx, cancel := context.WithTimeout(ctx, opts.Timeout)
+	// One lookup per distinct question, however many callers ask it at
+	// once. The shared work runs on a context detached from every caller,
+	// bounded by its own timeout, so one caller giving up does not fail the
+	// others; each caller waits only as long as its own context allows.
+	key := promptFlightKey(runID, opts)
+	ch := promptFlight.DoChan(key, func() (any, error) {
+		runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opts.Timeout)
 		defer cancel()
 		return runGroundPrompt(runCtx, asm, reg, g, runID, opts)
 	})
-	if err != nil {
-		return spec, err
+	select {
+	case r := <-ch:
+		if r.Err != nil {
+			return spec, r.Err
+		}
+		return r.Val.(PromptSpec).clone(), nil
+	case <-ctx.Done():
+		// This caller stopped waiting; the lookup goes on for the others.
+		return fallBack(ctx, spec, ctx.Err()), nil
 	}
-	return v.(PromptSpec), nil
+}
+
+// clone copies the slices of a spec, so callers that shared one lookup
+// cannot see each other's changes.
+func (p PromptSpec) clone() PromptSpec {
+	p.Symbols = append([]GroundedSymbol(nil), p.Symbols...)
+	p.Tests = append([]string(nil), p.Tests...)
+	p.DiffFiles = append([]string(nil), p.DiffFiles...)
+	p.PolicyGuardrails = append([]string(nil), p.PolicyGuardrails...)
+	return p
 }
 
 // fallBack records why grounding could not run: the time budget ran out, or
@@ -205,11 +226,34 @@ func (p *PromptSpec) noteError(err error) {
 	}
 }
 
-func promptFlightKey(opts PromptOptions) string {
+// promptFlightKey names one grounding question: the index run and the
+// revision it was built at, the working tree, and every option that changes
+// the answer. Each field is length-prefixed, so no two different questions
+// can spell the same key.
+func promptFlightKey(runID int64, opts PromptOptions) string {
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "%s|%d|%v|%s|%s|%s|%s",
-		opts.Mode, opts.MaxTokens, opts.IncludeDiff,
-		opts.HeadSHA, opts.DirtyFingerprint, opts.ScopeDir, opts.RawPrompt)
+	field := func(v string) { _, _ = fmt.Fprintf(h, "%d:%s|", len(v), v) }
+	field("ground")
+	field(strconv.FormatInt(runID, 10))
+	field(opts.BuiltAtSHA)
+	field(opts.HeadSHA)
+	field(opts.DirtyFingerprint)
+	field(opts.RepoRoot)
+	field(string(opts.Mode))
+	field(strconv.Itoa(opts.MaxTokens))
+	field(opts.Timeout.String())
+	field(strconv.FormatBool(opts.IncludeDiff))
+	field(strconv.FormatBool(opts.FastColdStart))
+	field(filepath.ToSlash(strings.TrimSpace(opts.ScopeDir)))
+	field(strings.TrimSpace(opts.RawPrompt))
+	field(strconv.Itoa(len(opts.DiffFiles)))
+	for _, d := range opts.DiffFiles {
+		field(d)
+	}
+	field(strconv.Itoa(len(opts.PolicyGuardrails)))
+	for _, g := range opts.PolicyGuardrails {
+		field(g)
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
