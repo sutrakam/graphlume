@@ -5,19 +5,6 @@ All notable changes to GraphLume are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Added
-- `graphlume why <from> <to>` explains a recorded relationship: kind, confidence, what produced it and the file and line that justify it.
-- `graphlume logs [enrich|auto-index] [-n N] [--follow]` reads what background work wrote.
-- `graphlume enrich status` shows, per indexer, the files it covered, its peak memory and how long its import took: why one project takes minutes is visible from the status.
-- `graphlume scip pull` imports the compiler indexes CI built (the Action's new `upload-scip` input) for the files unchanged since, by content hash, and `resolve` uses CI's index instead of running the indexer when every file of a project matches. A file edited since is left out; an index with no unchanged file reports `stale_artifact`.
-- `graphlume ps` lists the servers, watchers, portals and enrichers running for the project (`--all` for every project).
-- `graphlume reload` makes a running `serve --tokens-file` read its tokens file again: an added token works and a removed one is refused without a restart. A file that no longer parses leaves the loaded tokens in place.
-- `--pprof cpu|heap|block|mutex` (and `--pprof-out`) on any command writes a Go profile when it ends.
-- `--trace-file <path>` on any command writes where its time went as a Chrome trace (lock waits, parsing, binding, each compiler indexer on its own lane, imports), written even when the command fails.
-- Every graded MCP answer's verdict carries an edit gate, `safe`, `review` or `blocked`, derived from its status, for agents to branch on before an automated edit.
-
 ## [1.0.1] - 2026-11-26
 
 ### Added
@@ -28,6 +15,15 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `graphlume doctor --size` reports where the space under `.graphlume` goes: each table with its indexes and row count, the write-ahead log, free pages and the compiler indexes beside the database.
 - Jupyter notebooks (`.ipynb`) are indexed as the Python in their code cells, each definition at the line of the notebook that holds it. Markdown, outputs, magics (`%time`, `!pip`, `%%bash` cells) and help requests are left out. scip-python reads the same code, so calls in a notebook are proven `exact`.
 - `graphlume ui --open` opens the portal in the default browser.
+- `graphlume why <from> <to>` explains a recorded relationship: kind, confidence, what produced it and the file and line that justify it.
+- `graphlume logs [enrich|auto-index] [-n N] [--follow]` reads what background work wrote.
+- `graphlume enrich status` shows, per indexer, the files it covered, its peak memory and how long its import took: why one project takes minutes is visible from the status.
+- `graphlume scip pull` imports the compiler indexes CI built (the Action's new `upload-scip` input) for the files unchanged since, by content hash, and `resolve` uses CI's index instead of running the indexer when every file of a project matches. A file edited since is left out; an index with no unchanged file reports `stale_artifact`.
+- `graphlume ps` lists the servers, watchers, portals and enrichers running for the project (`--all` for every project).
+- `graphlume reload` makes a running `serve --tokens-file` read its tokens file again: an added token works and a removed one is refused without a restart. A file that no longer parses leaves the loaded tokens in place.
+- `--pprof cpu|heap|block|mutex` (and `--pprof-out`) on any command writes a Go profile when it ends.
+- `--trace-file <path>` on any command writes where its time went as a Chrome trace (lock waits, parsing, binding, each compiler indexer on its own lane, imports), written even when the command fails.
+- Every graded MCP answer's verdict carries an edit gate, `safe`, `review` or `blocked`, derived from its status, for agents to branch on before an automated edit.
 
 ### Changed
 - Pinned indexers: scip-go v0.2.10, scip-python 0.6.8 (tarball SHA-256 recorded; SHA-512 and SHA-1 checked against the npm registry), scip-java 0.14.1.
