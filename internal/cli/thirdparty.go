@@ -170,6 +170,14 @@ downloaded and no package manager is run. A licence not found locally is
 			if g.JSON && !check {
 				return licenseReport(cmd, g)
 			}
+			if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+				// The inventory is built from a Go module graph; without a
+				// go.mod, go list's own error ("go.mod file not found") is
+				// all the user saw.
+				return fmt.Errorf("%w: graphlume licenses writes %s from a Go module graph, and %s has no go.mod; "+
+					"for the licences of this project's dependencies in any ecosystem, run: graphlume licenses --json",
+					errInvalidArgument, thirdPartyFile, root)
+			}
 			mods, err := listModules(root)
 			if err != nil {
 				return err

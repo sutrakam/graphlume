@@ -74,3 +74,16 @@ func TestLicensesHonourTheUsersToolchainChoice(t *testing.T) {
 		t.Fatalf("go list ran with GOTOOLCHAIN=%v, want auto", mods)
 	}
 }
+
+// Outside a Go module the inventory cannot be built, and the error says
+// what to run instead rather than relaying go list's.
+func TestLicensesOutsideAGoModuleNamesTheAlternative(t *testing.T) {
+	root := isolate(t)
+	if out, err := run(t, root, "init"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	_, err := run(t, root, "licenses")
+	if err == nil || !strings.Contains(err.Error(), "licenses --json") || strings.Contains(err.Error(), "go list") {
+		t.Fatalf("licenses outside a Go module: %v", err)
+	}
+}
