@@ -13,7 +13,7 @@ import (
 )
 
 type skeletonArgs struct {
-	Path string `json:"path" jsonschema:"File to skeletonize, relative to the repository root (an absolute path inside the root is accepted). Implementation bodies are pruned; signatures, types and doc comments are kept. Files outside the repository, credential files and files over index.max_file_bytes are refused."`
+	Path string `json:"path" jsonschema:"File to skeletonize, relative to the repository root (an absolute path inside the root is accepted). Implementation bodies are pruned; signatures, types and doc comments are kept. Files outside the repository, files under .graphlume/ or .git/, credential files and files over index.max_file_bytes are refused."`
 }
 
 func (s *Server) registerSkeleton(allowed map[string]bool) {

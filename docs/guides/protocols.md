@@ -233,6 +233,11 @@ graphlume serve --audit-log .graphlume/audit.jsonl
 export GRAPHLUME_AUDIT_LOG=~/.graphlume-audit.jsonl    # or for every invocation
 ```
 
+The log is written `0600`: it maps what every session is working on. No tool
+serves a file under `.graphlume/` or `.git/`, so `outline` and `skeleton`
+cannot hand it back to a caller. A log kept anywhere else in the checkout has
+no such guard; keep it under `.graphlume/` or outside the repository.
+
 ```json
 {"time":"2026-11-12T09:15:20Z","transport":"cli","tool":"callers","arg_shape":[{"name":"name","type":"string","bytes":14}],"arg_bytes":23,"duration_ms":182,"outcome":"ok","result_bytes":1824,"structured_bytes":2490,"cited_files":9,"cited_file_bytes":154677,"arg_hash":"3f9a0c1e"}
 ```

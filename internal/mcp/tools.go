@@ -48,7 +48,7 @@ import (
 type emptyArgs struct{}
 
 type fileOutlineArgs struct {
-	Path string `json:"path" jsonschema:"File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and docstrings."`
+	Path string `json:"path" jsonschema:"File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and docstrings. Files outside the repository and files under .graphlume/ or .git/ are refused."`
 }
 
 type minimizeDiffArgs struct {

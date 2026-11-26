@@ -271,7 +271,7 @@ Get a token-efficient structural outline of a source file by pruning implementat
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and docstrings. |
+| `path` | string | yes | File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and docstrings. Files outside the repository and files under `.graphlume/` or `.git/` are refused. |
 
 ### `diff`
 
@@ -866,7 +866,7 @@ Adaptive signature-only body pruning to achieve 70-90% token reduction.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | File to skeletonize, relative to the repository root. A path outside the repository (absolute, `..`, a drive or UNC path, or a symlink that leads out), an environment, key or credential file, and a file over `index.max_file_bytes` are refused. |
+| `path` | string | yes | File to skeletonize, relative to the repository root. A path outside the repository (absolute, `..`, a drive or UNC path, or a symlink that leads out), a file under `.graphlume/` or `.git/` (tool state such as the audit log, not repository files), an environment, key or credential file, and a file over `index.max_file_bytes` are refused. |
 
 ### `precheck`
 

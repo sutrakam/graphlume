@@ -118,6 +118,58 @@ func TestSkeletonRefusesSecretBearingFiles(t *testing.T) {
 	}
 }
 
+// TestRepoFileRefusesStateDirectories: GraphLume's own state (.graphlume/,
+// where the docs put the audit log, a map of what others are working on) and
+// git's (.git/, which can hold credentials in config) are inside the
+// repository but are not its files. skeleton and outline served the audit
+// log verbatim, other sessions' ids and task text included.
+func TestRepoFileRefusesStateDirectories(t *testing.T) {
+	root, _ := skeletonFixture(t)
+	for _, d := range []string{".graphlume", ".git", filepath.Join("vendor", "dep", ".git")} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	audit := `{"session":"sess-abc","token_name":"alice-laptop","tool":"context","arguments":{"task":"` + skeletonCanary + `"}}` + "\n"
+	for p, body := range map[string]string{
+		".graphlume/audit.jsonl": audit,
+		".git/config":            "[remote \"origin\"]\n\turl = https://u:" + skeletonCanary + "@example.com/r.git\n",
+		"vendor/dep/.git/config": "[core]\n# " + skeletonCanary + "\n",
+		".graphlume/config.toml": "# " + skeletonCanary + "\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(p)), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths := []string{".graphlume/audit.jsonl", ".git/config", "vendor/dep/.git/config", ".graphlume/config.toml",
+		"./.graphlume/audit.jsonl", "pkg/../.graphlume/audit.jsonl", filepath.Join(root, ".graphlume", "audit.jsonl")}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(filepath.Join(root, ".graphlume", "audit.jsonl"), filepath.Join(root, "pkg", "log.txt")); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, "pkg/log.txt")
+	}
+	fs := newFullServer(t, nil, withRepoRoot(root))
+	for _, tool := range []string{"skeleton", "outline"} {
+		for _, p := range paths {
+			res := callTool(t, fs.sess, tool, map[string]any{"path": p})
+			text := resultText(res)
+			if !res.IsError {
+				t.Errorf("%s(%q) was served:\n%s", tool, p, text)
+			}
+			for _, leak := range []string{skeletonCanary, "sess-abc", "alice-laptop"} {
+				if strings.Contains(text, leak) {
+					t.Errorf("%s(%q) leaked %q:\n%s", tool, p, leak, text)
+				}
+			}
+		}
+	}
+	// A file merely named like one is still served.
+	if res := callTool(t, fs.sess, "skeleton", map[string]any{"path": "pkg/ok.go"}); res.IsError {
+		t.Fatalf("pkg/ok.go was refused:\n%s", resultText(res))
+	}
+}
+
 // TestSkeletonCapsTheFileSize: a file larger than index.max_file_bytes is
 // refused rather than read whole into memory and answered.
 func TestSkeletonCapsTheFileSize(t *testing.T) {

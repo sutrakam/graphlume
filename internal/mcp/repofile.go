@@ -85,6 +85,11 @@ func (s *Server) readRepoFile(requested string) (repoFile, error) {
 		return repoFile{}, fmt.Errorf("%w: the server has no repository root to read files from", errRepoFileRefused)
 	}
 	rel := repoRelative(root, requested)
+	// Refused before the read, so a refusal says nothing about whether the
+	// file exists.
+	if inStateDir(rel) {
+		return repoFile{}, errStateDir
+	}
 	limit := s.maxServedFileBytes()
 	src, resolved, err := security.ReadFileContained(root, rel, security.WithMaxBytes(limit))
 	if err != nil {
@@ -94,7 +99,34 @@ func (s *Server) readRepoFile(requested string) (repoFile, error) {
 	if r, err := filepath.Rel(evalOrSelf(root), resolved); err == nil {
 		f.ResolvedRel = filepath.ToSlash(r)
 	}
+	// A link with an innocent name that leads into one is refused too.
+	if f.ResolvedRel != "" && inStateDir(f.ResolvedRel) {
+		return repoFile{}, errStateDir
+	}
 	return f, nil
+}
+
+// stateDirs are directories inside a checkout that hold tool state rather
+// than the repository's files: GraphLume's own (.graphlume: the index, the
+// configuration and, as the docs suggest, the audit log, which maps what
+// every session is working on) and git's (.git, at any depth: config can
+// hold a remote URL with credentials). No tool serves a file under them.
+var stateDirs = []string{".graphlume", ".git"}
+
+var errStateDir = fmt.Errorf("%w: files under .graphlume/ and .git/ hold tool state, not repository files, and are never served", errRepoFileRefused)
+
+// inStateDir reports a path with a stateDirs component, compared without
+// case (case-insensitive file systems open .GIT/config as .git/config).
+func inStateDir(rel string) bool {
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(strings.ReplaceAll(rel, `\`, "/"))))
+	for _, part := range strings.Split(clean, "/") {
+		for _, d := range stateDirs {
+			if strings.EqualFold(part, d) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // repoFileError restates a containment failure without the server's paths.
