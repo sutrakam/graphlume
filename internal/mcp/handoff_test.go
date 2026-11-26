@@ -1,13 +1,26 @@
 package mcp
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/graph"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
-func TestHandoffParseUnifiedDiffHunks(t *testing.T) {
+const (
+	builtSHA = "1111111111111111111111111111111111111111"
+	headSHA  = "2222222222222222222222222222222222222222"
+)
+
+func TestHandoffParseUnifiedDiff(t *testing.T) {
 	diff := `diff --git a/pkg/auth/login.go b/pkg/auth/login.go
 index 111..222 100644
 --- a/pkg/auth/login.go
@@ -19,49 +32,302 @@ deleted file mode 100644
 --- a/pkg/auth/old.go
 +++ /dev/null
 @@ -1,10 +0,0 @@
+diff --git a/pkg/a.go b/pkg/b.go
+similarity index 100%
+rename from pkg/a.go
+rename to pkg/b.go
+diff --git a/new.go b/new.go
+new file mode 100644
+--- /dev/null
++++ b/new.go
+@@ -0,0 +1,3 @@
 `
-	hunks := parseUnifiedDiffHunks(diff)
-	if len(hunks) != 2 {
-		t.Fatalf("expected 2 hunks (deleted file skipped), got %d: %+v", len(hunks), hunks)
+	files := parseUnifiedDiff(diff)
+	if len(files) != 4 {
+		t.Fatalf("want 4 files, got %d: %+v", len(files), files)
 	}
-	if hunks[0].File != "pkg/auth/login.go" || hunks[0].OldStart != 42 || hunks[0].OldCount != 3 || hunks[0].NewStart != 42 || hunks[0].NewCount != 5 {
-		t.Fatalf("unexpected hunk 0: %+v", hunks[0])
+	login := files[0]
+	if login.OldPath != "pkg/auth/login.go" || len(login.Hunks) != 2 ||
+		login.Hunks[0] != (diffHunk{42, 3, 42, 5}) || login.Hunks[1] != (diffHunk{80, 0, 82, 4}) {
+		t.Fatalf("login.go: %+v", login)
 	}
-	if hunks[1].OldStart != 80 || hunks[1].OldCount != 0 || hunks[1].NewStart != 82 || hunks[1].NewCount != 4 {
-		t.Fatalf("unexpected hunk 1 (pure insertion): %+v", hunks[1])
+	if old := files[1]; !old.deleted() || old.OldPath != "pkg/auth/old.go" || len(old.Hunks) != 1 {
+		t.Fatalf("a deleted file must keep its old path and hunks: %+v", old)
+	}
+	if mv := files[2]; !mv.renamed() || mv.OldPath != "pkg/a.go" || mv.NewPath != "pkg/b.go" {
+		t.Fatalf("rename: %+v", mv)
+	}
+	if nw := files[3]; !nw.added() || nw.NewPath != "new.go" {
+		t.Fatalf("added: %+v", nw)
 	}
 }
 
-func TestHandoffBudgetTruncation(t *testing.T) {
-	c := HandoffCapsule{
-		BaseRef:    "abc123456789",
-		IndexStale: true,
-		Caveats:    []string{"Index built at abc1234; HEAD is def5678."},
-		ModifiedSymbols: []devctx.GroundedSymbol{
-			{Name: "Login", File: "pkg/auth/login.go", StartLine: 10, EndLine: 30, Confidence: "exact"},
-		},
-		TruncatedCounts: make(map[string]int),
+// newHandoffServer is a server over seedChain whose index was built at
+// builtSHA.
+func newHandoffServer(t *testing.T) *Server {
+	t.Helper()
+	ctx := context.Background()
+	db, err := store.OpenMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for i := 0; i < 40; i++ {
-		c.ExactCallers = append(c.ExactCallers, devctx.GroundedSymbol{
-			Name: "CallerVeryLongSymbolName", File: "pkg/api/handler_very_long_path.go", StartLine: 100 + i,
-		})
-		c.InferredCallers = append(c.InferredCallers, devctx.GroundedSymbol{
-			Name: "InferredSymbolName", File: "pkg/worker/job.go", StartLine: 10 + i, Confidence: "medium",
-		})
+	t.Cleanup(func() { _ = db.Close() })
+	reg := registry.New(db)
+	run, err := reg.BeginRun(ctx, "fast", builtSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedChain(ctx, reg, run.ID)
+	if err := reg.CommitRun(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Defaults()
+	cfg.RepoRoot = t.TempDir()
+	cfg.MCPProfile = config.MCPFull
+	srv, err := New(Deps{Registry: reg, Graph: graph.New(db), Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv
+}
+
+// fakeGit answers rev-parse from refs (a missing ref fails), and returns
+// diff for any base.
+func fakeGit(refs map[string]string, diff string, diffedAgainst *string) handoffGit {
+	return handoffGit{
+		revParse: func(_ context.Context, _, rev string) (string, error) {
+			if sha, ok := refs[rev]; ok {
+				return sha, nil
+			}
+			return "", errors.New("unknown revision")
+		},
+		diff: func(_ context.Context, _, base string) ([]byte, error) {
+			if diffedAgainst != nil {
+				*diffedAgainst = base
+			}
+			return []byte(diff), nil
+		},
+		status: func(context.Context, string) ([]acquiregit.StatusEntry, []byte, error) {
+			return []acquiregit.StatusEntry{{X: '?', Y: '?', Path: "scratch.go"}}, nil, nil
+		},
+	}
+}
+
+func runHandoff(t *testing.T, srv *Server, args handoffArgs, g handoffGit) (*HandoffCapsule, string) {
+	t.Helper()
+	res, resp, err := srv.buildHandoffWith(context.Background(), nil, args, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res != nil && res.IsError {
+		t.Fatalf("handoff failed: %+v", res.Content)
+	}
+	if resp == nil || resp.Handoff == nil {
+		t.Fatal("no capsule in the response")
+	}
+	return resp.Handoff, resp.Summary
+}
+
+// The middle function (svc/flow.go:20-30) is edited.
+const editMiddle = `diff --git a/svc/flow.go b/svc/flow.go
+--- a/svc/flow.go
++++ b/svc/flow.go
+@@ -22,2 +22,3 @@ func middle() {
+`
+
+// TestHandoffStaleFallbackDoesNotMapLines: the revision the index was built
+// at is gone, so the diff falls back to HEAD, whose line numbers are not the
+// index's. Nothing may be mapped onto indexed definitions.
+func TestHandoffStaleFallbackDoesNotMapLines(t *testing.T) {
+	srv := newHandoffServer(t)
+	var against string
+	c, text := runHandoff(t, srv, handoffArgs{}, fakeGit(map[string]string{"HEAD": headSHA}, editMiddle, &against))
+	if against != headSHA {
+		t.Fatalf("diffed against %q, want the HEAD fallback", against)
+	}
+	if c.LineMapping != mappingUnaligned || len(c.ChangedSymbols) != 0 {
+		t.Fatalf("stale fallback mapped lines: mapping %q, changed %+v", c.LineMapping, c.ChangedSymbols)
+	}
+	if len(c.ChangedFiles) != 1 || c.ChangedFiles[0] != "modified svc/flow.go" {
+		t.Fatalf("changed files = %v, want svc/flow.go listed", c.ChangedFiles)
+	}
+	if !strings.Contains(text, mappingUnaligned) || !strings.Contains(text, "not in this repository") {
+		t.Fatalf("the text must say why nothing was mapped:\n%s", text)
+	}
+	for _, k := range []string{"changed_symbols", "exact_callers", "inferred_callers", "recommended_tests"} {
+		if !strings.Contains(strings.Join(c.Unresolved, ","), k) {
+			t.Errorf("section %s must be marked unresolved: %v", k, c.Unresolved)
+		}
 	}
 
-	out := formatHandoffCapsule(&c, 180)
-	if !strings.Contains(out, "Index built at abc1234") {
-		t.Fatalf("staleness caveat must never be dropped: %s", out)
+	// Aligned: the built revision is reachable, and the same diff maps.
+	c, _ = runHandoff(t, srv, handoffArgs{}, fakeGit(map[string]string{"HEAD": headSHA, builtSHA: builtSHA}, editMiddle, &against))
+	if against != builtSHA || c.LineMapping != mappingAligned || len(c.ChangedSymbols) != 1 || c.ChangedSymbols[0].Name != "middle" {
+		t.Fatalf("aligned diff: against %q, mapping %q, changed %+v", against, c.LineMapping, c.ChangedSymbols)
 	}
-	if !strings.Contains(out, "Login (pkg/auth/login.go:10-30, exact)") {
-		t.Fatalf("modified symbol must never be dropped: %s", out)
+	if !c.IndexStale {
+		t.Fatal("HEAD differs from the built revision: the capsule must say the index is stale")
 	}
-	if len(c.TruncatedCounts) == 0 {
-		t.Fatalf("expected lower-priority lists to record truncation counts")
+
+	// An explicit base other than the built revision is unaligned too.
+	c, _ = runHandoff(t, srv, handoffArgs{Base: "HEAD"}, fakeGit(map[string]string{"HEAD": headSHA, builtSHA: builtSHA}, editMiddle, nil))
+	if c.LineMapping != mappingUnaligned || len(c.ChangedSymbols) != 0 {
+		t.Fatalf("base HEAD != built revision: mapping %q, changed %+v", c.LineMapping, c.ChangedSymbols)
 	}
-	if !strings.Contains(out, "more)") {
-		t.Fatalf("expected (+N more) marker in truncated output: %s", out)
+}
+
+// TestHandoffDeletedFunctionReportsCallers: a deleted file's definitions and
+// a function removed from a file are reported as deleted, first, with the
+// callers that now call nothing.
+func TestHandoffDeletedFunctionReportsCallers(t *testing.T) {
+	srv := newHandoffServer(t)
+	refs := map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}
+
+	// svc/store.go, which holds leaf (called by middle), is deleted.
+	deleteFile := `diff --git a/svc/store.go b/svc/store.go
+deleted file mode 100644
+--- a/svc/store.go
++++ /dev/null
+@@ -1,12 +0,0 @@
+`
+	c, text := runHandoff(t, srv, handoffArgs{}, fakeGit(refs, deleteFile, nil))
+	if len(c.ChangedSymbols) == 0 || c.ChangedSymbols[0].Change != "deleted" {
+		t.Fatalf("changed = %+v, want deleted definitions first", c.ChangedSymbols)
+	}
+	if !hasCaller(c, "middle", "leaf") {
+		t.Fatalf("leaf was deleted; its caller middle must be reported: exact %+v inferred %+v", c.ExactCallers, c.InferredCallers)
+	}
+	if !strings.Contains(text, "deleted leaf") || !strings.Contains(text, "deleted svc/store.go") {
+		t.Fatalf("text:\n%s", text)
+	}
+
+	// middle (svc/flow.go:20-30) is removed by a pure deletion.
+	removeMiddle := `diff --git a/svc/flow.go b/svc/flow.go
+--- a/svc/flow.go
++++ b/svc/flow.go
+@@ -20,11 +19,0 @@ func entry() {
+`
+	c, _ = runHandoff(t, srv, handoffArgs{}, fakeGit(refs, removeMiddle, nil))
+	if len(c.ChangedSymbols) != 1 || c.ChangedSymbols[0].Name != "middle" || c.ChangedSymbols[0].Change != "deleted" {
+		t.Fatalf("changed = %+v, want middle deleted", c.ChangedSymbols)
+	}
+	if !hasCaller(c, "entry", "middle") {
+		t.Fatalf("middle was removed; its caller entry must be reported: %+v %+v", c.ExactCallers, c.InferredCallers)
+	}
+
+	// A rename keeps the old path for mapping and names both.
+	rename := `diff --git a/svc/flow.go b/svc/flow2.go
+similarity index 90%
+rename from svc/flow.go
+rename to svc/flow2.go
+--- a/svc/flow.go
++++ b/svc/flow2.go
+@@ -22,2 +22,3 @@ func middle() {
+`
+	c, _ = runHandoff(t, srv, handoffArgs{}, fakeGit(refs, rename, nil))
+	if len(c.ChangedSymbols) != 1 || c.ChangedSymbols[0].Name != "middle" {
+		t.Fatalf("a renamed file's edit must map onto its old path's definitions: %+v", c.ChangedSymbols)
+	}
+	if len(c.ChangedFiles) != 1 || c.ChangedFiles[0] != "renamed svc/flow.go -> svc/flow2.go" {
+		t.Fatalf("changed files = %v", c.ChangedFiles)
+	}
+}
+
+func hasCaller(c *HandoffCapsule, name, of string) bool {
+	for _, x := range append(append([]HandoffCaller(nil), c.ExactCallers...), c.InferredCallers...) {
+		if x.Name == name && x.Of == of {
+			return true
+		}
+	}
+	return false
+}
+
+// A failed git step is a caveat, and untracked files are listed.
+func TestHandoffSurfacesGitFailures(t *testing.T) {
+	srv := newHandoffServer(t)
+	g := fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, "", nil)
+	g.diff = func(context.Context, string, string) ([]byte, error) { return nil, errors.New("boom") }
+	g.status = func(context.Context, string) ([]acquiregit.StatusEntry, []byte, error) {
+		return nil, nil, errors.New("status boom")
+	}
+	c, text := runHandoff(t, srv, handoffArgs{}, g)
+	if c.LineMapping != mappingUnavailable {
+		t.Fatalf("mapping = %q, want unavailable", c.LineMapping)
+	}
+	for _, want := range []string{"git diff against", "boom", "git status failed"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text does not carry %q:\n%s", want, text)
+		}
+	}
+
+	c, _ = runHandoff(t, srv, handoffArgs{}, fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, "", nil))
+	if len(c.UnindexedChanges) != 1 || !strings.Contains(c.UnindexedChanges[0], "scratch.go") {
+		t.Fatalf("untracked files must be listed: %v", c.UnindexedChanges)
+	}
+}
+
+func TestHandoffRefusesBadArguments(t *testing.T) {
+	srv := newHandoffServer(t)
+	for _, args := range []handoffArgs{{Base: "--output=/tmp/x"}, {Budget: 5}, {Budget: 1 << 20}} {
+		res, _, _ := srv.buildHandoffWith(context.Background(), nil, args, realHandoffGit)
+		if res == nil || !res.IsError {
+			t.Errorf("handoff %+v was accepted", args)
+		}
+	}
+}
+
+// The text never exceeds the budget when the never-dropped part fits, every
+// cut is counted, and a budget too small for that part says so.
+func TestHandoffBudgetCountsEveryByte(t *testing.T) {
+	c := HandoffCapsule{
+		BaseRef: builtSHA, LineMapping: mappingAligned, Goal: "refactor auth",
+		Caveats:         []string{"The index was built at 1111111; HEAD is 2222222."},
+		TruncatedCounts: map[string]int{},
+	}
+	for i := 0; i < 40; i++ {
+		c.ChangedSymbols = append(c.ChangedSymbols, HandoffSymbol{Name: fmt.Sprintf("Fn%d", i), File: "pkg/auth/login.go", StartLine: i * 10, EndLine: i*10 + 5, Change: "modified", Confidence: "high"})
+		c.ExactCallers = append(c.ExactCallers, HandoffCaller{Name: "CallerVeryLongSymbolName", File: "pkg/api/handler_very_long_path.go", Line: 100 + i, Confidence: "exact", Of: "Fn0"})
+		c.InferredCallers = append(c.InferredCallers, HandoffCaller{Name: "Inferred", File: "pkg/worker/job.go", Line: 10 + i, Confidence: "medium", Of: "Fn1"})
+	}
+	for _, budget := range []int{150, 200, 400, 800, 3000} {
+		cc := c
+		cc.TruncatedCounts = map[string]int{}
+		out := formatHandoffCapsule(&cc, budget)
+		if len(out) > budget*4 {
+			t.Errorf("budget %d: %d bytes, over the %d allowed", budget, len(out), budget*4)
+		}
+		if !strings.Contains(out, "HEAD is 2222222") || !strings.Contains(out, "## Changed definitions (40)") {
+			t.Errorf("budget %d: the caveat or a heading was dropped:\n%s", budget, out)
+		}
+		shown := strings.Count(out, "- modified Fn")
+		if shown < 40 && cc.TruncatedCounts["changed_symbols"] != 40-shown {
+			t.Errorf("budget %d: %d shown, truncated count %d", budget, shown, cc.TruncatedCounts["changed_symbols"])
+		}
+	}
+
+	cc := c
+	cc.TruncatedCounts = map[string]int{}
+	out := formatHandoffCapsule(&cc, 20)
+	if !strings.Contains(out, "budget_too_small") || strings.Contains(out, "- modified Fn") {
+		t.Fatalf("a budget below the headings must say so and list nothing:\n%s", out)
+	}
+}
+
+// Over MCP, the structured result carries the whole capsule.
+func TestHandoffJSONCarriesTheCapsule(t *testing.T) {
+	fs := newFullServer(t, seedChain)
+	res := callTool(t, fs.sess, "handoff", map[string]any{"budget": 400})
+	if res.IsError {
+		t.Fatalf("handoff failed:\n%s", resultText(res))
+	}
+	raw, _ := json.Marshal(res.StructuredContent)
+	var r struct {
+		Handoff *HandoffCapsule `json:"handoff"`
+	}
+	if err := json.Unmarshal(raw, &r); err != nil || r.Handoff == nil {
+		t.Fatalf("no handoff capsule in the structured result (%v):\n%s", err, raw)
+	}
+	if r.Handoff.BudgetTokens != 400 || r.Handoff.EstimatedTokens == 0 || r.Handoff.LineMapping == "" {
+		t.Fatalf("capsule = %+v", r.Handoff)
 	}
 }

@@ -2,44 +2,109 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/tests"
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type handoffArgs struct {
-	Base   string `json:"base,omitempty" jsonschema:"Git revision to compare working tree against. Defaults to built_at_sha when index is stale, otherwise HEAD."`
-	Budget int    `json:"budget,omitempty" jsonschema:"Estimated token budget (bytes/4). Default 800."`
+	Base   string `json:"base,omitempty" jsonschema:"Git revision to compare the working tree against. Default: the revision the index was built at, so changed lines map onto indexed definitions; HEAD when the index has none."`
+	Budget int    `json:"budget,omitempty" jsonschema:"Estimated token budget (bytes/4) for the capsule text, 100 to 20000. Default 800. Every emitted byte counts."`
 	Goal   string `json:"goal,omitempty" jsonschema:"Optional short description of the session goal to include in the capsule header."`
 }
 
-// HandoffCapsule is the deterministic structured session handoff output.
+// Line mapping states of a handoff capsule.
+const (
+	// mappingAligned: the diff's old side is the revision the index was
+	// built at, so its line numbers are the index's line numbers.
+	mappingAligned = "aligned"
+	// mappingUnaligned: the diff is against some other revision. Its line
+	// numbers say nothing about where indexed definitions are, so nothing is
+	// mapped onto them and only files are listed.
+	mappingUnaligned = "line_mapping_unaligned"
+	// mappingUnavailable: there is no diff to map (no repository, or git
+	// failed).
+	mappingUnavailable = "unavailable"
+)
+
+// Handoff budget bounds, in estimated tokens.
+const (
+	handoffDefaultBudget = 800
+	handoffMinBudget     = 100
+	handoffMaxBudget     = 20000
+	// handoffMaxLookups bounds the changed definitions whose callers and
+	// tests are looked up: each is a graph traversal.
+	handoffMaxLookups = 12
+)
+
+// HandoffSymbol is one indexed definition the working tree changed.
+type HandoffSymbol struct {
+	Name       string `json:"name"`
+	File       string `json:"file"`
+	StartLine  int    `json:"start_line"`
+	EndLine    int    `json:"end_line"`
+	Change     string `json:"change"` // "modified" | "deleted"
+	Confidence string `json:"confidence"`
+}
+
+// HandoffCaller is a definition that calls a changed one.
+type HandoffCaller struct {
+	Name       string `json:"name"`
+	File       string `json:"file"`
+	Line       int    `json:"line"`
+	Confidence string `json:"confidence"`
+	// Of is the changed definition it calls.
+	Of string `json:"of"`
+}
+
+// HandoffCapsule is the deterministic structured session handoff, in the
+// structured result under `handoff`; the text summary is rendered from it.
 type HandoffCapsule struct {
-	BaseRef          string                  `json:"base_ref"`
-	HeadRef          string                  `json:"head_ref"`
-	Goal             string                  `json:"goal,omitempty"`
-	IndexStale       bool                    `json:"index_stale"`
-	Caveats          []string                `json:"caveats,omitempty"`
-	ModifiedSymbols  []devctx.GroundedSymbol `json:"modified_symbols"`
-	UnindexedChanges []string                `json:"unindexed_changes,omitempty"`
-	ExactCallers     []devctx.GroundedSymbol `json:"exact_callers,omitempty"`
-	InferredCallers  []devctx.GroundedSymbol `json:"inferred_callers,omitempty"`
-	RecommendedTests []string                `json:"recommended_tests,omitempty"`
-	TruncatedCounts  map[string]int          `json:"truncated_counts,omitempty"`
-	EstimatedTokens  int                     `json:"estimated_tokens"`
+	BaseRef    string `json:"base_ref"`
+	HeadRef    string `json:"head_ref,omitempty"`
+	BuiltAtSHA string `json:"built_at_sha,omitempty"`
+	Goal       string `json:"goal,omitempty"`
+	IndexStale bool   `json:"index_stale"`
+	// LineMapping is aligned, line_mapping_unaligned or unavailable.
+	LineMapping string   `json:"line_mapping"`
+	Caveats     []string `json:"caveats,omitempty"`
+
+	// ChangedSymbols are the indexed definitions the diff touches, deleted
+	// ones first: a deleted definition's callers are the largest risk.
+	// Mapped only when LineMapping is aligned.
+	ChangedSymbols []HandoffSymbol `json:"changed_symbols"`
+	// ChangedFiles lists every file the diff touches, with how ("modified",
+	// "deleted", "added", "renamed from X").
+	ChangedFiles []string `json:"changed_files"`
+	// UnindexedChanges are changes no indexed definition covers: new files,
+	// untracked files, lines outside any definition.
+	UnindexedChanges []string        `json:"unindexed_changes"`
+	ExactCallers     []HandoffCaller `json:"exact_callers"`
+	InferredCallers  []HandoffCaller `json:"inferred_callers"`
+	// RecommendedTests are in the order the tests capability ranked them,
+	// strongest signal first.
+	RecommendedTests []string `json:"recommended_tests"`
+	// Unresolved names the sections that found nothing because nothing could
+	// be looked up, as opposed to looking and finding none.
+	Unresolved []string `json:"unresolved,omitempty"`
+
+	// TruncatedCounts is, per section, how many entries the budget left out
+	// of the text. The lists above are complete.
+	TruncatedCounts map[string]int `json:"truncated_counts,omitempty"`
+	BudgetTokens    int            `json:"budget_tokens"`
+	EstimatedTokens int            `json:"estimated_tokens"`
 }
 
 func (s *Server) registerHandoff(allowed map[string]bool) {
@@ -52,316 +117,594 @@ func (s *Server) registerHandoff(allowed map[string]bool) {
 	}, s.buildHandoff)
 }
 
+// ------------------------------------------------------------------ diff
+
 type diffHunk struct {
-	File     string
-	OldStart int
-	OldCount int
-	NewStart int
-	NewCount int
+	OldStart, OldCount int
+	NewStart, NewCount int
+}
+
+// fileDiff is one file of a unified diff. OldPath is "" for an added file
+// and NewPath "" for a deleted one.
+type fileDiff struct {
+	OldPath, NewPath string
+	Hunks            []diffHunk
+}
+
+func (f fileDiff) deleted() bool { return f.NewPath == "" && f.OldPath != "" }
+func (f fileDiff) added() bool   { return f.OldPath == "" && f.NewPath != "" }
+func (f fileDiff) renamed() bool {
+	return f.OldPath != "" && f.NewPath != "" && f.OldPath != f.NewPath
 }
 
 var hunkHeaderRe = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
-func parseUnifiedDiffHunks(diffText string) []diffHunk {
-	var hunks []diffHunk
-	var curFile string
-	for _, line := range strings.Split(diffText, "\n") {
-		if strings.HasPrefix(line, "+++ b/") {
-			curFile = filepath.ToSlash(strings.TrimPrefix(line, "+++ b/"))
-			continue
-		}
-		if strings.HasPrefix(line, "+++ /dev/null") {
-			curFile = ""
-			continue
-		}
-		if curFile != "" && strings.HasPrefix(line, "@@ ") {
-			m := hunkHeaderRe.FindStringSubmatch(line)
-			if len(m) >= 5 {
-				os, _ := strconv.Atoi(m[1])
-				oc := 1
-				if m[2] != "" {
-					oc, _ = strconv.Atoi(m[2])
-				}
-				ns, _ := strconv.Atoi(m[3])
-				nc := 1
-				if m[4] != "" {
-					nc, _ = strconv.Atoi(m[4])
-				}
-				hunks = append(hunks, diffHunk{
-					File: curFile, OldStart: os, OldCount: oc, NewStart: ns, NewCount: nc,
-				})
-			}
+// diffPath reads the path of a ---/+++ line: "" for /dev/null, and the
+// prefix and any C-style quoting removed.
+func diffPath(raw, prefix string) string {
+	raw = strings.TrimRight(raw, "\t")
+	if raw == "/dev/null" {
+		return ""
+	}
+	if strings.HasPrefix(raw, `"`) {
+		if uq, err := strconv.Unquote(raw); err == nil {
+			raw = uq
 		}
 	}
-	return hunks
+	return filepath.ToSlash(strings.TrimPrefix(raw, prefix))
+}
+
+// parseUnifiedDiff reads `git diff -M --unified=0` output into files. Old
+// and new paths are kept apart, so a deleted file keeps the path its
+// definitions are indexed under, and a rename is old path -> new path.
+func parseUnifiedDiff(text string) []fileDiff {
+	var out []fileDiff
+	cur := -1
+	for _, line := range strings.Split(text, "\n") {
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			out = append(out, fileDiff{})
+			cur = len(out) - 1
+			// Paths come from the lines below; this header is ambiguous when
+			// a path holds a space.
+		case cur < 0:
+			continue
+		case strings.HasPrefix(line, "rename from "):
+			out[cur].OldPath = filepath.ToSlash(strings.TrimPrefix(line, "rename from "))
+		case strings.HasPrefix(line, "rename to "):
+			out[cur].NewPath = filepath.ToSlash(strings.TrimPrefix(line, "rename to "))
+		case strings.HasPrefix(line, "--- "):
+			out[cur].OldPath = diffPath(strings.TrimPrefix(line, "--- "), "a/")
+		case strings.HasPrefix(line, "+++ "):
+			out[cur].NewPath = diffPath(strings.TrimPrefix(line, "+++ "), "b/")
+		case strings.HasPrefix(line, "@@ "):
+			m := hunkHeaderRe.FindStringSubmatch(line)
+			if len(m) < 5 {
+				continue
+			}
+			h := diffHunk{OldCount: 1, NewCount: 1}
+			h.OldStart, _ = strconv.Atoi(m[1])
+			if m[2] != "" {
+				h.OldCount, _ = strconv.Atoi(m[2])
+			}
+			h.NewStart, _ = strconv.Atoi(m[3])
+			if m[4] != "" {
+				h.NewCount, _ = strconv.Atoi(m[4])
+			}
+			out[cur].Hunks = append(out[cur].Hunks, h)
+		}
+	}
+	// A mode-only change has neither ---/+++ nor rename lines.
+	kept := out[:0]
+	for _, f := range out {
+		if f.OldPath != "" || f.NewPath != "" {
+			kept = append(kept, f)
+		}
+	}
+	return kept
+}
+
+// ------------------------------------------------------------------ build
+
+// handoffGit is the git reads buildHandoff makes, a value so a test can
+// replace them.
+type handoffGit struct {
+	revParse func(ctx context.Context, root, rev string) (string, error)
+	diff     func(ctx context.Context, root, base string) ([]byte, error)
+	status   func(ctx context.Context, root string) ([]acquiregit.StatusEntry, []byte, error)
+}
+
+var realHandoffGit = handoffGit{
+	revParse: acquiregit.RevParse,
+	diff:     acquiregit.WorkingTreeDiff,
+	status:   acquiregit.WorkingTreeStatus,
 }
 
 func (s *Server) buildHandoff(ctx context.Context, call *sdk.CallToolRequest, args handoffArgs) (*sdk.CallToolResult, *Response, error) {
-	runID, _, err := s.currentRun(ctx)
-	if err != nil {
-		return s.noRun(ctx, nil, err)
-	}
+	return s.buildHandoffWith(ctx, call, args, realHandoffGit)
+}
+
+func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest, args handoffArgs, g handoffGit) (*sdk.CallToolResult, *Response, error) {
 	budget := args.Budget
-	if budget <= 0 {
-		budget = 800
+	switch {
+	case budget == 0:
+		budget = handoffDefaultBudget
+	case budget < handoffMinBudget || budget > handoffMaxBudget:
+		return failWith("invalid_argument", fmt.Sprintf("Pass budget from %d to %d.", handoffMinBudget, handoffMaxBudget),
+			"budget %d is out of range", budget)
+	}
+	base := strings.TrimSpace(args.Base)
+	if strings.HasPrefix(base, "-") {
+		return failWith("invalid_argument", "Pass base as a revision, not an option.", "base %q starts with '-'", base)
 	}
 
-	run, _ := s.deps.Registry.CurrentRun(ctx)
-	builtAtSHA := ""
-	if run != nil {
-		builtAtSHA = run.GitRevision
+	runID, status, err := s.currentRun(ctx)
+	if err != nil {
+		return s.noRun(ctx, call, err)
+	}
+	run, err := s.deps.Registry.CurrentRun(ctx)
+	if err != nil {
+		return failFrom(err, "read the committed index: %v", err)
 	}
 
-	capsule := HandoffCapsule{
-		Goal:            strings.TrimSpace(args.Goal),
-		TruncatedCounts: make(map[string]int),
+	c := HandoffCapsule{
+		Goal:             strings.TrimSpace(args.Goal),
+		BuiltAtSHA:       run.GitRevision,
+		LineMapping:      mappingUnavailable,
+		ChangedSymbols:   []HandoffSymbol{},
+		ChangedFiles:     []string{},
+		UnindexedChanges: []string{},
+		ExactCallers:     []HandoffCaller{},
+		InferredCallers:  []HandoffCaller{},
+		RecommendedTests: []string{},
+		TruncatedCounts:  map[string]int{},
+		BudgetTokens:     budget,
 	}
-	if run != nil && run.ParseFailures > 0 {
-		capsule.Caveats = append(capsule.Caveats, fmt.Sprintf("Index has %d parse failures.", run.ParseFailures))
+	if run.ParseFailures > 0 {
+		c.Caveats = append(c.Caveats, fmt.Sprintf("The index has %d parse failure(s); definitions in those files are missing.", run.ParseFailures))
 	}
-	if run != nil && run.IndexState == model.IndexStatePartial {
-		capsule.Caveats = append(capsule.Caveats, "Index completeness is partial.")
+	if run.IndexState == model.IndexStatePartial {
+		c.Caveats = append(c.Caveats, "The index is partial; some files are not in it.")
 	}
 
 	repoRoot := s.deps.Config.RepoRoot
-	baseRef := strings.TrimSpace(args.Base)
-	if repoRoot != "" {
-		gitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		if out, gerr := exec.CommandContext(gitCtx, "git", "-C", repoRoot, "rev-parse", "HEAD").Output(); gerr == nil {
-			capsule.HeadRef = strings.TrimSpace(string(out))
-		}
-		if builtAtSHA != "" && capsule.HeadRef != "" && builtAtSHA != capsule.HeadRef {
-			capsule.IndexStale = true
-			capsule.Caveats = append(capsule.Caveats, fmt.Sprintf("Index built at %s; HEAD is %s. Diffing against built_at_sha for AST alignment.", shortSHA(builtAtSHA), shortSHA(capsule.HeadRef)))
-			if baseRef == "" {
-				baseRef = builtAtSHA
-			}
-		}
-		if baseRef == "" {
-			baseRef = "HEAD"
-		}
-		capsule.BaseRef = baseRef
-
-		diffOut, derr := exec.CommandContext(gitCtx, "git", "-C", repoRoot, "diff", "--unified=0", "-M", baseRef).Output()
-		if derr != nil && baseRef != "HEAD" {
-			// Fallback to HEAD if built_at_sha is not reachable (e.g. shallow clone or rebased).
-			diffOut, derr = exec.CommandContext(gitCtx, "git", "-C", repoRoot, "diff", "--unified=0", "-M", "HEAD").Output()
-			if derr == nil {
-				capsule.BaseRef = "HEAD"
-			}
-		}
-		if statusOut, serr := exec.CommandContext(gitCtx, "git", "-C", repoRoot, "status", "--porcelain=v1").Output(); serr == nil {
-			for _, ln := range strings.Split(strings.TrimSpace(string(statusOut)), "\n") {
-				if strings.HasPrefix(ln, "?? ") {
-					p := filepath.ToSlash(strings.TrimSpace(ln[3:]))
-					if p != "" {
-						capsule.UnindexedChanges = append(capsule.UnindexedChanges, fmt.Sprintf("untracked new file: %s (run graphlume index)", p))
-					}
-				}
-			}
-		}
-		if derr != nil {
-			capsule.Caveats = append(capsule.Caveats, "git_unavailable: could not run git diff; showing index caveats only.")
-		} else {
-			hunks := parseUnifiedDiffHunks(string(diffOut))
-			syms, _ := s.deps.Registry.Symbols(ctx, runID)
-			files, _ := s.deps.Registry.Files(ctx, runID)
-			fileByID := make(map[int64]string, len(files))
-			for _, f := range files {
-				fileByID[f.ID] = filepath.ToSlash(f.Path)
-			}
-			symsByFile := make(map[string][]model.Symbol)
-			for _, sym := range syms {
-				p := fileByID[sym.FileID]
-				if p != "" {
-					symsByFile[p] = append(symsByFile[p], sym)
-				}
-			}
-
-			seenMod := make(map[string]bool)
-			var modIDs []model.Symbol
-			for _, h := range hunks {
-				fileSyms := symsByFile[h.File]
-				if h.OldCount == 0 {
-					matched := false
-					for _, sym := range fileSyms {
-						if sym.Range.Start.Line <= h.OldStart && h.OldStart <= sym.Range.End.Line {
-							key := fmt.Sprintf("%s:%s:%d", sym.Name, h.File, sym.Range.Start.Line)
-							if !seenMod[key] {
-								seenMod[key] = true
-								modIDs = append(modIDs, sym)
-								capsule.ModifiedSymbols = append(capsule.ModifiedSymbols, devctx.GroundedSymbol{
-									Name: sym.Name, File: h.File, StartLine: sym.Range.Start.Line, EndLine: sym.Range.End.Line, Confidence: string(sym.Confidence),
-								})
-							}
-							matched = true
-						}
-					}
-					if !matched {
-						end := h.NewStart + max(0, h.NewCount-1)
-						capsule.UnindexedChanges = append(capsule.UnindexedChanges, fmt.Sprintf("unindexed new code in %s:%d-%d (run graphlume index to resolve callers)", h.File, h.NewStart, end))
-					}
-					continue
-				}
-
-				oldEnd := h.OldStart + h.OldCount - 1
-				matchedAny := false
-				for _, sym := range fileSyms {
-					if sym.Range.Start.Line <= oldEnd && h.OldStart <= sym.Range.End.Line {
-						key := fmt.Sprintf("%s:%s:%d", sym.Name, h.File, sym.Range.Start.Line)
-						if !seenMod[key] {
-							seenMod[key] = true
-							modIDs = append(modIDs, sym)
-							capsule.ModifiedSymbols = append(capsule.ModifiedSymbols, devctx.GroundedSymbol{
-								Name: sym.Name, File: h.File, StartLine: sym.Range.Start.Line, EndLine: sym.Range.End.Line, Confidence: string(sym.Confidence),
-							})
-						}
-						matchedAny = true
-					}
-				}
-				if !matchedAny {
-					capsule.UnindexedChanges = append(capsule.UnindexedChanges, fmt.Sprintf("unindexed change in %s:%d-%d", h.File, h.OldStart, oldEnd))
-				}
-			}
-
-			seenExact := make(map[string]bool)
-			seenInferred := make(map[string]bool)
-			seenTests := make(map[string]bool)
-			for i, sym := range modIDs {
-				if i >= 12 {
-					break
-				}
-				if imp, ierr := impact.Analyze(ctx, s.capDeps, runID, sym.FQN); ierr == nil {
-					for _, hit := range imp.Direct {
-						evLine := 0
-						if len(hit.Evidence) > 0 {
-							evLine = hit.Evidence[0].Range.Start.Line
-						}
-						gs := devctx.GroundedSymbol{
-							Name: hit.Name, File: filepath.ToSlash(hit.FilePath), StartLine: evLine, Confidence: string(hit.Confidence),
-						}
-						k := fmt.Sprintf("%s:%s:%d", gs.Name, gs.File, gs.StartLine)
-						if hit.Confidence == model.ConfidenceExact {
-							if !seenExact[k] {
-								seenExact[k] = true
-								capsule.ExactCallers = append(capsule.ExactCallers, gs)
-							}
-						} else if !seenInferred[k] {
-							seenInferred[k] = true
-							capsule.InferredCallers = append(capsule.InferredCallers, gs)
-						}
-					}
-				}
-				if tr, terr := tests.FindTests(ctx, s.capDeps, runID, sym.FQN); terr == nil {
-					for _, t := range tr.Tests {
-						p := filepath.ToSlash(t.FilePath)
-						if p != "" && !seenTests[p] {
-							seenTests[p] = true
-							capsule.RecommendedTests = append(capsule.RecommendedTests, p)
-						}
-					}
-				}
-			}
-			sort.Strings(capsule.RecommendedTests)
-		}
+	var lookups []model.Symbol
+	if repoRoot == "" {
+		c.Caveats = append(c.Caveats, "No repository root is configured, so there is no diff to hand off.")
+	} else {
+		gitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		lookups, err = s.handoffDiff(gitCtx, runID, repoRoot, base, &c, g)
 		cancel()
+		if err != nil {
+			return failFrom(err, "%v", err)
+		}
 	}
+	s.handoffCallersAndTests(ctx, runID, lookups, &c)
+	c.Unresolved = unresolvedSections(&c)
 
-	text := formatHandoffCapsule(&capsule, budget)
-	capsule.EstimatedTokens = (len(text) + 3) / 4
-	items := make([]Item, 0, len(capsule.ModifiedSymbols))
-	for _, ms := range capsule.ModifiedSymbols {
+	text := formatHandoffCapsule(&c, budget)
+	c.EstimatedTokens = (len(text) + 3) / 4
+	items := make([]Item, 0, len(c.ChangedSymbols))
+	for _, cs := range c.ChangedSymbols {
 		items = append(items, Item{
-			Name:       ms.Name,
-			Path:       ms.File,
-			Line:       ms.StartLine,
-			Confidence: ms.Confidence,
-			Why:        "modified in working tree",
+			Name: cs.Name, Path: cs.File, Line: cs.StartLine, Confidence: cs.Confidence,
+			Why: cs.Change + " in the working tree",
 		})
 	}
 	return s.reply(ctx, call, &Response{
-		Summary: text,
-		Items:   items,
-		Notes:   capsule.Caveats,
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Summary:       text,
+		Items:         items,
+		Notes:         c.Caveats,
+		Handoff:       &c,
 	})
 }
 
-func formatHandoffCapsule(c *HandoffCapsule, budgetTokens int) string {
-	maxBytes := budgetTokens * 4
-	var b strings.Builder
-	b.WriteString("# Deterministic Session Handoff\n")
-	if c.Goal != "" {
-		b.WriteString("Goal: " + c.Goal + "\n")
+// handoffDiff diffs the working tree and, when the diff's old side is the
+// revision the index describes, maps its lines onto indexed definitions. It
+// returns the changed definitions whose callers to look up. An error is a
+// failed index read: mislabelling every change as unindexed would be worse
+// than no answer.
+func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string, c *HandoffCapsule, g handoffGit) ([]model.Symbol, error) {
+	head, herr := g.revParse(ctx, root, "HEAD")
+	if herr == nil {
+		c.HeadRef = head
 	}
-	if c.BaseRef != "" {
-		b.WriteString("Base: " + shortSHA(c.BaseRef) + "\n")
-	}
-	for _, cav := range c.Caveats {
-		b.WriteString("Caveat: " + cav + "\n")
-	}
-	b.WriteString("\n## Modified Symbols\n")
-	if len(c.ModifiedSymbols) == 0 && len(c.UnindexedChanges) == 0 {
-		b.WriteString("- No uncommitted diff changes detected.\n")
-	}
-	writtenMod := 0
-	for _, ms := range c.ModifiedSymbols {
-		ln := fmt.Sprintf("- %s (%s:%d-%d, %s)\n", ms.Name, ms.File, ms.StartLine, ms.EndLine, ms.Confidence)
-		if b.Len()+len(ln)+64 > maxBytes && writtenMod >= 5 {
-			rem := len(c.ModifiedSymbols) - writtenMod
-			c.TruncatedCounts["modified_symbols"] = rem
-			fmt.Fprintf(&b, "- (+%d more modified symbols)\n", rem)
-			break
-		}
-		b.WriteString(ln)
-		writtenMod++
-	}
-	writtenUnidx := 0
-	for _, uc := range c.UnindexedChanges {
-		ln := "- " + uc + "\n"
-		if b.Len()+len(ln)+64 > maxBytes && writtenUnidx >= 3 {
-			rem := len(c.UnindexedChanges) - writtenUnidx
-			c.TruncatedCounts["unindexed_changes"] = rem
-			fmt.Fprintf(&b, "- (+%d more unindexed changes)\n", rem)
-			break
-		}
-		b.WriteString(ln)
-		writtenUnidx++
+	if c.BuiltAtSHA != "" && head != "" && c.BuiltAtSHA != head {
+		c.IndexStale = true
+		c.Caveats = append(c.Caveats, fmt.Sprintf("The index was built at %s; HEAD is %s.", shortSHA(c.BuiltAtSHA), shortSHA(head)))
 	}
 
-	appendList := func(title string, lines []string, key string) {
-		if len(lines) == 0 || b.Len() >= maxBytes {
-			if len(lines) > 0 {
-				c.TruncatedCounts[key] = len(lines)
+	// Default to the index's own revision, so the diff's old side is what
+	// the index read.
+	if base == "" {
+		base = c.BuiltAtSHA
+		if base == "" {
+			base = "HEAD"
+		}
+	}
+	baseSHA, berr := g.revParse(ctx, root, base)
+	if berr != nil && base == c.BuiltAtSHA && base != "" {
+		// The built revision is gone (rebased, or a shallow clone). HEAD
+		// still says what changed, but not where in the index.
+		c.Caveats = append(c.Caveats, fmt.Sprintf("The revision the index was built at (%s) is not in this repository: %v. "+
+			"Diffing against HEAD instead.", shortSHA(base), berr))
+		base = "HEAD"
+		baseSHA, berr = g.revParse(ctx, root, base)
+	}
+	c.BaseRef = base
+	if berr != nil {
+		c.Caveats = append(c.Caveats, fmt.Sprintf("git_unavailable: could not resolve %s: %v. Nothing was diffed.", base, berr))
+		return nil, nil
+	}
+
+	if entries, _, err := g.status(ctx, root); err != nil {
+		c.Caveats = append(c.Caveats, fmt.Sprintf("git status failed (%v): untracked files are not listed.", err))
+	} else {
+		for _, e := range entries {
+			if e.Untracked() {
+				c.UnindexedChanges = append(c.UnindexedChanges, "untracked file "+e.Path+" (not in the index)")
 			}
-			return
-		}
-		b.WriteString("\n## " + title + "\n")
-		written := 0
-		for _, ln := range lines {
-			if b.Len()+len(ln)+32 > maxBytes {
-				rem := len(lines) - written
-				c.TruncatedCounts[key] = rem
-				fmt.Fprintf(&b, "- (+%d more)\n", rem)
-				return
-			}
-			b.WriteString("- " + ln + "\n")
-			written++
 		}
 	}
 
-	exactLines := make([]string, 0, len(c.ExactCallers))
-	for _, ec := range c.ExactCallers {
-		exactLines = append(exactLines, fmt.Sprintf("%s (%s:%d)", ec.Name, ec.File, ec.StartLine))
+	diffOut, err := g.diff(ctx, root, baseSHA)
+	if err != nil {
+		c.Caveats = append(c.Caveats, fmt.Sprintf("git_unavailable: git diff against %s failed: %v.", shortSHA(base), err))
+		return nil, nil
 	}
-	appendList("Compiler-Proven (exact) Impacted Callers", exactLines, "exact_callers")
-	appendList("Recommended Verification Tests", c.RecommendedTests, "recommended_tests")
+	files := parseUnifiedDiff(string(diffOut))
+	for _, f := range files {
+		switch {
+		case f.deleted():
+			c.ChangedFiles = append(c.ChangedFiles, "deleted "+f.OldPath)
+		case f.added():
+			c.ChangedFiles = append(c.ChangedFiles, "added "+f.NewPath)
+		case f.renamed():
+			c.ChangedFiles = append(c.ChangedFiles, "renamed "+f.OldPath+" -> "+f.NewPath)
+		default:
+			c.ChangedFiles = append(c.ChangedFiles, "modified "+f.NewPath)
+		}
+	}
 
-	infLines := make([]string, 0, len(c.InferredCallers))
-	for _, ic := range c.InferredCallers {
-		infLines = append(infLines, fmt.Sprintf("%s (%s:%d, %s)", ic.Name, ic.File, ic.StartLine, ic.Confidence))
+	if c.BuiltAtSHA == "" || baseSHA != c.BuiltAtSHA {
+		c.LineMapping = mappingUnaligned
+		what := "an index with no recorded revision"
+		if c.BuiltAtSHA != "" {
+			what = shortSHA(c.BuiltAtSHA)
+		}
+		c.Caveats = append(c.Caveats, fmt.Sprintf("%s: the diff is against %s but the index describes %s, so its "+
+			"line numbers cannot be mapped onto indexed definitions. Changed files are listed; changed definitions "+
+			"and their callers are not. Run graphlume index to align them.", mappingUnaligned, shortSHA(baseSHA), what))
+		return nil, nil
 	}
-	appendList("Inferred Callers (leads to verify)", infLines, "inferred_callers")
-	return b.String()
+	c.LineMapping = mappingAligned
+	return s.mapHunks(ctx, runID, files, c)
 }
 
-var _ = capability.Deps{}
+// mapHunks maps each hunk's OLD side onto the definitions indexed at the old
+// path. A deleted file's definitions are all deleted; a definition whose
+// every line a pure deletion removed is deleted; any other touch modifies.
+func (s *Server) mapHunks(ctx context.Context, runID int64, files []fileDiff, c *HandoffCapsule) ([]model.Symbol, error) {
+	syms, err := s.deps.Registry.Symbols(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("read the index's definitions: %w", err)
+	}
+	indexed, err := s.deps.Registry.Files(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("read the index's files: %w", err)
+	}
+	pathOf := make(map[int64]string, len(indexed))
+	for _, f := range indexed {
+		pathOf[f.ID] = filepath.ToSlash(f.Path)
+	}
+	byFile := map[string][]model.Symbol{}
+	for _, sym := range syms {
+		if !handoffDefinition(sym.Kind) {
+			continue
+		}
+		if p := pathOf[sym.FileID]; p != "" {
+			byFile[p] = append(byFile[p], sym)
+		}
+	}
+	inIndex := map[string]bool{}
+	for _, p := range pathOf {
+		inIndex[p] = true
+	}
+
+	changed := map[int64]string{} // symbol -> change
+	var order []model.Symbol
+	mark := func(sym model.Symbol, change string) {
+		prev, seen := changed[sym.ID]
+		if !seen {
+			order = append(order, sym)
+		}
+		if !seen || (prev == "modified" && change == "deleted") {
+			changed[sym.ID] = change
+		}
+	}
+	for _, f := range files {
+		if f.added() {
+			c.UnindexedChanges = append(c.UnindexedChanges, "new file "+f.NewPath+" (not in the index)")
+			continue
+		}
+		if !inIndex[f.OldPath] {
+			c.UnindexedChanges = append(c.UnindexedChanges, "changes in "+f.OldPath+", which is not in the index "+
+				"(generated, oversized, excluded, or not a parsed language)")
+			continue
+		}
+		fileSyms := byFile[f.OldPath]
+		if f.deleted() {
+			for _, sym := range fileSyms {
+				mark(sym, "deleted")
+			}
+			continue
+		}
+		for _, h := range f.Hunks {
+			lo, hi := h.OldStart, h.OldStart+h.OldCount-1
+			if h.OldCount == 0 {
+				// A pure insertion after line OldStart: it changes the
+				// definition that line is inside, if any.
+				lo, hi = h.OldStart, h.OldStart
+			}
+			matched := false
+			for _, sym := range fileSyms {
+				if sym.Range.Start.Line > hi || lo > sym.Range.End.Line {
+					continue
+				}
+				matched = true
+				change := "modified"
+				if h.OldCount > 0 && h.NewCount == 0 && lo <= sym.Range.Start.Line && sym.Range.End.Line <= hi {
+					change = "deleted"
+				}
+				mark(sym, change)
+			}
+			if !matched {
+				where := fmt.Sprintf("%s:%d-%d", f.NewPath, h.NewStart, h.NewStart+max(0, h.NewCount-1))
+				if h.NewCount == 0 {
+					where = fmt.Sprintf("%s:%d-%d (removed)", f.OldPath, lo, hi)
+				}
+				c.UnindexedChanges = append(c.UnindexedChanges, "change outside any indexed definition at "+where)
+			}
+		}
+	}
+
+	// Deleted first: their callers are the largest risk. Otherwise in diff
+	// order, which is path then line.
+	var deleted, modified []model.Symbol
+	for _, sym := range order {
+		if changed[sym.ID] == "deleted" {
+			deleted = append(deleted, sym)
+		} else {
+			modified = append(modified, sym)
+		}
+	}
+	all := append(append([]model.Symbol(nil), deleted...), modified...)
+	for _, sym := range all {
+		c.ChangedSymbols = append(c.ChangedSymbols, HandoffSymbol{
+			Name: sym.Name, File: pathOf[sym.FileID], StartLine: sym.Range.Start.Line, EndLine: sym.Range.End.Line,
+			Change: changed[sym.ID], Confidence: string(sym.Confidence),
+		})
+	}
+	return all, nil
+}
+
+// handoffDefinition reports a kind whose change is worth naming: not the
+// file, directory or package rows, which every hunk would touch.
+func handoffDefinition(k model.EntityKind) bool {
+	switch k {
+	case model.KindRepository, model.KindModule, model.KindDirectory, model.KindFile, model.KindPackage:
+		return false
+	}
+	return true
+}
+
+// handoffCallersAndTests looks up direct callers and tests of the first
+// handoffMaxLookups changed definitions. A failed lookup is a caveat naming
+// the definition, never a silent gap.
+func (s *Server) handoffCallersAndTests(ctx context.Context, runID int64, changed []model.Symbol, c *HandoffCapsule) {
+	if len(changed) > handoffMaxLookups {
+		c.Caveats = append(c.Caveats, fmt.Sprintf("Callers and tests were looked up for the first %d of %d changed "+
+			"definitions; the rest are unresolved.", handoffMaxLookups, len(changed)))
+		changed = changed[:handoffMaxLookups]
+	}
+	var failures []string
+	seenCaller := map[string]bool{}
+	seenTest := map[string]bool{}
+	for _, sym := range changed {
+		tgt := capability.Target{Query: sym.FQN, SymbolID: sym.ID, Name: sym.Name, FQN: sym.FQN,
+			Kind: string(sym.Kind), Exported: sym.Exported, Confidence: sym.Confidence, Source: sym.Source}
+		imp, err := impact.AnalyzeTarget(ctx, s.capDeps, runID, tgt, impact.Options{MaxDepth: 1})
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("callers of %s: %v", sym.Name, err))
+		} else {
+			for _, hit := range imp.Direct {
+				line := 0
+				if len(hit.Evidence) > 0 {
+					line = hit.Evidence[0].Range.Start.Line
+				}
+				hc := HandoffCaller{Name: hit.Name, File: filepath.ToSlash(hit.FilePath), Line: line,
+					Confidence: string(hit.Confidence), Of: sym.Name}
+				k := hc.Name + "|" + hc.File + "|" + strconv.Itoa(hc.Line) + "|" + hc.Of
+				if seenCaller[k] {
+					continue
+				}
+				seenCaller[k] = true
+				// exact here is the edge's own grade: only a compiler-sourced
+				// edge can carry it (model.Edge.Validate).
+				if hit.Confidence == model.ConfidenceExact {
+					c.ExactCallers = append(c.ExactCallers, hc)
+				} else {
+					c.InferredCallers = append(c.InferredCallers, hc)
+				}
+			}
+		}
+		tr, err := tests.FindTestsForTarget(ctx, s.capDeps, runID, tgt, tests.Options{})
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("tests of %s: %v", sym.Name, err))
+			continue
+		}
+		for _, t := range tr.Tests {
+			p := filepath.ToSlash(t.FilePath)
+			if p != "" && !seenTest[p] {
+				seenTest[p] = true
+				c.RecommendedTests = append(c.RecommendedTests, p)
+			}
+		}
+	}
+	for i, f := range failures {
+		if i == 3 {
+			c.Caveats = append(c.Caveats, fmt.Sprintf("%d more lookups failed.", len(failures)-3))
+			break
+		}
+		c.Caveats = append(c.Caveats, "Lookup failed, so this is unresolved: "+f+".")
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(ctx.Err(), context.Canceled) {
+		c.Caveats = append(c.Caveats, "The request ended before every lookup finished.")
+	}
+}
+
+// unresolvedSections names the sections that are empty because nothing
+// could be looked up: no aligned diff, or no changed definition to ask about.
+func unresolvedSections(c *HandoffCapsule) []string {
+	var out []string
+	if c.LineMapping != mappingAligned {
+		out = append(out, "changed_symbols")
+	}
+	if c.LineMapping != mappingAligned || len(c.ChangedSymbols) > 0 {
+		// With changed definitions, an empty caller or test list is still
+		// only what the index could bind: unresolved, not absent.
+		if len(c.ExactCallers) == 0 {
+			out = append(out, "exact_callers")
+		}
+		if len(c.InferredCallers) == 0 {
+			out = append(out, "inferred_callers")
+		}
+		if len(c.RecommendedTests) == 0 {
+			out = append(out, "recommended_tests")
+		}
+	}
+	return out
+}
+
+// ------------------------------------------------------------------ text
+
+type handoffSection struct {
+	key, title, empty string
+	lines             []string
+}
+
+// formatHandoffCapsule renders the capsule within budgetTokens*4 bytes.
+//
+// Never dropped: the header, the caveats, and every section's heading with
+// its count and either its first lines, its "none" line or its "(+N more)"
+// marker. The space for those is reserved first; list lines fill what is
+// left, in priority order (changed definitions, then exact callers, tests,
+// inferred callers, unindexed changes, changed files). If the never-dropped
+// part alone is over budget, the lists are omitted and a budget_too_small
+// caveat says so: the output is then over budget, and says by how much.
+func formatHandoffCapsule(c *HandoffCapsule, budgetTokens int) string {
+	maxBytes := budgetTokens * 4
+	unresolved := map[string]bool{}
+	for _, k := range c.Unresolved {
+		unresolved[k] = true
+	}
+	none := func(key, otherwise string) string {
+		if unresolved[key] {
+			return "none found (unresolved, not absent)"
+		}
+		return otherwise
+	}
+
+	callerLines := func(cs []HandoffCaller, withConf bool) []string {
+		out := make([]string, 0, len(cs))
+		for _, x := range cs {
+			if withConf {
+				out = append(out, fmt.Sprintf("%s (%s:%d, %s) calls %s", x.Name, x.File, x.Line, x.Confidence, x.Of))
+			} else {
+				out = append(out, fmt.Sprintf("%s (%s:%d) calls %s", x.Name, x.File, x.Line, x.Of))
+			}
+		}
+		return out
+	}
+	symLines := make([]string, 0, len(c.ChangedSymbols))
+	for _, s := range c.ChangedSymbols {
+		symLines = append(symLines, fmt.Sprintf("%s %s (%s:%d-%d, %s)", s.Change, s.Name, s.File, s.StartLine, s.EndLine, s.Confidence))
+	}
+	changedEmpty := "none: no change touches an indexed definition"
+	if c.LineMapping != mappingAligned {
+		changedEmpty = "not mapped (" + c.LineMapping + "; see the caveats)"
+	}
+	noLookup := "none: no changed definition to look up"
+	sections := []handoffSection{
+		{"changed_symbols", "Changed definitions", changedEmpty, symLines},
+		{"exact_callers", "Callers proven by a compiler (exact)", none("exact_callers", noLookup), callerLines(c.ExactCallers, false)},
+		{"recommended_tests", "Tests to run", none("recommended_tests", noLookup), c.RecommendedTests},
+		{"inferred_callers", "Inferred callers (leads to verify)", none("inferred_callers", noLookup), callerLines(c.InferredCallers, true)},
+		{"unindexed_changes", "Changes outside indexed definitions", "none", c.UnindexedChanges},
+		{"changed_files", "Changed files", "none", c.ChangedFiles},
+	}
+
+	header := func(extra []string) string {
+		var b strings.Builder
+		b.WriteString("# Session handoff\n")
+		if c.Goal != "" {
+			b.WriteString("Goal: " + c.Goal + "\n")
+		}
+		if c.BaseRef != "" {
+			fmt.Fprintf(&b, "Base: %s  Line mapping: %s\n", shortSHA(c.BaseRef), c.LineMapping)
+		}
+		for _, cav := range append(append([]string(nil), c.Caveats...), extra...) {
+			b.WriteString("Caveat: " + cav + "\n")
+		}
+		return b.String()
+	}
+	heading := func(sec handoffSection) string {
+		return fmt.Sprintf("\n## %s (%d)\n", sec.title, len(sec.lines))
+	}
+	tail := func(sec handoffSection, n int) string {
+		if len(sec.lines) == 0 {
+			return "- " + sec.empty + "\n"
+		}
+		return fmt.Sprintf("- (+%d more not shown)\n", n)
+	}
+
+	head := header(nil)
+	fixed := len(head)
+	for _, sec := range sections {
+		fixed += len(heading(sec)) + len(tail(sec, len(sec.lines)))
+	}
+	tooSmall := fixed > maxBytes
+	if tooSmall {
+		head = header([]string{fmt.Sprintf("budget_too_small: %d tokens is below the %d the headings and caveats "+
+			"need, so no list entries are shown. Pass a larger budget.", budgetTokens, (fixed+3)/4+1)})
+		fixed += len(head) - len(header(nil))
+	}
+	remaining := maxBytes - fixed
+
+	var b strings.Builder
+	b.WriteString(head)
+	for _, sec := range sections {
+		b.WriteString(heading(sec))
+		shown := 0
+		for _, ln := range sec.lines {
+			line := "- " + ln + "\n"
+			if tooSmall || len(line) > remaining {
+				break
+			}
+			b.WriteString(line)
+			remaining -= len(line)
+			shown++
+		}
+		switch {
+		case len(sec.lines) == 0:
+			b.WriteString(tail(sec, 0))
+		case shown < len(sec.lines):
+			rem := len(sec.lines) - shown
+			c.TruncatedCounts[sec.key] = rem
+			b.WriteString(tail(sec, rem))
+		}
+	}
+	return b.String()
+}

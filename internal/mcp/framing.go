@@ -180,6 +180,11 @@ type Response struct {
 	// Its passed is null when nothing could check the language, which Items
 	// (an empty list either way) cannot say.
 	Precheck *verify.PrecheckResult `json:"precheck,omitempty"`
+
+	// Handoff is handoff's capsule, present only on that tool's response:
+	// the complete lists the text summary renders within its budget, so
+	// --json loses nothing the budget cut.
+	Handoff *HandoffCapsule `json:"handoff,omitempty"`
 }
 
 // Page is the position of a list answer within the full result.

@@ -572,9 +572,13 @@ func toolDescriptions() map[string]string {
 			"(prompt_grounding.enabled in the user config, or GRAPHLUME_PROMPT_GROUNDING=1); " +
 			"when off, the task comes back unmodified with reason disabled.",
 
-		"handoff": "Generate a deterministic, token-budgeted session handoff capsule from git diff " +
-			"and the index: modified symbols aligned to built_at_sha, compiler-proven vs inferred " +
-			"impacted callers, and recommended verification tests.",
+		"handoff": "Generate a deterministic, token-budgeted session handoff capsule from the working " +
+			"tree's git diff and the index: the indexed definitions it changed (deleted ones first), " +
+			"their direct callers split into compiler-proven (exact) and inferred (high, medium, low: " +
+			"leads to verify), the tests to run, changes no indexed definition covers, and every changed " +
+			"file. Lines are mapped onto definitions only when the diff is against the revision the index " +
+			"was built at; otherwise it says line_mapping_unaligned and lists files only. An empty caller " +
+			"or test section is unresolved, not absent. The full lists are in the structured result under handoff.",
 
 		"taint": "Find call paths from an entry point (a handler a route is bound to, or a ServeHTTP " +
 			"method) to a dangerous call (command execution such as exec.Command or subprocess.run; SQL " +

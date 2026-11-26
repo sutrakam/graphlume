@@ -18,9 +18,16 @@ func newHandoffCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "handoff",
 		Short: "Generate a deterministic, token-budgeted session handoff capsule",
-		Long: `Builds a factual handoff capsule from git diff and the GraphLume index:
-modified symbols (aligned to built_at_sha), compiler-proven vs inferred callers,
-and recommended verification tests.
+		Long: `Builds a factual handoff capsule from the working tree's git diff and the
+index: the indexed definitions it changed (deleted ones first), their direct
+callers split into compiler-proven (exact) and inferred, the tests to run,
+changes no indexed definition covers, and every changed file.
+
+Lines are mapped onto definitions only when the diff is against the revision
+the index was built at (the default base). Against any other base the capsule
+says line_mapping_unaligned and lists files only. An empty caller or test
+section is unresolved, not absent. The text fits --budget (bytes/4); --json
+carries the complete lists under "handoff".
 
   graphlume handoff
   graphlume handoff --budget 800 --goal "refactor auth middleware"
@@ -67,8 +74,8 @@ and recommended verification tests.
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&base, "base", "", "Base revision to diff against (defaults to built_at_sha if stale, else HEAD)")
-	cmd.Flags().IntVar(&budget, "budget", 800, "Estimated token budget (bytes/4)")
+	cmd.Flags().StringVar(&base, "base", "", "Base revision to diff against (default: the revision the index was built at, else HEAD)")
+	cmd.Flags().IntVar(&budget, "budget", 800, "Estimated token budget for the text (bytes/4), 100 to 20000")
 	cmd.Flags().StringVar(&goal, "goal", "", "Optional goal description for the handoff header")
 	return cmd
 }

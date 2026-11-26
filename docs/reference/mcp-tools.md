@@ -82,7 +82,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `events` | full | `broker`, `topic` | List the event bus topics the code publishes to or consumes from, each with its producers and consumers. |
 | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
 | `prompt` | full | `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
-| `handoff` | full | `base`, `budget`, `goal` | Generate a deterministic, token-budgeted session handoff capsule from git diff and the index. |
+| `handoff` | full | `base`, `budget`, `goal` | Token-budgeted handoff from the working tree's diff: changed definitions (deleted first), their callers, tests to run, and every changed file. |
 | `taint` | full | `max_call_depth`, `max_states_per_source` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
 | `skeleton` | full | `path` (required) | Adaptive signature-only body pruning to achieve 70-90% token reduction. |
 | `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
@@ -765,13 +765,42 @@ Opt-in automatic prompt grounding against the index.
 
 ### `handoff`
 
-Generate a deterministic session handoff capsule from git diff and the index.
+Generate a deterministic, token-budgeted handoff capsule from the working
+tree's git diff and the index, for the next session or the next agent.
+
+- **Changed definitions:** the indexed definitions the diff touches, deleted
+  ones first (a deleted file's definitions, or a definition a pure deletion
+  removed whole), then modified ones. A rename is mapped on its old path.
+- **Callers** of the first 12 changed definitions, split into compiler-proven
+  (`exact`) and inferred (`high`, `medium`, `low`: leads to verify), and the
+  **tests** to run, in the order the `tests` tool ranks them.
+- **Changes outside indexed definitions:** new and untracked files, files the
+  index does not hold, and lines outside any definition.
+- **Changed files:** every file the diff touches, and how.
+
+Lines are mapped onto definitions only when the diff's base is the revision the
+index was built at, which is the default. If that revision is gone (a rebase, a
+shallow clone) the diff falls back to `HEAD`; against any base other than the
+built revision, the capsule says `line_mapping_unaligned`, lists files only,
+and marks the definition, caller and test sections unresolved. A section that
+found nothing says `none found (unresolved, not absent)` when nothing could be
+looked up; a failed git step or lookup is a caveat, never a silent gap.
+
+The text counts every byte against `budget` (bytes / 4). The header, the
+caveats and each section's heading and count are never dropped; list entries
+fill what is left in priority order, each cut section ends `(+N more not
+shown)`, and a budget too small for the headings says `budget_too_small`. The
+structured result carries the complete capsule under `handoff` (`base_ref`,
+`head_ref`, `built_at_sha`, `index_stale`, `line_mapping`, `caveats`,
+`changed_symbols`, `changed_files`, `unindexed_changes`, `exact_callers`,
+`inferred_callers`, `recommended_tests`, `unresolved`, `truncated_counts`,
+`budget_tokens`, `estimated_tokens`).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `base` | string | no | Base git ref to diff against |
-| `budget` | integer | no | Maximum token budget for handoff capsule |
-| `goal` | string | no | Short description of the session goal |
+| `base` | string | no | Git revision to compare the working tree against. Default: the revision the index was built at; `HEAD` when the index has none |
+| `budget` | integer | no | Estimated token budget for the text, 100 to 20000. Default 800 |
+| `goal` | string | no | Short description of the session goal, shown in the header |
 
 ### `taint`
 
