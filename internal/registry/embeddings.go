@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strings"
 )
 
 // The storage side of opt-in semantic search (migration 0002). The registry
@@ -313,17 +312,10 @@ func (r *Registry) Embeddings(ctx context.Context, runID int64, ids []int64) (ma
 		chunk := ids[start:min(start+page, len(ids))]
 		args := make([]any, 0, len(chunk)+1)
 		args = append(args, runID)
-		marks := make([]string, len(chunk))
-		for i, id := range chunk {
-			marks[i] = "?"
+		for _, id := range chunk {
 			args = append(args, id)
 		}
-		q := `
-			SELECT e.symbol_id, e.text_hash, e.scale, e.vec_int8, e.vec_bin
-			  FROM symbol_embeddings e
-			  JOIN symbols s ON s.id = e.symbol_id
-			 WHERE s.index_run_id = ? AND e.symbol_id IN (` + strings.Join(marks, ",") + `)`
-		rows, err := r.db.QueryContext(ctx, q, args...)
+		rows, err := r.db.QueryContext(ctx, embeddingsByIDsSQL(len(chunk)), args...)
 		if err != nil {
 			return nil, fmt.Errorf("registry: read embeddings: %w", err)
 		}
@@ -366,18 +358,10 @@ func (r *Registry) SymbolsByIDs(ctx context.Context, runID int64, ids []int64) (
 		chunk := ids[start:min(start+page, len(ids))]
 		args := make([]any, 0, len(chunk)+1)
 		args = append(args, runID)
-		marks := make([]string, len(chunk))
-		for i, id := range chunk {
-			marks[i] = "?"
+		for _, id := range chunk {
 			args = append(args, id)
 		}
-		q := `
-			SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line,
-			       s.confidence, s.source, s.exported
-			  FROM symbols s
-			  JOIN files f ON f.id = s.file_id
-			 WHERE s.index_run_id = ? AND s.id IN (` + strings.Join(marks, ",") + `)`
-		rows, err := r.db.QueryContext(ctx, q, args...)
+		rows, err := r.db.QueryContext(ctx, symbolsByIDsSQL(len(chunk)), args...)
 		if err != nil {
 			return nil, fmt.Errorf("registry: symbols by id: %w", err)
 		}
@@ -397,4 +381,30 @@ func (r *Registry) SymbolsByIDs(ctx context.Context, runID int64, ids []int64) (
 		_ = rows.Close()
 	}
 	return out, nil
+}
+
+// embeddingsByIDsSQL reads the vectors of n given symbols of one run (the
+// run id, then the n ids).
+//
+// The run filter is written `+s.index_run_id` so it cannot use an index:
+// with statistics, SQLite otherwise chose an index on it (idx_symbols_name or _fqn) and walked
+// every symbol of the run instead of probing the n ids by primary key (81 ms
+// against 0.24 ms on a 253k-symbol index).
+func embeddingsByIDsSQL(n int) string {
+	return `
+			SELECT e.symbol_id, e.text_hash, e.scale, e.vec_int8, e.vec_bin
+			  FROM symbol_embeddings e
+			  JOIN symbols s ON s.id = e.symbol_id
+			 WHERE +s.index_run_id = ? AND e.symbol_id IN (` + placeholders(n) + `)`
+}
+
+// symbolsByIDsSQL reads n given symbols of one run with their paths (the run
+// id, then the n ids). See embeddingsByIDsSQL for the unindexable run filter.
+func symbolsByIDsSQL(n int) string {
+	return `
+			SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line,
+			       s.confidence, s.source, s.exported
+			  FROM symbols s
+			  JOIN files f ON f.id = s.file_id
+			 WHERE +s.index_run_id = ? AND s.id IN (` + placeholders(n) + `)`
 }
