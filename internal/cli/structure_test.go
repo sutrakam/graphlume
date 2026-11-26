@@ -923,8 +923,14 @@ func TestEveryAgentToolHasACommand(t *testing.T) {
 		"vulns":    "vulns",
 		"sbom":     "sbom",
 		"tour":     "tour",
-		"lessons":  "lesson",
-		"events":   "events",
+		"lessons":        "lesson",
+		"events":         "events",
+		"prompt":         "prompt",
+		"handoff":        "handoff",
+		"taint_check":    "policy",
+		"skeleton":       "outline",
+		"verify_symbols": "verify",
+		"scope":          "scope",
 	}
 	root := NewRoot()
 	commands := map[string]bool{}

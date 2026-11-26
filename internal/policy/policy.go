@@ -54,6 +54,7 @@ const (
 	RuleNoNewCycles    = "no_new_cycles"
 	RuleArchitecture   = "architecture"
 	RuleContracts      = "contracts"
+	RuleMaxOutDegree   = "max_out_degree"
 )
 
 // Cycle levels for no_new_cycles.
@@ -82,6 +83,16 @@ type Policy struct {
 	NoNewCycles    *NoNewCycles    `yaml:"no_new_cycles" json:"no_new_cycles,omitempty"`
 	Architecture   *ArchRule       `yaml:"architecture" json:"architecture,omitempty"`
 	Contracts      *Contracts      `yaml:"contracts" json:"contracts,omitempty"`
+	MaxOutDegree   *MaxOutDegree   `yaml:"max_out_degree" json:"max_out_degree,omitempty"`
+}
+
+// MaxOutDegree fails or warns when any symbol in Scope has more distinct
+// outgoing dependencies than Limit.
+type MaxOutDegree struct {
+	Scope         string   `yaml:"scope" json:"scope,omitempty"`
+	Limit         int      `yaml:"limit" json:"limit"`
+	MinConfidence string   `yaml:"min_confidence" json:"min_confidence,omitempty"`
+	Severity      Severity `yaml:"severity" json:"severity,omitempty"`
 }
 
 // MaxBlastRadius fails when a diff's impacted set exceeds a bound.
@@ -117,7 +128,7 @@ type Contracts struct {
 
 // Empty reports whether no rule is configured.
 func (p Policy) Empty() bool {
-	return p.MaxBlastRadius == nil && p.NoNewCycles == nil && p.Architecture == nil && p.Contracts == nil
+	return p.MaxBlastRadius == nil && p.NoNewCycles == nil && p.Architecture == nil && p.Contracts == nil && p.MaxOutDegree == nil
 }
 
 // Configured lists the configured rule types in catalogue order.
@@ -213,6 +224,18 @@ func (p Policy) Validate() error {
 			if !known[k] {
 				problems = append(problems, fmt.Sprintf("policy.contracts.fail_on[%d] %q: want one of %s", i, k, strings.Join(ContractKinds, ", ")))
 			}
+		}
+	}
+
+	if r := p.MaxOutDegree; r != nil {
+		sev(RuleMaxOutDegree, r.Severity)
+		if r.Limit <= 0 {
+			problems = append(problems, fmt.Sprintf("policy.max_out_degree.limit %d: must be > 0", r.Limit))
+		}
+		switch r.MinConfidence {
+		case "", "exact", "high", "medium", "low":
+		default:
+			problems = append(problems, fmt.Sprintf("policy.max_out_degree.min_confidence %q: want exact, high, medium or low", r.MinConfidence))
 		}
 	}
 

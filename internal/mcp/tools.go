@@ -567,6 +567,27 @@ func toolDescriptions() map[string]string {
 			"estimates (bytes / 4), and nothing here compares against working without GraphLume. " +
 			"Counts cover the current session only and leave out this call.",
 
+		"prompt": "Opt-in automatic prompt grounding: enrich a short or ambiguous task prompt with " +
+			"exact candidate symbols, verification tests, and uncommitted diff scope from the index " +
+			"under strict timeout and token bounds. Respects user disable toggles.",
+
+		"handoff": "Generate a deterministic, token-budgeted session handoff capsule from git diff " +
+			"and the index: modified symbols aligned to built_at_sha, compiler-proven vs inferred " +
+			"impacted callers, and recommended verification tests.",
+
+		"taint_check": "Run bounded inter-procedural security taint analysis (SQL injection, command " +
+			"injection, PII logging) over the symbol call graph, reporting confidence tiers and explicit " +
+			"blindspots where depth or state caps were reached.",
+
+		"skeleton": "Adaptive signature-only body pruning: strip implementation bodies from files to " +
+			"achieve 70-90% token reduction while preserving types, signatures, and docstrings.",
+
+		"verify_symbols": "Perform pre-write compiler and LSP diagnostics verification on in-memory shadow overlays " +
+			"without modifying files on disk, falling back gracefully to static AST validation if the language server times out or fails.",
+
+		"scope": "Pre-coding scoping brief: combines entity extraction, risk tier, implicit conventions, " +
+			"negative context denylist, and recommended verification tests.",
+
 		"callees": "List what a symbol calls: the definitions inside this repository that its body " +
 			"invokes, each with the file and line of the call and how the binding was established " +
 			"(exact, high, medium or low). Use it to read a function's dependencies without opening " +

@@ -39,7 +39,8 @@ const (
 	maxAuditTools      = 256
 	maxAuditTransports = 32
 	// Ten years of days. A log covering more is summarised with --since.
-	maxAuditDays = 3660
+	maxAuditDays     = 3660
+	maxAuditSessions = 128
 
 	// auditOtherKey collects the keys past a dimension's bound.
 	auditOtherKey = "(other)"
@@ -64,6 +65,10 @@ type AuditSummaryOptions struct {
 	// Slowest is how many of the slowest calls to list. Zero means
 	// DefaultSlowestCalls; it is capped at MaxSlowestCalls.
 	Slowest int
+	// Session filters events to a single session ID when non-empty.
+	Session string
+	// TokenSpikeThreshold flags calls whose estimated tokens >= threshold (default 8000).
+	TokenSpikeThreshold int64
 }
 
 // AuditSummary is an audit log reduced to totals.
@@ -103,6 +108,12 @@ type AuditSummary struct {
 
 	TokenBasis    Basis  `json:"token_basis"`
 	TokenEstimate string `json:"token_estimate"`
+
+	SessionCount       int64    `json:"session_count,omitempty"`
+	LoopCount          int64    `json:"loop_count,omitempty"`
+	FailureStreakCount int64    `json:"failure_streak_count,omitempty"`
+	TokenSpikeCount    int64    `json:"token_spike_count,omitempty"`
+	Recommendations    []string `json:"recommendations,omitempty"`
 }
 
 // AuditGroup is the calls sharing one tool, one transport or one day.
@@ -112,10 +123,17 @@ type AuditGroup struct {
 	ToolErrors            int64   `json:"tool_errors"`
 	ProtocolErrors        int64   `json:"protocol_errors"`
 	FailureRate           float64 `json:"failure_rate"`
+	EmptyCount            int64   `json:"empty_count,omitempty"`
+	EmptyRate             float64 `json:"empty_rate,omitempty"`
 	ResultBytes           int64   `json:"result_bytes"`
 	EstimatedResultTokens int64   `json:"estimated_result_tokens"`
+	SharePct              float64 `json:"share_pct,omitempty"`
+	AvgTokensPerCall      int64   `json:"avg_tokens_per_call,omitempty"`
 	DurationMS            int64   `json:"duration_ms"`
 	SlowestMS             int64   `json:"slowest_ms"`
+	P50MS                 int64   `json:"p50_ms,omitempty"`
+	P95MS                 int64   `json:"p95_ms,omitempty"`
+	P99MS                 int64   `json:"p99_ms,omitempty"`
 	CitedFiles            int64   `json:"cited_files,omitempty"`
 	CitedFileBytes        int64   `json:"cited_file_bytes,omitempty"`
 }
@@ -130,14 +148,21 @@ type AuditCall struct {
 	ResultBytes int64  `json:"result_bytes"`
 }
 
+var latencyBucketBounds = [11]int64{5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, -1}
+
 // auditGroups aggregates one dimension under a bound on its distinct keys.
 type auditGroups struct {
-	max   int
-	byKey map[string]*AuditGroup
+	max     int
+	byKey   map[string]*AuditGroup
+	buckets map[string]*[11]int64
 }
 
 func newAuditGroups(limit int) *auditGroups {
-	return &auditGroups{max: limit, byKey: make(map[string]*AuditGroup)}
+	return &auditGroups{
+		max:     limit,
+		byKey:   make(map[string]*AuditGroup),
+		buckets: make(map[string]*[11]int64),
+	}
 }
 
 func (g *auditGroups) add(key string, ev *AuditEvent, tokens int64) {
@@ -152,9 +177,13 @@ func (g *auditGroups) add(key string, ev *AuditEvent, tokens int64) {
 		if row == nil {
 			row = &AuditGroup{Name: key}
 			g.byKey[key] = row
+			g.buckets[key] = &[11]int64{}
 		}
 	}
 	row.Calls++
+	if ev.Empty {
+		row.EmptyCount++
+	}
 	switch ev.Outcome {
 	case outcomeToolError:
 		row.ToolErrors++
@@ -167,14 +196,64 @@ func (g *auditGroups) add(key string, ev *AuditEvent, tokens int64) {
 	row.SlowestMS = max(row.SlowestMS, ev.DurationMS)
 	row.CitedFiles += ev.CitedFiles
 	row.CitedFileBytes += ev.CitedFileBytes
+
+	b := g.buckets[key]
+	placed := false
+	for i, bound := range latencyBucketBounds {
+		if bound < 0 || ev.DurationMS <= bound {
+			b[i]++
+			placed = true
+			break
+		}
+	}
+	if !placed {
+		b[10]++
+	}
 }
 
-// rows returns the groups ordered by less, with failure rates filled in.
+func percentileFromBuckets(b *[11]int64, total int64, q float64) int64 {
+	if total <= 0 || b == nil {
+		return 0
+	}
+	target := int64(float64(total)*q + 0.999999)
+	if target < 1 {
+		target = 1
+	}
+	var acc int64
+	for i, count := range b {
+		acc += count
+		if acc >= target {
+			if latencyBucketBounds[i] > 0 {
+				return latencyBucketBounds[i]
+			}
+			return 5000
+		}
+	}
+	return 5000
+}
+
+// rows returns the groups ordered by less, with failure rates, shares, and
+// latency percentiles filled in.
 func (g *auditGroups) rows(less func(a, b AuditGroup) bool) []AuditGroup {
-	out := make([]AuditGroup, 0, len(g.byKey))
+	var totalTokens int64
 	for _, row := range g.byKey {
+		totalTokens += row.EstimatedResultTokens
+	}
+	out := make([]AuditGroup, 0, len(g.byKey))
+	for k, row := range g.byKey {
 		r := *row
 		r.FailureRate = rate(r.ToolErrors+r.ProtocolErrors, r.Calls)
+		r.EmptyRate = rate(r.EmptyCount, r.Calls)
+		if r.Calls > 0 {
+			r.AvgTokensPerCall = r.EstimatedResultTokens / r.Calls
+		}
+		if totalTokens > 0 {
+			r.SharePct = float64(r.EstimatedResultTokens) * 100.0 / float64(totalTokens)
+		}
+		b := g.buckets[k]
+		r.P50MS = percentileFromBuckets(b, r.Calls, 0.50)
+		r.P95MS = percentileFromBuckets(b, r.Calls, 0.95)
+		r.P99MS = percentileFromBuckets(b, r.Calls, 0.99)
 		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool { return less(out[i], out[j]) })
@@ -238,16 +317,23 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 		keep = DefaultSlowestCalls
 	}
 	keep = min(keep, MaxSlowestCalls)
+	spikeThresh := opts.TokenSpikeThreshold
+	if spikeThresh <= 0 {
+		spikeThresh = 8000
+	}
 
 	sum := AuditSummary{TokenBasis: BasisTokenCount, TokenEstimate: EstimateMethod}
 	tools := newAuditGroups(maxAuditTools)
 	transports := newAuditGroups(maxAuditTransports)
 	days := newAuditGroups(maxAuditDays)
+	sessions := make(map[string]bool)
+	loopWindow := make(map[string][]time.Time)
 	var (
-		first, last time.Time
-		slowest     []AuditCall
-		citedFiles  int64
-		citedBytes  int64
+		first, last       time.Time
+		slowest           []AuditCall
+		citedFiles        int64
+		citedBytes        int64
+		consecBad         int64
 	)
 
 	br := bufio.NewReaderSize(r, 64<<10)
@@ -275,8 +361,44 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 			sum.OutsideRange++
 			continue
 		}
+		if opts.Session != "" && ev.Session != opts.Session {
+			sum.OutsideRange++
+			continue
+		}
+		if ev.Session != "" && len(sessions) < maxAuditSessions {
+			sessions[ev.Session] = true
+		}
 
 		tokens := EstimateTokens(ev.ResultBytes)
+		if tokens >= spikeThresh {
+			sum.TokenSpikeCount++
+		}
+		if ev.Outcome != outcomeOK || ev.Empty {
+			consecBad++
+			if consecBad == 3 {
+				sum.FailureStreakCount++
+			}
+		} else {
+			consecBad = 0
+		}
+		if ev.ArgHash != "" {
+			lk := ev.Tool + ":" + ev.ArgHash
+			if len(loopWindow) < 256 || loopWindow[lk] != nil {
+				cutoff := when.Add(-5 * time.Minute)
+				prev := loopWindow[lk]
+				kept := prev[:0]
+				for _, pt := range prev {
+					if !pt.Before(cutoff) {
+						kept = append(kept, pt)
+					}
+				}
+				kept = append(kept, when)
+				loopWindow[lk] = kept
+				if len(kept) == 3 {
+					sum.LoopCount++
+				}
+			}
+		}
 		sum.Calls++
 		if ev.Outcome != outcomeOK {
 			sum.Failures++
@@ -308,10 +430,22 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 	}
 
 	sum.FailureRate = rate(sum.Failures, sum.Calls)
+	sum.SessionCount = int64(len(sessions))
+	sum.Tools = tools.rows(byCallsThenName)
+	for _, tg := range sum.Tools {
+		if tg.Name == "search" && tg.SharePct > 35 && tg.EmptyRate > 0.30 {
+			sum.Recommendations = append(sum.Recommendations, "Use 'symbol' or 'context' before 'search' to cut discovery tokens.")
+		}
+		if tg.Name == "explore" && tg.Calls > 0 && tg.ResultBytes/tg.Calls > 12*1024 {
+			sum.Recommendations = append(sum.Recommendations, "Prefer 'outline' for structural overview before reading full 'explore' excerpts.")
+		}
+	}
+	if sum.LoopCount > 0 {
+		sum.Recommendations = append(sum.Recommendations, fmt.Sprintf("Detected %d repeated-call loop(s); inspect agent retry behavior.", sum.LoopCount))
+	}
 	if !first.IsZero() {
 		sum.First, sum.Last = first.Format(time.RFC3339), last.Format(time.RFC3339)
 	}
-	sum.Tools = tools.rows(byCallsThenName)
 	sum.Transports = transports.rows(byCallsThenName)
 	sum.Days = days.rows(byName)
 	sum.Slowest = slowest

@@ -278,6 +278,12 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		return nil, err
 	}
 	s.registerTaskContext(allowed)
+	s.registerPrompt(allowed)
+	s.registerHandoff(allowed)
+	s.registerTaintCheck(allowed)
+	s.registerSkeleton(allowed)
+	s.registerVerifySymbols(allowed)
+	s.registerTaskScope(allowed)
 	s.registerCapabilities(allowed)
 	s.registerStructure(allowed)
 	s.registerFolders(allowed)
@@ -389,6 +395,12 @@ func fullOnlyTools() []string {
 		// not add its own definition to every session that never asks. See
 		// registerSessionStats.
 		"stats",
+		"prompt",
+		"handoff",
+		"taint_check",
+		"skeleton",
+		"verify_symbols",
+		"scope",
 	}
 }
 

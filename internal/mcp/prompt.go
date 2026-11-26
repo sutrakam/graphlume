@@ -1,0 +1,143 @@
+package mcp
+
+import (
+	"context"
+	"os/exec"
+	"strings"
+	"time"
+
+	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type promptArgs struct {
+	Task        string `json:"task" jsonschema:"Raw user prompt or task description to ground against the code index."`
+	Mode        string `json:"mode,omitempty" jsonschema:"Grounding mode: 'off', 'auto', or 'always'. Defaults to user configuration."`
+	MaxTokens   int    `json:"max_tokens,omitempty" jsonschema:"Estimated token budget (bytes/4) for grounded context. Default 1200."`
+	IncludeDiff *bool  `json:"include_diff,omitempty" jsonschema:"Include uncommitted git diff file names when grounding. Default true."`
+	ScopeDir    string `json:"scope_dir,omitempty" jsonschema:"Optional directory prefix to scope candidate symbols and tests."`
+}
+
+func (s *Server) registerPrompt(allowed map[string]bool) {
+	if s.deps.Graph == nil {
+		return
+	}
+	addTool(s, allowed, &sdk.Tool{
+		Name:        "prompt",
+		Description: toolDescriptions()["prompt"],
+	}, s.runPromptGrounding)
+}
+
+func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolRequest, args promptArgs) (*sdk.CallToolResult, *Response, error) {
+	if strings.TrimSpace(args.Task) == "" {
+		return failWith("invalid_argument",
+			"Pass a non-empty task string to ground.",
+			"task must not be empty")
+	}
+
+	pg := s.deps.Config.PromptGrounding
+	mode := devctx.PromptMode(pg.Mode)
+	if args.Mode != "" {
+		mode = devctx.PromptMode(strings.ToLower(strings.TrimSpace(args.Mode)))
+		switch mode {
+		case devctx.PromptModeOff, devctx.PromptModeAuto, devctx.PromptModeAlways:
+		default:
+			return failWith("invalid_argument", "Pass mode as 'off', 'auto', or 'always'.", "invalid mode %q", args.Mode)
+		}
+	}
+
+	maxTokens := pg.MaxTokens
+	if args.MaxTokens > 0 {
+		maxTokens = args.MaxTokens
+	}
+	if maxTokens <= 0 {
+		maxTokens = 1200
+	}
+	timeout := time.Duration(pg.TimeoutMS) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 200 * time.Millisecond
+	}
+	includeDiff := pg.IncludeDiff
+	if args.IncludeDiff != nil {
+		includeDiff = *args.IncludeDiff
+	}
+
+	runID, _, err := s.currentRun(ctx)
+	if err != nil {
+		return s.reply(ctx, call, &Response{Summary: "Prompt grounding skipped: index unavailable."})
+	}
+
+	var headSHA, builtAtSHA, dirtyFP string
+	var diffFiles []string
+	if run, rerr := s.deps.Registry.CurrentRun(ctx); rerr == nil && run != nil {
+		builtAtSHA = run.GitRevision
+	}
+	if s.deps.Config.RepoRoot != "" {
+		gitCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+		if out, gerr := exec.CommandContext(gitCtx, "git", "-C", s.deps.Config.RepoRoot, "rev-parse", "HEAD").Output(); gerr == nil {
+			headSHA = strings.TrimSpace(string(out))
+		}
+		if includeDiff {
+			if out, gerr := exec.CommandContext(gitCtx, "git", "-C", s.deps.Config.RepoRoot, "status", "--porcelain=v1").Output(); gerr == nil {
+				dirtyFP = string(out)
+				for _, line := range strings.Split(strings.TrimSpace(dirtyFP), "\n") {
+					if len(line) > 3 {
+						diffFiles = append(diffFiles, strings.TrimSpace(line[3:]))
+					}
+				}
+			}
+		}
+		cancel()
+	}
+
+	spec, err := devctx.GroundPrompt(ctx, s.assembler, s.deps.Registry, s.deps.Graph, runID, devctx.PromptOptions{
+		RawPrompt:        args.Task,
+		Enabled:          pg.Enabled,
+		Mode:             mode,
+		MaxTokens:        maxTokens,
+		Timeout:          timeout,
+		IncludeDiff:      includeDiff,
+		ScopeDir:         args.ScopeDir,
+		RepoRoot:         s.deps.Config.RepoRoot,
+		HeadSHA:          headSHA,
+		BuiltAtSHA:       builtAtSHA,
+		DirtyFingerprint: dirtyFP,
+		DiffFiles:        diffFiles,
+	})
+	if err != nil {
+		return failFrom(err, "prompt grounding failed: %v", err)
+	}
+
+	items := make([]Item, 0, len(spec.Symbols))
+	for _, sym := range spec.Symbols {
+		items = append(items, Item{
+			Name:       sym.Name,
+			Path:       sym.File,
+			Line:       sym.StartLine,
+			Confidence: sym.Confidence,
+			Why:        "grounded candidate",
+		})
+	}
+	summary := spec.GroundedPrompt
+	if !spec.Grounded {
+		summary = fmtPromptNotGrounded(spec)
+	}
+	return s.reply(ctx, call, &Response{
+		Summary: summary,
+		Items:   items,
+		Notes:   promptNotes(spec),
+	})
+}
+
+func fmtPromptNotGrounded(spec devctx.PromptSpec) string {
+	return "Prompt returned unmodified (" + spec.Reason + ")."
+}
+
+func promptNotes(spec devctx.PromptSpec) []string {
+	var notes []string
+	if spec.StaleWarning != "" {
+		notes = append(notes, spec.StaleWarning)
+	}
+	return notes
+}

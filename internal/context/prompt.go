@@ -1,0 +1,417 @@
+package context
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+
+	"golang.org/x/sync/singleflight"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+)
+
+// PromptMode selects when automatic prompt grounding runs.
+type PromptMode string
+
+const (
+	PromptModeOff    PromptMode = "off"
+	PromptModeAuto   PromptMode = "auto"
+	PromptModeAlways PromptMode = "always"
+)
+
+// PromptOptions configures one GroundPrompt call.
+type PromptOptions struct {
+	RawPrompt        string
+	Enabled          bool
+	Mode             PromptMode
+	MaxTokens        int
+	Timeout          time.Duration
+	IncludeDiff      bool
+	HookFormat       bool
+	ScopeDir         string
+	RepoRoot         string
+	HeadSHA          string
+	BuiltAtSHA       string
+	DirtyFingerprint string
+	DiffFiles        []string
+	// FastColdStart uses targeted SQL/FTS queries (FindSymbolsByName + SearchFiles)
+	// instead of loading the full repository catalogue, keeping cold CLI hooks < 50ms.
+	FastColdStart    bool
+	PolicyGuardrails []string
+}
+
+// fastPromptSource is an optional fast lookup interface satisfied by *registry.Registry.
+type fastPromptSource interface {
+	FindSymbolsByName(ctx context.Context, runID int64, name, kind string, limit int) ([]registry.SymbolHit, error)
+}
+
+// GroundedSymbol is a resolved code entity attached to a grounded prompt.
+type GroundedSymbol struct {
+	Name       string `json:"name"`
+	File       string `json:"file"`
+	StartLine  int    `json:"start_line"`
+	EndLine    int    `json:"end_line,omitempty"`
+	Confidence string `json:"confidence"`
+}
+
+// PromptSpec is the output of GroundPrompt.
+type PromptSpec struct {
+	Grounded        bool             `json:"grounded"`
+	Reason          string           `json:"reason"`
+	RawPrompt       string           `json:"raw_prompt"`
+	GroundedPrompt  string           `json:"grounded_prompt,omitempty"`
+	IndexStale      bool             `json:"index_stale"`
+	StaleWarning    string           `json:"stale_warning,omitempty"`
+	Symbols          []GroundedSymbol `json:"symbols,omitempty"`
+	Tests            []string         `json:"tests,omitempty"`
+	DiffFiles        []string         `json:"diff_files,omitempty"`
+	PolicyGuardrails []string         `json:"policy_guardrails,omitempty"`
+	EstimatedTokens  int              `json:"estimated_tokens"`
+}
+
+// HookPayload returns a JSON payload suitable for IDE UserPromptSubmit hooks.
+// When Grounded is false it returns an empty object so the hook is a no-op.
+func (p PromptSpec) HookPayload() ([]byte, error) {
+	if !p.Grounded || p.GroundedPrompt == "" {
+		return []byte(`{}`), nil
+	}
+	payload := struct {
+		HookSpecificOutput struct {
+			HookEventName     string `json:"hookEventName"`
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}{}
+	payload.HookSpecificOutput.HookEventName = "UserPromptSubmit"
+	payload.HookSpecificOutput.AdditionalContext = p.GroundedPrompt
+	return json.Marshal(payload)
+}
+
+var (
+	promptFlight singleflight.Group
+	fileLineRe   = regexp.MustCompile(`[A-Za-z0-9_./-]+\.[A-Za-z0-9]+:\d+`)
+	mcpMentionRe = regexp.MustCompile(`\b(?:graphlume|mcp__graphlume|context|impact|symbol|callers)\b`)
+)
+
+// alreadySpecific reports whether a raw prompt already names >=2 explicit
+// file:line targets or explicitly references GraphLume tools.
+func alreadySpecific(raw string) bool {
+	if len(fileLineRe.FindAllString(raw, 3)) >= 2 {
+		return true
+	}
+	return mcpMentionRe.MatchString(strings.ToLower(raw)) && len(fileLineRe.FindAllString(raw, 2)) >= 1
+}
+
+// sanitizePromptText strips ASCII control characters (except newline/tab) from
+// untrusted repository paths or symbol names to block prompt injection.
+func sanitizePromptText(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == '\n' || r == '\t' {
+			b.WriteRune(' ')
+			continue
+		}
+		if r < 0x20 || r == 0x7f || !unicode.IsPrint(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// GroundPrompt deterministically enriches a raw prompt using the GraphLume
+// index while obeying opt-in toggles, token budgets, and strict timeouts.
+func GroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph, runID int64, opts PromptOptions) (PromptSpec, error) {
+	spec := PromptSpec{
+		RawPrompt:        opts.RawPrompt,
+		PolicyGuardrails: opts.PolicyGuardrails,
+	}
+	if strings.TrimSpace(opts.RawPrompt) == "" {
+		spec.Reason = "empty_prompt"
+		return spec, nil
+	}
+	if !opts.Enabled || opts.Mode == PromptModeOff {
+		spec.Reason = "disabled"
+		return spec, nil
+	}
+	if opts.Mode == "" {
+		opts.Mode = PromptModeAuto
+	}
+	if opts.Mode == PromptModeAuto && alreadySpecific(opts.RawPrompt) {
+		spec.Reason = "already_specific"
+		return spec, nil
+	}
+	if reg == nil {
+		spec.Reason = "index_unavailable"
+		return spec, nil
+	}
+	if opts.MaxTokens <= 0 {
+		opts.MaxTokens = 1200
+	}
+	if opts.Timeout <= 0 {
+		opts.Timeout = 200 * time.Millisecond
+	}
+
+	key := promptFlightKey(opts)
+	v, err, _ := promptFlight.Do(key, func() (any, error) {
+		runCtx, cancel := context.WithTimeout(ctx, opts.Timeout)
+		defer cancel()
+		return runGroundPrompt(runCtx, asm, reg, g, runID, opts)
+	})
+	if err != nil {
+		return spec, err
+	}
+	return v.(PromptSpec), nil
+}
+
+func promptFlightKey(opts PromptOptions) string {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%s|%d|%v|%s|%s|%s|%s",
+		opts.Mode, opts.MaxTokens, opts.IncludeDiff,
+		opts.HeadSHA, opts.DirtyFingerprint, opts.ScopeDir, opts.RawPrompt)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph, runID int64, opts PromptOptions) (PromptSpec, error) {
+	spec := PromptSpec{
+		RawPrompt:        opts.RawPrompt,
+		PolicyGuardrails: opts.PolicyGuardrails,
+	}
+	if opts.HeadSHA != "" && opts.BuiltAtSHA != "" && opts.HeadSHA != opts.BuiltAtSHA {
+		spec.IndexStale = true
+		shortHead := opts.HeadSHA
+		if len(shortHead) > 7 {
+			shortHead = shortHead[:7]
+		}
+		shortBuilt := opts.BuiltAtSHA
+		if len(shortBuilt) > 7 {
+			shortBuilt = shortBuilt[:7]
+		}
+		spec.StaleWarning = fmt.Sprintf("[Index stale: built at %s, HEAD is %s]", shortBuilt, shortHead)
+	}
+
+	scope := filepath.ToSlash(strings.TrimSpace(opts.ScopeDir))
+
+	if fast, ok := reg.(fastPromptSource); ok && opts.FastColdStart {
+		intent := ParseTask(opts.RawPrompt)
+		seenSym := make(map[string]bool)
+		for _, id := range intent.Identifiers {
+			if len(spec.Symbols) >= 5 {
+				break
+			}
+			hits, herr := fast.FindSymbolsByName(ctx, runID, id, "", 5)
+			if herr != nil {
+				continue
+			}
+			for _, hit := range hits {
+				cleanPath := sanitizePromptText(filepath.ToSlash(hit.FilePath))
+				if cleanPath == "" || (scope != "" && !strings.HasPrefix(cleanPath, scope)) {
+					continue
+				}
+				if opts.RepoRoot != "" {
+					if _, statErr := os.Stat(filepath.Join(opts.RepoRoot, filepath.FromSlash(cleanPath))); statErr != nil {
+						continue
+					}
+				}
+				key := fmt.Sprintf("%s:%s:%d", hit.Name, cleanPath, hit.StartLine)
+				if seenSym[key] {
+					continue
+				}
+				seenSym[key] = true
+				spec.Symbols = append(spec.Symbols, GroundedSymbol{
+					Name:       sanitizePromptText(hit.Name),
+					File:       cleanPath,
+					StartLine:  hit.StartLine,
+					EndLine:    hit.EndLine,
+					Confidence: hit.Confidence,
+				})
+				if len(spec.Symbols) >= 5 {
+					break
+				}
+			}
+		}
+
+		var qParts []string
+		for _, t := range intent.Terms {
+			if len(qParts) >= 4 {
+				break
+			}
+			qParts = append(qParts, t.Text)
+		}
+		if len(qParts) > 0 {
+			if matches, serr := reg.SearchFiles(ctx, strings.Join(qParts, " "), 8); serr == nil {
+				for _, m := range matches {
+					cleanPath := sanitizePromptText(filepath.ToSlash(m.Path))
+					if cleanPath == "" || (scope != "" && !strings.HasPrefix(cleanPath, scope)) {
+						continue
+					}
+					if strings.Contains(strings.ToLower(cleanPath), "test") {
+						if len(spec.Tests) < 5 {
+							spec.Tests = append(spec.Tests, cleanPath)
+						}
+						continue
+					}
+					if len(spec.Symbols) < 5 {
+						key := fmt.Sprintf("%s:%s:%d", filepath.Base(cleanPath), cleanPath, 1)
+						if !seenSym[key] {
+							seenSym[key] = true
+							spec.Symbols = append(spec.Symbols, GroundedSymbol{
+								Name:       filepath.Base(cleanPath),
+								File:       cleanPath,
+								StartLine:  1,
+								Confidence: "low",
+							})
+						}
+					}
+				}
+			}
+		}
+		if ctx.Err() != nil && len(spec.Symbols) == 0 && len(spec.Tests) == 0 {
+			spec.Reason = "timeout_fallback"
+			return spec, nil
+		}
+	} else {
+		if asm == nil {
+			asm = NewAssembler()
+		}
+
+		pack, err := asm.Assemble(ctx, reg, g, runID, Request{
+			Task: opts.RawPrompt,
+			Budget: Budget{
+				MaxTokensEstimate: opts.MaxTokens,
+				MaxFiles:          10,
+			},
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				spec.Reason = "timeout_fallback"
+				return spec, nil
+			}
+			spec.Reason = "index_unavailable"
+			return spec, nil
+		}
+
+		for _, it := range pack.Items {
+			cleanPath := sanitizePromptText(filepath.ToSlash(it.Path))
+			if cleanPath == "" {
+				continue
+			}
+			if scope != "" && !strings.HasPrefix(cleanPath, scope) {
+				continue
+			}
+			if opts.RepoRoot != "" {
+				if _, statErr := os.Stat(filepath.Join(opts.RepoRoot, filepath.FromSlash(cleanPath))); statErr != nil {
+					continue
+				}
+			}
+			cleanName := sanitizePromptText(it.Name)
+			if it.Kind == "test" {
+				if len(spec.Tests) < 5 {
+					spec.Tests = append(spec.Tests, cleanPath)
+				}
+				continue
+			}
+			if len(spec.Symbols) < 5 {
+				conf := it.Confidence
+				if conf == "" {
+					conf = "low"
+				}
+				spec.Symbols = append(spec.Symbols, GroundedSymbol{
+					Name:       cleanName,
+					File:       cleanPath,
+					StartLine:  it.Line,
+					Confidence: conf,
+				})
+			}
+		}
+	}
+
+	if opts.IncludeDiff {
+		for _, df := range opts.DiffFiles {
+			clean := sanitizePromptText(filepath.ToSlash(df))
+			if clean == "" {
+				continue
+			}
+			if opts.RepoRoot != "" {
+				if _, statErr := os.Stat(filepath.Join(opts.RepoRoot, filepath.FromSlash(clean))); statErr != nil {
+					continue
+				}
+			}
+			if len(spec.DiffFiles) < 8 {
+				spec.DiffFiles = append(spec.DiffFiles, clean)
+			}
+		}
+	}
+
+	if len(spec.Symbols) == 0 && len(spec.Tests) == 0 && len(spec.DiffFiles) == 0 && !spec.IndexStale {
+		spec.Reason = "no_matches"
+		return spec, nil
+	}
+
+	grounded := formatGroundedBlock(spec, opts.MaxTokens)
+	spec.Grounded = true
+	spec.Reason = "grounded"
+	spec.GroundedPrompt = grounded
+	spec.EstimatedTokens = (len(grounded) + 3) / 4
+	return spec, nil
+}
+
+func formatGroundedBlock(spec PromptSpec, maxTokens int) string {
+	maxBytes := maxTokens * 4
+	var b strings.Builder
+	b.WriteString("<graphlume_context readonly=\"true\">\n")
+	if spec.StaleWarning != "" {
+		b.WriteString(spec.StaleWarning + "\n")
+	}
+	if len(spec.Symbols) > 0 {
+		b.WriteString("Target candidates:\n")
+		for _, s := range spec.Symbols {
+			line := fmt.Sprintf("- %s (%s:%d, confidence=%s)\n", s.Name, s.File, s.StartLine, s.Confidence)
+			if b.Len()+len(line)+64 > maxBytes {
+				break
+			}
+			b.WriteString(line)
+		}
+	}
+	if len(spec.Tests) > 0 {
+		b.WriteString("Verification tests:\n")
+		for _, t := range spec.Tests {
+			line := fmt.Sprintf("- %s\n", t)
+			if b.Len()+len(line)+64 > maxBytes {
+				break
+			}
+			b.WriteString(line)
+		}
+	}
+	if len(spec.DiffFiles) > 0 {
+		b.WriteString("Uncommitted diff files:\n")
+		for _, d := range spec.DiffFiles {
+			line := fmt.Sprintf("- %s\n", d)
+			if b.Len()+len(line)+64 > maxBytes {
+				break
+			}
+			b.WriteString(line)
+		}
+	}
+	guardrail := "Guardrail: Inspect named targets via outline/explore before full-repo grep.\n"
+	if b.Len()+len(guardrail)+32 <= maxBytes {
+		b.WriteString(guardrail)
+	}
+	for _, pg := range spec.PolicyGuardrails {
+		line := "Policy: " + sanitizePromptText(pg) + "\n"
+		if b.Len()+len(line)+32 > maxBytes {
+			break
+		}
+		b.WriteString(line)
+	}
+	b.WriteString("</graphlume_context>")
+	return b.String()
+}

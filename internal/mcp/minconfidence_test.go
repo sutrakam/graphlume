@@ -58,6 +58,12 @@ var minConfidenceSurface = map[string]bool{
 	"outline":    false,
 	"diff":       false,
 	"blindspots": false,
+	"prompt":      false,
+	"handoff":     false,
+	"taint_check": false,
+	"skeleton":       false,
+	"verify_symbols": false,
+	"scope":          false,
 }
 
 // minimalArgsFor is the smallest valid argument set for each tool, so a call
@@ -85,7 +91,13 @@ var minimalArgsFor = map[string]map[string]any{
 	"tests":      {"symbol": "auth.Login"},
 	"plan":       {"symbol": "auth.Login"},
 	"explore":    {"name": "Login", "path": "auth/Login.java"},
-	"blindspots": {},
+	"blindspots":     {},
+	"prompt":         {"task": "fix auth"},
+	"handoff":        {},
+	"taint_check":    {},
+	"skeleton":       {"path": "pkg/model/symbol.go"},
+	"verify_symbols": {"file_path": "foo.go", "proposed_content": "package foo"},
+	"scope":          {"task": "fix auth"},
 }
 
 func argsFor(t *testing.T, name string, extra map[string]any) map[string]any {

@@ -28,7 +28,7 @@ mcp:
 | `compact` | 1: `graphlume` (front-door interface saving ~25 KB of prompt context; actions: context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots` |
-| `full` | 43: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 42 without an estate |
+| `full` | 49: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint_check`, `skeleton`, `verify_symbols`, `scope`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 48 without an estate |
 
 The counts are what `graphlume tool list --profile <name>` prints with an estate configured. `estate` is listed only when the server has an estate: `graphlume serve --estate <file>`, `estate:` in user config, or `estate:` in `.graphlume.yml` (see [`estate`](#estate)).
 
@@ -78,6 +78,12 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `lessons` | full | `top` | Report what the recorded task lessons say the context keeps missing, and what keeps helping. |
 | `events` | full | `broker`, `topic` | List the event bus topics the code publishes to or consumes from, each with its producers and consumers. |
 | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
+| `prompt` | full | `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
+| `handoff` | full | `base`, `budget`, `goal` | Generate a deterministic, token-budgeted session handoff capsule from git diff and the index. |
+| `taint_check` | full | `max_call_depth`, `max_visited_states` | Run bounded inter-procedural security taint analysis over the symbol call graph. |
+| `skeleton` | full | `path` (required) | Adaptive signature-only body pruning to achieve 70-90% token reduction. |
+| `verify_symbols` | full | `file_path` (required), `proposed_content` (required) | Pre-write compiler and LSP diagnostics verification on in-memory shadow overlays. |
+| `scope` | full | `task` (required) | Pre-coding scoping brief combining entity extraction, risk tier, conventions, and tests. |
 | `estate` | full | `action` (required), `depth`, `limit`, `min_confidence`, `offset`, `path`, `symbol` | Ask across the repositories of a multi-repository estate: HTTP route links, shared tables and Go module links between members, and callers and impact of `member:symbol` across them. |
 
 ## Parameters
@@ -741,6 +747,62 @@ on every profile. The server keeps counters for its 64 most recently active
 sessions, one small block per tool, and never a list of calls.
 
 Setup for each client: [agent integration](../agent-integration.md).
+
+### `prompt`
+
+Opt-in automatic prompt grounding against the index.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `include_diff` | boolean | no | Include uncommitted git diff file names |
+| `max_tokens` | integer | no | Estimated token budget for grounded context |
+| `mode` | string | no | Grounding mode: 'off', 'auto', or 'always' |
+| `scope_dir` | string | no | Directory prefix to scope candidate symbols |
+| `task` | string | yes | Raw user prompt or task description |
+
+### `handoff`
+
+Generate a deterministic session handoff capsule from git diff and the index.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `base` | string | no | Base git ref to diff against |
+| `budget` | integer | no | Maximum token budget for handoff capsule |
+| `goal` | string | no | Short description of the session goal |
+
+### `taint_check`
+
+Run bounded inter-procedural security taint analysis over the symbol call graph.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `max_call_depth` | integer | no | Maximum call depth for inter-procedural taint propagation |
+| `max_visited_states` | integer | no | Maximum visited states per analysis |
+
+### `skeleton`
+
+Adaptive signature-only body pruning to achieve 70-90% token reduction.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | File path to skeletonize |
+
+### `verify_symbols`
+
+Pre-write compiler and LSP diagnostics verification on in-memory shadow overlays.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `file_path` | string | yes | File path being modified |
+| `proposed_content` | string | yes | Proposed replacement or new file content |
+
+### `scope`
+
+Pre-coding scoping brief combining entity extraction, risk tier, conventions, and tests.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `task` | string | yes | Task description or issue statement |
 
 ### `estate`
 

@@ -144,6 +144,12 @@ func callsForEveryTool(target, path string) map[string]map[string]any {
 		"structure":       {},
 		"graph":           {"query": "SELECT count(*) FROM symbols"},
 		"stats":           {},
+		"prompt":         {"task": "fix " + target},
+		"handoff":        {},
+		"taint_check":    {},
+		"skeleton":       {"path": path},
+		"verify_symbols": {"file_path": path, "proposed_content": "package p\nfunc F() {}\n"},
+		"scope":          {"task": "fix " + target},
 	}
 }
 

@@ -52,6 +52,7 @@ func commandGroupOf() map[string]string {
 		"init": groupSetup, "setup": groupSetup, "index": groupSetup, "resolve": groupSetup, "migrate": groupSetup,
 		"scip": groupSetup, "indexers": groupSetup, "enrich": groupSetup, "install": groupSetup,
 		"agent": groupSetup, "hooks": groupSetup, "watch": groupSetup, "clean": groupSetup, "uninstall": groupSetup,
+		"snapshot": groupSetup,
 
 		// Ask the graph.
 		"context": groupAsk, "search": groupAsk, "symbol": groupAsk, "explore": groupAsk,
@@ -59,13 +60,13 @@ func commandGroupOf() map[string]string {
 		"implementations": groupAsk, "path": groupAsk, "tour": groupAsk, "mentions": groupAsk, "tests": groupAsk,
 		"outline": groupAsk, "api": groupAsk, "db": groupAsk,
 		"config": groupAsk, "deps": groupAsk, "events": groupAsk, "infra": groupAsk,
-		"communities": groupAsk, "query": groupAsk,
+		"communities": groupAsk, "query": groupAsk, "prompt": groupAsk, "scope": groupAsk,
 
 		// Before and after a change.
 		"impact": groupChange, "pr-impact": groupChange, "plan-change": groupChange, "rename": groupChange,
 		"move":   groupChange,
 		"owners": groupChange, "compile": groupChange, "verify": groupChange,
-		"diff": groupChange, "minimize-diff": groupChange,
+		"diff": groupChange, "minimize-diff": groupChange, "handoff": groupChange,
 
 		// Check the repository and the index.
 		"status": groupHealth, "doctor": groupHealth, "bundle": groupHealth, "languages": groupHealth,

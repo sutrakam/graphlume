@@ -211,6 +211,25 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 			}
 			start := time.Now()
 
+			// Bulk-switch fallback: when a git checkout/rebase dirties >200 files
+			// in one debounce window, run a full index pass rather than 200+
+			// incremental file diffs.
+			const watchBulkThreshold = 200
+			if len(batch) > watchBulkThreshold {
+				log.Info("bulk filesystem change detected; running full reindex", "events", len(batch))
+				reCmd := &cobra.Command{}
+				reCmd.SetContext(ctx)
+				reCmd.SetOut(out)
+				reCmd.SetErr(errOut)
+				if rerr := runIndex(reCmd, g, 0, false, "", nil); rerr != nil {
+					log.Error("bulk reindex failed; index left unchanged", "error", rerr)
+				} else if refreshed, curErr := reg.CurrentRun(ctx); curErr == nil {
+					current = refreshed
+					log.Info("bulk reindex completed", "symbols", current.SymbolsFound, "took", time.Since(start).Round(time.Millisecond))
+				}
+				continue
+			}
+
 			// Re-diff rather than trusting the event batch. Events say a path
 			// was touched, not that its content differs — editors rewrite
 			// files unchanged, and formatters run on save. Hashing keeps the

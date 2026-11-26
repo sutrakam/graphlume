@@ -31,6 +31,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -335,7 +336,7 @@ type UserConfig struct {
 			// which is the difference between exact confidence and none.
 			MountLocalArtifacts bool `yaml:"mount_local_artifacts"`
 
-			// Declined lists the setup offers this user answered no to in
+	// Declined lists the setup offers this user answered no to in
 			// `graphlume init`, so they are not asked again. It is written by
 			// RememberDeclined and cleared by ForgetDeclined (`graphlume
 			// indexers install --ask-again`). USER config only, like everything
@@ -343,6 +344,64 @@ type UserConfig struct {
 			Declined []string `yaml:"declined"`
 		} `yaml:"indexers"`
 	} `yaml:"accuracy"`
+
+	// PromptGrounding configures opt-in automatic prompt grounding.
+	PromptGrounding PromptGroundingUserConfig `yaml:"prompt_grounding,omitempty"`
+}
+
+// PromptGroundingMode selects when automatic prompt grounding applies.
+type PromptGroundingMode string
+
+const (
+	PromptModeOff    PromptGroundingMode = "off"
+	PromptModeAuto   PromptGroundingMode = "auto"
+	PromptModeAlways PromptGroundingMode = "always"
+)
+
+func (m PromptGroundingMode) Valid() bool {
+	switch m {
+	case PromptModeOff, PromptModeAuto, PromptModeAlways:
+		return true
+	}
+	return false
+}
+
+// PromptGroundingUserConfig is the user-scoped prompt grounding block.
+type PromptGroundingUserConfig struct {
+	Enabled     *bool               `yaml:"enabled,omitempty"`
+	Mode        PromptGroundingMode `yaml:"mode,omitempty"`
+	MaxTokens   int                 `yaml:"max_tokens,omitempty"`
+	TimeoutMS   int                 `yaml:"timeout_ms,omitempty"`
+	IncludeDiff *bool               `yaml:"include_diff,omitempty"`
+}
+
+// PromptGroundingConfig is the resolved prompt grounding configuration.
+type PromptGroundingConfig struct {
+	Enabled     bool
+	Mode        PromptGroundingMode
+	MaxTokens   int
+	TimeoutMS   int
+	IncludeDiff bool
+}
+
+// ConfigSnapshot holds an immutable, lock-free configuration pointer.
+type ConfigSnapshot struct {
+	ptr atomic.Pointer[Config]
+}
+
+// Store atomically publishes an immutable copy of cfg.
+func (s *ConfigSnapshot) Store(cfg Config) {
+	cp := cfg
+	s.ptr.Store(&cp)
+}
+
+// Load returns the current configuration snapshot without locking.
+func (s *ConfigSnapshot) Load() Config {
+	p := s.ptr.Load()
+	if p == nil {
+		return Defaults()
+	}
+	return *p
 }
 
 // Config is the resolved configuration the rest of the system consumes.
@@ -421,6 +480,9 @@ type Config struct {
 	// RepoEstate is estate: from .graphlume.yml, relative to RepoRoot and
 	// lexically inside it. Untrusted: resolve it with symlinks before use.
 	RepoEstate string
+
+	// PromptGrounding controls opt-in automatic prompt grounding.
+	PromptGrounding PromptGroundingConfig
 }
 
 // DefaultMaxFileBytes is the size limit when a repository sets none: 2 MiB.
@@ -468,6 +530,13 @@ func Defaults() Config {
 		IndexerRunner:      "native",
 		IndexerTimeout:     10 * time.Minute,
 		IndexerMaxParallel: defaultIndexerParallel(),
+		PromptGrounding: PromptGroundingConfig{
+			Enabled:     true,
+			Mode:        PromptModeAuto,
+			MaxTokens:   1200,
+			TimeoutMS:   200,
+			IncludeDiff: true,
+		},
 	}
 }
 
@@ -745,6 +814,33 @@ func applyUser(cfg *Config, uc UserConfig) {
 		cfg.IndexerNodeHeapMB = uc.Accuracy.Indexers.NodeHeapMB
 	}
 	cfg.IndexerDeclined = append([]string(nil), uc.Accuracy.Indexers.Declined...)
+	if uc.PromptGrounding.Enabled != nil {
+		cfg.PromptGrounding.Enabled = *uc.PromptGrounding.Enabled
+	}
+	if uc.PromptGrounding.Mode != "" {
+		cfg.PromptGrounding.Mode = uc.PromptGrounding.Mode
+	}
+	if uc.PromptGrounding.MaxTokens > 0 {
+		cfg.PromptGrounding.MaxTokens = uc.PromptGrounding.MaxTokens
+	}
+	if uc.PromptGrounding.TimeoutMS > 0 {
+		cfg.PromptGrounding.TimeoutMS = uc.PromptGrounding.TimeoutMS
+	}
+	if uc.PromptGrounding.IncludeDiff != nil {
+		cfg.PromptGrounding.IncludeDiff = *uc.PromptGrounding.IncludeDiff
+	}
+	if env := strings.TrimSpace(os.Getenv("GRAPHLUME_PROMPT_GROUNDING")); env != "" {
+		switch strings.ToLower(env) {
+		case "0", "false", "off", "no":
+			cfg.PromptGrounding.Enabled = false
+			cfg.PromptGrounding.Mode = PromptModeOff
+		case "1", "true", "on", "yes":
+			cfg.PromptGrounding.Enabled = true
+			if cfg.PromptGrounding.Mode == PromptModeOff {
+				cfg.PromptGrounding.Mode = PromptModeAuto
+			}
+		}
+	}
 }
 
 // applyRepo merges untrusted repository settings.
@@ -862,6 +958,12 @@ func (c Config) Validate() error {
 	}
 	if c.MaxFiles < 1 {
 		return fmt.Errorf("context.max_files %d: must be >= 1", c.MaxFiles)
+	}
+	if c.PromptGrounding.Mode != "" && !c.PromptGrounding.Mode.Valid() {
+		return fmt.Errorf("prompt_grounding.mode %q: want off, auto or always", c.PromptGrounding.Mode)
+	}
+	if c.PromptGrounding.MaxTokens < 0 || c.PromptGrounding.MaxTokens > 64000 {
+		return fmt.Errorf("prompt_grounding.max_tokens %d: want 0..64000", c.PromptGrounding.MaxTokens)
 	}
 	// Zero is "not set" for a Config built by hand (tests, embedders); Load
 	// always fills the default in.

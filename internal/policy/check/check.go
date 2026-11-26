@@ -183,6 +183,15 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 		res.Notes = append(res.Notes, notes...)
 	}
 
+	if r := p.MaxOutDegree; r != nil {
+		vs, err := maxOutDegree(ctx, env.Reg, env.RunID, *r)
+		if err != nil {
+			return res, fmt.Errorf("max_out_degree: %w", err)
+		}
+		res.Evaluated = append(res.Evaluated, policy.RuleMaxOutDegree)
+		res.Violations = append(res.Violations, vs...)
+	}
+
 	sort.SliceStable(res.Violations, func(i, j int) bool {
 		// Errors first, so the ones that fail the build are read first; the
 		// sort is stable, so rule order and each rule's own order survive.

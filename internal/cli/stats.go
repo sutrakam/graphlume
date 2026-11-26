@@ -25,6 +25,8 @@ func newStatsCmd(g *Global) *cobra.Command {
 		since   string
 		until   string
 		slowest int
+		session string
+		export  string
 	)
 	cmd := &cobra.Command{
 		Use:   "stats [audit-log]",
@@ -61,7 +63,7 @@ are UTC. --since and --until take a date (2026-11-01) or an RFC 3339 time;
 --since is inclusive and --until exclusive.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			opts := devmcp.AuditSummaryOptions{Slowest: slowest}
+			opts := devmcp.AuditSummaryOptions{Slowest: slowest, Session: strings.TrimSpace(session)}
 			if slowest < 0 {
 				return errors.New("--slowest must not be negative")
 			}
@@ -105,7 +107,11 @@ are UTC. --since and --until take a date (2026-11-01) or an RFC 3339 time;
 				return err
 			}
 			out := cmd.OutOrStdout()
-			if g.JSON {
+			if strings.EqualFold(strings.TrimSpace(export), "csv") {
+				renderAuditCSV(out, sum)
+				return nil
+			}
+			if g.JSON || strings.EqualFold(strings.TrimSpace(export), "json") {
 				return emitJSON(out, struct {
 					File string `json:"file"`
 					devmcp.AuditSummary
@@ -119,7 +125,19 @@ are UTC. --since and --until take a date (2026-11-01) or an RFC 3339 time;
 	cmd.Flags().StringVar(&until, "until", "", "count only calls before this date or RFC 3339 time")
 	cmd.Flags().IntVar(&slowest, "slowest", devmcp.DefaultSlowestCalls,
 		fmt.Sprintf("how many of the slowest calls to list (at most %d)", devmcp.MaxSlowestCalls))
+	cmd.Flags().StringVar(&session, "session", "", "filter events to a single session ID")
+	cmd.Flags().StringVar(&export, "export", "", "export format: csv or json (argument-free)")
 	return cmd
+}
+
+func renderAuditCSV(out io.Writer, sum devmcp.AuditSummary) {
+	_, _ = fmt.Fprintln(out, "tool,calls,failures,failure_rate,empty_count,result_bytes,estimated_tokens,share_pct,p50_ms,p95_ms,p99_ms")
+	for _, t := range sum.Tools {
+		_, _ = fmt.Fprintf(out, "%s,%d,%d,%.4f,%d,%d,%d,%.2f,%d,%d,%d\n",
+			t.Name, t.Calls, t.ToolErrors+t.ProtocolErrors, t.FailureRate,
+			t.EmptyCount, t.ResultBytes, t.EstimatedResultTokens, t.SharePct,
+			t.P50MS, t.P95MS, t.P99MS)
+	}
 }
 
 // parseStatsTime reads a date or an RFC 3339 time. A bare date is midnight UTC,
