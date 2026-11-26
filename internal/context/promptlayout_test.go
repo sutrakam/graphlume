@@ -99,3 +99,36 @@ func TestGroundingMovesGeneratedFilesToDoNotRead(t *testing.T) {
 	}
 }
 
+func TestUnderScopeIsSegmentAware(t *testing.T) {
+	for _, c := range []struct {
+		p, scope string
+		want     bool
+	}{
+		{"internal/cli/root.go", "internal/cli", true},
+		{"internal/cli/root.go", "internal/cli/", true},
+		{"internal/client/http.go", "internal/cli", false},
+		{"internal/cli", "internal/cli", true},
+		{"anything.go", "", true},
+	} {
+		if got := underScope(c.p, c.scope); got != c.want {
+			t.Errorf("underScope(%q, %q) = %v, want %v", c.p, c.scope, got, c.want)
+		}
+	}
+}
+
+// Ordinary English words are not tool mentions; a tool written as one is.
+func TestAlreadySpecificNeedsAToolWrittenAsOne(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"add context to the symbol table error in auth/login.go:14":     false,
+		"use `context` for the change in auth/login.go:14":              true,
+		"run graphlume impact on auth/login.go:14 before editing":       true,
+		"call mcp__graphlume__callers for auth/login.go:14":             true,
+		"fix auth/login.go:14 and payments/callback.go:28":              true,
+		"in the attestation context, fix the symbol lookup":             false,
+		"graphlume context, then edit auth/login.go:14 and nothing else": true,
+	} {
+		if got := alreadySpecific(raw); got != want {
+			t.Errorf("alreadySpecific(%q) = %v, want %v", raw, got, want)
+		}
+	}
+}

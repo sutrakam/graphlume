@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/slice"
@@ -120,7 +121,10 @@ func (p PromptSpec) HookPayload() ([]byte, error) {
 var (
 	promptFlight singleflight.Group
 	fileLineRe   = regexp.MustCompile(`[A-Za-z0-9_./-]+\.[A-Za-z0-9]+:\d+`)
-	mcpMentionRe = regexp.MustCompile(`\b(?:graphlume|mcp__graphlume|context|impact|symbol|callers)\b`)
+	// A tool counts as mentioned only when it is written as one: backticked,
+	// after "graphlume", or as an MCP tool id. The bare words "context" and
+	// "symbol" are ordinary English and say nothing about the prompt.
+	mcpMentionRe = regexp.MustCompile("(?:`(?:context|impact|symbol|callers)`|\\bgraphlume\\s+(?:context|impact|symbol|callers)\\b|\\bmcp__graphlume)")
 )
 
 // alreadySpecific reports whether a raw prompt already names >=2 explicit
@@ -130,6 +134,16 @@ func alreadySpecific(raw string) bool {
 		return true
 	}
 	return mcpMentionRe.MatchString(strings.ToLower(raw)) && len(fileLineRe.FindAllString(raw, 2)) >= 1
+}
+
+// underScope reports whether p is scope or inside it, by whole path
+// segments: internal/cli does not contain internal/client.
+func underScope(p, scope string) bool {
+	scope = strings.TrimSuffix(scope, "/")
+	if scope == "" || scope == "." {
+		return true
+	}
+	return p == scope || strings.HasPrefix(p, scope+"/")
 }
 
 // sanitizePromptText strips ASCII control characters (except newline/tab) from
@@ -301,7 +315,7 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 			}
 			for _, hit := range hits {
 				cleanPath := sanitizePromptText(filepath.ToSlash(hit.FilePath))
-				if cleanPath == "" || (scope != "" && !strings.HasPrefix(cleanPath, scope)) {
+				if cleanPath == "" || !underScope(cleanPath, scope) {
 					continue
 				}
 				if opts.RepoRoot != "" {
@@ -341,10 +355,10 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 			} else {
 				for _, m := range matches {
 					cleanPath := sanitizePromptText(filepath.ToSlash(m.Path))
-					if cleanPath == "" || (scope != "" && !strings.HasPrefix(cleanPath, scope)) {
+					if cleanPath == "" || !underScope(cleanPath, scope) {
 						continue
 					}
-					if strings.Contains(strings.ToLower(cleanPath), "test") {
+					if capability.IsTestPath(cleanPath) {
 						if len(spec.Tests) < 5 {
 							spec.Tests = append(spec.Tests, cleanPath)
 						}
@@ -392,7 +406,7 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 			if cleanPath == "" {
 				continue
 			}
-			if scope != "" && !strings.HasPrefix(cleanPath, scope) {
+			if !underScope(cleanPath, scope) {
 				continue
 			}
 			if opts.RepoRoot != "" {
