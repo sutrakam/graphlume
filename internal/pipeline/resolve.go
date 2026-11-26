@@ -70,6 +70,13 @@ type ResolveOptions struct {
 	// every route name from its own path, so with the Go files as they were it
 	// can only write what is already there.
 	SkipGoMounts bool
+
+	// SkipRouteMounts leaves the Python and Express router-mount passes out.
+	// Set by an incremental pass in which no changed file declares, creates
+	// or mounts a route (see routeMountTouched): the passes re-read every
+	// route of the repository, 5 s on a 17,700-file index, to write what is
+	// already there.
+	SkipRouteMounts bool
 }
 
 // DefaultResolveBatch is how many edges accumulate before a write.
@@ -292,17 +299,21 @@ func Resolve(
 	// blindspot gate counts every such route as an unmapped endpoint.
 	// Routes mounted from another file take their prefix first, so client
 	// calls below bind against the URL the service actually answers.
-	mounts, err := MountPythonRouters(ctx, reg, runID)
-	if err != nil {
-		return stats, fmt.Errorf("mount python routers: %w", err)
+	var mounts RouteMountStats
+	if !opts.SkipRouteMounts {
+		pyMounts, err := MountPythonRouters(ctx, reg, runID)
+		if err != nil {
+			return stats, fmt.Errorf("mount python routers: %w", err)
+		}
+		jsMounts, err := MountExpressRouters(ctx, reg, runID)
+		if err != nil {
+			return stats, fmt.Errorf("mount express routers: %w", err)
+		}
+		mounts = pyMounts
+		mounts.Mounts += jsMounts.Mounts
+		mounts.Renamed += jsMounts.Renamed
+		mounts.Ambiguous += jsMounts.Ambiguous
 	}
-	jsMounts, err := MountExpressRouters(ctx, reg, runID)
-	if err != nil {
-		return stats, fmt.Errorf("mount express routers: %w", err)
-	}
-	mounts.Mounts += jsMounts.Mounts
-	mounts.Renamed += jsMounts.Renamed
-	mounts.Ambiguous += jsMounts.Ambiguous
 	if !opts.SkipGoMounts {
 		goMounts, err := MountGoRouters(ctx, reg, runID)
 		if err != nil {

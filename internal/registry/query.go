@@ -378,6 +378,18 @@ func (r *Registry) LanguageCounts(ctx context.Context, runID int64) (map[string]
 	return out, rows.Err()
 }
 
+// CountFileSymbols counts the symbols of one kind a file holds in the run.
+func (r *Registry) CountFileSymbols(ctx context.Context, runID int64, path string, kind model.EntityKind) (int, error) {
+	var n int
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM symbols s JOIN files f ON f.id = s.file_id
+		 WHERE f.index_run_id = ? AND f.path = ? AND s.kind = ?`, runID, path, string(kind)).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("registry: count symbols of %s: %w", path, err)
+	}
+	return n, nil
+}
+
 // FileContent returns the complete indexed text of a file without line slicing.
 //
 // Like FileExcerpt, it reads from the indexed FTS copy rather than disk to

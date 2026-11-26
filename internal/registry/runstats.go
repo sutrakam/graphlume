@@ -29,24 +29,11 @@ import (
 // or edges clears it (the triggers in the migration). Forgetting to call this
 // after a new kind of write makes answers slower, never wrong.
 func (r *Registry) RefreshRunStats(ctx context.Context, runID int64) error {
-	langs, err := r.computeLanguageBindings(ctx, runID)
+	figs, err := r.computeBindingFigures(ctx, runID, true)
 	if err != nil {
 		return err
 	}
-	// A plain scan: with the index the planner chose, each of the 3.8 million
-	// rows of a large run was fetched from the table in name order, 24 s of
-	// random reads for a count that is zero unless a compiler index was imported.
-	var byCompiler int64
-	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM symbol_references NOT INDEXED WHERE index_run_id = ? AND resolution_source = 'compiler'`,
-		runID).Scan(&byCompiler); err != nil {
-		return fmt.Errorf("registry: run stats: %w", err)
-	}
-
-	unreferenced, err := r.countUnreferenced(ctx, runID)
-	if err != nil {
-		return err
-	}
+	langs, byCompiler, unreferenced := figs.langs, figs.byCompiler, figs.unreferenced
 
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {

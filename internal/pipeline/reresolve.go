@@ -238,6 +238,7 @@ func reresolveIncremental(
 	reg *registry.Registry,
 	runID int64,
 	p *reresolvePlan,
+	routesTouched bool,
 ) ([]string, error) {
 	files, err := reg.RunFiles(ctx, runID)
 	if err != nil {
@@ -401,7 +402,7 @@ func reresolveIncremental(
 		if _, _, err := reg.ResetFileResolutions(ctx, runID, ids); err != nil {
 			return nil, err
 		}
-		if _, err := Resolve(ctx, reg, runID, ResolveOptions{SkipGoMounts: !goChanged}); err != nil {
+		if _, err := Resolve(ctx, reg, runID, ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: !routesTouched}); err != nil {
 			return nil, err
 		}
 		for _, id := range ids {

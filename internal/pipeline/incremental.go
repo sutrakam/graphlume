@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -299,11 +300,15 @@ func Incremental(
 	// are: choosing which references to resolve again compares it with what
 	// replaces it. See reresolve.go.
 	var plan *reresolvePlan
+	routeTouched := false
 	if opts.Resolve {
 		var err error
 		if plan, err = planReresolve(ctx, reg, runID, changes); err != nil {
 			return stats, fmt.Errorf("plan re-resolution: %w", err)
 		}
+		// Read before the files are replaced: the old text is part of the
+		// answer (a removed include_router moves routes too).
+		routeTouched = routeMountTouched(ctx, reg, runID, walker.Root(), changes)
 	}
 
 	var touched []registry.FileStat
@@ -403,7 +408,7 @@ func Incremental(
 	if opts.Resolve && (stats.Added > 0 || stats.Modified > 0 || stats.Deleted > 0) {
 		// Not only the changed files: every file whose references a change
 		// can rebind, so the graph is the one a full index would build.
-		paths, err := reresolveIncremental(ctx, reg, runID, plan)
+		paths, err := reresolveIncremental(ctx, reg, runID, plan, routeTouched)
 		if err != nil {
 			return stats, fmt.Errorf("incremental resolve: %w", err)
 		}
@@ -444,24 +449,58 @@ func Incremental(
 			stats.CompilerProofRestored = int64(r.Restored)
 		}
 		// Route mount prefixes (FastAPI, Flask, Express) depend on imports and
-		// mounts that may have changed. Run the mount pass when router-bearing
-		// files were modified so endpoint paths stay composed without a full resolve.
-		routeTouched := false
-		for _, ch := range changes {
-			if ch.Kind != ChangeSame {
-				ext := path.Ext(ch.Path)
-				if ext == ".py" || ext == ".js" || ext == ".ts" || ext == ".tsx" || ext == ".jsx" {
-					routeTouched = true
-					break
-				}
-			}
-		}
-		if routeTouched {
-			_, _ = MountPythonRouters(ctx, reg, runID)
-			_, _ = MountExpressRouters(ctx, reg, runID)
-		}
+		// mounts that may have changed. The resolve above ran the mount
+		// passes when a changed file declares or mounts routes, before or
+		// after the change (routeMountTouched), and skipped them otherwise:
+		// they re-read every route of the repository.
 	}
 	return stats, nil
+}
+
+// routeDeclPy and routeDeclJS find what makes a file matter to the route
+// mount pass: a route declared on a receiver, a router created or mounted.
+var (
+	routeDeclPy = regexp.MustCompile(`include_router|register_blueprint|add_api_route|add_url_rule|APIRouter|Blueprint|` +
+		`@[\w.]+\.(?:get|post|put|patch|delete|head|options|route|api_route|websocket)\s*\(`)
+	routeDeclJS = regexp.MustCompile(`\.(?:use|get|post|put|patch|delete|all|route)\s*\(\s*['"\x60/]|express|Router\s*\(`)
+)
+
+// routeMountTouched reports whether any changed Python or JavaScript file
+// declares, creates or mounts routes, in its indexed text (before) or on disk
+// (after), or held endpoints in the index. A file that does none of these
+// cannot move a mount prefix. A deleted or added file counts when its one
+// readable side does; one that cannot be read counts, to be safe.
+func routeMountTouched(ctx context.Context, reg *registry.Registry, runID int64, root string, changes []FileChange) bool {
+	for _, ch := range changes {
+		if ch.Kind == ChangeSame {
+			continue
+		}
+		var re *regexp.Regexp
+		switch path.Ext(ch.Path) {
+		case ".py":
+			re = routeDeclPy
+		case ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs":
+			re = routeDeclJS
+		default:
+			continue
+		}
+		if ch.Kind != ChangeAdded {
+			old, err := reg.FileContent(ctx, runID, ch.Path)
+			if err != nil || re.MatchString(old) {
+				return true
+			}
+			if n, err := reg.CountFileSymbols(ctx, runID, ch.Path, model.KindEndpoint); err != nil || n > 0 {
+				return true
+			}
+		}
+		if ch.Kind != ChangeDeleted {
+			b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(ch.Path))) //nolint:gosec // a file of the repository being indexed
+			if err != nil || re.Match(b) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // RefreshOptions configures Refresh.

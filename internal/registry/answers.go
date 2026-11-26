@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -386,15 +387,17 @@ func (r *Registry) LanguageBindings(ctx context.Context, runID int64) (map[strin
 	return r.computeLanguageBindings(ctx, runID)
 }
 
-// languageRefsSQL counts a run's references by language and outcome.
+// languageRefsSQL counts a run's references by language and outcome, and how
+// many of each a compiler settled, in one scan.
 //
 // Counted per FILE first and joined to the language second, over a plain scan
 // of the table. Joined per reference, the planner walked the reference table in
 // name order (idx_refs_run_name) and fetched each row from the table at random:
 // 3.8 million random page reads on the Elasticsearch index, 65 s against 8 s
 // for the scan, with the same counts.
-const languageRefsSQL = `SELECT f.language, x.resolution, SUM(x.n)
-	                  FROM (SELECT file_id, resolution, COUNT(*) AS n
+const languageRefsSQL = `SELECT f.language, x.resolution, SUM(x.n), SUM(x.c)
+	                  FROM (SELECT file_id, resolution, COUNT(*) AS n,
+	                               SUM(resolution_source = 'compiler') AS c
 	                          FROM symbol_references NOT INDEXED
 	                         WHERE index_run_id = ? GROUP BY file_id, resolution) x
 	                  JOIN files f ON f.id = x.file_id
@@ -403,89 +406,161 @@ const languageRefsSQL = `SELECT f.language, x.resolution, SUM(x.n)
 
 // computeLanguageBindings is LanguageBindings read from the tables themselves.
 func (r *Registry) computeLanguageBindings(ctx context.Context, runID int64) (map[string]LanguageBinding, error) {
+	b, err := r.computeBindingFigures(ctx, runID, false)
+	return b.langs, err
+}
+
+// bindingFigures are the figures RefreshRunStats stores: the per-language
+// bindings and, when asked for, the run-wide compiler and unreferenced counts.
+type bindingFigures struct {
+	langs        map[string]LanguageBinding
+	byCompiler   int64
+	unreferenced int64
+}
+
+// computeBindingFigures runs the full scans behind the binding figures
+// concurrently, each on its own pooled connection (SQLite readers do not
+// block each other under WAL). One after another they cost the sum of five
+// scans of the run, about 4 s on a 1.6-million-reference index, which an
+// edit check paid on every edit. The compiler-settled count is taken in the
+// reference scan instead of a second pass over the references.
+func (r *Registry) computeBindingFigures(ctx context.Context, runID int64, withRunTotals bool) (bindingFigures, error) {
+	type row struct {
+		lang, key string
+		n         int64
+	}
+	scanRows := func(query string, args ...any) ([]row, error) {
+		rows, err := r.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("registry: language bindings: %w", err)
+		}
+		defer rows.Close()
+		var out []row
+		for rows.Next() {
+			var x row
+			if err := rows.Scan(&x.lang, &x.key, &x.n); err != nil {
+				return nil, fmt.Errorf("registry: language bindings: scan: %w", err)
+			}
+			x.lang = strings.ToLower(x.lang)
+			out = append(out, x)
+		}
+		return out, rows.Err()
+	}
+
+	var (
+		files, defs, edges, refs []row
+		byCompiler, unref        int64
+		wg                       sync.WaitGroup
+		mu                       sync.Mutex
+		firstErr                 error
+	)
+	run := func(f func() error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := f(); err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	run(func() (err error) {
+		files, err = scanRows(`SELECT language, '', COUNT(*) FROM files
+		                        WHERE index_run_id = ? GROUP BY language ORDER BY language`, runID)
+		return err
+	})
+	run(func() (err error) {
+		defs, err = scanRows(`SELECT f.language, '', COUNT(*) FROM symbols s
+		                        JOIN files f ON f.id = s.file_id
+		                       WHERE s.index_run_id = ? AND s.kind IN (`+codeKinds+`)
+		                       GROUP BY f.language ORDER BY f.language`, runID)
+		return err
+	})
+	run(func() (err error) {
+		edges, err = scanRows(`SELECT f.language,
+		                              CASE WHEN e.kind IN ('IMPLEMENTS','EXTENDS') THEN 'hierarchy' ELSE 'other' END,
+		                              COUNT(*)
+		                         FROM edges e
+		                         JOIN symbols s ON s.id = e.src_id
+		                         JOIN files f ON f.id = s.file_id
+		                        WHERE e.index_run_id = ? AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS')
+		                        GROUP BY 1, 2 ORDER BY 1, 2`, runID)
+		return err
+	})
+	run(func() error {
+		rows, err := r.db.QueryContext(ctx, languageRefsSQL, runID)
+		if err != nil {
+			return fmt.Errorf("registry: language bindings: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var x row
+			var c int64
+			if err := rows.Scan(&x.lang, &x.key, &x.n, &c); err != nil {
+				return fmt.Errorf("registry: language bindings: scan: %w", err)
+			}
+			x.lang = strings.ToLower(x.lang)
+			refs = append(refs, x)
+			byCompiler += c
+		}
+		return rows.Err()
+	})
+	if withRunTotals {
+		run(func() (err error) {
+			unref, err = r.countUnreferenced(ctx, runID)
+			return err
+		})
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return bindingFigures{}, firstErr
+	}
+
 	out := map[string]LanguageBinding{}
 	get := func(lang string) LanguageBinding {
 		l := out[lang]
 		l.Language = lang
 		return l
 	}
-
-	scan := func(query string, apply func(lang, key string, n int64)) error {
-		rows, err := r.db.QueryContext(ctx, query, runID)
-		if err != nil {
-			return fmt.Errorf("registry: language bindings: %w", err)
+	for _, x := range files {
+		l := get(x.lang)
+		l.Files = x.n
+		out[x.lang] = l
+	}
+	for _, x := range defs {
+		l := get(x.lang)
+		l.Definitions = x.n
+		out[x.lang] = l
+	}
+	for _, x := range edges {
+		l := get(x.lang)
+		l.Relationships += x.n
+		if x.key == "hierarchy" {
+			l.Hierarchy += x.n
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var lang, key string
-			var n int64
-			if err := rows.Scan(&lang, &key, &n); err != nil {
-				return fmt.Errorf("registry: language bindings: scan: %w", err)
-			}
-			apply(strings.ToLower(lang), key, n)
+		out[x.lang] = l
+	}
+	for _, x := range refs {
+		l := get(x.lang)
+		l.Total += x.n
+		switch Resolution(x.key) {
+		case ResolutionResolved:
+			l.Resolved = x.n
+		case ResolutionAmbiguous:
+			l.Ambiguous = x.n
+		case ResolutionUnresolved:
+			l.Unresolved = x.n
+		case ResolutionIgnored:
+			l.Ignored = x.n
+		case ResolutionPending:
+			l.Pending = x.n
 		}
-		return rows.Err()
+		out[x.lang] = l
 	}
-
-	if err := scan(`SELECT language, '', COUNT(*) FROM files
-	                 WHERE index_run_id = ? GROUP BY language ORDER BY language`,
-		func(lang, _ string, n int64) {
-			l := get(lang)
-			l.Files = n
-			out[lang] = l
-		}); err != nil {
-		return nil, err
-	}
-	if err := scan(`SELECT f.language, '', COUNT(*) FROM symbols s
-	                  JOIN files f ON f.id = s.file_id
-	                 WHERE s.index_run_id = ? AND s.kind IN (`+codeKinds+`)
-	                 GROUP BY f.language ORDER BY f.language`,
-		func(lang, _ string, n int64) {
-			l := get(lang)
-			l.Definitions = n
-			out[lang] = l
-		}); err != nil {
-		return nil, err
-	}
-	if err := scan(`SELECT f.language,
-	                       CASE WHEN e.kind IN ('IMPLEMENTS','EXTENDS') THEN 'hierarchy' ELSE 'other' END,
-	                       COUNT(*)
-	                  FROM edges e
-	                  JOIN symbols s ON s.id = e.src_id
-	                  JOIN files f ON f.id = s.file_id
-	                 WHERE e.index_run_id = ? AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS')
-	                 GROUP BY 1, 2 ORDER BY 1, 2`,
-		func(lang, group string, n int64) {
-			l := get(lang)
-			l.Relationships += n
-			if group == "hierarchy" {
-				l.Hierarchy += n
-			}
-			out[lang] = l
-		}); err != nil {
-		return nil, err
-	}
-	if err := scan(languageRefsSQL,
-		func(lang, resolution string, n int64) {
-			l := get(lang)
-			l.Total += n
-			switch Resolution(resolution) {
-			case ResolutionResolved:
-				l.Resolved = n
-			case ResolutionAmbiguous:
-				l.Ambiguous = n
-			case ResolutionUnresolved:
-				l.Unresolved = n
-			case ResolutionIgnored:
-				l.Ignored = n
-			case ResolutionPending:
-				l.Pending = n
-			}
-			out[lang] = l
-		}); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return bindingFigures{langs: out, byCompiler: byCompiler, unreferenced: unref}, nil
 }
 
 // IncomingSourceCount is how many distinct symbols have an edge to symbolID
