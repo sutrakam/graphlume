@@ -1,6 +1,8 @@
 package slice
 
 import (
+	"go/parser"
+	"go/token"
 	"strings"
 	"testing"
 )
@@ -77,7 +79,7 @@ func TestSkeletonPreservesValidSyntax(t *testing.T) {
 		t.Fatalf("SkeletonFile failed: %v", err)
 	}
 
-	if err := ValidateSyntax(res.FilePath, res.Content); err != nil {
+	if _, err := parser.ParseFile(token.NewFileSet(), res.FilePath, res.Content, parser.ParseComments); err != nil {
 		t.Fatalf("skeleton output must parse as valid Go: %v\nContent:\n%s", err, res.Content)
 	}
 }

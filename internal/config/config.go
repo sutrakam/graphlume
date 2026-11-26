@@ -31,7 +31,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -454,26 +453,6 @@ func (pg PromptGroundingConfig) Resolve(flagOn, flagOff bool) (bool, GroundingSo
 	default:
 		return pg.Enabled, GroundingFromConfig
 	}
-}
-
-// ConfigSnapshot holds an immutable, lock-free configuration pointer.
-type ConfigSnapshot struct {
-	ptr atomic.Pointer[Config]
-}
-
-// Store atomically publishes an immutable copy of cfg.
-func (s *ConfigSnapshot) Store(cfg Config) {
-	cp := cfg
-	s.ptr.Store(&cp)
-}
-
-// Load returns the current configuration snapshot without locking.
-func (s *ConfigSnapshot) Load() Config {
-	p := s.ptr.Load()
-	if p == nil {
-		return Defaults()
-	}
-	return *p
 }
 
 // Config is the resolved configuration the rest of the system consumes.

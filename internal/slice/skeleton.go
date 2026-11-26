@@ -3,10 +3,6 @@ package slice
 import (
 	"bytes"
 	"fmt"
-	"go/parser"
-	"go/token"
-	"path/filepath"
-	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/prune"
 )
@@ -63,18 +59,4 @@ func SkeletonFile(path string, src []byte) (*SkeletonResult, error) {
 		Content:         string(pruned),
 		TruncatedBodies: count,
 	}, nil
-}
-
-// ValidateSyntax validates whether the skeletonized content is structurally sound.
-// For Go files, it checks AST parseability.
-func ValidateSyntax(path string, content string) error {
-	ext := strings.ToLower(filepath.Ext(path))
-	if ext == ".go" {
-		fset := token.NewFileSet()
-		// If placeholder is within braces, Go expects valid statements or comments.
-		// /* ... omitted */ inside func bodies is a comment; inside empty block func() { /* ... */ } is valid Go!
-		_, err := parser.ParseFile(fset, path, content, parser.ParseComments)
-		return err
-	}
-	return nil
 }

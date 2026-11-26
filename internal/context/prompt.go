@@ -36,7 +36,6 @@ type PromptOptions struct {
 	MaxTokens        int
 	Timeout          time.Duration
 	IncludeDiff      bool
-	HookFormat       bool
 	ScopeDir         string
 	RepoRoot         string
 	HeadSHA          string

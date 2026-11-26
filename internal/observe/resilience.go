@@ -2,7 +2,6 @@ package observe
 
 import (
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -138,48 +137,4 @@ func (cb *CircuitBreaker) State() BreakerState {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
 	return cb.state
-}
-
-// RingBuffer is a bounded, non-blocking tail-drop buffer for telemetry events.
-type RingBuffer[T any] struct {
-	ch      chan T
-	dropped atomic.Int64
-}
-
-// NewRingBuffer creates a RingBuffer with capacity cap (default 1024 if <= 0).
-func NewRingBuffer[T any](cap int) *RingBuffer[T] {
-	if cap <= 0 {
-		cap = 1024
-	}
-	return &RingBuffer[T]{
-		ch: make(chan T, cap),
-	}
-}
-
-// Push enqueues item without blocking; if full, the item is dropped and
-// Dropped() is incremented.
-func (r *RingBuffer[T]) Push(item T) bool {
-	select {
-	case r.ch <- item:
-		return true
-	default:
-		r.dropped.Add(1)
-		return false
-	}
-}
-
-// TryPop dequeues an item without blocking.
-func (r *RingBuffer[T]) TryPop() (T, bool) {
-	select {
-	case v := <-r.ch:
-		return v, true
-	default:
-		var zero T
-		return zero, false
-	}
-}
-
-// Dropped returns the count of tail-dropped items.
-func (r *RingBuffer[T]) Dropped() int64 {
-	return r.dropped.Load()
 }
