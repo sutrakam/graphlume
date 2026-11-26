@@ -89,3 +89,20 @@ func TestDefaultModelIsBlinkCode(t *testing.T) {
 		}
 	}
 }
+
+// TestPinsNameTheirReleaseURLAndLicense: every pin downloads from the
+// immutable models-v1 release, by asset name, and carries the licence text
+// that is written beside the cached asset.
+func TestPinsNameTheirReleaseURLAndLicense(t *testing.T) {
+	for _, p := range Pins() {
+		want := "https://github.com/sutrakam/graphlume/releases/download/models-v1/" + p.AssetName
+		if got := p.URL(); got != want {
+			t.Errorf("%s: URL %q, want %q", p.ModelID, got, want)
+		}
+		for _, s := range []string{"MIT License", p.UpstreamRepo, p.UpstreamCommit, "THE SOFTWARE IS PROVIDED \"AS IS\""} {
+			if !strings.Contains(p.LicenseText, s) {
+				t.Errorf("%s: licence text lacks %q", p.ModelID, s)
+			}
+		}
+	}
+}

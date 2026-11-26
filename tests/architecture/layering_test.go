@@ -194,3 +194,29 @@ func TestSemanticModelCannotDialOrGrade(t *testing.T) {
 		}
 	}
 }
+
+// TestNoMCPPathCanEnableSemantic enforces the plan's second invariant: no
+// agent can trigger a model download. The MCP server must not reach the
+// package that downloads the model (or the download path at all), and must
+// not write the user's consent.
+func TestNoMCPPathCanEnableSemantic(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "github.com/satyendrakumarsingh/graphlume/internal/mcp").Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		switch dep {
+		case "github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch",
+			"github.com/satyendrakumarsingh/graphlume/internal/download":
+			t.Errorf("semantic invariant: internal/mcp depends on %q — no MCP tool may enable semantic search or download a model", dep)
+		}
+	}
+	grep, err := exec.Command("grep", "-rln", "--include=*.go", "-e", "RecordSemanticConsent", "-e", "ClearSemanticConsent", "../../internal/mcp/").Output()
+	if err == nil {
+		for _, f := range strings.Split(strings.TrimSpace(string(grep)), "\n") {
+			if f != "" && !strings.HasSuffix(f, "_test.go") {
+				t.Errorf("semantic invariant: %s changes the semantic consent — only the CLI may", f)
+			}
+		}
+	}
+}
