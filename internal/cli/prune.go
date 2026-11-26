@@ -40,8 +40,9 @@ func newPruneCmd(g *Global) *cobra.Command {
 		Long: `AST Pruning removes method and function bodies from source files while preserving
 type declarations, interfaces, function signatures, return types, and docstrings.
 
-This reduces token consumption by up to 90-95%, giving AI coding agents complete
-architectural interface context without wasting token budgets on function implementations.`,
+What it saves depends on how much of the file is bodies: measured on this
+project, about 58% of internal/config/config.go, and nothing for formats it
+cannot prune (Markdown, YAML), which come back unchanged.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			filePath := args[0]

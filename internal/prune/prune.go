@@ -25,7 +25,8 @@ func DefaultOptions() Options {
 
 // PruneFile reads source code and strips function and method bodies while
 // preserving declarations, type signatures, interfaces, imports, and docstrings.
-// This reduces token consumption by 90-95% for non-essential context files.
+// What it saves depends on how much of the file is bodies; a format it
+// cannot parse comes back unchanged.
 func PruneFile(path string, src []byte) ([]byte, error) {
 	return PruneFileWithOptions(path, src, DefaultOptions())
 }

@@ -161,7 +161,7 @@ Postconditions:
 
 ### 4.4. AST Interface Pruning (`graphlume outline`)
 
-When AI agents read source files, up to 90% of tokens are consumed by implementation logic inside method bodies. `graphlume outline` parses Go, Python, and TypeScript/JavaScript files and strips all function bodies, replacing them with concise stubs while preserving all type signatures, struct fields, interfaces, and docstrings.
+When AI agents read source files, most of the tokens can go to implementation logic inside method bodies. `graphlume outline` parses Go, Python, and TypeScript/JavaScript files and strips all function bodies, replacing them with concise stubs while preserving all type signatures, struct fields, interfaces, and docstrings.
 
 ```bash
 # Print pruned AST interface to stdout

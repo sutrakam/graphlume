@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -253,4 +254,22 @@ func TestEveryCommandIsDocumented(t *testing.T) {
 			t.Errorf("docs/USER_GUIDE.md never shows `graphlume %s`", name)
 		}
 	}
+}
+
+// TestOutlineHelpPromisesNoUnmeasuredReduction: outline's help promised "up
+// to 90-95%". Measured with the same pruner on this repository the saving is
+// 0% for Markdown and YAML and about 58% for a Go package; a range nobody
+// measured is not a claim the help may make.
+func TestOutlineHelpPromisesNoUnmeasuredReduction(t *testing.T) {
+	promise := regexp.MustCompile(`\d+\s*[-–]\s*\d+\s*%|up to \d+\s*%`)
+	for _, c := range NewRoot().Commands() {
+		if c.Name() != "outline" {
+			continue
+		}
+		if m := promise.FindString(c.Short + "\n" + c.Long); m != "" {
+			t.Fatalf("outline's help promises %q", m)
+		}
+		return
+	}
+	t.Fatal("no outline command")
 }
