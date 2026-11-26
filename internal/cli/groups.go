@@ -68,7 +68,7 @@ func commandGroupOf() map[string]string {
 		"diff": groupChange, "minimize-diff": groupChange,
 
 		// Check the repository and the index.
-		"status": groupHealth, "doctor": groupHealth, "bundle": groupHealth, "languages": groupHealth,
+		"status": groupHealth, "doctor": groupHealth, "ps": groupHealth, "reload": groupHealth, "bundle": groupHealth, "languages": groupHealth,
 		"blindspots": groupHealth, "lesson": groupHealth, "dead-code": groupHealth, "hotspots": groupHealth,
 		"bus-factor": groupHealth, "arch": groupHealth, "policy": groupHealth, "accuracy": groupHealth, "bench": groupHealth,
 		"vulns": groupHealth, "coverage": groupHealth,

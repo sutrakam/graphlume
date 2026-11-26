@@ -33,7 +33,11 @@ var commandLine = func(pid int) (string, error) {
 // binary, when it is renamed) with the enrich command as an argument. A pid
 // read from a state file is only acted on when this holds. Nothing the state
 // file says is trusted as identity: it can be shipped in a repository.
-func Owned(pid int) bool {
+func Owned(pid int) bool { return OwnedCommand(pid, "enrich") }
+
+// OwnedCommand reports whether pid is this user's GraphLume running the
+// subcommand sub, by the same checks as Owned.
+func OwnedCommand(pid int, sub string) bool {
 	if pid <= 0 || pid == os.Getpid() {
 		return false
 	}
@@ -53,7 +57,7 @@ func Owned(pid int) bool {
 		return false
 	}
 	for _, f := range fields[1:] {
-		if f == "enrich" {
+		if f == sub {
 			return true
 		}
 	}

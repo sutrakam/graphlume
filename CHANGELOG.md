@@ -11,6 +11,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `graphlume why <from> <to>` explains a recorded relationship: kind, confidence, what produced it and the file and line that justify it.
 - `graphlume logs [enrich|auto-index] [-n N] [--follow]` reads what background work wrote.
 - `graphlume enrich status` shows, per indexer, the files it covered, its peak memory and how long its import took: why one project takes minutes is visible from the status.
+- `graphlume ps` lists the servers, watchers, portals and enrichers running for the project (`--all` for every project).
+- `graphlume reload` makes a running `serve --tokens-file` read its tokens file again: an added token works and a removed one is refused without a restart. A file that no longer parses leaves the loaded tokens in place.
+- `--pprof cpu|heap|block|mutex` (and `--pprof-out`) on any command writes a Go profile when it ends.
 - `--trace-file <path>` on any command writes where its time went as a Chrome trace (lock waits, parsing, binding, each compiler indexer on its own lane, imports), written even when the command fails.
 - Every graded MCP answer's verdict carries an edit gate, `safe`, `review` or `blocked`, derived from its status, for agents to branch on before an automated edit.
 

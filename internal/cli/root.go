@@ -31,10 +31,14 @@ type Global struct {
 	// TraceFile, set by --trace-file, is where the command's phases are
 	// written as a Chrome trace when it ends.
 	TraceFile string
-	JSON      bool
-	Verbose   bool
-	Quiet     bool
-	Project   string
+	// Pprof and PprofOut, set by --pprof and --pprof-out, ask for a Go
+	// profile of the command.
+	Pprof    string
+	PprofOut string
+	JSON     bool
+	Verbose  bool
+	Quiet    bool
+	Project  string
 
 	cfg config.Config
 	log *slog.Logger
@@ -91,6 +95,11 @@ QUICK START:
 			if g.TraceFile != "" {
 				phasetrace.Enable(cmd.CommandPath())
 			}
+			if g.Pprof != "" {
+				if err := startPprof(g.Pprof, g.PprofOut); err != nil {
+					return err
+				}
+			}
 			return g.setup(cmd)
 		},
 	}
@@ -100,6 +109,8 @@ QUICK START:
 	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose logging")
 	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "suppress all logging")
 	pf.StringVar(&g.Project, "project", "", "project root (default: current directory)")
+	pf.StringVar(&g.Pprof, "pprof", "", "write a Go profile of this command when it ends: cpu|heap|block|mutex (read it with go tool pprof)")
+	pf.StringVar(&g.PprofOut, "pprof-out", "", "where --pprof writes (default graphlume-<kind>.pprof)")
 	pf.StringVar(&g.TraceFile, "trace-file", "", "write where this command's time went to this file, as a Chrome trace (open it in chrome://tracing or ui.perfetto.dev); local only")
 
 	root.AddCommand(
@@ -130,6 +141,8 @@ QUICK START:
 		newEnrichCmd(g),
 		newWhyCmd(g),
 		newLogsCmd(g),
+		newPsCmd(g),
+		newReloadCmd(g),
 		newHooksCmd(g),
 		newAutoIndexCmd(g),
 		newCoverageCmd(g),
@@ -329,6 +342,11 @@ func executeRoot(ctx context.Context, root *cobra.Command, stdout, stderr io.Wri
 				_, _ = fmt.Fprintln(stderr, "error: write the trace:", err)
 			}
 			phasetrace.Disable()
+		}
+		if path, err := stopPprof(); err != nil {
+			_, _ = fmt.Fprintln(stderr, "error: write the profile:", err)
+		} else if path != "" {
+			_, _ = fmt.Fprintln(stderr, "Profile written to "+path+"; read it with: go tool pprof "+path)
 		}
 	}()
 	if err := root.ExecuteContext(ctx); err != nil {

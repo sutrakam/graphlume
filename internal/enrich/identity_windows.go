@@ -27,7 +27,11 @@ func Alive(pid int) bool { return pid > 0 && tasklist(pid) != "" }
 
 // Owned reports whether pid is a GraphLume process. Windows offers no cheap
 // command-line read without extra APIs, so the image name is the check.
-func Owned(pid int) bool {
+func Owned(pid int) bool { return OwnedCommand(pid, "enrich") }
+
+// OwnedCommand reports whether pid is a GraphLume process; sub cannot be
+// checked on Windows (see Owned).
+func OwnedCommand(pid int, _ string) bool {
 	if pid <= 0 || pid == os.Getpid() {
 		return false
 	}

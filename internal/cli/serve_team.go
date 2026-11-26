@@ -9,7 +9,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -44,7 +47,18 @@ import (
 
 // teamAccess is what a shared server needs per request: the tokens it accepts
 // and, for each, the tool server and REST handler built for its scope.
+//
+// The tokens and backends are one snapshot, swapped whole when the tokens file
+// is reloaded (graphlume reload): a request sees the old set or the new one,
+// never a token from one with a backend from the other.
 type teamAccess struct {
+	cur atomic.Pointer[teamSnapshot]
+
+	mu      sync.Mutex
+	closers []func() // every snapshot's, closed at shutdown
+}
+
+type teamSnapshot struct {
 	tokens   *tokenSet
 	backends map[string]*teamBackend // by token name
 }
@@ -78,11 +92,12 @@ func (t *teamAccess) authenticate(r *http.Request) (*http.Request, *teamPrincipa
 	if !ok {
 		return r, nil
 	}
-	entry := t.tokens.lookup(strings.TrimSpace(bearer))
+	snap := t.cur.Load()
+	entry := snap.tokens.lookup(strings.TrimSpace(bearer))
 	if entry == nil {
 		return r, nil
 	}
-	backend := t.backends[entry.Name]
+	backend := snap.backends[entry.Name]
 	if backend == nil {
 		// Unreachable when buildTeamAccess made this value; refusing is the
 		// only safe answer if it ever is not.
@@ -130,6 +145,28 @@ func (t *teamAccess) bindSessions(next http.Handler) http.Handler {
 // buildTeamAccess builds one tool server per distinct scope and one REST
 // handler per token. The returned function closes what it opened.
 func buildTeamAccess(ctx context.Context, base *devmcp.Server, tokens *tokenSet, info restapi.Info) (*teamAccess, func(), error) {
+	t := &teamAccess{}
+	if err := t.load(ctx, base, tokens, info); err != nil {
+		return nil, nil, err
+	}
+	return t, t.close, nil
+}
+
+// close closes every snapshot's invokers, the current one's last.
+func (t *teamAccess) close() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := len(t.closers) - 1; i >= 0; i-- {
+		t.closers[i]()
+	}
+	t.closers = nil
+}
+
+// load builds a snapshot for tokens and makes it current. On an error the
+// current snapshot stays. A replaced snapshot is closed only at shutdown: a
+// session or REST call it began may still be running, and a revoked token is
+// already refused because authenticate reads the new snapshot.
+func (t *teamAccess) load(ctx context.Context, base *devmcp.Server, tokens *tokenSet, info restapi.Info) error {
 	var closers []func()
 	cleanup := func() {
 		for i := len(closers) - 1; i >= 0; i-- {
@@ -137,7 +174,7 @@ func buildTeamAccess(ctx context.Context, base *devmcp.Server, tokens *tokenSet,
 		}
 	}
 
-	t := &teamAccess{tokens: tokens, backends: make(map[string]*teamBackend, len(tokens.entries))}
+	snap := &teamSnapshot{tokens: tokens, backends: make(map[string]*teamBackend, len(tokens.entries))}
 	scoped := map[string]*devmcp.Server{}
 	for i := range tokens.entries {
 		e := &tokens.entries[i]
@@ -146,7 +183,7 @@ func buildTeamAccess(ctx context.Context, base *devmcp.Server, tokens *tokenSet,
 			var err error
 			if srv, err = base.ScopedAs(e.Profile, e.Tools, e.permissions()); err != nil {
 				cleanup()
-				return nil, nil, fmt.Errorf("token %q: %w", e.Name, err)
+				return fmt.Errorf("token %q: %w", e.Name, err)
 			}
 			scoped[e.scopeKey()] = srv
 		}
@@ -155,15 +192,19 @@ func buildTeamAccess(ctx context.Context, base *devmcp.Server, tokens *tokenSet,
 		inv, err := srv.NewInvokerAs(ctx, "rest", e.Name)
 		if err != nil {
 			cleanup()
-			return nil, nil, fmt.Errorf("token %q: %w", e.Name, err)
+			return fmt.Errorf("token %q: %w", e.Name, err)
 		}
 		closers = append(closers, func() { _ = inv.Close() })
 
 		tokenInfo := info
 		tokenInfo.Profile = string(e.Profile)
-		t.backends[e.Name] = &teamBackend{mcp: srv.SDK(), api: restapi.Handler(inv, tokenInfo)}
+		snap.backends[e.Name] = &teamBackend{mcp: srv.SDK(), api: restapi.Handler(inv, tokenInfo)}
 	}
-	return t, cleanup, nil
+	t.mu.Lock()
+	t.closers = append(t.closers, closers...)
+	t.mu.Unlock()
+	t.cur.Store(snap)
+	return nil
 }
 
 // serveTeam is `serve --http` with a tokens file.
@@ -193,15 +234,49 @@ func serveTeam(ctx context.Context, cmd *cobra.Command, g *Global, base *devmcp.
 	}
 
 	cfg := g.Config()
-	team, closeTeam, err := buildTeamAccess(ctx, base, tokens, restapi.Info{Project: cfg.ProjectName, Version: Version})
+	info := restapi.Info{Project: cfg.ProjectName, Version: Version}
+	team, closeTeam, err := buildTeamAccess(ctx, base, tokens, info)
 	if err != nil {
 		return err
 	}
 	defer closeTeam()
+	// Registered before serving, so a reload sent the moment the server is up
+	// is caught rather than ending the process (SIGHUP's default).
+	reload := make(chan os.Signal, 1)
+	notifyReload(reload)
+	defer signal.Stop(reload)
+	go reloadTokensOn(ctx, reload, g, team, base, tokensFile, info)
 
 	g.Log().Info("serving a shared index over HTTP", "project", cfg.ProjectName, "tokens", len(tokens.entries))
 	opts.Team = team
 	return serveHTTP(ctx, base.SDK(), nil, opts, g.Log(), errOut, describeTokens(tokensFile, tokens))
+}
+
+// reloadTokensOn re-reads the tokens file on every reload request
+// (graphlume reload, or SIGHUP): added tokens work at once, removed and
+// expired ones are refused on their next request. A file that no longer
+// parses, or a token whose scope cannot be built, leaves the tokens as they
+// were and says why in the log.
+func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *teamAccess, base *devmcp.Server, path string, info restapi.Info) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ch:
+		}
+		tokens, warnings, err := loadTokensFile(path)
+		if err == nil {
+			err = team.load(ctx, base, tokens, info)
+		}
+		if err != nil {
+			g.Log().Warn("reload: kept the tokens already loaded", "file", path, "error", err)
+			continue
+		}
+		for _, w := range warnings {
+			g.Log().Warn("reload: " + w)
+		}
+		g.Log().Info("reload: tokens file read again", "file", path, "tokens", len(tokens.entries))
+	}
 }
 
 // teamListenWarning is what a shared server says when it listens beyond this
@@ -221,7 +296,7 @@ func teamListenWarning(addr string) string {
 // a hash.
 func describeTokens(path string, tokens *tokenSet) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d named token(s) from %s, read once at start; restart to apply a change to the file", len(tokens.entries), path)
+	fmt.Fprintf(&b, "%d named token(s) from %s, read at start and again on 'graphlume reload'", len(tokens.entries), path)
 	for i := range tokens.entries {
 		e := &tokens.entries[i]
 		fmt.Fprintf(&b, "\n  %s: %s", e.Name, e.describeScope())

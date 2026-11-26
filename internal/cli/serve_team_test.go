@@ -707,7 +707,7 @@ func TestServeTeamStartupNamesTokensButShowsNoSecret(t *testing.T) {
 		t.Fatalf("serve: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"MCP over HTTP: http://127.0.0.1:", "REST API:", "2 named token(s)", "read once at start",
+		"MCP over HTTP: http://127.0.0.1:", "REST API:", "2 named token(s)", "again on 'graphlume reload'",
 		"ci: role viewer, profile minimal, only callers, no expiry",
 		"reviewer: role viewer, profile full, expires 2100-01-01T00:00:00Z",
 		mcpTokenEnv + " is set and ignored",

@@ -69,7 +69,9 @@ not exist for it, and --audit-log records the token's name with every call:
 
     graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl
 
-The file is read once at start; restart to apply a change to it.
+The file is read at start and again on 'graphlume reload' (SIGHUP): added
+tokens work at once, removed or expired ones are refused on their next request,
+and a file that no longer parses leaves the tokens as they were.
 
 On a project with no index yet, a server launched by a client (stdin is a pipe)
 starts anyway: it lists its tools and answers every call with the commands
@@ -194,6 +196,15 @@ someone other than you.`,
 				}
 				return nil
 			}
+
+			addr, reloads := httpAddr, ""
+			if addr == "" {
+				addr = "stdio"
+			}
+			if httpAddr != "" && tokensFile != "" {
+				reloads = "tokens file"
+			}
+			defer registerProcess(g, "serve", addr, reloads)()
 
 			if httpAddr != "" && tokensFile != "" {
 				// Several named, scoped tokens instead of one. No token is

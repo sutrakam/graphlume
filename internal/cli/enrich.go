@@ -172,6 +172,7 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 		return err
 	}
 	defer func() { _ = lock.Unlock() }()
+	defer registerProcess(g, "enrich", "", "")()
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()

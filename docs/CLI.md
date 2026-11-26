@@ -928,6 +928,24 @@ edge count. The file stays on your machine; nothing is sent anywhere.
 graphlume resolve --foreground --trace-file resolve.json
 ```
 
+### `--pprof`
+
+`--pprof cpu|heap|block|mutex` writes a Go profile of the command when it ends,
+to `--pprof-out` (default `graphlume-<kind>.pprof`). Attach it to a report of a
+slow or memory-hungry run; read it with `go tool pprof <file>`.
+
+### `ps` and `reload`
+
+`graphlume ps` lists the GraphLume servers (`serve`), watchers, portals (`ui`)
+and background enrichers this user is running for the project (`--all` for
+every project): pid, address, uptime and version. Each process records itself
+in `run/` beside the user config while it runs; an entry whose process is gone,
+or is not a GraphLume process, is dropped.
+
+`graphlume reload [pid]` makes a running `serve --tokens-file` server read its
+tokens file again without dropping a connection (SIGHUP; restart on Windows).
+Nothing else needs a reload: a server reads the index afresh for each answer.
+
 ### `indexers`
 
 **Answers:** which compiler-backed indexers apply here, and can this machine run
@@ -3303,8 +3321,9 @@ that has already passed.
 
 With `--tokens-file`, `serve` takes a token only as `Authorization: Bearer`, a
 tool outside a token's scope does not exist for it, `GRAPHLUME_MCP_TOKEN` is
-ignored, and the file is read once at start: restart to add or revoke a token.
-A malformed file stops the server. Running it behind a reverse proxy, and what
+ignored, and the file is read at start and again on `graphlume reload` (on
+Windows, restart): a revoked token is refused on its next request. A malformed
+file stops the server at start; on a reload it leaves the tokens as they were. Running it behind a reverse proxy, and what
 shared mode does not do (no SSO, no per-repository permissions, no user
 directory): [sharing one index with a team](guides/protocols.md#sharing-one-index-with-a-team).
 
