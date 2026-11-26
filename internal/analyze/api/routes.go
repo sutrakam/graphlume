@@ -490,6 +490,11 @@ func extractGo(lines []string) []Route {
 	// router's name. Prefixes a router gets from ANOTHER function are added
 	// by the pass that sees the whole run (pipeline.MountGoRouters).
 	sites := GoRouters([]byte(strings.Join(lines, "\n"))).Routes
+	// The function each registration sits in. Two mount functions in one
+	// file (MountWhatsApp, MountEmail) commonly declare the same "GET /";
+	// naming the function as the route's router keeps them two endpoints
+	// instead of one swallowing the other.
+	owners := enclosingNames("go", lines)
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "//") {
@@ -533,6 +538,7 @@ func extractGo(lines []string) []Route {
 					Middlewares: mws,
 					Framework:   FrameworkGoChi, Line: i + 1,
 					Confidence: model.ConfidenceHigh,
+					Router:     owners[i],
 				})
 				continue
 			}
@@ -543,6 +549,7 @@ func extractGo(lines []string) []Route {
 				Path: m[2], Handler: lastIdent(m[3]),
 				Framework: FrameworkGoHTTP, Line: i + 1,
 				Confidence: model.ConfidenceHigh,
+				Router:     owners[i],
 			}
 			if pm := goPatternMethod.FindStringSubmatch(m[2]); pm != nil {
 				// A verb this package does not report means the registration is

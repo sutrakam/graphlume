@@ -339,7 +339,7 @@ const isRoute = (n) => n.kind === 'endpoint';
 const callLabel = (n) => (n.unbound || isData(n) || isRoute(n) || n.kind === 'event' ? n.name : `${n.name}()`);
 const KIND_WORD = { endpoint: 'ROUTE', table: 'TABLE', event: 'EVENT', class: 'CLASS', method: 'METHOD', function: 'FUNCTION', interface: 'INTERFACE' };
 const kindWord = (n) => KIND_WORD[n.kind] || String(n.kind || 'definition').toUpperCase();
-const VERB = { CALLS: 'calls', INSTANTIATES: 'creates', CONSUMES: 'HTTP call to', EXPOSES: 'is served by', READS: 'reads', WRITES: 'writes', PUBLISHES: 'publishes', DELIVERS: 'is consumed by' };
+const VERB = { CALLS: 'calls', IMPLEMENTED_BY: 'is implemented by', INSTANTIATES: 'creates', CONSUMES: 'HTTP call to', EXPOSES: 'is served by', READS: 'reads', WRITES: 'writes', PUBLISHES: 'publishes', DELIVERS: 'is consumed by' };
 const asNode = (r, extra) => ({ id: String(r.id), name: r.name, kind: r.kind, path: r.path || '', line: r.line || '', ...extra });
 
 /* serviceOf names the deployable a path belongs to, from the path alone:
@@ -497,13 +497,17 @@ async function walk(start, depth, why) {
    eight tables and only the definitions on a shortest route to one of them.
    One query, so the graph tool's time limit bounds it. */
 const PATH_KINDS = "('CALLS','INSTANTIATES','CONSUMES','EXPOSES','PUBLISHES')";
+// A call to an interface method also continues into the methods that implement
+// it: IMPLEMENTS runs concrete -> interface, so it is followed in reverse.
 async function pathsToData(startIds, maxHops, why) {
   const C = confIn();
   const r = await sql(why, `
     WITH RECURSIVE w(id, d) AS (
       SELECT id, 0 FROM symbols WHERE id IN ${idList(startIds)}
       UNION SELECT e.dst_id, w.d + 1 FROM edges e JOIN w ON e.src_id = w.id JOIN symbols x ON x.id = e.dst_id
-       WHERE e.index_run_id = ${RUN} AND w.d < ${maxHops} AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C} AND x.kind <> 'table'),
+       WHERE e.index_run_id = ${RUN} AND w.d < ${maxHops} AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C} AND x.kind <> 'table'
+      UNION SELECT e.src_id, w.d + 1 FROM edges e JOIN w ON e.dst_id = w.id
+       WHERE e.index_run_id = ${RUN} AND w.d < ${maxHops} AND e.kind = 'IMPLEMENTS' AND e.confidence IN ${C}),
     m AS (SELECT id, min(d) AS d FROM w GROUP BY id),
     hit AS (SELECT e.src_id AS a, e.dst_id AS b, e.kind AS k, e.confidence AS c, e.evidence_line AS el, m.d AS d
               FROM edges e JOIN m ON m.id = e.src_id JOIN symbols t ON t.id = e.dst_id
@@ -512,12 +516,20 @@ async function pathsToData(startIds, maxHops, why) {
     tail AS (SELECT hit.* FROM hit JOIN near ON near.b = hit.b AND near.d = hit.d),
     back(id) AS (SELECT a FROM tail
       UNION SELECT e.src_id FROM edges e JOIN back ON e.dst_id = back.id JOIN m ms ON ms.id = e.src_id JOIN m md ON md.id = back.id
-       WHERE e.index_run_id = ${RUN} AND ms.d = md.d - 1 AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C})
+       WHERE e.index_run_id = ${RUN} AND ms.d = md.d - 1 AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C}
+      UNION SELECT e.dst_id FROM edges e JOIN back ON e.src_id = back.id JOIN m ms ON ms.id = e.dst_id JOIN m md ON md.id = back.id
+       WHERE e.index_run_id = ${RUN} AND ms.d = md.d - 1 AND e.kind = 'IMPLEMENTS' AND e.confidence IN ${C})
     SELECT e.src_id AS a, e.dst_id AS b, e.kind AS k, e.confidence AS c, e.evidence_line AS el, md.d AS hop,
            x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line
       FROM edges e JOIN back bs ON bs.id = e.src_id JOIN back bd ON bd.id = e.dst_id JOIN m ms ON ms.id = e.src_id JOIN m md ON md.id = e.dst_id
       JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
      WHERE e.index_run_id = ${RUN} AND md.d = ms.d + 1 AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C}
+    UNION ALL
+    SELECT e.dst_id, e.src_id, 'IMPLEMENTED_BY', e.confidence, e.evidence_line, md.d,
+           x.name, x.kind, xf.path, x.start_line
+      FROM edges e JOIN back bs ON bs.id = e.dst_id JOIN back bd ON bd.id = e.src_id JOIN m ms ON ms.id = e.dst_id JOIN m md ON md.id = e.src_id
+      JOIN symbols x ON x.id = e.src_id LEFT JOIN files xf ON xf.id = x.file_id
+     WHERE e.index_run_id = ${RUN} AND md.d = ms.d + 1 AND e.kind = 'IMPLEMENTS' AND e.confidence IN ${C}
     UNION ALL
     SELECT tail.a, tail.b, tail.k, tail.c, tail.el, tail.d + 1, x.name, x.kind, xf.path, x.start_line
       FROM tail JOIN symbols x ON x.id = tail.b LEFT JOIN files xf ON xf.id = x.file_id

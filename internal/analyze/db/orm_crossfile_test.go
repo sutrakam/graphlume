@@ -54,3 +54,38 @@ async def other():
 		t.Errorf("ParseEntityRef(%q) = %q %q %v", user, m, c, ok)
 	}
 }
+
+func TestSQLAlchemySelectFromNamesTheEntity(t *testing.T) {
+	src := `from sqlalchemy import func, select
+from app.domain.models import DocBundleTemplate
+
+
+async def count_refs(db, cid):
+    stmt = (
+        select(func.count())
+        .select_from(DocBundleTemplate)
+        .where(DocBundleTemplate.customer_id == cid)
+    )
+    return (await db.execute(stmt)).scalar()
+`
+	ref := EntityRef("app.domain.models", "docbundletemplate")
+	for _, st := range ORMStatements("app/api/routes/refs.py", []byte(src)) {
+		for _, tb := range st.Tables {
+			if tb == ref && st.Access == AccessRead {
+				return
+			}
+		}
+	}
+	t.Errorf("select_from(DocBundleTemplate) not read; got %+v", ORMStatements("app/api/routes/refs.py", []byte(src)))
+}
+
+// TestEveryConsecutiveImportIsRead: two `from ... import` lines in a row.
+func TestEveryConsecutiveImportIsRead(t *testing.T) {
+	src := "from sqlalchemy import select\nfrom app.models import User\nfrom app.other import Team\nfrom app.third import Org\n"
+	got := pyImports(lexIndented(src))
+	for _, n := range []string{"select", "User", "Team", "Org"} {
+		if _, ok := got[n]; !ok {
+			t.Errorf("import of %s missed: %v", n, got)
+		}
+	}
+}

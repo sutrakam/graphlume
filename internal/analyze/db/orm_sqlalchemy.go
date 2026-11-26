@@ -43,6 +43,9 @@ var pyWrite = map[string]bool{
 	"bulk_update_mappings": true,
 }
 
+// pyJoins name an entity a statement reads besides its first argument.
+var pyJoins = map[string]bool{"select_from": true, "join": true, "outerjoin": true, "join_from": true}
+
 // pyConstructors are the SQLAlchemy Core statement constructors, which name
 // their target table as their first argument.
 var pyConstructors = map[string]Access{
@@ -217,7 +220,9 @@ func pyImports(toks []token) map[string]pyImport {
 			}
 			out[local] = pyImport{module: mod.String(), name: t.text}
 		}
-		i = j
+		// j is the first token past this import; the loop's i++ must land on
+		// it, or a `from` that starts the very next line is skipped.
+		i = j - 1
 	}
 	return out
 }
@@ -438,7 +443,7 @@ func pySessionHandles(toks []token) map[string]bool {
 					out[toks[i].text] = true
 					break
 				}
-				if !(toks[k].kind == tokIdent || isPunct(toks[k], "[") || isPunct(toks[k], ".")) {
+				if toks[k].kind != tokIdent && !isPunct(toks[k], "[") && !isPunct(toks[k], ".") {
 					break
 				}
 			}
@@ -474,6 +479,18 @@ func pyChainAccess(c chain, ents pyEntityIndex, vars map[string]string, handles 
 		if access, ok := pyConstructors[c.segs[0].name]; ok {
 			if m, ok := pyEntityFrom(c.segs[0].args, ents, vars); ok {
 				return mustEmit("sqlalchemy", "sqlalchemy."+c.segs[0].name, pyTerminalOverride(c, access), c.line, m)
+			}
+		}
+	}
+
+	// The entity a statement reads can be named after the constructor:
+	// select(func.count()).select_from(Order), select(Order.id).join(Item).
+	if len(c.segs) >= 1 && c.segs[0].called && pyConstructors[c.segs[0].name] != "" {
+		for _, sg := range c.segs[1:] {
+			if sg.called && pyJoins[sg.name] {
+				if m, ok := pyEntityFrom(sg.args, ents, vars); ok {
+					return mustEmit("sqlalchemy", "sqlalchemy."+sg.name, pyTerminalOverride(c, pyConstructors[c.segs[0].name]), c.line, m)
+				}
 			}
 		}
 	}

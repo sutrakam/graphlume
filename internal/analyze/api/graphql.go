@@ -42,7 +42,8 @@ var (
 	// gqlgen: func (r *queryResolver) GetUser(ctx ...
 	gqlGen = regexp.MustCompile(`^\s*func\s*\(\s*\w+\s+\*?(query|mutation|subscription)Resolver\s*\)\s*(\w+)\s*\(`)
 	// Strawberry / Graphene: class Query / class Mutation(graphene.ObjectType)
-	gqlPyRootClass  = regexp.MustCompile(`^class\s+(Query|Mutation|Subscription)\b`)
+	// The root types, and the mixins they are built from (ReportsMutation, AuditDocsQuery).
+	gqlPyRootClass  = regexp.MustCompile(`^class\s+\w*?(Query|Mutation|Subscription)\b`)
 	gqlPyStrawberry = regexp.MustCompile(`^\s*@strawberry\.(field|mutation|subscription)\b`)
 	gqlPyResolve    = regexp.MustCompile(`^\s*(?:async\s+)?def\s+resolve_(\w+)\s*\(`)
 	// Apollo-style resolver maps: Query: { getUser: ..., createUser(parent, args) {...} }
@@ -69,7 +70,8 @@ func extractGraphQLResolvers(lang string, lines []string) []Route {
 		})
 	}
 	nextName := func(re *regexp.Regexp, from int) (string, int) {
-		for j := from; j < len(lines) && j <= from+4; j++ {
+		// A decorator's arguments can run over many lines.
+		for j := from; j < len(lines) && j <= from+20; j++ {
 			if strings.HasPrefix(strings.TrimSpace(lines[j]), "@") {
 				continue
 			}
@@ -137,9 +139,16 @@ func extractGraphQLResolvers(lang string, lines []string) []Route {
 			if root == "" {
 				continue
 			}
-			if gqlPyStrawberry.MatchString(line) {
+			if m := gqlPyStrawberry.FindStringSubmatch(line); m != nil {
+				kind := root
+				switch m[1] {
+				case "mutation":
+					kind = "Mutation" // the decorator says so, whatever the class is called
+				case "subscription":
+					kind = "Subscription"
+				}
 				if name, at := nextName(pyDefLine, i+1); name != "" {
-					add(root, camel(name), name, at)
+					add(kind, camel(name), name, at)
 				}
 				continue
 			}

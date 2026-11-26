@@ -46,10 +46,65 @@ var (
 // quoted string nor unbalances its parentheses. Line numbers are kept.
 func pyCodeLines(lines []string) []string {
 	out := make([]string, len(lines))
+	open := "" // the triple quote a string still open from an earlier line began with
 	for i, l := range lines {
+		l, open = blankTripleQuoted(l, open)
 		out[i] = stripPyLineComment(l)
 	}
 	return out
+}
+
+const (
+	tripleDouble = `"""`
+	tripleSingle = `'''`
+)
+
+// blankTripleQuoted removes the inside of triple-quoted strings from a line,
+// carrying an unclosed one to the next. A docstring that shows how to declare
+// a route (`@router.post("/ageing-sweep")` in a module's usage notes) is
+// documentation, not a route this file serves; reading it as one put an
+// endpoint in the index that nothing serves and bound it to a handler of the
+// same name in another service. Code before an opening quote and after a
+// closing one is kept, so a decorator with a triple-quoted description still
+// declares its route. Line numbers are unchanged.
+//
+// The string's contents become spaces rather than nothing, so every column
+// stays where it was: Python's block structure is read from indentation, and
+// a closing quote moved to the left margin ended the enclosing function there
+// (a router factory lost every route after its first docstring).
+func blankTripleQuoted(l, open string) (string, string) {
+	b := []byte(l)
+	blank := func(from, to int) {
+		for k := from; k < to; k++ {
+			if b[k] != '\t' {
+				b[k] = ' '
+			}
+		}
+	}
+	for i := 0; i < len(l); {
+		if open != "" {
+			j := strings.Index(l[i:], open)
+			if j < 0 {
+				blank(i, len(l))
+				return string(b), open
+			}
+			blank(i, i+j) // the closing quotes themselves are kept
+			i += j + 3
+			open = ""
+			continue
+		}
+		rest := l[i:]
+		j, q := strings.Index(rest, tripleDouble), tripleDouble
+		if js := strings.Index(rest, tripleSingle); js >= 0 && (j < 0 || js < j) {
+			j, q = js, tripleSingle
+		}
+		if j < 0 {
+			break
+		}
+		i += j + 3
+		open = q
+	}
+	return string(b), open
 }
 
 func stripPyLineComment(l string) string {

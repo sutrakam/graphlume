@@ -257,6 +257,13 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 		}
 	}
 
+	// SQL kept in a module-level constant (`_FIND_SQL = text("SELECT ...")`)
+	// runs where the constant is used, not where it is written. The statement
+	// above is attributed to the constant; every function in this file that
+	// names it is credited with the same access, so a route reaches the table
+	// through the function that executes the query.
+	res.Accesses = append(res.Accesses, constantUses(path, src, symbols, res.Accesses, enclosing)...)
+
 	// Configuration keys a file DECLARES become nodes; reads become staged
 	// usages. A file is one or the other — a .env declares and does not read,
 	// and source reads and does not declare — so these never both fire.
@@ -530,4 +537,93 @@ func AttributeCalls(path string, calls []api.Call, symbols []model.Symbol) []api
 		calls[i].CallerFQN = enclosing.at(calls[i].Line)
 	}
 	return calls
+}
+
+// constantUses credits each function that names a module-level SQL constant
+// with that constant's table accesses.
+func constantUses(path string, src []byte, symbols []model.Symbol, accesses []Access, enclosing *enclosureIndex) []Access {
+	type decl struct {
+		name       string
+		start, end int
+	}
+	kind := map[string]model.EntityKind{}
+	consts := map[string]decl{}
+	for _, s := range symbols {
+		fqn := s.FQN
+		if fqn == "" {
+			fqn = model.DefaultFQN(path, s.Name)
+		}
+		kind[fqn] = s.Kind
+		if s.Kind == model.KindConstant || s.Kind == model.KindVariable {
+			consts[fqn] = decl{name: s.Name, start: s.Range.Start.Line, end: s.Range.End.Line}
+		}
+	}
+	byConst := map[string][]Access{}
+	for _, a := range accesses {
+		if _, ok := consts[a.SrcSymbolFQN]; ok {
+			byConst[a.SrcSymbolFQN] = append(byConst[a.SrcSymbolFQN], a)
+		}
+	}
+	if len(byConst) == 0 {
+		return nil
+	}
+	lines := strings.Split(string(src), "\n")
+	var out []Access
+	seen := map[string]bool{}
+	for cfqn, list := range byConst {
+		d := consts[cfqn]
+		if len(d.name) < 3 {
+			continue // too short to be told from an ordinary word
+		}
+		for i, line := range lines {
+			ln := i + 1
+			if ln >= d.start && ln <= max(d.end, d.start) {
+				continue
+			}
+			if !containsWord(line, d.name) {
+				continue
+			}
+			user := enclosing.at(ln)
+			if user == "" || user == cfqn {
+				continue
+			}
+			if k := kind[user]; k == model.KindConstant || k == model.KindVariable {
+				continue
+			}
+			for _, a := range list {
+				key := user + "|" + a.Table + "|" + string(a.Mode)
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				b := a
+				b.SrcSymbolFQN = user
+				b.Line = ln
+				b.Verb = a.Verb + " via " + d.name
+				out = append(out, b)
+			}
+		}
+	}
+	return out
+}
+
+// containsWord reports whether w occurs in s as a whole identifier.
+func containsWord(s, w string) bool {
+	for from := 0; ; {
+		i := strings.Index(s[from:], w)
+		if i < 0 {
+			return false
+		}
+		i += from
+		before := i == 0 || !isIdentByte(s[i-1])
+		after := i+len(w) >= len(s) || !isIdentByte(s[i+len(w)])
+		if before && after {
+			return true
+		}
+		from = i + len(w)
+	}
+}
+
+func isIdentByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }

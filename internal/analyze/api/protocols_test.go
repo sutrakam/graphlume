@@ -73,10 +73,19 @@ class Mutation(graphene.ObjectType):
     def resolve_create_user(root, info, name):
         return make(name)
 
+@strawberry.type
+class ReportsMutation:
+    @strawberry.mutation(
+        description="Save a report definition.",
+        permission_classes=[CanWrite],
+    )
+    async def save_report(self, info, input) -> Report:
+        return await svc.save(input)
+
 @query.field("ordersByUser")
 def resolve_orders_by_user(obj, info, uid):
     return []
-`, "QUERY /graphql/getUser -> get_user", "MUTATION /graphql/createUser -> resolve_create_user", "QUERY /graphql/ordersByUser -> resolve_orders_by_user")
+`, "QUERY /graphql/getUser -> get_user", "MUTATION /graphql/createUser -> resolve_create_user", "QUERY /graphql/ordersByUser -> resolve_orders_by_user", "MUTATION /graphql/saveReport -> save_report")
 }
 
 func TestGraphQLOperationsAreCalls(t *testing.T) {
@@ -126,4 +135,79 @@ async def go(session):
 `, "TOOL /mcp/tools/restart_service")
 	expectCalls(t, "agent/run.ts", `const r = await client.callTool({ name: "search_docs", arguments: { q } });
 `, "TOOL /mcp/tools/search_docs")
+}
+
+// TestARouteShownInADocstringIsNotARoute: usage notes are not routes.
+func TestARouteShownInADocstringIsNotARoute(t *testing.T) {
+	expectRoutes(t, "shared/observability/job_metrics.py", `"""Job telemetry.
+
+Use on an internal job route::
+
+    @router.post("/ageing-sweep")
+    async def trigger_ageing_sweep(...): ...
+"""
+from fastapi import APIRouter
+router = APIRouter()
+
+@router.get("/jobs", description="""Lists jobs.
+    Example: @router.post("/not-a-route")
+""")
+async def jobs():
+    return []
+`, "GET /jobs -> jobs")
+}
+
+// TestTwoMountFunctionsDeclaringTheSameRoutesKeepBoth: MountWhatsApp and
+// MountEmail each declare GET /; both survive as endpoints.
+func TestTwoMountFunctionsDeclaringTheSameRoutesKeepBoth(t *testing.T) {
+	src := `package routes
+
+func (h *H) MountWhatsApp(r chi.Router) {
+	r.Get("/", h.ListWhatsApp)
+}
+
+func (h *H) MountEmail(r chi.Router) {
+	r.Get("/", h.ListEmail)
+}
+`
+	routes := Extract("internal/api/routes/admin_templates.go", []byte(src))
+	if len(routes) != 2 || routes[0].Router == routes[1].Router {
+		t.Fatalf("routes %+v", routes)
+	}
+	res := map[string]bool{}
+	for _, r := range routes {
+		res[r.Handler+"@"+r.Router] = true
+	}
+	if !res["ListWhatsApp@MountWhatsApp"] || !res["ListEmail@MountEmail"] {
+		t.Errorf("routers %v", res)
+	}
+}
+
+// TestBlankingADocstringKeepsIndentation: Python's block structure is read
+// from indentation, so a blanked docstring must not move a line to the left
+// margin — a router factory once lost every route after its first docstring.
+func TestBlankingADocstringKeepsIndentation(t *testing.T) {
+	lines := []string{
+		"def build_router(prefix):",
+		`    """Builds the router.`,
+		`    Use @router.get("/x") like this."""`,
+		"    router = APIRouter(prefix=prefix)",
+		`    @router.get("/items")`,
+		"    async def items(): ...",
+	}
+	code := pyCodeLines(lines)
+	for i, l := range code {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		if indent := len(l) - len(strings.TrimLeft(l, " \t")); i > 0 && indent < 4 {
+			t.Errorf("line %d moved to column %d: %q", i+1, indent, l)
+		}
+	}
+	if strings.Contains(code[2], "/x") {
+		t.Errorf("docstring text survived: %q", code[2])
+	}
+	if !strings.Contains(code[4], `"/items"`) {
+		t.Errorf("real route lost: %q", code[4])
+	}
 }
