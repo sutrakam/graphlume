@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // The working tree as git itself reports it, for prompt grounding and the
@@ -61,25 +62,77 @@ func ParsePorcelainZ(out []byte) []StatusEntry {
 	return entries
 }
 
-// WorkingTreeStatus runs `git status --porcelain=v1 -z` in root and returns
-// the parsed entries and the raw output (stable for a given tree state, so
-// usable as a fingerprint).
+// The project root may be a subdirectory of its repository (a monorepo
+// service). git prints status paths relative to the repository top, while
+// the index stores paths relative to the project root, so every path these
+// functions return is relative to root, and only changes under root are
+// reported.
+
+// prefixes caches each root's path below its repository top ("svc/", or ""
+// at the top). It cannot change while the directory exists.
+var prefixes sync.Map
+
+// repoPrefix returns root's path below the top of its repository, with a
+// trailing slash, or "" when root is the top.
+func repoPrefix(ctx context.Context, root string) (string, error) {
+	if v, ok := prefixes.Load(root); ok {
+		return v.(string), nil
+	}
+	out, err := readOnlyGit(ctx, root, "rev-parse", "--show-prefix")
+	if err != nil {
+		return "", err
+	}
+	p := strings.TrimSpace(string(out))
+	prefixes.Store(root, p)
+	return p, nil
+}
+
+// WorkingTreeStatus runs `git status --porcelain=v1 -z` over root and returns
+// the parsed entries, with paths relative to root, and the raw output (stable
+// for a given tree state, so usable as a fingerprint). A rename from outside
+// root is reported as an addition.
 func WorkingTreeStatus(ctx context.Context, root string) ([]StatusEntry, []byte, error) {
-	out, err := readOnlyGit(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+	prefix, err := repoPrefix(ctx, root)
 	if err != nil {
 		return nil, nil, err
 	}
-	return ParsePorcelainZ(out), out, nil
+	out, err := readOnlyGit(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--", ".")
+	if err != nil {
+		return nil, nil, err
+	}
+	entries := ParsePorcelainZ(out)
+	if prefix != "" {
+		kept := entries[:0]
+		for _, e := range entries {
+			p, ok := strings.CutPrefix(e.Path, prefix)
+			if !ok {
+				continue
+			}
+			e.Path = p
+			if e.OrigPath != "" {
+				e.OrigPath, ok = strings.CutPrefix(e.OrigPath, prefix)
+				if !ok {
+					e.OrigPath = ""
+				}
+			}
+			kept = append(kept, e)
+		}
+		entries = kept
+	}
+	return entries, out, nil
 }
 
 // WorkingTreeDiff runs `git diff --unified=0 -M <base>` in root: the working
 // tree against base, with renames detected, zero context lines, and no
-// external diff driver or textconv filter.
+// external diff driver or textconv filter. --relative limits it to root and
+// prints paths relative to it. The a/ and b/ prefixes are pinned, so a user's
+// diff.mnemonicPrefix (c/ and w/) or diff.noprefix cannot change them.
 func WorkingTreeDiff(ctx context.Context, root, base string) ([]byte, error) {
 	if strings.HasPrefix(base, "-") {
 		return nil, errBadRevision(base)
 	}
-	return readOnlyGit(ctx, root, "diff", "--unified=0", "-M", "--no-color", "--no-ext-diff", "--no-textconv", base, "--")
+	return readOnlyGit(ctx, root, "diff", "--unified=0", "-M", "--no-color", "--no-ext-diff", "--no-textconv",
+		"--relative", "--src-prefix=a/", "--dst-prefix=b/", base, "--")
 }
 
 // RevParse resolves rev to a full commit id in root.
@@ -94,7 +147,7 @@ func RevParse(ctx context.Context, root, rev string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// BlobsAt reads each path's content as committed at rev, with one
+// BlobsAt reads each path's content (relative to root) as committed at rev, with one
 // `git cat-file --batch` and no filter or textconv (the bytes git stores). A
 // path rev does not hold, or one whose name holds a newline (which the batch
 // protocol cannot carry), is left out of the map.
@@ -102,13 +155,17 @@ func BlobsAt(ctx context.Context, root, rev string, paths []string) (map[string]
 	if strings.HasPrefix(rev, "-") {
 		return nil, errBadRevision(rev)
 	}
+	prefix, err := repoPrefix(ctx, root)
+	if err != nil {
+		return nil, err
+	}
 	var in bytes.Buffer
 	var asked []string
 	for _, p := range paths {
 		if p == "" || strings.ContainsAny(p, "\n\r") {
 			continue
 		}
-		in.WriteString(rev + ":" + p + "\n")
+		in.WriteString(rev + ":" + prefix + p + "\n")
 		asked = append(asked, p)
 	}
 	out := make(map[string][]byte, len(asked))
