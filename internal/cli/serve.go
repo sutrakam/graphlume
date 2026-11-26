@@ -82,9 +82,12 @@ from a terminal, or with --http, it exits with that message instead.
 Before every answer the server checks the working tree and re-indexes the
 files changed since the last check, so an agent that edits a file sees the
 change in its next answer instead of after the next commit, and the answer
-names the files it re-indexed. A check costs about half a second on a
-25,000-file repository and runs at most every few seconds, less often the
-longer it takes. The index is written through its own handle and under the
+names the files it re-indexed. Comparing the working tree takes a fraction
+of a second (0.2 s on a 17,700-file repository) and runs at most every few
+seconds, less often the longer it takes. Re-indexing what changed costs more
+on a large index (about 7 s for one edited file on that repository, paid by
+the next answer), so turn it off on such a repository if answers matter more
+than freshness. The index is written through its own handle and under the
 same lock git hooks and --watch use; the agent's connection stays read-only.
 --check-edits=false turns it off, and answers then say working-tree edits
 are not reflected.

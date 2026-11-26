@@ -1880,15 +1880,21 @@ inferred), the tests to run, changes no indexed definition covers, and every
 changed file. It is the MCP `handoff` tool printed for a person.
 
 Lines are mapped onto definitions only when the diff's base is the revision the
-index was built at and the index holds that revision's content. Against any
-other base, or over an index built from uncommitted edits, the capsule says
-`line_mapping_unaligned` and lists files only. An empty caller or test section
-is unresolved, not absent.
+index was built at. A file the index holds as committed is mapped on the diff's
+old side; one it already holds edited (serve's edit check, `watch`, or an index
+run over the edits) on the working tree's side, and the capsule then says
+`aligned_to_working_tree`, with changed definitions unresolved where lines were
+removed. Against any other base, or over an index holding other content, it
+says `line_mapping_unaligned` and lists files only. Paths are the project's
+own, also when the project is a subdirectory of its repository, and a user's
+`diff.mnemonicPrefix` or `diff.noprefix` does not change them. An empty caller
+or test section is unresolved, not absent, and so are the changed files when
+git could not be run. The goal takes at most an eighth of the budget.
 
 | Flag | Effect |
 |---|---|
 | `--base <rev>` | revision to diff against (default: the one the index was built at, else `HEAD`); a revision git cannot resolve is refused, exit 1 |
-| `--budget N` | estimated token budget for the text (bytes/4), 100 to 20000 (default 800); any other value is refused, exit 1 |
+| `--budget N` | estimated token budget for the text (bytes/4), 100 to 20000 (default 1500); any other value is refused, exit 1 |
 | `--goal <text>` | a goal line for the capsule's header |
 
 `--json` carries the complete lists under `handoff`; the text is cut to the

@@ -260,6 +260,26 @@ the places private source can leak from; the arguments say what someone was
 working on, and a pasted task can carry a credential. The sizes are numbers only: the paths of the cited files are part of
 the answer and are not written. The file is created readable only by you.
 
+A relative `--audit-log` path is the project's: it is resolved against the
+project root, whatever directory the agent starts the server in, which is how
+the `.mcp.json` that `init` writes names it.
+
+### Rotating it
+
+GraphLume does not rotate or expire the log; there is no size or age limit.
+Rotate it with the system's tool. Both styles work: `copytruncate`, and the
+default rename, after which the server notices within a second that the path
+names a new file and writes there (created `0600`).
+
+```text
+/path/to/project/.graphlume/audit.jsonl {
+    weekly
+    rotate 8
+    compress
+    missingok
+}
+```
+
 ### Reading it back
 
 `graphlume stats` totals a log per tool, per transport and per day, lists the

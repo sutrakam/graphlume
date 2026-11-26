@@ -399,9 +399,11 @@ which is why the timeout is bounded rather than infinite.
 **Cause.** The index file is corrupt or is not a SQLite database. As above, this
 is raw driver text, not a GraphLume message.
 
-**Fix.** `graphlume init --all`. It finds the damage, moves the damaged file aside
-as `index.db.damaged-<time>`, and builds a new index. The index is a derived
-artefact; there is nothing in it that cannot be rebuilt from the repository.
+**Fix.** `graphlume init`, then `graphlume index`. `init` finds the damage, moves
+the damaged file aside as `index.db.damaged-<time>`, and creates a new index;
+`index` fills it. The index is a derived artefact; there is nothing in it that
+cannot be rebuilt from the repository. (`init --all` works too, but it is the
+onboarding wizard and also registers agents and writes rules.)
 
 ### `error: create index directory: permission denied`
 

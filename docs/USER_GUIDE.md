@@ -925,7 +925,7 @@ graphlume agent --check      # what an agent can see and use
 | The agent cannot start the server | Use an absolute path to the binary in its config (`which graphlume`) |
 | Indexing runs out of memory | `graphlume index --memory-limit 1GiB --workers 2` |
 | Index schema is out of date | `graphlume migrate`, or `graphlume init --force` to start over |
-| The index is damaged (`database disk image is malformed`) | `graphlume init --all`: it moves the damaged file aside as a backup and rebuilds |
+| The index is damaged (`database disk image is malformed`) | `graphlume init`: it moves the damaged file aside as a backup and creates a new index; then `graphlume index` |
 | `… is your home directory, not a project` | `cd` into a project first; GraphLume indexes one repository at a time |
 
 To report a bug, attach the output of `graphlume bundle`: a sanitized diagnostic bundle with no source code. More cases are in [Troubleshooting](troubleshooting.md).

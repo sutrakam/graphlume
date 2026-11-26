@@ -7,67 +7,44 @@
 # --- BEGIN FILE: llms.txt ---
 
 # GraphLume
-> A Code Knowledge Graph and Token Optimizer for AI Coding Agents
 
-GraphLume is a local-first, compiler-verified code knowledge graph and token optimizer CLI tool (`graphlume`). It indexes software repositories into a comprehensive graph of functions, call edges, HTTP routes, database tables, configuration keys, and tests, serving it to AI coding agents (Claude Code, Cursor, Codex, Gemini CLI, Windsurf, GitHub Copilot) over the Model Context Protocol (MCP) or command line.
+> GraphLume is an open-source, local-first code knowledge graph and MCP server for AI coding agents. It indexes a repository into a graph of definitions, calls, imports, HTTP routes, database tables, events, configuration and tests, and answers questions such as "who calls this?", "what breaks if I change it?" and "which tests cover it?" with file:line evidence and a confidence level (exact, high, medium, low) on every relationship. It is a single Go binary, runs entirely on the user's machine and makes no network requests while indexing or answering. Licence: Apache-2.0. Maintainer: Sutrakam (https://github.com/sutrakam).
 
-## How GraphLume Compares to RAG
-- **Deterministic Code Knowledge Graph vs. Vector Similarity**: Replaces probabilistic semantic chunk embedding with exact AST and compiler (SCIP) proven symbol definitions, callers, and callees.
-- **Multi-Hop Traversal**: Resolves deep cross-file dependency chains (API endpoint -> Service -> Repository -> SQL migration) in sub-millisecond CSR memory hops where vector search yields zero similarity.
-- **Decoy Disambiguation & Near-Miss Exclusion**: Eliminates false positives and decoy comments/test mocks through strict syntax binding and impossible call edge pruning.
-- **Zero Hallucination & Honest Incompleteness**: Discloses confidence tiers (`exact`, `high`, `medium`, `low`) and reports unindexed boundaries directly to agents.
-- **100% Local & Zero Recurrent Token Cost**: Single static Go binary (`CGO_ENABLED=0`), embedded SQLite database, zero external embedding API calls.
+Key facts:
 
-## Token Optimization Metrics
-- **MCP Prompt Schema**: Compact profile reduces tool definitions from ~31 KB (30 tools) to <1.2 KB (1 tool), saving 75% prompt schema overhead (~7,500 prompt tokens per turn).
-- **Task Context Assembly**: `context` extracts targeted symbol interfaces and call paths in ~1,500 tokens, achieving a 90–98.5% context reduction compared to full-file reading.
-- **Single-Turn Symbol Exploration**: `graphlume explore` returns line-numbered verbatim source excerpts and callers in 1 turn, reducing agent exploratory search turns by 80–85%.
-- **Stream Pack AI Bundling**: `graphlume pack` streams entire codebases with constant O(1) resident memory, ASCII hierarchy trees, and automated secret redaction.
+- Command: `graphlume`. Install with `curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh` or `go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest`.
+- Positioning: the change-safety layer for AI coding agents. Six capability pillars: understand the code (callers, references, implementations, path, tour), change it safely (impact, pr-impact, plan-change, rename, compile/verify task contracts), see the whole system (HTTP routes, database tables, Kafka/RabbitMQ/SQS events, config, infrastructure, multi-repository), govern and secure (architecture rules, policy as code with SARIF, blind spots, dead code, owners, dependencies, licences, vulnerabilities, SBOM), spend fewer tokens (budgeted context, pack, minimize-diff, compact profile) and keep it current and shared (watch, git hooks, CI-built index, team server, graph export, generated architecture docs).
+- Set up a project and every detected agent: `graphlume init --all`. Index only: `graphlume init && graphlume index && graphlume resolve`.
+- Interfaces: MCP over stdio (`graphlume serve`), MCP over Streamable HTTP (`graphlume serve --http 127.0.0.1:7788`), a REST API with an OpenAPI 3.1 description (`/api/v1/openapi.json`), the CLI (every command accepts `--json`), a GitHub Action, a local web portal (`graphlume ui`) and MCP bundles for Claude Desktop.
+- 42 MCP tools in four profiles: minimal (8, default), standard (19), full (42) and compact (one front-door tool of about 720 tokens).
+- Confidence: `exact` is compiler-proven (Go type checker or a SCIP indexer) and nothing else may claim it; `high`, `medium` and `low` are graded heuristics. Ambiguous names are refused rather than guessed.
+- Languages: 206 in four tiers (typed, resolved, parsed, text only). Deepest analysis for Go, TypeScript, JavaScript, Python, Java, Kotlin, C#, C++, Rust, Ruby, PHP and Scala.
+- Supported agents: Claude Code, Claude Desktop, Cursor, Codex CLI, GitHub Copilot in VS Code, Windsurf, Zed, Gemini CLI, JetBrains AI, Cline, Roo Code, Continue, Goose and 30+ more.
+- GitHub Action: `uses: sutrakam/graphlume@v1` posts a pull request blast-radius report and SARIF for code scanning.
 
-## Key Capabilities
-- **Single-Turn Symbol Exploration (`graphlume explore`)**: Deep symbol inspection returning line-numbered verbatim source excerpts, callers (tagged exact vs. heuristic), callees, and impacted routes in 1 turn.
-- **Compiler-Verified Precision**: Dual-layer architecture combining Tree-Sitter AST extraction with SCIP compiler verification to eliminate false-positive call edges.
-- **Automated Secret Redaction**: Automatically masks API keys (`sk_live_...`), passwords, tokens, and private keys to `[REDACTED:...]` during context assembly and pack export.
-- **Graph Centrality Token Budgeting**: Applies in-degree and graph centrality ranking to fit the most architecturally critical interfaces into strict LLM token budgets.
-- **Whole-Codebase AI Packaging (`graphlume pack`)**: Bundles source trees into token-counted XML, Markdown, or JSON formats with an ASCII directory hierarchy tree.
-- **Pull Request Blast Radius (`graphlume pr-impact`)**: Maps git diffs against base branches to determine blast radius, impacted callers, and required tests in sticky Markdown reports.
-- **Cross-Stack Mapping**: Connects HTTP endpoints to handlers (`graphlume api`), database tables to queries (`graphlume db`), and configuration keys to readers (`graphlume config`).
-- **100% Local & Zero Dependencies**: Single static Go binary (`CGO_ENABLED=0`), embedded SQLite FTS5 database, zero telemetry, and zero network calls while indexing or serving.
+## Docs
 
-## Facts & Invariants
-- Command: `graphlume`. Single Go binary; embedded SQLite FTS5 database.
-- Protocol: MCP over stdio (`graphlume serve`), or Streamable HTTP with `graphlume serve --http 127.0.0.1:7788` (plus OpenAPI 3.1 REST API).
-- Agent Autoconfiguration: `graphlume init --all` (or `graphlume setup`) configures 40+ coding agents (Claude Code, Cursor, Codex CLI, VS Code & Copilot, Gemini CLI, Windsurf, Zed, JetBrains, Cline, Roo Code, Kilo Code, Goose, Amp, Continue, etc.).
-- Confidence tiers:
-  - `exact`: Compiler-proven edge (Go's type checker out of the box, or pinned SCIP indexers: `scip-typescript` including Vue/Svelte TS mirrors, `scip-python`, `scip-java`, `scip-dotnet`, `scip-ruby`, `scip-clang`, `rust-analyzer`).
-  - `high`: Syntax-tree binding where receiver type and imports align (96% measured accuracy across 14 benchmarked projects).
-  - `medium`: Scope and package-boundary call relationship (96% measured accuracy).
-  - `low`: Heuristic name matching (66% measured accuracy; treat as a lead).
-- Languages: 206 languages across four tiers (12 Typed, 35 Resolved, 68 Parsed, 91 Text only).
-- Privacy: 100% local. Zero telemetry. No network requests while indexing or serving code.
+- [README](https://github.com/satyendrakumarsingh/graphlume/blob/main/README.md): overview, quickstart, capabilities, GitHub Action and FAQ
+- [Installation](https://github.com/satyendrakumarsingh/graphlume/blob/main/docs/getting-started/installation.md): every install method, pinned versions and checksum verification
+- [Quickstart](https://github.com/satyendrakumarsingh/graphlume/blob/main/docs/USER_GUIDE.md): first index and first questions
+- [Agent integration](https://github.com/satyendrakumarsingh/graphlume/blob/main/docs/agent-integration.md): configuring MCP clients
+- [Agent install guide](https://github.com/satyendrakumarsingh/graphlume/blob/main/llms-install.md): instructions an AI agent can follow to install and configure GraphLume
+- [CLI reference](https://github.com/satyendrakumarsingh/graphlume/blob/main/docs/CLI.md): every command and flag
+- [MCP tools](https://github.com/satyendrakumarsingh/graphlume/blob/main/docs/reference/mcp-tools.md): every tool, its inputs and profiles
+- [Protocols](https://github.com/satyendrakumarsingh/graphlume/blob/main/docs/guides/protocols.md): MCP over HTTP, REST API and team servers
 
-## MCP Tools (43 Total; 42 without an estate)
-- `compact` profile (1 tool): `graphlume` front-door interface (~680 tokens) supporting `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `callees`, `explore`, `tests`, `impact`, `coverage`, `implementations`, `outline`, `plan`, `diff`, `endpoints`, `tables`, `config`, `blindspots`, `rename`, `trace`, `hotspots`, `deadcode`, `owners`, `query`, and `estate`.
-- `minimal` profile (8 tools, default): `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore`.
-- `standard` profile (19 tools; adds 11): `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots`.
-- `full` profile (43 tools; adds 24): `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `estate` (registered only when an estate is configured), plus the report tools (`policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`).
+## Trust
 
-## Quickstart for Agents
-- Start MCP Server (stdio): `graphlume serve --mcp`
-- CLI Context Assembly: `graphlume context --task "<task description>" --budget 4000`
-- Single-Turn Symbol Inspection: `graphlume explore <symbol>`
-- PR Impact Analysis: `graphlume pr-impact --base origin/main`
-- Codebase Pack Export: `graphlume pack --format xml --out bundle.xml`
+- [Benchmarks](https://github.com/satyendrakumarsingh/graphlume/blob/main/BENCHMARKS.md): measured accuracy, speed and scale, with methods
+- [Accuracy](https://github.com/satyendrakumarsingh/graphlume/blob/main/docs/accuracy.md): how each confidence level is defined and measured
+- [Security model](https://github.com/satyendrakumarsingh/graphlume/blob/main/docs/security.md): redaction, path containment and the trust boundary for untrusted repositories
+- [Verifying a release](https://github.com/satyendrakumarsingh/graphlume/blob/main/docs/operations/verifying-a-release.md): checksums, Sigstore signatures, provenance and SBOMs
 
-## Core Documentation Links
-- [User Guide](docs/USER_GUIDE.md): Comprehensive CLI and workflow documentation.
-- [Agent Integration](docs/agent-integration.md): Setup instructions for 30+ coding agents.
-- [Agent Install Guide](llms-install.md): Self-service installation instructions for automated coding assistants.
-- [CLI Reference](docs/CLI.md): Detailed flags and commands reference.
-- [Architecture & Design](docs/DESIGN_AND_ARCHITECTURE.md): Compiler resolution and CSR graph internals.
-- [Accuracy](docs/accuracy.md): Confidence tier measurement methodology.
-- [Performance](docs/performance.md): Benchmark results and replication steps.
+## Optional
 
+- [Why not vector RAG](https://github.com/satyendrakumarsingh/graphlume/blob/main/docs/WHY_NOT_VECTOR_RAG.md): why a code graph instead of embeddings
+- [Architecture](https://github.com/satyendrakumarsingh/graphlume/blob/main/docs/architecture.md): indexing, resolution and the graph store
+- [Changelog](https://github.com/satyendrakumarsingh/graphlume/blob/main/CHANGELOG.md): release history
 
 # --- END FILE: llms.txt ---
 
@@ -209,7 +186,7 @@ $ graphlume --json status
 | **Change safely** | What does this commit range put at risk? | [`impact`](#graphlume-impact) |
 | | Steps to change X | [`plan-change`](#graphlume-plan-change) |
 | | Rename X everywhere it is safe to | [`rename`](#graphlume-rename) |
-| | Who should review a change to X? | [`who`](#graphlume-who) |
+| | Who should review a change to X? | [`owners`](#graphlume-owners) |
 | | Which facts changed between two runs? | [`diff`](#graphlume-diff) |
 | **Across the stack** | HTTP routes | [`api`](#graphlume-api) |
 | | Tables, and who reads or writes them | [`db`](#graphlume-db) |
@@ -221,7 +198,7 @@ $ graphlume --json status
 | | Calls between repositories | [`system`](#graphlume-system) |
 | | Client calls that no longer match a route | [`system contracts`](#graphlume-system-contracts) |
 | **Quality and governance** | Does the code break declared rules? | [`arch`](#graphlume-arch) |
-| | Where is the index blind? | [`missed`](#graphlume-missed) |
+| | Where is the index blind? | [`blindspots`](#graphlume-blindspots) |
 | | How accurate is the index here? | [`accuracy`](#graphlume-accuracy) |
 | | Does context retrieval find the right code? | [`bench`](#graphlume-bench) |
 | | Is the setup healthy? | [`doctor`](#graphlume-doctor) |
@@ -232,8 +209,8 @@ $ graphlume --json status
 | | Context for a task | [`context`](#graphlume-context) |
 | | Turn a request into a task contract | [`compile`](#graphlume-compile) |
 | | Check a change against the contract | [`verify`](#graphlume-verify) |
-| | Signatures only, no bodies | [`prune`](#graphlume-prune) |
-| | Shrink a diff for an agent | [`diff-minimize`](#graphlume-diff-minimize) |
+| | Signatures only, no bodies | [`outline`](#graphlume-outline) |
+| | Shrink a diff for an agent | [`minimize-diff`](#graphlume-minimize-diff) |
 | **Reports and export** | PR comment or SARIF for CI | [`report`](#graphlume-report) |
 | | Architecture docs | [`docs`](#graphlume-docs) |
 | | Graph for other tools | [`export`](#graphlume-export) |
@@ -296,7 +273,7 @@ Indexed payment-platform
   Symbols:       49
   References:    63 (bound by `graphlume resolve`)
   Imports:       3
-  Duration:      321ms
+  Duration:      321ms (parsing, then writing the index)
 
 $ graphlume index        # after editing one file
 Updated payment-platform (revision 2)
@@ -537,17 +514,17 @@ Toolchain:     java: openjdk version "25.0.2" 2026-01-20 LTS, mvn: present
 LANGUAGE  INDEXER    STATUS   PATH
 java      scip-java  blocked  .
 
-scip-java: indexing Java runs the repository's own Maven or Gradle build, which executes arbitrary code from the repository; re-run with the explicit build opt-in, or set accuracy.indexers.runner to docker to run it in a container
+scip-java: indexing Java runs the repository's own Maven or Gradle build, which executes arbitrary code from the repository; `graphlume init` asks once for this repository, or resolve with --allow-repo-build, or run Java in a docker container (accuracy.indexers.containers)
 
 $ graphlume indexers pins
-scip-go	v0.2.7	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.7	-
-scip-java	0.12.2	docker	sourcegraph/scip-java@sha256:a05564b9c9951660fc7069b431f1a18f4575b570b7ce09a14936729832c1fc8d	sha256:a05564b9c9951660fc7069b431f1a18f4575b570b7ce09a14936729832c1fc8d
-scip-python	0.6.6	npm	@sourcegraph/scip-python@0.6.6	be8e0a1ec180423c60e9f2c2672c208f49a35ab690ac0f8f1259e4223dbd6e42
+scip-go	v0.2.10	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.10	-
+scip-java	0.14.1	standalone-release	scip-java@0.14.1 (standalone release)	sha256:06be799e2d9914e142ede285bb21c0f077e9ea84b6a835c90893c2fb048eeb53
+scip-python	0.6.8	npm	@sourcegraph/scip-python@0.6.8	2fbf424f75d83bcc2815d37e3fba55272a1456f957c60a3fdbeaa93fcb015653
 scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14	92a88678bcc021e7ff2afd0ab2684c1094344796840e582578aa4595020cc3f5
 
 $ graphlume indexers install
 
-  scip-java        skipped: indexing Java runs the repository's own Maven or Gradle build, which executes arbitrary code from the repository; re-run with the explicit build opt-in, or set accuracy.indexers.runner to docker to run it in a container
+  scip-java        skipped: indexing Java runs the repository's own Maven or Gradle build, which executes arbitrary code from the repository; `graphlume init` asks once for this repository, or resolve with --allow-repo-build, or run Java in a docker container (accuracy.indexers.containers)
 ```
 
 **How to read it:**
@@ -1509,8 +1486,12 @@ WHAT THIS IS NOT
 - **COULD NOT JOIN.** Calls to routes no member declares (a missing member, or
   an external API), calls that match several members, and endpoints nobody in
   the list calls.
-- Outbound calls are recognised for `fetch`, `axios` and Go `net/http`. Java
-  `RestTemplate`, Python `requests` and generated clients are not.
+- Outbound calls are recognised for `fetch` and `axios`, Go `net/http` and
+  gateway route tables, Python `requests`/`httpx`/`aiohttp`, Java and Kotlin
+  `RestTemplate`/`WebClient`/OpenFeign/Ktor, C# `HttpClient`, Ruby
+  HTTParty/Faraday/`Net::HTTP`, PHP Guzzle/Laravel `Http`/curl, Rust
+  `reqwest`/`ureq`, the standard-library clients of each, and gRPC stubs
+  (Go, Python, Java, C#). Other generated REST clients are not.
 
 **Useful flags:** `--member name=path/to/index.db` (repeat), `--members estate.yml`,
 `--stale-after 168h`.
@@ -2916,8 +2897,13 @@ Contents
 - [The layout](#the-layout)
 - [How to read an answer](#how-to-read-an-answer)
 - [Pages](#pages)
-  - [Home](#home), [Map](#map), [Explore](#explore), [Change](#change),
-    [Health](#health), [Agents](#agents)
+  - [Home](#home)
+  - [Architecture](#architecture): Visual Graph, Path Explorer, Deep Explorer
+  - [Change and risk](#change-and-risk): PR Blast Radius, Refactor Planner
+  - [Surface inventory](#surface-inventory): HTTP Endpoints, Database Tables, Event Bus and Topics
+  - [Health and quality](#health-and-quality): Blindspots, Index Health, Hotspots and Churn
+  - [Agents](#agents): Tool Activity, SQL Query, Agents and Setup
+  - [The console](#the-console)
   - [Search results](#search-results)
   - [A symbol](#a-symbol), [a file](#a-file), [a route](#a-route),
     [a table](#a-table)
@@ -2966,32 +2952,31 @@ no npm, no build step and no CDN, so it works offline.
 
 ## The layout
 
-
-- **Header.** The GraphLume logo and name, the project this index describes,
-  a search box and two controls on the right: the index chip (revision, the
-  commit it was built from, and "HEAD moved" when the checkout has moved since;
-  it opens the [Health](#health) page) and a Light or Dark theme toggle. Both
-  themes use Google's palette and pass the contrast test in `internal/portal`.
-- **Search and jump.** The search box searches functions, types, files,
-  routes, tables and text, and also lists the portal's own commands (open a
-  Map view, go to a section). Press `⌘K` (`Ctrl K`) or `/` to jump to it, the
-  arrow keys to choose and Enter to open. Enter with nothing chosen runs the
-  full search.
-- **Sidebar.** Six sections: [Home](#home), [Map](#map), [Explore](#explore),
-  [Change](#change), [Health](#health) and [Agents](#agents). On the Map it
-  narrows to icons so the canvas gets the width. The foot of the sidebar says
-  "Read-only. Served from this machine only."
-- **Pages.** Every function, type, file, route and table has its own page,
-  reached from search or from a link on another page.
+- **Header.** The GraphLume logo, the project this index describes, the search
+  box, **Refresh** (reloads the index state; to update the index itself, run
+  `graphlume index` or keep `graphlume watch` running), **Doctor** (shows the
+  index state in the console), the index chip (revision, the commit it was built
+  from, and "HEAD moved" when the checkout has moved since), keyboard shortcuts
+  (`?`), the theme toggle and **Console**.
+- **Search and jump.** The search box finds functions, types, files, routes,
+  tables and text, and lists the portal's own pages. Press `⌘K` (`Ctrl K`) or `/`
+  to jump to it, the arrow keys to choose and Enter to open.
+- **Sidebar.** Fourteen pages in five groups: Architecture, Change and risk,
+  Surface inventory, Health and quality, and Agents.
+- **Pages of their own.** Every function, type, file, route and table has a
+  page, reached from search or from a link on another page.
 
 | Address | Page |
 |---|---|
 | `#/` | Home |
-| `#/map?v=&at=&sym=&path=&line=` | Map. `v` is `impact`, `matrix`, `risk`, `flow`, `communities` or `trace`; `at` is a directory (ending in `/`) or a file. |
-| `#/explore` | Explore |
-| `#/change` | Change. `?base=` and `?symbol=` fill in the two forms. |
-| `#/health` | Health |
-| `#/agents` | Agents |
+| `#/map?v=&at=&sym=&path=&line=` | Visual Graph. `v` is the view; `at` is a directory (ending in `/`) or a file. |
+| `#/path?from=&to=&from_path=&to_path=` | Path Explorer |
+| `#/explore` | Deep Explorer |
+| `#/impact?base=&head=` | PR Blast Radius |
+| `#/change?base=&symbol=` | Refactor Planner |
+| `#/endpoints`, `#/tables`, `#/events` | HTTP Endpoints, Database Tables, Event Bus and Topics |
+| `#/blindspots`, `#/doctor`, `#/health` | Blindspots, Index Health, Hotspots and Churn |
+| `#/feed`, `#/sql`, `#/agents` | Tool Activity, SQL Query, Agents and Setup |
 | `#/search?q=` | Search results |
 | `#/s/<name>?path=&tab=` | A symbol |
 | `#/f/<path>` | A file |
@@ -3031,111 +3016,104 @@ switch, so you can hide the weaker rows.
 
 ### Home
 
-The first page. It asks "What do you want to know about <project>?" and offers
-two buttons: Search the code and Plan a change. Below that:
+The first page asks "What do you want to know about <project>?", with **Search
+the code** and **Plan a change**. Below that: questions that open the Visual
+Graph set up to answer them, the state of this index, how to read an answer, and
+links that start from a task.
 
-- **The state of this index.** Files, definitions and relationships indexed;
-  how many of the references the index could connect are connected; and how
-  many things it could not see.
-- **How to read an answer.** The four marks above.
-- **Start from a task.** Links to Plan a change safely, Find your way around and
-  Connect your coding agent.
+### Architecture
 
-### Map
-
-The Map draws the index as a picture. Every box and line on it is the answer
-to a tool call, and the **Agent** tab beside it lists those calls as commands
-an agent can run for the same answer. The `graph` tool returns at most 200
-rows, so each level is aggregated to what is on screen, and the note under
-the question says when something was cut.
+**Visual Graph** draws the index as a picture. Every box and line is a tool
+answer, and the **Agent** tab beside it lists those calls as commands an agent
+can run for the same answer. The `graph` tool returns at most 200 rows, so each
+level is aggregated to what is on screen, and the note under the question says
+when something was cut.
 
 | View | Question it answers | Drawn from |
 |---|---|---|
-| Map | How is the code wired together? Directories, then files, then the functions in one file. Press ◀ n / n ▶ on a function to draw its callers or callees from other files. | `graph` |
+| Map | How is the code wired together? Directories, then files, then the functions in one file. | `graph` |
+| Pipeline, Radial, Cluster, Sequence | The same relationships, laid out by stage, by distance, by group and in call order | `graph` |
 | Impact | What could break if I change this? Rings by distance, each box bordered by the weakest link on its path. | `impact` |
-| Matrix | Which parts depend on which, and which pairs use each other? | `graph` |
-| Risk | Where does change concentrate? Area is size, colour is the hotspot score, hatching marks a directory one person holds. | `hotspots`, `busfactor` |
-| Flow | What does an entry point call, layer by layer? Starts at the selected function, or at the first route's handler. | `endpoints`, `graph` |
+| Matrix | Which parts depend on which? | `graph` |
+| Risk | Where does change concentrate? Area is size, colour is the hotspot score. | `hotspots`, `busfactor` |
+| Flow | What does an entry point call, layer by layer? | `endpoints`, `graph` |
 | Communities | Which files belong together? | `communities` |
-| Trace | How does one symbol reach another? A name that matches several definitions lists them; pick one. | `trace` |
+| Trace | How does one symbol reach another? | `trace` |
 
 Lines are coloured and dashed by how sure the index is: solid for proven and
-very likely, dashed for uncertain, dotted for a guess. **Show** sets the floor
-for every view. **Depth** caps Impact, Flow and unfolding. A level with many
-parts is laid out as an aligned grid with only its strongest lines drawn;
-hover or select a box to draw all of its lines, or press **Draw all**.
+very likely, dashed for uncertain, dotted for a guess. The confidence buttons set
+the floor for every view, and the depth buttons cap Impact, Flow and unfolding.
+On a dense level some boxes can overlap; select a box to read its lines, or
+use the lists on the other pages, which are unaffected. The panel on the right
+reads the selection: **Evidence**, **Source**, **Rename** (a dry-run plan, its
+reach and its tests; it writes nothing) and **Agent**. Press `?` for every
+shortcut.
 
-The panel on the right reads the selection: **Evidence** (callers and callees
-with the file and line of each binding, from `explore`, or every binding
-behind a line, from `graph`), **Source**, **Rename** (the `rename` plan, the
-`impact` reach and the `tests` that reach it, read together into a gate; it
-writes nothing) and **Agent**. **Context** compiles what to read for a task
-described in words (`context`).
+**Path Explorer** asks the `trace` tool how one symbol reaches another: the
+shortest routes, hop by hop, each with its file, line and confidence. When a
+name matches several definitions, it lists them with their files and lines;
+open the page again with `from_path` (or `to_path`) in the address to choose one.
 
-The **Explorer** on the left lists directories and files like an editor's
-sidebar; opening one moves the Map to it, and the path to where you are stays
-expanded. The status bar under the canvas says how many boxes and lines are
-drawn, the confidence floor, the depth, the zoom and how long the last answer
-took.
+**Deep Explorer** lists the routes the code exposes, with the function that
+answers each, and the tables it uses, with how many statements read and write
+each one. Every row leads to its own page.
 
-Keys on the Map: `1`–`6` switch views, `F` fits, `E` shows or hides the
-explorer, `Backspace` goes up a level, `Esc` clears the selection. Press `?`
-anywhere for every shortcut. Right-click a box for impact, flow, trace and
-rename.
+### Change and risk
 
-### Explore
+**PR Blast Radius** reviews a commit range (default `HEAD~1..HEAD`; enter any
+branch or commit): how many symbols it changed, how much code depends on them,
+the tests that reach them and the highest risk, followed by every row with why
+it is listed. It ends with the `graphlume impact` and `graphlume report pr` commands
+that puts the same analysis on a pull request.
 
+**Refactor Planner** has two forms. **Review a branch** reviews everything from a
+branch or commit up to the current HEAD. **Plan a change to one thing** lists the
+edits in order (verify the baseline, modify the target, update each caller,
+verify the tests) and the tests to run first, each with how it reaches the target.
 
-How the codebase is laid out.
+### Surface inventory
 
-- **Routes it exposes.** Each HTTP route the index found, the function that
-  answers it, and where it is declared. Open a route to see the tables it
-  reaches and the tests that cover it.
-- **Tables it uses.** Each table the code reads or writes, with the number of
-  statements that read it and write to it. Open a table to see what reads it,
-  what writes to it and the routes that lead there.
+- **HTTP Endpoints.** Every route the index found: method, path, the function
+  that answers it and where it is declared.
+- **Database Tables.** Every table the code reads or writes, with the number of
+  statements that read and write it, and whether it is declared in this
+  repository. **Inspect** opens the table's page.
+- **Event Bus and Topics.** Every topic on Kafka, RabbitMQ, SQS, SNS, Pub/Sub or
+  JMS, with the function, file and line of each producer and consumer.
 
-### Change
+### Health and quality
 
-
-What a change puts at risk. There are two forms. Press Enter to run either.
-
-- **Review a branch.** Enter a branch or commit. The page reviews everything
-  from there up to the current HEAD.
-- **Plan a change to one thing.** Enter a function, method or type.
-
-
-A plan lists the edits in order (verify the baseline, modify the target, update
-each caller, verify the tests) and then the tests to run first. Each test shows
-how it reaches the target and how sure the index is.
-
-### Health
-
-
-Where the codebase needs attention. Three lists, most useful first: where change concentrates, what looks unused,
-and what the index could not see.
-
-- **How complete the index is.** The share of references connected to a
-  definition, and why the rest are not: several definitions matched, or the
-  target is outside the repository. Every other answer in the portal is only as
-  complete as this one.
-- **Hotspots.** Files that are both large and changed often. This needs git
-  history. Without it the page says that nothing can be ranked.
-- **Unused code.** Definitions nothing calls, checked against the source text as
-  well as the graph.
-- **What the index could not see.** Each kind of gap, such as calls it could not
-  connect, with what fixes it.
+- **Blindspots.** Where the index cannot see: calls it could not bind, critical
+  code no test reaches, routes without a handler, tables nothing uses, config
+  read but never set, and files it could not parse, each with what fixes it.
+- **Index Health.** Files, symbols and relationships; the commit the index was
+  built from and whether HEAD has moved since; how complete its references are,
+  per language. The environment checks (runtime, SQLite, the graph's invariants)
+  need a shell: the page gives the `graphlume doctor --verify-index` command.
+- **Hotspots and Churn.** How complete the index is, files that are both large
+  and changed often (this needs git history), definitions that look unused, and
+  what the index could not see.
 
 ### Agents
 
+- **Tool Activity.** Every tool call the portal's server has answered since it
+  started: calls, failures, average and slowest time, and answer sizes in
+  estimated tokens per tool, plus what the tool schema costs on every request.
+- **SQL Query.** A read-only SQL query against the index's tables (symbols,
+  edges, files, runs), through the guarded `graph` tool.
+- **Agents and Setup.** Four ways in, each with a Copy button: agents on this
+  machine (`graphlume install --rules`), agents that need a URL
+  (`graphlume serve --http`), anything that calls HTTP, and a shell
+  (`graphlume tool call`). Then what each tool costs in context.
 
-- **Four ways in.** The command for agents on this machine
-  (`graphlume install --rules`), for agents that need a URL
-  (`graphlume serve --http`), for anything that calls HTTP, and for a shell.
-  Each has a Copy button.
-- **What each tool costs.** Every tool an agent can see spends context on each
-  request. The page lists each tool with the tokens its description costs and
-  what it returns, and says how many the default profile exposes.
+### The console
+
+**Console** opens a drawer at the bottom of the page that answers short commands
+through the same tools: `status`, `doctor`, `endpoints`, `tables`, `communities`,
+`hotspots`, `deadcode`, `busfactor`, `blindspots`, `symbol <name>`,
+`explore <name>`, `callers <name>`, `callees <name>`, `impact <name>`,
+`outline <path>`, `context <task>`, `query <SQL>`, `refresh` and `clear`. Type
+`help` for the list. Like the rest of the portal, it reads and never writes.
 
 ### Search results
 
@@ -3227,7 +3205,7 @@ which uses tokens.
 
 **A list is empty or short.** Read "What this answer cannot see" beside it. An
 empty list means nothing was found in the index, not that nothing exists. The
-Health page shows how complete the index is.
+Index Health page shows how complete the index is.
 
 # --- END FILE: docs/guides/portal-guide.md ---
 
@@ -3571,7 +3549,7 @@ the reason it was cut, which is the part an agent never shows you.
 
 One entry per command: the question it answers, its flags, one example that was
 actually run, and the exit code where it is load-bearing. This is a lookup table.
-For "which of these do I need", start at [GUIDE.md](GUIDE.md); for the reasoning
+For "which of these do I need", start at [GUIDE.md](USER_GUIDE.md); for the reasoning
 and the longer worked examples, [user-manual.md](user-manual.md).
 
 Where a command's own `--help` argues its design, that argument is not repeated
@@ -3738,7 +3716,7 @@ C# stays graded, not proven, until a compiler indexer runs for it. graphlume ind
 $ graphlume init --all
 Initialized GraphLume for "payfix2" (schema v1, 1 migration applied)
 Registered GraphLume MCP server in detected coding agents.
-Injected code intelligence guidance into AGENTS.md and instruction files.
+✔ Agent guidance: created AGENTS.md; added to CLAUDE.md
 
 Indexing codebase files...
 Indexed payfix2
@@ -3746,6 +3724,23 @@ Indexed payfix2
   Symbols:       312
 ...
 ```
+
+### `setup`
+
+**Answers:** set this project up in one step. It initializes `.graphlume/`,
+registers the MCP server with the coding agents it detects (idempotently),
+writes the agent guidance into `AGENTS.md`, `CLAUDE.md` and `.cursorrules`, and
+indexes and resolves the project so it is queryable at once.
+
+| Flag | Effect |
+|---|---|
+| `--client <names>` | only these clients, comma-separated (e.g. `Cursor,Claude Code`) |
+| `--profile <p>` | MCP profile: `minimal`, `standard` (default), `compact`, `frontdoor`, `full` |
+| `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
+| `--hooks` | also add a Claude Code SessionStart hook to `.claude/settings.json` |
+| `--no-index` | skip the first index and resolve |
+| `--no-rules` | do not write the guidance files |
+| `--dry-run` | show what would change, change nothing |
 
 ### `index`
 
@@ -3838,7 +3833,7 @@ $ graphlume index --full --digest
   Text only:      7 files searchable by text, no definitions (no definition query for the language): yaml 3, html 2, dockerfile 1, gomod 1
   Skipped:        8 files not indexed: no_grammar 8
   Digest:        747fbf7969c177e83eeb413fa7f568e843936546d22db05c7b888354d39cb52e
-  Duration:      10895ms
+  Duration:      10.9s (parsing, then writing the index)
 ```
 
 *This output was captured before YAML, JSON, HTML and Markdown gained definition queries. On a current build those languages are parsed and yield symbols, so a `Text only` row lists fewer of them (for example Dockerfile, `go.mod` and diffs).*
@@ -3982,7 +3977,7 @@ itself. Treat the index as you treat the repository that produced it.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: satyendrakumarsingh/graphlume@v1
+- uses: sutrakam/graphlume@v1
   with:
     upload-index: 'true'        # artifact: graphlume-index-<github.sha>
     index-retention-days: '30'  # 1-90; 0 keeps the repository default
@@ -3996,6 +3991,44 @@ with `name: graphlume-index-${{ github.sha }}` and `path: out`. Workflows that
 check out with `actions/checkout` need nothing more; the artifact is readable
 by anyone who can read the repository's Actions.
 
+### `snapshot pack`, `snapshot pull`
+
+**Answers:** how do I hand a built index to CI or another workstation without
+indexing again? A snapshot is the artifact `index export` writes (`index.db`
+and `manifest.json`) in one gzip-compressed tar, with its SHA-256 beside it in
+`FILE.sha256`. Nothing is downloaded: `pull` reads a local file only.
+
+```
+graphlume snapshot pack --out /tmp/index.tar.gz
+graphlume snapshot pull --from /tmp/index.tar.gz
+```
+
+`pack` copies the database with SQLite's `VACUUM INTO` under the index lock, so
+a running indexer cannot tear it. Like `index export`, it refuses a working tree
+with uncommitted changes or an index built at another commit.
+
+| Flag (`pack`) | Effect |
+|---|---|
+| `--out <file>` | file to write (default `.graphlume/snapshot.tar.gz`) |
+| `--allow-dirty` | pack anyway, recorded as `"dirty": true` in the manifest |
+
+`pull` treats the file as untrusted. Before anything is installed its SHA-256
+must match `--sha` (or `FILE.sha256`; there is no way to skip this), it may hold
+only `index.db` and `manifest.json` within the size caps, `index.db` must match
+the manifest, open read-only at exactly this build's schema version with nothing
+this build does not create, and pass `PRAGMA integrity_check` and the graph
+invariants `doctor --verify-index` runs. It is unpacked into a staging directory
+and swapped in under the index lock only when every check passes.
+
+| Flag (`pull`) | Effect |
+|---|---|
+| `--from <file>` | snapshot file to install (required) |
+| `--sha <hex>` | expected SHA-256 (default: read from `FILE.sha256`) |
+| `--force` | replace an existing index (kept as `index.db.bak` until the new one is in place) |
+
+Run `graphlume index` afterwards to catch up with later commits; only changed
+files are indexed again.
+
 ### `resolve`
 
 **Answers:** which definition does each reference point at? Builds the call
@@ -4007,7 +4040,7 @@ which does not exist until every file has been parsed.
 | `--min-confidence high\|medium\|low` | drop bindings weaker than this instead of recording them |
 | `--no-scip` | do not import an `index.scip` found in the project root or `.graphlume/` |
 | `--accuracy fast\|auto\|exact` | override the configured accuracy mode for this run; `fast` skips the Go type check and the compiler indexers below |
-| `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` without Docker (Maven, Gradle), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does |
+| `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` without Docker (Maven, Gradle; `graphlume init` asks once per repository instead), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does |
 
 Resolution itself never produces `exact`; that is reserved for compiler-backed
 data and is enforced in Go, in a SQL `CHECK`, and again at commit time.
@@ -4120,7 +4153,7 @@ $ graphlume resolve
   Edges:       11720  (one per caller and definition; references between the same pair share one)
   Data access: 476 statement(s), 458 bound to a declared table, 450 edges
   Config:      32 read(s), 2 bound to a declared key, 2 edges
-  Duration:    1260ms
+  Duration:    1.26s
 ```
 
 The summary counts two different things and keeps them apart. The tiers under
@@ -4178,6 +4211,16 @@ Editors emit bursts of events for one save, so changes are debounced and
 coalesced. Each file updates in its own transaction, so an agent querying
 concurrently always sees a file either entirely before or entirely after a
 change.
+
+**A branch switch.** When one debounce window holds more than 200 changed
+paths (a checkout, a rebase), `watch` runs a full index pass instead of one
+refresh per file. It builds in place, as `graphlume index --full` does: a new
+run under the index's write lock, committed only at the end, so a failed or
+interrupted pass leaves the current run answering. There is no temporary
+database and no file swap, which would separate a live database from its
+write-ahead log. If another writer (a git hook, the server's edit check) holds
+the lock for more than two minutes, the pass is skipped and the next one picks
+the changes up.
 
 **Start-up.** `watch` registers every directory, then reconciles the index with
 the tree, then prints its banner:
@@ -4309,6 +4352,7 @@ version re-parses every file and rewrites them.
 | `--verify-index` | run the graph invariant gate: dangling edges, orphaned symbols, edges claiming compiler certainty without compiler evidence |
 | `--resolution-precision` | adjudicate the heuristic resolver against compiler facts already imported into this index |
 | `--vacuum` | reclaim freelist pages and defragment index database. Not needed for an index this build creates, which reclaims its own free space after each write |
+| `--size` | where the space under `.graphlume` goes: each table with its indexes and row count, the write-ahead log, free pages, and compiler indexes beside the database. `--json` for scripts |
 
 `--resolution-precision` needs a run holding both heuristic and compiler edges,
 so import a SCIP index first. It reports precision, never recall, and it reports
@@ -4343,6 +4387,36 @@ a parse failed or was stopped early, and then lists those files with the reason
 stored for each. Two more checks appear only when they have something to say:
 `size limit`, naming the largest files left out for their size, and `parse status
 age`, when rows written by an older version are still in the index.
+
+### `migrate`
+
+**Answers:** bring an existing index's schema up to date with this build. It
+applies any unapplied migrations, is idempotent, and neither rebuilds nor clears
+indexed data. Every command opens the index through the same door and migrates
+it too; this runs that step alone.
+
+### `blindspots`
+
+**Answers:** where is this index blind? It lists unresolved calls, untested
+entry points with high fan-in, endpoints with no handler, tables declared but
+unused (or used but undeclared), configuration read but never declared, and
+files that failed to parse.
+
+| Flag | Effect |
+|---|---|
+| `--kind <k>` | one kind: `unresolved_call`, `untested_critical`, `unmapped_endpoint`, `orphan_table`, `missing_config`, `unparsed_file` |
+| `--limit N` | most per kind (default 50) |
+| `--fail-on <sev>` | exit 1 when a blindspot of this severity or worse exists (`high`, `medium`, `low`) |
+
+### `bundle`
+
+**Answers:** what do I attach to a bug report? It writes environment
+diagnostics, index health checks and parse statistics to one sanitized JSON
+file, with no source code, secrets or tokens.
+
+| Flag | Effect |
+|---|---|
+| `-o`, `--out <file>` | where to write it (default `graphlume-issue-bundle-<timestamp>.json`) |
 
 ### `accuracy`
 
@@ -4394,7 +4468,7 @@ bundled without a definition query is not in a tier at all: it is listed as
 `text only`: files in that language are indexed for full-text search and yield
 no symbols. How much each language
 actually yields was checked by hand; see
-[verification](verification/2026-11-13/README.md) (and the [first record](verification/2026-11-12/README.md)).
+[verification](../BENCHMARKS.md) (and the [first record](../BENCHMARKS.md)).
 
 ```
 $ graphlume languages
@@ -4448,6 +4522,72 @@ the hook when you want nothing running in the background.
 
 ## Compiler-backed accuracy
 
+### `enrich`
+
+**Answers:** is compiler proof still being added, and how did it end? At a
+terminal, `resolve` (and `init`) finishes once the graph is usable and leaves
+the compiler indexers to a background `graphlume enrich`. It runs them with no
+lock held, so `watch`, git hooks and agent edits keep the index current
+meanwhile, and writes what they prove under the index lock only while it
+imports. A file changed while its indexer ran is left out, and its project runs
+again. Agents' answers say, while it runs, which projects are not proven yet.
+
+```
+graphlume enrich status            # progress, and how each indexer ended (with a code)
+graphlume enrich wait --timeout 10m   # exit 0 finished, 1 failed or stopped, 2 timed out
+graphlume enrich stop              # what it already wrote stays
+graphlume enrich                   # run it now, in this terminal
+```
+
+It runs in the foreground instead (inside `resolve`, as before) without a
+terminal, in CI (`CI` set), in a container, on a network file system, with
+`resolve --foreground`, with `GRAPHLUME_ENRICH=foreground`, or with
+`accuracy.enrichment: foreground` in the user config. Its output goes to
+`.graphlume/logs/enrich.log`. Step codes: `toolchain_missing`,
+`version_mismatch`, `missing_deps`, `compile_error`, `timeout`, `killed`,
+`build_consent`, `android`, `busy`, `stopped`, `no_sources`, `excluded`.
+
+### `why` and `logs`
+
+`graphlume why <from> <to>` lists every edge from a symbol named `<from>` to one
+named `<to>`: its kind, its confidence, its source (compiler or heuristic, with
+the rule) and the `file:line` that justifies it. No edge means unresolved, not
+proof of no call.
+
+`graphlume logs [enrich|auto-index] [-n N] [--follow]` prints the end of a log
+under `.graphlume/logs`.
+
+### `--trace-file`
+
+Any command takes `--trace-file <path>`: when it ends, successful or not, it
+writes where its time went as a Chrome trace. Open the file in
+`chrome://tracing` or [ui.perfetto.dev](https://ui.perfetto.dev). The command is
+the outer span; inside it sit the index lock wait, parsing, binding, the Go type
+check, each compiler indexer on a lane of its own, the imports and the final
+edge count. The file stays on your machine; nothing is sent anywhere.
+
+```bash
+graphlume resolve --foreground --trace-file resolve.json
+```
+
+### `--pprof`
+
+`--pprof cpu|heap|block|mutex` writes a Go profile of the command when it ends,
+to `--pprof-out` (default `graphlume-<kind>.pprof`). Attach it to a report of a
+slow or memory-hungry run; read it with `go tool pprof <file>`.
+
+### `ps` and `reload`
+
+`graphlume ps` lists the GraphLume servers (`serve`), watchers, portals (`ui`)
+and background enrichers this user is running for the project (`--all` for
+every project): pid, address, uptime and version. Each process records itself
+in `run/` beside the user config while it runs; an entry whose process is gone,
+or is not a GraphLume process, is dropped.
+
+`graphlume reload [pid]` makes a running `serve --tokens-file` server read its
+tokens file again without dropping a connection (SIGHUP; restart on Windows).
+Nothing else needs a reload: a server reads the index afresh for each answer.
+
 ### `indexers`
 
 **Answers:** which compiler-backed indexers apply here, and can this machine run
@@ -4498,7 +4638,7 @@ installing, and an indexer with no recorded digest is never fetched at all.
 | `--yes` | install without prompting (still verifies digests) |
 | `--ask-again` | forget the setup offers you declined during `init` (`accuracy.indexers.declined` in your user config), so `init` asks again; installs nothing |
 | `--out-dir DIR` | write the `.scip` files into `DIR` (created if absent, must be empty) instead of a temporary directory, so a script knows where to find them |
-| `--allow-repo-build` | permit running code the repository chooses (Java's Maven or Gradle build, C/C++ via `compile_commands.json`, Rust's cargo build scripts and macros). Refused by default; prefer `accuracy.indexers.runner=docker` for Java |
+| `--allow-repo-build` | permit running code the repository chooses (Java's Maven or Gradle build, C/C++ via `compile_commands.json`, Rust's cargo build scripts and macros). Refused by default; prefer running Java in a container (`accuracy.indexers.containers: [java]`, which `graphlume init` offers) |
 
 `indexers pins` prints one tab-separated line per indexer this build may
 install, with five fields: name, version, channel, the reference it installs,
@@ -4507,9 +4647,9 @@ and the digest it verifies (`-` where the channel verifies itself, as
 
 ```
 $ graphlume indexers pins
-scip-go	v0.2.7	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.7	-
-scip-java	0.12.2	docker	sourcegraph/scip-java@sha256:a05564b9...	sha256:a05564b9...
-scip-python	0.6.6	npm	@sourcegraph/scip-python@0.6.6	be8e0a1e...
+scip-go	v0.2.10	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.10	-
+scip-java	0.14.1	standalone-release	scip-java@0.14.1 (standalone release)	sha256:06be799e...
+scip-python	0.6.8	npm	@sourcegraph/scip-python@0.6.8	2fbf424f...
 scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14	92a88678...
 ```
 
@@ -4556,6 +4696,24 @@ duration: 2.218s
 Paths are the usual failure. If the matched-document count is zero, pass
 `--path-prefix`. `0 upgraded from heuristic` is expected, not a failure — see
 [FAQ.md](FAQ.md#why-does-scip-import-say-0-upgraded-from-heuristic).
+
+### `scip pull`
+
+**Answers:** can I use the compiler indexes CI built instead of running the
+indexers here? Downloads the artifact `graphlume-scip-<sha>` (the Action's
+`upload-scip` input) with your own `gh` login and imports each index's documents
+whose source file has, in this index, the content hash CI recorded. Edited files
+are left out; an index with no unchanged file reports `stale_artifact`. When all
+of a project's files match and the indexer version is the same, the next
+`resolve` uses CI's index instead of running the indexer.
+
+```bash
+graphlume scip pull [--commit SHA] [--repo OWNER/NAME] [--lookback N] [--from DIR]
+```
+
+`--from DIR` imports an artifact already downloaded and unpacked, with no
+network. The download is checked like `index pull`'s: only flat `.scip` and
+`.key` files, in pairs, within a 4 GiB cap.
 
 ---
 
@@ -4619,6 +4777,19 @@ class  Server  internal/mcp/server.go:41  high (source_code)
 
 The confidence shown is the confidence of the **extraction**, so a
 compiler-proven definition is distinguishable from a parsed one.
+
+### `explore <name>`
+
+**Answers:** everything about one symbol in one call: its source with line
+numbers, its callers (exact and inferred kept apart), its callees and any HTTP
+routes bound to it.
+
+| Flag | Effect |
+|---|---|
+| `--path <file>`, `--line N` | choose between definitions that share the name |
+| `--limit N` | most callers and callees to list (default 15) |
+| `--min-confidence <c>` | lowest confidence to report: `exact`, `high`, `medium`, `low` |
+| `--diagram <fmt>` | print the callers and callees as `mermaid`, `dot` or `html` instead |
 
 ### `references`, `callers`, `callees`
 
@@ -4685,6 +4856,60 @@ class     MCPProfile  internal/config/config.go:90    named by the task (matches
 
 Every item carries a non-empty reason it earned its tokens, and `--show-excluded`
 prints the rejections with theirs.
+
+### `scope`
+
+**Answers:** where do I start on this task, which tests do I run, and what
+should I not read? It is the MCP `scope` tool printed for a person.
+
+The task is read the way `context` reads it (the same parser and graph walk).
+It lists the entry files, most relevant first; the tests to run, found by the
+tests capability and ordered strongest evidence first (a test reached by a
+proven call before one matched by its file name); and a stable block naming the
+files not to open in full (generated, vendored, lock or oversized) and the
+entry files that rank among the repository's change hotspots. The stable block
+is the same bytes, with the same `prefix_sha256`, on every run against the same
+index. An empty test list is unresolved, not absent.
+
+| Flag | Effect |
+|---|---|
+| `--max-files N` | most entry files to list, 1 to 50 (default 10) |
+
+`--json` prints the structured answer, with the stable block under
+`stable_context`.
+
+### `prompt [task]`
+
+**Answers:** what would grounding add to this prompt? It matches the prompt
+against the index and adds the candidate symbols, the tests that reach them and
+the files the uncommitted diff touches, within a token and time budget.
+
+Grounding is **off by default**. Turn it on with `prompt_grounding.enabled:
+true` in the user config, with `--ground`, or with
+`GRAPHLUME_PROMPT_GROUNDING=1`. The environment wins over the flag, and the
+flag over the config, so `GRAPHLUME_PROMPT_GROUNDING=0` turns it off even with
+`--ground`. When grounding is off the prompt is printed unchanged.
+
+```
+graphlume prompt --ground "fix payment callback timeout"
+echo '{"hook_event_name":"UserPromptSubmit","prompt":"fix it"}' | graphlume prompt --hook
+```
+
+| Flag | Effect |
+|---|---|
+| `--ground`, `--no-ground` | turn grounding on or off for this prompt (the environment still wins) |
+| `--mode <m>` | `off`, `auto` or `always` |
+| `--max-tokens N` | estimated token budget (bytes/4) |
+| `--timeout-ms N` | grounding budget, 50 to 5000 ms (default: the user config, else 200) |
+| `--scope <dir>` | only candidate symbols under this directory |
+| `--no-diff` | leave out the uncommitted diff's files |
+| `--hook` | act as a Claude Code `UserPromptSubmit` hook |
+
+With `--hook` it reads the hook's JSON from standard input (at most 1 MiB,
+within 3 seconds, never from a terminal) and writes one line of JSON:
+`hookSpecificOutput.additionalContext` when the prompt was grounded, `{}` when
+it was not. Unreadable input exits 1; Claude Code then sends the prompt without
+added context.
 
 ---
 
@@ -5028,6 +5253,18 @@ policy:
     estate: ci/estate.yml      # inside the repository
     fail_on: [method_mismatch, path_variable_mismatch]
     severity: warning
+  max_out_degree:
+    scope: internal/service    # a directory, or a glob
+    limit: 40
+  forbid_edge:
+    - name: handlers do not touch the store
+      from: internal/api/**
+      to: internal/store/**
+      kinds: [CALLS, IMPORTS]  # default: every dependency kind
+      min_confidence: high     # exact | high | medium | low (default medium)
+  acyclic_packages:
+    scope: internal/**         # default: every package
+    severity: warning
 ```
 
 Every rule takes `severity: error` (the default) or `warning`; warnings are
@@ -5041,6 +5278,9 @@ leaves the repository.
 | `max_blast_radius` | the diff puts more `symbols` or `files` at risk than the bound, counting only dependants reached at or above `min_confidence`. A bound of `0` is strict; an omitted bound is not checked. |
 | `no_new_cycles` | a dependency cycle contains a dependency **written in a changed file**. See below. |
 | `architecture` | the `architecture:` block has violations; they count at this rule's severity instead of their own. Needs an `architecture:` block. |
+| `max_out_degree` | a definition under `scope` depends on more distinct definitions than `limit`, counting dependency edges (calls, imports, references, instantiations, extends, implements) at or above `min_confidence` (default `medium`). A directory scope matches whole path segments: `internal/api` never covers `internal/apikeys`. |
+| `forbid_edge` | a dependency runs from a file matching `from` to a file matching `to`: one violation per dependency, at the `file:line` that writes it, counting `kinds` (default every dependency kind) at or above `min_confidence` (`exact`, `high`, `medium` or `low`; default `medium`). A list of up to 64 entries. Globs: `**` spans directories, `*` and `?` stay inside one. |
+| `acyclic_packages` | the index holds a dependency cycle between packages (directories), wherever it is: unlike `no_new_cycles`, no diff is needed. Tarjan's strongly connected components over edges at or above `min_confidence` (default `medium`); one violation per cycle, naming a shortest cycle through its alphabetically first package, at the `file:line` of its first dependency, with the weakest edge's confidence. The same index always gives the same cycles in the same order. |
 | `contracts` | the estate's HTTP calls and routes disagree in one of the `fail_on` kinds (`method_mismatch`, `path_variable_mismatch`, `no_matching_route`, `base_path_unverified`; default the first two). The estate path must stay inside the repository, symlinks included; the members' index paths come from the estate file, as for `system contracts`. A member that cannot be read is a printed note, not a violation. |
 
 **What `no_new_cycles` can and cannot claim.** GraphLume has one index, built
@@ -5071,8 +5311,8 @@ run.
 
 `--format sarif` writes SARIF 2.1.0 for GitHub code scanning. Each rule type is
 a SARIF rule with a stable id (`graphlume.policy.max-blast-radius`,
-`.no-new-cycles`, `.architecture`, `.contracts`), declared even when it has no
-results. A violation about the change as a whole is anchored to a changed file,
+`.no-new-cycles`, `.architecture`, `.contracts`, `.max-out-degree`,
+`.forbid-edge`, `.acyclic-packages`), declared even when it has no results. A violation about the change as a whole is anchored to a changed file,
 because code scanning drops results with no location; a contract finding in
 another repository is anchored to the estate file, and its real location is in
 the message.
@@ -5176,6 +5416,36 @@ to or consume from one. Event topology is not an MCP tool.
 | `--fail-on <severity>` | exit 1 when a blindspot of this severity (`high`, `medium`, `low`) or worse exists |
 
 MCP equivalent: `blindspots`.
+
+### `handoff`
+
+**Answers:** what does the next session need to know about the work in this
+working tree? It diffs the working tree against the revision the index was
+built at and lists the indexed definitions the diff changed (deleted ones
+first), their direct callers (compiler-proven `exact` kept apart from
+inferred), the tests to run, changes no indexed definition covers, and every
+changed file. It is the MCP `handoff` tool printed for a person.
+
+Lines are mapped onto definitions only when the diff's base is the revision the
+index was built at. A file the index holds as committed is mapped on the diff's
+old side; one it already holds edited (serve's edit check, `watch`, or an index
+run over the edits) on the working tree's side, and the capsule then says
+`aligned_to_working_tree`, with changed definitions unresolved where lines were
+removed. Against any other base, or over an index holding other content, it
+says `line_mapping_unaligned` and lists files only. Paths are the project's
+own, also when the project is a subdirectory of its repository, and a user's
+`diff.mnemonicPrefix` or `diff.noprefix` does not change them. An empty caller
+or test section is unresolved, not absent, and so are the changed files when
+git could not be run. The goal takes at most an eighth of the budget.
+
+| Flag | Effect |
+|---|---|
+| `--base <rev>` | revision to diff against (default: the one the index was built at, else `HEAD`); a revision git cannot resolve is refused, exit 1 |
+| `--budget N` | estimated token budget for the text (bytes/4), 100 to 20000 (default 1500); any other value is refused, exit 1 |
+| `--goal <text>` | a goal line for the capsule's header |
+
+`--json` carries the complete lists under `handoff`; the text is cut to the
+budget and says how many entries each section left out.
 
 ### `plan-change <symbol>`
 
@@ -5465,7 +5735,7 @@ $ echo $?
 
 MCP equivalent: none. The MCP server only plans; it never edits.
 
-### `prune <file>`
+### `outline <file>`
 
 **Answers:** what is this file's interface, without its implementation? Bodies
 are replaced by a placeholder; signatures, types and docstrings stay.
@@ -5477,7 +5747,7 @@ are replaced by a placeholder; signatures, types and docstrings stay.
 
 MCP equivalent: `outline`.
 
-### `diff-minimize [patch-file]`
+### `minimize-diff [patch-file]`
 
 **Answers:** what does this diff change, in fewer tokens? Reads a patch file or
 stdin, strips redundant headers, names enclosing symbols and compresses long
@@ -5780,6 +6050,34 @@ The result is a lower bound, always: files the index holds no symbols for are
 named rather than counted, and an empty result is "nothing found", never
 "nothing breaks". `--json` is the form a CI gate consumes.
 
+### `owners <symbol>`
+
+**Answers:** who has context on the code a change to this symbol reaches? It
+computes the symbol's blast radius, then ranks the git identities that touched
+the files in it by how much of the radius they touched. This is context, not
+ownership: attribution is per file, the history window is bounded, and those
+limits are printed with every answer.
+
+| Flag | Effect |
+|---|---|
+| `--path <file>` | choose a definition by file path |
+| `--depth N` | hops to follow out from the symbol |
+| `--commits N` | how far back from `HEAD` to read history |
+| `--limit N` | most identities to list |
+| `--min-confidence <c>` | confidence floor for the blast radius |
+
+### `pr-impact`
+
+**Answers:** what does this pull request touch? It diffs a head revision
+against a base, maps the changed line spans onto indexed symbols and renders
+the impact as GitHub-ready Markdown, or JSON with `--json`.
+
+| Flag | Effect |
+|---|---|
+| `--base <rev>` | base revision (default: `origin/main`, `main` or `master`) |
+| `--head <rev>` | head revision (default `HEAD`) |
+| `--out <file>` | write the Markdown to a file instead of standard output |
+
 ### `who`
 
 **Answers:** who has context on the code a change to this symbol can reach?
@@ -5888,7 +6186,22 @@ _…and 18 more._
 
 Neither subcommand sets a failing exit code for findings; gating stays with
 `arch --fail-on` and `missed --fail-on`, so a workflow can publish first and
-enforce afterwards. See the [CI guide](USER_GUIDE.md#7-cicd-integration-github-actions-change-safety-gate).
+enforce afterwards. See the [CI guide](USER_GUIDE.md#13-gate-pull-requests-in-ci).
+
+### `pack`
+
+**Answers:** one file holding the repository's source for a prompt. It bundles
+files as XML, Markdown or JSON with a directory tree and token counts, and
+redacts secrets unless told not to.
+
+| Flag | Effect |
+|---|---|
+| `--format <f>` | `xml` (default), `markdown` or `json` |
+| `--prefix <dir>` | only files under this path |
+| `--max-file-kb N` | largest file to include, in KB (default 500) |
+| `--tree` | include the directory tree (default true) |
+| `--no-redact` | turn secret redaction off |
+| `--out <file>` | write to a file instead of standard output |
 
 ### `export`
 
@@ -6094,9 +6407,15 @@ are not compared. Calls made from test files are counted and set aside: a test
 calling a server it started is not a client of this system.
 
 The report begins with the members. For each it lists the languages its
-outbound calls were read in and the ones they were not: calls are extracted
-from Go and the JavaScript family (`fetch`, `axios`, `net/http`), so a Java or
-Python member makes calls this report cannot see, and says so. When the route
+outbound calls were read in and the ones they were not. Calls are extracted
+from Go (`net/http`, and gateway route tables), the JavaScript family (`fetch`,
+`axios`, Node `http`), Python (`requests`, `httpx`, `aiohttp`, `urllib`),
+Java and Kotlin (`RestTemplate`, `WebClient`, OpenFeign, Ktor,
+`java.net.http`), C# (`HttpClient`, `WebClient`), Ruby (HTTParty, Faraday,
+`Net::HTTP`), PHP (Guzzle, Laravel `Http`, curl) and Rust (`reqwest`,
+`ureq`), plus gRPC stubs in Go, Python, Java and C#; a
+member written in another language makes calls this report cannot see, and
+says so. When the route
 side is incomplete — a member whose index is missing, partial or older than
 `--stale-after`, or a member holding a language routes are not extracted from
 — every finding loses one confidence tier and the report names the member that
@@ -6597,12 +6916,23 @@ tail -n 500 audit.jsonl | graphlume stats -
 
 | Flag | Effect |
 |---|---|
-| `--since DATE` | count only calls at or after this date or RFC 3339 time |
-| `--until DATE` | count only calls before this date or RFC 3339 time |
+| `--since WHEN` | count only calls at or after this date, RFC 3339 time, or duration back from now (`24h`, `90m`, `7d`) |
+| `--until WHEN` | count only calls before this date, RFC 3339 time or duration back from now |
+| `--session ID` | count only one session's calls; the others are reported as left out, never as outside the date range |
+| `--export csv\|json` | write the per-tool table as CSV (`encoding/csv`), or the summary as JSON; any other value is refused |
 | `--slowest N` | how many of the slowest calls to list (default 10, at most 100) |
+| `--purge-args` | rewrite the log without the call arguments that versions before 1.0.1 recorded; every other field is kept. Stop servers writing to the log first |
 
 With no file it reads the one named by `GRAPHLUME_AUDIT_LOG`; `-` reads
-standard input. It needs no index.
+standard input. It needs no index. Each table also gives P50, P95 and P99
+latency as the upper bound of a histogram bucket (5 ms to 60 s); a percentile
+above 60 s prints as `>60s` (`60001` in `--json`). The summary counts sessions,
+repeated-call loops (the same call three times in five minutes, remembered for
+the 256 most recently seen calls), failure streaks (three failed or empty
+answers in a row within one session) and answers of 8,000 estimated tokens or
+more. When a log holds events from before 1.0.1,
+which recorded each call's arguments as sent, the summary says so and names
+`--purge-args`.
 
 ```
 $ graphlume stats audit.jsonl --slowest 3
@@ -6703,7 +7033,7 @@ log; that is why the stdio case differs.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (frontdoor single tool, ~550 tokens), `minimal` (~2.1k tokens), `standard` (~5.4k tokens), `full` (~9.1k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~720 tokens), `minimal` (8 tools, ~2.4k tokens, the default), `standard` (19 tools, ~6.1k tokens), `full` (42 tools, ~12.8k tokens) |
 | `--list-tools` | print the exposed tools and exit |
 | `--http host:port` | serve MCP over Streamable HTTP at `/mcp` instead of stdio, for clients that only accept a remote server |
 | `--allow-remote` | with `--http`, allow a non-loopback listen address |
@@ -6803,7 +7133,7 @@ once, and stores only its SHA-256 hash.
 
 ```bash
 graphlume serve create-token --name ci --profile minimal --tokens-file team-tokens.jsonl
-graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl --audit-log audit.jsonl
+graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl --audit-log .graphlume/audit.jsonl
 ```
 
 ```
@@ -6823,8 +7153,9 @@ that has already passed.
 
 With `--tokens-file`, `serve` takes a token only as `Authorization: Bearer`, a
 tool outside a token's scope does not exist for it, `GRAPHLUME_MCP_TOKEN` is
-ignored, and the file is read once at start: restart to add or revoke a token.
-A malformed file stops the server. Running it behind a reverse proxy, and what
+ignored, and the file is read at start and again on `graphlume reload` (on
+Windows, restart): a revoked token is refused on its next request. A malformed
+file stops the server at start; on a reload it leaves the tokens as they were. Running it behind a reverse proxy, and what
 shared mode does not do (no SSO, no per-repository permissions, no user
 directory): [sharing one index with a team](guides/protocols.md#sharing-one-index-with-a-team).
 
@@ -6850,7 +7181,7 @@ uncertain or a guess. There is a Light and Dark theme toggle. See the
 
 | Flag | Effect |
 |---|---|
-| `--port N` | port to listen on; `0` picks a free one (default `7777`) |
+| `--port N` | port to listen on; `0` picks a free one (default `$GRAPHLUME_UI_PORT`, else `7777`) |
 | `--host ADDR` | loopback address to bind: `127.0.0.1`, `::1` or `localhost`; any other address is refused |
 | `--print-url` | print the URL that would be served and exit |
 
@@ -6903,6 +7234,28 @@ would create  Cursor                       ~/.cursor/mcp.json
 
 Nothing was written. Run without --dry-run to apply.
 ```
+
+### `clean`, `uninstall`
+
+**Answers:** how do I remove GraphLume? `clean` with no flags resets the current
+repository: it removes `.graphlume/`, the git hooks and the injected guidance
+blocks, unregisters the project, and removes project-scoped MCP configs. Its
+flags widen the scope:
+
+| Flag | Effect |
+|---|---|
+| `-a`, `--all` | the whole machine: stop processes, unregister from every agent, remove `~/.graphlume/` and clean every registered project |
+| `--agents` | only unregister the MCP server from detected agents |
+| `--processes` | only stop running `serve` and `watch` processes |
+| `--hooks` | only remove the git hooks |
+| `--self` | also remove the `graphlume` binary |
+| `--dry-run` | show every action, change nothing |
+| `-f`, `--force` | do not ask for confirmation |
+| `--explain` | describe every artifact GraphLume writes and how to recover it |
+
+`uninstall` is `clean --all`: it takes `--dry-run`, `--force` and `--self`. A
+binary installed by Homebrew, Scoop or WinGet is left for that package manager
+to remove.
 
 ### `agent`
 
@@ -7177,7 +7530,7 @@ Every pull request and commit must pass automated verification:
 3. **Race Detection**: `go test -race ./...` on core concurrency paths.
 4. **Zero-Warning Static Analysis**: `golangci-lint` enforces strict style, complexity, and deadcode rules.
 5. **Protocol Parity**: `TestRESTAndMCPReturnTheSameAnswer` asserts that the REST endpoint and an MCP client receive the same text for the same call.
-6. **Scale**: `go test ./tests/scale/` asserts bounded answers, bounded memory and linear time at 5,000 symbols on every push, and at 250,000 nightly.
+6. **Scale**: `go test ./tests/scale/` asserts bounded answers, bounded memory and linear time at 5,000 symbols in every CI run, and at 250,000 on demand.
 7. **Contrast**: `TestThemesMeetContrast` holds both portal themes to WCAG AA.
 
 # --- END FILE: docs/DESIGN_AND_ARCHITECTURE.md ---
@@ -7647,7 +8000,7 @@ does not widen its MCP tool surface.
 
 | You want | Go to |
 |---|---|
-| A route through the tool for your role | [GUIDE.md](GUIDE.md) |
+| A route through the tool for your role | [GUIDE.md](USER_GUIDE.md) |
 | Flags and exit codes | [CLI.md](CLI.md) |
 | To reproduce a published number | [BENCHMARKING.md](BENCHMARKING.md) |
 | The full reference | [user-manual.md](user-manual.md) |
@@ -7769,7 +8122,7 @@ and saying so is what makes characterising them possible.
 ## Receivers: binding a call by what it was made on
 
 Measured 12 November 2026, on the eight projects and by the method of
-[the verification record](verification/2026-11-12/README.md), so the two can be
+[the verification record](../BENCHMARKS.md), so the two can be
 compared. The record found that the largest source of wrong high-confidence
 edges, in every language it checked, was one defect: a call with a receiver or
 a qualifier was bound as if it had none. `errors.New(...)` bound to the
@@ -8691,7 +9044,7 @@ a fourth independent repository where compiler-backed Java indexing did not run.
 ### How the rest of the field handles this, and why it is not the same problem
 
 The obvious question about a `blocked: needs gradle` is what everyone else does
-instead. From the eight teardowns in `docs/internal/research/`: **not one of them uses a
+instead. Of the eight comparable open-source code-graph tools we studied, **not one of them uses a
 compiler for Java. Not one of them uses a compiler for any language.** There is
 no SCIP import, no LSIF, no language server anywhere in the set — the single
 mention of LSP is one of those projects arguing against it on install cost
@@ -10342,7 +10695,7 @@ from a `nativeTest` source set binds to a `jvmTest` helper of the same name.
 
 ## 2026-11-13: the second verification, and what is still wrong
 
-The [verification record of 13 November](verification/2026-11-13/README.md) repeats the hand check of the record of 12 November on the same 14 projects, at the same commits and the same files, after the fixes (build `8748b29`), draws fresh samples, and adds three things: definitions in 36 further languages, two very large repositories, and a comparison of every edge and symbol on the 14 projects between that build and the final one (`61f5992`). Every figure below is in that record with its denominator. It is the same strict reading as the first: a call bound to a same-named function of another class or package is wrong, and an edge that could not be settled is not right.
+The [verification record of 13 November](../BENCHMARKS.md) repeats the hand check of the record of 12 November on the same 14 projects, at the same commits and the same files, after the fixes (build `8748b29`), draws fresh samples, and adds three things: definitions in 36 further languages, two very large repositories, and a comparison of every edge and symbol on the 14 projects between that build and the final one (`61f5992`). Every figure below is in that record with its denominator. It is the same strict reading as the first: a call bound to a same-named function of another class or package is wrong, and an edge that could not be settled is not right.
 
 | | Round 1 (build `53246ac`) | Round 2 (build `8748b29`) |
 |---|---:|---:|
@@ -10370,7 +10723,7 @@ Each is stated with the figure that measured it, from the record or from the com
 - **Go has no interface-implementation edges.** Zero `EXTENDS` or `IMPLEMENTS` edges for Go in both rounds (621 Go definitions in round 1); `implementations` answers `UNKNOWN`.
 - **A call at module level had no caller symbol** and so made no edge (express 2,015 of 2,180 resolved references, zod 2,952 of 7,540, taxonomy 20 of 429, JavaScript section above). `resolve` now attributes code outside every definition to a symbol of kind `file`, `(top level of <path>)`, per file. What this does not change: a call the parser does not record still has neither a reference nor an edge (on honojs/hono the one site `callers` misses against the TypeScript compiler is `c.req.json<{ name: string }>()` inside `c.text((await ...)['name'])`, `src/middleware/csrf/index.test.ts:7`, where the parser records `text` and not `json`).
 - **Calls on a value need type inference.** On VS Code (build `a75b887`) 426,853 references were left unbound because the name has more candidates than the cap; after the second look at those names (commits `3ca1c04`, `7736265`) the final build leaves 421,929 unbound there, 714,763 on Elasticsearch and 60,054 on the Linux kernel, and binds 59.3%, 66.5% and 43.8% of the references that name something indexed. Calls in a chain that starts from `new` or a call are not extracted in C# (4 of 8 recall sites in one file).
-- **Definitions in languages whose grammar cannot read common constructs.** Correct / expected, build `f783fa5`, before the later fixes and not re-read since: F# 23 / 186, Make 22 / 142, Groovy 72 / 127, Objective-C 80 / 118, OCaml 311 / 408, Swift 179 / 219, Julia 174 / 185. Commits `3152579`, `1235cd5`, `71df469`, `3f24c89`, `9f52948`, `24233f3`, `8cc57c2` address them; Alamofire's `DownloadRequest.swift` went from 13 to 35 of 41 definitions in the last. With the source mask for the two constructs that cost whole files (commits `a5be0b0`, `5298b1f`), the files of the check extract 186 of 186 (F#) and 127 of 127 (Groovy) by count; on two further F# projects the five largest files gave 162 of 333 and 67 of 158, so F# remains the weakest language that is not text-only. The [record](verification/2026-11-13/README.md#f-and-groovy-with-the-source-mask) has the tables.
+- **Definitions in languages whose grammar cannot read common constructs.** Correct / expected, build `f783fa5`, before the later fixes and not re-read since: F# 23 / 186, Make 22 / 142, Groovy 72 / 127, Objective-C 80 / 118, OCaml 311 / 408, Swift 179 / 219, Julia 174 / 185. Commits `3152579`, `1235cd5`, `71df469`, `3f24c89`, `9f52948`, `24233f3`, `8cc57c2` address them; Alamofire's `DownloadRequest.swift` went from 13 to 35 of 41 definitions in the last. With the source mask for the two constructs that cost whole files (commits `a5be0b0`, `5298b1f`), the files of the check extract 186 of 186 (F#) and 127 of 127 (Groovy) by count; on two further F# projects the five largest files gave 162 of 333 and 67 of 158, so F# remains the weakest language that is not text-only. The [record](../BENCHMARKS.md) has the tables.
 - **C and C++ with `#if` through a declaration or an initialiser list** lose every definition after it (`fmt/core.h`, `leveldb/util/env_posix.cc`; the C and C++ section above). The guard refuses a mask that would blank most of a file (`fmt`'s `test/enum-test.cc` went from 23 definitions to 1 before it).
 - **A TSX arrow function followed by a ternary on the next line** is read as a syntax error: 4 chart files in tremor, 4 definitions missed.
 - **A Scala method dropped without a message.** `SubProcess.joinPumperThreadsHook` (os-lib, `private[os] def`) was extracted in round 1 and is not in round 2.
@@ -10379,7 +10732,7 @@ Each is stated with the figure that measured it, from the record or from the com
 - **"Receiver named like the type declares it"** still misfires. In C# it measured 9 right of 21 on serilog and moved to `low`, where its edges are still wrong. In Ruby a stdlib `URI::Parser` bound to `Multipart::Parser.parse` at `high` in round 2.
 - **Plain `.txt` files are not text-searchable;** a `.txt` file without Vim help markers has no grammar (commit `2695151`).
 - **`context` is slow on a very large repository:** 17.3 s on VS Code at build `a75b887`, before the stored coverage figures (`6ba89a1`) and the answer indexes (`5c77f65`). On the final build a new process takes 7.5 s on VS Code, 14 s on Elasticsearch and 31 s on the Linux kernel; a running server keeps the catalogue in memory.
-- **Very large repositories index and resolve slowly, and the Linux kernel is read poorly.** VS Code indexes in 580 s, Elasticsearch in 942 s and resolves in 2,088 s, the Linux kernel indexes in 1,538 s with syntax errors in 35,894 of its 84,603 files. The [record](verification/2026-11-13/README.md#large-repositories-on-the-final-build) has the table and what was not investigated.
+- **Very large repositories index and resolve slowly, and the Linux kernel is read poorly.** VS Code indexes in 580 s, Elasticsearch in 942 s and resolves in 2,088 s, the Linux kernel indexes in 1,538 s with syntax errors in 35,894 of its 84,603 files. The [record](../BENCHMARKS.md) has the table and what was not investigated.
 - **Eight languages have no definition query on purpose:** Perl, Haskell, Pascal, COBOL, Elm, Nix, Verilog and Assembly. `graphlume languages --verbose` lists each under text only: searchable, with no symbols.
 - **Platforms and assets.** `install.ps1` has not been run on Windows (commit `d28e6a4`); no result of the test suite on Windows or Linux for the work in this document is in the record. The demo images in `docs/assets` were last regenerated before these changes and the portal screenshots on 11 November, before these changes.
 
