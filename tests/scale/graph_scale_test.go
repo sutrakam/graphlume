@@ -400,6 +400,12 @@ func TestEveryToolAnswerStaysBoundedAtScale(t *testing.T) {
 		"graph":       {"query": "SELECT count(*) FROM symbols"},
 		"stats":       {},
 		"explore":     {"name": ordinary},
+		"scope":       {"task": "change how " + hub + " validates its input"},
+		"prompt":      {"task": "change how " + hub + " validates its input"},
+		"handoff":     {},
+		"skeleton":    {"path": "pkg0/file0.go"},
+		"precheck":    {"file_path": "pkg0/file0.go", "proposed_content": "package pkg0\n\nfunc F() {}\n"},
+		"taint":       {},
 		// The widest grouping: every folder level, counted with its
 		// subfolders, and who changed it.
 		"structure": {"depth": 3},

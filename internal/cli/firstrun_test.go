@@ -205,8 +205,13 @@ func TestUserLevelRegistrationNamesNoProject(t *testing.T) {
 		if err != nil {
 			t.Fatalf("no project registration for %s: %v", root, err)
 		}
-		if !strings.Contains(string(proj), root) {
-			t.Errorf("%s/.mcp.json does not name its own project:\n%s", root, proj)
+		// The project file is committed and shared, so it carries no local
+		// path: the server finds the project from where it is started.
+		if strings.Contains(string(proj), root) {
+			t.Errorf("%s/.mcp.json names a local path:\n%s", root, proj)
+		}
+		if !strings.Contains(string(proj), `"serve"`) || !strings.Contains(string(proj), `"graphlume"`) {
+			t.Errorf("%s/.mcp.json lost the GraphLume entry:\n%s", root, proj)
 		}
 	}
 }
