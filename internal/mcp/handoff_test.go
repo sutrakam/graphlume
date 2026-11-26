@@ -371,6 +371,46 @@ func TestHandoffRefusesBadArguments(t *testing.T) {
 	}
 }
 
+// TestHandoffRefusesAnUnresolvableBase: a base git cannot resolve while git
+// works (HEAD resolves) is a wrong argument, refused as invalid_argument, not
+// a git_unavailable caveat on an answer that exits 0. With git itself failing
+// it stays a caveat.
+func TestHandoffRefusesAnUnresolvableBase(t *testing.T) {
+	srv := newHandoffServer(t)
+	res, _, err := srv.buildHandoffWith(context.Background(), nil, handoffArgs{Base: "no-such-branch"},
+		fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, "", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res == nil || !res.IsError {
+		t.Fatal("an unresolvable base was answered, not refused")
+	}
+	text := resultText(res)
+	if !strings.Contains(text, "invalid_argument") || !strings.Contains(text, "no-such-branch") ||
+		strings.Contains(text, "git_unavailable") {
+		t.Fatalf("refusal = %s", text)
+	}
+
+	// No git at all: nothing resolves, so this is a caveat, not the argument.
+	c, text := runHandoff(t, srv, handoffArgs{Base: "main"}, fakeGit(map[string]string{}, "", nil))
+	if c.LineMapping != mappingUnavailable || !strings.Contains(text, "git_unavailable") {
+		t.Fatalf("git failing outright must stay a caveat: mapping %q\n%s", c.LineMapping, text)
+	}
+}
+
+func TestShortSHAShortensOnlyCommitIDs(t *testing.T) {
+	for in, want := range map[string]string{
+		builtSHA:         "11111111",
+		"no-such-branch": "no-such-branch",
+		"origin/main":    "origin/main",
+		"HEAD":           "HEAD",
+	} {
+		if got := shortSHA(in); got != want {
+			t.Errorf("shortSHA(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // The text never exceeds the budget when the never-dropped part fits, every
 // cut is counted, and a budget too small for that part says so.
 func TestHandoffBudgetCountsEveryByte(t *testing.T) {

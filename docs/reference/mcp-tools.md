@@ -823,7 +823,7 @@ first bytes do not change while the session's diff does.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `base` | string | no | Git revision to compare the working tree against. Default: the revision the index was built at; `HEAD` when the index has none |
+| `base` | string | no | Git revision to compare the working tree against. Default: the revision the index was built at; `HEAD` when the index has none. A revision git cannot resolve is refused (`invalid_argument`) |
 | `budget` | integer | no | Estimated token budget for the text, 100 to 20000. Default 800 |
 | `goal` | string | no | Short description of the session goal, shown in the header |
 

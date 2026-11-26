@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 
@@ -39,7 +40,12 @@ carries the complete lists under "handoff".
 			if base != "" {
 				args["base"] = base
 			}
-			if budget > 0 {
+			// Forwarded whenever it was given, so the tool's range check sees
+			// every value; 0 is the tool's "not given", so it is refused here.
+			if cmd.Flags().Changed("budget") {
+				if budget == 0 {
+					return fmt.Errorf("budget 0 is out of range: pass --budget from 100 to 20000, or leave it out for 800")
+				}
 				args["budget"] = budget
 			}
 			if goal != "" {

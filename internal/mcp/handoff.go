@@ -22,7 +22,7 @@ import (
 )
 
 type handoffArgs struct {
-	Base   string `json:"base,omitempty" jsonschema:"Git revision to compare the working tree against. Default: the revision the index was built at, so changed lines map onto indexed definitions; HEAD when the index has none."`
+	Base   string `json:"base,omitempty" jsonschema:"Git revision to compare the working tree against. Default: the revision the index was built at, so changed lines map onto indexed definitions; HEAD when the index has none. A revision git cannot resolve is refused."`
 	Budget int    `json:"budget,omitempty" jsonschema:"Estimated token budget (bytes/4) for the capsule text, 100 to 20000. Default 800. Every emitted byte counts."`
 	Goal   string `json:"goal,omitempty" jsonschema:"Optional short description of the session goal to include in the capsule header."`
 }
@@ -329,6 +329,11 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 		gitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		lookups, err = s.handoffDiff(gitCtx, runID, repoRoot, base, &c, g)
 		cancel()
+		var bad errUnresolvableBase
+		if errors.As(err, &bad) {
+			return failWith("invalid_argument", "Pass base as a branch, tag or commit this repository has, or leave it out.",
+				"base %q is not a revision in this repository: %v", bad.base, bad.err)
+		}
 		if err != nil {
 			return failFrom(err, "%v", err)
 		}
@@ -374,6 +379,7 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 // failed index read: mislabelling every change as unindexed would be worse
 // than no answer.
 func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string, c *HandoffCapsule, g handoffGit) ([]model.Symbol, error) {
+	explicit := base != ""
 	head, herr := g.revParse(ctx, root, "HEAD")
 	if herr == nil {
 		c.HeadRef = head
@@ -401,6 +407,10 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 		baseSHA, berr = g.revParse(ctx, root, base)
 	}
 	c.BaseRef = base
+	if berr != nil && explicit && herr == nil {
+		// git works (HEAD resolves), so the caller's revision is wrong.
+		return nil, errUnresolvableBase{base: base, err: berr}
+	}
 	if berr != nil {
 		c.Caveats = append(c.Caveats, fmt.Sprintf("git_unavailable: could not resolve %s: %v. Nothing was diffed.", base, berr))
 		return nil, nil
@@ -519,6 +529,17 @@ func (s *Server) indexHoldsBase(ctx context.Context, root, base string, files []
 		named += fmt.Sprintf(" and %d more", len(differ)-3)
 	}
 	return fmt.Sprintf("the index read %s with uncommitted edits, not as committed at %s", named, shortSHA(base))
+}
+
+// errUnresolvableBase is a base the caller passed that git, which otherwise
+// works, cannot resolve: a wrong argument, not git being unavailable.
+type errUnresolvableBase struct {
+	base string
+	err  error
+}
+
+func (e errUnresolvableBase) Error() string {
+	return fmt.Sprintf("could not resolve %s: %v", e.base, e.err)
 }
 
 // mapHunks maps each hunk's OLD side onto the definitions indexed at the old

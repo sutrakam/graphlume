@@ -104,8 +104,19 @@ func ProvenanceFor(builtAtSHA, headSHA string, ageSeconds int64) *Provenance {
 }
 
 func shortSHA(sha string) string {
-	if len(sha) > 8 {
+	if len(sha) > 8 && isHex(sha) {
 		return sha[:8]
 	}
 	return sha
+}
+
+// isHex reports a string of hexadecimal digits only, as a commit id is; a
+// branch name is never cut.
+func isHex(s string) bool {
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
+			return false
+		}
+	}
+	return s != ""
 }

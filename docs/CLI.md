@@ -1887,8 +1887,8 @@ is unresolved, not absent.
 
 | Flag | Effect |
 |---|---|
-| `--base <rev>` | revision to diff against (default: the one the index was built at, else `HEAD`) |
-| `--budget N` | estimated token budget for the text (bytes/4), 100 to 20000 (default 800) |
+| `--base <rev>` | revision to diff against (default: the one the index was built at, else `HEAD`); a revision git cannot resolve is refused, exit 1 |
+| `--budget N` | estimated token budget for the text (bytes/4), 100 to 20000 (default 800); any other value is refused, exit 1 |
 | `--goal <text>` | a goal line for the capsule's header |
 
 `--json` carries the complete lists under `handoff`; the text is cut to the
