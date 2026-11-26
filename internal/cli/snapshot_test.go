@@ -160,6 +160,41 @@ func TestSnapshotPackCapturesCommittedWALFrames(t *testing.T) {
 	}
 }
 
+// TestSnapshotPackReleasesTheIndexLockBeforeCompressing: the lock is needed
+// only while VACUUM INTO takes the consistent copy. It was held through the
+// gzip of that copy too (an index.db can be gigabytes), so watch, the hooks
+// and the server's writers waited and then skipped their passes.
+func TestSnapshotPackReleasesTheIndexLockBeforeCompressing(t *testing.T) {
+	skipWithoutGitOrSh(t)
+	root := indexedRepo(t)
+	dbPath := filepath.Join(root, IndexDir, IndexFile)
+
+	oldWait, oldPack := indexLockWait, packArchive
+	indexLockWait = 100 * time.Millisecond
+	defer func() { indexLockWait, packArchive = oldWait, oldPack }()
+	called := false
+	var lockErr error
+	packArchive = func(dir string, names []string, out string) (string, error) {
+		called = true
+		unlock, err := lockIndex(context.Background(), dbPath)
+		if err == nil {
+			unlock()
+		}
+		lockErr = err
+		return oldPack(dir, names, out)
+	}
+	out := packTo(t, root)
+	if !called {
+		t.Fatal("pack never compressed the archive")
+	}
+	if lockErr != nil {
+		t.Fatalf("another writer could not take the index lock while pack compressed: %v", lockErr)
+	}
+	if _, files := unpackSnapshot(t, out); len(files) != 2 {
+		t.Fatalf("snapshot holds %d entries, want index.db and manifest.json", len(files))
+	}
+}
+
 // TestSnapshotPullNeverTouchesALiveWALIndex is the regression for pull
 // renaming over a live index: it left the old -wal and -shm beside the new
 // file, took a lock no writer uses, unpacked without a size cap and treated the

@@ -90,6 +90,10 @@ an index built at another commit; --allow-dirty overrides both and records
 	return cmd
 }
 
+// packArchive writes the staged snapshot files to one archive. A var so a
+// test can check what is held while it runs.
+var packArchive = dx.PackSnapshot
+
 func packSnapshot(cmd *cobra.Command, g *Global, out string, allowDirty bool) (*snapshotPackReport, error) {
 	ctx := cmd.Context()
 	dbPath := g.DBPath()
@@ -104,23 +108,25 @@ func packSnapshot(cmd *cobra.Command, g *Global, out string, allowDirty bool) (*
 	// The lock keeps an indexer from writing while the copy is taken: VACUUM
 	// INTO reads one transaction, but an index pass commits in batches, and a
 	// snapshot taken between them would carry a half-built run.
-	unlock, err := lockIndex(ctx, dbPath)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-
+	// Only the copy needs it: the archive is written from the staged copy,
+	// after the lock is released, so writers do not wait out the gzip of a
+	// database that can be gigabytes.
 	stage, err := os.MkdirTemp(indexDir, ".snapshot-pack-") // 0700
 	if err != nil {
 		return nil, fmt.Errorf("create a staging directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
 
-	m, err := exportIndexArtifact(ctx, g, stage, allowDirty)
+	unlock, err := lockIndex(ctx, dbPath)
 	if err != nil {
 		return nil, err
 	}
-	sum, err := dx.PackSnapshot(stage, []string{indexArtifactMani, indexArtifactDB}, out)
+	m, err := exportIndexArtifact(ctx, g, stage, allowDirty)
+	unlock()
+	if err != nil {
+		return nil, err
+	}
+	sum, err := packArchive(stage, []string{indexArtifactMani, indexArtifactDB}, out)
 	if err != nil {
 		return nil, err
 	}
