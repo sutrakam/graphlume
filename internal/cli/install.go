@@ -231,7 +231,7 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: "could not read: " + err.Error()})
 			continue
 		}
-		entry := spec
+		var entry agentServerSpec
 		if isProjectScoped(c, root) {
 			entry = projectLevelSpec(spec, root)
 		} else {

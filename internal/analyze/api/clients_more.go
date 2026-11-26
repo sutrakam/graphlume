@@ -490,7 +490,7 @@ func splitConcat(s string, phpDot bool) []string {
 		}
 	}
 	parts = append(parts, s[start:])
-	if len(parts) == 1 && !(strings.HasPrefix(s, "`") && strings.Contains(s, "${")) {
+	if len(parts) == 1 && (!strings.HasPrefix(s, "`") || !strings.Contains(s, "${")) {
 		return nil
 	}
 	return parts

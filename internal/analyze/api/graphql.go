@@ -114,9 +114,10 @@ func jsResolverMapEntries(src string) []jsResolverEntry {
 		for i := 0; i < len(body) && depth > 0; i++ {
 			c := body[i]
 			if quote != 0 {
-				if c == '\\' {
+				switch c {
+				case '\\':
 					i++
-				} else if c == quote {
+				case quote:
 					quote = 0
 				}
 				continue

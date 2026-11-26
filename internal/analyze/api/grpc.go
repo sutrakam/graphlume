@@ -119,7 +119,7 @@ func extractGRPCCalls(lang string, lines []string) []Call {
 			if notGRPCClient[m[2]] {
 				continue
 			}
-			if !grpcFile && !(lang == "csharp" && strings.Contains(m[0], m[2]+"."+m[2]+"Client")) {
+			if !grpcFile && (lang != "csharp" || !strings.Contains(m[0], m[2]+"."+m[2]+"Client")) {
 				continue
 			}
 			stubs[lastIdent(m[1])] = m[2]
