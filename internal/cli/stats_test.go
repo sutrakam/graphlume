@@ -3,11 +3,13 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 )
@@ -351,5 +353,75 @@ func TestSessionStatsDefinitionCostMatchesToolList(t *testing.T) {
 	}
 	if got := rep.Result.SessionStats.ToolDefinitions; got == nil || got.EstimatedTokensPerRequest != list.Total {
 		t.Errorf("stats says %+v; 'tool list' says %d tokens", got, list.Total)
+	}
+}
+
+// --since takes a duration back from now, --export refuses an unknown
+// format, CSV is written by encoding/csv, and the text prints the
+// percentiles, an overflow as >60s, and the session filter's count.
+func TestStatsDurationsExportAndText(t *testing.T) {
+	root := isolate(t)
+	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
+	now := time.Now().UTC()
+	var log strings.Builder
+	for i, ev := range []struct {
+		at      time.Time
+		session string
+		tool    string
+		ms      int
+	}{
+		{now.Add(-48 * time.Hour), "s1", "callers", 1},
+		{now.Add(-1 * time.Hour), "s1", "callers", 70000},
+		{now.Add(-30 * time.Minute), "s1", `odd,"name`, 3},
+		{now.Add(-10 * time.Minute), "s2", "search", 2},
+	} {
+		_ = i
+		b, _ := json.Marshal(map[string]any{"time": ev.at.Format(time.RFC3339), "session": ev.session,
+			"transport": "mcp", "tool": ev.tool, "duration_ms": ev.ms, "outcome": "ok"})
+		log.Write(b)
+		log.WriteByte('\n')
+	}
+	if err := os.WriteFile(logPath, []byte(log.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := run(t, root, "stats", logPath, "--since", "24h", "--session", "s1")
+	if err != nil {
+		t.Fatalf("stats: %v\n%s", err, out)
+	}
+	text := flat(out)
+	for _, want := range []string{"1 call(s) fell outside --since/--until", "1 call(s) from other sessions were left out by --session",
+		">60s", "P95"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if _, err := run(t, root, "stats", logPath, "--since", "7d"); err != nil {
+		t.Errorf("--since 7d: %v", err)
+	}
+
+	csvOut, err := run(t, root, "stats", logPath, "--export", "csv")
+	if err != nil {
+		t.Fatalf("--export csv: %v\n%s", err, csvOut)
+	}
+	rows, err := csv.NewReader(strings.NewReader(csvOut)).ReadAll()
+	if err != nil {
+		t.Fatalf("CSV does not parse: %v\n%s", err, csvOut)
+	}
+	found := false
+	for _, r := range rows {
+		if len(r) != 11 {
+			t.Fatalf("row has %d columns: %q", len(r), r)
+		}
+		// A name that is not shaped like a tool is grouped, never printed raw.
+		found = found || r[0] == "(not a tool name)"
+	}
+	if !found || len(rows) != 4 {
+		t.Errorf("unexpected CSV:\n%s", csvOut)
+	}
+	for _, bad := range [][]string{{"--export", "xml"}, {"--since", "0d"}, {"--since", "-5h"}} {
+		if out, err := run(t, root, append([]string{"stats", logPath}, bad...)...); err == nil {
+			t.Errorf("%v was accepted:\n%s", bad, out)
+		}
 	}
 }

@@ -42,6 +42,14 @@ const (
 	maxAuditDays     = 3660
 	maxAuditSessions = 128
 
+	// maxLoopKeys bounds the (tool, argument hash) pairs the loop detector
+	// remembers, and maxStreakSessions the sessions whose failure streak it
+	// follows. Past either, the least recently seen is forgotten, so a long
+	// log keeps detecting new loops instead of going blind after the first
+	// few hundred distinct calls.
+	maxLoopKeys       = 256
+	maxStreakSessions = 128
+
 	// auditOtherKey collects the keys past a dimension's bound.
 	auditOtherKey = "(other)"
 	// auditInvalidTool collects events whose tool is not shaped like a tool
@@ -102,9 +110,11 @@ type AuditSummary struct {
 	CitedFiles *CitedFiles `json:"cited_files,omitempty"`
 
 	// SkippedLines are lines that were not audit events. OutsideRange are
-	// events excluded by Since or Until.
-	SkippedLines int64 `json:"skipped_lines"`
-	OutsideRange int64 `json:"outside_range"`
+	// events excluded by Since or Until; FilteredSession those excluded by
+	// Session.
+	SkippedLines    int64 `json:"skipped_lines"`
+	OutsideRange    int64 `json:"outside_range"`
+	FilteredSession int64 `json:"filtered_session,omitempty"`
 
 	TokenBasis    Basis  `json:"token_basis"`
 	TokenEstimate string `json:"token_estimate"`
@@ -153,20 +163,29 @@ type AuditCall struct {
 	ResultBytes int64  `json:"result_bytes"`
 }
 
-var latencyBucketBounds = [11]int64{5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, -1}
+// latencyBucketBounds are the upper bounds of the latency histogram, in
+// milliseconds; the last bucket holds everything slower than 60 s.
+var latencyBucketBounds = [latencyBuckets]int64{5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000, -1}
+
+const latencyBuckets = 14
+
+// LatencyOverflowMS is the percentile reported when it falls in the last
+// bucket: more than 60 s, by how much the histogram cannot say. Text output
+// prints it as ">60s".
+const LatencyOverflowMS = 60001
 
 // auditGroups aggregates one dimension under a bound on its distinct keys.
 type auditGroups struct {
 	max     int
 	byKey   map[string]*AuditGroup
-	buckets map[string]*[11]int64
+	buckets map[string]*[latencyBuckets]int64
 }
 
 func newAuditGroups(limit int) *auditGroups {
 	return &auditGroups{
 		max:     limit,
 		byKey:   make(map[string]*AuditGroup),
-		buckets: make(map[string]*[11]int64),
+		buckets: make(map[string]*[latencyBuckets]int64),
 	}
 }
 
@@ -182,7 +201,7 @@ func (g *auditGroups) add(key string, ev *AuditEvent, tokens int64) {
 		if row == nil {
 			row = &AuditGroup{Name: key}
 			g.byKey[key] = row
-			g.buckets[key] = &[11]int64{}
+			g.buckets[key] = &[latencyBuckets]int64{}
 		}
 	}
 	row.Calls++
@@ -202,21 +221,22 @@ func (g *auditGroups) add(key string, ev *AuditEvent, tokens int64) {
 	row.CitedFiles += ev.CitedFiles
 	row.CitedFileBytes += ev.CitedFileBytes
 
-	b := g.buckets[key]
-	placed := false
-	for i, bound := range latencyBucketBounds {
-		if bound < 0 || ev.DurationMS <= bound {
-			b[i]++
-			placed = true
-			break
-		}
-	}
-	if !placed {
-		b[10]++
-	}
+	g.buckets[key][latencyBucket(ev.DurationMS)]++
 }
 
-func percentileFromBuckets(b *[11]int64, total int64, q float64) int64 {
+// latencyBucket is the histogram bucket a duration falls in.
+func latencyBucket(ms int64) int {
+	for i, bound := range latencyBucketBounds {
+		if bound < 0 || ms <= bound {
+			return i
+		}
+	}
+	return latencyBuckets - 1
+}
+
+// percentileFromBuckets is the upper bound of the bucket holding the q-th
+// quantile, or LatencyOverflowMS when that is the last bucket.
+func percentileFromBuckets(b *[latencyBuckets]int64, total int64, q float64) int64 {
 	if total <= 0 || b == nil {
 		return 0
 	}
@@ -231,10 +251,50 @@ func percentileFromBuckets(b *[11]int64, total int64, q float64) int64 {
 			if latencyBucketBounds[i] > 0 {
 				return latencyBucketBounds[i]
 			}
-			return 5000
+			return LatencyOverflowMS
 		}
 	}
-	return 5000
+	return LatencyOverflowMS
+}
+
+// lruCounter remembers a bounded number of keys, forgetting the least
+// recently touched one when a new key arrives at the bound. The scan for the
+// oldest is linear, and the bound is a few hundred.
+type lruCounter[V any] struct {
+	max     int
+	seq     int64
+	entries map[string]*lruEntry[V]
+}
+
+type lruEntry[V any] struct {
+	value V
+	seen  int64
+}
+
+func newLRU[V any](limit int) *lruCounter[V] {
+	return &lruCounter[V]{max: limit, entries: make(map[string]*lruEntry[V], limit)}
+}
+
+// get returns the key's value, creating it (and evicting the least recently
+// touched key if the bound is reached), and marks it touched.
+func (l *lruCounter[V]) get(key string) *V {
+	l.seq++
+	if e, ok := l.entries[key]; ok {
+		e.seen = l.seq
+		return &e.value
+	}
+	if len(l.entries) >= l.max {
+		oldest, at := "", int64(0)
+		for k, e := range l.entries {
+			if oldest == "" || e.seen < at || (e.seen == at && k < oldest) {
+				oldest, at = k, e.seen
+			}
+		}
+		delete(l.entries, oldest)
+	}
+	e := &lruEntry[V]{seen: l.seq}
+	l.entries[key] = e
+	return &e.value
 }
 
 // rows returns the groups ordered by less, with failure rates, shares, and
@@ -332,13 +392,13 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 	transports := newAuditGroups(maxAuditTransports)
 	days := newAuditGroups(maxAuditDays)
 	sessions := make(map[string]bool)
-	loopWindow := make(map[string][]time.Time)
+	loops := newLRU[[]time.Time](maxLoopKeys)
+	streaks := newLRU[int64](maxStreakSessions)
 	var (
 		first, last time.Time
 		slowest     []AuditCall
 		citedFiles  int64
 		citedBytes  int64
-		consecBad   int64
 	)
 
 	br := bufio.NewReaderSize(r, 64<<10)
@@ -370,7 +430,7 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 			continue
 		}
 		if opts.Session != "" && ev.Session != opts.Session {
-			sum.OutsideRange++
+			sum.FilteredSession++
 			continue
 		}
 		if ev.Session != "" && len(sessions) < maxAuditSessions {
@@ -381,30 +441,38 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 		if tokens >= spikeThresh {
 			sum.TokenSpikeCount++
 		}
+		// A streak is three failed or empty answers in a row within one
+		// session: interleaved sessions are separate agents, and one's
+		// failure says nothing about the other's.
+		streak := streaks.get(ev.Session)
 		if ev.Outcome != outcomeOK || ev.Empty {
-			consecBad++
-			if consecBad == 3 {
+			*streak++
+			if *streak == 3 {
 				sum.FailureStreakCount++
 			}
 		} else {
-			consecBad = 0
+			*streak = 0
 		}
 		if ev.ArgHash != "" {
-			lk := ev.Tool + ":" + ev.ArgHash
-			if len(loopWindow) < 256 || loopWindow[lk] != nil {
-				cutoff := when.Add(-5 * time.Minute)
-				prev := loopWindow[lk]
-				kept := prev[:0]
-				for _, pt := range prev {
-					if !pt.Before(cutoff) {
-						kept = append(kept, pt)
-					}
+			// A loop is the same call (tool and argument hash) three times
+			// within five minutes.
+			window := loops.get(ev.Tool + ":" + ev.ArgHash)
+			cutoff := when.Add(-5 * time.Minute)
+			kept := (*window)[:0]
+			for _, pt := range *window {
+				if !pt.Before(cutoff) {
+					kept = append(kept, pt)
 				}
-				kept = append(kept, when)
-				loopWindow[lk] = kept
-				if len(kept) == 3 {
-					sum.LoopCount++
-				}
+			}
+			kept = append(kept, when)
+			// Four times are enough to tell "reached three" from "already
+			// past it", so a burst of thousands holds four, not thousands.
+			if len(kept) > 4 {
+				kept = append(kept[:0], kept[len(kept)-4:]...)
+			}
+			*window = kept
+			if len(kept) == 3 {
+				sum.LoopCount++
 			}
 		}
 		sum.Calls++

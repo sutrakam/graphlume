@@ -2,6 +2,7 @@ package cli
 
 import (
 	"crypto/rand"
+	"encoding/csv"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -70,19 +72,30 @@ such events, and --purge-args rewrites the file without them:
   graphlume stats --purge-args .graphlume/audit.jsonl
 
 Stop any server writing to the log first: the file is replaced, and lines a
-server appends to the old file meanwhile are not carried over. Days are UTC. --since and --until take a date (2026-11-01) or an RFC 3339 time;
---since is inclusive and --until exclusive.`,
+server appends to the old file meanwhile are not carried over. Days are UTC. --since and --until take a date (2026-11-01), an RFC 3339 time, or
+a duration back from now (24h, 90m, 7d); --since is inclusive and --until
+exclusive. --export csv writes the per-tool table as CSV.
+
+Latency percentiles are read from a histogram whose buckets reach 60 s; a
+percentile above that prints as >60s (60001 in --json).`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts := devmcp.AuditSummaryOptions{Slowest: slowest, Session: strings.TrimSpace(session)}
 			if slowest < 0 {
 				return errors.New("--slowest must not be negative")
 			}
+			format := strings.ToLower(strings.TrimSpace(export))
+			switch format {
+			case "", "csv", "json":
+			default:
+				return fmt.Errorf("%w: --export %q: want csv or json", errInvalidArgument, export)
+			}
 			var err error
-			if opts.Since, err = parseStatsTime("--since", since); err != nil {
+			now := time.Now().UTC()
+			if opts.Since, err = parseStatsTime("--since", since, now); err != nil {
 				return err
 			}
-			if opts.Until, err = parseStatsTime("--until", until); err != nil {
+			if opts.Until, err = parseStatsTime("--until", until, now); err != nil {
 				return err
 			}
 			if !opts.Since.IsZero() && !opts.Until.IsZero() && !opts.Until.After(opts.Since) {
@@ -135,11 +148,10 @@ server appends to the old file meanwhile are not carried over. Days are UTC. --s
 				return err
 			}
 			out := cmd.OutOrStdout()
-			if strings.EqualFold(strings.TrimSpace(export), "csv") {
-				renderAuditCSV(out, sum)
-				return nil
+			if format == "csv" {
+				return renderAuditCSV(out, sum)
 			}
-			if g.JSON || strings.EqualFold(strings.TrimSpace(export), "json") {
+			if g.JSON || format == "json" {
 				return emitJSON(out, struct {
 					File string `json:"file"`
 					devmcp.AuditSummary
@@ -241,19 +253,30 @@ func createPurgeTemp(root *os.Root, name string) (string, *os.File, error) {
 	return "", nil, lastErr
 }
 
-func renderAuditCSV(out io.Writer, sum devmcp.AuditSummary) {
-	_, _ = fmt.Fprintln(out, "tool,calls,failures,failure_rate,empty_count,result_bytes,estimated_tokens,share_pct,p50_ms,p95_ms,p99_ms")
+// renderAuditCSV writes the per-tool table with encoding/csv, so a tool
+// name holding a comma or a quote (a log can hold any name a client typed)
+// is quoted rather than shifting every column after it.
+func renderAuditCSV(out io.Writer, sum devmcp.AuditSummary) error {
+	w := csv.NewWriter(out)
+	_ = w.Write([]string{"tool", "calls", "failures", "failure_rate", "empty_count", "result_bytes",
+		"estimated_tokens", "share_pct", "p50_ms", "p95_ms", "p99_ms"})
 	for _, t := range sum.Tools {
-		_, _ = fmt.Fprintf(out, "%s,%d,%d,%.4f,%d,%d,%d,%.2f,%d,%d,%d\n",
-			t.Name, t.Calls, t.ToolErrors+t.ProtocolErrors, t.FailureRate,
-			t.EmptyCount, t.ResultBytes, t.EstimatedResultTokens, t.SharePct,
-			t.P50MS, t.P95MS, t.P99MS)
+		_ = w.Write([]string{
+			t.Name, strconv.FormatInt(t.Calls, 10), strconv.FormatInt(t.ToolErrors+t.ProtocolErrors, 10),
+			strconv.FormatFloat(t.FailureRate, 'f', 4, 64), strconv.FormatInt(t.EmptyCount, 10),
+			strconv.FormatInt(t.ResultBytes, 10), strconv.FormatInt(t.EstimatedResultTokens, 10),
+			strconv.FormatFloat(t.SharePct, 'f', 2, 64),
+			strconv.FormatInt(t.P50MS, 10), strconv.FormatInt(t.P95MS, 10), strconv.FormatInt(t.P99MS, 10),
+		})
 	}
+	w.Flush()
+	return w.Error()
 }
 
-// parseStatsTime reads a date or an RFC 3339 time. A bare date is midnight UTC,
-// matching the UTC days the summary groups by.
-func parseStatsTime(flag, value string) (time.Time, error) {
+// parseStatsTime reads a date, an RFC 3339 time, or a duration back from
+// now (24h, 90m, 7d). A bare date is midnight UTC, matching the UTC days the
+// summary groups by.
+func parseStatsTime(flag, value string, now time.Time) (time.Time, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return time.Time{}, nil
@@ -264,7 +287,15 @@ func parseStatsTime(flag, value string) (time.Time, error) {
 	if t, err := time.Parse(time.RFC3339, value); err == nil {
 		return t.UTC(), nil
 	}
-	return time.Time{}, fmt.Errorf("%s %q: want a date such as 2026-11-01 or an RFC 3339 time such as 2026-11-01T09:00:00Z", flag, value)
+	if d, ok := strings.CutSuffix(value, "d"); ok {
+		if n, err := strconv.Atoi(d); err == nil && n > 0 && n <= 36600 {
+			return now.Add(-time.Duration(n) * 24 * time.Hour), nil
+		}
+	} else if d, err := time.ParseDuration(value); err == nil && d > 0 {
+		return now.Add(-d), nil
+	}
+	return time.Time{}, fmt.Errorf("%s %q: want a date such as 2026-11-01, an RFC 3339 time such as "+
+		"2026-11-01T09:00:00Z, or a duration back from now such as 24h or 7d", flag, value)
 }
 
 func renderAuditSummary(out io.Writer, path string, sum devmcp.AuditSummary) {
@@ -279,6 +310,14 @@ func renderAuditSummary(out io.Writer, path string, sum devmcp.AuditSummary) {
 		humanCount(sum.Calls), sum.First, sum.Last, humanCount(sum.Failures), percent(sum.FailureRate))
 	fmt.Fprintf(out, "Answers: %s bytes of text, an estimated %s tokens. Time answering: %s ms.\n",
 		humanCount(sum.ResultBytes), humanCount(sum.EstimatedResultTokens), humanCount(sum.DurationMS))
+
+	if sum.SessionCount > 0 || sum.LoopCount > 0 || sum.FailureStreakCount > 0 || sum.TokenSpikeCount > 0 {
+		fmt.Fprintf(out, "Sessions: %s. Repeated-call loops: %s. Failure streaks (3 failed or empty answers in a row in one session): %s. Answers of 8,000 estimated tokens or more: %s.\n",
+			humanCount(sum.SessionCount), humanCount(sum.LoopCount), humanCount(sum.FailureStreakCount), humanCount(sum.TokenSpikeCount))
+	}
+	for _, r := range sum.Recommendations {
+		fmt.Fprintf(out, "Suggestion: %s\n", r)
+	}
 
 	renderAuditGroups(out, "BY TOOL", "TOOL", sum.Tools)
 	renderAuditGroups(out, "BY TRANSPORT", "TRANSPORT", sum.Transports)
@@ -328,12 +367,13 @@ func renderAuditGroups(out io.Writer, title, column string, rows []devmcp.AuditG
 	}
 	fmt.Fprintf(out, "\n%s\n", title)
 	tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
-	fmt.Fprintf(tw, "%s\tCALLS\tFAILED\tFAIL RATE\tANSWER BYTES\tEST. TOKENS\tTOTAL MS\tSLOWEST MS\n", column)
+	fmt.Fprintf(tw, "%s\tCALLS\tFAILED\tFAIL RATE\tANSWER BYTES\tEST. TOKENS\tTOTAL MS\tSLOWEST MS\tP50\tP95\tP99\n", column)
 	for _, r := range rows {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			r.Name, humanCount(r.Calls), humanCount(r.ToolErrors+r.ProtocolErrors), percent(r.FailureRate),
 			humanCount(r.ResultBytes), humanCount(r.EstimatedResultTokens),
-			humanCount(r.DurationMS), humanCount(r.SlowestMS))
+			humanCount(r.DurationMS), humanCount(r.SlowestMS),
+			latencyLabel(r.P50MS), latencyLabel(r.P95MS), latencyLabel(r.P99MS))
 	}
 	_ = tw.Flush()
 }
@@ -348,6 +388,9 @@ func renderAuditFootnotes(out io.Writer, sum devmcp.AuditSummary) {
 	if sum.OutsideRange > 0 {
 		fmt.Fprintf(out, "%s call(s) fell outside --since/--until and were not counted.\n", humanCount(sum.OutsideRange))
 	}
+	if sum.FilteredSession > 0 {
+		fmt.Fprintf(out, "%s call(s) from other sessions were left out by --session.\n", humanCount(sum.FilteredSession))
+	}
 	if sum.SkippedLines > 0 {
 		fmt.Fprintf(out, "%s line(s) were not audit events and were skipped.\n", humanCount(sum.SkippedLines))
 	}
@@ -357,6 +400,18 @@ func renderAuditFootnotes(out io.Writer, sum devmcp.AuditSummary) {
 			"shape and a salted hash. Run 'graphlume stats --purge-args FILE' to remove the old values.",
 			humanCount(sum.LegacyArgumentEvents)), 88))
 	}
+}
+
+// latencyLabel is a histogram percentile as an upper bound: "<=250ms", or
+// ">60s" for the overflow bucket.
+func latencyLabel(ms int64) string {
+	switch {
+	case ms <= 0:
+		return "-"
+	case ms >= devmcp.LatencyOverflowMS:
+		return ">60s"
+	}
+	return "<=" + humanCount(ms) + "ms"
 }
 
 // percent renders a 0..1 rate with one decimal.

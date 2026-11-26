@@ -3155,13 +3155,21 @@ tail -n 500 audit.jsonl | graphlume stats -
 
 | Flag | Effect |
 |---|---|
-| `--since DATE` | count only calls at or after this date or RFC 3339 time |
-| `--until DATE` | count only calls before this date or RFC 3339 time |
+| `--since WHEN` | count only calls at or after this date, RFC 3339 time, or duration back from now (`24h`, `90m`, `7d`) |
+| `--until WHEN` | count only calls before this date, RFC 3339 time or duration back from now |
+| `--session ID` | count only one session's calls; the others are reported as left out, never as outside the date range |
+| `--export csv\|json` | write the per-tool table as CSV (`encoding/csv`), or the summary as JSON; any other value is refused |
 | `--slowest N` | how many of the slowest calls to list (default 10, at most 100) |
 | `--purge-args` | rewrite the log without the call arguments that versions before 1.0.1 recorded; every other field is kept. Stop servers writing to the log first |
 
 With no file it reads the one named by `GRAPHLUME_AUDIT_LOG`; `-` reads
-standard input. It needs no index. When a log holds events from before 1.0.1,
+standard input. It needs no index. Each table also gives P50, P95 and P99
+latency as the upper bound of a histogram bucket (5 ms to 60 s); a percentile
+above 60 s prints as `>60s` (`60001` in `--json`). The summary counts sessions,
+repeated-call loops (the same call three times in five minutes, remembered for
+the 256 most recently seen calls), failure streaks (three failed or empty
+answers in a row within one session) and answers of 8,000 estimated tokens or
+more. When a log holds events from before 1.0.1,
 which recorded each call's arguments as sent, the summary says so and names
 `--purge-args`.
 
