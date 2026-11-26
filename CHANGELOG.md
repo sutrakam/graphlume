@@ -7,42 +7,56 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [1.0.1] - 2026-11-26
 
-### Added
-- Compiler proof is added in the background. At a terminal, `resolve` and `init` finish once the graph is usable (about 4 minutes instead of 18 on a 22,000-file monorepo) and `graphlume enrich` runs the compiler indexers with no lock held, importing what they prove under the index lock. Files changed meanwhile are left out and their projects run again. `graphlume enrich status|wait|stop` show and control it; agents' answers say which projects are not proven yet; the next command says once if it failed or stopped. Foreground stays the behaviour without a terminal, in CI, in containers, on network file systems, and with `--foreground`, `GRAPHLUME_ENRICH=foreground` or `accuracy.enrichment: foreground`.
-- Stable codes for why a project's compiler indexer proved nothing (`toolchain_missing`, `version_mismatch`, `missing_deps`, `compile_error`, `timeout`, `killed`, `build_consent`, `android`, `busy`, `stopped`, `no_sources`, `excluded`), in `enrich status` and `status --json`.
-- `graphlume doctor --locks` names who holds the index and enrichment locks, with the write-ahead log's size: the first thing to look at when something seems stuck.
-- `GRAPHLUME_UI_PORT` sets the portal's default port; `graphlume ui --port` still wins.
-- `graphlume doctor --size` reports where the space under `.graphlume` goes: each table with its indexes and row count, the write-ahead log, free pages and the compiler indexes beside the database.
+Everything since 1.0.0, in one release: compiler proof moves to the
+background, CI can hand its compiler indexes to every developer, agents get an
+edit gate, and the commands for seeing what GraphLume is doing (`ps`, `logs`,
+`why`, `--trace-file`, `--pprof`, `doctor --locks`, `doctor --size`) arrive.
+
+### Compiler proof in the background
+- At a terminal, `resolve` and `init` finish once the graph is usable (about 4 minutes instead of 18 on a 22,000-file monorepo) and `graphlume enrich` runs the compiler indexers with no lock held, importing what they prove under the index lock. Files changed meanwhile are left out and their projects run again. Foreground stays the behaviour without a terminal, in CI, in containers, on network file systems, and with `--foreground`, `GRAPHLUME_ENRICH=foreground` or `accuracy.enrichment: foreground`.
+- `graphlume enrich status|wait|stop` show and control it. Agents' answers say which projects are not proven yet; the next command says once if enrichment failed or stopped.
+- `enrich status` shows, per indexer, the files it covered, its peak memory and how long its import took, so why one project takes minutes is visible.
+- Stable codes say why a project's compiler indexer proved nothing (`toolchain_missing`, `version_mismatch`, `missing_deps`, `compile_error`, `timeout`, `killed`, `build_consent`, `android`, `busy`, `stopped`, `no_sources`, `excluded`), in `enrich status` and `status --json`.
+- `resolve` no longer goes silent while compiler indexers run: a live line (redrawn on a terminal, every 15 seconds in a log) names what is still running and for how long, counts finished runs as "k of N done", and shows the import and final counting the same way.
+
+### Compiler indexes from CI
+- `graphlume scip pull` imports the compiler indexes CI built (the Action's new `upload-scip` input) for the files unchanged since, matched by content hash. `resolve` uses CI's index instead of running the indexer when every file of a project matches. A file edited since is left out; an index with no unchanged file reports `stale_artifact`.
+
+### Languages and indexers
 - Jupyter notebooks (`.ipynb`) are indexed as the Python in their code cells, each definition at the line of the notebook that holds it. Markdown, outputs, magics (`%time`, `!pip`, `%%bash` cells) and help requests are left out. scip-python reads the same code, so calls in a notebook are proven `exact`.
-- `graphlume ui --open` opens the portal in the default browser.
-- `graphlume why <from> <to>` explains a recorded relationship: kind, confidence, what produced it and the file and line that justify it.
-- `graphlume logs [enrich|auto-index] [-n N] [--follow]` reads what background work wrote.
-- `graphlume enrich status` shows, per indexer, the files it covered, its peak memory and how long its import took: why one project takes minutes is visible from the status.
-- `graphlume scip pull` imports the compiler indexes CI built (the Action's new `upload-scip` input) for the files unchanged since, by content hash, and `resolve` uses CI's index instead of running the indexer when every file of a project matches. A file edited since is left out; an index with no unchanged file reports `stale_artifact`.
+- Java is indexed without Docker: scip-java 0.14.1's release (85 MB, SHA-256 pinned) runs on the JDK and Maven or Gradle already on the machine. Because that runs the repository's build, `graphlume init` asks once per repository and remembers the answer (`accuracy.indexers.repo_builds`).
+- Java is offered a container for Java alone (`accuracy.indexers.containers`), only when a Docker daemon answers; otherwise setup says what to start or install. The image moves to scip-java 0.14.1: multi-arch, so it runs natively on Apple silicon, with JDK 25 (Java 18 to 25 projects were refused under the old JDK 17 image).
+- A JDK, Maven or Gradle installed off PATH (JAVA_HOME, SDKMAN, Homebrew, an IDE's JDK, Android Studio's) is found and used instead of being offered for download. Android projects are recognised before any tool check and are no longer sent to install a JDK, Maven or Docker.
+- Go modules whose `go.mod` asks for a newer Go than the installed one are offered a download of that Go, named with its size, instead of a `go mod download` that could only fail.
+- An indexer download cut part way resumes where it stopped, up to four attempts, and the finished file is checked against its pinned SHA-256 as before.
+
+### Agents and MCP
+- Every graded answer's verdict carries an edit gate, `safe`, `review` or `blocked`, derived from its status, for agents to branch on before an automated edit.
+- An agent whose GraphLume server starts outside any project (a desktop client in the home folder, with no workspace named) is told so, and never told to build an index there.
+- The guidance GraphLume writes for agents says to check `graphlume status` before building and never to start a second index. Projects set up by an older version get it on their next `init` or `install`, with text around it untouched; `init` reports it in one line.
+
+### Seeing what GraphLume is doing
 - `graphlume ps` lists the servers, watchers, portals and enrichers running for the project (`--all` for every project).
-- `graphlume reload` makes a running `serve --tokens-file` read its tokens file again: an added token works and a removed one is refused without a restart. A file that no longer parses leaves the loaded tokens in place.
-- `--pprof cpu|heap|block|mutex` (and `--pprof-out`) on any command writes a Go profile when it ends.
+- `graphlume logs [enrich|auto-index] [-n N] [--follow]` reads what background work wrote.
+- `graphlume why <from> <to>` explains a recorded relationship: kind, confidence, what produced it and the file and line that justify it.
 - `--trace-file <path>` on any command writes where its time went as a Chrome trace (lock waits, parsing, binding, each compiler indexer on its own lane, imports), written even when the command fails.
-- Every graded MCP answer's verdict carries an edit gate, `safe`, `review` or `blocked`, derived from its status, for agents to branch on before an automated edit.
+- `--pprof cpu|heap|block|mutex` (and `--pprof-out`) on any command writes a Go profile when it ends.
+- `graphlume doctor --locks` names who holds the index and enrichment locks, with the write-ahead log's size. "Another index is running" names the holder's command and how long it has run.
+- `graphlume doctor --size` reports where the space under `.graphlume` goes: each table with its indexes and row count, the write-ahead log, free pages and the compiler indexes beside the database.
+- `init` and `doctor` warn when the index is on a network file system, where SQLite's write-ahead log can corrupt it.
+
+### Serving and the portal
+- `graphlume reload` makes a running `serve --tokens-file` read its tokens file again: an added token works and a removed one is refused without a restart. A file that no longer parses leaves the loaded tokens in place.
+- `graphlume ui --open` opens the portal in the default browser. `GRAPHLUME_UI_PORT` sets its default port; `--port` still wins.
 
 ### Changed
 - Pinned indexers: scip-go v0.2.10, scip-python 0.6.8 (tarball SHA-256 recorded; SHA-512 and SHA-1 checked against the npm registry), scip-java 0.14.1.
 - Dependencies: go-git v5.19.3, the MCP Go SDK v1.8.0 (transport hardening), OpenTelemetry exporters v1.47.0, x/net v0.63.0, ProtonMail/go-crypto v1.5.2, circl v1.6.5; the release workflow's cosign-installer v4.1.4, pinned by commit. govulncheck reports no vulnerabilities.
+- The index summary prints one symbol count and human-readable durations; data files over the size limit get `index.exclude` advice, and an oversized binary is reported as binary.
 
 ### Fixed
-- An indexer download cut part way (an 85 MB release over an ordinary connection was reset twice) resumes where it stopped, up to four attempts, and the finished file is checked against its pinned SHA-256 as before.
+- A long-running `serve` or `ui` answered `impact`, `path` and other traversals from the edges it loaded at start: its in-memory graph was cached per run, on the belief that a committed run never changes, but `resolve` and incremental indexing write it in place. The graph now reloads whenever a run changes.
 - `impact`'s co-changed companions ignore commits touching more than 30 files, as `hotspots` already did: one formatter commit made every file a companion of the change.
-- A long-running `serve` or `ui` answered `impact`, `path` and other traversals from the edges it loaded at start: its in-memory graph was cached per run, on the belief that a committed run never changes, but `resolve` and incremental indexing write it in place. Every pass that changes a run now moves its mutation sequence, and the graph reloads when it moves.
-- `resolve` no longer goes silent while compiler indexers run: a live line (redrawn on a terminal, every 15 seconds in a log) names what is still running and for how long, and each finished run is counted as "k of N done". The import of their results and the final counting show the same way.
-- Go modules whose `go.mod` asks for a newer Go than the installed one are offered a download of that Go, named with its size, instead of a `go mod download` that could only fail.
-- Java is indexed without Docker: scip-java 0.14.1's release (85 MB, SHA-256 pinned) runs on the JDK and Maven or Gradle already on the machine. Because that runs the repository's build, `graphlume init` asks once per repository and remembers the answer (`accuracy.indexers.repo_builds`). The container image moves to 0.14.1 as well: multi-arch, so it runs natively on Apple silicon, with JDK 25 (Java 18 to 25 projects were refused under the old JDK 17 image).
-- Java is offered a container for Java alone (`accuracy.indexers.containers`), only when a Docker daemon answers; otherwise setup says what to start or install. Android projects are recognised before any tool check and are no longer sent to install a JDK, Maven or Docker.
-- A JDK, Maven or Gradle installed off PATH (JAVA_HOME, SDKMAN, Homebrew, an IDE's JDK, Android Studio's) is found and used instead of being offered for download.
-- The index summary prints one symbol count and human-readable durations; data files over the size limit get `index.exclude` advice, and an oversized binary is reported as binary.
-- `init` reports agent guidance in one line.
-- An agent whose GraphLume server starts outside any project (a desktop client in the home folder, with no workspace named) is told so, and never told to build an index there. The guidance GraphLume writes for agents now says to check `graphlume status` before building and never to start a second index; projects set up by an older version get the new guidance on their next `init` or `install`, with text around it untouched.
-- "Another index is running" names the holder's command and how long it has run.
-- `init` and `doctor` warn when the index is on a network file system, where SQLite's write-ahead log can corrupt it.
 
 ## [1.0.0] - 2026-11-25
 
