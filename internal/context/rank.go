@@ -151,6 +151,13 @@ type Thresholds struct {
 	SemanticSeeds int
 	SemanticLimit int
 
+	// SemanticSoloRank lets the best semantic hits seed with NO corroborating
+	// task term: a hit ranked at or above it counts as the two signals a seed
+	// needs. 0 (the default) keeps the two-signal rule, under which similarity
+	// alone never admits anything. It exists so the recall eval (plan §8) can
+	// measure that rule; see internal/semantic/eval.
+	SemanticSoloRank int
+
 	MaxGraphNodes int
 	MaxQueryTerms int
 	LexicalLimit  int
@@ -518,6 +525,9 @@ func admit(c *candidate, th Thresholds) admission {
 	case c.semantic > 0 && len(c.lexTerms)+1 >= th.MinLexicalTerms:
 		// Semantic similarity is ONE corroborating signal: with one task
 		// term it meets the bar two terms meet, and alone it never does.
+		return admitSemantic
+	case c.semanticSeed && c.semanticRank > 0 && c.semanticRank <= th.SemanticSoloRank:
+		// Only under the eval knob SemanticSoloRank (0 by default).
 		return admitSemantic
 	}
 	return admitNone

@@ -299,7 +299,7 @@ func addSemanticSeeds(cat *catalogue, task string, seeds []seed, hits []Semantic
 		if e, ok := ev[unit]; ok && len(e.hit.terms) > len(corroborating) {
 			corroborating = e.hit.terms
 		}
-		if len(corroborating)+1 < th.MinLexicalTerms {
+		if len(corroborating)+1 < th.MinLexicalTerms && h.Rank > th.SemanticSoloRank {
 			continue
 		}
 		ranks := map[search.Signal]int{search.SignalSemantic: h.Rank}

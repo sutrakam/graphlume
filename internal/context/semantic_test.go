@@ -457,3 +457,30 @@ func TestPromptGroundingUsesSemanticSeeds(t *testing.T) {
 		t.Errorf("grounded semantic symbol = %+v", *found)
 	}
 }
+
+// TestSemanticSoloRankLetsTheTopHitSeedAlone: the eval knob. At 0 the
+// two-signal rule holds (TestSemanticAloneNeverAdmits); at 1 the best hit
+// seeds with no task word, tagged as found by meaning, and the second does
+// not.
+func TestSemanticSoloRankLetsTheTopHitSeedAlone(t *testing.T) {
+	reg, g, run := semanticFixture(t)
+	banner, record := symbolID(t, reg, run, "RenderBanner"), symbolID(t, reg, run, "Record")
+	tun := DefaultTuning()
+	tun.SemanticSoloRank = 1
+	solo, err := NewAssembler().Assemble(context.Background(), reg, g, run, Request{
+		Task: semanticTask, Tuning: &tun, Semantic: fakeSemantic{ids: []int64{banner, record}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := itemNamed(solo, "RenderBanner")
+	if it == nil {
+		t.Fatalf("the top semantic hit did not seed alone at SemanticSoloRank 1: %+v", solo.Items)
+	}
+	if it.DiscoveryMode != DiscoveryModeSemanticSeed || it.Confidence == "exact" {
+		t.Errorf("a solo semantic seed is %q / %q, want semantic_seed and never exact", it.DiscoveryMode, it.Confidence)
+	}
+	if itemNamed(solo, "Record") != nil && itemNamed(solo, "Record").DiscoveryMode == DiscoveryModeSemanticSeed {
+		t.Errorf("the second hit seeded alone at SemanticSoloRank 1")
+	}
+}
