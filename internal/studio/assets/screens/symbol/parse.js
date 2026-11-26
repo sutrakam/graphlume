@@ -125,8 +125,10 @@ export function tableHref(name) { return formatHash('/data', { tab: 'tables', se
 /** Link to a route's detail inside Routes and data. The key is "<METHOD path> @ <file>:<line>". */
 export function routeHref(key) { return formatHash('/data', { tab: 'routes', sel: key }); }
 
-const HTTP = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|ANY)\s+\S/;
-/** True for a route written as "POST /v1/payments". */
+// HTTP verbs, and the kinds of route other protocols declare: gRPC methods, GraphQL root fields,
+// WebSocket endpoints and MCP tools.
+const HTTP = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|ANY|RPC|QUERY|MUTATION|SUBSCRIPTION|WS|TOOL)\s+\S/;
+/** True for a route written as "POST /v1/payments" (or "RPC /UserService/GetUser", "TOOL /mcp/tools/x"). */
 export function isRouteName(name) { return HTTP.test(String(name || '')); }
 
 /** 'services/a/b.go' -> 'services/a'. */

@@ -120,6 +120,7 @@ func SupportedFrameworks() []Framework {
 		FrameworkFastAPI, FrameworkFlask, FrameworkDjango, FrameworkExpress,
 		FrameworkNest, FrameworkNext,
 		FrameworkCSharpMinimal, FrameworkRustActix, FrameworkRustAxum,
+		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
 	}
 }
 
@@ -146,23 +147,32 @@ func Extract(path string, src []byte) []Route {
 	}
 	lines := strings.Split(string(src), "\n")
 
+	// Protocols that ride on any of the languages below: GraphQL resolvers,
+	// WebSocket endpoints and MCP tools are routes as well.
+	extra := extractGraphQLResolvers(lang, lines)
+	extra = append(extra, extractWebSocketRoutes(lang, lines)...)
+	extra = append(extra, extractMCPTools(lang, lines)...)
+
 	switch lang {
 	case "java":
-		return withPath(extractSpring(lines))
+		return withPath(append(extractSpring(lines), extra...))
 	case "go":
-		return withPath(extractGo(lines))
+		return withPath(append(extractGo(lines), extra...))
 	case "python":
 		routes := extractPython(lines)
 		if isDjangoURLConf(path) {
 			routes = append(routes, extractDjango(lines)...)
 		}
-		return withPath(routes)
+		return withPath(append(routes, extra...))
 	case "csharp":
 		return withPath(extractCSharpMinimal(lines))
 	case "rust":
 		return withPath(extractRust(lines))
+	case "proto":
+		return withPath(extractProto(lines))
 	case "js":
 		routes := append(extractExpress(lines), extractNest(lines)...)
+		routes = append(routes, extra...)
 		return withPath(append(routes, extractNext(path, lines)...))
 	}
 	return nil
@@ -332,6 +342,10 @@ func languageOf(path string) string {
 		return "csharp"
 	case strings.HasSuffix(path, ".rs"):
 		return "rust"
+	case strings.HasSuffix(path, ".proto"):
+		return "proto"
+	case strings.HasSuffix(path, ".graphql"), strings.HasSuffix(path, ".gql"):
+		return "graphql"
 	case strings.HasSuffix(path, ".ts"), strings.HasSuffix(path, ".js"),
 		strings.HasSuffix(path, ".tsx"), strings.HasSuffix(path, ".jsx"),
 		strings.HasSuffix(path, ".mjs"),

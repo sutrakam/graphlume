@@ -298,13 +298,17 @@ func (s *RegistrySink) writeCalls(
 ) error {
 	for _, c := range calls {
 		var srcID int64
-		if c.Caller != "" {
+		if c.CallerFQN != "" {
+			srcID = fqnToID[c.CallerFQN]
+		}
+		if srcID == 0 && c.Caller != "" {
 			srcID = fqnToID[nameKey(c.Caller)]
 		}
+		client := clientLabel(c)
 		if err := s.writer.AddClientCall(ctx, fileID, registry.ClientCall{
 			Method:     c.Method,
 			Path:       c.Path,
-			Client:     string(c.Client),
+			Client:     client,
 			SrcID:      srcID,
 			Line:       c.Line,
 			Dynamic:    c.Dynamic,

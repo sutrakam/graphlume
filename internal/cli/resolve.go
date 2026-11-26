@@ -355,7 +355,7 @@ servers that evaluate project build files).`,
 					"edges_by_confidence": edgeTiers,
 					"table_accesses": map[string]any{
 						"total": access.Total, "bound": access.Bound,
-						"unbound": access.Unbound, "edges": access.Edges,
+						"unbound": access.Unbound, "edges": access.Edges, "orm_models": access.Models, "orm_models_bound": access.ModelsBound,
 						"unbound_tables": access.UnboundTables,
 					},
 					"config_usages": map[string]any{
@@ -471,6 +471,10 @@ servers that evaluate project build files).`,
 			if access.Total > 0 {
 				fmt.Fprintf(out, "  Data access: %d statement(s), %d bound to a declared table, %d edges\n",
 					access.Total, access.Bound, access.Edges)
+				if access.Models > 0 {
+					fmt.Fprintf(out, "    %d through an ORM model declared in another file, %d resolved to that model's table\n",
+						access.Models, access.ModelsBound)
+				}
 				if access.Unbound > 0 {
 					// Not a failure. A query against a table this repository
 					// does not declare is a service reading somebody else's

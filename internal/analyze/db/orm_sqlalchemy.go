@@ -54,6 +54,9 @@ var pyConstructors = map[string]Access{
 
 // pySessionFactories are the calls that produce a Session, used to recognise a
 // session handle by what made it rather than by what it is called.
+// pySessionTypes are the annotations that say a parameter is a Session.
+var pySessionTypes = map[string]bool{"Session": true, "AsyncSession": true, "scoped_session": true}
+
 var pySessionFactories = map[string]bool{
 	"Session": true, "sessionmaker": true, "scoped_session": true,
 	"create_session": true, "async_sessionmaker": true, "AsyncSession": true,
@@ -67,6 +70,7 @@ func sqlAlchemyStatements(src string) []ORMStatement {
 	match := matchIndex(toks)
 
 	ents := pyEntities(toks, match)
+	ents.imported = pyImports(toks)
 	vars := pyVarTypes(toks)
 	handles := pySessionHandles(toks)
 
@@ -119,11 +123,103 @@ type pyEntityIndex struct {
 	table   map[string]mapping
 	line    map[string]int
 	columns map[string][]string
+	// imported maps a name this file imports (`from app.models import User`)
+	// to where it comes from. A model declared in another file is staged as
+	// a reference to that module and class, and the whole-run binding pass
+	// resolves it to the table its own file declares (see EntityRef).
+	imported map[string]pyImport
 }
 
+type pyImport struct{ module, name string }
+
 func (e pyEntityIndex) lookup(name string) (mapping, bool) {
-	m, ok := e.table[name]
-	return m, ok
+	if m, ok := e.table[name]; ok {
+		return m, true
+	}
+	// Declared elsewhere: only a capitalised name this file imports, which is
+	// how a model class reaches the file that queries it. Anything else (a
+	// local variable, a function) is not a model and names no table.
+	if imp, ok := e.imported[name]; ok && isTypeName(imp.name) {
+		return mapping{table: EntityRef(imp.module, imp.name), certain: true}, true
+	}
+	return mapping{}, false
+}
+
+// EntityRefPrefix marks a staged "table" that is really a reference to an ORM
+// model declared in another file: EntityRef(module, class). The binding pass
+// (registry.BindTableAccesses) resolves it to the table that class declares
+// with __tablename__, or leaves it unbound when the repository says nothing
+// or says two different things.
+const EntityRefPrefix = "@entity:"
+
+// EntityRef names an ORM model by the module it was imported from and its
+// class name.
+func EntityRef(module, class string) string { return EntityRefPrefix + module + ":" + class }
+
+// ParseEntityRef splits an EntityRef; ok is false for an ordinary table name.
+func ParseEntityRef(s string) (module, class string, ok bool) {
+	if !strings.HasPrefix(s, EntityRefPrefix) {
+		return "", "", false
+	}
+	rest := s[len(EntityRefPrefix):]
+	i := strings.LastIndexByte(rest, ':')
+	if i < 0 {
+		return "", "", false
+	}
+	return rest[:i], rest[i+1:], true
+}
+
+// pyImports reads `from a.b import C, D as E` (parenthesised or not, relative
+// or absolute) into local name -> (module, original name).
+func pyImports(toks []token) map[string]pyImport {
+	out := map[string]pyImport{}
+	for i := 0; i < len(toks); i++ {
+		if toks[i].kind != tokIdent || toks[i].text != "from" || (i > 0 && toks[i-1].line == toks[i].line) {
+			continue
+		}
+		j := i + 1
+		var mod strings.Builder
+		for ; j < len(toks); j++ {
+			t := toks[j]
+			if t.kind == tokIdent && t.text == "import" {
+				break
+			}
+			if (t.kind == tokIdent) || isPunct(t, ".") {
+				mod.WriteString(t.text)
+				continue
+			}
+			break
+		}
+		if j >= len(toks) || toks[j].text != "import" || mod.Len() == 0 {
+			continue
+		}
+		j++
+		paren := j < len(toks) && isPunct(toks[j], "(")
+		if paren {
+			j++
+		}
+		line := toks[i].line
+		for ; j < len(toks); j++ {
+			t := toks[j]
+			if paren && isPunct(t, ")") {
+				break
+			}
+			if !paren && t.line != line {
+				break
+			}
+			if t.kind != tokIdent {
+				continue
+			}
+			local := t.text
+			if j+2 < len(toks) && toks[j+1].kind == tokIdent && toks[j+1].text == "as" && toks[j+2].kind == tokIdent {
+				local = toks[j+2].text
+				j += 2
+			}
+			out[local] = pyImport{module: mod.String(), name: t.text}
+		}
+		i = j
+	}
+	return out
 }
 
 // pyEntities reads declarative classes and Core Table() constructions.
@@ -325,11 +421,45 @@ func pyVarTypes(toks []token) map[string]string {
 func pySessionHandles(toks []token) map[string]bool {
 	out := map[string]bool{"session": true, "Session": true, "db_session": true}
 	for i := 0; i+2 < len(toks); i++ {
-		if toks[i].kind != tokIdent || !isPunct(toks[i+1], "=") || toks[i+2].kind != tokIdent {
+		if toks[i].kind != tokIdent {
 			continue
 		}
-		if pySessionFactories[toks[i+2].text] {
+		// `db = sessionmaker(...)`.
+		if isPunct(toks[i+1], "=") && toks[i+2].kind == tokIdent && pySessionFactories[toks[i+2].text] {
 			out[toks[i].text] = true
+			continue
+		}
+		// `db: AsyncSession` and `db: Optional[Session]`: the annotation states
+		// what the parameter is, which is the commonest spelling in FastAPI
+		// (`db: AsyncSession = Depends(get_db)`).
+		if isPunct(toks[i+1], ":") {
+			for k := i + 2; k < len(toks) && k <= i+6; k++ {
+				if toks[k].kind == tokIdent && pySessionTypes[toks[k].text] {
+					out[toks[i].text] = true
+					break
+				}
+				if !(toks[k].kind == tokIdent || isPunct(toks[k], "[") || isPunct(toks[k], ".")) {
+					break
+				}
+			}
+			continue
+		}
+		// `async with SessionLocal() as s:` / `with self.session_factory() as s:`.
+		if toks[i].text == "as" && i > 0 && isPunct(toks[i-1], ")") && toks[i+1].kind == tokIdent {
+			depth := 0
+			for k := i - 1; k >= 0 && k >= i-40; k-- {
+				if isPunct(toks[k], ")") {
+					depth++
+				} else if isPunct(toks[k], "(") {
+					depth--
+					if depth == 0 {
+						if k > 0 && toks[k-1].kind == tokIdent && strings.Contains(strings.ToLower(toks[k-1].text), "session") {
+							out[toks[i+1].text] = true
+						}
+						break
+					}
+				}
+			}
 		}
 	}
 	return out

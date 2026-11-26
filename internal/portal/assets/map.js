@@ -564,6 +564,19 @@ async function routesUnder(base, limit) {
   return r.rows;
 }
 
+/* forwardersOf lists what forwards requests to these routes from elsewhere:
+   a gateway's route-table entry, or another service's HTTP call bound to the
+   route. Both are CONSUMES edges into the route. */
+async function forwardersOf(routeIds) {
+  if (!routeIds.length) return [];
+  const r = await sql('what forwards requests to these routes', `
+    SELECT e.dst_id AS b, g.id AS id, g.name AS name, g.kind AS kind, gf.path AS path, g.start_line AS line, e.confidence AS c, e.evidence_line AS el
+      FROM edges e JOIN symbols g ON g.id = e.src_id LEFT JOIN files gf ON gf.id = g.file_id
+     WHERE e.index_run_id = ${RUN} AND e.kind = 'CONSUMES' AND e.dst_id IN ${idList(routeIds)} AND e.confidence IN ${confIn()}
+     ORDER BY gf.path, e.evidence_line`);
+  return r.rows;
+}
+
 async function renderPipeline(base, depth) {
   const rows = await routesUnder(base, 200);
   if (!rows.length) {
@@ -602,7 +615,14 @@ async function renderPipeline(base, depth) {
     edges.push({ a: u.from, b: u.id, k: 'UNBOUND', c: 'low' });
   }
   const capCol = (title, list, tone) => ({ title, tone, nodes: list.slice(0, VEC_CAP), more: Math.max(0, list.length - VEC_CAP) });
+  const fw = await forwardersOf([...routes.keys()]);
+  const gates = new Map();
+  for (const x of fw) {
+    if (!gates.has(x.id)) gates.set(x.id, asNode(x, { tag: `FORWARDS · ${serviceOf(x.path)}` }));
+    edges.push({ a: x.id, b: x.b, k: 'CONSUMES', c: x.c, line: +x.el || 0 });
+  }
   const cols = [capCol('1. ROUTES', [...routes.values()], 'var(--c-dir)'), capCol('2. HANDLERS', [...handlers.values()], 'var(--accent)')];
+  if (gates.size) cols.unshift(capCol('0. GATEWAY / CALLERS', [...gates.values()], 'var(--c-dir)'));
   [...hopCols.keys()].sort((a, b) => a - b).forEach((hop, i) => cols.push(capCol(`${i + 3}. ${hop === 1 ? 'WHAT THEY CALL' : `CALL ${hop}`}`, hopCols.get(hop))));
   if (data.length) cols.push(capCol(`${cols.length + 1}. DATA`, data, 'var(--good)'));
   edges.push(...w.edges);
@@ -829,13 +849,18 @@ async function renderSequence(base, depth) {
   const laneOf = (n) => (n.unbound ? 'outside this repository' : isData(n) ? 'data' : serviceOf(n.path));
   const lanes = [];
   const lane = (name) => { let i = lanes.indexOf(name); if (i < 0) { lanes.push(name); i = lanes.length - 1; } return i; };
+  // What forwards the request here: a gateway's route table, or another
+  // service's HTTP call bound to this route.
+  const gate = route ? (await forwardersOf([route.id])).map((x) => asNode(x, { c: x.c, el: +x.el || 0 }))
+    .find((g) => serviceOf(g.path) !== serviceOf(entry.path)) : null;
   if (route) lane('client');
+  if (gate) lane(laneOf(gate));
   lane(laneOf(entry));
   for (const e of steps) { lane(laneOf(node(e.a))); lane(laneOf(node(e.b, e))); }
 
   const laneW = 200, top = 76, rowH = 40, left = 30;
   const W = left * 2 + Math.max(1, lanes.length - 1) * laneW + 180;
-  const total = steps.length + (route ? 1 : 0);
+  const total = steps.length + (route ? (gate ? 2 : 1) : 0);
   const H = top + Math.max(1, total) * rowH + 50;
   const lx = (i) => left + 90 + i * laneW;
   const g = [];
@@ -865,14 +890,17 @@ async function renderSequence(base, depth) {
   const say = (e, t) => (e.k === 'UNBOUND' ? `HTTP ${t.name}` : e.k === 'CONSUMES' && isRoute(t) ? `HTTP ${t.name}` : e.k === 'EXPOSES' ? `${t.name}()` :
     e.k === 'READS' ? `read ${t.name}` : e.k === 'WRITES' ? `write ${t.name}` : e.k === 'PUBLISHES' ? `publish ${t.name}` : e.k === 'DELIVERS' ? `deliver to ${t.name}()` : callLabel(t));
   let n = 0;
-  if (route) { g.push(msg(n, lane('client'), lane(laneOf(entry)), { k: 'EXPOSES', c: 'exact', a: route.id, b: entry.id }, entry, `${route.name} → ${entry.name}()`)); n++; }
+  if (route && gate) {
+    g.push(msg(n, lane('client'), lane(laneOf(gate)), { k: 'CONSUMES', c: gate.c, a: gate.id, b: route.id, line: gate.el }, gate, `${route.name}`)); n++;
+    g.push(msg(n, lane(laneOf(gate)), lane(laneOf(entry)), { k: 'CONSUMES', c: gate.c, a: gate.id, b: route.id, line: gate.el }, entry, `forward (${gate.name}) → ${entry.name}()`)); n++;
+  } else if (route) { g.push(msg(n, lane('client'), lane(laneOf(entry)), { k: 'EXPOSES', c: 'exact', a: route.id, b: entry.id }, entry, `${route.name} → ${entry.name}()`)); n++; }
   for (const e of steps) {
     const t = node(e.b, e);
     g.push(msg(n, lane(laneOf(node(e.a))), lane(laneOf(t)), e, t, say(e, t))); n++;
   }
   if (!steps.length) g.push(svgH('text', { x: lx(lanes.indexOf(laneOf(entry))) + 12, y: top + n * rowH, fill: 'var(--ink-3)', 'font-size': '10' }, `${entry.name} makes no call the index could bind at this confidence.`));
   const services = lanes.filter((l) => l !== 'client' && l !== 'data' && !l.startsWith('outside')).length;
-  const note = `${route ? `${route.name}, served by ` : ''}${entry.name}: ${plural(steps.length, 'step')} in call order (each definition's calls by line), across ${plural(services, 'service')}. ` +
+  const note = `${gate ? `Forwarded by ${gate.name} in ${serviceOf(gate.path)} (${gate.path}:${gate.line}). ` : ''}${route ? `${route.name}, served by ` : ''}${entry.name}: ${plural(steps.length, 'step')} in call order (each definition's calls by line), across ${plural(services, 'service')}. ` +
     (toData ? `Only the calls on the shortest route to each of the ${plural(p.tables, 'table')} it reaches first are drawn (up to ${DATA_HOPS} calls deep). `
       : `No table is reached within ${DATA_HOPS} calls at this confidence, so every call ${plural(depth, 'hop')} deep is drawn. `) +
     'Every step is an edge in the index; an HTTP step crosses into another service only where the call matches a route declared there.' +

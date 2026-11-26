@@ -784,13 +784,13 @@ func TestContractsSayWhichLanguagesTheyDidNotRead(t *testing.T) {
 		{Name: "billing", IndexPath: "/idx/billing.db", RunID: 1, Source: &fakeSource{
 			run:       readyRun(1, "1111111111", at(time.Hour)),
 			endpoints: []registry.Endpoint{route(1, "POST /api/invoices")},
-			// Spring: routes ARE read from Java, outbound calls are not.
+			// Spring: routes and outbound calls are both read from Java.
 			languages: map[string]int{"java": 120, "yaml": 8, "xml": 3},
 		}},
 		{Name: "mobile-bff", IndexPath: "/idx/bff.db", RunID: 1, Source: &fakeSource{
 			run: readyRun(1, "2222222222", at(time.Hour)),
-			// Neither extraction reads Kotlin.
-			languages: map[string]int{"kotlin": 40, "typescript": 5},
+			// Neither extraction reads Swift.
+			languages: map[string]int{"swift": 40, "typescript": 5},
 		}},
 		{Name: "web", IndexPath: "/idx/web.db", RunID: 1, Source: &fakeSource{
 			run:       readyRun(1, "3333333333", at(time.Hour)),
@@ -806,21 +806,20 @@ func TestContractsSayWhichLanguagesTheyDidNotRead(t *testing.T) {
 	}
 
 	billing := by["billing"]
-	if len(billing.CallsReadIn) != 0 || len(billing.CallsNotReadIn) != 1 ||
-		billing.CallsNotReadIn[0] != (LanguageFiles{Language: "java", Files: 120}) {
+	if len(billing.CallsNotReadIn) != 0 || len(billing.CallsReadIn) != 1 ||
+		billing.CallsReadIn[0] != (LanguageFiles{Language: "java", Files: 120}) {
 		t.Errorf("billing calls: read %+v, not read %+v", billing.CallsReadIn, billing.CallsNotReadIn)
 	}
 	if len(billing.RoutesNotReadIn) != 0 {
 		t.Errorf("routes ARE extracted from Java: %+v", billing.RoutesNotReadIn)
 	}
-	if w := strings.Join(billing.Warnings, " | "); !strings.Contains(w, "outbound calls are not extracted from java") ||
-		!strings.Contains(w, "No language in this member has client-call extraction") {
-		t.Errorf("billing's warnings do not say its calls are invisible: %s", w)
+	if w := strings.Join(billing.Warnings, " | "); strings.Contains(w, "outbound calls are not extracted") {
+		t.Errorf("billing's calls ARE read, yet a warning says otherwise: %s", w)
 	}
 
 	bff := by["mobile-bff"]
-	if len(bff.CallsNotReadIn) != 1 || bff.CallsNotReadIn[0].Language != "kotlin" ||
-		len(bff.RoutesNotReadIn) != 1 || bff.RoutesNotReadIn[0].Language != "kotlin" {
+	if len(bff.CallsNotReadIn) != 1 || bff.CallsNotReadIn[0].Language != "swift" ||
+		len(bff.RoutesNotReadIn) != 1 || bff.RoutesNotReadIn[0].Language != "swift" {
 		t.Errorf("mobile-bff: %+v", bff)
 	}
 	if len(bff.CallsReadIn) != 1 || bff.CallsReadIn[0].Language != "typescript" {
@@ -832,10 +831,10 @@ func TestContractsSayWhichLanguagesTheyDidNotRead(t *testing.T) {
 		t.Errorf("web: read %+v, not read %+v", web.CallsReadIn, web.CallsNotReadIn)
 	}
 
-	// Kotlin routes being unread is a reason the "no matching route" below may
+	// Swift routes being unread is a reason the "no matching route" below may
 	// be wrong, so it costs the finding a tier and is named.
 	if len(rep.Weakeners) != 1 || !strings.Contains(rep.Weakeners[0], "mobile-bff") ||
-		!strings.Contains(rep.Weakeners[0], "kotlin") {
+		!strings.Contains(rep.Weakeners[0], "swift") {
 		t.Errorf("weakeners = %v", rep.Weakeners)
 	}
 	if fd := findingFor(t, rep, "/api/missing"); fd.Confidence != model.ConfidenceMedium || !fd.Weakened {
@@ -849,9 +848,9 @@ func TestContractsSayWhichLanguagesTheyDidNotRead(t *testing.T) {
 	text := flat(out.String())
 	for _, want := range []string{
 		"CALLS NOT READ IN",
-		"outbound calls are not extracted from java (120 files)",
-		"routes are not extracted from kotlin (40 files)",
-		"Calls made from billing and mobile-bff are partly or wholly unread",
+		"outbound calls are not extracted from swift (40 files)",
+		"routes are not extracted from swift (40 files)",
+		"Calls made from mobile-bff are partly or wholly unread",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("rendered report omits %q:\n%s", want, out.String())

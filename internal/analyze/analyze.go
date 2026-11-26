@@ -516,3 +516,18 @@ func dedupeSymbols(in []model.Symbol) []model.Symbol {
 func Wants(path string) bool {
 	return cfg.IsConfigFile(path) || deps.IsManifest(path) || isRDescription(path) || doclink.IsDocFile(path)
 }
+
+// AttributeCalls names the definition containing each outbound call from the
+// file's parsed symbols — the same innermost-span rule SQL statements use —
+// so a call in a Python function, a Java method or a C# lambda is attributed
+// without each client scan having to understand the language's scopes.
+func AttributeCalls(path string, calls []api.Call, symbols []model.Symbol) []api.Call {
+	if len(calls) == 0 {
+		return calls
+	}
+	enclosing := newEnclosureIndex(path, symbols)
+	for i := range calls {
+		calls[i].CallerFQN = enclosing.at(calls[i].Line)
+	}
+	return calls
+}

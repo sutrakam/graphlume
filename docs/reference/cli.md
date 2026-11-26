@@ -2610,9 +2610,15 @@ are not compared. Calls made from test files are counted and set aside: a test
 calling a server it started is not a client of this system.
 
 The report begins with the members. For each it lists the languages its
-outbound calls were read in and the ones they were not: calls are extracted
-from Go and the JavaScript family (`fetch`, `axios`, `net/http`), so a Java or
-Python member makes calls this report cannot see, and says so. When the route
+outbound calls were read in and the ones they were not. Calls are extracted
+from Go (`net/http`, and gateway route tables), the JavaScript family (`fetch`,
+`axios`, Node `http`), Python (`requests`, `httpx`, `aiohttp`, `urllib`),
+Java and Kotlin (`RestTemplate`, `WebClient`, OpenFeign, Ktor,
+`java.net.http`), C# (`HttpClient`, `WebClient`), Ruby (HTTParty, Faraday,
+`Net::HTTP`), PHP (Guzzle, Laravel `Http`, curl) and Rust (`reqwest`,
+`ureq`), plus gRPC stubs in Go, Python, Java and C#; a
+member written in another language makes calls this report cannot see, and
+says so. When the route
 side is incomplete — a member whose index is missing, partial or older than
 `--stale-after`, or a member holding a language routes are not extracted from
 — every finding loses one confidence tier and the report names the member that

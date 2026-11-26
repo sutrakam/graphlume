@@ -729,7 +729,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	// neither. It is given the file's symbols so a statement can be attributed
 	// to the definition that runs it.
 	facts.Analysis = analyze.File(d.Path, src, res.Symbols)
-	facts.Calls = api.ExtractCalls(d.Path, src)
+	facts.Calls = analyze.AttributeCalls(d.Path, api.ExtractCalls(d.Path, src), res.Symbols)
 	// A manifest that a grammar DOES claim — a .yaml when a YAML parser is
 	// registered — must be read as a manifest too. Gating this on the absence
 	// of a grammar would make deployment indexing depend on which parsers
