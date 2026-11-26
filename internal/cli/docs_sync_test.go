@@ -206,9 +206,10 @@ func TestInstallationPageMatchesTheToolchainAndRelease(t *testing.T) {
 }
 
 // TestEveryCommandIsDocumented: every command `graphlume --help` lists has a
-// heading in the CLI reference (docs/CLI.md and its copy under
-// docs/reference/), and every command a coding agent is told to run has a
-// mention in the user guide. prompt, handoff and snapshot were registered
+// heading in the CLI reference, docs/CLI.md (docs/reference/cli.md is a copy
+// scripts/sync-cli-reference.sh writes, and is not published, so it is not
+// read here), and every command a coding agent is told to run has a mention
+// in the user guide. prompt, handoff and snapshot were registered
 // and in --help, yet appeared in no reference page, and nothing noticed.
 func TestEveryCommandIsDocumented(t *testing.T) {
 	heads := func(rel string) []string {
@@ -233,15 +234,14 @@ func TestEveryCommandIsDocumented(t *testing.T) {
 		}
 		return false
 	}
-	for _, page := range []string{"docs/CLI.md", "docs/reference/cli.md"} {
-		headings := heads(page)
-		for _, c := range NewRoot().Commands() {
-			if c.Hidden || c.Name() == "help" {
-				continue
-			}
-			if !documented(headings, c.Name()) {
-				t.Errorf("%s has no heading for the %q command; add a ### `%s` section", page, c.Name(), c.Name())
-			}
+	headings := heads("docs/CLI.md")
+	for _, c := range NewRoot().Commands() {
+		if c.Hidden || c.Name() == "help" {
+			continue
+		}
+		if !documented(headings, c.Name()) {
+			t.Errorf("docs/CLI.md has no heading for the %q command; add a ### `%s` section, then run scripts/sync-cli-reference.sh",
+				c.Name(), c.Name())
 		}
 	}
 
