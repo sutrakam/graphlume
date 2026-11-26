@@ -2,17 +2,28 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 )
 
 type searchArgs struct {
 	Query string `json:"query" jsonschema:"Search terms. Matches identifiers and code text; camelCase identifiers are searchable by their parts, so 'callback' finds handleCallback. Punctuation separates words: 'errors.New' finds those two side by side."`
 	Limit int    `json:"limit,omitempty" jsonschema:"Most files to return. Default 20, maximum 200."`
+	Mode  string `json:"mode,omitempty" jsonschema:"lexical (full text), semantic (symbols by meaning) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical."`
 }
+
+// Search modes.
+const (
+	searchLexical  = "lexical"
+	searchHybrid   = "hybrid"
+	searchSemantic = "semantic"
+)
 
 // defaultSearchItems is how many files search returns unless asked.
 const defaultSearchItems = 20
@@ -151,6 +162,12 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		return failWith("invalid_argument", "Pass limit as a positive number, or omit it.",
 			"limit must not be negative")
 	}
+	switch args.Mode {
+	case "", searchLexical, searchHybrid, searchSemantic:
+	default:
+		return failWith("invalid_argument", "Pass mode as lexical, hybrid or semantic, or omit it.",
+			"mode %q is not one of lexical, hybrid, semantic", args.Mode)
+	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
 		return s.noRun(ctx, req, err)
@@ -173,20 +190,24 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 				"or a word from the code you are looking for.")
 	}
 
+	mode, modeNote := s.searchMode(args.Mode)
+	if mode != searchLexical {
+		resp, err := s.searchByMeaning(ctx, runID, status, mode, args.Query, match, limit, rewritten)
+		if err == nil {
+			return s.reply(ctx, req, resp)
+		}
+		if !errors.Is(err, devctx.ErrSemanticUnavailable) {
+			return searchFailure(args.Query, err)
+		}
+		// Fail open: the lexical answer, and one note saying why.
+		modeNote = "Semantic search could not answer (" + err.Error() + "), so this is a lexical search."
+	}
+
 	// One more than asked for, so "there are more" is known and not guessed
 	// from a full page.
 	matches, err := s.deps.Registry.SearchFiles(ctx, match, limit+1)
 	if err != nil {
-		// ftsQuery cannot produce a syntax error by construction. If the
-		// engine reports one anyway, that is a query this tool cannot run,
-		// which is the caller's to change — not an internal failure.
-		if strings.Contains(err.Error(), "fts5") || strings.Contains(err.Error(), "syntax error") {
-			return failWith("invalid_argument",
-				"Search for plain words or identifiers. AND, OR and NOT are accepted between two terms, "+
-					"and a trailing * matches a prefix.",
-				"the query %q could not be searched: %v", args.Query, err)
-		}
-		return failFrom(err, "search failed: %v", err)
+		return searchFailure(args.Query, err)
 	}
 	more := len(matches) > limit
 	if more {
@@ -211,12 +232,10 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 			Why:  "full-text match",
 		})
 	}
-	if len(rewritten) > 0 {
-		resp.Notes = append(resp.Notes, fmt.Sprintf(
-			"Searched for %s as adjacent words. The index splits text on punctuation, so a.b, a::b, "+
-				"a->b and a_b are all stored, and matched, as the words a b next to each other.",
-			quotedList(rewritten)))
+	if modeNote != "" {
+		resp.Notes = append(resp.Notes, modeNote)
 	}
+	addRewrittenNote(resp, rewritten)
 	if len(matches) == 0 {
 		resp.Notes = append(resp.Notes,
 			"No matches. Search covers indexed files only; generated and oversized files are skipped, "+
@@ -224,6 +243,29 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 				"Try a shorter term — identifiers are indexed by their parts.")
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// searchFailure turns a full-text error into the tool's answer.
+func searchFailure(query string, err error) (*sdk.CallToolResult, *Response, error) {
+	// ftsQuery cannot produce a syntax error by construction. If the
+	// engine reports one anyway, that is a query this tool cannot run,
+	// which is the caller's to change — not an internal failure.
+	if strings.Contains(err.Error(), "fts5") || strings.Contains(err.Error(), "syntax error") {
+		return failWith("invalid_argument",
+			"Search for plain words or identifiers. AND, OR and NOT are accepted between two terms, "+
+				"and a trailing * matches a prefix.",
+			"the query %q could not be searched: %v", query, err)
+	}
+	return failFrom(err, "search failed: %v", err)
+}
+
+func addRewrittenNote(resp *Response, rewritten []string) {
+	if len(rewritten) > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"Searched for %s as adjacent words. The index splits text on punctuation, so a.b, a::b, "+
+				"a->b and a_b are all stored, and matched, as the words a b next to each other.",
+			quotedList(rewritten)))
+	}
 }
 
 // quotedList renders up to three phrases as "a b", "c d" and 2 more.

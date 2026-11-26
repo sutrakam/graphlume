@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
@@ -95,6 +96,17 @@ func (s *semanticRuntime) load() {
 		return
 	}
 	s.model, s.pin = m, pin
+}
+
+// searcher returns semantic search over reg's stored vectors with the
+// loaded model, or nil (an untyped nil, so callers can test it) when
+// semantic search is off for this process.
+func (s *semanticRuntime) searcher(reg *registry.Registry) devctx.SemanticSearcher {
+	m, pin := s.Model()
+	if m == nil || reg == nil {
+		return nil
+	}
+	return devctx.NewSemanticIndex(reg, m, pin.SHA256)
 }
 
 // stale reports whether semantic search is on and runID's vectors were not

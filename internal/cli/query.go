@@ -853,8 +853,9 @@ Example:
 
 			gr := graph.NewForRun(s.db, s.runID)
 			pack, err := devctx.NewAssembler().Assemble(ctx, s.reg, gr, s.runID, devctx.Request{
-				Task:   task,
-				Budget: budget,
+				Task:     task,
+				Budget:   budget,
+				Semantic: g.semanticRuntime().searcher(s.reg),
 			})
 			if err != nil {
 				return err
@@ -894,7 +895,11 @@ func renderPack(w io.Writer, pack devctx.Pack, showExcluded bool) {
 			if it.Line > 0 {
 				loc = fmt.Sprintf("%s:%d", it.Path, it.Line)
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", it.Kind, it.Name, loc, it.Why)
+			why := it.Why
+			if it.DiscoveryMode != "" {
+				why += " [discovery_mode=" + it.DiscoveryMode + "]"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", it.Kind, it.Name, loc, why)
 		}
 		_ = tw.Flush()
 	}

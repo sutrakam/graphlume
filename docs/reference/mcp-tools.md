@@ -41,7 +41,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 |---|---|---|---|
 | `context` | minimal (default) | `task` (required), `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset` | CALL THIS FIRST when you are about to change code, before exploring the repository by hand. |
 | `overview` | minimal (default) | none | Call this FIRST, before any other GraphLume tool. |
-| `search` | minimal (default) | `query` (required), `limit` | Full-text search across indexed source. |
+| `search` | minimal (default) | `query` (required), `limit`, `mode` | Full-text search across indexed source, and by meaning when semantic search is enabled. |
 | `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence` | Locate a symbol's definition by name. |
 | `definition` | minimal (default) | `name` (required), `line`, `min_confidence`, `path` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
 | `references` | minimal (default) | `name` (required), `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
@@ -112,6 +112,14 @@ and by header for the pack's own files. It is sorted by path, at most 20 with
 the total, laid out stable tiers first, and the same bytes with the same hash on
 every call against the same index. A failed read is a note, never an empty list.
 
+Where the user has enabled semantic search, a symbol whose text is near the task
+by meaning can also seed the walk, but only when one task word in its own text
+or its file corroborates it: similarity is one signal, and two are needed, as
+two distinct words are for a text match. Such an item is tagged
+`discovery_mode=semantic_seed` with confidence `low`; what the walk reaches from
+it keeps its own edge confidence. If the stored vectors cannot answer, the pack
+is the lexical one with a note. `prompt` grounding builds its pack the same way.
+
 ### `overview`
 
 Call this FIRST, before any other GraphLume tool. Reports what the project is, how much of it is indexed, which languages it uses, and how much of the code GraphLume could resolve. The resolution figure is the important one: it tells you whether relationship answers for this repo are trustworthy or mostly inferred. Do not guess at coverage — this tool states it.
@@ -126,6 +134,9 @@ Full-text search across indexed source. Prefer this over your own grep: it searc
 |---|---|---|---|
 | `query` | string | yes | Search terms. Matches identifiers and code text; camelCase identifiers are searchable by their parts, so 'callback' finds handleCallback. Punctuation separates words: 'errors.New' finds those two side by side. |
 | `limit` | integer | no | Most files to return. Default 20, maximum 200. |
+| `mode` | string | no | lexical (full text), semantic (symbols by meaning) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical. |
+
+`mode` matters only where the user has enabled semantic search (`graphlume semantic enable`, in a terminal; no tool can enable it or fetch its model). Without it every mode is a lexical search, and the answer says so. `hybrid` fuses the full-text ranking with the semantic one by reciprocal rank and returns files; `semantic` returns symbols. A result found only by meaning is tagged `discovery_mode=semantic_seed` and carries no confidence: it is a lead to verify, never a relationship. If the stored vectors cannot answer (made by another model, say), the answer is the lexical one with one note.
 
 ### `symbol`
 

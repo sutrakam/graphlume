@@ -124,6 +124,25 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	defEvidence := definitionEvidence(cat, intent, searchDefinitions(ctx, reg, intent, tuning.Thresholds))
 	seeds = addLexicalSeeds(cat, intent, seeds, lexical, defEvidence, tuning.Thresholds)
 
+	// Semantic hits, when semantic search is on: one more seed signal, fused
+	// with the lexical list and corroborated by it (see addSemanticSeeds).
+	// Fail open: any reason it cannot answer is a note, and the pack is the
+	// lexical one.
+	var semHits []SemanticHit
+	if req.Semantic != nil {
+		hits, serr := req.Semantic.SemanticSearch(ctx, runID, req.Task, tuning.SemanticLimit)
+		if serr != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return Pack{}, cerr
+			}
+			pack.Notes = append(pack.Notes, "Semantic search was not used for this task ("+serr.Error()+"); "+
+				"the pack is from names, text and the graph only.")
+		} else {
+			semHits = hits
+		}
+	}
+	seeds = addSemanticSeeds(cat, req.Task, seeds, semHits, lexical, defEvidence, tuning.Thresholds)
+
 	reached, notes, err := expand(ctx, g, expansionRoots(cat, seeds), budget, tuning.Thresholds)
 	if err != nil {
 		return Pack{}, err
@@ -136,6 +155,7 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	b.fromGraph(reached)
 	b.fromLexical(lexical)
 	b.fromDefinitions(defEvidence)
+	b.fromSemantic(semHits)
 	if err := b.fromData(ctx); err != nil {
 		return Pack{}, err
 	}
@@ -184,6 +204,10 @@ type builder struct {
 	// task named, or failing that the shallowest symbol the traversal reached.
 	keyMember map[int64]int64
 	keyDepth  map[int64]int
+
+	// semanticRoots are the seeds only a semantic hit chose. Being a root of
+	// the walk is not graph evidence for them; see fromGraph.
+	semanticRoots map[int64]bool
 }
 
 // expansionRoots are the seeds the graph walk starts from: every seed except
@@ -221,6 +245,8 @@ func newBuilder(cat *catalogue, in Intent, t Tuning, b Budget, reg Registry, run
 		memberSeen: map[int64]map[int64]bool{},
 		keyMember:  map[int64]int64{},
 		keyDepth:   map[int64]int{},
+
+		semanticRoots: map[int64]bool{},
 	}
 }
 
@@ -274,6 +300,18 @@ func (b *builder) fromSeeds(seeds []seed) {
 	// worth showing.
 	for _, s := range seeds {
 		c := b.unitFor(s.symbolID)
+		if s.fromSemantic {
+			// Not a name match, so no name score: what admits it is the
+			// semantic signal and the term that corroborates it (admit).
+			c.semanticSeed = true
+			b.semanticRoots[s.symbolID] = true
+			b.noteMember(c, s.symbolID, -1)
+			if _, ok := b.keyMember[c.unitID]; !ok {
+				b.keyMember[c.unitID] = s.symbolID
+				b.keyDepth[c.unitID] = -1
+			}
+			continue
+		}
 		if s.score > c.nameScore {
 			c.nameScore, c.nameTerms, c.nameFromText = s.score, s.matched, s.fromText
 		}
@@ -295,6 +333,12 @@ func (b *builder) fromGraph(reached map[int64]reach) {
 
 	for _, id := range ids {
 		r := reached[id]
+		if r.depth == 0 && b.semanticRoots[id] {
+			// A root is reached by no edge. For a name seed that does not
+			// matter (the name admits it first); for a semantic seed it
+			// would count the semantic hit twice, as a hit and as a path.
+			continue
+		}
 		if fileID, ok := b.cat.topLevel[id]; ok {
 			b.fromTopLevel(fileID, r)
 			continue
@@ -842,7 +886,7 @@ func (b *builder) fit(ctx context.Context, ranked []*candidate, excluded *[]Excl
 
 	items := make([]Item, 0, len(chosen))
 	for _, c := range chosen {
-		items = append(items, Item{
+		it := Item{
 			Kind:       c.kind,
 			Name:       c.name,
 			FQN:        c.fqn,
@@ -851,7 +895,11 @@ func (b *builder) fit(ctx context.Context, ranked []*candidate, excluded *[]Excl
 			Relevance:  round2(c.score),
 			Why:        b.why(c),
 			Confidence: string(c.relates),
-		})
+		}
+		if c.via == admitSemantic {
+			it.DiscoveryMode = DiscoveryModeSemanticSeed
+		}
+		items = append(items, it)
 	}
 
 	// items and chosen are parallel, which is also why the excerpt stage does not
@@ -1113,6 +1161,16 @@ func (b *builder) why(c *candidate) string {
 		parts = append(parts, "persistence touched by "+c.tableOwner)
 	case admitLexical:
 		parts = append(parts, "matches "+quoteList(c.lexTerms)+" textually"+c.inBody())
+	case admitSemantic:
+		what := c.semanticMember
+		if what == "" {
+			what = c.name
+		}
+		parts = append(parts, fmt.Sprintf("found by semantic search (%s is #%d by meaning, a lead to verify, not a relationship); "+
+			"text matches %s%s", what, c.semanticRank, quoteList(c.lexTerms), c.inBody()))
+		if c.semanticSeed {
+			parts = append(parts, "the graph walk starts here")
+		}
 	}
 
 	if c.via == admitNamed && c.depth > 0 {
@@ -1124,7 +1182,7 @@ func (b *builder) why(c *candidate) string {
 	if len(c.tables) > 0 && c.via != admitData {
 		parts = append(parts, tableList(c.tables))
 	}
-	if c.via != admitLexical && len(c.lexTerms) > 0 && (c.via != admitNamed || !c.nameFromText) {
+	if c.via != admitLexical && c.via != admitSemantic && len(c.lexTerms) > 0 && (c.via != admitNamed || !c.nameFromText) {
 		parts = append(parts, "text also matches "+quoteList(c.lexTerms)+c.inBody())
 	}
 	// A body the allocator withheld is reported on the item that lost it. The

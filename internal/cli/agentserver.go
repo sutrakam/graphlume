@@ -92,6 +92,9 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 
 		ListAllProjects: opts.ListAllProjects,
 	}
+	// Semantic search, when the user consented and the model is cached. The
+	// server only reads it: no tool can enable it or fetch a model.
+	deps.Semantic = g.semanticRuntime().searcher(deps.Registry)
 	if opts.CheckEdits {
 		r := newEditRefresher(g, dbPath)
 		deps.Refresher = r

@@ -14,6 +14,11 @@ type Request struct {
 	// the weights are configurable from one place rather than being recompiled,
 	// and so a test can prove a weight actually does what its comment claims.
 	Tuning *Tuning
+
+	// Semantic, when set, adds semantic hits as one more seed signal. Nil
+	// is lexical-only retrieval, byte-identical to a build without it. An
+	// error from it is reported as a note, never returned.
+	Semantic SemanticSearcher
 }
 
 // Item is one unit of context, with the reason it earned its tokens.
@@ -40,6 +45,11 @@ type Item struct {
 	// an expanded item, "low" for a naming-convention or text match. It follows
 	// model.Confidence, so "exact" still means a compiler proved it.
 	Confidence string `json:"confidence,omitempty"`
+
+	// DiscoveryMode says how an item was found when that is not by name, text
+	// or graph: "semantic_seed" for an item only semantic search found. It is
+	// a discovery mode, not a confidence, and never raises one.
+	DiscoveryMode string `json:"discovery_mode,omitempty"`
 
 	// Excerpt is bounded, untrusted repository source. Present only on the few
 	// items where reading the code is cheaper than fetching it.

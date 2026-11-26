@@ -109,6 +109,7 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 		BuiltAtSHA:       builtAtSHA,
 		DirtyFingerprint: dirtyFP,
 		DiffFiles:        diffFiles,
+		Semantic:         s.deps.Semantic,
 	})
 	if err != nil {
 		return failFrom(err, "prompt grounding failed: %v", err)
@@ -122,6 +123,8 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 			Line:       sym.StartLine,
 			Confidence: sym.Confidence,
 			Why:        "grounded candidate",
+
+			DiscoveryMode: sym.DiscoveryMode,
 		})
 	}
 	summary := spec.GroundedPrompt

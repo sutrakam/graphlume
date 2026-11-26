@@ -108,6 +108,12 @@ type Deps struct {
 	// process. Nil means none is available, and those tools are not
 	// registered. See reports.go.
 	Reports ReportRunner
+
+	// Semantic answers semantic queries over the index's stored vectors with
+	// the model the user consented to, loaded by the CLI. Nil means semantic
+	// search is off: search defaults to lexical, and context and prompt are
+	// lexical. No tool can set it, enable semantic search or fetch a model.
+	Semantic devctx.SemanticSearcher
 }
 
 // Server wraps the SDK server with GraphLume's tool set.

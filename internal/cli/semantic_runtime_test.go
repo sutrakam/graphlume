@@ -256,3 +256,37 @@ func TestIndexWithMissingModelStillSucceeds(t *testing.T) {
 		t.Fatalf("want one diagnostic across index and resolve, got %q", got)
 	}
 }
+
+// TestServeAnswersSearchByMeaningWhenConsented: the tool server is built
+// with semantic search when the user consented and the model is cached, and
+// without it otherwise; the search tool says which.
+func TestServeAnswersSearchByMeaningWhenConsented(t *testing.T) {
+	data, pin := tinyAsset(t)
+	rt, _ := tinyRuntime(t, data, pin)
+	root := isolate(t)
+	src := "package main\n\n// capturePayment charges the card.\nfunc capturePayment() { refund() }\n\nfunc refund() {}\n"
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}, {"index"}} {
+		if out, err := runWithRuntime(t, rt, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	on, err := runWithRuntime(t, rt, root, "tool", "call", "search", "query=card", "mode=semantic")
+	if err != nil {
+		t.Fatalf("search by meaning: %v\n%s", err, on)
+	}
+	if !strings.Contains(on, "discovery_mode=semantic_seed") || strings.Contains(on, "semantic search is not enabled") {
+		t.Errorf("the consented server did not search by meaning:\n%s", on)
+	}
+
+	off := newSemanticRuntime(config.SemanticConsent{}, t.TempDir(), nil)
+	plain, err := runWithRuntime(t, off, root, "tool", "call", "search", "query=card", "mode=semantic")
+	if err != nil {
+		t.Fatalf("search without consent: %v\n%s", err, plain)
+	}
+	if strings.Contains(plain, "discovery_mode") || !strings.Contains(plain, "graphlume semantic enable") {
+		t.Errorf("a server without consent searched by meaning, or did not say how to enable it:\n%s", plain)
+	}
+}

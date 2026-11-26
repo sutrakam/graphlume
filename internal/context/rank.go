@@ -94,6 +94,10 @@ type Weights struct {
 	// get right — so its bytes are the least likely in the pack to repay their
 	// cost. Half, not less, because the words could equally be in the code.
 	WorthTextOnly float64
+
+	// Semantic weighs semantic similarity (0..1, from the hit's rank). It
+	// only ever ranks a candidate some other signal corroborates; see admit.
+	Semantic float64
 }
 
 // Thresholds are the cut-offs that decide what is even considered.
@@ -137,7 +141,16 @@ type Thresholds struct {
 	// seeds that were carrying real evidence. 6 sits inside the plateau rather
 	// than on its edge, which is the reason to prefer it over 3. Raising it
 	// toward 12 is known to be wrong.
-	LexicalSeeds  int
+	LexicalSeeds int
+
+	// SemanticSeeds is how many corroborated semantic hits may root the
+	// graph walk, on top of MaxSeeds. A semantic hit corroborated by one task
+	// term in its own text or its file's is a seed as a two-term lexical
+	// match is: the semantic signal counts as ONE term, never two.
+	// SemanticLimit is how many hits are read per task.
+	SemanticSeeds int
+	SemanticLimit int
+
 	MaxGraphNodes int
 	MaxQueryTerms int
 	LexicalLimit  int
@@ -256,6 +269,7 @@ func DefaultTuning() Tuning {
 			MaxMemberBonus:  0.45,
 			WorthGenerated:  0.2,
 			WorthTextOnly:   0.5,
+			Semantic:        0.9,
 		},
 		Thresholds: Thresholds{
 			SeedName:          0.35,
@@ -264,6 +278,8 @@ func DefaultTuning() Tuning {
 			AbsoluteFloor:     0.30,
 			MaxSeeds:          24,
 			LexicalSeeds:      6,
+			SemanticSeeds:     4,
+			SemanticLimit:     50,
 			MaxGraphNodes:     2000,
 			MaxQueryTerms:     8,
 			LexicalLimit:      50,
@@ -289,6 +305,9 @@ const (
 	admitTest
 	admitGraph
 	admitNamed
+	// admitSemantic: semantic similarity plus one task term in the unit's own
+	// text or its file's. Last so no existing value moves.
+	admitSemantic
 )
 
 func (a admission) String() string {
@@ -303,6 +322,8 @@ func (a admission) String() string {
 		return "persistence touched by included code"
 	case admitLexical:
 		return "text match"
+	case admitSemantic:
+		return "semantic match corroborated by the text"
 	default:
 		return "not admitted"
 	}
@@ -338,6 +359,14 @@ type candidate struct {
 	depth        int
 	lexical      float64
 	lexTerms     []string
+	// semantic is the best semantic similarity of the unit's members, from
+	// their hit rank (1 for the top hit); semanticMember names that member and
+	// semanticRank its rank. semanticSeed marks a unit a semantic hit rooted
+	// the walk from.
+	semantic       float64
+	semanticMember string
+	semanticRank   int
+	semanticSeed   bool
 	// withheldShort is the per-item form of withheld; the allocation note
 	// states the rule once (see allocationNote). sigOnly marks an item whose
 	// one-line signature was shown in place of its source.
@@ -386,7 +415,7 @@ func (c *candidate) bodyWorth(w Weights) float64 {
 	if looksGenerated(c.path) {
 		worth *= w.WorthGenerated
 	}
-	if c.via == admitLexical {
+	if c.via == admitLexical || c.via == admitSemantic {
 		worth *= w.WorthTextOnly
 	}
 	return worth
@@ -445,7 +474,8 @@ func (c *candidate) computeScore(w Weights) {
 
 	base := w.SymbolNameMatch*c.nameScore +
 		w.GraphProximity*c.proximity*confidenceMix +
-		w.Lexical*c.lexical
+		w.Lexical*c.lexical +
+		w.Semantic*c.semantic
 	if c.testFor != "" {
 		base += w.TestRelation
 	}
@@ -485,6 +515,10 @@ func admit(c *candidate, th Thresholds) admission {
 		return admitData
 	case len(c.lexTerms) >= th.MinLexicalTerms:
 		return admitLexical
+	case c.semantic > 0 && len(c.lexTerms)+1 >= th.MinLexicalTerms:
+		// Semantic similarity is ONE corroborating signal: with one task
+		// term it meets the bar two terms meet, and alone it never does.
+		return admitSemantic
 	}
 	return admitNone
 }

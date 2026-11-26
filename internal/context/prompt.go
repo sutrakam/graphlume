@@ -50,6 +50,9 @@ type PromptOptions struct {
 	// instead of loading the full repository catalogue, keeping cold CLI hooks < 50ms.
 	FastColdStart    bool
 	PolicyGuardrails []string
+	// Semantic adds semantic seeds to the grounding pack (see
+	// Request.Semantic). The fast cold-start path stays lexical.
+	Semantic SemanticSearcher
 }
 
 // fastPromptSource is an optional fast lookup interface satisfied by *registry.Registry.
@@ -64,6 +67,9 @@ type GroundedSymbol struct {
 	StartLine  int    `json:"start_line"`
 	EndLine    int    `json:"end_line,omitempty"`
 	Confidence string `json:"confidence"`
+	// DiscoveryMode is "semantic_seed" for a symbol only semantic search
+	// found (see Item.DiscoveryMode).
+	DiscoveryMode string `json:"discovery_mode,omitempty"`
 }
 
 // PromptSpec is the output of GroundPrompt.
@@ -268,6 +274,7 @@ func promptFlightKey(runID int64, opts PromptOptions) string {
 	field(opts.Timeout.String())
 	field(strconv.FormatBool(opts.IncludeDiff))
 	field(strconv.FormatBool(opts.FastColdStart))
+	field(strconv.FormatBool(opts.Semantic != nil))
 	field(filepath.ToSlash(strings.TrimSpace(opts.ScopeDir)))
 	field(strings.TrimSpace(opts.RawPrompt))
 	field(strconv.Itoa(len(opts.DiffFiles)))
@@ -389,7 +396,8 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 		}
 
 		pack, err := asm.Assemble(ctx, reg, g, runID, Request{
-			Task: opts.RawPrompt,
+			Task:     opts.RawPrompt,
+			Semantic: opts.Semantic,
 			Budget: Budget{
 				MaxTokensEstimate: opts.MaxTokens,
 				MaxFiles:          10,
@@ -427,10 +435,11 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 					conf = "low"
 				}
 				spec.Symbols = append(spec.Symbols, GroundedSymbol{
-					Name:       cleanName,
-					File:       cleanPath,
-					StartLine:  it.Line,
-					Confidence: conf,
+					Name:          cleanName,
+					File:          cleanPath,
+					StartLine:     it.Line,
+					Confidence:    conf,
+					DiscoveryMode: it.DiscoveryMode,
 				})
 			}
 		}

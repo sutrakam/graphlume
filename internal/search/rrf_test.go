@@ -1,0 +1,197 @@
+package search
+
+import (
+	"encoding/json"
+	"math/rand"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func ids(fs []Fused) []int64 {
+	out := make([]int64, len(fs))
+	for i, f := range fs {
+		out[i] = f.ID
+	}
+	return out
+}
+
+// TestRRFConsensusBeatsSingleSignalOutlier: A is #1 in semantic only; B is
+// #2 in lexical and in graph. B ranks first.
+func TestRRFConsensusBeatsSingleSignalOutlier(t *testing.T) {
+	for _, shape := range []Shape{ShapeIdent, ShapeNL, ShapeMixed} {
+		got := Fuse([]Candidate{
+			{ID: 1, Ranks: map[Signal]int{SignalSemantic: 1}},
+			{ID: 2, Ranks: map[Signal]int{SignalLexical: 2, SignalGraph: 2}},
+		}, WeightsFor(shape, true))
+		if got[0].ID != 2 {
+			t.Errorf("%s: order %v, want the two-signal candidate first", shape, ids(got))
+		}
+	}
+}
+
+// TestRRFDegradesWithoutSemantic: no semantic list, no NaN or panic, and the
+// order equals lexical + graph fusion alone.
+func TestRRFDegradesWithoutSemantic(t *testing.T) {
+	cands := []Candidate{
+		{ID: 3, Ranks: map[Signal]int{SignalLexical: 1}},
+		{ID: 1, Ranks: map[Signal]int{SignalLexical: 3, SignalGraph: 1}},
+		{ID: 2, Ranks: map[Signal]int{SignalGraph: 2}},
+	}
+	off := Fuse(cands, WeightsFor(ShapeMixed, false))
+	withSem := append(append([]Candidate(nil), cands...), Candidate{ID: 9, Ranks: map[Signal]int{SignalSemantic: 1}})
+	offWithSemList := Fuse(withSem, WeightsFor(ShapeMixed, false))
+	// The semantic-only candidate scores 0 with the weight at 0, and sorts last.
+	if last := offWithSemList[len(offWithSemList)-1]; last.ID != 9 || last.Score != 0 {
+		t.Fatalf("with semantic off a semantic-only candidate scored %d at position %v", last.Score, ids(offWithSemList))
+	}
+	if !reflect.DeepEqual(ids(off), ids(offWithSemList[:3])) {
+		t.Fatalf("semantic list changed the order with semantic off: %v vs %v", ids(off), ids(offWithSemList))
+	}
+	if got := Fuse(nil, WeightsFor(ShapeNL, true)); len(got) != 0 {
+		t.Fatalf("fusing nothing gave %v", got)
+	}
+}
+
+func TestRRFVendoredPenalty(t *testing.T) {
+	a := Candidate{ID: 1, Path: "vendor/github.com/x/pay.go", Ranks: map[Signal]int{SignalLexical: 1, SignalSemantic: 1}}
+	b := Candidate{ID: 2, Path: "pay/pay.go", Ranks: map[Signal]int{SignalLexical: 1, SignalSemantic: 1}}
+	a.Beta = StructuralMultiplier(Structure{Vendored: VendoredPath(a.Path)})
+	b.Beta = StructuralMultiplier(Structure{Vendored: VendoredPath(b.Path)})
+	got := Fuse([]Candidate{a, b}, WeightsFor(ShapeMixed, true))
+	if got[0].ID != 2 || got[1].StructuralMultiplier != 500 {
+		t.Fatalf("order %v, multipliers %d/%d; the vendored copy must rank second at 500",
+			ids(got), got[0].StructuralMultiplier, got[1].StructuralMultiplier)
+	}
+	for _, p := range []string{"node_modules/a/b.js", "third_party/x.c", `vendor\y.go`} {
+		if !VendoredPath(p) {
+			t.Errorf("%s is vendored", p)
+		}
+	}
+	for _, p := range []string{"vendors/a.go", "pkg/vendoring.go", ""} {
+		if VendoredPath(p) {
+			t.Errorf("%s is not vendored", p)
+		}
+	}
+}
+
+func TestRRFNoCallersIsNotPenalised(t *testing.T) {
+	if b := StructuralMultiplier(Structure{}); b != 1000 {
+		t.Fatalf("a symbol with no resolved callers has beta %d, want 1000", b)
+	}
+	if b := StructuralMultiplier(Structure{InDiff: true, ExportedWithInbound: true}); b != 1250 {
+		t.Fatalf("both boosts give %d, want the clamp 1250", b)
+	}
+	if b := StructuralMultiplier(Structure{Deprecated: true, Vendored: true}); b != 250 {
+		t.Fatalf("both penalties give %d, want the clamp 250", b)
+	}
+}
+
+func TestRRFNeverSetsConfidence(t *testing.T) {
+	ty := reflect.TypeOf(Fused{})
+	for i := 0; i < ty.NumField(); i++ {
+		f := ty.Field(i)
+		if strings.Contains(strings.ToLower(f.Name), "confidence") || strings.Contains(f.Tag.Get("json"), "confidence") {
+			t.Fatalf("Fused has a confidence field %q; fusion decides order, never confidence", f.Name)
+		}
+	}
+	raw, err := json.Marshal(Fuse([]Candidate{{ID: 1, Ranks: map[Signal]int{SignalName: 1}}}, WeightsFor(ShapeIdent, true)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "confidence") || strings.Contains(string(raw), "exact") {
+		t.Fatalf("fused JSON mentions confidence: %s", raw)
+	}
+}
+
+// TestRRFDeterministicUnderShuffle: 50 shuffled inputs give byte-identical
+// JSON, all-equal scores included.
+func TestRRFDeterministicUnderShuffle(t *testing.T) {
+	var cands []Candidate
+	for i := int64(1); i <= 60; i++ {
+		c := Candidate{ID: i, Path: "p.go", Ranks: map[Signal]int{}}
+		if i%2 == 0 {
+			c.Ranks[SignalLexical] = int(i%7) + 1
+		}
+		if i%3 == 0 {
+			c.Ranks[SignalSemantic] = int(i%5) + 1
+		}
+		if i%5 == 0 {
+			c.Ranks[SignalGraph] = 1
+		}
+		if len(c.Ranks) == 0 {
+			c.Ranks[SignalName] = 4 // all-equal scores among these
+		}
+		cands = append(cands, c)
+	}
+	want, _ := json.Marshal(Fuse(cands, WeightsFor(ShapeNL, true)))
+	rng := rand.New(rand.NewSource(7))
+	for run := 0; run < 50; run++ {
+		shuffled := append([]Candidate(nil), cands...)
+		rng.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
+		got, _ := json.Marshal(Fuse(shuffled, WeightsFor(ShapeNL, true)))
+		if string(got) != string(want) {
+			t.Fatalf("run %d: fused output depends on input order", run)
+		}
+	}
+}
+
+func TestRRFIgnoresRanksBeyondTheListCap(t *testing.T) {
+	got := Fuse([]Candidate{
+		{ID: 1, Ranks: map[Signal]int{SignalLexical: MaxPerSignal + 1}},
+		{ID: 2, Ranks: map[Signal]int{SignalLexical: MaxPerSignal, SignalSemantic: 0}},
+	}, WeightsFor(ShapeMixed, true))
+	if len(got) != 1 || got[0].ID != 2 || len(got[0].DiscoveryMode) != 1 {
+		t.Fatalf("got %+v; a rank past the cap or of 0 does not count", got)
+	}
+}
+
+func TestQueryShapeDetector(t *testing.T) {
+	for _, c := range []struct {
+		q    string
+		want Shape
+	}{
+		{"where do we charge the card", ShapeNL},
+		{"Where do we charge the card?", ShapeNL},
+		{"how is a user's session renewed", ShapeNL},
+		{"capturePayment", ShapeIdent},
+		{"fix capture_payment retries", ShapeIdent},
+		{"errors.New wrapping", ShapeIdent},
+		{"Utils::chooseHandler", ShapeIdent},
+		{"$this->handler", ShapeIdent},
+		{"call refund() twice", ShapeIdent},
+		{"internal/context/retrieve.go", ShapeIdent},
+		{"überPrüfung der Zahlung", ShapeIdent},
+		{"zahlung prüfen", ShapeNL},
+		{"支付 退款", ShapeNL},
+		{"payment", ShapeMixed},
+		{"HTTP 404 handler", ShapeMixed},
+		{"", ShapeMixed},
+		{"... ???", ShapeMixed},
+		{"end of sentence. next one", ShapeNL},
+	} {
+		if got := QueryShape(c.q); got != c.want {
+			t.Errorf("QueryShape(%q) = %s, want %s", c.q, got, c.want)
+		}
+	}
+}
+
+// BenchmarkFuse4x100 is the §11 budget: 4 × 100 candidates in ≤ 0.2 ms.
+func BenchmarkFuse4x100(b *testing.B) {
+	var cands []Candidate
+	for i := int64(1); i <= 400; i++ {
+		c := Candidate{ID: i, Path: "p.go", Ranks: map[Signal]int{}}
+		for k, s := range []Signal{SignalName, SignalLexical, SignalSemantic, SignalGraph} {
+			if (i+int64(k))%4 == 0 {
+				c.Ranks[s] = int(i%100) + 1
+			}
+		}
+		cands = append(cands, c)
+	}
+	w := WeightsFor(ShapeNL, true)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = Fuse(cands, w)
+	}
+}
