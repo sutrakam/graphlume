@@ -92,8 +92,11 @@ type Result struct {
 
 	TokenEstimate int  `json:"token_estimate"`
 	OverBudget    bool `json:"over_budget"`
-	Passed        bool `json:"passed"`
-	Items         int  `json:"items"`
+	// MaxTokens is the case's budget, 0 when it has none: what an
+	// over-budget failure is measured against.
+	MaxTokens int  `json:"max_tokens,omitempty"`
+	Passed    bool `json:"passed"`
+	Items     int  `json:"items"`
 }
 
 // Score evaluates one case against the pack the context engine produced.
@@ -141,6 +144,7 @@ func Score(c Case, pack devctx.Pack) Result {
 	if res.TokenEstimate == 0 {
 		res.TokenEstimate = pack.ContentTokens()
 	}
+	res.MaxTokens = c.MaxTokens
 	res.OverBudget = c.MaxTokens > 0 && res.TokenEstimate > c.MaxTokens
 
 	// Sorted because Expect and Forbid come from a hand-edited file, where

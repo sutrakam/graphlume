@@ -180,6 +180,10 @@ func TestBenchDetectsEveryFailureMode(t *testing.T) {
 	if !strings.Contains(out, "forbidden") {
 		t.Errorf("a forbidden item retrieved at full recall was not surfaced:\n%s", out)
 	}
+	// A case that fails only on its budget says so: nothing is missing.
+	if !strings.Contains(out, "over budget:") || !strings.Contains(out, "max_tokens 5") {
+		t.Errorf("an over-budget failure gave no reason:\n%s", out)
+	}
 }
 
 func TestBenchFailOnRegressionGatesCI(t *testing.T) {

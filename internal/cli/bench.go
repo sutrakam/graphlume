@@ -107,6 +107,10 @@ and conflating them would be the most flattering possible mistake.`,
 				if len(r.Violations) > 0 {
 					missing += "  forbidden: " + strings.Join(r.Violations, ", ")
 				}
+				if r.OverBudget {
+					// A failure with nothing missing must still say why.
+					missing = strings.TrimSpace(missing + fmt.Sprintf("  over budget: %d tokens, max_tokens %d", r.TokenEstimate, r.MaxTokens))
+				}
 				if missing == "" {
 					missing = "—"
 				}
