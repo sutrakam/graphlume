@@ -30,7 +30,6 @@ func seedScope(ctx context.Context, reg *registry.Registry, runID int64) {
 		{Path: "web/package-lock.json", Language: "json", ContentHash: "l1", ParseStatus: "skipped", SizeBytes: 90000},
 		{Path: "data/huge.json", Language: "json", ContentHash: "h1", ParseStatus: "skipped", SizeBytes: 400 * 1024},
 	} {
-		f := f
 		_, _ = w.AddFile(ctx, &f)
 	}
 	test := model.Symbol{FileID: tfid, Kind: model.KindFunction, Name: "TestEntry", FQN: "svc.TestEntry",

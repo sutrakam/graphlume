@@ -26,8 +26,8 @@ type depEdge struct {
 	srcName, dstName string
 	// srcFile and dstFile index depGraph.files; srcDir and dstDir index
 	// depGraph.dirs, the files' packages (directories).
-	srcFile, dstFile int32
-	srcDir, dstDir   int32
+	srcFile, dstFile int
+	srcDir, dstDir   int
 	srcLine          int
 	// path and line are where the dependency is written: the edge's own
 	// evidence, else the start of the definition it comes from.
@@ -78,7 +78,7 @@ func newMemo(of []string, ask func(string) bool) *memo {
 	return &memo{known: make([]bool, len(of)), value: make([]bool, len(of)), ask: ask, of: of}
 }
 
-func (m *memo) get(i int32) bool {
+func (m *memo) get(i int) bool {
 	if !m.known[i] {
 		m.known[i], m.value[i] = true, m.ask(m.of[i])
 	}
@@ -112,27 +112,27 @@ func loadDepGraph(ctx context.Context, reg Registry, runID int64) (*depGraph, er
 	}
 
 	g := &depGraph{edges: make([]depEdge, 0, len(edges))}
-	fileIdx := map[string]int32{}
-	dirIdx := map[string]int32{}
-	var fileDir []int32
-	intern := func(p string) int32 {
+	fileIdx := map[string]int{}
+	dirIdx := map[string]int{}
+	var fileDir []int
+	intern := func(p string) int {
 		if i, ok := fileIdx[p]; ok {
 			return i
 		}
 		d := path.Dir(p)
 		di, ok := dirIdx[d]
 		if !ok {
-			di = int32(len(g.dirs))
+			di = len(g.dirs)
 			dirIdx[d] = di
 			g.dirs = append(g.dirs, d)
 		}
-		i := int32(len(g.files))
+		i := len(g.files)
 		fileIdx[p] = i
 		g.files = append(g.files, p)
 		fileDir = append(fileDir, di)
 		return i
 	}
-	fileOf := make(map[int64]int32, len(files))
+	fileOf := make(map[int64]int, len(files))
 	for _, f := range files {
 		if p := filepath.ToSlash(f.Path); p != "" {
 			fileOf[f.ID] = intern(p)
@@ -140,7 +140,7 @@ func loadDepGraph(ctx context.Context, reg Registry, runID int64) (*depGraph, er
 	}
 	type symInfo struct {
 		name string
-		file int32 // -1: not in a known file
+		file int // -1: not in a known file
 		line int
 	}
 	syms := make(map[int64]symInfo, len(symbols))
@@ -285,7 +285,7 @@ type pkgHop struct {
 // the same order with the same paths.
 func acyclicPackages(ctx context.Context, g *depGraph, r policy.AcyclicPackages) ([]Violation, []string, error) {
 	floor := floorRank(r.MinConfidence, model.ConfidenceMedium)
-	type dirPair struct{ from, to int32 }
+	type dirPair struct{ from, to int }
 	best := map[dirPair]pkgHop{}
 	scoped := newMemo(g.dirs, func(d string) bool { return inScope(r.Scope, d) })
 	for k := range g.edges {

@@ -17,7 +17,7 @@ func maxOutDegree(g *depGraph, r policy.MaxOutDegree) []Violation {
 	floor := floorConf.Rank()
 	type src struct {
 		name string
-		file int32
+		file int
 		line int
 	}
 	// Count first: a definition with no more edges than the limit has no
