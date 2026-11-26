@@ -1,0 +1,67 @@
+package semantic
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestRegistryPins(t *testing.T) {
+	ps := Pins()
+	if len(ps) == 0 || ps[0].ModelID != DefaultModelID {
+		t.Fatalf("the default model %q must be the first pin", DefaultModelID)
+	}
+	seen := map[string]bool{}
+	for _, p := range ps {
+		if seen[p.ModelID] || seen[p.AssetName] {
+			t.Errorf("%s: duplicate id or asset name", p.ModelID)
+		}
+		seen[p.ModelID], seen[p.AssetName] = true, true
+		if len(p.UpstreamCommit) != 40 || strings.Trim(p.UpstreamCommit, "0123456789abcdef") != "" {
+			t.Errorf("%s: upstream commit %q is not a full SHA-1", p.ModelID, p.UpstreamCommit)
+		}
+		if len(p.SHA256) != 64 || strings.Trim(p.SHA256, "0123456789abcdef") != "" {
+			t.Errorf("%s: asset SHA-256 %q is not pinned", p.ModelID, p.SHA256)
+		}
+		if p.Size <= 0 || p.Dim <= 0 || p.License == "" || !strings.HasSuffix(p.AssetName, ".glsm") {
+			t.Errorf("%s: incomplete pin %+v", p.ModelID, p)
+		}
+		if got, ok := LookupPin(p.ModelID); !ok || got != p {
+			t.Errorf("%s: LookupPin disagrees with Pins", p.ModelID)
+		}
+	}
+	if _, ok := LookupPin("no-such-model"); ok {
+		t.Error("LookupPin found a model that is not pinned")
+	}
+}
+
+// TestPinnedAssetMatchesItsFile checks a locally built asset against its
+// pin. It runs only when GRAPHLUME_SEMANTIC_MODEL names an asset.
+func TestPinnedAssetMatchesItsFile(t *testing.T) {
+	path := os.Getenv("GRAPHLUME_SEMANTIC_MODEL")
+	if path == "" {
+		t.Skip("set GRAPHLUME_SEMANTIC_MODEL to run")
+	}
+	b, err := os.ReadFile(path) // #nosec G304 -- test input named by the developer
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := Decode(b, Expect{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, ok := LookupPin(a.Header.ModelID)
+	if !ok {
+		t.Skipf("%s is not a pinned model", a.Header.ModelID)
+	}
+	sum := sha256.Sum256(b)
+	if got := hex.EncodeToString(sum[:]); got != pin.SHA256 || int64(len(b)) != pin.Size {
+		t.Errorf("%s: asset is %s (%d bytes), pinned %s (%d bytes)", pin.ModelID, got, len(b), pin.SHA256, pin.Size)
+	}
+	h := a.Header
+	if h.UpstreamRepo != pin.UpstreamRepo || h.UpstreamCommit != pin.UpstreamCommit || h.License != pin.License || h.Dim != pin.Dim {
+		t.Errorf("%s: header provenance %s@%s %s dim %d disagrees with the pin", pin.ModelID, h.UpstreamRepo, h.UpstreamCommit, h.License, h.Dim)
+	}
+}
