@@ -115,3 +115,37 @@ func TestHandoffIndexOfUncommittedEditsIsNotAligned(t *testing.T) {
 		t.Fatalf("clean index, B deleted: %+v", h.Handoff)
 	}
 }
+
+// TestHandoffRemovedDashCommentKeepsTheFile: removing a Lua "-- comment"
+// line puts "--- comment" in the diff body. It once overwrote the file's old
+// path, so the file was "renamed" from the comment and M.bye's edit was lost.
+func TestHandoffRemovedDashCommentKeepsTheFile(t *testing.T) {
+	root := isolate(t)
+	gitRepo(t, root, map[string]string{
+		"m.lua": "local M = {}\n\n-- Greets a user.\nfunction M.greet(name)\n  return \"hi \" .. name\nend\n\n" +
+			"function M.bye(name)\n  return \"bye \" .. name\nend\n\nreturn M\n",
+	})
+	for _, args := range [][]string{{"init"}, {"index", "--full"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "m.lua"), []byte("local M = {}\n\nfunction M.greet(name)\n  return \"hi \" .. name\nend\n\n"+
+		"function M.bye(name)\n  return \"goodbye \" .. name\nend\n\nreturn M\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := runHandoffJSON(t, root)
+	if len(h.Handoff.ChangedFiles) != 1 || h.Handoff.ChangedFiles[0] != "modified m.lua" {
+		t.Fatalf("changed files = %v, want m.lua modified", h.Handoff.ChangedFiles)
+	}
+	if h.Handoff.LineMapping != "aligned" {
+		t.Fatalf("line mapping = %q: %+v", h.Handoff.LineMapping, h.Handoff)
+	}
+	found := false
+	for _, s := range h.Handoff.ChangedSymbols {
+		found = found || strings.HasSuffix(s.Name, "bye")
+	}
+	if !found {
+		t.Fatalf("M.bye was edited but is not reported: %+v", h.Handoff.ChangedSymbols)
+	}
+}
