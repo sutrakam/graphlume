@@ -155,7 +155,7 @@ was found there. Consult each module's own repository to confirm.
 | `golang.org/x/mod` | v0.42.0 | no | BSD-3-Clause |
 | `golang.org/x/net` | v0.63.0 | no | BSD-3-Clause |
 | `golang.org/x/oauth2` | v0.36.0 | no | BSD-3-Clause |
-| `golang.org/x/sync` | v0.25.0 | no | BSD-3-Clause |
+| `golang.org/x/sync` | v0.25.0 | yes | BSD-3-Clause |
 | `golang.org/x/sys` | v0.50.0 | yes | BSD-3-Clause |
 | `golang.org/x/term` | v0.48.0 | yes | BSD-3-Clause |
 | `golang.org/x/text` | v0.44.0 | no | BSD-3-Clause |
