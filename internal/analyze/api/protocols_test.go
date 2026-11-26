@@ -45,7 +45,17 @@ const resolvers = {
     placeOrder: async (_, args) => place(args),
   },
 };
-`, "QUERY /graphql/orders -> orders", "QUERY /graphql/order -> order", "MUTATION /graphql/placeOrder -> placeOrder")
+`, "QUERY /graphql/orders -> ", "QUERY /graphql/order -> order", "MUTATION /graphql/placeOrder -> ")
+	// An arrow or function expression has no name of its own: its handler is
+	// undetermined, never a same-named definition somewhere else. One-line
+	// maps, maps inline in the server's options, and entries naming their
+	// resolver are read too.
+	expectRoutes(t, "src/b2.js", "const resolvers = {\n  Query: { pong: () => 'x', pang: (_, {id}) => id },\n  Mutation: { pung: (_, {name}) => name },\n};\n",
+		"QUERY /graphql/pong -> ", "QUERY /graphql/pang -> ", "MUTATION /graphql/pung -> ")
+	expectRoutes(t, "src/b3.js", "const server = new ApolloServer({ typeDefs, resolvers: { Query: { inl: () => 'x', named: resolveNamed } } })\n",
+		"QUERY /graphql/inl -> ", "QUERY /graphql/named -> resolveNamed")
+	expectRoutes(t, "src/cats.resolver.ts", "@Resolver()\nexport class CatsResolver {\n  @Query(() => String) getCat() { return 'c'; }\n  @Query(() => [String])\n  listCats() { return []; }\n}\n",
+		"QUERY /graphql/getCat -> getCat", "QUERY /graphql/listCats -> listCats")
 	expectRoutes(t, "src/main/java/a/UserController.java", `
 @Controller
 class UserController {

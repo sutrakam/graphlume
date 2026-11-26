@@ -48,7 +48,6 @@ var (
 	gqlPyResolve    = regexp.MustCompile(`^\s*(?:async\s+)?def\s+resolve_(\w+)\s*\(`)
 	// Apollo-style resolver maps: Query: { getUser: ..., createUser(parent, args) {...} }
 	gqlJSRootMap = regexp.MustCompile(`\b(Query|Mutation|Subscription)\s*:\s*\{`)
-	gqlJSEntry   = regexp.MustCompile(`^\s*(?:async\s+)?(\w+)\s*(?::|\()`)
 
 	jsMethodName = regexp.MustCompile(`^\s*(?:(?:public|private|protected|static|async)\s+)*(\w+)\s*\(`)
 	javaMethod   = regexp.MustCompile(`^\s*(?:(?:public|private|protected|static|final|suspend|fun)\s+)*(?:[\w<>\[\],.?]+\s+)?(\w+)\s*\(`)
@@ -56,6 +55,100 @@ var (
 )
 
 func opVerb(kind string) string { return strings.ToUpper(kind) }
+
+// gqlJSIdent is an entry's key or a handler named by reference.
+var (
+	gqlJSIdent      = regexp.MustCompile(`^(?:async\s+)?([A-Za-z_$][\w$]*)\s*`)
+	gqlJSHandlerRef = regexp.MustCompile(`^[A-Za-z_$][\w$.]*$`)
+)
+
+type jsResolverEntry struct {
+	kind, field, handler string
+	line                 int
+}
+
+// jsResolverMapEntries reads Apollo-style resolver maps from the whole
+// source: `Query: { a: () => x, b(_, {id}) { ... }, c: resolveC }`, on one
+// line or many, standalone or inline in `resolvers: { Query: { ... } }`.
+//
+// The handler is what the entry runs: a method shorthand's own name (a
+// definition in this file), or the function an entry names. An arrow or
+// function expression has no name of its own, so its handler is left
+// undetermined; naming it after the field bound it to a same-named method
+// in another file.
+func jsResolverMapEntries(src string) []jsResolverEntry {
+	var out []jsResolverEntry
+	for _, m := range gqlJSRootMap.FindAllStringSubmatchIndex(src, -1) {
+		lineStart := strings.LastIndexByte(src[:m[0]], '\n') + 1
+		if inString(src[lineStart:m[1]], m[0]-lineStart) {
+			continue
+		}
+		kind := src[m[2]:m[3]]
+		body := src[m[1]:] // just after the map's '{'
+		depth, start := 1, 0
+		var quote byte
+		entry := func(text string, off int) {
+			t := strings.TrimSpace(text)
+			lead := len(text) - len(strings.TrimLeft(text, " \t\r\n"))
+			im := gqlJSIdent.FindStringSubmatch(t)
+			if im == nil || jsNotADecl[im[1]] {
+				return
+			}
+			field := im[1]
+			rest := strings.TrimSpace(t[len(im[0]):])
+			handler := ""
+			switch {
+			case strings.HasPrefix(rest, "("):
+				handler = field // method shorthand: field(parent, args) { ... }
+			case strings.HasPrefix(rest, ":"):
+				v := strings.TrimSpace(rest[1:])
+				if vm := gqlJSHandlerRef.FindString(v); vm != "" && v != "async" && v != "function" {
+					handler = lastIdent(vm)
+				}
+			default:
+				return
+			}
+			line := strings.Count(src[:m[1]+off+lead], "\n") + 1
+			out = append(out, jsResolverEntry{kind: kind, field: field, handler: handler, line: line})
+		}
+		for i := 0; i < len(body) && depth > 0; i++ {
+			c := body[i]
+			if quote != 0 {
+				if c == '\\' {
+					i++
+				} else if c == quote {
+					quote = 0
+				}
+				continue
+			}
+			switch c {
+			case '"', '\'', '`':
+				quote = c
+			case '/':
+				if i+1 < len(body) && body[i+1] == '/' {
+					if nl := strings.IndexByte(body[i:], '\n'); nl >= 0 {
+						i += nl
+					} else {
+						i = len(body)
+					}
+				}
+			case '{', '(', '[':
+				depth++
+			case '}', ')', ']':
+				depth--
+				if depth == 0 {
+					entry(body[start:i], start)
+				}
+			case ',':
+				if depth == 1 {
+					entry(body[start:i], start)
+					start = i + 1
+				}
+			}
+		}
+	}
+	return out
+}
 
 // extractGraphQLResolvers reads resolver routes in any supported language.
 func extractGraphQLResolvers(lang string, lines []string) []Route {
@@ -86,7 +179,18 @@ func extractGraphQLResolvers(lang string, lines []string) []Route {
 	case "js":
 		for i, line := range lines {
 			if m := gqlNestDecorator.FindStringSubmatch(line); m != nil {
-				name, at := nextName(jsMethodName, i+1)
+				// `@Query(() => String) getCat()`: the method can follow the
+				// decorator on its own line.
+				name, at := "", 0
+				if at0 := strings.IndexByte(line, '@'); at0 >= 0 {
+					deco := balancedSegment(line[at0:])
+					if nm := jsMethodName.FindStringSubmatch(line[at0+len(deco):]); nm != nil && !jsNotADecl[nm[1]] {
+						name, at = nm[1], i+1
+					}
+				}
+				if name == "" {
+					name, at = nextName(jsMethodName, i+1)
+				}
 				opt := ""
 				if n := gqlNameOption.FindStringSubmatch(line); n != nil {
 					opt = n[1]
@@ -95,23 +199,8 @@ func extractGraphQLResolvers(lang string, lines []string) []Route {
 				add(m[1], field, name, at)
 			}
 		}
-		// Resolver maps, tracked by brace depth from `Query: {`.
-		for i := 0; i < len(lines); i++ {
-			m := gqlJSRootMap.FindStringSubmatchIndex(lines[i])
-			if m == nil {
-				continue
-			}
-			kind := lines[i][m[2]:m[3]]
-			depth := strings.Count(lines[i][m[0]:], "{") - strings.Count(lines[i][m[0]:], "}")
-			for j := i + 1; j < len(lines) && depth > 0; j++ {
-				if depth == 1 {
-					if e := gqlJSEntry.FindStringSubmatch(lines[j]); e != nil && !jsNotADecl[e[1]] {
-						add(kind, e[1], e[1], j+1)
-					}
-				}
-				depth += braceDelta(lines[j])
-				i = j
-			}
+		for _, e := range jsResolverMapEntries(strings.Join(lines, "\n")) {
+			add(e.kind, e.field, e.handler, e.line)
 		}
 	case "java":
 		for i, line := range lines {
