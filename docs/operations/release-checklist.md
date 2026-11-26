@@ -98,6 +98,20 @@ on the build being released.
 | R4 | An index from an older schema | Upgraded in place, or a clear instruction | Unit |
 | R5 | An index left locked by a killed run | The next run recovers without manual steps | Unit, Journey |
 
+## S. Semantic search (opt-in)
+
+These journeys download the model from a local server through `GRAPHLUME_MODEL_MIRROR`, so they need no internet, but they do need the pinned asset: set `SEMANTIC_ASSETS` to a directory holding `blink-code-16m-int8.glsm` (rebuilt with `go run ./scripts/release/semanticmodel`). Without it they are skipped.
+
+| ID | Case | Expected | Test |
+|---|---|---|---|
+| S1 | `init --all` with no terminal and no `--yes` | No request is made; one line says how to enable it; `semantic status` says off | Unit, Journey |
+| S2 | `semantic enable` on an index that already exists | One download, the index run unchanged, every eligible symbol embedded, a by-meaning search answers and is tagged `semantic_seed` | Unit, Journey |
+| S3 | `semantic enable` again, then `semantic disable --purge-model` | No second download; vectors, consent and the cached model are gone | Unit, Journey |
+| S4 | `init --all --yes` with no terminal | Downloads, verifies and embeds, once | Unit, Journey |
+| S5 | `init --all` at a terminal | The question names the model, its size, its source and its SHA-256; yes enables | Unit, Journey |
+| S6 | A download that fails its checksum | `init --semantic` exits non-zero, `init --all --yes` carries on; no consent and no file are kept | Unit, Journey |
+| S7 | `GRAPHLUME_OFFLINE=1`, then `--model-dir` | The download fails naming the variable; the pre-seeded file installs with no request | Unit, Journey |
+
 ## P. Platforms
 
 | ID | Case | Expected | Test |
