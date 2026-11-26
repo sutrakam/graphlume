@@ -49,4 +49,3 @@ scripts/sync-cli-reference.sh
 scripts/publish.sh
 scripts/publish-exclude.txt
 llms-full.txt
-packaging/winget/SatyendraKumarSingh.GraphLume*

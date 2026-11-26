@@ -119,6 +119,13 @@ arrive. The new surface is checked against its limits below.
 - `taint` runs one analysis at a time per server and reuses its last report while the index is unchanged: on a 17,700-file index the first call took 3.6 s and a repeat 5 to 6 ms.
 - `graphlume stats` decodes the log on several cores: 0.46 s for 100,000 lines (0.65 s with every line in its own session), at about 52 MB.
 
+### Installing
+- npm: `npm install -g @sutrakam/graphlume`, or `npx -y @sutrakam/graphlume serve` as an MCP server. The package is a small launcher with no install script; npm installs the one platform package (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-x64`) holding the release binary byte for byte. Every release builds the packages and installs them offline as a test, and publishes them when the npm token is configured.
+- Homebrew: the formula picks the archive with `on_arm` and `on_intel`, installs bash, zsh and fish completions, checks the installed version in its test, and has a `livecheck`.
+- `install.sh` resumes a download that drops partway (`curl -C -`, up to four attempts) and stops at once on a missing tag or asset; it reads the latest tag from github.com's redirect instead of the rate-limited API. `install.ps1` retries a failed download, turns off the progress bar that slowed Windows PowerShell 5.1 downloads, enables TLS 1.2 on older .NET, matches the archive name exactly in `SHA256SUMS`, and adds its directory to `PATH` only when that exact entry is missing.
+- A binary from `go install github.com/sutrakam/graphlume/cmd/graphlume@v1.0.1` reports `v1.0.1` instead of `dev`.
+- The container image's creation date and `org.opencontainers.image.created` label are the commit's time, so two builds of one tag carry the same metadata.
+
 ### Fixed
 - `impact`'s co-changed companions ignore commits touching more than 30 files, as `hotspots` already did: one formatter commit made every file a companion of the change.
 - `resolve` no longer freezes on a FIFO named `*.go`: the Go type check opened every `*.go` entry with a blocking open that no deadline could interrupt. Only regular files are read, and `outline` refuses anything that is not one.

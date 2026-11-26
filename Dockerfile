@@ -17,8 +17,10 @@
 #   docker run --rm -v "$PWD:/workspace:ro" -v graphlume-index:/workspace/.graphlume \
 #     graphlume index
 #
-# The release workflow passes GO_VERSION, VERSION, COMMIT and BUILD_TIME. A
-# plain `docker build` works without them and stamps the version "dev".
+# The release workflow passes GO_VERSION, VERSION, COMMIT and BUILD_TIME, the
+# commit's time rather than the build's (with SOURCE_DATE_EPOCH set to match),
+# so two builds of one tag carry the same labels. A plain `docker build` works
+# without them and stamps the version "dev".
 
 # Keep in step with GO_VERSION in .github/workflows/*.yml and the toolchain
 # line in go.mod.

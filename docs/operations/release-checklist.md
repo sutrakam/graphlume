@@ -113,10 +113,13 @@ on the build being released.
 |---|---|---|
 | Homebrew (`sutrakam/homebrew-tap`) | `homebrew` opens a pull request; merge it | Secret `HOMEBREW_TAP_TOKEN`: a fine-grained token on the tap, Contents and Pull requests read and write |
 | Scoop (`sutrakam/scoop-bucket`) | `scoop` opens a pull request; merge it | The public bucket repository, and secret `SCOOP_BUCKET_TOKEN` with the same permissions on it |
+| npm (`@sutrakam/graphlume` and five `@sutrakam/graphlume-<os>-<cpu>` packages) | `npm` builds the packages with `scripts/release/build-npm.sh`, installs them offline with `scripts/release/smoke-npm.sh`, then publishes each version not already on the registry, with provenance | The `@sutrakam` organization on npm, and secret `NPM_TOKEN`: a granular access token with read and write on its packages |
 | MCP Registry | `mcp-registry` publishes `io.github.sutrakam/graphlume` | Nothing: it authenticates with the workflow's OIDC token. A published version cannot be changed or deleted |
 | winget | None | Submit `packaging/winget/Sutrakam.GraphLume*` to `microsoft/winget-pkgs` by pull request |
 
 A job whose secret is not set renders its file, says so in a notice and succeeds.
+
+Before tagging, the npm packages can be checked on a laptop against a local build of the release archives: `scripts/release/build-npm.sh v1.2.3 dist npm && scripts/release/smoke-npm.sh v1.2.3 npm` packs every tarball and runs the installed `graphlume` from them, offline.
 
 ## After a release is published
 

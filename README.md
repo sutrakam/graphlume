@@ -125,10 +125,15 @@ curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh 
 ```
 
 <details>
-<summary>Windows, Go toolchain and container</summary>
+<summary>Windows, Homebrew, npm, Go toolchain and container</summary>
 
 ```powershell
 irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1 | iex
+```
+
+```bash
+brew install sutrakam/tap/graphlume
+npm install -g @sutrakam/graphlume    # or: npx -y @sutrakam/graphlume serve
 ```
 
 ```bash

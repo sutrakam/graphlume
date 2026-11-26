@@ -5,21 +5,28 @@ class Graphlume < Formula
   version "1.0.0"
   license "Apache-2.0"
 
+  livecheck do
+    url :stable
+    strategy :github_latest
+  end
+
   on_macos do
-    if Hardware::CPU.arm?
+    on_arm do
       url "https://github.com/satyendrakumarsingh/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_darwin_arm64.tar.gz"
       sha256 "020e0eaaf926f2f699cbfaa8dcec0b438413f1946538106817429dd8dd8d1487"
-    else
+    end
+    on_intel do
       url "https://github.com/satyendrakumarsingh/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_darwin_amd64.tar.gz"
       sha256 "50efea298853a5026be58c286f71b9631f6bb3e025b344967f1cb79040ca4d8e"
     end
   end
 
   on_linux do
-    if Hardware::CPU.arm?
+    on_arm do
       url "https://github.com/satyendrakumarsingh/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_linux_arm64.tar.gz"
       sha256 "5710002de5e13a89700536b9ab5a3fb938b0604cae4304d4a028a5e1325b3dce"
-    else
+    end
+    on_intel do
       url "https://github.com/satyendrakumarsingh/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_linux_amd64.tar.gz"
       sha256 "c82cc5db983f861ce81c004b197e27b78b45756f40e14ab7c05487d556f75992"
     end
@@ -27,10 +34,11 @@ class Graphlume < Formula
 
   def install
     bin.install "graphlume"
+    generate_completions_from_executable(bin/"graphlume", "completion", shell_parameter_format: :cobra)
   end
 
   test do
-    assert_match "graphlume", shell_output("#{bin}/graphlume version")
+    assert_match version.to_s, shell_output("#{bin}/graphlume version")
     system bin/"graphlume", "languages"
   end
 end

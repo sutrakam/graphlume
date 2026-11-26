@@ -209,20 +209,13 @@ func TestInstallPS1Parses(t *testing.T) {
 	}
 }
 
-// Runs install.sh for real, against a release laid out exactly as the workflow
-// lays one out, with `curl` replaced by a script that serves it from disk.
-// This is the test that would have caught `ln -sf X X`: the installer ran to
-// the end only on paper.
-func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("install.sh is the macOS and Linux installer")
-	}
-	for _, tool := range []string{"sh", "tar", "awk", "uname"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("%s is not on PATH", tool)
-		}
-	}
-
+// installShRelease lays out, in a temporary directory, the release install.sh
+// asks for on this machine: the archive (with the members release.yml packs
+// and a stand-in binary that prints its version) and a SHA256SUMS that also
+// lists a second archive whose name contains the first. It returns the
+// directory, the archive name, the SHA256SUMS text and the archive's hash.
+func installShRelease(t *testing.T, version string) (release, archive, sums, sumHex string) {
+	t.Helper()
 	osName := map[string]string{"darwin": "darwin", "linux": "linux"}[runtime.GOOS]
 	arch := map[string]string{"amd64": "amd64", "arm64": "arm64"}[runtime.GOARCH]
 	if osName == "" || arch == "" {
@@ -246,9 +239,8 @@ func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
 		}
 	}
 
-	const version = "v9.9.9"
-	release := t.TempDir()
-	archive := fmt.Sprintf("graphlume_%s_%s_%s.tar.gz", version, osName, arch)
+	release = t.TempDir()
+	archive = fmt.Sprintf("graphlume_%s_%s_%s.tar.gz", version, osName, arch)
 
 	// The members the workflow packs, at the root, with a stand-in binary.
 	var members []string
@@ -287,11 +279,30 @@ func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
 	sum := sha256.Sum256(buf.Bytes())
 	// A second archive whose name contains the first, as a real SHA256SUMS
 	// can: the lookup must not take its hash.
-	sums := "0000000000000000000000000000000000000000000000000000000000000000  " + archive + ".sbom\n" +
+	sums = "0000000000000000000000000000000000000000000000000000000000000000  " + archive + ".sbom\n" +
 		hex.EncodeToString(sum[:]) + "  " + archive + "\n"
 	if err := os.WriteFile(filepath.Join(release, "SHA256SUMS"), []byte(sums), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return release, archive, sums, hex.EncodeToString(sum[:])
+}
+
+// Runs install.sh for real, against a release laid out exactly as the workflow
+// lays one out, with `curl` replaced by a script that serves it from disk.
+// This is the test that would have caught `ln -sf X X`: the installer ran to
+// the end only on paper.
+func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	for _, tool := range []string{"sh", "tar", "awk", "uname"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+
+	const version = "v9.9.9"
+	release, _, sums, sumHex := installShRelease(t, version)
 
 	// curl -fsSL <url> -o <file>: serve the last path element from disk.
 	bin := t.TempDir()
@@ -331,7 +342,7 @@ func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
 	}
 
 	// And it refuses an archive whose checksum does not match.
-	bad := strings.Replace(sums, hex.EncodeToString(sum[:]), strings.Repeat("1", 64), 1)
+	bad := strings.Replace(sums, sumHex, strings.Repeat("1", 64), 1)
 	if err := os.WriteFile(filepath.Join(release, "SHA256SUMS"), []byte(bad), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -339,5 +350,93 @@ func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+t.TempDir())
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "checksum mismatch") {
 		t.Errorf("install.sh accepted an archive with the wrong checksum: %v\n%s", err, out)
+	}
+}
+
+// A connection dropped halfway through the archive is resumed from where it
+// stopped (curl -C -) and the install completes; an HTTP error, such as a tag
+// with no such asset, is reported at once and not retried. The stand-in curl
+// writes half the archive and exits 18 (a partial transfer) the first time,
+// and on a resumed call appends the rest.
+func TestInstallShResumesAnInterruptedDownload(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	for _, tool := range []string{"sh", "tar", "awk", "uname", "head", "tail", "wc"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+	const version = "v9.9.8"
+	release, archive, _, _ := installShRelease(t, version)
+	info, err := os.Stat(filepath.Join(release, archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bin := t.TempDir()
+	fake := `#!/bin/sh
+url=""; out=""; resume=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -C) resume=1; shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+name="${url##*/}"
+echo "$name resume=$resume" >> "$FAKE_LOG"
+src="$FAKE_RELEASE/$name"
+if [ "$FAKE_MODE" = http-error ] && [ "$name" != SHA256SUMS ]; then exit 22; fi
+if [ "$name" != SHA256SUMS ] && [ ! -f "$FAKE_STATE" ]; then
+  : > "$FAKE_STATE"
+  head -c "$FAKE_HALF" "$src" > "$out"
+  exit 18
+fi
+if [ "$resume" = 1 ] && [ -f "$out" ]; then
+  have=$(wc -c < "$out" | tr -d ' ')
+  tail -c +$((have + 1)) "$src" >> "$out"
+else
+  cp "$src" "$out"
+fi
+`
+	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(fake), 0o755); err != nil { //nolint:gosec // a test double that must be executable
+		t.Fatal(err)
+	}
+	script, err := filepath.Abs(filepath.Join("..", "..", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(mode string) (string, string, error) {
+		state := t.TempDir()
+		log := filepath.Join(state, "calls")
+		cmd := exec.Command("sh", script, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version) //nolint:gosec // the repository's own installer
+		cmd.Env = append(os.Environ(),
+			"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+t.TempDir(),
+			"FAKE_LOG="+log, "FAKE_RELEASE="+release, "FAKE_STATE="+filepath.Join(state, "dropped"),
+			"FAKE_MODE="+mode, fmt.Sprintf("FAKE_HALF=%d", info.Size()/2))
+		out, err := cmd.CombinedOutput()
+		calls, _ := os.ReadFile(log) //nolint:gosec // the stand-in's own log
+		return string(out), string(calls), err
+	}
+
+	out, calls, err := run("drop")
+	if err != nil {
+		t.Fatalf("install.sh did not recover from a dropped download: %v\n%s\ncalls:\n%s", err, out, calls)
+	}
+	if want := archive + " resume=1\n" + archive + " resume=1\n"; !strings.HasPrefix(calls, want) {
+		t.Errorf("install.sh did not resume the archive with -C - after the drop; calls:\n%s", calls)
+	}
+	if !strings.Contains(out, "attempt 2 of 4") || !strings.Contains(out, "graphlume "+version) {
+		t.Errorf("install.sh did not say it resumed, or did not finish:\n%s", out)
+	}
+
+	out, calls, err = run("http-error")
+	if err == nil || !strings.Contains(out, "could not download") {
+		t.Errorf("install.sh did not stop on an HTTP error: %v\n%s", err, out)
+	}
+	if n := strings.Count(calls, archive); n != 1 {
+		t.Errorf("install.sh asked for %s %d times after an HTTP error, want once:\n%s", archive, n, calls)
 	}
 }

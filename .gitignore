@@ -1,6 +1,7 @@
 # Binaries and build artifacts
 /graphlume
 /dist/
+/npm/
 /bin/
 *.exe
 *.test

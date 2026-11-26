@@ -3,8 +3,10 @@
 # Release -> Run workflow -> Use workflow from: Tags -> vX.Y.Z). verify refuses
 # a commit CI has not passed; the jobs after release add
 # signatures, SBOMs, MCP bundles, the container image, the Homebrew formula,
-# the Scoop manifest and the MCP Registry entry. They are jobs here because a
-# release made with GITHUB_TOKEN starts no `on: release` workflow.
+# the Scoop manifest, the npm packages and the MCP Registry entry. They are
+# jobs here because a release made with GITHUB_TOKEN starts no `on: release`
+# workflow. A channel whose secret is not set renders its files, says so in a
+# notice and succeeds.
 name: Release
 
 on:
@@ -473,6 +475,64 @@ jobs:
               --body "Manifest rendered from the ${TAG_NAME} SHA256SUMS by the release workflow."
           fi
 
+  # @sutrakam/graphlume and one package per platform, built from the release
+  # archives by scripts/release/build-npm.sh. They are always built and
+  # installed offline on the runner; they are published only when the NPM_TOKEN
+  # secret is set, and a version already on the registry is left alone.
+  npm:
+    name: npm Packages
+    needs: release
+    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # checkout
+      id-token: write # the OIDC token npm exchanges for a provenance statement
+    env:
+      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: graphlume-release-${{ needs.release.outputs.version }}
+          path: dist
+
+      - name: Build the Packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          (cd dist && sha256sum -c SHA256SUMS)
+          ./scripts/release/build-npm.sh "$TAG_NAME" dist npm
+          ./scripts/release/smoke-npm.sh "$TAG_NAME" npm
+
+      - name: Publish to npm
+        if: ${{ env.NODE_AUTH_TOKEN != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # npm expands ${NODE_AUTH_TOKEN} when it reads .npmrc, so the token
+          # itself is never written to disk.
+          # shellcheck disable=SC2016
+          npm config set //registry.npmjs.org/:_authToken '${NODE_AUTH_TOKEN}'
+          while IFS= read -r tgz; do
+            spec="$(tar -xOzf "npm/$tgz" package/package.json | jq -r '.name + "@" + .version')"
+            if npm view "$spec" version >/dev/null 2>&1; then
+              echo "::notice::${spec} is already on npm."
+              continue
+            fi
+            npm publish "npm/$tgz" --access public --provenance --ignore-scripts
+          done < npm/NPM_PACKAGES
+
+      - name: No npm Token
+        if: ${{ env.NODE_AUTH_TOKEN == '' }}
+        run: echo "::notice::NPM_TOKEN is not set; the npm packages were built and tested, and not published."
+
   # The registry checks that the bundles and the image server.json names exist,
   # so this waits for both. A published version cannot be changed or deleted.
   mcp-registry:
@@ -563,9 +623,12 @@ jobs:
             *-*) ;;
             *) tags="${tags},${IMAGE}:${version%.*},${IMAGE}:latest" ;;
           esac
+          # The image records the commit's time, not the time of the build,
+          # so two builds of one tag carry the same labels and creation date.
           {
             echo "tags=${tags}"
-            echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "build_time=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
+            echo "epoch=$(git log -1 --format=%ct)"
           } >> "$GITHUB_OUTPUT"
 
       - name: Setup Docker Buildx
@@ -581,6 +644,8 @@ jobs:
       - name: Build and Push
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
         with:
           context: .
           platforms: linux/amd64,linux/arm64

@@ -80,6 +80,15 @@ curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh 
 irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1 | iex
 ```
 
+### With Homebrew or npm
+
+```bash
+brew install sutrakam/tap/graphlume      # macOS and Linux
+npm install -g @sutrakam/graphlume       # any platform with Node 18+
+```
+
+The npm package runs no install script: npm installs the one platform package holding the release binary for your machine. [Installation](getting-started/installation.md#2-homebrew-and-npm) says when each channel has a new release.
+
 ### With the Go toolchain
 
 ```bash

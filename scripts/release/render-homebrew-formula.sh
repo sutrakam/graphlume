@@ -3,7 +3,11 @@
 #
 #   scripts/release/render-homebrew-formula.sh v1.0.0 dist/SHA256SUMS > graphlume.rb
 #
-# A formula carries the version, four URLs and four checksums per release.
+# A formula carries the version, four URLs and four checksums per release:
+# macOS and Linux, each on ARM and Intel, chosen with on_arm and on_intel
+# (the form `brew style` accepts; an `if Hardware::CPU.arm?` is flagged).
+# It installs shell completions from `graphlume completion`, and livecheck
+# follows the latest GitHub release.
 # The release job runs this script and opens the bump on the tap;
 # packaging/homebrew/graphlume.rb is its output for the current release, kept
 # here so a change to the template is reviewed as a change to the formula.
@@ -53,21 +57,28 @@ class Graphlume < Formula
   version "${version}"
   license "Apache-2.0"
 
+  livecheck do
+    url :stable
+    strategy :github_latest
+  end
+
   on_macos do
-    if Hardware::CPU.arm?
+    on_arm do
       url "${base}/graphlume_${tag}_darwin_arm64.tar.gz"
       sha256 "${darwin_arm64}"
-    else
+    end
+    on_intel do
       url "${base}/graphlume_${tag}_darwin_amd64.tar.gz"
       sha256 "${darwin_amd64}"
     end
   end
 
   on_linux do
-    if Hardware::CPU.arm?
+    on_arm do
       url "${base}/graphlume_${tag}_linux_arm64.tar.gz"
       sha256 "${linux_arm64}"
-    else
+    end
+    on_intel do
       url "${base}/graphlume_${tag}_linux_amd64.tar.gz"
       sha256 "${linux_amd64}"
     end
@@ -75,10 +86,11 @@ class Graphlume < Formula
 
   def install
     bin.install "graphlume"
+    generate_completions_from_executable(bin/"graphlume", "completion", shell_parameter_format: :cobra)
   end
 
   test do
-    assert_match "graphlume", shell_output("#{bin}/graphlume version")
+    assert_match version.to_s, shell_output("#{bin}/graphlume version")
     system bin/"graphlume", "languages"
   end
 end

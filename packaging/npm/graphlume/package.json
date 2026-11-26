@@ -1,0 +1,40 @@
+{
+  "name": "@sutrakam/graphlume",
+  "version": "0.0.0-dev",
+  "description": "Local code graph for AI coding agents, served over MCP, a CLI and REST.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "code-graph",
+    "code-intelligence",
+    "static-analysis",
+    "impact-analysis"
+  ],
+  "homepage": "https://github.com/sutrakam/graphlume",
+  "bugs": "https://github.com/sutrakam/graphlume/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sutrakam/graphlume.git"
+  },
+  "license": "Apache-2.0",
+  "mcpName": "io.github.sutrakam/graphlume",
+  "bin": {
+    "graphlume": "bin/graphlume.js"
+  },
+  "files": [
+    "bin/graphlume.js",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "@sutrakam/graphlume-darwin-arm64": "0.0.0-dev",
+    "@sutrakam/graphlume-darwin-x64": "0.0.0-dev",
+    "@sutrakam/graphlume-linux-arm64": "0.0.0-dev",
+    "@sutrakam/graphlume-linux-x64": "0.0.0-dev",
+    "@sutrakam/graphlume-win32-x64": "0.0.0-dev"
+  }
+}

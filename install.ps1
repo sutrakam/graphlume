@@ -10,10 +10,37 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 redraws a progress bar for every block it reads,
+# which makes Invoke-WebRequest many times slower; and on an older .NET it
+# offers only TLS 1.0, which github.com refuses.
+$ProgressPreference = "SilentlyContinue"
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $repo = "sutrakam/graphlume"
 
+# Get-Release <url> <file>: up to four attempts, so one dropped connection does
+# not end the install. Invoke-WebRequest in Windows PowerShell 5.1 cannot
+# resume, so each attempt starts the file again; an HTTP 404 (no such tag or
+# asset) is not retried. Whatever arrives is checked against SHA256SUMS.
+function Get-Release([string]$Url, [string]$OutFile) {
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $OutFile
+            return
+        } catch {
+            $status = $null
+            if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+            if ($status -eq 404 -or $attempt -ge 4) {
+                throw "could not download ${Url}: $($_.Exception.Message)"
+            }
+            Write-Host "download of $(Split-Path -Leaf $Url) failed (attempt $attempt of 4); retrying"
+            Remove-Item -Force $OutFile -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds ($attempt + 1)
+        }
+    }
+}
+
 if ($Version -eq "latest") {
-    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest"
+    $rel = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$repo/releases/latest"
     $Version = $rel.tag_name
 }
 if (-not $Version) { throw "could not resolve the latest release tag" }
@@ -25,14 +52,23 @@ New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 
 try {
     Write-Host "downloading $archive ($Version)"
-    Invoke-WebRequest -Uri "$base/$archive" -OutFile (Join-Path $tmp $archive)
-    Invoke-WebRequest -Uri "$base/SHA256SUMS" -OutFile (Join-Path $tmp "SHA256SUMS")
+    Get-Release "$base/$archive" (Join-Path $tmp $archive)
+    Get-Release "$base/SHA256SUMS" (Join-Path $tmp "SHA256SUMS")
 
     Write-Host "verifying checksum"
     $actual = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $tmp $archive)).Hash.ToLower()
-    $line = Select-String -Path (Join-Path $tmp "SHA256SUMS") -Pattern ([regex]::Escape($archive)) | Select-Object -First 1
-    if (-not $line) { throw "$archive is absent from SHA256SUMS" }
-    $expected = ($line.Line -split '\s+')[0].ToLower()
+    # The name must match the whole second field ("<hash>  <name>", or
+    # "<hash> *<name>"): a substring match would take the hash of any other
+    # asset whose name contains this one.
+    $expected = $null
+    foreach ($line in Get-Content (Join-Path $tmp "SHA256SUMS")) {
+        $fields = $line.Trim() -split '\s+', 2
+        if ($fields.Count -eq 2 -and $fields[1].TrimStart('*') -eq $archive) {
+            $expected = $fields[0].ToLower()
+            break
+        }
+    }
+    if (-not $expected) { throw "$archive is absent from SHA256SUMS" }
     if ($actual -ne $expected) {
         throw "checksum mismatch for ${archive}: expected $expected, actual $actual"
     }
@@ -57,8 +93,9 @@ try {
     & (Join-Path $Dir "graphlume.exe") version
 
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    if ($userPath -notlike "*$Dir*") {
-        [Environment]::SetEnvironmentVariable("Path", "$userPath;$Dir", "User")
+    if (($userPath -split ';') -notcontains $Dir) {
+        $newPath = if ($userPath) { "$userPath;$Dir" } else { $Dir }
+        [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
         # ASCII only, here and everywhere in this file. Windows PowerShell 5.1 reads
         # a script with no byte-order mark as the ANSI code page, where the bytes
         # of a UTF-8 dash include 0x94, a closing smart quote, which PowerShell

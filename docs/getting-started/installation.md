@@ -32,19 +32,51 @@ To choose the directory or a specific release, run the script as a block so it c
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1))) -Dir C:\Tools\graphlume -Version v1.0.0
 ```
 
+### Retries and resuming
+
+Both scripts retry a download that fails partway, up to four attempts. `install.sh` resumes the archive from where the connection dropped (`curl -C -`); `install.ps1` starts the file again, because Windows PowerShell 5.1 cannot resume. A missing tag or asset (HTTP 404) is reported at once and not retried. With `--version latest` (the default), `install.sh` reads the latest tag from the redirect github.com answers for `/releases/latest`, so it spends none of the GitHub API's 60 unauthenticated requests an hour; the API is its fallback.
+
 ---
 
-## 2. Install via Go Toolchain
+## 2. Homebrew and npm
+
+### Homebrew (macOS & Linux)
+
+```bash
+brew install sutrakam/tap/graphlume
+```
+
+*The formula is `Formula/graphlume.rb` in [sutrakam/homebrew-tap](https://github.com/sutrakam/homebrew-tap). Each release opens a pull request there with the new version and the SHA-256 of each archive; the version is installable once that pull request is merged. The formula installs the release binary for your OS and CPU (Apple silicon or Intel, Linux ARM64 or x86-64) and its bash, zsh and fish completions. `brew upgrade graphlume` follows new releases.*
+
+### npm
+
+```bash
+npm install -g @sutrakam/graphlume
+```
+
+Or run it as an MCP server without installing it:
+
+```bash
+npx -y @sutrakam/graphlume --project /path/to/repo serve
+```
+
+*`@sutrakam/graphlume` holds a small Node launcher (Node 18 or newer) and no binary, and it runs no install script, so nothing is downloaded when it installs. npm installs the one platform package that matches your machine, listed as an optional dependency: `@sutrakam/graphlume-darwin-arm64`, `-darwin-x64`, `-linux-arm64`, `-linux-x64` or `-win32-x64`, each holding the release binary byte for byte. An install with optional dependencies turned off (`--omit=optional`) skips it, and `graphlume` then names the missing package.*
+
+> Every release builds the npm packages and installs them offline as a test; they are published to npm only when the release runs with the project's npm token. `npm view @sutrakam/graphlume versions` shows what is published.
+
+---
+
+## 3. Install via Go Toolchain
 
 If you have Go installed (Go 1.26 or newer, which is what `go.mod` requires):
 ```bash
 go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
 ```
-*Compiles the pure-Go binary with embedded Tree-sitter parsers and local SQLite, and puts it in `$(go env GOPATH)/bin`. A binary built this way reports its version as `dev`: the release version is stamped in by the release build, not by `go install`.*
+*Compiles the pure-Go binary with embedded Tree-sitter parsers and local SQLite, and puts it in `$(go env GOPATH)/bin`. Installed at a release tag (`@v1.0.1`, or `@latest`, which resolves to one), `graphlume version` reports that tag, read from the module version Go records in the binary; the commit and build time are stamped only by the release build, so they read `none` and `unknown`. A build from a checkout between tags reports `dev`.*
 
 ---
 
-## 3. Precompiled Release Binaries
+## 4. Precompiled Release Binaries
 
 Download precompiled, checksummed binaries from the [GitHub Releases page](https://github.com/satyendrakumarsingh/graphlume/releases):
 
@@ -71,7 +103,7 @@ A checksum shows the download is intact, not who built it. `SHA256SUMS` is signe
 
 ---
 
-## 4. Container Image
+## 5. Container Image
 
 ```bash
 docker pull ghcr.io/sutrakam/graphlume:latest
@@ -104,7 +136,7 @@ Inside the container the project is named `workspace`, after the mount point, un
 
 ---
 
-## 5. Windows Package Managers
+## 6. Windows Package Managers
 
 ### Scoop
 
@@ -126,7 +158,7 @@ winget install Sutrakam.GraphLume
 
 ---
 
-## 6. Claude Desktop Extension (MCP Bundle)
+## 7. Claude Desktop Extension (MCP Bundle)
 
 Bundles are attached to each release as `graphlume_<tag>_<platform>.mcpb`.
 
@@ -143,7 +175,7 @@ The bundle serves an index; it does not build one. The repository you pick must 
 
 ---
 
-## 7. Verification
+## 8. Verification
 
 Confirm installation:
 ```bash
@@ -153,7 +185,7 @@ Expected output, with your release, commit, build time and platform:
 ```text
 graphlume v1.0.0 (commit 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b, built 2026-11-12T09:30:00Z, darwin/arm64)
 ```
-A build from source or `go install` prints `graphlume dev (commit none, built unknown, darwin/arm64)`.
+A build from source prints `graphlume dev (commit none, built unknown, darwin/arm64)`; `go install ...@v1.0.1` prints `graphlume v1.0.1 (commit none, built unknown, darwin/arm64)`.
 
 ---
 

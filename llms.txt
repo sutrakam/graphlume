@@ -4,7 +4,7 @@
 
 Key facts:
 
-- Command: `graphlume`. Install with `curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh` or `go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest`.
+- Command: `graphlume`. Install with `curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh`, `brew install sutrakam/tap/graphlume`, `npm install -g @sutrakam/graphlume`, or `go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest`.
 - Positioning: the change-safety layer for AI coding agents. Six capability pillars: understand the code (callers, references, implementations, path, tour), change it safely (impact, pr-impact, plan-change, rename, compile/verify task contracts), see the whole system (HTTP routes, database tables, Kafka/RabbitMQ/SQS events, config, infrastructure, multi-repository), govern and secure (architecture rules, policy as code with SARIF, blind spots, dead code, owners, dependencies, licences, vulnerabilities, SBOM), spend fewer tokens (budgeted context, pack, minimize-diff, compact profile) and keep it current and shared (watch, git hooks, CI-built index, team server, graph export, generated architecture docs).
 - Set up a project and every detected agent: `graphlume init --all`. Index only: `graphlume init && graphlume index && graphlume resolve`.
 - Interfaces: MCP over stdio (`graphlume serve`), MCP over Streamable HTTP (`graphlume serve --http 127.0.0.1:7788`), a REST API with an OpenAPI 3.1 description (`/api/v1/openapi.json`), the CLI (every command accepts `--json`), a GitHub Action, a local web portal (`graphlume ui`) and MCP bundles for Claude Desktop.
