@@ -370,7 +370,30 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 		Items:         items,
 		Notes:         c.Caveats,
 		Handoff:       &c,
+		Provenance:    handoffProvenance(s.provenanceFor(ctx, runID)),
 	})
+}
+
+// handoffWorkingTreeCaveat replaces the generic "commits only" caveat: the
+// changed files come from the working tree itself, and only what is mapped
+// onto them comes from the index.
+const handoffWorkingTreeCaveat = "The changed files come from git diff and git status of the working tree, " +
+	"so staged, unstaged and untracked changes are included. The changed definitions, their callers and " +
+	"the tests are read from the index; the line mapping above says whether its lines match the diff."
+
+// handoffProvenance is the provenance of any answer, with the caveat that
+// says staged, unstaged and untracked changes are invisible replaced: for a
+// handoff they are the input.
+func handoffProvenance(p *Provenance) *Provenance {
+	if p == nil {
+		return nil
+	}
+	if strings.HasSuffix(p.Caveat, uncommittedCaveat) {
+		p.Caveat = strings.TrimSuffix(p.Caveat, uncommittedCaveat) + handoffWorkingTreeCaveat
+	} else {
+		p.Caveat = strings.TrimSpace(p.Caveat + " " + handoffWorkingTreeCaveat)
+	}
+	return p
 }
 
 // handoffDiff diffs the working tree and, when the diff's old side is the

@@ -398,6 +398,28 @@ func TestHandoffRefusesAnUnresolvableBase(t *testing.T) {
 	}
 }
 
+// TestHandoffProvenanceDoesNotDenyTheWorkingTree: handoff is built from the
+// working tree's diff and status, yet its footer said staged, unstaged and
+// untracked changes were invisible and not reflected, contradicting the
+// changed files listed above it.
+func TestHandoffProvenanceDoesNotDenyTheWorkingTree(t *testing.T) {
+	srv := newHandoffServer(t)
+	_, resp, err := srv.buildHandoffWith(context.Background(), nil, handoffArgs{},
+		fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, editMiddle, nil))
+	if err != nil || resp == nil || resp.Provenance == nil {
+		t.Fatalf("no provenance: %v", err)
+	}
+	caveat := resp.Provenance.Caveat
+	if strings.Contains(caveat, "invisible") || strings.Contains(caveat, "NOT reflected") {
+		t.Fatalf("the handoff's provenance denies the working tree it was built from: %q", caveat)
+	}
+	for _, want := range []string{"working tree", "untracked", "index"} {
+		if !strings.Contains(caveat, want) {
+			t.Errorf("the caveat does not say %q: %q", want, caveat)
+		}
+	}
+}
+
 func TestShortSHAShortensOnlyCommitIDs(t *testing.T) {
 	for in, want := range map[string]string{
 		builtSHA:         "11111111",
