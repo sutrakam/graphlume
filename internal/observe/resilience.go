@@ -25,6 +25,12 @@ type CircuitBreaker struct {
 	windowFails      int
 	windowStart      time.Time
 	openedAt         time.Time
+	// probing is set while the one call half-open admitted is in flight;
+	// probeAt is when it was admitted. Every other caller fast-fails until
+	// that call records its outcome, or until a Cooldown passes without one
+	// (a caller that never records must not wedge the breaker half-open).
+	probing bool
+	probeAt time.Time
 
 	FailThreshold int
 	Cooldown      time.Duration
@@ -51,17 +57,32 @@ func (cb *CircuitBreaker) now() time.Time {
 }
 
 // Allow reports whether a request may proceed.
+//
+// Half-open admits exactly one probe: the first caller after the cooldown
+// gets true and every other caller gets false until that probe calls
+// RecordSuccess or RecordFailure. Admitting every caller would send the whole
+// backlog at a sink that has only just stopped failing.
 func (cb *CircuitBreaker) Allow() bool {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
-	if cb.state == StateOpen {
-		if cb.now().Sub(cb.openedAt) >= cb.Cooldown {
-			cb.state = StateHalfOpen
-			return true
+	now := cb.now()
+	switch cb.state {
+	case StateOpen:
+		if now.Sub(cb.openedAt) < cb.Cooldown {
+			return false
 		}
-		return false
+		cb.state = StateHalfOpen
+		cb.probing, cb.probeAt = true, now
+		return true
+	case StateHalfOpen:
+		if cb.probing && now.Sub(cb.probeAt) < cb.Cooldown {
+			return false
+		}
+		cb.probing, cb.probeAt = true, now
+		return true
+	default:
+		return true
 	}
-	return true
 }
 
 // RecordSuccess records a successful call and closes the breaker if half-open.
@@ -69,6 +90,7 @@ func (cb *CircuitBreaker) RecordSuccess() {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
 	cb.consecutiveFails = 0
+	cb.probing = false
 	cb.recordWindowLocked(false)
 	if cb.state == StateHalfOpen {
 		cb.state = StateClosed
@@ -80,6 +102,7 @@ func (cb *CircuitBreaker) RecordFailure() {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
 	cb.consecutiveFails++
+	cb.probing = false
 	cb.recordWindowLocked(true)
 
 	thresh := cb.FailThreshold
