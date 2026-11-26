@@ -306,7 +306,7 @@ graphlume serve create-token --name dev-bot  --profile full --role editor --toke
 
 # 2. Serve the index with that file.
 graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl \
-      --allowed-host code-index.example.internal --audit-log audit.jsonl
+      --allowed-host code-index.example.internal --audit-log .graphlume/audit.jsonl
 ```
 
 ```console

@@ -3580,7 +3580,7 @@ once, and stores only its SHA-256 hash.
 
 ```bash
 graphlume serve create-token --name ci --profile minimal --tokens-file team-tokens.jsonl
-graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl --audit-log audit.jsonl
+graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl --audit-log .graphlume/audit.jsonl
 ```
 
 ```
