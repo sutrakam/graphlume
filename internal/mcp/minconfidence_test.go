@@ -49,21 +49,21 @@ var minConfidenceSurface = map[string]bool{
 	//     already reported as the run-time-assembled statement count, which is
 	//     a different axis from binding confidence.
 	//   config — a declaration site and a reader count; no tier.
-	"overview":    false,
-	"coverage":    false,
-	"search":      false,
-	"endpoints":   false,
-	"tables":      false,
-	"config":      false,
-	"outline":     false,
-	"diff":        false,
-	"blindspots":  false,
-	"prompt":      false,
-	"handoff":     false,
-	"taint_check": false,
-	"skeleton":    false,
-	"precheck":    false,
-	"scope":       false,
+	"overview":   false,
+	"coverage":   false,
+	"search":     false,
+	"endpoints":  false,
+	"tables":     false,
+	"config":     false,
+	"outline":    false,
+	"diff":       false,
+	"blindspots": false,
+	"prompt":     false,
+	"handoff":    false,
+	"taint":      false,
+	"skeleton":   false,
+	"precheck":   false,
+	"scope":      false,
 }
 
 // minimalArgsFor is the smallest valid argument set for each tool, so a call
@@ -87,17 +87,17 @@ var minimalArgsFor = map[string]map[string]any{
 	"context":    {"task": "change the login flow"},
 	// Fully qualified: two definitions share the bare name in this
 	// fixture, and the capability tools refuse to guess between them.
-	"impact":      {"symbol": "auth.Login"},
-	"tests":       {"symbol": "auth.Login"},
-	"plan":        {"symbol": "auth.Login"},
-	"explore":     {"name": "Login", "path": "auth/Login.java"},
-	"blindspots":  {},
-	"prompt":      {"task": "fix auth"},
-	"handoff":     {},
-	"taint_check": {},
-	"skeleton":    {"path": "pkg/model/symbol.go"},
-	"precheck":    {"file_path": "foo.go", "proposed_content": "package foo"},
-	"scope":       {"task": "fix auth"},
+	"impact":     {"symbol": "auth.Login"},
+	"tests":      {"symbol": "auth.Login"},
+	"plan":       {"symbol": "auth.Login"},
+	"explore":    {"name": "Login", "path": "auth/Login.java"},
+	"blindspots": {},
+	"prompt":     {"task": "fix auth"},
+	"handoff":    {},
+	"taint":      {},
+	"skeleton":   {"path": "pkg/model/symbol.go"},
+	"precheck":   {"file_path": "foo.go", "proposed_content": "package foo"},
+	"scope":      {"task": "fix auth"},
 }
 
 func argsFor(t *testing.T, name string, extra map[string]any) map[string]any {

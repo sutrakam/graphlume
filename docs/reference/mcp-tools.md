@@ -31,7 +31,7 @@ mcp:
 | `compact` | 1: `graphlume` (front-door interface saving ~25 KB of prompt context; actions: context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots` |
-| `full` | 49: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint_check`, `skeleton`, `precheck`, `scope`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 48 without an estate |
+| `full` | 49: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 48 without an estate |
 
 The counts are what `graphlume tool list --profile <name>` prints with an estate configured. `estate` is listed only when the server has an estate: `graphlume serve --estate <file>`, `estate:` in user config, or `estate:` in `.graphlume.yml` (see [`estate`](#estate)).
 
@@ -83,7 +83,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
 | `prompt` | full | `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
 | `handoff` | full | `base`, `budget`, `goal` | Generate a deterministic, token-budgeted session handoff capsule from git diff and the index. |
-| `taint_check` | full | `max_call_depth`, `max_visited_states` | Run bounded inter-procedural security taint analysis over the symbol call graph. |
+| `taint` | full | `max_call_depth`, `max_states_per_source` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
 | `skeleton` | full | `path` (required) | Adaptive signature-only body pruning to achieve 70-90% token reduction. |
 | `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
 | `scope` | full | `task` (required) | Pre-coding scoping brief combining entity extraction, risk tier, conventions, and tests. |
@@ -773,14 +773,38 @@ Generate a deterministic session handoff capsule from git diff and the index.
 | `budget` | integer | no | Maximum token budget for handoff capsule |
 | `goal` | string | no | Short description of the session goal |
 
-### `taint_check`
+### `taint`
 
-Run bounded inter-procedural security taint analysis over the symbol call graph.
+Find call paths from an entry point to a dangerous call with no sanitizer on
+the way.
+
+- **Entry points** are the handlers a route in the index is bound to, and
+  `ServeHTTP` methods. With none, nothing is walked and the notes say so: that
+  is unresolved, not clean.
+- **Sinks** are matched by qualified name, never by a substring: command
+  execution (`exec.Command`, `os.StartProcess`, `subprocess.run`, `os.system`,
+  `child_process.exec`, and their siblings) and SQL execution on a handle
+  named as code usually names it (`db.Exec`, `tx.Query`, `cursor.execute`,
+  `session.execute`, `knex.raw`). A call site matches on its receiver and name
+  as written, so a handle named otherwise is missed.
+- **Sanitizers** are definitions whose name starts with `sanitize`,
+  `validate`, `escape`, `quote` or (for commands) `allowlist`; a path through
+  one is cut.
+- Only `CALLS` edges are followed. Each entry point has its own budget, so one
+  large handler cannot starve the others.
+
+A finding is a call path, not a proven data flow: it does not show that the
+request's input is what reaches the sink. Its confidence is the weakest edge on
+the path, `medium` at most when the sink was matched on a call's text, and
+never above `high`: no compiler checked a taint path, so nothing here is
+`exact`. Calls the index could not bind (into libraries, through interfaces,
+by reflection or `eval`), dynamic calls on walked paths, and budgets that ran
+out are listed in the notes.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `max_call_depth` | integer | no | Maximum call depth for inter-procedural taint propagation |
-| `max_visited_states` | integer | no | Maximum visited states per analysis |
+| `max_call_depth` | integer | no | Most `CALLS` hops from an entry point, 1 to 32. Default 8 |
+| `max_states_per_source` | integer | no | Each entry point's budget of definitions visited, 1 to 100000. Default 2000 |
 
 ### `skeleton`
 

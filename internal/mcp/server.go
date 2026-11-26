@@ -288,7 +288,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerTaskContext(allowed)
 	s.registerPrompt(allowed)
 	s.registerHandoff(allowed)
-	s.registerTaintCheck(allowed)
+	s.registerTaint(allowed)
 	s.registerSkeleton(allowed)
 	s.registerPrecheck(allowed)
 	s.registerTaskScope(allowed)
@@ -405,7 +405,7 @@ func fullOnlyTools() []string {
 		"stats",
 		"prompt",
 		"handoff",
-		"taint_check",
+		"taint",
 		"skeleton",
 		"precheck",
 		"scope",

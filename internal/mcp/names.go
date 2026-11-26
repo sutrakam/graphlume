@@ -58,7 +58,7 @@ var validToolNames = map[string]bool{
 	"graphlume":       true,
 	"prompt":          true,
 	"handoff":         true,
-	"taint_check":     true,
+	"taint":           true,
 	"skeleton":        true,
 	"precheck":        true,
 	"scope":           true,

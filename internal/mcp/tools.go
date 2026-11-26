@@ -576,9 +576,14 @@ func toolDescriptions() map[string]string {
 			"and the index: modified symbols aligned to built_at_sha, compiler-proven vs inferred " +
 			"impacted callers, and recommended verification tests.",
 
-		"taint_check": "Run bounded inter-procedural security taint analysis (SQL injection, command " +
-			"injection, PII logging) over the symbol call graph, reporting confidence tiers and explicit " +
-			"blindspots where depth or state caps were reached.",
+		"taint": "Find call paths from an entry point (a handler a route is bound to, or a ServeHTTP " +
+			"method) to a dangerous call (command execution such as exec.Command or subprocess.run; SQL " +
+			"execution such as db.Exec or cursor.execute) with no sanitizer on the way, following CALLS " +
+			"edges only. Sinks are matched by qualified name, never by a substring. A finding is a call " +
+			"path, not a proven data flow: treat it as a lead to inspect. Confidence is the weakest edge " +
+			"on the path, high at most and never exact. Calls the index could not bind (libraries, " +
+			"interfaces, reflection, eval) are not followed and are listed in the notes, so an empty " +
+			"result means unresolved, not clean.",
 
 		"skeleton": "Adaptive signature-only body pruning: strip implementation bodies from files to " +
 			"achieve 70-90% token reduction while preserving types, signatures, and docstrings.",

@@ -146,7 +146,7 @@ func callsForEveryTool(target, path string) map[string]map[string]any {
 		"stats":           {},
 		"prompt":          {"task": "fix " + target},
 		"handoff":         {},
-		"taint_check":     {},
+		"taint":           {},
 		"skeleton":        {"path": path},
 		"precheck":        {"file_path": path, "proposed_content": "package p\nfunc F() {}\n"},
 		"scope":           {"task": "fix " + target},
