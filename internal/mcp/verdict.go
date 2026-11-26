@@ -84,6 +84,34 @@ type Verdict struct {
 	// NextStep is one concrete thing to do. Always set, including when the
 	// answer is good — "nothing further" is itself useful.
 	NextStep string `json:"next_step"`
+
+	// Edit is what the status means for a change an agent would make on this
+	// answer, in three words it can branch on without reading the prose:
+	// "safe" (every row compiler-proven, coverage good, nothing cut),
+	// "blocked" (the patch breaks the build, or coverage is too low for the
+	// rows to stand), and "review" for everything between. Derived from
+	// Status, never computed apart from it, so the two cannot disagree.
+	Edit EditGate `json:"edit"`
+}
+
+// EditGate is Verdict.Edit.
+type EditGate string
+
+const (
+	EditSafe    EditGate = "safe"
+	EditReview  EditGate = "review"
+	EditBlocked EditGate = "blocked"
+)
+
+// EditGateFor maps a verdict status to the edit gate.
+func EditGateFor(s VerdictStatus) EditGate {
+	switch s {
+	case VerdictProven:
+		return EditSafe
+	case VerdictBreaksBuild, VerdictUnreliable:
+		return EditBlocked
+	}
+	return EditReview
 }
 
 // VerdictFor grades an answer set that has no known coverage problem and was
@@ -275,5 +303,6 @@ func (r *Response) gradeSelf() {
 		v.Signals = append(v.Signals, fmt.Sprintf("the patch adds %d compile error(s)", n))
 		v.NextStep = "The patch breaks the build. Fix the compile errors listed before applying it."
 	}
+	v.Edit = EditGateFor(v.Status)
 	r.Verdict = v
 }
