@@ -131,6 +131,11 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 }
 
 func fmtPromptNotGrounded(spec devctx.PromptSpec) string {
+	if spec.Reason == "disabled" {
+		return "Prompt returned unmodified (disabled): prompt grounding is off. " +
+			"The user turns it on with prompt_grounding.enabled: true in the user config " +
+			"or GRAPHLUME_PROMPT_GROUNDING=1."
+	}
 	return "Prompt returned unmodified (" + spec.Reason + ")."
 }
 

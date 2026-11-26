@@ -568,7 +568,9 @@ func toolDescriptions() map[string]string {
 
 		"prompt": "Opt-in automatic prompt grounding: enrich a short or ambiguous task prompt with " +
 			"exact candidate symbols, verification tests, and uncommitted diff scope from the index " +
-			"under strict timeout and token bounds. Respects user disable toggles.",
+			"under strict timeout and token bounds. Off unless the user turned it on " +
+			"(prompt_grounding.enabled in the user config, or GRAPHLUME_PROMPT_GROUNDING=1); " +
+			"when off, the task comes back unmodified with reason disabled.",
 
 		"handoff": "Generate a deterministic, token-budgeted session handoff capsule from git diff " +
 			"and the index: modified symbols aligned to built_at_sha, compiler-proven vs inferred " +

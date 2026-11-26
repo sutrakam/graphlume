@@ -377,11 +377,83 @@ type PromptGroundingUserConfig struct {
 
 // PromptGroundingConfig is the resolved prompt grounding configuration.
 type PromptGroundingConfig struct {
+	// Enabled is the default, then the user config, then the environment.
+	// It is off unless someone turned it on.
 	Enabled     bool
 	Mode        PromptGroundingMode
 	MaxTokens   int
 	TimeoutMS   int
 	IncludeDiff bool
+	// EnvOverride is GRAPHLUME_PROMPT_GROUNDING when it is set, nil when it
+	// is not. It outranks every other source, a command-line flag included:
+	// precedence is environment, then flag, then user config, then default.
+	EnvOverride *bool
+}
+
+// PromptGroundingEnv is the environment variable that turns prompt grounding
+// on or off for one shell or one hook, whatever the flags and config say.
+const PromptGroundingEnv = "GRAPHLUME_PROMPT_GROUNDING"
+
+// promptGroundingFromEnv reads PromptGroundingEnv: nil when unset or empty,
+// an error when it is set to something that is not a yes or a no, because a
+// switch silently ignored is worse than one refused.
+func promptGroundingFromEnv() (*bool, error) {
+	env := strings.TrimSpace(os.Getenv(PromptGroundingEnv))
+	if env == "" {
+		return nil, nil
+	}
+	var on bool
+	switch strings.ToLower(env) {
+	case "0", "false", "off", "no":
+		on = false
+	case "1", "true", "on", "yes":
+		on = true
+	default:
+		return nil, fmt.Errorf("%s=%q: want 1, 0, true, false, on, off, yes or no", PromptGroundingEnv, env)
+	}
+	return &on, nil
+}
+
+// applyPromptGroundingEnv makes the environment win over the user config.
+// Turning grounding on from the environment when the mode is off moves the
+// mode to auto, so "on" means on.
+func applyPromptGroundingEnv(pg *PromptGroundingConfig, on *bool) {
+	pg.EnvOverride = on
+	if on == nil {
+		return
+	}
+	pg.Enabled = *on
+	if *on && pg.Mode == PromptModeOff {
+		pg.Mode = PromptModeAuto
+	}
+	if !*on {
+		pg.Mode = PromptModeOff
+	}
+}
+
+// GroundingSource names what decided whether prompt grounding runs.
+type GroundingSource string
+
+const (
+	GroundingFromEnv    GroundingSource = "environment"
+	GroundingFromFlag   GroundingSource = "flag"
+	GroundingFromConfig GroundingSource = "config"
+)
+
+// Resolve decides whether grounding runs for one command, given its --ground
+// and --no-ground flags: the environment first, then a flag, then the user
+// config, then the default (off). It also says which source decided.
+func (pg PromptGroundingConfig) Resolve(flagOn, flagOff bool) (bool, GroundingSource) {
+	switch {
+	case pg.EnvOverride != nil:
+		return *pg.EnvOverride, GroundingFromEnv
+	case flagOn:
+		return true, GroundingFromFlag
+	case flagOff:
+		return false, GroundingFromFlag
+	default:
+		return pg.Enabled, GroundingFromConfig
+	}
 }
 
 // ConfigSnapshot holds an immutable, lock-free configuration pointer.
@@ -530,8 +602,10 @@ func Defaults() Config {
 		IndexerRunner:      "native",
 		IndexerTimeout:     10 * time.Minute,
 		IndexerMaxParallel: defaultIndexerParallel(),
+		// Prompt grounding is opt-in: off until the user config, a flag or
+		// the environment turns it on.
 		PromptGrounding: PromptGroundingConfig{
-			Enabled:     true,
+			Enabled:     false,
 			Mode:        PromptModeAuto,
 			MaxTokens:   1200,
 			TimeoutMS:   200,
@@ -560,8 +634,9 @@ const RepoConfigName = ".graphlume.yml"
 
 // Load resolves configuration for repoRoot.
 //
-// Order: defaults, then user config (trusted), then repo config (untrusted,
-// and structurally unable to set execution settings).
+// Order: defaults, then user config (trusted), then the environment
+// (GRAPHLUME_PROMPT_GROUNDING), then repo config (untrusted, and structurally
+// unable to set execution settings).
 func Load(repoRoot string) (Config, error) {
 	cfg := Defaults()
 	cfg.RepoRoot = repoRoot
@@ -583,6 +658,15 @@ func Load(repoRoot string) (Config, error) {
 			}
 		}
 	}
+
+	// The environment is read whether or not a user config file exists: a
+	// person with no config at all must still be able to switch grounding
+	// on or off for a shell or a hook.
+	envGround, err := promptGroundingFromEnv()
+	if err != nil {
+		return cfg, err
+	}
+	applyPromptGroundingEnv(&cfg.PromptGrounding, envGround)
 
 	repoConfigFile := filepath.Join(repoRoot, RepoConfigName)
 
@@ -828,18 +912,6 @@ func applyUser(cfg *Config, uc UserConfig) {
 	}
 	if uc.PromptGrounding.IncludeDiff != nil {
 		cfg.PromptGrounding.IncludeDiff = *uc.PromptGrounding.IncludeDiff
-	}
-	if env := strings.TrimSpace(os.Getenv("GRAPHLUME_PROMPT_GROUNDING")); env != "" {
-		switch strings.ToLower(env) {
-		case "0", "false", "off", "no":
-			cfg.PromptGrounding.Enabled = false
-			cfg.PromptGrounding.Mode = PromptModeOff
-		case "1", "true", "on", "yes":
-			cfg.PromptGrounding.Enabled = true
-			if cfg.PromptGrounding.Mode == PromptModeOff {
-				cfg.PromptGrounding.Mode = PromptModeAuto
-			}
-		}
 	}
 }
 

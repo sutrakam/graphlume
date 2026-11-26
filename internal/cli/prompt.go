@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 
@@ -16,6 +17,7 @@ import (
 
 func newPromptCmd(g *Global) *cobra.Command {
 	var (
+		ground    bool
 		noGround  bool
 		modeStr   string
 		maxTokens int
@@ -28,9 +30,14 @@ func newPromptCmd(g *Global) *cobra.Command {
 		Use:   "prompt <task>",
 		Short: "Opt-in prompt grounding: enrich a short prompt with exact symbols, tests, and diff scope",
 		Long: `Deterministically grounds a raw prompt against the GraphLume code index.
-Respects user opt-out via --no-ground, GRAPHLUME_PROMPT_GROUNDING=0, or user config.
 
-  graphlume prompt "fix payment callback timeout"
+Grounding is off by default. Turn it on with prompt_grounding.enabled: true in
+the user config, with --ground, or with GRAPHLUME_PROMPT_GROUNDING=1. When the
+sources disagree the environment wins, then the flag, then the user config:
+GRAPHLUME_PROMPT_GROUNDING=0 turns it off even with --ground. When grounding is
+off the prompt is printed unchanged.
+
+  graphlume prompt --ground "fix payment callback timeout"
   graphlume prompt --hook "fix payment callback timeout"
   graphlume prompt --no-ground "fix payment callback timeout"`,
 		Args: cobra.ExactArgs(1),
@@ -39,13 +46,22 @@ Respects user opt-out via --no-ground, GRAPHLUME_PROMPT_GROUNDING=0, or user con
 			raw := args[0]
 
 			cfg := g.cfg.PromptGrounding
-			enabled := cfg.Enabled
-			if noGround {
-				enabled = false
+			if ground && noGround {
+				return fmt.Errorf("%w: --ground and --no-ground contradict each other", errInvalidArgument)
 			}
+			enabled, source := cfg.Resolve(ground, noGround)
 			mode := devctx.PromptMode(cfg.Mode)
+			if enabled && source == config.GroundingFromFlag && mode == devctx.PromptModeOff {
+				// --ground outranks the config's mode: off as well as enabled.
+				mode = devctx.PromptModeAuto
+			}
 			if modeStr != "" {
 				mode = devctx.PromptMode(strings.ToLower(strings.TrimSpace(modeStr)))
+				switch mode {
+				case devctx.PromptModeOff, devctx.PromptModeAuto, devctx.PromptModeAlways:
+				default:
+					return fmt.Errorf("%w: --mode %q: want off, auto or always", errInvalidArgument, modeStr)
+				}
 			}
 			if maxTokens <= 0 {
 				maxTokens = cfg.MaxTokens
@@ -112,7 +128,8 @@ Respects user opt-out via --no-ground, GRAPHLUME_PROMPT_GROUNDING=0, or user con
 			return writePromptResult(cmd, g, spec, hookOut)
 		},
 	}
-	cmd.Flags().BoolVar(&noGround, "no-ground", false, "Disable grounding and pass the raw prompt through")
+	cmd.Flags().BoolVar(&ground, "ground", false, "Ground this prompt even if the user config leaves grounding off (GRAPHLUME_PROMPT_GROUNDING still wins)")
+	cmd.Flags().BoolVar(&noGround, "no-ground", false, "Disable grounding and pass the raw prompt through (GRAPHLUME_PROMPT_GROUNDING still wins)")
 	cmd.Flags().StringVar(&modeStr, "mode", "", "Grounding mode: off, auto, or always")
 	cmd.Flags().IntVar(&maxTokens, "max-tokens", 0, "Maximum estimated token budget (bytes/4)")
 	cmd.Flags().IntVar(&timeoutMS, "timeout-ms", 0, "Maximum grounding budget in milliseconds")

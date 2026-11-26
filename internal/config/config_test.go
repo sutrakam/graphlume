@@ -241,3 +241,43 @@ accuracy:
 		t.Fatal("SECURITY: repo config mounted the local artifact cache")
 	}
 }
+
+// Prompt grounding is opt-in: off in the defaults and off when nothing turns
+// it on. GRAPHLUME_PROMPT_GROUNDING is read with no user config file at all,
+// and a value that is neither a yes nor a no is refused.
+func TestPromptGroundingIsOffUntilTurnedOn(t *testing.T) {
+	if Defaults().PromptGrounding.Enabled {
+		t.Fatal("prompt grounding is on by default")
+	}
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir()) // no config.yml in it
+	repo := t.TempDir()
+
+	t.Setenv(PromptGroundingEnv, "")
+	cfg, err := Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PromptGrounding.Enabled || cfg.PromptGrounding.EnvOverride != nil {
+		t.Fatalf("grounding on with nothing set: %+v", cfg.PromptGrounding)
+	}
+	if on, src := cfg.PromptGrounding.Resolve(false, false); on || src != GroundingFromConfig {
+		t.Fatalf("Resolve() = %v, %s; want false, config", on, src)
+	}
+
+	t.Setenv(PromptGroundingEnv, "1")
+	cfg, err = Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.PromptGrounding.Enabled || cfg.PromptGrounding.Mode == PromptModeOff {
+		t.Fatalf("%s=1 without a user config did not turn grounding on: %+v", PromptGroundingEnv, cfg.PromptGrounding)
+	}
+	if on, src := cfg.PromptGrounding.Resolve(false, true); !on || src != GroundingFromEnv {
+		t.Fatalf("Resolve(--no-ground) = %v, %s; want the environment to win", on, src)
+	}
+
+	t.Setenv(PromptGroundingEnv, "maybe")
+	if _, err := Load(repo); err == nil || !strings.Contains(err.Error(), PromptGroundingEnv) {
+		t.Fatalf("%s=maybe: err = %v, want a refusal naming the variable", PromptGroundingEnv, err)
+	}
+}
