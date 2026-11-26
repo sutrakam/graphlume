@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -403,37 +405,29 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 		citedBytes  int64
 	)
 
-	br := bufio.NewReaderSize(r, 64<<10)
-	for {
-		line, tooLong, err := readAuditLine(br)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return AuditSummary{}, fmt.Errorf("read audit log: %w", err)
-		}
-		if tooLong {
+	readErr := decodeAuditLines(r, func(p parsedAuditLine) {
+		if p.tooLong {
 			sum.SkippedLines++
-			continue
+			return
 		}
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
+		if p.blank {
+			return
 		}
-		ev, when, ok := parseAuditLine(line)
+		ev, when, ok := p.ev, p.when, p.ok
 		if !ok {
 			sum.SkippedLines++
-			continue
+			return
 		}
 		if len(ev.LegacyArguments) > 0 || ev.LegacyArgsCut {
 			sum.LegacyArgumentEvents++
 		}
 		if (!opts.Since.IsZero() && when.Before(opts.Since)) || (!opts.Until.IsZero() && !when.Before(opts.Until)) {
 			sum.OutsideRange++
-			continue
+			return
 		}
 		if opts.Session != "" && ev.Session != opts.Session {
 			sum.FilteredSession++
-			continue
+			return
 		}
 		if ev.Session != "" && len(sessions) < maxAuditSessions {
 			sessions[ev.Session] = true
@@ -505,6 +499,9 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 			DurationMS:  ev.DurationMS,
 			ResultBytes: ev.ResultBytes,
 		})
+	})
+	if readErr != nil {
+		return AuditSummary{}, fmt.Errorf("read audit log: %w", readErr)
 	}
 
 	sum.FailureRate = rate(sum.Failures, sum.Calls)
@@ -540,6 +537,105 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 	}
 	return sum, nil
 }
+
+// parsedAuditLine is one line of the log, read and decoded.
+type parsedAuditLine struct {
+	ev      AuditEvent
+	when    time.Time
+	ok      bool
+	tooLong bool
+	blank   bool
+}
+
+// auditBatchLines is how many lines are decoded as one unit of work.
+const auditBatchLines = 512
+
+type auditBatch struct {
+	raw    [][]byte
+	parsed []parsedAuditLine
+	done   chan struct{}
+}
+
+// decodeAuditLines reads the log and hands every line to consume, decoded and
+// in file order. JSON decoding, most of the cost, runs on several cores: the
+// reader cuts the log into batches, workers decode them, and consume sees
+// each batch whole and in order. At most a few batches are in flight, so
+// memory stays bounded however long the log is. The error is the read's,
+// nil at the end of the log.
+func decodeAuditLines(r io.Reader, consume func(parsedAuditLine)) error {
+	workers := min(max(runtime.GOMAXPROCS(0)-1, 1), 8)
+	work := make(chan *auditBatch, workers)
+	ordered := make(chan *auditBatch, 2*workers)
+	var readErr error
+	go func() {
+		defer close(work)
+		defer close(ordered)
+		br := bufio.NewReaderSize(r, 256<<10)
+		for {
+			b := &auditBatch{done: make(chan struct{})}
+			for len(b.raw) < auditBatchLines {
+				line, tooLong, err := readAuditLine(br)
+				if err != nil {
+					if !errors.Is(err, io.EOF) {
+						readErr = err
+					}
+					break
+				}
+				if tooLong {
+					line = nil
+				}
+				b.raw = append(b.raw, line)
+				if tooLong {
+					b.raw[len(b.raw)-1] = tooLongMarker
+				}
+			}
+			n := len(b.raw) // read before the batch is handed over
+			if n == 0 {
+				return
+			}
+			ordered <- b
+			work <- b
+			if n < auditBatchLines {
+				return
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for b := range work {
+				b.parsed = make([]parsedAuditLine, len(b.raw))
+				for i, line := range b.raw {
+					switch {
+					case len(line) > 0 && &line[0] == &tooLongMarker[0]:
+						b.parsed[i].tooLong = true
+					case len(bytes.TrimSpace(line)) == 0:
+						b.parsed[i].blank = true
+					default:
+						p := &b.parsed[i]
+						p.ev, p.when, p.ok = parseAuditLine(line)
+					}
+				}
+				b.raw = nil
+				close(b.done)
+			}
+		}()
+	}
+	for b := range ordered {
+		<-b.done
+		for _, p := range b.parsed {
+			consume(p)
+		}
+	}
+	wg.Wait()
+	return readErr
+}
+
+// tooLongMarker stands in a batch for a line over maxAuditLineBytes; it is
+// recognised by identity, never by content.
+var tooLongMarker = []byte{0}
 
 // parseAuditLine decodes one line and normalises what will be used as a key.
 // ok is false for anything that is not an audit event this build understands.
