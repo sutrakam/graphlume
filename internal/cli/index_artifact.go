@@ -421,7 +421,7 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 		return nil, err
 	}
 
-	art, behind, found, sawExpired, err := findArtifact(ctx, gh, repo, want, history)
+	art, behind, found, sawExpired, err := findArtifact(ctx, gh, repo, indexArtifactPrefix, want, history)
 	if err != nil {
 		return nil, err
 	}
@@ -545,10 +545,10 @@ func resolvePullCommit(ctx context.Context, root, requested string, lookback int
 // findArtifact looks for the artifact of want, then of each earlier commit in
 // order. behind is 0 for an exact match and otherwise the 1-based position of
 // the match in history.
-func findArtifact(ctx context.Context, gh *ghClient, repo, want string, history []string) (art ghArtifact, behind int, found, sawExpired bool, err error) {
+func findArtifact(ctx context.Context, gh *ghClient, repo, prefix, want string, history []string) (art ghArtifact, behind int, found, sawExpired bool, err error) {
 	candidates := append([]string{want}, history...)
 	for i, sha := range candidates {
-		a, ok, expired, e := gh.lookup(ctx, repo, sha)
+		a, ok, expired, e := gh.lookup(ctx, repo, prefix, sha)
 		if e != nil {
 			return ghArtifact{}, 0, false, sawExpired, e
 		}
@@ -626,8 +626,8 @@ func (c *capWriter) Write(p []byte) (int, error) {
 
 // lookup finds the newest unexpired artifact for sha. expired reports that
 // artifacts for sha exist but all have expired.
-func (c *ghClient) lookup(ctx context.Context, repo, sha string) (a ghArtifact, ok, expired bool, err error) {
-	name := indexArtifactPrefix + sha
+func (c *ghClient) lookup(ctx context.Context, repo, prefix, sha string) (a ghArtifact, ok, expired bool, err error) {
+	name := prefix + sha
 	stdout, stderr, err := c.run(ctx, "", "api", fmt.Sprintf("repos/%s/actions/artifacts?name=%s&per_page=100", repo, name))
 	if err != nil {
 		return ghArtifact{}, false, false, ghAPIError(repo, stderr, err)

@@ -290,7 +290,9 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 				mode += "+no-build-scripts"
 			}
 			key := cacheKey(opts.Root, s, cs.Version, mode, files)
-			if cachedIndexValid(dir, s.Project, key) {
+			adopted := !cachedIndexValid(dir, s.Project, key) &&
+				adoptPulled(opts.Root, dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed))
+			if adopted || cachedIndexValid(dir, s.Project, key) {
 				cs.Reused = true
 				if opts.OnStepDone != nil {
 					opts.OnStepDone(s, len(out.Steps)+1, len(plan.Steps), 0, true, nil)

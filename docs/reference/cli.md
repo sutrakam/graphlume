@@ -1055,6 +1055,24 @@ Paths are the usual failure. If the matched-document count is zero, pass
 `--path-prefix`. `0 upgraded from heuristic` is expected, not a failure — see
 [FAQ.md](../FAQ.md#why-does-scip-import-say-0-upgraded-from-heuristic).
 
+### `scip pull`
+
+**Answers:** can I use the compiler indexes CI built instead of running the
+indexers here? Downloads the artifact `graphlume-scip-<sha>` (the Action's
+`upload-scip` input) with your own `gh` login and imports each index's documents
+whose source file has, in this index, the content hash CI recorded. Edited files
+are left out; an index with no unchanged file reports `stale_artifact`. When all
+of a project's files match and the indexer version is the same, the next
+`resolve` uses CI's index instead of running the indexer.
+
+```bash
+graphlume scip pull [--commit SHA] [--repo OWNER/NAME] [--lookback N] [--from DIR]
+```
+
+`--from DIR` imports an artifact already downloaded and unpacked, with no
+network. The download is checked like `index pull`'s: only flat `.scip` and
+`.key` files, in pairs, within a 4 GiB cap.
+
 ---
 
 ## Asking the index questions

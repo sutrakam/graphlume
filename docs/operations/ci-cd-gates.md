@@ -51,7 +51,7 @@ The action indexes the pull request, imports compiler facts where it can,
 posts one sticky comment with the blast radius, and writes
 `graphlume-out/graphlume.sarif`. `fetch-depth: 0` is required: the gate compares
 against the base branch and reads history. Its inputs (`fail-on`, `version`,
-`accuracy`, `comment-pr`, `sarif-out`, `pr-report-out`, `upload-index`) are listed
+`accuracy`, `comment-pr`, `sarif-out`, `pr-report-out`, `upload-index`, `upload-scip`) are listed
 in the [user guide](../USER_GUIDE.md#13-gate-pull-requests-in-ci) and in
 [`action.yml`](../../action.yml).
 
@@ -98,3 +98,11 @@ and `blindspots --fail-on <severity>` gate on one check each.
 On `push` runs, set `upload-index: true`. The action uploads the verified index
 as the artifact `graphlume-index-<commit sha>`, and developers and agents fetch
 it with `graphlume index pull` instead of indexing locally.
+
+Set `upload-scip: true` as well to share the compiler indexes: the action uploads
+`.graphlume/scip` as `graphlume-scip-<commit sha>`, and `graphlume scip pull`
+imports them on a laptop for every file that is unchanged since CI built them,
+by content hash. A file edited since is left out, never described by CI's
+positions; an index none of whose files is unchanged reports `stale_artifact`.
+When a project's files all match and the indexer version is the same, the next
+`resolve` uses CI's index instead of running the indexer.

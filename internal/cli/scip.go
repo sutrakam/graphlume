@@ -29,7 +29,7 @@ because that needs a type for svc, which needs the build graph. So heuristic
 resolution tops out at 'high' confidence, and 'exact' is reserved for facts a
 typechecker established.`,
 	}
-	cmd.AddCommand(newSCIPImportCmd(g))
+	cmd.AddCommand(newSCIPImportCmd(g), newSCIPPullCmd(g))
 	return cmd
 }
 
