@@ -202,6 +202,19 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		resp.Items = items
 	}
 
+	// The files not to open in full, repository-wide by path and size and
+	// for this pack's own files by their header too. A failed read is said,
+	// never shown as an empty list.
+	focus := make([]string, 0, len(items))
+	for _, it := range items {
+		focus = append(focus, it.Path)
+	}
+	if dnr, total, derr := s.doNotRead(ctx, runID, focus); derr != nil {
+		resp.Notes = append(resp.Notes, "do_not_read is unresolved: "+derr.Error())
+	} else {
+		resp.Stable = newStableContext(dnr, total, nil)
+	}
+
 	// Exclusions are a trust feature, not noise. An agent that can see WHY a
 	// plausible-looking file was left out can judge whether the omission was
 	// right, instead of assuming the tool simply missed it.

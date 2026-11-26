@@ -5,84 +5,83 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/dx"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/mcp"
+
 	"github.com/spf13/cobra"
 )
 
 func newScopeCmd(g *Global) *cobra.Command {
-	var jsonOut bool
+	var maxFiles int
 
 	cmd := &cobra.Command{
 		Use:   "scope <task>",
-		Short: "Generate a pre-coding scoping brief for a task or issue",
-		Long: `Deterministic pre-coding scoping: combines entity extraction, risk tier,
-repo conventions, negative context ('do_not_read') guardrails, and recommended tests.`,
+		Short: "Brief a task before coding: entry files, tests to run, files not to read",
+		Long: `Reads the task the way 'graphlume context' does (the same parser and graph
+walk) and lists:
+
+  - the entry files, most relevant first;
+  - the tests to run, found by the tests capability, strongest evidence first
+    (a test reached by a proven call before one matched by its file name);
+  - the files not to open in full (generated, vendored, lock or oversized),
+    and the change hotspots among the entry files, in a stable block whose
+    prefix_sha256 is the same on every run against the same index.
+
+An empty test list is unresolved, not absent. --json prints the structured
+answer.
+
+  graphlume scope "add retry to the payment callback"
+  graphlume scope --max-files 20 --json "rename the order status enum"`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			taskText := args[0]
-
-			s, err := openQuery(ctx, g)
+			req := map[string]any{"task": args[0]}
+			if maxFiles != 0 {
+				req["max_files"] = maxFiles
+			}
+			payload, err := json.Marshal(req)
 			if err != nil {
 				return err
 			}
-			defer s.close()
-
-			files, err := s.reg.Files(ctx, s.runID)
+			srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull})
 			if err != nil {
-				return fmt.Errorf("read files: %w", err)
+				return err
 			}
-
-			candidatePaths := make([]string, len(files))
-			for i, f := range files {
-				candidatePaths[i] = f.Path
+			defer closeServer()
+			inv, err := srv.NewInvoker(ctx, "cli")
+			if err != nil {
+				return err
 			}
+			defer func() { _ = inv.Close() }()
 
-			brief := dx.ScopeTask(dx.ScopeOptions{
-				Task:           taskText,
-				CandidateFiles: candidatePaths,
-			})
-
-			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				return enc.Encode(brief)
+			res, err := inv.Call(ctx, "scope", payload)
+			if err != nil {
+				return err
 			}
-
-			w := cmd.OutOrStdout()
-			fmt.Fprintf(w, "# Scope Brief: %s\n", taskText)
-			fmt.Fprintf(w, "Risk Tier: %s\n\n", strings.ToUpper(brief.RiskTier))
-
-			fmt.Fprintf(w, "## Entry Files (%d)\n", len(brief.EntryFiles))
-			for _, ef := range brief.EntryFiles {
-				fmt.Fprintf(w, "- %s\n", ef)
-			}
-
-			if len(brief.DoNotRead) > 0 {
-				fmt.Fprintf(w, "\n## Do Not Read (%d)\n", len(brief.DoNotRead))
-				for _, dnr := range brief.DoNotRead {
-					fmt.Fprintf(w, "- %s\n", dnr)
-				}
-			}
-
-			if len(brief.Conventions) > 0 {
-				fmt.Fprintf(w, "\n## Mined Conventions (%d)\n", len(brief.Conventions))
-				for _, c := range brief.Conventions {
-					fmt.Fprintf(w, "- %s\n", c)
-				}
-			}
-
-			if len(brief.RecommendedTests) > 0 {
-				fmt.Fprintf(w, "\n## Recommended Verification Tests (%d)\n", len(brief.RecommendedTests))
-				for _, t := range brief.RecommendedTests {
-					fmt.Fprintf(w, "- %s\n", t)
-				}
-			}
-
-			return nil
+			return printToolAnswer(cmd, g, res)
 		},
 	}
-
-	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output scoping brief as JSON")
+	cmd.Flags().IntVar(&maxFiles, "max-files", 0, "Most entry files to list, 1 to 50 (default 10)")
 	return cmd
+}
+
+// printToolAnswer prints a tool's answer for a command that is one tool:
+// the structured answer under --json, else the text. A tool that reported a
+// failure (a refused argument, no index) exits 1 after printing its own
+// report, so a script cannot mistake the refusal for an answer.
+func printToolAnswer(cmd *cobra.Command, g *Global, res mcp.CallResult) error {
+	out := cmd.OutOrStdout()
+	var err error
+	if g.JSON && len(res.Structured) > 0 && !res.IsError {
+		err = emitJSON(out, res.Structured)
+	} else {
+		_, err = fmt.Fprintln(out, strings.TrimRight(res.Text, "\n"))
+	}
+	if err != nil {
+		return err
+	}
+	if res.IsError {
+		return &ExitCodeError{Code: 1, Silent: true, Err: errToolReportedFailure}
+	}
+	return nil
 }

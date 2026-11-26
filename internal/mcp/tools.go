@@ -599,8 +599,10 @@ func toolDescriptions() map[string]string {
 			"language comes back unverified (passed null, reason unverified_language), which is not a pass. " +
 			"Run the project's own compiler or tests for anything more.",
 
-		"scope": "Pre-coding scoping brief: combines entity extraction, risk tier, implicit conventions, " +
-			"negative context denylist, and recommended verification tests.",
+		"scope": "Brief a task before coding: the entry files (read from the task the way context reads it), " +
+			"the tests to run (from the tests capability, strongest evidence first), and a stable block naming " +
+			"the files not to open in full (generated, vendored, lock or oversized) and the change hotspots " +
+			"among the entry files. An empty test list is unresolved, not absent.",
 
 		"callees": "List what a symbol calls: the definitions inside this repository that its body " +
 			"invokes, each with the file and line of the call and how the binding was established " +

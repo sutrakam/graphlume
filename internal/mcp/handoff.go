@@ -105,6 +105,15 @@ type HandoffCapsule struct {
 	TruncatedCounts map[string]int `json:"truncated_counts,omitempty"`
 	BudgetTokens    int            `json:"budget_tokens"`
 	EstimatedTokens int            `json:"estimated_tokens"`
+
+	// Stable is the part of the capsule that holds across a session: the
+	// files not to open in full and the hotspots among the changed files.
+	// It is rendered first, so the capsule's text starts with a stable
+	// prefix.
+	Stable *StableContext `json:"stable_context,omitempty"`
+
+	// touched is every path the diff names, old and new.
+	touched []string
 }
 
 func (s *Server) registerHandoff(allowed map[string]bool) {
@@ -282,6 +291,19 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 	s.handoffCallersAndTests(ctx, runID, lookups, &c)
 	c.Unresolved = unresolvedSections(&c)
 
+	// The files not to open in full and the hotspots among the changed
+	// files: the part of the capsule that holds across a session, laid out
+	// first so it stays a stable prefix.
+	if dnr, total, derr := s.doNotRead(ctx, runID, c.touched); derr != nil {
+		c.Caveats = append(c.Caveats, "do_not_read is unresolved: "+derr.Error())
+	} else {
+		adv, note := s.hotspotAdvisories(ctx, runID, c.touched)
+		if note != "" && len(c.touched) > 0 {
+			c.Caveats = append(c.Caveats, note)
+		}
+		c.Stable = newStableContext(dnr, total, adv)
+	}
+
 	text := formatHandoffCapsule(&c, budget)
 	c.EstimatedTokens = (len(text) + 3) / 4
 	items := make([]Item, 0, len(c.ChangedSymbols))
@@ -356,6 +378,11 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 	}
 	files := parseUnifiedDiff(string(diffOut))
 	for _, f := range files {
+		for _, p := range []string{f.OldPath, f.NewPath} {
+			if p != "" {
+				c.touched = append(c.touched, p)
+			}
+		}
 		switch {
 		case f.deleted():
 			c.ChangedFiles = append(c.ChangedFiles, "deleted "+f.OldPath)
@@ -649,6 +676,7 @@ func formatHandoffCapsule(c *HandoffCapsule, budgetTokens int) string {
 	header := func(extra []string) string {
 		var b strings.Builder
 		b.WriteString("# Session handoff\n")
+		b.WriteString(c.Stable.render())
 		if c.Goal != "" {
 			b.WriteString("Goal: " + c.Goal + "\n")
 		}

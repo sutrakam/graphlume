@@ -1202,6 +1202,27 @@ class     MCPProfile  internal/config/config.go:90    named by the task (matches
 Every item carries a non-empty reason it earned its tokens, and `--show-excluded`
 prints the rejections with theirs.
 
+### `scope`
+
+**Answers:** where do I start on this task, which tests do I run, and what
+should I not read? It is the MCP `scope` tool printed for a person.
+
+The task is read the way `context` reads it (the same parser and graph walk).
+It lists the entry files, most relevant first; the tests to run, found by the
+tests capability and ordered strongest evidence first (a test reached by a
+proven call before one matched by its file name); and a stable block naming the
+files not to open in full (generated, vendored, lock or oversized) and the
+entry files that rank among the repository's change hotspots. The stable block
+is the same bytes, with the same `prefix_sha256`, on every run against the same
+index. An empty test list is unresolved, not absent.
+
+| Flag | Effect |
+|---|---|
+| `--max-files N` | most entry files to list, 1 to 50 (default 10) |
+
+`--json` prints the structured answer, with the stable block under
+`stable_context`.
+
 ---
 
 ## Structural surfaces

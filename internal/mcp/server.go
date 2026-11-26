@@ -182,6 +182,10 @@ type Server struct {
 	// packs remembers recent context packs; see packCache.
 	packs packCache
 
+	// stable remembers the repository-wide do_not_read files per index
+	// state; see stableCache.
+	stable stableCache
+
 	// frontEnds names the in-process sessions opened by NewInvoker, keyed by
 	// *sdk.ServerSession. Membership means two things: the audit log records
 	// the front end's name instead of "mcp", and reply() skips session dedup,

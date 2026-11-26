@@ -1,0 +1,209 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/slice"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+)
+
+// seedScope is seedChain plus a test that calls entry, a generated file, a
+// lock file and an oversized data file.
+func seedScope(ctx context.Context, reg *registry.Registry, runID int64) {
+	seedChain(ctx, reg, runID)
+	w, err := reg.NewWriter(ctx, runID)
+	if err != nil {
+		panic(err)
+	}
+	tf := model.File{Path: "svc/flow_test.go", Language: "go", ContentHash: "t1", ParseStatus: "ok", SizeBytes: 300}
+	tfid, _ := w.AddFile(ctx, &tf)
+	for _, f := range []model.File{
+		{Path: "api/billing.pb.go", Language: "go", ContentHash: "g1", ParseStatus: "ok", SizeBytes: 900},
+		{Path: "web/package-lock.json", Language: "json", ContentHash: "l1", ParseStatus: "skipped", SizeBytes: 90000},
+		{Path: "data/huge.json", Language: "json", ContentHash: "h1", ParseStatus: "skipped", SizeBytes: 400 * 1024},
+	} {
+		f := f
+		_, _ = w.AddFile(ctx, &f)
+	}
+	test := model.Symbol{FileID: tfid, Kind: model.KindFunction, Name: "TestEntry", FQN: "svc.TestEntry",
+		Range:      model.Range{Start: model.Position{Line: 3}, End: model.Position{Line: 9}},
+		Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode}
+	testID, _ := w.AddSymbol(ctx, &test)
+	_ = w.Flush(ctx)
+	_ = w.Close()
+	syms, _ := reg.Symbols(ctx, runID)
+	var entry int64
+	for _, s := range syms {
+		if s.Name == "entry" {
+			entry = s.ID
+		}
+	}
+	_, _ = reg.AddResolvedEdges(ctx, runID, []model.Edge{{SrcID: testID, DstID: entry, Kind: model.EdgeCalls,
+		Confidence: model.ConfidenceHigh, Evidence: model.Evidence{FilePath: tf.Path,
+			Range: model.Range{Start: model.Position{Line: 5}}, Source: model.SourceSourceCode, Detail: "same package"}}})
+}
+
+func structured(t *testing.T, raw any) Response {
+	t.Helper()
+	b, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r Response
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// scope reads the task as context does, asks the tests capability for the
+// tests, and carries a stable block naming the files not to read.
+func TestScopeBriefUsesContextAndTheTestsCapability(t *testing.T) {
+	hist := fixedHistory{
+		{SHA: "a", When: 1_700_000_000, Paths: []string{"svc/flow.go", "svc/store.go"}},
+		{SHA: "b", When: 1_700_100_000, Paths: []string{"svc/flow.go", "svc/store.go"}},
+		{SHA: "c", When: 1_700_200_000, Paths: []string{"svc/flow.go", "svc/store.go"}},
+	}
+	fs := newFullServer(t, seedScope, withHistory(hist))
+	res := callTool(t, fs.sess, "scope", map[string]any{"task": "change how entry calls middle"})
+	text := resultText(res)
+	if res.IsError {
+		t.Fatalf("scope failed:\n%s", text)
+	}
+	r := structured(t, res.StructuredContent)
+
+	var files, tests []Item
+	for _, it := range r.Items {
+		switch it.Kind {
+		case "file":
+			files = append(files, it)
+		case "test":
+			tests = append(tests, it)
+		}
+	}
+	if len(files) == 0 || files[0].Path != "svc/flow.go" {
+		t.Fatalf("entry files: %+v\n%s", files, text)
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f.Path, "_test.go") {
+			t.Errorf("a test file was listed as an entry file: %s", f.Path)
+		}
+	}
+	if len(tests) == 0 || tests[0].Name != "TestEntry" || tests[0].Path != "svc/flow_test.go" {
+		t.Fatalf("tests should come from the tests capability: %+v\n%s", tests, text)
+	}
+	sc := r.Stable
+	if sc == nil || sc.DoNotReadTotal != 3 {
+		t.Fatalf("stable block: %+v\n%s", sc, text)
+	}
+	for _, want := range []string{"api/billing.pb.go (ext:.pb.go)", "data/huge.json (size:>250KB)", "web/package-lock.json (lockfile:package-lock.json)"} {
+		if !strings.Contains(sc.Text, "do_not_read: "+want) {
+			t.Errorf("do_not_read is missing %s:\n%s", want, sc.Text)
+		}
+	}
+	if len(sc.Hotspots) == 0 || !strings.HasPrefix(sc.Hotspots[0], "hotspot: svc/flow.go changed in 3 of the last 3 commit(s), rank 1") ||
+		!strings.Contains(sc.Hotspots[0], "changes with store.go") {
+		t.Errorf("hotspot advisory: %v", sc.Hotspots)
+	}
+	if !strings.Contains(text, "stable_context: prefix_sha256="+sc.PrefixSHA256) {
+		t.Errorf("the text does not carry the stable block:\n%s", text)
+	}
+
+	// The same question against the same index is the same stable bytes.
+	again := structured(t, callTool(t, fs.sess, "scope", map[string]any{"task": "change how entry calls middle"}).StructuredContent)
+	if again.Stable == nil || again.Stable.Text != sc.Text || again.Stable.PrefixSHA256 != sc.PrefixSHA256 {
+		t.Fatalf("the stable block changed between two calls:\n%+v\n%+v", sc, again.Stable)
+	}
+}
+
+func TestScopeRefusesBadArguments(t *testing.T) {
+	fs := newFullServer(t, seedScope)
+	for _, args := range []map[string]any{{"task": "  "}, {"task": "x", "max_files": 51}, {"task": "x", "max_files": -1}} {
+		if res := callTool(t, fs.sess, "scope", args); !res.IsError {
+			t.Errorf("%v was accepted:\n%s", args, resultText(res))
+		}
+	}
+}
+
+// context names the files not to read, the generated file a pack item sits
+// in among them, read by its header.
+func TestContextCarriesDoNotRead(t *testing.T) {
+	fs := newFullServer(t, seedScope)
+	root := fs.srv.deps.Config.RepoRoot
+	if err := os.MkdirAll(filepath.Join(root, "svc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// flow.go is generated by its header, which only reading it shows.
+	if err := os.WriteFile(filepath.Join(root, "svc", "flow.go"), []byte("// Code generated by stringer. DO NOT EDIT.\npackage svc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := callTool(t, fs.sess, "context", map[string]any{"task": "change how entry calls middle"})
+	r := structured(t, res.StructuredContent)
+	if r.Stable == nil {
+		t.Fatalf("no stable block:\n%s", resultText(res))
+	}
+	if !strings.Contains(r.Stable.Text, "do_not_read: svc/flow.go (header:Code generated)") ||
+		!strings.Contains(r.Stable.Text, "do_not_read: api/billing.pb.go") {
+		t.Fatalf("do_not_read:\n%s", r.Stable.Text)
+	}
+	if !strings.HasPrefix(r.Stable.Text, "<tier1_repo_invariants>\n") {
+		t.Fatalf("the block is not laid out stable tier first:\n%s", r.Stable.Text)
+	}
+}
+
+// The handoff capsule starts with the stable block, before the goal and the
+// caveats, so its first bytes do not change while the session's diff does.
+func TestHandoffLeadsWithTheStableBlock(t *testing.T) {
+	srv := newHandoffServer(t)
+	c, text := runHandoff(t, srv, handoffArgs{Goal: "move the flow"}, fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, editMiddle, nil))
+	if c.Stable != nil {
+		t.Fatalf("a capsule with nothing not to read carries a stable block: %+v", c.Stable)
+	}
+	if !strings.HasPrefix(text, "# Session handoff\nGoal: move the flow\n") {
+		t.Fatalf("capsule:\n%s", text)
+	}
+
+	sc := newStableContext([]slice.FileClassification{{FilePath: "a.pb.go", Reason: "ext:.pb.go"}}, 1, nil)
+	c.Stable = sc
+	out := formatHandoffCapsule(c, 800)
+	if !strings.HasPrefix(out, "# Session handoff\nstable_context: prefix_sha256="+sc.PrefixSHA256+"\n<tier1_repo_invariants>\ndo_not_read: a.pb.go (ext:.pb.go)\n") {
+		t.Fatalf("capsule:\n%s", out)
+	}
+	if len(out) > 800*4 {
+		t.Fatalf("over budget: %d bytes", len(out))
+	}
+}
+
+// The do_not_read cache holds at most stableCacheSize index states and
+// evicts the oldest.
+func TestStableCacheEvictsTheOldest(t *testing.T) {
+	var c stableCache
+	builds := 0
+	get := func(k string) {
+		if _, err := c.get(k, func() ([]slice.FileInfo, error) { builds++; return []slice.FileInfo{{Path: k}}, nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < stableCacheSize+3; i++ {
+		get(fmt.Sprintf("run%d", i))
+	}
+	if len(c.entries) != stableCacheSize || len(c.order) != stableCacheSize {
+		t.Fatalf("cache holds %d entries (%d ordered), cap %d", len(c.entries), len(c.order), stableCacheSize)
+	}
+	before := builds
+	get(fmt.Sprintf("run%d", stableCacheSize+2)) // newest: a hit
+	if builds != before {
+		t.Fatal("the newest entry was rebuilt")
+	}
+	get("run0") // oldest: evicted, so rebuilt
+	if builds != before+1 {
+		t.Fatal("the oldest entry was not evicted")
+	}
+}

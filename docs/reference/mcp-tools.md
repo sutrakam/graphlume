@@ -86,7 +86,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `taint` | full | `max_call_depth`, `max_states_per_source` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
 | `skeleton` | full | `path` (required) | Adaptive signature-only body pruning to achieve 70-90% token reduction. |
 | `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
-| `scope` | full | `task` (required) | Pre-coding scoping brief combining entity extraction, risk tier, conventions, and tests. |
+| `scope` | full | `max_files`, `task` (required) | Brief a task before coding: entry files, tests to run, files not to read and hotspots. |
 | `estate` | full | `action` (required), `depth`, `limit`, `min_confidence`, `offset`, `path`, `symbol` | Ask across the repositories of a multi-repository estate: HTTP route links, shared tables and Go module links between members, and callers and impact of `member:symbol` across them. |
 
 ## Parameters
@@ -104,6 +104,13 @@ CALL THIS FIRST when you are about to change code, before exploring the reposito
 | `max_tokens` | integer | no | Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 8000. A larger budget carries more source and more items; a smaller one fewer. |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+
+The answer also carries a stable block (`stable_context`, and a
+`stable_context: prefix_sha256=...` line in the text): the files not to open in
+full, generated, vendored, lock or oversized, by path and size across the index
+and by header for the pack's own files. It is sorted by path, at most 20 with
+the total, laid out stable tiers first, and the same bytes with the same hash on
+every call against the same index. A failed read is a note, never an empty list.
 
 ### `overview`
 
@@ -755,6 +762,15 @@ Setup for each client: [agent integration](../agent-integration.md).
 
 Opt-in automatic prompt grounding against the index.
 
+The grounded block is laid out stable tiers first: the outline rule, policy
+guardrails and `do_not_read` lines, then the candidates and tests, then what is
+true of this turn only (the stale banner and the uncommitted files). The first
+two tiers are sorted, so for the same index the block, and the SHA-256 of its
+stable prefix (`cache_prefix_sha256`), are the same bytes whatever order the
+lookups returned, which keeps a model provider's prompt-cache prefix. A
+candidate or test in a generated, vendored, lock or oversized file is named
+under `do_not_read` instead of being offered as a target.
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `include_diff` | boolean | no | Include uncommitted git diff file names |
@@ -794,7 +810,13 @@ structured result carries the complete capsule under `handoff` (`base_ref`,
 `head_ref`, `built_at_sha`, `index_stale`, `line_mapping`, `caveats`,
 `changed_symbols`, `changed_files`, `unindexed_changes`, `exact_callers`,
 `inferred_callers`, `recommended_tests`, `unresolved`, `truncated_counts`,
-`budget_tokens`, `estimated_tokens`).
+`budget_tokens`, `estimated_tokens`, `stable_context`).
+
+The capsule's text starts with its stable block, before the goal and the
+caveats: the changed files not to open in full (generated, vendored, lock or
+oversized) and the changed files that rank among the repository's top change
+hotspots over the last 200 commits. It is laid out as `scope`'s is, so its
+first bytes do not change while the session's diff does.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -869,11 +891,28 @@ to `index.max_file_bytes`, as a read would be.
 
 ### `scope`
 
-Pre-coding scoping brief combining entity extraction, risk tier, conventions, and tests.
+Brief a task before coding. The task is read the way [`context`](#context)
+reads it (the same parser, stopwords and graph walk, through the same pack), and
+the answer lists:
+
+- **Entry files:** the pack's files in relevance order, tests and environment,
+  key or credential files left out.
+- **Tests to run:** found by the [`tests`](#tests) capability for the most
+  relevant definitions, strongest evidence first (a test reached by a proven
+  call before one matched by its file name). An empty list is unresolved, not
+  absent.
+- **A stable block** (`stable_context`): the files not to open in full
+  (generated, vendored, lock or oversized, by path and size, and by header for
+  the entry files), sorted by path, at most 20 with the total; and the entry
+  files that rank among the repository's top change hotspots over the last 200
+  commits, with the files they change with. It is laid out stable tiers first
+  and is the same bytes, with the same `prefix_sha256`, on every call against
+  the same index and history.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `task` | string | yes | Task description or issue statement |
+| `max_files` | integer | no | Most entry files to list, 1 to 50. Default 10 |
+| `task` | string | yes | The change you are about to make, in plain English |
 
 ### `estate`
 

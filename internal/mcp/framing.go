@@ -181,6 +181,12 @@ type Response struct {
 	// (an empty list either way) cannot say.
 	Precheck *verify.PrecheckResult `json:"precheck,omitempty"`
 
+	// Stable is the block of the answer that holds until the repository's
+	// files or history change (do_not_read, hotspot advisories), laid out
+	// stable tiers first with its hash. Present on context, scope and
+	// handoff when there is anything in it.
+	Stable *StableContext `json:"stable_context,omitempty"`
+
 	// Handoff is handoff's capsule, present only on that tool's response:
 	// the complete lists the text summary renders within its budget, so
 	// --json loses nothing the budget cut.
@@ -906,6 +912,7 @@ func renderCounts(counts map[string]int) string {
 // boundary, inside SYSTEM METADATA — never in SOURCE EVIDENCE.
 func (r *Response) metadataExtras() string {
 	var b strings.Builder
+	b.WriteString(r.Stable.render())
 
 	if r.Provenance != nil && r.Provenance.Caveat != "" {
 		b.WriteString("provenance: " + r.Provenance.Caveat + "\n")
