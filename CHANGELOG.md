@@ -55,6 +55,9 @@ edit gate, and the commands for seeing what GraphLume is doing (`ps`, `logs`,
 - The index summary prints one symbol count and human-readable durations; data files over the size limit get `index.exclude` advice, and an oversized binary is reported as binary.
 
 ### Fixed
+- The portal's Pipeline, Radial, Cluster and Sequence views drew a fixed sample of one demo repository (its routes, handlers and tables) whenever a query came back empty, and fixed nodes even when it did not. They now draw only the index: Pipeline and Sequence follow each route through its handler to the tables it reaches first (up to 12 calls deep, crossing services only where an HTTP call matches a declared route, and showing in amber the HTTP calls that match none); Radial centres on the selected or most-used definition; Cluster shows the largest parts with their most-used definitions and the relationships between them. Nothing to draw is said, never filled in.
+- Portal: breadcrumbs, the command palette and the number keys reach every view; the console's `refresh` reports the index's real revision and status (it failed every time); failures on the blind spots, SQL and directory panels are shown as failures, not as empty answers; no panel invents a confidence, a count, a verb, a status or a handler the index did not give.
+- Studio: the help sheet lists the six graph views and the search and scope shortcuts, and the palette reaches Help, First-run setup and Admin.
 - A long-running `serve` or `ui` answered `impact`, `path` and other traversals from the edges it loaded at start: its in-memory graph was cached per run, on the belief that a committed run never changes, but `resolve` and incremental indexing write it in place. The graph now reloads whenever a run changes.
 - `impact`'s co-changed companions ignore commits touching more than 30 files, as `hotspots` already did: one formatter commit made every file a companion of the change.
 

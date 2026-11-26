@@ -231,7 +231,7 @@ export function mapView(params, deps) {
 function drawBar() {
   const { h } = D; const ui = S.ui;
   const views = h('div', { class: 'seg mp-views', role: 'tablist', 'aria-label': 'Views' },
-    VIEWS.map((v, i) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(S.view === v.id), 'aria-pressed': String(S.view === v.id), title: `${v.q} (${i + 1})`, onclick: () => go({ v: v.id }) }, v.label)));
+    VIEWS.map((v, i) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(S.view === v.id), 'aria-pressed': String(S.view === v.id), title: `${v.q} (${(i + 1) % 10})`, onclick: () => go({ v: v.id }) }, v.label)));
   const floors = h('div', { class: 'seg', role: 'group', 'aria-label': 'Show relationships that are at least' },
     TIER_ORDER.map((t) => h('button', { type: 'button', 'aria-pressed': String(S.floor === t), title: D.TIERS[t].use,
       onclick: () => { S.floor = t; S.unfold.clear(); S.done.clear(); reload(); } }, t === 'exact' ? 'Proven only' : t === 'low' ? 'All' : `≥ ${D.TIERS[t].label}`)));
@@ -277,8 +277,8 @@ function svgH(tag, attrs = {}, ...kids) {
   return el;
 }
 
-function selectVectorSym(name, kind, path, line, why) {
-  S.sel = { type: 'sym', name, kind, path, line, why: why || 'Proven relationship' };
+function selectVectorSym(name, kind, path, line, why, id) {
+  S.sel = { type: 'sym', name, kind, path, line, id: id || '', why: why || '' };
   drawInspector();
   if (D.toast) D.toast(`Selected: ${name}`);
 }
@@ -289,384 +289,597 @@ function selectVectorTable(name) {
   if (D.toast) D.toast(`Selected table: ${name}`);
 }
 
+let vecSeq = 0;
+const VECTOR = { pipeline: renderPipeline, radial: renderRadial, cluster: renderCluster, sequence: renderSequence };
 async function renderVectorLayout() {
   const ui = S.ui;
   if (!ui || !ui.svgWrap) return;
+  const seq = ++vecSeq; const view = S.view;
   ui.canvas.style.display = 'none';
   ui.mini.style.display = 'none';
   ui.legend.style.display = 'none';
   ui.status.className = 'mp-status on busy';
-  ui.status.replaceChildren(D.h('p', { text: `Querying index for ${S.view} under ${S.at || 'repository'}…` }));
+  ui.status.replaceChildren(D.h('p', { text: `Asking the index for the ${view} of ${S.at || 'the repository'}…` }));
   ui.svgWrap.style.display = 'flex';
   ui.svgWrap.replaceChildren();
-
+  S.calls = [];
   drawCrumbs();
-
-  let svg;
-  if (S.view === 'pipeline') svg = await renderPipeline(S.at, S.depth);
-  else if (S.view === 'radial') svg = await renderRadial(S.at, S.depth);
-  else if (S.view === 'cluster') svg = await renderCluster(S.at, S.depth);
-  else if (S.view === 'sequence') svg = await renderSequence(S.at, S.depth);
-
+  let out;
+  try {
+    out = await VECTOR[view](S.at, S.depth);
+  } catch (e) {
+    out = { el: vecEmpty('The index could not answer.', String((e && e.message) || e)) };
+  }
+  if (seq !== vecSeq || S.view !== view) return; // a newer view or depth was asked for meanwhile
   ui.status.className = 'mp-status';
   ui.status.replaceChildren();
-  if (svg) ui.svgWrap.append(svg);
+  ui.svgWrap.replaceChildren(out.el);
+  drawCrumbs(out.note);
+}
+
+/* The four vector views draw only what the index holds. A request is followed
+   the way the index links it: a route EXPOSES its handler, code CALLS or
+   INSTANTIATES other code, an outbound HTTP call CONSUMES the route that
+   answers it (in another service, when the repository declares that route),
+   code PUBLISHES an event that other code CONSUMES, and code READS or WRITES a
+   table. An outbound call that matches no declared route is drawn as such,
+   never joined to a guess. When there is nothing to draw the view says so and
+   why; it never substitutes a sample. */
+
+const VEC_CAP = 8;
+const FLOW_KINDS = "('CALLS','INSTANTIATES','CONSUMES','EXPOSES','READS','WRITES','PUBLISHES')";
+const idList = (ids) => `(${[...ids].map(Number).filter(Number.isFinite).join(',') || 'NULL'})`;
+const likeCol = (col, base) => `${col} LIKE ${likePrefix(base)} ESCAPE '\\'`;
+const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+const where = (base) => base || 'the repository';
+const fileOf = (p) => String(p || '').split('/').pop();
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const isData = (n) => n.kind === 'table';
+const isRoute = (n) => n.kind === 'endpoint';
+const callLabel = (n) => (n.unbound || isData(n) || isRoute(n) || n.kind === 'event' ? n.name : `${n.name}()`);
+const KIND_WORD = { endpoint: 'ROUTE', table: 'TABLE', event: 'EVENT', class: 'CLASS', method: 'METHOD', function: 'FUNCTION', interface: 'INTERFACE' };
+const kindWord = (n) => KIND_WORD[n.kind] || String(n.kind || 'definition').toUpperCase();
+const VERB = { CALLS: 'calls', INSTANTIATES: 'creates', CONSUMES: 'HTTP call to', EXPOSES: 'is served by', READS: 'reads', WRITES: 'writes', PUBLISHES: 'publishes', DELIVERS: 'is consumed by' };
+const asNode = (r, extra) => ({ id: String(r.id), name: r.name, kind: r.kind, path: r.path || '', line: r.line || '', ...extra });
+
+/* serviceOf names the deployable a path belongs to, from the path alone:
+   - a folder named like a deployable (user-service, ingest-worker,
+     api-gateway, billing-svc) ends the name: backend/python/user-service/app/x.py
+     belongs to backend/python/user-service;
+   - a folder that holds deployables (services, apps, packages, cmd…) takes
+     the next segment: services/billing/src/x.ts -> services/billing;
+   - otherwise the folder above the first source folder (src, internal, pkg…),
+     the repository itself when that folder is at the top;
+   - otherwise the first two segments. */
+const SRC_DIRS = new Set(['internal', 'src', 'pkg', 'lib', 'app', 'api', 'server', 'routes', 'handlers', 'controllers']);
+const HOLDERS = new Set(['services', 'apps', 'packages', 'modules', 'microservices', 'cmd', 'functions', 'lambdas', 'workers']);
+const DEPLOYABLE = /[-_.](service|svc|worker|gateway|api|server|app|backend|frontend|bff|consumer|producer|scheduler|job)s?$/i;
+function serviceOf(path) {
+  const segs = String(path || '').split('/');
+  segs.pop();
+  if (!segs.length) return '(root)';
+  const named = segs.findIndex((x) => DEPLOYABLE.test(x));
+  if (named >= 0) return segs.slice(0, named + 1).join('/');
+  const holder = segs.findIndex((x, k) => HOLDERS.has(x) && k + 1 < segs.length);
+  if (holder >= 0) return segs.slice(0, holder + 2).join('/');
+  const src = segs.findIndex((x) => SRC_DIRS.has(x));
+  if (src === 0) return '(root)';
+  if (src > 0) return segs.slice(0, src).join('/');
+  return segs.slice(0, 2).join('/');
+}
+
+function edgeClass(k, c) {
+  const tone = k === 'READS' || k === 'WRITES' ? 'edge-good' : k === 'CONSUMES' || k === 'UNBOUND' ? 'edge-http' : c === 'exact' ? 'edge-accent' : '';
+  const weak = k === 'UNBOUND' || (c !== 'exact' && c !== 'high');
+  return `svg-edge ${tone}${weak ? ' edge-dashed' : ''}`;
+}
+const edgeTitle = (e, A, B) => (e.k === 'UNBOUND'
+  ? `${A ? A.name : ''} makes an HTTP call that no route declared in this repository answers`
+  : `${A ? A.name : ''} ${VERB[e.k] || e.k.toLowerCase()} ${B ? B.name : ''} · ${e.c}${e.line ? ` · line ${e.line}` : ''}`);
+
+function arrowDefs(id) {
+  return svgH('defs', null,
+    svgH('marker', { id, viewBox: '0 0 10 10', refX: '8', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' },
+      svgH('path', { d: 'M 0 1 L 8 5 L 0 9 z', fill: 'var(--line-strong)' })));
+}
+
+function pickVec(n) {
+  if (n.unbound) {
+    if (D.toast) D.toast(`${n.name} at ${n.path}:${n.line} matches no route declared in this repository: it may call another system, or build its URL at run time.`);
+    return;
+  }
+  if (isData(n)) selectVectorTable(n.name);
+  else selectVectorSym(n.name, n.kind, n.path, String(n.line || ''), n.why, n.id);
+}
+
+function nodeAttrs(n, selected, extra) {
+  return {
+    class: `svg-node${selected ? ' selected' : ''}${n.unbound ? ' unbound' : ''}${isData(n) ? ' data' : ''}`,
+    tabindex: '0', role: 'button', 'aria-label': `${kindWord(n)} ${n.name}${n.path ? ' in ' + n.path : ''}`,
+    onclick: () => pickVec(n),
+    onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pickVec(n); } },
+    ...extra,
+  };
+}
+
+function vecBox(n, x, y, w, h, selected) {
+  const tone = isData(n) ? 'var(--good)' : isRoute(n) ? 'var(--c-dir)' : n.unbound ? 'var(--caution)' : 'var(--accent)';
+  const sub = n.sub ?? (n.path ? `${fileOf(n.path)}${n.line ? ':' + n.line : ''}` : '');
+  return svgH('g', nodeAttrs(n, selected),
+    svgH('rect', { x, y, width: w, height: h, rx: 8 }),
+    svgH('text', { x: x + 10, y: y + 16, fill: tone, 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, clip(n.tag || kindWord(n), 36)),
+    svgH('text', { x: x + 10, y: y + 33, fill: 'var(--ink)', 'font-size': '11.5', 'font-weight': '700' }, clip(callLabel(n), 30)),
+    svgH('text', { x: x + 10, y: y + 47, fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, clip(sub, 38)),
+    svgH('title', null, `${n.name}${n.path ? `\n${n.path}${n.line ? ':' + n.line : ''}` : ''}`));
+}
+
+function vecEmpty(title, hint) {
+  const { h } = D;
+  return h('div', { class: 'vec-empty', role: 'note' }, h('p', { class: 'vec-empty-t', text: title }), hint ? h('p', { text: hint }) : '');
+}
+
+/* vecLayered draws columns of nodes and the index's edges between them. */
+function vecLayered(cols, edges, markerId, label) {
+  const nodeW = 210, nodeH = 54, colW = 262, gapY = 16, top = 52, left = 16;
+  const rows = Math.max(1, ...cols.map((c) => c.nodes.length));
+  const H = top + rows * (nodeH + gapY) + 8;
+  const W = left * 2 + (cols.length - 1) * colW + nodeW + 30;
+  const pos = new Map(); const heads = [];
+  cols.forEach((col, ci) => {
+    const x = left + ci * colW;
+    heads.push(svgH('text', { x: x + nodeW / 2, y: 26, 'text-anchor': 'middle', fill: col.tone || 'var(--ink-3)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, col.title));
+    if (col.more) heads.push(svgH('text', { x: x + nodeW / 2, y: 40, 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, `+${col.more} not shown`));
+    const off = ((rows - col.nodes.length) * (nodeH + gapY)) / 2;
+    col.nodes.forEach((n, i) => pos.set(n.id, { x, y: top + off + i * (nodeH + gapY), n }));
+  });
+  const lines = [];
+  for (const e of edges) {
+    const A = pos.get(e.a), B = pos.get(e.b);
+    if (!A || !B || A === B) continue;
+    const y1 = A.y + nodeH / 2, y2 = B.y + nodeH / 2;
+    let d;
+    if (A.x === B.x) {
+      const bx = A.x + nodeW + 26;
+      d = `M ${A.x + nodeW} ${y1} C ${bx} ${y1}, ${bx} ${y2}, ${A.x + nodeW} ${y2}`;
+    } else if (B.x > A.x) {
+      const x1 = A.x + nodeW, x2 = B.x, mx = (x1 + x2) / 2;
+      d = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+    } else {
+      const x1 = A.x, x2 = B.x + nodeW, mx = (x1 + x2) / 2;
+      d = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+    }
+    lines.push(svgH('path', { class: edgeClass(e.k, e.c), d, 'marker-end': `url(#${markerId})` }, svgH('title', null, edgeTitle(e, A.n, B.n))));
+  }
+  const boxes = [...pos.values()].map(({ x, y, n }) => vecBox(n, x, y, nodeW, nodeH, n.focus));
+  return svgH('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'vec-svg', role: 'group', 'aria-label': label },
+    arrowDefs(markerId), ...heads, ...lines, ...boxes);
+}
+
+/* walk follows the request edges out of start for up to depth hops, one query
+   per hop. An event that is published is followed to the code consuming it.
+   Tables end a walk. */
+async function walk(start, depth, why) {
+  const nodes = new Map(start.map((n) => [n.id, { ...n, hop: 0 }]));
+  const edges = []; const seen = new Set();
+  let frontier = start.map((n) => n.id); let capped = false;
+  for (let d = 1; d <= depth && frontier.length; d++) {
+    const r = await sql(`${why}, hop ${d}`, `
+      SELECT e.src_id AS a, e.dst_id AS b, e.kind AS k, e.confidence AS c, e.evidence_line AS el,
+             x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line
+        FROM edges e JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
+       WHERE e.index_run_id = ${RUN} AND e.src_id IN ${idList(frontier)} AND e.kind IN ${FLOW_KINDS} AND e.confidence IN ${confIn()}
+      UNION ALL
+      SELECT e.dst_id AS a, e.src_id AS b, 'DELIVERS' AS k, e.confidence AS c, e.evidence_line AS el,
+             x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line
+        FROM edges e JOIN symbols ev ON ev.id = e.dst_id JOIN symbols x ON x.id = e.src_id LEFT JOIN files xf ON xf.id = x.file_id
+       WHERE e.index_run_id = ${RUN} AND e.dst_id IN ${idList(frontier)} AND ev.kind = 'event' AND e.kind = 'CONSUMES' AND e.confidence IN ${confIn()}
+      ORDER BY a, el`);
+    if (r.capped) capped = true;
+    const next = [];
+    for (const x of r.rows) {
+      const key = `${x.a}|${x.b}|${x.k}`;
+      if (seen.has(key) || x.a === x.b) continue;
+      seen.add(key);
+      if (!nodes.has(x.b)) {
+        nodes.set(x.b, { id: x.b, name: x.name, kind: x.kind, path: x.path || '', line: x.line || '', hop: d });
+        if (x.kind !== 'table') next.push(x.b);
+      }
+      edges.push({ a: x.a, b: x.b, k: x.k, c: x.c, line: +x.el || 0, hop: d });
+    }
+    frontier = next;
+  }
+  return { nodes, edges, capped };
+}
+
+/* pathsToData answers "how does this reach the database": of everything the
+   start definitions reach within maxHops (calls, constructors, HTTP calls to a
+   declared route, the handler a route is served by), it keeps the nearest
+   eight tables and only the definitions on a shortest route to one of them.
+   One query, so the graph tool's time limit bounds it. */
+const PATH_KINDS = "('CALLS','INSTANTIATES','CONSUMES','EXPOSES','PUBLISHES')";
+async function pathsToData(startIds, maxHops, why) {
+  const C = confIn();
+  const r = await sql(why, `
+    WITH RECURSIVE w(id, d) AS (
+      SELECT id, 0 FROM symbols WHERE id IN ${idList(startIds)}
+      UNION SELECT e.dst_id, w.d + 1 FROM edges e JOIN w ON e.src_id = w.id JOIN symbols x ON x.id = e.dst_id
+       WHERE e.index_run_id = ${RUN} AND w.d < ${maxHops} AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C} AND x.kind <> 'table'),
+    m AS (SELECT id, min(d) AS d FROM w GROUP BY id),
+    hit AS (SELECT e.src_id AS a, e.dst_id AS b, e.kind AS k, e.confidence AS c, e.evidence_line AS el, m.d AS d
+              FROM edges e JOIN m ON m.id = e.src_id JOIN symbols t ON t.id = e.dst_id
+             WHERE e.index_run_id = ${RUN} AND e.kind IN ('READS','WRITES') AND e.confidence IN ${C} AND t.kind = 'table'),
+    near AS (SELECT b, min(d) AS d FROM hit GROUP BY b ORDER BY d, b LIMIT 8),
+    tail AS (SELECT hit.* FROM hit JOIN near ON near.b = hit.b AND near.d = hit.d),
+    back(id) AS (SELECT a FROM tail
+      UNION SELECT e.src_id FROM edges e JOIN back ON e.dst_id = back.id JOIN m ms ON ms.id = e.src_id JOIN m md ON md.id = back.id
+       WHERE e.index_run_id = ${RUN} AND ms.d = md.d - 1 AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C})
+    SELECT e.src_id AS a, e.dst_id AS b, e.kind AS k, e.confidence AS c, e.evidence_line AS el, md.d AS hop,
+           x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line
+      FROM edges e JOIN back bs ON bs.id = e.src_id JOIN back bd ON bd.id = e.dst_id JOIN m ms ON ms.id = e.src_id JOIN m md ON md.id = e.dst_id
+      JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
+     WHERE e.index_run_id = ${RUN} AND md.d = ms.d + 1 AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C}
+    UNION ALL
+    SELECT tail.a, tail.b, tail.k, tail.c, tail.el, tail.d + 1, x.name, x.kind, xf.path, x.start_line
+      FROM tail JOIN symbols x ON x.id = tail.b LEFT JOIN files xf ON xf.id = x.file_id
+    ORDER BY hop, a, el`);
+  const nodes = new Map(); const edges = []; const seen = new Set();
+  for (const x of r.rows) {
+    const key = `${x.a}|${x.b}|${x.k}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!nodes.has(x.b)) nodes.set(x.b, { id: x.b, name: x.name, kind: x.kind, path: x.path || '', line: x.line || '', hop: +x.hop });
+    edges.push({ a: x.a, b: x.b, k: x.k, c: x.c, line: +x.el || 0, hop: +x.hop });
+  }
+  return { nodes, edges, capped: r.capped, tables: [...nodes.values()].filter(isData).length };
+}
+const DATA_HOPS = 12;
+
+/* unbound lists the outbound HTTP calls made by ids that no route declared in
+   this repository answers. */
+async function unbound(ids) {
+  if (!ids.length) return [];
+  const r = await sql('outbound HTTP calls no declared route answers', `
+    SELECT c.src_symbol_id AS a, c.method AS method, c.path AS path, c.dynamic AS dyn, c.start_line AS line, f.path AS file
+      FROM client_calls c JOIN files f ON f.id = c.file_id
+     WHERE c.index_run_id = ${RUN} AND c.binding = 'unbound' AND c.src_symbol_id IN ${idList(ids)}
+     ORDER BY c.src_symbol_id, c.start_line`);
+  return r.rows.map((u) => ({
+    id: `u:${u.a}:${u.line}:${u.method}:${u.path}`, from: String(u.a), unbound: true, kind: 'http',
+    name: `${u.method || 'ANY'} ${u.path || '(built at run time)'}`, path: u.file, line: u.line,
+    tag: +u.dyn ? 'HTTP CALL · URL BUILT AT RUN TIME' : 'HTTP CALL · NO MATCHING ROUTE',
+  }));
+}
+
+/* routesUnder lists the routes declared under base with the handlers that
+   serve them. */
+async function routesUnder(base, limit) {
+  const r = await sql(`routes served under ${where(base)}`, `
+    SELECT ep.id AS eid, ep.name AS ename, epf.path AS epath, ep.start_line AS eline,
+           h.id AS id, h.name AS name, h.kind AS kind, hf.path AS path, h.start_line AS line, e.confidence AS c, e.evidence_line AS el
+      FROM edges e JOIN symbols ep ON ep.id = e.src_id JOIN symbols h ON h.id = e.dst_id
+      LEFT JOIN files epf ON epf.id = ep.file_id LEFT JOIN files hf ON hf.id = h.file_id
+     WHERE e.index_run_id = ${RUN} AND e.kind = 'EXPOSES' AND e.confidence IN ${confIn()}
+       ${base ? `AND (${likeCol('hf.path', base)} OR ${likeCol('epf.path', base)})` : ''}
+     ORDER BY ep.name, h.name LIMIT ${limit}`);
+  return r.rows;
 }
 
 async function renderPipeline(base, depth) {
-  const defs = svgH('defs', null,
-    svgH('marker', { id: 'gl-arrow', viewBox: '0 0 10 10', refX: '7', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' },
-      svgH('path', { d: 'M 0 1 L 8 5 L 0 9 z', fill: 'var(--line-strong)' })
-    )
-  );
-
-  let endpoints = [];
-  try {
-    const epRes = await tool('endpoints', {});
-    endpoints = (epRes.items || []).filter((i) => !base || (i.path && i.path.startsWith(base)));
-    if (!endpoints.length && epRes.items && epRes.items.length) {
-      endpoints = epRes.items;
+  const rows = await routesUnder(base, 200);
+  if (!rows.length) {
+    return { el: vecEmpty(`No HTTP route is served from ${where(base)} at this confidence.`,
+      'A pipeline starts at a route. Open a directory that declares routes, lower the confidence floor, or select a symbol and use Sequence, Flow or Radial.') };
+  }
+  const routes = new Map(), handlers = new Map(), edges = [];
+  const allRoutes = new Set(rows.map((x) => x.eid));
+  for (const x of rows) {
+    if (!routes.has(x.eid)) {
+      if (routes.size >= VEC_CAP) continue;
+      routes.set(x.eid, { id: x.eid, name: x.ename, kind: 'endpoint', path: x.epath || '', line: x.eline || '', tag: `ROUTE · ${serviceOf(x.epath || x.path)}` });
     }
-  } catch {}
+    if (!handlers.has(x.id)) handlers.set(x.id, asNode(x, { tag: `HANDLER · ${serviceOf(x.path)}` }));
+    edges.push({ a: x.eid, b: x.id, k: 'EXPOSES', c: x.c, line: +x.el || 0 });
+  }
+  const p = await pathsToData([...handlers.keys()], DATA_HOPS, 'the shortest routes from these handlers to a table');
+  const toData = p.tables > 0;
+  const w = toData ? p : await walk([...handlers.values()], depth, 'what the handlers reach');
+  for (const hd of handlers.values()) if (!w.nodes.has(hd.id)) w.nodes.set(hd.id, { ...hd, hop: 0 });
+  const calls = await unbound([...w.nodes.values()].filter((n) => !isData(n)).map((n) => n.id));
 
-  let tables = [];
-  try {
-    const tblRes = await tool('tables', {});
-    tables = (tblRes.items || []).slice(0, 4);
-  } catch {}
+  const hopCols = new Map(); const data = [];
+  for (const n of w.nodes.values()) {
+    if (n.hop === 0) continue;
+    if (isData(n)) { data.push(n); continue; }
+    if (!hopCols.has(n.hop)) hopCols.set(n.hop, []);
+    if (isRoute(n)) n.tag = `ROUTE · ${serviceOf(n.path)} (HTTP)`;
+    else n.tag = `${kindWord(n)} · ${serviceOf(n.path)}`;
+    hopCols.get(n.hop).push(n);
+  }
+  for (const u of calls) {
+    const src = w.nodes.get(u.from); const hop = (src ? src.hop : 0) + 1;
+    if (!hopCols.has(hop)) hopCols.set(hop, []);
+    hopCols.get(hop).push(u);
+    edges.push({ a: u.from, b: u.id, k: 'UNBOUND', c: 'low' });
+  }
+  const capCol = (title, list, tone) => ({ title, tone, nodes: list.slice(0, VEC_CAP), more: Math.max(0, list.length - VEC_CAP) });
+  const cols = [capCol('1. ROUTES', [...routes.values()], 'var(--c-dir)'), capCol('2. HANDLERS', [...handlers.values()], 'var(--accent)')];
+  [...hopCols.keys()].sort((a, b) => a - b).forEach((hop, i) => cols.push(capCol(`${i + 3}. ${hop === 1 ? 'WHAT THEY CALL' : `CALL ${hop}`}`, hopCols.get(hop))));
+  if (data.length) cols.push(capCol(`${cols.length + 1}. DATA`, data, 'var(--good)'));
+  edges.push(...w.edges);
 
-  const ep1 = endpoints[0] || { name: 'GET /health', path: 'backend/go/edge-gateway/internal/server/server.go', line: 276, why: 'handler: gatewayHealth' };
-  const ep2 = endpoints[1] || { name: 'POST /send/internal', path: 'backend/go/messaging-service/internal/api/routes/notifications.go', line: 137, why: 'handler: SendInternal' };
+  const hidden = allRoutes.size - routes.size;
+  const note = `${plural(allRoutes.size, 'route')} under ${where(base)}${hidden ? `, the first ${routes.size} shown` : ''}. ` +
+    (toData
+      ? `Shown: only the calls on the shortest route from each handler to the ${plural(p.tables, 'table')} it reaches first (up to ${DATA_HOPS} calls deep). `
+      : `No table is reached within ${DATA_HOPS} calls of these handlers at this confidence, so what they call is shown, ${plural(depth, 'hop')} deep. `) +
+    'Every arrow is an edge in the index (hover it for its kind and confidence); a request crosses into another service only where an HTTP call matches a route declared there.' +
+    (calls.length ? ` ${plural(calls.length, 'HTTP call')} match no declared route (amber).` : '') +
+    (w.capped ? ' Cut at 200 relationships per hop.' : '');
+  return { el: vecLayered(cols, edges, 'gl-pipe-arrow', `Request pipeline under ${where(base)}`), note };
+}
 
-  const hName1 = (ep1.why && ep1.why.match(/handler:\s*([A-Za-z0-9_]+)/)?.[1]) || 'gatewayHealth';
-  const hName2 = (ep2.why && ep2.why.match(/handler:\s*([A-Za-z0-9_]+)/)?.[1]) || 'SendInternal';
-
-  let targetSym = hName1;
-  let targetPath = ep1.path;
-  let targetLine = ep1.line || 28;
-  try {
-    const calleeRes = await tool('callees', { symbol: hName1 });
-    if (calleeRes.items && calleeRes.items.length) {
-      targetSym = calleeRes.items[0].name;
-      targetPath = calleeRes.items[0].path || ep1.path;
-      targetLine = calleeRes.items[0].line || 31;
-    }
-  } catch {}
-
-  const tbl1 = tables[0] || { name: 'tasks', why: '806 reads, 500 writes' };
-  const tbl2 = tables[1] || { name: 'devices', why: '721 reads, 374 writes' };
-
-  const d2Headers = depth >= 2 ? svgH('text', { x: '110', y: '30', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, '1. HTTP INGRESS') : null;
-  const h2 = svgH('text', { x: '355', y: '30', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, '2. CONTROLLERS');
-  const h3 = svgH('text', { x: '615', y: '30', 'text-anchor': 'middle', fill: 'var(--accent)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, '3. DOMAIN SERVICE');
-  const h4 = svgH('text', { x: '880', y: '30', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, '4. DATA & GUARDS');
-
-  // Edges
-  const d2Edges = depth >= 2 ? svgH('g', null,
-    svgH('path', { class: 'svg-edge edge-accent', d: 'M 195 130 C 225 130, 225 155, 255 155', 'marker-end': 'url(#gl-arrow)' }),
-    svgH('path', { class: 'svg-edge edge-accent', d: 'M 195 330 C 225 330, 225 305, 255 305', 'marker-end': 'url(#gl-arrow)' })
-  ) : null;
-
-  const edgeCtrl1 = svgH('path', { class: 'svg-edge edge-accent', d: 'M 455 155 C 480 155, 480 230, 505 230', 'marker-end': 'url(#gl-arrow)' });
-  const edgeCtrl2 = svgH('path', { class: 'svg-edge edge-accent', d: 'M 455 305 C 480 305, 480 230, 505 230', 'marker-end': 'url(#gl-arrow)' });
-  const edgeDb1 = svgH('path', { class: 'svg-edge edge-good', d: 'M 725 230 C 750 230, 750 145, 775 145', 'marker-end': 'url(#gl-arrow)' });
-  const edgeDb2 = svgH('path', { class: 'svg-edge edge-good', d: 'M 725 230 C 750 230, 750 275, 775 275', 'marker-end': 'url(#gl-arrow)' });
-  const d3Edge = depth >= 3 ? svgH('path', { class: 'svg-edge edge-dashed', d: 'M 725 230 C 750 230, 750 405, 775 405', 'marker-end': 'url(#gl-arrow)' }) : null;
-
-  // Nodes
-  const nodeTarget = svgH('g', { class: 'svg-node selected', onclick: () => selectVectorSym(targetSym, 'Function', targetPath, String(targetLine), 'Domain Service') },
-    svgH('rect', { x: '505', y: '195', width: '220', height: '70', rx: '10' }),
-    svgH('text', { x: '517', y: '217', fill: 'var(--accent)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'CORE SERVICE [TARGET]'),
-    svgH('text', { x: '517', y: '238', fill: 'var(--ink)', 'font-size': '13', 'font-weight': '700' }, `${targetSym}()`),
-    svgH('text', { x: '517', y: '254', fill: 'var(--accent)', 'font-size': '9', 'font-family': 'var(--mono)' }, `${lastSeg(targetPath)}:${targetLine} · Compiler Proven`)
-  );
-
-  const nodeCtrl1 = svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(hName1, 'Controller', ep1.path, String(ep1.line || 1), 'Controller Handler') },
-    svgH('rect', { x: '255', y: '125', width: '200', height: '60', rx: '8' }),
-    svgH('text', { x: '265', y: '145', fill: 'var(--accent)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'CONTROLLER'),
-    svgH('text', { x: '265', y: '163', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, `${hName1}()`),
-    svgH('text', { x: '265', y: '177', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, `${lastSeg(ep1.path)} · Exact`)
-  );
-
-  const nodeCtrl2 = svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(hName2, 'Controller', ep2.path, String(ep2.line || 1), 'Controller Handler') },
-    svgH('rect', { x: '255', y: '275', width: '200', height: '60', rx: '8' }),
-    svgH('text', { x: '265', y: '295', fill: 'var(--accent)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'CONTROLLER'),
-    svgH('text', { x: '265', y: '313', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, `${hName2}()`),
-    svgH('text', { x: '265', y: '327', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, `${lastSeg(ep2.path)} · Exact`)
-  );
-
-  const nodeDb1 = svgH('g', { class: 'svg-node', onclick: () => selectVectorTable(tbl1.name) },
-    svgH('rect', { x: '775', y: '115', width: '215', height: '60', rx: '8' }),
-    svgH('text', { x: '785', y: '135', fill: 'var(--good)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'DATABASE TABLE'),
-    svgH('text', { x: '785', y: '153', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, `table: ${tbl1.name}`),
-    svgH('text', { x: '785', y: '167', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, tbl1.why ? tbl1.why.slice(0, 28) : 'Database table access')
-  );
-
-  const nodeDb2 = svgH('g', { class: 'svg-node', onclick: () => selectVectorTable(tbl2.name) },
-    svgH('rect', { x: '775', y: '245', width: '215', height: '60', rx: '8' }),
-    svgH('text', { x: '785', y: '265', fill: 'var(--good)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'DATABASE TABLE'),
-    svgH('text', { x: '785', y: '283', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, `table: ${tbl2.name}`),
-    svgH('text', { x: '785', y: '297', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, tbl2.why ? tbl2.why.slice(0, 28) : 'Database table access')
-  );
-
-  const d2Nodes = depth >= 2 ? svgH('g', null,
-    svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(ep1.name, 'Route', ep1.path, String(ep1.line || 1), ep1.why) },
-      svgH('rect', { x: '25', y: '100', width: '170', height: '60', rx: '8' }),
-      svgH('text', { x: '35', y: '120', fill: 'var(--accent)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'ROUTE'),
-      svgH('text', { x: '35', y: '138', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, ep1.name.slice(0, 22)),
-      svgH('text', { x: '35', y: '152', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, 'Ingress Route')
-    ),
-    svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(ep2.name, 'Route', ep2.path, String(ep2.line || 1), ep2.why) },
-      svgH('rect', { x: '25', y: '300', width: '170', height: '60', rx: '8' }),
-      svgH('text', { x: '35', y: '320', fill: 'var(--accent)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'ROUTE'),
-      svgH('text', { x: '35', y: '338', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, ep2.name.slice(0, 22)),
-      svgH('text', { x: '35', y: '352', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, 'Ingress Route')
-    )
-  ) : null;
-
-  const d3Nodes = depth >= 3 ? svgH('g', { class: 'svg-node', onclick: () => selectVectorSym('writeJSON', 'Function', ep1.path, '31', 'Downstream Serialization') },
-    svgH('rect', { x: '775', y: '375', width: '215', height: '60', rx: '8', class: 'svg-edge edge-dashed' }),
-    svgH('text', { x: '785', y: '395', fill: 'var(--ink-3)', 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'CALLEE / SERIALIZER'),
-    svgH('text', { x: '785', y: '413', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, 'writeJSON()'),
-    svgH('text', { x: '785', y: '427', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, 'Response helper · SCIP Exact')
-  ) : null;
-
-  return svgH('svg', { viewBox: '0 0 1020 500', width: '100%', height: '100%' },
-    defs, d2Headers, h2, h3, h4,
-    d2Edges, edgeCtrl1, edgeCtrl2, edgeDb1, edgeDb2, d3Edge,
-    d2Nodes, nodeCtrl1, nodeCtrl2, nodeTarget, nodeDb1, nodeDb2, d3Nodes
-  );
+/* focusSymbol is the selected definition, else the most depended-on one under
+   base. */
+async function focusSymbol(base) {
+  if (S.sel && S.sel.type === 'sym' && S.sel.name) {
+    const loc = S.sel.path ? `AND sf.path = ${q(S.sel.path)}` : '';
+    const r = await sql(`the definition of ${S.sel.name}`, `
+      SELECT s.id AS id, s.name AS name, s.kind AS kind, sf.path AS path, s.start_line AS line
+        FROM symbols s LEFT JOIN files sf ON sf.id = s.file_id
+       WHERE s.index_run_id = ${RUN} AND s.name = ${q(S.sel.name)} ${loc}
+       ${S.sel.line ? `ORDER BY abs(s.start_line - ${+S.sel.line || 0})` : ''} LIMIT 1`);
+    if (r.rows.length) return asNode(r.rows[0], { why: 'the selected definition' });
+  }
+  const r = await sql(`the most depended-on definition under ${where(base)}`, `
+    SELECT s.id AS id, s.name AS name, s.kind AS kind, sf.path AS path, s.start_line AS line, count(*) AS n
+      FROM edges e JOIN symbols s ON s.id = e.dst_id JOIN files sf ON sf.id = s.file_id
+     WHERE e.index_run_id = ${RUN} AND e.kind IN ('CALLS','INSTANTIATES','CONSUMES') AND e.confidence IN ${confIn()}
+       ${base ? `AND ${likeCol('sf.path', base)}` : ''}
+     GROUP BY s.id ORDER BY n DESC LIMIT 1`);
+  return r.rows.length ? asNode(r.rows[0], { why: `the most depended-on definition under ${where(base)}, ${plural(+r.rows[0].n, 'incoming edge')}` }) : null;
 }
 
 async function renderRadial(base, depth) {
-  const defs = svgH('defs', null,
-    svgH('marker', { id: 'gl-radial-arrow', viewBox: '0 0 10 10', refX: '7', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' },
-      svgH('path', { d: 'M 0 1 L 8 5 L 0 9 z', fill: 'var(--line-strong)' })
-    )
-  );
-
-  let targetName = 'gatewayHealth';
-  let targetPath = 'backend/go/edge-gateway/internal/server/health.go';
-  let targetLine = '28';
-  let callers = [], callees = [];
-
-  try {
-    if (S.sel && S.sel.type === 'sym' && S.sel.name) {
-      targetName = S.sel.name;
-      targetPath = S.sel.path || targetPath;
-      targetLine = String(S.sel.line || 28);
-    } else if (base) {
-      const q = await sql('target symbol', `SELECT s.name, sf.path, s.start_line FROM symbols s JOIN files sf ON sf.id = s.file_id WHERE sf.path LIKE '${base}%' LIMIT 1`);
-      if (q.rows && q.rows.length) {
-        targetName = q.rows[0].name;
-        targetPath = q.rows[0].path;
-        targetLine = String(q.rows[0].start_line);
-      }
+  const focus = await focusSymbol(base);
+  if (!focus) {
+    return { el: vecEmpty(`Nothing under ${where(base)} is called by anything at this confidence.`,
+      'Select a definition (on the Map, or with search) to centre the view on it, or lower the confidence floor.') };
+  }
+  focus.focus = true;
+  const caps = [12, 18, 24];
+  const nodes = new Map([[focus.id, { ...focus, ring: 0, side: 0, angle: 0 }]]);
+  const edges = []; let frontier = [focus.id]; let capped = false;
+  for (let d = 1; d <= depth && frontier.length; d++) {
+    const r = await sql(`ring ${d} around ${focus.name}`, `
+      SELECT 'out' AS dir, e.src_id AS a, x.id AS id, x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line, e.kind AS k, e.confidence AS c, e.evidence_line AS el
+        FROM edges e JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
+       WHERE e.index_run_id = ${RUN} AND e.src_id IN ${idList(frontier)} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}
+      UNION ALL
+      SELECT 'in' AS dir, e.dst_id AS a, x.id AS id, x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line, e.kind AS k, e.confidence AS c, e.evidence_line AS el
+        FROM edges e JOIN symbols x ON x.id = e.src_id LEFT JOIN files xf ON xf.id = x.file_id
+       WHERE e.index_run_id = ${RUN} AND e.dst_id IN ${idList(frontier)} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}`);
+    if (r.capped) capped = true;
+    const next = []; let placed = 0;
+    for (const x of r.rows) {
+      const parent = nodes.get(x.a);
+      if (!parent || x.id === x.a) continue;
+      const side = x.dir === 'in' ? -1 : 1;
+      if (d > 1 && parent.side !== side) continue; // callers of callers, callees of callees
+      if (!nodes.has(x.id)) {
+        if (placed >= caps[d - 1]) { capped = true; continue; }
+        nodes.set(x.id, asNode(x, { ring: d, side, parent: x.a }));
+        placed++; next.push(x.id);
+      } else if (nodes.get(x.id).ring !== d) continue;
+      edges.push(side < 0 ? { a: x.id, b: x.a, k: x.k, c: x.c, line: +x.el || 0 } : { a: x.a, b: x.id, k: x.k, c: x.c, line: +x.el || 0 });
     }
-    const exp = await tool('explore', { name: targetName });
-    const items = exp.items || [];
-    callers = items.filter((i) => i.kind === 'caller').slice(0, 2);
-    callees = items.filter((i) => i.kind === 'callee').slice(0, 2);
-  } catch {}
-
-  const c1 = callers[0] || { name: 'buildRouter', path: 'backend/go/edge-gateway/internal/server/server.go', line: 260 };
-  const c2 = callers[1] || { name: 'GET /health', path: 'backend/go/edge-gateway/internal/server/server.go', line: 276 };
-  const d1 = callees[0] || { name: 'writeJSON', path: 'backend/go/edge-gateway/internal/server/health.go', line: 31 };
-  const d2 = callees[1] || { name: 'tasks', path: 'app/db', line: 1 };
-
-  const ring1 = svgH('circle', { cx: '400', cy: '260', r: '120', stroke: 'var(--accent)', 'stroke-width': '1.5', 'stroke-dasharray': '6 6', fill: 'none' });
-  const ring2 = depth >= 2 ? svgH('circle', { cx: '400', cy: '260', r: '210', stroke: 'var(--line-strong)', 'stroke-width': '1', 'stroke-dasharray': '4 4', fill: 'none' }) : null;
-
-  const t1 = svgH('text', { x: '400', y: '135', 'text-anchor': 'middle', fill: 'var(--accent)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'RING 1: DIRECT CALLERS & WRITERS');
-  const t2 = depth >= 2 ? svgH('text', { x: '400', y: '45', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'RING 2: TRANSITIVE DOWNSTREAM & QUEUES') : null;
-
-  const ray1 = svgH('line', { x1: '400', y1: '260', x2: '310', y2: '190', stroke: 'var(--accent)', 'stroke-width': '2' });
-  const ray2 = svgH('line', { x1: '400', y1: '260', x2: '490', y2: '190', stroke: 'var(--accent)', 'stroke-width': '2' });
-  const ray3 = svgH('line', { x1: '400', y1: '260', x2: '330', y2: '330', stroke: 'var(--good)', 'stroke-width': '2' });
-  const ray4 = svgH('line', { x1: '400', y1: '260', x2: '470', y2: '330', stroke: 'var(--good)', 'stroke-width': '2' });
-
-  const d2Ray1 = depth >= 2 ? svgH('line', { x1: '310', y1: '190', x2: '210', y2: '120', stroke: 'var(--line-strong)', 'stroke-width': '1.5', 'stroke-dasharray': '4 4' }) : null;
-  const d2Ray2 = depth >= 2 ? svgH('line', { x1: '490', y1: '190', x2: '590', y2: '120', stroke: 'var(--line-strong)', 'stroke-width': '1.5', 'stroke-dasharray': '4 4' }) : null;
-
-  const centerNode = svgH('g', { class: 'svg-node selected', onclick: () => selectVectorSym(targetName, 'Function', targetPath, targetLine, 'Focus Target') },
-    svgH('circle', { cx: '400', cy: '260', r: '46' }),
-    svgH('text', { x: '400', y: '256', 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, targetName.slice(0, 14)),
-    svgH('text', { x: '400', y: '272', 'text-anchor': 'middle', fill: 'var(--accent)', 'font-size': '9', 'font-family': 'var(--mono)' }, 'Focus Target')
-  );
-
-  const nodeO1 = svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(c1.name, 'Caller', c1.path, String(c1.line || 1), 'Direct caller') },
-    svgH('circle', { cx: '310', cy: '190', r: '32' }),
-    svgH('text', { x: '310', y: '194', 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': '10', 'font-weight': '600' }, c1.name.slice(0, 12))
-  );
-  const nodeO2 = svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(d1.name, 'Callee', d1.path, String(d1.line || 1), 'Direct callee') },
-    svgH('circle', { cx: '490', cy: '190', r: '32' }),
-    svgH('text', { x: '490', y: '194', 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': '10', 'font-weight': '600' }, d1.name.slice(0, 12))
-  );
-  const nodeO3 = svgH('g', { class: 'svg-node', onclick: () => selectVectorTable('tasks') },
-    svgH('circle', { cx: '330', cy: '330', r: '32' }),
-    svgH('text', { x: '330', y: '334', 'text-anchor': 'middle', fill: 'var(--good)', 'font-size': '10', 'font-weight': '700' }, 'tasks')
-  );
-  const nodeO4 = svgH('g', { class: 'svg-node', onclick: () => selectVectorTable('devices') },
-    svgH('circle', { cx: '470', cy: '330', r: '32' }),
-    svgH('text', { x: '470', y: '334', 'text-anchor': 'middle', fill: 'var(--good)', 'font-size': '10', 'font-weight': '700' }, 'devices')
-  );
-
-  const d2Node1 = depth >= 2 ? svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(c2.name, 'Caller', c2.path, String(c2.line || 1), 'Transitive caller') },
-    svgH('circle', { cx: '210', cy: '120', r: '26' }),
-    svgH('text', { x: '210', y: '124', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '9', 'font-weight': '600' }, c2.name.slice(0, 10))
-  ) : null;
-
-  const d2Node2 = depth >= 2 ? svgH('g', { class: 'svg-node', onclick: () => selectVectorSym('adminReset', 'Function', targetPath, '40', 'Transitive callee') },
-    svgH('circle', { cx: '590', cy: '120', r: '26' }),
-    svgH('text', { x: '590', y: '124', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '9', 'font-weight': '600' }, 'adminReset')
-  ) : null;
-
-  return svgH('svg', { viewBox: '0 0 800 500', width: '100%', height: '100%' },
-    defs, ring1, ring2, t1, t2,
-    ray1, ray2, ray3, ray4, d2Ray1, d2Ray2,
-    centerNode, nodeO1, nodeO2, nodeO3, nodeO4, d2Node1, d2Node2
-  );
+    frontier = next;
+  }
+  // Callers and readers on the left half, what it uses on the right; each
+  // ring keeps the order of its parents so the rays do not cross.
+  const R = [0, 150, 250, 340];
+  const maxRing = Math.max(...[...nodes.values()].map((n) => n.ring));
+  const half = R[maxRing] + 90; const cx = half + 60, cy = half;
+  for (let d = 1; d <= maxRing; d++) {
+    for (const side of [-1, 1]) {
+      const list = [...nodes.values()].filter((n) => n.ring === d && n.side === side)
+        .sort((a, b) => (nodes.get(a.parent).angle || 0) - (nodes.get(b.parent).angle || 0));
+      list.forEach((n, i) => {
+        const t = (i + 1) / (list.length + 1);
+        n.angle = side < 0 ? Math.PI / 2 + t * Math.PI : -Math.PI / 2 + t * Math.PI;
+        n.x = cx + R[d] * Math.cos(n.angle); n.y = cy - R[d] * Math.sin(n.angle);
+      });
+      if (side < 0) list.forEach((n) => { n.angle = Math.PI - n.angle; }); // keep left-side order top to bottom
+    }
+  }
+  const root = nodes.get(focus.id); root.x = cx; root.y = cy;
+  const rings = [];
+  for (let d = 1; d <= maxRing; d++) rings.push(svgH('circle', { cx, cy, r: R[d], fill: 'none', stroke: d === 1 ? 'var(--accent)' : 'var(--line-strong)', 'stroke-width': '1', 'stroke-dasharray': '5 5' }));
+  const rays = edges.map((e) => {
+    const A = nodes.get(e.a), B = nodes.get(e.b);
+    if (!A || !B || A.x == null || B.x == null) return null;
+    return svgH('line', { x1: A.x, y1: A.y, x2: B.x, y2: B.y, class: edgeClass(e.k, e.c), 'marker-end': 'url(#gl-radial-arrow)' }, svgH('title', null, edgeTitle(e, A, B)));
+  });
+  const dots = [...nodes.values()].filter((n) => n.x != null).map((n) => {
+    const r = n.ring === 0 ? 40 : n.ring === 1 ? 24 : 18;
+    const tone = isData(n) ? 'var(--good)' : isRoute(n) ? 'var(--c-dir)' : n.side < 0 ? 'var(--accent)' : 'var(--ink)';
+    return svgH('g', nodeAttrs(n, n.ring === 0),
+      svgH('circle', { cx: n.x, cy: n.y, r }),
+      svgH('text', { x: n.x, y: n.y + (n.ring === 0 ? 4 : r + 13), 'text-anchor': 'middle', fill: tone, 'font-size': n.ring === 0 ? '11' : '10', 'font-weight': '700' }, clip(callLabel(n), n.ring === 0 ? 14 : 20)),
+      svgH('title', null, `${kindWord(n)} ${n.name}${n.path ? `\n${n.path}:${n.line}` : ''}`));
+  });
+  const W = cx * 2, H = cy * 2;
+  const legend = [
+    svgH('text', { x: 16, y: 22, fill: 'var(--accent)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, '← WHAT USES IT'),
+    svgH('text', { x: W - 16, y: 22, 'text-anchor': 'end', fill: 'var(--ink-2)', 'font-size': '10', 'font-weight': '700', 'font-family': 'var(--mono)' }, 'WHAT IT USES →'),
+  ];
+  const ins = [...nodes.values()].filter((n) => n.ring === 1 && n.side < 0).length;
+  const outs = [...nodes.values()].filter((n) => n.ring === 1 && n.side > 0).length;
+  const note = `Centred on ${focus.name}, ${focus.why}. Ring 1: ${plural(ins, 'direct user')} on the left, ${outs} direct ${outs === 1 ? 'dependency' : 'dependencies'} on the right; outer rings go one hop further each way.` +
+    (edges.length ? '' : ' It has no edges at this confidence.') + (capped ? ' Rings are capped; the rest are not drawn.' : '');
+  return { el: svgH('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'vec-svg', role: 'group', 'aria-label': `What uses and what is used by ${focus.name}` },
+    arrowDefs('gl-radial-arrow'), ...rings, ...legend, ...rays, ...dots), note };
 }
 
 async function renderCluster(base, depth) {
-  const defs = svgH('defs', null,
-    svgH('marker', { id: 'gl-cluster-arrow', viewBox: '0 0 10 10', refX: '7', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' },
-      svgH('path', { d: 'M 0 1 L 8 5 L 0 9 z', fill: 'var(--line-strong)' })
-    )
-  );
+  const N = await sql(`the largest parts of ${where(base)}`, childrenQuery(base, 'ORDER BY files DESC, syms DESC LIMIT 6'));
+  const parts = N.rows.slice(0, 5);
+  if (!parts.length) return { el: vecEmpty(`Nothing is indexed under ${where(base)}.`, base ? 'Open a parent directory.' : 'Run graphlume index.') };
+  const per = [4, 6, 8][depth - 1] || 6;
+  const members = await Promise.all(parts.map((p) => sql(`the most used definitions in ${p.k}`, `
+    SELECT s.id AS id, s.name AS name, s.kind AS kind, sf.path AS path, s.start_line AS line, count(*) AS n
+      FROM edges e JOIN symbols s ON s.id = e.dst_id JOIN files sf ON sf.id = s.file_id
+     WHERE e.index_run_id = ${RUN} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()} AND ${isDir(p.k) ? likeCol('sf.path', p.k) : `sf.path = ${q(p.k)}`}
+     GROUP BY s.id ORDER BY n DESC LIMIT ${per}`).then((r) => r.rows)));
+  const bridges = parts.length > 1 ? (await sql(`relationships between the parts of ${where(base)}`, `
+    SELECT ${keyExpr('sf.path', base)} AS a, ${keyExpr('df.path', base)} AS b, sum(r.n) AS n
+      FROM ${rollupFrom(base, 'both')}
+     GROUP BY 1, 2 HAVING a <> b ORDER BY n DESC`)).rows : [];
 
-  let clusters = [];
-  try {
-    const r = await sql(`cluster children of ${base || 'root'}`, childrenQuery(base, 'ORDER BY files DESC, syms DESC LIMIT 4'));
-    clusters = r.rows || [];
-  } catch {}
-
-  if (!clusters.length) {
-    try {
-      const r = await sql('fallback clusters', childrenQuery('', 'ORDER BY files DESC, syms DESC LIMIT 3'));
-      clusters = r.rows || [];
-    } catch {}
+  const boxW = 230, gap = 70, top = 120, memH = 46, memGap = 10, left = 20;
+  const boxH = 50 + per * (memH + memGap);
+  const W = left * 2 + parts.length * boxW + (parts.length - 1) * gap;
+  const H = top + boxH + 110;
+  const idx = new Map(parts.map((p, i) => [p.k, i]));
+  const tones = ['var(--accent)', 'var(--c-dir)', 'var(--good)', 'var(--caution)', 'var(--ink-2)'];
+  const out = [];
+  const shown = bridges.filter((b) => idx.has(b.a) && idx.has(b.b));
+  const maxN = Math.max(1, ...shown.map((b) => +b.n));
+  for (const b of shown) {
+    const i = idx.get(b.a), j = idx.get(b.b);
+    const ax = left + i * (boxW + gap) + boxW / 2, bx = left + j * (boxW + gap) + boxW / 2;
+    const above = i < j; const yA = above ? top : top + boxH; const lift = 30 + Math.abs(i - j) * 18;
+    const yC = above ? yA - lift : yA + lift;
+    out.push(svgH('path', { class: 'svg-edge edge-accent', d: `M ${ax} ${yA} C ${ax} ${yC}, ${bx} ${yC}, ${bx} ${yA}`, 'stroke-width': String(1 + 3 * (+b.n / maxN)), 'marker-end': 'url(#gl-cluster-arrow)' },
+      svgH('title', null, `${b.a} → ${b.b}: ${b.n} relationships`)));
+    out.push(svgH('text', { x: (ax + bx) / 2, y: above ? yC + 10 : yC - 4, 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, String(b.n)));
   }
-
-  const cl1 = clusters[0] || { k: 'backend/go/edge-gateway/', files: 12, syms: 48 };
-  const cl2 = clusters[1] || { k: 'backend/go/messaging-service/', files: 25, syms: 180 };
-  const cl3 = clusters[2] || { k: 'backend/python/catalog-service/', files: 34, syms: 290 };
-
-  const name1 = lastSeg(cl1.k, base).replace(/\/$/, '') || 'edge-gateway';
-  const name2 = lastSeg(cl2.k, base).replace(/\/$/, '') || 'messaging-service';
-  const name3 = lastSeg(cl3.k, base).replace(/\/$/, '') || 'catalog-service';
-
-  const c1 = svgH('rect', { x: '50', y: '60', width: '280', height: '360', rx: '14', fill: 'none', stroke: 'var(--accent)', 'stroke-width': '1.5', 'stroke-dasharray': '4 4' });
-  const t1 = svgH('text', { x: '70', y: '90', fill: 'var(--accent)', 'font-size': '11', 'font-weight': '700', 'font-family': 'var(--mono)', class: 'svg-cluster-title', onclick: () => go({ v: 'map', at: cl1.k }) }, `CLUSTER: ${name1.toUpperCase()} (${cl1.files} files)`);
-
-  const c2 = svgH('rect', { x: '370', y: '60', width: '280', height: '360', rx: '14', fill: 'none', stroke: 'var(--c-dir)', 'stroke-width': '1.5', 'stroke-dasharray': '4 4' });
-  const t2 = svgH('text', { x: '390', y: '90', fill: 'var(--c-dir)', 'font-size': '11', 'font-weight': '700', 'font-family': 'var(--mono)', class: 'svg-cluster-title', onclick: () => go({ v: 'map', at: cl2.k }) }, `CLUSTER: ${name2.toUpperCase()} (${cl2.files} files)`);
-
-  const c3 = svgH('rect', { x: '690', y: '60', width: '260', height: '360', rx: '14', fill: 'none', stroke: 'var(--good)', 'stroke-width': '1.5', 'stroke-dasharray': '4 4' });
-  const t3 = svgH('text', { x: '710', y: '90', fill: 'var(--good)', 'font-size': '11', 'font-weight': '700', 'font-family': 'var(--mono)', class: 'svg-cluster-title', onclick: () => go({ v: 'map', at: cl3.k }) }, `CLUSTER: ${name3.toUpperCase()} (${cl3.files} files)`);
-
-  const bridge1 = svgH('path', { class: 'svg-edge edge-accent', d: 'M 330 210 L 370 210', 'marker-end': 'url(#gl-cluster-arrow)' });
-  const bridge2 = svgH('path', { class: 'svg-edge edge-good', d: 'M 650 230 L 690 230', 'marker-end': 'url(#gl-cluster-arrow)' });
-
-  let syms1 = [], syms2 = [];
-  try {
-    const s1 = await sql('s1', `SELECT s.name, sf.path, s.start_line, s.kind FROM symbols s JOIN files sf ON sf.id = s.file_id WHERE sf.path LIKE '${cl1.k}%' LIMIT 2`);
-    syms1 = s1.rows || [];
-    const s2 = await sql('s2', `SELECT s.name, sf.path, s.start_line, s.kind FROM symbols s JOIN files sf ON sf.id = s.file_id WHERE sf.path LIKE '${cl2.k}%' LIMIT 2`);
-    syms2 = s2.rows || [];
-  } catch {}
-
-  const sNode1 = syms1[0] || { name: 'gatewayHealth', path: 'backend/go/edge-gateway/internal/server/health.go', start_line: 28, kind: 'Function' };
-  const sNode2 = syms1[1] || { name: 'buildRouter', path: 'backend/go/edge-gateway/internal/server/server.go', start_line: 260, kind: 'Function' };
-  const sNode3 = syms2[0] || { name: 'SendInternal', path: 'backend/go/messaging-service/internal/api/routes/notifications.go', start_line: 137, kind: 'Function' };
-
-  const node1 = svgH('g', { class: 'svg-node selected', onclick: () => selectVectorSym(sNode1.name, sNode1.kind || 'Function', sNode1.path, String(sNode1.start_line), 'Cluster member') },
-    svgH('rect', { x: '80', y: '130', width: '220', height: '60', rx: '8' }),
-    svgH('text', { x: '95', y: '164', fill: 'var(--ink)', 'font-size': '12', 'font-weight': '700' }, `${sNode1.name}()`)
-  );
-  const node2 = svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(sNode2.name, sNode2.kind || 'Function', sNode2.path, String(sNode2.start_line), 'Cluster member') },
-    svgH('rect', { x: '80', y: '230', width: '220', height: '60', rx: '8' }),
-    svgH('text', { x: '95', y: '264', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '600' }, `${sNode2.name}()`)
-  );
-  const node3 = svgH('g', { class: 'svg-node', onclick: () => selectVectorSym(sNode3.name, sNode3.kind || 'Function', sNode3.path, String(sNode3.start_line), 'Cluster member') },
-    svgH('rect', { x: '400', y: '130', width: '220', height: '60', rx: '8' }),
-    svgH('text', { x: '415', y: '164', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '600' }, `${sNode3.name}()`)
-  );
-  const node4 = svgH('g', { class: 'svg-node', onclick: () => selectVectorTable('tasks') },
-    svgH('rect', { x: '710', y: '130', width: '220', height: '60', rx: '8' }),
-    svgH('text', { x: '725', y: '164', fill: 'var(--good)', 'font-size': '11', 'font-weight': '700' }, 'table: tasks')
-  );
-
-  return svgH('svg', { viewBox: '0 0 1000 480', width: '100%', height: '100%' },
-    defs, c1, t1, c2, t2, c3, t3, bridge1, bridge2, node1, node2, node3, node4
-  );
+  parts.forEach((p, i) => {
+    const x = left + i * (boxW + gap); const tone = tones[i % tones.length];
+    const name = lastSeg(p.k, base).replace(/\/$/, '') || p.k;
+    out.push(svgH('rect', { x, y: top, width: boxW, height: boxH, rx: 14, fill: 'none', stroke: tone, 'stroke-width': '1.5', 'stroke-dasharray': '4 4' }));
+    out.push(svgH('text', { x: x + 14, y: top + 24, fill: tone, 'font-size': '11', 'font-weight': '700', 'font-family': 'var(--mono)', class: 'svg-cluster-title', tabindex: '0', role: 'link', onclick: () => go({ v: 'cluster', at: p.k }), onkeydown: (ev) => { if (ev.key === 'Enter') go({ v: 'cluster', at: p.k }); } },
+      clip(name.toUpperCase(), 26), svgH('title', null, `Open ${p.k}`)));
+    out.push(svgH('text', { x: x + 14, y: top + 40, fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, `${p.files} files · ${p.syms} definitions`));
+    const list = members[i];
+    if (!list.length) out.push(svgH('text', { x: x + 14, y: top + 70, fill: 'var(--ink-3)', 'font-size': '10' }, 'Nothing here is used at this confidence.'));
+    list.forEach((m, k) => out.push(vecBox(asNode(m, { sub: `${m.n} uses · ${fileOf(m.path)}` }), x + 10, top + 50 + k * (memH + memGap), boxW - 20, memH, false)));
+  });
+  const hidden = N.rows.length - parts.length;
+  const note = `The ${plural(parts.length, 'largest part')} of ${where(base)}${hidden > 0 ? ` (${hidden} smaller not drawn)` : ''}, each with its most used definitions. ` +
+    `Arrows count the index's relationships from one part to another at this confidence${shown.length ? '' : '; there are none between these parts'}. Click a part's name to open it.`;
+  return { el: svgH('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'vec-svg', role: 'group', 'aria-label': `Parts of ${where(base)} and the relationships between them` },
+    arrowDefs('gl-cluster-arrow'), ...out), note };
 }
 
 async function renderSequence(base, depth) {
-  const defs = svgH('defs', null,
-    svgH('marker', { id: 'gl-seq-arrow', viewBox: '0 0 10 10', refX: '7', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' },
-      svgH('path', { d: 'M 0 1 L 8 5 L 0 9 z', fill: 'var(--line-strong)' })
-    )
-  );
-
-  let epName = 'GET /health';
-  let handlerName = 'gatewayHealth';
-  let handlerPath = 'backend/go/edge-gateway/internal/server/health.go';
-  let serviceName = base ? lastSeg(base).replace(/\/$/, '') : 'edge-gateway';
-
-  try {
-    const epRes = await tool('endpoints', {});
-    const matching = (epRes.items || []).filter((i) => !base || (i.path && i.path.startsWith(base)));
-    if (matching.length) {
-      epName = matching[0].name;
-      const hMatch = matching[0].why && matching[0].why.match(/handler:\s*([A-Za-z0-9_]+)/);
-      if (hMatch) handlerName = hMatch[1];
-      handlerPath = matching[0].path;
+  // The entry: the selected definition (and the route serving it, if any),
+  // else the first route under base.
+  let route = null, entry = null;
+  if (S.sel && S.sel.type === 'sym' && S.sel.name) {
+    const f = await focusSymbol(base);
+    if (f && f.why === 'the selected definition') {
+      if (isRoute(f)) route = f;
+      else entry = f;
     }
-  } catch {}
+  }
+  if (route || !entry) {
+    const rows = route
+      ? (await sql(`the handler serving ${route.name}`, `
+          SELECT h.id AS id, h.name AS name, h.kind AS kind, hf.path AS path, h.start_line AS line
+            FROM edges e JOIN symbols h ON h.id = e.dst_id LEFT JOIN files hf ON hf.id = h.file_id
+           WHERE e.index_run_id = ${RUN} AND e.kind = 'EXPOSES' AND e.src_id = ${+route.id} LIMIT 1`)).rows
+      : await routesUnder(base, 1);
+    if (rows.length) {
+      if (!route) route = { id: rows[0].eid, name: rows[0].ename, kind: 'endpoint', path: rows[0].epath || '', line: rows[0].eline || '' };
+      entry = asNode(rows[0]);
+    }
+  } else {
+    const r = await sql(`the route serving ${entry.name}`, `
+      SELECT ep.id AS id, ep.name AS name, epf.path AS path, ep.start_line AS line
+        FROM edges e JOIN symbols ep ON ep.id = e.src_id LEFT JOIN files epf ON epf.id = ep.file_id
+       WHERE e.index_run_id = ${RUN} AND e.kind = 'EXPOSES' AND e.dst_id = ${+entry.id} LIMIT 1`);
+    if (r.rows.length) route = { ...asNode(r.rows[0]), kind: 'endpoint' };
+  }
+  if (!entry) {
+    return { el: vecEmpty(`No HTTP route is served from ${where(base)} at this confidence, and no definition is selected.`,
+      'Select a definition (on the Map, or with search) to draw the calls it makes in order.') };
+  }
 
-  const head1 = svgH('g', { class: 'svg-node' },
-    svgH('rect', { x: '60', y: '25', width: '130', height: '36', rx: '6' }),
-    svgH('text', { x: '125', y: '48', 'text-anchor': 'middle', fill: 'var(--accent)', 'font-size': '11', 'font-weight': '700' }, serviceName.slice(0, 16))
-  );
-  const head2 = svgH('g', { class: 'svg-node' },
-    svgH('rect', { x: '290', y: '25', width: '130', height: '36', rx: '6' }),
-    svgH('text', { x: '355', y: '48', 'text-anchor': 'middle', fill: 'var(--c-dir)', 'font-size': '11', 'font-weight': '700' }, 'Router')
-  );
-  const head3 = svgH('g', { class: 'svg-node selected', onclick: () => selectVectorSym(handlerName, 'Function', handlerPath, '28', 'Execution lifeline') },
-    svgH('rect', { x: '520', y: '25', width: '140', height: '36', rx: '6' }),
-    svgH('text', { x: '590', y: '48', 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': '11', 'font-weight': '700' }, handlerName.slice(0, 16))
-  );
-  const head4 = svgH('g', { class: 'svg-node' },
-    svgH('rect', { x: '710', y: '25', width: '80', height: '36', rx: '6' }),
-    svgH('text', { x: '750', y: '48', 'text-anchor': 'middle', fill: 'var(--good)', 'font-size': '11', 'font-weight': '700' }, 'Storage')
-  );
+  const p = await pathsToData([entry.id], DATA_HOPS, `the shortest routes from ${entry.name} to a table`);
+  const toData = p.tables > 0;
+  const w = toData ? p : await walk([entry], depth, `what ${entry.name} does, in order`);
+  if (!w.nodes.has(entry.id)) w.nodes.set(entry.id, { ...entry, hop: 0 });
+  const calls = await unbound([...w.nodes.values()].filter((n) => !isData(n)).map((n) => n.id));
+  const out = new Map();
+  for (const e of w.edges) { if (!out.has(e.a)) out.set(e.a, []); out.get(e.a).push(e); }
+  for (const u of calls) { if (!out.has(u.from)) out.set(u.from, []); out.get(u.from).push({ a: u.from, b: u.id, k: 'UNBOUND', c: 'low', line: +u.line, node: u }); }
+  for (const list of out.values()) list.sort((x, y) => x.line - y.line);
 
-  const line1 = svgH('line', { x1: '125', y1: '65', x2: '125', y2: '460', stroke: 'var(--line-strong)', 'stroke-dasharray': '4 4' });
-  const line2 = svgH('line', { x1: '355', y1: '65', x2: '355', y2: '460', stroke: 'var(--line-strong)', 'stroke-dasharray': '4 4' });
-  const line3 = svgH('line', { x1: '590', y1: '65', x2: '590', y2: '460', stroke: 'var(--accent)', 'stroke-dasharray': '4 4' });
-  const line4 = svgH('line', { x1: '750', y1: '65', x2: '750', y2: '460', stroke: 'var(--good)', 'stroke-dasharray': '4 4' });
+  // Steps in call order: depth first, each definition's calls by line.
+  const MAX_STEPS = 40; const steps = []; const visited = new Set([entry.id]);
+  const node = (id, e) => (e && e.node) || w.nodes.get(id);
+  (function dfs(id) {
+    for (const e of out.get(id) || []) {
+      if (steps.length >= MAX_STEPS) return;
+      steps.push(e);
+      if (!visited.has(e.b) && e.k !== 'UNBOUND') { visited.add(e.b); dfs(e.b); }
+    }
+  })(entry.id);
 
-  const msg1 = svgH('g', null,
-    svgH('line', { x1: '125', y1: '110', x2: '355', y2: '110', class: 'svg-edge edge-accent', 'marker-end': 'url(#gl-seq-arrow)' }),
-    svgH('text', { x: '240', y: '102', 'text-anchor': 'middle', fill: 'var(--accent)', 'font-size': '10', 'font-family': 'var(--mono)' }, `1: ${epName.slice(0, 18)}`)
-  );
-  const msg2 = svgH('g', null,
-    svgH('line', { x1: '355', y1: '190', x2: '590', y2: '190', class: 'svg-edge edge-accent', 'marker-end': 'url(#gl-seq-arrow)' }),
-    svgH('text', { x: '472', y: '182', 'text-anchor': 'middle', fill: 'var(--c-dir)', 'font-size': '10', 'font-family': 'var(--mono)' }, `2: ${handlerName}()`)
-  );
-  const msg3 = svgH('g', null,
-    svgH('line', { x1: '590', y1: '270', x2: '750', y2: '270', class: 'svg-edge edge-good', 'marker-end': 'url(#gl-seq-arrow)' }),
-    svgH('text', { x: '670', y: '262', 'text-anchor': 'middle', fill: 'var(--good)', 'font-size': '10', 'font-family': 'var(--mono)' }, '3: DB Read/Write')
-  );
-  const msg4 = svgH('g', null,
-    svgH('line', { x1: '750', y1: '340', x2: '590', y2: '340', class: 'svg-edge edge-dashed', 'marker-end': 'url(#gl-seq-arrow)' }),
-    svgH('text', { x: '670', y: '332', 'text-anchor': 'middle', fill: 'var(--ink-3)', 'font-size': '10', 'font-family': 'var(--mono)' }, '4: 200 OK')
-  );
+  const laneOf = (n) => (n.unbound ? 'outside this repository' : isData(n) ? 'data' : serviceOf(n.path));
+  const lanes = [];
+  const lane = (name) => { let i = lanes.indexOf(name); if (i < 0) { lanes.push(name); i = lanes.length - 1; } return i; };
+  if (route) lane('client');
+  lane(laneOf(entry));
+  for (const e of steps) { lane(laneOf(node(e.a))); lane(laneOf(node(e.b, e))); }
 
-  return svgH('svg', { viewBox: '0 0 800 480', width: '100%', height: '100%' },
-    defs, head1, head2, head3, head4, line1, line2, line3, line4, msg1, msg2, msg3, msg4
-  );
+  const laneW = 200, top = 76, rowH = 40, left = 30;
+  const W = left * 2 + Math.max(1, lanes.length - 1) * laneW + 180;
+  const total = steps.length + (route ? 1 : 0);
+  const H = top + Math.max(1, total) * rowH + 50;
+  const lx = (i) => left + 90 + i * laneW;
+  const g = [];
+  lanes.forEach((name, i) => {
+    const tone = name === 'data' ? 'var(--good)' : name === 'client' ? 'var(--c-dir)' : name.startsWith('outside') ? 'var(--caution)' : 'var(--accent)';
+    g.push(svgH('rect', { x: lx(i) - 85, y: 14, width: 170, height: 36, rx: 6, fill: 'var(--sheet)', stroke: tone, 'stroke-width': '1.5' }));
+    g.push(svgH('text', { x: lx(i), y: 36, 'text-anchor': 'middle', fill: tone, 'font-size': '10.5', 'font-weight': '700', 'font-family': 'var(--mono)' }, clip(name, 24), svgH('title', null, name)));
+    g.push(svgH('line', { x1: lx(i), y1: 52, x2: lx(i), y2: H - 10, stroke: 'var(--line-strong)', 'stroke-dasharray': '4 4' }));
+  });
+  const msg = (n, fromLane, toLane, e, target, text) => {
+    const y = top + n * rowH;
+    const x1 = lx(fromLane), x2 = lx(toLane);
+    const label = `${n + 1}: ${text}`;
+    const cls = edgeClass(e.k, e.c);
+    const pick = { ...nodeAttrs(target, false), class: 'svg-msg' };
+    if (fromLane === toLane) {
+      return svgH('g', pick,
+        svgH('path', { class: cls, d: `M ${x1} ${y} h 36 v 14 h -32`, 'marker-end': 'url(#gl-seq-arrow)' }),
+        svgH('text', { x: x1 + 44, y: y + 11, fill: 'var(--ink-2)', 'font-size': '10', 'font-family': 'var(--mono)' }, clip(label, 34)),
+        svgH('title', null, edgeTitle(e, node(e.a), target)));
+    }
+    return svgH('g', pick,
+      svgH('line', { x1, y1: y, x2, y2: y, class: cls, 'marker-end': 'url(#gl-seq-arrow)' }),
+      svgH('text', { x: (x1 + x2) / 2, y: y - 6, 'text-anchor': 'middle', fill: 'var(--ink-2)', 'font-size': '10', 'font-family': 'var(--mono)' }, clip(label, Math.max(18, Math.abs(x2 - x1) / 6.4))),
+      svgH('title', null, edgeTitle(e, node(e.a), target)));
+  };
+  const say = (e, t) => (e.k === 'UNBOUND' ? `HTTP ${t.name}` : e.k === 'CONSUMES' && isRoute(t) ? `HTTP ${t.name}` : e.k === 'EXPOSES' ? `${t.name}()` :
+    e.k === 'READS' ? `read ${t.name}` : e.k === 'WRITES' ? `write ${t.name}` : e.k === 'PUBLISHES' ? `publish ${t.name}` : e.k === 'DELIVERS' ? `deliver to ${t.name}()` : callLabel(t));
+  let n = 0;
+  if (route) { g.push(msg(n, lane('client'), lane(laneOf(entry)), { k: 'EXPOSES', c: 'exact', a: route.id, b: entry.id }, entry, `${route.name} → ${entry.name}()`)); n++; }
+  for (const e of steps) {
+    const t = node(e.b, e);
+    g.push(msg(n, lane(laneOf(node(e.a))), lane(laneOf(t)), e, t, say(e, t))); n++;
+  }
+  if (!steps.length) g.push(svgH('text', { x: lx(lanes.indexOf(laneOf(entry))) + 12, y: top + n * rowH, fill: 'var(--ink-3)', 'font-size': '10' }, `${entry.name} makes no call the index could bind at this confidence.`));
+  const services = lanes.filter((l) => l !== 'client' && l !== 'data' && !l.startsWith('outside')).length;
+  const note = `${route ? `${route.name}, served by ` : ''}${entry.name}: ${plural(steps.length, 'step')} in call order (each definition's calls by line), across ${plural(services, 'service')}. ` +
+    (toData ? `Only the calls on the shortest route to each of the ${plural(p.tables, 'table')} it reaches first are drawn (up to ${DATA_HOPS} calls deep). `
+      : `No table is reached within ${DATA_HOPS} calls at this confidence, so every call ${plural(depth, 'hop')} deep is drawn. `) +
+    'Every step is an edge in the index; an HTTP step crosses into another service only where the call matches a route declared there.' +
+    (calls.length ? ` ${plural(calls.length, 'HTTP call')} match no declared route (amber).` : '') +
+    (steps.length >= MAX_STEPS ? ` The first ${MAX_STEPS} steps are drawn.` : '') + (w.capped ? ' Cut at 200 relationships per hop.' : '');
+  return { el: svgH('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'vec-svg', role: 'group', 'aria-label': `Call sequence from ${entry.name}` },
+    arrowDefs('gl-seq-arrow'), ...g), note };
 }
 
 function setStatus(text, kind) {
@@ -679,7 +892,7 @@ function setStatus(text, kind) {
 function drawCrumbs(note, action) {
   const { h } = D; const ui = S.ui; const v = VIEWS.find((x) => x.id === S.view);
   const parts = [h('a', { class: 'mp-crumb', href: hashFor({ at: '' }), text: 'repository' })];
-  if (S.view === 'map' || S.view === 'matrix' || S.view === 'risk') {
+  if (['map', 'matrix', 'risk', 'pipeline', 'radial', 'cluster', 'sequence'].includes(S.view)) {
     let acc = '';
     for (const seg of S.at.split('/').filter(Boolean)) {
       acc += seg + (S.at.startsWith(acc + seg + '/') ? '/' : '');
@@ -1453,7 +1666,7 @@ function bindCanvas() {
     bindCanvas.keys = true;
     document.addEventListener('keydown', (ev) => {
       if (!document.body.classList.contains('is-map') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) || ev.metaKey || ev.ctrlKey) return;
-      if (/^[1-6]$/.test(ev.key)) go({ v: VIEWS[+ev.key - 1].id });
+      if (/^[0-9]$/.test(ev.key) && VIEWS[(+ev.key + 9) % 10]) go({ v: VIEWS[(+ev.key + 9) % 10].id });
       else if (ev.key === 'f' || ev.key === 'F') fit(true);
       else if (ev.key === 'e' || ev.key === 'E') toggleTree();
       else if (ev.key === 'Backspace' && S.at) { ev.preventDefault(); const up = S.at.replace(/[^/]+\/?$/, ''); go({ at: up }); }
@@ -1547,7 +1760,7 @@ function busy(body, what) { body.replaceChildren(D.h('p', { class: 'mp-busy busy
 function failed(body, err) { body.replaceChildren(D.h('p', { class: 'mp-fail', text: `The index could not answer: ${err.message}` })); }
 function tierRow(conf, name, where, href, why) {
   const { h } = D;
-  return h('li', { class: 'mp-row' }, D.tierMark(conf),
+  return h('li', { class: 'mp-row' }, conf ? D.tierMark(conf) : h('span', { class: 'mp-nomark', 'aria-hidden': 'true' }),
     href ? h('a', { class: 'name', href, text: name }) : h('span', { class: 'name', text: name }),
     where ? h('span', { class: 'where', text: where }) : '', why ? h('span', { class: 'why', text: why }) : '');
 }
@@ -1571,7 +1784,7 @@ function tabEvidence(body) {
         h('p', { class: 'mp-summary', text: a.summary || `Database table ${s.name}` }),
         h('div', { class: 'mp-actions' },
           h('a', { class: 'btn quiet', href: `#/t/${encodeURIComponent(s.name)}` }, 'Open table page')),
-        section('Usage', items.map((i) => tierRow('high', i.name, i.why || 'Declared in repository schema', `#/t/${encodeURIComponent(i.name)}`, i.why))),
+        section('Usage', items.map((i) => tierRow(i.confidence || '', i.name, i.path ? `${fileOf(i.path)}${i.line ? ':' + i.line : ''}` : '', `#/t/${encodeURIComponent(i.name)}`, i.why || ''))),
         notes(a.notes)
       );
     }).catch((err) => failed(body, err));
@@ -1642,11 +1855,12 @@ function tabEvidence(body) {
   if (s.kind === 'dir') {
     busy(body, `Reading service ${s.label}…`);
     Promise.all([
-      sql(`children of ${s.key}`, childrenQuery(s.key, 'ORDER BY (CASE WHEN f.path LIKE \'%/\' THEN 0 ELSE 1 END), files DESC LIMIT 16')).catch(() => ({ rows: [] })),
-      tool('endpoints', {}).catch(() => ({ items: [] }))
-    ]).then(([kidsRes, epRes]) => {
-      const kids = (kidsRes && kidsRes.rows) || [];
-      const eps = ((epRes && epRes.items) || []).filter((i) => i.path && i.path.startsWith(s.key)).slice(0, 8);
+      sql(`children of ${s.key}`, childrenQuery(s.key, 'ORDER BY files DESC, syms DESC')),
+      routesUnder(s.key, 200),
+    ]).then(([kidsRes, routeRows]) => {
+      const kids = kidsRes.rows || [];
+      const routeCount = new Set(routeRows.map((r) => r.eid)).size;
+      const eps = routeRows.slice(0, 8);
       const ins = [], outs = [];
       for (const e of (S.scene ? (S.scene.allEdges || S.scene.edges) : [])) { if (e.b === s.node) ins.push(e); if (e.a === s.node) outs.push(e); }
       const sum = (arr) => arr.reduce((t, e) => t + e.count, 0);
@@ -1663,11 +1877,13 @@ function tabEvidence(body) {
           h('button', { type: 'button', class: 'btn quiet', onclick: () => go({ v: 'pipeline', at: s.key }) }, '⚡ View Pipeline'),
           h('button', { type: 'button', class: 'btn quiet', onclick: () => go({ v: 'cluster', at: s.key }) }, '📦 View Cluster')
         ),
-        eps.length ? section(`Exposed Endpoints · ${eps.length}`, eps.map((ep) => tierRow('high', ep.name, ep.path, '', ep.why))) : '',
-        section(`Contained Packages & Files · ${kids.length}`, kids.map((k) => {
+        section(`Routes served here · ${routeCount}${routeCount > eps.length ? `, first ${eps.length} shown` : ''}`,
+          eps.map((ep) => tierRow(ep.c, ep.ename, `${ep.name}() · ${fileOf(ep.path)}:${ep.line}`, D.symbolHref(ep.name, ep.path, { line: String(ep.line || '') }), 'route → handler')),
+          'No route is declared under this directory at this confidence.'),
+        section(`Contained Packages & Files · ${kids.length}${kids.length > 16 ? ', largest 16 shown' : ''}`, kids.slice(0, 16).map((k) => {
           const isD = isDir(k.k);
-          return tierRow('high', lastSeg(k.k, s.key), `${k.files} file${k.files === 1 ? '' : 's'} · ${k.syms} defs`, isD ? hashFor({ v: 'map', at: k.k }) : D.fileHref(k.k), isD ? 'directory' : 'file');
-        })),
+          return tierRow('', lastSeg(k.k, s.key), `${k.files} file${k.files === 1 ? '' : 's'} · ${k.syms} defs`, isD ? hashFor({ v: 'map', at: k.k }) : D.fileHref(k.k), isD ? 'directory' : 'file');
+        }), 'Nothing is indexed under this directory.'),
         ins.length ? section('Inbound Dependencies', ins.sort((a, b) => b.count - a.count).slice(0, 6).map((e) => tierRow(e.conf, labelOf(e.a), `${e.count} relationship${e.count === 1 ? '' : 's'}`, '', ''))) : '',
         outs.length ? section('Outbound Dependencies', outs.sort((a, b) => b.count - a.count).slice(0, 6).map((e) => tierRow(e.conf, labelOf(e.b), `${e.count} relationship${e.count === 1 ? '' : 's'}`, '', ''))) : ''
       );
@@ -1712,7 +1928,7 @@ function tabSource(body) {
         h('p', { class: 'mp-summary', text: a.summary || `Database table ${s.name}` }),
         h('div', { class: 'mp-actions' },
           h('a', { class: 'btn quiet', href: `#/t/${encodeURIComponent(s.name)}` }, 'Open table page')),
-        section('Usage', items.map((i) => tierRow('high', i.name, i.why || 'Declared in repository schema', `#/t/${encodeURIComponent(i.name)}`, i.why))),
+        section('Usage', items.map((i) => tierRow(i.confidence || '', i.name, i.path ? `${fileOf(i.path)}${i.line ? ':' + i.line : ''}` : '', `#/t/${encodeURIComponent(i.name)}`, i.why || ''))),
         notes(a.notes)
       );
     }).catch((err) => failed(body, err));

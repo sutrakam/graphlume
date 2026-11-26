@@ -269,6 +269,16 @@ function pageCommands(q) {
       items.push({ id: 'go:' + it.id, icon: it.icon, title: 'Go to ' + (it.name || it.label), href: it.href });
     }
   }));
+  // Screens the rail does not list are still pages: reach them from here too.
+  for (const r of ROUTES) {
+    if (r.nav !== null || r.name === 'gallery' || r.path.includes(':name')) continue;
+    if (!q || r.title.toLowerCase().includes(q) || ('go to ' + r.title.toLowerCase()).includes(q)) {
+      items.push({ id: 'go:' + r.name, icon: 'help', title: 'Go to ' + r.title, href: '#/' + r.name });
+    }
+  }
+  for (const r of ROUTES.filter((x) => x.name === 'admin')) {
+    if (!q || 'go to admin'.includes(q) || 'admin'.includes(q)) items.push({ id: 'go:admin', icon: 'settings', title: 'Go to Admin', href: '#/admin' });
+  }
   return items;
 }
 
