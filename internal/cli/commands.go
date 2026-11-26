@@ -1024,7 +1024,7 @@ func indexHealthCheck(cmd *cobra.Command, dbPath string) *check {
 	switch {
 	case errors.As(err, &corrupt):
 		c.Detail = dbPath + " is corrupt: " + corrupt.Cause.Error()
-		c.Remedy = "run 'graphlume init --all': it moves the damaged file aside as a backup and builds a new index"
+		c.Remedy = "run 'graphlume init': it moves the damaged file aside as a backup and creates a new index; then 'graphlume index'"
 	case errors.As(err, &newer):
 		c.Remedy = "upgrade graphlume, or rebuild with 'graphlume init --force' then 'graphlume index'"
 	}

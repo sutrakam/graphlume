@@ -195,8 +195,10 @@ func TestCorruptIndexIsNamedAndDoctorFails(t *testing.T) {
 					t.Errorf("%v succeeded on a corrupt index:\n%s", args, out)
 					continue
 				}
-				// The repair is one command, which keeps the damaged file.
-				for _, want := range []string{"corrupt", "init --all", "backup"} {
+				// The repair keeps the damaged file, and is plain init: --all
+				// is the onboarding wizard, which also registers agents and
+				// writes rules.
+				for _, want := range []string{"corrupt", "'graphlume init'", "backup"} {
 					if !strings.Contains(err.Error(), want) {
 						t.Errorf("%v: error %q lacks %q", args, err, want)
 					}
@@ -212,6 +214,13 @@ func TestCorruptIndexIsNamedAndDoctorFails(t *testing.T) {
 			}
 			if !strings.Contains(out, "FAIL") || strings.Contains(out, "[ok  ]  index") {
 				t.Errorf("doctor does not report the index as failed:\n%s", out)
+			}
+
+			// The repair the message names works.
+			for _, args := range [][]string{{"init"}, {"index"}, {"symbol", "Clean"}} {
+				if out, err := run(t, root, args...); err != nil {
+					t.Fatalf("repair step %v: %v\n%s", args, err, out)
+				}
 			}
 		})
 	}

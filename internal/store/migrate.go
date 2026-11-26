@@ -297,7 +297,7 @@ func (e *ErrCorrupt) Error() string {
 	if e.Path != "" {
 		where = "the index at " + e.Path
 	}
-	return fmt.Sprintf("%s is corrupt (%v) — repair it with 'graphlume init --all', which moves the damaged file aside as a backup and builds a new index",
+	return fmt.Sprintf("%s is corrupt (%v) — repair it with 'graphlume init', which moves the damaged file aside as a backup and creates a new index, then 'graphlume index'",
 		where, e.Cause)
 }
 
