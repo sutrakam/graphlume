@@ -108,6 +108,27 @@ func TestAuditLoopWindowEvictsTheLeastRecentCall(t *testing.T) {
 	}
 }
 
+// TestLRUEvictsTheEmptyKey: "" is a real key (the Session of every stdio
+// event), and it was also the scan's "nothing chosen yet" sentinel, so it
+// was never evicted: some other key went instead, picked by map order, and
+// the streak and loop counts varied from run to run.
+func TestLRUEvictsTheEmptyKey(t *testing.T) {
+	for run := 0; run < 50; run++ {
+		l := newLRU[int](3)
+		for _, k := range []string{"", "b", "c", "d"} {
+			*l.get(k) = 1
+		}
+		if _, ok := l.entries[""]; ok {
+			t.Fatalf("the least recent key \"\" was kept: %v", l.entries)
+		}
+		for _, k := range []string{"b", "c", "d"} {
+			if _, ok := l.entries[k]; !ok {
+				t.Fatalf("%q was evicted instead of the least recent key: %v", k, l.entries)
+			}
+		}
+	}
+}
+
 // A failure streak is per session: another session's success between two
 // failures does not break it, and another session's failures do not add to it.
 func TestAuditFailureStreaksAreKeyedBySession(t *testing.T) {

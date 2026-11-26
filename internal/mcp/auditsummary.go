@@ -284,10 +284,12 @@ func (l *lruCounter[V]) get(key string) *V {
 		return &e.value
 	}
 	if len(l.entries) >= l.max {
-		oldest, at := "", int64(0)
+		// chosen, not oldest == "", says whether a key was picked: "" is a
+		// real key (every stdio event's session).
+		oldest, at, chosen := "", int64(0), false
 		for k, e := range l.entries {
-			if oldest == "" || e.seen < at || (e.seen == at && k < oldest) {
-				oldest, at = k, e.seen
+			if !chosen || e.seen < at || (e.seen == at && k < oldest) {
+				oldest, at, chosen = k, e.seen, true
 			}
 		}
 		delete(l.entries, oldest)
