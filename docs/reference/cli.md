@@ -178,6 +178,23 @@ Indexed payfix2
 ...
 ```
 
+### `setup`
+
+**Answers:** set this project up in one step. It initializes `.graphlume/`,
+registers the MCP server with the coding agents it detects (idempotently),
+writes the agent guidance into `AGENTS.md`, `CLAUDE.md` and `.cursorrules`, and
+indexes and resolves the project so it is queryable at once.
+
+| Flag | Effect |
+|---|---|
+| `--client <names>` | only these clients, comma-separated (e.g. `Cursor,Claude Code`) |
+| `--profile <p>` | MCP profile: `minimal`, `standard` (default), `compact`, `frontdoor`, `full` |
+| `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
+| `--hooks` | also add a Claude Code SessionStart hook to `.claude/settings.json` |
+| `--no-index` | skip the first index and resolve |
+| `--no-rules` | do not write the guidance files |
+| `--dry-run` | show what would change, change nothing |
+
 ### `index`
 
 **Answers:** what is in this repository? Walks it, parses every supported file,
@@ -426,6 +443,44 @@ resolve && graphlume index export --out out`, then `actions/upload-artifact`
 with `name: graphlume-index-${{ github.sha }}` and `path: out`. Workflows that
 check out with `actions/checkout` need nothing more; the artifact is readable
 by anyone who can read the repository's Actions.
+
+### `snapshot pack`, `snapshot pull`
+
+**Answers:** how do I hand a built index to CI or another workstation without
+indexing again? A snapshot is the artifact `index export` writes (`index.db`
+and `manifest.json`) in one gzip-compressed tar, with its SHA-256 beside it in
+`FILE.sha256`. Nothing is downloaded: `pull` reads a local file only.
+
+```
+graphlume snapshot pack --out /tmp/index.tar.gz
+graphlume snapshot pull --from /tmp/index.tar.gz
+```
+
+`pack` copies the database with SQLite's `VACUUM INTO` under the index lock, so
+a running indexer cannot tear it. Like `index export`, it refuses a working tree
+with uncommitted changes or an index built at another commit.
+
+| Flag (`pack`) | Effect |
+|---|---|
+| `--out <file>` | file to write (default `.graphlume/snapshot.tar.gz`) |
+| `--allow-dirty` | pack anyway, recorded as `"dirty": true` in the manifest |
+
+`pull` treats the file as untrusted. Before anything is installed its SHA-256
+must match `--sha` (or `FILE.sha256`; there is no way to skip this), it may hold
+only `index.db` and `manifest.json` within the size caps, `index.db` must match
+the manifest, open read-only at exactly this build's schema version with nothing
+this build does not create, and pass `PRAGMA integrity_check` and the graph
+invariants `doctor --verify-index` runs. It is unpacked into a staging directory
+and swapped in under the index lock only when every check passes.
+
+| Flag (`pull`) | Effect |
+|---|---|
+| `--from <file>` | snapshot file to install (required) |
+| `--sha <hex>` | expected SHA-256 (default: read from `FILE.sha256`) |
+| `--force` | replace an existing index (kept as `index.db.bak` until the new one is in place) |
+
+Run `graphlume index` afterwards to catch up with later commits; only changed
+files are indexed again.
 
 ### `resolve`
 
@@ -785,6 +840,36 @@ a parse failed or was stopped early, and then lists those files with the reason
 stored for each. Two more checks appear only when they have something to say:
 `size limit`, naming the largest files left out for their size, and `parse status
 age`, when rows written by an older version are still in the index.
+
+### `migrate`
+
+**Answers:** bring an existing index's schema up to date with this build. It
+applies any unapplied migrations, is idempotent, and neither rebuilds nor clears
+indexed data. Every command opens the index through the same door and migrates
+it too; this runs that step alone.
+
+### `blindspots`
+
+**Answers:** where is this index blind? It lists unresolved calls, untested
+entry points with high fan-in, endpoints with no handler, tables declared but
+unused (or used but undeclared), configuration read but never declared, and
+files that failed to parse.
+
+| Flag | Effect |
+|---|---|
+| `--kind <k>` | one kind: `unresolved_call`, `untested_critical`, `unmapped_endpoint`, `orphan_table`, `missing_config`, `unparsed_file` |
+| `--limit N` | most per kind (default 50) |
+| `--fail-on <sev>` | exit 1 when a blindspot of this severity or worse exists (`high`, `medium`, `low`) |
+
+### `bundle`
+
+**Answers:** what do I attach to a bug report? It writes environment
+diagnostics, index health checks and parse statistics to one sanitized JSON
+file, with no source code, secrets or tokens.
+
+| Flag | Effect |
+|---|---|
+| `-o`, `--out <file>` | where to write it (default `graphlume-issue-bundle-<timestamp>.json`) |
 
 ### `accuracy`
 
@@ -1146,6 +1231,19 @@ class  Server  internal/mcp/server.go:41  high (source_code)
 The confidence shown is the confidence of the **extraction**, so a
 compiler-proven definition is distinguishable from a parsed one.
 
+### `explore <name>`
+
+**Answers:** everything about one symbol in one call: its source with line
+numbers, its callers (exact and inferred kept apart), its callees and any HTTP
+routes bound to it.
+
+| Flag | Effect |
+|---|---|
+| `--path <file>`, `--line N` | choose between definitions that share the name |
+| `--limit N` | most callers and callees to list (default 15) |
+| `--min-confidence <c>` | lowest confidence to report: `exact`, `high`, `medium`, `low` |
+| `--diagram <fmt>` | print the callers and callees as `mermaid`, `dot` or `html` instead |
+
 ### `references`, `callers`, `callees`
 
 **Answer:** what points at this symbol, what calls it, and what does it call.
@@ -1232,6 +1330,39 @@ index. An empty test list is unresolved, not absent.
 
 `--json` prints the structured answer, with the stable block under
 `stable_context`.
+
+### `prompt [task]`
+
+**Answers:** what would grounding add to this prompt? It matches the prompt
+against the index and adds the candidate symbols, the tests that reach them and
+the files the uncommitted diff touches, within a token and time budget.
+
+Grounding is **off by default**. Turn it on with `prompt_grounding.enabled:
+true` in the user config, with `--ground`, or with
+`GRAPHLUME_PROMPT_GROUNDING=1`. The environment wins over the flag, and the
+flag over the config, so `GRAPHLUME_PROMPT_GROUNDING=0` turns it off even with
+`--ground`. When grounding is off the prompt is printed unchanged.
+
+```
+graphlume prompt --ground "fix payment callback timeout"
+echo '{"hook_event_name":"UserPromptSubmit","prompt":"fix it"}' | graphlume prompt --hook
+```
+
+| Flag | Effect |
+|---|---|
+| `--ground`, `--no-ground` | turn grounding on or off for this prompt (the environment still wins) |
+| `--mode <m>` | `off`, `auto` or `always` |
+| `--max-tokens N` | estimated token budget (bytes/4) |
+| `--timeout-ms N` | grounding budget, 50 to 5000 ms (default: the user config, else 200) |
+| `--scope <dir>` | only candidate symbols under this directory |
+| `--no-diff` | leave out the uncommitted diff's files |
+| `--hook` | act as a Claude Code `UserPromptSubmit` hook |
+
+With `--hook` it reads the hook's JSON from standard input (at most 1 MiB,
+within 3 seconds, never from a terminal) and writes one line of JSON:
+`hookSpecificOutput.additionalContext` when the prompt was grounded, `{}` when
+it was not. Unreadable input exits 1; Claude Code then sends the prompt without
+added context.
 
 ---
 
@@ -1739,6 +1870,30 @@ to or consume from one. Event topology is not an MCP tool.
 
 MCP equivalent: `blindspots`.
 
+### `handoff`
+
+**Answers:** what does the next session need to know about the work in this
+working tree? It diffs the working tree against the revision the index was
+built at and lists the indexed definitions the diff changed (deleted ones
+first), their direct callers (compiler-proven `exact` kept apart from
+inferred), the tests to run, changes no indexed definition covers, and every
+changed file. It is the MCP `handoff` tool printed for a person.
+
+Lines are mapped onto definitions only when the diff's base is the revision the
+index was built at and the index holds that revision's content. Against any
+other base, or over an index built from uncommitted edits, the capsule says
+`line_mapping_unaligned` and lists files only. An empty caller or test section
+is unresolved, not absent.
+
+| Flag | Effect |
+|---|---|
+| `--base <rev>` | revision to diff against (default: the one the index was built at, else `HEAD`) |
+| `--budget N` | estimated token budget for the text (bytes/4), 100 to 20000 (default 800) |
+| `--goal <text>` | a goal line for the capsule's header |
+
+`--json` carries the complete lists under `handoff`; the text is cut to the
+budget and says how many entries each section left out.
+
 ### `plan-change <symbol>`
 
 **Answers:** what is the ordered, checkable sequence of steps to change this
@@ -2027,7 +2182,7 @@ $ echo $?
 
 MCP equivalent: none. The MCP server only plans; it never edits.
 
-### `prune <file>`
+### `outline <file>`
 
 **Answers:** what is this file's interface, without its implementation? Bodies
 are replaced by a placeholder; signatures, types and docstrings stay.
@@ -2039,7 +2194,7 @@ are replaced by a placeholder; signatures, types and docstrings stay.
 
 MCP equivalent: `outline`.
 
-### `diff-minimize [patch-file]`
+### `minimize-diff [patch-file]`
 
 **Answers:** what does this diff change, in fewer tokens? Reads a patch file or
 stdin, strips redundant headers, names enclosing symbols and compresses long
@@ -2342,6 +2497,34 @@ The result is a lower bound, always: files the index holds no symbols for are
 named rather than counted, and an empty result is "nothing found", never
 "nothing breaks". `--json` is the form a CI gate consumes.
 
+### `owners <symbol>`
+
+**Answers:** who has context on the code a change to this symbol reaches? It
+computes the symbol's blast radius, then ranks the git identities that touched
+the files in it by how much of the radius they touched. This is context, not
+ownership: attribution is per file, the history window is bounded, and those
+limits are printed with every answer.
+
+| Flag | Effect |
+|---|---|
+| `--path <file>` | choose a definition by file path |
+| `--depth N` | hops to follow out from the symbol |
+| `--commits N` | how far back from `HEAD` to read history |
+| `--limit N` | most identities to list |
+| `--min-confidence <c>` | confidence floor for the blast radius |
+
+### `pr-impact`
+
+**Answers:** what does this pull request touch? It diffs a head revision
+against a base, maps the changed line spans onto indexed symbols and renders
+the impact as GitHub-ready Markdown, or JSON with `--json`.
+
+| Flag | Effect |
+|---|---|
+| `--base <rev>` | base revision (default: `origin/main`, `main` or `master`) |
+| `--head <rev>` | head revision (default `HEAD`) |
+| `--out <file>` | write the Markdown to a file instead of standard output |
+
 ### `who`
 
 **Answers:** who has context on the code a change to this symbol can reach?
@@ -2451,6 +2634,21 @@ _…and 18 more._
 Neither subcommand sets a failing exit code for findings; gating stays with
 `arch --fail-on` and `missed --fail-on`, so a workflow can publish first and
 enforce afterwards. See the [CI guide](../USER_GUIDE.md#13-gate-pull-requests-in-ci).
+
+### `pack`
+
+**Answers:** one file holding the repository's source for a prompt. It bundles
+files as XML, Markdown or JSON with a directory tree and token counts, and
+redacts secrets unless told not to.
+
+| Flag | Effect |
+|---|---|
+| `--format <f>` | `xml` (default), `markdown` or `json` |
+| `--prefix <dir>` | only files under this path |
+| `--max-file-kb N` | largest file to include, in KB (default 500) |
+| `--tree` | include the directory tree (default true) |
+| `--no-redact` | turn secret redaction off |
+| `--out <file>` | write to a file instead of standard output |
 
 ### `export`
 
@@ -3483,6 +3681,28 @@ would create  Cursor                       ~/.cursor/mcp.json
 
 Nothing was written. Run without --dry-run to apply.
 ```
+
+### `clean`, `uninstall`
+
+**Answers:** how do I remove GraphLume? `clean` with no flags resets the current
+repository: it removes `.graphlume/`, the git hooks and the injected guidance
+blocks, unregisters the project, and removes project-scoped MCP configs. Its
+flags widen the scope:
+
+| Flag | Effect |
+|---|---|
+| `-a`, `--all` | the whole machine: stop processes, unregister from every agent, remove `~/.graphlume/` and clean every registered project |
+| `--agents` | only unregister the MCP server from detected agents |
+| `--processes` | only stop running `serve` and `watch` processes |
+| `--hooks` | only remove the git hooks |
+| `--self` | also remove the `graphlume` binary |
+| `--dry-run` | show every action, change nothing |
+| `-f`, `--force` | do not ask for confirmation |
+| `--explain` | describe every artifact GraphLume writes and how to recover it |
+
+`uninstall` is `clean --all`: it takes `--dry-run`, `--force` and `--self`. A
+binary installed by Homebrew, Scoop or WinGet is left for that package manager
+to remove.
 
 ### `agent`
 

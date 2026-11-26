@@ -687,6 +687,16 @@ The task is the first argument, in quotes. `context` ranks the code the task nee
 | `minimize-diff [patch]` | A unified diff compressed for an agent to read |
 | `outline <file>` | Signatures and doc comments only |
 
+Three commands bracket a coding session:
+
+```bash
+graphlume scope "add a retry limit to payment capture"     # before: entry files, tests to run, files not to read
+graphlume prompt --ground "add a retry limit to payment capture"   # the context grounding would add to a prompt
+graphlume handoff --goal "retry limit"                     # after: what changed, who calls it, which tests to run
+```
+
+`scope` briefs the task before any code is read: the entry files, the tests to run (strongest evidence first) and the files not to open in full. `prompt` shows what prompt grounding adds; grounding is off unless you turn it on (`--ground`, `prompt_grounding.enabled: true`, or `GRAPHLUME_PROMPT_GROUNDING=1`, which wins over both), and `prompt --hook` is the Claude Code `UserPromptSubmit` hook. `handoff` reads the working tree's diff and lists the indexed definitions it changed, their callers and the tests to run, within `--budget`; it maps lines onto definitions only when the index holds the content of the revision it diffs against, and otherwise lists files only and says so.
+
 ---
 
 ## 10. Configure a project
@@ -780,6 +790,15 @@ graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl --audit-lo
 | `--watch` | Keep the index current while serving |
 
 See [HTTP, REST and team servers](guides/protocols.md).
+
+**To hand a built index to CI or a colleague** without indexing again, pack it into one checksummed file and install it on the other side:
+
+```bash
+graphlume snapshot pack --out /tmp/index.tar.gz       # also writes /tmp/index.tar.gz.sha256
+graphlume snapshot pull --from /tmp/index.tar.gz      # verified before anything is replaced
+```
+
+`pull` reads a local file only, checks its SHA-256, its contents, its schema version and the graph's integrity, and swaps it in only when every check passes; `--force` replaces an existing index. Run `graphlume index` afterwards to catch up with later commits.
 
 ---
 

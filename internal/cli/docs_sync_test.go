@@ -203,3 +203,54 @@ func TestInstallationPageMatchesTheToolchainAndRelease(t *testing.T) {
 		}
 	}
 }
+
+// TestEveryCommandIsDocumented: every command `graphlume --help` lists has a
+// heading in the CLI reference (docs/CLI.md and its copy under
+// docs/reference/), and every command a coding agent is told to run has a
+// mention in the user guide. prompt, handoff and snapshot were registered
+// and in --help, yet appeared in no reference page, and nothing noticed.
+func TestEveryCommandIsDocumented(t *testing.T) {
+	heads := func(rel string) []string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, line := range strings.Split(string(raw), "\n") {
+			if strings.HasPrefix(line, "#") {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	documented := func(headings []string, name string) bool {
+		for _, h := range headings {
+			if strings.Contains(h, "`"+name+"`") || strings.Contains(h, "`"+name+" ") {
+				return true
+			}
+		}
+		return false
+	}
+	for _, page := range []string{"docs/CLI.md", "docs/reference/cli.md"} {
+		headings := heads(page)
+		for _, c := range NewRoot().Commands() {
+			if c.Hidden || c.Name() == "help" {
+				continue
+			}
+			if !documented(headings, c.Name()) {
+				t.Errorf("%s has no heading for the %q command; add a ### `%s` section", page, c.Name(), c.Name())
+			}
+		}
+	}
+
+	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "USER_GUIDE.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"scope", "prompt", "handoff", "snapshot"} {
+		if !strings.Contains(string(guide), "graphlume "+name) {
+			t.Errorf("docs/USER_GUIDE.md never shows `graphlume %s`", name)
+		}
+	}
+}
