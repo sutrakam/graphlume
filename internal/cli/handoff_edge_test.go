@@ -87,3 +87,27 @@ func TestEdgeHandoffInASubdirectoryProject(t *testing.T) {
 			h.Handoff.ChangedFiles, h.Handoff.LineMapping)
 	}
 }
+
+// serve's check-edits (and watch) re-index an edited file, so the index then
+// holds the working tree's lines. The edit must still be mapped, on the
+// diff's new side, instead of leaving the capsule with no definitions.
+func TestHandoffMapsAnEditTheIndexAlreadyHolds(t *testing.T) {
+	root := isolate(t)
+	gitRepo(t, root, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.22\n",
+		"a.go":   "package m\n\nfunc Other() int {\n\treturn 0\n}\n\nfunc Handle() int {\n\treturn 1\n}\n",
+	})
+	for _, args := range [][]string{{"init"}, {"index", "--full"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	editHandle(t, filepath.Join(root, "a.go"))
+	if out, err := run(t, root, "index"); err != nil {
+		t.Fatalf("index: %v\n%s", err, out)
+	}
+	h := runHandoffJSON(t, root)
+	if h.Handoff.LineMapping != "aligned_to_working_tree" || !handoffNames(h, "Handle") || handoffNames(h, "Other") {
+		t.Fatalf("an edit the index holds was not mapped: %+v", h.Handoff)
+	}
+}

@@ -58,3 +58,20 @@ func TestEdgeHandoffLongGoalDoesNotEvictTheCapsule(t *testing.T) {
 		t.Errorf("a long goal evicted the changed definition from the capsule")
 	}
 }
+
+// When git cannot run, nothing was diffed: the changed files and the changes
+// outside definitions are unknown, so they read "unresolved", never "none".
+func TestHandoffWithoutGitSaysChangedFilesAreUnresolved(t *testing.T) {
+	srv := newHandoffServer(t)
+	g := fakeGit(map[string]string{}, "", nil)
+	c, text := runHandoff(t, srv, handoffArgs{}, g)
+	if c.LineMapping != mappingUnavailable {
+		t.Fatalf("mapping %q, want %q", c.LineMapping, mappingUnavailable)
+	}
+	for _, title := range []string{"## Changed files (0)\n", "## Changes outside indexed definitions (0)\n"} {
+		i := strings.Index(text, title)
+		if i < 0 || !strings.HasPrefix(text[i+len(title):], "- none found (unresolved, not absent)") {
+			t.Fatalf("%q must read unresolved when nothing was diffed:\n%s", strings.TrimSpace(title), text)
+		}
+	}
+}

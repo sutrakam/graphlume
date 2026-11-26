@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/mcp"
 
 	"github.com/spf13/cobra"
 )
@@ -24,14 +25,17 @@ callers split into compiler-proven (exact) and inferred, the tests to run,
 changes no indexed definition covers, and every changed file.
 
 Lines are mapped onto definitions only when the diff is against the revision
-the index was built at (the default base) and the index holds that revision's
-content. Against any other base, or over an index built from uncommitted
-edits, the capsule says line_mapping_unaligned and lists files only. An empty caller or test
+the index was built at (the default base). A file the index holds as
+committed is mapped on the diff's old side; one it already holds edited (serve
+--check-edits, watch, or an index run over the edits) on the working tree's
+side, and the capsule says aligned_to_working_tree. Against any other base, or
+over an index holding other content, it says line_mapping_unaligned and lists
+files only. An empty caller or test
 section is unresolved, not absent. The text fits --budget (bytes/4); --json
 carries the complete lists under "handoff".
 
   graphlume handoff
-  graphlume handoff --budget 800 --goal "refactor auth middleware"
+  graphlume handoff --budget 3000 --goal "refactor auth middleware"
   graphlume handoff --json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -44,7 +48,7 @@ carries the complete lists under "handoff".
 			// every value; 0 is the tool's "not given", so it is refused here.
 			if cmd.Flags().Changed("budget") {
 				if budget == 0 {
-					return fmt.Errorf("budget 0 is out of range: pass --budget from 100 to 20000, or leave it out for 800")
+					return fmt.Errorf("budget 0 is out of range: pass --budget from 100 to 20000, or leave it out for %d", mcp.HandoffDefaultBudget)
 				}
 				args["budget"] = budget
 			}
@@ -76,7 +80,7 @@ carries the complete lists under "handoff".
 		},
 	}
 	cmd.Flags().StringVar(&base, "base", "", "Base revision to diff against (default: the revision the index was built at, else HEAD)")
-	cmd.Flags().IntVar(&budget, "budget", 800, "Estimated token budget for the text (bytes/4), 100 to 20000")
+	cmd.Flags().IntVar(&budget, "budget", mcp.HandoffDefaultBudget, "Estimated token budget for the text (bytes/4), 100 to 20000")
 	cmd.Flags().StringVar(&goal, "goal", "", "Optional goal description for the handoff header")
 	return cmd
 }
