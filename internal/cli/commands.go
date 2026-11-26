@@ -857,6 +857,10 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				Name: "go runtime", Status: "ok",
 				Detail: fmt.Sprintf("%s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH),
 			})
+			if g.configErr != nil {
+				checks = append(checks, check{Name: "configuration", Status: "fail", Detail: g.configErr.Error(),
+					Remedy: "fix the file named above; every command but status, doctor and policy explain refuses to run until it reads"})
+			}
 
 			if panics := parse.RecoveredPanics.Load(); panics > 0 {
 				checks = append(checks, check{

@@ -42,6 +42,10 @@ type Global struct {
 
 	cfg config.Config
 	log *slog.Logger
+	// configErr is why the configuration could not be read, when a command
+	// that does not depend on it ran on the defaults instead (see
+	// configTolerant).
+	configErr error
 }
 
 // IndexDir is where GraphLume stores its registry inside a project.
@@ -256,13 +260,32 @@ func (g *Global) setup(cmd *cobra.Command) error {
 
 	cfg, err := config.Load(abs)
 	if err != nil {
-		return err
+		if !configTolerant(cmd) {
+			return err
+		}
+		// A broken config.yml or .graphlume.yml must not take away the
+		// commands that diagnose it. These run on the defaults and say so.
+		g.configErr = err
+		cfg = config.Defaults()
+		cfg.RepoRoot = abs
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: the configuration could not be read, so the defaults are used: %v\n", err)
 	}
 	if cfg.ProjectName == "" {
 		cfg.ProjectName = filepath.Base(abs)
 	}
 	g.cfg = cfg
 	return nil
+}
+
+// configTolerant reports a command that is useful, and correct, without the
+// user's or the repository's configuration: status and doctor diagnose the
+// setup, and policy explain prints documentation.
+func configTolerant(cmd *cobra.Command) bool {
+	switch cmd.CommandPath() {
+	case "graphlume status", "graphlume doctor", "graphlume policy explain", "graphlume version":
+		return true
+	}
+	return false
 }
 
 // errInvalidArgument marks an error as the caller's argument being wrong.
