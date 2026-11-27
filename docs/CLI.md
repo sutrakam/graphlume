@@ -2355,21 +2355,38 @@ Pipe `--json` into `verify`.
 
 ### `verify`
 
-**Answers:** did the change honour the contract? Four questions — scope,
-architecture rules, missed callers, test coverage — and it refuses to ask a
-fifth. It is not a linter, a test runner or a reviewer.
+**Answers:** what did the change do, and did it honour its contract? It is not
+a linter, a test runner or a reviewer. With no flags it checks the working tree
+against `HEAD` (`git status --porcelain -z`, renames found, untracked files
+listed one by one), reading each changed file's committed and current content:
+
+| Check | Finding | Standing |
+|---|---|---|
+| A. callers broken by a signature change | a definition whose parameter count or declaration changed, or that was removed, and a caller of it in a file the change did not touch (`broken_caller`) | FACT when the caller is proven at `exact`; LEAD at `high` and below. Callers below `medium` are counted under `NOT CHECKED` |
+| B. tests | a changed definition no test reaches (`untested_change`), and an edited test that reaches none of the changed definitions (`unreached_test`) | LEAD |
+| C. data and configuration | a table a definition now writes (`new_table_write`), and a configuration key name a file now declares or reads (`new_config_key`). Key names only: no value is read into the report | LEAD |
+| D. policy and credentials | a `forbid_edge`, `max_out_degree` or `acyclic_packages` violation in a changed file (`policy_violation`), and a changed env file, private key, keystore or credentials file (`secret_path`) | FACT for an `error` rule on an `exact` edge and for a credential file; LEAD otherwise (env templates included) |
+| E. the contract (with `--contract`) | an edit to a file the contract excluded, a declared architecture rule broken, a blast-radius caller missed, a named test that no longer covers the change | as before |
+
+An edited test's reach is read from its edited text (the names it calls, and
+anything the index says calls those), because the index describes it before
+the edit. A definition or caller the index does not hold is reported as
+unresolved under `UNKNOWN`, never as "no callers" or "no tests". The rules
+that compare two revisions (`max_blast_radius`, `no_new_cycles`, `contracts`)
+are left to `graphlume policy check --base` and named as such.
 
 | Flag | Effect |
 |---|---|
-| `--contract <path>` | contract from `compile --json` (**required**) |
-| `--changed <a,b,c>` | comma-separated changed file paths |
+| `--contract <path>` | contract from `compile --json`, or from the MCP `prompt` tool with `contract: true`; without one, check E is not asked |
+| `--base <rev>` | measure the change from `<rev>` (committed changes included) instead of `HEAD` |
+| `--changed <a,b,c>` | name the changed files instead of reading them from git |
 | `--changed-from <file>` | file holding one changed path per line (`-` for stdin) |
 | `--fail-on-leads` | exit non-zero when only leads were found |
-| `--min-confidence exact\|high\|medium\|low` | raise the contract's confidence floor |
+| `--min-confidence exact\|high\|medium\|low` | raise the confidence floor |
 
-One of `--changed` or `--changed-from` is required. `verify` does not run git:
-the changed set is an **input**, because the situation that matters is an agent
-asking "is what I have in my working tree acceptable" before it writes anything.
+With `--changed` or `--changed-from`, each file's before side is read from
+`--base` (default `HEAD`); outside a git repository it cannot be, so checks A to
+C say they could not compare it.
 
 **The exit codes are the command.**
 
@@ -2378,7 +2395,7 @@ asking "is what I have in my working tree acceptable" before it writes anything.
 | 0 | `pass` | every question was asked, nothing was found |
 | 0 | `advisory` | findings exist, all of them leads (`--fail-on-leads` makes this 1) |
 | 1 | `fail` | at least one finding is a FACT |
-| 2 | `unverified` | there was nothing to check against |
+| 2 | `unverified` | there was nothing to check against: no change, or no check engaged it |
 
 A finding is a FACT when the edge behind it is compiler-proven, and a LEAD when
 it rests on a heuristic edge — because the edge itself may be wrong. Presenting

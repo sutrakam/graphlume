@@ -656,6 +656,8 @@ Review each leftover by hand: here one is a different `Post` and the other is a 
 
 `compile` turns a request into an explicit task contract: what is in scope, which tests cover it and what must not change. `verify` checks the finished change against it.
 
+Without a contract, `graphlume verify` still checks the working tree against `HEAD` (or `--base <rev>`): callers of a changed or removed signature in files the change left alone (a fact when the compiler proved the call), changed definitions no test reaches and edited tests that reach none of them, tables newly written and configuration key names newly used (never values), and policy rules broken or credential files touched. See [`verify` in the CLI reference](CLI.md#verify).
+
 ```bash
 graphlume compile "Add an idempotency check to refunds" --json > contract.json
 # … make the change …
@@ -675,7 +677,7 @@ VERIFY: ADVISORY
 | 0 | pass | Every check ran and found nothing |
 | 0 | advisory | Findings exist, and all of them are leads (`--fail-on-leads` makes this fail) |
 | 1 | fail | At least one finding is a fact |
-| 2 | unverified | There was nothing to check against; deliberately not a pass |
+| 2 | unverified | There was nothing to check against (no change, or no check engaged it); deliberately not a pass |
 
 ### Who to ask
 

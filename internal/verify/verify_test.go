@@ -591,8 +591,8 @@ func TestUndeclaredOnlyChangeIsUnverifiedNotAPass(t *testing.T) {
 
 	// The questions table must say so per row, and `asked` must not be allowed
 	// to stand in for `answered`.
-	if len(rep.Questions) != 4 {
-		t.Fatalf("questions = %d, want 4", len(rep.Questions))
+	if len(rep.Questions) != 8 {
+		t.Fatalf("questions = %d, want 8: the four contract questions and the four diff checks, each a row even when it could not run", len(rep.Questions))
 	}
 	var askedButUnanswered int
 	for _, q := range rep.Questions {

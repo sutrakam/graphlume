@@ -124,18 +124,19 @@ func TestVerifyStatesWhatItCouldNotCheck(t *testing.T) {
 	}
 }
 
-// TestVerifyRefusesToInventAContract: a missing contract is exit 1 with an
-// explanation, never a pass. "Nothing to check against" must never render as
-// "checked and clean".
-func TestVerifyRefusesToInventAContract(t *testing.T) {
+// TestVerifyWithoutAContractSaysScopeWasNotChecked: with no contract the
+// diff checks still run, and the report says scope drift was not asked. Here
+// the directory is not a git repository, so neither side of the change can be
+// compared either, and "nothing could be checked" is exit 2, never a pass.
+func TestVerifyWithoutAContractSaysScopeWasNotChecked(t *testing.T) {
 	root := seedVerifyRepo(t)
 
 	out, err := run(t, root, "verify", "--changed", "store.go")
-	if err == nil {
-		t.Fatalf("verify with no contract succeeded:\n%s", out)
+	if code := exitCodeOf(err); code != 2 {
+		t.Fatalf("exit = %d, want 2 (unverified)\n%s", code, out)
 	}
-	if !strings.Contains(err.Error(), "--contract is required") {
-		t.Errorf("error does not say what is missing: %v", err)
+	if !strings.Contains(out, "No contract scope was supplied") {
+		t.Errorf("the report does not say scope drift was not checked:\n%s", out)
 	}
 }
 
@@ -159,19 +160,19 @@ func TestVerifyRejectsAContractItCannotParse(t *testing.T) {
 	}
 }
 
-// TestVerifyNeedsToKnowWhatChanged: with no change set there is no question to
-// ask, and inventing one by scanning git would silently disagree with the caller
-// about staged, unstaged and untracked files.
-func TestVerifyNeedsToKnowWhatChanged(t *testing.T) {
+// TestVerifyOutsideGitNeedsToBeToldWhatChanged: with no change set named,
+// verify reads one from git, and outside a repository it says to name one
+// rather than inventing an empty change.
+func TestVerifyOutsideGitNeedsToBeToldWhatChanged(t *testing.T) {
 	root := seedVerifyRepo(t)
 	c := contractFile(t, root, "Add idempotency to order creation")
 
 	_, err := run(t, root, "verify", "--contract", c)
 	if err == nil {
-		t.Fatal("verify ran with no change set")
+		t.Fatal("verify ran with no change set outside a git repository")
 	}
 	if !strings.Contains(err.Error(), "--changed") {
-		t.Errorf("error does not name the missing flag: %v", err)
+		t.Errorf("error does not name the flag to pass: %v", err)
 	}
 }
 
