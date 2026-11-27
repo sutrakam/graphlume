@@ -3,6 +3,7 @@ package search
 import (
 	"cmp"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -12,7 +13,8 @@ import (
 // Weighted reciprocal rank fusion of seed candidate lists.
 //
 // Fusion merges RANKED LISTS that each found candidates a different way: a
-// name match, bm25 full text, semantic similarity, graph proximity. It
+// name match, bm25 full text, semantic similarity, graph proximity, the
+// identifier names the calling agent guessed (agent_expansion). It
 // decides an order and nothing else. Search rank is relevance, not proof, so
 // a fused result never carries a confidence and fusion never changes one:
 // whatever the graph reaches from a fused seed keeps its own edge confidence,
@@ -35,6 +37,11 @@ const (
 	SignalLexical  Signal = "lexical"
 	SignalSemantic Signal = "semantic"
 	SignalGraph    Signal = "graph"
+	// SignalAgentExpansion ranks files by the identifier names the calling
+	// agent guessed the code uses (the expand parameter). It is a lexical
+	// signal from the caller's guesses, not from the query, so it weighs
+	// less than the query's own words: ExpansionShare of them.
+	SignalAgentExpansion Signal = "agent_expansion"
 )
 
 // Fusion constants.
@@ -50,6 +57,10 @@ const (
 	// BetaMin and BetaMax clamp the structural multiplier.
 	BetaMin = 250
 	BetaMax = 1250
+	// ExpansionShare is the agent_expansion weight as per-mille of the
+	// lexical weight. It is the plan's starting value (0.6x), not a tuned
+	// one: no held-out run has measured another.
+	ExpansionShare = 600
 )
 
 // Weights are per-signal weights in per-mille. A signal with no weight
@@ -157,18 +168,23 @@ func isAlnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 // context pack no variant tried passed, so the pack's use of them is behind
 // semantic.experimental_context. A change here needs a new held-out run,
 // committed with its numbers.
+//
+// The agent_expansion weight is ExpansionShare of the lexical weight in every
+// case: the caller's guessed names count for less than the query's own words.
 func WeightsFor(shape Shape, semanticOn bool) Weights {
-	if !semanticOn {
-		return Weights{SignalName: 1000, SignalLexical: 1000, SignalSemantic: 0, SignalGraph: 800}
-	}
-	switch shape {
-	case ShapeIdent:
-		return Weights{SignalName: 1000, SignalLexical: 1500, SignalSemantic: 500, SignalGraph: 1000}
-	case ShapeNL:
-		return Weights{SignalName: 1000, SignalLexical: 700, SignalSemantic: 1400, SignalGraph: 900}
+	var w Weights
+	switch {
+	case !semanticOn:
+		w = Weights{SignalName: 1000, SignalLexical: 1000, SignalSemantic: 0, SignalGraph: 800}
+	case shape == ShapeIdent:
+		w = Weights{SignalName: 1000, SignalLexical: 1500, SignalSemantic: 500, SignalGraph: 1000}
+	case shape == ShapeNL:
+		w = Weights{SignalName: 1000, SignalLexical: 700, SignalSemantic: 1400, SignalGraph: 900}
 	default:
-		return Weights{SignalName: 1000, SignalLexical: 1000, SignalSemantic: 1000, SignalGraph: 800}
+		w = Weights{SignalName: 1000, SignalLexical: 1000, SignalSemantic: 1000, SignalGraph: 800}
 	}
+	w[SignalAgentExpansion] = w[SignalLexical] * ExpansionShare / PerMille
+	return w
 }
 
 // Candidate is one seed candidate with its rank in each list that found it.
@@ -279,34 +295,116 @@ func boolFirst(a bool) int {
 
 // signalOrder is every signal in sorted order: the order DiscoveryMode
 // lists them in. A signal not named here is not counted.
-var signalOrder = [...]Signal{SignalGraph, SignalLexical, SignalName, SignalSemantic}
+var signalOrder = [...]Signal{SignalAgentExpansion, SignalGraph, SignalLexical, SignalName, SignalSemantic}
 
 func clamp(v, lo, hi int) int { return max(lo, min(hi, v)) }
 
-// Structure is what the structural multiplier looks at.
+// Structure is what the structural multiplier looks at. Each field is a fact
+// the index or the working tree states; a fusion site that cannot read one
+// leaves it false, which is neutral.
 //
-// Only the penalty for vendored or generated code is implemented. Plan §11
-// also names a boost for the working-tree diff (+150), one for an exported
-// symbol with a resolved inbound edge (+100) and a penalty for an explicit
-// deprecation marker (-350). None has its fact plumbed to a fusion site
-// (the context pack does not carry the diff, and symbols carry no
-// deprecation marker), and each would change a ranking the recall gate
-// measured, so they are not offered here until they are wired and measured.
-// Nothing is ever penalised for having no callers: an empty caller list
-// means unresolved, not absent.
+// Nothing is ever penalised for having no callers: an empty caller list means
+// unresolved, not absent, so ResolvedInbound false only withholds a boost.
+// Nor is anything penalised as dead code: plan §11 allows that only where
+// capability/deadcode proved it at compiler-proven confidence, and deadcode
+// never grades a candidate exact (absence of evidence is not proof), so no
+// such fact exists to read.
 type Structure struct {
+	// InWorkingDiff: the working-tree diff changes the candidate, or the
+	// candidate is one resolved CALLS edge from a definition it changes, as
+	// the handoff tool maps the diff onto indexed definitions. +150.
+	InWorkingDiff bool
+	// Exported and ResolvedInbound: an exported symbol that at least one
+	// resolved edge points at. +100 only when both hold.
+	Exported        bool
+	ResolvedInbound bool
+	// Deprecated means the declaration carries an explicit deprecation
+	// marker (DeprecationMarker). -350. (Not written "Deprecated:" here, which
+	// is itself the Go marker and would deprecate the field.)
+	Deprecated bool
 	// Vendored: vendored or generated code that is still indexed
-	// (VendoredPath or GeneratedPath).
+	// (VendoredPath or GeneratedPath). -500.
 	Vendored bool
 }
+
+// Structural adjustments, in per-mille of the neutral 1000.
+const (
+	betaWorkingDiff = 150
+	betaUsedExport  = 100
+	betaDeprecated  = -350
+	betaVendored    = -500
+)
 
 // StructuralMultiplier is β for s: 1000, adjusted, clamped to [250, 1250].
 func StructuralMultiplier(s Structure) int {
 	b := PerMille
+	if s.InWorkingDiff {
+		b += betaWorkingDiff
+	}
+	if s.Exported && s.ResolvedInbound {
+		b += betaUsedExport
+	}
+	if s.Deprecated {
+		b += betaDeprecated
+	}
 	if s.Vendored {
-		b -= 500
+		b += betaVendored
 	}
 	return clamp(b, BetaMin, BetaMax)
+}
+
+// Explicit deprecation markers (plan §11): an annotation or decorator line
+// (@Deprecated, @warnings.deprecated, @deprecated), a Go "Deprecated:"
+// paragraph, and a JSDoc or Javadoc @deprecated tag.
+var (
+	deprecatedAnnotation = regexp.MustCompile(`(?:^|\s)@(?:(?:java\.lang\.|kotlin\.)?Deprecated|(?:warnings\.|typing_extensions\.)?deprecated)\b`)
+	deprecatedGoDoc      = regexp.MustCompile(`^//\s*Deprecated:`)
+	deprecatedDocTag     = regexp.MustCompile(`(?:^|[\s*])@deprecated\b`)
+)
+
+// MaxHeaderLines bounds how far above a declaration, and into its leading
+// annotations, DeprecationMarker reads.
+const MaxHeaderLines = 40
+
+// DeprecationMarker reports whether the declaration whose first line is
+// lines[decl] carries an explicit deprecation marker. Only its header is
+// read: the comment, annotation and decorator lines directly above it, with
+// no blank line between, and the annotation or decorator lines it starts
+// with. A word in prose, in a string or in the body is not a marker.
+func DeprecationMarker(lines []string, decl int) bool {
+	if decl < 0 || decl >= len(lines) {
+		return false
+	}
+above:
+	for i := decl - 1; i >= 0 && decl-i <= MaxHeaderLines; i-- {
+		t := strings.TrimSpace(lines[i])
+		switch {
+		case strings.HasPrefix(t, "@"):
+			if deprecatedAnnotation.MatchString(t) {
+				return true
+			}
+		case strings.HasPrefix(t, "//"):
+			if deprecatedGoDoc.MatchString(t) || deprecatedDocTag.MatchString(t) {
+				return true
+			}
+		case strings.HasPrefix(t, "/*"), strings.HasPrefix(t, "*"), strings.HasPrefix(t, "#"):
+			if deprecatedDocTag.MatchString(t) {
+				return true
+			}
+		default:
+			break above
+		}
+	}
+	for i := decl; i < len(lines) && i-decl < MaxHeaderLines; i++ {
+		t := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(t, "@") {
+			break
+		}
+		if deprecatedAnnotation.MatchString(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // PathStructure is the Structure a candidate's path alone tells: vendored

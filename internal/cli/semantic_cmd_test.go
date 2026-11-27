@@ -1003,3 +1003,42 @@ func TestEnableWhoseEmbeddingCannotTakeTheLockSaysConsentIsRecorded(t *testing.T
 		t.Errorf("after the retry: %d vectors, %d request(s); want 3 and 1", vectorTotal(t, root), f.requestCount())
 	}
 }
+
+// TestTraceFileShowsTheEmbeddingPass: with semantic search on, the embedding
+// pass of an index is a phase of its own in --trace-file, so its share of
+// index time can be read off a trace.
+func TestTraceFileShowsTheEmbeddingPass(t *testing.T) {
+	f := newSemFixture(t, false)
+	root := f.indexed()
+	if out, err := run(t, root, "semantic", "enable"); err != nil {
+		t.Fatalf("semantic enable: %v\n%s", err, out)
+	}
+	trace := filepath.Join(t.TempDir(), "t.json")
+	cmd := NewRoot()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"--project", root, "--quiet", "--trace-file", trace, "index", "--full"})
+	if code := executeRoot(context.Background(), cmd, &out, &out); code != 0 {
+		t.Fatalf("index exited %d\n%s", code, out.String())
+	}
+	b, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		TraceEvents []struct {
+			Name string `json:"name"`
+			Cat  string `json:"cat"`
+		} `json:"traceEvents"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, b)
+	}
+	for _, e := range doc.TraceEvents {
+		if e.Cat == "semantic" && e.Name == "embed vectors" {
+			return
+		}
+	}
+	t.Fatalf("no embedding phase in the trace: %s", b)
+}

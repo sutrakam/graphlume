@@ -19,6 +19,10 @@ type seed struct {
 	// It gets no name score: the semantic signal and one corroborating term
 	// admit it, and its Why says so.
 	fromSemantic bool
+	// fromExpansion marks a seed chosen for a file the caller's expand terms
+	// admitted (addExpansionSeeds). Like a semantic seed it gets no name
+	// score: the expand terms admit it, and its Why says so.
+	fromExpansion bool
 }
 
 // findSeeds finds the symbols whose names answer the task.

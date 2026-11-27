@@ -34,6 +34,7 @@ type frontdoorArgs struct {
 	Exclude        []string `json:"exclude,omitempty" jsonschema:"Symbol names to exclude from path searches."`
 	MaxDepth       int      `json:"max_depth,omitempty" jsonschema:"Maximum hops for 'paths' (default 6) or 'tests' (1 to 8, default 4)."`
 	Fresh          bool     `json:"fresh,omitempty" jsonschema:"explore, context, symbol: serve all source in full, even lines already sent."`
+	Expand         []string `json:"expand,omitempty" jsonschema:"For 'search' and 'context': up to 12 identifier names the code may use."`
 }
 
 // frontdoorActions are the actions the front door routes, by their primary
@@ -109,6 +110,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
 			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
 			freshArg:          freshArg{Fresh: args.Fresh},
+			expandArg:         expandArg{Expand: args.Expand},
 		})
 
 	case "search":
@@ -117,8 +119,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			q = args.Name
 		}
 		return s.searchCode(ctx, req, searchArgs{
-			Query: q,
-			Limit: args.Limit,
+			Query:     q,
+			Limit:     args.Limit,
+			expandArg: expandArg{Expand: args.Expand},
 		})
 
 	case "symbol", "definition":

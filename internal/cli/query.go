@@ -360,6 +360,7 @@ func mostReferencedFirst(ctx stdctx.Context, s *session, syms []registry.SymbolH
 
 func newSearchCmd(g *Global) *cobra.Command {
 	var limit int
+	var expand []string
 
 	cmd := &cobra.Command{
 		Use:   "search <query>",
@@ -371,7 +372,12 @@ handlePaymentCallback and PaymentCallbackController. Search covers indexed
 files only: binary, generated and oversized files are recorded in the index but
 carry no searchable text, and secrets are redacted before storage.
 
-This searches TEXT. To find a definition by name, use 'graphlume symbol'.`,
+This searches TEXT. To find a definition by name, use 'graphlume symbol'.
+
+--expand adds identifier names you believe the code uses, searched as the
+search tool's expand parameter is: weighted below the query's own words, and a
+file only they find is listed when it matches two of them, tagged
+discovery_mode=agent_expansion.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -392,15 +398,18 @@ This searches TEXT. To find a definition by name, use 'graphlume symbol'.`,
 			if match == "" {
 				return fmt.Errorf("%w: nothing to search for in %q: it holds no letter or digit", errInvalidArgument, query)
 			}
+			if len(rewritten) > 0 && !g.JSON {
+				g.Log().Info("searched as adjacent words", "words", strings.Join(rewritten, ", "))
+			}
+			if len(expand) > 0 {
+				return searchExpanded(cmd, g, s, query, match, expand, limit)
+			}
 			matches, err := s.reg.SearchFiles(ctx, match, limit)
 			if err != nil {
 				return fmt.Errorf("search: %w", err)
 			}
 			if matches == nil {
 				matches = []registry.FileMatch{}
-			}
-			if len(rewritten) > 0 && !g.JSON {
-				g.Log().Info("searched as adjacent words", "words", strings.Join(rewritten, ", "))
 			}
 
 			if g.JSON {
@@ -427,7 +436,54 @@ This searches TEXT. To find a definition by name, use 'graphlume symbol'.`,
 		},
 	}
 	cmd.Flags().IntVarP(&limit, "limit", "n", 20, "maximum files to report")
+	cmd.Flags().StringSliceVar(&expand, "expand", nil, "identifier names the code may use, comma-separated (at most 12)")
 	return cmd
+}
+
+// searchExpanded is search with --expand: the query's full-text list fused
+// with the files the expand terms find, as the search tool's lexical mode
+// fuses them.
+func searchExpanded(cmd *cobra.Command, g *Global, s *session, query, match string, raw []string, limit int) error {
+	expand, notes := devctx.ValidateExpand(query, raw)
+	for _, n := range notes {
+		g.Log().Info(n)
+	}
+	// No working diff: the command answers from the index alone, as its
+	// other modes do.
+	files, more, err := devmcp.SearchExpanded(cmd.Context(), s.reg, query, match, expand, nil, limit)
+	if err != nil {
+		return fmt.Errorf("search: %w", err)
+	}
+	if files == nil {
+		files = []devmcp.ExpandedFile{}
+	}
+	if g.JSON {
+		return emitJSON(cmd.OutOrStdout(), map[string]any{
+			"query": query, "expand": expand, "index_revision": s.runID, "matches": files,
+			"truncated": more, "notes": notes,
+		})
+	}
+	out := cmd.OutOrStdout()
+	if len(files) == 0 {
+		fmt.Fprintf(out, "No files match %q or its expand terms.\n", query)
+		fmt.Fprintln(out, "\nA file only the expand terms find needs two of them.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
+	for _, f := range files {
+		why := f.Why
+		if f.DiscoveryMode != "" {
+			why += " [discovery_mode=" + f.DiscoveryMode + "]"
+		}
+		fmt.Fprintf(tw, "%s\t%s\n", f.Path, why)
+	}
+	_ = tw.Flush()
+	suffix := ""
+	if more {
+		suffix = "; more match (raise --limit)"
+	}
+	fmt.Fprintf(out, "\n%d file(s) matching %q or its expand terms%s.\n", len(files), query, suffix)
+	return nil
 }
 
 // ---------------------------------------------------------------- symbol
@@ -852,6 +908,7 @@ func newContextCmd(g *Global) *cobra.Command {
 		// experimentalSemantic seeds this pack from semantic hits too.
 		experimentalSemantic bool
 		showAll              bool
+		expand               []string
 	)
 
 	cmd := &cobra.Command{
@@ -898,6 +955,7 @@ Example:
 				Task:     task,
 				Budget:   budget,
 				Semantic: g.packSemantic(s.reg, experimentalSemantic),
+				Expand:   expand,
 			})
 			if err != nil {
 				return err
@@ -917,6 +975,8 @@ Example:
 		"also seed the pack from semantic search (experimental: it did not pass the recall gate for context packs)")
 	cmd.Flags().BoolVar(&showAll, "show-excluded", false,
 		"list everything considered and left out, with the reason")
+	cmd.Flags().StringSliceVar(&expand, "expand", nil,
+		"identifier names the code may use, comma-separated (at most 12); each counts as half a task word")
 	return cmd
 }
 

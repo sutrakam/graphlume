@@ -13,8 +13,15 @@ type Pin struct {
 	Dim            int
 	SHA256         string
 	Size           int64
+	// Declaration is how the upstream repository states the licence of the
+	// weights, as checked by hand at UpstreamCommit. It names a copyright
+	// holder only when upstream does; GraphLume never supplies one.
+	Declaration string
+	// Attribution is whom the upstream model card credits. It is attribution,
+	// not a copyright notice.
+	Attribution string
 	// LicenseText is written beside the cached asset (<asset>.LICENSE), so
-	// the terms travel with the weights.
+	// the terms travel with the weights. It is built from the fields above.
 	LicenseText string
 }
 
@@ -30,19 +37,22 @@ const ReleaseBaseURL = "https://github.com/sutrakam/graphlume/releases/download/
 // URL is where the asset is downloaded from when no mirror is set.
 func (p Pin) URL() string { return ReleaseBaseURL + "/" + p.AssetName }
 
+// UpstreamURL is the repository the weights were converted from.
+func (p Pin) UpstreamURL() string { return "https://huggingface.co/" + p.UpstreamRepo }
+
 // mitLicense is what is written beside a cached asset: the upstream
 // declaration, the attribution, the repository and commit, and the full MIT
 // text. Plan §3 (checked 2026-11-27): the Hugging Face repository holds no
 // LICENSE file and its model card names no copyright holder for the weights,
 // so no copyright line is written; one would be invented. The card's
-// credits are given as attribution, not as a copyright notice.
-func mitLicense(asset, repo, commit, credits string) string {
-	return asset + " is converted by GraphLume from the model weights of\n" +
-		"https://huggingface.co/" + repo + " at commit " + commit + ".\n\n" +
-		"License: the model card's metadata declares the MIT license. The\n" +
-		"repository holds no LICENSE file, and the card names no copyright\n" +
-		"holder for the weights, so none is stated here.\n\n" +
-		"Attribution: the model card credits " + credits + ".\n\n" +
+// credits are given as attribution, not as a copyright notice. The model2vec
+// library's LICENSE has a copyright line, but it covers the library, not
+// these weights.
+func mitLicense(p Pin) string {
+	return p.AssetName + " is converted by GraphLume from the model weights of\n" +
+		p.UpstreamURL() + " at commit " + p.UpstreamCommit + ".\n\n" +
+		"License: " + p.Declaration + ".\n\n" +
+		"Attribution: the model card credits " + p.Attribution + ".\n\n" +
 		`MIT License
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -74,7 +84,7 @@ const DefaultModelID = "blink-code-16m-int8"
 // is eval-only and never hosted (plan §3: one of its training datasets is
 // marked "not openly licensed"), so it has no pin: the binary neither
 // offers nor loads it, and the eval reads its asset by path.
-var pins = []Pin{
+var pins = withLicenseText([]Pin{
 	{
 		ModelID:        "blink-code-16m-int8",
 		AssetName:      "blink-code-16m-int8.glsm",
@@ -84,9 +94,18 @@ var pins = []Pin{
 		Dim:            256,
 		SHA256:         "80c31de83d69bb246dbe03d0af4cab38a87e30173530b6011ba2cfce76c7f136",
 		Size:           16763550,
-		LicenseText: mitLicense("blink-code-16m-int8.glsm", "minishlab/blink-code-16M", "2ffade466e57c827b49480cdb20aa69569467f6d",
-			"the Minish team, Stephan Tulkens and Thomas van Dongen"),
+		Declaration: "the model card's metadata declares the MIT license; the repository has " +
+			"no LICENSE file and names no copyright holder for the weights, so none is stated here",
+		Attribution: "the Minish team, Stephan Tulkens and Thomas van Dongen",
 	},
+})
+
+// withLicenseText fills in each pin's licence text from its provenance.
+func withLicenseText(ps []Pin) []Pin {
+	for i := range ps {
+		ps[i].LicenseText = mitLicense(ps[i])
+	}
+	return ps
 }
 
 // Pins returns every pinned model, default first.

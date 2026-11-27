@@ -99,6 +99,12 @@ type Weights struct {
 	// Semantic weighs semantic similarity (0..1, from the hit's rank). It
 	// only ever ranks a candidate some other signal corroborates; see admit.
 	Semantic float64
+
+	// AgentExpansion weighs the caller's expand terms (0..1: the share of
+	// them a unit's file matched, scaled by its place in the expansion
+	// list). It is search.ExpansionShare (0.6) of Lexical: a guessed name
+	// counts for less than a word of the task.
+	AgentExpansion float64
 }
 
 // Thresholds are the cut-offs that decide what is even considered.
@@ -151,6 +157,13 @@ type Thresholds struct {
 	// SemanticLimit is how many hits are read per task.
 	SemanticSeeds int
 	SemanticLimit int
+
+	// ExpansionSeeds is how many files admitted only with the caller's
+	// expand terms may root the graph walk, on top of MaxSeeds: the same
+	// bound as SemanticSeeds, the other signal that finds leads rather than
+	// relationships. 0 turns expansion seeding off; the terms still rank and
+	// admit.
+	ExpansionSeeds int
 
 	// SemanticSoloRank lets the best semantic hits seed with NO corroborating
 	// task term: a hit ranked at or above it counts as the two signals a seed
@@ -278,6 +291,7 @@ func DefaultTuning() Tuning {
 			WorthGenerated:  0.2,
 			WorthTextOnly:   0.5,
 			Semantic:        0.9,
+			AgentExpansion:  0.54,
 		},
 		Thresholds: Thresholds{
 			SeedName:          0.35,
@@ -287,6 +301,7 @@ func DefaultTuning() Tuning {
 			MaxSeeds:          24,
 			LexicalSeeds:      6,
 			SemanticSeeds:     4,
+			ExpansionSeeds:    4,
 			SemanticLimit:     50,
 			MaxGraphNodes:     2000,
 			MaxQueryTerms:     8,
@@ -316,6 +331,9 @@ const (
 	// admitSemantic: semantic similarity plus one task term in the unit's own
 	// text or its file's. Last so no existing value moves.
 	admitSemantic
+	// admitExpansion: text evidence that admits only when the caller's expand
+	// terms are counted (TextAdmits).
+	admitExpansion
 )
 
 func (a admission) String() string {
@@ -332,6 +350,8 @@ func (a admission) String() string {
 		return "text match"
 	case admitSemantic:
 		return "semantic match corroborated by the text"
+	case admitExpansion:
+		return "found by the caller's expand terms"
 	default:
 		return "not admitted"
 	}
@@ -375,6 +395,12 @@ type candidate struct {
 	semanticMember string
 	semanticRank   int
 	semanticSeed   bool
+	// expansion is the expand-term signal of the unit's file, expTerms the
+	// expand terms it matched. expansionSeed marks a unit an expansion-led
+	// file rooted the walk from.
+	expansion     float64
+	expTerms      []string
+	expansionSeed bool
 	// withheldShort is the per-item form of withheld; the allocation note
 	// states the rule once (see allocationNote). sigOnly marks an item whose
 	// one-line signature was shown in place of its source.
@@ -423,7 +449,7 @@ func (c *candidate) bodyWorth(w Weights) float64 {
 	if looksGenerated(c.path) {
 		worth *= w.WorthGenerated
 	}
-	if c.via == admitLexical || c.via == admitSemantic {
+	if c.via == admitLexical || c.via == admitSemantic || c.via == admitExpansion {
 		worth *= w.WorthTextOnly
 	}
 	return worth
@@ -458,7 +484,8 @@ func (c *candidate) computeScore(w Weights) {
 	base := w.SymbolNameMatch*c.nameScore +
 		w.GraphProximity*c.proximity*confidenceMix +
 		w.Lexical*c.lexical +
-		w.Semantic*c.semantic
+		w.Semantic*c.semantic +
+		w.AgentExpansion*c.expansion
 	if c.testFor != "" {
 		base += w.TestRelation
 	}
@@ -505,6 +532,10 @@ func admit(c *candidate, th Thresholds) admission {
 	case c.semanticSeed && c.semanticRank > 0 && c.semanticRank <= th.SemanticSoloRank:
 		// Only under the eval knob SemanticSoloRank (0 by default).
 		return admitSemantic
+	case len(c.expTerms) > 0 && TextAdmits(len(c.lexTerms), len(c.expTerms), c.semantic > 0, th.MinLexicalTerms):
+		// The caller's guesses, each half a task term, made up what the
+		// task's own words lacked.
+		return admitExpansion
 	}
 	return admitNone
 }
@@ -520,6 +551,11 @@ func rejectionReason(c *candidate, th Thresholds) string {
 			b.WriteString(" required without a structural connection)")
 		}
 		b.WriteString(", but ")
+	}
+	if len(c.expTerms) > 0 {
+		b.WriteString("matches the expand " + termNoun(len(c.expTerms)) + " " + quoteList(c.expTerms) +
+			" (each counts as half a task term, and a file only expand terms match needs " +
+			strconv.Itoa(th.MinLexicalTerms) + "), but ")
 	}
 	b.WriteString("no dependency path connects it to anything the task names, ")
 	b.WriteString("it covers no included code, and it shares no table with the flow")

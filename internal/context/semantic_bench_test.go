@@ -68,8 +68,8 @@ func (m *memVectors) SemanticMeta(context.Context) (map[string]string, error) {
 	return map[string]string{"model_id": "bench-256", "model_sha256": "bench", "dim": "256", "generation": "1"}, nil
 }
 
-func (m *memVectors) EmbeddingSigns(context.Context, int64) ([]int64, [][]byte, error) {
-	return m.ids, m.bits, nil
+func (m *memVectors) EmbeddingSigns(context.Context, int64) ([]int64, [][]byte, []string, error) {
+	return m.ids, m.bits, make([]string, len(m.ids)), nil
 }
 
 func (m *memVectors) Embeddings(_ context.Context, _ int64, ids []int64) (map[int64]registry.StoredEmbedding, error) {

@@ -83,24 +83,69 @@ func (r *Registry) BeginEmbeddings(ctx context.Context) (*EmbeddingTx, error) {
 
 // Sources returns the run's symbols of the given kinds, in id order.
 func (t *EmbeddingTx) Sources(ctx context.Context, runID int64, kinds []string) ([]EmbeddingSource, error) {
+	return t.sources(ctx, runID, kinds, false)
+}
+
+// Missing counts the run's symbols of the given kinds and returns those of
+// them that hold no vector, in id order: all an embedding pass has to read
+// when every vector the run holds is current (see dropChangedVectors).
+func (t *EmbeddingTx) Missing(ctx context.Context, runID int64, kinds []string) (int, []EmbeddingSource, error) {
+	if len(kinds) == 0 {
+		return 0, nil, nil
+	}
+	kindList, err := kindsJSON(kinds)
+	if err != nil {
+		return 0, nil, fmt.Errorf("registry: missing embeddings: %w", err)
+	}
+	var eligible, missing int
+	if err := t.tx.QueryRowContext(ctx, `
+		SELECT count(*), count(*) - count(e.symbol_id)
+		  FROM symbols s
+		  LEFT JOIN symbol_embeddings e ON e.symbol_id = s.id
+		 WHERE s.index_run_id = ? AND s.kind IN (SELECT value FROM json_each(?))`,
+		runID, kindList).Scan(&eligible, &missing); err != nil {
+		return 0, nil, fmt.Errorf("registry: missing embeddings: %w", err)
+	}
+	if missing == 0 {
+		return eligible, nil, nil
+	}
+	out, err := t.sources(ctx, runID, kinds, true)
+	return eligible, out, err
+}
+
+// kindsJSON is kinds, sorted, as the JSON array the queries read with
+// json_each.
+func kindsJSON(kinds []string) (string, error) {
+	sorted := append([]string(nil), kinds...)
+	sort.Strings(sorted)
+	b, err := json.Marshal(sorted)
+	return string(b), err
+}
+
+// sources reads the run's symbols of the given kinds, in id order; with
+// missing, only those that hold no vector.
+func (t *EmbeddingTx) sources(ctx context.Context, runID int64, kinds []string, missing bool) ([]EmbeddingSource, error) {
 	if len(kinds) == 0 {
 		return nil, nil
 	}
-	sorted := append([]string(nil), kinds...)
-	sort.Strings(sorted)
-	kindList, err := json.Marshal(sorted)
+	kindList, err := kindsJSON(kinds)
 	if err != nil {
 		return nil, fmt.Errorf("registry: embedding sources: %w", err)
 	}
-	const q = `
+	q := `
 		SELECT s.id, s.kind, s.name, s.fqn,
 		       substr(COALESCE(s.signature, ''), 1, ?), substr(COALESCE(s.doc, ''), 1, ?),
 		       f.path, s.start_line, s.exported
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind IN (SELECT value FROM json_each(?))
+		 WHERE s.index_run_id = ? AND s.kind IN (SELECT value FROM json_each(?))`
+	if missing {
+		q += `
+		   AND NOT EXISTS (SELECT 1 FROM symbol_embeddings e WHERE e.symbol_id = s.id)`
+	}
+	q += `
 		 ORDER BY s.id`
-	args := []any{embeddingSignatureChars, embeddingDocChars, runID, string(kindList)}
+	args := []any{embeddingSignatureChars, embeddingDocChars, runID, kindList}
 	rows, err := t.tx.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: embedding sources: %w", err)
@@ -137,6 +182,44 @@ func (t *EmbeddingTx) Hashes(ctx context.Context, runID int64) (map[int64][]byte
 			return nil, fmt.Errorf("registry: scan embedding hash: %w", err)
 		}
 		out[id] = h
+	}
+	return out, rows.Err()
+}
+
+// PriorRef is a vector held by a symbol of another run, with where the
+// symbol was and what it was called.
+type PriorRef struct {
+	Path string
+	FQN  string
+	StoredEmbedding
+}
+
+// PriorVectors returns every vector held by a symbol that is not of runID:
+// during a rebuild, the published run's, which a symbol of the new run with
+// the same path, qualified name and text hash can take (Put under its own
+// id) rather than be embedded again. They are read in one scan and held for
+// the pass (328 bytes a vector plus its path and name): a copy per symbol
+// inside the database, which holds nothing, made the pass slower than
+// embedding again.
+func (t *EmbeddingTx) PriorVectors(ctx context.Context, runID int64) ([]PriorRef, error) {
+	rows, err := t.tx.QueryContext(ctx, `
+		SELECT f.path, s.fqn, e.symbol_id, e.text_hash, e.scale, e.vec_int8, e.vec_bin
+		  FROM symbol_embeddings e
+		  JOIN symbols s ON s.id = e.symbol_id
+		  JOIN files f ON f.id = s.file_id
+		 WHERE s.index_run_id <> ?
+		 ORDER BY e.symbol_id`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("registry: prior vectors: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []PriorRef
+	for rows.Next() {
+		var p PriorRef
+		if err := rows.Scan(&p.Path, &p.FQN, &p.SymbolID, &p.TextHash, &p.Scale, &p.Q, &p.Bits); err != nil {
+			return nil, fmt.Errorf("registry: scan prior vector: %w", err)
+		}
+		out = append(out, p)
 	}
 	return out, rows.Err()
 }
@@ -192,8 +275,7 @@ func (t *EmbeddingTx) Delete(ctx context.Context, symbolID int64) error {
 
 // Commit publishes the write.
 func (t *EmbeddingTx) Commit() error {
-	_ = t.put.Close()
-	_ = t.del.Close()
+	t.closeStmts()
 	if err := t.tx.Commit(); err != nil {
 		return fmt.Errorf("registry: commit embeddings: %w", err)
 	}
@@ -202,9 +284,13 @@ func (t *EmbeddingTx) Commit() error {
 
 // Rollback abandons the write. Safe after Commit.
 func (t *EmbeddingTx) Rollback() {
+	t.closeStmts()
+	_ = t.tx.Rollback()
+}
+
+func (t *EmbeddingTx) closeStmts() {
 	_ = t.put.Close()
 	_ = t.del.Close()
-	_ = t.tx.Rollback()
 }
 
 // DropEmbeddings deletes every vector of every run and the semantic_meta
@@ -278,31 +364,43 @@ func readSemanticMeta(ctx context.Context, q queryer) (map[string]string, error)
 }
 
 // EmbeddingSigns returns the sign bits of every non-zero vector the run's
-// symbols hold, in symbol id order: the input to the Hamming shortlist. A
-// zero vector (a symbol with no known token) matches nothing and is left out.
-func (r *Registry) EmbeddingSigns(ctx context.Context, runID int64) ([]int64, [][]byte, error) {
+// symbols hold, in symbol id order, with the path of each symbol's file: the
+// input to the Hamming shortlist. A zero vector (a symbol with no known
+// token) matches nothing and is left out. Symbols of one file share one path
+// string.
+func (r *Registry) EmbeddingSigns(ctx context.Context, runID int64) ([]int64, [][]byte, []string, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT e.symbol_id, e.vec_bin
+		SELECT e.symbol_id, e.vec_bin, f.path
 		  FROM symbol_embeddings e
 		  JOIN symbols s ON s.id = e.symbol_id
+		  JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND e.scale <> 0
 		 ORDER BY e.symbol_id`, runID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("registry: embedding signs: %w", err)
+		return nil, nil, nil, fmt.Errorf("registry: embedding signs: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var ids []int64
 	var bits [][]byte
+	var paths []string
+	interned := map[string]string{}
 	for rows.Next() {
 		var id int64
 		var b []byte
-		if err := rows.Scan(&id, &b); err != nil {
-			return nil, nil, fmt.Errorf("registry: scan embedding signs: %w", err)
+		var p sql.RawBytes
+		if err := rows.Scan(&id, &b, &p); err != nil {
+			return nil, nil, nil, fmt.Errorf("registry: scan embedding signs: %w", err)
+		}
+		path, ok := interned[string(p)]
+		if !ok {
+			path = string(p)
+			interned[path] = path
 		}
 		ids = append(ids, id)
 		bits = append(bits, b)
+		paths = append(paths, path)
 	}
-	return ids, bits, rows.Err()
+	return ids, bits, paths, rows.Err()
 }
 
 // Embeddings returns the stored vectors of the given symbols of the run.

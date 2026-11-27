@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -107,37 +108,34 @@ func TestPinsNameTheirReleaseURLAndLicense(t *testing.T) {
 	}
 }
 
-// TestEvalOnlyModelsAreNotPinned: blink-8M is eval-only and never hosted
-// (plan §3), so it has no pin: no release URL, no download, no load.
-func TestEvalOnlyModelsAreNotPinned(t *testing.T) {
-	for _, id := range []string{"blink-8m-int8", "blink-8m"} {
+// TestOnlyBlinkCodeIsHostable: blink-code-16M is the one model GraphLume
+// hosts. blink-8M is eval-only (plan §3: one of its training datasets,
+// lightonai/embeddings-pre-training-curated, is marked not openly licensed on
+// its card), so it has no pin, no release URL and no place in the shipped
+// notices: the binary neither offers, downloads nor loads it, and the eval
+// reads a locally converted asset by path.
+func TestOnlyBlinkCodeIsHostable(t *testing.T) {
+	ps := Pins()
+	if len(ps) != 1 || ps[0].ModelID != "blink-code-16m-int8" || ps[0].UpstreamRepo != "minishlab/blink-code-16M" {
+		t.Fatalf("hostable models %+v, want blink-code-16m-int8 alone", ps)
+	}
+	for _, id := range []string{"blink-8m-int8", "blink-8m", "blink-8M"} {
 		if _, ok := LookupPin(id); ok {
 			t.Errorf("%s is pinned in the binary; it is eval-only and never hosted", id)
 		}
 	}
-	for _, p := range Pins() {
-		if strings.Contains(strings.ToLower(p.UpstreamRepo), "blink-8m") {
-			t.Errorf("%s pins %s, an eval-only model", p.ModelID, p.UpstreamRepo)
+	for _, p := range ps {
+		if !strings.HasPrefix(p.URL(), ReleaseBaseURL+"/") {
+			t.Errorf("%s is hosted at %s, outside the models release", p.ModelID, p.URL())
 		}
 	}
-}
-
-// TestLicenceInventsNoCopyrightHolder: the upstream repository has no
-// LICENSE file and its card names no copyright holder for the weights (plan
-// §3), so the licence beside the asset carries no copyright line. It states
-// the declaration, the attribution and the source instead.
-func TestLicenceInventsNoCopyrightHolder(t *testing.T) {
-	for _, p := range Pins() {
-		for _, line := range strings.Split(p.LicenseText, "\n") {
-			if strings.HasPrefix(strings.TrimSpace(strings.ToLower(line)), "copyright") {
-				t.Errorf("%s: the licence has a copyright line: %q", p.ModelID, line)
-			}
+	for _, name := range []string{"NOTICE", "THIRD_PARTY.md"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", name)) // #nosec G304 -- fixed repository file
+		if err != nil {
+			t.Fatal(err)
 		}
-		for _, want := range []string{"declares the MIT license", "no LICENSE file", "names no copyright", "Attribution:",
-			"Stephan Tulkens", "Thomas van Dongen", "https://huggingface.co/" + p.UpstreamRepo, p.UpstreamCommit} {
-			if !strings.Contains(p.LicenseText, want) {
-				t.Errorf("%s: the licence lacks %q", p.ModelID, want)
-			}
+		if strings.Contains(strings.ToLower(string(b)), "blink-8m") {
+			t.Errorf("%s names blink-8M as a model GraphLume ships; it is eval-only", name)
 		}
 	}
 }

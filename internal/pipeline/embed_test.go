@@ -56,6 +56,18 @@ func seedSymbols(t *testing.T, syms []symSeed) (*registry.Registry, *store.DB, i
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	reg := registry.New(db)
+	run := stageRun(t, reg, syms)
+	if err := reg.CommitRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	return reg, db, run
+}
+
+// stageRun writes a new, uncommitted run holding syms, one file per path: a
+// full rebuild before it is published.
+func stageRun(t *testing.T, reg *registry.Registry, syms []symSeed) int64 {
+	t.Helper()
+	ctx := context.Background()
 	run, err := reg.BeginRun(ctx, "fast", "")
 	if err != nil {
 		t.Fatal(err)
@@ -89,10 +101,7 @@ func seedSymbols(t *testing.T, syms []symSeed) (*registry.Registry, *store.DB, i
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.CommitRun(ctx, run.ID); err != nil {
-		t.Fatal(err)
-	}
-	return reg, db, run.ID
+	return run.ID
 }
 
 func paymentSymbols() []symSeed {
@@ -235,8 +244,11 @@ func TestIncrementalReembedsOnlyChangedText(t *testing.T) {
 		t.Errorf("a pass that changed nothing moved the generation %s -> %s", gen1["generation"], gen2["generation"])
 	}
 
-	// One symbol's text changes in place: only it is embedded again.
-	if _, err := db.ExecContext(ctx, `UPDATE symbols SET doc = 'Captures an authorised charge.' WHERE name = 'CapturePayment'`); err != nil {
+	// One symbol's text changes in place (resolve sets an endpoint's doc):
+	// only it is embedded again.
+	if err := reg.SetEndpointDocs(ctx, map[int64]string{
+		symbolID(t, db, "web/routes.go:POST /charge"): "Captures an authorised charge.",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	emb.calls.Store(0)
@@ -386,4 +398,251 @@ func TestEmbedRunEdgeCases(t *testing.T) {
 			t.Fatalf("a cancelled pass left %d vectors; it must write all or nothing", n)
 		}
 	})
+}
+
+// symbolID is the id of the symbol of run named fqn.
+func symbolID(t *testing.T, db *store.DB, fqn string) int64 {
+	t.Helper()
+	var id int64
+	if err := db.QueryRowContext(context.Background(), `SELECT id FROM symbols WHERE fqn = ?`, fqn).Scan(&id); err != nil {
+		t.Fatalf("symbol %s: %v", fqn, err)
+	}
+	return id
+}
+
+// TestInPlaceTextChangeDropsTheVector: resolve renames endpoints and sets
+// their docs in place. A vector must never outlive the text it was made
+// from, so the write that changes the text drops the vector in its own
+// transaction, and semantic_meta follows; a write that changes nothing keeps
+// it.
+func TestInPlaceTextChangeDropsTheVector(t *testing.T) {
+	ctx := context.Background()
+	reg, db, run := seedSymbols(t, paymentSymbols())
+	opts := EmbedOptions{Model: tinyModel(t), ModelSHA256: "sha-tiny"}
+	if _, err := EmbedRun(ctx, reg, run, opts); err != nil {
+		t.Fatal(err)
+	}
+	ep := symbolID(t, db, "web/routes.go:POST /charge")
+	vectors := func() int { return len(embeddingRows(t, db)) }
+	gen := func() string { m, _ := reg.SemanticMeta(ctx); return m["generation"] }
+
+	g0 := gen()
+	if err := reg.RenameEndpoints(ctx, map[int64]string{ep: "POST /charge"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetEndpointDocs(ctx, map[int64]string{ep: ""}); err != nil {
+		t.Fatal(err)
+	}
+	if n := vectors(); n != 4 || gen() != g0 {
+		t.Fatalf("writes that changed no text left %d vectors (want 4) and moved the generation %s -> %s", n, g0, gen())
+	}
+
+	if err := reg.RenameEndpoints(ctx, map[int64]string{ep: "POST /v1/charge"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := embeddingRows(t, db)["web/routes.go:POST /charge"]; ok {
+		t.Fatal("renaming the endpoint kept the vector of its old name")
+	}
+	meta, _ := reg.SemanticMeta(ctx)
+	if meta["embedded"] != "3" || meta["generation"] == g0 {
+		t.Errorf("after the rename semantic_meta says embedded=%s generation=%s; want 3 and a new generation", meta["embedded"], meta["generation"])
+	}
+	if st, err := EmbedRun(ctx, reg, run, opts); err != nil || st.Embedded != 1 {
+		t.Fatalf("the pass after the rename: %+v %v; want the endpoint embedded again", st, err)
+	}
+
+	if err := reg.SetEndpointDocs(ctx, map[int64]string{ep: "Charges a card."}); err != nil {
+		t.Fatal(err)
+	}
+	if n := vectors(); n != 3 {
+		t.Fatalf("setting the endpoint's doc left %d vectors, want 3", n)
+	}
+}
+
+// TestEmbeddingReusedWhenTextUnchanged: a symbol keeps its vector when its
+// file path, qualified name and embedded text are unchanged, even though a
+// rebuild or an incremental update gave it a new id. Only symbols whose text
+// changed reach the model, and a reused vector is byte for byte the one the
+// model would make.
+func TestEmbeddingReusedWhenTextUnchanged(t *testing.T) {
+	ctx := context.Background()
+	reg, db, run := seedSymbols(t, paymentSymbols())
+	emb := &countingEmbedder{Embedder: tinyModel(t)}
+	opts := EmbedOptions{Model: emb, ModelSHA256: "sha-tiny"}
+	if _, err := EmbedRun(ctx, reg, run, opts); err != nil {
+		t.Fatal(err)
+	}
+
+	// A full rebuild: every symbol gets a new id. CapturePayment's doc
+	// changed and refund moved to another file; the endpoint and Gateway did
+	// not change.
+	next := paymentSymbols()
+	next[0].doc = "CapturePayment captures an authorised charge."
+	next[1].path, next[1].fqn = "pay/refund.go", "pay/refund.go:Gateway.refund"
+	rebuilt := stageRun(t, reg, next)
+	emb.calls.Store(0)
+	emb.texts = nil
+	st, err := EmbedRun(ctx, reg, rebuilt, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := emb.calls.Load(); n != 2 || st.Embedded != 2 || st.Reused != 2 || st.Kept != 4 {
+		t.Fatalf("the rebuild embedded %d (stats %+v); want the 2 changed embedded and the 2 unchanged reused", n, st)
+	}
+	for _, text := range emb.texts {
+		if !strings.Contains(text, "authorised charge") && !strings.Contains(text, "refund") {
+			t.Errorf("the rebuild embedded %q, which did not change", text)
+		}
+	}
+	if err := reg.CommitRun(ctx, rebuilt); err != nil {
+		t.Fatal(err)
+	}
+	fresh, freshDB, freshRun := seedSymbols(t, next)
+	if _, err := EmbedRun(ctx, fresh, freshRun, EmbedOptions{Model: tinyModel(t), ModelSHA256: "sha-tiny"}); err != nil {
+		t.Fatal(err)
+	}
+	got, want := embeddingRows(t, db), embeddingRows(t, freshDB)
+	if len(got) != len(want) {
+		t.Fatalf("%d vectors after the rebuild, %d from scratch", len(got), len(want))
+	}
+	for fqn, v := range want {
+		if !bytes.Equal(got[fqn], v) {
+			t.Errorf("%s: the reused vector differs from the one embedded from scratch", fqn)
+		}
+	}
+
+	// An incremental update rewrites pay/capture.go: its symbols get new ids,
+	// Gateway's text is unchanged and CapturePayment's doc changes again.
+	file := &model.File{Path: "pay/capture.go", Language: "go", ContentHash: "h3", ParseStatus: "ok"}
+	syms := []model.Symbol{
+		{ID: -1, Kind: model.KindFunction, Name: "CapturePayment", FQN: "pay/capture.go:CapturePayment",
+			Doc: "CapturePayment settles the charge.", Exported: true, Range: model.Range{Start: model.Position{Line: 3}},
+			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode},
+		{ID: -2, Kind: model.KindClass, Name: "Gateway", FQN: "pay/capture.go:Gateway", Exported: true,
+			Range: model.Range{Start: model.Position{Line: 15}}, Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode},
+	}
+	before := symbolID(t, db, "pay/capture.go:Gateway")
+	emb.calls.Store(0)
+	emb.texts = nil
+	if err := reg.ReplaceFile(ctx, rebuilt, file, syms, nil, registry.AllowCommittedRun(),
+		registry.WithVectors(VectorWriter(opts))); err != nil {
+		t.Fatal(err)
+	}
+	if after := symbolID(t, db, "pay/capture.go:Gateway"); after == before {
+		t.Fatal("the update kept Gateway's id; the test needs a new one")
+	}
+	if n := emb.calls.Load(); n != 1 || !strings.Contains(emb.texts[0], "settles the charge") {
+		t.Fatalf("the update embedded %d texts %q; want only CapturePayment's new one", n, emb.texts)
+	}
+	got = embeddingRows(t, db)
+	if len(got) != 4 || !bytes.Equal(got["pay/capture.go:Gateway"], want["pay/capture.go:Gateway"]) {
+		t.Fatalf("after the update: %d vectors, Gateway's reused intact: %v",
+			len(got), bytes.Equal(got["pay/capture.go:Gateway"], want["pay/capture.go:Gateway"]))
+	}
+	if st, err := EmbedRun(ctx, reg, rebuilt, opts); err != nil || st.Embedded != 0 || st.Unchanged != 4 {
+		t.Fatalf("the pass after the update: %+v %v; want every vector current", st, err)
+	}
+}
+
+// TestEmbedOnlyMissingFastPath: when the stored vectors already describe the
+// run, its model, its cap and the embedding text, a pass reads and hashes
+// only the eligible symbols that have no vector, which after a one-file
+// update is that file's, instead of every eligible symbol of the run. The
+// result is the one the full pass gives. Any other state takes the full
+// pass.
+func TestEmbedOnlyMissingFastPath(t *testing.T) {
+	ctx := context.Background()
+	syms := paymentSymbols()
+	for i := 0; i < 40; i++ {
+		syms = append(syms, symSeed{path: fmt.Sprintf("svc/s%02d.go", i), kind: "function",
+			name: fmt.Sprintf("Handle%02d", i), fqn: fmt.Sprintf("svc/s%02d.go:Handle%02d", i, i), exported: true, line: 1})
+	}
+	reg, db, run := seedSymbols(t, syms)
+	emb := &countingEmbedder{Embedder: tinyModel(t)}
+	opts := EmbedOptions{Model: emb, ModelSHA256: "sha-tiny"}
+	st, err := EmbedRun(ctx, reg, run, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Read != 44 || st.Embedded != 44 {
+		t.Fatalf("the first pass read %d and embedded %d (stats %+v); want all 44", st.Read, st.Embedded, st)
+	}
+
+	// Nothing changed: nothing is read.
+	if st, err = EmbedRun(ctx, reg, run, opts); err != nil || st.Read != 0 || st.Unchanged != 44 || st.Kept != 44 {
+		t.Fatalf("a pass over an unchanged run: %+v %v; want nothing read and 44 unchanged", st, err)
+	}
+
+	// One file is replaced without its vectors (a pass that could not
+	// embed): the next pass reads that file's two symbols only.
+	file := &model.File{Path: "svc/s07.go", Language: "go", ContentHash: "h2", ParseStatus: "ok"}
+	if err := reg.ReplaceFile(ctx, run, file, []model.Symbol{
+		{ID: -1, Kind: model.KindFunction, Name: "Handle07", FQN: "svc/s07.go:Handle07", Exported: true,
+			Doc: "Handle07 answers the seventh service.", Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode},
+		{ID: -2, Kind: model.KindFunction, Name: "retry07", FQN: "svc/s07.go:retry07",
+			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode},
+	}, nil, registry.AllowCommittedRun()); err != nil {
+		t.Fatal(err)
+	}
+	emb.calls.Store(0)
+	st, err = EmbedRun(ctx, reg, run, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Read != 2 || st.Embedded != 2 || emb.calls.Load() != 2 || st.Unchanged != 43 || st.Kept != 45 || st.Eligible != 45 {
+		t.Fatalf("after a one-file update: %+v, %d embedded; want 2 read and embedded, 43 unchanged of 45", st, emb.calls.Load())
+	}
+	meta, _ := reg.SemanticMeta(ctx)
+	if meta["eligible"] != "45" || meta["embedded"] != "45" {
+		t.Errorf("semantic_meta says eligible=%s embedded=%s; want 45 and 45", meta["eligible"], meta["embedded"])
+	}
+	if ok, err := VectorsCurrent(ctx, reg, run, opts); err != nil || !ok {
+		t.Fatalf("the vectors are not current after the fast pass: %v %v", ok, err)
+	}
+	var now []symSeed
+	for _, x := range syms {
+		if x.path != "svc/s07.go" {
+			now = append(now, x)
+		}
+	}
+	now = append(now,
+		symSeed{path: "svc/s07.go", kind: "function", name: "Handle07", fqn: "svc/s07.go:Handle07", exported: true,
+			doc: "Handle07 answers the seventh service."},
+		symSeed{path: "svc/s07.go", kind: "function", name: "retry07", fqn: "svc/s07.go:retry07"})
+	fresh, freshDB, freshRun := seedSymbols(t, now)
+	if _, err := EmbedRun(ctx, fresh, freshRun, EmbedOptions{Model: tinyModel(t), ModelSHA256: "sha-tiny"}); err != nil {
+		t.Fatal(err)
+	}
+	got, want := embeddingRows(t, db), embeddingRows(t, freshDB)
+	if len(got) != len(want) {
+		t.Fatalf("%d vectors after the fast pass, %d from scratch", len(got), len(want))
+	}
+	for fqn, v := range want {
+		if !bytes.Equal(got[fqn], v) {
+			t.Errorf("%s: the fast pass's vector differs from the one a full pass makes", fqn)
+		}
+	}
+
+	// The same result as a full pass: a lower cap than the run's eligible
+	// count takes the full pass (the cap chooses which symbols keep a
+	// vector), and so does a pass whose recorded text recipe is not this
+	// build's.
+	if st, err = EmbedRun(ctx, reg, run, EmbedOptions{Model: emb, ModelSHA256: "sha-tiny", MaxSymbols: 10}); err != nil || st.Read != 45 || st.Kept != 10 {
+		t.Fatalf("a capped pass: %+v %v; want the full pass, 45 read and 10 kept", st, err)
+	}
+	if st, err = EmbedRun(ctx, reg, run, opts); err != nil || st.Read != 45 || st.Embedded != 35 {
+		t.Fatalf("raising the cap again: %+v %v; want the full pass", st, err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE semantic_meta SET v = 'an older recipe' WHERE k = 'text_recipe'`); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := VectorsCurrent(ctx, reg, run, opts); ok {
+		t.Error("vectors made with another text recipe are reported current")
+	}
+	if st, err = EmbedRun(ctx, reg, run, opts); err != nil || st.Read != 45 || st.Unchanged != 45 {
+		t.Fatalf("a pass after a recipe change: %+v %v; want the full pass, every text read and hashed", st, err)
+	}
+	if st, err = EmbedRun(ctx, reg, run, opts); err != nil || st.Read != 0 {
+		t.Fatalf("the pass after that: %+v %v; want the fast pass again", st, err)
+	}
 }

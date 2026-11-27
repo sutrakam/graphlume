@@ -1088,8 +1088,8 @@ Any command takes `--trace-file <path>`: when it ends, successful or not, it
 writes where its time went as a Chrome trace. Open the file in
 `chrome://tracing` or [ui.perfetto.dev](https://ui.perfetto.dev). The command is
 the outer span; inside it sit the index lock wait, parsing, binding, the Go type
-check, each compiler indexer on a lane of its own, the imports and the final
-edge count. The file stays on your machine; nothing is sent anywhere.
+check, each compiler indexer on a lane of its own, the imports, the final
+edge count and, with semantic search on, the embedding pass. The file stays on your machine; nothing is sent anywhere.
 
 ```bash
 graphlume resolve --foreground --trace-file resolve.json
@@ -1199,8 +1199,11 @@ matches a name in the code? Semantic search embeds each function, method, type,
 class, interface and route handler (its split name, its container, its signature
 and the first line of its doc) with a small static model that runs on this
 machine, and uses the closest matches only to choose where a search or a context
-pack starts. A semantic hit is a *discovery mode* (`semantic_seed`), never a
-confidence: everything reached from it still comes from the graph with its own
+pack starts. Every eligible symbol is embedded, test files' included; the
+semantic ranking hybrid search fuses leaves test files out unless the query
+names tests (`test`, `tests`, `spec`, also inside an identifier), while
+search's `mode semantic` and context packs rank them too. A semantic hit is a
+*discovery mode* (`semantic_seed`), never a confidence: everything reached from it still comes from the graph with its own
 edge confidence, and a semantic hit is never `exact`.
 
 It is **off until you turn it on**, and the one download that turning it on
@@ -1246,7 +1249,11 @@ published by the project owner, and until then `GRAPHLUME_MODEL_MIRROR` or
 `--model-dir` is how the file reaches a machine.
 
 Vectors are written under the same index lock as every other write, on every
-write path: a full index, an incremental update, `resolve` and `watch`. The cap,
+write path: a full index, an incremental update, `resolve` and `watch`. A
+symbol keeps its vector while its file path, qualified name and embedded text
+are unchanged, even when a rebuild or an update gives it a new id, and a pass
+over vectors that are already current reads only the symbols that have none;
+[performance](performance.md#semantic-search) has the measured cost. The cap,
 `semantic.max_symbols` in your user config (default 300000), keeps exported and
 top-level symbols first when a repository has more; `status` names the number
 left out. It must be a positive number: 0 or a negative value turns semantic
@@ -1322,12 +1329,20 @@ use `symbol`.
 | Flag | Effect |
 |---|---|
 | `-n`, `--limit N` | maximum files to report (default 20; must be at least 1) |
+| `--expand a,b,c` | identifier names you believe the code uses, at most 12; searched below the query's own words |
 
 The query is built as the MCP `search` tool builds it: punctuation
 separates words, so `a.go`, `main()`, `hello-world` and `x:y` search for those
 words side by side and never reach the full-text parser as syntax. `AND`, `OR`
 and `NOT` between two terms, a trailing `*` and a quoted phrase keep their
 meaning. `--json` keys are `file_id`, `path` and `score`.
+
+`--expand` is the MCP `search` tool's `expand`: the files the names find are
+fused with the query's by reciprocal rank at 0.6 of its weight, a file only
+they find is listed when it matches two of them and tagged
+`discovery_mode=agent_expansion`, and what was dropped is logged. With it the
+`--json` keys are `query`, `expand`, `index_revision`, `matches` (each with
+`path`, `why`, `discovery_mode` and `expand_terms`), `truncated` and `notes`.
 
 ```
 $ graphlume search callback -n 5
@@ -1444,6 +1459,7 @@ way to see *why* an agent received what it received.
 | `--experimental-semantic` | also seed the pack from semantic search, where it is enabled (experimental: it did not pass the recall gate for context packs) |
 | `--max-symbols N` | override the symbol budget |
 | `--show-excluded` | list everything considered and left out, with the reason |
+| `--expand a,b,c` | identifier names you believe the code uses, at most 12; each counts as half a task word, and an item only they admit is tagged `discovery_mode=agent_expansion` with no confidence |
 
 ```
 $ graphlume context "Add secret redaction to MCP responses"
@@ -1552,6 +1568,7 @@ echo '{"hook_event_name":"UserPromptSubmit","prompt":"fix it"}' | graphlume prom
 | `--scope <dir>` | only candidate symbols under this directory |
 | `--no-diff` | leave out the uncommitted diff's files |
 | `--hook` | act as a Claude Code `UserPromptSubmit` hook |
+| `--expand a,b,c` | identifier names you believe the code uses, at most 12; a file only they find is a candidate when it matches two of them |
 
 HEAD, for the stale-index banner, is read from the git directory. The
 changed files come from `git status` (tracked files only), which runs beside
@@ -3944,6 +3961,7 @@ tried, and how to fix it; it never picks a folder for you.
 | Flag | Effect |
 |---|---|
 | `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~940 tokens), `minimal` (8 tools, ~2.7k tokens, the default), `standard` (19 tools, ~6.6k tokens), `full` (49 tools, ~14.8k tokens) |
+
 | `--list-tools` | print the exposed tools and exit |
 | `--workspace <name\|dir>` | narrow the index the server keeps current to one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
 | `--http host:port` | serve MCP over Streamable HTTP at `/mcp` instead of stdio, for clients that only accept a remote server |

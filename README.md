@@ -296,6 +296,7 @@ Give the agent exactly what a task needs, and nothing it does not.
 | `lesson` | A local memory of what context missed, so ranking improves over time |
 | `serve --profile compact` | One front-door MCP tool of about 940 tokens instead of the full schema |
 
+
 > [!TIP]
 > Every answer is bounded and paged, so a function with 5,000 callers never floods the context.
 
@@ -323,6 +324,7 @@ Fresh on your machine, shared across your team and CI.
 | `standard` | 19 | minimal plus `impact`, `tests`, `plan`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `coverage`, `blindspots` |
 | `full` | 49 | standard plus `trace`, `callees`, `implementations`, `changes`, `patch`, `owners`, `hotspots`, `deadcode`, `communities`, `structure`, `tour`, `arch`, `policy`, `deps`, `licenses`, `vulns`, `sbom`, `events`, `graph`, the session tools `scope`, `prompt` and `handoff`, `skeleton`, `precheck`, `taint`, `stacktrace` and more |
 | `compact` | 1 | a single front-door tool of about 940 tokens, which also routes `skeleton` and `handoff` |
+
 
 > [!NOTE]
 > `graphlume serve` uses `minimal` unless told otherwise; `init --all` registers agents with `compact` and `setup` with `standard`. Change it with `--profile <name>` or `mcp.profile` in `.graphlume.yml`. With `graphlume serve --estate`, the `estate` tool adds callers and impact across a multi-repository estate. Full reference: [MCP tools](docs/reference/mcp-tools.md) and [CLI reference](docs/CLI.md).

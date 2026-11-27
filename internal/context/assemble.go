@@ -124,13 +124,41 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	defEvidence := definitionEvidence(cat, intent, searchDefinitions(ctx, reg, intent, tuning.Thresholds))
 	seeds = addLexicalSeeds(cat, intent, seeds, lexical, defEvidence, tuning.Thresholds)
 
+	// The caller's expand terms: one more lexical signal, below the task's
+	// own words. Fail open, as for semantic search: a search that cannot
+	// run is a note, and the pack is the one without them.
+	expTerms, expNotes := parseExpand(req.Task, req.Expand)
+	pack.Notes = append(pack.Notes, expNotes...)
+	var expHits map[int64]*ExpansionMatch
+	if len(expTerms) > 0 {
+		hits, eerr := expansionHits(ctx, reg, expTerms, tuning.Thresholds)
+		if eerr != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return Pack{}, cerr
+			}
+			pack.Notes = append(pack.Notes, "The expand terms were not searched ("+eerr.Error()+"); "+
+				"the pack is from the task's own words only.")
+		} else {
+			expHits = hits
+			pack.Notes = append(pack.Notes, expansionNote(expTerms, expHits))
+		}
+	}
+
 	// Semantic hits, when semantic search is on: one more seed signal, fused
 	// with the lexical list and corroborated by it (see addSemanticSeeds).
 	// Fail open: any reason it cannot answer is a note, and the pack is the
 	// lexical one.
 	var semHits []SemanticHit
 	if req.Semantic != nil {
-		hits, serr := req.Semantic.SemanticSearch(ctx, runID, req.Task, tuning.SemanticLimit)
+		// A pack reads test files' symbols too. Leaving them out of the
+		// shortlist cost the payment fixture one answer in the recall
+		// harness (rank 5 became 6) and gained nothing elsewhere, and a
+		// pack never seeds from a test anyway (addSemanticSeeds).
+		sem := req.Semantic
+		if ti, ok := sem.(TestInclusiveSearcher); ok {
+			sem = ti.IncludingTests()
+		}
+		hits, serr := sem.SemanticSearch(ctx, runID, req.Task, tuning.SemanticLimit)
 		if serr != nil {
 			if cerr := ctx.Err(); cerr != nil {
 				return Pack{}, cerr
@@ -141,7 +169,18 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 			semHits = hits
 		}
 	}
-	seeds = addSemanticSeeds(cat, req.Task, seeds, semHits, lexical, defEvidence, tuning.Thresholds)
+	// The structural facts fusion weighs: the working diff, a used export,
+	// an explicit deprecation, a vendored or generated path.
+	near, nearFiles := nearSet(cat, req.WorkingDiff)
+	structure, structNote := symbolStructures(ctx, reg, runID, cat, semanticIDs(semHits), near)
+	if err := ctx.Err(); err != nil {
+		return Pack{}, err
+	}
+	if structNote != "" {
+		pack.Notes = append(pack.Notes, structNote)
+	}
+	seeds = addSemanticSeeds(cat, req.Task, seeds, semHits, lexical, expHits, defEvidence, structure, tuning.Thresholds)
+	seeds = addExpansionSeeds(cat, req.Task, intent, expTerms, seeds, lexical, expHits, nearFiles, tuning.Thresholds)
 
 	reached, notes, err := expand(ctx, g, expansionRoots(cat, seeds), budget, tuning.Thresholds)
 	if err != nil {
@@ -156,6 +195,7 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	b.fromLexical(lexical)
 	b.fromDefinitions(defEvidence)
 	b.fromSemantic(semHits)
+	b.fromExpansion(expHits, len(expTerms))
 	if err := b.fromData(ctx); err != nil {
 		return Pack{}, err
 	}
@@ -205,9 +245,10 @@ type builder struct {
 	keyMember map[int64]int64
 	keyDepth  map[int64]int
 
-	// semanticRoots are the seeds only a semantic hit chose. Being a root of
-	// the walk is not graph evidence for them; see fromGraph.
-	semanticRoots map[int64]bool
+	// discoveryRoots are the seeds only a semantic hit or the expand terms
+	// chose. Being a root of the walk is not graph evidence for them; see
+	// fromGraph.
+	discoveryRoots map[int64]bool
 }
 
 // expansionRoots are the seeds the graph walk starts from: every seed except
@@ -246,7 +287,7 @@ func newBuilder(cat *catalogue, in Intent, t Tuning, b Budget, reg Registry, run
 		keyMember:  map[int64]int64{},
 		keyDepth:   map[int64]int{},
 
-		semanticRoots: map[int64]bool{},
+		discoveryRoots: map[int64]bool{},
 	}
 }
 
@@ -300,11 +341,23 @@ func (b *builder) fromSeeds(seeds []seed) {
 	// worth showing.
 	for _, s := range seeds {
 		c := b.unitFor(s.symbolID)
+		if s.fromExpansion {
+			// As a semantic seed: no name score, admitted by the expand
+			// terms its file matched (admit).
+			c.expansionSeed = true
+			b.discoveryRoots[s.symbolID] = true
+			b.noteMember(c, s.symbolID, -1)
+			if _, ok := b.keyMember[c.unitID]; !ok {
+				b.keyMember[c.unitID] = s.symbolID
+				b.keyDepth[c.unitID] = -1
+			}
+			continue
+		}
 		if s.fromSemantic {
 			// Not a name match, so no name score: what admits it is the
 			// semantic signal and the term that corroborates it (admit).
 			c.semanticSeed = true
-			b.semanticRoots[s.symbolID] = true
+			b.discoveryRoots[s.symbolID] = true
 			b.noteMember(c, s.symbolID, -1)
 			if _, ok := b.keyMember[c.unitID]; !ok {
 				b.keyMember[c.unitID] = s.symbolID
@@ -333,10 +386,11 @@ func (b *builder) fromGraph(reached map[int64]reach) {
 
 	for _, id := range ids {
 		r := reached[id]
-		if r.depth == 0 && b.semanticRoots[id] {
+		if r.depth == 0 && b.discoveryRoots[id] {
 			// A root is reached by no edge. For a name seed that does not
-			// matter (the name admits it first); for a semantic seed it
-			// would count the semantic hit twice, as a hit and as a path.
+			// matter (the name admits it first); for a semantic or
+			// expansion seed it would count the lead twice, as a lead and as
+			// a path.
 			continue
 		}
 		if fileID, ok := b.cat.topLevel[id]; ok {
@@ -816,7 +870,7 @@ func (b *builder) choose(ctx context.Context) ([]Item, []Exclusion, []string) {
 		if len(excluded) >= b.tuning.MaxExclusions {
 			break
 		}
-		if c.lexical == 0 && c.nameScore == 0 {
+		if c.lexical == 0 && c.nameScore == 0 && c.expansion == 0 {
 			continue
 		}
 		excluded = append(excluded, Exclusion{
@@ -903,6 +957,12 @@ func (b *builder) fit(ctx context.Context, ranked []*candidate, excluded *[]Excl
 			// relates it, so the confidence finishSignals defaulted to is
 			// not a relationship's, and is dropped.
 			it.DiscoveryMode = DiscoveryModeSemanticSeed
+			it.Confidence = ""
+		}
+		if c.via == admitExpansion {
+			// Admitted only once the caller's guesses were counted: a
+			// discovery mode, never a confidence, for the reason above.
+			it.DiscoveryMode = DiscoveryModeAgentExpansion
 			it.Confidence = ""
 		}
 		items = append(items, it)
@@ -1177,6 +1237,22 @@ func (b *builder) why(c *candidate) string {
 		if c.semanticSeed {
 			parts = append(parts, "the graph walk starts here")
 		}
+	case admitExpansion:
+		parts = append(parts, "found by the expand "+termNoun(len(c.expTerms))+" "+quoteList(c.expTerms)+
+			", the caller's guesses at names in the code (a lead to verify, not a relationship)")
+		if len(c.lexTerms) > 0 {
+			parts = append(parts, "text also matches "+quoteList(c.lexTerms)+c.inBody())
+		}
+		if c.semantic > 0 {
+			what := c.semanticMember
+			if what == "" {
+				what = c.name
+			}
+			parts = append(parts, fmt.Sprintf("near the task by meaning (%s is #%d)", what, c.semanticRank))
+		}
+		if c.semanticSeed || c.expansionSeed {
+			parts = append(parts, "the graph walk starts here")
+		}
 	}
 
 	if c.via == admitNamed && c.depth > 0 {
@@ -1188,8 +1264,12 @@ func (b *builder) why(c *candidate) string {
 	if len(c.tables) > 0 && c.via != admitData {
 		parts = append(parts, tableList(c.tables))
 	}
-	if c.via != admitLexical && c.via != admitSemantic && len(c.lexTerms) > 0 && (c.via != admitNamed || !c.nameFromText) {
+	if c.via != admitLexical && c.via != admitSemantic && c.via != admitExpansion && len(c.lexTerms) > 0 &&
+		(c.via != admitNamed || !c.nameFromText) {
 		parts = append(parts, "text also matches "+quoteList(c.lexTerms)+c.inBody())
+	}
+	if c.via != admitExpansion && len(c.expTerms) > 0 {
+		parts = append(parts, "also matches the expand "+termNoun(len(c.expTerms))+" "+quoteList(c.expTerms))
 	}
 	// A body the allocator withheld is reported on the item that lost it. The
 	// item is still NAMED — an agent can open the file itself — and "we chose not
@@ -1253,6 +1333,10 @@ func tableList(ts []tableRef) string {
 func seedNames(cat *catalogue, seeds []seed) []string {
 	var out []string
 	for _, s := range seeds {
+		if s.fromExpansion {
+			// The task did not name it; the expansion note accounts for it.
+			continue
+		}
 		if n := cat.symbols[s.symbolID].Name; !contains(out, n) {
 			out = append(out, n)
 		}

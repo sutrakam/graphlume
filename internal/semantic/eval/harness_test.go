@@ -42,6 +42,10 @@ import (
 //	search   the MCP search tool's files, in order
 //	         lexical, hybrid, semantic  (mode)
 //
+// Semantic search leaves test files' symbols out of the shortlist unless
+// asked (SemanticIndex.IncludingTests); each arm that reads it is measured a
+// second time with them in, as <arm>+tests, which is what decided that.
+//
 // and records each query's recall@K and reciprocal rank. TestRecallReport
 // turns a directory of these files into the gate table.
 
@@ -94,14 +98,17 @@ func fileSHA256(t *testing.T, path string) string {
 
 // harness is an opened index with vectors from one model.
 type harness struct {
-	db    *store.DB
-	reg   *registry.Registry
-	g     *graph.Graph
-	run   int64
-	idx   *devctx.SemanticIndex
-	inv   *mcp.Invoker
-	asm   *devctx.Assembler
-	model *semantic.Model
+	db  *store.DB
+	reg *registry.Registry
+	g   *graph.Graph
+	run int64
+	idx *devctx.SemanticIndex
+	inv *mcp.Invoker
+	// invTests is the search tool with test files' symbols in its hybrid
+	// mode's semantic list too (mode semantic always has them).
+	invTests *mcp.Invoker
+	asm      *devctx.Assembler
+	model    *semantic.Model
 }
 
 func openHarness(t *testing.T, ctx stdctx.Context, dbPath, modelPath string, out *Run) *harness {
@@ -145,6 +152,15 @@ func openHarness(t *testing.T, ctx stdctx.Context, dbPath, modelPath string, out
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = h.inv.Close() })
+	srvTests, err := mcp.New(mcp.Deps{Registry: h.reg, Graph: h.g, Config: config.Defaults(), Semantic: h.idx.IncludingTests()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.invTests, err = srvTests.NewInvoker(ctx, "eval-tests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.invTests.Close() })
 	return h
 }
 
@@ -161,9 +177,9 @@ func (h *harness) pack(t *testing.T, ctx stdctx.Context, task string, sem devctx
 	return out
 }
 
-func (h *harness) semantic(t *testing.T, ctx stdctx.Context, q string, k int) []Hit {
+func (h *harness) semantic(t *testing.T, ctx stdctx.Context, sem devctx.SemanticSearcher, q string, k int) []Hit {
 	t.Helper()
-	hits, err := h.idx.SemanticSearch(ctx, h.run, q, k)
+	hits, err := sem.SemanticSearch(ctx, h.run, q, k)
 	if err != nil {
 		t.Fatalf("semantic %q: %v", q, err)
 	}
@@ -184,10 +200,10 @@ func (h *harness) semantic(t *testing.T, ctx stdctx.Context, q string, k int) []
 	return out
 }
 
-func (h *harness) search(t *testing.T, ctx stdctx.Context, q, mode string) []string {
+func (h *harness) search(t *testing.T, ctx stdctx.Context, inv *mcp.Invoker, q, mode string) []string {
 	t.Helper()
 	args, _ := json.Marshal(map[string]any{"query": q, "mode": mode, "limit": 20})
-	res, err := h.inv.Call(ctx, "search", args)
+	res, err := inv.Call(ctx, "search", args)
 	if err != nil {
 		t.Fatalf("search %q: %v", q, err)
 	}
@@ -258,12 +274,16 @@ func TestRecallHarness(t *testing.T) {
 		f()
 		lat[name] = append(lat[name], time.Since(s))
 	}
+	withTests := h.idx.IncludingTests()
 	for _, q := range set.Queries {
 		var lex, hyb, sem []Hit
 		timed("context/lexical", func() { lex = h.pack(t, ctx, q.Query, nil, nil) })
 		timed("context/hybrid", func() { hyb = h.pack(t, ctx, q.Query, h.idx, nil) })
-		timed("semantic/top50", func() { sem = h.semantic(t, ctx, q.Query, 50) })
-		for name, hs := range map[string][]Hit{"lexical": lex, "hybrid": hyb, "semantic": sem} {
+		timed("semantic/top50", func() { sem = h.semantic(t, ctx, h.idx, q.Query, 50) })
+		hybTests := h.pack(t, ctx, q.Query, withTests, nil)
+		semTests := h.semantic(t, ctx, withTests, q.Query, 50)
+		for name, hs := range map[string][]Hit{"lexical": lex, "hybrid": hyb, "semantic": sem,
+			"hybrid+tests": hybTests, "semantic+tests": semTests} {
 			a := arm("context", name)
 			a.Scores[q.ID] = ScoreSymbols(q, hs, K)
 			a.Ranked[q.ID] = hitStrings(hs)
@@ -296,11 +316,15 @@ func TestRecallHarness(t *testing.T) {
 		}
 		for _, mode := range []string{"lexical", "hybrid", "semantic"} {
 			var files []string
-			timed("search/"+mode, func() { files = h.search(t, ctx, q.Query, mode) })
+			timed("search/"+mode, func() { files = h.search(t, ctx, h.inv, q.Query, mode) })
 			a := arm("search", mode)
 			a.Scores[q.ID] = ScoreFiles(q, files, K)
 			a.Ranked[q.ID] = files[:min(len(files), 10)]
 		}
+		files := h.search(t, ctx, h.invTests, q.Query, "hybrid")
+		a := arm("search", "hybrid+tests")
+		a.Scores[q.ID] = ScoreFiles(q, files, K)
+		a.Ranked[q.ID] = files[:min(len(files), 10)]
 	}
 	for _, key := range order {
 		run.Arms = append(run.Arms, *arms[key])
@@ -472,9 +496,10 @@ func TestQueryLatency(t *testing.T) {
 	}
 	for i := 0; i < n; i++ {
 		q := texts[i%len(texts)]
-		timed("semantic/k50", func() { h.semantic(t, ctx, q, devctx.DefaultTuning().SemanticLimit) })
-		timed("search/hybrid", func() { h.search(t, ctx, q, "hybrid") })
-		timed("search/lexical", func() { h.search(t, ctx, q, "lexical") })
+		timed("semantic/k50", func() { h.semantic(t, ctx, h.idx, q, devctx.DefaultTuning().SemanticLimit) })
+		timed("search/hybrid", func() { h.search(t, ctx, h.inv, q, "hybrid") })
+		timed("search/semantic", func() { h.search(t, ctx, h.inv, q, "semantic") })
+		timed("search/lexical", func() { h.search(t, ctx, h.inv, q, "lexical") })
 		timed("context/hybrid", func() { h.pack(t, ctx, q, h.idx, nil) })
 		timed("context/lexical", func() { h.pack(t, ctx, q, nil, nil) })
 	}

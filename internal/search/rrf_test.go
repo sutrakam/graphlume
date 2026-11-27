@@ -75,12 +75,68 @@ func TestRRFVendoredPenalty(t *testing.T) {
 	}
 }
 
+// TestRRFNoCallersIsNotPenalised: an empty caller list means unresolved,
+// not absent, so it never lowers beta. An exported symbol with no resolved
+// inbound edge loses only the boost it would have had; it is not penalised.
 func TestRRFNoCallersIsNotPenalised(t *testing.T) {
 	if b := StructuralMultiplier(Structure{}); b != 1000 {
 		t.Fatalf("a symbol with no resolved callers has beta %d, want 1000", b)
 	}
+	if b := StructuralMultiplier(Structure{Exported: true}); b != 1000 {
+		t.Fatalf("an exported symbol with no resolved callers has beta %d, want 1000", b)
+	}
 	if b := StructuralMultiplier(Structure{Vendored: true}); b != 500 {
 		t.Fatalf("the vendored penalty gives %d, want 500", b)
+	}
+}
+
+// TestStructuralMultiplierAdjustments: each fact moves beta by its own
+// per-mille amount, they add, and the sum is clamped to [250, 1250].
+func TestStructuralMultiplierAdjustments(t *testing.T) {
+	for _, c := range []struct {
+		s    Structure
+		want int
+	}{
+		{Structure{InWorkingDiff: true}, 1150},
+		{Structure{Exported: true, ResolvedInbound: true}, 1100},
+		{Structure{ResolvedInbound: true}, 1000},
+		{Structure{Deprecated: true}, 650},
+		{Structure{Vendored: true}, 500},
+		{Structure{InWorkingDiff: true, Exported: true, ResolvedInbound: true}, BetaMax},
+		{Structure{Deprecated: true, Vendored: true}, BetaMin},
+		{Structure{InWorkingDiff: true, Deprecated: true}, 800},
+	} {
+		if got := StructuralMultiplier(c.s); got != c.want {
+			t.Errorf("%+v: beta %d, want %d", c.s, got, c.want)
+		}
+	}
+}
+
+// TestDeprecationMarkers: only an explicit marker in the declaration's own
+// header counts: its leading comments, annotations and decorators.
+func TestDeprecationMarkers(t *testing.T) {
+	for name, c := range map[string]struct {
+		src  string
+		decl int
+		want bool
+	}{
+		"go doc":           {"// Old does x.\n//\n// Deprecated: use New.\nfunc Old() {}", 3, true},
+		"go doc mid-text":  {"// Old is not Deprecated: really.\nfunc Old() {}", 1, false},
+		"go unattached":    {"// Deprecated: use New.\n\nfunc Old() {}", 2, false},
+		"java annotation":  {"/** Old. */\n@Override\n@Deprecated(since = \"2\")\npublic void old() {}", 1, true},
+		"java same line":   {"@Deprecated public void old() {}", 0, true},
+		"java javadoc tag": {"/**\n * Old.\n * @deprecated use neu\n */\npublic void old() {}", 4, true},
+		"jsdoc":            {"/** @deprecated since 3 */\nexport function old() {}", 1, true},
+		"python warnings":  {"@warnings.deprecated(\"use new\")\ndef old():\n    pass", 0, true},
+		"python other":     {"@functools.cache\ndef old():\n    pass", 0, false},
+		"string literal":   {"var s = \"@Deprecated\"\nfunc Old() {}", 1, false},
+		"body mention":     {"func Old() {\n\t// Deprecated: not this one\n}", 0, false},
+		"marker in prose":  {"// the deprecated path\nfunc Old() {}", 1, false},
+		"out of range":     {"func Old() {}", 5, false},
+	} {
+		if got := DeprecationMarker(strings.Split(c.src, "\n"), c.decl); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
 	}
 }
 
@@ -230,5 +286,38 @@ func TestExactNameBreaksTies(t *testing.T) {
 	}
 	if got := Fuse(cands, WeightsFor(ShapeNL, true)); got[0].ID != 2 {
 		t.Errorf("the exact name did not break the tie: %+v", got)
+	}
+}
+
+// TestAgentExpansionWeighsBelowLexical: the caller's expand terms are their
+// own signal, weighted at ExpansionShare of the lexical weight for every
+// query shape, so a file the query's own words rank first beats a file only
+// the expand terms rank first.
+func TestAgentExpansionWeighsBelowLexical(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		for _, shape := range []Shape{ShapeIdent, ShapeNL, ShapeMixed} {
+			w := WeightsFor(shape, on)
+			if want := w[SignalLexical] * ExpansionShare / PerMille; w[SignalAgentExpansion] != want || want <= 0 {
+				t.Errorf("%s semantic=%t: agent_expansion weight %d, want %d (%d/1000 of lexical %d)",
+					shape, on, w[SignalAgentExpansion], want, ExpansionShare, w[SignalLexical])
+			}
+			got := Fuse([]Candidate{
+				{ID: 1, Path: "a.go", Ranks: map[Signal]int{SignalAgentExpansion: 1}},
+				{ID: 2, Path: "b.go", Ranks: map[Signal]int{SignalLexical: 1}},
+			}, w)
+			if got[0].ID != 2 {
+				t.Errorf("%s semantic=%t: order %v, want the query's own match first", shape, on, ids(got))
+			}
+			if !reflect.DeepEqual(got[1].DiscoveryMode, []Signal{SignalAgentExpansion}) {
+				t.Errorf("%s semantic=%t: discovery_mode %v, want [agent_expansion]", shape, on, got[1].DiscoveryMode)
+			}
+		}
+	}
+	both := Fuse([]Candidate{
+		{ID: 1, Path: "a.go", Ranks: map[Signal]int{SignalLexical: 2, SignalAgentExpansion: 1}},
+		{ID: 2, Path: "b.go", Ranks: map[Signal]int{SignalLexical: 1}},
+	}, WeightsFor(ShapeNL, false))
+	if both[0].ID != 1 || !reflect.DeepEqual(both[0].DiscoveryMode, []Signal{SignalAgentExpansion, SignalLexical}) {
+		t.Errorf("expansion did not fuse with lexical: %+v", both)
 	}
 }

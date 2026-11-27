@@ -16,7 +16,15 @@ import (
 type searchArgs struct {
 	Query string `json:"query" jsonschema:"Search terms. Matches identifiers and code text; camelCase identifiers are searchable by their parts, so 'callback' finds handleCallback. Punctuation separates words: 'errors.New' finds those two side by side."`
 	Limit int    `json:"limit,omitempty" jsonschema:"Most files to return. Default 20, maximum 200."`
-	Mode  string `json:"mode,omitempty" jsonschema:"lexical (full text), semantic (symbols by meaning) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical."`
+	Mode  string `json:"mode,omitempty" jsonschema:"lexical (full text), semantic (symbols by meaning, test files included) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical."`
+
+	expandArg
+}
+
+// expandArg is the expand parameter of search, context and prompt: the
+// caller's guesses at identifier names (devctx.ValidateExpand).
+type expandArg struct {
+	Expand []string `json:"expand,omitempty" jsonschema:"Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's own words."`
 }
 
 // Search modes.
@@ -226,10 +234,16 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		clipNote = fmt.Sprintf("The query is longer than %d bytes; only its first %d bytes were searched.",
 			maxSearchQueryBytes, len(query))
 	}
+	expand, expandNotes := devctx.ValidateExpand(query, args.Expand)
 	mode, modeNote := s.searchMode(args.Mode)
 	if mode != searchLexical {
-		resp, err := s.searchByMeaning(ctx, runID, status, mode, args.Query, match, limit, rewritten)
+		resp, err := s.searchByMeaning(ctx, runID, status, mode, args.Query, match, limit, rewritten, expand)
 		if err == nil {
+			resp.Notes = append(resp.Notes, expandNotes...)
+			if mode == searchSemantic && len(expand) > 0 {
+				resp.Notes = append(resp.Notes, "The expand terms were not searched: mode semantic ranks symbols "+
+					"by meaning alone. Use mode hybrid or lexical to search them.")
+			}
 			if clipNote != "" {
 				resp.Notes = append(resp.Notes, clipNote)
 			}
@@ -240,6 +254,11 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		}
 		// Fail open: the lexical answer, and one note saying why.
 		modeNote = "Semantic search could not answer (" + err.Error() + "), so this is a lexical search."
+	}
+
+	if len(expand) > 0 {
+		return s.searchLexicalExpanded(ctx, req, runID, status, args.Query, match, expand, limit,
+			append(append([]string{modeNote}, expandNotes...), clipNote), rewritten)
 	}
 
 	// One more than asked for, so "there are more" is known and not guessed
@@ -274,6 +293,7 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 	if modeNote != "" {
 		resp.Notes = append(resp.Notes, modeNote)
 	}
+	resp.Notes = append(resp.Notes, expandNotes...)
 	if clipNote != "" {
 		resp.Notes = append(resp.Notes, clipNote)
 	}
@@ -283,6 +303,40 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 			"No matches. Search covers indexed files only; generated and oversized files are skipped, "+
 				"and so is every file in a language the index has no parser for. "+
 				"Try a shorter term — identifiers are indexed by their parts.")
+	}
+	return s.reply(ctx, req, resp)
+}
+
+// searchLexicalExpanded is the lexical answer fused with the expand terms.
+func (s *Server) searchLexicalExpanded(ctx context.Context, req *sdk.CallToolRequest, runID int64, status, query, match string,
+	expand []string, limit int, notes, rewritten []string) (*sdk.CallToolResult, *Response, error) {
+	files, more, err := SearchExpanded(ctx, s.deps.Registry, query, match, expand, s.workingDiff(ctx, runID).files, limit)
+	if err != nil {
+		return searchFailure(query, err)
+	}
+	resp := &Response{
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Summary:       fmt.Sprintf("%d file(s) matching %q or its expand terms.", len(files), query),
+		itemCap:       limit,
+	}
+	if more {
+		resp.Summary = fmt.Sprintf("The best %d file(s) matching %q or its expand terms; more match.", len(files), query)
+		resp.markTruncated(fmt.Sprintf("showing the %d best-matching files and more match; "+
+			"add a term to narrow it, or raise limit (maximum %d)", len(files), s.maxPage()))
+	}
+	for _, f := range files {
+		resp.Items = append(resp.Items, f.item())
+	}
+	for _, n := range notes {
+		if n != "" {
+			resp.Notes = append(resp.Notes, n)
+		}
+	}
+	addRewrittenNote(resp, rewritten)
+	if len(files) == 0 {
+		resp.Notes = append(resp.Notes,
+			"No matches for the query or its expand terms. A file only the expand terms find needs two of them.")
 	}
 	return s.reply(ctx, req, resp)
 }

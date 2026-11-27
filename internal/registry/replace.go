@@ -156,6 +156,13 @@ func (r *Registry) ReplaceFile(
 	if err != nil {
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}
+	// The file's vectors before its rows go: a new symbol with an old one's
+	// qualified name and text takes its vector rather than being embedded
+	// again.
+	priorVectors, err := fileVectors(ctx, tx, meta, runID, file.Path, o.vectors)
+	if err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
+	}
 	removedVectors, err := deleteFileRows(ctx, tx, runID, file.Path)
 	if err != nil {
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
@@ -238,7 +245,7 @@ func (r *Registry) ReplaceFile(
 
 	// The new symbols' vectors, in this transaction, so no reader sees the
 	// file's symbols without them; and the meta follows what changed.
-	addedVectors, err := writeFileVectors(ctx, tx, meta, runID, file.Path, symbols, o.vectors)
+	addedVectors, err := writeFileVectors(ctx, tx, meta, runID, file.Path, symbols, priorVectors, o.vectors)
 	if err != nil {
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}

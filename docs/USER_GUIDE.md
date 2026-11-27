@@ -273,6 +273,7 @@ A profile decides how many tools, and how much tool schema, enter the agent's co
 | `standard` | 19 | The agent also edits code: adds `impact`, `tests`, `plan`, `rename`, `blindspots` and the API, database and config tools |
 | `full` | 49 | You want everything, including history, architecture, policy, dependencies, events and the session tools `scope`, `prompt` and `handoff` (about 14,780 tokens of schema) |
 
+
 `graphlume serve` uses `minimal` unless told otherwise. `init --all` registers `compact` and `setup` registers `standard`. To change it, pass `--profile` in the registration, or set it for the project:
 
 ```yaml

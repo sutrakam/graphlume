@@ -301,3 +301,38 @@ func TestContextPacksAreLexicalUnlessOptedIn(t *testing.T) {
 		t.Error("with PackSemantic set, the context tool never asked it")
 	}
 }
+
+// scopedSemantic is a TestInclusiveSearcher: code answers SemanticSearch,
+// tests answers IncludingTests.
+type scopedSemantic struct{ code, tests namedSemantic }
+
+func (s scopedSemantic) SemanticSearch(ctx context.Context, runID int64, q string, k int) ([]devctx.SemanticHit, error) {
+	return s.code.SemanticSearch(ctx, runID, q, k)
+}
+
+func (s scopedSemantic) IncludingTests() devctx.SemanticSearcher { return s.tests }
+
+// TestSearchSemanticModeIncludesTestFiles: hybrid search, the default, reads
+// the semantic list without test files' symbols; mode semantic, which a
+// caller asks for by name, reads the one with them.
+func TestSearchSemanticModeIncludesTestFiles(t *testing.T) {
+	seeded := &semanticSeeded{}
+	var code, tests int
+	sem := scopedSemantic{
+		code:  namedSemantic{seeded: seeded, names: []string{"CapturePayment"}, calls: &code},
+		tests: namedSemantic{seeded: seeded, names: []string{"CapturePayment"}, calls: &tests},
+	}
+	fs := newFullServer(t, seeded.seed, withSemantic(sem))
+	for _, c := range []struct {
+		mode        string
+		code, tests int
+	}{{"hybrid", 1, 0}, {"", 2, 0}, {"semantic", 2, 1}} {
+		if text, res := answer(t, fs.sess, "search", map[string]any{"query": "settle the card", "mode": c.mode}); res.IsError {
+			t.Fatalf("mode %q failed:\n%s", c.mode, text)
+		}
+		if code != c.code || tests != c.tests {
+			t.Errorf("after mode %q: %d code-only and %d test-inclusive searches, want %d and %d",
+				c.mode, code, tests, c.code, c.tests)
+		}
+	}
+}
