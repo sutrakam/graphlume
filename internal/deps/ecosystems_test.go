@@ -528,3 +528,22 @@ func TestDepsNPMReadsDefinitelyTyped(t *testing.T) {
 		t.Fatalf("express Express.listen = %+v", r)
 	}
 }
+
+// TestDepsDeclarationDropsBlockComments: a /* */ comment inside a
+// declaration, even one spanning lines, is not part of its signature, and a
+// "/*" inside a string literal is kept.
+func TestDepsDeclarationDropsBlockComments(t *testing.T) {
+	for _, tc := range []struct {
+		src  string
+		want string
+	}{
+		{"static from(...disposableLikes: {\n\t/**\n\t * Function to clean up resources.\n\t */\n\tdispose: () => any;\n}[]): Disposable;\n",
+			"static from(...disposableLikes: { dispose: () => any; }[]): Disposable;"},
+		{"func Open(path string /* absolute */, mode int) error {\n\treturn nil\n}\n", "func Open(path string, mode int) error"},
+		{"export declare function glob(pattern?: \"/*\"): string[];\n", "export declare function glob(pattern?: \"/*\"): string[];"},
+	} {
+		if got := declaration(strings.Split(tc.src, "\n"), 1, "function", false); got != tc.want {
+			t.Errorf("declaration(%q) = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}

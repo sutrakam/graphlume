@@ -215,10 +215,14 @@ func declaration(lines []string, start int, kind model.EntityKind, hash bool) st
 	if start < 1 || start > len(lines) {
 		return ""
 	}
+	window := lines[start-1 : min(len(lines), start-1+maxDeclLines)]
+	if !hash {
+		window = stripBlockComments(window)
+	}
 	var parts []string
 	depth := 0
-	for i := start - 1; i < len(lines) && i < start-1+maxDeclLines; i++ {
-		text, d, done := scanDeclLine(strings.TrimSpace(lines[i]), depth, kind == model.KindVariable, hash)
+	for _, line := range window {
+		text, d, done := scanDeclLine(strings.TrimSpace(line), depth, kind == model.KindVariable, hash)
 		depth = d
 		if text != "" {
 			parts = append(parts, text)
@@ -228,7 +232,7 @@ func declaration(lines []string, start int, kind model.EntityKind, hash bool) st
 		}
 	}
 	sig := strings.Join(parts, " ")
-	sig = strings.NewReplacer("( ", "(", " )", ")", ", )", ")", "[ ", "[", " ]", "]").Replace(sig)
+	sig = strings.NewReplacer("( ", "(", " )", ")", ", )", ")", " ,", ",", "[ ", "[", " ]", "]").Replace(sig)
 	sig = strings.TrimSpace(sig)
 	if utf8.RuneCountInString(sig) > maxDeclChars {
 		sig = string([]rune(sig)[:maxDeclChars-1]) + "…"
@@ -237,11 +241,55 @@ func declaration(lines []string, start int, kind model.EntityKind, hash bool) st
 	return clean
 }
 
+// stripBlockComments removes /* */ comments, which may span lines (a JSDoc
+// comment on one member of an inline object type), from the lines of one
+// declaration. Quotes are tracked within a line so a "/*" in a string
+// literal is kept.
+func stripBlockComments(lines []string) []string {
+	out := make([]string, len(lines))
+	in := false
+	for i, l := range lines {
+		var b strings.Builder
+		var quote byte
+		for k := 0; k < len(l); k++ {
+			c := l[k]
+			switch {
+			case in:
+				if c == '*' && k+1 < len(l) && l[k+1] == '/' {
+					in = false
+					k++
+				}
+				continue
+			case quote != 0:
+				switch c {
+				case '\\':
+					b.WriteByte(c)
+					if k+1 < len(l) {
+						k++
+						c = l[k]
+					}
+				case quote:
+					quote = 0
+				}
+			case c == '"' || c == '\'' || c == '`':
+				quote = c
+			case c == '/' && k+1 < len(l) && l[k+1] == '*':
+				in = true
+				k++
+				continue
+			}
+			b.WriteByte(c)
+		}
+		out[i] = b.String()
+	}
+	return out
+}
+
 // scanDeclLine returns the part of one line that belongs to a declaration,
 // the bracket depth after it, and whether the declaration ended on it: at a
 // body's "{" or, for a variable, an "=" outside brackets. A comment ("//",
-// "/*", and "#" where hash is set) ends the line's contribution. Quotes are tracked so a brace or a "//" inside a
-// string literal does not cut it.
+// "/*", and "#" where hash is set) ends the line's contribution. Quotes are
+// tracked so a brace or a "//" inside a string literal does not cut it.
 func scanDeclLine(line string, depth int, variable, hash bool) (string, int, bool) {
 	var quote rune
 	for i, r := range line {
