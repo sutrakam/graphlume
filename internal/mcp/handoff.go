@@ -17,6 +17,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/tests"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
@@ -67,6 +68,12 @@ const (
 	// shows at most an eighth of the budget of it.
 	handoffMaxGoalBytes = 2000
 )
+
+// handoffGitBudget bounds handoff's git reads (rev-parse, status, diff and
+// the base blobs) together. It bounds nothing else: the index reads that
+// follow run under the call's own deadline. A variable only so a test can
+// shorten it.
+var handoffGitBudget = 5 * time.Second
 
 // HandoffSymbol is one indexed definition the working tree changed.
 type HandoffSymbol struct {
@@ -364,9 +371,7 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 	if repoRoot == "" {
 		c.Caveats = append(c.Caveats, "No repository root is configured, so there is no diff to hand off.")
 	} else {
-		gitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		lookups, err = s.handoffDiff(gitCtx, runID, repoRoot, base, &c, g)
-		cancel()
+		lookups, err = s.handoffDiff(ctx, runID, repoRoot, base, &c, g)
 		var bad errUnresolvableBase
 		if errors.As(err, &bad) {
 			return failWith("invalid_argument", "Pass base as a branch, tag or commit this repository has, or leave it out.",
@@ -439,9 +444,15 @@ func handoffProvenance(p *Provenance) *Provenance {
 // returns the changed definitions whose callers to look up. An error is a
 // failed index read: mislabelling every change as unindexed would be worse
 // than no answer.
+//
+// The git reads share handoffGitBudget; the index reads run under ctx. On a
+// large index the definitions read alone took seconds, and under the git
+// budget it failed the whole call.
 func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string, c *HandoffCapsule, g handoffGit) ([]model.Symbol, error) {
+	gitCtx, cancel := context.WithTimeout(ctx, handoffGitBudget)
+	defer cancel()
 	explicit := base != ""
-	head, herr := g.revParse(ctx, root, "HEAD")
+	head, herr := g.revParse(gitCtx, root, "HEAD")
 	if herr == nil {
 		c.HeadRef = head
 	}
@@ -458,14 +469,14 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 			base = "HEAD"
 		}
 	}
-	baseSHA, berr := g.revParse(ctx, root, base)
+	baseSHA, berr := g.revParse(gitCtx, root, base)
 	if berr != nil && base == c.BuiltAtSHA && base != "" {
 		// The built revision is gone (rebased, or a shallow clone). HEAD
 		// still says what changed, but not where in the index.
 		c.Caveats = append(c.Caveats, fmt.Sprintf("The revision the index was built at (%s) is not in this repository: %v. "+
 			"Diffing against HEAD instead.", shortSHA(base), berr))
 		base = "HEAD"
-		baseSHA, berr = g.revParse(ctx, root, base)
+		baseSHA, berr = g.revParse(gitCtx, root, base)
 	}
 	c.BaseRef = base
 	if berr != nil && explicit && herr == nil {
@@ -477,7 +488,7 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 		return nil, nil
 	}
 
-	if entries, _, err := g.status(ctx, root); err != nil {
+	if entries, _, err := g.status(gitCtx, root); err != nil {
 		c.Caveats = append(c.Caveats, fmt.Sprintf("git status failed (%v): untracked files are not listed.", err))
 	} else {
 		for _, e := range entries {
@@ -487,7 +498,7 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 		}
 	}
 
-	diffOut, err := g.diff(ctx, root, baseSHA)
+	diffOut, err := g.diff(gitCtx, root, baseSHA)
 	if err != nil {
 		c.Caveats = append(c.Caveats, fmt.Sprintf("git_unavailable: git diff against %s failed: %v.", shortSHA(base), err))
 		return nil, nil
@@ -523,9 +534,12 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 		return nil, nil
 	}
 
-	indexed, err := s.deps.Registry.Files(ctx, runID)
+	// Only the changed files' definitions are read, each with its content
+	// hash in the same statement, so the two describe one version of the
+	// file even while a refresh rewrites it.
+	indexed, err := s.deps.Registry.DefinitionsInFiles(ctx, runID, c.touched)
 	if err != nil {
-		return nil, fmt.Errorf("read the index's files: %w", err)
+		return nil, fmt.Errorf("read the index's definitions: %w", err)
 	}
 	// The run is stamped with HEAD, but index, watch, refresh and serve's
 	// check-edits read the files on disk: a file indexed over uncommitted
@@ -533,7 +547,7 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 	// side of the diff the index holds: the base's lines when it holds the
 	// committed content, the working tree's when it holds the edited
 	// content, and not at all when it holds neither.
-	sides, why := s.indexSides(ctx, root, baseSHA, files, indexed, g)
+	sides, why := s.indexSides(gitCtx, root, baseSHA, files, indexed, g)
 	if why != "" {
 		c.LineMapping = mappingUnaligned
 		c.Caveats = append(c.Caveats, fmt.Sprintf("%s: %s, so the index's line numbers are neither %s's nor the "+
@@ -548,7 +562,7 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 			"their changes were mapped on the working tree's lines; a definition removed from those files is no "+
 			"longer in the index and cannot be named.", mappingWorkingTree, n))
 	}
-	return s.mapHunks(ctx, runID, files, sides, indexed, c)
+	return mapHunks(files, sides, indexed, c), nil
 }
 
 // indexSide says where a changed file's definitions are found in the index:
@@ -573,10 +587,10 @@ func countNewSide(sides []indexSide) int {
 // holds, or why the index holds neither for some file. A check that cannot
 // be made is a reason too: unverified is not aligned. A file the index does
 // not hold at either path gets an empty path.
-func (s *Server) indexSides(ctx context.Context, root, base string, files []fileDiff, indexed []model.File, g handoffGit) ([]indexSide, string) {
+func (s *Server) indexSides(ctx context.Context, root, base string, files []fileDiff, indexed map[string]*registry.FileDefinitions, g handoffGit) ([]indexSide, string) {
 	hashOf := make(map[string]string, len(indexed))
-	for _, f := range indexed {
-		hashOf[filepath.ToSlash(f.Path)] = f.ContentHash
+	for p, fd := range indexed {
+		hashOf[p] = fd.File.ContentHash
 	}
 	sides := make([]indexSide, len(files))
 	var oldPaths, newPaths []string
@@ -654,30 +668,20 @@ func (e errUnresolvableBase) Error() string {
 	return fmt.Sprintf("could not resolve %s: %v", e.base, e.err)
 }
 
-// mapHunks maps each hunk's OLD side onto the definitions indexed at the old
-// path. A deleted file's definitions are all deleted; a definition whose
-// every line a pure deletion removed is deleted; any other touch modifies.
-func (s *Server) mapHunks(ctx context.Context, runID int64, files []fileDiff, sides []indexSide, indexed []model.File, c *HandoffCapsule) ([]model.Symbol, error) {
-	syms, err := s.deps.Registry.Symbols(ctx, runID)
-	if err != nil {
-		return nil, fmt.Errorf("read the index's definitions: %w", err)
-	}
+// mapHunks maps each file's hunks, on the side of the diff the index holds,
+// onto the definitions indexed for it. A deleted file's definitions are all
+// deleted; a definition whose every line a pure deletion removed is deleted;
+// any other touch modifies.
+func mapHunks(files []fileDiff, sides []indexSide, indexed map[string]*registry.FileDefinitions, c *HandoffCapsule) []model.Symbol {
 	pathOf := make(map[int64]string, len(indexed))
-	for _, f := range indexed {
-		pathOf[f.ID] = filepath.ToSlash(f.Path)
-	}
 	byFile := map[string][]model.Symbol{}
-	for _, sym := range syms {
-		if !handoffDefinition(sym.Kind) {
-			continue
+	for p, fd := range indexed {
+		pathOf[fd.File.ID] = p
+		for _, sym := range fd.Symbols {
+			if handoffDefinition(sym.Kind) {
+				byFile[p] = append(byFile[p], sym)
+			}
 		}
-		if p := pathOf[sym.FileID]; p != "" {
-			byFile[p] = append(byFile[p], sym)
-		}
-	}
-	inIndex := map[string]bool{}
-	for _, p := range pathOf {
-		inIndex[p] = true
 	}
 
 	changed := map[int64]string{} // symbol -> change
@@ -693,7 +697,7 @@ func (s *Server) mapHunks(ctx context.Context, runID int64, files []fileDiff, si
 	}
 	for i, f := range files {
 		side := sides[i]
-		if side.path == "" || !inIndex[side.path] {
+		if side.path == "" || indexed[side.path] == nil {
 			if f.added() {
 				c.UnindexedChanges = append(c.UnindexedChanges, "new file "+f.NewPath+" (not in the index)")
 			} else {
@@ -766,7 +770,7 @@ func (s *Server) mapHunks(ctx context.Context, runID int64, files []fileDiff, si
 			Change: changed[sym.ID], Confidence: string(sym.Confidence),
 		})
 	}
-	return all, nil
+	return all
 }
 
 // handoffDefinition reports a kind whose change is worth naming: not the

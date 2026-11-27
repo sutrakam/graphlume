@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
@@ -486,5 +487,30 @@ func TestHandoffJSONCarriesTheCapsule(t *testing.T) {
 	}
 	if r.Handoff.BudgetTokens != 400 || r.Handoff.EstimatedTokens == 0 || r.Handoff.LineMapping == "" {
 		t.Fatalf("capsule = %+v", r.Handoff)
+	}
+}
+
+// TestHandoffGitBudgetDoesNotBoundIndexReads: the git reads share a budget,
+// and spending it all (git status crawling a large tree) must not fail the
+// index reads after it. On a 258,000-symbol index the definitions read ran
+// under the git budget and failed one call in five with "context deadline
+// exceeded".
+func TestHandoffGitBudgetDoesNotBoundIndexReads(t *testing.T) {
+	srv := newHandoffServer(t)
+	old := handoffGitBudget
+	handoffGitBudget = 20 * time.Millisecond
+	t.Cleanup(func() { handoffGitBudget = old })
+
+	g := fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, editMiddle, nil)
+	g.status = func(ctx context.Context, _ string) ([]acquiregit.StatusEntry, []byte, error) {
+		<-ctx.Done()
+		return nil, nil, ctx.Err()
+	}
+	c, text := runHandoff(t, srv, handoffArgs{}, g)
+	if c.LineMapping != mappingAligned || len(c.ChangedSymbols) != 1 || c.ChangedSymbols[0].Name != "middle" {
+		t.Fatalf("mapping %q, changed %+v\n%s", c.LineMapping, c.ChangedSymbols, text)
+	}
+	if !strings.Contains(text, "git status failed") {
+		t.Fatalf("the spent git budget must still be a caveat:\n%s", text)
 	}
 }
