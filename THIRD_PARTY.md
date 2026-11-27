@@ -188,9 +188,8 @@ was found there. Consult each module's own repository to confirm.
 
 ## Model weights downloaded on request
 
-Not compiled into the binary. `graphlume semantic enable` downloads one of these
-converted models after the user opts in, and verifies it against the SHA-256
+Not compiled into the binary. `graphlume semantic enable` downloads this
+converted model after the user opts in, and verifies it against the SHA-256
 below. The licence text is kept beside the file (`<asset>.LICENSE`).
 
 - `blink-code-16m-int8`: converted by GraphLume from [minishlab/blink-code-16M](https://huggingface.co/minishlab/blink-code-16M) at commit `2ffade466e57c827b49480cdb20aa69569467f6d` (MIT license). Asset `blink-code-16m-int8.glsm`, 16763550 bytes, SHA-256 `80c31de83d69bb246dbe03d0af4cab38a87e30173530b6011ba2cfce76c7f136`.
-- `blink-8m-int8`: converted by GraphLume from [minishlab/blink-8M](https://huggingface.co/minishlab/blink-8M) at commit `593ed556e9a417e80b3b251a28ba8f412bed026e` (MIT license). Asset `blink-8m-int8.glsm`, 8019473 bytes, SHA-256 `28443b705780dd4d95cc2f94f0225fa17756b8c6711d86f1b242714dbdcd0f89`.

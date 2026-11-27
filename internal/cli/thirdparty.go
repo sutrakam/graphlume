@@ -115,8 +115,8 @@ func renderThirdParty(mods []moduleInfo) string {
 func modelWeightsSection() string {
 	var b strings.Builder
 	b.WriteString("\n## Model weights downloaded on request\n\n")
-	b.WriteString("Not compiled into the binary. `graphlume semantic enable` downloads one of these\n")
-	b.WriteString("converted models after the user opts in, and verifies it against the SHA-256\n")
+	b.WriteString("Not compiled into the binary. `graphlume semantic enable` downloads this\n")
+	b.WriteString("converted model after the user opts in, and verifies it against the SHA-256\n")
 	b.WriteString("below. The licence text is kept beside the file (`<asset>.LICENSE`).\n\n")
 	for _, p := range semantic.Pins() {
 		fmt.Fprintf(&b, "- `%s`: converted by GraphLume from [%s](https://huggingface.co/%s) at commit `%s` (%s license). Asset `%s`, %d bytes, SHA-256 `%s`.\n",

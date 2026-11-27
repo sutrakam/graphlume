@@ -67,14 +67,14 @@ func TestPinnedAssetMatchesItsFile(t *testing.T) {
 }
 
 // TestDefaultModelIsBlinkCode pins the plan §3 choice: blink-code-16M at a
-// fixed upstream commit, with blink-8M as the small fallback.
+// fixed upstream commit, and nothing else. blink-8M is eval-only and never
+// hosted, so the binary must neither offer nor load it.
 func TestDefaultModelIsBlinkCode(t *testing.T) {
 	if DefaultModelID != "blink-code-16m-int8" {
 		t.Fatalf("default model is %q", DefaultModelID)
 	}
 	want := map[string]string{
 		"blink-code-16m-int8": "minishlab/blink-code-16M@2ffade466e57c827b49480cdb20aa69569467f6d",
-		"blink-8m-int8":       "minishlab/blink-8M@593ed556e9a417e80b3b251a28ba8f412bed026e",
 	}
 	ps := Pins()
 	if len(ps) != len(want) {
@@ -102,6 +102,41 @@ func TestPinsNameTheirReleaseURLAndLicense(t *testing.T) {
 		for _, s := range []string{"MIT License", p.UpstreamRepo, p.UpstreamCommit, "THE SOFTWARE IS PROVIDED \"AS IS\""} {
 			if !strings.Contains(p.LicenseText, s) {
 				t.Errorf("%s: licence text lacks %q", p.ModelID, s)
+			}
+		}
+	}
+}
+
+// TestEvalOnlyModelsAreNotPinned: blink-8M is eval-only and never hosted
+// (plan §3), so it has no pin: no release URL, no download, no load.
+func TestEvalOnlyModelsAreNotPinned(t *testing.T) {
+	for _, id := range []string{"blink-8m-int8", "blink-8m"} {
+		if _, ok := LookupPin(id); ok {
+			t.Errorf("%s is pinned in the binary; it is eval-only and never hosted", id)
+		}
+	}
+	for _, p := range Pins() {
+		if strings.Contains(strings.ToLower(p.UpstreamRepo), "blink-8m") {
+			t.Errorf("%s pins %s, an eval-only model", p.ModelID, p.UpstreamRepo)
+		}
+	}
+}
+
+// TestLicenceInventsNoCopyrightHolder: the upstream repository has no
+// LICENSE file and its card names no copyright holder for the weights (plan
+// §3), so the licence beside the asset carries no copyright line. It states
+// the declaration, the attribution and the source instead.
+func TestLicenceInventsNoCopyrightHolder(t *testing.T) {
+	for _, p := range Pins() {
+		for _, line := range strings.Split(p.LicenseText, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(strings.ToLower(line)), "copyright") {
+				t.Errorf("%s: the licence has a copyright line: %q", p.ModelID, line)
+			}
+		}
+		for _, want := range []string{"declares the MIT license", "no LICENSE file", "names no copyright", "Attribution:",
+			"Stephan Tulkens", "Thomas van Dongen", "https://huggingface.co/" + p.UpstreamRepo, p.UpstreamCommit} {
+			if !strings.Contains(p.LicenseText, want) {
+				t.Errorf("%s: the licence lacks %q", p.ModelID, want)
 			}
 		}
 	}
