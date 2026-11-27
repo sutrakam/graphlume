@@ -1197,7 +1197,11 @@ published by the project owner, and until then `GRAPHLUME_MODEL_MIRROR` or
 `--model-dir` is how the file reaches a machine.
 
 Vectors are written under the same index lock as every other write, on every
-write path: a full index, an incremental update, `resolve` and `watch`. The cap,
+write path: a full index, an incremental update, `resolve` and `watch`. A
+symbol keeps its vector while its file path, qualified name and embedded text
+are unchanged, even when a rebuild or an update gives it a new id, and a pass
+over vectors that are already current reads only the symbols that have none;
+[performance](performance.md#semantic-search) has the measured cost. The cap,
 `semantic.max_symbols` in your user config (default 300000), keeps exported and
 top-level symbols first when a repository has more; `status` names the number
 left out. It must be a positive number: 0 or a negative value turns semantic
