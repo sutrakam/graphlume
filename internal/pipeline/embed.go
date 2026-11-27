@@ -174,21 +174,24 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 	// Other runs' vectors, read the first time a symbol needs one: a
 	// rebuild's run copies the published run's, and a pass over the run
 	// the vectors already describe never reads them.
-	var prior map[string]int64
-	priorFor := func(s registry.EmbeddingSource, sum []byte) (int64, error) {
+	var prior map[reuseKey]registry.StoredEmbedding
+	priorFor := func(s registry.EmbeddingSource, sum [sha256.Size]byte) (registry.StoredEmbedding, bool, error) {
 		if prior == nil {
-			prior = map[string]int64{}
+			prior = map[reuseKey]registry.StoredEmbedding{}
 			if meta["run_id"] != runStr {
 				refs, err := tx.PriorVectors(ctx, runID)
 				if err != nil {
-					return 0, err
+					return registry.StoredEmbedding{}, false, err
 				}
 				for _, p := range refs {
-					prior[reuseKey(p.Path, p.FQN, p.TextHash)] = p.SymbolID
+					if k, ok := keyOf(p.Path, p.FQN, p.TextHash); ok {
+						prior[k] = p.StoredEmbedding
+					}
 				}
 			}
 		}
-		return prior[reuseKey(s.Path, s.FQN, sum)], nil
+		e, ok := prior[reuseKey{s.Path, s.FQN, sum}]
+		return e, ok, nil
 	}
 	keep := make(map[int64]struct{}, len(kept))
 	for i, s := range kept {
@@ -204,12 +207,13 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 			st.Unchanged++
 			continue
 		}
-		from, err := priorFor(s, sum[:])
+		had, ok, err := priorFor(s, sum)
 		if err != nil {
 			return st, err
 		}
-		if from != 0 {
-			if err := tx.Copy(ctx, s.SymbolID, from); err != nil {
+		if ok {
+			had.SymbolID = s.SymbolID
+			if err := tx.Put(ctx, had); err != nil {
 				return st, err
 			}
 			st.Reused++
@@ -288,8 +292,20 @@ func embeddableKindNames() []string {
 
 // reuseKey identifies a vector that a symbol with a new id may take: the
 // symbol's file path, qualified name and the hash of its embedded text.
-func reuseKey(path, fqn string, textHash []byte) string {
-	return path + "\x00" + fqn + "\x00" + string(textHash)
+type reuseKey struct {
+	path, fqn string
+	hash      [sha256.Size]byte
+}
+
+// keyOf is the reuseKey of a stored vector, or false for a hash that is not
+// a SHA-256 (the schema allows no other).
+func keyOf(path, fqn string, textHash []byte) (reuseKey, bool) {
+	k := reuseKey{path: path, fqn: fqn}
+	if len(textHash) != len(k.hash) {
+		return k, false
+	}
+	copy(k.hash[:], textHash)
+	return k, true
 }
 
 // embedOne is one symbol's stored vector.
@@ -323,15 +339,17 @@ func (w vectorWriter) Identity() (string, string, string) {
 }
 
 func (w vectorWriter) Vectors(sources []registry.EmbeddingSource, prior []registry.PriorVector) []registry.StoredEmbedding {
-	had := make(map[string]registry.StoredEmbedding, len(prior))
+	had := make(map[reuseKey]registry.StoredEmbedding, len(prior))
 	for _, p := range prior {
-		had[reuseKey("", p.FQN, p.TextHash)] = p.StoredEmbedding
+		if k, ok := keyOf("", p.FQN, p.TextHash); ok {
+			had[k] = p.StoredEmbedding
+		}
 	}
 	out := make([]registry.StoredEmbedding, 0, len(sources))
 	for _, s := range sources {
 		text := EmbeddingText(s)
 		sum := sha256.Sum256([]byte(text))
-		if p, ok := had[reuseKey("", s.FQN, sum[:])]; ok {
+		if p, ok := had[reuseKey{fqn: s.FQN, hash: sum}]; ok {
 			out = append(out, registry.StoredEmbedding{SymbolID: s.SymbolID, TextHash: sum[:], Scale: p.Scale, Q: p.Q, Bits: p.Bits})
 			continue
 		}

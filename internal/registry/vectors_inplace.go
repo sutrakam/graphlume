@@ -78,15 +78,6 @@ func WithVectors(w VectorWriter) ReplaceOption {
 	return func(o *replaceOpts) { o.vectors = w }
 }
 
-// copyEmbeddingSQL gives one symbol (the first argument) the vector another
-// (the second) holds.
-const copyEmbeddingSQL = `
-		INSERT INTO symbol_embeddings(symbol_id, text_hash, scale, vec_int8, vec_bin)
-		SELECT ?, text_hash, scale, vec_int8, vec_bin FROM symbol_embeddings WHERE symbol_id = ?
-		ON CONFLICT(symbol_id) DO UPDATE SET
-		    text_hash = excluded.text_hash, scale = excluded.scale,
-		    vec_int8 = excluded.vec_int8, vec_bin = excluded.vec_bin`
-
 const putEmbeddingSQL = `
 		INSERT INTO symbol_embeddings(symbol_id, text_hash, scale, vec_int8, vec_bin)
 		VALUES(?,?,?,?,?)
