@@ -85,8 +85,11 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 	// starts now and runs beside the lookup; once the lookup is done the
 	// answer waits for it only until git's share of the budget is spent (at
 	// most half of it), then lists what the last finished read found.
-	headSHA := s.headSHA(callCtx)
+	var headSHA string
 	var changes func(context.Context) ([]string, string)
+	if s.deps.Config.RepoRoot != "" {
+		headSHA = s.headSHA(callCtx)
+	}
 	if includeDiff && s.deps.Config.RepoRoot != "" {
 		read := s.worktree.begin()
 		gitDone := start.Add(min(150*time.Millisecond, timeout/2))
