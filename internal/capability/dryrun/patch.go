@@ -89,7 +89,7 @@ func AnalyzePatch(
 	for _, s := range parseRes.Symbols {
 		sig := s.Signature
 		if sig == "" {
-			sig = extractDeclarationSignature(contentLines, s.Range)
+			sig = DeclarationSignature(contentLines, s.Range)
 		}
 		newSignatures[s.Name] = sig
 		if s.FQN != "" {
@@ -186,9 +186,9 @@ func AnalyzePatch(
 				// Most parsers store no signature. Read the declaration
 				// the same way the new content's is read, from the
 				// indexed text, so the two lines can be compared.
-				oldSig = extractDeclarationSignature(oldLines, oldSym.Range)
+				oldSig = DeclarationSignature(oldLines, oldSym.Range)
 			}
-			modified, reason := isSignatureModified(oldSym, newSym, oldSig, newSig)
+			modified, reason := SignatureChanged(oldSym.ParamCount, newSym.ParamCount, oldSig, newSig)
 			if modified {
 				diffs = append(diffs, SymbolDiff{
 					Name:         oldSym.Name,
@@ -292,7 +292,11 @@ func callersOf(ctx context.Context, g *graph.Graph, id int64, incomplete *string
 	return res.Neighbours, nil
 }
 
-func extractDeclarationSignature(contentLines []string, rng model.Range) string {
+// DeclarationSignature is a definition's declaration as written: its first
+// line, trimmed, cut before any opening brace. It is what most parsers leave
+// out of model.Symbol.Signature, read from the text instead so two versions
+// of one definition can be compared.
+func DeclarationSignature(contentLines []string, rng model.Range) string {
 	lineIdx := rng.Start.Line - 1
 	if lineIdx < 0 || lineIdx >= len(contentLines) {
 		return ""
@@ -304,9 +308,13 @@ func extractDeclarationSignature(contentLines []string, rng model.Range) string 
 	return line
 }
 
-func isSignatureModified(oldSym, newSym model.Symbol, oldSig, newSig string) (bool, string) {
-	if oldSym.ParamCount.Known() && newSym.ParamCount.Known() && oldSym.ParamCount != newSym.ParamCount {
-		return true, fmt.Sprintf("parameter count changed from %d to %d", oldSym.ParamCount.Count(), newSym.ParamCount.Count())
+// SignatureChanged reports whether a definition's signature differs between
+// two versions, and how: a known parameter count that changed, or a
+// declaration that differs other than in whitespace. Either side unknown is
+// not a change.
+func SignatureChanged(oldParams, newParams model.Arity, oldSig, newSig string) (bool, string) {
+	if oldParams.Known() && newParams.Known() && oldParams != newParams {
+		return true, fmt.Sprintf("parameter count changed from %d to %d", oldParams.Count(), newParams.Count())
 	}
 	if oldSig != "" && newSig != "" && strings.Join(strings.Fields(oldSig), " ") != strings.Join(strings.Fields(newSig), " ") {
 		return true, fmt.Sprintf("signature changed from %q to %q", oldSig, newSig)
