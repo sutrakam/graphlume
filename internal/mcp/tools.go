@@ -440,7 +440,9 @@ func toolDescriptions() map[string]string {
 			"unresolved references, traversal limits. The risk level is 'unknown', never 'low', when " +
 			"the callers could not be determined, and the first line says so. The result is a LOWER " +
 			"BOUND: treat an empty or short result as 'nothing found', never as proof that changing " +
-			"the symbol is safe.",
+			"the symbol is safe. Before a signature change, pass enumerate: true for every direct site " +
+			"at every confidence, bucketed compiler_proven (exact), review_required (high, medium) and " +
+			"low_confidence (low, listed, never dropped), with a count per bucket.",
 
 		"patch": "Dry-run a change before writing it: pass a unified diff (one or more files), or one " +
 			"file's path and full new content. Lists the callers that removed or re-signed definitions " +

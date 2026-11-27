@@ -2629,7 +2629,9 @@ that depends on each.
 | `--depth N` | hops to follow from each changed symbol |
 | `--min-confidence` | floor for the walk (default `medium`) |
 | `--max-seeds N` | maximum changed symbols to analyse |
-| `--limit N` | rows per section |
+| `--limit N` | rows per section; sites per page with `--enumerate` (default 100) |
+| `--enumerate <symbol>` | list every direct site of one symbol, bucketed by confidence, instead of a range's blast radius |
+| `--offset N` | with `--enumerate`, sites to skip; the output names the next offset |
 
 The direction is the point: a change threatens the code that depends on it,
 not the code it calls, so this walks callers. Renamed and deleted files are
@@ -2659,6 +2661,26 @@ Riskiest change: internal/resolve/infer/language.go:For — risk moderate (59/10
 The result is a lower bound, always: files the index holds no symbols for are
 named rather than counted, and an empty result is "nothing found", never
 "nothing breaks". `--json` is the form a CI gate consumes.
+
+`--enumerate <symbol>` is the list to work through before a signature change:
+every site that names the symbol directly, over the same edge kinds the walk
+follows, at every confidence, with no floor.
+
+```bash
+graphlume impact --enumerate Charge
+graphlume impact --enumerate billing.Charge --limit 50 --offset 50 --json
+```
+
+Each site lands in one bucket: `compiler_proven` (`exact`: a compiler proved
+the site names the symbol, and it still needs its new arguments chosen, so it is
+not a safe automated rewrite), `review_required` (`high` or `medium`: inferred,
+read it first) and `low_confidence` (`low`: usually a name match, listed rather
+than dropped so no site is left unedited). The counts cover every page; the JSON
+carries `counts`, the three bucket lists, `total`, `offset`, `limit` and
+`next_offset`, plus `unlisted_references` for references spelled like the symbol
+that the index did not bind to it, which are in no bucket. `--base`, `--head`,
+`--depth`, `--min-confidence` and `--max-seeds` are refused with it. MCP
+equivalent: `impact` with `enumerate: true`.
 
 ### `owners <symbol>`
 
