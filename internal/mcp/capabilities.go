@@ -967,6 +967,7 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	if n := s.testsCoverageNote(ctx, runID, rep.Target.SymbolID, rep.Target.Name); n != "" {
 		resp.Notes = append(resp.Notes, n)
 	}
+	resp.Notes = append(resp.Notes, runNotes(tests.MinimalCommands(runnable, tests.RootWorkspace(s.deps.Config.RepoRoot)))...)
 	for _, s := range tests.SuggestMissingScenarios(rep.Target, rep) {
 		resp.Notes = append(resp.Notes, "Possible gap: "+s.Scenario+" — "+s.Why)
 	}
@@ -977,6 +978,26 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 		resp.Notes = append(resp.Notes, n)
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// runNotes are the commands that run the tests listed, strongest signal
+// first. Each says which signal found its tests and at what confidence, so a
+// command over tests matched by filename is not mistaken for one over proven
+// callers.
+func runNotes(plan tests.TestPlan) []string {
+	var out []string
+	for _, c := range plan.Commands {
+		where := ""
+		if c.Dir != "." {
+			where = " in " + c.Dir
+		}
+		out = append(out, fmt.Sprintf("Run%s: %s (%d test(s), found by %s, confidence %s)",
+			where, c.Command, len(c.Tests), c.Signal, c.Confidence))
+	}
+	for _, u := range plan.Unplanned {
+		out = append(out, fmt.Sprintf("Run %s (%s) by hand: %s.", u.Test, u.File, u.Reason))
+	}
+	return out
 }
 
 func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args targetArgs) (*sdk.CallToolResult, *Response, error) {

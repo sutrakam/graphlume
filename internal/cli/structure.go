@@ -733,8 +733,12 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 				}
 				return err
 			}
+			plan := tests.MinimalCommands(rep.Tests, tests.RootWorkspace(g.Config().RepoRoot))
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), rep)
+				return emitJSON(cmd.OutOrStdout(), struct {
+					tests.TestReport
+					Plan tests.TestPlan `json:"plan"`
+				}{rep, plan})
 			}
 			testArgs := map[string]any{"symbol": name}
 			if minConfidence != "" {
@@ -792,6 +796,7 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 				fmt.Fprintf(out, "%d helper(s) in test files also reach it and are not run on their own: %s.\n",
 					len(helpers), strings.Join(names, ", "))
 			}
+			writeTestPlan(out, plan)
 			if rep.Truncated {
 				fmt.Fprintf(out, "TRUNCATED: %s.\n", rep.TruncatedReason)
 			}
@@ -802,6 +807,26 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 		"only follow edges at or above this confidence (exact, high, medium, low)")
 	cmd.Flags().StringVar(&path, "path", "", "choose a definition by file path, as explore and callers do")
 	return cmd
+}
+
+// writeTestPlan prints the commands that run the tests found, strongest
+// signal first, each with the signal and confidence its tests share.
+func writeTestPlan(out io.Writer, plan tests.TestPlan) {
+	if len(plan.Commands) == 0 && len(plan.Unplanned) == 0 {
+		return
+	}
+	fmt.Fprintln(out, "\nRun:")
+	for _, c := range plan.Commands {
+		where := ""
+		if c.Dir != "." {
+			where = "(cd " + c.Dir + ") "
+		}
+		fmt.Fprintf(out, "  %s%s\n    %d test(s), found by %s, confidence %s\n",
+			where, c.Command, len(c.Tests), c.Signal, c.Confidence)
+	}
+	for _, u := range plan.Unplanned {
+		fmt.Fprintf(out, "  %s (%s): no command written; %s\n", u.Test, u.File, u.Reason)
+	}
 }
 
 // splitRunnableCLI separates the tests a runner runs from helpers in test files.

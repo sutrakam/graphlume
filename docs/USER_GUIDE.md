@@ -608,7 +608,27 @@ TestCaptureRoute_201     services/checkout-api/internal/api/capture_test.go     
 TestRetryWorker_Backoff  services/checkout-api/internal/worker/retry_test.go      unit  interface_dispatch  medium
 
 4 test(s) to run; 3 reached through a recorded call edge, 1 through a method Capture implements, the rest by convention.
+11 helper(s) in test files also reach it and are not run on their own: memStore, newMemStore, Create, Update, Get, LookupKey, InsertKey, countingDB, … 3 more.
+
+Run:
+  (cd services/checkout-api) go test -race ./internal/api -run '^(TestCaptureRoute_201)$'
+    1 test(s), found by graph, confidence exact
+  (cd services/checkout-api) go test -race ./internal/payments -run '^(TestCapture_Happy|TestCapture_Idempotent)$'
+    2 test(s), found by graph, confidence exact
+  (cd services/checkout-api) go test -race ./internal/worker -run '^(TestRetryWorker_Backoff)$'
+    1 test(s), found by interface_dispatch, confidence medium
 ```
+
+The `Run:` block is the smallest set of commands that runs those tests and,
+as far as each runner's selection syntax allows, nothing else. Tests found by
+different signals are never folded into one command, so each command carries
+the signal and the weakest confidence of the tests it runs: run the proven
+ones first. Go runs by package with `-run '^(A|B)$'` from the module that holds
+it; pytest takes `-k`; Jest or Vitest (whichever the nearest `package.json`
+names) run by file; Maven takes `-Dtest=Class#m1+m2` and Gradle `--tests`, from
+the nearest build file. A test no command can be written for is named with the
+reason. `--json` carries the same commands under `plan`, and the MCP `tests`
+answer ends with them as `Run:` notes.
 
 ### See what a branch puts at risk
 
