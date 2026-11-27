@@ -487,14 +487,26 @@ func (s *Server) reportVulns(ctx context.Context, req *sdk.CallToolRequest, a vu
 		text = append(text, fmt.Sprintf("--limit=%d", a.Limit))
 	}
 	return s.runReport(ctx, req, reportRun{
-		json: append(append([]string{}, cmd...), "--json"),
-		text: text,
+		json:   append(append([]string{}, cmd...), "--json"),
+		text:   text,
+		accept: []int{2}, // vulns: advisory data missing or stale; the report is still printed
 		summary: func(raw json.RawMessage) (string, string) {
 			m := jsonFields(raw)
+			// checked:false is either no advisories at all (the ungated
+			// case, which Task 3 marks "no advisories were given") or
+			// advisories named but unusable; both carry missing_db.
 			if _, has := m["checked"]; has && !jsonBool(m, "checked") {
-				return fmt.Sprintf("No advisories were given, so nothing was checked. %d declared dependency(ies) would be.", jsonInt(m, "declared_dependencies")), ""
+				if strings.Contains(string(m["advisory_data"]), "no advisories were given") {
+					return fmt.Sprintf("No advisories were given, so nothing was checked. %d declared dependency(ies) would be.",
+						jsonInt(m, "declared_dependencies")), ""
+				}
+				return "The advisories named could not be used (missing_db): nothing was checked, and this is not a clean result.", ""
 			}
-			return "Declared dependencies checked against the advisories you supplied, with what the index shows about their use. Declared dependencies only; lockfile-only packages are not examined.", ""
+			if status := jsonString(jsonFields(m["advisory_data"]), "status"); status != "" && status != "ok" {
+				return fmt.Sprintf("Advisory data is %s, so this is not a clean result: read advisory_data before acting on the findings.", status), ""
+			}
+			return "Declared dependencies and the packages their lockfiles record, checked against the advisories you " +
+				"supplied, with what the index shows about their use and, where a symbol is referenced, the call path to it.", ""
 		},
 	})
 }

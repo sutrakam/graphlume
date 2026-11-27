@@ -332,11 +332,11 @@ func toolDescriptions() map[string]string {
 			"the evidence path and a confidence (exact, high, medium, low); a licence not found locally is unknown " +
 			"with the reason, never guessed from a name. Nothing is downloaded and nothing is run.",
 
-		"vulns": "Check the declared dependencies against OSV-format advisories you supply as files inside the " +
+		"vulns": "Check the declared dependencies, and the packages their lockfiles record, against OSV-format advisories you supply as files inside the " +
 			"repository, and say for each match what the index shows about its use: affected version, and " +
 			"whether the code imports the package or references a symbol the advisory names. Nothing is " +
 			"downloaded and no advisories are built in; without any, the answer says nothing was checked. A " +
-			"version that could not be compared is reported as such, never as unaffected.",
+			"version that could not be compared is reported as such, never as unaffected. Missing or stale advisory data is reported as such (advisory_data.status), never as a clean result.",
 
 		"sbom": "Produce the CycloneDX software bill of materials of the dependencies the project declares, each " +
 			"with a package URL and the exact version its manifest or lockfile states, or a statement that no " +

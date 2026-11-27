@@ -432,3 +432,28 @@ func TestEventsWithNoTopicsSaysSo(t *testing.T) {
 		t.Errorf("isErr=%v out=%v\n%s", isErr, out, text)
 	}
 }
+
+// TestVulnsReportsUnusableAdvisoryData: the CLI exits 2 with a full JSON
+// document when the advisory data is missing or stale. The tool must show
+// that report, not "exited without a report".
+func TestVulnsReportsUnusableAdvisoryData(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "sec"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sec", "osv.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeReports{out: map[string]ReportOutput{
+		"vulns|json": {Stdout: []byte(`{"checked": true, "advisory_data": {"status": "stale_db"}, "findings": []}`), ExitCode: 2},
+		"vulns":      {Stdout: []byte("ADVISORY DATA CANNOT SUPPORT A CLEAN RESULT (stale_db)\n"), ExitCode: 2},
+	}}
+	fs := newFullServer(t, seedChain, withReports(f), withRepoRoot(root))
+	_, text, isErr := reportResult(t, fs, "vulns", map[string]any{"advisories": []string{"sec/osv.json"}})
+	if isErr {
+		t.Fatalf("exit 2 was treated as a failure:\n%s", text)
+	}
+	if !strings.Contains(text, "stale_db") || !strings.Contains(text, "not a clean result") {
+		t.Errorf("the summary does not say the data is stale:\n%s", text)
+	}
+}

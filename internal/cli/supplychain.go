@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -243,6 +244,101 @@ type vulnsReport struct {
 	supplychain.Report
 }
 
+// vulns exit codes. 0 is a pass; each other code is one verdict a CI job can
+// branch on.
+const (
+	// vulnsExitFindings: --fail-on found a finding at its level.
+	vulnsExitFindings = 1
+	// vulnsExitUnverified: the advisory data cannot support an answer
+	// (missing_db, stale_db, incomplete_db). The number verify uses for
+	// "unverified": there was nothing trustworthy to check against.
+	vulnsExitUnverified = 2
+	// vulnsExitUsage: the command line was wrong, so nothing was checked.
+	vulnsExitUsage = 3
+)
+
+// vulnsUsage marks err as a usage error with its own exit code.
+func vulnsUsage(err error) error {
+	return &ExitCodeError{Code: vulnsExitUsage, Err: fmt.Errorf("%w: %w", errInvalidArgument, err)}
+}
+
+// maxAgeDays bounds --max-age in days, far beyond any useful value, so the
+// duration cannot overflow.
+const maxAgeDays = 3650
+
+// parseMaxAge reads --max-age: "7d" or a Go duration. It must be positive;
+// there is no value that turns the check off.
+func parseMaxAge(s string) (time.Duration, error) {
+	s = strings.TrimSpace(s)
+	if n, ok := strings.CutSuffix(s, "d"); ok {
+		days, err := strconv.Atoi(n)
+		if err != nil || days <= 0 || days > maxAgeDays {
+			return 0, fmt.Errorf("--max-age %q: want 1d to %dd, or a positive duration such as 36h", s, maxAgeDays)
+		}
+		return time.Duration(days) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("--max-age %q: want 1d to %dd, or a positive duration such as 36h", s, maxAgeDays)
+	}
+	return d, nil
+}
+
+// printAdvisoryData opens the text report when the data cannot support a
+// clean result, so nobody reads the findings below it as a clearance.
+func printAdvisoryData(out io.Writer, d supplychain.AdvisoryData) {
+	if d.Status == supplychain.DataOK {
+		return
+	}
+	fmt.Fprintf(out, "ADVISORY DATA CANNOT SUPPORT A CLEAN RESULT (%s)\n", d.Status)
+	for _, p := range d.Problems {
+		fmt.Fprintf(out, "  %s: %s\n", p.Status, p.Detail)
+	}
+	fmt.Fprintln(out)
+}
+
+// vulnsMissingData reports advisory data that could not be read at all, in a
+// shape a --json consumer can branch on, and exits unverified whatever
+// --fail-on says: nothing was checked.
+func vulnsMissingData(out io.Writer, asJSON bool, runID int64, declared int, detail string) error {
+	data := supplychain.MissingData(detail)
+	if asJSON {
+		if err := emitJSON(out, map[string]any{
+			"index_revision": runID, "checked": false, "declared_dependencies": declared,
+			"advisory_data": data, "how_to_obtain_advisories": advisorySources(),
+		}); err != nil {
+			return err
+		}
+	} else {
+		printAdvisoryData(out, data)
+	}
+	return &ExitCodeError{Code: vulnsExitUnverified, Silent: asJSON, Err: errors.New(detail)}
+}
+
+// vulnsVerdict turns the report into the exit status. Data that could not be
+// read at all fails whatever --fail-on says. Otherwise only a gate fails, and
+// findings outrank data problems: a finding in stale data is still a finding,
+// and its code says "fix a dependency", not "refresh the advisories". Under
+// --json the report is the whole answer, so the error is not printed again.
+func vulnsVerdict(rep supplychain.Report, level supplychain.GateLevel, asJSON bool) error {
+	data := rep.DataReasons()
+	if rep.AdvisoryData.Status == supplychain.DataMissing {
+		return &ExitCodeError{Code: vulnsExitUnverified, Silent: asJSON, Err: errors.New(strings.Join(data, "; "))}
+	}
+	if level == "" {
+		return nil
+	}
+	if found := rep.GateFindings(level); len(found) > 0 {
+		return &ExitCodeError{Code: vulnsExitFindings, Silent: asJSON,
+			Err: fmt.Errorf("%s (--fail-on %s)", strings.Join(append(found, data...), "; "), level)}
+	}
+	if len(data) > 0 {
+		return &ExitCodeError{Code: vulnsExitUnverified, Silent: asJSON,
+			Err: fmt.Errorf("%s (--fail-on %s)", strings.Join(data, "; "), level)}
+	}
+	return nil
+}
+
 func newVulnsCmd(g *Global) *cobra.Command {
 	var (
 		advisories []string
@@ -250,6 +346,7 @@ func newVulnsCmd(g *Global) *cobra.Command {
 		ignore     []string
 		showAll    bool
 		limit      int
+		maxAge     string
 	)
 	cmd := &cobra.Command{
 		Use:   "vulns",
@@ -309,21 +406,24 @@ A dependency whose version could not be compared fails a gate exactly as an
 affected one does, and so does an advisory file that could not be read: a gate
 must not pass on a check that was not made. --ignore leaves an advisory out by
 id or alias, and the report lists what was ignored.`,
-		Args: cobra.NoArgs,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if err := cobra.NoArgs(cmd, args); err != nil {
+				return vulnsUsage(err)
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var gate supplychain.GateLevel
 			if failOn != "" {
 				level, ok := supplychain.ParseGateLevel(failOn)
 				if !ok {
-					return fmt.Errorf("--fail-on %q: want referenced, imported or affected", failOn)
+					return vulnsUsage(fmt.Errorf("--fail-on %q: want referenced, imported or affected", failOn))
 				}
 				gate = level
-				// A gate with nothing to check always passes, which is the
-				// one thing a gate must never do silently.
-				if len(advisories) == 0 {
-					return errors.New("--fail-on needs --advisories: with no advisories there is nothing to " +
-						"check, and a gate that checked nothing must not pass")
-				}
+			}
+			age, err := parseMaxAge(maxAge)
+			if err != nil {
+				return vulnsUsage(err)
 			}
 
 			ctx := cmd.Context()
@@ -340,11 +440,18 @@ id or alias, and the report lists what was ignored.`,
 			}
 
 			if len(advisories) == 0 {
+				if gate != "" {
+					// A gate with nothing to check always passes, which is
+					// the one thing a gate must never do silently.
+					return vulnsMissingData(out, g.JSON, s.runID, len(components),
+						"--fail-on needs advisories and none were given: a gate that checked nothing must not pass")
+				}
 				if g.JSON {
 					return emitJSON(out, map[string]any{
 						"index_revision":           s.runID,
 						"checked":                  false,
 						"declared_dependencies":    len(components),
+						"advisory_data":            supplychain.MissingData("no advisories were given"),
 						"how_to_obtain_advisories": advisorySources(),
 					})
 				}
@@ -353,12 +460,15 @@ id or alias, and the report lists what was ignored.`,
 			}
 
 			set, err := supplychain.LoadAdvisories(advisories)
+			if errors.Is(err, supplychain.ErrMissingDB) {
+				return vulnsMissingData(out, g.JSON, s.runID, len(components), err.Error())
+			}
 			if err != nil {
 				return err
 			}
 			rep, err := supplychain.Analyze(ctx, components, set,
 				&supplyIndex{reg: s.reg, runID: s.runID, lines: map[string][]string{}},
-				supplychain.Options{Ignore: ignore, ImportLanguages: importBindingLanguages()})
+				supplychain.Options{Ignore: ignore, ImportLanguages: importBindingLanguages(), MaxAge: age, Now: time.Now})
 			if err != nil {
 				return err
 			}
@@ -370,29 +480,20 @@ id or alias, and the report lists what was ignored.`,
 			} else {
 				printVulns(out, rep, showAll, limit)
 			}
-			return vulnsGate(rep, gate)
+			return vulnsVerdict(rep, gate, g.JSON)
 		},
 	}
 	cmd.Flags().StringArrayVar(&advisories, "advisories", nil,
 		"OSV JSON file, or directory of them, to check against (repeatable)")
 	cmd.Flags().StringVar(&failOn, "fail-on", "",
 		"exit non-zero when a finding at this reachability or stronger exists (referenced|imported|affected)")
+	cmd.Flags().StringVar(&maxAge, "max-age", "7d",
+		"advisory data older than this is stale_db: Nd (days) or a Go duration such as 36h; it fails --fail-on, never a clean pass")
 	cmd.Flags().StringSliceVar(&ignore, "ignore", nil, "advisory id or alias to leave out (repeatable, comma-separated)")
 	cmd.Flags().BoolVar(&showAll, "all", false, "list the not-affected comparisons and every importing file")
 	cmd.Flags().IntVarP(&limit, "limit", "n", 5, "importing files, and symbol references, shown per finding")
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return vulnsUsage(err) })
 	return cmd
-}
-
-// vulnsGate turns --fail-on into an exit status. With no level it never fails.
-func vulnsGate(rep supplychain.Report, level supplychain.GateLevel) error {
-	if level == "" {
-		return nil
-	}
-	reasons := rep.Gate(level)
-	if len(reasons) == 0 {
-		return nil
-	}
-	return fmt.Errorf("%s (--fail-on %s)", strings.Join(reasons, "; "), level)
 }
 
 // advisorySources says where OSV records come from. Text only: nothing here is
@@ -456,6 +557,7 @@ func reachLabel(s supplychain.ReachState) string {
 }
 
 func printVulns(out io.Writer, rep supplychain.Report, showAll bool, limit int) {
+	printAdvisoryData(out, rep.AdvisoryData)
 	sum := rep.Summary
 	fmt.Fprintf(out, "%d advisory record(s) from %d file(s) checked against %d declared dependency(ies)\n\n",
 		sum.Advisories, rep.Advisories.Files, sum.Dependencies)
@@ -535,6 +637,14 @@ func printVulns(out io.Writer, rep supplychain.Report, showAll bool, limit int) 
 	adv := rep.Advisories
 	fmt.Fprintf(out, "\nAdvisories: %d record(s) used; skipped %d withdrawn, %d duplicate, %d JSON file(s) with no OSV record\n",
 		adv.Records, adv.Withdrawn, adv.Duplicates, adv.NotOSV)
+	for _, src := range rep.AdvisoryData.Sources {
+		asOf := src.AsOf
+		if asOf == "" {
+			asOf = "unknown"
+		}
+		fmt.Fprintf(out, "  source %s: %d record(s), as of %s (%s), age %s, max %s — %s\n",
+			src.Path, src.Records, asOf, src.Basis, src.Age, rep.AdvisoryData.MaxAge, src.Status)
+	}
 	if len(adv.Ignored) > 0 {
 		fmt.Fprintf(out, "  ignored by --ignore: %s\n", strings.Join(adv.Ignored, ", "))
 	}
