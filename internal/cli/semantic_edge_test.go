@@ -423,8 +423,7 @@ func TestEdgeCLIHelperProcess(t *testing.T) {
 	semanticDefaultName = job.Pin.ModelID
 	lookupSemanticPin = func(id string) (semantic.Pin, bool) { return job.Pin, id == job.Pin.ModelID }
 	if job.FileLimit > 0 {
-		lim := syscall.Rlimit{Cur: job.FileLimit, Max: job.FileLimit}
-		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &lim); err != nil {
+		if err := setFileLimit(job.FileLimit); err != nil {
 			fmt.Printf("RESULT setrlimit: %v\n", err)
 			os.Exit(3)
 		}

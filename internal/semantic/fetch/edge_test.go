@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -53,8 +52,7 @@ func TestEdgeHelperProcess(t *testing.T) {
 		os.Exit(3)
 	}
 	if job.FileLimit > 0 {
-		lim := syscall.Rlimit{Cur: job.FileLimit, Max: job.FileLimit}
-		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &lim); err != nil {
+		if err := setFileLimit(job.FileLimit); err != nil {
 			fmt.Printf("RESULT setrlimit: %v\n", err)
 			os.Exit(3)
 		}
