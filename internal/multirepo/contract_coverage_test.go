@@ -98,3 +98,18 @@ func TestDataLanguagesGetNoCoverageWarning(t *testing.T) {
 		t.Errorf("notRead = %+v, want only swift", notRead)
 	}
 }
+
+// TestUnreadServiceLanguagePremise: internal/cli's
+// TestSystemContractsSayWhenAMembersCallsAreNotExtracted needs a service
+// language whose outbound calls are not extracted. It used Java until Java
+// calls became extracted, and then failed on every run; this names the
+// premise, so the next such change fails here with the reason.
+func TestUnreadServiceLanguagePremise(t *testing.T) {
+	if !serviceLanguage("scala") || clientCallLanguage("scala") {
+		t.Fatal("scala is no longer a service language whose calls are unread; " +
+			"change the member language in TestSystemContractsSayWhenAMembersCallsAreNotExtracted")
+	}
+	if !clientCallLanguage("java") {
+		t.Fatal("java client calls are extracted (RestTemplate, WebClient, Feign)")
+	}
+}

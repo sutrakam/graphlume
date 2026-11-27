@@ -290,9 +290,13 @@ func TestSystemContractsAStaleMemberIsSaidAndWeakensFindings(t *testing.T) {
 	}
 }
 
-// TestSystemContractsSayWhenAMembersCallsAreNotExtracted: a Java member makes
+// TestSystemContractsSayWhenAMembersCallsAreNotExtracted: a Scala member makes
 // calls nothing here reads. The report must say that, rather than show a
 // member with zero calls and leave the reader to conclude it makes none.
+//
+// The member was Java until Java client calls became extracted
+// (RestTemplate, WebClient, Feign: clientCallLanguage); Scala is a service
+// language whose calls still are not, which is what this test needs.
 func TestSystemContractsSayWhenAMembersCallsAreNotExtracted(t *testing.T) {
 	api := apiIndex(t)
 	javaSvc := seedMember(t, []string{
@@ -301,7 +305,7 @@ func TestSystemContractsSayWhenAMembersCallsAreNotExtracted(t *testing.T) {
 		                        index_state, files_discovered, files_indexed)
 		   VALUES(1,'ready',1,1000,2000,'77aa77aa77','auto','test-build','complete',2,2)`,
 		`INSERT INTO files(id, index_run_id, path, language, content_hash)
-		   VALUES(10,1,'src/main/java/Billing.java','java','h1')`,
+		   VALUES(10,1,'src/main/scala/Billing.scala','scala','h1')`,
 		`INSERT INTO files(id, index_run_id, path, language, content_hash)
 		   VALUES(11,1,'src/main/resources/application.yml','yaml','h2')`,
 	})
@@ -314,7 +318,7 @@ func TestSystemContractsSayWhenAMembersCallsAreNotExtracted(t *testing.T) {
 	flatOut := strings.Join(strings.Fields(out), " ")
 	for _, want := range []string{
 		"CALLS NOT READ IN",
-		"outbound calls are not extracted from java (1 file)",
+		"outbound calls are not extracted from scala (1 file)",
 		"No language in this member has client-call extraction at all",
 		"Calls made from billing are partly or wholly unread",
 	} {
