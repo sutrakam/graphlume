@@ -16,6 +16,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 
 	"github.com/spf13/cobra"
@@ -52,6 +53,19 @@ type Global struct {
 	// sem is the semantic model for this command, loaded on first use.
 	semOnce sync.Once
 	sem     *semanticRuntime
+
+	// osPolicy reads the administrator's policy file; nil reads
+	// security.PolicyPath(). A test hands newRoot a Global whose osPolicy
+	// returns a policy a test could not install (one root owns).
+	osPolicy func() security.PolicyFile
+}
+
+// loadOSPolicy reads the OS policy file for this command.
+func (g *Global) loadOSPolicy() security.PolicyFile {
+	if g.osPolicy != nil {
+		return g.osPolicy()
+	}
+	return security.LoadPolicyFile(security.PolicyPath())
 }
 
 // IndexDir is where GraphLume stores its registry inside a project.
@@ -271,16 +285,17 @@ func (g *Global) setup(cmd *cobra.Command) error {
 		}
 	}
 
-	cfg, err := config.Load(abs)
+	opts := config.LoadOptions{OSPolicy: g.loadOSPolicy()}
+	cfg, err := config.LoadWith(abs, opts)
 	if err != nil {
 		if !configTolerant(cmd) {
 			return err
 		}
 		// A broken config.yml or .graphlume.yml must not take away the
-		// commands that diagnose it. These run on the defaults and say so.
+		// commands that diagnose it. These run on the defaults, under the
+		// restrictions that can still be read, and say so.
 		g.configErr = err
-		cfg = config.Defaults()
-		cfg.RepoRoot = abs
+		cfg = config.Fallback(abs, opts)
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: the configuration could not be read, so the defaults are used: %v\n", err)
 	}
 	// Settings the config read and deliberately ignored (a repository's
@@ -293,6 +308,24 @@ func (g *Global) setup(cmd *cobra.Command) error {
 		cfg.ProjectName = filepath.Base(abs)
 	}
 	g.cfg = cfg
+	return clampRepoBuildFlag(cmd, cfg.Restrictions)
+}
+
+// clampRepoBuildFlag turns --allow-repo-build off, out loud, on any command
+// that has it, when a restriction forbids repository builds: the flag is a
+// request, and allow_repo_build: false (from the OS policy, or a weaker
+// layer) is the answer. Every command that runs a build reads the flag
+// after this, so none can see it set.
+func clampRepoBuildFlag(cmd *cobra.Command, r security.Restrictions) error {
+	f := cmd.Flags().Lookup("allow-repo-build")
+	if f == nil || f.Value.String() != "true" || r.PermitRepoBuild(true) {
+		return nil
+	}
+	if err := cmd.Flags().Set("allow-repo-build", "false"); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "graphlume: warning: --allow-repo-build is ignored: %s sets %s: false, "+
+		"so no repository's own build runs\n", r.RepoBuildForbiddenBy, security.KeyAllowRepoBuild)
 	return nil
 }
 

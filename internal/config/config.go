@@ -20,6 +20,7 @@ package config
 import (
 	"github.com/satyendrakumarsingh/graphlume/internal/arch"
 	"github.com/satyendrakumarsingh/graphlume/internal/policy"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 
 	"errors"
 	"fmt"
@@ -238,6 +239,11 @@ type RepoConfig struct {
 	// before reading it and refuses a file that lands outside the root. A
 	// trusted source (serve --estate, or estate: in user config) wins over it.
 	Estate string `yaml:"estate"`
+
+	// Restrictions may only tighten what the policy, the environment and
+	// the user config allow: see restrictions.go. A value that would relax
+	// one is reported and ignored.
+	Restrictions restrictionsYAML `yaml:"restrictions"`
 }
 
 // LanguageOverride routes the files a glob matches to one language.
@@ -362,6 +368,10 @@ type UserConfig struct {
 
 	// Audit bounds the audit log that --audit-log writes.
 	Audit AuditUserConfig `yaml:"audit,omitempty"`
+
+	// Restrictions tighten what the OS policy and the environment allow on
+	// this machine; they cannot relax either. See restrictions.go.
+	Restrictions restrictionsYAML `yaml:"restrictions,omitempty"`
 }
 
 // AuditUserConfig is the user-scoped audit: block.
@@ -620,6 +630,15 @@ type Config struct {
 	// repository config can change it.
 	Semantic SemanticConsent
 
+	// Restrictions are the tighten-only limits merged from the OS policy,
+	// the environment, the user config and the repository config, and
+	// RejectedOverrides the values a weaker layer set that would have
+	// relaxed them. OSPolicy is the policy file as it was read. See
+	// restrictions.go.
+	Restrictions      security.Restrictions
+	RejectedOverrides []security.Override
+	OSPolicy          security.PolicyFile
+
 	// Warnings are settings that were read and deliberately ignored, one
 	// line each, for the CLI to print. Never an error: ignoring them is the
 	// safe behaviour.
@@ -704,14 +723,24 @@ func defaultIndexerParallel() int {
 // RepoConfigName is the per-repository config filename.
 const RepoConfigName = ".graphlume.yml"
 
-// Load resolves configuration for repoRoot.
+// Load resolves configuration for repoRoot under the machine's OS policy
+// file (security.PolicyPath).
+func Load(repoRoot string) (Config, error) {
+	return LoadWith(repoRoot, LoadOptions{OSPolicy: security.LoadPolicyFile(security.PolicyPath())})
+}
+
+// LoadWith resolves configuration for repoRoot.
 //
-// Order: defaults, then user config (trusted), then the environment
+// Settings: defaults, then user config (trusted), then the environment
 // (GRAPHLUME_PROMPT_GROUNDING), then repo config (untrusted, and structurally
 // unable to set execution settings).
-func Load(repoRoot string) (Config, error) {
+//
+// Restrictions, separately: opts.OSPolicy, then the environment, then the
+// user config, then the repo config, each only tightening (restrictions.go).
+func LoadWith(repoRoot string, opts LoadOptions) (Config, error) {
 	cfg := Defaults()
 	cfg.RepoRoot = repoRoot
+	var userLayer, repoLayer security.Layer
 
 	userPath, err := UserConfigPath()
 	if err == nil {
@@ -720,6 +749,11 @@ func Load(repoRoot string) (Config, error) {
 			return cfg, fmt.Errorf("user config %s: %w", userPath, err)
 		}
 		if found {
+			if err := uc.Restrictions.Validate(); err != nil {
+				return cfg, fmt.Errorf("user config %s: restrictions: %w", userPath, err)
+			}
+			userLayer = uc.Restrictions.Layer
+			userLayer.Name = "user config " + userPath
 			cfg.UserConfigPresent = true
 			applyUser(&cfg, uc)
 			if e := strings.TrimSpace(uc.Estate); e != "" {
@@ -747,9 +781,15 @@ func Load(repoRoot string) (Config, error) {
 		return cfg, fmt.Errorf("repo config: %w", err)
 	}
 	if found {
+		if err := rc.Restrictions.Validate(); err != nil {
+			return cfg, fmt.Errorf("repo config: %s: restrictions: %w", RepoConfigName, err)
+		}
+		repoLayer = rc.Restrictions.Layer
+		repoLayer.Name = "repo config " + repoConfigFile
 		cfg.RepoConfigFile = repoConfigFile
 		applyRepo(&cfg, rc)
 	}
+	applyRestrictions(&cfg, opts.OSPolicy, userLayer, repoLayer)
 
 	if err := cfg.Validate(); err != nil {
 		return cfg, err
@@ -1184,10 +1224,11 @@ type RepoBuild struct {
 
 // RepoBuildAllowed reports whether the user agreed to run this repository's
 // own build for lang's indexer (accuracy.indexers.repo_builds). The repository
-// is cfg.RepoRoot, compared after resolving symbolic links.
+// is cfg.RepoRoot, compared after resolving symbolic links. A restriction
+// against repository builds (allow_repo_build: false) beats the agreement.
 func (c Config) RepoBuildAllowed(lang string) bool {
 	root := canonicalDir(c.RepoRoot)
-	if root == "" {
+	if root == "" || c.Restrictions.RepoBuildForbidden() {
 		return false
 	}
 	for _, rb := range c.IndexerRepoBuilds {

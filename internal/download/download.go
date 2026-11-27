@@ -21,11 +21,12 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // OfflineEnv names the variable that forbids every download: set to 1 (or
 // true, yes, on), nothing is fetched and the caller says what to do instead.
-const OfflineEnv = "GRAPHLUME_OFFLINE"
+const OfflineEnv = security.OfflineEnv
 
 // Offline reports whether GRAPHLUME_OFFLINE forbids network access.
 func Offline() bool {
@@ -69,6 +70,10 @@ type Request struct {
 	// Size is the exact pinned size, or 0 when only the digest is pinned (the
 	// body is then capped at MaxBytes).
 	Size int64
+	// Restrictions are the machine's tighten-only limits. Callers check
+	// them first, to say what to do instead; this is the last check before
+	// anything is dialled.
+	Restrictions security.Restrictions
 }
 
 // AllowedURL reports whether u may be fetched: https anywhere, or plain http
@@ -107,6 +112,10 @@ func Verified(ctx context.Context, r Request) error {
 	const op = "download.Verified"
 	if Offline() {
 		return errs.Wrap(errs.KindUnsupported, op, fmt.Errorf("%w: not downloading %s from %s", ErrOffline, r.What, redact(r.URL)))
+	}
+	if by := r.Restrictions.DownloadsForbiddenBy; by != "" {
+		return errs.Wrap(errs.KindUnsupported, op, fmt.Errorf("%w: %s sets %s: false; not downloading %s from %s",
+			security.ErrRestricted, by, security.KeyAllowNetworkDownloads, r.What, redact(r.URL)))
 	}
 	if !AllowedURL(r.URL) {
 		return errs.Wrap(errs.KindInvalid, op, fmt.Errorf("%w: %s", ErrInsecureURL, redact(r.URL)))

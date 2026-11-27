@@ -385,7 +385,7 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 	if dnr, total, derr := s.doNotRead(ctx, runID, c.touched); derr != nil {
 		c.Caveats = append(c.Caveats, "do_not_read is unresolved: "+derr.Error())
 	} else {
-		adv, note := s.hotspotAdvisories(ctx, runID, c.touched)
+		adv, note := s.hotspotAdvisories(ctx, runID, c.touched, 0)
 		if note != "" && len(c.touched) > 0 {
 			c.Caveats = append(c.Caveats, note)
 		}

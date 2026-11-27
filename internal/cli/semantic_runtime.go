@@ -11,6 +11,7 @@ import (
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
 )
@@ -27,8 +28,11 @@ import (
 type semanticRuntime struct {
 	consent  config.SemanticConsent
 	cacheDir string
-	lookup   func(id string) (semantic.Pin, bool)
-	warn     func(msg string)
+	// restrictions can refuse the model the consent names
+	// (allowed_model_sha256), even one already in the cache.
+	restrictions security.Restrictions
+	lookup       func(id string) (semantic.Pin, bool)
+	warn         func(msg string)
 
 	once  sync.Once
 	model *semantic.Model
@@ -61,6 +65,7 @@ func (g *Global) semanticRuntime() *semanticRuntime {
 		g.sem = newSemanticRuntime(g.cfg.Semantic, "", func(msg string) {
 			log.Warn(msg)
 		})
+		g.sem.restrictions = g.cfg.Restrictions
 	})
 	return g.sem
 }
@@ -104,6 +109,10 @@ func (s *semanticRuntime) load() {
 	if !ok {
 		s.diag = fmt.Sprintf("semantic search is off: this build does not know the model %q your user config names; "+
 			"results are lexical only (run `graphlume semantic enable`)", id)
+		return
+	}
+	if err := fetch.Permitted(s.restrictions, pin); err != nil {
+		s.diag = fmt.Sprintf("semantic search is off: %v; results are lexical only", err)
 		return
 	}
 	// One read: the bytes checked against the pin are the bytes decoded, so

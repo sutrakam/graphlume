@@ -213,6 +213,10 @@ type Server struct {
 	// state; see stableCache.
 	stable stableCache
 
+	// hotspots runs and keeps the hotspot rankings the advisories read;
+	// see hotspotCache.
+	hotspots *hotspotCache
+
 	// frontEnds names the in-process sessions opened by NewInvoker, keyed by
 	// *sdk.ServerSession. Membership means two things: the audit log records
 	// the front end's name instead of "mcp", and reply() skips session dedup,
@@ -297,10 +301,11 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		assembler  *devctx.Assembler
 		capDeps    capability.Deps
 		prechecker *verify.PreWriteChecker
+		rankings   *hotspotCache
 	)
 	stdioSession := ""
 	if share != nil {
-		headRepo, assembler, capDeps, prechecker = share.headRepo, share.assembler, share.capDeps, share.prechecker
+		headRepo, assembler, capDeps, prechecker, rankings = share.headRepo, share.assembler, share.capDeps, share.prechecker, share.hotspots
 		stdioSession = share.stdioSession
 	} else {
 		if deps.SessionMode == SessionModeStdio {
@@ -310,6 +315,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		assembler = devctx.NewAssembler()
 		capDeps = capability.NewDeps(deps.Registry, deps.Graph)
 		prechecker = verify.NewPreWriteChecker()
+		rankings = newHotspotCache()
 	}
 
 	cursors, err := newCursorKey()
@@ -328,6 +334,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		runMeta:    make(map[int64]runMeta),
 		headRepo:   headRepo,
 		prechecker: prechecker,
+		hotspots:   rankings,
 		usage:      newUsageBook(),
 		now:        time.Now,
 		cursors:    cursors,

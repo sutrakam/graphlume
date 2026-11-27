@@ -15,6 +15,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // Indexer names a compiler-backed SCIP indexer.
@@ -554,6 +555,11 @@ type Provisioner struct {
 	// `go install` downloads it. Nil discards it.
 	InstalledGo string
 	Log         *slog.Logger
+
+	// Restrictions are the machine's tighten-only limits: under
+	// allow_network_downloads: false nothing is installed, on any channel,
+	// whatever Policy and AssumeYes say.
+	Restrictions security.Restrictions
 }
 
 // Available reports whether the indexer can already be used, without installing
@@ -620,7 +626,8 @@ func (p *Provisioner) dockerAvailable(ctx context.Context, pin Pin) (Installed, 
 // The order is deliberate and each step is a gate:
 //
 //  1. Already available? Use it. Nothing is downloaded and nobody is asked.
-//  2. Policy `never`, or GRAPHLUME_OFFLINE set? Refuse.
+//  2. Policy `never`, GRAPHLUME_OFFLINE set, or a restriction forbidding
+//     downloads? Refuse.
 //  3. Is there a digest to verify against? No digest, no install.
 //  4. Ask, unless the policy is `auto` (which is itself an explicit opt-in
 //     written into the user's own config file) or the caller passed AssumeYes.
@@ -648,6 +655,13 @@ func (p *Provisioner) Ensure(ctx context.Context, pin Pin) (Installed, error) {
 		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
 			fmt.Errorf("%w: %s is not installed and will not be fetched; install it yourself or unset %s",
 				download.ErrOffline, pin.Ref(), download.OfflineEnv)).
+			WithField("indexer", string(pin.Indexer))
+	}
+
+	if by := p.Restrictions.DownloadsForbiddenBy; by != "" {
+		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
+			fmt.Errorf("%w: %s sets %s: false, so %s is not installed and will not be fetched; install it yourself",
+				security.ErrRestricted, by, security.KeyAllowNetworkDownloads, pin.Ref())).
 			WithField("indexer", string(pin.Indexer))
 	}
 
@@ -1020,7 +1034,7 @@ func (p *Provisioner) standaloneInstall(ctx context.Context, pin Pin) (Installed
 
 	tmpFile := filepath.Join(binDir, fmt.Sprintf(".%s.%d.download", pin.Binary, os.Getpid()))
 	defer func() { _ = os.Remove(tmpFile) }()
-	if err := fetchVerified(ctx, pin.ReleaseURL, pin.ReleaseSHA256, tmpFile, 0o700, pin.Binary); err != nil {
+	if err := p.fetchVerified(ctx, pin.ReleaseURL, pin.ReleaseSHA256, tmpFile, 0o700, pin.Binary); err != nil {
 		return Installed{}, err
 	}
 
@@ -1039,8 +1053,8 @@ func (p *Provisioner) standaloneInstall(ctx context.Context, pin Pin) (Installed
 // (resume, size cap, https only, GRAPHLUME_OFFLINE) and keeps it only when
 // its SHA-256 is want. A mismatch is also this package's ErrChecksumMismatch,
 // which the CLI reports differently from an ordinary failure.
-func fetchVerified(ctx context.Context, url, want, dest string, mode os.FileMode, what string) error {
-	err := download.Verified(ctx, download.Request{URL: url, SHA256: want, Dest: dest, Mode: mode, What: what})
+func (p *Provisioner) fetchVerified(ctx context.Context, url, want, dest string, mode os.FileMode, what string) error {
+	err := download.Verified(ctx, download.Request{URL: url, SHA256: want, Dest: dest, Mode: mode, What: what, Restrictions: p.Restrictions})
 	if errors.Is(err, download.ErrChecksumMismatch) {
 		return errs.Wrap(errs.KindCorrupt, "indexer.fetchVerified", fmt.Errorf("%w: %w", ErrChecksumMismatch, err))
 	}
@@ -1080,7 +1094,7 @@ func (p *Provisioner) nugetInstall(ctx context.Context, pin Pin) (Installed, err
 	defer cleanup()
 
 	file := filepath.Join(scratch, strings.ToLower(pin.NuGetPackage)+"."+pin.Version+".nupkg")
-	if err := fetchVerified(ctx, pin.ReleaseURL, pin.ReleaseSHA256, file, 0o600, pin.Ref()); err != nil {
+	if err := p.fetchVerified(ctx, pin.ReleaseURL, pin.ReleaseSHA256, file, 0o600, pin.Ref()); err != nil {
 		return Installed{}, err
 	}
 	if err := os.MkdirAll(toolDir, 0o750); err != nil {

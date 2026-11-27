@@ -115,6 +115,17 @@ and by header for the pack's own files. It is sorted by path, at most 20 with
 the total, laid out stable tiers first, and the same bytes with the same hash on
 every call against the same index. A failed read is a note, never an empty list.
 
+The block also names the pack's files that rank among the repository's top
+change hotspots over the last 200 commits, as `scope`'s does. Reading that
+history can take seconds, so `context` waits at most 25 ms for it. A ranking
+that is not ready by then is left out of that answer with a note saying so,
+and carries on in the background. Calls that arrive meanwhile share it. The
+finished ranking is cached for the repository's HEAD and the index run, so the
+next call carries the advisories at no cost. HEAD is read from `.git/HEAD` and
+the refs, through a linked worktree's git directory, with no git executable
+needed. `git rev-parse` is asked only for a layout the files cannot settle,
+such as reftable. A new commit at HEAD ranks again.
+
 Where the user has enabled semantic search, a symbol whose text is near the task
 by meaning can also seed the walk, but only when one task word in its own text
 or its file corroborates it: similarity is one signal, and two are needed, as

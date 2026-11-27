@@ -159,8 +159,10 @@ func TestEdgeWriterReaderStormLeavesAValidIndex(t *testing.T) {
 	if out, err := runWithin(t, edgeDeadline, root, "index"); err != nil {
 		t.Fatalf("final index: %v\n%s", err, out)
 	}
-	if out, err := runWithin(t, edgeDeadline, root, "doctor", "--verify-index"); err != nil {
-		t.Fatalf("doctor --verify-index after the storm: %v\n%s", err, out)
+	// The fixture's files over the size limit are a warning: degraded, and
+	// no invariant check fails.
+	if out, err := runWithin(t, edgeDeadline, root, "doctor", "--verify-index"); doctorCode(t, err) != doctorDegraded {
+		t.Fatalf("doctor --verify-index after the storm: %v, want exit %d\n%s", err, doctorDegraded, out)
 	}
 	out, err := runWithin(t, edgeDeadline, root, "symbol", "EdgeRound2")
 	if err != nil || !strings.Contains(out, "EdgeRound2") {

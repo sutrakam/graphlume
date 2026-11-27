@@ -31,6 +31,7 @@ import (
 	gfs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
 )
 
@@ -75,6 +76,11 @@ type Options struct {
 	Mirror string
 	// Offline forbids the network, as GRAPHLUME_OFFLINE=1 also does.
 	Offline bool
+	// Restrictions are the machine's tighten-only limits (the OS policy,
+	// the environment, the user and repository config): which assets may
+	// be used, whether anything may be downloaded, and from which hosts.
+	// The zero value restricts nothing.
+	Restrictions security.Restrictions
 	// UserConfig is the user config file consent is read from and written
 	// to; empty means config.UserConfigPath().
 	UserConfig string
@@ -130,6 +136,34 @@ func (o Options) url() string {
 
 func (o Options) offline() bool { return o.Offline || download.Offline() }
 
+// Permitted refuses a pinned asset whose SHA-256 the restrictions'
+// allowed_model_sha256 leaves out. It is checked before an asset is
+// downloaded, installed from --model-dir, taken from the cache or loaded.
+func Permitted(r security.Restrictions, pin semantic.Pin) error {
+	if r.ModelSHA256.Allows(pin.SHA256) {
+		return nil
+	}
+	return fmt.Errorf("%w: semantic model %s (sha256 %s) is not in %s, set by %s",
+		security.ErrRestricted, pin.ModelID, pin.SHA256, security.KeyAllowedModelSHA256, r.ModelSHA256.By)
+}
+
+// downloadPermitted refuses a download the restrictions forbid: any
+// download, or one from a host allowed_model_hosts leaves out. It names the
+// layer, and what to do instead.
+func (o Options) downloadPermitted() error {
+	r := o.Restrictions
+	if r.DownloadsForbidden() {
+		return fmt.Errorf("%w: %s sets %s: false, so the semantic model %s is not downloaded; "+
+			"pass --model-dir DIR with a directory holding %s, or copy it into the model cache",
+			security.ErrRestricted, r.DownloadsForbiddenBy, security.KeyAllowNetworkDownloads, o.Pin.ModelID, o.Pin.AssetName)
+	}
+	if u := o.url(); !r.ModelHostAllowed(u) {
+		return fmt.Errorf("%w: %s is not in %s, set by %s; point %s at an allowed host or pass --model-dir DIR",
+			security.ErrRestricted, download.Redact(u), security.KeyAllowedModelHosts, r.ModelHosts.By, MirrorEnv)
+	}
+	return nil
+}
+
 // Verify checks that the file at path is the pinned asset: size first, then
 // SHA-256.
 func Verify(path string, pin semantic.Pin) error {
@@ -180,6 +214,9 @@ func Ensure(ctx context.Context, o Options) (Result, error) {
 	if err := checkPin(pin); err != nil {
 		return Result{}, err
 	}
+	if err := Permitted(o.Restrictions, pin); err != nil {
+		return Result{}, err
+	}
 	dir, err := o.cacheDir()
 	if err != nil {
 		return Result{}, err
@@ -216,6 +253,9 @@ func Ensure(ctx context.Context, o Options) (Result, error) {
 			"pass --model-dir DIR with a directory holding it, or unset %s",
 			download.ErrOffline, pin.ModelID, dir, pin.AssetName, download.OfflineEnv)
 	}
+	if err := o.downloadPermitted(); err != nil {
+		return Result{}, err
+	}
 
 	unlock, err := lockCache(ctx, dir, pin)
 	if err != nil {
@@ -240,6 +280,7 @@ func Ensure(ctx context.Context, o Options) (Result, error) {
 	defer func() { _ = os.Remove(tmp) }()
 	if err := download.Verified(ctx, download.Request{
 		URL: url, SHA256: pin.SHA256, Size: pin.Size, Dest: tmp, Mode: 0o600, What: pin.AssetName,
+		Restrictions: o.Restrictions,
 	}); err != nil {
 		return Result{}, err
 	}

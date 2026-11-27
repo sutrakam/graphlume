@@ -54,6 +54,8 @@ type Outcome struct {
 // Enable is the consent flow behind `init` and `semantic enable`:
 //
 //   - --no-semantic: nothing.
+//   - an asset or a download a restriction forbids: an error, before anyone
+//     is asked; no consent (--yes, --semantic) overrides it.
 //   - consent already covers the pinned asset and the asset is in the cache
 //     (or --model-dir holds it): use it. Nothing is fetched and nobody is
 //     asked.
@@ -74,6 +76,9 @@ func Enable(ctx context.Context, ask Ask, o Options) (Outcome, error) {
 	if ask.Decline {
 		return Outcome{Skipped: "semantic search skipped (--no-semantic)"}, nil
 	}
+	if err := Permitted(o.Restrictions, pin); err != nil {
+		return Outcome{}, err
+	}
 	userConfig, err := o.userConfig()
 	if err != nil {
 		return Outcome{}, err
@@ -84,6 +89,13 @@ func Enable(ctx context.Context, ask Ask, o Options) (Outcome, error) {
 	}
 	covered := current.Covers(pin.ModelID, pin.SHA256)
 	if !covered || !o.available() {
+		// A restriction is final: nobody is asked to approve a download
+		// that cannot happen, and --yes or --semantic does not lift it.
+		if !o.available() && !o.offline() {
+			if err := o.downloadPermitted(); err != nil {
+				return Outcome{}, err
+			}
+		}
 		switch {
 		case ask.Explicit || ask.AssumeYes:
 		case ask.Interactive && ask.Prompt != nil:

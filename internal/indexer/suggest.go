@@ -72,7 +72,8 @@ func Suggest(ctx context.Context, r Runner, cfg config.Config, langs []LanguageF
 	}
 	allowed := languageFilter(cfg.IndexerLanguages)
 	containers := containerLanguages(cfg.IndexerContainers)
-	prov := &Provisioner{Runner: r, Policy: cfg.ProvisionPolicy, RunnerKind: runnerFor(cfg.IndexerRunner, nil, ""), Containers: containers}
+	prov := &Provisioner{Runner: r, Policy: cfg.ProvisionPolicy, RunnerKind: runnerFor(cfg.IndexerRunner, nil, ""), Containers: containers,
+		Restrictions: cfg.Restrictions}
 
 	var out []Suggestion
 	for il, n := range files {

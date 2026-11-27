@@ -137,6 +137,9 @@ func runGuidedSetup(ctx context.Context, g *Global, in io.Reader, out io.Writer,
 	run := newSetupRunner()
 	home, _ := os.UserHomeDir()
 	items := indexer.SetupItems(plan, indexer.SetupEnv{GOOS: setupGOOS, LookPath: run.LookPath, Home: home})
+	if by := plan.DownloadsForbiddenBy(); by != "" {
+		_, _ = fmt.Fprintf(out, "Downloads are forbidden (%s), so nothing that downloads an indexer, a toolchain or dependencies is offered.\n", by)
+	}
 	if len(items) == 0 {
 		return false
 	}
@@ -161,7 +164,12 @@ func (s *guidedSetup) walk(items []indexer.SetupItem) {
 		s.printf("For each language below, GraphLume says what is missing and asks before it installs or runs anything.\n")
 	} else {
 		s.printf("No terminal to ask, so this is the plan only.")
+		noDownloads := indexer.DownloadsForbiddenBy(s.cfg.Restrictions) != ""
 		switch {
+		case noDownloads && s.allowBuild:
+			s.printf(" Nothing is downloaded; --allow-repo-build runs the C/C++ build steps.\n")
+		case noDownloads:
+			s.printf(" Nothing is downloaded or installed.\n")
 		case s.yes && s.allowBuild:
 			s.printf(" --yes installs the pinned indexers; --allow-repo-build runs the C/C++ build steps.\n")
 		case s.yes:
@@ -334,6 +342,10 @@ func (s *guidedSetup) offer(it indexer.SetupItem) {
 		// Nothing GraphLume can run: the description is the advice.
 		return
 	}
+	if why := s.refusal(it); why != "" {
+		s.printf("    Not run: %s.\n", why)
+		return
+	}
 	if (it.Kind == indexer.SetupToolchain || it.Kind == indexer.SetupUserIndexer) && len(it.Commands) == 0 {
 		s.printf("    GraphLume cannot install this here. To install it yourself: %s\n", it.Manual)
 		return
@@ -350,6 +362,22 @@ func (s *guidedSetup) offer(it indexer.SetupItem) {
 		return
 	}
 	s.installed++
+}
+
+// refusal says why the restrictions forbid carrying out an offer (brew,
+// rustup, go mod download, an indexer install or a repository build), or is
+// empty when they do not. It is checked here, before the person is asked or
+// anything runs, rather than left to the offer list alone.
+func (s *guidedSetup) refusal(it indexer.SetupItem) string {
+	if it.Downloads() {
+		if by := indexer.DownloadsForbiddenBy(s.cfg.Restrictions); by != "" {
+			return "downloads are forbidden (" + by + ")"
+		}
+	}
+	if it.RunsRepoBuild() && s.cfg.Restrictions.RepoBuildForbidden() {
+		return "repository builds are forbidden (" + s.cfg.Restrictions.RepoBuildForbiddenBy + ")"
+	}
+	return ""
 }
 
 func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
@@ -610,7 +638,10 @@ func setupHints(ctx context.Context, g *Global, out io.Writer) {
 // heartbeatEvery while it runs: a download can take a minute, and silence
 // that long reads as a hang.
 func (s *guidedSetup) provision(it indexer.SetupItem) error {
-	plan := indexer.Plan{ProvisionPolicy: s.cfg.ProvisionPolicy, Runner: s.cfg.IndexerRunner, Timeout: s.cfg.IndexerTimeout}
+	plan := indexer.Plan{
+		ProvisionPolicy: s.cfg.ProvisionPolicy, Runner: s.cfg.IndexerRunner, Timeout: s.cfg.IndexerTimeout,
+		Restrictions: s.cfg.Restrictions,
+	}
 	for _, l := range s.cfg.IndexerContainers {
 		if plan.Containers == nil {
 			plan.Containers = map[indexer.Language]bool{}

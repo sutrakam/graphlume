@@ -14,6 +14,7 @@ import (
 	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // Options are the caller's decisions. Everything here comes from the CLI
@@ -145,6 +146,11 @@ type Plan struct {
 	// policy the plan was computed under. A zero value means `never`; see
 	// policyOrDefault.
 	ProvisionPolicy config.ProvisionPolicy
+
+	// Restrictions are carried from the configuration for the same reason:
+	// what the OS policy, the environment, the user config and the
+	// repository config forbid (downloads, repository builds).
+	Restrictions security.Restrictions
 
 	Runner string
 	// Containers names languages indexed in a container whatever Runner says
@@ -326,13 +332,14 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		RepoRoot:            abs,
 		Accuracy:            cfg.Accuracy,
 		ProvisionPolicy:     cfg.ProvisionPolicy,
+		Restrictions:        cfg.Restrictions,
 		Runner:              cfg.IndexerRunner,
 		Containers:          containerLanguages(cfg.IndexerContainers),
 		Timeout:             cfg.IndexerTimeout,
 		MountLocalArtifacts: cfg.IndexerMountLocalArtifacts,
 		NodeHeapMB:          cfg.IndexerNodeHeapMB,
 		MaxParallel:         cfg.IndexerMaxParallel,
-		AllowRepoBuild:      opts.AllowRepoBuild,
+		AllowRepoBuild:      cfg.Restrictions.PermitRepoBuild(opts.AllowRepoBuild),
 	}
 	if plan.Runner == "" {
 		plan.Runner = RunnerNative
@@ -369,14 +376,15 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 	plan.Toolchain = Probe(ctx, opts.Runner, opts.Audit, toolsFor(projects, plan.RunnerFor)...)
 
 	prov := &Provisioner{
-		Runner:     opts.Runner,
-		Policy:     cfg.ProvisionPolicy,
-		Prompt:     opts.Prompt,
-		Audit:      opts.Audit,
-		Timeout:    plan.Timeout,
-		AssumeYes:  opts.AssumeYes,
-		RunnerKind: plan.Runner,
-		Containers: plan.Containers,
+		Runner:       opts.Runner,
+		Policy:       cfg.ProvisionPolicy,
+		Prompt:       opts.Prompt,
+		Audit:        opts.Audit,
+		Timeout:      plan.Timeout,
+		AssumeYes:    opts.AssumeYes,
+		RunnerKind:   plan.Runner,
+		Containers:   plan.Containers,
+		Restrictions: cfg.Restrictions,
 	}
 
 	allowed := languageFilter(cfg.IndexerLanguages)
@@ -554,6 +562,11 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		step.Reason = fmt.Sprintf("%s is not installed and accuracy.indexers.provision is never", pin.Ref())
 		return step
 	}
+	if by := cfg.Restrictions.DownloadsForbiddenBy; by != "" {
+		step.Blocked = true
+		step.Reason = fmt.Sprintf("%s is not installed and %s forbids network downloads; install it yourself", pin.Ref(), by)
+		return step
+	}
 	if err := pin.verifiable(); err != nil {
 		// No recorded digest means provisioning would refuse anyway; saying so
 		// in the plan is better than promising an install that cannot happen.
@@ -698,21 +711,22 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 	}
 
 	prov := &Provisioner{
-		Runner:     opts.Runner,
-		Policy:     policyOrDefault(plan),
-		Prompt:     opts.Prompt,
-		Audit:      opts.Audit,
-		Timeout:    plan.Timeout,
-		AssumeYes:  opts.AssumeYes,
-		RunnerKind: plan.Runner,
-		Containers: plan.Containers,
+		Runner:       opts.Runner,
+		Policy:       policyOrDefault(plan),
+		Prompt:       opts.Prompt,
+		Audit:        opts.Audit,
+		Timeout:      plan.Timeout,
+		AssumeYes:    opts.AssumeYes,
+		RunnerKind:   plan.Runner,
+		Containers:   plan.Containers,
+		Restrictions: plan.Restrictions,
 	}
 	if v, ok := installedGo(plan.Toolchain); ok {
 		prov.InstalledGo = v.String()
 	}
 	prov.Log = log
 	exec := &Executor{
-		AllowRepoBuild:      plan.AllowRepoBuild || opts.AllowRepoBuild,
+		AllowRepoBuild:      plan.Restrictions.PermitRepoBuild(plan.AllowRepoBuild || opts.AllowRepoBuild),
 		Runner:              opts.Runner,
 		Audit:               opts.Audit,
 		Timeout:             plan.Timeout,

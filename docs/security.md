@@ -457,7 +457,7 @@ on, and what it fetches is pinned.
 | What is verified? | The size and SHA-256 compiled into the binary. A download that differs by one byte is refused, its temporary file removed and no consent recorded. A cached or `--model-dir` file is verified again before it is used, and a model that no longer matches is not loaded: results fall back to lexical search with one message. |
 | What does a changed pin do? | Consent names the exact SHA-256. A GraphLume release that pins a different file is not covered by your earlier yes: at a terminal you are asked again, and without one `semantic enable` stops unless you pass `--yes`. Until then search stays lexical. |
 | Which address is contacted? | The release URL compiled into the binary, over HTTPS; or, if you set it, `GRAPHLUME_MODEL_MIRROR`. Plain HTTP is accepted only for a loopback address, and a redirect must stay on HTTPS. Nothing about you or the repository is sent: it is a plain `GET` of a file name. |
-| Can I forbid it? | `GRAPHLUME_OFFLINE=1` makes every download fail clearly (the model cache and `--model-dir` still work), including indexer provisioning. |
+| Can I forbid it? | `GRAPHLUME_OFFLINE=1` makes every download fail clearly (the model cache and `--model-dir` still work), including indexer provisioning and every download `init`'s setup guide would otherwise offer. An administrator can forbid it for every user of a machine, or allow only named model digests and hosts, with the [OS policy lock](#the-os-policy-lock); `--yes` and `semantic enable` do not override it. |
 | Air-gapped machines | Copy the file to a directory and run `graphlume semantic enable --model-dir DIR`: it is verified against the same SHA-256 and installed into `~/.graphlume/models` without the network. |
 | Where does the model run? | In-process, in pure Go (no CGO, no ONNX runtime, no subprocess). Queries and symbol text are embedded on this machine and never leave it. |
 | What is stored? | Per embedded symbol, in `.graphlume/index.db`: a vector (256 int8 values and 32 bytes of sign bits), the scale and a hash of the embedded text. The text of a symbol is its split name, container, signature and first doc line, which the index already holds. `graphlume semantic disable` deletes the vectors. |
@@ -472,6 +472,62 @@ they widen nothing an index reader could not already see. The model's upstream
 weights are trusted to the extent the pinned commit is; the checksum proves the
 file is the one GraphLume's maintainers converted, not that the upstream model
 is free of bias.
+
+## The OS policy lock
+
+An administrator can lock down what GraphLume may fetch and run on a machine,
+for every user, with a policy file:
+
+| System | Path | Accepted only when |
+|---|---|---|
+| Linux, macOS | `/etc/graphlume/policy.json` | owned by root, and neither it nor its directory is group- or world-writable |
+| Windows | `%ProgramData%\GraphLume\policy.json` | owned by Administrators, SYSTEM or TrustedInstaller, and no allow entry that applies to the file lets anyone else write it |
+
+```json
+{
+  "allow_network_downloads": false,
+  "allowed_model_sha256": ["<sha256 of the semantic model asset>"],
+  "allowed_model_hosts": ["mirror.corp.example"],
+  "enforce_audit_redaction": true,
+  "allow_repo_build": false
+}
+```
+
+Every key is optional. A file that fails the ownership check, does not parse,
+names a key this build does not know, or holds a malformed digest or host is
+**refused as a whole**, never half-applied: every command prints a warning and
+`graphlume doctor` fails (exit 2) with what to fix.
+
+| Key | Effect |
+|---|---|
+| `allow_network_downloads: false` | nothing is downloaded: no indexer is provisioned (on any channel: release, `go install`, npm, NuGet, container image), `init`'s setup guide says so before it offers anything and then asks about and runs nothing that downloads (no `brew`, `rustup`, `go mod download` or indexer install, whatever the answer), and the semantic model comes only from the cache or `--model-dir`. `--yes`, `--semantic` and `semantic enable` do not override it |
+| `allowed_model_sha256` | the semantic model assets that may be downloaded, installed from `--model-dir`, or loaded from the cache |
+| `allowed_model_hosts` | the hosts a model may be downloaded from: the release host and `GRAPHLUME_MODEL_MIRROR` alike, as `host` or `host:port`. It is checked on the URL the request is sent to; a redirect must still stay on HTTPS |
+| `enforce_audit_redaction: true` | this build never writes a call's arguments to the audit log; under this key `doctor` also fails while the project's audit log holds arguments recorded before 1.0.1, naming `graphlume stats --purge-args` |
+| `allow_repo_build: false` | no repository's own build runs: `--allow-repo-build` is ignored with a warning, a build agreed to in the user config is not run, and `init` does not offer one |
+
+**Restrictions only tighten.** The same keys may also be written in the
+environment (`GRAPHLUME_OFFLINE=1` is `allow_network_downloads: false`), in
+the user config and in `.graphlume.yml`, each under `restrictions:`. They are
+applied strongest first, policy > environment > user config > `.graphlume.yml`,
+and a weaker layer may add a restriction but never remove one: a value that
+would relax what a stronger layer set (`GRAPHLUME_OFFLINE=0`,
+`allow_network_downloads: true`, a host or digest outside the list above it) is
+ignored, printed as a warning, and listed by `doctor` under
+`rejected overrides`. So a cloned repository can make GraphLume more careful,
+never less, and cannot name a URL or a host to fetch from: there is no key for
+one, and a host it lists can only narrow the allow-list.
+
+Restrictions are a separate path from settings. Settings such as prompt
+grounding still resolve environment > flag > user config > default, in either
+direction; a restriction is enforced where the download or build would happen.
+
+Tests: `TestOSPolicyMonotonicPrecedence`, `TestLowerLayersOnlyTighten`,
+`TestPolicyLockBeatsEnvFlagAndRepo`, `TestPolicyFileWithLooseOwnershipRefused`,
+`TestUntrustedRepoCannotSetModelURLOrHost`,
+`TestPolicyForbidsSemanticDownloadEvenWithYes`,
+`TestPolicyForbidsIndexerProvisioning`, `TestIndexerSetupGuideHonoursOfflineAndPolicy`,
+`TestDoctorExitCodes`, `TestDoctorModelIntegrityOffline`.
 
 ## What is NOT protected
 
