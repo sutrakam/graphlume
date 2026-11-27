@@ -220,3 +220,19 @@ func TestNoMCPPathCanEnableSemantic(t *testing.T) {
 		}
 	}
 }
+
+// TestStackTraceParserReadsTextOnly keeps the stack-trace parser a parser: it
+// turns pasted text into frames and knows nothing of the index, the disk or
+// the network. Which frames belong to the repository is the resolver's
+// question (internal/capability/tracelookup), and keeping the two apart is
+// what lets the parsers be fuzzed on bytes alone.
+func TestStackTraceParserReadsTextOnly(t *testing.T) {
+	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/internal/stacktrace") {
+		switch {
+		case strings.HasPrefix(imp, "github.com/satyendrakumarsingh/graphlume/"):
+			t.Errorf("layering rule: internal/stacktrace imports %q — the parser must not depend on the index or any other layer", imp)
+		case imp == "os" || imp == "net" || strings.HasPrefix(imp, "net/") || strings.HasPrefix(imp, "database/"):
+			t.Errorf("layering rule: internal/stacktrace imports %q — the parser reads the text it is given and nothing else", imp)
+		}
+	}
+}
