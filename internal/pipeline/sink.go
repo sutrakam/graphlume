@@ -161,6 +161,10 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 		return err
 	}
 
+	if err := s.writer.AddGeneratedFrom(ctx, fileID, generatedRows(facts.Analysis.Generated)); err != nil {
+		return fmt.Errorf("add generated header of %s: %w", f.Path, err)
+	}
+
 	if err := s.writeCalls(ctx, f.Path, fileID, facts.Calls, fqnToID); err != nil {
 		return err
 	}

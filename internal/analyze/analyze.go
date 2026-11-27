@@ -36,6 +36,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/doclink"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/events"
+	"github.com/satyendrakumarsingh/graphlume/internal/analyze/generated"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -63,6 +64,10 @@ type Result struct {
 
 	// DocMentions are backticked symbol identifiers extracted from README/docs/ADR files.
 	DocMentions []doclink.DocMention
+
+	// Generated is the file's generated-code header: the marker, the tool
+	// and the sources it names. The zero value for a hand-written file.
+	Generated generated.Header
 }
 
 // ConfigRead is one place in code that reads a configuration key.
@@ -165,6 +170,7 @@ func EndpointSignature(fqn, path string) (string, bool) {
 // attribution. They are not modified.
 func File(path string, src []byte, symbols []model.Symbol) Result {
 	var res Result
+	res.Generated = generated.Parse(src)
 
 	if doclink.IsDocFile(path) {
 		res.DocMentions = doclink.ExtractMentions(path, src)
