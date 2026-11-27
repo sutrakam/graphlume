@@ -229,6 +229,11 @@ type RepoConfig struct {
 	// that belongs to the repository must travel with it.
 	Policy policy.Policy `yaml:"policy"`
 
+	// Workspaces name sparse workspaces of a monorepo, for `--workspace`.
+	// SAFE IN UNTRUSTED CONFIG: they can only narrow the index; see
+	// WorkspaceDef.
+	Workspaces []WorkspaceDef `yaml:"workspaces"`
+
 	// Estate names the estate file (graphlume.system.yml format) the MCP
 	// server's estate tool reads, relative to the repository root.
 	//
@@ -356,6 +361,11 @@ type UserConfig struct {
 	// Semantic is the consent to download and use the semantic search
 	// model. USER CONFIG ONLY; see SemanticConsent.
 	Semantic SemanticConsent `yaml:"semantic,omitempty"`
+
+	// Workspaces name sparse workspaces, for `--workspace`. One with a repo
+	// applies to that repository only. They win over a repository's
+	// definition of the same name.
+	Workspaces []UserWorkspaceDef `yaml:"workspaces,omitempty"`
 }
 
 // PromptGroundingMode selects when automatic prompt grounding applies.
@@ -561,6 +571,11 @@ type Config struct {
 	// repository config can change it.
 	Semantic SemanticConsent
 
+	// Workspaces are the sparse workspaces `--workspace` can name: the user
+	// config's for this repository, then .graphlume.yml's whose names the
+	// user did not take. Each can only narrow the index.
+	Workspaces []WorkspaceDef
+
 	// Warnings are settings that were read and deliberately ignored, one
 	// line each, for the CLI to print. Never an error: ignoring them is the
 	// safe behaviour.
@@ -652,6 +667,7 @@ const RepoConfigName = ".graphlume.yml"
 func Load(repoRoot string) (Config, error) {
 	cfg := Defaults()
 	cfg.RepoRoot = repoRoot
+	var userWS []WorkspaceDef
 
 	userPath, err := UserConfigPath()
 	if err == nil {
@@ -662,6 +678,10 @@ func Load(repoRoot string) (Config, error) {
 		if found {
 			cfg.UserConfigPresent = true
 			applyUser(&cfg, uc)
+			userWS = userWorkspaces(uc.Workspaces, userPath, repoRoot)
+			if err := validateWorkspaces(userWS); err != nil {
+				return cfg, fmt.Errorf("user config %s: %w", userPath, err)
+			}
 			if e := strings.TrimSpace(uc.Estate); e != "" {
 				if !filepath.IsAbs(e) {
 					e = filepath.Join(filepath.Dir(userPath), e)
@@ -689,7 +709,11 @@ func Load(repoRoot string) (Config, error) {
 	if found {
 		cfg.RepoConfigFile = repoConfigFile
 		applyRepo(&cfg, rc)
+		if err := validateWorkspaces(rc.Workspaces); err != nil {
+			return cfg, fmt.Errorf("repo config: %w", err)
+		}
 	}
+	cfg.Workspaces = mergeWorkspaces(userWS, rc.Workspaces)
 
 	if err := cfg.Validate(); err != nil {
 		return cfg, err

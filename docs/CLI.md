@@ -204,6 +204,7 @@ indexes and resolves the project so it is queryable at once.
 | `--client <names>` | only these clients, comma-separated (e.g. `Cursor,Claude Code`) |
 | `--profile <p>` | MCP profile: `minimal`, `standard` (default), `compact`, `frontdoor`, `full` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
+| `--workspace <name\|dir>` | with `--index` or `--all`, index one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
 | `--hooks` | also add a Claude Code SessionStart hook to `.claude/settings.json` |
 | `--no-index` | skip the first index and resolve |
 | `--no-rules` | do not write the guidance files |
@@ -273,6 +274,7 @@ that found nothing to change.
 | `--workers N` | parse concurrency. The default is half the CPUs, from 4 to 8 (every CPU on a machine with fewer than 4), and fewer when the soft memory limit cannot hold that many: `(limit − 256 MiB) / 64 MiB`. Peak memory scales with this, not with repository size |
 | `--memory-limit SIZE` | soft heap limit for this run, such as `1GiB`, or `off` (default 768 MiB for a run that finds up to 64 MiB of source: 18% less peak memory for no measured time on 561 C files; a larger run keeps none, since the limit cost 11% there). `GOMEMLIMIT` takes precedence; `GRAPHLUME_MEMORY_LIMIT` also sets it |
 | `--digest` | print the registry digest — the determinism gate |
+| `--workspace <name\|dir>` | index one workspace of a monorepo; see [Sparse workspaces](#sparse-workspaces) |
 
 `--workers` and `--accuracy` take effect only on the `--full` path, but are
 validated on every path, so a typo fails immediately rather than being silently
@@ -288,6 +290,34 @@ $ echo $?
 A full rebuild publishes atomically: the new revision becomes visible only once
 the whole run is written, so an interrupted rebuild leaves the previous revision
 in place.
+
+#### Sparse workspaces
+
+In a monorepo, `--workspace` indexes the part you work in and the members it
+depends on, and leaves every sibling member out:
+
+```
+$ graphlume index --workspace services/orders
+graphlume: workspace services/orders: 2 of 4 members in scope from services/orders; 2 sibling member(s) excluded
+```
+
+The members and their dependencies come from the workspace manifests, read as
+text and never run: `go.work` and each module's `go.mod` (`require`, and
+`replace` with a local path), `pnpm-workspace.yaml` and each `package.json`
+(every dependency block), a Maven reactor's `pom.xml` `<modules>` and
+`<dependencies>`, and Bazel `BUILD`/`BUILD.bazel` labels (`//libs/money:money`)
+when the root has `WORKSPACE`, `WORKSPACE.bazel` or `MODULE.bazel`. Each member
+out of scope becomes an `index.exclude` entry (`services/billing/**`), so the
+scope can only narrow the index: files that belong to no member, such as the
+root's tooling, stay in, and a member that contains or sits inside something in
+scope is never excluded.
+
+`<name>` is a workspace from `workspaces:` in your user config or in
+`.graphlume.yml` (see the [configuration reference](user-manual.md#configuration-reference));
+anything else is taken as a directory of the repository. A repository with no
+workspace manifests is refused rather than indexed whole. `watch`, `serve` and
+`init` take the same flag; the scope applies to the command it is given to, so
+pass it to each. `index` without it indexes the whole repository again.
 
 ```
 $ graphlume index --full --digest
@@ -673,6 +703,7 @@ external calls. `--json` carries `by_confidence` (references bound by this pass)
 | Flag | Effect |
 |---|---|
 | `--debounce <duration>` | quiet period before reacting to a burst of edits (default 300ms) |
+| `--workspace <name\|dir>` | keep only one monorepo workspace current; see [Sparse workspaces](#sparse-workspaces) |
 
 Editors emit bursts of events for one save, so changes are debounced and
 coalesced. Each file updates in its own transaction, so an agent querying
@@ -3636,6 +3667,7 @@ log; that is why the stdio case differs.
 |---|---|
 | `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~810 tokens), `minimal` (8 tools, ~2.4k tokens, the default), `standard` (19 tools, ~6.1k tokens), `full` (49 tools, ~14.6k tokens) |
 | `--list-tools` | print the exposed tools and exit |
+| `--workspace <name\|dir>` | narrow the index the server keeps current to one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
 | `--http host:port` | serve MCP over Streamable HTTP at `/mcp` instead of stdio, for clients that only accept a remote server |
 | `--allow-remote` | with `--http`, allow a non-loopback listen address |
 | `--allowed-host name` | with `--http`, also accept this `Host`/`Origin` hostname, such as a tunnel's (repeatable) |

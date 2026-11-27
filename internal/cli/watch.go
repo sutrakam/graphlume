@@ -48,6 +48,7 @@ entirely before or entirely after a change.`,
 
 	cmd.Flags().DurationVar(&debounce, "debounce", 300*time.Millisecond,
 		"quiet period before reacting to a burst of edits")
+	addWorkspaceFlag(cmd, g)
 	return cmd
 }
 

@@ -1814,7 +1814,15 @@ context:                        # bounds every pack `query` and `compile` assemb
 
 mcp:
   profile: minimal              # minimal | standard | full
+
+workspaces:                     # sparse workspaces for --workspace <name>
+  - name: orders                # string, unique
+    roots: [services/orders]    # []string. Repository-relative; may not leave the repository
 ```
+
+`workspaces` can only narrow what is indexed: `--workspace orders` adds the
+sibling members the manifests declare to `index.exclude`. A workspace of the
+same name in your user config wins over this one.
 
 There is no `security` key, and writing one is a parse error: redaction is
 unconditional and cannot be switched. See
@@ -1989,6 +1997,10 @@ accuracy:
     max_parallel: 1             # int. Compiler indexers run at once (opt-in above 1)
     node_heap_mb: 0             # int. Node heap for scip-typescript / scip-python (0 = tool default)
     declined: []                # []string. Setup offers you said no to in `graphlume init`
+workspaces:                     # sparse workspaces for --workspace <name>
+  - name: orders
+    roots: [services/orders, libs/money]
+    repo: /Users/me/src/shop    # optional: only this repository (absolute, or relative to this file)
 ```
 
 | Key | Default | Meaning |
