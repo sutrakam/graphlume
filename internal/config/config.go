@@ -359,7 +359,41 @@ type UserConfig struct {
 
 	// Serve configures `graphlume serve`.
 	Serve ServeUserConfig `yaml:"serve,omitempty"`
+
+	// Audit bounds the audit log that --audit-log writes.
+	Audit AuditUserConfig `yaml:"audit,omitempty"`
 }
+
+// AuditUserConfig is the user-scoped audit: block.
+//
+// USER CONFIG ONLY. The log is the record of what an agent read from a
+// repository, so the repository has no say in how much of it is kept:
+// .graphlume.yml has no such key, and KnownFields refuses one.
+type AuditUserConfig struct {
+	// MaxMB rotates the log before a line that would take it past this many
+	// MiB. Unset means DefaultAuditMaxMB.
+	MaxMB int `yaml:"max_mb,omitempty"`
+	// MaxBackups is how many rotated files are kept, the oldest removed
+	// first. Unset or 0 keeps them all.
+	MaxBackups int `yaml:"max_backups,omitempty"`
+	// RetentionDays removes rotated files rotated longer ago than this.
+	// Unset or 0 keeps them however old.
+	RetentionDays int `yaml:"retention_days,omitempty"`
+}
+
+// DefaultAuditMaxMB is the audit log's rotation size when the user sets none.
+// Rotation alone removes nothing: max_backups and retention_days are off
+// until the user sets them.
+const DefaultAuditMaxMB = 100
+
+// Bounds of the audit: block. A value outside them is a typo, refused when the
+// file is read rather than turned into a log that rotates every line or keeps
+// files for millennia.
+const (
+	MaxAuditMaxMB         = 10240
+	MaxAuditMaxBackups    = 10000
+	MaxAuditRetentionDays = 36500
+)
 
 // ServeUserConfig is the user-scoped serve: block.
 //
@@ -569,6 +603,12 @@ type Config struct {
 	// ServeStateless is serve.stateless from user config: `serve --http`
 	// without sessions unless --stateless says otherwise. User config only.
 	ServeStateless bool
+
+	// AuditMaxMB, AuditMaxBackups and AuditRetentionDays are the audit:
+	// block of user config. User config only.
+	AuditMaxMB         int
+	AuditMaxBackups    int
+	AuditRetentionDays int
 	// RepoEstate is estate: from .graphlume.yml, relative to RepoRoot and
 	// lexically inside it. Untrusted: resolve it with symlinks before use.
 	RepoEstate string
@@ -641,7 +681,8 @@ func Defaults() Config {
 			IncludeDiff: true,
 		},
 		// Semantic search is off until the user consents to its model.
-		Semantic: SemanticConsent{MaxSymbols: DefaultSemanticMaxSymbols},
+		Semantic:   SemanticConsent{MaxSymbols: DefaultSemanticMaxSymbols},
+		AuditMaxMB: DefaultAuditMaxMB,
 	}
 }
 
@@ -895,6 +936,13 @@ func applyUser(cfg *Config, uc UserConfig) {
 		cfg.AllowEdits = true
 	}
 	cfg.ServeStateless = uc.Serve.Stateless
+	// Applied when set at all, so a negative value reaches Validate and is
+	// refused instead of being quietly replaced by the default.
+	if uc.Audit.MaxMB != 0 {
+		cfg.AuditMaxMB = uc.Audit.MaxMB
+	}
+	cfg.AuditMaxBackups = uc.Audit.MaxBackups
+	cfg.AuditRetentionDays = uc.Audit.RetentionDays
 	if uc.Accuracy.Mode != "" {
 		cfg.Accuracy = uc.Accuracy.Mode
 	}
@@ -1083,6 +1131,15 @@ func (c Config) Validate() error {
 	}
 	if t := c.PromptGrounding.TimeoutMS; t != 0 && (t < MinPromptTimeoutMS || t > MaxPromptTimeoutMS) {
 		return fmt.Errorf("prompt_grounding.timeout_ms %d: want %d..%d", t, MinPromptTimeoutMS, MaxPromptTimeoutMS)
+	}
+	if c.AuditMaxMB < 0 || c.AuditMaxMB > MaxAuditMaxMB {
+		return fmt.Errorf("audit.max_mb %d: want 1..%d", c.AuditMaxMB, MaxAuditMaxMB)
+	}
+	if c.AuditMaxBackups < 0 || c.AuditMaxBackups > MaxAuditMaxBackups {
+		return fmt.Errorf("audit.max_backups %d: want 0..%d (0 keeps every rotated file)", c.AuditMaxBackups, MaxAuditMaxBackups)
+	}
+	if c.AuditRetentionDays < 0 || c.AuditRetentionDays > MaxAuditRetentionDays {
+		return fmt.Errorf("audit.retention_days %d: want 0..%d (0 keeps rotated files however old)", c.AuditRetentionDays, MaxAuditRetentionDays)
 	}
 	// Zero is "not set" for a Config built by hand (tests, embedders); Load
 	// always fills the default in.
