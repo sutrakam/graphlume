@@ -246,8 +246,28 @@ func (p *pendingServer) liveInvoker() (*devmcp.Invoker, error) {
 	return inv, nil
 }
 
+// Which project a server answers for.
+//
+// A server started without --project used to learn its workspace by asking
+// the client for its roots. Roots are deprecated from MCP 2026-07-28
+// (SEP-2577), a client on that version may not be sent a request at all, and a
+// stateless server has no session to send one on. So the project comes from
+// the first of these that names one:
+//
+//  1. --project, given by hand or pasted from `graphlume agent`.
+//  2. The client's roots, for a client before 2026-07-28 that declares them.
+//  3. The working directory, or the nearest folder above it with an index.
+//     The entries `graphlume install` writes rely on this one: they name no
+//     project on purpose (userLevelSpec), so one entry serves every project
+//     the agent is started in.
+//
+// When none is a project folder (the working directory is the home folder or
+// the filesystem root, as a desktop client's often is), every answer says so
+// and names the fixes (startedOutside). It never guesses a folder.
+
 // resolveRootFromSession queries MCP client roots when the server was started
-// without --project (e.g. desktop clients spawning from "/").
+// without --project (e.g. desktop clients spawning from "/"). The SDK refuses
+// the request for a client on 2026-07-28, which leaves the working directory.
 func (p *pendingServer) resolveRootFromSession(ctx context.Context, call *sdk.CallToolRequest) {
 	if call == nil || call.Session == nil || p.g.Project != "" {
 		return
@@ -397,9 +417,18 @@ const startedOutsideSummary = "GraphLume was started outside any project, so no 
 // Telling an agent to build an index there sent it to index a whole home
 // directory, or to rebuild a project's index from the wrong place.
 func (p *pendingServer) startedOutside(root string) *sdk.CallToolResult {
+	p.mu.Lock()
+	flagged := p.g.Project != ""
+	p.mu.Unlock()
+	how := "No --project was given and the client named no workspace (clients on MCP 2026-07-28 cannot), " +
+		"so the working directory was the only place left to look."
+	if flagged {
+		how = "--project names this folder, which is not a project folder."
+	}
 	notes := []string{
 		"Started in: " + root + " (not a project folder)",
-		"Start the agent in the project's folder, or give GraphLume's server entry --project <the project's path>.",
+		how,
+		"Start the agent in the project's folder (the entries 'graphlume install' writes rely on that), or give GraphLume's server entry --project <the project's path>.",
 		"Do not build an index here. If the project already has one (graphlume status in its folder says so), nothing needs rebuilding.",
 	}
 	text := startedOutsideSummary + "\n\n" + strings.Join(notes, "\n") + "\n"

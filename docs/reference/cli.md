@@ -3587,6 +3587,15 @@ project. A client-launched server that exited was shown by the client as a
 server that failed to start, with the message that says what to do left in a
 log; that is why the stdio case differs.
 
+**Which project.** The first of these that names one: `--project`; the
+client's workspace roots, for a client before MCP 2026-07-28 that declares
+them (roots are deprecated from that version, and the server cannot ask for
+them); the working directory, or the nearest folder above it with an index. The
+entries `graphlume install` writes name no project, so the folder the agent
+starts in decides. When the result is the home folder or the filesystem root,
+every answer says the server started outside any project, which of these it
+tried, and how to fix it; it never picks a folder for you.
+
 | Flag | Effect |
 |---|---|
 | `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~840 tokens), `minimal` (8 tools, ~2.6k tokens, the default), `standard` (19 tools, ~6.3k tokens), `full` (48 tools, ~14.4k tokens) |
