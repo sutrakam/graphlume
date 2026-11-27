@@ -2020,6 +2020,40 @@ is `UNKNOWN` with the counts and no score, in place of `LOW`. `MODERATE` and
 
 MCP equivalent: `plan`.
 
+### `partition <symbol>...`
+
+**Answers:** which of the symbols a task changes can go to separate sub-agents
+or branches, and how sure is that?
+
+```
+graphlume partition placeOrder cancelOrder renderCart sendEmail
+graphlume partition placeOrder refund --base origin/main --json
+```
+
+Two symbols share a partition when they are defined in the same file, when one
+calls the other through an `exact` or `high` edge, when both write the same
+table through one, or when both call, through one, a symbol the change set
+touches. Reading a table couples nothing, and neither does a `medium` or `low`
+edge. Each coupling is listed with its reason, the file, table or callee it runs
+through, and the weakest confidence it rests on.
+
+A partition is marked `independence_unproven`, with every reason, when one of
+its symbols makes a call the index found candidates for and did not bind (or has
+not resolved yet), sits in a language whose binding rate is below the coverage
+floor, has more edges than the graph returns at once, or is linked to another
+partition by a `medium` or `low` edge; and every partition is, when the change
+set could not be read. A single partition claims nothing and is never marked.
+Nothing found between two partitions is not proof they are apart, and the
+report says so.
+
+The same symbols in any order give the same output. A name several definitions
+share is refused with the qualified names to pass instead.
+
+| Flag | Effect |
+|---|---|
+| `--base <rev>` | measure the change set from this revision (default: the working tree against `HEAD`) |
+| `--changed <paths>` | comma-separated changed files instead of reading git; an empty value is an empty change set |
+
 ### `rename <old> <new>`
 
 **Answers:** can this symbol be renamed at its definition and at every

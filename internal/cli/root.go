@@ -192,6 +192,7 @@ QUICK START:
 		newDiffMinimizeCmd(g),
 		newMissedCmd(g),
 		newPlanChangeCmd(g),
+		newPartitionCmd(g),
 		newEventsCmd(g),
 		newReportCmd(),
 		newToolCmd(g),
