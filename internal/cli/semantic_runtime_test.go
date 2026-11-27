@@ -312,3 +312,28 @@ func TestServeAnswersSearchByMeaningWhenConsented(t *testing.T) {
 		t.Errorf("a server without consent searched by meaning, or did not say how to enable it:\n%s", plain)
 	}
 }
+
+// TestContextPacksSeedFromSemanticOnlyWhenExperimental: with semantic search
+// on, a context pack or prompt grounding gets a semantic searcher only when
+// the user config sets semantic.experimental_context or the command passes
+// --experimental-semantic. The recall gate (plan §8) failed for the pack.
+func TestContextPacksSeedFromSemanticOnlyWhenExperimental(t *testing.T) {
+	data, pin := tinyAsset(t)
+	rt, _ := tinyRuntime(t, data, pin)
+	g := testGlobal(t, isolate(t))
+	g.semOnce.Do(func() { g.sem = rt })
+	reg := registry.New(nil)
+	if g.semanticRuntime().searcher(reg) == nil {
+		t.Fatal("the search tool's searcher is off with the model loaded")
+	}
+	if g.packSemantic(reg, false) != nil {
+		t.Error("a context pack seeds from semantic search without the opt-in")
+	}
+	if g.packSemantic(reg, true) == nil {
+		t.Error("--experimental-semantic did not turn the pack's semantic seeds on")
+	}
+	g.cfg.Semantic.ExperimentalContext = true
+	if g.packSemantic(reg, false) == nil {
+		t.Error("semantic.experimental_context did not turn the pack's semantic seeds on")
+	}
+}

@@ -97,7 +97,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	if err != nil {
 		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
 	}
-	req := devctx.Request{Task: args.Task, Semantic: s.deps.Semantic}
+	req := devctx.Request{Task: args.Task, Semantic: s.deps.PackSemantic}
 	if args.MaxTokens > 0 {
 		req.Budget = budgetForTokens(args.MaxTokens)
 	}

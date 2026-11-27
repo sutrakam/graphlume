@@ -33,6 +33,11 @@ type SemanticConsent struct {
 	Model           string `yaml:"model,omitempty"`
 	ConsentedSHA256 string `yaml:"consented_sha256,omitempty"`
 	MaxSymbols      int    `yaml:"max_symbols,omitempty"`
+	// ExperimentalContext lets context packs and prompt grounding seed from
+	// semantic hits. Off by default: the recall gate (plan §8) passed for the
+	// search tool and failed for the context pack, so that use stays
+	// experimental until a tuned variant passes on held-out queries.
+	ExperimentalContext bool `yaml:"experimental_context,omitempty"`
 
 	// maxSymbolsSet records that the user config names max_symbols at all,
 	// so an explicit 0 is told apart from an omitted key (the default).

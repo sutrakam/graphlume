@@ -116,9 +116,16 @@ Where the user has enabled semantic search, a symbol whose text is near the task
 by meaning can also seed the walk, but only when one task word in its own text
 or its file corroborates it: similarity is one signal, and two are needed, as
 two distinct words are for a text match. Such an item is tagged
-`discovery_mode=semantic_seed` with confidence `low`; what the walk reaches from
-it keeps its own edge confidence. If the stored vectors cannot answer, the pack
-is the lexical one with a note. `prompt` grounding builds its pack the same way.
+`discovery_mode=semantic_seed` and carries no confidence: similarity is a way of
+finding it, not a relationship. What the walk reaches from it keeps its own edge
+confidence. If the stored vectors cannot answer, the pack is the lexical one with
+a note. `prompt` grounding builds its pack the same way.
+
+This use of semantic search in `context` and `prompt` is experimental and off by
+default, even with semantic search enabled: the recall gate passed for `search`
+and not for context packs. It is turned on in the user config with
+`semantic.experimental_context: true` (or `graphlume context
+--experimental-semantic` for one command).
 
 ### `overview`
 

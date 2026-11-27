@@ -1197,7 +1197,12 @@ Vectors are written under the same index lock as every other write, on every
 write path: a full index, an incremental update, `resolve` and `watch`. The cap,
 `semantic.max_symbols` in your user config (default 300000), keeps exported and
 top-level symbols first when a repository has more; `status` names the number
-left out. See [security](security.md#the-semantic-search-model) for the trust
+left out. It must be a positive number: 0 or a negative value turns semantic
+search off with one diagnostic (`enable` refuses it) while every other command
+carries on lexically. `semantic.experimental_context: true` also lets
+`context` packs and prompt grounding seed from semantic hits (`context
+--experimental-semantic` does so for one command); it is off by default because
+that use did not pass the recall gate. See [security](security.md#the-semantic-search-model) for the trust
 model.
 
 ### `scip import`
@@ -1372,6 +1377,7 @@ way to see *why* an agent received what it received.
 |---|---|
 | `--max-files N` | override the file budget |
 | `--max-lines N` | override the excerpt line budget |
+| `--experimental-semantic` | also seed the pack from semantic search, where it is enabled (experimental: it did not pass the recall gate for context packs) |
 | `--max-symbols N` | override the symbol budget |
 | `--show-excluded` | list everything considered and left out, with the reason |
 

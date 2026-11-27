@@ -198,3 +198,19 @@ func TestSemanticConsentWithoutAUserConfig(t *testing.T) {
 		t.Error("consent without a model id was recorded")
 	}
 }
+
+// TestSemanticExperimentalContextIsOffByDefault: context packs seed from
+// semantic search only when the user config opts in.
+func TestSemanticExperimentalContextIsOffByDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", home)
+	writeFile(t, filepath.Join(home, "config.yml"), "semantic:\n  enabled: true\n")
+	cfg, err := Load(t.TempDir())
+	if err != nil || cfg.Semantic.ExperimentalContext {
+		t.Fatalf("default: %+v, %v", cfg.Semantic, err)
+	}
+	writeFile(t, filepath.Join(home, "config.yml"), "semantic:\n  enabled: true\n  experimental_context: true\n")
+	if cfg, err := Load(t.TempDir()); err != nil || !cfg.Semantic.ExperimentalContext {
+		t.Fatalf("opted in: %+v, %v", cfg.Semantic, err)
+	}
+}

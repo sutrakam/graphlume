@@ -122,6 +122,20 @@ func (s *semanticRuntime) load() {
 	s.model, s.pin = m, pin
 }
 
+// packSemantic is the searcher a context pack or prompt grounding seeds
+// from: nil unless semantic search is on and the pack use is opted into,
+// by the user config's semantic.experimental_context or, for one command,
+// by --experimental-semantic. The recall gate (plan §8) failed for the
+// context pack, so by default the pack stays lexical even with semantic
+// search on; the search tool's hybrid mode, which passed, does not depend
+// on this.
+func (g *Global) packSemantic(reg *registry.Registry, experimental bool) devctx.SemanticSearcher {
+	if !experimental && !g.cfg.Semantic.ExperimentalContext {
+		return nil
+	}
+	return g.semanticRuntime().searcher(reg)
+}
+
 // searcher returns semantic search over reg's stored vectors with the
 // loaded model, or nil (an untyped nil, so callers can test it) when
 // semantic search is off for this process.

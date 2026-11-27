@@ -109,7 +109,7 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 		BuiltAtSHA:       builtAtSHA,
 		DirtyFingerprint: dirtyFP,
 		DiffFiles:        diffFiles,
-		Semantic:         s.deps.Semantic,
+		Semantic:         s.deps.PackSemantic,
 	})
 	if err != nil {
 		return failFrom(err, "prompt grounding failed: %v", err)

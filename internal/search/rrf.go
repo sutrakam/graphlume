@@ -146,12 +146,17 @@ func plainWord(f string) bool {
 
 func isAlnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-// WeightsFor returns the starting weights for a query shape. With semantic
+// WeightsFor returns the fusion weights for a query shape. With semantic
 // search off the shape is mixed and the semantic weight is zero.
 //
-// These are the external spec's starting points; the §8 eval tunes them on
-// the tuning half of the query sets, and the held-out winners replace them
-// with their numbers.
+// They are the external spec's values, and they are what the recall eval
+// (internal/semantic/eval) measured on the held-out half of the query sets:
+// for the search tool's hybrid mode they pass the §8 ship criterion on every
+// corpus (recall@5, lexical -> hybrid: GraphLume 37.5 -> 52.5,
+// payment-platform 23.4 -> 87.5, the private corpus 28.8 -> 39.0). For the
+// context pack no variant tried passed, so the pack's use of them is behind
+// semantic.experimental_context. A change here needs a new held-out run,
+// committed with its numbers.
 func WeightsFor(shape Shape, semanticOn bool) Weights {
 	if !semanticOn {
 		return Weights{SignalName: 1000, SignalLexical: 1000, SignalSemantic: 0, SignalGraph: 800}

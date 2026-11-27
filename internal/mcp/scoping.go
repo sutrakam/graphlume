@@ -72,7 +72,7 @@ func (s *Server) runTaskScope(ctx context.Context, call *sdk.CallToolRequest, ar
 		return s.noRun(ctx, call, err)
 	}
 
-	req := devctx.Request{Task: args.Task, Budget: devctx.DefaultBudget(), Semantic: s.deps.Semantic}
+	req := devctx.Request{Task: args.Task, Budget: devctx.DefaultBudget(), Semantic: s.deps.PackSemantic}
 	key := ""
 	if fp, ferr := s.deps.Registry.CatalogueFingerprint(ctx, runID); ferr == nil {
 		key = fmt.Sprintf("%d|%v|%q|%+v|semantic=%t", runID, fp, args.Task, req.Budget, req.Semantic != nil)

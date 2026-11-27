@@ -267,3 +267,37 @@ func TestSearchCapsTheQueryInEveryMode(t *testing.T) {
 		}
 	}
 }
+
+func withPackSemantic(s devctx.SemanticSearcher) fullOption {
+	return func(d *Deps) { d.PackSemantic = s }
+}
+
+// TestContextPacksAreLexicalUnlessOptedIn: with semantic search on, the
+// search tool uses it, but context packs and prompt grounding do not ask it
+// anything unless PackSemantic is set (the user config's
+// semantic.experimental_context). The recall gate (plan §8) failed for the
+// context pack, so that surface stays experimental.
+func TestContextPacksAreLexicalUnlessOptedIn(t *testing.T) {
+	seeded := &semanticSeeded{}
+	var searchCalls, packCalls int
+	search := namedSemantic{seeded: seeded, names: []string{"RenderBanner"}, calls: &searchCalls}
+	fs := newFullServer(t, seeded.seed, withSemantic(search))
+	if text, res := answer(t, fs.sess, "context", map[string]any{"task": "draw the spring campaign art"}); res.IsError {
+		t.Fatalf("context failed:\n%s", text)
+	} else if strings.Contains(text, "semantic_seed") {
+		t.Errorf("a context pack used semantic hits without the opt-in:\n%s", text)
+	}
+	if searchCalls != 0 {
+		t.Errorf("the context tool asked the search tool's semantic searcher %d time(s)", searchCalls)
+	}
+
+	seeded2 := &semanticSeeded{}
+	pack := namedSemantic{seeded: seeded2, names: []string{"RenderBanner"}, calls: &packCalls}
+	fs2 := newFullServer(t, seeded2.seed, withSemantic(pack), withPackSemantic(pack))
+	if text, res := answer(t, fs2.sess, "context", map[string]any{"task": "draw the spring campaign art"}); res.IsError {
+		t.Fatalf("context with the opt-in failed:\n%s", text)
+	}
+	if packCalls == 0 {
+		t.Error("with PackSemantic set, the context tool never asked it")
+	}
+}

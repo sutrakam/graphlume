@@ -38,7 +38,7 @@ Every example here was run against the same sample repository, a small payments 
 | Check that the index is healthy | `graphlume status` · `graphlume doctor` |
 | Check that my agent is wired up | `graphlume agent --check` |
 | Read one function, its callers and callees | `graphlume explore <name>` |
-| Find code by what it does, not what it is called | `graphlume semantic enable` (opt-in), then `graphlume context "<task>"` |
+| Find code by what it does, not what it is called | `graphlume semantic enable` (opt-in), then the MCP `search` tool (hybrid by default once it is on) |
 | Find who calls something | `graphlume callers <name>` |
 | See how A reaches B | `graphlume path <from> <to>` |
 | Get a reading order for a new codebase | `graphlume tour` |
@@ -410,8 +410,9 @@ What it does and does not do:
 
 - The only network access is one download of the pinned model, after you said yes, checked against a SHA-256 built into GraphLume. Nothing about your code is sent. `GRAPHLUME_OFFLINE=1` forbids it; `--model-dir DIR` installs a copy you carried over; `GRAPHLUME_MODEL_MIRROR=URL` downloads from your own server (the checksum still applies).
 - Your yes lives in your user config, not in the repository. A `.graphlume.yml` that sets `semantic:` is ignored with a warning, and no agent tool can turn it on.
-- Once it is on, `index`, `resolve` and `watch` keep the vectors current as they write, and `context`, `search` and prompt grounding use them. The MCP `search` tool takes `mode: lexical`, `hybrid` or `semantic`; hybrid is the default when it is on.
-- A result found only by meaning is marked `discovery_mode: semantic_seed`, never `exact`.
+- Once it is on, `index`, `resolve` and `watch` keep the vectors current as they write, and search uses them. The MCP `search` tool takes `mode: lexical`, `hybrid` or `semantic`; hybrid is the default when it is on.
+- `context` packs and prompt grounding stay lexical unless you also set `semantic.experimental_context: true` in your user config (or pass `graphlume context --experimental-semantic`). It is experimental because it did not pass the recall gate for context packs, where `search` did.
+- A result found only by meaning is marked `discovery_mode: semantic_seed` and carries no confidence: it is a lead, not a relationship.
 - If the model goes missing or fails its checksum, you get one message and ordinary lexical results; nothing stops working.
 - `graphlume status` carries a `Semantic search:` line, and `semantic status` says when the vectors are behind the index (`graphlume semantic enable` brings them up to date).
 
