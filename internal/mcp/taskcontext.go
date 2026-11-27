@@ -79,6 +79,8 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	if err != nil {
 		return s.noRun(ctx, call, err)
 	}
+	// Read alongside the pack: which of its files a sibling worktree edits.
+	siblings := s.startSiblingCheck(ctx)
 
 	// CLAMPED, not merely defaulted. max_files arrives from the agent, and it
 	// bounds the excerpt-read loop inside Assemble — an unclamped 1,000,000
@@ -225,6 +227,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 			fmt.Sprintf("Excluded %s: %s", ex.Name, ex.Reason))
 	}
 	resp.Notes = append(resp.Notes, pack.Notes...)
+	applySiblingAdvisory(resp, siblings(), focus)
 
 	// The pack is found by walking the graph, so it is as complete as the
 	// graph is. Judged over the run, since a task is not about one symbol.

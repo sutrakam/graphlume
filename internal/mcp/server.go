@@ -222,6 +222,11 @@ type Server struct {
 	// make durations deterministic.
 	now func() time.Time
 
+	// siblingEdits reads what sibling worktrees of the repository have
+	// uncommitted edits to, for the advisory on context, handoff and prompt
+	// (see siblings.go). A field so a test can supply the sibling state.
+	siblingEdits func(ctx context.Context, root string) acquiregit.SiblingEdits
+
 	// definitionCost memoises the schema cost of the exposed tools, which is
 	// fixed once the server is built. See toolDefinitionCost.
 	// ownersWarming is set while a background read of the commit history is
@@ -305,6 +310,11 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		prechecker: prechecker,
 		usage:      newUsageBook(),
 		now:        time.Now,
+
+		siblingEdits: acquiregit.SiblingWorktreeEdits,
+	}
+	if share != nil {
+		s.siblingEdits = share.siblingEdits
 	}
 
 	if err := s.registerTools(); err != nil {

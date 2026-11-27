@@ -77,6 +77,12 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 
 	callCtx, cancelCall := context.WithTimeout(ctx, timeout)
 	defer cancelCall()
+	// Within the grounding budget and alongside it: which grounded or
+	// changed files a sibling worktree edits. Not read when grounding is off.
+	siblings := func() acquiregit.SiblingEdits { return acquiregit.SiblingEdits{} }
+	if pg.Enabled && mode != devctx.PromptModeOff {
+		siblings = s.startSiblingCheck(callCtx)
+	}
 	var headSHA, builtAtSHA, dirtyFP string
 	var diffFiles []string
 	if run, rerr := s.deps.Registry.CurrentRun(ctx); rerr == nil && run != nil {
@@ -132,13 +138,19 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 	if !spec.Grounded {
 		summary = fmtPromptNotGrounded(spec)
 	}
-	return s.reply(ctx, call, &Response{
+	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
 		Summary:       summary,
 		Items:         items,
 		Notes:         promptNotes(spec),
-	})
+	}
+	files := append([]string(nil), diffFiles...)
+	for _, sym := range spec.Symbols {
+		files = append(files, sym.File)
+	}
+	applySiblingAdvisory(resp, siblings(), files)
+	return s.reply(ctx, call, resp)
 }
 
 func fmtPromptNotGrounded(spec devctx.PromptSpec) string {

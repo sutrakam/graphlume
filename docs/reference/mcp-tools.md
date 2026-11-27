@@ -111,6 +111,8 @@ full, generated, vendored, lock or oversized, by path and size across the index
 and by header for the pack's own files. It is sorted by path, at most 20 with
 the total, laid out stable tiers first, and the same bytes with the same hash on
 every call against the same index. A failed read is a note, never an empty list.
+When another worktree of the repository edits one of the pack's files, the
+answer says so; see [Sibling worktrees](#sibling-worktrees).
 
 Where the user has enabled semantic search, a symbol whose text is near the task
 by meaning can also seed the walk, but only when one task word in its own text
@@ -801,6 +803,10 @@ a large checkout. Past the timeout the prompt comes back unmodified
 (`timeout_fallback`). Measured on a 17,700-file index: 189 of 200 prompts
 grounded, p50 145 ms, p95 203 ms.
 
+The grounded candidates and the changed files are checked against
+[sibling worktrees](#sibling-worktrees) within the same timeout. The check is
+not run when grounding is off.
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `include_diff` | boolean | no | Include the changed tracked files from git |
@@ -858,6 +864,8 @@ caveats: the changed files not to open in full (generated, vendored, lock or
 oversized) and the changed files that rank among the repository's top change
 hotspots over the last 200 commits. It is laid out as `scope`'s is, so its
 first bytes do not change while the session's diff does.
+
+Every changed file is checked against [sibling worktrees](#sibling-worktrees).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1090,6 +1098,33 @@ An answer whose rows carry a confidence tier has a `verdict` line, in structured
 | `truncated`, `truncated_reason` | `truncated:` | Rows or traversal were cut, and why |
 | `omitted` | `omitted:` | What the cut rows were, by kind and confidence |
 | `notes` | `note:` | Caveats, most important first |
+| `sibling_worktrees` | `note: Sibling worktree: ...`, `note: worktree_check_skipped: ...` | On `context`, `handoff` and `prompt`: files of the answer with uncommitted edits in another worktree, and why the check was incomplete. See [Sibling worktrees](#sibling-worktrees) |
+
+### Sibling worktrees
+
+In a repository with linked worktrees (`git worktree add`), `context`,
+`handoff` and `prompt` check whether another worktree has uncommitted edits,
+staged or not, to the files of their answer: the pack's files, the changed
+files, or the grounded candidates and changed files. Each such file gets one
+note naming the sibling's path and its branch, or `detached HEAD at <commit>`.
+The structured result carries `sibling_worktrees.overlaps` (`file`, and
+`siblings` with `path`, `branch`, `detached`, `head`).
+
+- **How:** `git worktree list --porcelain -z`, then `git diff --name-only HEAD`
+  in each sibling, all in parallel, through the same read-only git invocation
+  as the history readers (no fsmonitor hook, external diff driver or textconv
+  filter, and `GIT_OPTIONAL_LOCKS=0`, so a sibling's index is not refreshed).
+  Nothing is written under `.git` and no process outlives the call.
+- **Bounds:** the listing has 150 ms and the diffs share one 200 ms deadline.
+  At most 10 siblings are diffed, the first in path order. A repository with
+  no linked worktrees runs no git process for this.
+- **Fails open:** a listing or diff that errors or runs out of time never fails
+  the answer. It is reported in `sibling_worktrees.worktree_check_skipped` and
+  a `worktree_check_skipped:` note: edits in the worktrees not checked are
+  unknown, not absent.
+- **Not covered:** untracked files in a sibling (finding them walks every
+  directory), commits on a sibling's branch, bare entries, and worktrees whose
+  directory is gone.
 
 ### Risk
 

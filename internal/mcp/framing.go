@@ -197,6 +197,12 @@ type Response struct {
 	// the complete lists the text summary renders within its budget, so
 	// --json loses nothing the budget cut.
 	Handoff *HandoffCapsule `json:"handoff,omitempty"`
+
+	// SiblingWorktrees is the advisory that another worktree of this
+	// repository has uncommitted edits to files this answer is about, or
+	// that the check could not finish. Present on context, handoff and
+	// prompt only when there is something to say.
+	SiblingWorktrees *SiblingWorktreeAdvisory `json:"sibling_worktrees,omitempty"`
 }
 
 // Page is the position of a list answer within the full result.

@@ -334,6 +334,8 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 	if err != nil {
 		return s.noRun(ctx, call, err)
 	}
+	// Read alongside the diff: which changed files a sibling worktree edits.
+	siblings := s.startSiblingCheck(ctx)
 	run, err := s.deps.Registry.CurrentRun(ctx)
 	if err != nil {
 		return failFrom(err, "read the committed index: %v", err)
@@ -401,15 +403,17 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 			Why: cs.Change + " in the working tree",
 		})
 	}
-	return s.reply(ctx, call, &Response{
+	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
 		Summary:       text,
 		Items:         items,
-		Notes:         c.Caveats,
+		Notes:         append([]string(nil), c.Caveats...),
 		Handoff:       &c,
 		Provenance:    handoffProvenance(s.provenanceFor(ctx, runID)),
-	})
+	}
+	applySiblingAdvisory(resp, siblings(), c.touched)
+	return s.reply(ctx, call, resp)
 }
 
 // handoffWorkingTreeCaveat replaces the generic "commits only" caveat: the
