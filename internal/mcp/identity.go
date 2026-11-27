@@ -2,9 +2,9 @@ package mcp
 
 import (
 	"crypto/sha256"
-	"net/http"
 	"encoding/hex"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"

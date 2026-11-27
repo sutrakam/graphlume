@@ -562,7 +562,6 @@ func TestHandoffMapsEachFileOnTheSideTheIndexHolds(t *testing.T) {
 	}
 }
 
-
 // The index records a symlink without its bytes, as the walk does, so the
 // working tree's side of a linked path is not the target's content. Hashing
 // through the link would claim the index holds a file it never read.
