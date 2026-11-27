@@ -8,6 +8,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -84,7 +85,11 @@ func AnalyzePatch(
 	newSymsByFQN := make(map[string]model.Symbol, len(parseRes.Symbols))
 	newSymsByName := make(map[string]model.Symbol, len(parseRes.Symbols))
 	newSignatures := make(map[string]string)
-	contentLines := strings.Split(newContent, "\n")
+	// Signatures are read from the new content as the index holds the old:
+	// masked (security.RedactFile). A value changed in a .tf is then not a
+	// signature change, and no proposed value reaches the report.
+	served, _ := security.RedactFile(normPath, newContent)
+	contentLines := strings.Split(served, "\n")
 
 	for _, s := range parseRes.Symbols {
 		sig := s.Signature

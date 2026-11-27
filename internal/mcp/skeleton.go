@@ -61,7 +61,7 @@ func (s *Server) runSkeleton(ctx context.Context, call *sdk.CallToolRequest, arg
 	item := Item{
 		Kind:    "skeleton",
 		Path:    res.FilePath,
-		Excerpt: res.Content,
+		Excerpt: f.maskValues(res.Content),
 		Why:     summary,
 	}
 

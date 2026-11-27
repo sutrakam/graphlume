@@ -28,9 +28,10 @@
 //     of every MCP response; a regexp compiled per call would be a performance
 //     bug that only shows up under the load we care about.
 //
-// The package covers four concerns:
+// The package covers five concerns:
 //
 //	Detect / Redact    content — replace secret values, keep structure
+//	MaskValues         configuration languages — every value literal, by language
 //	IsSensitivePath    paths whose entire content is a credential
 //	ValidatePath       path arguments arriving from an agent (traversal)
 //	ContainedPath      the same, errs-typed and stricter — prefer it in NEW code

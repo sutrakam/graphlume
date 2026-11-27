@@ -158,3 +158,14 @@ func (f repoFile) isSecretBearing() bool {
 	return security.IsSecretBearingPath(f.Rel) ||
 		(f.ResolvedRel != "" && security.IsSecretBearingPath(f.ResolvedRel))
 }
+
+// maskValues masks the value literals of text served from this file
+// (security.MaskValues). Both names are tried, so a link named notes.txt that
+// leads to a .tf file is masked as Terraform.
+func (f repoFile) maskValues(text string) string {
+	out, _ := security.MaskValues(f.Rel, text)
+	if f.ResolvedRel != "" && f.ResolvedRel != f.Rel {
+		out, _ = security.MaskValues(f.ResolvedRel, out)
+	}
+	return out
+}

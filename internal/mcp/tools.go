@@ -1379,7 +1379,7 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 				Kind:    "file_outline",
 				Path:    args.Path,
 				Why:     "structural AST pruning (bodies stripped, signatures preserved)",
-				Excerpt: string(pruned),
+				Excerpt: f.maskValues(string(pruned)),
 			},
 		},
 		wholeExcerpt: true,
