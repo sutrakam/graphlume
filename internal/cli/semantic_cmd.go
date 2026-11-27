@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
@@ -220,7 +221,8 @@ func (g *Global) enableSemantic(ctx context.Context, ask fetch.Ask, modelDir str
 func semanticOffer(pin semantic.Pin, modelDir string) string {
 	from := pin.URL()
 	if m := strings.TrimSpace(os.Getenv(fetch.MirrorEnv)); m != "" {
-		from = strings.TrimRight(m, "/") + "/" + pin.AssetName + " (" + fetch.MirrorEnv + ")"
+		// A mirror's URL may carry user:password; it is used, never shown.
+		from = download.Redact(strings.TrimRight(m, "/")+"/"+pin.AssetName) + " (" + fetch.MirrorEnv + ")"
 	}
 	if modelDir != "" {
 		from = "--model-dir " + modelDir
@@ -291,6 +293,9 @@ func (r semanticEnabled) print(ui *UI) {
 	if r.Outcome.Result.Path != "" {
 		ui.Info("model file: %s", r.Outcome.Result.Path)
 	}
+	for _, n := range r.Outcome.Result.Notes {
+		ui.Warn("%s", n)
+	}
 	if !r.WasEnabled {
 		ui.Info("consent recorded in %s (your user config, never the repository)", r.ConsentFile)
 	}
@@ -312,22 +317,23 @@ func (r semanticEnabled) print(ui *UI) {
 
 // semanticReport is the JSON of `semantic enable`.
 type semanticReport struct {
-	Enabled        bool   `json:"enabled"`
-	Model          string `json:"model"`
-	SHA256         string `json:"sha256"`
-	Source         string `json:"source"`
-	AlreadyOn      bool   `json:"already_enabled"`
-	ModelFile      string `json:"model_file,omitempty"`
-	ConsentFile    string `json:"consent_file"`
-	IndexRun       int64  `json:"index_run,omitempty"`
-	NoIndex        bool   `json:"no_index,omitempty"`
-	Eligible       int    `json:"eligible_symbols"`
-	Embedded       int    `json:"embedded_symbols"`
-	Changed        int    `json:"embedded_this_pass"`
-	Capped         int    `json:"capped_symbols"`
-	MaxSymbols     int    `json:"max_symbols"`
-	DurationMS     int64  `json:"duration_ms"`
-	DownloadedFrom string `json:"downloaded_from,omitempty"`
+	Enabled        bool     `json:"enabled"`
+	Model          string   `json:"model"`
+	SHA256         string   `json:"sha256"`
+	Source         string   `json:"source"`
+	AlreadyOn      bool     `json:"already_enabled"`
+	ModelFile      string   `json:"model_file,omitempty"`
+	ConsentFile    string   `json:"consent_file"`
+	IndexRun       int64    `json:"index_run,omitempty"`
+	NoIndex        bool     `json:"no_index,omitempty"`
+	Eligible       int      `json:"eligible_symbols"`
+	Embedded       int      `json:"embedded_symbols"`
+	Changed        int      `json:"embedded_this_pass"`
+	Capped         int      `json:"capped_symbols"`
+	MaxSymbols     int      `json:"max_symbols"`
+	DurationMS     int64    `json:"duration_ms"`
+	DownloadedFrom string   `json:"downloaded_from,omitempty"`
+	Notes          []string `json:"notes,omitempty"`
 }
 
 func (r semanticEnabled) report() semanticReport {
@@ -335,6 +341,7 @@ func (r semanticEnabled) report() semanticReport {
 		Enabled: true, Model: r.Pin.ModelID, SHA256: r.Pin.SHA256, Source: string(r.Outcome.Result.Source),
 		AlreadyOn: r.WasEnabled, ModelFile: r.Outcome.Result.Path, ConsentFile: r.ConsentFile,
 		IndexRun: r.Run, NoIndex: r.NoIndex, DurationMS: r.Duration.Milliseconds(), DownloadedFrom: r.Outcome.Result.URL,
+		Notes: r.Outcome.Result.Notes,
 	}
 	if st := r.Embedding; st != nil {
 		out.Eligible, out.Embedded, out.Changed, out.Capped, out.MaxSymbols = st.Eligible, st.Kept, st.Embedded, st.Capped, st.Cap

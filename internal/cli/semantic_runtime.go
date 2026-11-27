@@ -2,6 +2,7 @@ package cli
 
 import (
 	stdctx "context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -17,7 +18,7 @@ import (
 // semanticRuntime is the consented semantic model for one process, loaded
 // at most once.
 //
-// It never touches the network: the model is found with fetch.Locate, which
+// It never touches the network: the model is read with fetch.Open, which
 // reads the cache only. It FAILS OPEN: with no consent it is silently off;
 // with consent but a missing, corrupt or mismatched model it is off with
 // exactly one diagnostic for the life of the process, and every command
@@ -101,13 +102,15 @@ func (s *semanticRuntime) load() {
 			"results are lexical only (run `graphlume semantic enable`)", id)
 		return
 	}
-	path, err := fetch.Locate(s.consent, pin, s.cacheDir)
-	if err != nil {
+	// One read: the bytes checked against the pin are the bytes decoded, so
+	// the file cannot be replaced between a check and a load.
+	m, path, err := fetch.Open(s.consent, pin, s.cacheDir)
+	switch {
+	case err == nil:
+	case errors.Is(err, fetch.ErrNotConsented), errors.Is(err, fetch.ErrNotCached), errors.Is(err, fetch.ErrModelMismatch):
 		s.diag = fmt.Sprintf("semantic search is off: %v; results are lexical only", err)
 		return
-	}
-	m, err := semantic.Load(path, semantic.Expect{ModelID: pin.ModelID, Dim: pin.Dim})
-	if err != nil {
+	default:
 		s.diag = fmt.Sprintf("semantic search is off: the cached model %s cannot be read (%v); results are lexical only "+
 			"(run `graphlume semantic enable` to fetch it again)", path, err)
 		return

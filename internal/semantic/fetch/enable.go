@@ -3,8 +3,10 @@ package fetch
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 )
 
 // Ask is how the caller may obtain consent. Every field is something the
@@ -50,10 +52,15 @@ type Outcome struct {
 // Enable is the consent flow behind `init` and `semantic enable`:
 //
 //   - --no-semantic: nothing.
-//   - consent already covers the pinned asset: make sure it is cached.
-//   - otherwise --semantic / `semantic enable` or --yes is consent; a
-//     terminal is asked (a changed pinned SHA-256 asks again); with neither,
-//     nothing is fetched and Skipped says how to enable it.
+//   - consent already covers the pinned asset and the asset is in the cache
+//     (or --model-dir holds it): use it. Nothing is fetched and nobody is
+//     asked.
+//   - otherwise the network would be needed, which is asked for every time:
+//     --semantic / `semantic enable` or --yes is consent; a terminal is asked
+//     (a changed pinned SHA-256 asks again); with neither, nothing is fetched
+//     and Skipped says how to enable it. Consent recorded earlier does not
+//     stand in for this: without a terminal and without --yes, `init` never
+//     dials, even to fetch again a model the user agreed to once.
 //
 // Consent is recorded in the user config only after the asset is verified
 // in the cache, so a failed or cancelled download leaves no consent behind.
@@ -74,24 +81,21 @@ func Enable(ctx context.Context, ask Ask, o Options) (Outcome, error) {
 		return Outcome{}, err
 	}
 	covered := current.Covers(pin.ModelID, pin.SHA256)
-	if !covered {
-		offer := Offer{
-			ModelID: pin.ModelID, AssetName: pin.AssetName, UpstreamRepo: pin.UpstreamRepo, UpstreamCommit: pin.UpstreamCommit,
-			License: pin.License, SHA256: pin.SHA256, URL: o.url(), Size: pin.Size,
-		}
-		if o.ModelDir != "" {
-			offer.URL = "--model-dir " + o.ModelDir
-		}
+	if !covered || !o.available() {
 		switch {
 		case ask.Explicit || ask.AssumeYes:
 		case ask.Interactive && ask.Prompt != nil:
-			ok, err := ask.Prompt(ctx, offer)
+			ok, err := ask.Prompt(ctx, o.offer())
 			if err != nil {
 				return Outcome{}, err
 			}
 			if !ok {
 				return Outcome{Skipped: "semantic search not enabled; run `graphlume semantic enable` at any time"}, nil
 			}
+		case covered:
+			return Outcome{Skipped: fmt.Sprintf("semantic search is on, but its model %s is not in the cache and there is no "+
+				"terminal to ask before downloading it; run `graphlume semantic enable` to fetch it (%.1f MB, sha256 %.12s)",
+				pin.ModelID, float64(pin.Size)/1e6, pin.SHA256)}, nil
 		default:
 			return Outcome{Skipped: fmt.Sprintf("semantic search is off (no terminal to ask); run `graphlume semantic enable` "+
 				"to download %s (%.1f MB, sha256 %.12s)", pin.ModelID, float64(pin.Size)/1e6, pin.SHA256)}, nil
@@ -107,4 +111,32 @@ func Enable(ctx context.Context, ask Ask, o Options) (Outcome, error) {
 		}
 	}
 	return Outcome{Enabled: true, Result: res}, nil
+}
+
+// offer is what the user is asked to approve, with any credentials in a
+// mirror's URL redacted.
+func (o Options) offer() Offer {
+	pin := o.Pin
+	offer := Offer{
+		ModelID: pin.ModelID, AssetName: pin.AssetName, UpstreamRepo: pin.UpstreamRepo, UpstreamCommit: pin.UpstreamCommit,
+		License: pin.License, SHA256: pin.SHA256, URL: download.Redact(o.url()), Size: pin.Size,
+	}
+	if o.ModelDir != "" {
+		offer.URL = "--model-dir " + o.ModelDir
+	}
+	return offer
+}
+
+// available reports whether Ensure can succeed without the network: the
+// verified asset is in the cache, or --model-dir names a directory to
+// install it from.
+func (o Options) available() bool {
+	if o.ModelDir != "" {
+		return true
+	}
+	dir, err := o.cacheDir()
+	if err != nil {
+		return false
+	}
+	return Verify(filepath.Join(dir, o.Pin.AssetName), o.Pin) == nil
 }

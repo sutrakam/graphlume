@@ -144,12 +144,16 @@ func (f *semFixture) consent() config.SemanticConsent {
 	return c
 }
 
-// cacheLeftovers names every file in the model cache that is not the asset or
-// its licence: a temporary download that was not cleaned up.
+// cacheLeftovers lists temporary files in the model cache. The empty lock
+// file a download takes (.<asset>.lock) is not one: it holds nothing and
+// stays, so that every process locks the same file.
 func (f *semFixture) cacheLeftovers() []string {
 	entries, _ := os.ReadDir(fetch.DefaultCacheDir())
 	var out []string
 	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".lock") {
+			continue
+		}
 		if strings.HasPrefix(e.Name(), ".") || strings.HasSuffix(e.Name(), ".download") || strings.HasSuffix(e.Name(), ".tmp") {
 			out = append(out, e.Name())
 		}

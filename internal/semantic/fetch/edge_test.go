@@ -30,8 +30,6 @@ import (
 // child that calls Enable, so two real processes race on one cache and a
 // child can be killed or given a file-size limit.
 //
-// Tests that pin a known defect run only with GRAPHLUME_EDGE_DEFECTS=1, so
-// the suite stays green while the defect is open; each says what it shows.
 
 const edgeHelperEnv = "GRAPHLUME_FETCH_EDGE_HELPER"
 
@@ -171,30 +169,19 @@ func TestEdgeConcurrentEnableFromTwoProcesses(t *testing.T) {
 		t.Errorf("temporary files left in the cache: %v", l)
 	}
 	if len(failed) > 0 {
-		// A concurrent enable failing is a defect (finding: the licence
-		// is written through one fixed temporary name, so a second
-		// process's rename finds it gone). Logged in every run; fatal with
-		// GRAPHLUME_EDGE_DEFECTS=1.
-		msg := fmt.Sprintf("%d of %d concurrent enables failed:\n%s", len(failed), n, strings.Join(failed, "\n"))
-		if os.Getenv("GRAPHLUME_EDGE_DEFECTS") == "1" {
-			t.Fatal(msg)
-		}
-		t.Log(msg)
+		t.Fatalf("%d of %d concurrent enables failed:\n%s", len(failed), n, strings.Join(failed, "\n"))
 	}
 	t.Logf("%d processes made %d download requests", n, calls.Load())
-	if os.Getenv("GRAPHLUME_EDGE_DEFECTS") == "1" && calls.Load() > 1 {
-		t.Errorf("%d processes downloaded the asset %d times; one should download and the others wait for it or reuse it", n, calls.Load())
+	if calls.Load() != 1 {
+		t.Errorf("%d processes downloaded the asset %d times; one should download and the others wait for it and reuse it", n, calls.Load())
 	}
 }
 
-// TestEdgeConcurrentLicenseWritesRace pins the mechanism behind a failed
-// concurrent enable deterministically enough to show it in-process: several
-// writers of the same licence, as several enabling processes are, through
-// the one fixed temporary name.
+// TestEdgeConcurrentLicenseWritesRace: several writers of the same licence
+// at once, as several enabling processes are, all succeed and leave the one
+// text and no temporary file. Each writes through a temporary file of its
+// own; one shared temporary name made a second writer's rename fail.
 func TestEdgeConcurrentLicenseWritesRace(t *testing.T) {
-	if os.Getenv("GRAPHLUME_EDGE_DEFECTS") != "1" {
-		t.Skip("known defect; set GRAPHLUME_EDGE_DEFECTS=1 to reproduce")
-	}
 	pin := pinFor(asset(64))
 	pin.LicenseText = strings.Repeat("MIT License\n", 4096)
 	var failures atomic.Int32
@@ -211,6 +198,12 @@ func TestEdgeConcurrentLicenseWritesRace(t *testing.T) {
 			}()
 		}
 		wg.Wait()
+		if b, err := os.ReadFile(filepath.Join(dir, pin.AssetName+".LICENSE")); err != nil || string(b) != pin.LicenseText {
+			t.Fatalf("round %d: the licence is not the pinned text after concurrent writes: %v", round, err)
+		}
+		if l := leftovers(t, dir); len(l) != 0 {
+			t.Fatalf("round %d: temporary licence files left: %v", round, l)
+		}
 	}
 	if n := failures.Load(); n > 0 {
 		t.Fatalf("%d concurrent licence writes failed; a second enabling process fails the same way", n)
@@ -218,8 +211,9 @@ func TestEdgeConcurrentLicenseWritesRace(t *testing.T) {
 }
 
 // TestEdgeDiskFullDuringDownload: a write that fails part way (RLIMIT_FSIZE,
-// as on a full disk) fails the enable clearly, records no consent and leaves
-// neither the asset nor a partial file in the cache.
+// as on a full disk) fails the enable clearly and at once (a local write
+// error is not retried as if the network had failed), records no consent and
+// leaves neither the asset nor a partial file in the cache.
 func TestEdgeDiskFullDuringDownload(t *testing.T) {
 	e := newEnv(t)
 	body := asset(1 << 20)
@@ -247,13 +241,19 @@ func TestEdgeDiskFullDuringDownload(t *testing.T) {
 	if c := e.consent(t); c.Enabled {
 		t.Errorf("consent recorded after a failed download: %+v", c)
 	}
+	if n := srv.requests(); n != 1 {
+		t.Errorf("a full disk made %d download requests; a local write error must not be retried", n)
+	}
+	// The retries this must not make wait 1+2+3 s between them.
+	if took > 5*time.Second {
+		t.Errorf("disk-full enable took %s; a local write error must fail at once", took.Round(time.Millisecond))
+	}
 	t.Logf("disk-full enable failed after %s: %s", took.Round(time.Millisecond), strings.TrimSpace(string(out)))
 }
 
 // TestEdgeKill9DuringDownload: a process killed mid-download leaves no asset
-// at the final name and no consent, and the next enable succeeds. The
-// partial file it leaves is named for its pid; GRAPHLUME_EDGE_DEFECTS=1 also
-// requires that the next enable clears it.
+// at the final name and no consent, and the next enable succeeds and removes
+// the partial file the killed process left.
 func TestEdgeKill9DuringDownload(t *testing.T) {
 	e := newEnv(t)
 	body := asset(512 << 10)
@@ -290,11 +290,7 @@ func TestEdgeKill9DuringDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	if l := leftovers(t, e.cache); len(l) != 0 {
-		msg := fmt.Sprintf("the killed process's partial download is still in the cache after a successful enable: %v", l)
-		if os.Getenv("GRAPHLUME_EDGE_DEFECTS") == "1" {
-			t.Fatal(msg)
-		}
-		t.Log(msg)
+		t.Fatalf("the killed process's partial download is still in the cache after a successful enable: %v", l)
 	}
 }
 
@@ -357,13 +353,18 @@ func TestEdgeReadOnlyCacheWithVerifiedAsset(t *testing.T) {
 	if _, err := Locate(consentFor(pin), pin, e.cache); err != nil {
 		t.Fatalf("Locate on a read-only cache: %v", err)
 	}
-	_, err := Enable(context.Background(), Ask{Explicit: true}, e.opts(pin, ""))
+	out, err := Enable(context.Background(), Ask{Explicit: true}, e.opts(pin, ""))
 	if err != nil {
-		msg := fmt.Sprintf("enable fails on a read-only cache that holds the verified asset, only because the licence cannot be written: %v", err)
-		if os.Getenv("GRAPHLUME_EDGE_DEFECTS") == "1" {
-			t.Fatal(msg)
-		}
-		t.Log(msg)
+		t.Fatalf("enable fails on a read-only cache that holds the verified asset, only because the licence cannot be written: %v", err)
+	}
+	if !out.Enabled || out.Result.Source != SourceCache {
+		t.Fatalf("enable on a read-only cache = %+v", out)
+	}
+	if len(out.Result.Notes) != 1 || !strings.Contains(out.Result.Notes[0], "licence") {
+		t.Errorf("the missing licence is not reported: %q", out.Result.Notes)
+	}
+	if !e.consent(t).Covers(pin.ModelID, pin.SHA256) {
+		t.Error("consent not recorded")
 	}
 }
 

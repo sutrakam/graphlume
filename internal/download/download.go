@@ -170,13 +170,18 @@ func Verified(ctx context.Context, r Request) error {
 		}
 		lastErr = err
 		var perm *permanentError
-		if errors.As(err, &perm) || ctx.Err() != nil {
+		var local *localError
+		if errors.As(err, &perm) || errors.As(err, &local) || ctx.Err() != nil {
 			break
 		}
 	}
 	if lastErr != nil {
 		if ctx.Err() != nil {
 			return fail(errs.KindCancelled, ctx.Err())
+		}
+		var local *localError
+		if errors.As(lastErr, &local) {
+			return fail(errs.KindInternal, fmt.Errorf("%s: %w", r.What, local.err))
 		}
 		return fail(errs.KindTransient, lastErr)
 	}
@@ -240,6 +245,27 @@ type permanentError struct{ msg string }
 
 func (e *permanentError) Error() string { return e.msg }
 
+// localError is a failure on this machine's side of a download: the
+// temporary file could not be written (a full disk, a quota, a file-size
+// limit, a read-only file system). Retrying the network does not fix it, so
+// it fails at once.
+type localError struct{ err error }
+
+func (e *localError) Error() string { return e.err.Error() }
+func (e *localError) Unwrap() error { return e.err }
+
+// localWriter tags every write failure as a localError, so a failure of the
+// copy can be told apart from a failure of the connection.
+type localWriter struct{ f *os.File }
+
+func (w localWriter) Write(p []byte) (int, error) {
+	n, err := w.f.Write(p)
+	if err != nil {
+		return n, &localError{err}
+	}
+	return n, nil
+}
+
 // fetchPart downloads url from byte offset have onwards into f, up to limit
 // bytes in all. It returns how many bytes f now holds, whether the file is
 // complete, and an error. A server that answers a range request with the
@@ -263,10 +289,10 @@ func fetchPart(ctx context.Context, client *http.Client, u string, f *os.File, h
 	case resp.StatusCode == http.StatusOK:
 		if have > 0 {
 			if err := f.Truncate(0); err != nil {
-				return 0, false, err
+				return 0, false, &localError{err}
 			}
 			if _, err := f.Seek(0, io.SeekStart); err != nil {
-				return 0, false, err
+				return 0, false, &localError{err}
 			}
 		}
 		have = 0
@@ -275,9 +301,13 @@ func fetchPart(ctx context.Context, client *http.Client, u string, f *os.File, h
 	default:
 		return have, false, fmt.Errorf("download %s: HTTP %d", redact(u), resp.StatusCode)
 	}
-	n, err := io.Copy(f, io.LimitReader(resp.Body, limit-have))
+	n, err := io.Copy(localWriter{f}, io.LimitReader(resp.Body, limit-have))
 	return have + n, err == nil, err
 }
+
+// Redact drops any user:password from a URL, for every place a URL is
+// shown: an error, a prompt, a report.
+func Redact(u string) string { return redact(u) }
 
 // redact drops any user:password from a URL before it reaches an error.
 func redact(u string) string {

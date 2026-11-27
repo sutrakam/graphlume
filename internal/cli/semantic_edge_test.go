@@ -31,12 +31,6 @@ import (
 // asset served by httptest, as in semantic_cmd_test.go. The crash and
 // disk-full cases re-run this test binary as a child process running one
 // command, so a real process can be killed or given a file-size limit.
-//
-// A test that pins a known defect fails only with GRAPHLUME_EDGE_DEFECTS=1
-// and logs what it saw otherwise, so the suite stays green while the defect
-// is open.
-
-func edgeDefects() bool { return os.Getenv("GRAPHLUME_EDGE_DEFECTS") == "1" }
 
 // edgeRepo writes files*funcs documented Go functions (plus one variable per
 // file) and returns the root. Names are drawn from the tiny model's
@@ -589,7 +583,9 @@ func TestEdgeDiskFullDuringEmbedding(t *testing.T) {
 
 // TestEdgeConcurrentEnableProcessesShareOneCache: two `semantic enable`
 // processes on one machine and one repository. Neither corrupts the cache or
-// the index; both should succeed (the second waits for the index lock).
+// the index; both succeed, one downloads and the other waits for it and
+// reuses the asset (the cache's lock), and the second waits for the index
+// lock to embed.
 func TestEdgeConcurrentEnableProcessesShareOneCache(t *testing.T) {
 	f := newSemFixture(t, false)
 	root := edgeRepo(t, 10, 20)
@@ -632,11 +628,10 @@ func TestEdgeConcurrentEnableProcessesShareOneCache(t *testing.T) {
 	}
 	t.Logf("%d enables made %d requests", n, f.requestCount())
 	if len(failed) > 0 {
-		msg := strings.Join(failed, "\n")
-		if edgeDefects() {
-			t.Fatal(msg)
-		}
-		t.Log(msg)
+		t.Fatal(strings.Join(failed, "\n"))
+	}
+	if got := f.requestCount(); got != 1 {
+		t.Errorf("%d concurrent enables made %d download requests, want 1", n, got)
 	}
 }
 

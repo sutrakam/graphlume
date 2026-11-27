@@ -114,7 +114,21 @@ func (e env) consent(t *testing.T) config.SemanticConsent {
 	return c
 }
 
+// cacheFiles lists the cache, leaving out the empty lock file a download
+// takes (lockName): it holds nothing, and stays so that every process locks
+// the same file.
 func (e env) cacheFiles(t *testing.T) []string {
+	t.Helper()
+	var names []string
+	for _, n := range e.allCacheFiles(t) {
+		if !strings.HasSuffix(n, ".lock") {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
+func (e env) allCacheFiles(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(e.cache)
 	if errors.Is(err, os.ErrNotExist) {
@@ -524,7 +538,7 @@ func TestDisableAndPurge(t *testing.T) {
 	if err := Disable(e.opts(pin, ""), true); err != nil {
 		t.Fatal(err)
 	}
-	if files := e.cacheFiles(t); len(files) != 1 || files[0] != "keep.txt" {
+	if files := e.allCacheFiles(t); len(files) != 1 || files[0] != "keep.txt" {
 		t.Errorf("purge left %v", files)
 	}
 }

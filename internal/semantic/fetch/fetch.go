@@ -18,13 +18,17 @@ package fetch
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	gfs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
@@ -80,8 +84,13 @@ type Options struct {
 type Result struct {
 	Path   string
 	Source Source
-	// URL is what was downloaded, empty when nothing was.
+	// URL is what was downloaded, empty when nothing was, with any
+	// user:password in it redacted: it is shown and reported.
 	URL string
+	// Notes are things the user should know that did not stop the asset
+	// from being used, such as a licence that could not be written beside
+	// it.
+	Notes []string
 }
 
 // DefaultCacheDir is ~/.graphlume/models, beside the provisioned indexers.
@@ -153,10 +162,17 @@ func checkPin(pin semantic.Pin) error {
 //
 //  1. --model-dir: verify the pre-seeded file and install it. Never the
 //     network.
-//  2. The cache: a verified hit is used as it is; a corrupt file is removed.
+//  2. The cache: a verified hit is used as it is, and needs no write (a
+//     read-only, pre-seeded cache works); a corrupt file is replaced.
 //  3. Offline: fail, saying how to proceed.
 //  4. Download from the mirror or the release into a temporary file in the
 //     cache, verified by size and SHA-256, then renamed into place.
+//
+// Every write to the cache happens under the cache's lock for this asset, so
+// processes that enable at the same time download once: the first holds the
+// lock and downloads, the others wait for it and find the verified asset.
+// Holding the lock also makes any other temporary download of this asset an
+// orphan (a process killed part way), which is removed.
 //
 // Ensure does not ask anyone: the caller holds the consent (Enable does).
 func Ensure(ctx context.Context, o Options) (Result, error) {
@@ -172,22 +188,27 @@ func Ensure(ctx context.Context, o Options) (Result, error) {
 
 	if o.ModelDir != "" {
 		src := filepath.Join(o.ModelDir, pin.AssetName)
+		if err := Verify(src, pin); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return Result{}, fmt.Errorf("--model-dir: %s does not exist; it must hold the pinned asset %s", src, pin.AssetName)
+			}
+			return Result{}, fmt.Errorf("--model-dir: %w", err)
+		}
+		unlock, err := lockCache(ctx, dir, pin)
+		if err != nil {
+			return Result{}, err
+		}
+		defer unlock()
+		removeOrphans(dir, pin)
 		if err := installFrom(src, dir, pin); err != nil {
 			return Result{}, err
 		}
 		return Result{Path: path, Source: SourceModelDir}, nil
 	}
 
-	switch err := Verify(path, pin); {
-	case err == nil:
-		if err := writeLicense(dir, pin); err != nil {
-			return Result{}, err
-		}
-		return Result{Path: path, Source: SourceCache}, nil
-	case errors.Is(err, os.ErrNotExist):
-	default:
-		// Only ever a file this package put there: replace it.
-		_ = os.Remove(path)
+	if res, ok := cached(dir, pin); ok {
+		tidy(dir, pin)
+		return res, nil
 	}
 
 	if o.offline() {
@@ -196,12 +217,24 @@ func Ensure(ctx context.Context, o Options) (Result, error) {
 			download.ErrOffline, pin.ModelID, dir, pin.AssetName, download.OfflineEnv)
 	}
 
+	unlock, err := lockCache(ctx, dir, pin)
+	if err != nil {
+		return Result{}, err
+	}
+	defer unlock()
+	// Another process may have finished while this one waited for the lock.
+	if res, ok := cached(dir, pin); ok {
+		return res, nil
+	}
+	removeOrphans(dir, pin)
+	if err := Verify(path, pin); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Only ever a file this package put there: replace it.
+		_ = os.Remove(path)
+	}
+
 	url, source := o.url(), SourceDownload
 	if o.mirror() != "" {
 		source = SourceMirror
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return Result{}, fmt.Errorf("semantic model cache: %w", err)
 	}
 	tmp := filepath.Join(dir, fmt.Sprintf(".%s.%d.download", pin.AssetName, os.Getpid()))
 	defer func() { _ = os.Remove(tmp) }()
@@ -216,21 +249,84 @@ func Ensure(ctx context.Context, o Options) (Result, error) {
 	if err := os.Rename(tmp, path); err != nil {
 		return Result{}, fmt.Errorf("semantic model cache: %w", err)
 	}
-	return Result{Path: path, Source: source, URL: url}, nil
+	return Result{Path: path, Source: source, URL: download.Redact(url)}, nil
+}
+
+// cached reports a verified asset already in the cache. It writes nothing
+// that is required: a licence missing beside the asset is put back when the
+// cache can be written, and is a note when it cannot (a read-only cache an
+// administrator seeded), since the asset itself needs no write.
+func cached(dir string, pin semantic.Pin) (Result, bool) {
+	path := filepath.Join(dir, pin.AssetName)
+	if Verify(path, pin) != nil {
+		return Result{}, false
+	}
+	res := Result{Path: path, Source: SourceCache}
+	if err := writeLicense(dir, pin); err != nil {
+		res.Notes = append(res.Notes, fmt.Sprintf("the model's licence could not be written beside it (%v); "+
+			"its terms are listed in THIRD_PARTY.md", err))
+	}
+	return res, true
+}
+
+// lockWait is how often a process waiting for another one's download looks
+// again.
+const lockWait = 50 * time.Millisecond
+
+// lockCache takes the cache's lock for pin's asset, waiting for another
+// process that holds it until ctx ends. The lock is an advisory file lock,
+// released by the operating system if its holder dies.
+func lockCache(ctx context.Context, dir string, pin semantic.Pin) (func(), error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("semantic model cache: %w", err)
+	}
+	name := filepath.Join(dir, lockName(pin))
+	for {
+		l, err := gfs.TryLock(name)
+		if err == nil {
+			return func() { _ = l.Unlock() }, nil
+		}
+		if !errors.Is(err, gfs.ErrLocked) {
+			return nil, fmt.Errorf("semantic model cache: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(lockWait):
+		}
+	}
+}
+
+func lockName(pin semantic.Pin) string { return "." + pin.AssetName + ".lock" }
+
+// removeOrphans deletes temporary downloads of pin's asset. The caller holds
+// the asset's lock, so no live process of this version is writing one: what
+// is left was written by a process that was killed. Best effort.
+func removeOrphans(dir string, pin semantic.Pin) {
+	for _, pattern := range []string{"." + pin.AssetName + ".*.download", "." + pin.AssetName + ".LICENSE.*.tmp"} {
+		leftovers, _ := filepath.Glob(filepath.Join(dir, pattern))
+		for _, f := range leftovers {
+			_ = os.Remove(f)
+		}
+	}
+}
+
+// tidy removes orphaned temporary downloads when the cache's lock is free
+// at once. It never waits and never fails: on a read-only cache, or while
+// another process downloads, it does nothing.
+func tidy(dir string, pin semantic.Pin) {
+	l, err := gfs.TryLock(filepath.Join(dir, lockName(pin)))
+	if err != nil {
+		return
+	}
+	defer func() { _ = l.Unlock() }()
+	removeOrphans(dir, pin)
 }
 
 // installFrom copies a pre-seeded asset into the cache through a temporary
-// file and verifies the copy, so what is installed is what was checked.
+// file and verifies the copy, so what is installed is what was checked. The
+// caller holds the cache's lock.
 func installFrom(src, dir string, pin semantic.Pin) error {
-	if err := Verify(src, pin); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("--model-dir: %s does not exist; it must hold the pinned asset %s", src, pin.AssetName)
-		}
-		return fmt.Errorf("--model-dir: %w", err)
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("semantic model cache: %w", err)
-	}
 	tmp := filepath.Join(dir, fmt.Sprintf(".%s.%d.download", pin.AssetName, os.Getpid()))
 	defer func() { _ = os.Remove(tmp) }()
 	if err := copyFile(src, tmp); err != nil {
@@ -262,24 +358,104 @@ func copyFile(src, dst string) error {
 	return out.Close()
 }
 
-// writeLicense puts the pin's licence beside the asset, atomically.
+// writeLicense puts the pin's licence beside the asset, atomically, through a
+// temporary file of its own: two processes writing the same licence at once
+// each rename their own file, and either result is the same text.
 func writeLicense(dir string, pin semantic.Pin) error {
 	if pin.LicenseText == "" {
 		return nil
 	}
 	path := filepath.Join(dir, pin.AssetName+".LICENSE")
-	if b, err := os.ReadFile(path); err == nil && string(b) == pin.LicenseText { //nolint:gosec // G304: a fixed name in the model cache
+	if licenseIsCurrent(path, pin) {
 		return nil
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(pin.LicenseText), 0o600); err != nil {
+	f, err := os.CreateTemp(dir, "."+pin.AssetName+".LICENSE.*.tmp")
+	if err != nil {
 		return fmt.Errorf("semantic model licence: %w", err)
+	}
+	tmp := f.Name()
+	_, werr := f.WriteString(pin.LicenseText)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("semantic model licence: %w", werr)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
+		if licenseIsCurrent(path, pin) {
+			return nil // another writer put the same text there
+		}
 		return fmt.Errorf("semantic model licence: %w", err)
 	}
 	return nil
+}
+
+func licenseIsCurrent(path string, pin semantic.Pin) bool {
+	b, err := os.ReadFile(path) //nolint:gosec // G304: a fixed name in the model cache
+	return err == nil && string(b) == pin.LicenseText
+}
+
+// Open is the runtime path: the model a user consented to, read from the
+// cache once, checked against its pin (size and SHA-256) and decoded from
+// those same bytes, so the file cannot be swapped between the check and the
+// load. It never dials. Callers fail open on its error: one diagnostic, then
+// lexical-only results.
+func Open(c config.SemanticConsent, pin semantic.Pin, cacheDir string) (*semantic.Model, string, error) {
+	if !c.Covers(pin.ModelID, pin.SHA256) {
+		return nil, "", fmt.Errorf("%w (%s); run `graphlume semantic enable`", ErrNotConsented, pin.ModelID)
+	}
+	if cacheDir == "" {
+		cacheDir = DefaultCacheDir()
+	}
+	path := filepath.Join(cacheDir, pin.AssetName)
+	data, err := readPinned(path, pin)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, path, fmt.Errorf("%w: %s; run `graphlume semantic enable` to fetch it again", ErrNotCached, path)
+		}
+		return nil, path, err
+	}
+	a, err := semantic.Decode(data, semantic.Expect{ModelID: pin.ModelID, Dim: pin.Dim})
+	if err != nil {
+		return nil, path, err
+	}
+	m, err := semantic.NewModel(a)
+	if err != nil {
+		return nil, path, err
+	}
+	return m, path, nil
+}
+
+// readPinned reads the file at path, refusing it unless it is a regular file
+// of the pinned size whose bytes hash to the pinned SHA-256. The size is
+// checked before anything is read, and the read is bounded by it.
+func readPinned(path string, pin semantic.Pin) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: the asset's name in the model cache
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() != pin.Size {
+		return nil, fmt.Errorf("%w: %s is %d bytes, pinned %d", ErrModelMismatch, path, fi.Size(), pin.Size)
+	}
+	data := make([]byte, pin.Size)
+	if _, err := io.ReadFull(f, data); err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrModelMismatch, path, err)
+	}
+	if n, _ := f.Read(make([]byte, 1)); n != 0 {
+		return nil, fmt.Errorf("%w: %s grew while it was read", ErrModelMismatch, path)
+	}
+	sum := sha256.Sum256(data)
+	if got := hex.EncodeToString(sum[:]); !download.EqualHex(got, pin.SHA256) {
+		return nil, fmt.Errorf("%w: %s has sha256 %s, pinned %s", ErrModelMismatch, path, got, pin.SHA256)
+	}
+	return data, nil
 }
 
 // Locate is the runtime path: the verified cached asset for a model the
@@ -328,12 +504,16 @@ func Disable(o Options, purge bool) error {
 		if checkPin(p) != nil {
 			continue
 		}
-		for _, name := range []string{p.AssetName, p.AssetName + ".LICENSE", p.AssetName + ".LICENSE.tmp"} {
+		for _, name := range []string{p.AssetName, p.AssetName + ".LICENSE", p.AssetName + ".LICENSE.tmp", lockName(p)} {
 			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("purge %s: %w", name, err)
 			}
 		}
-		leftovers, _ := filepath.Glob(filepath.Join(dir, "."+p.AssetName+".*.download"))
+		var leftovers []string
+		for _, pattern := range []string{"." + p.AssetName + ".*.download", "." + p.AssetName + ".LICENSE.*.tmp"} {
+			m, _ := filepath.Glob(filepath.Join(dir, pattern))
+			leftovers = append(leftovers, m...)
+		}
 		for _, f := range leftovers {
 			if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("purge %s: %w", filepath.Base(f), err)
