@@ -923,12 +923,8 @@ func writeTestPlan(out io.Writer, plan tests.TestPlan) {
 	}
 	fmt.Fprintln(out, "\nRun:")
 	for _, c := range plan.Commands {
-		where := ""
-		if c.Dir != "." {
-			where = "(cd " + c.Dir + ") "
-		}
-		fmt.Fprintf(out, "  %s%s\n    %d test(s), found by %s, confidence %s\n",
-			where, c.Command, len(c.Tests), c.Signal, c.Confidence)
+		fmt.Fprintf(out, "  %s\n    %d test(s), found by %s, confidence %s\n",
+			c.CommandLine(), len(c.Tests), c.Signal, c.Confidence)
 	}
 	for _, u := range plan.Unplanned {
 		fmt.Fprintf(out, "  %s (%s): no command written; %s\n", u.Test, u.File, u.Reason)

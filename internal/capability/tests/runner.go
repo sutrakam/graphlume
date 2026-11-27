@@ -442,6 +442,20 @@ func anchored(names []string) string {
 
 var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_./=+:,@-]+$`)
 
+// ShellQuote quotes s for a POSIX shell when it needs quoting.
+func ShellQuote(s string) string {
+	return shellQuote(s)
+}
+
+// CommandLine returns the runnable shell command line, cd-ing into Dir first
+// when Dir is not ".".
+func (c RunCommand) CommandLine() string {
+	if c.Dir == "." || c.Dir == "" {
+		return c.Command
+	}
+	return "cd " + ShellQuote(c.Dir) + " && " + c.Command
+}
+
 // shellQuote quotes s for a POSIX shell when it needs quoting.
 func shellQuote(s string) string {
 	if shellSafe.MatchString(s) {
