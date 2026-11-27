@@ -12,6 +12,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // This file turns a Plan into the offers `graphlume init` walks a user
@@ -395,10 +396,10 @@ func FindCBuild(repoRoot, dir string) CBuild {
 	return CBuild{Dir: dir}
 }
 
-// downloads reports whether saying yes to the offer makes GraphLume fetch
+// Downloads reports whether saying yes to the offer makes GraphLume fetch
 // something over the network: an indexer, a container image, module
 // dependencies, or a toolchain or helper its installer downloads.
-func (it SetupItem) downloads() bool {
+func (it SetupItem) Downloads() bool {
 	switch it.Kind {
 	case SetupIndexer, SetupFetch, SetupBuildConsent:
 		return true
@@ -411,15 +412,20 @@ func (it SetupItem) downloads() bool {
 	}
 }
 
-// runsRepoBuild reports whether saying yes runs the repository's own build.
-func (it SetupItem) runsRepoBuild() bool {
+// RunsRepoBuild reports whether saying yes runs the repository's own build.
+func (it SetupItem) RunsRepoBuild() bool {
 	return it.Kind == SetupRepoBuild || it.Kind == SetupBuildConsent
 }
 
 // DownloadsForbiddenBy names what forbids downloads for this plan (a
 // restriction's layer, or GRAPHLUME_OFFLINE), or is empty when nothing does.
-func (p Plan) DownloadsForbiddenBy() string {
-	if by := p.Restrictions.DownloadsForbiddenBy; by != "" {
+func (p Plan) DownloadsForbiddenBy() string { return DownloadsForbiddenBy(p.Restrictions) }
+
+// DownloadsForbiddenBy names what forbids downloads under r (a restriction's
+// layer, or GRAPHLUME_OFFLINE as the environment says it now), or is empty
+// when nothing does.
+func DownloadsForbiddenBy(r security.Restrictions) string {
+	if by := r.DownloadsForbiddenBy; by != "" {
 		return by
 	}
 	if download.Offline() {
@@ -442,7 +448,7 @@ func SetupItems(plan Plan, env SetupEnv) []SetupItem {
 		// An offer that cannot be carried out is not made: nothing is
 		// downloaded while downloads are forbidden, and no repository build
 		// is offered while builds are.
-		if (noDownloads && it.downloads()) || (noBuilds && it.runsRepoBuild()) {
+		if (noDownloads && it.Downloads()) || (noBuilds && it.RunsRepoBuild()) {
 			return
 		}
 		if it.Install != nil && it.Install.Indexer == SCIPGo {

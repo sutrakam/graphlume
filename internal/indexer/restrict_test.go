@@ -108,12 +108,12 @@ func TestPlanClampsRepoBuildToTheRestrictions(t *testing.T) {
 	}
 }
 
-// TestIndexerSetupGuideHonoursOfflineAndPolicy: `graphlume init`'s setup
+// TestSetupItemsWithholdForbiddenOffers: `graphlume init`'s setup
 // guide makes no offer that would download anything when GRAPHLUME_OFFLINE
 // is set or a restriction forbids downloads, and no offer to run the
 // repository's build when a restriction forbids that. Offers that need
 // neither are still made.
-func TestIndexerSetupGuideHonoursOfflineAndPolicy(t *testing.T) {
+func TestSetupItemsWithholdForbiddenOffers(t *testing.T) {
 	t.Setenv(download.OfflineEnv, "")
 	root := writeTree(t, "CMakeLists.txt", "go.mod")
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/m\n\ngo 1.22\n\nrequire rsc.io/quote v1.5.2\n"), 0o600); err != nil {
@@ -157,7 +157,7 @@ func TestIndexerSetupGuideHonoursOfflineAndPolicy(t *testing.T) {
 	checkNoDownloads := func(name string, items []SetupItem) {
 		t.Helper()
 		for _, it := range items {
-			if it.downloads() {
+			if it.Downloads() {
 				t.Errorf("%s: offered %s (%s), which downloads", name, it.Key, it.Kind)
 			}
 		}
