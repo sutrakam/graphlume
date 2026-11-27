@@ -589,8 +589,8 @@ func toolDescriptions() map[string]string {
 			"their direct callers split into compiler-proven (exact) and inferred (high, medium, low: " +
 			"leads to verify), the tests to run, changes no indexed definition covers, and every changed " +
 			"file. Lines are mapped onto definitions only when the diff is against the revision the index " +
-			"was built at and the index holds that revision's content (not uncommitted edits); otherwise " +
-			"it says line_mapping_unaligned and lists files only. An empty caller " +
+			"was built at, each file on the side the index holds (committed or working-tree content); " +
+			"otherwise it says line_mapping_unaligned and lists files only. An empty caller " +
 			"or test section is unresolved, not absent. The full lists are in the structured result under handoff.",
 
 		"taint": "Find call paths from an entry point (a handler a route is bound to, or a ServeHTTP " +
@@ -600,7 +600,9 @@ func toolDescriptions() map[string]string {
 			"path, not a proven data flow: treat it as a lead to inspect. Confidence is the weakest edge " +
 			"on the path, high at most and never exact. Calls the index could not bind (libraries, " +
 			"interfaces, reflection, eval) are not followed and are listed in the notes, so an empty " +
-			"result means unresolved, not clean.",
+			"result means unresolved, not clean. By default it walks only the entry points that reach " +
+			"a changed file (the files named, else the working tree's changes); scope 'full' walks " +
+			"every entry point.",
 
 		"skeleton": "Signature-only view of one file: implementation bodies are stripped, types, " +
 			"signatures and doc comments kept. The saving depends on how much of the file is bodies and " +

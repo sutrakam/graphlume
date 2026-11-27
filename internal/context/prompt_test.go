@@ -132,7 +132,7 @@ func TestPromptInjectionSanitizationAndBudget(t *testing.T) {
 		Mode:        PromptModeAlways,
 		MaxTokens:   120,
 		IncludeDiff: true,
-		DiffFiles:   []string{"evil\x00\x1b[31mfile.go", "good/file.go"},
+		Changes:     changedFiles("evil\x00\x1b[31mfile.go", "good/file.go"),
 		HeadSHA:     "abcdef1234567",
 		BuiltAtSHA:  "1234567abcdef",
 	})

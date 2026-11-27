@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"testing"
 )
 
@@ -96,6 +97,46 @@ func TestWorkingTreeStatusOnARealRepository(t *testing.T) {
 	}
 	if _, err := BlobsAt(context.Background(), dir, "--output=/tmp/x", []string{"alpha.go"}); err == nil {
 		t.Fatal("a revision that is an option was passed to git")
+	}
+}
+
+// TestChangedFilesNamesEachNewFile: a new file in a new directory is
+// listed as itself, not as the directory (which names no file), and a
+// rename lists both sides.
+func TestChangedFilesNamesEachNewFile(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-q")
+	write("alpha.go", "package a\n")
+	write("old.go", "package a\n\nfunc Old() {}\n")
+	run("add", ".")
+	run("commit", "-q", "-m", "init")
+	write("alpha.go", "package a\n\nfunc F() {}\n")
+	write("api/v2/handler.go", "package v2\n")
+	run("mv", "old.go", "renamed.go")
+
+	got, err := ChangedFiles(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(got)
+	if want := []string{"alpha.go", "api/v2/handler.go", "old.go", "renamed.go"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("ChangedFiles = %q, want %q", got, want)
 	}
 }
 

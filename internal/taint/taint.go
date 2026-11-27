@@ -18,6 +18,12 @@
 // reflection or eval) are not followed, budgets that ran out are named, and
 // a repository with no route-bound handler has no entry points to start
 // from. An empty result means no path was found, not that none exists.
+//
+// WHAT IT READS. Only what the walked entry points reach, a frontier at a
+// time through Graph, never the whole run. Scoped to changed files, it walks
+// only the entry points that reach a definition in one (see Walk), which is
+// what makes a call after an edit cheap: on a 17,700-file repository the
+// whole-run read alone was 3-6 s and 700 MB.
 package taint
 
 import (
@@ -121,16 +127,6 @@ var dynamicCalls = map[string]struct{ bare bool }{
 	"__import__":    {bare: true},
 }
 
-// Input is the slice of the index the analysis reads.
-type Input struct {
-	Symbols  []model.Symbol
-	Edges    []model.Edge
-	FilePath map[int64]string
-	// Sites are call sites named like a sink or a dynamic call (see
-	// SinkNames); they need not be bound to anything in this index.
-	Sites []CallSite
-}
-
 // FlowStep is one hop along a path.
 type FlowStep struct {
 	File   string `json:"file"`
@@ -161,6 +157,11 @@ type Options struct {
 
 // Report is the findings and what the analysis could not see.
 type Report struct {
+	// Scope is "full" when every entry point was a candidate, "diff" when
+	// only those that reach a changed file were.
+	Scope string `json:"scope"`
+	// Changed is the changed files a diff-scoped walk started from.
+	Changed       []string  `json:"changed,omitempty"`
 	Findings      []Finding `json:"findings"`
 	Blindspots    []string  `json:"blindspots"`
 	Sources       int       `json:"sources"`
@@ -236,8 +237,13 @@ type siteHit struct {
 	sink string // the qualified sink it matches; "" for a dynamic call
 }
 
-// Analyze walks CALLS edges from every entry point, each with its own budget.
-func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
+// Walk finds call paths from entry points to sinks, each entry point with
+// its own budget. With scope.Changed empty it starts from every entry point
+// in the index; otherwise only from those that reach a definition in a
+// changed file (see affectedEntries). Either way it reads only the part of
+// the graph its entry points reach (see load), and a scoped walk of an entry
+// point is the same walk a whole-index one makes of it.
+func Walk(ctx context.Context, g Graph, rules []Rule, opts Options, scope Scope) (Report, error) {
 	if opts.MaxCallDepth <= 0 {
 		opts.MaxCallDepth = 8
 	}
@@ -251,55 +257,54 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
 		rules = DefaultRules()
 	}
 
-	symByID := make(map[int64]model.Symbol, len(in.Symbols))
-	byFile := map[string][]model.Symbol{}
-	for _, s := range in.Symbols {
-		symByID[s.ID] = s
-		if callable(s.Kind) {
-			f := in.FilePath[s.FileID]
-			byFile[f] = append(byFile[f], s)
-		}
-	}
-
-	// CALLS only: CONTAINS, TESTED_BY, DOCUMENTS and the rest are not a
-	// path data can take. Sorted so the walk, and so the findings, are the
-	// same on every run.
-	adj := map[int64][]model.Edge{}
-	var sources []int64
-	seenSource := map[int64]bool{}
-	for _, e := range in.Edges {
-		switch e.Kind {
-		case model.EdgeCalls:
-			adj[e.SrcID] = append(adj[e.SrcID], e)
-		case model.EdgeExposes:
-			if s, ok := symByID[e.DstID]; ok && callable(s.Kind) && !seenSource[s.ID] {
-				seenSource[s.ID] = true
-				sources = append(sources, s.ID)
-			}
-		}
-	}
-	for _, s := range in.Symbols {
-		if s.Name == "ServeHTTP" && callable(s.Kind) && !seenSource[s.ID] {
-			seenSource[s.ID] = true
-			sources = append(sources, s.ID)
-		}
-	}
-	for id := range adj {
-		sort.Slice(adj[id], func(i, j int) bool { return adj[id][i].DstID < adj[id][j].DstID })
-	}
-	sort.Slice(sources, func(i, j int) bool { return sources[i] < sources[j] })
-
-	var rep Report
+	rep := Report{Scope: "full"}
 	rep.Blindspots = []string{
 		"Only calls the index bound to a definition are followed. Calls into libraries, through " +
 			"interfaces without a compiler index, and by reflection or eval are not, so an empty " +
 			"result means no path was found, not that none exists.",
 		"A finding is a call path, not a data flow: it does not prove the input reaches the sink.",
 	}
+	var sources []int64
+	whole := len(scope.Changed) == 0
+	if !whole {
+		changed := sortedUnique(scope.Changed)
+		aff, err := affectedEntries(ctx, g, changed, opts.MaxCallDepth)
+		if err != nil {
+			return Report{}, err
+		}
+		if aff.overflow {
+			whole = true
+			rep.Blindspots = append(rep.Blindspots, fmt.Sprintf("The %d changed file(s) are reached through "+
+				"more than %d definitions' callers, so every entry point was walked instead of only those "+
+				"that reach the change.", len(changed), maxAffected))
+		} else {
+			rep.Scope, rep.Changed, sources = "diff", changed, aff.entries
+			rep.Blindspots = append(rep.Blindspots, fmt.Sprintf("Diff-scoped: only the %d entry point(s) "+
+				"that reach a definition in the %d changed file(s) within %d bound calls were walked; "+
+				"an entry point that reaches the change only through calls the index could not bind "+
+				"was not.", len(aff.entries), len(changed), opts.MaxCallDepth))
+			if n := len(aff.unindexed); n > 0 {
+				listed := aff.unindexed[:min(n, maxListed)]
+				rep.Blindspots = append(rep.Blindspots, fmt.Sprintf("%d changed file(s) hold no definition "+
+					"in the index (deleted, not yet indexed, or not source): %s.", n, strings.Join(listed, ", ")))
+			}
+		}
+	}
+	if whole {
+		var err error
+		if sources, err = entryPoints(ctx, g); err != nil {
+			return Report{}, err
+		}
+	}
 	if len(sources) == 0 {
-		rep.Blindspots = append(rep.Blindspots, "No entry points: no route in this index is bound to a "+
-			"handler and no ServeHTTP method is indexed, so nothing was walked. This is unresolved, not clean.")
-		return rep
+		if rep.Scope == "diff" {
+			rep.Blindspots = append(rep.Blindspots, "No entry point reaches a definition in the changed "+
+				"files over calls the index bound, so nothing was walked. This is unresolved, not clean.")
+		} else {
+			rep.Blindspots = append(rep.Blindspots, "No entry points: no route in this index is bound to a "+
+				"handler and no ServeHTTP method is indexed, so nothing was walked. This is unresolved, not clean.")
+		}
+		return rep, nil
 	}
 	if len(sources) > opts.MaxSources {
 		rep.Blindspots = append(rep.Blindspots, fmt.Sprintf("%d entry points; walked the first %d (max_sources). "+
@@ -308,6 +313,16 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
 	}
 	rep.Sources = len(sources)
 
+	sg, err := load(ctx, g, sources, opts.MaxCallDepth, SinkNames(rules))
+	if err != nil {
+		return Report{}, err
+	}
+	walk(ctx, sg, rules, opts, &rep)
+	return rep, nil
+}
+
+// walk walks sg from each of its sources, for each rule.
+func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Report) {
 	// Sink definitions and sink call sites, per rule.
 	type ruleIndex struct {
 		rule     Rule
@@ -322,13 +337,13 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
 				ri.sinks[s] = true
 			}
 		}
-		for _, s := range in.Symbols {
-			if !callable(s.Kind) {
+		for _, d := range sg.syms {
+			if !callable(d.Kind) {
 				continue
 			}
-			for _, f := range qualifiedForms(s, in.FilePath[s.FileID]) {
+			for _, f := range qualifiedForms(d.Symbol, d.File) {
 				if ri.sinks[f] {
-					ri.sinkSyms[s.ID] = f
+					ri.sinkSyms[d.ID] = f
 					break
 				}
 			}
@@ -342,7 +357,7 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
 		}
 	}
 	sitesIn := map[int64][]siteHit{}
-	for _, cs := range in.Sites {
+	for _, cs := range sg.sites {
 		var hit siteHit
 		q := cs.Name
 		if cs.Receiver != "" {
@@ -356,7 +371,7 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
 		default:
 			continue
 		}
-		if owner, ok := enclosing(byFile[cs.File], cs.Line); ok {
+		if owner, ok := enclosing(sg.byFile[cs.File], cs.Line); ok {
 			sitesIn[owner] = append(sitesIn[owner], hit)
 		}
 	}
@@ -366,8 +381,8 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
 		dynamicSeen                        = map[string]bool{}
 		findingSeen                        = map[string]bool{}
 	)
-	stepFor := func(s model.Symbol, kind string) FlowStep {
-		return FlowStep{File: in.FilePath[s.FileID], Line: s.Range.Start.Line, Symbol: s.Name, Kind: kind}
+	stepFor := func(d Definition, kind string) FlowStep {
+		return FlowStep{File: d.File, Line: d.Range.Start.Line, Symbol: d.Name, Kind: kind}
 	}
 	type item struct {
 		id   int64
@@ -375,12 +390,12 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
 		conf model.Confidence
 	}
 
-	for _, srcID := range sources {
+	for _, srcID := range sg.sources {
 		if ctx.Err() != nil {
 			rep.Blindspots = append(rep.Blindspots, "Cancelled before every entry point was walked; the rest are unverified.")
 			break
 		}
-		src := symByID[srcID]
+		src := sg.syms[srcID]
 		for _, ri := range idx {
 			if sanitizerNamed(src.Name, ri.rule.Sanitizers) {
 				continue
@@ -443,7 +458,7 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
 				}
 
 				if len(cur.path)-1 >= opts.MaxCallDepth {
-					if len(adj[cur.id]) > 0 {
+					if len(sg.adj[cur.id]) > 0 {
 						depthHits++
 						if depthHits <= maxListed {
 							rep.Blindspots = append(rep.Blindspots, fmt.Sprintf("%s from %s: depth %d reached at %s; "+
@@ -452,8 +467,8 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
 					}
 					continue
 				}
-				for _, e := range adj[cur.id] {
-					dst, ok := symByID[e.DstID]
+				for _, e := range sg.adj[cur.id] {
+					dst, ok := sg.syms[e.DstID]
 					if !ok || visited[dst.ID] {
 						continue
 					}
@@ -494,7 +509,6 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
 		}
 		return a.Path[0].Line < b.Path[0].Line
 	})
-	return rep
 }
 
 // enclosing returns the innermost callable whose range holds line.

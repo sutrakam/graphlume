@@ -606,6 +606,22 @@ func firstErrorLine(tr *sdk.CallToolResult) string {
 	return ""
 }
 
+// errorCode is the error_code line of a failWith result, or "" when it has
+// none.
+func errorCode(tr *sdk.CallToolResult) string {
+	for _, c := range tr.Content {
+		if t, ok := c.(*sdk.TextContent); ok {
+			for _, l := range strings.Split(t.Text, "\n") {
+				if code, ok := strings.CutPrefix(l, "error_code: "); ok {
+					return code
+				}
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
 // usageMiddleware measures every tools/call once, and hands the measurement to
 // the session's counters and, when one is configured, to the audit log.
 //
@@ -624,6 +640,7 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 		}
 
 		// Enforce a per-tool deadline if client context did not specify one.
+		callerCtx := ctx
 		serverDeadline := false
 		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 			var cancel context.CancelFunc
@@ -652,15 +669,22 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 			res, err = next(context.WithValue(ctx, callScratchKey{}, scratch), method, req)
 		}()
 
-		// The server's own deadline expiring is a failure of this call, not
+		// A deadline the server set expiring is a failure of this call, not
 		// a cancellation by the caller: the tool reports it as "cancelled"
 		// (that is what an expired context looks like from inside), whose
-		// hint tells the agent to ignore it.
-		if serverDeadline && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			if tr, ok := res.(*sdk.CallToolResult); ok && tr != nil && tr.IsError && err == nil {
+		// hint tells the agent to ignore it. Either the server's per-call
+		// limit expired, or a budget a tool set inside itself did while the
+		// caller was still waiting.
+		if tr, ok := res.(*sdk.CallToolResult); ok && tr != nil && tr.IsError && err == nil && callerCtx.Err() == nil {
+			switch {
+			case serverDeadline && errors.Is(ctx.Err(), context.DeadlineExceeded):
 				res, _, _ = failWith("timeout", serverTimeoutHint,
 					"%s did not finish within the server's %s limit for one call (%s)",
 					call.Params.Name, defaultToolTimeout, firstErrorLine(tr))
+			case errorCode(tr) == "cancelled":
+				res, _, _ = failWith("timeout", serverTimeoutHint,
+					"%s ran out of time on the server: one of its own time limits expired (%s)",
+					call.Params.Name, firstErrorLine(tr))
 			}
 		}
 

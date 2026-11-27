@@ -1553,6 +1553,13 @@ echo '{"hook_event_name":"UserPromptSubmit","prompt":"fix it"}' | graphlume prom
 | `--no-diff` | leave out the uncommitted diff's files |
 | `--hook` | act as a Claude Code `UserPromptSubmit` hook |
 
+HEAD, for the stale-index banner, is read from the git directory. The
+changed files come from `git status` (tracked files only), which runs beside
+the index lookup with at most half the budget, so a slow status costs the
+answer its changed files and never the lookup's time. Under `serve`, a status
+that outlasts its call is kept for the next one, which lists those files and
+says how old the list is.
+
 With `--hook` it reads the hook's JSON from standard input (at most 1 MiB,
 within 3 seconds, never from a terminal) and writes one line of JSON:
 `hookSpecificOutput.additionalContext` when the prompt was grounded, `{}` when
@@ -2113,8 +2120,10 @@ index was built at. A file the index holds as committed is mapped on the diff's
 old side; one it already holds edited (serve's edit check, `watch`, or an index
 run over the edits) on the working tree's side, and the capsule then says
 `aligned_to_working_tree`, with changed definitions unresolved where lines were
-removed. Against any other base, or over an index holding other content, it
-says `line_mapping_unaligned` and lists files only. Paths are the project's
+removed. A file the index holds in some other version (edited again since it
+was re-indexed) is listed but not mapped, and the other files still are. Against
+any other base, or when no changed file can be mapped, it says
+`line_mapping_unaligned` and lists files only. Paths are the project's
 own, also when the project is a subdirectory of its repository, and a user's
 `diff.mnemonicPrefix` or `diff.noprefix` does not change them. An empty caller
 or test section is unresolved, not absent, and so are the changed files when
@@ -3943,7 +3952,7 @@ tried, and how to fix it; it never picks a folder for you.
 | `--tokens-file FILE` | with `--http`, accept the named, scoped tokens in this file instead of one token; see [`serve create-token`](#serve-create-token) |
 | `--stateless` | with `--http`, keep no sessions, so clients can negotiate MCP 2026-07-28; the default is stateful (2025-11-25). `serve.stateless: true` in user config sets it too, and the flag wins. See [protocols](guides/protocols.md#stateless-http) |
 | `--audit-log FILE` | append one JSON line per tool call (default: `$GRAPHLUME_AUDIT_LOG`); records the call, never the answer. Rotated at `audit.max_mb` in user config, under a lock every writing process shares; see [rotating it](guides/protocols.md#rotating-it) |
-| `--check-edits` | on by default: before every answer, re-index the files changed in the working tree since the last check; `--check-edits=false` turns it off |
+| `--check-edits` | on by default: before every answer, re-index the files changed in the working tree since the last check (except `handoff`, which reads the working tree itself, and `prompt`, whose grounding answers inside its own time budget from the index as it stands); `--check-edits=false` turns it off |
 | `--watch` | also keep the index current between questions, as `graphlume watch` does |
 | `--estate FILE` | on the `full` profile, also expose the `estate` tool over the members in this estate file (the format `system --members` reads) |
 
@@ -3967,6 +3976,12 @@ describes the code as it is now. The answer says so: its provenance carries
   and left for `graphlume migrate`.
 - A file saved after the check, or an editor buffer that is not saved, is not
   in the answer.
+- `handoff` does not run the check. It reads the working tree itself (git diff
+  and status) and maps each changed file on the side of the diff the index
+  holds, so an index that has not caught up leaves it correct, and it says how
+  many changed files the index is behind on. A later call of another tool
+  re-indexes them. On a 19,000-file repository one edited file took 7 to 13 s
+  to re-index, which every handoff after an edit used to wait for.
 
 ```bash
 claude mcp add graphlume -- graphlume --project /path/to/repo serve

@@ -34,18 +34,23 @@ const (
 
 // PromptOptions configures one GroundPrompt call.
 type PromptOptions struct {
-	RawPrompt        string
-	Enabled          bool
-	Mode             PromptMode
-	MaxTokens        int
-	Timeout          time.Duration
-	IncludeDiff      bool
-	ScopeDir         string
-	RepoRoot         string
-	HeadSHA          string
-	BuiltAtSHA       string
-	DirtyFingerprint string
-	DiffFiles        []string
+	RawPrompt   string
+	Enabled     bool
+	Mode        PromptMode
+	MaxTokens   int
+	Timeout     time.Duration
+	IncludeDiff bool
+	ScopeDir    string
+	RepoRoot    string
+	HeadSHA     string
+	BuiltAtSHA  string
+	// Changes, read when IncludeDiff is set, returns the tracked files
+	// changed in the working tree and, when that list is older than this
+	// call, a note saying how old. GroundPrompt calls it once the index
+	// lookup is done, so a caller that starts its git read before calling
+	// GroundPrompt has the read run beside the lookup, not ahead of it in
+	// the same budget. It may wait for the read until ctx ends.
+	Changes func(ctx context.Context) (files []string, note string)
 	// FastColdStart uses targeted SQL/FTS queries (FindSymbolsByName + SearchFiles)
 	// instead of loading the full repository catalogue, keeping cold CLI hooks < 50ms.
 	FastColdStart    bool
@@ -76,16 +81,19 @@ type GroundedSymbol struct {
 
 // PromptSpec is the output of GroundPrompt.
 type PromptSpec struct {
-	Grounded         bool             `json:"grounded"`
-	Reason           string           `json:"reason"`
-	RawPrompt        string           `json:"raw_prompt"`
-	GroundedPrompt   string           `json:"grounded_prompt,omitempty"`
-	IndexStale       bool             `json:"index_stale"`
-	StaleWarning     string           `json:"stale_warning,omitempty"`
-	Symbols          []GroundedSymbol `json:"symbols,omitempty"`
-	Tests            []string         `json:"tests,omitempty"`
-	DiffFiles        []string         `json:"diff_files,omitempty"`
-	PolicyGuardrails []string         `json:"policy_guardrails,omitempty"`
+	Grounded       bool             `json:"grounded"`
+	Reason         string           `json:"reason"`
+	RawPrompt      string           `json:"raw_prompt"`
+	GroundedPrompt string           `json:"grounded_prompt,omitempty"`
+	IndexStale     bool             `json:"index_stale"`
+	StaleWarning   string           `json:"stale_warning,omitempty"`
+	Symbols        []GroundedSymbol `json:"symbols,omitempty"`
+	Tests          []string         `json:"tests,omitempty"`
+	DiffFiles      []string         `json:"diff_files,omitempty"`
+	// DiffNote, when set, says the changed files are from an earlier read
+	// of the working tree than this call's.
+	DiffNote         string   `json:"diff_note,omitempty"`
+	PolicyGuardrails []string `json:"policy_guardrails,omitempty"`
 	// DoNotRead names the files grounding found but left out because they are
 	// generated, vendored, lock or oversized files, each with why.
 	DoNotRead []string `json:"do_not_read,omitempty"`
@@ -205,22 +213,31 @@ func GroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph, ru
 		opts.Timeout = 200 * time.Millisecond
 	}
 
-	// One lookup per distinct question, however many callers ask it at
-	// once. The shared work runs on a context detached from every caller,
+	// One index lookup per distinct question, however many callers ask it
+	// at once. The shared work runs on a context detached from every caller,
 	// bounded by its own timeout, so one caller giving up does not fail the
-	// others; each caller waits only as long as its own context allows.
+	// others; each caller waits only as long as its own context allows. What
+	// depends on the caller's working tree (HEAD, the changed files) is not
+	// part of the lookup: each caller adds its own afterwards.
 	key := promptFlightKey(runID, opts)
 	ch := promptFlight.DoChan(key, func() (any, error) {
 		runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opts.Timeout)
 		defer cancel()
-		return runGroundPrompt(runCtx, asm, reg, g, runID, opts)
+		return lookupPrompt(runCtx, asm, reg, g, runID, opts)
 	})
 	select {
 	case r := <-ch:
 		if r.Err != nil {
 			return spec, r.Err
 		}
-		return r.Val.(PromptSpec).clone(), nil
+		found := r.Val.(PromptSpec).clone()
+		found.PolicyGuardrails = opts.PolicyGuardrails
+		markStale(&found, opts)
+		if found.Reason != "" {
+			// The lookup fell back already.
+			return found, nil
+		}
+		return finishPrompt(ctx, found, opts), nil
 	case <-ctx.Done():
 		// This caller stopped waiting; the lookup goes on for the others.
 		return fallBack(ctx, spec, ctx.Err()), nil
@@ -258,35 +275,23 @@ func (p *PromptSpec) noteError(err error) {
 	}
 }
 
-// promptFlightKey names one grounding question: the index run and the
-// revision it was built at, the working tree, and every option that changes
-// the answer. Each field is length-prefixed, so no two different questions
-// can spell the same key.
+// promptFlightKey names one index lookup: the run, the repository root
+// whose files a candidate must still exist in, and every option the lookup
+// reads. HEAD, the changed files and the guardrails are not in it: each
+// caller adds its own after the lookup. Each field is length-prefixed, so no
+// two different questions can spell the same key.
 func promptFlightKey(runID int64, opts PromptOptions) string {
 	h := sha256.New()
 	field := func(v string) { _, _ = fmt.Fprintf(h, "%d:%s|", len(v), v) }
 	field("ground")
 	field(strconv.FormatInt(runID, 10))
-	field(opts.BuiltAtSHA)
-	field(opts.HeadSHA)
-	field(opts.DirtyFingerprint)
 	field(opts.RepoRoot)
-	field(string(opts.Mode))
 	field(strconv.Itoa(opts.MaxTokens))
 	field(opts.Timeout.String())
-	field(strconv.FormatBool(opts.IncludeDiff))
 	field(strconv.FormatBool(opts.FastColdStart))
 	field(strconv.FormatBool(opts.Semantic != nil))
 	field(filepath.ToSlash(strings.TrimSpace(opts.ScopeDir)))
 	field(strings.TrimSpace(opts.RawPrompt))
-	field(strconv.Itoa(len(opts.DiffFiles)))
-	for _, d := range opts.DiffFiles {
-		field(d)
-	}
-	field(strconv.Itoa(len(opts.PolicyGuardrails)))
-	for _, g := range opts.PolicyGuardrails {
-		field(g)
-	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -326,24 +331,27 @@ func fastLookupNames(raw string, intent Intent) []string {
 	return out
 }
 
-func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph, runID int64, opts PromptOptions) (PromptSpec, error) {
-	spec := PromptSpec{
-		RawPrompt:        opts.RawPrompt,
-		PolicyGuardrails: opts.PolicyGuardrails,
+// markStale says when the index was built at another commit than HEAD.
+func markStale(spec *PromptSpec, opts PromptOptions) {
+	if opts.HeadSHA == "" || opts.BuiltAtSHA == "" || opts.HeadSHA == opts.BuiltAtSHA {
+		return
 	}
-	if opts.HeadSHA != "" && opts.BuiltAtSHA != "" && opts.HeadSHA != opts.BuiltAtSHA {
-		spec.IndexStale = true
-		shortHead := opts.HeadSHA
-		if len(shortHead) > 7 {
-			shortHead = shortHead[:7]
-		}
-		shortBuilt := opts.BuiltAtSHA
-		if len(shortBuilt) > 7 {
-			shortBuilt = shortBuilt[:7]
-		}
-		spec.StaleWarning = fmt.Sprintf("[Index stale: built at %s, HEAD is %s]", shortBuilt, shortHead)
+	spec.IndexStale = true
+	shortHead := opts.HeadSHA
+	if len(shortHead) > 7 {
+		shortHead = shortHead[:7]
 	}
+	shortBuilt := opts.BuiltAtSHA
+	if len(shortBuilt) > 7 {
+		shortBuilt = shortBuilt[:7]
+	}
+	spec.StaleWarning = fmt.Sprintf("[Index stale: built at %s, HEAD is %s]", shortBuilt, shortHead)
+}
 
+// lookupPrompt finds the prompt's candidates and tests in the index. It sets
+// Reason only when it falls back; the caller finishes a spec it found.
+func lookupPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph, runID int64, opts PromptOptions) (PromptSpec, error) {
+	spec := PromptSpec{RawPrompt: opts.RawPrompt}
 	scope := filepath.ToSlash(strings.TrimSpace(opts.ScopeDir))
 
 	if fast, ok := reg.(fastPromptSource); ok && opts.FastColdStart {
@@ -490,8 +498,15 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 		}
 	}
 
-	if opts.IncludeDiff {
-		for _, df := range opts.DiffFiles {
+	return spec, nil
+}
+
+// finishPrompt adds what the caller's working tree says to a spec the
+// lookup found, and lays out the grounded block.
+func finishPrompt(ctx context.Context, spec PromptSpec, opts PromptOptions) PromptSpec {
+	if opts.IncludeDiff && opts.Changes != nil {
+		files, note := opts.Changes(ctx)
+		for _, df := range files {
 			clean := sanitizePromptText(filepath.ToSlash(df))
 			if clean == "" {
 				continue
@@ -505,13 +520,16 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 				spec.DiffFiles = append(spec.DiffFiles, clean)
 			}
 		}
+		if len(spec.DiffFiles) > 0 {
+			spec.DiffNote = sanitizePromptText(note)
+		}
 	}
 
 	markDoNotRead(&spec, opts.RepoRoot)
 
 	if len(spec.Symbols) == 0 && len(spec.Tests) == 0 && len(spec.DiffFiles) == 0 && !spec.IndexStale {
 		spec.Reason = "no_matches"
-		return spec, nil
+		return spec
 	}
 
 	grounded, prefixSHA := formatGroundedBlock(spec, opts.MaxTokens)
@@ -520,7 +538,7 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 	spec.GroundedPrompt = grounded
 	spec.CachePrefixSHA256 = prefixSHA
 	spec.EstimatedTokens = (len(grounded) + 3) / 4
-	return spec, nil
+	return spec
 }
 
 // promptDoNotReadLimit bounds the do_not_read lines a grounded prompt carries.
@@ -616,6 +634,9 @@ func formatGroundedBlock(spec PromptSpec, maxTokens int) (string, string) {
 		}
 		if spec.StaleWarning != "" {
 			in.Volatile = append(in.Volatile, spec.StaleWarning)
+		}
+		if spec.DiffNote != "" && n.diff > 0 {
+			in.Volatile = append(in.Volatile, spec.DiffNote)
 		}
 		for _, d := range spec.DiffFiles[:n.diff] {
 			in.Volatile = append(in.Volatile, "uncommitted: "+d)

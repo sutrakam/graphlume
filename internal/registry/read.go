@@ -211,6 +211,78 @@ func (r *Registry) Symbols(ctx context.Context, runID int64) ([]model.Symbol, er
 	return out, rows.Err()
 }
 
+// FileDefinitions is one file of a run with the symbols indexed in it.
+type FileDefinitions struct {
+	File    model.File // ID, Path and ContentHash are set
+	Symbols []model.Symbol
+}
+
+// DefinitionsInFiles returns, for each of paths the run holds, the file and
+// its symbols (file rows excepted) ordered by position. A path the run does
+// not hold is absent from the map.
+//
+// One statement reads a file's content hash together with its symbols, so
+// the two always describe the same version of the file even while a writer
+// (watch, a git hook, serve's edit refresh) replaces it: a reader that read
+// the hash and the symbols apart could pair one version's hash with another's
+// lines.
+func (r *Registry) DefinitionsInFiles(ctx context.Context, runID int64, paths []string) (map[string]*FileDefinitions, error) {
+	out := make(map[string]*FileDefinitions, len(paths))
+	for start := 0; start < len(paths); start += idChunk {
+		chunk := paths[start:min(start+idChunk, len(paths))]
+		args := append([]any{runID}, toAny(chunk)...)
+		rows, err := r.db.QueryContext(ctx, `
+			SELECT f.id, f.path, f.content_hash,
+			       s.id, s.kind, s.name, s.fqn,
+			       s.start_line, s.start_col, s.end_line, s.end_col,
+			       COALESCE(s.signature,''), COALESCE(s.doc,''), s.exported, s.confidence, s.source,
+			       s.param_count
+			  FROM files f LEFT JOIN symbols s ON s.file_id = f.id AND s.kind <> 'file'
+			 WHERE f.index_run_id = ? AND f.path IN (`+placeholders(len(chunk))+`)
+			 ORDER BY f.path, s.start_line, s.fqn`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("registry: definitions in files: %w", err)
+		}
+		if err := scanFileDefinitions(rows, out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func scanFileDefinitions(rows *sql.Rows, out map[string]*FileDefinitions) error {
+	defer rows.Close()
+	for rows.Next() {
+		var f model.File
+		var id, start, startCol, end, endCol, exported, params sql.NullInt64
+		var kind, name, fqn, sig, doc, conf, src sql.NullString
+		if err := rows.Scan(&f.ID, &f.Path, &f.ContentHash,
+			&id, &kind, &name, &fqn, &start, &startCol, &end, &endCol,
+			&sig, &doc, &exported, &conf, &src, &params); err != nil {
+			return fmt.Errorf("registry: definitions in files: scan: %w", err)
+		}
+		fd := out[f.Path]
+		if fd == nil {
+			fd = &FileDefinitions{File: f}
+			out[f.Path] = fd
+		}
+		if !id.Valid {
+			continue // a file with no symbols
+		}
+		fd.Symbols = append(fd.Symbols, model.Symbol{
+			ID: id.Int64, FileID: f.ID, Kind: model.EntityKind(kind.String), Name: name.String, FQN: fqn.String,
+			Range: model.Range{
+				Start: model.Position{Line: int(start.Int64), Col: int(startCol.Int64)},
+				End:   model.Position{Line: int(end.Int64), Col: int(endCol.Int64)},
+			},
+			Signature: sig.String, Doc: doc.String, Exported: exported.Int64 == 1,
+			Confidence: model.Confidence(conf.String), Source: model.SourceType(src.String),
+			ParamCount: model.Arity(params.Int64),
+		})
+	}
+	return rows.Err()
+}
+
 // Edges lists a run's edges with their provenance intact. An edge is never
 // returned without its confidence and evidence — dropping them at the read
 // boundary would defeat the point of storing them.

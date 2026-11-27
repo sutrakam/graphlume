@@ -96,34 +96,42 @@ func WorkingTreeStatus(ctx context.Context, root string) ([]StatusEntry, []byte,
 	return workingTreeStatus(ctx, root, "normal")
 }
 
-// GroundingState is what prompt grounding reads from git: HEAD and, when
-// withChanges, the tracked files changed in the working tree with the raw
-// status as their fingerprint. The two reads run concurrently under ctx, and
-// a failed read leaves its result empty: these are hints, never required.
-// Untracked files are not listed, because finding them walks every
-// directory, which is most of what status costs on a large checkout (60 ms
-// without, 160-200 ms with, on a 17,700-file tree).
-func GroundingState(ctx context.Context, root string, withChanges bool) (head string, changed []string, fingerprint string) {
-	var wg sync.WaitGroup
-	if withChanges {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			entries, raw, err := workingTreeStatus(ctx, root, "no")
-			if err != nil {
-				return
-			}
-			fingerprint = string(raw)
-			for _, e := range entries {
-				changed = append(changed, e.Path)
-			}
-		}()
+// TrackedChanges lists the tracked files changed in root's working tree, for
+// prompt grounding. HEAD is not read here: a caller reads it from the git
+// directory (Repo.HeadSHA), which costs no process. Untracked files are not
+// listed, because finding them walks every directory, which is most of what
+// status costs on a large checkout (60 ms without, 160-200 ms with, on a
+// 17,700-file tree).
+func TrackedChanges(ctx context.Context, root string) ([]string, error) {
+	entries, _, err := workingTreeStatus(ctx, root, "no")
+	if err != nil {
+		return nil, err
 	}
-	if sha, err := RevParse(ctx, root, "HEAD"); err == nil {
-		head = sha
+	changed := make([]string, 0, len(entries))
+	for _, e := range entries {
+		changed = append(changed, e.Path)
 	}
-	wg.Wait()
-	return head, changed, fingerprint
+	return changed, nil
+}
+
+// ChangedFiles lists every file that differs between root's working tree
+// and HEAD: modified, added, deleted, untracked, and for a rename both the
+// new path and the old one. Untracked files are listed one by one, never as
+// the directory that holds them, so a new file in a new directory is named
+// as itself.
+func ChangedFiles(ctx context.Context, root string) ([]string, error) {
+	entries, _, err := workingTreeStatus(ctx, root, "all")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.Path)
+		if e.OrigPath != "" {
+			out = append(out, e.OrigPath)
+		}
+	}
+	return out, nil
 }
 
 func workingTreeStatus(ctx context.Context, root, untracked string, extra ...string) ([]StatusEntry, []byte, error) {

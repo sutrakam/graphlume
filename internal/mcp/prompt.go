@@ -77,6 +77,7 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 		return s.reply(ctx, call, &Response{Summary: "Prompt grounding skipped: index unavailable."})
 	}
 
+	start := time.Now()
 	callCtx, cancelCall := context.WithTimeout(ctx, timeout)
 	defer cancelCall()
 	// Within the grounding budget and alongside it: which grounded or
@@ -85,34 +86,39 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 	if pg.Enabled && mode != devctx.PromptModeOff {
 		siblings = s.startSiblingCheck(callCtx)
 	}
-	var headSHA, builtAtSHA, dirtyFP string
-	var diffFiles []string
+	var builtAtSHA string
 	if run, rerr := s.deps.Registry.CurrentRun(ctx); rerr == nil && run != nil {
 		builtAtSHA = run.GitRevision
 	}
+	// HEAD comes from the git directory, which costs no process. The status
+	// starts now and runs beside the lookup; once the lookup is done the
+	// answer waits for it only until git's share of the budget is spent (at
+	// most half of it), then lists what the last finished read found.
+	var headSHA string
+	var changes func(context.Context) ([]string, string)
 	if s.deps.Config.RepoRoot != "" {
-		// git and the lookup share one budget: git gets at most half of
-		// it, and this caller stops waiting for the lookup when the whole
-		// budget is spent, so a fallback answers within the configured
-		// timeout instead of after git's time plus the lookup's.
-		gitCtx, cancel := context.WithTimeout(callCtx, min(150*time.Millisecond, timeout/2))
-		headSHA, diffFiles, dirtyFP = acquiregit.GroundingState(gitCtx, s.deps.Config.RepoRoot, includeDiff)
-		cancel()
+		headSHA = s.headSHA(callCtx)
+	}
+	if includeDiff && s.deps.Config.RepoRoot != "" {
+		read := s.worktree.begin()
+		gitDone := start.Add(min(150*time.Millisecond, timeout/2))
+		changes = func(ctx context.Context) ([]string, string) {
+			return s.worktree.changes(ctx, read, start, gitDone)
+		}
 	}
 
 	spec, err := devctx.GroundPrompt(callCtx, s.assembler, s.deps.Registry, s.deps.Graph, runID, devctx.PromptOptions{
-		RawPrompt:        args.Task,
-		Enabled:          pg.Enabled,
-		Mode:             mode,
-		MaxTokens:        maxTokens,
-		Timeout:          timeout,
-		IncludeDiff:      includeDiff,
-		ScopeDir:         args.ScopeDir,
-		RepoRoot:         s.deps.Config.RepoRoot,
-		HeadSHA:          headSHA,
-		BuiltAtSHA:       builtAtSHA,
-		DirtyFingerprint: dirtyFP,
-		DiffFiles:        diffFiles,
+		RawPrompt:   args.Task,
+		Enabled:     pg.Enabled,
+		Mode:        mode,
+		MaxTokens:   maxTokens,
+		Timeout:     timeout,
+		IncludeDiff: includeDiff,
+		ScopeDir:    args.ScopeDir,
+		RepoRoot:    s.deps.Config.RepoRoot,
+		HeadSHA:     headSHA,
+		BuiltAtSHA:  builtAtSHA,
+		Changes:     changes,
 		// The same indexed lookups the CLI and the hook use: exact names,
 		// then file text. The full context assembler walks the call graph
 		// and does not finish inside a grounding budget on a large index
@@ -153,7 +159,7 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 			resp.Notes = append(resp.Notes, "No contract: nothing was grounded, so there is no scope to state.")
 		}
 	}
-	files := append([]string(nil), diffFiles...)
+	files := append([]string(nil), spec.DiffFiles...)
 	for _, sym := range spec.Symbols {
 		files = append(files, sym.File)
 	}

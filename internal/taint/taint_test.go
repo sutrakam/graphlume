@@ -1,7 +1,6 @@
 package taint
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -20,9 +19,9 @@ func call(src, dst int64, c model.Confidence) model.Edge {
 
 // fixture: a route bound to OrderHandler, which reaches exec.Command through
 // BuildCmd on compiler-proven edges; SafeHandler goes through SanitizeInput.
-func fixture() Input {
+func fixture() index {
 	files := map[int64]string{1: "api/handler.go", 2: "run/cmd.go", 3: "api/routes.go"}
-	return Input{
+	return index{
 		FilePath: files,
 		Symbols: []model.Symbol{
 			fn(1, 1, "OrderHandler", "api/handler.go:OrderHandler", 10, 20),
@@ -49,7 +48,7 @@ func fixture() Input {
 }
 
 func TestTaintFindsAPathAndHonoursSanitizers(t *testing.T) {
-	rep := Analyze(context.Background(), fixture(), DefaultRules(), Options{})
+	rep := analyze(t, fixture(), DefaultRules(), Options{})
 	if len(rep.Findings) != 1 {
 		t.Fatalf("want 1 finding (SanitizeInput cuts SafeHandler's path), got %d: %+v", len(rep.Findings), rep.Findings)
 	}
@@ -71,7 +70,7 @@ func TestTaintNeverClaimsExact(t *testing.T) {
 	in.Symbols = append(in.Symbols, fn(20, 2, "ExecSQL", "run/cmd.go:Store.ExecSQL", 30, 40))
 	in.Edges = append(in.Edges, call(1, 20, model.ConfidenceExact))
 	rules := append(DefaultRules(), Rule{ID: "custom", Severity: "high", Sinks: []string{"run.Store.ExecSQL"}})
-	rep := Analyze(context.Background(), in, rules, Options{})
+	rep := analyze(t, in, rules, Options{})
 	if len(rep.Findings) == 0 {
 		t.Fatal("want findings")
 	}
@@ -105,7 +104,7 @@ func TestTaintFollowsCallsOnly(t *testing.T) {
 		{SrcID: 1, DstID: 2, Kind: model.EdgeDocuments, Confidence: model.ConfidenceHigh},
 		{SrcID: 1, DstID: 2, Kind: model.EdgeReferences, Confidence: model.ConfidenceHigh},
 	}
-	if rep := Analyze(context.Background(), in, DefaultRules(), Options{}); len(rep.Findings) != 0 {
+	if rep := analyze(t, in, DefaultRules(), Options{}); len(rep.Findings) != 0 {
 		t.Fatalf("a non-CALLS edge carried a path: %+v", rep.Findings)
 	}
 }
@@ -121,7 +120,7 @@ func TestTaintSinksAreFullyQualified(t *testing.T) {
 	}
 	in.Symbols = append(in.Symbols, fn(30, 2, "Command", "run/cmd.go:Command", 20, 25))
 	in.Edges = append(in.Edges, call(1, 30, model.ConfidenceExact))
-	if rep := Analyze(context.Background(), in, DefaultRules(), Options{}); len(rep.Findings) != 0 {
+	if rep := analyze(t, in, DefaultRules(), Options{}); len(rep.Findings) != 0 {
 		t.Fatalf("an unqualified or wrongly qualified name matched a sink: %+v", rep.Findings)
 	}
 }
@@ -143,7 +142,7 @@ func TestTaintBudgetIsPerSource(t *testing.T) {
 	in.Edges = append(in.Edges,
 		model.Edge{SrcID: 51, DstID: 50, Kind: model.EdgeExposes, Confidence: model.ConfidenceHigh},
 		call(50, 2, model.ConfidenceHigh))
-	rep := Analyze(context.Background(), in, DefaultRules(), Options{MaxStatesPerSource: 50})
+	rep := analyze(t, in, DefaultRules(), Options{MaxStatesPerSource: 50})
 	var late bool
 	for _, f := range rep.Findings {
 		if f.Path[0].Symbol == "LateHandler" {
@@ -162,14 +161,14 @@ func TestTaintBudgetIsPerSource(t *testing.T) {
 func TestTaintReportsBlindspots(t *testing.T) {
 	in := fixture()
 	in.Edges = in.Edges[2:] // no route bindings
-	rep := Analyze(context.Background(), in, DefaultRules(), Options{})
+	rep := analyze(t, in, DefaultRules(), Options{})
 	if len(rep.Findings) != 0 || !strings.Contains(strings.Join(rep.Blindspots, "\n"), "No entry points") {
 		t.Fatalf("no entry points must be a blindspot, not a clean result: %+v", rep)
 	}
 
 	in = fixture()
 	in.Sites = append(in.Sites, CallSite{File: "api/handler.go", Line: 12, Name: "MethodByName", Receiver: "v"})
-	rep = Analyze(context.Background(), in, DefaultRules(), Options{})
+	rep = analyze(t, in, DefaultRules(), Options{})
 	if !strings.Contains(strings.Join(rep.Blindspots, "\n"), "Dynamic call MethodByName at api/handler.go:12") {
 		t.Fatalf("a dynamic call on a walked path is not reported: %v", rep.Blindspots)
 	}
@@ -177,14 +176,14 @@ func TestTaintReportsBlindspots(t *testing.T) {
 
 // The same input gives the same report, and a cycle terminates.
 func TestTaintIsDeterministic(t *testing.T) {
-	first := fmt.Sprintf("%+v", Analyze(context.Background(), fixture(), DefaultRules(), Options{}))
+	first := fmt.Sprintf("%+v", analyze(t, fixture(), DefaultRules(), Options{}))
 	for i := 0; i < 20; i++ {
 		in := fixture()
 		// Reverse the edges: input order must not change the answer.
 		for l, r := 0, len(in.Edges)-1; l < r; l, r = l+1, r-1 {
 			in.Edges[l], in.Edges[r] = in.Edges[r], in.Edges[l]
 		}
-		if got := fmt.Sprintf("%+v", Analyze(context.Background(), in, DefaultRules(), Options{})); got != first {
+		if got := fmt.Sprintf("%+v", analyze(t, in, DefaultRules(), Options{})); got != first {
 			t.Fatalf("run %d differs:\n%s\nvs\n%s", i, got, first)
 		}
 	}

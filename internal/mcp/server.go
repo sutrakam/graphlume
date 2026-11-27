@@ -183,8 +183,12 @@ type Server struct {
 	// whole index can be reused while it holds (see taint.go).
 	runStamp atomic.Value // string
 
-	// taint serialises whole-index taint analyses and keeps the last one.
+	// taint serialises taint analyses and keeps the last one.
 	taint taintCache
+	// workingChanges lists the working tree's changed files, which scope a
+	// taint call that names none (acquiregit.ChangedFiles; a test replaces
+	// it).
+	workingChanges func(ctx context.Context, root string) ([]string, error)
 
 	// headRepo is a git handle opened once for the server's lifetime, used to
 	// read HEAD fresh on every request via HeadSHA.
@@ -199,6 +203,10 @@ type Server struct {
 	// (~1ms) is what is cached, since the repository path never changes for
 	// a running server.
 	headRepo *acquiregit.Repo
+
+	// worktree is the changed files prompt grounding lists, read beside its
+	// lookup; see groundingTree. Shared with scoped views.
+	worktree *groundingTree
 
 	// prechecker serves precheck. One for the server's lifetime, shared with
 	// scoped views, so its breaker sees every call rather than one each.
@@ -314,11 +322,13 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		capDeps    capability.Deps
 		prechecker *verify.PreWriteChecker
 		rankings   *hotspotCache
+		worktree   *groundingTree
 	)
 	stdioSession := ""
 	if share != nil {
 		headRepo, assembler, capDeps, prechecker, rankings = share.headRepo, share.assembler, share.capDeps, share.prechecker, share.hotspots
 		stdioSession = share.stdioSession
+		worktree = share.worktree
 	} else {
 		if deps.SessionMode == SessionModeStdio {
 			stdioSession = newStdioSessionID(time.Now())
@@ -328,6 +338,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		capDeps = capability.NewDeps(deps.Registry, deps.Graph)
 		prechecker = verify.NewPreWriteChecker()
 		rankings = newHotspotCache()
+		worktree = newGroundingTree(deps.Config.RepoRoot)
 	}
 
 	cursors, err := newCursorKey()
@@ -337,23 +348,25 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 
 	allowed := toolFilter(deps.Config.MCPProfile, deps.AllowTools)
 	s := &Server{
-		sdk:        sdk.NewServer(impl, serverOptions(allowed)),
-		deps:       deps,
-		limits:     limits,
-		assembler:  assembler,
-		ledgers:    newLedgerBook(),
-		capDeps:    capDeps,
-		runMeta:    make(map[int64]runMeta),
-		headRepo:   headRepo,
-		prechecker: prechecker,
-		hotspots:   rankings,
-		usage:      newUsageBook(),
-		now:        time.Now,
-		cursors:       cursors,
-		stdioSession:  stdioSession,
-		siblingEdits:  acquiregit.SiblingWorktreeEdits,
-		escalations:   newEscalationRing(),
-		indexPosition: deps.Registry.IndexPosition,
+		sdk:            sdk.NewServer(impl, serverOptions(allowed)),
+		deps:           deps,
+		limits:         limits,
+		assembler:      assembler,
+		ledgers:        newLedgerBook(),
+		capDeps:        capDeps,
+		runMeta:        make(map[int64]runMeta),
+		headRepo:       headRepo,
+		worktree:       worktree,
+		prechecker:     prechecker,
+		hotspots:       rankings,
+		usage:          newUsageBook(),
+		now:            time.Now,
+		cursors:        cursors,
+		stdioSession:   stdioSession,
+		siblingEdits:   acquiregit.SiblingWorktreeEdits,
+		escalations:    newEscalationRing(),
+		indexPosition:  deps.Registry.IndexPosition,
+		workingChanges: acquiregit.ChangedFiles,
 	}
 	if share != nil {
 		s.siblingEdits = share.siblingEdits
@@ -584,8 +597,9 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	// Every tool answers from an index that has caught up with the agent's
 	// edits, when the server is set up to check them. Done here so no tool
 	// can forget it; what the check found travels in the context to reply(),
-	// which writes it into the provenance block.
-	if s.deps.Refresher != nil {
+	// which writes it into the provenance block. The exceptions, handoff and
+	// prompt, are answersBeforeRefresh's.
+	if s.deps.Refresher != nil && !answersBeforeRefresh(t.Name) {
 		inner := h
 		h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
 			return inner(withRefresh(ctx, s.deps.Refresher.Refresh(ctx)), req, in)

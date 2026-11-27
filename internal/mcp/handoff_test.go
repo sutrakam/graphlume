@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
@@ -106,6 +107,12 @@ index 333..444 100644
 // builtSHA.
 func newHandoffServer(t *testing.T) *Server {
 	t.Helper()
+	return newHandoffServerWith(t, nil)
+}
+
+// newHandoffServerWith is newHandoffServer with a Refresher.
+func newHandoffServerWith(t *testing.T, refresher Refresher) *Server {
+	t.Helper()
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
 	if err != nil {
@@ -124,7 +131,7 @@ func newHandoffServer(t *testing.T) *Server {
 	cfg := config.Defaults()
 	cfg.RepoRoot = t.TempDir()
 	cfg.MCPProfile = config.MCPFull
-	srv, err := New(Deps{Registry: reg, Graph: graph.New(db), Config: cfg})
+	srv, err := New(Deps{Registry: reg, Graph: graph.New(db), Config: cfg, Refresher: refresher})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,5 +493,69 @@ func TestHandoffJSONCarriesTheCapsule(t *testing.T) {
 	}
 	if r.Handoff.BudgetTokens != 400 || r.Handoff.EstimatedTokens == 0 || r.Handoff.LineMapping == "" {
 		t.Fatalf("capsule = %+v", r.Handoff)
+	}
+}
+
+// TestHandoffGitBudgetDoesNotBoundIndexReads: the git reads share a budget,
+// and spending it all (git status crawling a large tree) must not fail the
+// index reads after it. On a 258,000-symbol index the definitions read ran
+// under the git budget and failed one call in five with "context deadline
+// exceeded".
+func TestHandoffGitBudgetDoesNotBoundIndexReads(t *testing.T) {
+	srv := newHandoffServer(t)
+	old := handoffGitBudget
+	handoffGitBudget = 20 * time.Millisecond
+	t.Cleanup(func() { handoffGitBudget = old })
+
+	g := fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, editMiddle, nil)
+	g.status = func(ctx context.Context, _ string) ([]acquiregit.StatusEntry, []byte, error) {
+		<-ctx.Done()
+		return nil, nil, ctx.Err()
+	}
+	c, text := runHandoff(t, srv, handoffArgs{}, g)
+	if c.LineMapping != mappingAligned || len(c.ChangedSymbols) != 1 || c.ChangedSymbols[0].Name != "middle" {
+		t.Fatalf("mapping %q, changed %+v\n%s", c.LineMapping, c.ChangedSymbols, text)
+	}
+	if !strings.Contains(text, "git status failed") {
+		t.Fatalf("the spent git budget must still be a caveat:\n%s", text)
+	}
+}
+
+// TestHandoffMapsEachFileOnTheSideTheIndexHolds: one changed file the index
+// holds as committed, another it holds in a version that is neither the
+// base's nor the working tree's (edited again after serve re-indexed it).
+// The first is mapped; only the second is left unmapped, by name. The whole
+// capsule used to go line_mapping_unaligned and name nothing.
+func TestHandoffMapsEachFileOnTheSideTheIndexHolds(t *testing.T) {
+	srv := newHandoffServer(t)
+	twoFiles := editMiddle + `diff --git a/svc/store.go b/svc/store.go
+--- a/svc/store.go
++++ b/svc/store.go
+@@ -3 +3 @@ func leaf() {
+`
+	g := fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, twoFiles, nil)
+	g.baseHashes = func(context.Context, string, string, []string) (map[string][]string, error) {
+		return map[string][]string{"svc/flow.go": {"c1"}, "svc/store.go": {"committed-store"}}, nil
+	}
+	g.worktreeHashes = func(string, []string) map[string]string {
+		return map[string]string{"svc/flow.go": "c1-edited", "svc/store.go": "edited-twice"}
+	}
+	c, text := runHandoff(t, srv, handoffArgs{}, g)
+	if c.LineMapping != mappingAligned || len(c.ChangedSymbols) != 1 || c.ChangedSymbols[0].Name != "middle" {
+		t.Fatalf("mapping %q, changed %+v\n%s", c.LineMapping, c.ChangedSymbols, text)
+	}
+	if !strings.Contains(strings.Join(c.UnindexedChanges, "\n"), "svc/store.go") || !strings.Contains(text, "svc/store.go") {
+		t.Fatalf("the unmapped file must be named: %v\n%s", c.UnindexedChanges, text)
+	}
+	if !strings.Contains(strings.Join(c.Unresolved, ","), "changed_symbols") {
+		t.Fatalf("a changed file was not mapped, so changed definitions are unresolved: %v", c.Unresolved)
+	}
+
+	// Neither file held on either side: nothing is mapped.
+	g.baseHashes = func(context.Context, string, string, []string) (map[string][]string, error) {
+		return map[string][]string{"svc/flow.go": {"other"}, "svc/store.go": {"other"}}, nil
+	}
+	if c, _ = runHandoff(t, srv, handoffArgs{}, g); c.LineMapping != mappingUnaligned || len(c.ChangedSymbols) != 0 {
+		t.Fatalf("no file aligned: mapping %q, changed %+v", c.LineMapping, c.ChangedSymbols)
 	}
 }
