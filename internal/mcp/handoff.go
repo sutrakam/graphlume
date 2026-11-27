@@ -41,9 +41,11 @@ const (
 	// new side; the rest on its old side. Definitions removed from those
 	// files are no longer in the index.
 	mappingWorkingTree = "aligned_to_working_tree"
-	// mappingUnaligned: the diff is against some other revision. Its line
-	// numbers say nothing about where indexed definitions are, so nothing is
-	// mapped onto them and only files are listed.
+	// mappingUnaligned: the diff is against some other revision, or the
+	// index holds every changed file in a version that is neither the base's
+	// nor the working tree's. Its line numbers say nothing about where
+	// indexed definitions are, so nothing is mapped onto them and only files
+	// are listed.
 	mappingUnaligned = "line_mapping_unaligned"
 	// mappingUnavailable: there is no diff to map (no repository, or git
 	// failed).
@@ -110,7 +112,7 @@ type HandoffCapsule struct {
 
 	// ChangedSymbols are the indexed definitions the diff touches, deleted
 	// ones first: a deleted definition's callers are the largest risk.
-	// Mapped only when LineMapping is aligned.
+	// Mapped only when LineMapping is aligned or aligned_to_working_tree.
 	ChangedSymbols []HandoffSymbol `json:"changed_symbols"`
 	// ChangedFiles lists every file the diff touches, with how ("modified",
 	// "deleted", "added", "renamed from X").
@@ -144,6 +146,10 @@ type HandoffCapsule struct {
 	// removedUnmapped: lines were removed from a file the index holds as
 	// edited, so a removed definition cannot be named.
 	removedUnmapped bool
+	// unmappedFiles: some changed files are held in the index in a version
+	// that is neither the base's nor the working tree's, so their changed
+	// definitions cannot be named.
+	unmappedFiles bool
 }
 
 func (s *Server) registerHandoff(allowed map[string]bool) {
@@ -546,9 +552,10 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 	// edits holds the edited line numbers. Each changed file is mapped on the
 	// side of the diff the index holds: the base's lines when it holds the
 	// committed content, the working tree's when it holds the edited
-	// content, and not at all when it holds neither.
+	// content, and not at all when it holds neither. Only when no changed
+	// file can be mapped is the whole capsule unaligned.
 	sides, why := s.indexSides(gitCtx, root, baseSHA, files, indexed, g)
-	if why != "" {
+	if why != "" && countMapped(sides) == 0 {
 		c.LineMapping = mappingUnaligned
 		c.Caveats = append(c.Caveats, fmt.Sprintf("%s: %s, so the index's line numbers are neither %s's nor the "+
 			"working tree's and cannot be mapped onto indexed definitions. Changed files are listed; changed "+
@@ -562,15 +569,34 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 			"their changes were mapped on the working tree's lines; a definition removed from those files is no "+
 			"longer in the index and cannot be named.", mappingWorkingTree, n))
 	}
+	if why != "" {
+		c.unmappedFiles = true
+		c.Caveats = append(c.Caveats, fmt.Sprintf("Partly unmapped: %s, so the changes to those files are listed "+
+			"but not mapped onto indexed definitions; the other changed files are. Ask again once the index has "+
+			"caught up with the working tree, or run graphlume index.", why))
+	}
 	return mapHunks(files, sides, indexed, c), nil
 }
 
 // indexSide says where a changed file's definitions are found in the index:
 // under path, with line numbers of the diff's new side (the working tree)
-// when newSide, else of its old side (the base).
+// when newSide, else of its old side (the base). neither: the index holds
+// the file in a version that is neither, so its lines map onto nothing.
 type indexSide struct {
 	path    string
 	newSide bool
+	neither bool
+}
+
+// countMapped is how many changed files map onto indexed definitions.
+func countMapped(sides []indexSide) int {
+	n := 0
+	for _, sd := range sides {
+		if sd.path != "" && !sd.neither {
+			n++
+		}
+	}
+	return n
 }
 
 func countNewSide(sides []indexSide) int {
@@ -584,9 +610,9 @@ func countNewSide(sides []indexSide) int {
 }
 
 // indexSides returns, per file of the diff, the side of the diff the index
-// holds, or why the index holds neither for some file. A check that cannot
-// be made is a reason too: unverified is not aligned. A file the index does
-// not hold at either path gets an empty path.
+// holds, and, when it holds neither for some files, why, naming them. A
+// check that cannot be made is a reason too: unverified is not aligned. A
+// file the index does not hold at either path gets an empty path.
 func (s *Server) indexSides(ctx context.Context, root, base string, files []fileDiff, indexed map[string]*registry.FileDefinitions, g handoffGit) ([]indexSide, string) {
 	hashOf := make(map[string]string, len(indexed))
 	for p, fd := range indexed {
@@ -632,20 +658,21 @@ func (s *Server) indexSides(ctx context.Context, root, base string, files []file
 		case !f.deleted() && now[f.NewPath] != "" && now[f.NewPath] == hashOf[f.NewPath]:
 			sides[i] = indexSide{path: f.NewPath, newSide: true}
 		case sides[i].path != "" || hashOf[f.NewPath] != "":
+			sides[i] = indexSide{path: firstNonEmpty(sides[i].path, f.NewPath), neither: true}
 			differ = append(differ, firstNonEmpty(f.OldPath, f.NewPath))
 		}
 	}
 	if len(differ) == 0 {
 		return sides, ""
 	}
-	if baseErr != nil {
-		return nil, fmt.Sprintf("the index's content could not be compared with %s (%v)", shortSHA(base), baseErr)
-	}
 	named := strings.Join(differ[:min(len(differ), 3)], ", ")
 	if len(differ) > 3 {
 		named += fmt.Sprintf(" and %d more", len(differ)-3)
 	}
-	return nil, fmt.Sprintf("the index read %s with uncommitted edits other than the working tree's, not as committed at %s", named, shortSHA(base))
+	if baseErr != nil {
+		return sides, fmt.Sprintf("the index's content of %s could not be compared with %s (%v)", named, shortSHA(base), baseErr)
+	}
+	return sides, fmt.Sprintf("the index read %s with uncommitted edits other than the working tree's, not as committed at %s", named, shortSHA(base))
 }
 
 func firstNonEmpty(xs ...string) string {
@@ -704,6 +731,11 @@ func mapHunks(files []fileDiff, sides []indexSide, indexed map[string]*registry.
 				c.UnindexedChanges = append(c.UnindexedChanges, "changes in "+f.OldPath+", which is not in the index "+
 					"(generated, oversized, excluded, or not a parsed language)")
 			}
+			continue
+		}
+		if side.neither {
+			c.UnindexedChanges = append(c.UnindexedChanges, "changes in "+firstNonEmpty(f.NewPath, f.OldPath)+
+				", not mapped: the index holds a version of it that is neither the base's nor the working tree's")
 			continue
 		}
 		fileSyms := byFile[side.path]
@@ -859,7 +891,7 @@ func (s *Server) handoffCallersAndTests(ctx context.Context, runID int64, change
 func unresolvedSections(c *HandoffCapsule) []string {
 	var out []string
 	mapped := c.LineMapping == mappingAligned || c.LineMapping == mappingWorkingTree
-	if !mapped || c.removedUnmapped {
+	if !mapped || c.removedUnmapped || c.unmappedFiles {
 		out = append(out, "changed_symbols")
 	}
 	if c.LineMapping == mappingUnavailable {
@@ -939,6 +971,8 @@ func formatHandoffCapsule(c *HandoffCapsule, budgetTokens int) string {
 	}
 	changedEmpty := "none: no change touches an indexed definition"
 	switch {
+	case c.unmappedFiles:
+		changedEmpty = "none found (unresolved, not absent: some changed files could not be mapped; see the caveats)"
 	case unresolved["changed_symbols"] && c.LineMapping == mappingWorkingTree:
 		changedEmpty = "none found (unresolved, not absent: lines were removed from a file the index holds edited)"
 	case c.LineMapping != mappingAligned && c.LineMapping != mappingWorkingTree:

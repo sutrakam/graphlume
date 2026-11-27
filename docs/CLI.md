@@ -1987,8 +1987,10 @@ index was built at. A file the index holds as committed is mapped on the diff's
 old side; one it already holds edited (serve's edit check, `watch`, or an index
 run over the edits) on the working tree's side, and the capsule then says
 `aligned_to_working_tree`, with changed definitions unresolved where lines were
-removed. Against any other base, or over an index holding other content, it
-says `line_mapping_unaligned` and lists files only. Paths are the project's
+removed. A file the index holds in some other version (edited again since it
+was re-indexed) is listed but not mapped, and the other files still are. Against
+any other base, or when no changed file can be mapped, it says
+`line_mapping_unaligned` and lists files only. Paths are the project's
 own, also when the project is a subdirectory of its repository, and a user's
 `diff.mnemonicPrefix` or `diff.noprefix` does not change them. An empty caller
 or test section is unresolved, not absent, and so are the changed files when

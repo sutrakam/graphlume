@@ -578,8 +578,8 @@ func toolDescriptions() map[string]string {
 			"their direct callers split into compiler-proven (exact) and inferred (high, medium, low: " +
 			"leads to verify), the tests to run, changes no indexed definition covers, and every changed " +
 			"file. Lines are mapped onto definitions only when the diff is against the revision the index " +
-			"was built at and the index holds that revision's content (not uncommitted edits); otherwise " +
-			"it says line_mapping_unaligned and lists files only. An empty caller " +
+			"was built at, each file on the side the index holds (committed or working-tree content); " +
+			"otherwise it says line_mapping_unaligned and lists files only. An empty caller " +
 			"or test section is unresolved, not absent. The full lists are in the structured result under handoff.",
 
 		"taint": "Find call paths from an entry point (a handler a route is bound to, or a ServeHTTP " +

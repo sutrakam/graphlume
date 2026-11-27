@@ -832,8 +832,11 @@ changed file is mapped on the side of the diff the index holds: the base's
 lines when it holds the committed content, the working tree's when it holds
 the edited content (`line_mapping` is then `aligned_to_working_tree`, and the
 changed definitions are unresolved where lines were removed, since a removed
-definition is no longer indexed). Against any base other than the built
-revision, or over an index holding neither, the capsule says
+definition is no longer indexed). A file the index holds in neither version
+(edited again since the server re-indexed it) is listed under the changes
+outside indexed definitions, not mapped, and the changed definitions are
+unresolved; the other files are still mapped. Against any base other than the
+built revision, or when no changed file can be mapped, the capsule says
 `line_mapping_unaligned`, lists files only, and marks the definition, caller
 and test sections unresolved. A section that found nothing says `none found
 (unresolved, not absent)` when nothing could be looked up, the changed files
