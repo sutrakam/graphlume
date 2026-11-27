@@ -3406,6 +3406,18 @@ The `SIGNAL` column, strongest first:
 - `naming_convention`: the test's name follows the symbol's.
 - `co_location`: the test sits in the sibling test file.
 
+A `Run:` block follows the table: the smallest commands that run the tests
+listed. Go runs per package from the module that holds it
+(`go test -race ./pkg -run '^(A|B)$'`, with `-bench` for benchmarks); pytest
+takes `-k`; Jest or Vitest, whichever the nearest `package.json` names, run by
+file, because the index names a JavaScript test by its function or file, not
+by its title; Maven takes `-Dtest=Class#m1+m2` and Gradle `--tests Class.m`
+(through `./gradlew` when the wrapper sits beside the build file). Tests found
+by different signals never share a command, so each command is labelled with
+the signal its tests share and the weakest of their confidences. A test no
+command can be written for is named with the reason. `--json` carries the
+commands under `plan`.
+
 ### `coverage import <file>`
 
 ```
