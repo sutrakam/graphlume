@@ -683,3 +683,40 @@ func TestDepsNoGoModSelectsNothing(t *testing.T) {
 		t.Fatalf("a repository with no go.mod pinned something: %+v", sel)
 	}
 }
+
+// TestDepsGoModNewerThanTheLocalToolchain: a go.mod asking for a newer Go
+// than the go command on PATH (which, with GOTOOLCHAIN=local, would refuse
+// it rather than download a toolchain) still has its pins read from the
+// module cache, and the repository's own go.mod is untouched.
+func TestDepsGoModNewerThanTheLocalToolchain(t *testing.T) {
+	ctx := context.Background()
+	tr := newTrap(t)
+	cache := t.TempDir()
+	writeModule(t, cache, "example.com/stripe", "v1.2.0", map[string]string{"charge.go": stripeCharge})
+	gomod := "module example.com/app\n\ngo 1.999.0\n\ntoolchain go1.999.1\n\nrequire example.com/stripe v1.2.0\n"
+	root := fixtureRepo(t, gomod)
+	sel, err := SelectGo(ctx, root, []string{"example.com/stripe"}, GoOptions{Env: tr.hostileEnv(cache)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sel.Candidates) != 1 || sel.Candidates[0].Version != "v1.2.0" {
+		t.Fatalf("selection = %+v, want example.com/stripe v1.2.0 from the cache", sel)
+	}
+	if n := tr.hits.Load(); n != 0 {
+		t.Fatalf("selection made %d network requests", n)
+	}
+	if after, _ := os.ReadFile(filepath.Join(root, "go.mod")); string(after) != gomod {
+		t.Fatal("selection rewrote the repository's go.mod")
+	}
+
+	for _, tc := range []struct{ in, local, want string }{
+		{"module m\n\ngo 1.26.0\n\ntoolchain go1.26.11\n\nrequire a v1\n", "go1.24.2", "module m\n\ngo 1.24.2\n\n\nrequire a v1\n"},
+		{"module m\n\ngo 1.21\n", "go1.24.2", "module m\n\ngo 1.21\n"},
+		{"module m\n\ngo 1.24.2\n", "go1.24.2", "module m\n\ngo 1.24.2\n"},
+		{"module m\n\ngo 1.30\n", "devel +abc", "module m\n\ngo 1.30\n"},
+	} {
+		if got := string(fitGoDirective([]byte(tc.in), tc.local)); got != tc.want {
+			t.Errorf("fitGoDirective(%q, %s) = %q, want %q", tc.in, tc.local, got, tc.want)
+		}
+	}
+}

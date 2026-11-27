@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -233,16 +234,16 @@ func locateGoModules(ctx context.Context, repoRoot string, gomod []byte, modules
 		return fail("cannot make a scratch go.mod: " + err.Error())
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	modfile := filepath.Join(tmp, "go.mod")
-	if err := os.WriteFile(modfile, gomod, 0o600); err != nil {
-		return fail("cannot make a scratch go.mod: " + err.Error())
-	}
 	env := offlineEnv(opts.Env)
-
-	cacheOut, err := runGo(ctx, goBin, tmp, env, "env", "GOMODCACHE")
-	cache := strings.TrimSpace(string(cacheOut))
-	if err != nil || cache == "" {
+	envOut, err := runGo(ctx, goBin, tmp, env, "env", "GOMODCACHE", "GOVERSION")
+	vars := strings.Split(strings.TrimSpace(string(envOut)), "\n")
+	if err != nil || len(vars) != 2 || strings.TrimSpace(vars[0]) == "" {
 		return fail("the go command does not name a module cache")
+	}
+	cache := strings.TrimSpace(vars[0])
+	modfile := filepath.Join(tmp, "go.mod")
+	if err := os.WriteFile(modfile, fitGoDirective(gomod, strings.TrimSpace(vars[1])), 0o600); err != nil {
+		return fail("cannot make a scratch go.mod: " + err.Error())
 	}
 	listOut, err := runGo(ctx, goBin, repoRoot, env, append([]string{"list", "-modfile=" + modfile, "-m", "-e", "-json"}, modules...)...)
 	if err != nil && len(listOut) == 0 {
@@ -279,6 +280,74 @@ func locateGoModules(ctx context.Context, repoRoot string, gomod []byte, modules
 		}
 	}
 	return out
+}
+
+// fitGoDirective lowers the scratch go.mod's go directive to the local
+// toolchain's version, and drops its toolchain line, when the repository asks
+// for a newer Go than the go command on PATH. With GOTOOLCHAIN=local that go
+// command refuses such a go.mod outright instead of switching toolchains,
+// which is what keeps it from downloading one; listing the module graph
+// needs only the require lines, which are kept as they are. local is
+// GOVERSION ("go1.24.2"); an unreadable one leaves go.mod as it is.
+func fitGoDirective(gomod []byte, local string) []byte {
+	have, ok := goVersionParts(strings.TrimPrefix(local, "go"))
+	if !ok {
+		return gomod
+	}
+	lines := strings.Split(string(gomod), "\n")
+	want := []int(nil)
+	for _, l := range lines {
+		if f := strings.Fields(l); len(f) == 2 && f[0] == "go" {
+			want, _ = goVersionParts(f[1])
+		}
+	}
+	if want == nil || !versionLess(have, want) {
+		return gomod
+	}
+	out := lines[:0]
+	for _, l := range lines {
+		f := strings.Fields(l)
+		switch {
+		case len(f) == 2 && f[0] == "go":
+			out = append(out, "go "+strings.TrimPrefix(local, "go"))
+		case len(f) == 2 && f[0] == "toolchain":
+		default:
+			out = append(out, l)
+		}
+	}
+	return []byte(strings.Join(out, "\n"))
+}
+
+// goVersionParts reads "1.24.2", "1.24" or "1.24rc1" as its numbers.
+func goVersionParts(v string) ([]int, bool) {
+	if i := strings.IndexAny(v, "abcdefghijklmnopqrstuvwxyz-+ "); i >= 0 {
+		v = v[:i]
+	}
+	var out []int
+	for _, p := range strings.Split(v, ".") {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return nil, false
+		}
+		out = append(out, n)
+	}
+	return out, len(out) >= 2
+}
+
+func versionLess(a, b []int) bool {
+	for i := 0; i < len(a) || i < len(b); i++ {
+		var x, y int
+		if i < len(a) {
+			x = a[i]
+		}
+		if i < len(b) {
+			y = b[i]
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	return false
 }
 
 // runGo runs one go command, bounded in time and output. The error carries
