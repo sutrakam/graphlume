@@ -64,8 +64,6 @@ const (
 )
 
 // SessionHeader is the optional HTTP header a client sends to group its calls.
-//
-//nolint:gosec // G101: a header name, not a credential
 const SessionHeader = "X-GraphLume-Session"
 
 // UnknownSession is the session recorded for a stateless call that named
