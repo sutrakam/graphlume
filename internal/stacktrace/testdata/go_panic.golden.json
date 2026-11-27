@@ -1,0 +1,73 @@
+{
+  "sections": [
+    {
+      "language": "go",
+      "header": "panic: runtime error: invalid memory address or nil pointer dereference [recovered] (goroutine 7 [running])",
+      "frames": [
+        {
+          "language": "go",
+          "function": "testing.tRunner.func1.2",
+          "file": "/usr/local/go/src/testing/testing.go",
+          "line": 1632,
+          "input_line": 6
+        },
+        {
+          "language": "go",
+          "function": "panic",
+          "file": "/usr/local/go/src/runtime/panic.go",
+          "line": 770,
+          "input_line": 8
+        },
+        {
+          "language": "go",
+          "function": "github.com/acme/shop/internal/pay.(*Charger).Charge",
+          "file": "/go/src/github.com/acme/shop/internal/pay/charge.go",
+          "line": 23,
+          "input_line": 10
+        },
+        {
+          "language": "go",
+          "function": "github.com/acme/shop/internal/pay.Checkout.func1",
+          "file": "/home/runner/work/shop/shop/internal/pay/checkout.go",
+          "line": 14,
+          "input_line": 12
+        },
+        {
+          "language": "go",
+          "function": "github.com/acme/shop/internal/pay.Checkout",
+          "file": "/home/runner/work/shop/shop/internal/pay/checkout.go",
+          "line": 15,
+          "input_line": 14
+        },
+        {
+          "language": "go",
+          "function": "main.main",
+          "file": "/app/cmd/shop/main.go",
+          "line": 9,
+          "input_line": 16
+        },
+        {
+          "language": "go",
+          "function": "testing.(*T).Run",
+          "file": "/usr/local/go/src/testing/testing.go",
+          "line": 1742,
+          "input_line": 18
+        }
+      ]
+    },
+    {
+      "language": "go",
+      "header": "goroutine 1 [chan receive]",
+      "frames": [
+        {
+          "language": "go",
+          "function": "testing.(*T).Run",
+          "file": "/usr/local/go/src/testing/testing.go",
+          "line": 1750,
+          "input_line": 22
+        }
+      ]
+    }
+  ],
+  "root": 0
+}
