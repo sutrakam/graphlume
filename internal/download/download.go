@@ -119,13 +119,15 @@ func Verified(ctx context.Context, r Request) error {
 	if mode == 0 {
 		mode = 0o600
 	}
+	// Every request this client sends, a redirect or a retry included, is
+	// recorded in the network ledger first (ledger.go).
 	client := &http.Client{
-		Transport: &http.Transport{
+		Transport: withLedger(&http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   30 * time.Second,
 			ResponseHeaderTimeout: 60 * time.Second,
-		},
+		}, r.What),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return errors.New("too many redirects")
