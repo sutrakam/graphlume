@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -226,5 +227,43 @@ func TestNoMCPToolCanEnableSemantic(t *testing.T) {
 	}
 	if fs.srv.deps.Semantic != nil {
 		t.Fatal("a server built without semantic search has it")
+	}
+}
+
+// TestSearchCapsTheQueryInEveryMode: a 100 KB query is cut to
+// maxSearchQueryBytes before it reaches the full-text engine, in lexical and
+// hybrid mode as in semantic, and the answer says so. Uncapped, the
+// engine's cost grew faster than the query: 100 KB took about a second, and
+// 34 s under -race.
+func TestSearchCapsTheQueryInEveryMode(t *testing.T) {
+	seeded := &semanticSeeded{}
+	fs := newFullServer(t, seeded.seed, withSemantic(namedSemantic{seeded: seeded, names: []string{"CapturePayment"}}))
+	var b strings.Builder
+	b.WriteString("card ")
+	for i := 0; b.Len() < 100<<10; i++ {
+		fmt.Fprintf(&b, "filler%d ", i)
+	}
+	q := b.String()
+	for _, mode := range []string{"lexical", "hybrid", "semantic"} {
+		began := time.Now()
+		text, res := answer(t, fs.sess, "search", map[string]any{"query": q, "mode": mode})
+		took := time.Since(began)
+		if res.IsError {
+			t.Fatalf("mode %s: a 100 KB query failed:\n%.500s", mode, text)
+		}
+		// Every term must match for a full-text hit, so only meaning finds
+		// a file for this query.
+		if mode != "lexical" && !strings.Contains(text, "pay/gateway.go") {
+			t.Errorf("mode %s: the semantic list is missing:\n%.800s", mode, text)
+		}
+		if !strings.Contains(text, "only its first") {
+			t.Errorf("mode %s: the answer does not say the query was cut:\n%.800s", mode, text)
+		}
+		if len(text) > 32<<10 {
+			t.Errorf("mode %s: the answer is %d bytes; it echoes the whole query", mode, len(text))
+		}
+		if took > 10*time.Second {
+			t.Errorf("mode %s: a 100 KB query took %s", mode, took.Round(time.Millisecond))
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -52,7 +53,12 @@ const defaultSearchItems = 20
 // rewritten lists the phrases that differ from what was typed, so the answer
 // can say what was actually searched for. An empty match means the query held
 // no letter or digit at all.
+//
+// The query is cut to maxSearchQueryBytes first (clipSearchQuery): the
+// engine's cost grows faster than the query, and a 100 KB query took seconds
+// in lexical and hybrid mode alike.
 func ftsQuery(raw string) (match string, rewritten []string) {
+	raw, _ = clipSearchQuery(raw)
 	var parts []string
 	lastWasTerm := false
 
@@ -96,6 +102,29 @@ func ftsQuery(raw string) (match string, rewritten []string) {
 		parts = parts[:len(parts)-1]
 	}
 	return strings.Join(parts, " "), rewritten
+}
+
+// maxSearchQueryBytes caps what search reads of a query, in every mode: the
+// same bound the semantic path applies before it embeds. Nobody types a
+// longer search; an agent that pastes a file into the query gets its first
+// 4 KB searched, and a note saying so.
+const maxSearchQueryBytes = 4096
+
+// clipSearchQuery cuts q to maxSearchQueryBytes on a character boundary and
+// reports whether it cut. A cut inside a word drops that partial word, so
+// the last term searched is one that was typed.
+func clipSearchQuery(q string) (string, bool) {
+	if len(q) <= maxSearchQueryBytes {
+		return q, false
+	}
+	cut := maxSearchQueryBytes
+	for cut > 0 && !utf8.RuneStart(q[cut]) {
+		cut--
+	}
+	if i := strings.LastIndexFunc(q[:cut], unicode.IsSpace); i > 0 && !unicode.IsSpace(rune(q[cut])) {
+		cut = i
+	}
+	return q[:cut], true
 }
 
 // FTSQuery is ftsQuery for callers outside this package, so the command line
@@ -182,7 +211,9 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 	// eighty had been asked for.
 	limit = min(limit, s.maxPage())
 
-	match, rewritten := ftsQuery(args.Query)
+	query, clipped := clipSearchQuery(args.Query)
+	args.Query = query
+	match, rewritten := ftsQuery(query)
 	if match == "" {
 		return s.guide(ctx, req, runID, status,
 			fmt.Sprintf("Nothing to search for in %q: it holds no letter or digit.", args.Query),
@@ -190,10 +221,18 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 				"or a word from the code you are looking for.")
 	}
 
+	clipNote := ""
+	if clipped {
+		clipNote = fmt.Sprintf("The query is longer than %d bytes; only its first %d bytes were searched.",
+			maxSearchQueryBytes, len(query))
+	}
 	mode, modeNote := s.searchMode(args.Mode)
 	if mode != searchLexical {
 		resp, err := s.searchByMeaning(ctx, runID, status, mode, args.Query, match, limit, rewritten)
 		if err == nil {
+			if clipNote != "" {
+				resp.Notes = append(resp.Notes, clipNote)
+			}
 			return s.reply(ctx, req, resp)
 		}
 		if !errors.Is(err, devctx.ErrSemanticUnavailable) {
@@ -234,6 +273,9 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 	}
 	if modeNote != "" {
 		resp.Notes = append(resp.Notes, modeNote)
+	}
+	if clipNote != "" {
+		resp.Notes = append(resp.Notes, clipNote)
 	}
 	addRewrittenNote(resp, rewritten)
 	if len(matches) == 0 {
