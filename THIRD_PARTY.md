@@ -192,4 +192,4 @@ Not compiled into the binary. `graphlume semantic enable` downloads this
 converted model after the user opts in, and verifies it against the SHA-256
 below. The licence text is kept beside the file (`<asset>.LICENSE`).
 
-- `blink-code-16m-int8`: converted by GraphLume from [minishlab/blink-code-16M](https://huggingface.co/minishlab/blink-code-16M) at commit `2ffade466e57c827b49480cdb20aa69569467f6d` (MIT license). Asset `blink-code-16m-int8.glsm`, 16763550 bytes, SHA-256 `80c31de83d69bb246dbe03d0af4cab38a87e30173530b6011ba2cfce76c7f136`.
+- `blink-code-16m-int8`: converted by GraphLume from [minishlab/blink-code-16M](https://huggingface.co/minishlab/blink-code-16M) at commit `2ffade466e57c827b49480cdb20aa69569467f6d` (MIT license). License: the model card's metadata declares the MIT license; the repository has no LICENSE file and names no copyright holder for the weights, so none is stated here. Attribution: the model card credits the Minish team, Stephan Tulkens and Thomas van Dongen. Asset `blink-code-16m-int8.glsm`, 16763550 bytes, SHA-256 `80c31de83d69bb246dbe03d0af4cab38a87e30173530b6011ba2cfce76c7f136`.

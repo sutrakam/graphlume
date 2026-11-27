@@ -119,8 +119,8 @@ func modelWeightsSection() string {
 	b.WriteString("converted model after the user opts in, and verifies it against the SHA-256\n")
 	b.WriteString("below. The licence text is kept beside the file (`<asset>.LICENSE`).\n\n")
 	for _, p := range semantic.Pins() {
-		fmt.Fprintf(&b, "- `%s`: converted by GraphLume from [%s](https://huggingface.co/%s) at commit `%s` (%s license). Asset `%s`, %d bytes, SHA-256 `%s`.\n",
-			p.ModelID, p.UpstreamRepo, p.UpstreamRepo, p.UpstreamCommit, p.License, p.AssetName, p.Size, p.SHA256)
+		fmt.Fprintf(&b, "- `%s`: converted by GraphLume from [%s](%s) at commit `%s` (%s license). License: %s. Attribution: the model card credits %s. Asset `%s`, %d bytes, SHA-256 `%s`.\n",
+			p.ModelID, p.UpstreamRepo, p.UpstreamURL(), p.UpstreamCommit, p.License, p.Declaration, p.Attribution, p.AssetName, p.Size, p.SHA256)
 	}
 	return b.String()
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -131,5 +132,63 @@ func TestThirdPartyAndNoticeNameEveryPinnedModel(t *testing.T) {
 	section := rendered[strings.Index(rendered, "## Model weights"):]
 	if !strings.Contains(string(committed), section) {
 		t.Error("THIRD_PARTY.md's model section differs from what `graphlume licenses` writes; run it")
+	}
+}
+
+// TestModelNoticeHasNoInventedCopyright: the blink-code-16M weights are MIT
+// per their model card's metadata, but the upstream repository has no
+// LICENSE file and the card names no copyright holder for them (it credits
+// the Minish team, Stephan Tulkens and Thomas van Dongen; the model2vec
+// library's copyright line covers the library, not the weights). Every
+// shipped statement about the weights — the licence written beside the
+// cached asset, the licence recorded in the asset header, THIRD_PARTY.md and
+// NOTICE — must say exactly that, with the upstream URL and commit, and must
+// carry no copyright line: one would be invented.
+func TestModelNoticeHasNoInventedCopyright(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join("..", "..", name)) // #nosec G304 -- fixed repository file
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	section := func(doc, from string) string {
+		i := strings.Index(doc, from)
+		if i < 0 {
+			t.Fatalf("no section starting %q", from)
+		}
+		return doc[i:]
+	}
+	invented := regexp.MustCompile(`(?im)^\s*copyright\b|copyright\s*(\(c\)|©|\d{4})|©`)
+	for _, p := range semantic.Pins() {
+		// The header records the licence as an SPDX identifier only.
+		if p.License != "MIT" {
+			t.Errorf("%s: header licence %q, want the bare identifier MIT", p.ModelID, p.License)
+		}
+		surfaces := map[string]string{
+			"licence beside the asset": p.LicenseText,
+			"generated THIRD_PARTY.md": section(renderThirdParty(nil), "## Model weights"),
+			"THIRD_PARTY.md":           section(read("THIRD_PARTY.md"), "## Model weights"),
+			"NOTICE":                   section(read("NOTICE"), "The optional semantic search model"),
+		}
+		for name, doc := range surfaces {
+			if m := invented.FindString(doc); m != "" {
+				t.Errorf("%s: %s has a copyright line (%q); upstream names no holder", p.ModelID, name, m)
+			}
+			flat := strings.Join(strings.Fields(doc), " ")
+			for _, want := range []string{"declares the MIT license", "no LICENSE file", "no copyright holder",
+				"the Minish team, Stephan Tulkens and Thomas van Dongen",
+				"https://huggingface.co/" + p.UpstreamRepo, p.UpstreamCommit} {
+				if !strings.Contains(flat, want) {
+					t.Errorf("%s: %s lacks %q", p.ModelID, name, want)
+				}
+			}
+		}
+		for _, want := range []string{"MIT License", "Permission is hereby granted, free of charge",
+			"THE SOFTWARE IS PROVIDED \"AS IS\""} {
+			if !strings.Contains(p.LicenseText, want) {
+				t.Errorf("%s: the licence beside the asset lacks the MIT text %q", p.ModelID, want)
+			}
+		}
 	}
 }

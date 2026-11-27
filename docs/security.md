@@ -440,7 +440,7 @@ on, and what it fetches is pinned.
 
 | Question | Answer |
 |---|---|
-| What is downloaded? | One model file, `blink-code-16m-int8.glsm` (about 17 MB), converted by `scripts/release/semanticmodel` from the upstream weights (`minishlab/blink-code-16M`, MIT) at a pinned upstream commit. The converter is deterministic, so anyone can rebuild the file and compare its SHA-256. |
+| What is downloaded? | One model file, `blink-code-16m-int8.glsm` (about 17 MB), converted by `scripts/release/semanticmodel` from the upstream weights (`minishlab/blink-code-16M`) at a pinned upstream commit. The model card's metadata declares the MIT license; the repository has no LICENSE file and names no copyright holder for the weights, so the licence written beside the file states that and the card's attribution, and invents no copyright line. The converter is deterministic, so anyone can rebuild the file and compare its SHA-256. |
 | Who decides? | You. A terminal answer at the `init --all` question, `--yes`, `init --semantic`, or `graphlume semantic enable`. The yes is recorded in your **user** config (`semantic:`), never in the repository, and names the SHA-256 it was given for. |
 | Can a repository enable it? | No. A `semantic:` key in `.graphlume.yml` is ignored with a warning on stderr, the same structural asymmetry as the execution settings above (`TestRepoConfigCannotEnableSemantic`, `TestRepoConfigSemanticKeyWarns`). A clone can neither download the model nor switch the feature on or off. |
 | Can an agent? | No. `internal/mcp` may not import the download or fetch packages (checked by `tests/architecture`), and `TestNoMCPToolCanEnableSemantic` walks every registered tool. An agent can only use the model once you have enabled it. |

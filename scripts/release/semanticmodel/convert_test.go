@@ -70,6 +70,30 @@ func TestRunWritesAssetAndReportsDigest(t *testing.T) {
 	}
 }
 
+// TestRunBuildsAnUnpinnedEvalModel: blink-8M is eval-only and has no pin,
+// so the binary cannot download or load it, but the eval compares against
+// it. The converter must still build such a model from flags alone, without
+// a registry entry. The tiny fixture stands in for the upstream files.
+func TestRunBuildsAnUnpinnedEvalModel(t *testing.T) {
+	const id, repo, commit = "blink-8m-int8", "minishlab/blink-8M", "593ed556e9a417e80b3b251a28ba8f412bed026e"
+	if _, ok := semantic.LookupPin(id); ok {
+		t.Fatalf("%s is pinned; this test is about a model the binary does not host", id)
+	}
+	out := filepath.Join(t.TempDir(), id+".glsm")
+	var stdout bytes.Buffer
+	if err := run([]string{"-in", filepath.Join("testdata", "tiny-model"), "-out", out, "-model", "",
+		"-model-id", id, "-upstream-repo", repo, "-upstream-commit", commit, "-license", "MIT"}, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	a, err := semantic.ReadFile(out, semantic.Expect{ModelID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := a.Header; h.UpstreamRepo != repo || h.UpstreamCommit != commit {
+		t.Errorf("header provenance %s@%s, want %s@%s", h.UpstreamRepo, h.UpstreamCommit, repo, commit)
+	}
+}
+
 // safetensorsFile builds a safetensors container holding one tensor.
 func safetensorsFile(t *testing.T, name, dtype string, shape []int, data []byte, extra map[string]any) []byte {
 	t.Helper()
