@@ -180,8 +180,8 @@ func TestResponseCapDerivedFromMaxTokens(t *testing.T) {
 }
 
 // TestTruncationAtItemBoundary: the size limit drops whole items from the
-// tail and never cuts into one, and the answer says it is short and where
-// the next page starts.
+// tail and never cuts into one, and the answer says it is short, where the
+// next page starts, and carries the cursor that reads it.
 func TestTruncationAtItemBoundary(t *testing.T) {
 	items := excerptItems(30)
 	r := &Response{
@@ -227,5 +227,15 @@ func TestTruncationAtItemBoundary(t *testing.T) {
 		if want := fmt.Sprintf("Caller%02d", i); it.Name != want {
 			t.Errorf("row %d is %q, want %q: the rows are not a prefix of the result", i, it.Name, want)
 		}
+	}
+
+	// The cursor the cut answer carries reads on from the first row it left
+	// out.
+	if wire.NextCursor == "" || !strings.Contains(resultText(res), "next_cursor: "+wire.NextCursor) {
+		t.Fatalf("an answer cut by its size limit carries no next_cursor:\n%s", resultText(res))
+	}
+	next := wireResponse(t, callTool(t, fs.sess, "callers", map[string]any{"name": "Service", "limit": 200, "cursor": wire.NextCursor}))
+	if len(next.Items) == 0 || next.Items[0].Name != fmt.Sprintf("Caller%02d", wire.Page.NextOffset) {
+		t.Errorf("the cursor did not read on from row %d: %+v", wire.Page.NextOffset, next.Page)
 	}
 }

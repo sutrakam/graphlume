@@ -94,10 +94,9 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		return failWith("invalid_argument", "Pass max_tokens as a number from 1000 to 64000, or omit it.",
 			"max_tokens must not be negative (got %d)", args.MaxTokens)
 	}
-	paged := args.Limit > 0 || args.Offset > 0
 	page, err := s.page(args.pageArg, "item(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	req := devctx.Request{Task: args.Task, Semantic: s.deps.PackSemantic}
 	if args.MaxTokens > 0 {
@@ -203,11 +202,9 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"%d item(s) from environment, key or credential files were left out; they are never part of a context pack.", secret))
 	}
-	if paged {
-		paginate(resp, page, items)
-	} else {
-		resp.Items = items
-	}
+	// Always paged, so an answer its budget or the row cap cut short says
+	// where the rest starts and carries the cursor that reads on.
+	paginate(resp, page, items)
 
 	// The files not to open in full, repository-wide by path and size and
 	// for this pack's own files by their header too. A failed read is said,

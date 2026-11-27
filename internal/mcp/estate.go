@@ -82,7 +82,7 @@ func (s *Server) estateTool(ctx context.Context, req *sdk.CallToolRequest, args 
 	}
 	page, err := s.page(args.pageArg, "row(s)")
 	if err != nil {
-		return failWith("invalid_argument", "", "%v", err)
+		return pageFailure(err)
 	}
 	action := strings.ToLower(strings.TrimSpace(args.Action))
 	switch action {

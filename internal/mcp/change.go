@@ -84,7 +84,7 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 	paged := kind != "" || args.Limit > 0 || args.Offset > 0
 	page, err := s.page(args.pageArg, kind+" row(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {

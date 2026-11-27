@@ -1177,7 +1177,7 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 	}
 	page, err := s.page(args.pageArg, label+"(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 
 	// The reference lookup itself — symbol selection, the confidence/kind

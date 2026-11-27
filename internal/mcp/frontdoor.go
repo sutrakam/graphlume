@@ -26,6 +26,7 @@ type frontdoorArgs struct {
 	MinConfidence  string   `json:"min_confidence,omitempty" jsonschema:"Confidence floor: exact, high, medium, or low."`
 	Limit          int      `json:"limit,omitempty" jsonschema:"Maximum items to return."`
 	Offset         int      `json:"offset,omitempty" jsonschema:"Pagination offset."`
+	Cursor         string   `json:"cursor,omitempty" jsonschema:"next_cursor from the previous answer, in place of offset."`
 	MaxTokens      int      `json:"max_tokens,omitempty" jsonschema:"Estimated token budget for 'context' (1000 to 64000, default 8000)."`
 	HubDegreeLimit int      `json:"hub_degree_limit,omitempty" jsonschema:"Stop graph walks from expanding through symbols with more than this many edges (0 = off)."`
 	DryRun         bool     `json:"dry_run,omitempty" jsonschema:"If true, returns preview and diff without modifying files on disk."`
@@ -83,6 +84,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Task:              task,
 			MaxFiles:          args.Limit,
 			MaxTokens:         args.MaxTokens,
+			pageArg:           pageArg{Cursor: args.Cursor},
 			minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
 			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
 			freshArg:          freshArg{Fresh: args.Fresh},
@@ -129,7 +131,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 				Path:             args.Path,
 				lineArg:          lineArg{Line: args.Line},
 				minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
-				pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset},
+				pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 			},
 			Within: args.Within,
 		})
@@ -144,7 +146,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Path:             args.Path,
 			lineArg:          lineArg{Line: args.Line},
 			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
-			pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset},
+			pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
 	case "references", "refs":
@@ -158,7 +160,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 				Path:             args.Path,
 				lineArg:          lineArg{Line: args.Line},
 				minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
-				pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset},
+				pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 			},
 			Within: args.Within,
 		})
@@ -179,7 +181,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			lineArg:           lineArg{Line: args.Line},
 			MinConfidence:     args.MinConfidence,
 			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
-			pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset},
+			pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
 	case "tests":
@@ -199,7 +201,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 				lineArg:           lineArg{Line: args.Line},
 				minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
 				hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
-				pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset},
+				pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 			},
 			MaxDepth: args.MaxDepth,
 		})
@@ -232,7 +234,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Method:  args.Kind, // can pass method e.g. GET
 			Query:   args.Query,
 			Within:  args.Within,
-			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset},
+			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
 	case "tables", "db_tables", "database":
@@ -240,7 +242,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Table:   args.Name,
 			Query:   args.Query,
 			Within:  args.Within,
-			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset},
+			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
 	case "estate":
@@ -263,7 +265,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Path:          args.Path,
 			Depth:         args.MaxDepth,
 			MinConfidence: args.MinConfidence,
-			pageArg:       pageArg{Limit: args.Limit, Offset: args.Offset},
+			pageArg:       pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
 	case "projects", "list_projects":
@@ -274,7 +276,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	case "blindspots", "untested":
 		return s.detectBlindspots(ctx, req, blindspotArgs{
 			Kind:    args.Kind,
-			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset},
+			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
 	case "plan", "change_plan":
@@ -288,7 +290,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			lineArg:           lineArg{Line: args.Line},
 			minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
 			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
-			pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset},
+			pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
 	case "rename":
@@ -302,7 +304,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Path:             args.Path,
 			lineArg:          lineArg{Line: args.Line},
 			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
-			pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset},
+			pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
 	case "config", "config_key":
@@ -314,7 +316,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Key:     args.Name,
 			Query:   args.Query,
 			Status:  status,
-			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset},
+			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
 	case "patch", "dryrun":

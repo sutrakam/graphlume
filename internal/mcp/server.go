@@ -232,6 +232,11 @@ type Server struct {
 	// make durations deterministic.
 	now func() time.Time
 
+	// cursors signs the next_cursor of every paged answer. Made per server,
+	// scoped views included, since a scope can answer the same question with
+	// other rows; see cursor.go.
+	cursors cursorKey
+
 	// definitionCost memoises the schema cost of the exposed tools, which is
 	// fixed once the server is built. See toolDefinitionCost.
 	// ownersWarming is set while a background read of the commit history is
@@ -307,6 +312,11 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		prechecker = verify.NewPreWriteChecker()
 	}
 
+	cursors, err := newCursorKey()
+	if err != nil {
+		return nil, err
+	}
+
 	allowed := toolFilter(deps.Config.MCPProfile, deps.AllowTools)
 	s := &Server{
 		sdk:        sdk.NewServer(impl, serverOptions(allowed)),
@@ -320,6 +330,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		prechecker: prechecker,
 		usage:      newUsageBook(),
 		now:        time.Now,
+		cursors:    cursors,
 
 		stdioSession: stdioSession,
 	}
@@ -530,7 +541,7 @@ func profileTools(p config.MCPProfile) map[string]bool {
 func compactOutputSchema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{` +
 		`"summary":{"type":"string"},"items":{"type":"array"},"notes":{"type":"array"},` +
-		`"truncated":{"type":"boolean"},"index_revision":{"type":"integer"}},"required":["summary"]}`)
+		`"truncated":{"type":"boolean"},"next_cursor":{"type":"string"},"index_revision":{"type":"integer"}},"required":["summary"]}`)
 }
 
 // addTool registers a tool if the active profile allows it.
@@ -550,6 +561,12 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 		h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
 			return inner(withRefresh(ctx, s.deps.Refresher.Refresh(ctx)), req, in)
 		}
+	}
+	// Every call records the run it answers from and that run's mutation
+	// sequence, which a paged answer's cursor is bound to; see cursor.go.
+	read := h
+	h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+		return read(withRunRead(ctx), req, in)
 	}
 	sdk.AddTool(s.sdk, t, h)
 	s.tools = append(s.tools, t.Name)
@@ -631,6 +648,7 @@ func (s *Server) currentRun(ctx context.Context) (int64, string, error) {
 	s.capDeps.Freshen(stamp)
 	s.runStamp.Store(stamp)
 	s.rememberRunMeta(run.ID, run.GitRevision, run.StartedUnix, run.FinishedUnix, exactShare)
+	s.noteRunRead(ctx, run.ID)
 	return run.ID, string(run.Status), nil
 }
 
@@ -749,6 +767,14 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	r.Summary = base
 	for i := range r.Notes {
 		r.Notes[i] = clipEchoed(r.Notes[i])
+	}
+	// A cursor is checked before anything is bounded or graded: rows read at
+	// a position the index no longer has are not an answer to send.
+	if p := r.Page; p != nil && p.takesCursor {
+		if err := s.checkCursor(ctx, req, p, r.IndexRevision); err != nil {
+			return pageFailure(err)
+		}
+		p.mint = s.cursorMinter(ctx, req, r.IndexRevision)
 	}
 	r.attachWeakConfidenceNote()
 	r.Bound(s.limits)

@@ -58,7 +58,7 @@ func pathWithin(path, within string) bool {
 func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest, args apiEndpointArgs) (*sdk.CallToolResult, *Response, error) {
 	page, err := s.page(args.pageArg, "endpoint(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
@@ -208,7 +208,7 @@ type dbAccessArgs struct {
 func (s *Server) findDBAccess(ctx context.Context, req *sdk.CallToolRequest, args dbAccessArgs) (*sdk.CallToolResult, *Response, error) {
 	page, err := s.page(args.pageArg, "table(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
@@ -399,7 +399,7 @@ func (s *Server) listConfigKeys(ctx context.Context, req *sdk.CallToolRequest, a
 	}
 	page, err := s.page(args.pageArg, "configuration key(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {

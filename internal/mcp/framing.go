@@ -85,6 +85,12 @@ type Response struct {
 	Truncated       bool   `json:"truncated,omitempty"`
 	TruncatedReason string `json:"truncated_reason,omitempty"`
 
+	// NextCursor continues a paged answer that does not carry every row: pass
+	// it back as `cursor`. Unlike Page.NextOffset it is refused once the index
+	// changes, instead of skipping or repeating rows. Empty when nothing
+	// follows, or when the index this answer was read from is not known.
+	NextCursor string `json:"next_cursor,omitempty"`
+
 	// Notes carry caveats — unresolved references, skipped files, low
 	// confidence. Surfacing limits is a product requirement, not politeness.
 	Notes []string `json:"notes,omitempty"`
@@ -236,6 +242,18 @@ type Page struct {
 	// reason of its own before paging looked at it, so syncPage can clear the
 	// flag it set without clearing someone else's.
 	held, heldSet bool
+
+	// takesCursor is set on a page built from pageArg, the one set of
+	// arguments that accepts a cursor back; a tool paging with an offset of
+	// its own is never handed one it cannot take.
+	//
+	// cursor is the position a caller's cursor decoded to, which reply checks
+	// against the index before anything is sent. mint makes the next_cursor
+	// for an offset; nil when the answer cannot be bound to its index, which
+	// then pages by offset alone. See cursor.go.
+	takesCursor bool
+	cursor      *cursorPos
+	mint        func(offset int) string
 }
 
 // DefaultMaxPageItems is the most rows one answer returns, whatever `limit`
@@ -278,14 +296,22 @@ func (r *Response) syncPage() {
 
 	p.Returned = len(r.Items)
 	p.NextOffset = 0
+	r.NextCursor = ""
 	end := p.Offset + p.Returned
 	if end < p.Total {
 		p.NextOffset = end
 		kept = append([]string{pageSentence(p)}, kept...)
+		if p.mint != nil {
+			r.NextCursor = p.mint(end)
+		}
 	}
 	r.TruncatedReason = strings.Join(kept, "; ")
 	r.Truncated = p.held || p.NextOffset > 0
 }
+
+// nextCursorUse follows the cursor on its line, so a model reading the text
+// knows what to do with it.
+const nextCursorUse = " (pass it as cursor to read on; it is refused once the index changes)"
 
 // pageSentence says which rows are shown, how many are not, and the exact
 // argument that reads on. It contains no "; " — syncPage splits on that.
@@ -936,6 +962,11 @@ func (r *Response) overheadLen() int {
 	if r.Outcome != "" {
 		n += len("outcome: ") + len(r.Outcome) + 1
 	}
+	// Reserved whenever a cursor can be minted, before one is, at the
+	// longest a cursor can be: it appears only once the bound has cut rows.
+	if r.NextCursor != "" || (r.Page != nil && r.Page.mint != nil) {
+		n += len("next_cursor: ") + cursorTextLen + len(nextCursorUse) + 1
+	}
 	for _, note := range r.Notes {
 		n += len("note: ") + len(note) + 1
 	}
@@ -1294,6 +1325,9 @@ func (r *Response) RenderText() string {
 	}
 	if r.Truncated {
 		fmt.Fprintf(&b, "truncated: %s\n", r.TruncatedReason)
+	}
+	if r.NextCursor != "" {
+		fmt.Fprintf(&b, "next_cursor: %s%s\n", r.NextCursor, nextCursorUse)
 	}
 	for _, n := range r.Notes {
 		fmt.Fprintf(&b, "note: %s\n", n)

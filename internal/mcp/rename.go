@@ -740,7 +740,7 @@ func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args 
 	// an empty variadic call.
 	page, err := s.page(args.pageArg, "site(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	q := symbolQuery{Tool: "rename", Param: "name", PathParam: "path", LineParam: "line",
 		Name: args.Name, Path: args.Path, Line: args.Line,
