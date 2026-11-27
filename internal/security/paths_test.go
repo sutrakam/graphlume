@@ -228,3 +228,27 @@ func mustEval(t *testing.T, path string) string {
 	}
 	return p
 }
+
+// Terraform state is every attribute of every managed resource in plain JSON:
+// generated passwords, private keys, connection strings. It was indexed as
+// JSON and served through search, with only credential-shaped values
+// redacted. A variables file (.tfvars, *.auto.tfvars) is suppressed already
+// and is pinned here beside it.
+func TestTerraformStateIsSuppressedWhole(t *testing.T) {
+	for _, p := range []string{
+		"terraform.tfstate", "envs/prod/terraform.tfstate.backup", "state/network.tfstate",
+		"prod.auto.tfvars", "env/prod.tfvars",
+	} {
+		if !IsSensitivePath(p) {
+			t.Errorf("IsSensitivePath(%q) = false, want true", p)
+		}
+		if !IsSecretBearingPath(p) {
+			t.Errorf("IsSecretBearingPath(%q) = false, want true", p)
+		}
+	}
+	for _, p := range []string{"main.tf", ".terraform.lock.hcl", "modules/net/variables.tf"} {
+		if IsSensitivePath(p) {
+			t.Errorf("IsSensitivePath(%q) = true: Terraform source is not a credentials file", p)
+		}
+	}
+}

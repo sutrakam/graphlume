@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/prune"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // resolveUserPath reads a relative path the way every other command does: from
@@ -77,17 +78,20 @@ cannot prune (Markdown, YAML), which come back unchanged.`,
 				return fmt.Errorf("prune file: %w", err)
 			}
 
+			// Values are masked the way the index masks them: a pruned .tf
+			// keeps its blocks and keys, and loses what they are set to.
+			served, _ := security.MaskValues(filePath, string(pruned))
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), map[string]any{
 					"path":             filePath,
 					"original_bytes":   len(src),
 					"pruned_bytes":     len(pruned),
 					"saved_tokens_pct": fmt.Sprintf("%.1f%%", float64(len(src)-len(pruned))/float64(len(src))*100),
-					"content":          string(pruned),
+					"content":          served,
 				})
 			}
 
-			_, err = cmd.OutOrStdout().Write(pruned)
+			_, err = fmt.Fprint(cmd.OutOrStdout(), served)
 			return err
 		},
 	}

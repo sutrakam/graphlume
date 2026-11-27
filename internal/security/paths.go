@@ -44,6 +44,10 @@ var sensitiveNames = map[string]bool{
 var sensitiveExts = []string{
 	".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".ppk",
 	".gpg", ".asc", ".kdbx", ".tfvars",
+	// Terraform state holds every attribute of every managed resource as
+	// plain JSON, generated secrets included, whatever the configuration that
+	// produced it looked like.
+	".tfstate", ".tfstate.backup",
 }
 
 // sensitiveDirs are directory components under which everything is suspect.

@@ -119,7 +119,13 @@ func Detect(text string) []Finding {
 // entries") and cannot leak.
 func RedactFile(path, content string) (string, []Finding) {
 	if !IsSensitivePath(path) {
-		return Redact(content)
+		// The value literals of a configuration language go first
+		// (valuemask.go), so Redact sees only what is left: keys and code.
+		// The masked literals are not Findings. They are values never kept,
+		// not credentials found, and counting them would turn every .tf
+		// file into a report of leaked secrets.
+		masked, _ := MaskValues(path, content)
+		return Redact(masked)
 	}
 	lines := strings.Count(content, "\n")
 	if content != "" && !strings.HasSuffix(content, "\n") {
