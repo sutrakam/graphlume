@@ -80,11 +80,10 @@ func checkGolden(t *testing.T, path, got string) {
 	}
 }
 
-// TestDepsGoGolden selects, reads and stores a fixture Go module from a
-// module cache, end to end through the go command, and compares everything
-// deps.db then holds with the golden file: which packages, which exported
-// declarations, their signatures, kinds, first doc lines and places.
-func TestDepsGoGolden(t *testing.T) {
+// goldenGoStore selects, reads and stores the fixture Go module from a
+// module cache, end to end through the go command.
+func goldenGoStore(t *testing.T) *Store {
+	t.Helper()
 	ctx := context.Background()
 	cache := t.TempDir()
 	writeModule(t, cache, "example.com/payments", "v1.4.0", readFixture(t, filepath.Join("testdata", "golden", "go", "payments")))
@@ -98,18 +97,14 @@ func TestDepsGoGolden(t *testing.T) {
 	if len(sel.Candidates) != 2 || len(sel.Missing)+len(sel.Excluded) != 0 {
 		t.Fatalf("selection = %+v, want the two imported packages", sel)
 	}
-	s, _ := newStore(t)
-	if _, err := s.Fill(ctx, sel, FillOptions{MaxBytes: 1 << 20}); err != nil {
-		t.Fatal(err)
-	}
-	checkGolden(t, filepath.Join("testdata", "golden", "go.golden"), dumpStore(t, s))
+	return filled(t, sel)
 }
 
-// TestDepsNPMGolden selects and stores fixture npm packages from
+// goldenNPMStore selects and stores the fixture npm packages from
 // node_modules: one that ships .d.ts files, which are read instead of its
 // JavaScript, and one that ships none, whose entry point's exports are read.
-func TestDepsNPMGolden(t *testing.T) {
-	ctx := context.Background()
+func goldenNPMStore(t *testing.T) *Store {
+	t.Helper()
 	root := npmRepo(t, `{"name": "shop", "dependencies": {"@acme/payments": "^2.3.0", "tiny-js": "1.0.0"}}`,
 		npmLock("@acme/payments", "2.3.1", "tiny-js", "1.0.0"))
 	writeNodeModule(t, root, "@acme/payments", "", readFixture(t, filepath.Join("testdata", "golden", "npm", "acme-payments")))
@@ -122,19 +117,15 @@ func TestDepsNPMGolden(t *testing.T) {
 	if len(sel.Candidates) != 2 || len(sel.Missing)+len(sel.Excluded) != 0 {
 		t.Fatalf("selection = %+v, want the two declared packages", sel)
 	}
-	s, _ := newStore(t)
-	if _, err := s.Fill(ctx, sel, FillOptions{MaxBytes: 1 << 20}); err != nil {
-		t.Fatal(err)
-	}
-	checkGolden(t, filepath.Join("testdata", "golden", "npm.golden"), dumpStore(t, s))
+	return filled(t, sel)
 }
 
-// TestDepsPythonGolden selects and stores a fixture distribution from a
+// goldenPythonStore selects and stores the fixture distribution from a
 // virtualenv's site-packages: .pyi stubs are read instead of the module
 // they describe, private and test modules are not read, and docstrings are
 // the doc lines.
-func TestDepsPythonGolden(t *testing.T) {
-	ctx := context.Background()
+func goldenPythonStore(t *testing.T) *Store {
+	t.Helper()
 	root, site := pythonRepo(t, "[project]\nname = \"shop\"\ndependencies = [\n  \"acme-pay>=3.0\",\n]\n", uvLock("acme-pay", "3.1.0"))
 	writeDist(t, site, "acme-pay", "3.1.0", "acmepay", readFixture(t, filepath.Join("testdata", "golden", "python", "acmepay")))
 
@@ -145,9 +136,30 @@ func TestDepsPythonGolden(t *testing.T) {
 	if len(sel.Candidates) != 1 || len(sel.Missing)+len(sel.Excluded) != 0 {
 		t.Fatalf("selection = %+v, want acmepay", sel)
 	}
+	return filled(t, sel)
+}
+
+func filled(t *testing.T, sel Selection) *Store {
+	t.Helper()
 	s, _ := newStore(t)
-	if _, err := s.Fill(ctx, sel, FillOptions{MaxBytes: 1 << 20}); err != nil {
+	if _, err := s.Fill(context.Background(), sel, FillOptions{MaxBytes: 1 << 20}); err != nil {
 		t.Fatal(err)
 	}
-	checkGolden(t, filepath.Join("testdata", "golden", "python.golden"), dumpStore(t, s))
+	return s
+}
+
+// The goldens compare everything deps.db holds after a fill with a golden
+// file: which packages, which exported declarations, their signatures,
+// kinds, first doc lines and places.
+
+func TestDepsGoGolden(t *testing.T) {
+	checkGolden(t, filepath.Join("testdata", "golden", "go.golden"), dumpStore(t, goldenGoStore(t)))
+}
+
+func TestDepsNPMGolden(t *testing.T) {
+	checkGolden(t, filepath.Join("testdata", "golden", "npm.golden"), dumpStore(t, goldenNPMStore(t)))
+}
+
+func TestDepsPythonGolden(t *testing.T) {
+	checkGolden(t, filepath.Join("testdata", "golden", "python.golden"), dumpStore(t, goldenPythonStore(t)))
 }

@@ -1,0 +1,13 @@
+# Questions about the fixture Go module internal/deps/testdata/golden/go/payments
+# (example.com/payments v1.4.0), checked against its source.
+# ecosystem	package	symbol	expected signature (a substring), or ABSENT
+go	example.com/payments	Client.Charge	func (c *Client) Charge(ctx context.Context, amount int64, currency Currency, opts ...ChargeOption) (*Charge, error)
+go	example.com/payments	Charge.Capture	func (ch *Charge) Capture(ctx context.Context, amount int64) (*Charge, error)
+go	example.com/payments	NewClient	func NewClient(key string, hc *http.Client) *Client
+go	example.com/payments	List	func List[T any](ctx context.Context, c *Client, path string) (*Page[T], error)
+go	example.com/payments	Refunder.Refund	Refund(ctx context.Context, ch *Charge, amount int64) error
+go	example.com/payments	DefaultTimeout	const DefaultTimeout = 30 * time.Second
+go	example.com/payments/refund	New	func New(ctx context.Context, chargeID string, amount int64, reason Reason) error
+go	example.com/payments	Client.Refund	ABSENT
+go	example.com/payments	Charge.refund	ABSENT
+go	example.com/payments	ledger.Post	ABSENT

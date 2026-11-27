@@ -1,0 +1,15 @@
+# Questions about the fixture npm packages internal/deps/testdata/golden/npm
+# (@acme/payments 2.3.1 with .d.ts files, tiny-js 1.0.0 without), checked
+# against their source.
+# ecosystem	package	symbol	expected signature (a substring), or ABSENT
+npm	@acme/payments	createClient	export declare function createClient(apiKey: string, options?: ClientOptions): Payments
+npm	@acme/payments	Charges.create	create(params: ChargeCreateParams): Promise<Charge>
+npm	@acme/payments	Charges.capture	capture(id: string, amount?: number): Promise<Charge>
+npm	@acme/payments	Payments.constructor	constructor(apiKey: string, options?: ClientOptions)
+npm	@acme/payments	Charges.ListParams	interface ListParams
+npm	@acme/payments	Currency	export type Currency = "usd" | "eur"
+npm	tiny-js	add	export function add(a, b)
+npm	@acme/payments	Charges.refund	ABSENT
+npm	@acme/payments	Payments.key	ABSENT
+npm	@acme/payments	internalHelper	ABSENT
+npm	@acme/payments	createCharge	ABSENT
