@@ -294,7 +294,7 @@ Give the agent exactly what a task needs, and nothing it does not.
 | `pack` | The repository, or part of it, as one XML, Markdown or JSON prompt with secrets redacted |
 | `minimize-diff` | A unified diff compressed for an agent |
 | `lesson` | A local memory of what context missed, so ranking improves over time |
-| `serve --profile compact` | One front-door MCP tool of about 810 tokens instead of the full schema |
+| `serve --profile compact` | One front-door MCP tool of about 850 tokens instead of the full schema |
 
 > [!TIP]
 > Every answer is bounded and paged, so a function with 5,000 callers never floods the context.
@@ -322,7 +322,7 @@ Fresh on your machine, shared across your team and CI.
 | `minimal` | 8 | `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19 | minimal plus `impact`, `tests`, `plan`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `coverage`, `blindspots` |
 | `full` | 48 | standard plus `trace`, `callees`, `implementations`, `changes`, `patch`, `owners`, `hotspots`, `deadcode`, `communities`, `structure`, `tour`, `arch`, `policy`, `deps`, `licenses`, `vulns`, `sbom`, `events`, `graph`, the session tools `scope`, `prompt` and `handoff`, `skeleton`, `precheck`, `taint` and more |
-| `compact` | 1 | a single front-door tool of about 810 tokens |
+| `compact` | 1 | a single front-door tool of about 850 tokens |
 
 > [!NOTE]
 > `graphlume serve` uses `minimal` unless told otherwise; `init --all` registers agents with `compact` and `setup` with `standard`. Change it with `--profile <name>` or `mcp.profile` in `.graphlume.yml`. With `graphlume serve --estate`, the `estate` tool adds callers and impact across a multi-repository estate. Full reference: [MCP tools](docs/reference/mcp-tools.md) and [CLI reference](docs/CLI.md).
