@@ -3,6 +3,7 @@ package search
 import (
 	"cmp"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -298,30 +299,112 @@ var signalOrder = [...]Signal{SignalAgentExpansion, SignalGraph, SignalLexical, 
 
 func clamp(v, lo, hi int) int { return max(lo, min(hi, v)) }
 
-// Structure is what the structural multiplier looks at.
+// Structure is what the structural multiplier looks at. Each field is a fact
+// the index or the working tree states; a fusion site that cannot read one
+// leaves it false, which is neutral.
 //
-// Only the penalty for vendored or generated code is implemented. Plan §11
-// also names a boost for the working-tree diff (+150), one for an exported
-// symbol with a resolved inbound edge (+100) and a penalty for an explicit
-// deprecation marker (-350). None has its fact plumbed to a fusion site
-// (the context pack does not carry the diff, and symbols carry no
-// deprecation marker), and each would change a ranking the recall gate
-// measured, so they are not offered here until they are wired and measured.
-// Nothing is ever penalised for having no callers: an empty caller list
-// means unresolved, not absent.
+// Nothing is ever penalised for having no callers: an empty caller list means
+// unresolved, not absent, so ResolvedInbound false only withholds a boost.
+// Nor is anything penalised as dead code: plan §11 allows that only where
+// capability/deadcode proved it at compiler-proven confidence, and deadcode
+// never grades a candidate exact (absence of evidence is not proof), so no
+// such fact exists to read.
 type Structure struct {
+	// InWorkingDiff: the working-tree diff changes the candidate, or the
+	// candidate is one resolved CALLS edge from a definition it changes, as
+	// the handoff tool maps the diff onto indexed definitions. +150.
+	InWorkingDiff bool
+	// Exported and ResolvedInbound: an exported symbol that at least one
+	// resolved edge points at. +100 only when both hold.
+	Exported        bool
+	ResolvedInbound bool
+	// Deprecated means the declaration carries an explicit deprecation
+	// marker (DeprecationMarker). -350. (Not written "Deprecated:" here, which
+	// is itself the Go marker and would deprecate the field.)
+	Deprecated bool
 	// Vendored: vendored or generated code that is still indexed
-	// (VendoredPath or GeneratedPath).
+	// (VendoredPath or GeneratedPath). -500.
 	Vendored bool
 }
+
+// Structural adjustments, in per-mille of the neutral 1000.
+const (
+	betaWorkingDiff = 150
+	betaUsedExport  = 100
+	betaDeprecated  = -350
+	betaVendored    = -500
+)
 
 // StructuralMultiplier is β for s: 1000, adjusted, clamped to [250, 1250].
 func StructuralMultiplier(s Structure) int {
 	b := PerMille
+	if s.InWorkingDiff {
+		b += betaWorkingDiff
+	}
+	if s.Exported && s.ResolvedInbound {
+		b += betaUsedExport
+	}
+	if s.Deprecated {
+		b += betaDeprecated
+	}
 	if s.Vendored {
-		b -= 500
+		b += betaVendored
 	}
 	return clamp(b, BetaMin, BetaMax)
+}
+
+// Explicit deprecation markers (plan §11): an annotation or decorator line
+// (@Deprecated, @warnings.deprecated, @deprecated), a Go "Deprecated:"
+// paragraph, and a JSDoc or Javadoc @deprecated tag.
+var (
+	deprecatedAnnotation = regexp.MustCompile(`(?:^|\s)@(?:(?:java\.lang\.|kotlin\.)?Deprecated|(?:warnings\.|typing_extensions\.)?deprecated)\b`)
+	deprecatedGoDoc      = regexp.MustCompile(`^//\s*Deprecated:`)
+	deprecatedDocTag     = regexp.MustCompile(`(?:^|[\s*])@deprecated\b`)
+)
+
+// MaxHeaderLines bounds how far above a declaration, and into its leading
+// annotations, DeprecationMarker reads.
+const MaxHeaderLines = 40
+
+// DeprecationMarker reports whether the declaration whose first line is
+// lines[decl] carries an explicit deprecation marker. Only its header is
+// read: the comment, annotation and decorator lines directly above it, with
+// no blank line between, and the annotation or decorator lines it starts
+// with. A word in prose, in a string or in the body is not a marker.
+func DeprecationMarker(lines []string, decl int) bool {
+	if decl < 0 || decl >= len(lines) {
+		return false
+	}
+above:
+	for i := decl - 1; i >= 0 && decl-i <= MaxHeaderLines; i-- {
+		t := strings.TrimSpace(lines[i])
+		switch {
+		case strings.HasPrefix(t, "@"):
+			if deprecatedAnnotation.MatchString(t) {
+				return true
+			}
+		case strings.HasPrefix(t, "//"):
+			if deprecatedGoDoc.MatchString(t) || deprecatedDocTag.MatchString(t) {
+				return true
+			}
+		case strings.HasPrefix(t, "/*"), strings.HasPrefix(t, "*"), strings.HasPrefix(t, "#"):
+			if deprecatedDocTag.MatchString(t) {
+				return true
+			}
+		default:
+			break above
+		}
+	}
+	for i := decl; i < len(lines) && i-decl < MaxHeaderLines; i++ {
+		t := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(t, "@") {
+			break
+		}
+		if deprecatedAnnotation.MatchString(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // PathStructure is the Structure a candidate's path alone tells: vendored

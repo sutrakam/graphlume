@@ -75,12 +75,68 @@ func TestRRFVendoredPenalty(t *testing.T) {
 	}
 }
 
+// TestRRFNoCallersIsNotPenalised: an empty caller list means unresolved,
+// not absent, so it never lowers beta. An exported symbol with no resolved
+// inbound edge loses only the boost it would have had; it is not penalised.
 func TestRRFNoCallersIsNotPenalised(t *testing.T) {
 	if b := StructuralMultiplier(Structure{}); b != 1000 {
 		t.Fatalf("a symbol with no resolved callers has beta %d, want 1000", b)
 	}
+	if b := StructuralMultiplier(Structure{Exported: true}); b != 1000 {
+		t.Fatalf("an exported symbol with no resolved callers has beta %d, want 1000", b)
+	}
 	if b := StructuralMultiplier(Structure{Vendored: true}); b != 500 {
 		t.Fatalf("the vendored penalty gives %d, want 500", b)
+	}
+}
+
+// TestStructuralMultiplierAdjustments: each fact moves beta by its own
+// per-mille amount, they add, and the sum is clamped to [250, 1250].
+func TestStructuralMultiplierAdjustments(t *testing.T) {
+	for _, c := range []struct {
+		s    Structure
+		want int
+	}{
+		{Structure{InWorkingDiff: true}, 1150},
+		{Structure{Exported: true, ResolvedInbound: true}, 1100},
+		{Structure{ResolvedInbound: true}, 1000},
+		{Structure{Deprecated: true}, 650},
+		{Structure{Vendored: true}, 500},
+		{Structure{InWorkingDiff: true, Exported: true, ResolvedInbound: true}, BetaMax},
+		{Structure{Deprecated: true, Vendored: true}, BetaMin},
+		{Structure{InWorkingDiff: true, Deprecated: true}, 800},
+	} {
+		if got := StructuralMultiplier(c.s); got != c.want {
+			t.Errorf("%+v: beta %d, want %d", c.s, got, c.want)
+		}
+	}
+}
+
+// TestDeprecationMarkers: only an explicit marker in the declaration's own
+// header counts: its leading comments, annotations and decorators.
+func TestDeprecationMarkers(t *testing.T) {
+	for name, c := range map[string]struct {
+		src  string
+		decl int
+		want bool
+	}{
+		"go doc":           {"// Old does x.\n//\n// Deprecated: use New.\nfunc Old() {}", 3, true},
+		"go doc mid-text":  {"// Old is not Deprecated: really.\nfunc Old() {}", 1, false},
+		"go unattached":    {"// Deprecated: use New.\n\nfunc Old() {}", 2, false},
+		"java annotation":  {"/** Old. */\n@Override\n@Deprecated(since = \"2\")\npublic void old() {}", 1, true},
+		"java same line":   {"@Deprecated public void old() {}", 0, true},
+		"java javadoc tag": {"/**\n * Old.\n * @deprecated use neu\n */\npublic void old() {}", 4, true},
+		"jsdoc":            {"/** @deprecated since 3 */\nexport function old() {}", 1, true},
+		"python warnings":  {"@warnings.deprecated(\"use new\")\ndef old():\n    pass", 0, true},
+		"python other":     {"@functools.cache\ndef old():\n    pass", 0, false},
+		"string literal":   {"var s = \"@Deprecated\"\nfunc Old() {}", 1, false},
+		"body mention":     {"func Old() {\n\t// Deprecated: not this one\n}", 0, false},
+		"marker in prose":  {"// the deprecated path\nfunc Old() {}", 1, false},
+		"out of range":     {"func Old() {}", 5, false},
+	} {
+		if got := DeprecationMarker(strings.Split(c.src, "\n"), c.decl); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
 	}
 }
 
