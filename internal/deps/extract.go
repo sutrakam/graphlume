@@ -23,6 +23,10 @@ func readPackage(ctx context.Context, reg parse.Registry, c Candidate) (syms []S
 	switch c.Ecosystem {
 	case EcosystemGo:
 		return readGoPackage(ctx, reg, c)
+	case EcosystemNPM:
+		return readNPMPackage(ctx, reg, c)
+	case EcosystemPyPI:
+		return readPythonPackage(ctx, reg, c)
 	}
 	return nil, 0, fmt.Errorf("no reader for the %q ecosystem", c.Ecosystem)
 }
@@ -47,26 +51,47 @@ func readGoPackage(ctx context.Context, reg parse.Registry, c Candidate) ([]Symb
 		if err := ctx.Err(); err != nil {
 			return nil, 0, err
 		}
-		rel := path.Join(sub, name)
-		syms, ok := readSourceFile(ctx, reg, c.Dir, name, rel)
+		syms, ok := readSourceFile(ctx, reg, c.Dir, name, path.Join(sub, name), goDialect)
 		if !ok {
 			skipped++
 			continue
 		}
-		for _, s := range syms {
-			if goExported(s.Name) && (s.Container == "" || goExported(s.Container)) {
-				out = append(out, s)
-			}
-		}
+		out = append(out, syms...)
 	}
 	return dedupe(out), skipped, nil
 }
 
-// readSourceFile reads and parses one file of a dependency. It refuses what
-// the repository index would not hand an agent: a secret-bearing file, a
-// generated one, a link or other non-regular file, one over the parser's size
-// limit, and one the parser cannot read. ok is false for a refused file.
-func readSourceFile(ctx context.Context, reg parse.Registry, dir, name, rel string) ([]Symbol, bool) {
+// dialect is what differs between ecosystems once a file is parsed: which
+// declarations a consumer of the package can reach, how the stored
+// declaration line is tidied, and where a declaration's documentation is.
+type dialect struct {
+	// prepare reads what keep needs from the whole file, once.
+	prepare func(lines []string) any
+	// keep reports whether a declaration is part of the package's public
+	// surface. file is what prepare returned.
+	keep func(file any, lines []string, s model.Symbol, container string) bool
+	// tidy rewrites a declaration line; nil keeps it as declaration made it.
+	tidy func(string) string
+	// docBelow reads documentation written under the declaration (a Python
+	// docstring) instead of above it.
+	docBelow bool
+	// hashComments: "#" starts a comment, as "//" does in every dialect.
+	hashComments bool
+}
+
+var goDialect = dialect{
+	keep: func(_ any, _ []string, s model.Symbol, container string) bool {
+		return goExported(s.Name) && (container == "" || goExported(container))
+	},
+}
+
+// readSourceFile reads and parses one file of a dependency, name relative to
+// dir, and keeps the declarations d says are public; rel is the path the rows
+// record. It refuses what the repository index would not hand an agent: a
+// secret-bearing file, a generated one, a link or other non-regular file, one
+// over the parser's size limit, and one the parser cannot read. ok is false
+// for a refused file.
+func readSourceFile(ctx context.Context, reg parse.Registry, dir, name, rel string, d dialect) ([]Symbol, bool) {
 	if security.IsSecretBearingPath(rel) {
 		return nil, false
 	}
@@ -86,18 +111,35 @@ func readSourceFile(ctx context.Context, reg parse.Registry, dir, name, rel stri
 		return nil, false
 	}
 	lines := strings.Split(string(src), "\n")
+	var file any
+	if d.prepare != nil {
+		file = d.prepare(lines)
+	}
 	out := make([]Symbol, 0, len(res.Symbols))
 	for _, s := range res.Symbols {
-		sig := declaration(lines, s.Range.Start.Line, s.Kind)
+		container := containerOf(s, rel)
+		if !d.keep(file, lines, s, container) {
+			continue
+		}
+		sig := declaration(lines, s.Range.Start.Line, s.Kind, d.hashComments)
+		if d.tidy != nil {
+			sig = d.tidy(sig)
+		}
 		if sig == "" {
 			continue
 		}
+		doc := ""
+		if d.docBelow {
+			doc = docstringBelow(lines, s.Range.Start.Line)
+		} else {
+			doc = docAbove(lines, s.Range.Start.Line)
+		}
 		out = append(out, Symbol{
 			Name:       s.Name,
-			Container:  containerOf(s, rel),
+			Container:  container,
 			Kind:       string(s.Kind),
 			Signature:  sig,
-			Doc:        docAbove(lines, s.Range.Start.Line),
+			Doc:        doc,
 			File:       rel,
 			Line:       s.Range.Start.Line,
 			Confidence: model.ConfidenceHigh,
@@ -163,14 +205,14 @@ const (
 // line: the lines a parameter list spans are joined, and it stops before a
 // body, a trailing comment, or a variable's initialiser, so no code beyond
 // the signature is kept. Secrets in it are redacted.
-func declaration(lines []string, start int, kind model.EntityKind) string {
+func declaration(lines []string, start int, kind model.EntityKind, hash bool) string {
 	if start < 1 || start > len(lines) {
 		return ""
 	}
 	var parts []string
 	depth := 0
 	for i := start - 1; i < len(lines) && i < start-1+maxDeclLines; i++ {
-		text, d, done := scanDeclLine(strings.TrimSpace(lines[i]), depth, kind == model.KindVariable)
+		text, d, done := scanDeclLine(strings.TrimSpace(lines[i]), depth, kind == model.KindVariable, hash)
 		depth = d
 		if text != "" {
 			parts = append(parts, text)
@@ -191,10 +233,10 @@ func declaration(lines []string, start int, kind model.EntityKind) string {
 
 // scanDeclLine returns the part of one line that belongs to a declaration,
 // the bracket depth after it, and whether the declaration ended on it: at a
-// body's "{" or, for a variable, an "=" outside brackets. A comment ends the
-// line's contribution. Quotes are tracked so a brace or a "//" inside a
+// body's "{" or, for a variable, an "=" outside brackets. A comment ("//",
+// "/*", and "#" where hash is set) ends the line's contribution. Quotes are tracked so a brace or a "//" inside a
 // string literal does not cut it.
-func scanDeclLine(line string, depth int, variable bool) (string, int, bool) {
+func scanDeclLine(line string, depth int, variable, hash bool) (string, int, bool) {
 	var quote rune
 	for i, r := range line {
 		if quote != 0 {
@@ -216,6 +258,10 @@ func scanDeclLine(line string, depth int, variable bool) (string, int, bool) {
 			}
 		case '/':
 			if strings.HasPrefix(line[i:], "//") || strings.HasPrefix(line[i:], "/*") {
+				return strings.TrimSpace(line[:i]), depth, false
+			}
+		case '#':
+			if hash {
 				return strings.TrimSpace(line[:i]), depth, false
 			}
 		case '=':

@@ -104,3 +104,50 @@ func TestDepsGoGolden(t *testing.T) {
 	}
 	checkGolden(t, filepath.Join("testdata", "golden", "go.golden"), dumpStore(t, s))
 }
+
+// TestDepsNPMGolden selects and stores fixture npm packages from
+// node_modules: one that ships .d.ts files, which are read instead of its
+// JavaScript, and one that ships none, whose entry point's exports are read.
+func TestDepsNPMGolden(t *testing.T) {
+	ctx := context.Background()
+	root := npmRepo(t, `{"name": "shop", "dependencies": {"@acme/payments": "^2.3.0", "tiny-js": "1.0.0"}}`,
+		npmLock("@acme/payments", "2.3.1", "tiny-js", "1.0.0"))
+	writeNodeModule(t, root, "@acme/payments", "", readFixture(t, filepath.Join("testdata", "golden", "npm", "acme-payments")))
+	writeNodeModule(t, root, "tiny-js", "", readFixture(t, filepath.Join("testdata", "golden", "npm", "tiny-js")))
+
+	sel, err := SelectNPM(root, []string{"@acme/payments", "@acme/payments/resources/charges", "tiny-js", "fs", "./local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sel.Candidates) != 2 || len(sel.Missing)+len(sel.Excluded) != 0 {
+		t.Fatalf("selection = %+v, want the two declared packages", sel)
+	}
+	s, _ := newStore(t)
+	if _, err := s.Fill(ctx, sel, FillOptions{MaxBytes: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	checkGolden(t, filepath.Join("testdata", "golden", "npm.golden"), dumpStore(t, s))
+}
+
+// TestDepsPythonGolden selects and stores a fixture distribution from a
+// virtualenv's site-packages: .pyi stubs are read instead of the module
+// they describe, private and test modules are not read, and docstrings are
+// the doc lines.
+func TestDepsPythonGolden(t *testing.T) {
+	ctx := context.Background()
+	root, site := pythonRepo(t, "[project]\nname = \"shop\"\ndependencies = [\n  \"acme-pay>=3.0\",\n]\n", uvLock("acme-pay", "3.1.0"))
+	writeDist(t, site, "acme-pay", "3.1.0", "acmepay", readFixture(t, filepath.Join("testdata", "golden", "python", "acmepay")))
+
+	sel, err := SelectPython(root, []string{"acmepay", "acmepay.client", "os", ".sibling"}, PythonOptions{Env: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sel.Candidates) != 1 || len(sel.Missing)+len(sel.Excluded) != 0 {
+		t.Fatalf("selection = %+v, want acmepay", sel)
+	}
+	s, _ := newStore(t)
+	if _, err := s.Fill(ctx, sel, FillOptions{MaxBytes: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	checkGolden(t, filepath.Join("testdata", "golden", "python.golden"), dumpStore(t, s))
+}

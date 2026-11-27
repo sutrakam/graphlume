@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -140,4 +141,80 @@ func dirEntries(t *testing.T, dir string) []string {
 		return nil
 	})
 	return out
+}
+
+// writeNodeModule installs a package into root/node_modules the way npm
+// leaves it: the package's files, and a package.json naming it at version
+// unless the files bring their own.
+func writeNodeModule(t *testing.T, root, name, version string, files map[string]string) {
+	t.Helper()
+	dir := filepath.Join(root, "node_modules", filepath.FromSlash(name))
+	writeTree(t, dir, files)
+	if _, ok := files["package.json"]; !ok {
+		writeFile(t, filepath.Join(dir, "package.json"), `{"name": "`+name+`", "version": "`+version+`"}`)
+	}
+}
+
+// npmRepo is a repository with the given package.json and, when lock is not
+// empty, package-lock.json.
+func npmRepo(t *testing.T, packageJSON, lock string) string {
+	t.Helper()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "package.json"), packageJSON)
+	if lock != "" {
+		writeFile(t, filepath.Join(root, "package-lock.json"), lock)
+	}
+	writeFile(t, filepath.Join(root, "src", "index.ts"), "export const app = 1;\n")
+	return root
+}
+
+// npmLock is a lockfileVersion 3 package-lock.json pinning name to version
+// for each pair.
+func npmLock(pairs ...string) string {
+	var b strings.Builder
+	b.WriteString(`{"lockfileVersion": 3, "packages": {"": {}`)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		b.WriteString(`, "node_modules/` + pairs[i] + `": {"version": "` + pairs[i+1] + `"}`)
+	}
+	b.WriteString("}}\n")
+	return b.String()
+}
+
+// pythonRepo is a repository with the given pyproject.toml, an optional
+// uv.lock, and a virtualenv at .venv whose site-packages it returns.
+func pythonRepo(t *testing.T, pyproject, lock string) (root, site string) {
+	t.Helper()
+	root = t.TempDir()
+	writeFile(t, filepath.Join(root, "pyproject.toml"), pyproject)
+	if lock != "" {
+		writeFile(t, filepath.Join(root, "uv.lock"), lock)
+	}
+	writeFile(t, filepath.Join(root, "app", "main.py"), "def main():\n    pass\n")
+	writeFile(t, filepath.Join(root, ".venv", "pyvenv.cfg"), "home = /usr/bin\nversion = 3.12.1\n")
+	site = filepath.Join(root, ".venv", "lib", "python3.12", "site-packages")
+	if err := os.MkdirAll(site, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return root, site
+}
+
+// uvLock is a uv.lock pinning name to version for each pair.
+func uvLock(pairs ...string) string {
+	var b strings.Builder
+	b.WriteString("version = 1\n")
+	for i := 0; i+1 < len(pairs); i += 2 {
+		b.WriteString("\n[[package]]\nname = \"" + pairs[i] + "\"\nversion = \"" + pairs[i+1] + "\"\n")
+	}
+	return b.String()
+}
+
+// writeDist installs a distribution into site-packages the way pip leaves
+// it: its top-level package's files under site/top, and a dist-info
+// directory with METADATA and top_level.txt.
+func writeDist(t *testing.T, site, dist, version, top string, files map[string]string) {
+	t.Helper()
+	writeTree(t, filepath.Join(site, top), files)
+	info := filepath.Join(site, strings.ReplaceAll(dist, "-", "_")+"-"+version+".dist-info")
+	writeFile(t, filepath.Join(info, "METADATA"), "Metadata-Version: 2.1\nName: "+dist+"\nVersion: "+version+"\n\nA package.\n")
+	writeFile(t, filepath.Join(info, "top_level.txt"), top+"\n")
 }

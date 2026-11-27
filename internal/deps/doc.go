@@ -9,21 +9,34 @@
 // # What is indexed
 //
 // A package is a candidate only when it is imported by parsed repository
-// source AND pinned as a direct dependency: for Go, a go.mod require without
-// `// indirect`. An import nothing pins, a module pinned only as indirect and
-// a direct pin nothing imports are all left out (SelectGo says why for the
-// imports). Whole module caches are never indexed.
+// source AND pinned as a direct dependency at one version:
+//
+//   - Go: a go.mod require without `// indirect`.
+//   - npm: dependencies or devDependencies of the root package.json, at the
+//     version it states exactly or its package-lock.json,
+//     npm-shrinkwrap.json or yarn.lock resolves.
+//   - Python: the root pyproject.toml or a root requirements*.txt, at an ==
+//     pin or the version its poetry.lock or uv.lock resolves.
+//
+// An import nothing pins, a dependency pinned only as indirect (or as an npm
+// peerDependency), a declaration no lockfile pins to one version, and a
+// direct pin nothing imports are all left out; each Select function says why
+// for the imports. Whole module caches, node_modules trees and
+// site-packages are never indexed.
 //
 // # Never downloads
 //
 // The dependency's source is read where the ecosystem's own tool already put
-// it. For Go that is the module cache, located with `go list -m -json` run
-// with GOFLAGS=-mod=mod, GOPROXY=off, GOTOOLCHAIN=local, GOSUMDB=off,
-// GOWORK=off and GOVCS=*:off, against a temporary copy of go.mod so the
-// repository's own go.mod and go.sum are never rewritten. A package that is
-// not on disk is reported as not available locally, never fetched. Because no
-// code path here can reach the network, there is no download for a policy
-// lock to forbid; tests/architecture keeps it that way.
+// it: node_modules/<package> for npm (its .d.ts files first, else its entry
+// point's exports), the active virtualenv's site-packages for Python (a .pyi
+// stub first, else the module), and for Go the module cache, located with
+// `go list -m -json` run with GOFLAGS=-mod=mod, GOPROXY=off,
+// GOTOOLCHAIN=local, GOSUMDB=off, GOWORK=off and GOVCS=*:off, against a
+// temporary copy of go.mod so the repository's own go.mod and go.sum are
+// never rewritten. npm, pip and python are never run. A package that is not
+// on disk at the pinned version is reported as not available locally, never
+// fetched. Because no code path here can reach the network, there is no
+// download for a policy lock to forbid; tests/architecture keeps it that way.
 //
 // Nothing is executed or built: files are read and handed to internal/parse.
 // No function bodies are stored, only declaration lines, and the secret and

@@ -103,11 +103,18 @@ func fixtureRepo(t *testing.T, gomod string) string {
 }
 
 // TestDepsIndexesDirectImportsOnly: a package is indexed only when it is
-// both imported by the repository and pinned directly. A module pinned only
-// as `// indirect`, an import nothing pins, a direct pin nothing imports, the
-// standard library and the repository's own packages are all left out, and
-// an import inside a nested module is that module's, not its parent's.
+// both imported by the repository and pinned directly, in every ecosystem.
 func TestDepsIndexesDirectImportsOnly(t *testing.T) {
+	t.Run("go", testGoDirectImportsOnly)
+	t.Run("npm", testNPMDirectImportsOnly)
+	t.Run("pypi", testPythonDirectImportsOnly)
+}
+
+// testGoDirectImportsOnly: a module pinned only as `// indirect`, an import
+// nothing pins, a direct pin nothing imports, the standard library and the
+// repository's own packages are all left out, and an import inside a nested
+// module is that module's, not its parent's.
+func testGoDirectImportsOnly(t *testing.T) {
 	ctx := context.Background()
 	cache := fixtureCache(t)
 	root := fixtureRepo(t, fixtureGoMod)
@@ -182,10 +189,17 @@ func TestDepsIndexesDirectImportsOnly(t *testing.T) {
 }
 
 // TestDepsNeverDownloads runs selection in an environment that would fetch
-// if any of it were honoured, against an empty module cache. Nothing reaches
-// the network, nothing lands in the cache or the repository, and the pinned
-// package is reported as not available locally.
+// if any of it were honoured, against empty caches, in every ecosystem.
 func TestDepsNeverDownloads(t *testing.T) {
+	t.Run("go", testGoNeverDownloads)
+	t.Run("npm", testNPMNeverDownloads)
+	t.Run("pypi", testPythonNeverDownloads)
+}
+
+// testGoNeverDownloads: against an empty module cache nothing reaches the
+// network, nothing lands in the cache or the repository, and the pinned
+// package is reported as not available locally.
+func testGoNeverDownloads(t *testing.T) {
 	ctx := context.Background()
 	tr := newTrap(t)
 	cache := t.TempDir()
@@ -241,11 +255,19 @@ func TestDepsNeverDownloads(t *testing.T) {
 	}
 }
 
-// TestDepsMissingPackageReportedNotFetched: a pinned version absent from the
-// cache (another version being present does not stand in for it) and an
-// imported package the cached module does not contain are both reported,
-// with the version, and neither is fetched or stored.
+// TestDepsMissingPackageReportedNotFetched: a pinned package that is not on
+// disk at the pinned version is reported with the version, and neither
+// fetched nor stored, in every ecosystem.
 func TestDepsMissingPackageReportedNotFetched(t *testing.T) {
+	t.Run("go", testGoMissingReported)
+	t.Run("npm", testNPMMissingReported)
+	t.Run("pypi", testPythonMissingReported)
+}
+
+// testGoMissingReported: a pinned version absent from the cache (another
+// version being present does not stand in for it) and an imported package
+// the cached module does not contain are both reported.
+func testGoMissingReported(t *testing.T) {
 	ctx := context.Background()
 	tr := newTrap(t)
 	cache := t.TempDir()
@@ -382,10 +404,17 @@ func TestDepsLRUEvictionEnforcesCap(t *testing.T) {
 }
 
 // TestDepsVersionChangeInvalidates: a package stored at one version is
-// replaced when the pin moves, a lookup that names the pinned version is
-// told the stored one is stale instead of being served it, and a pin moved
-// to a version not available locally drops the old rows.
+// replaced when the pin moves, in every ecosystem.
 func TestDepsVersionChangeInvalidates(t *testing.T) {
+	t.Run("store", testStoreVersionChange)
+	t.Run("npm", testNPMVersionChange)
+	t.Run("pypi", testPythonVersionChange)
+}
+
+// testStoreVersionChange: a lookup that names the pinned version is told the
+// stored one is stale instead of being served it, and a pin moved to a
+// version not available locally drops the old rows.
+func testStoreVersionChange(t *testing.T) {
 	ctx := context.Background()
 	v1 := goCandidate(t, "example.com/stripe", "v1.2.0", map[string]string{"charge.go": stripeCharge})
 	v2 := goCandidate(t, "example.com/stripe", "v1.3.0", map[string]string{
@@ -521,10 +550,18 @@ func TestDepsQueryPathReadOnly(t *testing.T) {
 }
 
 // TestDepsSecretsAndGeneratedSkipped: the secret and generated-file rules
-// the repository index follows apply to a dependency too. A secret-bearing
-// file, a generated file and a test file contribute nothing, and a secret in
-// a signature that is kept is redacted.
+// the repository index follows apply to a dependency too, in every
+// ecosystem.
 func TestDepsSecretsAndGeneratedSkipped(t *testing.T) {
+	t.Run("go", testGoSecretsSkipped)
+	t.Run("npm", testNPMSecretsSkipped)
+	t.Run("pypi", testPythonSecretsSkipped)
+}
+
+// testGoSecretsSkipped: a secret-bearing file, a generated file and a test
+// file contribute nothing, and a secret in a signature that is kept is
+// redacted.
+func testGoSecretsSkipped(t *testing.T) {
 	ctx := context.Background()
 	const token = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"
 	c := goCandidate(t, "example.com/stripe", "v1.2.0", map[string]string{

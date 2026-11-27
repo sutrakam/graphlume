@@ -17,7 +17,9 @@ import (
 
 // Ecosystem names. They are the values dep_packages.ecosystem admits.
 const (
-	EcosystemGo = "go"
+	EcosystemGo   = "go"
+	EcosystemNPM  = "npm"
+	EcosystemPyPI = "pypi"
 )
 
 var (
@@ -46,6 +48,9 @@ type Candidate struct {
 	Version string
 	// Dir is the package's directory. It is only ever read.
 	Dir string
+	// Files, when set, are the only files of Dir the package is made of,
+	// relative to it: a Python distribution that is one module.
+	Files []string
 }
 
 // Missing is a package that is imported and pinned directly but whose
@@ -64,7 +69,8 @@ type Excluded struct {
 	Reason     string
 }
 
-// Selection is what SelectGo found for one repository.
+// Selection is what a selection (SelectGo, SelectNPM, SelectPython, Select)
+// found for one repository.
 type Selection struct {
 	Candidates []Candidate
 	Missing    []Missing
