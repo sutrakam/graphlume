@@ -150,7 +150,15 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	// lexical one.
 	var semHits []SemanticHit
 	if req.Semantic != nil {
-		hits, serr := req.Semantic.SemanticSearch(ctx, runID, req.Task, tuning.SemanticLimit)
+		// A pack reads test files' symbols too. Leaving them out of the
+		// shortlist cost the payment fixture one answer in the recall
+		// harness (rank 5 became 6) and gained nothing elsewhere, and a
+		// pack never seeds from a test anyway (addSemanticSeeds).
+		sem := req.Semantic
+		if ti, ok := sem.(TestInclusiveSearcher); ok {
+			sem = ti.IncludingTests()
+		}
+		hits, serr := sem.SemanticSearch(ctx, runID, req.Task, tuning.SemanticLimit)
 		if serr != nil {
 			if cerr := ctx.Err(); cerr != nil {
 				return Pack{}, cerr

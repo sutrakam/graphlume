@@ -1147,8 +1147,11 @@ matches a name in the code? Semantic search embeds each function, method, type,
 class, interface and route handler (its split name, its container, its signature
 and the first line of its doc) with a small static model that runs on this
 machine, and uses the closest matches only to choose where a search or a context
-pack starts. A semantic hit is a *discovery mode* (`semantic_seed`), never a
-confidence: everything reached from it still comes from the graph with its own
+pack starts. Every eligible symbol is embedded, test files' included; the
+semantic ranking hybrid search fuses leaves test files out unless the query
+names tests (`test`, `tests`, `spec`, also inside an identifier), while
+search's `mode semantic` and context packs rank them too. A semantic hit is a
+*discovery mode* (`semantic_seed`), never a confidence: everything reached from it still comes from the graph with its own
 edge confidence, and a semantic hit is never `exact`.
 
 It is **off until you turn it on**, and the one download that turning it on

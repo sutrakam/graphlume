@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -280,13 +281,14 @@ type shuffledStore struct {
 	rng *rand.Rand
 }
 
-func (s shuffledStore) EmbeddingSigns(ctx context.Context, runID int64) ([]int64, [][]byte, error) {
-	ids, bits, err := s.Registry.EmbeddingSigns(ctx, runID)
+func (s shuffledStore) EmbeddingSigns(ctx context.Context, runID int64) ([]int64, [][]byte, []string, error) {
+	ids, bits, paths, err := s.Registry.EmbeddingSigns(ctx, runID)
 	s.rng.Shuffle(len(ids), func(i, j int) {
 		ids[i], ids[j] = ids[j], ids[i]
 		bits[i], bits[j] = bits[j], bits[i]
+		paths[i], paths[j] = paths[j], paths[i]
 	})
-	return ids, bits, err
+	return ids, bits, paths, err
 }
 
 func TestSemanticIndexSearchesStoredVectors(t *testing.T) {
@@ -517,5 +519,93 @@ func TestGroundedSemanticSeedCarriesNoConfidence(t *testing.T) {
 	}
 	if got := groundedCandidateLine(GroundedSymbol{Name: "A", File: "a.go", StartLine: 3, Confidence: "high"}); got != "candidate: A (a.go:3, confidence=high)" {
 		t.Errorf("a related symbol's line changed: %q", got)
+	}
+}
+
+// TestSemanticSearchLeavesOutTestFilesUnlessAsked: semantic search ranks the
+// symbols outside test files, so the shortlist holds code a task can change;
+// a query that names tests, or a caller that asks by name (IncludingTests),
+// ranks test files' symbols too.
+func TestSemanticSearchLeavesOutTestFilesUnlessAsked(t *testing.T) {
+	ctx := context.Background()
+	reg, _, run, m := embeddedFixture(t)
+	idx := NewSemanticIndex(reg, m, "sha-tiny")
+	inTests := func(s SemanticSearcher, q string) (tests, code int) {
+		t.Helper()
+		hits, err := s.SemanticSearch(ctx, run, q, 200)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]int64, len(hits))
+		for i, h := range hits {
+			ids[i] = h.SymbolID
+		}
+		syms, err := reg.SymbolsByIDs(ctx, run, ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range syms {
+			if capability.IsTestPath(s.FilePath) {
+				tests++
+			} else {
+				code++
+			}
+		}
+		return tests, code
+	}
+	const q = "transaction callback handled successfully"
+	if tests, code := inTests(idx, q); tests != 0 || code == 0 {
+		t.Errorf("the default search ranked %d test-file symbols and %d others; want none of the first", tests, code)
+	}
+	if tests, _ := inTests(idx.IncludingTests(), q); tests == 0 {
+		t.Error("IncludingTests ranked no test-file symbol")
+	}
+	if tests, _ := inTests(idx, "test that the "+q); tests == 0 {
+		t.Error("a query that asks for tests ranked no test-file symbol")
+	}
+	if tests, code := inTests(idx, q); tests != 0 || code == 0 {
+		t.Errorf("after a query with tests, the default search ranked %d test-file symbols", tests)
+	}
+
+	for query, want := range map[string]bool{
+		"CallbackControllerTest returnsOk": true, "regression tests for refunds": true,
+		"spec for the ledger": true, "testing the retry": true,
+		"latest contest results": false, "attest the payment": false, "capture a payment": false,
+	} {
+		if got := AsksForTests(query); got != want {
+			t.Errorf("AsksForTests(%q) = %v, want %v", query, got, want)
+		}
+	}
+}
+
+// scopedFake is a TestInclusiveSearcher that counts which scope was read.
+type scopedFake struct{ code, tests *int }
+
+func (s scopedFake) SemanticSearch(context.Context, int64, string, int) ([]SemanticHit, error) {
+	*s.code++
+	return nil, nil
+}
+
+func (s scopedFake) IncludingTests() SemanticSearcher { return countingTests{s.tests} }
+
+type countingTests struct{ n *int }
+
+func (c countingTests) SemanticSearch(context.Context, int64, string, int) ([]SemanticHit, error) {
+	*c.n++
+	return nil, nil
+}
+
+// TestPackReadsTestFilesSemanticHits: a context pack reads the semantic list
+// with test files' symbols in it, which the recall harness kept.
+func TestPackReadsTestFilesSemanticHits(t *testing.T) {
+	reg, g, run := paymentFixture(t)
+	var code, tests int
+	if _, err := NewAssembler().Assemble(context.Background(), reg, g, run, Request{
+		Task: goldenTask, Semantic: scopedFake{code: &code, tests: &tests},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 || tests != 1 {
+		t.Fatalf("the pack read %d code-only and %d test-inclusive semantic lists, want 0 and 1", code, tests)
 	}
 }

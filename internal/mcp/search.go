@@ -16,7 +16,7 @@ import (
 type searchArgs struct {
 	Query string `json:"query" jsonschema:"Search terms. Matches identifiers and code text; camelCase identifiers are searchable by their parts, so 'callback' finds handleCallback. Punctuation separates words: 'errors.New' finds those two side by side."`
 	Limit int    `json:"limit,omitempty" jsonschema:"Most files to return. Default 20, maximum 200."`
-	Mode  string `json:"mode,omitempty" jsonschema:"lexical (full text), semantic (symbols by meaning) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical."`
+	Mode  string `json:"mode,omitempty" jsonschema:"lexical (full text), semantic (symbols by meaning, test files included) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical."`
 
 	expandArg
 }

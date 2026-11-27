@@ -9,8 +9,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
@@ -53,10 +55,19 @@ type SemanticSearcher interface {
 	SemanticSearch(ctx context.Context, runID int64, query string, k int) ([]SemanticHit, error)
 }
 
+// TestInclusiveSearcher is a SemanticSearcher whose SemanticSearch leaves out
+// the symbols of test files, and which can rank them too when a caller asks
+// for that by name (the search tool's mode semantic).
+type TestInclusiveSearcher interface {
+	SemanticSearcher
+	// IncludingTests is the same searcher over every embedded symbol.
+	IncludingTests() SemanticSearcher
+}
+
 // VectorStore is what SemanticIndex reads; *registry.Registry implements it.
 type VectorStore interface {
 	SemanticMeta(ctx context.Context) (map[string]string, error)
-	EmbeddingSigns(ctx context.Context, runID int64) ([]int64, [][]byte, error)
+	EmbeddingSigns(ctx context.Context, runID int64) ([]int64, [][]byte, []string, error)
 	Embeddings(ctx context.Context, runID int64, ids []int64) (map[int64]registry.StoredEmbedding, error)
 }
 
@@ -66,6 +77,14 @@ var _ VectorStore = (*registry.Registry)(nil)
 // one loaded model. It holds the sign bits of the run in memory (dim/8 bytes
 // a symbol) and reads the int8 vectors of the shortlist only, so a 300,000
 // symbol index costs about 10 MB, not 90.
+//
+// SemanticSearch ranks the symbols outside test files (capability.IsTestPath),
+// unless the query asks for tests (AsksForTests), so the shortlist holds code
+// a task can change rather than the tests that call it. In the recall harness
+// that raised hybrid search's recall@5 on GraphLume (52.5 to 57.5) and on
+// the private corpus (39.0 to 47.5) and left the payment fixture's at 87.5.
+// IncludingTests ranks every embedded symbol: the search tool's mode
+// semantic, and context packs, which lost one answer without them.
 //
 // It is safe for concurrent use; the bits are reloaded when the run or the
 // vectors' generation changes.
@@ -78,7 +97,20 @@ type SemanticIndex struct {
 	run   int64
 	gen   string
 	ready bool
-	bits  *semantic.BitMatrix
+	// code holds the sign bits of the symbols outside test files, all those
+	// of every embedded symbol.
+	code, all *semantic.BitMatrix
+}
+
+var _ TestInclusiveSearcher = (*SemanticIndex)(nil)
+
+// IncludingTests is x over every embedded symbol, test files' included.
+func (x *SemanticIndex) IncludingTests() SemanticSearcher { return withTests{x} }
+
+type withTests struct{ x *SemanticIndex }
+
+func (w withTests) SemanticSearch(ctx context.Context, runID int64, query string, k int) ([]SemanticHit, error) {
+	return w.x.search(ctx, runID, query, k, true)
 }
 
 // NewSemanticIndex returns an index over store answering with model, whose
@@ -97,16 +129,23 @@ func NewSemanticIndex(store VectorStore, model semantic.Embedder, modelSHA256 st
 //     symbol id.
 //
 // An empty query (stop words, punctuation) has no hits and no error.
+// Symbols in test files are left out unless the query asks for tests
+// (AsksForTests); see IncludingTests.
 func (x *SemanticIndex) SemanticSearch(ctx context.Context, runID int64, query string, k int) ([]SemanticHit, error) {
+	return x.search(ctx, runID, query, k, false)
+}
+
+func (x *SemanticIndex) search(ctx context.Context, runID int64, query string, k int, tests bool) ([]SemanticHit, error) {
 	if x == nil || x.model == nil || x.store == nil {
 		return nil, fmt.Errorf("%w: no model is loaded", ErrSemanticUnavailable)
 	}
 	text := SemanticQueryText(query)
+	tests = tests || AsksForTests(text)
 	if k <= 0 || ParseTask(text).Empty() {
 		// Stop words or punctuation only: nothing a symbol could be near.
 		return nil, nil
 	}
-	bits, err := x.signs(ctx, runID)
+	bits, err := x.signs(ctx, runID, tests)
 	if err != nil {
 		return nil, err
 	}
@@ -162,9 +201,10 @@ func fixedScale(s float64) int64 {
 	return int64(math.Round(s * (1 << 30)))
 }
 
-// signs returns the run's sign-bit matrix, reloading it when the stored
-// vectors changed. It also checks that they came from this model.
-func (x *SemanticIndex) signs(ctx context.Context, runID int64) (*semantic.BitMatrix, error) {
+// signs returns the run's sign-bit matrix, of every embedded symbol with
+// tests and of those outside test files without, reloading it when the
+// stored vectors changed. It also checks that they came from this model.
+func (x *SemanticIndex) signs(ctx context.Context, runID int64, tests bool) (*semantic.BitMatrix, error) {
 	meta, err := x.store.SemanticMeta(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSemanticUnavailable, err)
@@ -180,23 +220,55 @@ func (x *SemanticIndex) signs(ctx context.Context, runID int64) (*semantic.BitMa
 
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if x.ready && x.run == runID && x.gen == meta["generation"] {
-		return x.bits, nil
+	if !x.ready || x.run != runID || x.gen != meta["generation"] {
+		x.code, x.all, x.ready = nil, nil, false
 	}
-	ids, signs, err := x.store.EmbeddingSigns(ctx, runID)
+	if (tests && x.all == nil) || (!tests && x.code == nil) {
+		if err := x.load(ctx, runID, tests); err != nil {
+			return nil, err
+		}
+		x.run, x.gen, x.ready = runID, meta["generation"], true
+	}
+	if tests {
+		return x.all, nil
+	}
+	return x.code, nil
+}
+
+// load reads the run's sign bits into the matrix of symbols outside test
+// files, or with tests into the one of every embedded symbol. Only the one a
+// query asks for is built, so an index that is never asked for test files'
+// symbols holds one matrix.
+func (x *SemanticIndex) load(ctx context.Context, runID int64, tests bool) error {
+	ids, signs, paths, err := x.store.EmbeddingSigns(ctx, runID)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSemanticUnavailable, err)
+		return fmt.Errorf("%w: %w", ErrSemanticUnavailable, err)
 	}
 	m := semantic.NewBitMatrix(x.model.Dim())
 	want := (x.model.Dim() + 7) / 8
+	testPath := map[string]bool{}
 	for i, id := range ids {
 		if len(signs[i]) != want {
 			continue
 		}
+		if !tests {
+			isTest, ok := testPath[paths[i]]
+			if !ok {
+				isTest = capability.IsTestPath(paths[i])
+				testPath[paths[i]] = isTest
+			}
+			if isTest {
+				continue
+			}
+		}
 		m.Add(id, signs[i])
 	}
-	x.bits, x.run, x.gen, x.ready = m, runID, meta["generation"], true
-	return m, nil
+	if tests {
+		x.all = m
+	} else {
+		x.code = m
+	}
+	return nil
 }
 
 func orUnknown(s string) string {
@@ -226,6 +298,24 @@ func SemanticQueryText(q string) string {
 		}
 	}
 	return strings.Join(fields, " ")
+}
+
+// testWords are the words by which a query asks for tests.
+var testWords = map[string]bool{"test": true, "tests": true, "testing": true, "spec": true, "specs": true}
+
+// AsksForTests reports whether a query names tests: one of its words, with
+// identifiers split as SemanticQueryText splits them (so
+// "CallbackControllerTest" counts), is test, tests, testing, spec or specs.
+// Such a query is answered over test files' symbols too.
+func AsksForTests(query string) bool {
+	for _, f := range strings.FieldsFunc(strings.ToLower(SemanticQueryText(query)), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		if testWords[f] {
+			return true
+		}
+	}
+	return false
 }
 
 // semanticSimilarity maps a hit's rank to (0,1]: 1 for the top hit, falling

@@ -48,7 +48,13 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 	if mode == searchHybrid {
 		fan = max(fan, searchFanIn)
 	}
-	hits, err := s.deps.Semantic.SemanticSearch(ctx, runID, query, fan)
+	// Hybrid, like context packs, ranks code only; mode semantic, which a
+	// caller asks for by name, ranks test files' symbols too.
+	searcher := s.deps.Semantic
+	if ti, ok := searcher.(devctx.TestInclusiveSearcher); ok && mode == searchSemantic {
+		searcher = ti.IncludingTests()
+	}
+	hits, err := searcher.SemanticSearch(ctx, runID, query, fan)
 	if err != nil {
 		return nil, err
 	}

@@ -381,31 +381,43 @@ func readSemanticMeta(ctx context.Context, q queryer) (map[string]string, error)
 }
 
 // EmbeddingSigns returns the sign bits of every non-zero vector the run's
-// symbols hold, in symbol id order: the input to the Hamming shortlist. A
-// zero vector (a symbol with no known token) matches nothing and is left out.
-func (r *Registry) EmbeddingSigns(ctx context.Context, runID int64) ([]int64, [][]byte, error) {
+// symbols hold, in symbol id order, with the path of each symbol's file: the
+// input to the Hamming shortlist. A zero vector (a symbol with no known
+// token) matches nothing and is left out. Symbols of one file share one path
+// string.
+func (r *Registry) EmbeddingSigns(ctx context.Context, runID int64) ([]int64, [][]byte, []string, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT e.symbol_id, e.vec_bin
+		SELECT e.symbol_id, e.vec_bin, f.path
 		  FROM symbol_embeddings e
 		  JOIN symbols s ON s.id = e.symbol_id
+		  JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND e.scale <> 0
 		 ORDER BY e.symbol_id`, runID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("registry: embedding signs: %w", err)
+		return nil, nil, nil, fmt.Errorf("registry: embedding signs: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var ids []int64
 	var bits [][]byte
+	var paths []string
+	interned := map[string]string{}
 	for rows.Next() {
 		var id int64
 		var b []byte
-		if err := rows.Scan(&id, &b); err != nil {
-			return nil, nil, fmt.Errorf("registry: scan embedding signs: %w", err)
+		var p sql.RawBytes
+		if err := rows.Scan(&id, &b, &p); err != nil {
+			return nil, nil, nil, fmt.Errorf("registry: scan embedding signs: %w", err)
+		}
+		path, ok := interned[string(p)]
+		if !ok {
+			path = string(p)
+			interned[path] = path
 		}
 		ids = append(ids, id)
 		bits = append(bits, b)
+		paths = append(paths, path)
 	}
-	return ids, bits, rows.Err()
+	return ids, bits, paths, rows.Err()
 }
 
 // Embeddings returns the stored vectors of the given symbols of the run.
