@@ -96,14 +96,15 @@ type ProvisionFailure struct {
 func Provision(ctx context.Context, plan Plan, installs []Install, opts Options) ([]Installed, []ProvisionFailure) {
 	opts = opts.withDefaults()
 	prov := &Provisioner{
-		Runner:     opts.Runner,
-		Policy:     plan.ProvisionPolicy,
-		Prompt:     opts.Prompt,
-		Audit:      opts.Audit,
-		Timeout:    plan.Timeout,
-		AssumeYes:  opts.AssumeYes,
-		RunnerKind: plan.Runner,
-		Containers: plan.Containers,
+		Runner:       opts.Runner,
+		Policy:       plan.ProvisionPolicy,
+		Prompt:       opts.Prompt,
+		Audit:        opts.Audit,
+		Timeout:      plan.Timeout,
+		AssumeYes:    opts.AssumeYes,
+		RunnerKind:   plan.Runner,
+		Containers:   plan.Containers,
+		Restrictions: plan.Restrictions,
 	}
 	if v, ok := installedGo(plan.Toolchain); ok {
 		prov.InstalledGo = v.String()

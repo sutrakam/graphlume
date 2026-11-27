@@ -137,6 +137,9 @@ func runGuidedSetup(ctx context.Context, g *Global, in io.Reader, out io.Writer,
 	run := newSetupRunner()
 	home, _ := os.UserHomeDir()
 	items := indexer.SetupItems(plan, indexer.SetupEnv{GOOS: setupGOOS, LookPath: run.LookPath, Home: home})
+	if by := plan.DownloadsForbiddenBy(); by != "" {
+		_, _ = fmt.Fprintf(out, "Downloads are forbidden (%s), so nothing that downloads an indexer, a toolchain or dependencies is offered.\n", by)
+	}
 	if len(items) == 0 {
 		return false
 	}

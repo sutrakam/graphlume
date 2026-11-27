@@ -175,7 +175,7 @@ func (g *Global) enableSemantic(ctx context.Context, ask fetch.Ask, modelDir str
 		return res, fmt.Errorf("this build does not know the semantic model %q", semanticDefaultName)
 	}
 	res.Pin = pin
-	opts := fetch.Options{Pin: pin, ModelDir: modelDir}
+	opts := fetch.Options{Pin: pin, ModelDir: modelDir, Restrictions: g.cfg.Restrictions}
 	uc, err := config.UserConfigPath()
 	if err != nil {
 		return res, err
