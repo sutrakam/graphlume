@@ -160,35 +160,37 @@ func (s *Server) doNotRead(ctx context.Context, runID int64, focus []string) ([]
 }
 
 // hotspotAdvisories names the files among paths that rank in the
-// repository's top change hotspots, with what they change together with.
-// Sorted by path. The note, when not empty, says why there are none to give.
+// repository's top change hotspots, with what they change together with, and
+// returns those files too. Both sorted by path. The note, when not empty, says
+// why there are none to give.
 //
 // The ranking comes from the cache (see hotspotCache); wait bounds how long
 // to wait for one not yet computed, and zero waits for it.
-func (s *Server) hotspotAdvisories(ctx context.Context, runID int64, paths []string, wait time.Duration) ([]string, string) {
+func (s *Server) hotspotAdvisories(ctx context.Context, runID int64, paths []string, wait time.Duration) ([]string, []string, string) {
 	if len(paths) == 0 {
-		return nil, ""
+		return nil, nil, ""
 	}
 	if s.deps.History == nil {
-		return nil, "No commit history is available, so no hotspot advisory was computed."
+		return nil, nil, "No commit history is available, so no hotspot advisory was computed."
 	}
 	rep, ready, err := s.rankHotspots(ctx, runID, wait)
 	if err != nil {
-		return nil, fmt.Sprintf("Hotspot advisories are unresolved: %v.", err)
+		return nil, nil, fmt.Sprintf("Hotspot advisories are unresolved: %v.", err)
 	}
 	if !ready {
-		return nil, fmt.Sprintf("Hotspot advisories are still being computed from the commit history and are left out "+
+		return nil, nil, fmt.Sprintf("Hotspot advisories are still being computed from the commit history and are left out "+
 			"of this answer, which did not wait more than %v for them; a later call at the same HEAD carries them.", wait)
 	}
 	want := make(map[string]bool, len(paths))
 	for _, p := range paths {
 		want[p] = true
 	}
-	var out []string
+	var out, files []string
 	for i, h := range rep.Hotspots {
 		if !want[h.Path] {
 			continue
 		}
+		files = append(files, h.Path)
 		line := fmt.Sprintf("hotspot: %s changed in %d of the last %d commit(s), rank %d of the top %d",
 			h.Path, h.Commits, rep.CommitsRead, i+1, len(rep.Hotspots))
 		if len(h.ChangesWith) > 0 {
@@ -201,5 +203,6 @@ func (s *Server) hotspotAdvisories(ctx context.Context, runID int64, paths []str
 		out = append(out, line)
 	}
 	sort.Strings(out)
-	return out, ""
+	sort.Strings(files)
+	return out, files, ""
 }

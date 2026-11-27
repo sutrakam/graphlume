@@ -608,7 +608,27 @@ TestCaptureRoute_201     services/checkout-api/internal/api/capture_test.go     
 TestRetryWorker_Backoff  services/checkout-api/internal/worker/retry_test.go      unit  interface_dispatch  medium
 
 4 test(s) to run; 3 reached through a recorded call edge, 1 through a method Capture implements, the rest by convention.
+11 helper(s) in test files also reach it and are not run on their own: memStore, newMemStore, Create, Update, Get, LookupKey, InsertKey, countingDB, … 3 more.
+
+Run:
+  (cd services/checkout-api) go test -race ./internal/api -run '^(TestCaptureRoute_201)$'
+    1 test(s), found by graph, confidence exact
+  (cd services/checkout-api) go test -race ./internal/payments -run '^(TestCapture_Happy|TestCapture_Idempotent)$'
+    2 test(s), found by graph, confidence exact
+  (cd services/checkout-api) go test -race ./internal/worker -run '^(TestRetryWorker_Backoff)$'
+    1 test(s), found by interface_dispatch, confidence medium
 ```
+
+The `Run:` block is the smallest set of commands that runs those tests and,
+as far as each runner's selection syntax allows, nothing else. Tests found by
+different signals are never folded into one command, so each command carries
+the signal and the weakest confidence of the tests it runs: run the proven
+ones first. Go runs by package with `-run '^(A|B)$'` from the module that holds
+it; pytest takes `-k`; Jest or Vitest (whichever the nearest `package.json`
+names) run by file; Maven takes `-Dtest=Class#m1+m2` and Gradle `--tests`, from
+the nearest build file. A test no command can be written for is named with the
+reason. `--json` carries the same commands under `plan`, and the MCP `tests`
+answer ends with them as `Run:` notes.
 
 ### See what a branch puts at risk
 
@@ -656,6 +676,8 @@ Review each leftover by hand: here one is a different `Post` and the other is a 
 
 `compile` turns a request into an explicit task contract: what is in scope, which tests cover it and what must not change. `verify` checks the finished change against it.
 
+Without a contract, `graphlume verify` still checks the working tree against `HEAD` (or `--base <rev>`): callers of a changed or removed signature in files the change left alone (a fact when the compiler proved the call), changed definitions no test reaches and edited tests that reach none of them, tables newly written and configuration key names newly used (never values), and policy rules broken or credential files touched. See [`verify` in the CLI reference](CLI.md#verify).
+
 ```bash
 graphlume compile "Add an idempotency check to refunds" --json > contract.json
 # … make the change …
@@ -675,7 +697,7 @@ VERIFY: ADVISORY
 | 0 | pass | Every check ran and found nothing |
 | 0 | advisory | Findings exist, and all of them are leads (`--fail-on-leads` makes this fail) |
 | 1 | fail | At least one finding is a fact |
-| 2 | unverified | There was nothing to check against; deliberately not a pass |
+| 2 | unverified | There was nothing to check against (no change, or no check engaged it); deliberately not a pass |
 
 ### Who to ask
 
@@ -876,7 +898,7 @@ graphlume snapshot pull --from /tmp/index.tar.gz      # verified before anything
 
 ## 13. Gate pull requests in CI
 
-The GitHub Action indexes the pull request, posts one sticky comment with its blast radius, checks your architecture and policy rules, and uploads SARIF to code scanning. Save this as `.github/workflows/graphlume.yml`:
+The GitHub Action indexes the pull request, posts one sticky comment with its blast radius and what `verify` found (broken callers by confidence, new table writes and configuration keys, untested changed symbols and hotspots, policy findings, and the commands that run the tests found), checks your architecture and policy rules, and uploads SARIF to code scanning. Run it on `pull_request`, never on `pull_request_target` with the pull request's head checked out; [CI/CD gates](operations/ci-cd-gates.md#3-security-of-the-workflow) says why. Save this as `.github/workflows/graphlume.yml`:
 
 ```yaml
 name: GraphLume
@@ -919,7 +941,7 @@ jobs:
 | `fail-on` | `high` | Lowest severity that fails the check: `high`, `medium`, `low` or `none` |
 | `version` | `v1.0.1` | The GraphLume release to run |
 | `accuracy` | `auto` | `auto` imports compiler facts; `fast` uses heuristics only |
-| `comment-pr` | `true` | Post or update the sticky pull request comment |
+| `comment-pr` | `true` | Post or update the sticky pull request comment. It is the only step that reads `github-token`, and it is skipped for a fork's pull request |
 | `sarif-out` | `graphlume-out/graphlume.sarif` | Where the SARIF report is written |
 | `pr-report-out` | `graphlume-out/pr-report.md` | Where the Markdown report is written |
 | `upload-index` | `false` | Upload the index as `graphlume-index-<sha>` for `graphlume index pull`. Use it on `push` runs |

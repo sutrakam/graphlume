@@ -691,6 +691,7 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 		}
 		key, _ := s.usageKeyOf(call)
 		s.usage.forKey(key).record(counted)
+		s.recordEscalation(ctx, call, m)
 
 		if log := s.deps.Audit; log != nil {
 			log.Record(s.auditEvent(call, m, scratch))

@@ -150,6 +150,8 @@ the compiler; it never stops the onboarding.
 | `--all` | run full onboarding wizard (guided compiler indexer setup, semantic search offer, index, resolve, register agents, inject rules); implies `--index`, `--agents`, `--rules` and `--indexers` |
 | `--index` | run initial indexing and symbol resolution passes |
 | `--agents` | auto-register MCP server with detected coding agents |
+| `--ide all` | the same as `--agents`, under the name people ask for: registers the MCP server in every supported client detected on this machine (Claude Code, Cursor, VS Code, Codex CLI, Gemini CLI, Windsurf, Zed, Cline and the rest `graphlume install --list` names). A client that is not installed gets nothing, and `--local` still writes only the project's own files. `all` is the only value; for one client use `graphlume install --only <client>` |
+| `--local` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
 | `--rules` | inject agent guidance into `AGENTS.md` and `.cursorrules` |
 | `--indexers` | walk through the compiler indexers detected languages need, before indexing (implied by `--all`); says what each download is and asks first |
 | `--semantic` | turn on [semantic search](#semantic-enable-semantic-disable-semantic-status): download the small pinned model, verify it and embed the index, without asking (the flag is the consent). On an existing repository this is `semantic enable` |
@@ -2141,8 +2143,76 @@ is `UNKNOWN` with the counts and no score, in place of `LOW`. `MODERATE` and
 | Flag | Effect |
 |---|---|
 | `--min-confidence <tier>` | lowest edge confidence to walk: `exact`, `high`, `medium` (default), `low` |
+| `--symbols <a,b>` | dry run of an edit to these symbols (takes no `<symbol>` argument) |
+| `--files <a,b>` | with or without `--symbols`: files the edit will change, relative to the project root |
 
 MCP equivalent: `plan`.
+
+**Dry run of an edit.** With `--symbols` (and `--files`), `plan-change` checks
+an edit you are about to make across everything it names, in one answer:
+
+```bash
+graphlume plan-change --symbols Charge,Refund --files billing/ledger.go
+graphlume plan-change --symbols billing.Charge --json
+```
+
+- the direct callers proven at `exact` or inferred at `high`, to update, with a
+  count of the `medium` and `low` sites left out (`impact --enumerate` lists
+  them);
+- the routes the planned symbols serve (as a bound handler) or call;
+- the tables the planned code reads or writes and the configuration keys it
+  reads, inside the planned symbols and anywhere in the planned files, names
+  only;
+- the declared policy rules that govern the planned files (the symbols' files
+  included);
+- sibling worktrees with uncommitted edits to those files, with the same
+  deadlines and fail-open note as `context`;
+- the smallest test command for the planned symbols' tests, as `tests` writes it.
+
+A planned symbol or file the index does not hold is listed as **not in index
+(new, excluded, or misspelled)**: the index is a snapshot, so an absent target is
+unresolved, never proof of a mistake, and the rest of the plan is still answered.
+A name several definitions share is listed with the qualified names to plan
+instead. Up to 50 symbols and 50 files; the output is the same for the same
+targets in any order. MCP equivalent: `impact` with `mode: "dry_run"`,
+`planned_symbols` and `planned_files`.
+
+### `partition <symbol>...`
+
+**Answers:** which of the symbols a task changes can go to separate sub-agents
+or branches, and how sure is that?
+
+```
+graphlume partition placeOrder cancelOrder renderCart sendEmail
+graphlume partition placeOrder refund --base origin/main --json
+```
+
+Two symbols share a partition when they are defined in the same file, when one
+calls the other through an `exact` or `high` edge, when both write the same
+table through one, or when both call, through one, a symbol the change set
+touches. Reading a table couples nothing, and neither does a `medium` or `low`
+edge. Each coupling is listed with its reason, the file, table or callee it runs
+through, and the weakest confidence it rests on.
+
+A partition is marked `independence_unproven`, with every reason, when one of
+its symbols makes a call the index found candidates for and did not bind (or has
+not resolved yet), sits in a language whose binding rate is below the coverage
+floor, has more edges than the graph returns at once, or is linked to another
+partition by a `medium` or `low` edge; and every partition is, when the change
+set could not be read. A single partition claims nothing and is never marked.
+Nothing found between two partitions is not proof they are apart, and the
+report says so.
+
+The same symbols in any order give the same output. A name several definitions
+share is refused with the qualified names to pass instead.
+
+| Flag | Effect |
+|---|---|
+| `--base <rev>` | measure the change set from this revision (default: the working tree against `HEAD`) |
+| `--changed <paths>` | comma-separated changed files instead of reading git; an empty value is an empty change set |
+
+MCP equivalent: the `partition_work` prompt, which runs this command and hands
+each proven-apart partition to its own sub-agent.
 
 ### `rename <old> <new>`
 
@@ -2479,21 +2549,46 @@ Pipe `--json` into `verify`.
 
 ### `verify`
 
-**Answers:** did the change honour the contract? Four questions — scope,
-architecture rules, missed callers, test coverage — and it refuses to ask a
-fifth. It is not a linter, a test runner or a reviewer.
+**Answers:** what did the change do, and did it honour its contract? It is not
+a linter, a test runner or a reviewer. With no flags it checks the working tree
+against `HEAD` (`git status --porcelain -z`, renames found, untracked files
+listed one by one), reading each changed file's committed and current content:
+
+| Check | Finding | Standing |
+|---|---|---|
+| A. callers broken by a signature change | a definition whose parameter count or declaration changed, or that was removed, and a caller of it in a file the change did not touch (`broken_caller`) | FACT when the caller is proven at `exact`; LEAD at `high` and below. Callers below `medium` are counted under `NOT CHECKED` |
+| B. tests | a changed definition no test reaches (`untested_change`), and an edited test that reaches none of the changed definitions (`unreached_test`) | LEAD |
+| C. data and configuration | a table a definition now writes (`new_table_write`), and a configuration key name a file now declares or reads (`new_config_key`). Key names only: no value is read into the report | LEAD |
+| D. policy and credentials | a `forbid_edge`, `max_out_degree` or `acyclic_packages` violation in a changed file (`policy_violation`), and a changed env file, private key, keystore or credentials file (`secret_path`) | FACT for an `error` rule on an `exact` edge and for a credential file; LEAD otherwise (env templates included) |
+| E. the contract (with `--contract`) | an edit to a file the contract excluded, a declared architecture rule broken, a blast-radius caller missed, a named test that no longer covers the change | as before |
+
+An edited test's reach is read from its edited text (the names it calls, and
+anything the index says calls those), because the index describes it before
+the edit. A definition or caller the index does not hold is reported as
+unresolved under `UNKNOWN`, never as "no callers" or "no tests". The rules
+that compare two revisions (`max_blast_radius`, `no_new_cycles`, `contracts`)
+are left to `graphlume policy check --base` and named as such.
+
+After the findings, a `Run:` block names the smallest commands that run the
+tests the index found reaching the changed definitions, as
+[`tests`](#tests-symbol) writes them: one command per runner, directory and
+signal, each test once under the strongest signal that found it. A test the
+change added or edited is not in it; run it by name. `--json` carries the same
+plan as `test_plan` and the change set as `changed_files`, which is what
+[`report pr --verify`](#report-sarif-report-pr) puts in the pull-request comment.
 
 | Flag | Effect |
 |---|---|
-| `--contract <path>` | contract from `compile --json` (**required**) |
-| `--changed <a,b,c>` | comma-separated changed file paths |
+| `--contract <path>` | contract from `compile --json`, or from the MCP `prompt` tool with `contract: true`; without one, check E is not asked |
+| `--base <rev>` | measure the change from `<rev>` (committed changes included) instead of `HEAD` |
+| `--changed <a,b,c>` | name the changed files instead of reading them from git |
 | `--changed-from <file>` | file holding one changed path per line (`-` for stdin) |
 | `--fail-on-leads` | exit non-zero when only leads were found |
-| `--min-confidence exact\|high\|medium\|low` | raise the contract's confidence floor |
+| `--min-confidence exact\|high\|medium\|low` | raise the confidence floor |
 
-One of `--changed` or `--changed-from` is required. `verify` does not run git:
-the changed set is an **input**, because the situation that matters is an agent
-asking "is what I have in my working tree acceptable" before it writes anything.
+With `--changed` or `--changed-from`, each file's before side is read from
+`--base` (default `HEAD`); outside a git repository it cannot be, so checks A to
+C say they could not compare it.
 
 **The exit codes are the command.**
 
@@ -2502,7 +2597,7 @@ asking "is what I have in my working tree acceptable" before it writes anything.
 | 0 | `pass` | every question was asked, nothing was found |
 | 0 | `advisory` | findings exist, all of them leads (`--fail-on-leads` makes this 1) |
 | 1 | `fail` | at least one finding is a FACT |
-| 2 | `unverified` | there was nothing to check against |
+| 2 | `unverified` | there was nothing to check against: no change, or no check engaged it |
 
 A finding is a FACT when the edge behind it is compiler-proven, and a LEAD when
 it rests on a heuristic edge — because the edge itself may be wrong. Presenting
@@ -2699,7 +2794,9 @@ that depends on each.
 | `--depth N` | hops to follow from each changed symbol |
 | `--min-confidence` | floor for the walk (default `medium`) |
 | `--max-seeds N` | maximum changed symbols to analyse |
-| `--limit N` | rows per section |
+| `--limit N` | rows per section; sites per page with `--enumerate` (default 100) |
+| `--enumerate <symbol>` | list every direct site of one symbol, bucketed by confidence, instead of a range's blast radius |
+| `--offset N` | with `--enumerate`, sites to skip; the output names the next offset |
 
 The direction is the point: a change threatens the code that depends on it,
 not the code it calls, so this walks callers. Renamed and deleted files are
@@ -2729,6 +2826,26 @@ Riskiest change: internal/resolve/infer/language.go:For — risk moderate (59/10
 The result is a lower bound, always: files the index holds no symbols for are
 named rather than counted, and an empty result is "nothing found", never
 "nothing breaks". `--json` is the form a CI gate consumes.
+
+`--enumerate <symbol>` is the list to work through before a signature change:
+every site that names the symbol directly, over the same edge kinds the walk
+follows, at every confidence, with no floor.
+
+```bash
+graphlume impact --enumerate Charge
+graphlume impact --enumerate billing.Charge --limit 50 --offset 50 --json
+```
+
+Each site lands in one bucket: `compiler_proven` (`exact`: a compiler proved
+the site names the symbol, and it still needs its new arguments chosen, so it is
+not a safe automated rewrite), `review_required` (`high` or `medium`: inferred,
+read it first) and `low_confidence` (`low`: usually a name match, listed rather
+than dropped so no site is left unedited). The counts cover every page; the JSON
+carries `counts`, the three bucket lists, `total`, `offset`, `limit` and
+`next_offset`, plus `unlisted_references` for references spelled like the symbol
+that the index did not bind to it, which are in no bucket. `--base`, `--head`,
+`--depth`, `--min-confidence` and `--max-seeds` are refused with it. MCP
+equivalent: `impact` with `enumerate: true`.
 
 ### `owners <symbol>`
 
@@ -2819,6 +2936,8 @@ never silently lost. File URIs are percent-encoded.
 | Flag | Effect |
 |---|---|
 | `--impact FILE` | output of `graphlume --json impact` |
+| `--verify FILE` | output of `graphlume --json verify` |
+| `--hotspots FILE` | output of `graphlume --json hotspots` |
 | `--arch FILE` | output of `graphlume --json arch` |
 | `--blindspots FILE` | output of `graphlume --json blindspots` |
 | `--max-rows N` | rows per table before the rest are counted (default 20) |
@@ -2834,6 +2953,23 @@ as `unlabelled` and never echoed. When no symbol is `exact`, the comment says
 that no part of the blast radius is compiler-proven and how to change that.
 With no `--impact`, or an `impact` that reached nothing, the table is absent
 and the summary row says "not run".
+
+When `--verify` is given, a "Change checks" section states what
+[`verify`](#verify) found, as raw factors with no score: broken callers with
+a count per confidence of the call (`exact (compiler-proven)`, `high`,
+`medium`), new database writes, new configuration key names, untested changed
+symbols, policy violations and credential files, any other finding, and what
+was not checked. Each finding row says FACT or LEAD, its confidence and its
+evidence. A "Tests to run" block gives the commands from verify's
+`test_plan`, each under a comment naming the signal and the weakest
+confidence of its tests; a command over 2000 characters is left out and
+counted, never cut. With `--hotspots`, the changed files that are among the
+listed hotspots get a table of commits, size, symbols and inbound
+relationships (the score is not shown: it is relative to one repository and
+one window), and untested symbols show their file's commit count. The summary
+row gives verify's disposition and its fact, lead and unknown counts. The
+comment is rendered from the files alone: no index, network or model is
+consulted.
 
 The first line is the sticky marker `<!-- graphlume:pr-report -->`, which a
 workflow searches for to edit its own comment instead of adding another. Text
@@ -2851,6 +2987,7 @@ $ graphlume report pr --blindspots missed.json
 | Check | Result |
 |---|---|
 | Blast radius | not run |
+| Change checks | not run |
 | Architecture | not run |
 | Blindspots | 38 (1 high) |
 
@@ -3501,7 +3638,7 @@ counted on the first line and is not a row.
 ### `tests <symbol>`
 
 Lists the tests that reach a symbol and how each was found. Flags:
-`--min-confidence`, `--path`. Agent tool: `tests`.
+`--min-confidence`, `--path`, `--gaps`. Agent tool: `tests`.
 
 The `SIGNAL` column, strongest first:
 
@@ -3512,6 +3649,26 @@ The `SIGNAL` column, strongest first:
   another implementation the test may hold instead.
 - `naming_convention`: the test's name follows the symbol's.
 - `co_location`: the test sits in the sibling test file.
+
+A `Run:` block follows the table: the smallest commands that run the tests
+listed. Go runs per package from the module that holds it
+(`go test -race ./pkg -run '^(A|B)$'`, with `-bench` for benchmarks); pytest
+takes `-k`; Jest or Vitest, whichever the nearest `package.json` names, run by
+file, because the index names a JavaScript test by its function or file, not
+by its title; Maven takes `-Dtest=Class#m1+m2` and Gradle `--tests Class.m`
+(through `./gradlew` when the wrapper sits beside the build file). Tests found
+by different signals never share a command, so each command is labelled with
+the signal its tests share and the weakest of their confidences. A test no
+command can be written for is named with the reason. `--json` carries the
+commands under `plan`.
+
+`--gaps` asks the other half of the question: which of the symbols a change to
+this one reaches has no test found, as a queue to write tests from. It is
+ordered by compiler-proven (`exact`) callers, most first; then by trace spans,
+only when trace data is loaded (the CLI loads none, and says so); then by the
+file's commits over the last 500, only when the history can be read; then by
+file and line. A symbol not examined within the budget is counted, never
+queued, and "no test found" is not "untested": the caveat is printed with it.
 
 ### `coverage import <file>`
 
@@ -4089,6 +4246,51 @@ $ graphlume agent --check
 [warn]  guidance          not found in CLAUDE.md or AGENTS.md
                             means: the agent has the tools but no rule telling it when to use them
 ```
+
+### `brief`
+
+**Answers:** what an agent should know about *this* repository before its first
+edit, kept in the GraphLume block of `AGENTS.md`.
+
+```bash
+graphlume brief --agents-md                       # the root AGENTS.md
+graphlume brief --agents-md --dir services/api    # services/api/AGENTS.md
+graphlume brief --agents-md --check               # exit 1 when it has drifted
+```
+
+| Flag | Effect |
+|---|---|
+| `--agents-md` | write the brief into the GraphLume block of `AGENTS.md` (required: the one format) |
+| `--dir <subdir>` | brief that directory, in its own `AGENTS.md` (default: the root) |
+| `--check` | write nothing; exit 0 when the file already says what the index says, 1 when it does not |
+
+The brief regenerates the existing managed block, between
+`<!-- graphlume:guidance -->` and `<!-- /graphlume:guidance -->`, and keeps every
+byte outside it. A file without the block gets it appended after a blank line; a
+missing file is created; an opening marker with no closing one is refused. At the
+root the block keeps the standard guidance (what `agent --guidance` prints) and
+adds a `## Repository brief` after it; `init --rules` keeps that brief when it
+refreshes the guidance.
+
+The brief, read from the index:
+
+- **Commands:** build, test and vet from `go.mod`; the `build`, `test`, `lint`
+  and `typecheck` scripts of `package.json` (with pnpm or yarn when their lock
+  file is there); pytest, Maven, Gradle (through the wrapper when there is one)
+  and Cargo; then `graphlume context` and `graphlume verify`. In a subdirectory
+  the Go commands name its packages.
+- **Entry points:** the routes with a bound handler and the `main` functions that
+  reach the most, as `tour` ranks them (8 at the root, 5 in a subdirectory).
+- **Tables written** and **configuration keys read** by code, names only; a
+  value is never read.
+- **ALWAYS / ASK / NEVER** rules, and each declared policy rule in a line (in a
+  subdirectory, the rules that govern a file there).
+
+The block is at most 120 lines at the root and 30 to 60 in a subdirectory. Every
+list is capped and says how many it left out. Names from the index keep only
+letters, digits and the punctuation names and routes use, so no indexed name can
+close the markers. Nothing in the block depends on the index revision or the
+clock, so `--check` reports drift only when what the brief says has changed.
 
 ### `completion`
 

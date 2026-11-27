@@ -48,7 +48,8 @@ jobs:
 ---
 
 The action indexes the pull request, imports compiler facts where it can,
-posts one sticky comment with the blast radius, and writes
+runs `verify` and `hotspots` over the change, posts one sticky comment with the
+blast radius and the change checks, and writes
 `graphlume-out/graphlume.sarif`. `fetch-depth: 0` is required: the gate compares
 against the base branch and reads history. Its inputs (`fail-on`, `version`,
 `accuracy`, `comment-pr`, `sarif-out`, `pr-report-out`, `upload-index`, `upload-scip`) are listed
@@ -68,16 +69,63 @@ graphlume --json arch > arch.json
 graphlume report sarif --blindspots blindspots.json --arch arch.json --out graphlume.sarif
 
 graphlume --json impact --base origin/main --head HEAD > impact.json
-graphlume report pr --impact impact.json --blindspots blindspots.json --arch arch.json --out comment.md
+graphlume --json verify --base origin/main > verify.json
+graphlume --json hotspots > hotspots.json
+graphlume report pr --impact impact.json --verify verify.json --hotspots hotspots.json \
+  --blindspots blindspots.json --arch arch.json --out comment.md
 ```
 
 The SARIF run holds blind spots and architecture violations, each at its file
 and line, so code scanning annotates them on the pull request. The comment
 carries a sticky marker, so a later run updates it rather than adding another.
 
+With `--verify`, the comment states what the change does, as raw factors and
+never as a score:
+
+- **broken callers**, counted by the confidence of the call (`exact`,
+  `high`, `medium`), each with FACT or LEAD and its call site;
+- **new database writes** and **new configuration key names** (names only:
+  no value is read);
+- **untested changed symbols**, with the file's commit count when it is a
+  hotspot, and the **changed hotspots** (commits, size, symbols, inbound
+  relationships) when `--hotspots` is given;
+- **policy violations** and **credential files** in the change;
+- **tests to run**: the smallest commands for the tests the index found
+  reaching the changed definitions, each labelled with the signal that found
+  them;
+- what was **not checked**, and why.
+
+`verify` exits 1 on a fact and 2 when nothing could be verified; the action
+records its report either way and leaves the gate to `fail-on`. The comment is
+rendered from the JSON files alone, deterministically: the same inputs give
+the same bytes. Every table is bounded and the whole comment is capped below
+GitHub's limit, and nothing in it comes from a network, a service or a model.
+
 ---
 
-## 3. Any other CI system
+## 3. Security of the workflow
+
+- **Trigger on `pull_request`.** Never run GraphLume from a
+  `pull_request_target` workflow that checks out the pull request's head:
+  that trigger runs with the base repository's write token and secrets, and
+  GraphLume indexes (and with `accuracy: auto` runs indexers over) whatever is
+  checked out. On `pull_request`, a fork's pull request gets a read-only token
+  and no secrets.
+- **Least privilege.** Grant `contents: read`, `pull-requests: write` (the
+  comment) and `security-events: write` (SARIF), and nothing else.
+- **The token is used for the comment only.** The action reads `github-token`
+  in one step, the one that posts or updates the sticky comment, and skips
+  that step for a fork's pull request. Every other step works on the
+  checkout and `graphlume-out/`.
+
+A test in the GraphLume repository
+(`TestActionNeverUsesPullRequestTargetWithPRCheckout`) holds `action.yml`, its
+workflows, `docs/examples` and every workflow in the docs to these rules, and
+the workflows are checked with `actionlint`.
+
+---
+
+## 4. Any other CI system
 
 The same check is one command, with no GitHub-specific parts:
 
@@ -93,7 +141,7 @@ and `blindspots --fail-on <severity>` gate on one check each.
 
 ---
 
-## 4. Share the index the gate builds
+## 5. Share the index the gate builds
 
 On `push` runs, set `upload-index: true`. The action uploads the verified index
 as the artifact `graphlume-index-<commit sha>`, and developers and agents fetch

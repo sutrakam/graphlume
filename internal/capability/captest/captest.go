@@ -51,6 +51,10 @@ type Sym struct {
 	// file, but it is a property of the file: every symbol sharing the path
 	// sees the same status.
 	Partial bool
+
+	// Start and End are the lines the definition spans. Zero Start places it
+	// on the line equal to its position in the fixture, with no end recorded.
+	Start, End int
 }
 
 // S is the common case: a function, FQN derived from path and name.
@@ -66,6 +70,10 @@ func (s Sym) WithKind(k string) Sym { s.Kind = k; return s }
 
 // WithFQN overrides the fully-qualified name.
 func (s Sym) WithFQN(fqn string) Sym { s.FQN = fqn; return s }
+
+// Lines places the definition on lines start to end, so a reference seeded
+// with NamedRef can be inside it or outside it.
+func (s Sym) Lines(start, end int) Sym { s.Start, s.End = start, end; return s }
 
 // PartialParse marks this symbol's file as partially parsed, so a test can
 // exercise the path where a count is a floor rather than a total.
@@ -174,8 +182,8 @@ func seedRun(tb testing.TB, db *store.DB, syms []Sym, edges []Edge, refs Refs) i
 	inTx(tb, db, func(tx *sql.Tx) error {
 		st, err := tx.PrepareContext(ctx, `
 			INSERT INTO symbols (id, index_run_id, file_id, kind, name, fqn,
-			                     start_line, exported, confidence, source)
-			VALUES (?,?,?,?,?,?,?,?,'high','source_code')`)
+			                     start_line, end_line, exported, confidence, source)
+			VALUES (?,?,?,?,?,?,?,?,?,'high','source_code')`)
 		if err != nil {
 			return err
 		}
@@ -193,8 +201,12 @@ func seedRun(tb testing.TB, db *store.DB, syms []Sym, edges []Edge, refs Refs) i
 			if fqn == "" {
 				fqn = s.Path + "#" + s.Name
 			}
+			start := s.Start
+			if start == 0 {
+				start = i + 1
+			}
 			if _, err := st.ExecContext(ctx, s.ID, runID, fileID(s.Path), kind,
-				s.Name, fqn, i+1, exported); err != nil {
+				s.Name, fqn, start, s.End, exported); err != nil {
 				return fmt.Errorf("symbol %d (%s): %w", s.ID, s.Name, err)
 			}
 		}

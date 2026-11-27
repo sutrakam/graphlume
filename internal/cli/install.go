@@ -528,6 +528,9 @@ func refreshBlock(out io.Writer, path, name, content, block, marker, closer stri
 		end++
 	}
 	current := content[start:end]
+	// A repository brief (graphlume brief) extends the block; a refresh of
+	// the guidance keeps it.
+	block = withBrief(block, current)
 	if strings.TrimSpace(current) == strings.TrimSpace(block) {
 		_, _ = fmt.Fprintf(out, "guidance already present in %s\n", name)
 		return nil

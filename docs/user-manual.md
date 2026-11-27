@@ -906,12 +906,22 @@ graphlume verify --contract contract.json --changed "$(git diff --name-only | pa
 
 The second half of the loop, and the half nothing else in this category has.
 `compile` says what the task is; `verify` asks whether the change that followed
-stayed inside it. Four questions:
+stayed inside it. With a contract, four questions:
 
 1. Did the change stay in the contract's declared scope?
 2. Did it violate a declared architecture rule?
 3. Did it miss a caller the blast radius flagged?
 4. Do the tests the contract named still cover the changed symbols?
+
+Without one, and alongside one, `verify` reads the change itself: the working
+tree against `HEAD` by default, or against `--base <rev>`, with both sides of
+each changed file. It reports callers left behind by a changed or removed
+signature, changed definitions no test reaches and edited tests that reach none
+of them, tables newly written and configuration key names newly used (never
+their values), and policy rules broken or credential files touched. The MCP
+`prompt` tool returns a compact contract to pass back with `--contract` when
+called with `contract: true`. The full table is in
+[the CLI reference](CLI.md#verify).
 
 **Facts and leads are rendered differently, and the distinction is the point.** A
 violation on a compiler-proven edge is a fact. The same violation on a heuristic

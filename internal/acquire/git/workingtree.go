@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,12 +126,13 @@ func GroundingState(ctx context.Context, root string, withChanges bool) (head st
 	return head, changed, fingerprint
 }
 
-func workingTreeStatus(ctx context.Context, root, untracked string) ([]StatusEntry, []byte, error) {
+func workingTreeStatus(ctx context.Context, root, untracked string, extra ...string) ([]StatusEntry, []byte, error) {
 	prefix, err := repoPrefix(ctx, root)
 	if err != nil {
 		return nil, nil, err
 	}
-	out, err := readOnlyGit(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files="+untracked, "--", ".")
+	args := append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=" + untracked}, extra...)
+	out, err := readOnlyGit(ctx, root, append(args, "--", ".")...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -245,4 +247,67 @@ type errBadRevision string
 
 func (e errBadRevision) Error() string {
 	return "git: revision " + strconv.Quote(string(e)) + " may not start with '-'"
+}
+
+// ChangedPaths is the change set `graphlume verify` checks when it is not
+// given one: every path that differs between base and the working tree,
+// relative to root, sorted by path.
+//
+// With base "" it is `git status --porcelain=v1 -z --find-renames
+// --untracked-files=all` over root: staged, unstaged and untracked changes
+// against HEAD, a rename as one entry. Untracked files are listed one by one,
+// so a file in a new directory is named rather than hidden behind "dir/".
+// With a base it is `git diff --name-status -z -M <base>` (the working tree
+// against base, committed changes included) plus the untracked files.
+func ChangedPaths(ctx context.Context, root, base string) ([]StatusEntry, error) {
+	if strings.HasPrefix(base, "-") {
+		return nil, errBadRevision(base)
+	}
+	status, _, err := workingTreeStatus(ctx, root, "all", "--find-renames")
+	if err != nil {
+		return nil, err
+	}
+	entries := status
+	if base != "" {
+		out, err := readOnlyGit(ctx, root, "diff", "--name-status", "-z", "-M", "--no-ext-diff", "--no-textconv",
+			"--relative", base, "--")
+		if err != nil {
+			return nil, err
+		}
+		entries = parseNameStatusZ(out)
+		for _, e := range status {
+			if e.Untracked() {
+				entries = append(entries, e)
+			}
+		}
+	}
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+	return entries, nil
+}
+
+// parseNameStatusZ parses `git diff --name-status -z`: a status field ("M",
+// "A", "D", or "R"/"C" followed by a similarity score), then the path, or for
+// a rename or copy the old path and the new one, each NUL-terminated.
+func parseNameStatusZ(out []byte) []StatusEntry {
+	var entries []StatusEntry
+	fields := bytes.Split(out, []byte{0})
+	for i := 0; i+1 < len(fields); i++ {
+		code := fields[i]
+		if len(code) == 0 {
+			continue
+		}
+		e := StatusEntry{X: code[0], Y: ' '}
+		if (e.X == 'R' || e.X == 'C') && i+2 < len(fields) {
+			e.OrigPath = normPath(string(fields[i+1]))
+			e.Path = normPath(string(fields[i+2]))
+			i += 2
+		} else {
+			e.Path = normPath(string(fields[i+1]))
+			i++
+		}
+		if e.Path != "" {
+			entries = append(entries, e)
+		}
+	}
+	return entries
 }

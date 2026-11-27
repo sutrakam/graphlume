@@ -22,7 +22,7 @@ func maxOutDegree(g *depGraph, r policy.MaxOutDegree) []Violation {
 	}
 	// Count first: a definition with no more edges than the limit has no
 	// more distinct targets either, so only the few over it are gathered.
-	scoped := newMemo(g.files, func(p string) bool { return inScope(r.Scope, p) })
+	scoped := newMemo(g.files, func(p string) bool { return policy.InScope(r.Scope, p) })
 	counts := map[int64]int{}
 	for k := range g.edges {
 		e := &g.edges[k]

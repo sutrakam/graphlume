@@ -206,7 +206,57 @@ func promptSpecs() []promptSpec {
 				return workflow("I am new to this repository.", steps)
 			},
 		},
+		{
+			name:        "partition_work",
+			needs:       []string{"callers"},
+			title:       "Partition work for sub-agents",
+			description: "Split the symbols a task changes into groups separate sub-agents can work on apart, and keep together what the index cannot show to be apart.",
+			args: []*sdk.PromptArgument{
+				{Name: "symbols", Description: "Comma-separated names of the functions, methods or types the task will change.", Required: true},
+				{Name: "task", Description: "What the task is, in a sentence."},
+			},
+			build: func(s *Server, a map[string]string) string {
+				var names []string
+				for _, n := range strings.Split(a["symbols"], ",") {
+					if n = strings.TrimSpace(n); n != "" {
+						names = append(names, shellWord(n))
+					}
+				}
+				cmd := "graphlume partition " + strings.Join(names, " ") + " --json"
+				steps := []string{
+					"Run `" + cmd + "` in the repository and read each partition: its members, its couplings " +
+						"and, where independence_unproven is true, its reasons.",
+					"If you cannot run it, call callers for each symbol and put two symbols together when they " +
+						"share a file, when one calls the other at exact or high confidence, or when both call a " +
+						"symbol this task also changes. Treat any pair you could not check as together.",
+					"Give each partition that is not independence_unproven to its own sub-agent, with its " +
+						"symbols, its files and the couplings that hold it together.",
+					"Do not run a partition marked independence_unproven in parallel with the others: keep it " +
+						"with the partition its reason names, or run it after them. Nothing found between two " +
+						"partitions is not proof they are apart.",
+				}
+				if s.hasTool("tests") {
+					steps = append(steps, "For each partition, call tests for its symbols and give the sub-agent the commands to run.")
+				}
+				steps = append(steps,
+					"When a sub-agent finishes, run `graphlume verify` on its change before merging it with the others.",
+					"Show me the partitions and who gets which. Do not start a sub-agent yet.")
+				return workflow("I want to split this work across sub-agents: "+a["symbols"]+"."+
+					optional(" Task: ", a["task"]), steps)
+			},
+		},
 	}
+}
+
+// shellWord quotes a symbol name for a POSIX shell when it needs quoting.
+func shellWord(s string) string {
+	for _, r := range s {
+		safe := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_./:#-", r)
+		if !safe {
+			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+		}
+	}
+	return s
 }
 
 // registerPrompts adds the workflow prompts.

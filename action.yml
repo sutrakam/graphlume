@@ -6,6 +6,18 @@ branding:
   icon: 'shield'
   color: 'blue'
 
+# Security. Run this action from a workflow triggered by `pull_request`,
+# never by `pull_request_target` with the pull request's head checked out: that
+# trigger runs with the base repository's write token and secrets, and this
+# action indexes, and with accuracy: auto runs indexers over, whatever code is
+# checked out. The workflow grants least privilege (contents: read,
+# pull-requests: write for the comment, security-events: write for SARIF). The
+# token is read by one step only, the sticky comment, which is skipped for a
+# fork's pull request. The comment is rendered from GraphLume's own JSON output
+# with no network, model or service call; docs/operations/ci-cd-gates.md has
+# the details, and a test in the repository holds every shipped workflow to
+# these rules.
+
 inputs:
   version:
     description: 'GraphLume release version to use (e.g. v1.0.1 or latest)'
@@ -20,11 +32,11 @@ inputs:
     required: false
     default: 'auto'
   comment-pr:
-    description: 'Whether to post or update the sticky pull request report comment'
+    description: 'Whether to post or update the sticky pull request report comment: blast radius, verify findings (broken callers by confidence, new table writes, new configuration keys, untested changed symbols, changed hotspots, policy and credential-file findings) and the commands that run the tests found'
     required: false
     default: 'true'
   github-token:
-    description: 'GitHub token for PR comment updates and API calls'
+    description: 'GitHub token, used only by the sticky comment step (needs pull-requests: write)'
     required: false
     default: ${{ github.token }}
   sarif-out:
@@ -80,6 +92,11 @@ runs:
       shell: bash
       run: |
         mkdir -p graphlume-out
+        # The report directory is untracked in the workspace; hiding it here
+        # (locally, in .git/info/exclude) keeps the index export and verify
+        # from counting it as part of the change. Nothing is committed or
+        # changed in the repo.
+        echo "graphlume-out/" >> "$(git rev-parse --git-path info/exclude)"
         graphlume init
         graphlume index
         graphlume resolve
@@ -112,12 +129,7 @@ runs:
     - name: Export Index Snapshot
       if: inputs.upload-index == 'true'
       shell: bash
-      run: |
-        # The report directory is untracked in the workspace; hiding it here
-        # (locally, in .git/info/exclude) keeps the export from calling a
-        # clean checkout dirty. Nothing is committed or changed in the repo.
-        echo "graphlume-out/" >> "$(git rev-parse --git-path info/exclude)"
-        graphlume index export --out "${RUNNER_TEMP}/graphlume-index-artifact"
+      run: graphlume index export --out "${RUNNER_TEMP}/graphlume-index-artifact"
 
     - name: Upload Index Artifact
       if: inputs.upload-index == 'true'
@@ -160,6 +172,23 @@ runs:
           graphlume --json impact --base "origin/$BASE_REF" --head HEAD > graphlume-out/impact.json || true
         fi
 
+    - name: Check the Change
+      if: github.event_name == 'pull_request'
+      shell: bash
+      env:
+        BASE_REF: ${{ github.base_ref }}
+      run: |
+        # verify exits 1 on a fact and 2 when nothing was verified, and writes
+        # its report either way; the comment states it, and the gate below
+        # stays the architecture and blindspot rules. Output that is not a
+        # report (an error) is removed, so the comment says "not run".
+        if [ -n "$BASE_REF" ]; then
+          if ! graphlume --json verify --base "origin/$BASE_REF" > graphlume-out/verify.json; then
+            grep -q '"disposition"' graphlume-out/verify.json || rm -f graphlume-out/verify.json
+          fi
+        fi
+        graphlume --json hotspots > graphlume-out/hotspots.json || rm -f graphlume-out/hotspots.json
+
     - name: Render PR and SARIF Reports
       shell: bash
       env:
@@ -168,11 +197,13 @@ runs:
       run: |
         mkdir -p "$(dirname "$SARIF_OUT")" "$(dirname "$PR_OUT")"
         graphlume report sarif --arch graphlume-out/arch.json --blindspots graphlume-out/missed.json --out "$SARIF_OUT"
-        if [ -f graphlume-out/impact.json ]; then
-          graphlume report pr --impact graphlume-out/impact.json --arch graphlume-out/arch.json --blindspots graphlume-out/missed.json --out "$PR_OUT"
-        else
-          graphlume report pr --arch graphlume-out/arch.json --blindspots graphlume-out/missed.json --out "$PR_OUT"
-        fi
+        args=(--arch graphlume-out/arch.json --blindspots graphlume-out/missed.json --out "$PR_OUT")
+        for input in impact verify hotspots; do
+          if [ -f "graphlume-out/$input.json" ]; then
+            args+=("--$input" "graphlume-out/$input.json")
+          fi
+        done
+        graphlume report pr "${args[@]}"
         if [ -f "$PR_OUT" ]; then
           cat "$PR_OUT" >> "$GITHUB_STEP_SUMMARY"
         fi

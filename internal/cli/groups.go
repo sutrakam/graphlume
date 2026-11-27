@@ -51,7 +51,7 @@ func commandGroupOf() map[string]string {
 		// Set up and keep current.
 		"init": groupSetup, "setup": groupSetup, "index": groupSetup, "resolve": groupSetup, "migrate": groupSetup,
 		"scip": groupSetup, "indexers": groupSetup, "semantic": groupSetup, "enrich": groupSetup, "logs": groupSetup, "install": groupSetup,
-		"agent": groupSetup, "hooks": groupSetup, "watch": groupSetup, "clean": groupSetup, "uninstall": groupSetup,
+		"agent": groupSetup, "brief": groupSetup, "hooks": groupSetup, "watch": groupSetup, "clean": groupSetup, "uninstall": groupSetup,
 		"snapshot": groupSetup,
 
 		// Ask the graph.
@@ -67,7 +67,7 @@ func commandGroupOf() map[string]string {
 		"impact": groupChange, "pr-impact": groupChange, "plan-change": groupChange, "rename": groupChange,
 		"move":   groupChange,
 		"owners": groupChange, "compile": groupChange, "verify": groupChange,
-		"diff": groupChange, "minimize-diff": groupChange, "handoff": groupChange,
+		"diff": groupChange, "minimize-diff": groupChange, "handoff": groupChange, "partition": groupChange,
 
 		// Check the repository and the index.
 		"status": groupHealth, "doctor": groupHealth, "ps": groupHealth, "reload": groupHealth, "bundle": groupHealth, "languages": groupHealth,

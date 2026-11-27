@@ -81,6 +81,8 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	if err != nil {
 		return s.noRun(ctx, call, err)
 	}
+	// Read alongside the pack: which of its files a sibling worktree edits.
+	siblings := s.startSiblingCheck(ctx)
 
 	// CLAMPED, not merely defaulted. max_files arrives from the agent, and it
 	// bounds the excerpt-read loop inside Assemble — an unclamped 1,000,000
@@ -219,7 +221,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	if dnr, total, derr := s.doNotRead(ctx, runID, focus); derr != nil {
 		resp.Notes = append(resp.Notes, "do_not_read is unresolved: "+derr.Error())
 	} else {
-		adv, note := s.hotspotAdvisories(ctx, runID, focus, hotspotSoftWait)
+		adv, _, note := s.hotspotAdvisories(ctx, runID, focus, hotspotSoftWait)
 		if note != "" {
 			resp.Notes = append(resp.Notes, note)
 		}
@@ -234,6 +236,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 			fmt.Sprintf("Excluded %s: %s", ex.Name, ex.Reason))
 	}
 	resp.Notes = append(resp.Notes, pack.Notes...)
+	applySiblingAdvisory(resp, siblings(), focus)
 
 	// The pack is found by walking the graph, so it is as complete as the
 	// graph is. Judged over the run, since a task is not about one symbol.
@@ -249,6 +252,8 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		}
 		resp.Notes = append(resp.Notes, note)
 	}
+	// Last, so its notes lead: whether this caller looks stuck.
+	s.escalate(ctx, call, "context", resp, nil)
 	return s.replyDeduped(ctx, call, resp, args.freshArg)
 }
 

@@ -254,20 +254,6 @@ func loadDepGraphJoined(ctx context.Context, reg Registry, ds dependencyEdgeSour
 	return g, nil
 }
 
-// inScope reports whether p is matched by scope: a glob when it holds one,
-// else a directory matched by whole segments (internal/api never covers
-// internal/apikeys). An empty scope covers everything.
-func inScope(scope, p string) bool {
-	scope = strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(scope)), "/")
-	switch {
-	case scope == "" || scope == ".":
-		return true
-	case strings.ContainsAny(scope, "*?"):
-		return arch.MatchPath(scope, p)
-	}
-	return p == scope || strings.HasPrefix(p, scope+"/")
-}
-
 func floorOf(c string, def model.Confidence) model.Confidence {
 	if c == "" {
 		return def
@@ -349,7 +335,7 @@ func acyclicPackages(ctx context.Context, g *depGraph, r policy.AcyclicPackages)
 	floor := floorRank(r.MinConfidence, model.ConfidenceMedium)
 	type dirPair struct{ from, to int }
 	best := map[dirPair]pkgHop{}
-	scoped := newMemo(g.dirs, func(d string) bool { return inScope(r.Scope, d) })
+	scoped := newMemo(g.dirs, func(d string) bool { return policy.InScope(r.Scope, d) })
 	// A Go test file's imports are not part of its package's import graph:
 	// go builds a package's tests as a separate unit, so a cycle closed only
 	// by _test.go files (fs -> config -> context -> fs, through a test of fs)

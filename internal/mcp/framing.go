@@ -22,6 +22,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/redirect"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/tracelookup"
+	"github.com/satyendrakumarsingh/graphlume/internal/compile"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
 )
@@ -212,6 +213,10 @@ type Response struct {
 	// handoff when there is anything in it.
 	Stable *StableContext `json:"stable_context,omitempty"`
 
+	// Contract is the compact task contract prompt returns when asked
+	// (contract: true), for `graphlume verify --contract`.
+	Contract *compile.Contract `json:"contract,omitempty"`
+
 	// Handoff is handoff's capsule, present only on that tool's response:
 	// the complete lists the text summary renders within its budget, so
 	// --json loses nothing the budget cut.
@@ -227,6 +232,18 @@ type Response struct {
 	// edits instead, or why none was chosen. Present on symbol and
 	// definition when one of their rows is in a generated file.
 	Redirects []redirect.Redirect `json:"redirects,omitempty"`
+
+	// SiblingWorktrees is the advisory that another worktree of this
+	// repository has uncommitted edits to files this answer is about, or
+	// that the check could not finish. Present on context, handoff and
+	// prompt only when there is something to say.
+	SiblingWorktrees *SiblingWorktreeAdvisory `json:"sibling_worktrees,omitempty"`
+
+	// Escalation says the caller looks stuck (the same call repeated, its
+	// last calls failing) or that the change deserves a person's review.
+	// Present on context and handoff only when a trigger fires; see
+	// escalation.go.
+	Escalation *EscalationAdvisory `json:"escalation,omitempty"`
 }
 
 // Page is the position of a list answer within the full result.

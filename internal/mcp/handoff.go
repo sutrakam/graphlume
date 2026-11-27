@@ -334,6 +334,8 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 	if err != nil {
 		return s.noRun(ctx, call, err)
 	}
+	// Read alongside the diff: which changed files a sibling worktree edits.
+	siblings := s.startSiblingCheck(ctx)
 	run, err := s.deps.Registry.CurrentRun(ctx)
 	if err != nil {
 		return failFrom(err, "read the committed index: %v", err)
@@ -382,10 +384,13 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 	// The files not to open in full and the hotspots among the changed
 	// files: the part of the capsule that holds across a session, laid out
 	// first so it stays a stable prefix.
+	var hotFiles []string
 	if dnr, total, derr := s.doNotRead(ctx, runID, c.touched); derr != nil {
 		c.Caveats = append(c.Caveats, "do_not_read is unresolved: "+derr.Error())
 	} else {
-		adv, note := s.hotspotAdvisories(ctx, runID, c.touched, 0)
+		var adv []string
+		var note string
+		adv, hotFiles, note = s.hotspotAdvisories(ctx, runID, c.touched, 0)
 		if note != "" && len(c.touched) > 0 {
 			c.Caveats = append(c.Caveats, note)
 		}
@@ -401,15 +406,20 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 			Why: cs.Change + " in the working tree",
 		})
 	}
-	return s.reply(ctx, call, &Response{
+	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
 		Summary:       text,
 		Items:         items,
-		Notes:         c.Caveats,
+		Notes:         append([]string(nil), c.Caveats...),
 		Handoff:       &c,
 		Provenance:    handoffProvenance(s.provenanceFor(ctx, runID)),
-	})
+	}
+	applySiblingAdvisory(resp, siblings(), c.touched)
+	// Last, so its notes lead: whether this caller looks stuck, and whether
+	// the change touches hotspots a person should review.
+	s.escalate(ctx, call, "handoff", resp, hotFiles)
+	return s.reply(ctx, call, resp)
 }
 
 // handoffWorkingTreeCaveat replaces the generic "commits only" caveat: the

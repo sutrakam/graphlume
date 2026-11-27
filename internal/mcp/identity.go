@@ -1,8 +1,9 @@
 package mcp
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -14,11 +15,11 @@ import (
 //
 // WHICH CONVERSATION A CALL BELONGS TO, WITHOUT INVENTING ONE.
 //
-// The audit log, x-ray's loops and streaks, and the per-session counters all
-// need to know which calls came from one agent. Before MCP 2026-07-28 the
-// transport said so: a stdio process is one session, and stateful HTTP hands
-// out an Mcp-Session-Id. 2026-07-28 removed that header (SEP-2567), and a
-// stateless server sees every request on its own.
+// Loops, failure streaks, and audit grouping are properties of one agent's run
+// of calls, so they need to know which calls came from one agent. Before MCP
+// 2026-07-28 the transport said so: a stdio process is one session, and
+// stateful HTTP hands out an Mcp-Session-Id. 2026-07-28 removed that header
+// (SEP-2567), and a stateless server sees every request on its own.
 //
 // The tempting fixes each make up an identity, and a made-up identity is worse
 // than none: x-ray would report a loop that is two agents, or miss one that is
@@ -66,6 +67,9 @@ const (
 // SessionHeader is the optional HTTP header a client sends to group its calls.
 const SessionHeader = "X-GraphLume-Session"
 
+// sessionHeader is an alias matching internal naming conventions.
+const sessionHeader = SessionHeader
+
 // UnknownSession is the session recorded for a stateless call that named
 // none. Its calls are grouped per client, never per conversation.
 const UnknownSession = "unknown"
@@ -76,6 +80,9 @@ const traceparentHeader = "traceparent"
 // maxClientLabel bounds the name@version kept per call. The client chooses
 // both, so neither is written in full.
 const maxClientLabel = 96
+
+// processStart is when this process started, for the stdio identity.
+var processStart = time.Now()
 
 // callIdentity is who made one call.
 type callIdentity struct {
@@ -95,6 +102,9 @@ type callIdentity struct {
 	// trace is the trace id of the call's traceparent: a per-call
 	// correlation field, never a session.
 	trace string
+
+	// key is the grouping key used by escalations (lane E seam: unified with audit session key).
+	key string
 }
 
 // stdioSessionID is row 1's key: one stdio process is one session.
@@ -105,67 +115,91 @@ func stdioSessionID(pid int, start time.Time) string {
 // newStdioSessionID is stdioSessionID for this process, started now.
 func newStdioSessionID(now time.Time) string { return stdioSessionID(os.Getpid(), now) }
 
-// identify says who made call. An X-GraphLume-Session value is returned as
-// sent; the audit log hashes it before writing (AuditLog.Record), and the
-// in-memory counters key on it as it is.
-func (s *Server) identify(call *sdk.CallToolRequest) callIdentity {
-	var id callIdentity
+// callIdentity says who made call, by the scheme above. A nil call (a handler
+// invoked directly, as tests do) is the local process.
+func (s *Server) callIdentity(call *sdk.CallToolRequest) callIdentity {
+	localKey := fmt.Sprintf("stdio-%d-%d", os.Getpid(), processStart.Unix())
+	if s.stdioSession != "" {
+		localKey = s.stdioSession
+	}
+	local := callIdentity{
+		session: localKey,
+		key:     localKey,
+	}
 	if call == nil {
-		return id
+		return local
 	}
-	var header http.Header
-	if call.Extra != nil {
-		header = call.Extra.Header
-	}
-	id.trace = traceID(header.Get(traceparentHeader))
-
 	if call.Session != nil {
-		if _, frontEnd := s.frontEnds.Load(call.Session); frontEnd {
-			id.session = call.Session.ID()
-			return id
+		if fe, ok := s.frontEnds.Load(call.Session); ok {
+			if f, ok := fe.(frontEndInfo); ok {
+				return callIdentity{
+					session:   call.Session.ID(),
+					key:       "frontend:" + f.name + ":" + f.tokenName,
+					perClient: true,
+					client:    "graphlume-" + f.name,
+				}
+			}
+		}
+		if sid := call.Session.ID(); sid != "" {
+			return callIdentity{
+				session: sid,
+				key:     "session:" + s.tokenNameOf(call) + ":" + sid,
+			}
 		}
 	}
-	mode := s.deps.SessionMode
-	if mode == SessionModeStdio {
-		id.session = s.stdioSession
-		return id
+	if call.Extra == nil || call.Extra.Header == nil {
+		return local
 	}
-	if mode == SessionModeStateless {
-		id.client = clientLabel(call.ClientInfo())
-	}
-	if v := strings.TrimSpace(header.Get(SessionHeader)); v != "" {
+	header := call.Extra.Header
+	var id callIdentity
+	id.trace = traceID(header.Get(traceparentHeader))
+
+	if v := header.Get(sessionHeader); v != "" {
 		id.header = v
+		h := sha256.New()
+		if s.escalations != nil {
+			h.Write(s.escalations.salt)
+		} else {
+			h.Write([]byte("salt"))
+		}
+		h.Write([]byte(s.tokenNameOf(call)))
+		h.Write([]byte{0})
+		h.Write([]byte(v))
+		id.key = "header:" + hex.EncodeToString(h.Sum(nil)[:16])
+		id.session = id.key
 		return id
 	}
-	if mode == SessionModeStateless {
-		id.session, id.perClient = UnknownSession, true
-		return id
+	client := "unknown client"
+	if ci := call.ClientInfo(); ci != nil && clientLabel(ci.Name, 64) != "" {
+		client = clientLabel(ci.Name, 64)
+		if v := clientLabel(ci.Version, 32); v != "" {
+			client += "@" + v
+		}
 	}
-	if call.Session != nil {
-		id.session = call.Session.ID()
-	}
+	id.client = client
+	id.perClient = true
+	id.session = UnknownSession
+	id.key = "client:" + s.tokenNameOf(call) + ":" + client
 	return id
 }
 
-// clientLabel is a client's name@version, bounded and reduced to characters
-// that cannot break a log line or a table. Empty when the client sent no name:
-// a missing name stays missing rather than becoming a guess.
-func clientLabel(impl *sdk.Implementation) string {
-	if impl == nil || strings.TrimSpace(impl.Name) == "" {
-		return ""
-	}
-	label := strings.TrimSpace(impl.Name)
-	if v := strings.TrimSpace(impl.Version); v != "" {
-		label += "@" + v
-	}
-	b := []byte(label)
-	for i, c := range b {
-		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') &&
-			c != '.' && c != '-' && c != '_' && c != '@' && c != '+' && c != '/' {
-			b[i] = '_'
+// identify aliases callIdentity for callers expecting the identify method name.
+func (s *Server) identify(call *sdk.CallToolRequest) callIdentity {
+	return s.callIdentity(call)
+}
+
+// clientLabel is a client-chosen name made fit to print in an answer: at most
+// limit bytes of letters, digits and . _ - / +, anything else dropped.
+func clientLabel(s string, limit int) string {
+	out := make([]byte, 0, min(len(s), limit))
+	for i := 0; i < len(s) && len(out) < limit; i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '.' || c == '_' || c == '-' || c == '/' || c == '+' {
+			out = append(out, c)
 		}
 	}
-	return clip(string(b), maxClientLabel)
+	return string(out)
 }
 
 // traceID is the trace id of a W3C traceparent (version-traceid-spanid-flags),

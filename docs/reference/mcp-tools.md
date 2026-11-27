@@ -48,7 +48,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `references` | minimal (default) | `name` (required), `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
 | `callers` | minimal (default) | `name` (required), `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
 | `tests` | standard | `symbol` (required), `cursor`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
-| `impact` | standard | `symbol` (required), `cursor`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Before changing a symbol, find out what depends on it. |
+| `impact` | standard | `symbol`, `cursor`, `enumerate`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `mode`, `offset`, `path`, `planned_files`, `planned_symbols` | Before changing a symbol, find out what depends on it. |
 | `coverage` | standard | none | Ask this when a callers, references or impact result came back shorter than you expected, BEFORE concluding anything from it. |
 | `rename` | standard | `name` (required), `new_name` (required), `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path` | Plan a symbol rename. |
 | `endpoints` | standard | `cursor`, `limit`, `method`, `offset`, `query`, `within` | List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. |
@@ -82,7 +82,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `lessons` | full | `top` | Report what the recorded task lessons say the context keeps missing, and what keeps helping. |
 | `events` | full | `broker`, `topic` | List the event bus topics the code publishes to or consumes from, each with its producers and consumers. |
 | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
-| `prompt` | full | `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
+| `prompt` | full | `contract`, `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
 | `handoff` | full; compact as `action: handoff` | `base`, `budget`, `goal` | Token-budgeted handoff from the working tree's diff: changed definitions (deleted first), their callers, tests to run, and every changed file. |
 | `taint` | full | `max_call_depth`, `max_states_per_source` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
 | `skeleton` | full; compact as `action: skeleton` | `path` (required) | Signature-only view of one file, implementation bodies stripped; each answer reports its measured reduction. |
@@ -115,6 +115,10 @@ full, generated, vendored, lock or oversized, by path and size across the index
 and by header for the pack's own files. It is sorted by path, at most 20 with
 the total, laid out stable tiers first, and the same bytes with the same hash on
 every call against the same index. A failed read is a note, never an empty list.
+When another worktree of the repository edits one of the pack's files, the
+answer says so; see [Sibling worktrees](#sibling-worktrees).
+When this caller looks stuck (the same call repeated, its last calls failing),
+the answer carries an `escalation` block; see [Escalation](#escalation).
 
 The block also names the pack's files that rank among the repository's top
 change hotspots over the last 200 commits, as `scope`'s does. Reading that
@@ -232,18 +236,22 @@ Find the tests covering a symbol, and which signal found each one — a proven c
 
 ### `impact`
 
-Before changing a symbol, find out what depends on it. Separates DIRECT callers (a proven call edge) from INDIRECT reach and from dispatch rows the runtime MAY execute but no call site proves, and names what it CANNOT see — dynamic dispatch, unresolved references, traversal limits. The risk level is 'unknown', never 'low', when the callers could not be determined, and the first line says so. The result is a LOWER BOUND: treat an empty or short result as 'nothing found', never as proof that changing the symbol is safe.
+Before changing a symbol, find out what depends on it. Separates DIRECT callers (a proven call edge) from INDIRECT reach and from dispatch rows the runtime MAY execute but no call site proves, and names what it CANNOT see — dynamic dispatch, unresolved references, traversal limits. The risk level is 'unknown', never 'low', when the callers could not be determined, and the first line says so. The result is a LOWER BOUND: treat an empty or short result as 'nothing found', never as proof that changing the symbol is safe. Before a signature change, pass enumerate: true for every direct site at every confidence, bucketed compiler_proven (exact), review_required (high, medium) and low_confidence (low, listed, never dropped), with a count per bucket. Before an edit, mode dry_run with planned_symbols and planned_files names the callers to update, routes, tables, configuration keys, governing policy rules, sibling worktree conflicts and the minimal test command in one answer.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `symbol` | string | yes | The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. |
+| `symbol` | string | no | The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. Required unless mode is dry_run. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
+| `enumerate` | boolean | no | List every direct site of the symbol at every confidence, in three buckets: compiler_proven (exact), review_required (high, medium) and low_confidence (low, never dropped), with a count per bucket. Paged by limit and offset. |
 | `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
 | `min_confidence` | string | no | Lowest confidence to follow: exact, high, medium or low. Default medium, so low relationships (a hint that the name exists, not a defended binding) are left out and counted; pass 'low' to walk them too, or 'high' when the result will gate an automated change. |
+| `mode` | string | no | Empty for the blast radius of symbol. 'dry_run' checks a planned edit before it is made: pass planned_symbols and planned_files, and the answer combines the proven and high callers to update, the routes served or called, the tables and configuration keys touched, the policy rules governing the files, sibling worktrees editing them and the minimal test command. A planned target the index lacks is reported as not in index (new, excluded, or misspelled). |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 | `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `planned_files` | array | no | With mode dry_run: files the edit will change, relative to the project root. |
+| `planned_symbols` | array | no | With mode dry_run: the symbols the edit will change, by name or qualified name. |
 
 ### `coverage`
 
@@ -833,8 +841,21 @@ a large checkout. Past the timeout the prompt comes back unmodified
 (`timeout_fallback`). Measured on a 17,700-file index: 189 of 200 prompts
 grounded, p50 145 ms, p95 203 ms.
 
+The grounded candidates and the changed files are checked against
+[sibling worktrees](#sibling-worktrees) within the same timeout. The check is
+not run when grounding is off.
+
+With `contract: true`, a grounded prompt also returns a compact task contract
+under `contract`: the task as `intent` and the grounded definitions as `scope`,
+in the format `graphlume compile --json` writes. It holds no state on the
+server. Save it and pass it back after the change with
+`graphlume verify --contract <file>`, which checks the change for scope drift
+against it. It names no blast radius, tests or exclusions, and its `unknowns`
+say so. When nothing was grounded, there is no contract and a note says so.
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `contract` | boolean | no | Also return a compact task contract for `graphlume verify --contract` |
 | `include_diff` | boolean | no | Include the changed tracked files from git |
 | `max_tokens` | integer | no | Estimated token budget for grounded context |
 | `mode` | string | no | Grounding mode: 'off', 'auto', or 'always' |
@@ -894,6 +915,10 @@ caveats: the changed files not to open in full (generated, vendored, lock or
 oversized) and the changed files that rank among the repository's top change
 hotspots over the last 200 commits. It is laid out as `scope`'s is, so its
 first bytes do not change while the session's diff does.
+
+Every changed file is checked against [sibling worktrees](#sibling-worktrees).
+A loop, an error streak or a changed file among the change hotspots adds an
+[escalation](#escalation) block.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1182,6 +1207,72 @@ An answer whose rows carry a confidence tier has a `verdict` line, in structured
 | `truncated`, `truncated_reason` | `truncated:` | Rows or traversal were cut, and why |
 | `omitted` | `omitted:` | What the cut rows were, by kind and confidence |
 | `notes` | `note:` | Caveats, most important first |
+| `contract` | none | On `prompt` with `contract: true`: the compact task contract for `graphlume verify --contract` |
+| `sibling_worktrees` | `note: Sibling worktree: ...`, `note: worktree_check_skipped: ...` | On `context`, `handoff` and `prompt`: files of the answer with uncommitted edits in another worktree, and why the check was incomplete. See [Sibling worktrees](#sibling-worktrees) |
+| `escalation` | `note: Escalation (hard): ...`, `note: Escalation (advisory): ...`, `note: escalate_to_human is recommended: ...` | On `context` and `handoff`, only when a trigger fires: the caller looks stuck, or the change touches hotspots. See [Escalation](#escalation) |
+
+### Sibling worktrees
+
+In a repository with linked worktrees (`git worktree add`), `context`,
+`handoff` and `prompt` check whether another worktree has uncommitted edits,
+staged or not, to the files of their answer: the pack's files, the changed
+files, or the grounded candidates and changed files. Each such file gets one
+note naming the sibling's path and its branch, or `detached HEAD at <commit>`.
+The structured result carries `sibling_worktrees.overlaps` (`file`, and
+`siblings` with `path`, `branch`, `detached`, `head`).
+
+- **How:** `git worktree list --porcelain -z`, then `git diff --name-only HEAD`
+  in each sibling, all in parallel, through the same read-only git invocation
+  as the history readers (no fsmonitor hook, external diff driver or textconv
+  filter, and `GIT_OPTIONAL_LOCKS=0`, so a sibling's index is not refreshed).
+  Nothing is written under `.git` and no process outlives the call.
+- **Bounds:** the listing has 150 ms and the diffs share one 200 ms deadline.
+  At most 10 siblings are diffed, the first in path order. A repository with
+  no linked worktrees runs no git process for this.
+- **Fails open:** a listing or diff that errors or runs out of time never fails
+  the answer. It is reported in `sibling_worktrees.worktree_check_skipped` and
+  a `worktree_check_skipped:` note: edits in the worktrees not checked are
+  unknown, not absent.
+- **Not covered:** untracked files in a sibling (finding them walks every
+  directory), commits on a sibling's branch, bare entries, and worktrees whose
+  directory is gone.
+
+### Escalation
+
+`context` and `handoff` say when the caller looks stuck. When nothing fires,
+the answer has no `escalation` field and no escalation note. When something
+does, the notes lead with one `Escalation (hard|advisory): ...` line per
+trigger, and the structured result carries `escalation` (`severity`,
+`escalate_to_human`, `scope`, `client`, and `triggers` with `kind`, `severity`,
+`tool`, `count`, `files`, `reason`).
+
+| Trigger | Fires when | Severity |
+|---|---|---|
+| `loop` | One tool called 3 times with the same arguments at the same index state | `hard` when the 3 are within 5 minutes, `advisory` within 15 |
+| `error_streak` | The caller's last 3 calls failed: a tool error or a protocol error | `hard` within 5 minutes, `advisory` within 15 |
+| `hotspot` | On `handoff`: a changed file ranks among the repository's change hotspots | always `advisory` |
+
+- **Same index state** is the committed run and its mutation sequence. Asking
+  again after an edit was re-indexed is a new question, not a loop. The current
+  call counts, so the third identical call carries the loop in its own answer.
+- **An empty answer is not a failure.** It means unresolved, a normal outcome,
+  and it ends a streak like any other answer. The same empty answer three times
+  over is still a loop.
+- **`escalate_to_human`** is set when a trigger is `hard`. It is a
+  recommendation in the answer, never a refusal: the answer is complete either
+  way. A hotspot alone never sets it, because the server has no `verify` result
+  proving a break.
+- **Who is counted:** this session's calls (`scope: session`): the stdio
+  process, the HTTP session id, or the value of an `X-GraphLume-Session`
+  header, which is salted and hashed and groups calls without proving anything.
+  Over HTTP with neither, every session of one client is counted together
+  (`scope: client`, `client: name@version`) and a note says so.
+  REST and `graphlume tool` calls are counted per front end, as a client.
+- **What is kept:** the last 512 calls the server answered, in memory only,
+  whether or not the audit log is on: the tool, a salted hash of the arguments
+  (never the arguments), the outcome, the time and the index state. The index
+  state is read under a 5 ms deadline; a read that misses it leaves that call
+  out of every loop count rather than holding the answer.
 
 ### Risk
 
@@ -1302,9 +1393,10 @@ Every tool is `<verb>_<noun>`, with one name and no aliases; see
 
 ## Prompts and instructions
 
-The server sends under 900 bytes of session instructions and offers four
+The server sends under 900 bytes of session instructions and offers five
 prompts: `plan_refactor` (argument `symbol`), `review_change` (argument
-`symbols`), `review_brief` (arguments `base` and `head`) and `get_oriented`.
+`symbols`), `review_brief` (arguments `base` and `head`), `get_oriented` and
+`partition_work` (arguments `symbols` and, optionally, `task`).
 See [protocols](../guides/protocols.md#mcp).
 
 `review_brief` (arguments `base`, optional `head`) is computed when it is

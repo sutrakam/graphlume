@@ -109,11 +109,13 @@ The server also sends:
 - **Instructions**, once per session: where to start, what the confidence tiers
   license, and that an empty result is not proof. Under 900 bytes, and they name
   only tools the active profile exposes.
-- **Four prompts** a user can start by name: `plan_refactor`,
-  `review_change`, `review_brief` and `get_oriented`. Each is the sequence of
+- **Five prompts** a user can start by name: `plan_refactor`,
+  `review_change`, `review_brief`, `get_oriented` and `partition_work`. Each is the sequence of
   tool calls an experienced user would ask for; `review_brief` also lists the
   range's changed symbols ordered by proven callers, churn, untested and
-  policy violations, each shown raw, with no weighted score.
+  policy violations, each shown raw, with no weighted score; `partition_work` splits
+  a task's symbols into groups for sub-agents with `graphlume partition`, and keeps a
+  group marked `independence_unproven` with the work its reason names.
 - **Two resources**, `graphlume://deny-list` (the files GraphLume never
   offers, and the files not to read in full) and `graphlume://policy` (the
   active `policy:` rules). `overview` carries the same two documents for

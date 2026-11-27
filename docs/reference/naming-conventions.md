@@ -51,7 +51,7 @@ Rules:
 - Adding a verb is a design decision about a new kind of answer. It happens in
   `internal/mcp/names.go`, with a line in the table above.
 - Prompts follow the same form: `plan_refactor`, `review_change`,
-  `review_brief`, `get_oriented`.
+  `review_brief`, `get_oriented`, `partition_work`.
 
 Enforced by `TestEveryToolNameFollowsTheConvention` in `internal/mcp`.
 
