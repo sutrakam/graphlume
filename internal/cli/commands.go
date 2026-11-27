@@ -928,6 +928,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				rcDetail = repoCfg + " (indexing settings only; cannot grant execution)"
 			}
 			checks = append(checks, check{Name: "repo config", Status: "ok", Detail: rcDetail})
+			checks = append(checks, depsDoctorCheck(ctx, cfg))
 
 			// Index presence.
 			var prec *precisionReport

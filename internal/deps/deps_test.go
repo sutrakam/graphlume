@@ -684,6 +684,53 @@ func TestDepsNoGoModSelectsNothing(t *testing.T) {
 	}
 }
 
+// TestDepsPruneDropsAndShrinksToCap: prune removes what keep rejects, then
+// evicts the least recently used of the rest until the store fits a cap
+// lowered since it was filled; a read-only store refuses it.
+func TestDepsPruneDropsAndShrinksToCap(t *testing.T) {
+	ctx := context.Background()
+	s, path := newStore(t)
+	var cands []Candidate
+	for _, n := range []string{"a", "b", "c"} {
+		cands = append(cands, goCandidate(t, "example.com/"+n, "v1.0.0", padded(n, strings.ToUpper(n), 5)))
+	}
+	if _, err := s.Fill(ctx, Selection{Candidates: cands}, FillOptions{MaxBytes: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Touch(ctx, EcosystemGo, "example.com/a"); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := s.Status(ctx)
+	one := st.Bytes / 3
+	removed, evicted, err := s.Prune(ctx, func(p Package) bool { return p.ImportPath != "example.com/c" }, one+one/2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) != 1 || removed[0].ImportPath != "example.com/c" {
+		t.Fatalf("removed %+v, want example.com/c", removed)
+	}
+	if len(evicted) != 1 || evicted[0].ImportPath != "example.com/b" {
+		t.Fatalf("evicted %+v, want example.com/b, the least recently used of what was kept", evicted)
+	}
+	if st, _ := s.Status(ctx); st.Packages != 1 || st.List[0].ImportPath != "example.com/a" {
+		t.Fatalf("after prune: %+v", st.List)
+	}
+	if removed, _, err := s.Prune(ctx, nil, 1<<20); err != nil || len(removed) != 1 {
+		t.Fatalf("prune everything: %+v, %v", removed, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := OpenReadOnly(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	if _, _, err := ro.Prune(ctx, nil, 1); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("prune through the read-only store = %v, want ErrReadOnly", err)
+	}
+}
+
 // TestDepsGoModNewerThanTheLocalToolchain: a go.mod asking for a newer Go
 // than the go command on PATH (which, with GOTOOLCHAIN=local, would refuse
 // it rather than download a toolchain) still has its pins read from the

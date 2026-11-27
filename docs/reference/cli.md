@@ -1197,7 +1197,12 @@ Vectors are written under the same index lock as every other write, on every
 write path: a full index, an incremental update, `resolve` and `watch`. The cap,
 `semantic.max_symbols` in your user config (default 300000), keeps exported and
 top-level symbols first when a repository has more; `status` names the number
-left out. See [security](../security.md#the-semantic-search-model) for the trust
+left out. It must be a positive number: 0 or a negative value turns semantic
+search off with one diagnostic (`enable` refuses it) while every other command
+carries on lexically. `semantic.experimental_context: true` also lets
+`context` packs and prompt grounding seed from semantic hits (`context
+--experimental-semantic` does so for one command); it is off by default because
+that use did not pass the recall gate. See [security](../security.md#the-semantic-search-model) for the trust
 model.
 
 ### `scip import`
@@ -1372,6 +1377,7 @@ way to see *why* an agent received what it received.
 |---|---|
 | `--max-files N` | override the file budget |
 | `--max-lines N` | override the excerpt line budget |
+| `--experimental-semantic` | also seed the pack from semantic search, where it is enabled (experimental: it did not pass the recall gate for context packs) |
 | `--max-symbols N` | override the symbol budget |
 | `--show-excluded` | list everything considered and left out, with the reason |
 
@@ -1563,6 +1569,59 @@ DECLARED BUT NOT IMPORTED (1)
 `deps` itself carries no advisory data. [`sbom`](#sbom) writes the same
 declarations for a scanner, and [`vulns`](#vulns) checks them against advisories
 you supply.
+
+### `deps lookup`, `deps warm`, `deps status`, `deps prune`
+
+**Answers:** does a dependency this project imports declare a symbol, and what
+does it take, in the version the project pins?
+
+They keep `.graphlume/deps.db`: the exported declarations (the declaration
+line, never a body) and first doc lines of each package the repository both
+imports and pins directly, read from the pinned version:
+
+| Ecosystem | Pinned by | Read from |
+|---|---|---|
+| Go | a `go.mod` require without `// indirect` | the module cache, located with `go list -m -json` run offline (`GOPROXY=off`, `GOTOOLCHAIN=local`, `GOFLAGS=-mod=mod`) against a scratch copy of `go.mod` |
+| npm | `dependencies` or `devDependencies` of the root `package.json`, at its exact version or the one `package-lock.json`, `npm-shrinkwrap.json` or `yarn.lock` resolves | `node_modules/<package>`, its `.d.ts` files first, else its entry point's exports |
+| Python | the root `pyproject.toml` or a root `requirements*.txt`, at an `==` pin or the `poetry.lock` or `uv.lock` version | the active virtualenv's `site-packages` (`$VIRTUAL_ENV`, else `.venv` or `venv`), `.pyi` stubs first |
+
+Nothing is downloaded, and npm, pip and python are never run: a pinned package
+that is not on disk at that version is reported as not available locally.
+Secret-bearing and generated files are skipped and counted, as in the index.
+Every signature is `high` confidence: read from the pinned source, not proof
+that a call binds to it.
+
+| Command | Effect |
+|---|---|
+| `deps lookup <package> [symbol]` | Read-only. `package` as code imports it (`lodash/fp` is `lodash`'s, `requests.adapters` is `requests`'); `symbol` is a name or `Type.method`. `--ecosystem go\|npm\|pypi`, `--detail names\|signatures\|full`. A package not filled yet is "not indexed", which is not absence. |
+| `deps warm` | Fills deps.db with every selected package, replacing those stored at a version no longer pinned and evicting the least recently used to keep `deps.max_mb`. Lists what is not available locally and which imports are not direct pins. `--timeout` (default 5m) bounds it and lists what it did not reach. |
+| `deps status` | What deps.db holds, each package's size and last use, and the total against `deps.max_mb`. |
+| `deps prune` | Drops packages no longer selected (not imported, not a direct pin, or pinned at another version), then evicts the least recently used until deps.db fits `deps.max_mb`. `--all` empties it. |
+
+```
+$ graphlume deps warm
+deps.db: 1 package(s), 453 B of the 50.0 MiB cap.
+1 indexed, 0 already current, 0 replaced or dropped for a moved pin, 0 evicted to keep the cap.
+
+INDEXED (1)
+  npm  @acme/payments  2.3.1  3 declarations  0 files skipped
+
+NOT AVAILABLE LOCALLY (never fetched) (1)
+  npm  lodash  4.17.21  not available locally: node_modules/lodash is not installed, and GraphLume never runs npm
+
+$ graphlume deps lookup @acme/payments createClient
+@acme/payments 2.3.1 (npm, module @acme/payments)
+
+  function createClient  [high]
+    export declare function createClient(apiKey: string): Payments
+    // createClient makes a client.
+```
+
+Under `graphlume serve`, the [`dependency`](../reference/mcp-tools.md#dependency)
+tool answers the same lookups, and a lookup of a package deps.db does not hold
+yet fills that package in the background after answering; `context` attaches
+the signatures of the dependency calls its cited code makes. `doctor` reports
+deps.db's size against the cap.
 
 ### `sbom`
 

@@ -494,6 +494,66 @@ func (s *Store) Touch(ctx context.Context, ecosystem string, importPaths ...stri
 	return tx.Commit()
 }
 
+// Prune removes, in one transaction, every stored package keep rejects
+// (every package when keep is nil), then evicts the least recently used
+// until what is left fits maxBytes: a cap lowered since the packages were
+// stored is enforced here, not only on the next fill.
+func (s *Store) Prune(ctx context.Context, keep func(Package) bool, maxBytes int64) (removed, evicted []Package, err error) {
+	if s.readOnly {
+		return nil, nil, ErrReadOnly
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, `SELECT id, `+packageColumns+` FROM dep_packages ORDER BY last_access, id`)
+	if err != nil {
+		return nil, nil, err
+	}
+	type row struct {
+		id int64
+		p  Package
+	}
+	var all []row
+	for rows.Next() {
+		var r row
+		if r.p, err = scanPackage(rows, &r.id); err != nil {
+			_ = rows.Close()
+			return nil, nil, err
+		}
+		all = append(all, r)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	var total int64
+	var kept []row
+	for _, r := range all {
+		if keep != nil && keep(r.p) {
+			kept = append(kept, r)
+			total += r.p.Bytes
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM dep_packages WHERE id = ?`, r.id); err != nil {
+			return nil, nil, err
+		}
+		removed = append(removed, r.p)
+	}
+	for _, r := range kept {
+		if total <= maxBytes {
+			break
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM dep_packages WHERE id = ?`, r.id); err != nil {
+			return nil, nil, err
+		}
+		total -= r.p.Bytes
+		evicted = append(evicted, r.p)
+	}
+	return removed, evicted, tx.Commit()
+}
+
 // Status summarises deps.db.
 type Status struct {
 	Packages int
