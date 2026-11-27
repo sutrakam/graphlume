@@ -251,3 +251,25 @@ func TestGeneratedHeaderReaderReadsTextOnly(t *testing.T) {
 		}
 	}
 }
+
+// TestWorkspaceManifestsAreReadNeverRun enforces the --workspace promise:
+// go.work, pnpm-workspace.yaml, pom.xml and BUILD files are read as text,
+// never handed to go, pnpm, mvn or bazel, and never fetched. The package
+// that reads them must not reach a process, the network or another layer.
+func TestWorkspaceManifestsAreReadNeverRun(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "github.com/satyendrakumarsingh/graphlume/internal/acquire/monorepo").Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		switch {
+		case dep == "os/exec" || dep == "syscall/exec":
+			t.Errorf("workspace rule: internal/acquire/monorepo depends on %q — a manifest is read, never run", dep)
+		case dep == "net" || strings.HasPrefix(dep, "net/"):
+			t.Errorf("workspace rule: internal/acquire/monorepo depends on %q — nothing a manifest names is fetched", dep)
+		case strings.HasPrefix(dep, "github.com/satyendrakumarsingh/graphlume/") &&
+			dep != "github.com/satyendrakumarsingh/graphlume/internal/acquire/monorepo":
+			t.Errorf("workspace rule: internal/acquire/monorepo depends on %q — it reads manifests and nothing else", dep)
+		}
+	}
+}
