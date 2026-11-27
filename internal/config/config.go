@@ -238,6 +238,10 @@ type RepoConfig struct {
 	// before reading it and refuses a file that lands outside the root. A
 	// trusted source (serve --estate, or estate: in user config) wins over it.
 	Estate string `yaml:"estate"`
+
+	// Deps can lower the deps.db size cap, never raise it. SAFE IN
+	// UNTRUSTED CONFIG because it only tightens; see applyRepoDeps.
+	Deps DepsRepoConfig `yaml:"deps"`
 }
 
 // LanguageOverride routes the files a glob matches to one language.
@@ -356,6 +360,9 @@ type UserConfig struct {
 	// Semantic is the consent to download and use the semantic search
 	// model. USER CONFIG ONLY; see SemanticConsent.
 	Semantic SemanticConsent `yaml:"semantic,omitempty"`
+
+	// Deps sizes the dependency signature index, .graphlume/deps.db.
+	Deps DepsUserConfig `yaml:"deps,omitempty"`
 }
 
 // PromptGroundingMode selects when automatic prompt grounding applies.
@@ -561,6 +568,10 @@ type Config struct {
 	// repository config can change it.
 	Semantic SemanticConsent
 
+	// DepsMaxMB is deps.max_mb: the deps.db cap in MiB. The user config
+	// sets it; .graphlume.yml can only lower it.
+	DepsMaxMB int
+
 	// Warnings are settings that were read and deliberately ignored, one
 	// line each, for the CLI to print. Never an error: ignoring them is the
 	// safe behaviour.
@@ -622,7 +633,8 @@ func Defaults() Config {
 			IncludeDiff: true,
 		},
 		// Semantic search is off until the user consents to its model.
-		Semantic: SemanticConsent{MaxSymbols: DefaultSemanticMaxSymbols},
+		Semantic:  SemanticConsent{MaxSymbols: DefaultSemanticMaxSymbols},
+		DepsMaxMB: DefaultDepsMaxMB,
 	}
 }
 
@@ -928,6 +940,10 @@ func applyUser(cfg *Config, uc UserConfig) {
 		cfg.PromptGrounding.IncludeDiff = *uc.PromptGrounding.IncludeDiff
 	}
 	cfg.Semantic = uc.Semantic.withDefaultCap()
+	if uc.Deps.MaxMB != 0 {
+		// Taken as written, so Validate can name a value that is no cap.
+		cfg.DepsMaxMB = uc.Deps.MaxMB
+	}
 }
 
 // applyRepo merges untrusted repository settings.
@@ -990,6 +1006,7 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	if rc.Semantic.Kind != 0 {
 		cfg.Warnings = append(cfg.Warnings, semanticRepoWarning(RepoConfigName))
 	}
+	applyRepoDeps(cfg, rc.Deps)
 	// Nothing here touches redaction either, and now it cannot: the repo struct
 	// has no security block, so `security: {redact_secrets: false}` is rejected
 	// by the decoder rather than accepted and ignored.
@@ -1054,6 +1071,9 @@ func (c Config) Validate() error {
 	}
 	if c.MaxFiles < 1 {
 		return fmt.Errorf("context.max_files %d: must be >= 1", c.MaxFiles)
+	}
+	if c.DepsMaxMB < 1 {
+		return fmt.Errorf("deps.max_mb %d: must be >= 1 (the deps.db size cap in MiB)", c.DepsMaxMB)
 	}
 	if c.PromptGrounding.Mode != "" && !c.PromptGrounding.Mode.Valid() {
 		return fmt.Errorf("prompt_grounding.mode %q: want off, auto or always", c.PromptGrounding.Mode)
