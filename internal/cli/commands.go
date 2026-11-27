@@ -223,6 +223,8 @@ All figures are read from the registry. Nothing is estimated.`,
 				st.LastIndexed = time.Unix(finished, 0).Format(time.RFC3339)
 			}
 			st.LastAutoIndex = autorun.Read(filepath.Dir(g.DBPath()))
+			sem := g.semanticStatusFor(ctx, false)
+			st.Semantic = &sem
 			st.ChangedSinceIndex = changedSinceIndex(ctx, g, db, runID)
 			hooks := AllHooksStatus(cfg.RepoRoot)
 			st.KeptCurrentByHooks = hooks.PostCommit.Installed && hooks.PostMerge.Installed && hooks.PostCheckout.Installed
@@ -312,6 +314,9 @@ type statusReport struct {
 	SuggestedIndexers []indexer.Suggestion `json:"suggested_indexers,omitempty"`
 	MCPProfile        string               `json:"mcp_profile"`
 	Capabilities      []string             `json:"capabilities"`
+	// Semantic is the opt-in by-meaning search: whether it is on and how
+	// current its vectors are. `graphlume semantic status` has the detail.
+	Semantic *semanticStatus `json:"semantic,omitempty"`
 	// ScopeBreakdown categorizes files, symbols, and resolution scope by architectural role (code, UI, DB, config, docs).
 	ScopeBreakdown []ScopeTypeAnalysis `json:"scope_breakdown,omitempty"`
 }
@@ -467,6 +472,9 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 		}
 		if line := enrichSummary(enrich.Load(filepath.Dir(g.DBPath()))); line != "" {
 			_, _ = fmt.Fprintf(w, "Compiler enrichment:\t%s (graphlume enrich status)\n", line)
+		}
+		if st.Semantic != nil {
+			_, _ = fmt.Fprintf(w, "Semantic search:\t%s\n", st.Semantic.line())
 		}
 		if a := st.LastAutoIndex; a != nil {
 			took := (time.Duration(a.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)

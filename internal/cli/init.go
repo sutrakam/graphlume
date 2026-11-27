@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -27,6 +29,8 @@ func newInitCmd(g *Global) *cobra.Command {
 		withAgents   bool
 		withRules    bool
 		withIndexers bool
+		withSemantic bool
+		noSemantic   bool
 		assumeYes    bool
 		allowBuild   bool
 		localOnly    bool
@@ -55,8 +59,19 @@ func newInitCmd(g *Global) *cobra.Command {
    accepts only the [Y/n] offers; a repository build also needs --allow-repo-build; a toolchain
    is never installed without a yes typed at a terminal. A failure is reported and indexing
    always goes on.
-5. Performs initial indexing and reference resolution (when --index or --all is passed).`,
+5. Offers semantic (by-meaning) search, which is off until you say yes (when --semantic or --all is
+   passed). At a terminal --all names the model, its size, where it comes from and its SHA-256, and
+   asks [Y/n]. Without a terminal --all downloads it only with --yes (it is small, pinned and
+   verified, like the indexers); otherwise it skips with one line and makes no request. --semantic
+   downloads without a question: the flag is the consent. --no-semantic skips it. A model that
+   fails its checksum is never kept: --semantic exits non-zero, --all warns and carries on. On an
+   existing repository, --semantic is the same as 'graphlume semantic enable'.
+6. Performs initial indexing and reference resolution (when --index or --all is passed).`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if withSemantic && noSemantic {
+				return fmt.Errorf("%w: --semantic and --no-semantic contradict each other", errInvalidArgument)
+			}
+			wizard := withAll
 			if withAll {
 				withIndex = true
 				withAgents = true
@@ -89,7 +104,7 @@ func newInitCmd(g *Global) *cobra.Command {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The index at %s was damaged. It was moved to %s, and a new one is built now.\n", primary, moved)
 				} else {
 					existed = true
-					if !withIndex && !withAgents && !withRules && !withIndexers {
+					if !withIndex && !withAgents && !withRules && !withIndexers && !withSemantic {
 						_, _ = fmt.Fprintf(cmd.OutOrStdout(), "GraphLume is already set up for %q (index at %s).\n"+
 							"  Update the index:   graphlume index\n  Connect agents:     graphlume init --all\n  Start over:         graphlume init --force\n",
 							cfg.ProjectName, primary)
@@ -151,13 +166,22 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), map[string]any{
+				doc := map[string]any{
 					"project":            cfg.ProjectName,
 					"index_path":         primary,
 					"schema_version":     version,
 					"migrations_applied": applied,
 					"accuracy_mode":      cfg.Accuracy,
-				})
+				}
+				if withSemantic {
+					// An explicit flag is never silently ignored, JSON or not.
+					res, err := g.enableSemantic(ctx, fetch.Ask{Explicit: true}, "", true, io.Discard)
+					if err != nil {
+						return enableFailure(res, err)
+					}
+					doc["semantic"] = res.report()
+				}
+				return emitJSON(cmd.OutOrStdout(), doc)
 			}
 
 			out := cmd.OutOrStdout()
@@ -222,9 +246,25 @@ func newInitCmd(g *Global) *cobra.Command {
 			// is offered at a terminal before a plain --index too. Without a
 			// terminal it prints the plan and installs only what --yes covers.
 			setupRan := false
+			// One reader for every question init asks, so an answer typed
+			// ahead is not lost to the first reader's buffer.
+			in := bufio.NewReader(cmd.InOrStdin())
 			if withIndexers || (withIndex && setupInteractive()) {
-				runGuidedSetup(ctx, g, cmd.InOrStdin(), out, assumeYes, allowBuild)
+				runGuidedSetup(ctx, g, in, out, assumeYes, allowBuild)
 				setupRan = true
+				if ctx.Err() != nil {
+					return errInterrupted
+				}
+			}
+
+			// Semantic search comes before indexing, so that when it is on the
+			// index pass embeds the symbols it writes. A failure never stops
+			// the rest of the onboarding; --semantic reports it at the end.
+			var semanticErr error
+			if !noSemantic && (withSemantic || wizard) {
+				semanticErr = runInitSemantic(ctx, g, in, out, ui, initSemantic{
+					explicit: withSemantic, assumeYes: assumeYes, embedNow: !withIndex,
+				})
 				if ctx.Err() != nil {
 					return errInterrupted
 				}
@@ -270,7 +310,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				ui.Header("GraphLume is ready!")
 				ui.NextSteps(cfg.ProjectName)
 			}
-			return nil
+			return semanticErr
 		},
 	}
 
@@ -280,12 +320,72 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&withAgents, "agents", false, "auto-register MCP server with detected coding agents")
 	cmd.Flags().BoolVar(&withRules, "rules", false, "inject agent guidance into AGENTS.md / .cursorrules")
 	cmd.Flags().BoolVar(&withIndexers, "indexers", false, "walk through the compiler indexers detected languages need, before indexing (implied by --all); says what each download is and asks first")
-	cmd.Flags().BoolVar(&assumeYes, "yes", false, "without a terminal, accept the default-yes offers: only the small pinned, checksum-verified indexers; never a toolchain or a repository build")
+	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search: download the small pinned model, verify it and embed the index, without asking (the flag is the consent; on an existing repository this is `graphlume semantic enable`)")
+	cmd.Flags().BoolVar(&noSemantic, "no-semantic", false, "with --all, do everything except the semantic search model")
+	cmd.Flags().BoolVar(&assumeYes, "yes", false, "without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with --all, the semantic search model; never a toolchain or a repository build")
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let setup generate compile_commands.json by running the repository's own build, and let resolve run indexers that execute code the repository chooses")
 	cmd.Flags().BoolVar(&localOnly, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")
 	cmd.Flags().StringVar(&profileFlag, "profile", "compact", "MCP profile to configure for agents (compact, minimal, standard, full)")
 	return cmd
+}
+
+// initSemantic says how init's semantic step may obtain consent.
+type initSemantic struct {
+	// explicit is --semantic: the flag is the consent, and a failure is an
+	// error. Without it (the --all wizard) a failure is a warning.
+	explicit  bool
+	assumeYes bool
+	// embedNow embeds the index that already exists; false when init
+	// indexes next and that pass embeds.
+	embedNow bool
+}
+
+// runInitSemantic is init's semantic step. It returns an error only for an
+// explicit --semantic; the --all wizard warns and carries on.
+func runInitSemantic(ctx context.Context, g *Global, in *bufio.Reader, out io.Writer, ui *UI, o initSemantic) error {
+	ask := fetch.Ask{Explicit: o.explicit, AssumeYes: o.assumeYes}
+	if !o.explicit {
+		ask.Interactive = setupInteractive()
+		ask.Prompt = newSemanticPrompter(in, out).prompt
+	}
+	_, _ = fmt.Fprintln(out)
+	// A no given at this question before is not asked again, as a declined
+	// indexer is not offered again; `semantic enable` and --semantic still
+	// turn it on.
+	uc, ucErr := config.UserConfigPath()
+	if !o.explicit && ucErr == nil {
+		if pin, ok := lookupSemanticPin(semanticDefaultName); ok {
+			if c, err := config.ReadSemanticConsent(uc); err == nil && !c.Covers(pin.ModelID, pin.SHA256) && c.Declined(pin.SHA256) {
+				_, _ = fmt.Fprintf(out, "Semantic search: skipped; you declined it before (`graphlume semantic enable` turns it on).\n")
+				return nil
+			}
+		}
+	}
+	res, err := g.enableSemantic(ctx, ask, "", o.embedNow, out)
+	if err != nil {
+		if ctx.Err() != nil {
+			return err // the caller reports the interruption
+		}
+		if o.explicit {
+			return enableFailure(res, err)
+		}
+		msg := enableFailure(res, err).Error()
+		ui.Warn("%s", strings.ToUpper(msg[:1])+msg[1:])
+		_, _ = fmt.Fprintf(out, "Everything else is set up. Run `graphlume semantic enable` to try again.\n")
+		return nil
+	}
+	if !res.Outcome.Enabled {
+		if res.Outcome.Declined && ucErr == nil {
+			if err := config.RememberSemanticDeclined(uc, res.Pin.SHA256); err != nil {
+				ui.Warn("Could not remember that you declined semantic search (%v); the next init asks again.", err)
+			}
+		}
+		_, _ = fmt.Fprintf(out, "%s\n", res.Outcome.Skipped)
+		return nil
+	}
+	res.print(ui)
+	return nil
 }
 
 func printInitQualitySummary(ctx context.Context, g *Global, out io.Writer) {

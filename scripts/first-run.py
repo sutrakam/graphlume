@@ -4,11 +4,18 @@ docs/operations/release-checklist.md that a script can check.
 
 Usage: python3 scripts/first-run.py [graphlume-binary] [--only A1,B2,...]
 
+The S journeys (opt-in semantic search) need no internet: they download the
+model from a local http.server through GRAPHLUME_MODEL_MIRROR, so they need the
+pinned asset file blink-code-16m-int8.glsm in a directory named by
+SEMANTIC_ASSETS (build it with go run ./scripts/release/semanticmodel). Without
+it they are skipped.
+
 Every case runs with HOME pointed at a throwaway directory, so nothing here
 touches your own agent configs. Interactive cases run in a real
 pseudo-terminal. Needs git; some cases need network access.
 Exit status: 0 when every case passes, 1 otherwise.
 """
+import http.server
 import json
 import os
 import pty
@@ -19,6 +26,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -191,6 +199,73 @@ class Env:
     def claude(self):
         with open(os.path.join(self.home, ".claude.json")) as f:
             return json.load(f).get("mcpServers", {})
+
+
+SEMANTIC_ASSET = "blink-code-16m-int8.glsm"
+
+
+class Mirror:
+    """A local http.server standing in for the model release: it serves the
+    files in one directory and counts every request it receives."""
+
+    def __init__(self, directory):
+        self.hits = []
+        outer = self
+
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a, **k):
+                super().__init__(*a, directory=directory, **k)
+
+            def log_request(self, code="-", size="-"):
+                outer.hits.append(self.path)
+
+            def log_message(self, *a):
+                pass
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = "http://127.0.0.1:%d" % self.srv.server_address[1]
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+def mirror_dir(work, name, asset, corrupt=False):
+    """A directory holding only the pinned asset: linked, or with one flipped
+    byte (same size, wrong SHA-256) when corrupt."""
+    d = os.path.join(work, "mirror-" + name)
+    os.makedirs(d)
+    dst = os.path.join(d, SEMANTIC_ASSET)
+    if corrupt:
+        with open(asset, "rb") as f:
+            data = bytearray(f.read())
+        data[len(data) // 2] ^= 0xFF
+        with open(dst, "wb") as f:
+            f.write(data)
+    else:
+        os.symlink(asset, dst)
+    return d
+
+
+def semantic_env(e, mirror, **extra):
+    env = dict(e.env, GRAPHLUME_MODEL_MIRROR=mirror.url)
+    # No node or npm on the path, so `--yes` has no compiler indexer to
+    # download: these journeys must work with nothing but the mirror.
+    env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+    env.pop("GRAPHLUME_OFFLINE", None)
+    env.update(extra)
+    return env
+
+
+def model_cache(e):
+    """The model cache's files, leaving out the empty per-asset lock file a
+    download takes (.<asset>.lock): it holds nothing, and stays so that every
+    process locks the same file; `semantic disable --purge-model` removes it."""
+    d = os.path.join(e.home, ".graphlume", "models")
+    if not os.path.isdir(d):
+        return []
+    return sorted(n for n in os.listdir(d) if not (n.startswith(".") and n.endswith(".lock")))
 
 
 def git_init(d):
@@ -566,6 +641,111 @@ def main():
         p.wait()
         r = run_plain(gl, d, ["index"], e.env, timeout=600)
         record("R5", r.code == 0, f"index after a killed run: exit {r.code}: {r.lines[-1][1][:100] if r.lines else ''}")
+
+    # ---------------------------------------------------------------- S
+    print("S. Semantic search (opt-in), from a local mirror")
+    assets = os.environ.get("SEMANTIC_ASSETS", "")
+    asset = os.path.join(assets, SEMANTIC_ASSET) if assets else ""
+    wanted_s = [c for c in ("S1", "S2", "S3", "S4", "S5", "S6", "S7") if want(c)]
+    if wanted_s and not os.path.isfile(asset):
+        print("  skip  S1-S7  set SEMANTIC_ASSETS to a directory holding %s" % SEMANTIC_ASSET)
+    elif wanted_s:
+        asset = os.path.realpath(asset)
+        good = mirror_dir(work, "good", asset)
+        bad = mirror_dir(work, "bad", asset, corrupt=True)
+
+        if want("S1"):
+            # No terminal and no --yes: nothing is fetched, one line says how.
+            m = Mirror(good)
+            e = Env(work, "s1")
+            d = sample(work, "s1")
+            r = run_plain(gl, d, ["init", "--all"], semantic_env(e, m))
+            common_checks("S1", r)
+            st = run_plain(gl, d, ["semantic", "status"], semantic_env(e, m))
+            lines = [t for _, t in r.lines if "graphlume semantic enable" in t]
+            record("S1", r.code == 0 and not m.hits and len(lines) == 1 and "off" in st.text and not model_cache(e),
+                   f"exit {r.code}; {len(m.hits)} request(s); {len(lines)} hint line(s); status {st.text.splitlines()[:1]}")
+            m.close()
+        if want("S2"):
+            # Opt in on an index that already exists: no re-index, the run is
+            # unchanged, and a by-meaning search answers.
+            m = Mirror(good)
+            e = Env(work, "s2")
+            env = semantic_env(e, m)
+            d = sample(work, "s2")
+            run_plain(gl, d, ["init", "--index"], env)
+            before = json.loads(run_plain(gl, d, ["--json", "status"], env).text).get("index_run")
+            r = run_plain(gl, d, ["semantic", "enable"], env)
+            common_checks("S2", r)
+            after = json.loads(run_plain(gl, d, ["--json", "status"], env).text)
+            sj = json.loads(run_plain(gl, d, ["--json", "semantic", "status"], env).text)
+            q = run_plain(gl, d, ["tool", "call", "search", "query=charge a customer card", "mode=semantic"], env)
+            record("S2", r.code == 0 and len(m.hits) == 1 and after.get("index_run") == before
+                   and sj.get("vectors_current") and sj.get("embedded_symbols", 0) > 0
+                   and "semantic_seed" in q.text and model_cache(e) == [SEMANTIC_ASSET, SEMANTIC_ASSET + ".LICENSE"],
+                   f"exit {r.code}; {len(m.hits)} request(s); run {before}->{after.get('index_run')}; "
+                   f"{sj.get('embedded_symbols')} of {sj.get('eligible_symbols')} symbols; search tagged: {'semantic_seed' in q.text}")
+            if want("S3"):
+                # Again is a no-op; disable drops the vectors and the consent; purge removes the file.
+                again = run_plain(gl, d, ["semantic", "enable"], env)
+                dis = run_plain(gl, d, ["semantic", "disable", "--purge-model"], env)
+                off = json.loads(run_plain(gl, d, ["--json", "semantic", "status"], env).text)
+                record("S3", again.code == 0 and len(m.hits) == 1 and dis.code == 0 and not off.get("enabled")
+                       and off.get("embedded_symbols") == 0 and not model_cache(e),
+                       f"enable again exit {again.code}, {len(m.hits)} request(s) in all; disable exit {dis.code}; "
+                       f"cache after purge {model_cache(e)}")
+            m.close()
+        if want("S4"):
+            # --all --yes without a terminal downloads, verifies and embeds.
+            m = Mirror(good)
+            e = Env(work, "s4")
+            d = sample(work, "s4")
+            r = run_plain(gl, d, ["init", "--all", "--yes"], semantic_env(e, m))
+            common_checks("S4", r)
+            sj = json.loads(run_plain(gl, d, ["--json", "semantic", "status"], semantic_env(e, m)).text)
+            record("S4", r.code == 0 and len(m.hits) == 1 and sj.get("enabled") and sj.get("vectors_current"),
+                   f"exit {r.code}; {len(m.hits)} request(s); {sj.get('embedded_symbols')} of {sj.get('eligible_symbols')} symbols")
+            m.close()
+        if want("S5"):
+            # At a terminal the question names model, size, source and SHA-256, and yes enables.
+            m = Mirror(good)
+            e = Env(work, "s5")
+            d = sample(work, "s5")
+            r = run_tty(gl, d, ["init", "--all"], semantic_env(e, m), answer="y")
+            # No common_checks here: a terminal redraws the index and resolve
+            # progress bars in one phase whatever the model step does, and
+            # that is not what this journey is about.
+            asked = [q for q in r.questions() if "semantic search" in q.lower()]
+            named = all(t in r.text for t in ("blink-code-16m-int8", " MB", m.url, "SHA-256"))
+            record("S5", r.code == 0 and len(asked) == 1 and named and len(m.hits) == 1 and SEMANTIC_ASSET in model_cache(e),
+                   f"exit {r.code}; {len(asked)} semantic question(s); names model/size/source/sha: {named}; {len(m.hits)} request(s)")
+            m.close()
+        if want("S6"):
+            # A corrupt download is refused: --semantic fails, --all carries on.
+            m = Mirror(bad)
+            e = Env(work, "s6")
+            d1, d2 = sample(work, "s6a"), sample(work, "s6b")
+            r1 = run_plain(gl, d1, ["init", "--semantic"], semantic_env(e, m))
+            r2 = run_plain(gl, d2, ["init", "--all", "--yes"], semantic_env(e, m))
+            idx = os.path.exists(os.path.join(d2, ".graphlume", "index.db"))
+            sj = json.loads(run_plain(gl, d2, ["--json", "semantic", "status"], semantic_env(e, m)).text)
+            record("S6", r1.code != 0 and r2.code == 0 and idx and not sj.get("enabled") and not model_cache(e),
+                   f"--semantic exit {r1.code}; --all --yes exit {r2.code}, indexed: {idx}; enabled: {sj.get('enabled')}; cache {model_cache(e)}")
+            m.close()
+        if want("S7"):
+            # GRAPHLUME_OFFLINE forbids the download; --model-dir installs a copy without the network.
+            m = Mirror(good)
+            e = Env(work, "s7")
+            d = sample(work, "s7")
+            env = semantic_env(e, m, GRAPHLUME_OFFLINE="1")
+            run_plain(gl, d, ["init", "--index"], env)
+            r1 = run_plain(gl, d, ["semantic", "enable"], env)
+            r2 = run_plain(gl, d, ["semantic", "enable", "--model-dir", good], env)
+            sj = json.loads(run_plain(gl, d, ["--json", "semantic", "status"], env).text)
+            record("S7", r1.code != 0 and "GRAPHLUME_OFFLINE" in r1.text and r2.code == 0 and not m.hits
+                   and sj.get("enabled") and sj.get("vectors_current"),
+                   f"offline enable exit {r1.code}; --model-dir exit {r2.code}; {len(m.hits)} request(s)")
+            m.close()
 
     # ---------------------------------------------------------------- P
     print("P. Platforms")

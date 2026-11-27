@@ -432,6 +432,37 @@ is wrapped in `<graphlume_context readonly>` with control characters removed,
 every path is checked to exist, and a prompt it cannot ground in its time budget
 is returned unchanged.
 
+## The semantic search model
+
+Semantic search is the one feature that can make GraphLume download something
+other than a compiler indexer, so it is off until the machine's owner turns it
+on, and what it fetches is pinned.
+
+| Question | Answer |
+|---|---|
+| What is downloaded? | One model file, `blink-code-16m-int8.glsm` (about 17 MB), converted by `scripts/release/semanticmodel` from the upstream weights (`minishlab/blink-code-16M`, MIT) at a pinned upstream commit. The converter is deterministic, so anyone can rebuild the file and compare its SHA-256. |
+| Who decides? | You. A terminal answer at the `init --all` question, `--yes`, `init --semantic`, or `graphlume semantic enable`. The yes is recorded in your **user** config (`semantic:`), never in the repository, and names the SHA-256 it was given for. |
+| Can a repository enable it? | No. A `semantic:` key in `.graphlume.yml` is ignored with a warning on stderr, the same structural asymmetry as the execution settings above (`TestRepoConfigCannotEnableSemantic`, `TestRepoConfigSemanticKeyWarns`). A clone can neither download the model nor switch the feature on or off. |
+| Can an agent? | No. `internal/mcp` may not import the download or fetch packages (checked by `tests/architecture`), and `TestNoMCPToolCanEnableSemantic` walks every registered tool. An agent can only use the model once you have enabled it. |
+| What is verified? | The size and SHA-256 compiled into the binary. A download that differs by one byte is refused, its temporary file removed and no consent recorded. A cached or `--model-dir` file is verified again before it is used, and a model that no longer matches is not loaded: results fall back to lexical search with one message. |
+| What does a changed pin do? | Consent names the exact SHA-256. A GraphLume release that pins a different file is not covered by your earlier yes: at a terminal you are asked again, and without one `semantic enable` stops unless you pass `--yes`. Until then search stays lexical. |
+| Which address is contacted? | The release URL compiled into the binary, over HTTPS; or, if you set it, `GRAPHLUME_MODEL_MIRROR`. Plain HTTP is accepted only for a loopback address, and a redirect must stay on HTTPS. Nothing about you or the repository is sent: it is a plain `GET` of a file name. |
+| Can I forbid it? | `GRAPHLUME_OFFLINE=1` makes every download fail clearly (the model cache and `--model-dir` still work), including indexer provisioning. |
+| Air-gapped machines | Copy the file to a directory and run `graphlume semantic enable --model-dir DIR`: it is verified against the same SHA-256 and installed into `~/.graphlume/models` without the network. |
+| Where does the model run? | In-process, in pure Go (no CGO, no ONNX runtime, no subprocess). Queries and symbol text are embedded on this machine and never leave it. |
+| What is stored? | Per embedded symbol, in `.graphlume/index.db`: a vector (256 int8 values and 32 bytes of sign bits), the scale and a hash of the embedded text. The text of a symbol is its split name, container, signature and first doc line, which the index already holds. `graphlume semantic disable` deletes the vectors. |
+
+A semantic hit is a discovery mode, never evidence: it can pick where a search
+starts, and nothing it finds is reported as `exact` or given a confidence it did
+not earn from the graph.
+
+What is not protected: the vectors are a lossy encoding of symbol names and doc
+lines and sit in the same unencrypted index file as the names themselves, so
+they widen nothing an index reader could not already see. The model's upstream
+weights are trusted to the extent the pinned commit is; the checksum proves the
+file is the one GraphLume's maintainers converted, not that the upstream model
+is free of bias.
+
 ## What is NOT protected
 
 Stated plainly. A security document that only lists wins is a marketing document.

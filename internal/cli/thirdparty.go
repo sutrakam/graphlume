@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/licenses"
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
 
 	"github.com/spf13/cobra"
 )
@@ -100,6 +101,26 @@ func renderThirdParty(mods []moduleInfo) string {
 			lic = "unknown"
 		}
 		fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", m.Path, m.Version, direct, lic)
+	}
+	b.WriteString(modelWeightsSection())
+	return b.String()
+}
+
+// modelWeightsSection names the model weights GraphLume downloads when the
+// user opts in to semantic search. They are not compiled into the binary and
+// are not Go modules, so they have no row above; but they are third-party
+// material under their own licence, generated here from the same pins the
+// binary verifies against. Bullets, not table rows: --check compares module
+// rows only.
+func modelWeightsSection() string {
+	var b strings.Builder
+	b.WriteString("\n## Model weights downloaded on request\n\n")
+	b.WriteString("Not compiled into the binary. `graphlume semantic enable` downloads this\n")
+	b.WriteString("converted model after the user opts in, and verifies it against the SHA-256\n")
+	b.WriteString("below. The licence text is kept beside the file (`<asset>.LICENSE`).\n\n")
+	for _, p := range semantic.Pins() {
+		fmt.Fprintf(&b, "- `%s`: converted by GraphLume from [%s](https://huggingface.co/%s) at commit `%s` (%s license). Asset `%s`, %d bytes, SHA-256 `%s`.\n",
+			p.ModelID, p.UpstreamRepo, p.UpstreamRepo, p.UpstreamCommit, p.License, p.AssetName, p.Size, p.SHA256)
 	}
 	return b.String()
 }

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/search"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -94,6 +95,10 @@ type Weights struct {
 	// get right — so its bytes are the least likely in the pack to repay their
 	// cost. Half, not less, because the words could equally be in the code.
 	WorthTextOnly float64
+
+	// Semantic weighs semantic similarity (0..1, from the hit's rank). It
+	// only ever ranks a candidate some other signal corroborates; see admit.
+	Semantic float64
 }
 
 // Thresholds are the cut-offs that decide what is even considered.
@@ -137,7 +142,23 @@ type Thresholds struct {
 	// seeds that were carrying real evidence. 6 sits inside the plateau rather
 	// than on its edge, which is the reason to prefer it over 3. Raising it
 	// toward 12 is known to be wrong.
-	LexicalSeeds  int
+	LexicalSeeds int
+
+	// SemanticSeeds is how many corroborated semantic hits may root the
+	// graph walk, on top of MaxSeeds. A semantic hit corroborated by one task
+	// term in its own text or its file's is a seed as a two-term lexical
+	// match is: the semantic signal counts as ONE term, never two.
+	// SemanticLimit is how many hits are read per task.
+	SemanticSeeds int
+	SemanticLimit int
+
+	// SemanticSoloRank lets the best semantic hits seed with NO corroborating
+	// task term: a hit ranked at or above it counts as the two signals a seed
+	// needs. 0 (the default) keeps the two-signal rule, under which similarity
+	// alone never admits anything. It exists so the recall eval (plan §8) can
+	// measure that rule; see internal/semantic/eval.
+	SemanticSoloRank int
+
 	MaxGraphNodes int
 	MaxQueryTerms int
 	LexicalLimit  int
@@ -256,6 +277,7 @@ func DefaultTuning() Tuning {
 			MaxMemberBonus:  0.45,
 			WorthGenerated:  0.2,
 			WorthTextOnly:   0.5,
+			Semantic:        0.9,
 		},
 		Thresholds: Thresholds{
 			SeedName:          0.35,
@@ -264,6 +286,8 @@ func DefaultTuning() Tuning {
 			AbsoluteFloor:     0.30,
 			MaxSeeds:          24,
 			LexicalSeeds:      6,
+			SemanticSeeds:     4,
+			SemanticLimit:     50,
 			MaxGraphNodes:     2000,
 			MaxQueryTerms:     8,
 			LexicalLimit:      50,
@@ -289,6 +313,9 @@ const (
 	admitTest
 	admitGraph
 	admitNamed
+	// admitSemantic: semantic similarity plus one task term in the unit's own
+	// text or its file's. Last so no existing value moves.
+	admitSemantic
 )
 
 func (a admission) String() string {
@@ -303,6 +330,8 @@ func (a admission) String() string {
 		return "persistence touched by included code"
 	case admitLexical:
 		return "text match"
+	case admitSemantic:
+		return "semantic match corroborated by the text"
 	default:
 		return "not admitted"
 	}
@@ -338,6 +367,14 @@ type candidate struct {
 	depth        int
 	lexical      float64
 	lexTerms     []string
+	// semantic is the best semantic similarity of the unit's members, from
+	// their hit rank (1 for the top hit); semanticMember names that member and
+	// semanticRank its rank. semanticSeed marks a unit a semantic hit rooted
+	// the walk from.
+	semantic       float64
+	semanticMember string
+	semanticRank   int
+	semanticSeed   bool
 	// withheldShort is the per-item form of withheld; the allocation note
 	// states the rule once (see allocationNote). sigOnly marks an item whose
 	// one-line signature was shown in place of its source.
@@ -386,41 +423,16 @@ func (c *candidate) bodyWorth(w Weights) float64 {
 	if looksGenerated(c.path) {
 		worth *= w.WorthGenerated
 	}
-	if c.via == admitLexical {
+	if c.via == admitLexical || c.via == admitSemantic {
 		worth *= w.WorthTextOnly
 	}
 	return worth
 }
 
-// generatedMarkers are path fragments that mean "a tool wrote this".
-//
-// Path-only, lowercased, and deliberately conservative: a false positive costs
-// an agent the source of a file it might have wanted, so the list holds only
-// conventions that are near-universal in the ecosystems they come from. It is a
-// classification, not a coefficient — the number it selects lives in Weights.
-//
-// Discovery-time excludes (config.Defaults) already keep most of vendor/ and
-// node_modules/ out of the index entirely; the entries here are the ones that
-// survive indexing because they sit inside the source tree.
-var generatedMarkers = []string{
-	"/generated/", "/gen/", "/.gen/", "/vendor/", "/node_modules/",
-	".pb.go", "_pb2.py", "_pb.go", ".pb.cc", ".pb.h",
-	"_generated.", ".generated.", ".g.dart", ".g.cs", ".designer.cs",
-	".min.js", ".min.css",
-}
-
-// looksGenerated reports whether a path names machine-written source. The path
-// is matched with a leading slash so a directory marker matches at the root as
-// well as in the middle, and so "regenerated/" is not mistaken for "generated/".
-func looksGenerated(p string) bool {
-	lower := "/" + strings.ToLower(p)
-	for _, m := range generatedMarkers {
-		if strings.Contains(lower, m) {
-			return true
-		}
-	}
-	return false
-}
+// looksGenerated reports whether a path names machine-written source
+// (search.GeneratedPath): one list for the pack's worth and every fusion
+// site's penalty.
+func looksGenerated(p string) bool { return search.GeneratedPath(p) }
 
 // score folds every signal into one number, and is the only multiplication of a
 // signal by a weight in this package.
@@ -445,7 +457,8 @@ func (c *candidate) computeScore(w Weights) {
 
 	base := w.SymbolNameMatch*c.nameScore +
 		w.GraphProximity*c.proximity*confidenceMix +
-		w.Lexical*c.lexical
+		w.Lexical*c.lexical +
+		w.Semantic*c.semantic
 	if c.testFor != "" {
 		base += w.TestRelation
 	}
@@ -485,6 +498,13 @@ func admit(c *candidate, th Thresholds) admission {
 		return admitData
 	case len(c.lexTerms) >= th.MinLexicalTerms:
 		return admitLexical
+	case c.semantic > 0 && len(c.lexTerms)+1 >= th.MinLexicalTerms:
+		// Semantic similarity is ONE corroborating signal: with one task
+		// term it meets the bar two terms meet, and alone it never does.
+		return admitSemantic
+	case c.semanticSeed && c.semanticRank > 0 && c.semanticRank <= th.SemanticSoloRank:
+		// Only under the eval knob SemanticSoloRank (0 by default).
+		return admitSemantic
 	}
 	return admitNone
 }

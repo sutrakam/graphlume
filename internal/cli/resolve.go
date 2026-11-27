@@ -324,6 +324,10 @@ servers that evaluate project build files).`,
 				return err
 			}
 			g.Log().Debug("file rollup summed", "duration_ms", time.Since(rollupStart).Milliseconds())
+			// Resolve can fold and add symbols (event topics, mounted
+			// routes), so the vectors are brought up to date under the same
+			// lock. Off unless the user consented; never fails the resolve.
+			g.semanticRuntime().embed(ctx, reg, run.ID)
 			// Rewriting references and edges frees pages; give them back
 			// when there are enough to be worth it.
 			reclaimed := g.compactPolicy().after(ctx, reg)

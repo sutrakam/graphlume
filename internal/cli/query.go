@@ -809,7 +809,9 @@ func newContextCmd(g *Global) *cobra.Command {
 		maxFiles   int
 		maxSymbols int
 		maxLines   int
-		showAll    bool
+		// experimentalSemantic seeds this pack from semantic hits too.
+		experimentalSemantic bool
+		showAll              bool
 	)
 
 	cmd := &cobra.Command{
@@ -853,8 +855,9 @@ Example:
 
 			gr := graph.NewForRun(s.db, s.runID)
 			pack, err := devctx.NewAssembler().Assemble(ctx, s.reg, gr, s.runID, devctx.Request{
-				Task:   task,
-				Budget: budget,
+				Task:     task,
+				Budget:   budget,
+				Semantic: g.packSemantic(s.reg, experimentalSemantic),
 			})
 			if err != nil {
 				return err
@@ -870,6 +873,8 @@ Example:
 	cmd.Flags().IntVar(&maxFiles, "max-files", 0, "override the file budget")
 	cmd.Flags().IntVar(&maxSymbols, "max-symbols", 0, "override the symbol budget")
 	cmd.Flags().IntVar(&maxLines, "max-lines", 0, "override the excerpt line budget")
+	cmd.Flags().BoolVar(&experimentalSemantic, "experimental-semantic", false,
+		"also seed the pack from semantic search (experimental: it did not pass the recall gate for context packs)")
 	cmd.Flags().BoolVar(&showAll, "show-excluded", false,
 		"list everything considered and left out, with the reason")
 	return cmd
@@ -894,7 +899,11 @@ func renderPack(w io.Writer, pack devctx.Pack, showExcluded bool) {
 			if it.Line > 0 {
 				loc = fmt.Sprintf("%s:%d", it.Path, it.Line)
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", it.Kind, it.Name, loc, it.Why)
+			why := it.Why
+			if it.DiscoveryMode != "" {
+				why += " [discovery_mode=" + it.DiscoveryMode + "]"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", it.Kind, it.Name, loc, why)
 		}
 		_ = tw.Flush()
 	}

@@ -2,3 +2,7 @@
 # output, so it must stay LF on Windows checkouts (autocrlf would convert it).
 *.golden text eol=lf
 *.golden.md text eol=lf
+
+# Model assets and upstream tensors are binary; never convert them.
+*.glsm binary
+*.safetensors binary

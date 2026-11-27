@@ -367,6 +367,19 @@ func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, mar
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// The derived endpoints' vectors go with them; semantic_meta follows in
+	// this transaction, and the next embedding pass embeds the new ones.
+	meta, err := readSemanticMeta(ctx, tx)
+	if err != nil {
+		return 0, fmt.Errorf("registry: derived endpoints: %w", err)
+	}
+	var removedVectors int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT count(*) FROM symbol_embeddings e JOIN symbols s ON s.id = e.symbol_id
+		 WHERE s.index_run_id = ? AND s.kind = ? AND instr(s.fqn, ?) > 0`,
+		runID, string(model.KindEndpoint), marker).Scan(&removedVectors); err != nil {
+		return 0, fmt.Errorf("registry: derived endpoints: count vectors: %w", err)
+	}
 	res, err := tx.ExecContext(ctx, `
 		DELETE FROM symbols
 		 WHERE index_run_id = ? AND kind = ? AND instr(fqn, ?) > 0`,
@@ -375,6 +388,9 @@ func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, mar
 		return 0, fmt.Errorf("registry: derived endpoints: delete: %w", err)
 	}
 	removed, _ := res.RowsAffected()
+	if err := noteVectorChange(ctx, tx, meta, runID, removedVectors, 0); err != nil {
+		return 0, fmt.Errorf("registry: derived endpoints: %w", err)
+	}
 
 	fileIDs := map[string]int64{}
 	written := 0

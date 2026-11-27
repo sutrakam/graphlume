@@ -2,14 +2,9 @@ package indexer
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,6 +13,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
 )
 
@@ -624,7 +620,7 @@ func (p *Provisioner) dockerAvailable(ctx context.Context, pin Pin) (Installed, 
 // The order is deliberate and each step is a gate:
 //
 //  1. Already available? Use it. Nothing is downloaded and nobody is asked.
-//  2. Policy `never`? Refuse.
+//  2. Policy `never`, or GRAPHLUME_OFFLINE set? Refuse.
 //  3. Is there a digest to verify against? No digest, no install.
 //  4. Ask, unless the policy is `auto` (which is itself an explicit opt-in
 //     written into the user's own config file) or the caller passed AssumeYes.
@@ -642,6 +638,17 @@ func (p *Provisioner) Ensure(ctx context.Context, pin Pin) (Installed, error) {
 			fmt.Errorf("%w: %s is not installed", ErrProvisionNotPermitted, pin.Ref())).
 			WithField("indexer", string(pin.Indexer)).
 			WithField("language", string(pin.Language))
+	}
+
+	// GRAPHLUME_OFFLINE forbids every channel, including the ones a tool
+	// (go, npm, docker, dotnet) would fetch for us, and is checked before
+	// anyone is asked: there is no point approving a download that cannot
+	// happen.
+	if download.Offline() {
+		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
+			fmt.Errorf("%w: %s is not installed and will not be fetched; install it yourself or unset %s",
+				download.ErrOffline, pin.Ref(), download.OfflineEnv)).
+			WithField("indexer", string(pin.Indexer))
 	}
 
 	if err := pin.verifiable(); err != nil {
@@ -863,11 +870,11 @@ func (p *Provisioner) npmInstall(ctx context.Context, pin Pin) (Installed, error
 	if err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
 	}
-	sum, err := sha256File(tarball)
+	sum, err := download.SHA256File(tarball)
 	if err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
 	}
-	if !equalHex(sum, pin.TarballSHA256) {
+	if !download.EqualHex(sum, pin.TarballSHA256) {
 		// KindCorrupt rather than KindTransient: retrying fetches the same
 		// bytes, and if they really are different bytes than we pinned, the
 		// last thing to do is fetch them again until one gets through.
@@ -980,47 +987,12 @@ func soleTarball(dir string) (string, error) {
 	return found[0], nil
 }
 
-func sha256File(path string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // path is inside a temp dir this process created
-	if err != nil {
-		return "", fmt.Errorf("open artifact: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", fmt.Errorf("hash artifact: %w", err)
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// equalHex compares two hex digests case-insensitively, refusing an empty
-// expectation. It is not constant-time and does not need to be: both values are
-// public, and there is no secret to leak through timing.
-func equalHex(got, want string) bool {
-	if want == "" || got == "" {
-		return false
-	}
-	return strings.EqualFold(strings.TrimSpace(got), strings.TrimSpace(want))
-}
-
 // GraphlumeBinDir returns ~/.graphlume/bin on disk.
-func GraphlumeBinDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".graphlume", "bin")
-}
+func GraphlumeBinDir() string { return download.UserDir("bin") }
 
 // NPMPrefixDir is the npm prefix GraphLume installs its npm-distributed
 // indexers into: ~/.graphlume/npm.
-func NPMPrefixDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".graphlume", "npm")
-}
+func NPMPrefixDir() string { return download.UserDir("npm") }
 
 // npmBinDir is where npm puts executables for a prefix: <prefix>/bin on Unix,
 // the prefix itself on Windows.
@@ -1046,10 +1018,6 @@ func (p *Provisioner) standaloneInstall(ctx context.Context, pin Pin) (Installed
 
 	target := filepath.Join(binDir, pin.Binary)
 
-	if !strings.HasPrefix(pin.ReleaseURL, "https://") && !strings.HasPrefix(pin.ReleaseURL, "http://127.0.0.1") && !strings.HasPrefix(pin.ReleaseURL, "http://localhost") {
-		return Installed{}, errs.New(errs.KindInvalid, "indexer.standaloneInstall", "only secure https:// release URLs are permitted for remote downloads")
-	}
-
 	tmpFile := filepath.Join(binDir, fmt.Sprintf(".%s.%d.download", pin.Binary, os.Getpid()))
 	defer func() { _ = os.Remove(tmpFile) }()
 	if err := fetchVerified(ctx, pin.ReleaseURL, pin.ReleaseSHA256, tmpFile, 0o700, pin.Binary); err != nil {
@@ -1067,112 +1035,22 @@ func (p *Provisioner) standaloneInstall(ctx context.Context, pin Pin) (Installed
 	}, nil
 }
 
-// maxDownloadBytes bounds one verified download.
-const maxDownloadBytes = 500 << 20 // 500 MiB
-
-// fetchVerified downloads url to dest and compares its SHA-256 with want. The
-// file is left at dest only when the digest matches.
-//
-// Bounded per phase, not overall: a whole-request Timeout would cut off a
-// large file on a slow link however healthy the transfer. Connecting, the TLS
-// handshake and the response headers each get a deadline; the body is bounded
-// by ctx (the provisioning timeout) and by the size cap. Redirects must stay
-// on https, so a mirror cannot downgrade the fetch.
+// fetchVerified downloads url to dest through the shared download path
+// (resume, size cap, https only, GRAPHLUME_OFFLINE) and keeps it only when
+// its SHA-256 is want. A mismatch is also this package's ErrChecksumMismatch,
+// which the CLI reports differently from an ordinary failure.
 func fetchVerified(ctx context.Context, url, want, dest string, mode os.FileMode, what string) error {
-	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://127.0.0.1") && !strings.HasPrefix(url, "http://localhost") {
-		return errs.New(errs.KindInvalid, "indexer.fetchVerified", "only secure https:// release URLs are permitted for remote downloads")
+	err := download.Verified(ctx, download.Request{URL: url, SHA256: want, Dest: dest, Mode: mode, What: what})
+	if errors.Is(err, download.ErrChecksumMismatch) {
+		return errs.Wrap(errs.KindCorrupt, "indexer.fetchVerified", fmt.Errorf("%w: %w", ErrChecksumMismatch, err))
 	}
-	client := &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
-			TLSHandshakeTimeout:   30 * time.Second,
-			ResponseHeaderTimeout: 60 * time.Second,
-		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("too many redirects")
-			}
-			if req.URL.Scheme != "https" && req.URL.Hostname() != "127.0.0.1" && req.URL.Hostname() != "localhost" {
-				return fmt.Errorf("redirect to non-https URL %s refused", req.URL.Redacted())
-			}
-			return nil
-		},
-	}
-
-	// A large release (scip-java's is 85 MB) over an ordinary connection is
-	// reset part way often enough to matter. Each retry asks only for what is
-	// missing (HTTP Range); a server that ignores the range sends the whole
-	// file again, which starts the file over. The digest is taken over the
-	// finished file, so a resumed download is checked exactly like one that
-	// never stopped.
-	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode) //nolint:gosec // G304: a temporary name under a directory GraphLume owns
-	if err != nil {
-		return errs.Wrap(errs.KindInternal, "indexer.fetchVerified", err)
-	}
-	var have int64
-	var lastErr error
-	for attempt := 0; attempt < downloadAttempts; attempt++ {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				_ = f.Close()
-				_ = os.Remove(dest)
-				return errs.Wrap(errs.KindTransient, "indexer.fetchVerified", ctx.Err())
-			case <-time.After(time.Duration(attempt) * time.Second):
-			}
-		}
-		next, done, err := fetchPart(ctx, client, url, f, have)
-		have = next
-		if err == nil && done {
-			lastErr = nil
-			break
-		}
-		lastErr = err
-		var perm *permanentDownloadError
-		if errors.As(err, &perm) {
-			break
-		}
-	}
-	closeErr := f.Close()
-	if lastErr != nil {
-		_ = os.Remove(dest)
-		return errs.Wrap(errs.KindTransient, "indexer.fetchVerified", lastErr)
-	}
-	if closeErr != nil {
-		_ = os.Remove(dest)
-		return errs.Wrap(errs.KindInternal, "indexer.fetchVerified", closeErr)
-	}
-	hasher := sha256.New()
-	got, err := os.Open(dest) //nolint:gosec // G304: the file just written, under a directory GraphLume owns
-	if err != nil {
-		return errs.Wrap(errs.KindInternal, "indexer.fetchVerified", err)
-	}
-	_, hashErr := io.Copy(hasher, got)
-	_ = got.Close()
-	if hashErr != nil {
-		_ = os.Remove(dest)
-		return errs.Wrap(errs.KindInternal, "indexer.fetchVerified", hashErr)
-	}
-	observed := hex.EncodeToString(hasher.Sum(nil))
-	if !equalHex(observed, want) {
-		_ = os.Remove(dest)
-		return errs.Wrap(errs.KindCorrupt, "indexer.fetchVerified",
-			fmt.Errorf("%w: downloaded %s got %s, want %s", ErrChecksumMismatch, what, observed, want))
-	}
-	return nil
+	return err
 }
 
 // DotnetToolDir is the directory GraphLume installs .NET tools into:
 // ~/.graphlume/dotnet. `dotnet tool install --tool-path` puts the tool's
 // executable directly in it.
-func DotnetToolDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".graphlume", "dotnet")
-}
+func DotnetToolDir() string { return download.UserDir("dotnet") }
 
 // nugetInstall fetches the pinned package, verifies it, and installs it with
 // `dotnet tool install`.
@@ -1296,50 +1174,4 @@ func pullTimeout(run time.Duration) time.Duration {
 		return run
 	}
 	return imagePullTimeout
-}
-
-// downloadAttempts bounds the retries of one verified download.
-const downloadAttempts = 4
-
-// permanentDownloadError is a failure no retry fixes (a 404, a refused URL).
-type permanentDownloadError struct{ msg string }
-
-func (e *permanentDownloadError) Error() string { return e.msg }
-
-// fetchPart downloads url from byte offset have onwards into f. It returns
-// how many bytes f now holds, whether the file is complete, and an error. A
-// server that answers a range request with the whole file (200) restarts it.
-func fetchPart(ctx context.Context, client *http.Client, url string, f *os.File, have int64) (int64, bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return have, false, &permanentDownloadError{err.Error()}
-	}
-	if have > 0 {
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return have, false, err
-	}
-	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusPartialContent && have > 0:
-		// Appending at have.
-	case resp.StatusCode == http.StatusOK:
-		if have > 0 {
-			if err := f.Truncate(0); err != nil {
-				return 0, false, err
-			}
-			if _, err := f.Seek(0, io.SeekStart); err != nil {
-				return 0, false, err
-			}
-		}
-		have = 0
-	case resp.StatusCode >= 400 && resp.StatusCode < 500:
-		return have, false, &permanentDownloadError{fmt.Sprintf("download %s: HTTP %d", url, resp.StatusCode)}
-	default:
-		return have, false, fmt.Errorf("download %s: HTTP %d", url, resp.StatusCode)
-	}
-	n, err := io.Copy(f, io.LimitReader(resp.Body, maxDownloadBytes-have))
-	return have + n, err == nil, err
 }

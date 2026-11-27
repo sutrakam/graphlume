@@ -17,6 +17,7 @@ type replaceOpts struct {
 	content        string
 	hasContent     bool
 	allowCommitted bool
+	vectors        VectorWriter
 }
 
 // WithContent supplies the file's text so its full-text rows are rebuilt.
@@ -121,6 +122,15 @@ func (r *Registry) ReplaceFile(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// The first statement writes, so the transaction holds SQLite's write
+	// lock before it reads anything it relies on. A transaction that reads
+	// first and writes second fails at once with SQLITE_BUSY_SNAPSHOT when
+	// another connection commits in between, and busy_timeout cannot help;
+	// one that writes first waits for the other writer instead.
+	if _, err := tx.ExecContext(ctx, `UPDATE index_runs SET mutation_seq = mutation_seq + 1 WHERE id = ?`, runID); err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: bump mutation_seq: %w", file.Path, err)
+	}
+
 	var committed int
 	err = tx.QueryRowContext(ctx, `SELECT committed FROM index_runs WHERE id = ?`, runID).Scan(&committed)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -142,7 +152,12 @@ func (r *Registry) ReplaceFile(
 			"(pass registry.AllowCommittedRun() for incremental updates)", file.Path, runID)
 	}
 
-	if err := deleteFileRows(ctx, tx, runID, file.Path); err != nil {
+	meta, err := readSemanticMeta(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
+	}
+	removedVectors, err := deleteFileRows(ctx, tx, runID, file.Path)
+	if err != nil {
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}
 
@@ -221,8 +236,14 @@ func (r *Registry) ReplaceFile(
 		}
 	}
 
-	if _, err := tx.ExecContext(ctx, `UPDATE index_runs SET mutation_seq = mutation_seq + 1 WHERE id = ?`, runID); err != nil {
-		return fmt.Errorf("registry: ReplaceFile %q: bump mutation_seq: %w", file.Path, err)
+	// The new symbols' vectors, in this transaction, so no reader sees the
+	// file's symbols without them; and the meta follows what changed.
+	addedVectors, err := writeFileVectors(ctx, tx, meta, runID, file.Path, symbols, o.vectors)
+	if err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
+	}
+	if err := noteVectorChange(ctx, tx, meta, runID, removedVectors, addedVectors); err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -233,22 +254,28 @@ func (r *Registry) ReplaceFile(
 
 // deleteFileRows removes one file's previous contribution to a run: its FTS
 // rows, the edges it produced with endpoints elsewhere, and the file row itself
-// (whose cascade takes the symbols, and through them every incident edge).
-func deleteFileRows(ctx context.Context, tx *sql.Tx, runID int64, path string) error {
+// (whose cascade takes the symbols, and through them every incident edge and
+// every vector). It returns how many vectors went, for the caller to record
+// in semantic_meta in the same transaction (noteVectorChange).
+func deleteFileRows(ctx context.Context, tx *sql.Tx, runID int64, path string) (int64, error) {
+	vectors, err := fileVectorCount(ctx, tx, runID, path)
+	if err != nil {
+		return 0, err
+	}
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM files_fts
 		 WHERE rowid IN (
 		       SELECT m.fts_rowid FROM files_fts_map m
 		         JOIN files f ON f.id = m.file_id
 		        WHERE f.index_run_id = ? AND f.path = ?)`, runID, path); err != nil {
-		return fmt.Errorf("delete fts rows: %w", err)
+		return 0, fmt.Errorf("delete fts rows: %w", err)
 	}
 	if err := deleteDefinitionRows(ctx, tx, runID, path); err != nil {
-		return err
+		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM edges WHERE index_run_id = ? AND evidence_file = ?`, runID, path); err != nil {
-		return fmt.Errorf("delete edges evidenced by file: %w", err)
+		return 0, fmt.Errorf("delete edges evidenced by file: %w", err)
 	}
 	// Un-resolve references that were bound to a symbol in this file, BEFORE
 	// the file — and so its symbols — are deleted.
@@ -279,13 +306,13 @@ func deleteFileRows(ctx context.Context, tx *sql.Tx, runID int64, path string) e
 		       SELECT s.id FROM symbols s
 		         JOIN files f ON f.id = s.file_id
 		        WHERE f.index_run_id = ? AND f.path = ?)`, runID, path); err != nil {
-		return fmt.Errorf("un-resolve references into file: %w", err)
+		return 0, fmt.Errorf("un-resolve references into file: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM files WHERE index_run_id = ? AND path = ?`, runID, path); err != nil {
-		return fmt.Errorf("delete file: %w", err)
+		return 0, fmt.Errorf("delete file: %w", err)
 	}
-	return nil
+	return vectors, nil
 }
 
 // validateReplacementSymbol is validateSymbol without the FileID requirement:

@@ -5,6 +5,15 @@ All notable changes to GraphLume are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Semantic search (opt-in)
+- `graphlume semantic enable|disable|status` turn on, turn off and inspect local by-meaning search. It is off until you say yes: a terminal answer, `--yes`, `init --semantic`, or `semantic enable`. The one network access is a download of a small pinned model, verified against a SHA-256 compiled into the binary; `GRAPHLUME_OFFLINE=1` forbids it, `--model-dir` installs a copy, `GRAPHLUME_MODEL_MIRROR` points at your own server.
+- `init --all` ends with the offer (a question at a terminal, `--yes` to accept without one, otherwise a line saying how); `--semantic` and `--no-semantic` decide it directly. A model that fails its checksum is never kept: `--semantic` exits non-zero, `--all` warns and carries on.
+- Consent lives in your user config, never the repository; a `.graphlume.yml` `semantic:` key is ignored with a warning and no MCP tool can enable it.
+- A semantic hit is a discovery mode (`semantic_seed`), never a confidence. `graphlume status` carries a `Semantic search:` line and `--json` a `semantic` object.
+- The index schema is v2 (`symbol_embeddings`, `semantic_meta`); `index` upgrades it.
+
 ## [1.0.1] - 2026-11-26
 
 Everything since 1.0.0, in one release. It follows requests across services and

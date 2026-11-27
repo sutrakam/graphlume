@@ -97,7 +97,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	if err != nil {
 		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
 	}
-	req := devctx.Request{Task: args.Task}
+	req := devctx.Request{Task: args.Task, Semantic: s.deps.PackSemantic}
 	if args.MaxTokens > 0 {
 		req.Budget = budgetForTokens(args.MaxTokens)
 	}
@@ -115,7 +115,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// so an incremental re-index is never answered from memory.
 	key := ""
 	if fp, ferr := s.deps.Registry.CatalogueFingerprint(ctx, runID); ferr == nil {
-		key = fmt.Sprintf("%d|%v|%q|%+v", runID, fp, args.Task, req.Budget)
+		key = fmt.Sprintf("%d|%v|%q|%+v|semantic=%t", runID, fp, args.Task, req.Budget, req.Semantic != nil)
 	}
 	pack, err := s.packs.get(key, func() (devctx.Pack, error) {
 		return s.assembler.Assemble(ctx, s.deps.Registry, s.deps.Graph, runID, req)
@@ -190,6 +190,8 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 			Why:        it.Why,
 			Relevance:  it.Relevance,
 			Excerpt:    it.Excerpt,
+
+			DiscoveryMode: it.DiscoveryMode,
 		})
 	}
 	if secret > 0 {

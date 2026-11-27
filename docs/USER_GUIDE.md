@@ -38,6 +38,7 @@ Every example here was run against the same sample repository, a small payments 
 | Check that the index is healthy | `graphlume status` · `graphlume doctor` |
 | Check that my agent is wired up | `graphlume agent --check` |
 | Read one function, its callers and callees | `graphlume explore <name>` |
+| Find code by what it does, not what it is called | `graphlume semantic enable` (opt-in), then the MCP `search` tool (hybrid by default once it is on) |
 | Find who calls something | `graphlume callers <name>` |
 | See how A reaches B | `graphlume path <from> <to>` |
 | Get a reading order for a new codebase | `graphlume tour` |
@@ -125,20 +126,22 @@ cd your-project
 graphlume init --all
 ```
 
-`init --all` does five things, and asks before anything that downloads or runs code:
+`init --all` does six things, and asks before anything that downloads or runs code:
 
 1. Creates the index at `.graphlume/index.db`.
 2. Offers the compiler indexers your languages can use, one at a time, saying what each download is and where it comes from. Nothing is installed without a yes.
-3. Indexes the repository and binds each reference to its definition.
-4. Registers the MCP server with every coding agent it detects.
-5. Adds a short guidance block to `AGENTS.md`, so the agent reaches for GraphLume before it falls back to grep.
+3. Offers [semantic search](#semantic-search-opt-in), which is off until you say yes.
+4. Indexes the repository and binds each reference to its definition.
+5. Registers the MCP server with every coding agent it detects.
+6. Adds a short guidance block to `AGENTS.md`, so the agent reaches for GraphLume before it falls back to grep.
 
 | Flag | What it does |
 |---|---|
 | `--local` | Write only project-scoped agent configs (`.mcp.json`, `.cursor/mcp.json`, …), nothing in your home directory |
 | `--profile <name>` | The MCP profile registered with agents (default `compact`; see [Profiles](#choose-a-profile)) |
 | `--allow-repo-build` | Allow indexers that run the repository's own build (Maven, Gradle, C/C++ compilers, cargo build scripts) |
-| `--yes` | Without a terminal, accept only the small pinned, checksum-verified indexers; never a toolchain or a build |
+| `--yes` | Without a terminal, accept only the small pinned, checksum-verified downloads: the indexers and the semantic search model; never a toolchain or a build |
+| `--semantic` / `--no-semantic` | Turn on semantic search without a question, or leave it out of `--all` |
 | `--force` | Recreate the index if one exists |
 
 ### Step by step
@@ -390,6 +393,42 @@ openapi/checkout-api.yaml
 
 5 file(s) matching "idempotency".
 ```
+
+### Semantic search (opt-in)
+
+`search` and `context` find code through words: the names, doc comments and
+file text the index holds. Ask "where do we charge the card" in a codebase that
+says `capturePayment` and the two share no word. Semantic search closes that gap
+with a small model that runs on your machine and matches meaning. It is **off**
+until you turn it on, and it only helps choose where a search starts; what is
+reached from there still comes from the graph, with its own confidence.
+
+```bash
+graphlume semantic enable     # fetch the model once, then embed the index you already have
+graphlume semantic status     # on or off, the model, vectors against symbols, whether they are current
+graphlume semantic disable    # clear the consent and delete the vectors (--purge-model also deletes the file)
+```
+
+Turning it on:
+
+- `graphlume init --all` asks at the end of its setup. At a terminal it names the model, its size (about 17 MB), where it comes from and its SHA-256, and `[Y/n]` defaults to yes. Without a terminal it asks nothing and downloads nothing unless you pass `--yes`.
+- A no at that question is remembered for that model file (`semantic.declined_sha256` in your user config), so the next `init` does not ask again; `graphlume semantic enable` or `init --semantic` still turns it on.
+- `graphlume init --semantic` turns it on without a question, because the flag is your yes. `--no-semantic` leaves the model out of `--all`.
+- `graphlume semantic enable` turns it on at any time, in any repository that is already indexed. It does not re-index: the index run is unchanged, and running it again does nothing it has not already done.
+
+What it does and does not do:
+
+- The only network access is one download of the pinned model, after you said yes, checked against a SHA-256 built into GraphLume. Nothing about your code is sent. `GRAPHLUME_OFFLINE=1` forbids it; `--model-dir DIR` installs a copy you carried over; `GRAPHLUME_MODEL_MIRROR=URL` downloads from your own server (the checksum still applies).
+- Your yes lives in your user config, not in the repository. A `.graphlume.yml` that sets `semantic:` is ignored with a warning, and no agent tool can turn it on.
+- Once it is on, `index`, `resolve` and `watch` keep the vectors current as they write, and search uses them. The MCP `search` tool takes `mode: lexical`, `hybrid` or `semantic`; hybrid is the default when it is on.
+- `context` packs and prompt grounding stay lexical unless you also set `semantic.experimental_context: true` in your user config (or pass `graphlume context --experimental-semantic`). It is experimental because it did not pass the recall gate for context packs, where `search` did.
+- A result found only by meaning is marked `discovery_mode: semantic_seed` and carries no confidence: it is a lead, not a relationship.
+- If the model goes missing or fails its checksum, you get one message and ordinary lexical results; nothing stops working.
+- `graphlume status` carries a `Semantic search:` line, and `semantic status` says when the vectors are behind the index (`graphlume semantic enable` brings them up to date).
+
+How much it helps has not been measured against this tool's own recall criteria
+yet, so no figure is claimed here; the details are in [`semantic`](CLI.md#semantic-enable-semantic-disable-semantic-status)
+and the trust model in [security](security.md#the-semantic-search-model).
 
 ### Explore one symbol
 

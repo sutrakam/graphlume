@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/observe"
@@ -46,6 +47,10 @@ type Global struct {
 	// that does not depend on it ran on the defaults instead (see
 	// configTolerant).
 	configErr error
+
+	// sem is the semantic model for this command, loaded on first use.
+	semOnce sync.Once
+	sem     *semanticRuntime
 }
 
 // IndexDir is where GraphLume stores its registry inside a project.
@@ -71,8 +76,11 @@ func (g *Global) DBPath() string {
 }
 
 // NewRoot builds the root command tree.
-func NewRoot() *cobra.Command {
-	g := &Global{}
+func NewRoot() *cobra.Command { return newRoot(&Global{}) }
+
+// newRoot builds the command tree over g, so a test can hand a command state
+// (a semantic runtime) it would otherwise build itself.
+func newRoot(g *Global) *cobra.Command {
 
 	root := &cobra.Command{
 		Use:     "graphlume",
@@ -121,6 +129,7 @@ QUICK START:
 		newInitCmd(g),
 		newIndexCmd(g),
 		newIndexersCmd(g),
+		newSemanticCmd(g),
 		newResolveCmd(g),
 		newSCIPCmd(g),
 		newServeCmd(g),
@@ -269,6 +278,12 @@ func (g *Global) setup(cmd *cobra.Command) error {
 		cfg = config.Defaults()
 		cfg.RepoRoot = abs
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: the configuration could not be read, so the defaults are used: %v\n", err)
+	}
+	// Settings the config read and deliberately ignored (a repository's
+	// semantic: key) are said out loud, even under --quiet: a setting that
+	// silently does nothing is how a user ends up debugging it.
+	for _, w := range cfg.Warnings {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "graphlume: warning: "+w)
 	}
 	if cfg.ProjectName == "" {
 		cfg.ProjectName = filepath.Base(abs)

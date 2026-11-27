@@ -15,6 +15,10 @@ type seed struct {
 	// not for its name: it ranks like the weakest name seed, but a reason that
 	// said "named by the task" would claim a match the name does not have.
 	fromText bool
+	// fromSemantic marks a seed only a semantic hit chose (addSemanticSeeds).
+	// It gets no name score: the semantic signal and one corroborating term
+	// admit it, and its Why says so.
+	fromSemantic bool
 }
 
 // findSeeds finds the symbols whose names answer the task.

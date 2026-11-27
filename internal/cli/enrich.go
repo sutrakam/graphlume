@@ -379,6 +379,14 @@ func spawnEnricher(g *Global, allowBuild bool) error {
 	c.Dir = g.Config().RepoRoot
 	c.Stdin = nil
 	c.Stdout, c.Stderr = logf, logf
+	return startDetached(c)
+}
+
+// startDetached starts c detached from this process and lets it go. It is a
+// variable so this package's tests replace it: there, os.Executable is the
+// test binary, and a detached `cli.test enrich ...` would ignore its
+// arguments, run the whole suite again and outlive the test.
+var startDetached = func(c *exec.Cmd) error {
 	detach(c)
 	if err := c.Start(); err != nil {
 		return err

@@ -139,7 +139,7 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 	// from a stale index would leave those edits invisible until the affected
 	// file happened to be touched again.
 	lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
-	if stats, err := lockedRefresh(ctx, lockPath, reg, current, walker, cfg.RepoRoot, g.compactPolicy()); err != nil {
+	if stats, err := lockedRefresh(ctx, lockPath, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime()); err != nil {
 		if ctx.Err() != nil {
 			if !g.JSON {
 				_, _ = fmt.Fprintln(out, "\nStopped before watching began.")
@@ -186,7 +186,7 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 
 		case <-ticker.C:
 			if _, err := os.Stat(pendingPath); err == nil {
-				stats, err := lockedRefresh(ctx, lockPath, reg, current, walker, cfg.RepoRoot, g.compactPolicy())
+				stats, err := lockedRefresh(ctx, lockPath, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime())
 				if err == nil {
 					_ = os.Remove(pendingPath)
 					changed := stats.Added + stats.Modified + stats.Deleted
@@ -250,7 +250,7 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 			// was touched, not that its content differs — editors rewrite
 			// files unchanged, and formatters run on save. Hashing keeps the
 			// no-op case cheap and, more importantly, correct.
-			stats, err := lockedRefresh(ctx, lockPath, reg, current, walker, cfg.RepoRoot, g.compactPolicy())
+			stats, err := lockedRefresh(ctx, lockPath, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime())
 			if errors.Is(err, fs.ErrLocked) {
 				// A hook's pass held the index for longer than the wait. The
 				// next batch, or the server's own check, picks these edits up:
@@ -308,7 +308,7 @@ const watchLockWait = 2 * time.Minute
 // lockedRefresh is refreshIndex under the index's write lock, the one git
 // hooks and the server's edit check take, so the three never write at once.
 func lockedRefresh(ctx context.Context, lockPath string, reg *registry.Registry, current *model.IndexRun,
-	walker *fs.Walker, root string, compact compactPolicy) (pipeline.IncrementalStats, error) {
+	walker *fs.Walker, root string, compact compactPolicy, sem *semanticRuntime) (pipeline.IncrementalStats, error) {
 	lock, err := lockWithin(ctx, lockPath, watchLockWait)
 	if err != nil {
 		return pipeline.IncrementalStats{}, err
@@ -325,7 +325,7 @@ func lockedRefresh(ctx context.Context, lockPath string, reg *registry.Registry,
 			return pipeline.IncrementalStats{}, fmt.Errorf("read current index revision: %w", err)
 		}
 	}
-	stats, reclaimed, err := refreshIndex(ctx, reg, run, walker, root, false, compact)
+	stats, reclaimed, err := refreshIndex(ctx, reg, run, walker, root, false, compact, sem)
 	if reclaimed > 0 && compact.log != nil {
 		compact.log.Info("reclaimed free space in the index", "size", humanBytes(reclaimed))
 	}

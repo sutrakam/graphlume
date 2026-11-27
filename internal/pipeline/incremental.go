@@ -247,6 +247,11 @@ type IncrementalOptions struct {
 	// Root is the repository root directory. When provided and Go files were
 	// changed, CheckGoTypes runs in-process to preserve exact compiler edges.
 	Root string
+	// Vectors, when semantic search is on, embeds each replaced file's
+	// symbols in the transaction that writes them (registry.WithVectors), so
+	// a reader never sees the file's new symbols without their vectors. Nil
+	// means semantic search is off for this pass.
+	Vectors registry.VectorWriter
 }
 
 // Incremental re-indexes only what changed, in place, on the committed run.
@@ -364,6 +369,9 @@ func Incremental(
 			// Incremental updates mutate the live run by design; see
 			// registry/inplace.go for the consistency trade this makes.
 			replaceOpts := []registry.ReplaceOption{registry.AllowCommittedRun()}
+			if opts.Vectors != nil {
+				replaceOpts = append(replaceOpts, registry.WithVectors(opts.Vectors))
+			}
 			if len(facts.Content) > 0 && model.TextIndexed(f.ParseStatus, f.ParseError) {
 				// REDACTED, exactly as the full path redacts (see
 				// RegistrySink.writeFileRows). Handing the raw
@@ -516,6 +524,8 @@ type RefreshOptions struct {
 	// Now is the wall clock, injectable for tests. It must be the clock file
 	// times are stamped by, which is why it is not the registry's.
 	Now func() time.Time
+	// Vectors is passed to Incremental; see IncrementalOptions.Vectors.
+	Vectors registry.VectorWriter
 }
 
 // Refresh brings a committed run up to date with the working tree, in place,
@@ -558,7 +568,7 @@ func Refresh(
 		return IncrementalStats{}, fmt.Errorf("diff working tree: %w", err)
 	}
 	stats, err := Incremental(ctx, reg, runID, walker, changes, IncrementalOptions{
-		Parsers: opts.Parsers, Resolve: true, Root: opts.Root,
+		Parsers: opts.Parsers, Resolve: true, Root: opts.Root, Vectors: opts.Vectors,
 	})
 	stats.DefinitionsBackfilled = int64(backfilled)
 	if err != nil {

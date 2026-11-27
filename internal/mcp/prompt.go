@@ -110,6 +110,7 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 		// and does not finish inside a grounding budget on a large index
 		// (0 of 200 prompts grounded within 200 ms on 17,700 files).
 		FastColdStart: true,
+		Semantic:      s.deps.PackSemantic,
 	})
 	if err != nil {
 		return failFrom(err, "prompt grounding failed: %v", err)
@@ -123,6 +124,8 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 			Line:       sym.StartLine,
 			Confidence: sym.Confidence,
 			Why:        "grounded candidate",
+
+			DiscoveryMode: sym.DiscoveryMode,
 		})
 	}
 	summary := spec.GroundedPrompt

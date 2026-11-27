@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -177,5 +178,28 @@ func TestSearchCodeLimitIsClampedNotReset(t *testing.T) {
 	}
 	if strings.Contains(all, "truncated:") {
 		t.Errorf("a complete search says it was cut:\n%s", all)
+	}
+}
+
+// TestClipSearchQuery: the cap falls on a character boundary and never
+// leaves half a word as the last term.
+func TestClipSearchQuery(t *testing.T) {
+	if got, cut := clipSearchQuery("short query"); cut || got != "short query" {
+		t.Errorf("a short query was cut: %q %v", got, cut)
+	}
+	long := strings.Repeat("é", maxSearchQueryBytes) // two bytes each, no spaces
+	got, cut := clipSearchQuery(long)
+	if !cut || len(got) > maxSearchQueryBytes || !utf8.ValidString(got) || len(got) == 0 {
+		t.Errorf("cut a long word to %d bytes (valid %v)", len(got), utf8.ValidString(got))
+	}
+	words := strings.Repeat("abcdefg ", maxSearchQueryBytes/8) + "tail"
+	words = words[:maxSearchQueryBytes-3] + "XYZWORD more"
+	got, cut = clipSearchQuery(words)
+	if !cut || strings.Contains(got, "XYZ") || !strings.HasSuffix(strings.TrimSpace(got), "abcdefg") {
+		t.Errorf("the cut left a partial word: ...%q", got[max(0, len(got)-20):])
+	}
+	match, _ := ftsQuery(strings.Repeat("word ", 100<<10/5))
+	if n := strings.Count(match, `"word"`); n > maxSearchQueryBytes/5+1 {
+		t.Errorf("ftsQuery of a 100 KB query has %d terms", n)
 	}
 }

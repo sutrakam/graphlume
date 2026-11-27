@@ -291,8 +291,12 @@ func TestSystemContractsAStaleMemberIsSaidAndWeakensFindings(t *testing.T) {
 }
 
 // TestSystemContractsSayWhenAMembersCallsAreNotExtracted: a Swift member makes
-// calls nothing here reads (Java's are read since 1.0.1). The report must say that, rather than show a
+// calls nothing here reads. The report must say that, rather than show a
 // member with zero calls and leave the reader to conclude it makes none.
+//
+// The member was Java until Java client calls became extracted
+// (RestTemplate, WebClient, Feign: clientCallLanguage); Swift is a service
+// language whose calls still are not, which is what this test needs.
 func TestSystemContractsSayWhenAMembersCallsAreNotExtracted(t *testing.T) {
 	api := apiIndex(t)
 	swiftSvc := seedMember(t, []string{

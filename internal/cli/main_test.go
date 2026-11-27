@@ -4,8 +4,32 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 )
+
+// detachedStarts records every command this package's code tried to start
+// detached (startDetached). None is started: see TestMain.
+var detachedStarts struct {
+	sync.Mutex
+	cmds [][]string
+}
+
+// recordDetached replaces startDetached for the whole test binary.
+func recordDetached(c *exec.Cmd) error {
+	detachedStarts.Lock()
+	defer detachedStarts.Unlock()
+	detachedStarts.cmds = append(detachedStarts.cmds, append([]string(nil), c.Args...))
+	return nil
+}
+
+// isDetachedChild reports whether args are those spawnEnricher gives the
+// binary it re-runs. When this test binary is that binary, it must exit at
+// once: it does not understand them, and would otherwise run the whole suite
+// again, detached, outliving the test that started it.
+func isDetachedChild(args []string) bool {
+	return len(args) > 1 && args[1] == "enrich"
+}
 
 // TestMain runs this package's tests with a throwaway home directory.
 //
@@ -15,7 +39,16 @@ import (
 // the suite left test temp directories in their project registry and read
 // their personal configuration. Go's own caches are pinned first, because
 // they default to locations under HOME and the type-checking tests need them.
+//
+// No test may start a detached child of the test binary. Every detached start
+// is recorded instead of made (recordDetached), and a test binary re-run as
+// `cli.test enrich ...` (by a test built before that, or by hand) exits at
+// once (isDetachedChild).
 func TestMain(m *testing.M) {
+	if isDetachedChild(os.Args) {
+		os.Exit(0)
+	}
+	startDetached = recordDetached
 	if out, err := exec.Command("go", "env", "GOPATH", "GOMODCACHE", "GOCACHE").Output(); err == nil {
 		vals := strings.Split(strings.TrimSpace(string(out)), "\n")
 		for i, k := range []string{"GOPATH", "GOMODCACHE", "GOCACHE"} {

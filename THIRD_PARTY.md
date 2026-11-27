@@ -158,7 +158,7 @@ was found there. Consult each module's own repository to confirm.
 | `golang.org/x/sync` | v0.25.0 | yes | BSD-3-Clause |
 | `golang.org/x/sys` | v0.50.0 | yes | BSD-3-Clause |
 | `golang.org/x/term` | v0.48.0 | yes | BSD-3-Clause |
-| `golang.org/x/text` | v0.44.0 | no | BSD-3-Clause |
+| `golang.org/x/text` | v0.44.0 | yes | BSD-3-Clause |
 | `golang.org/x/time` | v0.15.0 | no | BSD-3-Clause |
 | `golang.org/x/tools` | v0.52.0 | no | BSD-3-Clause |
 | `gonum.org/v1/gonum` | v0.17.0 | no | BSD-3-Clause |
@@ -185,3 +185,11 @@ was found there. Consult each module's own repository to confirm.
 | `modernc.org/strutil` | v1.2.1 | no | BSD-3-Clause |
 | `modernc.org/token` | v1.1.0 | no | BSD-3-Clause |
 | `pgregory.net/rapid` | v1.3.0 | no | MPL-2.0 |
+
+## Model weights downloaded on request
+
+Not compiled into the binary. `graphlume semantic enable` downloads this
+converted model after the user opts in, and verifies it against the SHA-256
+below. The licence text is kept beside the file (`<asset>.LICENSE`).
+
+- `blink-code-16m-int8`: converted by GraphLume from [minishlab/blink-code-16M](https://huggingface.co/minishlab/blink-code-16M) at commit `2ffade466e57c827b49480cdb20aa69569467f6d` (MIT license). Asset `blink-code-16m-int8.glsm`, 16763550 bytes, SHA-256 `80c31de83d69bb246dbe03d0af4cab38a87e30173530b6011ba2cfce76c7f136`.

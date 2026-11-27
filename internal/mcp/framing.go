@@ -378,6 +378,11 @@ type Item struct {
 	// context only. Comparable within one pack, never across tasks.
 	Relevance float64 `json:"relevance,omitempty"`
 
+	// DiscoveryMode says how an item was found when that was not a name,
+	// text or an edge: "semantic_seed" for an item only semantic search
+	// found. It is never a confidence and never raises one.
+	DiscoveryMode string `json:"discovery_mode,omitempty"`
+
 	// Excerpt is bounded repository content. Untrusted.
 	Excerpt string `json:"excerpt,omitempty"`
 
@@ -1102,6 +1107,9 @@ func inferredLineLen(it Item) int {
 			n += len(" source=") + len(it.Source)
 		}
 	}
+	if it.DiscoveryMode != "" {
+		n += len("  [discovery_mode=") + len(it.DiscoveryMode) + len("]")
+	}
 	if it.Why != "" {
 		n += len("  (") + len(it.Why) + len(")")
 	}
@@ -1259,6 +1267,9 @@ func (r *Response) RenderText() string {
 					fmt.Fprintf(&b, " source=%s", it.Source)
 				}
 				b.WriteString("]")
+			}
+			if it.DiscoveryMode != "" {
+				fmt.Fprintf(&b, "  [discovery_mode=%s]", it.DiscoveryMode)
 			}
 			if it.Why != "" {
 				fmt.Fprintf(&b, "  (%s)", it.Why)
