@@ -166,7 +166,9 @@ func IsJSPath(p string) bool {
 }
 
 // RenameEndpoints sets the display name of endpoint symbols, by id. The FQN,
-// which is the symbol's identity, is left alone.
+// which is the symbol's identity, is left alone. The name is embedded text,
+// so a renamed endpoint's vector goes in the same transaction
+// (dropChangedVectors); a name that is already right is not written.
 func (r *Registry) RenameEndpoints(ctx context.Context, names map[int64]string) error {
 	if len(names) == 0 {
 		return nil
@@ -176,15 +178,23 @@ func (r *Registry) RenameEndpoints(ctx context.Context, names map[int64]string) 
 		return fmt.Errorf("registry: rename endpoints: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	stmt, err := tx.PrepareContext(ctx, `UPDATE symbols SET name = ? WHERE id = ? AND kind = ?`)
+	stmt, err := tx.PrepareContext(ctx, `UPDATE symbols SET name = ? WHERE id = ? AND kind = ? AND name <> ?`)
 	if err != nil {
 		return fmt.Errorf("registry: rename endpoints: prepare: %w", err)
 	}
 	defer func() { _ = stmt.Close() }()
+	var renamed []int64
 	for id, name := range names {
-		if _, err := stmt.ExecContext(ctx, name, id, string(model.KindEndpoint)); err != nil {
+		res, err := stmt.ExecContext(ctx, name, id, string(model.KindEndpoint), name)
+		if err != nil {
 			return fmt.Errorf("registry: rename endpoint %d: %w", id, err)
 		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			renamed = append(renamed, id)
+		}
+	}
+	if err := dropChangedVectors(ctx, tx, renamed); err != nil {
+		return fmt.Errorf("registry: rename endpoints: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE index_runs 
@@ -446,7 +456,9 @@ func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, mar
 	return written, tx.Commit()
 }
 
-// SetEndpointDocs sets the doc of endpoint symbols, by id.
+// SetEndpointDocs sets the doc of endpoint symbols, by id. As with
+// RenameEndpoints, an endpoint whose doc changes loses its vector in the same
+// transaction, and one whose doc is already right is not written.
 func (r *Registry) SetEndpointDocs(ctx context.Context, docs map[int64]string) error {
 	if len(docs) == 0 {
 		return nil
@@ -456,15 +468,24 @@ func (r *Registry) SetEndpointDocs(ctx context.Context, docs map[int64]string) e
 		return fmt.Errorf("registry: endpoint docs: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	stmt, err := tx.PrepareContext(ctx, `UPDATE symbols SET doc = ? WHERE id = ? AND kind = ?`)
+	stmt, err := tx.PrepareContext(ctx,
+		`UPDATE symbols SET doc = ? WHERE id = ? AND kind = ? AND COALESCE(doc, '') <> ?`)
 	if err != nil {
 		return fmt.Errorf("registry: endpoint docs: prepare: %w", err)
 	}
 	defer func() { _ = stmt.Close() }()
+	var changed []int64
 	for id, doc := range docs {
-		if _, err := stmt.ExecContext(ctx, doc, id, string(model.KindEndpoint)); err != nil {
+		res, err := stmt.ExecContext(ctx, doc, id, string(model.KindEndpoint), doc)
+		if err != nil {
 			return fmt.Errorf("registry: endpoint doc %d: %w", id, err)
 		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			changed = append(changed, id)
+		}
+	}
+	if err := dropChangedVectors(ctx, tx, changed); err != nil {
+		return fmt.Errorf("registry: endpoint docs: %w", err)
 	}
 	return tx.Commit()
 }

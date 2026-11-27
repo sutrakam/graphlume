@@ -387,3 +387,62 @@ func TestEmbedRunEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+// symbolID is the id of the symbol of run named fqn.
+func symbolID(t *testing.T, db *store.DB, fqn string) int64 {
+	t.Helper()
+	var id int64
+	if err := db.QueryRowContext(context.Background(), `SELECT id FROM symbols WHERE fqn = ?`, fqn).Scan(&id); err != nil {
+		t.Fatalf("symbol %s: %v", fqn, err)
+	}
+	return id
+}
+
+// TestInPlaceTextChangeDropsTheVector: resolve renames endpoints and sets
+// their docs in place. A vector must never outlive the text it was made
+// from, so the write that changes the text drops the vector in its own
+// transaction, and semantic_meta follows; a write that changes nothing keeps
+// it.
+func TestInPlaceTextChangeDropsTheVector(t *testing.T) {
+	ctx := context.Background()
+	reg, db, run := seedSymbols(t, paymentSymbols())
+	opts := EmbedOptions{Model: tinyModel(t), ModelSHA256: "sha-tiny"}
+	if _, err := EmbedRun(ctx, reg, run, opts); err != nil {
+		t.Fatal(err)
+	}
+	ep := symbolID(t, db, "web/routes.go:POST /charge")
+	vectors := func() int { return len(embeddingRows(t, db)) }
+	gen := func() string { m, _ := reg.SemanticMeta(ctx); return m["generation"] }
+
+	g0 := gen()
+	if err := reg.RenameEndpoints(ctx, map[int64]string{ep: "POST /charge"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetEndpointDocs(ctx, map[int64]string{ep: ""}); err != nil {
+		t.Fatal(err)
+	}
+	if n := vectors(); n != 4 || gen() != g0 {
+		t.Fatalf("writes that changed no text left %d vectors (want 4) and moved the generation %s -> %s", n, g0, gen())
+	}
+
+	if err := reg.RenameEndpoints(ctx, map[int64]string{ep: "POST /v1/charge"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := embeddingRows(t, db)["web/routes.go:POST /charge"]; ok {
+		t.Fatal("renaming the endpoint kept the vector of its old name")
+	}
+	meta, _ := reg.SemanticMeta(ctx)
+	if meta["embedded"] != "3" || meta["generation"] == g0 {
+		t.Errorf("after the rename semantic_meta says embedded=%s generation=%s; want 3 and a new generation", meta["embedded"], meta["generation"])
+	}
+	if st, err := EmbedRun(ctx, reg, run, opts); err != nil || st.Embedded != 1 {
+		t.Fatalf("the pass after the rename: %+v %v; want the endpoint embedded again", st, err)
+	}
+
+	if err := reg.SetEndpointDocs(ctx, map[int64]string{ep: "Charges a card."}); err != nil {
+		t.Fatal(err)
+	}
+	if n := vectors(); n != 3 {
+		t.Fatalf("setting the endpoint's doc left %d vectors, want 3", n)
+	}
+}

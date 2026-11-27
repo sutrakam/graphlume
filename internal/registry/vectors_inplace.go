@@ -3,7 +3,9 @@ package registry
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"unicode/utf8"
 
@@ -173,4 +175,47 @@ func clipChars(s string, n int) string {
 		i++
 	}
 	return s
+}
+
+// dropChangedVectors deletes the vectors of symbols whose embedded text (name,
+// signature or doc) a write just changed in place, in that write's
+// transaction, and records it in semantic_meta. A stored vector therefore
+// always matches its symbol's current text: a symbol either has the vector of
+// the text it holds or none, which is what lets an embedding pass fill only
+// the symbols without one (pipeline.EmbedRun).
+func dropChangedVectors(ctx context.Context, tx *sql.Tx, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	meta, err := readSemanticMeta(ctx, tx)
+	if err != nil {
+		return err
+	}
+	sorted := append([]int64(nil), ids...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	removed := map[int64]int64{}
+	for _, id := range sorted {
+		var run int64
+		err := tx.QueryRowContext(ctx, `
+			DELETE FROM symbol_embeddings WHERE symbol_id = ?
+			RETURNING (SELECT index_run_id FROM symbols WHERE id = ?)`, id, id).Scan(&run)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("drop the vector of symbol %d: %w", id, err)
+		}
+		removed[run]++
+	}
+	runs := make([]int64, 0, len(removed))
+	for run := range removed {
+		runs = append(runs, run)
+	}
+	sort.Slice(runs, func(i, j int) bool { return runs[i] < runs[j] })
+	for _, run := range runs {
+		if err := noteVectorChange(ctx, tx, meta, run, removed[run], 0); err != nil {
+			return err
+		}
+	}
+	return nil
 }
