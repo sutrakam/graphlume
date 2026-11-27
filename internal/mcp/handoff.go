@@ -504,17 +504,27 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 		return nil, nil
 	}
 
-	if entries, _, err := g.status(gitCtx, root); err != nil {
-		c.Caveats = append(c.Caveats, fmt.Sprintf("git status failed (%v): untracked files are not listed.", err))
+	// status (for untracked files) and diff each walk the tree: run them
+	// side by side. Both are read-only.
+	type statusResult struct {
+		entries []acquiregit.StatusEntry
+		err     error
+	}
+	statusDone := make(chan statusResult, 1)
+	go func() {
+		entries, _, err := g.status(gitCtx, root)
+		statusDone <- statusResult{entries, err}
+	}()
+	diffOut, err := g.diff(gitCtx, root, baseSHA)
+	if st := <-statusDone; st.err != nil {
+		c.Caveats = append(c.Caveats, fmt.Sprintf("git status failed (%v): untracked files are not listed.", st.err))
 	} else {
-		for _, e := range entries {
+		for _, e := range st.entries {
 			if e.Untracked() {
 				c.UnindexedChanges = append(c.UnindexedChanges, "untracked file "+e.Path+" (not in the index)")
 			}
 		}
 	}
-
-	diffOut, err := g.diff(gitCtx, root, baseSHA)
 	if err != nil {
 		c.Caveats = append(c.Caveats, fmt.Sprintf("git_unavailable: git diff against %s failed: %v.", shortSHA(base), err))
 		return nil, nil
