@@ -121,6 +121,11 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 		Why:        "definition",
 		Excerpt:    excerpt,
 	})
+	// What the source itself says not to break, beside the definition so a
+	// bounded answer drops callers before it drops the warning.
+	if it, ok := s.markedItem(ctx, runID, target.SymbolHit); ok {
+		resp.Items = append(resp.Items, it)
+	}
 
 	// Upstream callers.
 	for _, e := range callerEdges {
@@ -213,9 +218,6 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	if callerTotal == 0 {
 		resp.Notes = append(resp.Notes,
 			"No callers found in index. Note that an empty caller result is ambiguous: unindexed callers, dynamic dispatch, or reflection may exist.")
-	}
-	if note := s.markedNote(ctx, runID, target.SymbolHit); note != "" {
-		resp.Notes = append(resp.Notes, note)
 	}
 	if note := s.docNote(ctx, runID, target.SymbolHit); note != "" {
 		resp.Notes = append(resp.Notes, note)

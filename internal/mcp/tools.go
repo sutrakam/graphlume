@@ -1088,11 +1088,11 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 			// agent reads is what GraphLume analysed.
 			Excerpt: s.symbolExcerpt(ctx, runID, sym),
 		})
+		if it, ok := s.markedItem(ctx, runID, sym); ok {
+			resp.Items = append(resp.Items, it)
+		}
 	}
 	for _, sym := range shown {
-		if note := s.markedNote(ctx, runID, sym); note != "" {
-			resp.Notes = append(resp.Notes, note)
-		}
 		if note := s.docNote(ctx, runID, sym); note != "" {
 			resp.Notes = append(resp.Notes, note)
 		}
