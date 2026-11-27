@@ -134,3 +134,70 @@ func TestStatsPurgeArgsRewritesOldLogs(t *testing.T) {
 		t.Errorf("the purge lost events:\n%s", out)
 	}
 }
+
+// undeclaredNamesLog is three events as a version before 1.1.0 wrote them: an
+// argument name and a tool name a client invented, and one ordinary call.
+const undeclaredNamesLog = `{"time":"2026-11-27T09:44:54Z","transport":"mcp","tool":"search","arg_shape":[{"name":"AKIAFAKESECRET123","type":"string","bytes":25}],"arg_bytes":48,"duration_ms":0,"outcome":"tool_error","result_bytes":95,"arg_hash":"7edd023d"}
+{"time":"2026-11-27T09:44:55Z","transport":"mcp","tool":"ghp_lowercasecanary_tool","arg_shape":[{"name":"q","type":"string","bytes":3}],"arg_bytes":10,"duration_ms":0,"outcome":"protocol_error","result_bytes":0,"arg_hash":"51e2e6be"}
+{"time":"2026-11-27T09:44:56Z","transport":"mcp","tool":"search","arg_shape":[{"name":"query","type":"string","bytes":9}],"arg_bytes":20,"duration_ms":2,"outcome":"ok","result_bytes":700,"arg_hash":"0a0b0c0d"}
+`
+
+// TestStatsNeverPrintsUndeclaredNames: a lowercase invented tool name passed
+// the old shape check and was printed in every table and export. stats now
+// prints only names GraphLume declares, counts the rest under (unknown), and
+// says the file still holds them.
+func TestStatsNeverPrintsUndeclaredNames(t *testing.T) {
+	root := isolate(t)
+	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
+	if err := os.WriteFile(logPath, []byte(undeclaredNamesLog), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"stats", logPath}, {"stats", logPath, "--export", "csv"}, {"stats", logPath, "--export", "json"}} {
+		out, err := run(t, root, args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		for _, c := range []string{"AKIAFAKESECRET123", "ghp_lowercasecanary"} {
+			if strings.Contains(out, c) {
+				t.Errorf("%v printed %q:\n%s", args, c, out)
+			}
+		}
+	}
+}
+
+// TestStatsPurgeArgsScrubsUndeclaredNames: --purge-args removed the arguments
+// of pre-1.0.1 events and left a client's invented argument and tool names in
+// the file. It now replaces those too, with the same (unknown), count and
+// salted hash a current server writes, and a second purge changes nothing.
+func TestStatsPurgeArgsScrubsUndeclaredNames(t *testing.T) {
+	root := isolate(t)
+	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
+	if err := os.WriteFile(logPath, []byte(undeclaredNamesLog), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, root, "stats", "--purge-args", logPath)
+	if err != nil {
+		t.Fatalf("stats --purge-args: %v\n%s", err, out)
+	}
+	data := readFileT(t, logPath)
+	for _, c := range []string{"AKIAFAKESECRET123", "ghp_lowercasecanary"} {
+		if strings.Contains(data, c) {
+			t.Errorf("the purged log still contains %q:\n%s", c, data)
+		}
+	}
+	if !strings.Contains(data, `"tool":"(unknown)"`) || !strings.Contains(data, `"unknown_args":1`) ||
+		!strings.Contains(data, `"tool_hash":"`) || !strings.Contains(data, `"unknown_arg_hash":"`) {
+		t.Errorf("the purged log does not say what it replaced:\n%s", data)
+	}
+	if !strings.Contains(flat(out), "replaced undeclared tool or argument names in 2 event(s)") {
+		t.Errorf("unexpected purge output:\n%s", out)
+	}
+	again, err := run(t, root, "stats", "--purge-args", logPath)
+	if err != nil || readFileT(t, logPath) != data || !strings.Contains(flat(again), "names in 0 event(s)") {
+		t.Errorf("a second purge changed the log (%v):\n%s", err, again)
+	}
+	summary, err := run(t, root, "stats", logPath)
+	if err != nil || strings.Contains(summary, "does not declare") {
+		t.Errorf("the note survived the purge (%v):\n%s", err, summary)
+	}
+}

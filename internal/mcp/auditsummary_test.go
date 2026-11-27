@@ -66,10 +66,12 @@ func TestSummarizeAuditTotalsByToolTransportAndDay(t *testing.T) {
 	if sum.Tools[0].Name != "callers" {
 		t.Errorf("the most called tool should be first, got %q", sum.Tools[0].Name)
 	}
-	// Whatever name a failed call sent, no_such_tool here, is well formed and
-	// is kept; its failure is a protocol error.
-	if unknown, ok := groupNamed(sum.Tools, "(not a tool name)"); ok {
-		t.Errorf("a well-formed name was lumped as invalid: %+v", unknown)
+	// A name GraphLume does not declare is counted, never printed.
+	if unknown, ok := groupNamed(sum.Tools, auditUnknownTool); !ok || unknown.Calls != 1 || unknown.ProtocolErrors != 1 {
+		t.Errorf("the undeclared tool was not counted under %s: %+v", auditUnknownTool, unknown)
+	}
+	if _, ok := groupNamed(sum.Tools, "no_such_tool"); ok {
+		t.Error("an undeclared tool name reached the summary")
 	}
 
 	mcp, _ := groupNamed(sum.Transports, "mcp")
@@ -250,7 +252,11 @@ func TestSummarizeAuditBoundsEveryDimension(t *testing.T) {
 		log.WriteString(auditLine(t, AuditEvent{Time: "2026-01-01T00:00:00Z", Transport: "UPPER case", Tool: bad, Outcome: "protocol_error"}))
 	}
 
-	sum, err := SummarizeAudit(strings.NewReader(log.String()), AuditSummaryOptions{Slowest: 1000})
+	vocab := auditVocabulary{}
+	for i := 0; i < events; i++ {
+		vocab["find_"+letters(i)] = nil
+	}
+	sum, err := summarizeAudit(strings.NewReader(log.String()), AuditSummaryOptions{Slowest: 1000}, vocab)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +284,7 @@ func TestSummarizeAuditBoundsEveryDimension(t *testing.T) {
 			t.Fatalf("the slowest list is out of order at %d", i)
 		}
 	}
-	bad, ok := groupNamed(sum.Tools, auditInvalidTool)
+	bad, ok := groupNamed(sum.Tools, auditUnknownTool)
 	if !ok || bad.Calls != 3 {
 		t.Errorf("malformed names = %+v, want 3 calls in one row", bad)
 	}
@@ -309,4 +315,33 @@ func TestSummarizeAuditIgnoresNegativeFigures(t *testing.T) {
 	if sum.ResultBytes != 40 || sum.DurationMS != 3 || sum.CitedFiles != nil {
 		t.Errorf("bytes=%d ms=%d cited=%+v, want 40, 3 and none", sum.ResultBytes, sum.DurationMS, sum.CitedFiles)
 	}
+}
+
+// FuzzSummarizeAuditNamesOnlyDeclaredTools: whatever a log holds, no row and
+// no slowest call is named by anything but a declared tool or one of the two
+// collecting rows.
+func FuzzSummarizeAuditNamesOnlyDeclaredTools(f *testing.F) {
+	f.Add([]byte(`{"time":"2026-11-27T09:44:55Z","transport":"mcp","tool":"ghp_lowercasecanary_tool","outcome":"protocol_error"}`))
+	f.Add([]byte(`{"time":"2026-11-27T09:00:00Z","transport":"mcp","TOOL":"ghp_x","tool":"search","outcome":"ok"}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		sum, err := SummarizeAudit(bytes.NewReader(data), AuditSummaryOptions{})
+		if err != nil {
+			return
+		}
+		vocab := declaredVocabulary()
+		named := func(n string) bool {
+			_, ok := vocab[n]
+			return ok || n == auditUnknownTool || n == auditOtherKey
+		}
+		for _, g := range sum.Tools {
+			if !named(g.Name) {
+				t.Fatalf("a tool row is named %q", g.Name)
+			}
+		}
+		for _, c := range sum.Slowest {
+			if !named(c.Tool) {
+				t.Fatalf("a slowest call is named %q", c.Tool)
+			}
+		}
+	})
 }

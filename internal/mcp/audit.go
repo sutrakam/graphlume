@@ -69,11 +69,18 @@ type AuditEvent struct {
 	// token is never recorded and neither is its hash, because a log holding
 	// either would be a second place to take a credential from.
 	TokenName string `json:"token_name,omitempty"`
-	Tool      string `json:"tool"`
-	// ArgShape is the call's arguments without their values: each top-level
-	// name, its JSON type and its size. Names that are not identifiers are
-	// replaced, since a client chooses them.
-	ArgShape []AuditArg `json:"arg_shape,omitempty"`
+	// Tool is the tool called, when GraphLume declares it (auditvocab.go).
+	// Any other name is written as auditUnknownTool and ToolHash, 8 hex
+	// digits of its salted SHA-256: a client chooses the name, and a name can
+	// carry a credential.
+	Tool     string `json:"tool"`
+	ToolHash string `json:"tool_hash,omitempty"`
+	// ArgShape is the call's declared arguments without their values: each
+	// top-level name, its JSON type and its size. Undeclared names are
+	// counted under UnknownArgs and hashed into UnknownArgHash, never written.
+	ArgShape       []AuditArg `json:"arg_shape,omitempty"`
+	UnknownArgs    int        `json:"unknown_args,omitempty"`
+	UnknownArgHash string     `json:"unknown_arg_hash,omitempty"`
 	// ArgBytes is the size of the arguments as sent.
 	ArgBytes   int64 `json:"arg_bytes,omitempty"`
 	DurationMS int64 `json:"duration_ms"`
@@ -129,29 +136,33 @@ type AuditArg struct {
 // with them.
 const maxAuditArgs = 32
 
-// maxAuditArgName bounds one argument name.
-const maxAuditArgName = 64
-
-// auditToolBytes bounds the tool name kept per event. A registered name is a
-// few words; a longer one is something a client invented, and the name is the
-// one field of an event the client writes in full.
+// auditToolBytes bounds the tool name auditEvent passes on. A declared name is
+// a few words; a longer one is hashed by Record and never written.
 const auditToolBytes = 128
+
+// auditUnknownTool is what an event records for a tool GraphLume does not
+// declare.
+const auditUnknownTool = "(unknown)"
+
+// auditMoreArgs marks an ArgShape cut at maxAuditArgs.
+const auditMoreArgs = "(more)"
 
 // AuditLog appends events to a writer, one JSON line each.
 //
 // Safe for concurrent use: an HTTP server answers several sessions at once and
 // interleaved partial lines would make the file unparseable.
 type AuditLog struct {
-	mu   sync.Mutex
-	w    io.Writer
-	salt []byte
+	mu    sync.Mutex
+	w     io.Writer
+	salt  []byte
+	vocab auditVocabulary
 }
 
 // NewAuditLog returns a log writing to w. The caller owns w and closes it.
 func NewAuditLog(w io.Writer) *AuditLog {
 	salt := make([]byte, 32)
 	_, _ = rand.Read(salt)
-	return &AuditLog{w: w, salt: salt}
+	return &AuditLog{w: w, salt: salt, vocab: declaredVocabulary()}
 }
 
 // SetSalt sets a persistent 32-byte salt for ArgHash computation.
@@ -278,47 +289,39 @@ func canonicalArgs(args json.RawMessage) []byte {
 	return b
 }
 
-// argShape is args without their values. Only a JSON object has names; any
-// other value is recorded as one unnamed entry of its type.
-func argShape(args json.RawMessage) []AuditArg {
+// argShape is args without their values: each top-level name that declared
+// lists, its JSON type and its size. A name GraphLume does not declare is
+// returned under unknown, never written into the shape. Only a JSON object has
+// names; any other value is recorded as one unnamed entry of its type.
+func argShape(args json.RawMessage, declared map[string]struct{}) (shape []AuditArg, unknown []string) {
 	trimmed := bytes.TrimSpace(args)
 	if len(trimmed) == 0 {
-		return nil
+		return nil, nil
 	}
 	var fields map[string]json.RawMessage
 	if trimmed[0] != '{' || json.Unmarshal(trimmed, &fields) != nil {
-		return []AuditArg{{Name: "", Type: jsonType(trimmed), Bytes: int64(len(trimmed))}}
+		return []AuditArg{{Name: "", Type: jsonType(trimmed), Bytes: int64(len(trimmed))}}, nil
 	}
 	names := make([]string, 0, len(fields))
 	for n := range fields {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	shape := make([]AuditArg, 0, min(len(names), maxAuditArgs))
 	for _, n := range names {
+		if _, ok := declared[n]; !ok {
+			unknown = append(unknown, n)
+			continue
+		}
 		if len(shape) == maxAuditArgs {
-			shape = append(shape, AuditArg{Name: "(more)", Type: "omitted", Bytes: int64(len(names) - maxAuditArgs)})
-			break
+			continue
 		}
 		v := bytes.TrimSpace(fields[n])
-		shape = append(shape, AuditArg{Name: auditArgName(n), Type: jsonType(v), Bytes: int64(len(v))})
+		shape = append(shape, AuditArg{Name: n, Type: jsonType(v), Bytes: int64(len(v))})
 	}
-	return shape
-}
-
-// auditArgName keeps a name that looks like a parameter and replaces any other:
-// the client chooses the keys, and a key can carry as much as a value.
-func auditArgName(n string) string {
-	if n == "" || len(n) > maxAuditArgName {
-		return "(invalid)"
+	if len(names)-len(unknown) > maxAuditArgs {
+		shape = append(shape, AuditArg{Name: auditMoreArgs})
 	}
-	for i := 0; i < len(n); i++ {
-		c := n[i]
-		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-' {
-			return "(invalid)"
-		}
-	}
-	return n
+	return shape, unknown
 }
 
 func jsonType(v []byte) string {
@@ -350,20 +353,28 @@ func (a *AuditLog) Record(ev AuditEvent) {
 	if a == nil || a.w == nil {
 		return
 	}
-	// The arguments are reduced to their shape and hash here, at the one
-	// place an event is written, so no caller can persist them by setting a
-	// field: the legacy fields are cleared whatever they hold.
-	if len(ev.rawArgs) > 0 {
-		ev.ArgShape = argShape(ev.rawArgs)
-		ev.ArgBytes = int64(len(ev.rawArgs))
-	}
-	raw, header := ev.rawArgs, ev.sessionHeader
-	ev.rawArgs, ev.LegacyArguments, ev.LegacyArgsCut, ev.sessionHeader = nil, nil, false, ""
+	raw, sent := ev.rawArgs, ev.Tool
+	ev.rawArgs, ev.LegacyArguments, ev.LegacyArgsCut = nil, nil, false
+	ev.ArgShape, ev.UnknownArgs, ev.UnknownArgHash, ev.ToolHash = nil, 0, "", ""
+	header := ev.sessionHeader
+	ev.sessionHeader = ""
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	declared, known := a.vocab[sent]
+	if !known {
+		ev.Tool, ev.ToolHash = auditUnknownTool, auditNameHash(a.salt, "tool", sent)
+	}
+	if len(raw) > 0 {
+		var unknown []string
+		ev.ArgShape, unknown = argShape(raw, declared)
+		ev.ArgBytes = int64(len(raw))
+		if len(unknown) > 0 {
+			ev.UnknownArgs, ev.UnknownArgHash = len(unknown), auditNameHash(a.salt, "args", unknown...)
+		}
+	}
 	if ev.ArgHash == "" && len(a.salt) > 0 {
-		ev.ArgHash = ComputeArgHash(a.salt, ev.Tool, raw)
+		ev.ArgHash = ComputeArgHash(a.salt, sent, raw)
 	}
 	if header != "" {
 		ev.Session = headerSessionKey(a.salt, header)

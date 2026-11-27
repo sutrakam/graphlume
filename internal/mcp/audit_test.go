@@ -11,11 +11,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // auditCanaries are argument values no audit log may contain: what someone was
 // working on, and a credential pasted into a task.
 var auditCanaries = []string{"updateStatus", "rotate-the-billing-key", "sk_live_51HcanaryCANARY0000000000", "zzUnknownProbe"}
+
+var testSalt = bytes.Repeat([]byte{7}, 32)
 
 // TestAuditNeverPersistsRawArguments is the regression for the audit log
 // writing every call's arguments as sent, next to an arg_hash that therefore
@@ -58,10 +62,13 @@ func TestAuditNeverPersistsRawArguments(t *testing.T) {
 				t.Errorf("an event carries %q: %s", banned, line)
 			}
 		}
-		for _, want := range []string{"arg_hash", "arg_shape"} {
-			if _, ok := raw[want]; !ok {
-				t.Errorf("an event lacks %q: %s", want, line)
-			}
+		if _, ok := raw["arg_hash"]; !ok {
+			t.Errorf("an event lacks arg_hash: %s", line)
+		}
+		_, shaped := raw["arg_shape"]
+		_, counted := raw["unknown_args"]
+		if !shaped && !counted {
+			t.Errorf("an event records neither its declared arguments nor a count of the others: %s", line)
 		}
 	}
 }
@@ -93,10 +100,11 @@ func TestAuditArgHashIsStableAndSalted(t *testing.T) {
 // size, and replaces a key that is not an identifier, since a client can put
 // anything in a key.
 func TestAuditArgShapeKeepsNoValues(t *testing.T) {
-	shape := argShape(json.RawMessage(`{"task":"secret plan","limit":3,"x y=sk_live_1":true,"opts":{"a":1},"ids":[1,2],"z":null}`))
-	want := map[string]string{"task": "string", "limit": "number", "(invalid)": "boolean", "opts": "object", "ids": "array", "z": "null"}
-	if len(shape) != len(want) {
-		t.Fatalf("shape = %+v", shape)
+	declared := map[string]struct{}{"task": {}, "limit": {}, "opts": {}, "ids": {}, "z": {}}
+	shape, unknown := argShape(json.RawMessage(`{"task":"secret plan","limit":3,"x y=sk_live_1":true,"opts":{"a":1},"ids":[1,2],"z":null}`), declared)
+	want := map[string]string{"task": "string", "limit": "number", "opts": "object", "ids": "array", "z": "null"}
+	if len(shape) != len(want) || len(unknown) != 1 || unknown[0] != "x y=sk_live_1" {
+		t.Fatalf("shape = %+v, unknown = %q", shape, unknown)
 	}
 	for _, a := range shape {
 		if want[a.Name] != a.Type {
@@ -110,16 +118,21 @@ func TestAuditArgShapeKeepsNoValues(t *testing.T) {
 		}
 	}
 	var many strings.Builder
+	all := map[string]struct{}{}
 	many.WriteString("{")
 	for i := 0; i < 100; i++ {
 		if i > 0 {
 			many.WriteString(",")
 		}
 		fmt.Fprintf(&many, `"k%03d":1`, i)
+		all[fmt.Sprintf("k%03d", i)] = struct{}{}
 	}
 	many.WriteString("}")
-	if got := argShape(json.RawMessage(many.String())); len(got) != maxAuditArgs+1 {
-		t.Errorf("a call with 100 arguments kept %d shape entries, want %d", len(got), maxAuditArgs+1)
+	if got, _ := argShape(json.RawMessage(many.String()), all); len(got) != maxAuditArgs+1 || got[maxAuditArgs].Name != auditMoreArgs {
+		t.Errorf("a call with 100 declared arguments kept %d shape entries, want %d ending in %s", len(got), maxAuditArgs+1, auditMoreArgs)
+	}
+	if got, unknown := argShape(json.RawMessage(many.String()), nil); len(got) != 0 || len(unknown) != 100 {
+		t.Errorf("100 undeclared names: shape %d, unknown %d; want 0 and 100", len(got), len(unknown))
 	}
 }
 
@@ -205,7 +218,7 @@ func TestPurgeAuditArgumentsRewritesOldLogs(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	rep, err := PurgeAuditArguments(strings.NewReader(old), &out)
+	rep, err := PurgeAuditArguments(strings.NewReader(old), &out, testSalt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +246,109 @@ func TestPurgeAuditArgumentsRewritesOldLogs(t *testing.T) {
 	}
 	// Purging is idempotent.
 	var twice bytes.Buffer
-	if rep, err := PurgeAuditArguments(bytes.NewReader(out.Bytes()), &twice); err != nil || rep.Purged != 0 || twice.String() != out.String() {
+	if rep, err := PurgeAuditArguments(bytes.NewReader(out.Bytes()), &twice, testSalt); err != nil || rep.Purged != 0 || twice.String() != out.String() {
 		t.Errorf("a second purge changed the log (%+v, %v)", rep, err)
+	}
+}
+
+func auditLines(t *testing.T, text string) []map[string]any {
+	var evs []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("line does not decode (%v): %s", err, line)
+		}
+		evs = append(evs, m)
+	}
+	return evs
+}
+
+// TestAuditRecordsOnlyDeclaredArgumentNames is the regression for argument
+// KEYS reaching the log: "AKIAFAKESECRET123" was written as sent because it was
+// under 64 bytes and contained only identifier bytes. A key the schema does
+// not declare is counted under unknown_args and hashed into unknown_arg_hash,
+// never written; a declared key is kept.
+func TestAuditRecordsOnlyDeclaredArgumentNames(t *testing.T) {
+	var buf bytes.Buffer
+	fs := newFullServer(t, seedPaymentGraph, withAudit(NewAuditLog(&buf)))
+	ctx := context.Background()
+
+	for _, key := range []string{"AKIAFAKESECRET123", "ghp_lowercasecanary"} {
+		_, _ = fs.sess.CallTool(ctx, &sdk.CallToolParams{
+			Name: "search", Arguments: map[string]any{key: "keyname-carrying-secret"},
+		})
+	}
+	callTool(t, fs.sess, "callers", map[string]any{"name": "updateStatus", "limit": 3})
+
+	text := buf.String()
+	for _, c := range []string{"AKIAFAKESECRET123", "ghp_lowercasecanary", "keyname-carrying-secret", "updateStatus"} {
+		if strings.Contains(text, c) {
+			t.Errorf("the audit log contains %q:\n%s", c, text)
+		}
+	}
+	events := auditLines(t, text)
+	if len(events) != 3 {
+		t.Fatalf("recorded %d events, want 3:\n%s", len(events), text)
+	}
+	for i, ev := range events[:2] {
+		hash, _ := ev["unknown_arg_hash"].(string)
+		if ev["unknown_args"] != float64(1) || len(hash) != 8 || ev["arg_shape"] != nil {
+			t.Errorf("event %d: an undeclared argument name was not reduced to a count and a hash: %v", i, ev)
+		}
+	}
+	if events[0]["unknown_arg_hash"] == events[1]["unknown_arg_hash"] {
+		t.Error("two different undeclared names hashed alike")
+	}
+	shape, _ := json.Marshal(events[2]["arg_shape"])
+	if string(shape) != `[{"bytes":1,"name":"limit","type":"number"},{"bytes":14,"name":"name","type":"string"}]` ||
+		events[2]["unknown_args"] != nil {
+		t.Errorf("declared names were not kept as they are: %s %v", shape, events[2])
+	}
+}
+
+// TestAuditReplacesUndeclaredToolNames is the regression for a tool NAME
+// reaching the log: "AKIAFAKESECRET123_tool" was written as sent, cut only at
+// 128 bytes. A name GraphLume does not declare is "(unknown)" and a salted
+// hash, over the protocol and through an in-process front end alike; a
+// declared name is kept.
+func TestAuditReplacesUndeclaredToolNames(t *testing.T) {
+	var buf bytes.Buffer
+	fs := newFullServer(t, seedPaymentGraph, withAudit(NewAuditLog(&buf)))
+	ctx := context.Background()
+
+	for _, name := range []string{"AKIAFAKESECRET123_tool", "ghp_lowercasecanary_tool", "ghp_lowercasecanary_tool"} {
+		_, _ = fs.sess.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: map[string]any{"q": "x"}})
+	}
+	inv, err := fs.srv.NewInvoker(ctx, "rest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = inv.Call(ctx, "inproc_canary_zq", json.RawMessage(`{"q":"x"}`))
+	_ = inv.Close()
+	callTool(t, fs.sess, "search", map[string]any{"query": "x"})
+
+	text := buf.String()
+	for _, c := range []string{"AKIAFAKESECRET123", "ghp_lowercasecanary", "inproc_canary_zq"} {
+		if strings.Contains(text, c) {
+			t.Errorf("the audit log contains the tool name %q:\n%s", c, text)
+		}
+	}
+	events := auditLines(t, text)
+	if len(events) != 5 {
+		t.Fatalf("recorded %d events, want 5:\n%s", len(events), text)
+	}
+	hashes := make([]string, 4)
+	for i := 0; i < 4; i++ {
+		h, _ := events[i]["tool_hash"].(string)
+		if events[i]["tool"] != "(unknown)" || len(h) != 8 {
+			t.Errorf("event %d: an undeclared tool was recorded as %v", i, events[i])
+		}
+		hashes[i] = h
+	}
+	if hashes[1] != hashes[2] || hashes[0] == hashes[1] || hashes[3] == hashes[1] {
+		t.Errorf("tool hashes %v: the same name must hash alike and different names apart", hashes)
+	}
+	if events[4]["tool"] != "search" || events[4]["tool_hash"] != nil {
+		t.Errorf("a declared tool lost its name: %v", events[4])
 	}
 }

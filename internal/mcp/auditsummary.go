@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"runtime"
 	"sort"
 	"strings"
@@ -55,12 +56,6 @@ const (
 
 	// auditOtherKey collects the keys past a dimension's bound.
 	auditOtherKey = "(other)"
-	// auditInvalidTool collects events whose tool is not shaped like a tool
-	// name. A call to a name the server never registered is logged as sent,
-	// so a log can hold anything a client typed. A mistyped name that is
-	// still snake case (get_callers) is kept as itself: which wrong names
-	// agents reach for is worth seeing.
-	auditInvalidTool = "(not a tool name)"
 
 	// DefaultSlowestCalls is how many of the slowest calls a summary lists.
 	DefaultSlowestCalls = 10
@@ -126,6 +121,12 @@ type AuditSummary struct {
 	// version before 1.0.1 that kept the call's arguments as sent. Only the
 	// count is reported; `graphlume stats --purge-args` removes them.
 	LegacyArgumentEvents int64 `json:"legacy_argument_events,omitempty"`
+
+	// UndeclaredNameEvents counts events, anywhere in the file, whose tool
+	// name or an argument name GraphLume does not declare: written before
+	// 1.1.0, when such names were kept. They are counted under (unknown)
+	// here; `graphlume stats --purge-args` replaces them in the file.
+	UndeclaredNameEvents int64 `json:"undeclared_name_events,omitempty"`
 
 	// SessionCount is how many sessions the counted calls came from. On
 	// stateless HTTP a call without a session is counted in its client's
@@ -203,7 +204,7 @@ func (g *auditGroups) add(key string, ev *AuditEvent, tokens int64) {
 	if !ok {
 		// The two collecting rows are fixed keys, so they do not count
 		// against the bound they exist to enforce.
-		if len(g.byKey) >= g.max && key != auditInvalidTool && key != auditOtherKey {
+		if len(g.byKey) >= g.max && key != auditUnknownTool && key != auditOtherKey {
 			key = auditOtherKey
 			row = g.byKey[key]
 		}
@@ -352,21 +353,6 @@ func byCallsThenName(a, b AuditGroup) bool {
 
 func byName(a, b AuditGroup) bool { return a.Name < b.Name }
 
-// plausibleToolName reports whether s is shaped like a tool name: short lower
-// snake case. Looser than ValidToolName on purpose, which also demands a known
-// verb; this only has to keep control characters and essays out of a table.
-func plausibleToolName(s string) bool {
-	if s == "" || len(s) > 64 || s[0] < 'a' || s[0] > 'z' {
-		return false
-	}
-	for _, r := range s {
-		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
-			return false
-		}
-	}
-	return true
-}
-
 // validTransport reports whether s is a front-end name as the server writes
 // them: a short lower-case word.
 func validTransport(s string) bool {
@@ -388,6 +374,11 @@ func validTransport(s string) bool {
 // that was cut off mid-write, or that someone appended a note to, still has
 // every other line in it.
 func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error) {
+	return summarizeAudit(r, opts, declaredVocabulary())
+}
+
+// summarizeAudit is SummarizeAudit against a given vocabulary.
+func summarizeAudit(r io.Reader, opts AuditSummaryOptions, vocab auditVocabulary) (AuditSummary, error) {
 	keep := opts.Slowest
 	if keep <= 0 {
 		keep = DefaultSlowestCalls
@@ -412,7 +403,7 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 		citedBytes  int64
 	)
 
-	readErr := decodeAuditLines(r, func(p parsedAuditLine) {
+	readErr := decodeAuditLines(r, vocab, func(p parsedAuditLine) {
 		if p.tooLong {
 			sum.SkippedLines++
 			return
@@ -427,6 +418,9 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 		}
 		if len(ev.LegacyArguments) > 0 || ev.LegacyArgsCut {
 			sum.LegacyArgumentEvents++
+		}
+		if p.undeclared {
+			sum.UndeclaredNameEvents++
 		}
 		if (!opts.Since.IsZero() && when.Before(opts.Since)) || (!opts.Until.IsZero() && !when.Before(opts.Until)) {
 			sum.OutsideRange++
@@ -555,11 +549,12 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 
 // parsedAuditLine is one line of the log, read and decoded.
 type parsedAuditLine struct {
-	ev      AuditEvent
-	when    time.Time
-	ok      bool
-	tooLong bool
-	blank   bool
+	ev         AuditEvent
+	when       time.Time
+	ok         bool
+	tooLong    bool
+	blank      bool
+	undeclared bool // the tool or an argument name is not GraphLume's own
 }
 
 // auditBatchLines is how many lines are decoded as one unit of work.
@@ -577,7 +572,7 @@ type auditBatch struct {
 // each batch whole and in order. At most a few batches are in flight, so
 // memory stays bounded however long the log is. The error is the read's,
 // nil at the end of the log.
-func decodeAuditLines(r io.Reader, consume func(parsedAuditLine)) error {
+func decodeAuditLines(r io.Reader, vocab auditVocabulary, consume func(parsedAuditLine)) error {
 	workers := min(max(runtime.GOMAXPROCS(0)-1, 1), 8)
 	work := make(chan *auditBatch, workers)
 	ordered := make(chan *auditBatch, 2*workers)
@@ -629,8 +624,7 @@ func decodeAuditLines(r io.Reader, consume func(parsedAuditLine)) error {
 					case len(bytes.TrimSpace(line)) == 0:
 						b.parsed[i].blank = true
 					default:
-						p := &b.parsed[i]
-						p.ev, p.when, p.ok = parseAuditLine(line)
+						b.parsed[i] = parseAuditLine(line, vocab)
 					}
 				}
 				b.raw = nil
@@ -654,34 +648,46 @@ var tooLongMarker = []byte{0}
 
 // parseAuditLine decodes one line and normalises what will be used as a key.
 // ok is false for anything that is not an audit event this build understands.
-func parseAuditLine(line []byte) (AuditEvent, time.Time, bool) {
-	var ev AuditEvent
-	if err := json.Unmarshal(line, &ev); err != nil {
-		return ev, time.Time{}, false
+// A tool GraphLume does not declare is counted as auditUnknownTool, so no
+// name a client chose is printed.
+func parseAuditLine(line []byte, vocab auditVocabulary) parsedAuditLine {
+	var p parsedAuditLine
+	if err := json.Unmarshal(line, &p.ev); err != nil {
+		return p
 	}
-	when, err := time.Parse(time.RFC3339, ev.Time)
-	if err != nil || ev.Tool == "" {
-		return ev, time.Time{}, false
+	when, err := time.Parse(time.RFC3339, p.ev.Time)
+	if err != nil || p.ev.Tool == "" {
+		return p
 	}
-	switch ev.Outcome {
+	switch p.ev.Outcome {
 	case outcomeOK, outcomeToolError, outcomeProtocolError:
 	default:
-		return ev, time.Time{}, false
+		return p
 	}
-	if !plausibleToolName(ev.Tool) {
-		ev.Tool = auditInvalidTool
+	if p.ev.Tool != auditUnknownTool {
+		declared, ok := vocab[p.ev.Tool]
+		if !ok {
+			p.ev.Tool, p.undeclared = auditUnknownTool, true
+		}
+		for _, a := range p.ev.ArgShape {
+			if _, ok := declared[a.Name]; !ok && a.Name != "" && a.Name != auditMoreArgs {
+				p.undeclared = true
+				break
+			}
+		}
 	}
-	if !validTransport(ev.Transport) {
-		ev.Transport = auditOtherKey
+	if !validTransport(p.ev.Transport) {
+		p.ev.Transport = auditOtherKey
 	}
 	// Sizes and durations are added up; a negative one is a damaged line and
 	// must not be able to subtract from the totals.
-	ev.ResultBytes = max(ev.ResultBytes, 0)
-	ev.StructuredBytes = max(ev.StructuredBytes, 0)
-	ev.DurationMS = max(ev.DurationMS, 0)
-	ev.CitedFiles = max(ev.CitedFiles, 0)
-	ev.CitedFileBytes = max(ev.CitedFileBytes, 0)
-	return ev, when.UTC(), true
+	p.ev.ResultBytes = max(p.ev.ResultBytes, 0)
+	p.ev.StructuredBytes = max(p.ev.StructuredBytes, 0)
+	p.ev.DurationMS = max(p.ev.DurationMS, 0)
+	p.ev.CitedFiles = max(p.ev.CitedFiles, 0)
+	p.ev.CitedFileBytes = max(p.ev.CitedFileBytes, 0)
+	p.when, p.ok = when.UTC(), true
+	return p
 }
 
 // keepSlowest inserts c into a list held slowest-first and at most keep long.
@@ -737,20 +743,20 @@ type AuditPurgeReport struct {
 	// Lines is every line read. Purged is the events whose arguments were
 	// removed. Dropped is the lines that were not audit events, or too long to
 	// read, and were left out because what they hold cannot be checked.
-	Lines   int64 `json:"lines"`
-	Purged  int64 `json:"purged"`
-	Dropped int64 `json:"dropped"`
+	Lines    int64 `json:"lines"`
+	Purged   int64 `json:"purged"`
+	Scrubbed int64 `json:"scrubbed"`
+	Dropped  int64 `json:"dropped"`
 }
 
 // PurgeAuditArguments copies an audit log from r to w without the arguments
-// older versions recorded. Each event keeps every other field, gains the
-// argument shape when it had none, and loses "arguments" and
-// "arguments_truncated". The hash is not recomputed: the salt that would make
-// it comparable did not exist when the event was written.
-//
-// A line that is not a JSON object is dropped rather than copied, since it may
-// be an event cut off mid-write that still carries its arguments.
-func PurgeAuditArguments(r io.Reader, w io.Writer) (AuditPurgeReport, error) {
+// older versions recorded, and replaces any undeclared tool or argument names
+// with declared equivalents and hashes.
+func PurgeAuditArguments(r io.Reader, w io.Writer, salt []byte) (AuditPurgeReport, error) {
+	return purgeAuditLog(r, w, salt, declaredVocabulary())
+}
+
+func purgeAuditLog(r io.Reader, w io.Writer, salt []byte, vocab auditVocabulary) (AuditPurgeReport, error) {
 	var rep AuditPurgeReport
 	br := bufio.NewReaderSize(r, 64<<10)
 	bw := bufio.NewWriterSize(w, 64<<10)
@@ -771,25 +777,19 @@ func PurgeAuditArguments(r io.Reader, w io.Writer) (AuditPurgeReport, error) {
 			rep.Dropped++
 			continue
 		}
+		scrubbed := dropMisspelledKeys(fields)
 		args, had := fields["arguments"]
 		_, hadCut := fields["arguments_truncated"]
 		if had || hadCut {
 			rep.Purged++
 			if _, ok := fields["arg_shape"]; !ok && had {
-				var shape []AuditArg
-				if trimmed := bytes.TrimSpace(args); len(trimmed) > 0 && trimmed[0] == '"' {
-					// Cut arguments were stored as a string; their shape
-					// is unknown, only their size.
-					shape = []AuditArg{{Type: "truncated", Bytes: int64(len(trimmed))}}
-				} else {
-					shape = argShape(args)
-				}
-				if b, err := json.Marshal(shape); err == nil && len(shape) > 0 {
-					fields["arg_shape"] = b
-				}
+				legacyShape(fields, args, salt, vocab)
 			}
 			delete(fields, "arguments")
 			delete(fields, "arguments_truncated")
+		}
+		if scrubEventNames(fields, salt, vocab) || scrubbed {
+			rep.Scrubbed++
 		}
 		out, err := json.Marshal(fields)
 		if err != nil {
@@ -801,4 +801,112 @@ func PurgeAuditArguments(r io.Reader, w io.Writer) (AuditPurgeReport, error) {
 		}
 	}
 	return rep, bw.Flush()
+}
+
+// auditEventKeys are the JSON keys an AuditEvent can have.
+var auditEventKeys = func() []string {
+	var keys []string
+	rt := reflect.TypeFor[AuditEvent]()
+	for i := range rt.NumField() {
+		name, _, _ := strings.Cut(rt.Field(i).Tag.Get("json"), ",")
+		if name != "" && name != "-" {
+			keys = append(keys, name)
+		}
+	}
+	return keys
+}()
+
+// dropMisspelledKeys removes every key that equals a known one only when case
+// is ignored. encoding/json reads "TOOL" into Tool, so such a key would reach
+// the summary as the tool while escaping every check on "tool".
+func dropMisspelledKeys(fields map[string]json.RawMessage) bool {
+	changed := false
+	for k := range fields {
+		for _, known := range auditEventKeys {
+			if k != known && strings.EqualFold(k, known) {
+				delete(fields, k)
+				changed = true
+				break
+			}
+		}
+	}
+	return changed
+}
+
+// legacyShape gives an event from before 1.0.1 the shape its arguments would
+// be recorded with now.
+func legacyShape(fields map[string]json.RawMessage, args json.RawMessage, salt []byte, vocab auditVocabulary) {
+	trimmed := bytes.TrimSpace(args)
+	if len(trimmed) > 0 && trimmed[0] == '"' {
+		// Cut arguments were stored as a string; their shape is unknown, only
+		// their size.
+		fields["arg_shape"] = rawJSON([]AuditArg{{Type: "truncated", Bytes: int64(len(trimmed))}})
+		return
+	}
+	var tool string
+	_ = json.Unmarshal(fields["tool"], &tool)
+	shape, unknown := argShape(args, vocab[tool])
+	if len(shape) > 0 {
+		fields["arg_shape"] = rawJSON(shape)
+	}
+	if len(unknown) > 0 {
+		fields["unknown_args"] = rawJSON(len(unknown))
+		fields["unknown_arg_hash"] = rawJSON(auditNameHash(salt, "args", unknown...))
+	}
+}
+
+// scrubEventNames replaces, in one decoded event, every name GraphLume does
+// not declare: the tool by auditUnknownTool and tool_hash, and argument names
+// by unknown_args and unknown_arg_hash. It reports whether it changed anything.
+func scrubEventNames(fields map[string]json.RawMessage, salt []byte, vocab auditVocabulary) bool {
+	changed := false
+	rawTool, present := fields["tool"]
+	var tool string
+	if present && json.Unmarshal(rawTool, &tool) != nil {
+		tool = string(rawTool)
+	}
+	declared, known := vocab[tool]
+	if present && tool != auditUnknownTool && !known {
+		fields["tool"] = rawJSON(auditUnknownTool)
+		fields["tool_hash"] = rawJSON(auditNameHash(salt, "tool", tool))
+		changed = true
+	}
+	rawShape, ok := fields["arg_shape"]
+	if !ok {
+		return changed
+	}
+	var shape []AuditArg
+	if json.Unmarshal(rawShape, &shape) != nil {
+		delete(fields, "arg_shape")
+		return true
+	}
+	kept := make([]AuditArg, 0, len(shape))
+	var dropped []string
+	for _, a := range shape {
+		if _, ok := declared[a.Name]; ok || a.Name == "" || a.Name == auditMoreArgs {
+			kept = append(kept, a)
+			continue
+		}
+		dropped = append(dropped, a.Name)
+	}
+	if len(dropped) == 0 {
+		return changed
+	}
+	sort.Strings(dropped)
+	var prior int
+	_ = json.Unmarshal(fields["unknown_args"], &prior)
+	fields["unknown_args"] = rawJSON(max(prior, 0) + len(dropped))
+	fields["unknown_arg_hash"] = rawJSON(auditNameHash(salt, "args", dropped...))
+	if len(kept) > 0 {
+		fields["arg_shape"] = rawJSON(kept)
+	} else {
+		delete(fields, "arg_shape")
+	}
+	return true
+}
+
+// rawJSON encodes a value of a type that always encodes.
+func rawJSON(v any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
 }
