@@ -259,8 +259,13 @@ def semantic_env(e, mirror, **extra):
 
 
 def model_cache(e):
+    """The model cache's files, leaving out the empty per-asset lock file a
+    download takes (.<asset>.lock): it holds nothing, and stays so that every
+    process locks the same file; `semantic disable --purge-model` removes it."""
     d = os.path.join(e.home, ".graphlume", "models")
-    return sorted(os.listdir(d)) if os.path.isdir(d) else []
+    if not os.path.isdir(d):
+        return []
+    return sorted(n for n in os.listdir(d) if not (n.startswith(".") and n.endswith(".lock")))
 
 
 def git_init(d):
