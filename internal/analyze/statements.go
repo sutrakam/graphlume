@@ -50,7 +50,7 @@ func statementsIn(path string, src []byte) []located {
 	// convention.
 	out := embeddedStatements(string(src))
 	for _, o := range db.ORMStatements(path, src) {
-		out = append(out, located{Statement: o.Statement, Line: o.Line})
+		out = append(out, located{Statement: o.Statement, Line: o.Line, Framework: o.Framework})
 	}
 	return out
 }
