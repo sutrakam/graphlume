@@ -253,12 +253,14 @@ func semanticSimilarity(rank int) float64 {
 // not.
 //
 // The corroborated hits are ordered by weighted RRF of their semantic rank,
-// their file's lexical rank and its expansion rank, with a vendored or
-// generated path penalised, and at most th.SemanticSeeds of them, one per
+// their file's lexical rank and its expansion rank, each scaled by its
+// structural multiplier (structure, from symbolStructures; a hit missing from
+// it is judged by its path alone), and at most th.SemanticSeeds of them, one per
 // unit, are added on top of MaxSeeds. Name and lexical seeds keep every slot
 // they had, so with no hits the seed set is unchanged.
 func addSemanticSeeds(cat *catalogue, task string, seeds []seed, hits []SemanticHit,
-	lexical map[int64]*lexicalHit, expansion map[int64]*ExpansionMatch, ev map[int64]unitEvidence, th Thresholds) []seed {
+	lexical map[int64]*lexicalHit, expansion map[int64]*ExpansionMatch, ev map[int64]unitEvidence,
+	structure map[int64]search.Structure, th Thresholds) []seed {
 	if th.SemanticSeeds <= 0 || len(hits) == 0 {
 		return seeds
 	}
@@ -319,10 +321,14 @@ func addSemanticSeeds(cat *catalogue, task string, seeds []seed, hits []Semantic
 			ranks[search.SignalAgentExpansion] = exp.Rank
 		}
 		p := cat.path(h.SymbolID)
+		st, ok := structure[h.SymbolID]
+		if !ok {
+			st = search.PathStructure(p)
+		}
 		cands = append(cands, search.Candidate{
 			ID: h.SymbolID, Ranks: ranks, Exported: sym.Exported, Path: p, Line: sym.Range.Start.Line,
 			ExactName: search.ExactName(task, sym.Name),
-			Beta:      search.StructuralMultiplier(search.PathStructure(p)),
+			Beta:      search.StructuralMultiplier(st),
 		})
 		terms[h.SymbolID] = corroborating
 	}

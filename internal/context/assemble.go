@@ -161,8 +161,18 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 			semHits = hits
 		}
 	}
-	seeds = addSemanticSeeds(cat, req.Task, seeds, semHits, lexical, expHits, defEvidence, tuning.Thresholds)
-	seeds = addExpansionSeeds(cat, req.Task, intent, expTerms, seeds, lexical, expHits, tuning.Thresholds)
+	// The structural facts fusion weighs: the working diff, a used export,
+	// an explicit deprecation, a vendored or generated path.
+	near, nearFiles := nearSet(cat, req.WorkingDiff)
+	structure, structNote := symbolStructures(ctx, reg, runID, cat, semanticIDs(semHits), near)
+	if err := ctx.Err(); err != nil {
+		return Pack{}, err
+	}
+	if structNote != "" {
+		pack.Notes = append(pack.Notes, structNote)
+	}
+	seeds = addSemanticSeeds(cat, req.Task, seeds, semHits, lexical, expHits, defEvidence, structure, tuning.Thresholds)
+	seeds = addExpansionSeeds(cat, req.Task, intent, expTerms, seeds, lexical, expHits, nearFiles, tuning.Thresholds)
 
 	reached, notes, err := expand(ctx, g, expansionRoots(cat, seeds), budget, tuning.Thresholds)
 	if err != nil {

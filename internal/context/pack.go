@@ -25,6 +25,13 @@ type Request struct {
 	// lexical signal, weighted below the task's own words. Nil is the pack
 	// without them, byte-identical to a build that never had them.
 	Expand []string
+
+	// WorkingDiff are the definitions the working-tree diff changes and
+	// those one resolved CALLS edge from them, as the handoff tool maps the
+	// diff onto this index. Where fusion orders seed candidates, one in it,
+	// or a file holding one, gets the structural multiplier's working-diff
+	// boost. Nil is no diff: a clean tree, or a caller with no working tree.
+	WorkingDiff []int64
 }
 
 // Item is one unit of context, with the reason it earned its tokens.

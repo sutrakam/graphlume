@@ -335,11 +335,12 @@ func expansionNameTerms(terms []expandTerm) []Term {
 // addLexicalSeeds; this takes the files that admit only once the expand terms
 // are counted (TextAdmits), so a single guessed word never seeds anything. They
 // are ordered by weighted RRF of their expansion rank and their task-word
-// rank, a vendored or generated path penalised, and at most
+// rank, a vendored or generated path penalised and a file holding part of the
+// working diff (nearFiles) boosted, and at most
 // th.ExpansionSeeds of them, one unit each, are added on top of MaxSeeds.
 // With no expand terms the seed set is unchanged.
 func addExpansionSeeds(cat *catalogue, task string, in Intent, terms []expandTerm, seeds []seed,
-	lexical map[int64]*lexicalHit, hits map[int64]*ExpansionMatch, th Thresholds) []seed {
+	lexical map[int64]*lexicalHit, hits map[int64]*ExpansionMatch, nearFiles map[int64]bool, th Thresholds) []seed {
 	if th.ExpansionSeeds <= 0 || len(hits) == 0 {
 		return seeds
 	}
@@ -378,9 +379,11 @@ func addExpansionSeeds(cat *catalogue, task string, in Intent, terms []expandTer
 		if r := fileRank[fileID]; r > 0 {
 			ranks[search.SignalLexical] = r
 		}
+		st := search.PathStructure(e.Path)
+		st.InWorkingDiff = nearFiles[fileID]
 		cands = append(cands, search.Candidate{
 			ID: fileID, Ranks: ranks, Path: e.Path,
-			Beta: search.StructuralMultiplier(search.PathStructure(e.Path)),
+			Beta: search.StructuralMultiplier(st),
 		})
 	}
 	if len(cands) == 0 {
