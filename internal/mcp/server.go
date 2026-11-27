@@ -194,6 +194,10 @@ type Server struct {
 	// a running server.
 	headRepo *acquiregit.Repo
 
+	// worktree is the changed files prompt grounding lists, read beside its
+	// lookup; see groundingTree. Shared with scoped views.
+	worktree *groundingTree
+
 	// prechecker serves precheck. One for the server's lifetime, shared with
 	// scoped views, so its breaker sees every call rather than one each.
 	prechecker *verify.PreWriteChecker
@@ -282,14 +286,17 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		assembler  *devctx.Assembler
 		capDeps    capability.Deps
 		prechecker *verify.PreWriteChecker
+		worktree   *groundingTree
 	)
 	if share != nil {
 		headRepo, assembler, capDeps, prechecker = share.headRepo, share.assembler, share.capDeps, share.prechecker
+		worktree = share.worktree
 	} else {
 		headRepo, _ = acquiregit.Open(deps.Config.RepoRoot)
 		assembler = devctx.NewAssembler()
 		capDeps = capability.NewDeps(deps.Registry, deps.Graph)
 		prechecker = verify.NewPreWriteChecker()
+		worktree = newGroundingTree(deps.Config.RepoRoot)
 	}
 
 	allowed := toolFilter(deps.Config.MCPProfile, deps.AllowTools)
@@ -302,6 +309,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		capDeps:    capDeps,
 		runMeta:    make(map[int64]runMeta),
 		headRepo:   headRepo,
+		worktree:   worktree,
 		prechecker: prechecker,
 		usage:      newUsageBook(),
 		now:        time.Now,

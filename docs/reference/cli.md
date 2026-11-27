@@ -1438,6 +1438,13 @@ echo '{"hook_event_name":"UserPromptSubmit","prompt":"fix it"}' | graphlume prom
 | `--no-diff` | leave out the uncommitted diff's files |
 | `--hook` | act as a Claude Code `UserPromptSubmit` hook |
 
+HEAD, for the stale-index banner, is read from the git directory. The
+changed files come from `git status` (tracked files only), which runs beside
+the index lookup with at most half the budget, so a slow status costs the
+answer its changed files and never the lookup's time. Under `serve`, a status
+that outlasts its call is kept for the next one, which lists those files and
+says how old the list is.
+
 With `--hook` it reads the hook's JSON from standard input (at most 1 MiB,
 within 3 seconds, never from a terminal) and writes one line of JSON:
 `hookSpecificOutput.additionalContext` when the prompt was grounded, `{}` when

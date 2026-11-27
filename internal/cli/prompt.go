@@ -133,35 +133,37 @@ so the prompt is still sent, without added context.`,
 			}
 			callCtx, cancelCall := context.WithTimeout(ctx, timeout)
 			defer cancelCall()
-			var headSHA, builtAtSHA, dirtyFP string
-			var diffFiles []string
+			var headSHA, builtAtSHA string
+			var changes func(context.Context) ([]string, string)
 			if run, rerr := s.reg.CurrentRun(ctx); rerr == nil && run != nil {
 				builtAtSHA = run.GitRevision
 			}
 			if g.cfg.RepoRoot != "" {
-				// git and the lookup share one budget: git gets at most half of
-				// it, and this caller stops waiting for the lookup when the whole
-				// budget is spent, so a fallback answers within the configured
-				// timeout instead of after git's time plus the lookup's.
-				gitCtx, cancel := context.WithTimeout(callCtx, min(150*time.Millisecond, timeout/2))
-				headSHA, diffFiles, dirtyFP = acquiregit.GroundingState(gitCtx, g.cfg.RepoRoot, includeDiff)
-				cancel()
+				// HEAD comes from the git directory, which costs no
+				// process. The status runs beside the lookup, with at most
+				// half of the budget, so a slow one costs the answer its
+				// changed files and never the lookup's time.
+				if repo, oerr := acquiregit.Open(g.cfg.RepoRoot); oerr == nil {
+					headSHA, _ = repo.HeadSHA(callCtx)
+				}
+				if includeDiff {
+					changes = startTrackedChanges(callCtx, g.cfg.RepoRoot, min(150*time.Millisecond, timeout/2))
+				}
 			}
 
 			spec, err := devctx.GroundPrompt(callCtx, devctx.NewAssembler(), s.reg, graph.New(s.db), s.runID, devctx.PromptOptions{
-				RawPrompt:        raw,
-				Enabled:          enabled,
-				Mode:             mode,
-				MaxTokens:        maxTokens,
-				Timeout:          timeout,
-				IncludeDiff:      includeDiff,
-				ScopeDir:         scopeDir,
-				RepoRoot:         g.cfg.RepoRoot,
-				HeadSHA:          headSHA,
-				BuiltAtSHA:       builtAtSHA,
-				DirtyFingerprint: dirtyFP,
-				DiffFiles:        diffFiles,
-				FastColdStart:    true,
+				RawPrompt:     raw,
+				Enabled:       enabled,
+				Mode:          mode,
+				MaxTokens:     maxTokens,
+				Timeout:       timeout,
+				IncludeDiff:   includeDiff,
+				ScopeDir:      scopeDir,
+				RepoRoot:      g.cfg.RepoRoot,
+				HeadSHA:       headSHA,
+				BuiltAtSHA:    builtAtSHA,
+				Changes:       changes,
+				FastColdStart: true,
 			})
 			if err != nil {
 				return err
@@ -178,6 +180,27 @@ so the prompt is still sent, without added context.`,
 	cmd.Flags().BoolVar(&hookOut, "hook", false, "Emit UserPromptSubmit hook JSON payload")
 	cmd.Flags().StringVar(&scopeDir, "scope", "", "Scope candidate symbols to a directory prefix")
 	return cmd
+}
+
+// startTrackedChanges starts reading root's changed tracked files, for at
+// most limit, and returns what grounding calls for them once its lookup is
+// done: it waits for the read until the read ends or ctx does.
+func startTrackedChanges(ctx context.Context, root string, limit time.Duration) func(context.Context) ([]string, string) {
+	readCtx, cancel := context.WithTimeout(ctx, limit)
+	done := make(chan []string, 1)
+	go func() {
+		defer cancel()
+		files, _ := acquiregit.TrackedChanges(readCtx, root)
+		done <- files
+	}()
+	return func(ctx context.Context) ([]string, string) {
+		select {
+		case files := <-done:
+			return files, ""
+		case <-ctx.Done():
+			return nil, ""
+		}
+	}
 }
 
 // hookInputLimit caps the hook's JSON. A prompt is text a person typed; a
