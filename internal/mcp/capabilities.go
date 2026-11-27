@@ -1050,12 +1050,8 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 func runNotes(plan tests.TestPlan) []string {
 	var out []string
 	for _, c := range plan.Commands {
-		where := ""
-		if c.Dir != "." {
-			where = " in " + c.Dir
-		}
-		out = append(out, fmt.Sprintf("Run%s: %s (%d test(s), found by %s, confidence %s)",
-			where, c.Command, len(c.Tests), c.Signal, c.Confidence))
+		out = append(out, fmt.Sprintf("Run: %s (%d test(s), found by %s, confidence %s)",
+			c.CommandLine(), len(c.Tests), c.Signal, c.Confidence))
 	}
 	for _, u := range plan.Unplanned {
 		out = append(out, fmt.Sprintf("Run %s (%s) by hand: %s.", u.Test, u.File, u.Reason))

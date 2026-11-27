@@ -2,6 +2,7 @@ package tests
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -218,5 +219,35 @@ func TestStrongestPerTestRunsASharedTestOnce(t *testing.T) {
 		if len(plan.Commands) != 1 || !reflect.DeepEqual(plan.Commands[0].Tests, []string{"TestLoad", "TestSave"}) {
 			t.Errorf("plan = %+v, want one command running TestLoad and TestSave", plan.Commands)
 		}
+	}
+}
+
+func TestRunCommandLineQuotesDirectorySafely(t *testing.T) {
+	root := t.TempDir()
+	dangerDir := "a b'$(touch x)"
+	dirPath := filepath.Join(root, dangerDir)
+	if err := os.MkdirAll(dirPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := RunCommand{
+		Dir:     dangerDir,
+		Command: "touch inside.marker",
+	}
+	line := cmd.CommandLine()
+
+	// Execute via sh -c inside root
+	shCmd := exec.Command("sh", "-c", line)
+	shCmd.Dir = root
+	if out, err := shCmd.CombinedOutput(); err != nil {
+		t.Fatalf("sh -c %q failed: %v\n%s", line, err, out)
+	}
+
+	// Assert no file named x in root
+	if _, err := os.Stat(filepath.Join(root, "x")); err == nil {
+		t.Fatal("security defect: file 'x' was created by shell injection from directory name!")
+	}
+	// Assert inside.marker was created inside dirPath
+	if _, err := os.Stat(filepath.Join(dirPath, "inside.marker")); err != nil {
+		t.Fatalf("inside.marker was not created in %s: %v", dirPath, err)
 	}
 }
