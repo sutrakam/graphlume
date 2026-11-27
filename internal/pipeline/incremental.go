@@ -2,7 +2,9 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	iofs "io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -43,6 +45,10 @@ type FileChange struct {
 	Touched     bool
 	SizeBytes   int64
 	ModTimeUnix int64
+
+	// SkipReason is the walk's reason for not reading the file; such a file is
+	// recorded, never opened.
+	SkipReason string
 }
 
 // IncrementalStats reports what an incremental pass did.
@@ -206,9 +212,9 @@ func diffAgainst(
 		oldHash, existed := prior[d.Path]
 		switch {
 		case !existed:
-			changes = append(changes, FileChange{Path: d.Path, Kind: ChangeAdded})
+			changes = append(changes, FileChange{Path: d.Path, Kind: ChangeAdded, SkipReason: skipReason(d)})
 		case oldHash != d.ContentHash:
-			changes = append(changes, FileChange{Path: d.Path, Kind: ChangeModified})
+			changes = append(changes, FileChange{Path: d.Path, Kind: ChangeModified, SkipReason: skipReason(d)})
 		default:
 			ch := FileChange{Path: d.Path, Kind: ChangeSame}
 			// Read, identical, and stat'ed differently from the index: record
@@ -235,6 +241,14 @@ func diffAgainst(
 	// registry digest depends on.
 	sort.Slice(changes, func(i, j int) bool { return changes[i].Path < changes[j].Path })
 	return changes, nil
+}
+
+// skipReason is why the walk did not read d, or "" when it did.
+func skipReason(d fs.Discovered) string {
+	if d.Skipped {
+		return d.SkipReason
+	}
+	return ""
 }
 
 // IncrementalOptions configures an incremental pass.
@@ -344,7 +358,7 @@ func Incremental(
 			continue
 
 		case ChangeAdded, ChangeModified:
-			facts, err := reindexOne(ctx, walker, parsers, ch.Path)
+			facts, err := reindexOne(ctx, walker, parsers, ch.Path, ch.SkipReason)
 			if err != nil {
 				return stats, fmt.Errorf("reindex %s: %w", ch.Path, err)
 			}
@@ -502,7 +516,12 @@ func routeMountTouched(ctx context.Context, reg *registry.Registry, runID int64,
 			}
 		}
 		if ch.Kind != ChangeDeleted {
-			b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(ch.Path))) //nolint:gosec // a file of the repository being indexed
+			// A link or FIFO is recorded without its bytes, so it declares
+			// nothing; see readRegular.
+			b, err := readRegular(root, ch.Path, 0)
+			if refusedRead(err) {
+				continue
+			}
 			if err != nil || re.Match(b) {
 				return true
 			}
@@ -602,34 +621,63 @@ func Refresh(
 // reindexOne parses a single file, mirroring the full pipeline's failure
 // policy: a file that cannot be read or parsed is recorded with a non-ok status
 // rather than aborting.
-func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, relPath string) (FileFacts, error) {
+//
+// It never opens what the full walk would not. A symlink escaping the root
+// would put host data in the index, and opening a FIFO blocks the pass
+// forever. skipReason is the walk's verdict on the path; the entry is judged
+// again here because it may have been replaced since the walk.
+func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, relPath, skipReason string) (FileFacts, error) {
 	abs := filepath.Join(walker.Root(), filepath.FromSlash(relPath))
 
-	info, err := os.Stat(abs)
+	switch skipReason {
+	case fs.SkipSymlink, fs.SkipSymlinkEscape, fs.SkipIrregular, fs.SkipUnreadable:
+		return unopened(walker, relPath, skipReason, 0), nil
+	}
+	// Lstat, not Stat: the file may have become a link or a FIFO since the walk.
+	info, err := os.Lstat(abs)
 	if err != nil {
 		return FileFacts{}, err
+	}
+	switch {
+	case info.Mode()&iofs.ModeSymlink != 0:
+		return unopened(walker, relPath, fs.SkipSymlink, info.ModTime().Unix()), nil
+	case !info.Mode().IsRegular():
+		return unopened(walker, relPath, fs.SkipIrregular, info.ModTime().Unix()), nil
 	}
 
 	// The size limit, checked BEFORE the read. The full path never reads a
 	// file discovery refused; this path is handed bare paths, so without the
 	// check an edit to a multi-gigabyte file would be read into memory whole
 	// in order to be told it is too large.
-	if limit := walker.MaxFileSize(); info.Size() > limit {
+	limit := walker.MaxFileSize()
+	tooLarge := func(size int64) FileFacts {
 		return FileFacts{File: model.File{
 			Path:        relPath,
 			Language:    languageForPath(parsers, relPath),
-			SizeBytes:   info.Size(),
+			SizeBytes:   size,
 			ModTimeUnix: info.ModTime().Unix(),
 			ParseStatus: string(parse.StatusSkipped),
-			ParseError:  parse.TooLargeError(info.Size(), limit),
-		}}, nil
+			ParseError:  parse.TooLargeError(size, limit),
+		}}
+	}
+	if info.Size() > limit {
+		return tooLarge(info.Size()), nil
 	}
 
-	//nolint:gosec // Reading discovered repository files IS this package's
-	// purpose. abs is built from walker.Root() plus a path the walker produced,
-	// and the walker refuses symlinks that escape the root.
-	src, err := os.ReadFile(abs)
-	if err != nil {
+	// Read inside the root, not by the joined name: a directory above the file
+	// can have become a link out of the root since the Lstat, and the open is
+	// non-blocking and judges the handle it got, so a FIFO swapped in after the
+	// Lstat cannot hang the pass either.
+	src, _, err := security.ReadFileContained(walker.Root(), relPath, security.WithMaxBytes(limit))
+	switch {
+	case errors.Is(err, security.ErrTooLarge):
+		// Grown past the limit since the Lstat; at most limit+1 bytes were read.
+		return tooLarge(limit + 1), nil
+	case errors.Is(err, security.ErrOutsideRoot):
+		return unopened(walker, relPath, fs.SkipSymlinkEscape, info.ModTime().Unix()), nil
+	case errors.Is(err, security.ErrNotRegular):
+		return unopened(walker, relPath, fs.SkipIrregular, info.ModTime().Unix()), nil
+	case err != nil:
 		return FileFacts{}, err
 	}
 
@@ -908,6 +956,28 @@ func writeIncrementalReferences(
 		})
 	}
 	return reg.ReplaceFileReferences(ctx, runID, fileID, refs, registryImports(facts))
+}
+
+// unopened records relPath as the full walk records a file it refused to open:
+// skipped, with the reason as its parse error, and its language from the name
+// alone.
+func unopened(walker *fs.Walker, relPath, reason string, modTime int64) FileFacts {
+	det := walker.Detect(relPath, nil)
+	facts := FileFacts{File: model.File{
+		Path:        relPath,
+		Language:    det.Language,
+		DetectedBy:  string(det.Method),
+		ModTimeUnix: modTime,
+		ParseStatus: string(parse.StatusSkipped),
+		ParseError:  reason,
+	}}
+	// As Runner.processFile does: a refused manifest is a problem the infra
+	// report shows, not an absence.
+	if infra.Candidate(relPath) {
+		facts.Infra = infra.File{Path: relPath, Problems: []infra.Problem{{Reason: reason}}}
+		facts.HasInfra = true
+	}
+	return facts
 }
 
 // languageForPath names the language a path would be parsed as, or "" when no

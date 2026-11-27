@@ -604,3 +604,25 @@ func TestPythonSourceRootsAreConfiguredNotImported(t *testing.T) {
 		t.Errorf("a project's own config was overwritten: %q", b)
 	}
 }
+
+// A manifest linked in from outside the root names someone else's package;
+// counting it as the repository's own would change what is proven its code.
+func TestOwnPackagesNeverReadsThroughASymlink(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	for name, body := range map[string]string{
+		"package.json": `{"name": "outside-npm"}`,
+		"Cargo.toml":   "[package]\nname = \"outside-cargo\"\n",
+	} {
+		if err := os.WriteFile(filepath.Join(outside, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(outside, name), filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := ownPackages(root, []model.File{{Path: "Cargo.toml", Language: "toml"}, {Path: "package.json", Language: "json"}})
+	if len(got) != 0 {
+		t.Errorf("ownPackages = %v from manifests outside the root, want none", got)
+	}
+}

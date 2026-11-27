@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -486,5 +488,26 @@ func TestHandoffJSONCarriesTheCapsule(t *testing.T) {
 	}
 	if r.Handoff.BudgetTokens != 400 || r.Handoff.EstimatedTokens == 0 || r.Handoff.LineMapping == "" {
 		t.Fatalf("capsule = %+v", r.Handoff)
+	}
+}
+
+// The index records a symlink without its bytes, as the walk does, so the
+// working tree's side of a linked path is not the target's content. Hashing
+// through the link would claim the index holds a file it never read.
+func TestHandoffDiskHashesNeverReadThroughASymlink(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "real.go"), []byte("package p\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Relative, as a committed link is: os.Root follows one that stays inside.
+	if err := os.Symlink("real.go", filepath.Join(root, "link.go")); err != nil {
+		t.Fatal(err)
+	}
+	got := diskHashes(root, []string{"real.go", "link.go"})
+	if got["real.go"] == "" {
+		t.Fatal("a regular file was not hashed")
+	}
+	if h, ok := got["link.go"]; ok {
+		t.Errorf("link.go hashed through its link as %s, want it left out", h)
 	}
 }

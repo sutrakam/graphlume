@@ -1022,14 +1022,14 @@ func ownPackages(root string, files []model.File) [][2]string {
 				add("python", part)
 			}
 		case filepath.Base(f.Path) == "Cargo.toml":
-			raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path))) //nolint:gosec // G304: Cargo.toml inside the repository being indexed, read for its package name only
-			if err != nil || len(raw) > maxKeyedInput {
+			raw, err := readRegular(root, f.Path, maxKeyedInput)
+			if err != nil {
 				continue
 			}
 			add("cargo", cargoPackageName(string(raw)))
 		case filepath.Base(f.Path) == "package.json":
-			raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path))) //nolint:gosec // G304: package.json inside the repository being indexed, read for its "name" only
-			if err != nil || len(raw) > maxKeyedInput {
+			raw, err := readRegular(root, f.Path, maxKeyedInput)
+			if err != nil {
 				continue
 			}
 			var pj struct {
