@@ -74,7 +74,7 @@ was found there. Consult each module's own repository to confirm.
 | `github.com/golang/protobuf` | v1.5.4 | no | BSD-3-Clause |
 | `github.com/google/go-cmp` | v0.7.0 | no | BSD-3-Clause |
 | `github.com/google/gofuzz` | v1.2.0 | no | Apache-2.0 |
-| `github.com/google/jsonschema-go` | v0.4.3 | no | MIT |
+| `github.com/google/jsonschema-go` | v0.4.3 | yes | MIT |
 | `github.com/google/pprof` | v0.0.0-20260802141513-ef3492d7dac3 | no | Apache-2.0 |
 | `github.com/google/uuid` | v1.6.0 | no | BSD-3-Clause |
 | `github.com/grpc-ecosystem/grpc-gateway/v2` | v2.30.0 | no | BSD-3-Clause |
