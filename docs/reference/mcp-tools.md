@@ -171,6 +171,16 @@ them, and is tagged `discovery_mode=agent_expansion`; every row says which expan
 terms it matched. `mode: semantic` ranks symbols by meaning alone and does not
 search them, and says so.
 
+Where lists are fused (`hybrid`, or any mode with `expand`), a file that holds
+part of the working-tree diff ranks higher: a definition the diff changes, as
+`handoff` maps it onto the index, or one a resolved call edge joins to one. A
+vendored or generated file ranks lower. Neither changes a confidence, and a
+file with no callers is never ranked down for it. `context` weighs the diff
+the same way when it fuses semantic or `expand` candidates, and also ranks up
+an exported definition something calls and down one an explicit marker
+(`@Deprecated`, `// Deprecated:`, a `@deprecated` doc tag,
+`@warnings.deprecated`) deprecates.
+
 ### `symbol`
 
 Locate a symbol's definition by name. Faster and more precise than searching when you already know the identifier. Every definition of the name is listed with its file and line; when there are several, pass one row's `path` and `line` to the other tools to choose it. If this returns nothing, the symbol may still exist under a different name or in an unindexed file — fall back to search rather than concluding it is absent.

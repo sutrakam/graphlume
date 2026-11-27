@@ -202,6 +202,9 @@ type Server struct {
 	diffs diffCache
 	// packs remembers recent context packs; see packCache.
 	packs packCache
+	// workingDiffs remembers the last working-tree diff mapping; see
+	// workingDiffCache.
+	workingDiffs workingDiffCache
 
 	// stable remembers the repository-wide do_not_read files per index
 	// state; see stableCache.

@@ -112,7 +112,8 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 		}
 		meaning[sym.FilePath] = semFile{rank: len(meaning) + 1, sym: sym}
 	}
-	files := fileLists{query: query, semantic: true, lexical: matches, meaning: meaning, expansion: exp}.fuse()
+	files := fileLists{query: query, semantic: true, lexical: matches, meaning: meaning, expansion: exp,
+		near: s.workingDiff(ctx, runID).files}.fuse()
 	more := len(files) > limit
 	if more {
 		files = files[:limit]

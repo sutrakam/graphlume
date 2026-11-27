@@ -29,6 +29,10 @@ type fileLists struct {
 	lexical   []registry.FileMatch
 	meaning   map[string]semFile
 	expansion []devctx.ExpansionMatch
+	// near are the files holding part of the working-tree diff
+	// (workingDiff): each gets the structural multiplier's working-diff
+	// boost. Nil is no diff.
+	near map[string]bool
 }
 
 // ExpandedFile is one file of a search the expand terms took part in.
@@ -61,8 +65,10 @@ func (l fileLists) fuse() []ExpandedFile {
 	entryFor := func(path string) *entry {
 		e := byPath[path]
 		if e == nil {
+			st := search.PathStructure(path)
+			st.InWorkingDiff = l.near[path]
 			e = &entry{cand: &search.Candidate{ID: int64(len(order) + 1), Path: path, Ranks: map[search.Signal]int{},
-				Beta: search.StructuralMultiplier(search.PathStructure(path))}}
+				Beta: search.StructuralMultiplier(st)}}
 			byPath[path] = e
 			order = append(order, e)
 		}
@@ -143,9 +149,11 @@ func (f ExpandedFile) item() Item {
 // SearchExpanded is the lexical search fused with the caller's expand terms:
 // the files match finds and the files the terms find, best first, at most
 // limit of them, and whether more were found. expand are
-// devctx.ValidateExpand's output. The command line and the search tool share
-// it, so both answer the same question the same way.
-func SearchExpanded(ctx context.Context, reg devctx.FileSearcher, query, match string, expand []string, limit int) ([]ExpandedFile, bool, error) {
+// devctx.ValidateExpand's output, and near the files holding part of the
+// working-tree diff (nil for none). The command line and the search tool
+// share it, so both answer the same question the same way.
+func SearchExpanded(ctx context.Context, reg devctx.FileSearcher, query, match string, expand []string,
+	near map[string]bool, limit int) ([]ExpandedFile, bool, error) {
 	lexical, err := reg.SearchFiles(ctx, match, searchFanIn)
 	if err != nil {
 		return nil, false, err
@@ -154,7 +162,7 @@ func SearchExpanded(ctx context.Context, reg devctx.FileSearcher, query, match s
 	if err != nil {
 		return nil, false, err
 	}
-	files := fileLists{query: query, lexical: lexical, expansion: exp}.fuse()
+	files := fileLists{query: query, lexical: lexical, expansion: exp, near: near}.fuse()
 	more := len(files) > limit
 	if more {
 		files = files[:limit]

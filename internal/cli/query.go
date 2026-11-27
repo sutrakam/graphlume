@@ -447,7 +447,9 @@ func searchExpanded(cmd *cobra.Command, g *Global, s *session, query, match stri
 	for _, n := range notes {
 		g.Log().Info(n)
 	}
-	files, more, err := devmcp.SearchExpanded(cmd.Context(), s.reg, query, match, expand, limit)
+	// No working diff: the command answers from the index alone, as its
+	// other modes do.
+	files, more, err := devmcp.SearchExpanded(cmd.Context(), s.reg, query, match, expand, nil, limit)
 	if err != nil {
 		return fmt.Errorf("search: %w", err)
 	}

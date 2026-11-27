@@ -310,7 +310,7 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 // searchLexicalExpanded is the lexical answer fused with the expand terms.
 func (s *Server) searchLexicalExpanded(ctx context.Context, req *sdk.CallToolRequest, runID int64, status, query, match string,
 	expand []string, limit int, notes, rewritten []string) (*sdk.CallToolResult, *Response, error) {
-	files, more, err := SearchExpanded(ctx, s.deps.Registry, query, match, expand, limit)
+	files, more, err := SearchExpanded(ctx, s.deps.Registry, query, match, expand, s.workingDiff(ctx, runID).files, limit)
 	if err != nil {
 		return searchFailure(query, err)
 	}

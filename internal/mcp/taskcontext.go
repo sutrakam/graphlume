@@ -103,6 +103,11 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// holds what is searched, in one order, however the caller wrote it.
 	expand, _ := devctx.ValidateExpand(args.Task, args.Expand)
 	req := devctx.Request{Task: args.Task, Semantic: s.deps.PackSemantic, Expand: args.Expand}
+	// Only a pack that fuses seed candidates weighs the working diff, so
+	// only one that can (semantic hits or expand terms) reads it.
+	if req.Semantic != nil || len(expand) > 0 {
+		req.WorkingDiff = s.workingDiff(ctx, runID).symbols
+	}
 	if args.MaxTokens > 0 {
 		req.Budget = budgetForTokens(args.MaxTokens)
 	}
@@ -120,7 +125,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// so an incremental re-index is never answered from memory.
 	key := ""
 	if fp, ferr := s.deps.Registry.CatalogueFingerprint(ctx, runID); ferr == nil {
-		key = fmt.Sprintf("%d|%v|%q|%+v|semantic=%t|expand=%q", runID, fp, args.Task, req.Budget, req.Semantic != nil, expand)
+		key = fmt.Sprintf("%d|%v|%q|%+v|semantic=%t|expand=%q|diff=%v", runID, fp, args.Task, req.Budget, req.Semantic != nil, expand, req.WorkingDiff)
 	}
 	pack, err := s.packs.get(key, func() (devctx.Pack, error) {
 		return s.assembler.Assemble(ctx, s.deps.Registry, s.deps.Graph, runID, req)
