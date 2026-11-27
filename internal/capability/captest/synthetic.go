@@ -51,6 +51,12 @@ type SyntheticSpec struct {
 	// without text, which is what every other fixture here wants.
 	TextFiles, TextLines int
 
+	// Entries adds that many routes, each exposing an ordinary function, and
+	// one sink definition, sql/db.go's Exec, that every SinkEvery-th
+	// function calls: the entry points and the sink a taint walk starts from
+	// and looks for. Zero leaves the fixture without them.
+	Entries, SinkEvery int
+
 	Refs Refs
 }
 
@@ -86,6 +92,10 @@ type SyntheticInfo struct {
 	// TargetTested is a symbol that has a conventionally-named test which also
 	// calls it, so all three discovery signals have something to find.
 	TargetTestedName string
+
+	// Entries is how many routes were added, and SinkCallers how many
+	// functions call the sink (see SyntheticSpec.Entries).
+	Entries, SinkCallers int
 }
 
 // BuildSynthetic generates a repository-scale fixture and returns Deps over the
@@ -124,10 +134,13 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64, 
 		tb.Fatalf("run id: %v", err)
 	}
 
-	paths := make([]string, spec.Files+1)
+	paths := make([]string, spec.Files+1, spec.Files+2)
 	// The reference rows need a file to hang off; it is not part of the
 	// symbol-bearing file set.
 	paths[spec.Files] = "refs.go"
+	if spec.Entries > 0 {
+		paths = append(paths, syntheticSinkFile)
+	}
 	for i := 0; i < spec.Files; i++ {
 		// One directory per ten files, and every tenth file a test file, so
 		// InDir and the sibling-test check both operate on realistic fan-out.
@@ -230,6 +243,8 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64, 
 			}
 		})
 
+	info.Entries, info.SinkCallers = seedEntries(tb, db, runID, spec, paths, fileIDs)
+
 	createEdgeIndexes(tb, db)
 	seedRefs(tb, db, runID, fileIDs["refs.go"], spec.Refs)
 	seedText(tb, db, spec, paths, fileIDs)
@@ -253,6 +268,58 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64, 
 	tb.Logf("synthetic fixture: %d symbols, %d edges, %d files, built in %s",
 		info.Symbols, info.Edges, info.Files, info.BuildIn.Round(time.Millisecond))
 	return capability.NewDeps(registry.New(db), graph.New(db)), runID, info
+}
+
+// syntheticSinkFile holds the sink definition. Taint's default rules name
+// db.Exec, which a definition answers to as "<directory>.<name>", so the
+// file sits in directory db.
+const syntheticSinkFile = "db/sql.go"
+
+// seedEntries adds spec.Entries routes, each exposing the function spread
+// evenly through the symbol ids, and the sink Exec in syntheticSinkFile,
+// called by every spec.SinkEvery-th function. It returns how many routes
+// and how many sink callers it wrote.
+func seedEntries(tb testing.TB, db *store.DB, runID int64, spec SyntheticSpec, paths []string, fileIDs map[string]int64) (int, int) {
+	tb.Helper()
+	if spec.Entries <= 0 {
+		return 0, 0
+	}
+	sinkID := spec.Symbols + spec.Entries + 1
+	bulk(tb, db, `
+		INSERT INTO symbols (id, index_run_id, file_id, kind, name, fqn,
+		                     start_line, end_line, exported, confidence, source)
+		VALUES (?,?,?,?,?,?,?,?,1,'high','source_code')`,
+		func(emit func(...any)) {
+			for e := 1; e <= spec.Entries; e++ {
+				path := paths[e%spec.Files]
+				name := fmt.Sprintf("GET /r%d", e)
+				emit(spec.Symbols+e, runID, fileIDs[path], string(model.KindEndpoint), name, path+"#"+name, 1, 1)
+			}
+			emit(sinkID, runID, fileIDs[syntheticSinkFile], string(model.KindFunction), "Exec", syntheticSinkFile+":Exec", 1, 9)
+		})
+	callers := 0
+	bulk(tb, db, `
+		INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence,
+		                   evidence_file, evidence_line, evidence_col, source)
+		VALUES (?,?,?,?,'high','bench.go',1,0,'source_code')`,
+		func(emit func(...any)) {
+			step := max(spec.Symbols/spec.Entries, 1)
+			for e := 1; e <= spec.Entries; e++ {
+				handler := min((e-1)*step+1, spec.Symbols)
+				if spec.TestEvery > 0 && handler%spec.TestEvery == 0 {
+					handler-- // a route exposes production code, never a test
+				}
+				emit(runID, spec.Symbols+e, handler, string(model.EdgeExposes))
+			}
+			if spec.SinkEvery <= 0 {
+				return
+			}
+			for src := spec.SinkEvery; src <= spec.Symbols; src += spec.SinkEvery {
+				emit(runID, src, sinkID, string(model.EdgeCalls))
+				callers++
+			}
+		})
+	return spec.Entries, callers
 }
 
 func dropEdgeIndexes(tb testing.TB, db *store.DB) {
