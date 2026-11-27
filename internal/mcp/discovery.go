@@ -24,6 +24,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/analyze"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
@@ -258,7 +259,45 @@ func (s *Server) findDBAccess(ctx context.Context, req *sdk.CallToolRequest, arg
 			Why:  fmt.Sprintf("%d read(s), %d write(s); %s", u.Readers, u.Writers, declared),
 		})
 	}
+	// One table asked for by name: what each schema source says about its
+	// columns, after the table, at the confidence each source earns.
+	var columnCaveat bool
+	if table != "" {
+		cols, err := s.deps.Registry.TableColumns(ctx, runID, table)
+		if err != nil {
+			return failFrom(err, "table columns: %v", err)
+		}
+		for _, c := range cols {
+			why := c.Operation + " in " + c.Origin
+			if c.Framework != "" {
+				why += " (" + c.Framework + ")"
+			}
+			if c.DataType != "" {
+				why += "; type " + c.DataType
+			}
+			if c.Caveat != "" {
+				why += "; " + c.Caveat
+				columnCaveat = true
+			}
+			items = append(items, Item{
+				Kind: "column", Name: c.Column, FQN: analyze.ColumnFQN(c.Table, c.Column),
+				Path: c.Path, Line: c.Line, Confidence: c.Confidence, Why: why,
+			})
+		}
+		if len(usage) > 0 {
+			resp.Summary = fmt.Sprintf("1 table, %d column statement(s).", len(cols))
+		}
+	}
 	paginate(resp, page, items)
+
+	if columnCaveat {
+		resp.Notes = append(resp.Notes,
+			"incremental_migrations_not_replayed: each migration is read on its own and never replayed "+
+				"in order, so a column one adds may be renamed or dropped by a later one; those rows are "+
+				"medium (created or added) or low (altered, dropped or renamed away). A schema snapshot "+
+				"(schema.sql, structure.sql), a Prisma model or an ORM entity states the schema as it is, "+
+				"and its columns are high.")
+	}
 
 	if len(usage) == 0 {
 		if query != "" || strings.TrimSpace(args.Within) != "" {

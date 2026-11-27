@@ -230,6 +230,11 @@ type RepoConfig struct {
 	// that belongs to the repository must travel with it.
 	Policy policy.Policy `yaml:"policy"`
 
+	// Workspaces name sparse workspaces of a monorepo, for `--workspace`.
+	// SAFE IN UNTRUSTED CONFIG: they can only narrow the index; see
+	// WorkspaceDef.
+	Workspaces []WorkspaceDef `yaml:"workspaces"`
+
 	// Estate names the estate file (graphlume.system.yml format) the MCP
 	// server's estate tool reads, relative to the repository root.
 	//
@@ -372,6 +377,11 @@ type UserConfig struct {
 	// Restrictions tighten what the OS policy and the environment allow on
 	// this machine; they cannot relax either. See restrictions.go.
 	Restrictions restrictionsYAML `yaml:"restrictions,omitempty"`
+
+	// Workspaces name sparse workspaces, for `--workspace`. One with a repo
+	// applies to that repository only. They win over a repository's
+	// definition of the same name.
+	Workspaces []UserWorkspaceDef `yaml:"workspaces,omitempty"`
 }
 
 // AuditUserConfig is the user-scoped audit: block.
@@ -639,6 +649,11 @@ type Config struct {
 	RejectedOverrides []security.Override
 	OSPolicy          security.PolicyFile
 
+	// Workspaces are the sparse workspaces `--workspace` can name: the user
+	// config's for this repository, then .graphlume.yml's whose names the
+	// user did not take. Each can only narrow the index.
+	Workspaces []WorkspaceDef
+
 	// Warnings are settings that were read and deliberately ignored, one
 	// line each, for the CLI to print. Never an error: ignoring them is the
 	// safe behaviour.
@@ -741,6 +756,7 @@ func LoadWith(repoRoot string, opts LoadOptions) (Config, error) {
 	cfg := Defaults()
 	cfg.RepoRoot = repoRoot
 	var userLayer, repoLayer security.Layer
+	var userWS []WorkspaceDef
 
 	userPath, err := UserConfigPath()
 	if err == nil {
@@ -756,6 +772,10 @@ func LoadWith(repoRoot string, opts LoadOptions) (Config, error) {
 			userLayer.Name = "user config " + userPath
 			cfg.UserConfigPresent = true
 			applyUser(&cfg, uc)
+			userWS = userWorkspaces(uc.Workspaces, userPath, repoRoot)
+			if err := validateWorkspaces(userWS); err != nil {
+				return cfg, fmt.Errorf("user config %s: %w", userPath, err)
+			}
 			if e := strings.TrimSpace(uc.Estate); e != "" {
 				if !filepath.IsAbs(e) {
 					e = filepath.Join(filepath.Dir(userPath), e)
@@ -788,8 +808,12 @@ func LoadWith(repoRoot string, opts LoadOptions) (Config, error) {
 		repoLayer.Name = "repo config " + repoConfigFile
 		cfg.RepoConfigFile = repoConfigFile
 		applyRepo(&cfg, rc)
+		if err := validateWorkspaces(rc.Workspaces); err != nil {
+			return cfg, fmt.Errorf("repo config: %w", err)
+		}
 	}
 	applyRestrictions(&cfg, opts.OSPolicy, userLayer, repoLayer)
+	cfg.Workspaces = mergeWorkspaces(userWS, rc.Workspaces)
 
 	if err := cfg.Validate(); err != nil {
 		return cfg, err

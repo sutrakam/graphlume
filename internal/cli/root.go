@@ -42,6 +42,9 @@ type Global struct {
 	Verbose  bool
 	Quiet    bool
 	Project  string
+	// Workspace, set by --workspace on the commands that walk the
+	// repository, narrows the index to one monorepo workspace.
+	Workspace string
 
 	cfg config.Config
 	log *slog.Logger
@@ -204,6 +207,7 @@ QUICK START:
 		newPackCmd(g),
 		newPromptCmd(g),
 		newHandoffCmd(g),
+		newTraceLookupCmd(g),
 		newSnapshotCmd(g),
 		newScopeCmd(g),
 		newPruneCmd(g),
@@ -306,6 +310,11 @@ func (g *Global) setup(cmd *cobra.Command) error {
 	}
 	if cfg.ProjectName == "" {
 		cfg.ProjectName = filepath.Base(abs)
+	}
+	if g.Workspace != "" {
+		if err := applyWorkspace(cmd, g, &cfg); err != nil {
+			return err
+		}
 	}
 	g.cfg = cfg
 	return clampRepoBuildFlag(cmd, cfg.Restrictions)

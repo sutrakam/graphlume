@@ -64,6 +64,7 @@ var minConfidenceSurface = map[string]bool{
 	"skeleton":   false,
 	"precheck":   false,
 	"scope":      false,
+	"stacktrace": false,
 }
 
 // minimalArgsFor is the smallest valid argument set for each tool, so a call
@@ -98,6 +99,7 @@ var minimalArgsFor = map[string]map[string]any{
 	"skeleton":   {"path": "pkg/model/symbol.go"},
 	"precheck":   {"file_path": "foo.go", "proposed_content": "package foo"},
 	"scope":      {"task": "fix auth"},
+	"stacktrace": {"trace": "goroutine 1 [running]:\nauth.Login()\n\t/app/auth/Login.go:1 +0x1\n"},
 }
 
 func argsFor(t *testing.T, name string, extra map[string]any) map[string]any {

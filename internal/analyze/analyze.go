@@ -36,6 +36,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/doclink"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/events"
+	"github.com/satyendrakumarsingh/graphlume/internal/analyze/generated"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -63,6 +64,16 @@ type Result struct {
 
 	// DocMentions are backticked symbol identifiers extracted from README/docs/ADR files.
 	DocMentions []doclink.DocMention
+
+	// Columns are the file's statements about table columns: what a
+	// snapshot, an ORM entity or a CREATE TABLE declares, and what a
+	// migration adds, alters, drops or renames, each with the confidence its
+	// source earns. A column a statement leaves in place is also in Symbols.
+	Columns []ColumnFact
+
+	// Generated is the file's generated-code header: the marker, the tool
+	// and the sources it names. The zero value for a hand-written file.
+	Generated generated.Header
 }
 
 // ConfigRead is one place in code that reads a configuration key.
@@ -165,6 +176,7 @@ func EndpointSignature(fqn, path string) (string, bool) {
 // attribution. They are not modified.
 func File(path string, src []byte, symbols []model.Symbol) Result {
 	var res Result
+	res.Generated = generated.Parse(src)
 
 	if doclink.IsDocFile(path) {
 		res.DocMentions = doclink.ExtractMentions(path, src)
@@ -249,11 +261,14 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 				Certain:      stmt.Certain,
 			})
 		}
-		for _, col := range stmt.Columns {
-			if stmt.Access != db.AccessDDL || len(stmt.Tables) == 0 {
-				continue
+		// A column a statement leaves in place is a node, at the confidence
+		// its source earns; one it alters, drops or renames away is a fact
+		// about that column and no declaration of it.
+		for _, f := range columnFacts(stmt, statementOrigin(path, stmt.Framework)) {
+			res.Columns = append(res.Columns, f)
+			if f.Op.States() {
+				res.Symbols = append(res.Symbols, columnSymbol(f, len(res.Symbols)))
 			}
-			res.Symbols = append(res.Symbols, columnSymbol(stmt.Tables[0], col, stmt, len(res.Symbols)))
 		}
 	}
 
@@ -418,18 +433,25 @@ func tableSymbol(name string, stmt located, ordinal int) model.Symbol {
 	}
 }
 
-func columnSymbol(table, col string, stmt located, ordinal int) model.Symbol {
+// ColumnFQN is how a column node is named: its table's FQN, a dot, the
+// column, so every declaration of users.email is one name.
+func ColumnFQN(table, column string) string {
+	return tableFQN(table) + "." + strings.ToLower(column)
+}
+
+func columnSymbol(f ColumnFact, ordinal int) model.Symbol {
 	return model.Symbol{
 		ID:   placeholderID(ordinal),
 		Kind: model.KindColumn,
-		Name: strings.ToLower(col),
-		FQN:  tableFQN(table) + "." + strings.ToLower(col),
+		Name: strings.ToLower(f.Column),
+		FQN:  ColumnFQN(f.Table, f.Column),
 		Range: model.Range{
-			Start: model.Position{Line: stmt.Line},
-			End:   model.Position{Line: stmt.Line},
+			Start: model.Position{Line: f.Line},
+			End:   model.Position{Line: f.Line},
 		},
+		Signature:  f.Type,
 		Exported:   true,
-		Confidence: model.ConfidenceHigh,
+		Confidence: f.Confidence,
 		Source:     model.SourceSourceCode,
 	}
 }
@@ -443,6 +465,8 @@ func placeholderID(ordinal int) int64 { return -int64(ordinal) - 1000 }
 type located struct {
 	db.Statement
 	Line int
+	// Framework is the ORM that declared it ("gorm", "prisma"), or "" for SQL.
+	Framework string
 }
 
 // enclosureIndex answers "which definition contains this line".

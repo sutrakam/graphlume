@@ -392,6 +392,14 @@ func Incremental(
 			if err := writeIncrementalAnalysis(ctx, reg, runID, f.ID, facts, symbols); err != nil {
 				return stats, fmt.Errorf("analysis for %s: %w", ch.Path, err)
 			}
+			// The generated-code header, which went with the old file row.
+			if err := reg.AddGeneratedFrom(ctx, runID, f.ID, generatedRows(facts.Analysis.Generated)); err != nil {
+				return stats, fmt.Errorf("generated header of %s: %w", ch.Path, err)
+			}
+			// The column facts, likewise.
+			if err := reg.AddSchemaColumns(ctx, runID, f.ID, schemaColumnRows(facts.Analysis.Columns)); err != nil {
+				return stats, fmt.Errorf("schema columns of %s: %w", ch.Path, err)
+			}
 			// References and imports are extracted above and, before this,
 			// were never written on the incremental path. A re-indexed file
 			// was left with no references at all, so nothing in it could

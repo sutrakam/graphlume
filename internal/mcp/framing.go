@@ -20,6 +20,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/redirect"
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/tracelookup"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
 )
@@ -214,6 +216,17 @@ type Response struct {
 	// the complete lists the text summary renders within its budget, so
 	// --json loses nothing the budget cut.
 	Handoff *HandoffCapsule `json:"handoff,omitempty"`
+
+	// StackTrace is stacktrace's resolved trace, present only on that tool's
+	// response: every frame, owned or not, which the items list within the
+	// response budget.
+	StackTrace *tracelookup.Report `json:"stack_trace,omitempty"`
+
+	// Redirects are set when a lookup's answer lands on a generated file:
+	// for each source the file's header names, the indexed file a person
+	// edits instead, or why none was chosen. Present on symbol and
+	// definition when one of their rows is in a generated file.
+	Redirects []redirect.Redirect `json:"redirects,omitempty"`
 }
 
 // Page is the position of a list answer within the full result.
@@ -1087,6 +1100,10 @@ func (r *Response) metadataExtras() string {
 
 	if r.RenamePlan != nil {
 		b.WriteString(renderRenamePlan(r.RenamePlan))
+	}
+
+	for _, rd := range r.Redirects {
+		b.WriteString(renderRedirect(rd))
 	}
 
 	b.WriteString(renderSessionStats(r.SessionStats))

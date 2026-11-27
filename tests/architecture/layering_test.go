@@ -220,3 +220,99 @@ func TestNoMCPPathCanEnableSemantic(t *testing.T) {
 		}
 	}
 }
+
+// TestStackTraceParserReadsTextOnly keeps the stack-trace parser a parser: it
+// turns pasted text into frames and knows nothing of the index, the disk or
+// the network. Which frames belong to the repository is the resolver's
+// question (internal/capability/tracelookup), and keeping the two apart is
+// what lets the parsers be fuzzed on bytes alone.
+func TestStackTraceParserReadsTextOnly(t *testing.T) {
+	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/internal/stacktrace") {
+		switch {
+		case strings.HasPrefix(imp, "github.com/satyendrakumarsingh/graphlume/"):
+			t.Errorf("layering rule: internal/stacktrace imports %q — the parser must not depend on the index or any other layer", imp)
+		case imp == "os" || imp == "net" || strings.HasPrefix(imp, "net/") || strings.HasPrefix(imp, "database/"):
+			t.Errorf("layering rule: internal/stacktrace imports %q — the parser reads the text it is given and nothing else", imp)
+		}
+	}
+}
+
+// TestGeneratedHeaderReaderReadsTextOnly keeps the generated-file header
+// reader a parser of the bytes it is handed: which indexed file a header's
+// source names is the redirect's question (internal/capability/redirect),
+// asked of the index at lookup time, never of the disk.
+func TestGeneratedHeaderReaderReadsTextOnly(t *testing.T) {
+	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/internal/analyze/generated") {
+		switch {
+		case strings.HasPrefix(imp, "github.com/satyendrakumarsingh/graphlume/"):
+			t.Errorf("layering rule: internal/analyze/generated imports %q — the header reader must not depend on any other layer", imp)
+		case imp == "os" || imp == "net" || strings.HasPrefix(imp, "net/") || strings.HasPrefix(imp, "database/"):
+			t.Errorf("layering rule: internal/analyze/generated imports %q — it reads the bytes it is given and nothing else", imp)
+		}
+	}
+}
+
+// TestWorkspaceManifestsAreReadNeverRun enforces the --workspace promise:
+// go.work, pnpm-workspace.yaml, pom.xml and BUILD files are read as text,
+// never handed to go, pnpm, mvn or bazel, and never fetched. The package
+// that reads them must not reach a process, the network or another layer.
+func TestWorkspaceManifestsAreReadNeverRun(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "github.com/satyendrakumarsingh/graphlume/internal/acquire/monorepo").Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		switch {
+		case dep == "os/exec" || dep == "syscall/exec":
+			t.Errorf("workspace rule: internal/acquire/monorepo depends on %q — a manifest is read, never run", dep)
+		case dep == "net" || strings.HasPrefix(dep, "net/"):
+			t.Errorf("workspace rule: internal/acquire/monorepo depends on %q — nothing a manifest names is fetched", dep)
+		case strings.HasPrefix(dep, "github.com/satyendrakumarsingh/graphlume/") &&
+			dep != "github.com/satyendrakumarsingh/graphlume/internal/acquire/monorepo":
+			t.Errorf("workspace rule: internal/acquire/monorepo depends on %q — it reads manifests and nothing else", dep)
+		}
+	}
+}
+
+// TestReviewBriefOrdersWhatItIsGiven keeps the review brief an ordering of
+// facts measured elsewhere: the diff analysis, the churn count and the
+// policy check each have one implementation, and a brief that read the
+// index, the disk, git or the network itself would be a second one that
+// could disagree with the tools.
+func TestReviewBriefOrdersWhatItIsGiven(t *testing.T) {
+	allowed := map[string]bool{
+		"github.com/satyendrakumarsingh/graphlume/internal/capability":        true,
+		"github.com/satyendrakumarsingh/graphlume/internal/capability/impact": true,
+		"github.com/satyendrakumarsingh/graphlume/pkg/model":                  true,
+	}
+	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/internal/capability/reviewbrief") {
+		switch {
+		case strings.HasPrefix(imp, "github.com/satyendrakumarsingh/graphlume/") && !allowed[imp]:
+			t.Errorf("layering rule: internal/capability/reviewbrief imports %q — it orders what it is given and measures nothing", imp)
+		case imp == "os" || imp == "os/exec" || imp == "net" || strings.HasPrefix(imp, "net/") || strings.HasPrefix(imp, "database/"):
+			t.Errorf("layering rule: internal/capability/reviewbrief imports %q — it reads nothing but its input", imp)
+		}
+	}
+}
+
+// TestPortalExportRendererOnlyDraws enforces the export's two promises at the
+// package that writes the file: it draws what it is handed, so it cannot read
+// the index, and nothing in it can reach the network, so no request can be
+// built into the file by the code that writes it.
+func TestPortalExportRendererOnlyDraws(t *testing.T) {
+	const self = "github.com/satyendrakumarsingh/graphlume/internal/portal/static"
+	out, err := exec.Command("go", "list", "-deps", self).Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		switch {
+		case dep == self:
+		case dep == "net" || strings.HasPrefix(dep, "net/"):
+			t.Errorf("portal export: internal/portal/static depends on %q — the renderer must not touch the network", dep)
+		case dep == "database/sql" || strings.Contains(dep, "sqlite"),
+			strings.HasPrefix(dep, "github.com/satyendrakumarsingh/graphlume/internal/"):
+			t.Errorf("portal export: internal/portal/static depends on %q — it draws what it is handed and reads no index", dep)
+		}
+	}
+}

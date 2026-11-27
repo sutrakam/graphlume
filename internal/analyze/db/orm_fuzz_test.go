@@ -56,6 +56,11 @@ func fuzzORMInvariants(t *testing.T, path, s string) {
 				t.Fatalf("%s: empty column name from %q", path, s)
 			}
 		}
+		for _, d := range st.Defs {
+			if d.Name == "" || d.Op != OpDeclare {
+				t.Fatalf("%s: column def %+v from %q", path, d, s)
+			}
+		}
 	}
 
 	again := ORMStatements(path, []byte(s))
@@ -76,6 +81,7 @@ func FuzzGORMStatements(f *testing.F) {
 		"package p\nimport \"gorm.io/gorm\"\nfunc f(db *gorm.DB) { db.Model(&User{}).Update(\"a\", 1) }",
 		"package p\nimport \"gorm.io/gorm\"\nfunc f(db *gorm.DB) { db.Table(\"t\").Count(&n) }",
 		"package p\nimport \"gorm.io/gorm\"\nfunc (U) TableName() string { return \"u\" }",
+		"package p\nimport \"gorm.io/gorm\"\ntype U struct {\n\tgorm.Model\n\tA, B int `gorm:\"column:x\"`\n\tC []D\n}\nfunc (U) TableName() string { return \"u\" }",
 		"package p\nimport \"gorm.io/gorm\"\nvar x = db.AutoMigrate(&A{}, &B{})",
 		"import \"gorm.io/gorm\"\n`",
 		"gorm:\"",
@@ -123,4 +129,19 @@ func FuzzSQLAlchemyStatements(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) { fuzzORMInvariants(t, "m.py", s) })
+}
+
+func FuzzPrismaSchemaStatements(f *testing.F) {
+	for _, s := range []string{
+		"model User {\n  id Int @id\n  email String? @map(\"e\")\n  posts Post[]\n  @@map(\"users\")\n}\nmodel Post {\n  id Int @id\n  author User @relation(fields: [authorId], references: [id])\n}",
+		"model A {\n  x String @map(",
+		"model A {\n  x\n}",
+		"model {",
+		"enum Role { A B }",
+		"",
+		"@@@@",
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) { fuzzORMInvariants(t, "schema.prisma", s) })
 }

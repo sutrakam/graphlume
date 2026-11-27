@@ -75,6 +75,12 @@ type Statement struct {
 	// definitions and INSERT column lists. Empty elsewhere — inferring the
 	// columns a SELECT * touches would be a guess.
 	Columns []string
+	// Defs are the column definitions and changes a DDL statement or an ORM
+	// declaration states, with their types where it gives them: a CREATE
+	// TABLE's columns, an ALTER TABLE's ADD, DROP, ALTER and RENAME COLUMN.
+	// Read them through ColumnDefs, which also covers an extractor that
+	// fills Columns alone.
+	Defs []ColumnDef
 	// Existing is true for a DDL statement that works on a table it does not
 	// create: ALTER, DROP and CREATE INDEX. Such a statement USES the table, so
 	// the file it sits in is not where the table is declared. Only a CREATE
@@ -488,15 +494,29 @@ func Parse(sql string) (Statement, bool) {
 		// An index's own name is not a table. `CREATE INDEX idx_x ON t (...)`
 		// names the table after ON only — scanning after INDEX too captured
 		// `idx_x` and put a table in the graph that no database has.
-		if hasKeyword(toks, "INDEX") {
+		//
+		// Only the statement's own object word says it is about an index: an
+		// INDEX inside a CREATE TABLE's body (MySQL's inline `INDEX idx (c)`)
+		// or after an ALTER TABLE's ADD names an index OF the table, and
+		// reading it as an index statement lost the table and its columns.
+		object := ddlObject(toks)
+		index := object == "INDEX"
+		if index {
 			st.Tables = tablesAfter(toks, "ON")
 		} else {
 			st.Tables = tablesAfter(toks, "TABLE")
 		}
-		if verb == "CREATE" && hasKeyword(toks, "TABLE") {
-			st.Columns = createTableColumns(norm)
+		table := object == "TABLE"
+		switch {
+		case verb == "CREATE" && table:
+			st.Defs = createTableDefs(toks)
+			for _, d := range st.Defs {
+				st.Columns = append(st.Columns, d.Name)
+			}
+		case verb == "ALTER" && table:
+			st.Defs = alterTableDefs(toks)
 		}
-		st.Existing = verb != "CREATE" || hasKeyword(toks, "INDEX")
+		st.Existing = verb != "CREATE" || index
 	default:
 		st.Access = AccessUnknown
 	}
@@ -888,15 +908,6 @@ func leadingName(s string) string {
 	return ""
 }
 
-func hasKeyword(toks []string, kw string) bool {
-	for _, t := range toks {
-		if strings.EqualFold(t, kw) {
-			return true
-		}
-	}
-	return false
-}
-
 // verbAfterCTE finds the statement verb following a WITH clause's definitions.
 func verbAfterCTE(toks []string) (string, int) {
 	depth := 0
@@ -918,57 +929,26 @@ func verbAfterCTE(toks []string) (string, int) {
 	return "", 0
 }
 
-// createTableColumns reads the column names from a CREATE TABLE definition.
-//
-// Only the first identifier of each top-level comma-separated item, and only
-// when it is not a constraint keyword — `PRIMARY KEY (id)` is not a column
-// named "primary".
-func createTableColumns(norm string) []string {
-	open := strings.Index(norm, "(")
-	if open < 0 {
-		return nil
-	}
-	body := norm[open+1:]
-	if close := matchingParen(body); close >= 0 {
-		body = body[:close]
-	}
+// ddlModifiers are the words a DDL statement may carry between its verb and
+// the kind of object it works on: CREATE OR REPLACE, CREATE TEMPORARY TABLE,
+// CREATE UNIQUE INDEX.
+var ddlModifiers = map[string]bool{
+	"OR": true, "REPLACE": true, "TEMP": true, "TEMPORARY": true, "UNLOGGED": true,
+	"GLOBAL": true, "LOCAL": true, "UNIQUE": true, "CLUSTERED": true,
+	"NONCLUSTERED": true, "FULLTEXT": true, "SPATIAL": true, "VIRTUAL": true,
+}
 
-	var cols []string
-	depth := 0
-	item := strings.Builder{}
-	flush := func() {
-		name := leadingName(item.String())
-		item.Reset()
-		if name == "" {
-			return
-		}
-		if constraintKeywords[strings.ToUpper(name)] || !isIdentifier(name) {
-			return
-		}
-		if c := unqualifiedIdent(name); c != "" {
-			cols = append(cols, c)
+// ddlObject returns the kind of object a CREATE, ALTER or DROP works on,
+// uppercased ("TABLE", "INDEX", "VIEW"), or "" when the statement is too
+// short to say.
+func ddlObject(toks []string) string {
+	for _, t := range toks[1:] {
+		up := upperASCII(t)
+		if !ddlModifiers[up] {
+			return up
 		}
 	}
-	for i := 0; i < len(body); i++ {
-		switch body[i] {
-		case '(':
-			depth++
-			item.WriteByte(body[i])
-		case ')':
-			depth--
-			item.WriteByte(body[i])
-		case ',':
-			if depth == 0 {
-				flush()
-				continue
-			}
-			item.WriteByte(body[i])
-		default:
-			item.WriteByte(body[i])
-		}
-	}
-	flush()
-	return cols
+	return ""
 }
 
 var constraintKeywords = map[string]bool{

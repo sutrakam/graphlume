@@ -123,6 +123,7 @@ revision in place.`,
 		"rebuild from scratch instead of updating incrementally (discards resolved edges; re-run 'graphlume resolve')")
 	cmd.Flags().BoolVar(&rehash, "rehash", false,
 		"read and hash every file instead of trusting an unchanged size and modification time")
+	addWorkspaceFlag(cmd, g)
 	return cmd
 }
 

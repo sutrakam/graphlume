@@ -1,0 +1,15 @@
+Exception in thread "main" java.lang.IllegalStateException: order 42 could not be placed
+	at com.shop.orders.OrderService.place(OrderService.java:31)
+	at com.shop.orders.OrderService.lambda$placeAll$0(OrderService.java:44)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at app//com.shop.Main.main(Main.java:12)
+	Suppressed: java.io.IOException: close failed
+		at com.shop.db.Pool.close(Pool.kt:40)
+		... 4 more
+Caused by: java.sql.SQLException: pool exhausted
+	at com.shop.db.Pool.acquire(Pool.kt:22)
+	at com.shop.db.PoolKt.withConnection(Pool.kt:61)
+	at com.shop.orders.OrderService.place(OrderService.java:29)
+	at sun.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at org.springframework.aop.Proxy.invoke(Proxy.java:52) ~[spring-aop-6.1.jar:6.1]
+	... 3 more

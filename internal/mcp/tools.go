@@ -475,7 +475,11 @@ func toolDescriptions() map[string]string {
 			"declares is still reported — that is the normal shape of a service reading a database " +
 			"another service owns. Some statements are assembled at run time; the response says how " +
 			"many, because whether that exact statement executes as written cannot be established by " +
-			"a static read. Prefer this over grepping for SQL string literals or ORM calls: those are " +
+			"a static read. With table, the answer also lists the table's columns as each schema source states them: " +
+			"high for a schema.sql or structure.sql snapshot, a Prisma model or an ORM entity; medium for a " +
+			"column a migration creates or adds and low for one it alters, drops or renames away, both with the " +
+			"caveat incremental_migrations_not_replayed, since migrations are read one by one and never replayed. " +
+			"Prefer this over grepping for SQL string literals or ORM calls: those are " +
 			"exactly the queries this scan may also miss, and this tool says so instead of reporting a " +
 			"false all-clear.",
 
@@ -598,6 +602,16 @@ func toolDescriptions() map[string]string {
 			"each answer reports its own measured byte reduction (on this project's own files: 58% for a " +
 			"Go config package, 27% for a JavaScript bundle, 4% for a shell script); formats it cannot " +
 			"prune (Markdown, YAML) come back unchanged.",
+
+		"stacktrace": "Resolve a pasted stack trace (Go panic or goroutine dump, Java or Kotlin exception, " +
+			"Python traceback, V8 stack) against the index. Each frame is owned (tied to one indexed file, " +
+			"with the definition its line falls in, that definition's declaration and the tests that reach " +
+			"it), ambiguous (several indexed files match equally well; unresolved, candidates listed), " +
+			"external (standard library or a dependency) or unmatched (no indexed file; not proof it is " +
+			"third-party). Container and CI prefixes are stripped by the longest path suffix shared with an " +
+			"indexed file; Java and Kotlin frames resolve through package and class. The innermost owned " +
+			"frame of the root cause is the primary suspect. Confidence is high at most, never exact. The " +
+			"full resolution is in the structured result under stack_trace.",
 
 		"precheck": "Check proposed file content in memory before writing it, without touching the disk. " +
 			"For Go it is a syntax check only (go/parser, verifier go_syntax): undefined names, types and " +
@@ -970,6 +984,7 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 		resp.Notes = append(resp.Notes,
 			"Not found. The name must match exactly; use search for partial matches.")
 	}
+	s.attachRedirects(ctx, runID, resp)
 	return s.reply(ctx, req, resp)
 }
 
@@ -1106,6 +1121,7 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 		resp.markTruncated(fmt.Sprintf("%d more definition(s) named %q are not shown; pass path to narrow, "+
 			"or symbol to list every one", rest, name))
 	}
+	s.attachRedirects(ctx, runID, resp)
 	return s.replyDeduped(ctx, req, resp, args.freshArg)
 }
 

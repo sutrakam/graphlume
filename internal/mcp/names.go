@@ -62,11 +62,13 @@ var validToolNames = map[string]bool{
 	"skeleton":        true,
 	"precheck":        true,
 	"scope":           true,
+	"stacktrace":      true,
 }
 
 var validPromptNames = map[string]bool{
 	"plan_refactor": true,
 	"review_change": true,
+	"review_brief":  true,
 	"get_oriented":  true,
 }
 

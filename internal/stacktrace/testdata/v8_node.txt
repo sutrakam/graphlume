@@ -1,0 +1,10 @@
+TypeError: Cannot read properties of undefined (reading 'id')
+    at OrderService.place (/app/src/orders/service.ts:42:17)
+    at new Checkout (webpack:///./src/checkout.ts:10:5)
+    at async Promise.all (index 0)
+    at /app/src/server.js:88:3
+    at Layer.handle [as handle_request] (/app/node_modules/express/lib/router/layer.js:95:5)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+  [cause]: Error: connection reset
+      at Socket.onEnd (file:///C:/a/shop/src/db/socket.js:12:9)
+      at Object.<anonymous> (C:\a\shop\src\db\pool.js:3:1)

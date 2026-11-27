@@ -275,15 +275,22 @@ this", but "what exactly writes it, and where".`,
 					table, strings.Join(names, ", "))
 			}
 
+			columns, err := s.reg.TableColumns(ctx, s.runID, table)
+			if err != nil {
+				return err
+			}
+
 			out := cmd.OutOrStdout()
 			if !target.Declared {
 				if g.JSON {
-					return emitJSON(out, map[string]any{"table": table, "declared": false, "accessors": nil})
+					return emitJSON(out, map[string]any{"table": table, "declared": false, "accessors": nil,
+						"columns": orEmptyColumns(columns)})
 				}
 				fmt.Fprintf(out, "%s — used but not declared in this repository.\n\n", table)
 				fmt.Fprintf(out, "%d read(s), %d write(s) recorded. Because no migration here "+
 					"declares it, the accesses are not attached to a table node and cannot be "+
-					"listed individually.\n", target.Readers, target.Writers)
+					"listed individually.\n\n", target.Readers, target.Writers)
+				renderColumns(out, columns)
 				return nil
 			}
 
@@ -303,12 +310,14 @@ this", but "what exactly writes it, and where".`,
 				return emitJSON(out, map[string]any{
 					"table": table, "declared": true,
 					"readers": readers, "writers": writers,
+					"columns": orEmptyColumns(columns),
 				})
 			}
 
 			fmt.Fprintf(out, "%s (declared in this repository)\n\n", table)
 			renderAccessors(out, "WRITTEN BY", writers, s)
 			renderAccessors(out, "READ BY", readers, s)
+			renderColumns(out, columns)
 			return nil
 		},
 	}
@@ -333,6 +342,48 @@ func renderAccessors(out interface{ Write([]byte) (int, error) }, label string,
 	}
 	_ = tw.Flush()
 	fmt.Fprintln(out)
+}
+
+// orEmptyColumns keeps "no column facts" an empty list in JSON, not null.
+func orEmptyColumns(cols []registry.SchemaColumn) []registry.SchemaColumn {
+	if cols == nil {
+		return []registry.SchemaColumn{}
+	}
+	return cols
+}
+
+// renderColumns prints what each schema source says about the table's
+// columns, one line per statement, with the confidence that source earns.
+func renderColumns(out interface{ Write([]byte) (int, error) }, cols []registry.SchemaColumn) {
+	fmt.Fprintf(out, "COLUMNS (%d statement(s))\n", len(cols))
+	if len(cols) == 0 {
+		fmt.Fprintln(out, "  no column is declared or changed by a schema source this index read")
+		return
+	}
+	tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
+	caveat := false
+	for _, c := range cols {
+		typ := c.DataType
+		if typ == "" {
+			typ = "-"
+		}
+		source := c.Origin
+		if c.Framework != "" {
+			source += " (" + c.Framework + ")"
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s:%d", c.Column, typ, c.Confidence, c.Operation, source, c.Path, c.Line)
+		if c.Caveat != "" {
+			caveat = true
+			fmt.Fprintf(tw, "\t%s", c.Caveat)
+		}
+		fmt.Fprintln(tw)
+	}
+	_ = tw.Flush()
+	if caveat {
+		fmt.Fprintln(out, "\nincremental_migrations_not_replayed: each migration is read on its own, never "+
+			"replayed in order, so a column one adds may be renamed or dropped by a later one. "+
+			"A schema snapshot (schema.sql, structure.sql) or an ORM declaration states the schema as it is.")
+	}
 }
 
 // symbolName resolves one symbol id to a display name, falling back to the id

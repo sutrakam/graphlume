@@ -99,6 +99,10 @@ type promptSpec struct {
 	description string
 	args        []*sdk.PromptArgument
 	build       func(s *Server, args map[string]string) string
+	// compute, when set, builds the message from the index at the time the
+	// prompt is asked for, in place of build. An error is the prompt's
+	// answer: what could not be read, and what to do instead.
+	compute func(ctx context.Context, s *Server, args map[string]string) (string, error)
 	// needs are the tools the prompt's steps name unconditionally. Every
 	// profile has them, so this matters only for a token whose scope is an
 	// allow-list: see registerPrompts.
@@ -162,6 +166,19 @@ func promptSpecs() []promptSpec {
 			},
 		},
 		{
+			name:        "review_brief",
+			needs:       []string{"changes", "callers"},
+			title:       "Review brief for a change",
+			description: "Order the symbols a range of commits changed by raw factors (proven callers, churn, untested, policy violations) and walk a review down that list.",
+			args: []*sdk.PromptArgument{
+				{Name: "base", Description: "The revision the change starts from, e.g. main or origin/main.", Required: true},
+				{Name: "head", Description: "The revision it ends at. Default HEAD."},
+			},
+			compute: func(ctx context.Context, s *Server, a map[string]string) (string, error) {
+				return s.reviewBrief(ctx, a["base"], a["head"])
+			},
+		},
+		{
 			name:        "get_oriented",
 			needs:       []string{"overview", "context"},
 			title:       "Get oriented",
@@ -207,7 +224,7 @@ func (s *Server) registerPrompts() {
 			Title:       spec.title,
 			Description: spec.description,
 			Arguments:   spec.args,
-		}, func(_ context.Context, req *sdk.GetPromptRequest) (*sdk.GetPromptResult, error) {
+		}, func(ctx context.Context, req *sdk.GetPromptRequest) (*sdk.GetPromptResult, error) {
 			args := map[string]string{}
 			if req != nil && req.Params != nil {
 				for k, v := range req.Params.Arguments {
@@ -219,11 +236,21 @@ func (s *Server) registerPrompts() {
 					return nil, fmt.Errorf("prompt %s: argument %q is required", spec.name, a.Name)
 				}
 			}
+			var text string
+			if spec.compute != nil {
+				t, err := spec.compute(ctx, s, args)
+				if err != nil {
+					return nil, fmt.Errorf("prompt %s: %w", spec.name, err)
+				}
+				text = t
+			} else {
+				text = spec.build(s, args)
+			}
 			return &sdk.GetPromptResult{
 				Description: spec.description,
 				Messages: []*sdk.PromptMessage{{
 					Role:    "user",
-					Content: &sdk.TextContent{Text: spec.build(s, args)},
+					Content: &sdk.TextContent{Text: text},
 				}},
 			}, nil
 		})

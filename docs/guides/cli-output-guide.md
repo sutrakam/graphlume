@@ -1110,6 +1110,16 @@ WRITTEN BY (1)
 READ BY (1)
   findById (src/main/java/com/pay/repository/TransactionRepository.java)  src/main/java/com/pay/repository/TransactionRepository.java:14  high (SELECT (literal SQL))
 
+COLUMNS (6 statement(s))
+  amount       bigint       medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+  created_at   timestamp    medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+  id           varchar(64)  medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+  merchant_id  varchar(64)  medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+  status       varchar(32)  medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+  updated_at   timestamp    medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+
+incremental_migrations_not_replayed: each migration is read on its own, never replayed in order, so a column one adds may be renamed or dropped by a later one. A schema snapshot (schema.sql, structure.sql) or an ORM declaration states the schema as it is.
+
 $ graphlume db table transaction_events
 transaction_events (declared in this repository)
 
@@ -1118,6 +1128,14 @@ WRITTEN BY (1)
 
 READ BY (0)
   nothing found
+
+COLUMNS (4 statement(s))
+  created_at      timestamp    medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:13  incremental_migrations_not_replayed
+  event_type      varchar(32)  medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:13  incremental_migrations_not_replayed
+  id              bigserial    medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:13  incremental_migrations_not_replayed
+  transaction_id  varchar(64)  medium  declare  migration  src/main/resources/db/migration/V1__create_transactions.sql:13  incremental_migrations_not_replayed
+
+incremental_migrations_not_replayed: each migration is read on its own, never replayed in order, so a column one adds may be renamed or dropped by a later one. A schema snapshot (schema.sql, structure.sql) or an ORM declaration states the schema as it is.
 ```
 
 **How to read it:**
@@ -1128,6 +1146,10 @@ READ BY (0)
 - In `db table`, each line is: the function, its file, the SQL line, then the
   confidence and the SQL verb. `literal SQL` means the statement was read from a
   string; ORM access shows its own label.
+- `COLUMNS` is what each schema source says about the table's columns. Here the
+  only source is a Flyway migration, so every column is `medium` with the
+  caveat: a later migration could have renamed or dropped it. A `schema.sql`,
+  `structure.sql`, Prisma model or ORM entity would make them `high`.
 - A table written but never read here (like `transaction_events`) is normal for
   audit tables. A table read but never written here usually belongs to another
   service; check with [`system`](#graphlume-system).

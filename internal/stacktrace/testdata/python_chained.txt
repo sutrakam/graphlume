@@ -1,0 +1,21 @@
+Traceback (most recent call last):
+  File "/srv/app/shop/orders.py", line 18, in total
+    return sum(line.price for line in order.lines)
+  File "/srv/app/shop/orders.py", line 18, in <genexpr>
+    return sum(line.price for line in order.lines)
+                ^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'price'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/srv/app/manage.py", line 7, in <module>
+    main()
+  File "/srv/app/shop/api.py", line 30, in place_order
+    amount = total(order)
+  File "/usr/lib/python3.12/site-packages/retry/api.py", line 33, in wrapper
+    return f(*args)
+  File "/srv/app/shop/orders.py", line 22, in total
+    raise PricingError("cannot price order") from exc
+  [Previous line repeated 2 more times]
+shop.errors.PricingError: cannot price order

@@ -289,6 +289,29 @@ A statement put together while the program runs may be missing from both lists.
 
 ---
 
+## Keep a view as a file
+
+`graphlume ui export` writes one view as a single HTML page (or, with `--svg`,
+an SVG) that opens offline in any browser, without the portal running:
+
+```bash
+graphlume ui export --view pipeline --out pipeline.html
+graphlume ui export --view radial --at CreateOrder --out create-order.html
+graphlume ui export --view map --at services/ --svg --out services.svg
+```
+
+The views are `map`, `pipeline`, `radial`, `cluster`, `sequence` and `tables`.
+The header names the index revision and the confidence legend; a filter box
+and a click on a node narrow the picture to what it touches. The file links to
+nothing and its Content-Security-Policy refuses every request. Anything from a
+secret-bearing path (`.env` files, keys, credentials, `secrets/` directories)
+is left out and counted in the header, never named. The same index writes the
+same bytes. The file carries the structure of your code, so it is written only
+when you run the command, readable by you alone. See
+[`ui export`](../CLI.md#ui-export) for every flag.
+
+---
+
 ## How the portal is designed to behave
 
 - **Read-only.** The portal opens the index read-only. The tools it calls are

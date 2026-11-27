@@ -1,0 +1,24 @@
+panic: runtime error: invalid memory address or nil pointer dereference [recovered]
+	panic: runtime error: invalid memory address or nil pointer dereference
+[signal SIGSEGV: segmentation violation code=0x2 addr=0x0 pc=0x1029c3a64]
+
+goroutine 7 [running]:
+testing.tRunner.func1.2({0x102a0c4a0, 0x102b8e2b0})
+	/usr/local/go/src/testing/testing.go:1632 +0x1bc
+panic({0x102a0c4a0?, 0x102b8e2b0?})
+	/usr/local/go/src/runtime/panic.go:770 +0x124
+github.com/acme/shop/internal/pay.(*Charger).Charge(0x0, {0x102a1b3c8, 0x14000126000}, 0x64)
+	/go/src/github.com/acme/shop/internal/pay/charge.go:23 +0x24
+github.com/acme/shop/internal/pay.Checkout.func1(...)
+	/home/runner/work/shop/shop/internal/pay/checkout.go:14
+github.com/acme/shop/internal/pay.Checkout({0x102a1b3c8, 0x14000126000})
+	/home/runner/work/shop/shop/internal/pay/checkout.go:15 +0x50
+main.main()
+	/app/cmd/shop/main.go:9 +0x2c
+created by testing.(*T).Run in goroutine 1
+	/usr/local/go/src/testing/testing.go:1742 +0x318
+
+goroutine 1 [chan receive]:
+testing.(*T).Run(0x140000a2340, {0x1029d1b5e?, 0x0?}, 0x102a8e060)
+	/usr/local/go/src/testing/testing.go:1750 +0x32c
+...additional frames elided...

@@ -106,6 +106,7 @@ anything from another origin, so it works offline on a machine with no Node.`,
 		"print the URL that would be served and exit, without listening")
 	cmd.Flags().BoolVar(&openBrowser, "open", false,
 		"open the portal URL in your default web browser after starting")
+	cmd.AddCommand(newUIExportCmd(g))
 
 	return cmd
 }
