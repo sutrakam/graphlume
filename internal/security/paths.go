@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -52,6 +53,30 @@ var sensitiveDirs = map[string]bool{
 	".aws": true, ".gcloud": true, ".azure": true,
 }
 
+// publicSuffixes are the public halves of key material: a public key, a
+// certificate or a signing request. Neither classifier ever refuses one.
+var publicSuffixes = []string{".cer", ".crt", ".csr", ".pub"}
+
+func hasPublicSuffix(base string) bool {
+	for _, ext := range publicSuffixes {
+		if strings.HasSuffix(base, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+// secretBearingFamilies are base-name globs (path.Match) that
+// IsSecretBearingPath refuses whatever their suffix: every environment file,
+// templates included (.env, .env.example, app.env.sample), SSH identities,
+// and credentials, secrets and service-account files of any format.
+var secretBearingFamilies = []string{
+	"*.env", "*.env.*", ".env-*", ".env_*",
+	"credentials.*",
+	"id_dsa*", "id_ecdsa*", "id_ed25519*", "id_rsa*",
+	"secrets.*", "service-account*.json",
+}
+
 // envExampleSuffixes mark the placeholder twins of a secret file.
 //
 // .env.example is committed on purpose: it documents WHICH environment
@@ -83,10 +108,8 @@ func IsSensitivePath(path string) bool {
 
 	// Public counterparts first: id_rsa.pub is a public key and cert.crt is a
 	// certificate. Both are safe, and both sit next to files that are not.
-	for _, ext := range []string{".pub", ".crt", ".cer", ".csr"} {
-		if strings.HasSuffix(base, ext) {
-			return false
-		}
+	if hasPublicSuffix(base) {
+		return false
 	}
 	if isEnvExample(base) {
 		return false
@@ -123,11 +146,11 @@ func IsSensitivePath(path string) bool {
 // often enough that "it is only an example" is not a safe assumption to ship.
 // So every member of the env family, every key or keystore, SSH identity and
 // credentials file is left out of what GraphLume offers, whatever its suffix.
-func IsSecretBearingPath(path string) bool {
-	if IsSensitivePath(path) {
+func IsSecretBearingPath(file string) bool {
+	if IsSensitivePath(file) {
 		return true
 	}
-	p := strings.ToLower(strings.ReplaceAll(path, `\`, "/"))
+	p := strings.ToLower(strings.ReplaceAll(file, `\`, "/"))
 	if p == "" {
 		return false
 	}
@@ -135,21 +158,13 @@ func IsSecretBearingPath(path string) bool {
 	if i := strings.LastIndexByte(p, '/'); i >= 0 {
 		base = p[i+1:]
 	}
-	for _, ext := range []string{".pub", ".crt", ".cer", ".csr"} {
-		if strings.HasSuffix(base, ext) {
-			return false // public halves stay visible, as in IsSensitivePath
-		}
+	if hasPublicSuffix(base) {
+		return false // public halves stay visible, as in IsSensitivePath
 	}
-	switch {
-	case base == ".env" || strings.HasPrefix(base, ".env.") || strings.HasPrefix(base, ".env-") ||
-		strings.HasPrefix(base, ".env_") || strings.HasSuffix(base, ".env") || strings.Contains(base, ".env."):
-		return true // .env.example, .env.production.template, app.env.sample
-	case strings.HasPrefix(base, "id_rsa"), strings.HasPrefix(base, "id_dsa"),
-		strings.HasPrefix(base, "id_ecdsa"), strings.HasPrefix(base, "id_ed25519"):
-		return true
-	case strings.HasPrefix(base, "credentials."), strings.HasPrefix(base, "secrets."),
-		strings.HasPrefix(base, "service-account") && strings.HasSuffix(base, ".json"):
-		return true
+	for _, family := range secretBearingFamilies {
+		if ok, _ := path.Match(family, base); ok {
+			return true
+		}
 	}
 	for _, ext := range sensitiveExts {
 		// key.pem.example, server.key.sample: a key someone called an example

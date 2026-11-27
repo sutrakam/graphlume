@@ -316,3 +316,33 @@ func TestPromptGroundingTimeoutIsBounded(t *testing.T) {
 		}
 	}
 }
+
+// TestServeStatelessIsUserConfigOnly: serve.stateless comes from the user's
+// own config, and a repository's .graphlume.yml cannot set it.
+func TestServeStatelessIsUserConfigOnly(t *testing.T) {
+	repo := t.TempDir()
+	cfgHome := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", cfgHome)
+
+	cfg, err := Load(repo)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.ServeStateless {
+		t.Fatal("serve.stateless is on with no config; the default must stay stateful")
+	}
+
+	writeFile(t, filepath.Join(cfgHome, "config.yml"), "serve:\n  stateless: true\n")
+	if cfg, err = Load(repo); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if !cfg.ServeStateless {
+		t.Fatal("serve.stateless: true in user config was not applied")
+	}
+
+	writeFile(t, filepath.Join(cfgHome, "config.yml"), "")
+	writeFile(t, filepath.Join(repo, RepoConfigName), "serve:\n  stateless: true\n")
+	if _, err := Load(repo); err == nil {
+		t.Fatal(".graphlume.yml set serve.stateless; the repository must not choose how the server talks to clients")
+	}
+}

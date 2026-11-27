@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -31,7 +32,9 @@ type dedupFixture struct {
 	srv *Server
 }
 
-func newDedupFixture(t *testing.T) *dedupFixture {
+// newDedupFixture builds the fixture. mode, when given, is the server's
+// SessionMode.
+func newDedupFixture(t *testing.T, mode ...SessionMode) *dedupFixture {
 	t.Helper()
 	ctx := context.Background()
 
@@ -45,7 +48,11 @@ func newDedupFixture(t *testing.T) *dedupFixture {
 	cfg := config.Defaults()
 	cfg.ProjectName = "dedupproj"
 
-	srv, err := New(Deps{Registry: reg, Config: cfg})
+	deps := Deps{Registry: reg, Graph: graph.New(db), Config: cfg}
+	if len(mode) > 0 {
+		deps.SessionMode = mode[0]
+	}
+	srv, err := New(deps)
 	if err != nil {
 		t.Fatal(err)
 	}

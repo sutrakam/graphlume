@@ -31,6 +31,7 @@ func newServeCmd(g *Global) *cobra.Command {
 		checkEdits   bool
 		allowEdits   bool
 		estateFile   string
+		stateless    bool
 	)
 
 	cmd := &cobra.Command{
@@ -72,6 +73,15 @@ not exist for it, and --audit-log records the token's name with every call:
 The file is read at start and again on 'graphlume reload' (SIGHUP): added
 tokens work at once, removed or expired ones are refused on their next request,
 and a file that no longer parses leaves the tokens as they were.
+
+With --stateless (or serve: {stateless: true} in user config) the HTTP server
+keeps no sessions: each request stands alone, which is what lets a client
+negotiate MCP 2026-07-28. Without it the server is stateful and clients
+negotiate 2025-11-25, as before. A stateless server cannot tell one
+conversation from another, so it never withholds source it served earlier
+and its usage counts are per client rather than per session.
+
+    graphlume serve --http 127.0.0.1:7788 --stateless
 
 On a project with no index yet, a server launched by a client (stdin is a pipe)
 starts anyway: it lists its tools and answers every call with the commands
@@ -123,6 +133,13 @@ someone other than you.`,
 			if httpAddr == "" && tokensFile != "" {
 				return errors.New("--tokens-file applies only with --http")
 			}
+			if httpAddr == "" && cmd.Flags().Changed("stateless") && stateless {
+				return errors.New("--stateless applies only with --http")
+			}
+			// The flag, when given, wins over serve.stateless in user config.
+			if !cmd.Flags().Changed("stateless") {
+				stateless = cfg.ServeStateless
+			}
 
 			dbPath := g.DBPath()
 			serverOpts := agentServerOptions{
@@ -132,6 +149,7 @@ someone other than you.`,
 				Estate:     estateFile,
 				// Over stdio the client is this machine's own user.
 				ListAllProjects: httpAddr == "",
+				SessionMode:     serveSessionMode(httpAddr, stateless),
 			}
 			if profileFlag != "" {
 				p := config.MCPProfile(profileFlag)
@@ -216,6 +234,7 @@ someone other than you.`,
 					Addr:         httpAddr,
 					AllowRemote:  allowRemote,
 					AllowedHosts: allowedHosts,
+					Stateless:    stateless,
 				}, tokensFile)
 			}
 
@@ -254,6 +273,7 @@ someone other than you.`,
 					AllowRemote:  allowRemote,
 					AllowedHosts: allowedHosts,
 					Token:        token,
+					Stateless:    stateless,
 				}, g.Log(), cmd.ErrOrStderr(), tokenFrom)
 			}
 
@@ -300,6 +320,8 @@ someone other than you.`,
 	cmd.Flags().BoolVar(&allowRemote, "allow-remote", false, "with --http, allow listening on a non-loopback address")
 	cmd.Flags().StringSliceVar(&allowedHosts, "allowed-host", nil, "with --http, also accept this Host/Origin hostname (repeatable), e.g. a tunnel's hostname")
 	cmd.Flags().StringVar(&auditLog, "audit-log", "", "append one JSON line per tool call to this file (default: $"+auditLogEnv+"); records the call, never the answer")
+	cmd.Flags().BoolVar(&stateless, "stateless", false,
+		"with --http, keep no sessions, so clients can negotiate MCP 2026-07-28 (default: serve.stateless in user config, else stateful)")
 	cmd.Flags().StringVar(&tokensFile, "tokens-file", "", "with --http, accept the named, scoped tokens in this file instead of one token (see 'serve create-token')")
 	cmd.Flags().StringVar(&profileFlag, "profile", "", "MCP profile (minimal, standard, full, compact/frontdoor)")
 	cmd.Flags().BoolVar(&allowEdits, "allow-edits", false,
@@ -308,6 +330,18 @@ someone other than you.`,
 		"serve the estate tool (full profile) over the members in this estate file (YAML: members: [{name, index}])")
 	cmd.AddCommand(newServeCreateTokenCmd(g))
 	return cmd
+}
+
+// serveSessionMode is what a session is for this server's calls.
+func serveSessionMode(httpAddr string, stateless bool) devmcp.SessionMode {
+	switch {
+	case httpAddr == "":
+		return devmcp.SessionModeStdio
+	case stateless:
+		return devmcp.SessionModeStateless
+	default:
+		return devmcp.SessionModeHTTP
+	}
 }
 
 // nopWriteCloser adapts stdout to the io.WriteCloser IOTransport wants without

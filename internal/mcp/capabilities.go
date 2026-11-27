@@ -366,7 +366,7 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 	}
 	page, err := s.page(args.pageArg, "impacted symbol(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	q := targetQuery("impact", args.Symbol, args.Path, args.Line)
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
@@ -830,7 +830,7 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	}
 	page, err := s.page(args.pageArg, "test(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	q := targetQuery("tests", args.Symbol, args.Path, args.Line)
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
@@ -998,7 +998,7 @@ func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args t
 	}
 	page, err := s.page(args.pageArg, "plan row(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	q := targetQuery("plan", args.Symbol, args.Path, args.Line)
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
@@ -1128,7 +1128,7 @@ func (s *Server) detectBlindspots(ctx stdctx.Context, req *sdk.CallToolRequest, 
 	}
 	page, err := s.page(args.pageArg, "blindspot(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {

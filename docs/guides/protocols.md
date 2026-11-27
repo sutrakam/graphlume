@@ -67,6 +67,43 @@ the last path segment (`/mcp/<token>`) when the client cannot set headers. The
 token comes from `GRAPHLUME_MCP_TOKEN`, or is generated for the run and written to
 `.graphlume/mcp-token`. Details: [coding agents guide](coding-agents.md#remote-mcp-over-http).
 
+### Stateless HTTP
+
+MCP 2026-07-28 removed the initialize handshake and the `Mcp-Session-Id`
+header. A client negotiates that version only with a server that keeps no
+sessions:
+
+```bash
+graphlume serve --http 127.0.0.1:7788 --stateless
+```
+
+Or set it once in the user config (`.graphlume.yml` cannot):
+
+```yaml
+serve:
+  stateless: true
+```
+
+| Server | 2026-07-28 client | 2025-11-25 client |
+|---|---|---|
+| default (stateful) | negotiates down to 2025-11-25 | 2025-11-25, with a session |
+| `--stateless` | 2026-07-28; each request stands alone | 2025-11-25, without a session |
+
+The default stays stateful in this release, so clients that rely on a session
+keep one. On 2026-07-28 every request must carry `Mcp-Method`, and `tools/call`
+must carry `Mcp-Name`, matching its body; a request whose headers are missing or
+disagree is refused with `400` and JSON-RPC error `-32020`.
+
+Without sessions, state that belongs to one conversation has nowhere to live:
+
+- Source already sent is never withheld, since there is no conversation to
+  remember it ([tools reference](../reference/mcp-tools.md#source-already-sent-in-this-session)).
+- `stats` counts per client, not per conversation: every call from one
+  client name and version, or every call sending one `X-GraphLume-Session`
+  value, and its answer says which (`scope=client`).
+- The audit log records `session: unknown` with the client beside it; see
+  [which session a call belongs to](#which-session-a-call-belongs-to).
+
 The server also sends:
 
 - **Instructions**, once per session: where to start, what the confidence tiers
@@ -75,6 +112,11 @@ The server also sends:
 - **Three prompts** a user can start by name: `plan_refactor`, `changes`
   and `get_oriented`. Each is the sequence of tool calls an experienced user
   would ask for.
+- **Two resources**, `graphlume://deny-list` (the files GraphLume never
+  offers, and the files not to read in full) and `graphlume://policy` (the
+  active `policy:` rules). `overview` carries the same two documents for
+  clients without resource support
+  ([tools reference](../reference/mcp-tools.md#resources)).
 
 ## REST
 
@@ -205,10 +247,10 @@ on this build:
 
 | Profile | Tools | Schema per request |
 |---|---|---|
-| `compact` | 1 (`graphlume`, a front door to all the others) | about 810 tokens |
-| `minimal` (default for `serve`) | 8 | about 2,420 tokens |
-| `standard` | 19 | about 6,160 tokens |
-| `full` | 48 | about 14,260 tokens |
+| `compact` | 1 (`graphlume`, a front door to all the others) | about 940 tokens |
+| `minimal` (default for `serve`) | 8 | about 2,650 tokens |
+| `standard` | 19 | about 6,600 tokens |
+| `full` | 48 | about 14,780 tokens |
 
 Tokens are estimated as bytes divided by four. Set the profile in `.graphlume.yml`:
 
@@ -220,7 +262,7 @@ The REST endpoint follows the same profile, because an OpenAPI document handed
 to a model is a list of functions with the same cost.
 
 A client that also forwards each tool's output schema to its model pays a
-little more: about 15,000 tokens on `full`. Every tool advertises one compact
+little more: about 17,000 tokens on `full`. Every tool advertises one compact
 output schema rather than a full copy per tool.
 `graphlume tool list --json` reports both as `schema_bytes` and `wire_bytes`.
 
@@ -245,6 +287,9 @@ no such guard; keep it under `.graphlume/` or outside the repository.
 | Field | Meaning |
 |---|---|
 | `transport` | `mcp`, `rest` or `cli` |
+| `session` | Which conversation the call belongs to; see [sessions](#which-session-a-call-belongs-to) below. Absent for `rest` and `cli` |
+| `client` | On stateless HTTP only: the client's `name@version`, which calls without a session are grouped by. Absent when the client did not say |
+| `trace` | The trace id of the call's W3C `traceparent`, when it sent one. It correlates this one call with the client's traces and is never used as the session |
 | `token_name` | The name of the token that made the call, on a server started with `--tokens-file`. Never the token or its hash. Absent otherwise |
 | `tool` | The tool that was called |
 | `arg_shape`, `arg_bytes` | The call's arguments without their values: each top-level name, its JSON type and its size, and the total size. A name that is not an identifier is recorded as `(invalid)` |
@@ -264,12 +309,53 @@ A relative `--audit-log` path is the project's: it is resolved against the
 project root, whatever directory the agent starts the server in, which is how
 the `.mcp.json` that `init` writes names it.
 
+### Which session a call belongs to
+
+`session` is taken from the first of these that exists. None is invented.
+
+| Transport | `session` | Meaning |
+|---|---|---|
+| stdio | `stdio-<pid>-<start-unix>` | One server process is one agent session |
+| HTTP with an `X-GraphLume-Session` header | `hdr-` and 16 hex digits of a salted hash of its value | A grouping the client asserts, for CI and multi-agent runners. It groups calls and proves nothing. The value itself is never written |
+| Stateful HTTP | The `Mcp-Session-Id` the server issued | As before |
+| Stateless HTTP without the header | `unknown`, with `client` set | No session exists. `graphlume stats` groups these calls by client, says how many of its sessions are such groups, and counts their loops and streaks per client, not per conversation |
+
+A `traceparent` is not a session, because many clients start a trace per
+request, and neither is a hash of client, host and time, which merges two
+instances of one client and splits one session at every time boundary.
+
 ### Rotating it
 
-GraphLume does not rotate or expire the log; there is no size or age limit.
-Rotate it with the system's tool. Both styles work: `copytruncate`, and the
-default rename, after which the server notices within a second that the path
-names a new file and writes there (created `0600`).
+Every agent runs its own server, so one log usually has several writers. None
+keeps the file open. Each line is written under an exclusive lock on a file
+beside the log (`audit.lock` for `audit.jsonl`; `flock` on Unix, `LockFileEx`
+on Windows): open, check the size, rotate if this line would pass the limit,
+write, close. Every writer sees a rotation at once, and no line is split or
+written to a file another writer has just rotated away.
+
+A line waits at most 500 ms for the lock. One that cannot get it is dropped,
+not allowed to hold up the tool call it records; the server counts the drops
+and logs a warning with the count when it exits.
+
+The limits are in the user config (`config.yml` in `GRAPHLUME_CONFIG_HOME`
+when set), never in `.graphlume.yml`, which refuses an `audit:` block: a
+repository has no say in how much of the record of what was read from it is
+kept.
+
+```yaml
+audit:
+  max_mb: 100          # rotate before a line would take the log past this; default 100
+  max_backups: 8       # rotated files kept, oldest removed first; default 0 keeps all
+  retention_days: 90   # remove rotated files older than this; default 0 keeps all
+```
+
+A rotated file is named for when it was rotated, `audit-20261127T091520.000000000Z.jsonl`
+beside `audit.jsonl`, so the names sort oldest first. Only files with that
+pattern are ever removed. By default nothing is: removing audit records is a
+choice you make by setting `max_backups` or `retention_days`.
+
+The system's tool still works alongside it. Both `copytruncate` and the default
+rename are safe, because the next line opens the path anew (created `0600`).
 
 ```text
 /path/to/project/.graphlume/audit.jsonl {
@@ -279,6 +365,9 @@ names a new file and writes there (created `0600`).
     missingok
 }
 ```
+
+`graphlume stats` reads one file. To summarise the rotated files too, join them:
+`cat .graphlume/audit-*.jsonl .graphlume/audit.jsonl | graphlume stats -`.
 
 ### Reading it back
 

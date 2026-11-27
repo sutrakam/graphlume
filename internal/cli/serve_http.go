@@ -39,6 +39,13 @@ type httpServeOptions struct {
 	AllowedHosts []string // extra Host header values accepted, for a tunnel or proxy
 	Token        string   // bearer token; required unless Team is set
 
+	// Stateless serves without sessions: no Mcp-Session-Id, no initialize
+	// handshake required, each request on its own. It is the only way a
+	// client negotiates MCP 2026-07-28, which removed both (SEP-2567,
+	// SEP-2575); a stateful server negotiates 2025-11-25 at most. Off by
+	// default, so clients that rely on a session keep one.
+	Stateless bool
+
 	// Team, when set, replaces the single token with the named, scoped tokens
 	// of a tokens file. See serve_team.go.
 	Team *teamAccess
@@ -148,6 +155,7 @@ func newHTTPHandler(srv *sdk.Server, api http.Handler, opts httpServeOptions, lo
 	}
 	var mcp http.Handler = sdk.NewStreamableHTTPHandler(getServer, &sdk.StreamableHTTPOptions{
 		Logger:         logger,
+		Stateless:      opts.Stateless,
 		SessionTimeout: 30 * time.Minute,
 		// Tied to originating HTTP request context so cancelled/dropped clients abort work.
 		PropagateRequestCancellation: true,
@@ -271,6 +279,9 @@ func serveHTTP(ctx context.Context, srv *sdk.Server, api http.Handler, opts http
 	if api != nil || opts.Team != nil {
 		_, _ = fmt.Fprintf(out, "REST API:      %s%s  (OpenAPI: %s%s/openapi.json)\n",
 			base, restapi.BasePath, base, restapi.BasePath)
+	}
+	if opts.Stateless {
+		_, _ = fmt.Fprintln(out, "Sessions: none (stateless). Clients may negotiate MCP 2026-07-28; each request stands alone.")
 	}
 	if opts.Team != nil {
 		_, _ = fmt.Fprintf(out, "Tokens: %s\n", tokenFrom)

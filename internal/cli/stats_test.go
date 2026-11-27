@@ -425,3 +425,18 @@ func TestStatsDurationsExportAndText(t *testing.T) {
 		}
 	}
 }
+
+// TestStatsSaysWhichSessionsArePerClient: a stateless client group is not a
+// conversation, and the summary must not let it read as one.
+func TestStatsSaysWhichSessionsArePerClient(t *testing.T) {
+	var out strings.Builder
+	renderAuditSummary(&out, "audit.jsonl", devmcp.AuditSummary{Calls: 9, SessionCount: 4, ClientGroups: 2})
+	if !strings.Contains(out.String(), "2 are per client, not per conversation") {
+		t.Fatalf("summary does not say which sessions are per-client groups:\n%s", out.String())
+	}
+	out.Reset()
+	renderAuditSummary(&out, "audit.jsonl", devmcp.AuditSummary{Calls: 9, SessionCount: 4})
+	if strings.Contains(out.String(), "per client") {
+		t.Fatalf("summary mentions per-client groups when there are none:\n%s", out.String())
+	}
+}

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -157,6 +158,88 @@ func TestFrontdoorCompactProfile(t *testing.T) {
 		}
 		if len(r.Content) == 0 {
 			t.Fatalf("%s: empty content", tc.name)
+		}
+	}
+}
+
+// TestFrontdoorRoutesSkeletonAndHandoff: the compact profile is one tool, and
+// skeleton and handoff are first-class behind it. They are named in its
+// description and its action argument, and routed straight to their own
+// handlers, so the path containment and secret refusal skeleton applies and
+// the budget handoff holds are the same through the front door. Neither
+// becomes a second top-level tool.
+func TestFrontdoorRoutesSkeletonAndHandoff(t *testing.T) {
+	root, _ := skeletonFixture(t)
+	fs := newFullServer(t, seedChain, withRepoRoot(root), withProfile(config.MCPCompact))
+	if tools := fs.srv.Tools(); len(tools) != 1 || tools[0] != "graphlume" {
+		t.Fatalf("compact must stay one tool, got %v", tools)
+	}
+
+	listed, err := fs.sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := listed.Tools[0]
+	schema, _ := json.Marshal(tool.InputSchema)
+	for _, action := range []string{"skeleton", "handoff"} {
+		if !strings.Contains(tool.Description, action) {
+			t.Errorf("the front door's description does not name %q:\n%s", action, tool.Description)
+		}
+		if !strings.Contains(string(schema), "'"+action+"'") {
+			t.Errorf("the action argument does not list %q:\n%s", action, schema)
+		}
+	}
+
+	res := callTool(t, fs.sess, "graphlume", map[string]any{"action": "skeleton", "path": "pkg/ok.go"})
+	if text := resultText(res); res.IsError || !strings.Contains(text, "func Add") {
+		t.Fatalf("skeleton through the front door:\n%s", text)
+	}
+	if res := callTool(t, fs.sess, "graphlume", map[string]any{"action": "skeleton", "path": ".env"}); !res.IsError ||
+		strings.Contains(resultText(res), skeletonCanary) {
+		t.Fatalf("the front door served a secret-bearing file:\n%s", resultText(res))
+	}
+
+	res = callTool(t, fs.sess, "graphlume", map[string]any{"action": "handoff", "max_tokens": 400, "query": "finish the refactor"})
+	if res.IsError {
+		t.Fatalf("handoff through the front door:\n%s", resultText(res))
+	}
+	raw, _ := json.Marshal(res.StructuredContent)
+	var r struct {
+		Handoff *HandoffCapsule `json:"handoff"`
+	}
+	if err := json.Unmarshal(raw, &r); err != nil || r.Handoff == nil {
+		t.Fatalf("no handoff capsule in the structured result (%v):\n%s", err, raw)
+	}
+	if r.Handoff.BudgetTokens != 400 || r.Handoff.Goal != "finish the refactor" {
+		t.Fatalf("max_tokens and query did not reach handoff as budget and goal: %+v", r.Handoff)
+	}
+	if res := callTool(t, fs.sess, "graphlume", map[string]any{"action": "handoff", "name": "--output=/tmp/x"}); !res.IsError {
+		t.Fatalf("a base that is a flag was accepted through the front door:\n%s", resultText(res))
+	}
+}
+
+// TestFrontdoorNamesEveryActionItRoutes: the action list is written in the
+// argument's schema, and the two refusals name the actions from one list. An
+// action routed but left out of that list is one an agent never learns of.
+func TestFrontdoorNamesEveryActionItRoutes(t *testing.T) {
+	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
+	listed, err := fs.sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema, _ := json.Marshal(listed.Tools[0].InputSchema)
+	empty := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": ""}))
+	unknown := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "nope"}))
+	for _, action := range frontdoorActions {
+		if !strings.Contains(string(schema), "'"+action+"'") {
+			t.Errorf("the action argument does not list %q", action)
+		}
+		if !strings.Contains(empty, "'"+action+"'") || !strings.Contains(unknown, "'"+action+"'") {
+			t.Errorf("the refusals do not name %q:\n%s\n%s", action, empty, unknown)
+		}
+		res := callTool(t, fs.sess, "graphlume", map[string]any{"action": action})
+		if strings.Contains(resultText(res), "Unknown action") {
+			t.Errorf("%q is listed but not routed", action)
 		}
 	}
 }

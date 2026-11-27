@@ -46,10 +46,11 @@ type lineArg struct {
 	Line int `json:"line,omitempty" jsonschema:"Line the definition starts on, to choose between several in one file (overloads)."`
 }
 
-// pageArg is the `limit` and `offset` every list tool offers.
+// pageArg is the `limit`, `offset` and `cursor` every list tool offers.
 type pageArg struct {
-	Limit  int `json:"limit,omitempty" jsonschema:"Most rows to return. Default 50, maximum 200."`
-	Offset int `json:"offset,omitempty" jsonschema:"Rows to skip. The answer names the next offset when more rows exist."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Most rows to return. Default 50, maximum 200."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Rows to skip. The answer names the next offset when more rows exist."`
+	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous answer, in place of offset."`
 }
 
 // page validates the wire values and turns them into a Page with no total yet.
@@ -57,6 +58,9 @@ type pageArg struct {
 // A negative value is an error and not a silent default: a caller who wrote
 // limit=-1 has a bug, and answering the default question would hide it. A
 // limit above the maximum is clamped, and the answer says what the maximum is.
+//
+// A cursor is opened here, because the rows are read from its offset; it is
+// checked against the index and the question in reply, which knows both.
 func (s *Server) page(a pageArg, noun string) (*Page, error) {
 	if a.Limit < 0 || a.Offset < 0 {
 		return nil, fmt.Errorf("limit and offset must not be negative (got limit=%d offset=%d)", a.Limit, a.Offset)
@@ -66,7 +70,18 @@ func (s *Server) page(a pageArg, noun string) (*Page, error) {
 		limit = s.limits.MaxItems
 	}
 	limit = min(limit, s.maxPage())
-	return &Page{Offset: a.Offset, Limit: limit, noun: noun, max: s.maxPage()}, nil
+	p := &Page{Offset: a.Offset, Limit: limit, noun: noun, max: s.maxPage(), takesCursor: true}
+	if a.Cursor != "" {
+		if a.Offset > 0 {
+			return nil, invalidCursor("pass cursor or offset, not both (got offset=%d)", a.Offset)
+		}
+		pos, err := s.cursors.open(a.Cursor)
+		if err != nil {
+			return nil, invalidCursor("%v", err)
+		}
+		p.Offset, p.cursor = pos.Offset, &pos
+	}
+	return p, nil
 }
 
 // maxPage is the most rows one answer may carry.

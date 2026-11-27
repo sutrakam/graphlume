@@ -88,6 +88,13 @@ type SessionStats struct {
 	// Transport is how the session reaches the server: "mcp" for a protocol
 	// client, otherwise the name of an in-process front end ("cli", "rest").
 	Transport string `json:"transport"`
+	// Scope is what the counts cover: "session", one conversation, or
+	// "client" on stateless HTTP, where there are no sessions and the counts
+	// cover every call one client made, across all its conversations.
+	Scope string `json:"scope"`
+	// Client is the client's name@version when Scope is "client"; absent
+	// when the client did not say.
+	Client string `json:"client,omitempty"`
 	// Since is when the first counted call started (RFC 3339, UTC). Absent
 	// when nothing has been counted.
 	Since string `json:"since,omitempty"`
@@ -449,9 +456,42 @@ func (u *sessionUsage) snapshot() SessionStats {
 // closes and is exactly the one whose counters a person will ask for.
 type usageBook struct {
 	mu      sync.Mutex
-	byID    map[*sdk.ServerSession]*usageEntry
+	byID    map[usageKey]*usageEntry
 	clock   int64
 	dropped int64
+}
+
+// usageKey is whose counters a call adds to. Usually the session itself. On
+// stateless HTTP every request is a session of its own, so counters keyed by
+// it would hold one call each; there the key is the X-GraphLume-Session the
+// client sent, or else the client's name@version (identity.go), and the
+// report says the counts are per client.
+type usageKey struct {
+	ss    *sdk.ServerSession
+	group string
+}
+
+// valid reports whether the key names anything to count for.
+func (k usageKey) valid() bool { return k.ss != nil || k.group != "" }
+
+// usageKeyOf is the key a call's counters are kept under, and the client
+// label to report when they are per client.
+func (s *Server) usageKeyOf(call *sdk.CallToolRequest) (usageKey, callIdentity) {
+	ss := sessionOf(call)
+	if ss == nil {
+		return usageKey{}, callIdentity{}
+	}
+	if s.deps.SessionMode != SessionModeStateless {
+		return usageKey{ss: ss}, callIdentity{}
+	}
+	if _, frontEnd := s.frontEnds.Load(ss); frontEnd {
+		return usageKey{ss: ss}, callIdentity{}
+	}
+	id := s.identify(call)
+	if id.header != "" {
+		return usageKey{group: "header\x00" + id.header}, id
+	}
+	return usageKey{group: "client\x00" + id.client}, id
 }
 
 type usageEntry struct {
@@ -460,28 +500,28 @@ type usageEntry struct {
 }
 
 func newUsageBook() *usageBook {
-	return &usageBook{byID: make(map[*sdk.ServerSession]*usageEntry)}
+	return &usageBook{byID: make(map[usageKey]*usageEntry)}
 }
 
-// forSession returns the session's counters, creating them on first use. A nil
-// session (a handler called directly) has none, and a nil *sessionUsage
+// forKey returns the counters kept under k, creating them on first use. An
+// empty key (a handler called directly) has none, and a nil *sessionUsage
 // ignores every write.
-func (b *usageBook) forSession(ss *sdk.ServerSession) *sessionUsage {
-	if b == nil || ss == nil {
+func (b *usageBook) forKey(k usageKey) *sessionUsage {
+	if b == nil || !k.valid() {
 		return nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	b.clock++
-	if e, ok := b.byID[ss]; ok {
+	if e, ok := b.byID[k]; ok {
 		e.touched = b.clock
 		return e.usage
 	}
 	e := &usageEntry{usage: newSessionUsage(), touched: b.clock}
-	b.byID[ss] = e
+	b.byID[k] = e
 	for len(b.byID) > maxSessions {
-		var idlest *sdk.ServerSession
+		var idlest usageKey
 		oldest := b.clock + 1
 		for id, cand := range b.byID {
 			if cand.touched < oldest {
@@ -494,15 +534,15 @@ func (b *usageBook) forSession(ss *sdk.ServerSession) *sessionUsage {
 	return e.usage
 }
 
-// peek returns the session's counters without creating any, and how many
+// peek returns the counters kept under k without creating any, and how many
 // sessions' counters the book has dropped so far.
-func (b *usageBook) peek(ss *sdk.ServerSession) (*sessionUsage, int64) {
+func (b *usageBook) peek(k usageKey) (*sessionUsage, int64) {
 	if b == nil {
 		return nil, 0
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if e, ok := b.byID[ss]; ok && ss != nil {
+	if e, ok := b.byID[k]; ok && k.valid() {
 		return e.usage, b.dropped
 	}
 	return nil, b.dropped
@@ -517,7 +557,7 @@ func (b *usageBook) forget(ss *sdk.ServerSession) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.byID, ss)
+	delete(b.byID, usageKey{ss: ss})
 }
 
 // ---------------------------------------------------------------- measuring
@@ -649,7 +689,8 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 		if !s.hasTool(counted.tool) {
 			counted.tool = unregisteredTool
 		}
-		s.usage.forSession(call.Session).record(counted)
+		key, _ := s.usageKeyOf(call)
+		s.usage.forKey(key).record(counted)
 
 		if log := s.deps.Audit; log != nil {
 			log.Record(s.auditEvent(call, m, scratch))
@@ -682,15 +723,15 @@ func (s *Server) noteCitations(ctx context.Context, req *sdk.CallToolRequest, r 
 	if sc := scratchFrom(ctx); sc != nil && r != nil {
 		sc.answered, sc.rows = true, len(r.Items)
 	}
-	ss := sessionOf(req)
-	if ss == nil || r == nil || r.IndexRevision <= 0 || len(r.Items) == 0 {
+	key, _ := s.usageKeyOf(req)
+	if !key.valid() || r == nil || r.IndexRevision <= 0 || len(r.Items) == 0 {
 		return
 	}
 	paths := make([]string, 0, len(r.Items))
 	for _, it := range r.Items {
 		paths = append(paths, it.Path)
 	}
-	usage := s.usage.forSession(ss)
+	usage := s.usage.forKey(key)
 	fresh := usage.uncited(paths)
 	if len(fresh) == 0 {
 		return
@@ -736,10 +777,16 @@ func (s *Server) getSessionStats(ctx context.Context, req *sdk.CallToolRequest, 
 	}
 
 	ss := sessionOf(req)
-	usage, dropped := s.usage.peek(ss)
+	key, id := s.usageKeyOf(req)
+	usage, dropped := s.usage.peek(key)
 	stats := usage.snapshot()
 	stats.DroppedSessions = dropped
 	stats.Transport = "mcp"
+	stats.Scope = "session"
+	perClient := key.ss == nil && key.group != ""
+	if perClient {
+		stats.Scope, stats.Client = "client", id.client
+	}
 	frontEnd := ""
 	if ss != nil {
 		if fe, ok := s.frontEnds.Load(ss); ok {
@@ -760,13 +807,22 @@ func (s *Server) getSessionStats(ctx context.Context, req *sdk.CallToolRequest, 
 				"'graphlume tool list' prints it.")
 	}
 
+	who := "This session"
+	if perClient {
+		who = "This client"
+		if id.header != "" {
+			who = "This " + SessionHeader + " group"
+		} else if id.client != "" {
+			who = fmt.Sprintf("This client (%s)", id.client)
+		}
+	}
 	if stats.Calls == 0 {
-		resp.Summary = "This session has made no tool calls before this one."
+		resp.Summary = who + " has made no tool calls before this one."
 	} else {
 		resp.Summary = fmt.Sprintf(
-			"This session has made %d tool call(s) before this one, %d of which failed. "+
+			"%s has made %d tool call(s) before this one, %d of which failed. "+
 				"Their answers totalled %d bytes of text, an estimated %d tokens.",
-			stats.Calls, stats.Failures, stats.ResultBytes, stats.EstimatedResultTokens)
+			who, stats.Calls, stats.Failures, stats.ResultBytes, stats.EstimatedResultTokens)
 	}
 
 	resp.Notes = append(resp.Notes,
@@ -791,7 +847,11 @@ func (s *Server) getSessionStats(ctx context.Context, req *sdk.CallToolRequest, 
 		}
 		resp.Notes = append(resp.Notes, note)
 	}
-	resp.Notes = append(resp.Notes, sessionScopeNote(frontEnd, ss != nil))
+	if perClient {
+		resp.Notes = append(resp.Notes, statelessScopeNote(id))
+	} else {
+		resp.Notes = append(resp.Notes, sessionScopeNote(frontEnd, ss != nil))
+	}
 	if dropped > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"This server keeps counters for its %d most recently active sessions and has dropped "+
@@ -819,6 +879,24 @@ func sessionScopeNote(frontEnd string, hasSession bool) string {
 		return fmt.Sprintf("Counts cover every call made through the %q front end since this server "+
 			"started, from every caller, and not one conversation.", frontEnd)
 	}
+}
+
+// statelessScopeNote says what the counts cover on a server without sessions.
+// They are never presented as one conversation's, because they are not.
+func statelessScopeNote(id callIdentity) string {
+	if id.header != "" {
+		return "This server is stateless and keeps no sessions. Counts cover every call that sent the same " +
+			SessionHeader + " value since this server started; the value is the client's to choose and groups " +
+			"calls without proving they are one conversation."
+	}
+	who := "every client that sent no name"
+	if id.client != "" {
+		who = fmt.Sprintf("client %s", id.client)
+	}
+	return fmt.Sprintf("This server is stateless and keeps no sessions. Counts are per client, not per "+
+		"conversation: they cover every call from %s since this server started, across all its "+
+		"conversations. Send an %s header to count one conversation or run apart from the others.",
+		who, SessionHeader)
 }
 
 // toolDefinitionCost is the schema cost of the tools this server exposes.
@@ -874,6 +952,12 @@ func renderSessionStats(st *SessionStats) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "session: transport=%s calls=%d failed=%d answer_bytes=%d est_answer_tokens=%d structured_bytes=%d time_ms=%.1f",
 		st.Transport, st.Calls, st.Failures, st.ResultBytes, st.EstimatedResultTokens, st.StructuredBytes, st.DurationMS)
+	if st.Scope == "client" {
+		b.WriteString(" scope=client")
+		if st.Client != "" {
+			b.WriteString(" client=" + st.Client)
+		}
+	}
 	if st.Since != "" {
 		b.WriteString(" since=" + st.Since)
 	}

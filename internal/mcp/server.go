@@ -115,6 +115,12 @@ type Deps struct {
 	// semantic search or fetch a model.
 	Semantic devctx.SemanticSearcher
 
+	// SessionMode is how protocol clients reach this server: stdio, stateful
+	// HTTP or stateless HTTP. It decides what a session is for the audit
+	// log, the usage counters and dedup; see identity.go. The zero value
+	// takes the transport's session as it is.
+	SessionMode SessionMode
+
 	// PackSemantic is the searcher context packs and prompt grounding seed
 	// from. It is nil, and they are lexical, unless the user config opts in
 	// (semantic.experimental_context): the §8 recall gate passed for the
@@ -218,9 +224,18 @@ type Server struct {
 	// its answers were, for stats. Bounded; see usage.go.
 	usage *usageBook
 
+	// stdioSession is this process's session on stdio, stdio-<pid>-<start>;
+	// see identity.go. Shared with scoped views, which are the same process.
+	stdioSession string
+
 	// now is the clock the call measurements read. A field so a test can
 	// make durations deterministic.
 	now func() time.Time
+
+	// cursors signs the next_cursor of every paged answer. Made per server,
+	// scoped views included, since a scope can answer the same question with
+	// other rows; see cursor.go.
+	cursors cursorKey
 
 	// definitionCost memoises the schema cost of the exposed tools, which is
 	// fixed once the server is built. See toolDefinitionCost.
@@ -283,18 +298,28 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		capDeps    capability.Deps
 		prechecker *verify.PreWriteChecker
 	)
+	stdioSession := ""
 	if share != nil {
 		headRepo, assembler, capDeps, prechecker = share.headRepo, share.assembler, share.capDeps, share.prechecker
+		stdioSession = share.stdioSession
 	} else {
+		if deps.SessionMode == SessionModeStdio {
+			stdioSession = newStdioSessionID(time.Now())
+		}
 		headRepo, _ = acquiregit.Open(deps.Config.RepoRoot)
 		assembler = devctx.NewAssembler()
 		capDeps = capability.NewDeps(deps.Registry, deps.Graph)
 		prechecker = verify.NewPreWriteChecker()
 	}
 
+	cursors, err := newCursorKey()
+	if err != nil {
+		return nil, err
+	}
+
 	allowed := toolFilter(deps.Config.MCPProfile, deps.AllowTools)
 	s := &Server{
-		sdk:        sdk.NewServer(impl, &sdk.ServerOptions{Instructions: instructionsFor(allowed)}),
+		sdk:        sdk.NewServer(impl, serverOptions(allowed)),
 		deps:       deps,
 		limits:     limits,
 		assembler:  assembler,
@@ -305,6 +330,9 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		prechecker: prechecker,
 		usage:      newUsageBook(),
 		now:        time.Now,
+		cursors:    cursors,
+
+		stdioSession: stdioSession,
 	}
 
 	if err := s.registerTools(); err != nil {
@@ -329,10 +357,25 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerEstate(allowed)
 	s.registerReports(allowed)
 	s.registerPrompts()
+	s.registerResources()
 	s.registerFrontdoor(allowed)
 
 	s.sdk.AddReceivingMiddleware(s.usageMiddleware)
 	return s, nil
+}
+
+// serverOptions are the SDK options every GraphLume server is built with.
+//
+// Capabilities is set, and empty, on purpose. Left nil the SDK advertises
+// logging, which GraphLume never sends: its diagnostics go to stderr and the
+// audit log, not to the client. Logging and sampling are deprecated from MCP
+// 2026-07-28 (SEP-2577), so a server should not claim either. The SDK still
+// adds tools and prompts, because they are registered.
+func serverOptions(allowed map[string]bool) *sdk.ServerOptions {
+	return &sdk.ServerOptions{
+		Instructions: instructionsFor(allowed),
+		Capabilities: &sdk.ServerCapabilities{},
+	}
 }
 
 // Tools lists the registered tool names. For `graphlume serve --list-tools` and
@@ -499,7 +542,7 @@ func profileTools(p config.MCPProfile) map[string]bool {
 func compactOutputSchema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{` +
 		`"summary":{"type":"string"},"items":{"type":"array"},"notes":{"type":"array"},` +
-		`"truncated":{"type":"boolean"},"index_revision":{"type":"integer"}},"required":["summary"]}`)
+		`"truncated":{"type":"boolean"},"next_cursor":{"type":"string"},"index_revision":{"type":"integer"}},"required":["summary"]}`)
 }
 
 // addTool registers a tool if the active profile allows it.
@@ -519,6 +562,12 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 		h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
 			return inner(withRefresh(ctx, s.deps.Refresher.Refresh(ctx)), req, in)
 		}
+	}
+	// Every call records the run it answers from and that run's mutation
+	// sequence, which a paged answer's cursor is bound to; see cursor.go.
+	read := h
+	h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+		return read(withRunRead(ctx), req, in)
 	}
 	sdk.AddTool(s.sdk, t, h)
 	s.tools = append(s.tools, t.Name)
@@ -600,6 +649,7 @@ func (s *Server) currentRun(ctx context.Context) (int64, string, error) {
 	s.capDeps.Freshen(stamp)
 	s.runStamp.Store(stamp)
 	s.rememberRunMeta(run.ID, run.GitRevision, run.StartedUnix, run.FinishedUnix, exactShare)
+	s.noteRunRead(ctx, run.ID)
 	return run.ID, string(run.Status), nil
 }
 
@@ -673,14 +723,11 @@ func (s *Server) missingSymbol(ctx context.Context, req *sdk.CallToolRequest, ru
 			"and excluded files are not. Absence here is not proof the symbol does not exist.")
 }
 
-// reply packages a Response as an MCP result, bounded, framed and deduped.
+// reply packages a Response as an MCP result, bounded and framed.
 //
 // Every tool returns through here. Centralising it means bounding and untrusted
 // framing cannot be forgotten by a tool author, which is the only way a rule
-// like this survives contact with a growing tool set. Session dedup joins them
-// for the same reason, and it runs AFTER Bound on purpose: the ledger must
-// record what the agent actually received, never what a tool proposed before
-// the bounds trimmed it. See dedup.go.
+// like this survives contact with a growing tool set.
 //
 // It is also the ONE place Provenance is attached. Every tool already sets
 // IndexRevision/IndexStatus on its own Response literal, and every one of
@@ -688,6 +735,21 @@ func (s *Server) missingSymbol(ctx context.Context, req *sdk.CallToolRequest, ru
 // the single site where forgetting is impossible, rather than one more thing
 // each tool author must remember to do.
 func (s *Server) reply(ctx context.Context, req *sdk.CallToolRequest, r *Response) (*sdk.CallToolResult, *Response, error) {
+	return s.respond(ctx, req, r, false, freshArg{})
+}
+
+// replyDeduped is reply for a tool that takes fresh (freshArg): an excerpt
+// this session was already sent, and that is provably unchanged, is replaced
+// by a pointer to the earlier copy unless the caller asked for fresh. Dedup
+// runs AFTER Bound on purpose: the ledger must record what the agent actually
+// received, never what a tool proposed before the bounds trimmed it. See
+// dedup.go.
+func (s *Server) replyDeduped(ctx context.Context, req *sdk.CallToolRequest, r *Response, fresh freshArg) (*sdk.CallToolResult, *Response, error) {
+	return s.respond(ctx, req, r, true, fresh)
+}
+
+// respond is reply and replyDeduped.
+func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Response, dedup bool, fresh freshArg) (*sdk.CallToolResult, *Response, error) {
 	if r.IndexRevision > 0 {
 		if note := s.stagingNote(ctx, r.IndexRevision); note != "" {
 			r.Notes = append(r.Notes, note)
@@ -706,6 +768,14 @@ func (s *Server) reply(ctx context.Context, req *sdk.CallToolRequest, r *Respons
 	r.Summary = base
 	for i := range r.Notes {
 		r.Notes[i] = clipEchoed(r.Notes[i])
+	}
+	// A cursor is checked before anything is bounded or graded: rows read at
+	// a position the index no longer has are not an answer to send.
+	if p := r.Page; p != nil && p.takesCursor {
+		if err := s.checkCursor(ctx, req, p, r.IndexRevision); err != nil {
+			return pageFailure(err)
+		}
+		p.mint = s.cursorMinter(ctx, req, r.IndexRevision)
 	}
 	r.attachWeakConfidenceNote()
 	r.Bound(s.limits)
@@ -731,18 +801,40 @@ func (s *Server) reply(ctx context.Context, req *sdk.CallToolRequest, r *Respons
 		}
 	}
 
-	// A front-end session (REST, CLI) is a series of unrelated questions, not
-	// a conversation, so nothing it was sent earlier may be elided now.
-	if ss := sessionOf(req); ss != nil {
-		if _, stateless := s.frontEnds.Load(ss); !stateless {
-			s.ledgers.forSession(ss).apply(s.deps.Config.ProjectName, r)
-		}
+	if dedup {
+		s.dedup(req, r, fresh)
 	}
 	// Last, so it counts the files named by the answer as sent.
 	s.noteCitations(ctx, req, r)
 	return &sdk.CallToolResult{
 		Content: []sdk.Content{&sdk.TextContent{Text: r.RenderText()}},
 	}, r, nil
+}
+
+// dedup withholds what this session already holds, or records what a fresh
+// answer served.
+//
+// Only a conversation has a ledger. A front-end session (REST, CLI) is a
+// series of unrelated questions, so nothing it was sent earlier may be elided
+// now. Nor does a stateless HTTP server have a conversation to remember: each
+// request is a session of its own, and calls are grouped by client at best,
+// which may be several conversations at once. Withholding source from one of
+// them because another was sent it is the failure dedup.go exists to avoid, so
+// there dedup is off.
+func (s *Server) dedup(req *sdk.CallToolRequest, r *Response, fresh freshArg) {
+	ss := sessionOf(req)
+	if ss == nil || s.deps.SessionMode == SessionModeStateless {
+		return
+	}
+	if _, frontEnd := s.frontEnds.Load(ss); frontEnd {
+		return
+	}
+	l := s.ledgers.forSession(ss)
+	if fresh.Fresh {
+		l.servedFresh(s.deps.Config.ProjectName, r)
+		return
+	}
+	l.apply(s.deps.Config.ProjectName, r)
 }
 
 // provenanceFor builds the Provenance envelope for a response reporting

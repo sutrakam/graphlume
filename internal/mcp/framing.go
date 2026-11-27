@@ -85,6 +85,12 @@ type Response struct {
 	Truncated       bool   `json:"truncated,omitempty"`
 	TruncatedReason string `json:"truncated_reason,omitempty"`
 
+	// NextCursor continues a paged answer that does not carry every row: pass
+	// it back as `cursor`. Unlike Page.NextOffset it is refused once the index
+	// changes, instead of skipping or repeating rows. Empty when nothing
+	// follows, or when the index this answer was read from is not known.
+	NextCursor string `json:"next_cursor,omitempty"`
+
 	// Notes carry caveats — unresolved references, skipped files, low
 	// confidence. Surfacing limits is a product requirement, not politeness.
 	Notes []string `json:"notes,omitempty"`
@@ -142,6 +148,11 @@ type Response struct {
 	// it carries its own token_basis and leaves Basis unset.
 	SessionStats *SessionStats `json:"session_stats,omitempty"`
 
+	// Rules are the deny-list and policy documents the two MCP resources
+	// serve, on overview's answer only, so a client without resource support
+	// reads them through a tool. See resources.go.
+	Rules *RuleDocuments `json:"rules,omitempty"`
+
 	// Reliability is how far the index supports this answer: good, incomplete,
 	// low or none, with the sentence that says why. Set by every tool whose
 	// answer is a claim about relationships, and absent otherwise.
@@ -164,6 +175,12 @@ type Response struct {
 	// itemCap overrides Limits.MaxItems for a tool with a `limit` of its own
 	// and no total to page against (search). Zero means no override.
 	itemCap int
+
+	// maxBytes overrides Limits.MaxTotalBytes for a tool whose caller states
+	// a token budget (max_tokens): the answer's rows are bounded by that
+	// budget, at MaxBytesForTokens, rather than the whole answer by the
+	// server's default (see byteBudget). Zero means no override.
+	maxBytes int
 
 	// wholeExcerpt is set by a tool whose one item IS the answer (skeleton,
 	// outline): its excerpt is bounded by the response's total size, not by
@@ -230,6 +247,18 @@ type Page struct {
 	// reason of its own before paging looked at it, so syncPage can clear the
 	// flag it set without clearing someone else's.
 	held, heldSet bool
+
+	// takesCursor is set on a page built from pageArg, the one set of
+	// arguments that accepts a cursor back; a tool paging with an offset of
+	// its own is never handed one it cannot take.
+	//
+	// cursor is the position a caller's cursor decoded to, which reply checks
+	// against the index before anything is sent. mint makes the next_cursor
+	// for an offset; nil when the answer cannot be bound to its index, which
+	// then pages by offset alone. See cursor.go.
+	takesCursor bool
+	cursor      *cursorPos
+	mint        func(offset int) string
 }
 
 // DefaultMaxPageItems is the most rows one answer returns, whatever `limit`
@@ -272,14 +301,22 @@ func (r *Response) syncPage() {
 
 	p.Returned = len(r.Items)
 	p.NextOffset = 0
+	r.NextCursor = ""
 	end := p.Offset + p.Returned
 	if end < p.Total {
 		p.NextOffset = end
 		kept = append([]string{pageSentence(p)}, kept...)
+		if p.mint != nil {
+			r.NextCursor = p.mint(end)
+		}
 	}
 	r.TruncatedReason = strings.Join(kept, "; ")
 	r.Truncated = p.held || p.NextOffset > 0
 }
+
+// nextCursorUse follows the cursor on its line, so a model reading the text
+// knows what to do with it.
+const nextCursorUse = " (pass it as cursor to read on; it is refused once the index changes)"
 
 // pageSentence says which rows are shown, how many are not, and the exact
 // argument that reads on. It contains no "; " — syncPage splits on that.
@@ -440,6 +477,17 @@ type Limits struct {
 	// can handle more context now" moves it. Anyone raising this value must
 	// first establish that the host's inline cap has itself risen.
 	//
+	// IT IS THE LIMIT OF THE TOOLS THAT TAKE NO BUDGET. context takes
+	// max_tokens and its rows are held to that budget instead, at
+	// MaxBytesForTokens, with GraphLume's own reporting on top (byteBudget):
+	// its answer is assembled for a size, and the size it was assembled for is
+	// the one it is held to. Its default budget of 8,000 tokens gives its rows
+	// 32,000 bytes, above this limit by design. prompt's max_tokens already
+	// bounds its grounded block at the same × 4, and that block is the
+	// answer's summary, which no bound cuts: holding the whole answer to it
+	// would cut every candidate row and open the rewritten prompt with
+	// INCOMPLETE.
+	//
 	// IT BOUNDS THE RENDERED FORM, NOT THE PAYLOAD. The host measures what
 	// RenderText produces, so Bound charges every character RenderText emits:
 	// the metadata header, the untrusted preamble, each note, the provenance
@@ -462,6 +510,28 @@ func DefaultLimits() Limits {
 		MaxWhyBytes:     240,
 		MaxTotalBytes:   24 * 1024,
 	}
+}
+
+// bytesPerTokenEstimate is the bytes/4 estimate every token figure GraphLume
+// quotes is made with (internal/context/pack.go), so a budget a caller states
+// in tokens becomes a size limit in the same unit the answer was assembled in.
+const bytesPerTokenEstimate = 4
+
+// maxTokensCeiling is the largest token budget any tool accepts.
+const maxTokensCeiling = 64000
+
+// MaxBytesForTokens is the size limit of the rows of an answer whose caller
+// stated a token budget: max_tokens × 4, with the budget held to 1..64000.
+//
+// A tool that takes max_tokens is bounded by it, not by
+// DefaultLimits().MaxTotalBytes. A fixed 24 KB limit is smaller than the 8,000
+// token pack context assembles by default, so it cut the tail off an answer
+// sized exactly as asked; and a caller that asked for 1,000 tokens received up
+// to six times that. The default limit stays for the tools that take no
+// budget: measured on GraphLume's own repository, the largest default answer
+// of any of them was skeleton's 21,357 bytes, under its 24,576.
+func MaxBytesForTokens(tokens int) int {
+	return max(1, min(tokens, maxTokensCeiling)) * bytesPerTokenEstimate
 }
 
 // Omission describes the results a bound removed.
@@ -544,6 +614,12 @@ func (r *Response) Bound(l Limits) {
 		}
 	}
 
+	// The excerpt of a whole-file answer is bounded by what the answer may
+	// hold, which a budget the caller stated raises or lowers.
+	whole := l.MaxTotalBytes
+	if r.maxBytes > 0 {
+		whole = r.maxBytes
+	}
 	for i := range r.Items {
 		// SECOND BARRIER. Indexing redacts before storing, so this should
 		// normally find nothing — which is exactly why it belongs here. The
@@ -569,9 +645,9 @@ func (r *Response) Bound(l Limits) {
 					"reported, never their values.")
 		}
 		el := l
-		if r.wholeExcerpt && l.MaxTotalBytes > 0 {
+		if r.wholeExcerpt && whole > 0 {
 			el.MaxExcerptLines = 0
-			el.MaxExcerptBytes = max(l.MaxExcerptBytes, l.MaxTotalBytes-wholeExcerptReserve)
+			el.MaxExcerptBytes = max(l.MaxExcerptBytes, whole-wholeExcerptReserve)
 		}
 		r.Items[i].Excerpt = boundExcerpt(r.Items[i].Excerpt, el)
 
@@ -585,7 +661,7 @@ func (r *Response) Bound(l Limits) {
 	r.recordOmission(prior, all)
 	r.syncPage()
 
-	if l.MaxTotalBytes <= 0 {
+	if l.MaxTotalBytes <= 0 && r.maxBytes <= 0 {
 		return
 	}
 
@@ -596,12 +672,30 @@ func (r *Response) Bound(l Limits) {
 	// ever shrinks.
 	for {
 		before := len(r.Items)
-		r.boundRendered(l.MaxTotalBytes)
+		r.boundRendered(r.byteBudget(l))
 		if len(r.Items) == before {
 			return
 		}
 		r.recordOmission(prior, all)
 	}
+}
+
+// byteBudget is the size the rendered answer is held to.
+//
+// A budget the caller stated (maxBytes, max_tokens × 4) is a budget for the
+// ROWS: GraphLume's own reporting around them (the metadata, the notes, the
+// verdict) is charged on top, the way a context pack's token budget counts its
+// content and not its notes (internal/context/pack.go, ContentTokens). Charged
+// against the budget instead, that reporting starves the rows exactly when the
+// budget is tight, because a tight budget is what makes the pack write its
+// exclusion notes: a 1,000-token context answer on a sixty-caller fixture
+// spent its 4,000 bytes on notes and dropped all eight items it had. The
+// server's default limit stays a limit on the whole rendered answer.
+func (r *Response) byteBudget(l Limits) int {
+	if r.maxBytes > 0 {
+		return r.frameLen() + r.maxBytes
+	}
+	return l.MaxTotalBytes
 }
 
 // wholeExcerptReserve is the part of MaxTotalBytes kept for the metadata,
@@ -808,16 +902,7 @@ func (r *Response) boundRendered(budget int) {
 		r.markTruncated(byteTruncationReason)
 	}
 
-	// Reserve for the truncated line unconditionally: if it turns out not to be
-	// needed we have merely under-filled, which is the safe direction.
-	total := r.overheadLen() + len("truncated: ") + len(byteTruncationReason) + 1
-	if len(r.Items) > 0 {
-		total += len("\n=== " + sectionInferred + " ===\n")
-	}
-	if r.hasExcerpt() {
-		total += len("\n=== "+sectionEvidence+" ===\n") + len(untrustedPreamble) + 1
-	}
-
+	total := r.frameLen()
 	kept := len(r.Items)
 	for i := range r.Items {
 		cost := inferredLineLen(r.Items[i]) + evidenceBlockLen(r.Items[i])
@@ -839,6 +924,23 @@ func (r *Response) boundRendered(budget int) {
 		r.Items = r.Items[:len(r.Items)-1]
 		truncate()
 	}
+}
+
+// frameLen is the rendered length of everything but the items' own lines and
+// source blocks: the metadata and notes, the section headers, the untrusted
+// preamble, and the truncated line.
+//
+// The truncated line is reserved unconditionally: if it turns out not to be
+// needed the answer is merely under-filled, which is the safe direction.
+func (r *Response) frameLen() int {
+	total := r.overheadLen() + len("truncated: ") + len(byteTruncationReason) + 1
+	if len(r.Items) > 0 {
+		total += len("\n=== " + sectionInferred + " ===\n")
+	}
+	if r.hasExcerpt() {
+		total += len("\n=== "+sectionEvidence+" ===\n") + len(untrustedPreamble) + 1
+	}
+	return total
 }
 
 func (r *Response) hasExcerpt() bool {
@@ -864,6 +966,11 @@ func (r *Response) overheadLen() int {
 	n += len(fmt.Sprintf("index_revision: %d  status: %s\n", r.IndexRevision, r.IndexStatus))
 	if r.Outcome != "" {
 		n += len("outcome: ") + len(r.Outcome) + 1
+	}
+	// Reserved whenever a cursor can be minted, before one is, at the
+	// longest a cursor can be: it appears only once the bound has cut rows.
+	if r.NextCursor != "" || (r.Page != nil && r.Page.mint != nil) {
+		n += len("next_cursor: ") + cursorTextLen + len(nextCursorUse) + 1
 	}
 	for _, note := range r.Notes {
 		n += len("note: ") + len(note) + 1
@@ -1223,6 +1330,9 @@ func (r *Response) RenderText() string {
 	}
 	if r.Truncated {
 		fmt.Fprintf(&b, "truncated: %s\n", r.TruncatedReason)
+	}
+	if r.NextCursor != "" {
+		fmt.Fprintf(&b, "next_cursor: %s%s\n", r.NextCursor, nextCursorUse)
 	}
 	for _, n := range r.Notes {
 		fmt.Fprintf(&b, "note: %s\n", n)

@@ -565,7 +565,8 @@ OVERVIEW
 2. PROJECT CODEBASE ARTIFACTS
    - Directory: <project-root>/.graphlume/
      Contains 'index.db' (SQLite AST & symbol graph), 'workspace.db' (federated
-     contracts), 'reindex.lock' (write lock), and 'audit.jsonl' (query logs).
+     contracts), 'reindex.lock' (write lock), and 'audit.jsonl' (query logs,
+     with its rotated 'audit-*.jsonl' files and 'audit.lock').
    - Git Hooks: .git/hooks/post-commit, post-merge, post-checkout
      Managed hook blocks tagged '# >>> graphlume post-commit >>>'.
    - Agent Guidance: AGENTS.md, CLAUDE.md, .cursorrules, .windsurfrules, etc.

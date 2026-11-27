@@ -15,6 +15,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 
 	"github.com/spf13/cobra"
@@ -34,6 +35,9 @@ func newStatsCmd(g *Global) *cobra.Command {
 		session string
 		export  string
 		purge   bool
+		card    bool
+		days    int
+		svgOut  string
 	)
 	cmd := &cobra.Command{
 		Use:   "stats [audit-log]",
@@ -45,6 +49,7 @@ day, the slowest calls, and the failure rate.
   graphlume stats --since 2026-11-01 --slowest 20
   graphlume stats --json audit.jsonl
   tail -n 500 audit.jsonl | graphlume stats -
+  graphlume stats --card --days 14 --svg card.svg .graphlume/audit.jsonl
 
 With no file it reads the one named by $` + auditLogEnv + `. Record a log with
 'graphlume serve --audit-log FILE', 'graphlume tool call ... --audit-log FILE',
@@ -77,12 +82,30 @@ a duration back from now (24h, 90m, 7d); --since is inclusive and --until
 exclusive. --export csv writes the per-tool table as CSV.
 
 Latency percentiles are read from a histogram whose buckets reach 60 s; a
-percentile above that prints as >60s (60001 in --json).`,
+percentile above that prints as >60s (60001 in --json).
+
+--card prints a short summary sized for a screenshot: calls and failures per
+tool, answer bytes and their estimated tokens, the loops and failure streaks
+caught, the files the answers named (an upper bound), and how many network
+requests GraphLume itself sent, which is normally 0. That count is read from
+~/.graphlume/network.jsonl, where GraphLume's one download path records each
+request before sending it; package managers GraphLume runs to install an
+indexer are not counted, and the card says nothing about what an agent sends
+elsewhere. --days N counts the last N days of calls and requests (the same as
+--since Nd); without it the card covers the whole log and every recorded
+request. --svg FILE also writes the card as one self-contained SVG. The card
+reports no saving. One log and one ledger always give the same card.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts := devmcp.AuditSummaryOptions{Slowest: slowest, Session: strings.TrimSpace(session)}
 			if slowest < 0 {
 				return errors.New("--slowest must not be negative")
+			}
+			if err := checkCardFlags(card, days, svgOut, since, export, purge); err != nil {
+				return err
+			}
+			if days > 0 {
+				since = strconv.Itoa(days) + "d"
 			}
 			format := strings.ToLower(strings.TrimSpace(export))
 			switch format {
@@ -148,6 +171,9 @@ percentile above that prints as >60s (60001 in --json).`,
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if card {
+				return runStatsCard(cmd, g, path, days, opts, sum, svgOut)
+			}
 			if format == "csv" {
 				return renderAuditCSV(out, sum)
 			}
@@ -169,7 +195,66 @@ percentile above that prints as >60s (60001 in --json).`,
 	cmd.Flags().StringVar(&export, "export", "", "export format: csv or json (argument-free)")
 	cmd.Flags().BoolVar(&purge, "purge-args", false,
 		"rewrite the log without the call arguments that versions before 1.0.1 recorded")
+	cmd.Flags().BoolVar(&card, "card", false,
+		"print a screenshot-sized usage card, with the network requests GraphLume itself sent")
+	cmd.Flags().IntVar(&days, "days", 0, "with --card, count only the last N days of calls and requests")
+	cmd.Flags().StringVar(&svgOut, "svg", "", "with --card, also write the card as a self-contained SVG to this file (- for stdout)")
 	return cmd
+}
+
+// checkCardFlags refuses the card's flags without --card, and the flags the
+// card cannot honour with it.
+func checkCardFlags(card bool, days int, svgOut, since, export string, purge bool) error {
+	if !card {
+		switch {
+		case days != 0:
+			return fmt.Errorf("%w: --days applies to --card", errInvalidArgument)
+		case svgOut != "":
+			return fmt.Errorf("%w: --svg applies to --card", errInvalidArgument)
+		}
+		return nil
+	}
+	switch {
+	case days < 0:
+		return fmt.Errorf("%w: --days must not be negative", errInvalidArgument)
+	case days > 36600:
+		return fmt.Errorf("%w: --days %d: at most 36600", errInvalidArgument, days)
+	case days > 0 && strings.TrimSpace(since) != "":
+		return fmt.Errorf("%w: --days and --since both set where counting starts; give one", errInvalidArgument)
+	case strings.TrimSpace(export) != "":
+		return fmt.Errorf("%w: --card and --export are different outputs; give one (--json prints the card as JSON)", errInvalidArgument)
+	case purge:
+		return fmt.Errorf("%w: --card reads a log and --purge-args rewrites it; give one", errInvalidArgument)
+	}
+	return nil
+}
+
+// runStatsCard adds the network ledger, over the same window, to the summary
+// and prints the card: as text, as JSON under --json, and as SVG with --svg.
+func runStatsCard(cmd *cobra.Command, g *Global, path string, days int, opts devmcp.AuditSummaryOptions,
+	sum devmcp.AuditSummary, svgOut string) error {
+	ledger := download.LedgerPath()
+	var net download.Requests
+	if ledger != "" {
+		var err error
+		if net, err = download.CountRequests(ledger, opts.Since, opts.Until); err != nil {
+			return err
+		}
+	}
+	c := buildStatsCard(cardLogName(path), cardWindow(days, opts.Since, opts.Until), sum, net, ledger != "")
+	if svgOut != "" {
+		if err := writeOutput(cmd, svgOut, renderStatsCardSVG(c)); err != nil {
+			return err
+		}
+		if svgOut == "-" {
+			return nil
+		}
+	}
+	if g.JSON {
+		return emitJSON(cmd.OutOrStdout(), c)
+	}
+	renderStatsCard(cmd.OutOrStdout(), c)
+	return nil
 }
 
 // purgeAuditFile rewrites an audit log in place without legacy arguments. The
@@ -314,6 +399,10 @@ func renderAuditSummary(out io.Writer, path string, sum devmcp.AuditSummary) {
 	if sum.SessionCount > 0 || sum.LoopCount > 0 || sum.FailureStreakCount > 0 || sum.TokenSpikeCount > 0 {
 		fmt.Fprintf(out, "Sessions: %s. Repeated-call loops: %s. Failure streaks (3 failed or empty answers in a row in one session): %s. Answers of 8,000 estimated tokens or more: %s.\n",
 			humanCount(sum.SessionCount), humanCount(sum.LoopCount), humanCount(sum.FailureStreakCount), humanCount(sum.TokenSpikeCount))
+	}
+	if sum.ClientGroups > 0 {
+		fmt.Fprintf(out, "Of those sessions, %s are per client, not per conversation: stateless HTTP calls that sent no %s are grouped by client name and version, so their loops and streaks are per client.\n",
+			humanCount(sum.ClientGroups), devmcp.SessionHeader)
 	}
 	for _, r := range sum.Recommendations {
 		fmt.Fprintf(out, "Suggestion: %s\n", r)

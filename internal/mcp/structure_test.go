@@ -22,6 +22,7 @@ import (
 type fullServer struct {
 	srv  *Server
 	sess *sdk.ClientSession
+	reg  *registry.Registry
 }
 
 type fullOption func(*Deps)
@@ -80,7 +81,7 @@ func newFullServer(t *testing.T, seed func(context.Context, *registry.Registry, 
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(func() { _ = sess.Close() })
-	return fullServer{srv: srv, sess: sess}
+	return fullServer{srv: srv, sess: sess, reg: reg}
 }
 
 // seedChain builds entry -> middle -> leaf, an uncalled unexported helper, and

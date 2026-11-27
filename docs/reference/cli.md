@@ -1197,7 +1197,12 @@ Vectors are written under the same index lock as every other write, on every
 write path: a full index, an incremental update, `resolve` and `watch`. The cap,
 `semantic.max_symbols` in your user config (default 300000), keeps exported and
 top-level symbols first when a repository has more; `status` names the number
-left out. See [security](../security.md#the-semantic-search-model) for the trust
+left out. It must be a positive number: 0 or a negative value turns semantic
+search off with one diagnostic (`enable` refuses it) while every other command
+carries on lexically. `semantic.experimental_context: true` also lets
+`context` packs and prompt grounding seed from semantic hits (`context
+--experimental-semantic` does so for one command); it is off by default because
+that use did not pass the recall gate. See [security](../security.md#the-semantic-search-model) for the trust
 model.
 
 ### `scip import`
@@ -1372,6 +1377,7 @@ way to see *why* an agent received what it received.
 |---|---|
 | `--max-files N` | override the file budget |
 | `--max-lines N` | override the excerpt line budget |
+| `--experimental-semantic` | also seed the pack from semantic search, where it is enabled (experimental: it did not pass the recall gate for context packs) |
 | `--max-symbols N` | override the symbol budget |
 | `--show-excluded` | list everything considered and left out, with the reason |
 
@@ -3472,6 +3478,9 @@ tail -n 500 audit.jsonl | graphlume stats -
 | `--export csv\|json` | write the per-tool table as CSV (`encoding/csv`), or the summary as JSON; any other value is refused |
 | `--slowest N` | how many of the slowest calls to list (default 10, at most 100) |
 | `--purge-args` | rewrite the log without the call arguments that versions before 1.0.1 recorded; every other field is kept. Stop servers writing to the log first |
+| `--card` | print a short [usage card](#the-usage-card) sized for a screenshot, with the network requests GraphLume itself sent; `--json` prints it as JSON |
+| `--days N` | with `--card`, count only the last N days of calls and requests (the same as `--since Nd`) |
+| `--svg FILE` | with `--card`, also write the card as one self-contained SVG (`-` writes only the SVG, to stdout) |
 
 With no file it reads the one named by `GRAPHLUME_AUDIT_LOG`; `-` reads
 standard input. It needs no index. Each table also gives P50, P95 and P99
@@ -3557,6 +3566,58 @@ number does not travel without its label.
 Agent tool: `stats`, which gives the same accounting for one live
 session; see [MCP tools](../reference/mcp-tools.md#stats).
 
+#### The usage card
+
+```bash
+graphlume stats --card --svg card.svg .graphlume/audit.jsonl
+graphlume stats --card --days 14 .graphlume/audit.jsonl
+```
+
+```
+GraphLume usage card: audit.jsonl
+Window: the whole log (calls from 2026-11-12T09:00:00Z to 2026-11-12T09:10:00Z)
+----------------------------------------------------------------
+Tool calls            5 in 2 session(s)
+Failed                1 (20.0%)
+Answer bytes          7,700
+Est. answer tokens    1,925 (an estimate: bytes / 4, rounded up)
+Loops caught          1 (the same call 3 times in 5 minutes)
+Failure streaks       0 (3 failed or empty answers in a row)
+Files answers named   6, 90,000 bytes when indexed (an upper bound)
+Network requests      0 made by GraphLume itself
+----------------------------------------------------------------
+CALLS PER TOOL    CALLS   FAILED
+callers               3        0
+context               1        0
+search                1        1
+----------------------------------------------------------------
+Usage GraphLume observed. No saving is claimed: no measurement
+supports one. Token figures are estimates. Files named is the
+size of the indexed files the answers pointed at, an upper bound
+on reading them whole; each 'graphlume tool call' counts them
+again. Network requests are counted where GraphLume sends them
+(~/.graphlume/network.jsonl); package managers it runs to
+install an indexer are not counted, and nothing here describes
+what the agent sends.
+```
+
+Every figure is one GraphLume observed. The card prints no saving of any
+kind, and nothing about what the agent sends to its model, which GraphLume
+cannot see. It names the log by its file name only, so a screenshot carries no
+local path, and one log and one ledger always give the same text, JSON and SVG
+bytes. The SVG has no fonts, images, links or scripts.
+
+**Network requests** is read from `~/.graphlume/network.jsonl`. GraphLume's
+one download path (indexer provisioning and the opt-in semantic model) writes
+a line there before each HTTP request it sends, a redirect and a retry each
+counting once, and a request it cannot record is not sent. The line holds the
+time, the host and the file being fetched. The normal count is 0. Package
+managers GraphLume runs to install an indexer (`go install`, `npm`, `docker
+pull`) make their own requests, which are not in the count. Versions before
+1.1.0 kept no ledger. Without `--days`, `--since` or `--until` the card covers
+the whole log and every recorded request; with them, both over the same
+window.
+
 ## Serving
 
 ### `serve`
@@ -3581,15 +3642,25 @@ project. A client-launched server that exited was shown by the client as a
 server that failed to start, with the message that says what to do left in a
 log; that is why the stdio case differs.
 
+**Which project.** The first of these that names one: `--project`; the
+client's workspace roots, for a client before MCP 2026-07-28 that declares
+them (roots are deprecated from that version, and the server cannot ask for
+them); the working directory, or the nearest folder above it with an index. The
+entries `graphlume install` writes name no project, so the folder the agent
+starts in decides. When the result is the home folder or the filesystem root,
+every answer says the server started outside any project, which of these it
+tried, and how to fix it; it never picks a folder for you.
+
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~810 tokens), `minimal` (8 tools, ~2.4k tokens, the default), `standard` (19 tools, ~6.1k tokens), `full` (48 tools, ~14.3k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~940 tokens), `minimal` (8 tools, ~2.7k tokens, the default), `standard` (19 tools, ~6.6k tokens), `full` (48 tools, ~14.8k tokens) |
 | `--list-tools` | print the exposed tools and exit |
 | `--http host:port` | serve MCP over Streamable HTTP at `/mcp` instead of stdio, for clients that only accept a remote server |
 | `--allow-remote` | with `--http`, allow a non-loopback listen address |
 | `--allowed-host name` | with `--http`, also accept this `Host`/`Origin` hostname, such as a tunnel's (repeatable) |
 | `--tokens-file FILE` | with `--http`, accept the named, scoped tokens in this file instead of one token; see [`serve create-token`](#serve-create-token) |
-| `--audit-log FILE` | append one JSON line per tool call (default: `$GRAPHLUME_AUDIT_LOG`); records the call, never the answer |
+| `--stateless` | with `--http`, keep no sessions, so clients can negotiate MCP 2026-07-28; the default is stateful (2025-11-25). `serve.stateless: true` in user config sets it too, and the flag wins. See [protocols](../guides/protocols.md#stateless-http) |
+| `--audit-log FILE` | append one JSON line per tool call (default: `$GRAPHLUME_AUDIT_LOG`); records the call, never the answer. Rotated at `audit.max_mb` in user config, under a lock every writing process shares; see [rotating it](../guides/protocols.md#rotating-it) |
 | `--check-edits` | on by default: before every answer, re-index the files changed in the working tree since the last check; `--check-edits=false` turns it off |
 | `--watch` | also keep the index current between questions, as `graphlume watch` does |
 | `--estate FILE` | on the `full` profile, also expose the `estate` tool over the members in this estate file (the format `system --members` reads) |

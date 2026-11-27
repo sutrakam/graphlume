@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -104,6 +105,9 @@ QUICK START:
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			// Every request GraphLume sends, whichever command sends it, is
+			// recorded where `stats --card` reads it back.
+			download.SetLedger(download.LedgerPath())
 			if g.TraceFile != "" {
 				phasetrace.Enable(cmd.CommandPath())
 			}

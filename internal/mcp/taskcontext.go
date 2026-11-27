@@ -26,7 +26,7 @@ type taskContextArgs struct {
 	// MaxTokens is the budget the pack is assembled for. Without it every pack
 	// was built for the default 8,000 whatever the caller planned to spend, so
 	// a larger budget changed nothing and a smaller one was overrun.
-	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 8000. A larger budget carries more source and more items; a smaller one fewer."`
+	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 8000. A larger budget carries more source and more items; a smaller one fewer. The rows of the answer are held to max_tokens x 4 bytes."`
 
 	pageArg
 
@@ -44,6 +44,8 @@ type taskContextArgs struct {
 	// the thing that makes a pack enormous is not a weak edge, it is one wide
 	// node whose neighbourhood is the whole repository.
 	hubDegreeLimitArg
+
+	freshArg
 }
 
 // registerTaskContext adds context when the context engine is wired.
@@ -92,10 +94,9 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		return failWith("invalid_argument", "Pass max_tokens as a number from 1000 to 64000, or omit it.",
 			"max_tokens must not be negative (got %d)", args.MaxTokens)
 	}
-	paged := args.Limit > 0 || args.Offset > 0
 	page, err := s.page(args.pageArg, "item(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	req := devctx.Request{Task: args.Task, Semantic: s.deps.PackSemantic}
 	if args.MaxTokens > 0 {
@@ -153,6 +154,9 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		// The summary above quotes a bytes/4 token estimate, not a measured
 		// count — see internal/mcp/basis.go.
 		Basis: BasisTokenCount,
+		// The answer is held to the budget the pack was assembled for, the
+		// caller's or the default, not to the limit of tools that take none.
+		maxBytes: MaxBytesForTokens(packTokens(req.Budget)),
 	}
 
 	// The interpretation goes first. Almost every bad pack comes from a
@@ -198,11 +202,9 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"%d item(s) from environment, key or credential files were left out; they are never part of a context pack.", secret))
 	}
-	if paged {
-		paginate(resp, page, items)
-	} else {
-		resp.Items = items
-	}
+	// Always paged, so an answer its budget or the row cap cut short says
+	// where the rest starts and carries the cursor that reads on.
+	paginate(resp, page, items)
 
 	// The files not to open in full, repository-wide by path and size and
 	// for this pack's own files by their header too. A failed read is said,
@@ -240,7 +242,16 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		}
 		resp.Notes = append(resp.Notes, note)
 	}
-	return s.reply(ctx, call, resp)
+	return s.replyDeduped(ctx, call, resp, args.freshArg)
+}
+
+// packTokens is the token budget a pack is assembled for: the caller's, or
+// the default when the caller named none.
+func packTokens(b devctx.Budget) int {
+	if b.MaxTokensEstimate > 0 {
+		return b.MaxTokensEstimate
+	}
+	return devctx.DefaultMaxTokensEstimate
 }
 
 // budgetForTokens is the pack budget for a caller's token figure. The token

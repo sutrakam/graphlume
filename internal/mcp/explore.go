@@ -21,6 +21,7 @@ type exploreArgs struct {
 	Line int    `json:"line,omitempty" jsonschema:"1-based line number for precise symbol selection."`
 	minConfidenceArg
 	Limit int `json:"limit,omitempty" jsonschema:"Maximum callers/callees to return (default 10)."`
+	freshArg
 }
 
 func (s *Server) registerExplore(allowed map[string]bool) {
@@ -221,7 +222,7 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 		resp.Notes = append(resp.Notes, note)
 	}
 
-	return s.reply(ctx, req, resp)
+	return s.replyDeduped(ctx, req, resp, args.freshArg)
 }
 
 // exploreMaxTests bounds the covering tests explore lists.

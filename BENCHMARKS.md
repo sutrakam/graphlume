@@ -25,7 +25,7 @@ Every number on this page comes from a result file in this repository or from a 
 | Callers of one symbol in a 1.5-million-symbol index | **0.66 s** from a new process (Linux kernel) | large-repository run, 13 Nov 2026 |
 | Re-index after a two-file edit, django (7,090 files) | **0.83–1.06 s** | [performance](docs/performance.md#the-update-path-on-django) |
 | Re-index with nothing changed, django | **0.13–0.21 s** | same |
-| MCP schema an agent loads per request | **813 tokens** (`compact`) to 14,264 (`full`) | `graphlume tool list --profile <p>` |
+| MCP schema an agent loads per request | **943 tokens** (`compact`) to 14,777 (`full`) | `graphlume tool list --profile <p>` |
 | Relationships in this repository proved by the Go compiler | **59,911 of 61,568 (97.3%)** | `graphlume status` |
 
 ---
@@ -115,10 +115,10 @@ Every MCP tool's schema is sent to the model on every request, so the profile yo
 
 | Profile | Tools | Schema per request |
 |---|---:|---:|
-| `compact` | 1 (a front door to all of them) | **~810 tokens** |
-| `minimal` (default for `serve`) | 8 | ~2,420 tokens |
-| `standard` | 19 | ~6,160 tokens |
-| `full` | 48 | ~14,260 tokens |
+| `compact` | 1 (a front door to all of them) | **~940 tokens** |
+| `minimal` (default for `serve`) | 8 | ~2,650 tokens |
+| `standard` | 19 | ~6,600 tokens |
+| `full` | 48 | ~14,780 tokens |
 
 Answers are bounded and paged: a list carries at most a page of rows and says how many it left out, so a function with thousands of callers does not flood the context.
 

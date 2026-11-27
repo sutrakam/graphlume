@@ -19,6 +19,22 @@ func (r *Registry) CurrentRun(ctx context.Context) (*model.IndexRun, error) {
 	return scanRun(r.db.QueryRowContext(ctx, runSelect+` WHERE committed = 1`))
 }
 
+// MutationSeq returns a run's mutation sequence: the counter every in-place
+// write to the run moves (incremental index, resolve, enrichment, deletes), so
+// two reads that return the same sequence for the same run read the same
+// content. ErrRunNotFound when no run has that id.
+func (r *Registry) MutationSeq(ctx context.Context, runID int64) (int64, error) {
+	var seq int64
+	err := r.db.QueryRowContext(ctx, `SELECT mutation_seq FROM index_runs WHERE id = ?`, runID).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrRunNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("registry: mutation sequence of run %d: %w", runID, err)
+	}
+	return seq, nil
+}
+
 // StagingRun returns the newest uncommitted run still marked 'indexing', or
 // (nil, nil) when there is none.
 //

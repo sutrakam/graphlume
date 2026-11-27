@@ -890,6 +890,29 @@ func TestDegradedStatusOnParseFailures(t *testing.T) {
 	}
 }
 
+// TestMutationSeqFollowsInPlaceWrites: the sequence a reader checks moves
+// with every in-place write, and a run that does not exist is reported as
+// such rather than as sequence zero.
+func TestMutationSeqFollowsInPlaceWrites(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	ctx := context.Background()
+	run, err := r.BeginRun(ctx, "auto", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := r.MutationSeq(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.MarkMutated(ctx, run.ID)
+	if got, err := r.MutationSeq(ctx, run.ID); err != nil || got != before+1 {
+		t.Errorf("MutationSeq after one write = %d, %v; want %d", got, err, before+1)
+	}
+	if _, err := r.MutationSeq(ctx, run.ID+1); !errors.Is(err, ErrRunNotFound) {
+		t.Errorf("MutationSeq of a run that does not exist = %v, want ErrRunNotFound", err)
+	}
+}
+
 func TestNoCommittedRunIsNotAnError(t *testing.T) {
 	ctx := context.Background()
 	r, _ := newTestRegistry(t)

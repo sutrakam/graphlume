@@ -295,7 +295,7 @@ func TestSessionStatsToolIsFullProfileOnly(t *testing.T) {
 	callTool(t, fs.sess, "callers", map[string]any{"name": "leaf"})
 	total := int64(0)
 	for ss := range fs.srv.SDK().Sessions() {
-		usage, _ := fs.srv.usage.peek(ss)
+		usage, _ := fs.srv.usage.peek(usageKey{ss: ss})
 		total += usage.snapshot().Calls
 	}
 	if total != 1 {
@@ -468,7 +468,7 @@ func TestSessionStatsAreKeptPerSession(t *testing.T) {
 	// Closing a front end releases its counters.
 	server := rest.server
 	_ = rest.Close()
-	if usage, _ := fs.srv.usage.peek(server); usage != nil {
+	if usage, _ := fs.srv.usage.peek(usageKey{ss: server}); usage != nil {
 		t.Error("a closed front end's counters were kept")
 	}
 }
@@ -584,19 +584,19 @@ func TestUsageBookKeepsTheMostRecentlyActiveSessions(t *testing.T) {
 	book := newUsageBook()
 
 	first := &sdk.ServerSession{}
-	book.forSession(first).record(callMeasure{tool: "callers", outcome: outcomeOK})
+	book.forKey(usageKey{ss: first}).record(callMeasure{tool: "callers", outcome: outcomeOK})
 
 	const extra = 10
 	for i := 0; i < maxSessions+extra; i++ {
-		book.forSession(&sdk.ServerSession{})
+		book.forKey(usageKey{ss: &sdk.ServerSession{}})
 		// The first session keeps working throughout, so it is never idle.
-		book.forSession(first)
+		book.forKey(usageKey{ss: first})
 	}
 
 	if got := len(book.byID); got != maxSessions {
 		t.Errorf("the book holds %d sessions, over the bound of %d", got, maxSessions)
 	}
-	usage, dropped := book.peek(first)
+	usage, dropped := book.peek(usageKey{ss: first})
 	if usage == nil || usage.snapshot().Calls != 1 {
 		t.Error("the session that stayed active lost its counters to idle ones")
 	}
@@ -605,7 +605,7 @@ func TestUsageBookKeepsTheMostRecentlyActiveSessions(t *testing.T) {
 	}
 
 	book.forget(first)
-	if usage, _ := book.peek(first); usage != nil {
+	if usage, _ := book.peek(usageKey{ss: first}); usage != nil {
 		t.Error("forget left the session's counters in place")
 	}
 }
@@ -613,7 +613,7 @@ func TestUsageBookKeepsTheMostRecentlyActiveSessions(t *testing.T) {
 func TestDroppedSessionsAreDisclosed(t *testing.T) {
 	fs := newFullServer(t, seedChain)
 	for i := 0; i < maxSessions+1; i++ {
-		fs.srv.usage.forSession(&sdk.ServerSession{})
+		fs.srv.usage.forKey(usageKey{ss: &sdk.ServerSession{}})
 	}
 	st, text := sessionStatsOf(t, fs.sess)
 	if st.DroppedSessions == 0 {

@@ -70,6 +70,8 @@ type symbolRefArgs struct {
 	lineArg
 
 	minConfidenceArg
+
+	freshArg
 }
 
 // relationArgs is symbolRefArgs for a tool that lists the relationships of the
@@ -675,10 +677,11 @@ func toolDescriptions() map[string]string {
 
 		"graphlume": "Compact front-door code intelligence interface. Executes targeted code intelligence actions " +
 			"(explore, context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, " +
-			"outline, endpoints, tables, blindspots, plan, rename, config, patch, paths, mentions, projects, estate) " +
+			"outline, skeleton, handoff, endpoints, tables, blindspots, plan, rename, config, patch, paths, mentions, projects, estate) " +
 			"through a single unified schema, saving over 25 KB of agent token context. Use action='context' for task-oriented " +
 			"context packing, 'explore' for single-turn symbol deep dives, 'search' for regex/code search, 'symbol' for definitions, " +
-			"'callers'/'callees'/'references' for graph traversal, 'impact'/'tests'/'plan' for blast-radius analysis, and 'query' for SQL graph queries.",
+			"'callers'/'callees'/'references' for graph traversal, 'impact'/'tests'/'plan' for blast-radius analysis, 'query' for SQL graph queries, " +
+			"'skeleton' for a file's signatures without bodies, and 'handoff' for a session handoff capsule from the working tree's diff.",
 	}
 }
 
@@ -894,6 +897,8 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 			"Resilience alert: %d tree-sitter parser panic(s) were recovered during this session; parsing continued with partial or skipped trees.",
 			recovered))
 	}
+	resp.Rules = &RuleDocuments{DenyList: s.denyList(ctx), Policy: s.policyRules()}
+	resp.Notes = append(resp.Notes, ruleNotes(resp.Rules)...)
 	return s.reply(ctx, req, resp)
 }
 
@@ -1101,7 +1106,7 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 		resp.markTruncated(fmt.Sprintf("%d more definition(s) named %q are not shown; pass path to narrow, "+
 			"or symbol to list every one", rest, name))
 	}
-	return s.reply(ctx, req, resp)
+	return s.replyDeduped(ctx, req, resp, args.freshArg)
 }
 
 // symbolExcerpt reads a symbol's own lines out of the index.
@@ -1175,7 +1180,7 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 	}
 	page, err := s.page(args.pageArg, label+"(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 
 	// The reference lookup itself — symbol selection, the confidence/kind

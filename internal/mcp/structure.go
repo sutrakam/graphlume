@@ -150,7 +150,7 @@ func (s *Server) findCallees(ctx context.Context, req *sdk.CallToolRequest, args
 	}
 	page, err := s.page(args.pageArg, "callee(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	q := symbolQuery{Tool: "callees", Param: "name", PathParam: "path", LineParam: "line",
 		Name: args.Name, Path: args.Path, Line: args.Line,
@@ -214,7 +214,7 @@ func (s *Server) findImplementations(ctx context.Context, req *sdk.CallToolReque
 	}
 	page, err := s.page(args.pageArg, "type relationship(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	// The question is about a TYPE. "What implements Render" was answered for
 	// a method named Render, because the first definition of the name was

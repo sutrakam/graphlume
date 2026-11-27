@@ -313,6 +313,12 @@ By default, nothing GraphLume does makes a network request.
   binary that is absent makes those answers unresolved, never wrong.
 - The single binary has no update check, no analytics, and no telemetry
   destination configured.
+- The requests it does make once you consent (indexer provisioning, the
+  semantic model) all leave through one download path, which records each one
+  in `~/.graphlume/network.jsonl` (time, host, file) before sending it and does
+  not send a request it cannot record. `graphlume stats --card` counts them;
+  the normal count is 0. Package managers GraphLume runs to install an indexer
+  make their own requests, which that count does not include.
 
 **Telemetry is off by default and is currently not wired at all.** OpenTelemetry
 support exists in `internal/observe`, but it is enabled only by calling
@@ -394,8 +400,12 @@ Logs written before 1.0.1 may hold raw arguments (task text, pasted diffs).
 `graphlume stats` says when a log does, and `graphlume stats --purge-args FILE`
 rewrites it without them, keeping every other field and the owner-only mode.
 Stop servers writing to the log first: the rewrite replaces the file, so one
-still appending to the old file loses those lines. The log has no built-in size
-or age limit; it follows a rename-style rotation such as logrotate's.
+still appending to the old file loses those lines. The log rotates at
+`audit.max_mb` (100 by default) under a lock that every writing process takes,
+and rotated files are removed only by `audit.max_backups` or
+`audit.retention_days`, which only the user configuration can set; a
+repository's `.graphlume.yml` cannot shorten its own record. See
+[rotating it](guides/protocols.md#rotating-it).
 
 ## Snapshots are untrusted input
 
