@@ -19,6 +19,12 @@ type Request struct {
 	// is lexical-only retrieval, byte-identical to a build without it. An
 	// error from it is reported as a note, never returned.
 	Semantic SemanticSearcher
+
+	// Expand are identifier names the caller believes the code may use (the
+	// expand parameter; see ValidateExpand). They are searched as one more
+	// lexical signal, weighted below the task's own words. Nil is the pack
+	// without them, byte-identical to a build that never had them.
+	Expand []string
 }
 
 // Item is one unit of context, with the reason it earned its tokens.
@@ -47,8 +53,9 @@ type Item struct {
 	Confidence string `json:"confidence,omitempty"`
 
 	// DiscoveryMode says how an item was found when that is not by name, text
-	// or graph: "semantic_seed" for an item only semantic search found. It is
-	// a discovery mode, not a confidence, and never raises one.
+	// or graph: "semantic_seed" for an item only semantic search found,
+	// "agent_expansion" for one only the caller's expand terms admitted. It
+	// is a discovery mode, not a confidence, and never raises one.
 	DiscoveryMode string `json:"discovery_mode,omitempty"`
 
 	// Excerpt is bounded, untrusted repository source. Present only on the few

@@ -248,13 +248,17 @@ func semanticSimilarity(rank int) float64 {
 // code still gets its semantic leads from `search`, not from a context pack
 // that would be built on similarity alone.
 //
-// The corroborated hits are ordered by weighted RRF of their semantic rank
-// and their file's lexical rank, with a vendored or generated path
-// penalised, and at most th.SemanticSeeds of them, one per unit, are added
-// on top of MaxSeeds. Name and lexical seeds keep every slot they had, so
-// with no hits the seed set is unchanged.
+// The caller's expand terms corroborate too, each as half a task term
+// (TextAdmits): a hit with two of them in its file is a seed, one with one is
+// not.
+//
+// The corroborated hits are ordered by weighted RRF of their semantic rank,
+// their file's lexical rank and its expansion rank, with a vendored or
+// generated path penalised, and at most th.SemanticSeeds of them, one per
+// unit, are added on top of MaxSeeds. Name and lexical seeds keep every slot
+// they had, so with no hits the seed set is unchanged.
 func addSemanticSeeds(cat *catalogue, task string, seeds []seed, hits []SemanticHit,
-	lexical map[int64]*lexicalHit, ev map[int64]unitEvidence, th Thresholds) []seed {
+	lexical map[int64]*lexicalHit, expansion map[int64]*ExpansionMatch, ev map[int64]unitEvidence, th Thresholds) []seed {
 	if th.SemanticSeeds <= 0 || len(hits) == 0 {
 		return seeds
 	}
@@ -299,12 +303,20 @@ func addSemanticSeeds(cat *catalogue, task string, seeds []seed, hits []Semantic
 		if e, ok := ev[unit]; ok && len(e.hit.terms) > len(corroborating) {
 			corroborating = e.hit.terms
 		}
-		if len(corroborating)+1 < th.MinLexicalTerms && h.Rank > th.SemanticSoloRank {
+		exp := expansion[sym.FileID]
+		var guessed int
+		if exp != nil {
+			guessed = len(exp.Terms)
+		}
+		if !TextAdmits(len(corroborating), guessed, true, th.MinLexicalTerms) && h.Rank > th.SemanticSoloRank {
 			continue
 		}
 		ranks := map[search.Signal]int{search.SignalSemantic: h.Rank}
 		if r := fileRank[sym.FileID]; r > 0 {
 			ranks[search.SignalLexical] = r
+		}
+		if exp != nil {
+			ranks[search.SignalAgentExpansion] = exp.Rank
 		}
 		p := cat.path(h.SymbolID)
 		cands = append(cands, search.Candidate{

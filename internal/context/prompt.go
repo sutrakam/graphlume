@@ -53,6 +53,10 @@ type PromptOptions struct {
 	// Semantic adds semantic seeds to the grounding pack (see
 	// Request.Semantic). The fast cold-start path stays lexical.
 	Semantic SemanticSearcher
+	// Expand are the caller's guesses at identifier names (Request.Expand).
+	// On the fast path a file only they find is a candidate when it holds
+	// two of them, tagged discovery_mode=agent_expansion.
+	Expand []string
 }
 
 // fastPromptSource is an optional fast lookup interface satisfied by *registry.Registry.
@@ -70,7 +74,8 @@ type GroundedSymbol struct {
 	// semantic search found: that is a discovery mode, never a confidence.
 	Confidence string `json:"confidence,omitempty"`
 	// DiscoveryMode is "semantic_seed" for a symbol only semantic search
-	// found (see Item.DiscoveryMode).
+	// found, "agent_expansion" for one only the caller's expand terms found
+	// (see Item.DiscoveryMode).
 	DiscoveryMode string `json:"discovery_mode,omitempty"`
 }
 
@@ -279,6 +284,10 @@ func promptFlightKey(runID int64, opts PromptOptions) string {
 	field(strconv.FormatBool(opts.Semantic != nil))
 	field(filepath.ToSlash(strings.TrimSpace(opts.ScopeDir)))
 	field(strings.TrimSpace(opts.RawPrompt))
+	field(strconv.Itoa(len(opts.Expand)))
+	for _, e := range opts.Expand {
+		field(e)
+	}
 	field(strconv.Itoa(len(opts.DiffFiles)))
 	for _, d := range opts.DiffFiles {
 		field(d)
@@ -431,6 +440,7 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 				}
 			}
 		}
+		groundExpansion(ctx, reg, &spec, opts, scope, seenSym)
 		if ctx.Err() != nil && len(spec.Symbols) == 0 && len(spec.Tests) == 0 {
 			spec.Reason = "timeout_fallback"
 			return spec, nil
@@ -443,6 +453,7 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 		pack, err := asm.Assemble(ctx, reg, g, runID, Request{
 			Task:     opts.RawPrompt,
 			Semantic: opts.Semantic,
+			Expand:   opts.Expand,
 			Budget: Budget{
 				MaxTokensEstimate: opts.MaxTokens,
 				MaxFiles:          10,
