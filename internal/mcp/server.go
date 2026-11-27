@@ -227,6 +227,13 @@ type Server struct {
 	// (see siblings.go). A field so a test can supply the sibling state.
 	siblingEdits func(ctx context.Context, root string) acquiregit.SiblingEdits
 
+	// escalations remembers the last calls answered, for the escalation
+	// advisory on context and handoff (see escalation.go). indexPosition
+	// reads the committed run and its mutation sequence for it; a field so
+	// a test can make the read slow.
+	escalations   *escalationRing
+	indexPosition func(ctx context.Context) (runID, mutationSeq int64, err error)
+
 	// definitionCost memoises the schema cost of the exposed tools, which is
 	// fixed once the server is built. See toolDefinitionCost.
 	// ownersWarming is set while a background read of the commit history is
@@ -312,6 +319,9 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		now:        time.Now,
 
 		siblingEdits: acquiregit.SiblingWorktreeEdits,
+
+		escalations:   newEscalationRing(),
+		indexPosition: deps.Registry.IndexPosition,
 	}
 	if share != nil {
 		s.siblingEdits = share.siblingEdits

@@ -384,10 +384,13 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 	// The files not to open in full and the hotspots among the changed
 	// files: the part of the capsule that holds across a session, laid out
 	// first so it stays a stable prefix.
+	var hotFiles []string
 	if dnr, total, derr := s.doNotRead(ctx, runID, c.touched); derr != nil {
 		c.Caveats = append(c.Caveats, "do_not_read is unresolved: "+derr.Error())
 	} else {
-		adv, note := s.hotspotAdvisories(ctx, runID, c.touched)
+		var adv []string
+		var note string
+		adv, hotFiles, note = s.hotspotAdvisories(ctx, runID, c.touched)
 		if note != "" && len(c.touched) > 0 {
 			c.Caveats = append(c.Caveats, note)
 		}
@@ -413,6 +416,9 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 		Provenance:    handoffProvenance(s.provenanceFor(ctx, runID)),
 	}
 	applySiblingAdvisory(resp, siblings(), c.touched)
+	// Last, so its notes lead: whether this caller looks stuck, and whether
+	// the change touches hotspots a person should review.
+	s.escalate(ctx, call, "handoff", resp, hotFiles)
 	return s.reply(ctx, call, resp)
 }
 

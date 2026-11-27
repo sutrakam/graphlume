@@ -650,6 +650,7 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 			counted.tool = unregisteredTool
 		}
 		s.usage.forSession(call.Session).record(counted)
+		s.recordEscalation(ctx, call, m)
 
 		if log := s.deps.Audit; log != nil {
 			log.Record(s.auditEvent(call, m, scratch))

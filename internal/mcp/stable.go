@@ -159,30 +159,32 @@ func (s *Server) doNotRead(ctx context.Context, runID int64, focus []string) ([]
 }
 
 // hotspotAdvisories names the files among paths that rank in the
-// repository's top change hotspots, with what they change together with.
-// Sorted by path. The note, when not empty, says why there are none to give.
-func (s *Server) hotspotAdvisories(ctx context.Context, runID int64, paths []string) ([]string, string) {
+// repository's top change hotspots, with what they change together with, and
+// returns those files too. Both sorted by path. The note, when not empty, says
+// why there are none to give.
+func (s *Server) hotspotAdvisories(ctx context.Context, runID int64, paths []string) ([]string, []string, string) {
 	if len(paths) == 0 {
-		return nil, ""
+		return nil, nil, ""
 	}
 	if s.deps.History == nil {
-		return nil, "No commit history is available, so no hotspot advisory was computed."
+		return nil, nil, "No commit history is available, so no hotspot advisory was computed."
 	}
 	rep, err := hotspots.Rank(ctx, s.deps.History, s.deps.Registry, runID, hotspots.Options{
 		Limit: hotspotAdvisoryRank, CommitWindow: hotspotAdvisoryWindow,
 	})
 	if err != nil {
-		return nil, fmt.Sprintf("Hotspot advisories are unresolved: %v.", err)
+		return nil, nil, fmt.Sprintf("Hotspot advisories are unresolved: %v.", err)
 	}
 	want := make(map[string]bool, len(paths))
 	for _, p := range paths {
 		want[p] = true
 	}
-	var out []string
+	var out, files []string
 	for i, h := range rep.Hotspots {
 		if !want[h.Path] {
 			continue
 		}
+		files = append(files, h.Path)
 		line := fmt.Sprintf("hotspot: %s changed in %d of the last %d commit(s), rank %d of the top %d",
 			h.Path, h.Commits, rep.CommitsRead, i+1, len(rep.Hotspots))
 		if len(h.ChangesWith) > 0 {
@@ -195,5 +197,6 @@ func (s *Server) hotspotAdvisories(ctx context.Context, runID int64, paths []str
 		out = append(out, line)
 	}
 	sort.Strings(out)
-	return out, ""
+	sort.Strings(files)
+	return out, files, ""
 }

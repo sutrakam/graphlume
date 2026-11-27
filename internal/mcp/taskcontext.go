@@ -243,6 +243,8 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		}
 		resp.Notes = append(resp.Notes, note)
 	}
+	// Last, so its notes lead: whether this caller looks stuck.
+	s.escalate(ctx, call, "context", resp, nil)
 	return s.reply(ctx, call, resp)
 }
 

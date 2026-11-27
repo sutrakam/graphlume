@@ -208,6 +208,12 @@ type Response struct {
 	// that the check could not finish. Present on context, handoff and
 	// prompt only when there is something to say.
 	SiblingWorktrees *SiblingWorktreeAdvisory `json:"sibling_worktrees,omitempty"`
+
+	// Escalation says the caller looks stuck (the same call repeated, its
+	// last calls failing) or that the change deserves a person's review.
+	// Present on context and handoff only when a trigger fires; see
+	// escalation.go.
+	Escalation *EscalationAdvisory `json:"escalation,omitempty"`
 }
 
 // Page is the position of a list answer within the full result.

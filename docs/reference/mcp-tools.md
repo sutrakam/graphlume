@@ -113,6 +113,8 @@ the total, laid out stable tiers first, and the same bytes with the same hash on
 every call against the same index. A failed read is a note, never an empty list.
 When another worktree of the repository edits one of the pack's files, the
 answer says so; see [Sibling worktrees](#sibling-worktrees).
+When this caller looks stuck (the same call repeated, its last calls failing),
+the answer carries an `escalation` block; see [Escalation](#escalation).
 
 Where the user has enabled semantic search, a symbol whose text is near the task
 by meaning can also seed the walk, but only when one task word in its own text
@@ -875,6 +877,8 @@ hotspots over the last 200 commits. It is laid out as `scope`'s is, so its
 first bytes do not change while the session's diff does.
 
 Every changed file is checked against [sibling worktrees](#sibling-worktrees).
+A loop, an error streak or a changed file among the change hotspots adds an
+[escalation](#escalation) block.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1109,6 +1113,7 @@ An answer whose rows carry a confidence tier has a `verdict` line, in structured
 | `notes` | `note:` | Caveats, most important first |
 | `contract` | none | On `prompt` with `contract: true`: the compact task contract for `graphlume verify --contract` |
 | `sibling_worktrees` | `note: Sibling worktree: ...`, `note: worktree_check_skipped: ...` | On `context`, `handoff` and `prompt`: files of the answer with uncommitted edits in another worktree, and why the check was incomplete. See [Sibling worktrees](#sibling-worktrees) |
+| `escalation` | `note: Escalation (hard): ...`, `note: Escalation (advisory): ...`, `note: escalate_to_human is recommended: ...` | On `context` and `handoff`, only when a trigger fires: the caller looks stuck, or the change touches hotspots. See [Escalation](#escalation) |
 
 ### Sibling worktrees
 
@@ -1135,6 +1140,43 @@ The structured result carries `sibling_worktrees.overlaps` (`file`, and
 - **Not covered:** untracked files in a sibling (finding them walks every
   directory), commits on a sibling's branch, bare entries, and worktrees whose
   directory is gone.
+
+### Escalation
+
+`context` and `handoff` say when the caller looks stuck. When nothing fires,
+the answer has no `escalation` field and no escalation note. When something
+does, the notes lead with one `Escalation (hard|advisory): ...` line per
+trigger, and the structured result carries `escalation` (`severity`,
+`escalate_to_human`, `scope`, `client`, and `triggers` with `kind`, `severity`,
+`tool`, `count`, `files`, `reason`).
+
+| Trigger | Fires when | Severity |
+|---|---|---|
+| `loop` | One tool called 3 times with the same arguments at the same index state | `hard` when the 3 are within 5 minutes, `advisory` within 15 |
+| `error_streak` | The caller's last 3 calls failed: a tool error or a protocol error | `hard` within 5 minutes, `advisory` within 15 |
+| `hotspot` | On `handoff`: a changed file ranks among the repository's change hotspots | always `advisory` |
+
+- **Same index state** is the committed run and its mutation sequence. Asking
+  again after an edit was re-indexed is a new question, not a loop. The current
+  call counts, so the third identical call carries the loop in its own answer.
+- **An empty answer is not a failure.** It means unresolved, a normal outcome,
+  and it ends a streak like any other answer. The same empty answer three times
+  over is still a loop.
+- **`escalate_to_human`** is set when a trigger is `hard`. It is a
+  recommendation in the answer, never a refusal: the answer is complete either
+  way. A hotspot alone never sets it, because the server has no `verify` result
+  proving a break.
+- **Who is counted:** this session's calls (`scope: session`): the stdio
+  process, the HTTP session id, or the value of an `X-GraphLume-Session`
+  header, which is salted and hashed and groups calls without proving anything.
+  Over HTTP with neither, every session of one client is counted together
+  (`scope: client`, `client: name@version`) and a note says so.
+  REST and `graphlume tool` calls are counted per front end, as a client.
+- **What is kept:** the last 512 calls the server answered, in memory only,
+  whether or not the audit log is on: the tool, a salted hash of the arguments
+  (never the arguments), the outcome, the time and the index state. The index
+  state is read under a 5 ms deadline; a read that misses it leaves that call
+  out of every loop count rather than holding the answer.
 
 ### Risk
 
