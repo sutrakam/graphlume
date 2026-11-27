@@ -622,6 +622,16 @@ func toolDescriptions() map[string]string {
 			"frame of the root cause is the primary suspect. Confidence is high at most, never exact. The " +
 			"full resolution is in the structured result under stack_trace.",
 
+		"dependency": "Check a third-party API before you call it: whether a package the repository " +
+			"imports declares a symbol, and its signature and first doc line, read from the exact version " +
+			"the repository pins (go.mod, package.json with its lockfile, pyproject.toml or requirements " +
+			"with theirs) out of the module cache, node_modules or the virtualenv. Use it instead of " +
+			"recalling an SDK from memory: package as your code imports it, symbol as Name or Type.method. " +
+			"Every row is high confidence: a signature read from the pinned source, not proof that a call " +
+			"binds to it. Nothing is ever downloaded; only direct, imported dependencies are indexed. A " +
+			"package not filled yet comes back INCOMPLETE and is filled in the background; ask again. An " +
+			"empty result is not proof a symbol does not exist when the answer says files were skipped.",
+
 		"precheck": "Check proposed file content in memory before writing it, without touching the disk. " +
 			"For Go it is a syntax check only (go/parser, verifier go_syntax): undefined names, types and " +
 			"imports are NOT checked, so a pass means the file parses, not that it compiles. Every other " +

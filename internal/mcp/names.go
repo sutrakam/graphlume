@@ -63,6 +63,7 @@ var validToolNames = map[string]bool{
 	"precheck":        true,
 	"scope":           true,
 	"stacktrace":      true,
+	"dependency":      true,
 }
 
 var validPromptNames = map[string]bool{

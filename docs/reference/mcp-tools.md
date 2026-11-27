@@ -32,66 +32,7 @@ mcp:
 | `compact` | 1: `graphlume` (front-door interface of about 940 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, outline, skeleton, handoff, endpoints, tables, blindspots, plan, rename, config, patch, replace_body, insert_after, safe_delete, paths, mentions, projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots` |
-| `full` | 50: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 49 without an estate |
-
-The counts are what `graphlume tool list --profile <name>` prints with an estate configured. `estate` is listed only when the server has an estate: `graphlume serve --estate <file>`, `estate:` in user config, or `estate:` in `.graphlume.yml` (see [`estate`](#estate)).
-
-## Tools
-
-| Tool | Profile | Parameters | What it does |
-|---|---|---|---|
-<<<<<<< HEAD
-| `context` | minimal (default) | `task` (required), `cursor`, `fresh`, `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset` | CALL THIS FIRST when you are about to change code, before exploring the repository by hand. |
-=======
-| `context` | minimal (default) | `task` (required), `expand`, `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset` | CALL THIS FIRST when you are about to change code, before exploring the repository by hand. |
->>>>>>> lane/g-semantic
-| `overview` | minimal (default) | none | Call this FIRST, before any other GraphLume tool. |
-| `search` | minimal (default) | `query` (required), `expand`, `limit`, `mode` | Full-text search across indexed source, and by meaning when semantic search is enabled. |
-| `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence` | Locate a symbol's definition by name. |
-| `definition` | minimal (default) | `name` (required), `fresh`, `line`, `min_confidence`, `path` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
-| `references` | minimal (default) | `name` (required), `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
-| `callers` | minimal (default) | `name` (required), `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
-| `tests` | standard | `symbol` (required), `cursor`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
-| `impact` | standard | `symbol`, `cursor`, `enumerate`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `mode`, `offset`, `path`, `planned_files`, `planned_symbols` | Before changing a symbol, find out what depends on it. |
-| `coverage` | standard | none | Ask this when a callers, references or impact result came back shorter than you expected, BEFORE concluding anything from it. |
-| `rename` | standard | `name` (required), `new_name` (required), `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path` | Plan a symbol rename. |
-| `endpoints` | standard | `cursor`, `limit`, `method`, `offset`, `query`, `within` | List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. |
-| `tables` | standard | `cursor`, `limit`, `offset`, `query`, `table`, `within` | Report which code reads and which code writes each database table, with per-table read/write counts. |
-| `config` | standard | `cursor`, `key`, `limit`, `offset`, `query`, `status` | Look up one configuration key by name: where it is declared and how many places read it, joined into a single mismatch check; without a key, list every key a page at a time. |
-| `outline` | standard | `path` (required) | Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and docstrings. |
-| `diff` | standard | `diff` (required) | Compress unified git diffs into structured, token-efficient representations. |
-| `plan` | standard | `symbol` (required), `cursor`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Generate an ordered change plan for a symbol: the direct callers the index bound, a risk level, the test files found to cover it, and the steps in order. |
-| `blindspots` | standard | `cursor`, `kind`, `limit`, `offset` | Audit the repository for code intelligence blindspots and hidden risks. |
-| `explore` | minimal (default) | `name` (required), `fresh`, `limit`, `line`, `min_confidence`, `path` | Deep-dive on a symbol in one call: returns its definition with verbatim line-numbered source excerpt, upstream callers, downstream callees, blast-radius impact summary, and linked HTTP routes. |
-| `changes` | full | `base` (required), `cursor`, `head`, `kind`, `limit`, `min_confidence`, `offset` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
-| `patch` | full | `content`, `diff`, `path` | Dry-run a change before writing it: pass a unified diff (one or more files), or one file's path and full new content. |
-| `owners` | full | `symbol` (required), `limit`, `line`, `months`, `path` | Find who has recent context on the code a change would touch: the people who have lately changed the symbols a change to this one can reach, ranked by how much of that code they have worked on. |
-| `callees` | full | `name` (required), `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path` | List what a symbol calls: the definitions inside this repository that its body invokes, each with the file and line of the call and how the binding was established (exact, high, medium or low). |
-| `implementations` | full | `name` (required), `cursor`, `direct_only`, `limit`, `line`, `min_confidence`, `offset`, `path` | List a type's hierarchy in both directions: what implements or extends it, directly or through other subtypes, and what it implements or extends itself. |
-| `trace` | full | `from` (required), `to` (required), `exclude`, `from_line`, `from_path`, `kinds`, `max_depth`, `min_confidence`, `through`, `to_line`, `to_path`, `via`, `via_line`, `via_path` | Find how one symbol reaches another: the shortest chains of calls and references from 'from' to 'to', hop by hop, each hop with its file, line and confidence. |
-| `deadcode` | full | `include_exported`, `include_test_only`, `limit`, `min_certainty`, `path` | List definitions that nothing in the index calls or references, graded by how far that can be trusted. |
-| `hotspots` | full | `commits`, `include_tests`, `limit`, `path` | Rank files by how often they change against how much code they hold, from recent git history, and list for each the files that are usually committed with it. |
-| `busfactor` | full | `commits`, `depth`, `files`, `limit`, `min_commits`, `months`, `offset`, `path` | Rank directories by how few people made their recent commits: bus factor, the largest contributor's share and how long ago they last changed it. |
-| `communities` | full | `limit`, `members`, `min_confidence`, `path` | Group files by how they refer to each other: one row per community, then its most-referenced files. |
-| `graph` | full | `query` (required), `limit` | Execute a guarded, read-only SQL query against the repository's code graph (tables: symbols, edges, files, file_edges, file_symbols, references, http_routes, data_access). |
-| `structure` | full | `depth`, `include_subfolders`, `limit`, `min_confidence`, `offset`, `owners`, `path` | Folder-level map of the repository: one row per folder with its files, definitions, how many relationships leave it and reach it from other folders, how much of its code a test reaches, who has recently changed it, and a relative risk grade, plus the relationships between folders by confidence tier. |
-| `policy` | full | `base`, `head` | Check the repository's own policy rules against the change between two git revisions and the index: symbols a change puts at risk, new dependency cycles, architecture violations and API contract findings. |
-| `arch` | full | `crossings`, `min_confidence` | Check the code against the architecture the repository declares in .graphlume.yml: components, allowed dependencies, and every crossing and violation with the file and line that proves it. |
-| `deps` | full | `all` | List the dependencies the project declares in its manifests and how many indexed files import each. |
-| `licenses` | full | none | Report the licence of each declared third-party dependency from files already on this machine, with its source, evidence path and confidence; a licence not found locally is unknown with the reason. |
-| `vulns` | full | `advisories`, `all`, `ignore`, `limit` | Check the declared dependencies against OSV advisories you supply as files in the repository, and say what the index shows about their use. |
-| `sbom` | full | `name` | Produce the CycloneDX software bill of materials of the declared dependencies. |
-| `tour` | full | `depth`, `limit`, `min_confidence`, `width` | A reading order for an unfamiliar codebase: entry points, then what each calls, breadth first. |
-| `adr` | full | `query` | List the architecture decision records the repository keeps, or show the ones matching a number or part of a title. |
-| `lessons` | full | `top` | Report what the recorded task lessons say the context keeps missing, and what keeps helping. |
-| `events` | full | `broker`, `topic` | List the event bus topics the code publishes to or consumes from, each with its producers and consumers. |
-| `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
-| `prompt` | full | `contract`, `expand`, `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
-| `handoff` | full; compact as `action: handoff` | `base`, `budget`, `goal` | Token-budgeted handoff from the working tree's diff: changed definitions (deleted first), their callers, tests to run, and every changed file. |
-| `taint` | full | `files`, `max_call_depth`, `max_states_per_source`, `scope` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. Scoped to the changed files by default. |
-| `skeleton` | full; compact as `action: skeleton` | `path` (required) | Signature-only view of one file, implementation bodies stripped; each answer reports its measured reduction. |
-| `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
-| `scope` | full | `max_files`, `task` (required) | Brief a task before coding: entry files, tests to run, files not to read and hotspots. |
+| `dependency` | full | `package` (required), `symbol` (required) | Look up a third-party dependency symbol's signature and documentation. |
 | `stacktrace` | full | `trace` (required) | Resolve a pasted stack trace: each frame owned (definition, declaration, tests), ambiguous (candidates), external or unmatched; the innermost owned frame of the root cause is the primary suspect. |
 | `estate` | full | `action` (required), `cursor`, `depth`, `limit`, `min_confidence`, `offset`, `path`, `symbol` | Ask across the repositories of a multi-repository estate: HTTP route links, shared tables and Go module links between members, and callers and impact of `member:symbol` across them. |
 
@@ -1068,6 +1009,44 @@ to `index.max_file_bytes`, as a read would be.
 |---|---|---|---|
 | `file_path` | string | yes | File being modified, relative to the repository root; its extension chooses the checker |
 | `proposed_content` | string | yes | The complete proposed file content |
+
+### `dependency`
+
+Check a third-party API before calling it. The answer comes from
+`.graphlume/deps.db`, which holds the exported declarations (the declaration
+line, no body) and first doc lines of the packages the repository both imports
+and pins directly, read from the pinned version:
+
+- **Go:** a `go.mod` require without `// indirect`, read from the module cache.
+- **npm:** `dependencies` or `devDependencies` of the root `package.json`, at the
+  version it states exactly or its `package-lock.json`, `npm-shrinkwrap.json` or
+  `yarn.lock` resolves, read from `node_modules/<package>` (`.d.ts` files first).
+- **Python:** the root `pyproject.toml` or a root `requirements*.txt`, at an `==`
+  pin or the `poetry.lock` or `uv.lock` version, read from the active
+  virtualenv's `site-packages` (`.pyi` stubs first).
+
+Nothing is downloaded, and npm, pip and python are never run: a package not on
+disk at the pinned version is reported as not available locally. Every row is
+`high`: a signature read from the pinned source, not proof that a call binds to
+it. The declaration and its doc line are the dependency's own text and come back
+under SOURCE EVIDENCE.
+
+A package deps.db does not hold yet comes back `INCOMPLETE`. Under `graphlume
+serve` the lookup then queues a fill of that one package, which runs in the
+background after the answer is sent, under the deps lock, so the lookup itself
+never writes; ask again. A package stored at a version the repository no longer
+pins is not served. When the answer says files were skipped (secret-bearing,
+generated, oversized or unparseable), a name absent from it is not proof the
+package lacks it. `graphlume deps warm` fills every package at once.
+
+[`context`](#context) attaches the same signatures, after the pack's own items,
+for the dependency calls its cited definitions make.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `package` | string | yes | The dependency as code imports it: a Go import path, an npm specifier (`lodash/fp` is `lodash`'s) or a Python module (`requests.adapters` is `requests`'). |
+| `symbol` | string | no | A name, or `Type.method` for a method. Omitted, the package's declarations are listed. |
+| `detail` | string | no | `names` (kinds and names), `signatures` (default: the declaration and its first doc line) or `full` (also the file and line in the dependency). |
 
 ### `scope`
 

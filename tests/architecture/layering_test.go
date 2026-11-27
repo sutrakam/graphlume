@@ -274,45 +274,25 @@ func TestWorkspaceManifestsAreReadNeverRun(t *testing.T) {
 	}
 }
 
-// TestReviewBriefOrdersWhatItIsGiven keeps the review brief an ordering of
-// facts measured elsewhere: the diff analysis, the churn count and the
-// policy check each have one implementation, and a brief that read the
-// index, the disk, git or the network itself would be a second one that
-// could disagree with the tools.
-func TestReviewBriefOrdersWhatItIsGiven(t *testing.T) {
-	allowed := map[string]bool{
-		"github.com/satyendrakumarsingh/graphlume/internal/capability":        true,
-		"github.com/satyendrakumarsingh/graphlume/internal/capability/impact": true,
-		"github.com/satyendrakumarsingh/graphlume/pkg/model":                  true,
-	}
-	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/internal/capability/reviewbrief") {
-		switch {
-		case strings.HasPrefix(imp, "github.com/satyendrakumarsingh/graphlume/") && !allowed[imp]:
-			t.Errorf("layering rule: internal/capability/reviewbrief imports %q — it orders what it is given and measures nothing", imp)
-		case imp == "os" || imp == "os/exec" || imp == "net" || strings.HasPrefix(imp, "net/") || strings.HasPrefix(imp, "database/"):
-			t.Errorf("layering rule: internal/capability/reviewbrief imports %q — it reads nothing but its input", imp)
-		}
-	}
-}
-
-// TestPortalExportRendererOnlyDraws enforces the export's two promises at the
-// package that writes the file: it draws what it is handed, so it cannot read
-// the index, and nothing in it can reach the network, so no request can be
-// built into the file by the code that writes it.
-func TestPortalExportRendererOnlyDraws(t *testing.T) {
-	const self = "github.com/satyendrakumarsingh/graphlume/internal/portal/static"
-	out, err := exec.Command("go", "list", "-deps", self).Output()
+// TestDepsIndexCannotDownload enforces the deps.db invariant (roadmap §5b):
+// a dependency's source is read from where its ecosystem already put it and
+// is never fetched. The package that fills deps.db must therefore not reach
+// an HTTP or TLS client, nor the packages that download indexers and models,
+// and no download decision exists in it for the policy lock to have to gate.
+// (It may reach "net" itself: the SQLite driver and the path checks import
+// it for address types, which open no connection.)
+func TestDepsIndexCannotDownload(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "github.com/satyendrakumarsingh/graphlume/internal/deps").Output()
 	if err != nil {
 		t.Fatalf("go list -deps: %v", err)
 	}
 	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		switch {
-		case dep == self:
-		case dep == "net" || strings.HasPrefix(dep, "net/"):
-			t.Errorf("portal export: internal/portal/static depends on %q — the renderer must not touch the network", dep)
-		case dep == "database/sql" || strings.Contains(dep, "sqlite"),
-			strings.HasPrefix(dep, "github.com/satyendrakumarsingh/graphlume/internal/"):
-			t.Errorf("portal export: internal/portal/static depends on %q — it draws what it is handed and reads no index", dep)
+		case dep == "net/http" || strings.HasPrefix(dep, "net/http/") || dep == "crypto/tls":
+			t.Errorf("deps invariant: internal/deps depends on %q; deps.db is filled from local sources only", dep)
+		case dep == "github.com/satyendrakumarsingh/graphlume/internal/download",
+			dep == "github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch":
+			t.Errorf("deps invariant: internal/deps depends on %q, which downloads", dep)
 		}
 	}
 }

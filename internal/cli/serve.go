@@ -149,6 +149,7 @@ someone other than you.`,
 			serverOpts := agentServerOptions{
 				AuditPath:  auditLog,
 				CheckEdits: checkEdits,
+				FillDeps:   true,
 				AllowEdits: allowEdits,
 				Estate:     estateFile,
 				// Over stdio the client is this machine's own user.

@@ -18,6 +18,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/ownership"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	depsdb "github.com/satyendrakumarsingh/graphlume/internal/deps"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -127,6 +128,12 @@ type Deps struct {
 	// search tool only, and failed for the context pack on every model, so
 	// that surface stays experimental.
 	PackSemantic devctx.SemanticSearcher
+
+	// Dependencies answers the dependency tool and the dependency
+	// signatures context attaches, from .graphlume/deps.db. `serve` supplies
+	// one that fills deps.db lazily, in the background and outside the
+	// request; nil gets a read-only one over Config.RepoRoot's deps.db.
+	Dependencies *depsdb.Service
 }
 
 // Server wraps the SDK server with GraphLume's tool set.
@@ -211,6 +218,9 @@ type Server struct {
 	// prechecker serves precheck. One for the server's lifetime, shared with
 	// scoped views, so its breaker sees every call rather than one each.
 	prechecker *verify.PreWriteChecker
+
+	// depsSvc answers the dependency tool; see dependencyService.
+	depsSvc *depsdb.Service
 
 	// diffs remembers recent range analyses for changes; see diffCache.
 	diffs diffCache
@@ -326,10 +336,11 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		prechecker *verify.PreWriteChecker
 		rankings   *hotspotCache
 		worktree   *groundingTree
+		depsSvc    *depsdb.Service
 	)
 	stdioSession := ""
 	if share != nil {
-		headRepo, assembler, capDeps, prechecker, rankings = share.headRepo, share.assembler, share.capDeps, share.prechecker, share.hotspots
+		headRepo, assembler, capDeps, prechecker, rankings, depsSvc = share.headRepo, share.assembler, share.capDeps, share.prechecker, share.hotspots, share.depsSvc
 		stdioSession = share.stdioSession
 		worktree = share.worktree
 	} else {
@@ -342,6 +353,10 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		prechecker = verify.NewPreWriteChecker()
 		rankings = newHotspotCache()
 		worktree = newGroundingTree(deps.Config.RepoRoot)
+		depsSvc = deps.Dependencies
+		if depsSvc == nil && deps.Config.RepoRoot != "" {
+			depsSvc = depsdb.NewService(depsdb.ServiceOptions{RepoRoot: deps.Config.RepoRoot})
+		}
 	}
 
 	cursors, err := newCursorKey()
@@ -361,6 +376,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		headRepo:       headRepo,
 		worktree:       worktree,
 		prechecker:     prechecker,
+		depsSvc:        depsSvc,
 		hotspots:       rankings,
 		usage:          newUsageBook(),
 		now:            time.Now,
@@ -384,6 +400,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerTaint(allowed)
 	s.registerSkeleton(allowed)
 	s.registerPrecheck(allowed)
+	s.registerDependency(allowed)
 	s.registerTaskScope(allowed)
 	s.registerStackTrace(allowed)
 	s.registerCapabilities(allowed)
@@ -518,9 +535,11 @@ func fullOnlyTools() []string {
 		"skeleton",
 		"precheck",
 		"scope",
-		// A pasted stack trace is a debugging session's question, not every
-		// session's: full only, like the other single-purpose tools.
+		"skeleton",
+		"precheck",
+		"scope",
 		"stacktrace",
+		"dependency",
 	}
 }
 

@@ -1,0 +1,28 @@
+# Real API questions about GraphLume's own direct Go dependencies, each
+# checked by hand against the pinned source in the module cache.
+# ecosystem	package	symbol	expected signature (a substring), or ABSENT for a name the pinned version does not declare
+go	github.com/spf13/cobra	Command.Execute	func (c *Command) Execute() error
+go	github.com/spf13/cobra	Command.ExecuteContextC	func (c *Command) ExecuteContextC(ctx context.Context) (*Command, error)
+go	github.com/spf13/cobra	Command.Flags	func (c *Command) Flags() *flag.FlagSet
+go	github.com/spf13/cobra	ExactArgs	func ExactArgs(n int) PositionalArgs
+go	github.com/spf13/cobra	Command.RunWithContext	ABSENT
+go	gopkg.in/yaml.v3	Unmarshal	func Unmarshal(in []byte, out interface{}) (err error)
+go	gopkg.in/yaml.v3	Decoder.KnownFields	func (dec *Decoder) KnownFields(enable bool)
+go	gopkg.in/yaml.v3	UnmarshalStrict	ABSENT
+go	github.com/fsnotify/fsnotify	NewWatcher	func NewWatcher() (*Watcher, error)
+go	github.com/fsnotify/fsnotify	Watcher.AddWith	func (w *Watcher) AddWith(path string, opts ...addOpt) error
+go	github.com/fsnotify/fsnotify	Watcher.AddRecursive	ABSENT
+go	github.com/modelcontextprotocol/go-sdk/mcp	NewServer	func NewServer(impl *Implementation, options *ServerOptions) *Server
+go	github.com/modelcontextprotocol/go-sdk/mcp	AddTool	func AddTool[In, Out any](s *Server, t *Tool, h ToolHandlerFor[In, Out])
+go	github.com/modelcontextprotocol/go-sdk/mcp	Server.Run	func (s *Server) Run(ctx context.Context, t Transport) error
+go	github.com/go-git/go-git/v5	PlainOpen	func PlainOpen(path string) (*Repository, error)
+go	github.com/go-git/go-git/v5	PlainOpenWithOptions	func PlainOpenWithOptions(path string, o *PlainOpenOptions) (*Repository, error)
+go	golang.org/x/sync/singleflight	Group.Do	func (g *Group) Do(key string, fn func() (any, error)) (v any, err error, shared bool)
+go	golang.org/x/sync/singleflight	Group.DoTimeout	ABSENT
+go	golang.org/x/term	ReadPassword	func ReadPassword(fd int) ([]byte, error)
+go	google.golang.org/protobuf/proto	Marshal	func Marshal(m Message) ([]byte, error)
+go	google.golang.org/protobuf/proto	MarshalIndent	ABSENT
+go	github.com/tree-sitter/go-tree-sitter	Parser.Parse	func (p *Parser) Parse(text []byte, oldTree *Tree) *Tree
+go	modernc.org/sqlite	Limit	func Limit(c *sql.Conn, id int, newVal int) (r int, err error)
+go	go.opentelemetry.io/otel	Tracer	func Tracer(name string, opts ...trace.TracerOption) trace.Tracer
+go	go.opentelemetry.io/otel/attribute	String	func String(k, v string) KeyValue

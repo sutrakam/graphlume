@@ -154,7 +154,12 @@ scanner can consume them; the lookup belongs against a live database.
 
 An unused dependency is a PROMPT, not a verdict: a package can be loaded by
 reflection, required by a build plugin, or imported under a name that does not
-match its distribution name.`,
+match its distribution name.
+
+The subcommands keep .graphlume/deps.db, the signatures of the dependencies
+the repository imports and pins directly, read from the pinned version:
+'deps lookup' answers from it, 'deps warm' fills it, 'deps status' shows it
+against deps.max_mb and 'deps prune' trims it.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -261,6 +266,7 @@ match its distribution name.`,
 		},
 	}
 	cmd.Flags().BoolVar(&showAll, "all", false, "list every dependency, not only the unused ones")
+	addDepsDBCommands(cmd, g)
 	return cmd
 }
 

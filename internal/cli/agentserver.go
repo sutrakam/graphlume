@@ -35,6 +35,11 @@ type agentServerOptions struct {
 	// `graphlume tool` do not, the portal because it promises never to
 	// cause a write.
 	CheckEdits bool
+	// FillDeps lets a dependency lookup that finds a package deps.db does
+	// not hold queue a fill of it, which runs in the background after the
+	// answer. `serve` sets it; the portal and `graphlume tool` only read
+	// deps.db.
+	FillDeps bool
 	// AllowEdits permits write modifications to source files on disk.
 	AllowEdits bool
 	// ListAllProjects is set for a local stdio server only; see
@@ -103,6 +108,8 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	// server only reads it: no tool can enable it or fetch a model.
 	deps.Semantic = g.semanticRuntime().searcher(deps.Registry)
 	deps.PackSemantic = g.packSemantic(deps.Registry, false)
+	deps.Dependencies = depsService(cfg, deps.Registry, opts.FillDeps)
+	closers = append(closers, deps.Dependencies.Close)
 	if opts.CheckEdits {
 		r := newEditRefresher(g, dbPath)
 		deps.Refresher = r

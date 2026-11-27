@@ -151,6 +151,7 @@ func callsForEveryTool(target, path string) map[string]map[string]any {
 		"precheck":        {"file_path": path, "proposed_content": "package p\nfunc F() {}\n"},
 		"scope":           {"task": "fix " + target},
 		"stacktrace":      {"trace": "goroutine 1 [running]:\nmain." + target + "()\n\t/app/" + path + ":1 +0x1\n"},
+		"dependency":      {"package": "example.com/" + target, "symbol": target},
 	}
 }
 

@@ -1,0 +1,6 @@
+{
+  "name": "@acme/payments",
+  "version": "2.3.1",
+  "types": "index.d.ts",
+  "main": "dist/index.js"
+}

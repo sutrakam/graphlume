@@ -940,6 +940,7 @@ func TestEveryAgentToolHasACommand(t *testing.T) {
 		"precheck":   "tool",
 		"scope":      "scope",
 		"stacktrace": "trace-lookup",
+		"dependency": "deps",
 	}
 	root := NewRoot()
 	commands := map[string]bool{}

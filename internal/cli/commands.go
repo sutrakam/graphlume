@@ -943,6 +943,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 			if c, ok := auditRedactionCheck(cfg); ok {
 				checks = append(checks, c)
 			}
+			checks = append(checks, depsDoctorCheck(ctx, cfg))
 
 			// Index presence.
 			var prec *precisionReport

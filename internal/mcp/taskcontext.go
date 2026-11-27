@@ -216,6 +216,11 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// Always paged, so an answer its budget or the row cap cut short says
 	// where the rest starts and carries the cursor that reads on.
 	paginate(resp, page, items)
+	// Signatures of the dependency calls the cited code makes, once per
+	// pack: on its first page, after the pack's own items.
+	if args.Offset == 0 {
+		s.attachDependencySignatures(ctx, runID, pack.Items, resp)
+	}
 
 	// The files not to open in full, repository-wide by path and size and
 	// for this pack's own files by their header too, and the change
