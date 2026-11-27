@@ -356,6 +356,21 @@ type UserConfig struct {
 	// Semantic is the consent to download and use the semantic search
 	// model. USER CONFIG ONLY; see SemanticConsent.
 	Semantic SemanticConsent `yaml:"semantic,omitempty"`
+
+	// Serve configures `graphlume serve`.
+	Serve ServeUserConfig `yaml:"serve,omitempty"`
+}
+
+// ServeUserConfig is the user-scoped serve: block.
+//
+// USER CONFIG ONLY. How a server on this machine talks to its clients is the
+// operator's choice, not a cloned repository's, so .graphlume.yml has no such
+// key.
+type ServeUserConfig struct {
+	// Stateless makes `serve --http` answer without sessions, which is what
+	// MCP 2026-07-28 clients negotiate. The --stateless flag, when given,
+	// wins over it. It has no effect on stdio.
+	Stateless bool `yaml:"stateless,omitempty"`
 }
 
 // PromptGroundingMode selects when automatic prompt grounding applies.
@@ -550,6 +565,10 @@ type Config struct {
 
 	// Estate is the estate file from user config, absolute. Trusted.
 	Estate string
+
+	// ServeStateless is serve.stateless from user config: `serve --http`
+	// without sessions unless --stateless says otherwise. User config only.
+	ServeStateless bool
 	// RepoEstate is estate: from .graphlume.yml, relative to RepoRoot and
 	// lexically inside it. Untrusted: resolve it with symlinks before use.
 	RepoEstate string
@@ -875,6 +894,7 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if uc.AllowEdits {
 		cfg.AllowEdits = true
 	}
+	cfg.ServeStateless = uc.Serve.Stateless
 	if uc.Accuracy.Mode != "" {
 		cfg.Accuracy = uc.Accuracy.Mode
 	}

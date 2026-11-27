@@ -29,6 +29,13 @@ const testToken = "0123456789abcdef0123456789abcdef"
 // through the HTTP handler.
 func httpTestServer(t *testing.T, allowedHosts ...string) (*httptest.Server, []string) {
 	t.Helper()
+	return httpTestServerWith(t, httpServeOptions{AllowedHosts: allowedHosts})
+}
+
+// httpTestServerWith is httpTestServer with the transport options given; the
+// token is always testToken.
+func httpTestServerWith(t *testing.T, opts httpServeOptions) (*httptest.Server, []string) {
+	t.Helper()
 	ctx := context.Background()
 	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "index.db")})
 	if err != nil {
@@ -46,8 +53,8 @@ func httpTestServer(t *testing.T, allowedHosts ...string) (*httptest.Server, []s
 	if err != nil {
 		t.Fatalf("build mcp server: %v", err)
 	}
-	h := newHTTPMCPHandler(srv.SDK(), httpServeOptions{Token: testToken, AllowedHosts: allowedHosts},
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	opts.Token = testToken
+	h := newHTTPMCPHandler(srv.SDK(), opts, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
 	return ts, srv.Tools()

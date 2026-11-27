@@ -31,6 +31,7 @@ func newServeCmd(g *Global) *cobra.Command {
 		checkEdits   bool
 		allowEdits   bool
 		estateFile   string
+		stateless    bool
 	)
 
 	cmd := &cobra.Command{
@@ -68,6 +69,13 @@ one). A token then works only as a bearer header, a tool outside its scope does
 not exist for it, and --audit-log records the token's name with every call:
 
     graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl
+
+With --stateless (or serve: {stateless: true} in user config) the HTTP server
+keeps no sessions: each request stands alone, which is what lets a client
+negotiate MCP 2026-07-28. Without it the server is stateful and clients
+negotiate 2025-11-25, as before.
+
+    graphlume serve --http 127.0.0.1:7788 --stateless
 
 The file is read at start and again on 'graphlume reload' (SIGHUP): added
 tokens work at once, removed or expired ones are refused on their next request,
@@ -122,6 +130,13 @@ someone other than you.`,
 			}
 			if httpAddr == "" && tokensFile != "" {
 				return errors.New("--tokens-file applies only with --http")
+			}
+			if httpAddr == "" && cmd.Flags().Changed("stateless") && stateless {
+				return errors.New("--stateless applies only with --http")
+			}
+			// The flag, when given, wins over serve.stateless in user config.
+			if !cmd.Flags().Changed("stateless") {
+				stateless = cfg.ServeStateless
 			}
 
 			dbPath := g.DBPath()
@@ -216,6 +231,7 @@ someone other than you.`,
 					Addr:         httpAddr,
 					AllowRemote:  allowRemote,
 					AllowedHosts: allowedHosts,
+					Stateless:    stateless,
 				}, tokensFile)
 			}
 
@@ -254,6 +270,7 @@ someone other than you.`,
 					AllowRemote:  allowRemote,
 					AllowedHosts: allowedHosts,
 					Token:        token,
+					Stateless:    stateless,
 				}, g.Log(), cmd.ErrOrStderr(), tokenFrom)
 			}
 
@@ -300,6 +317,8 @@ someone other than you.`,
 	cmd.Flags().BoolVar(&allowRemote, "allow-remote", false, "with --http, allow listening on a non-loopback address")
 	cmd.Flags().StringSliceVar(&allowedHosts, "allowed-host", nil, "with --http, also accept this Host/Origin hostname (repeatable), e.g. a tunnel's hostname")
 	cmd.Flags().StringVar(&auditLog, "audit-log", "", "append one JSON line per tool call to this file (default: $"+auditLogEnv+"); records the call, never the answer")
+	cmd.Flags().BoolVar(&stateless, "stateless", false,
+		"with --http, keep no sessions, so clients can negotiate MCP 2026-07-28 (default: serve.stateless in user config, else stateful)")
 	cmd.Flags().StringVar(&tokensFile, "tokens-file", "", "with --http, accept the named, scoped tokens in this file instead of one token (see 'serve create-token')")
 	cmd.Flags().StringVar(&profileFlag, "profile", "", "MCP profile (minimal, standard, full, compact/frontdoor)")
 	cmd.Flags().BoolVar(&allowEdits, "allow-edits", false,

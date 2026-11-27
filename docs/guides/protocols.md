@@ -67,6 +67,33 @@ the last path segment (`/mcp/<token>`) when the client cannot set headers. The
 token comes from `GRAPHLUME_MCP_TOKEN`, or is generated for the run and written to
 `.graphlume/mcp-token`. Details: [coding agents guide](coding-agents.md#remote-mcp-over-http).
 
+### Stateless HTTP
+
+MCP 2026-07-28 removed the initialize handshake and the `Mcp-Session-Id`
+header. A client negotiates that version only with a server that keeps no
+sessions:
+
+```bash
+graphlume serve --http 127.0.0.1:7788 --stateless
+```
+
+Or set it once in the user config (`.graphlume.yml` cannot):
+
+```yaml
+serve:
+  stateless: true
+```
+
+| Server | 2026-07-28 client | 2025-11-25 client |
+|---|---|---|
+| default (stateful) | negotiates down to 2025-11-25 | 2025-11-25, with a session |
+| `--stateless` | 2026-07-28; each request stands alone | 2025-11-25, without a session |
+
+The default stays stateful in this release, so clients that rely on a session
+keep one. On 2026-07-28 every request must carry `Mcp-Method`, and `tools/call`
+must carry `Mcp-Name`, matching its body; a request whose headers are missing or
+disagree is refused with `400` and JSON-RPC error `-32020`.
+
 The server also sends:
 
 - **Instructions**, once per session: where to start, what the confidence tiers
