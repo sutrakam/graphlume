@@ -105,7 +105,7 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 		c := byPath[path]
 		if c == nil {
 			c = &search.Candidate{ID: int64(len(cands) + 1), Path: path, Ranks: map[search.Signal]int{},
-				Beta: search.StructuralMultiplier(search.Structure{Vendored: search.VendoredPath(path)})}
+				Beta: search.StructuralMultiplier(search.PathStructure(path))}
 			byPath[path] = c
 			cands = append(cands, c)
 		}
@@ -125,7 +125,9 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 		}
 		fileRank++
 		semOf[sym.FilePath] = semFile{rank: h.Rank, sym: sym}
-		candFor(sym.FilePath).Ranks[search.SignalSemantic] = fileRank
+		c := candFor(sym.FilePath)
+		c.Ranks[search.SignalSemantic] = fileRank
+		c.ExactName = search.ExactName(query, sym.Name)
 	}
 	// Candidate ids are assigned in first-seen order, which is fixed by the two
 	// ranked lists; the path tie-break makes the output independent of it.

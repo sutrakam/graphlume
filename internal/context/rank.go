@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/search"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -428,35 +429,10 @@ func (c *candidate) bodyWorth(w Weights) float64 {
 	return worth
 }
 
-// generatedMarkers are path fragments that mean "a tool wrote this".
-//
-// Path-only, lowercased, and deliberately conservative: a false positive costs
-// an agent the source of a file it might have wanted, so the list holds only
-// conventions that are near-universal in the ecosystems they come from. It is a
-// classification, not a coefficient — the number it selects lives in Weights.
-//
-// Discovery-time excludes (config.Defaults) already keep most of vendor/ and
-// node_modules/ out of the index entirely; the entries here are the ones that
-// survive indexing because they sit inside the source tree.
-var generatedMarkers = []string{
-	"/generated/", "/gen/", "/.gen/", "/vendor/", "/node_modules/",
-	".pb.go", "_pb2.py", "_pb.go", ".pb.cc", ".pb.h",
-	"_generated.", ".generated.", ".g.dart", ".g.cs", ".designer.cs",
-	".min.js", ".min.css",
-}
-
-// looksGenerated reports whether a path names machine-written source. The path
-// is matched with a leading slash so a directory marker matches at the root as
-// well as in the middle, and so "regenerated/" is not mistaken for "generated/".
-func looksGenerated(p string) bool {
-	lower := "/" + strings.ToLower(p)
-	for _, m := range generatedMarkers {
-		if strings.Contains(lower, m) {
-			return true
-		}
-	}
-	return false
-}
+// looksGenerated reports whether a path names machine-written source
+// (search.GeneratedPath): one list for the pack's worth and every fusion
+// site's penalty.
+func looksGenerated(p string) bool { return search.GeneratedPath(p) }
 
 // score folds every signal into one number, and is the only multiplication of a
 // signal by a weight in this package.

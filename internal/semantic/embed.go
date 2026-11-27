@@ -101,12 +101,6 @@ func (m *Model) ModelID() string { return m.header.ModelID }
 // Dim implements Embedder.
 func (m *Model) Dim() int { return m.dim }
 
-// Header returns the asset header the model was built from.
-func (m *Model) Header() Header { return m.header }
-
-// Tokenizer returns the model's tokenizer.
-func (m *Model) Tokenizer() *Tokenizer { return m.tok }
-
 // TokenIDs returns the ids model2vec's StaticModel.tokenize(text,
 // max_length=MaxLength) pools: the text cut to MaxLength*MedianTokenLength
 // characters, tokenised (with the tokenizer's own truncation), unknown

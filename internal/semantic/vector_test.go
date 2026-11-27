@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"encoding/binary"
 	"math/bits"
 	"math/rand"
 	"os"
@@ -34,7 +35,7 @@ func TestDotAndHammingMatchNaive(t *testing.T) {
 		for i := range x {
 			wantH += bits.OnesCount8(x[i] ^ y[i])
 		}
-		if got := Hamming(x, y); got != wantH {
+		if got := hamming(x, y); got != wantH {
 			t.Errorf("dim %d: Hamming = %d, want %d", dim, got, wantH)
 		}
 	}
@@ -75,7 +76,7 @@ func TestShortlistIsStableAndExact(t *testing.T) {
 
 	brute := make([]Candidate, n)
 	for i := range brute {
-		brute[i] = Candidate{ID: int64(ids[i]), Distance: Hamming(query, vecs[i])}
+		brute[i] = Candidate{ID: int64(ids[i]), Distance: hamming(query, vecs[i])}
 	}
 	sort.Slice(brute, func(i, j int) bool { return worse(brute[j], brute[i]) })
 
@@ -155,4 +156,22 @@ func BenchmarkRerankInt8(b *testing.B) {
 		}
 		_ = best
 	}
+}
+
+// hamming is the number of differing bits between two sign-bit vectors of
+// equal length, computed directly: the oracle the shortlist's word-wise scan
+// is checked against.
+func hamming(a, b []byte) int {
+	if len(a) != len(b) {
+		panic("semantic: hamming of vectors of different length")
+	}
+	d := 0
+	i := 0
+	for ; i+8 <= len(a); i += 8 {
+		d += bits.OnesCount64(binary.LittleEndian.Uint64(a[i:]) ^ binary.LittleEndian.Uint64(b[i:]))
+	}
+	for ; i < len(a); i++ {
+		d += bits.OnesCount8(a[i] ^ b[i])
+	}
+	return d
 }

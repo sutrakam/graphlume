@@ -123,8 +123,8 @@ func TestEmbedEdgeCases(t *testing.T) {
 	}
 	// A 100 KB text is cut to MaxLength*MedianTokenLength characters first.
 	big := strings.Repeat("get user name ", 100_000/14)
-	if ids := m.TokenIDs(big); len(ids) > m.Header().MaxLength {
-		t.Errorf("%d ids exceed max_length %d", len(ids), m.Header().MaxLength)
+	if ids := m.TokenIDs(big); len(ids) > m.header.MaxLength {
+		t.Errorf("%d ids exceed max_length %d", len(ids), m.header.MaxLength)
 	}
 	// Invalid UTF-8 is cleaned like U+FFFD and does not join neighbours.
 	if got, want := m.TokenIDs("get\xffuser"), m.TokenIDs("getuser"); !slices.Equal(got, want) {
@@ -180,12 +180,12 @@ func TestWordPieceLongestMatchAndUnknown(t *testing.T) {
 		"x[PAD]":      {1, 0},
 	}
 	for in, want := range cases {
-		if got := m.Tokenizer().Encode(in); !slices.Equal(got, want) {
+		if got := m.tok.Encode(in); !slices.Equal(got, want) {
 			t.Errorf("Encode(%q) = %v, want %v", in, got, want)
 		}
 	}
 	long := strings.Repeat("a", 101)
-	if got := m.Tokenizer().Encode(long); !slices.Equal(got, []int32{1}) {
+	if got := m.tok.Encode(long); !slices.Equal(got, []int32{1}) {
 		t.Errorf("a word over max_input_chars_per_word: %v", got)
 	}
 	// model2vec drops the unknown token before pooling.

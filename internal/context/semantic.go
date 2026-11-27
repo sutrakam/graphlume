@@ -309,7 +309,8 @@ func addSemanticSeeds(cat *catalogue, task string, seeds []seed, hits []Semantic
 		p := cat.path(h.SymbolID)
 		cands = append(cands, search.Candidate{
 			ID: h.SymbolID, Ranks: ranks, Exported: sym.Exported, Path: p, Line: sym.Range.Start.Line,
-			Beta: search.StructuralMultiplier(search.Structure{Vendored: search.VendoredPath(p) || looksGenerated(p)}),
+			ExactName: search.ExactName(task, sym.Name),
+			Beta:      search.StructuralMultiplier(search.PathStructure(p)),
 		})
 		terms[h.SymbolID] = corroborating
 	}

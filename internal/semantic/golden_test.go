@@ -91,12 +91,12 @@ type parity struct {
 // least minCos between the Go vector and the reference vector.
 func checkGolden(t *testing.T, m *Model, g goldenFile, minCos float64) parity {
 	t.Helper()
-	if g.MedianTokenLength != m.Header().MedianTokenLength {
-		t.Errorf("median_token_length: asset %d, reference %d", m.Header().MedianTokenLength, g.MedianTokenLength)
+	if g.MedianTokenLength != m.header.MedianTokenLength {
+		t.Errorf("median_token_length: asset %d, reference %d", m.header.MedianTokenLength, g.MedianTokenLength)
 	}
 	p := parity{worstCos: 2}
 	for i, c := range g.Cases {
-		if got := m.Tokenizer().Encode(c.Text); !slices.Equal(got, c.EncodeIDs) {
+		if got := m.tok.Encode(c.Text); !slices.Equal(got, c.EncodeIDs) {
 			t.Errorf("case %d %q: Encode ids\n got %v\nwant %v", i, c.Text, got, c.EncodeIDs)
 			continue
 		}

@@ -79,11 +79,8 @@ func TestRRFNoCallersIsNotPenalised(t *testing.T) {
 	if b := StructuralMultiplier(Structure{}); b != 1000 {
 		t.Fatalf("a symbol with no resolved callers has beta %d, want 1000", b)
 	}
-	if b := StructuralMultiplier(Structure{InDiff: true, ExportedWithInbound: true}); b != 1250 {
-		t.Fatalf("both boosts give %d, want the clamp 1250", b)
-	}
-	if b := StructuralMultiplier(Structure{Deprecated: true, Vendored: true}); b != 250 {
-		t.Fatalf("both penalties give %d, want the clamp 250", b)
+	if b := StructuralMultiplier(Structure{Vendored: true}); b != 500 {
+		t.Fatalf("the vendored penalty gives %d, want 500", b)
 	}
 }
 
@@ -193,5 +190,45 @@ func BenchmarkFuse4x100(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = Fuse(cands, w)
+	}
+}
+
+// TestPathStructurePenalisesVendoredAndGenerated: one rule for every fusion
+// site, so the search tool and the context pack penalise the same paths.
+func TestPathStructurePenalisesVendoredAndGenerated(t *testing.T) {
+	for _, p := range []string{"vendor/x/a.go", "third_party/b.c", "web/node_modules/c.js", "api/v1/svc.pb.go",
+		"gen/client.go", "ui/app.min.js", "Forms/Main.Designer.cs"} {
+		if !PathStructure(p).Vendored || StructuralMultiplier(PathStructure(p)) != 500 {
+			t.Errorf("%s is not penalised", p)
+		}
+	}
+	for _, p := range []string{"pay/gateway.go", "regenerated/a.go", "general/b.go", "genome.go"} {
+		if PathStructure(p).Vendored {
+			t.Errorf("%s is penalised", p)
+		}
+	}
+}
+
+// TestExactNameBreaksTies: of two candidates with equal scores, the one the
+// query names outright ranks first, before the exported and path
+// tie-breaks.
+func TestExactNameBreaksTies(t *testing.T) {
+	for q, name := range map[string]string{"fix CapturePayment now": "CapturePayment", "pay.capturepayment": "CapturePayment",
+		"get_user": "get_user"} {
+		if !ExactName(q, name) {
+			t.Errorf("ExactName(%q, %q) = false", q, name)
+		}
+	}
+	for q, name := range map[string]string{"capture payment": "CapturePayment", "": "X", "x": ""} {
+		if ExactName(q, name) {
+			t.Errorf("ExactName(%q, %q) = true", q, name)
+		}
+	}
+	cands := []Candidate{
+		{ID: 1, Ranks: map[Signal]int{SignalSemantic: 1}, Exported: true, Path: "a.go"},
+		{ID: 2, Ranks: map[Signal]int{SignalSemantic: 1}, ExactName: true, Path: "z.go"},
+	}
+	if got := Fuse(cands, WeightsFor(ShapeNL, true)); got[0].ID != 2 {
+		t.Errorf("the exact name did not break the tie: %+v", got)
 	}
 }

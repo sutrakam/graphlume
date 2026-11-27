@@ -46,8 +46,8 @@ func TestEdgeQueriesNeverPanicAndStayBounded(t *testing.T) {
 			ids := m.TokenIDs(q)
 			v := m.Embed(q)
 			took := time.Since(start)
-			if len(ids) > m.Header().MaxLength {
-				t.Errorf("%s/%s: %d ids exceed max_length %d", m.ModelID(), name, len(ids), m.Header().MaxLength)
+			if len(ids) > m.header.MaxLength {
+				t.Errorf("%s/%s: %d ids exceed max_length %d", m.ModelID(), name, len(ids), m.header.MaxLength)
 			}
 			if len(v.Q) != m.Dim() || len(v.Bits) != m.Dim()/8 || v.Tokens != len(ids) {
 				t.Errorf("%s/%s: vector %d/%d tokens %d, ids %d", m.ModelID(), name, len(v.Q), len(v.Bits), v.Tokens, len(ids))
@@ -126,8 +126,8 @@ func FuzzTokenizerEncode(f *testing.F) {
 	models := []*Model{loadTiny(f), small}
 	f.Fuzz(func(t *testing.T, a, b string) {
 		for _, m := range models {
-			tok := m.Tokenizer()
-			vocab := m.Header().VocabSize
+			tok := m.tok
+			vocab := m.header.VocabSize
 			ids := tok.Encode(a)
 			for _, id := range ids {
 				if id < 0 || int(id) >= vocab {
@@ -141,8 +141,8 @@ func FuzzTokenizerEncode(f *testing.F) {
 				t.Fatalf("%s: %d ids past truncation %d", m.ModelID(), len(ids), lim)
 			}
 			kept := m.TokenIDs(a)
-			if len(kept) > m.Header().MaxLength || slices.Contains(kept, tok.unk) {
-				t.Fatalf("%s: TokenIDs(%q) = %d ids (max %d), unknown kept: %v", m.ModelID(), a, len(kept), m.Header().MaxLength, slices.Contains(kept, tok.unk))
+			if len(kept) > m.header.MaxLength || slices.Contains(kept, tok.unk) {
+				t.Fatalf("%s: TokenIDs(%q) = %d ids (max %d), unknown kept: %v", m.ModelID(), a, len(kept), m.header.MaxLength, slices.Contains(kept, tok.unk))
 			}
 			v := m.Embed(a)
 			if len(v.Q) != m.Dim() || v.Tokens != len(kept) {

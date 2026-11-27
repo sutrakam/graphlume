@@ -1,7 +1,6 @@
 package semantic
 
 import (
-	"encoding/binary"
 	"math/bits"
 	"sort"
 )
@@ -18,23 +17,6 @@ func DotInt8(a, b []int8) int32 {
 		s += int32(a[i]) * int32(b[i])
 	}
 	return s
-}
-
-// Hamming is the number of differing bits between two sign-bit vectors of
-// equal length.
-func Hamming(a, b []byte) int {
-	if len(a) != len(b) {
-		panic("semantic: Hamming of vectors of different length")
-	}
-	d := 0
-	i := 0
-	for ; i+8 <= len(a); i += 8 {
-		d += bits.OnesCount64(binary.LittleEndian.Uint64(a[i:]) ^ binary.LittleEndian.Uint64(b[i:]))
-	}
-	for ; i < len(a); i++ {
-		d += bits.OnesCount8(a[i] ^ b[i])
-	}
-	return d
 }
 
 // BitMatrix holds the sign-bit vectors of a corpus contiguously, one row of

@@ -283,37 +283,84 @@ var signalOrder = [...]Signal{SignalGraph, SignalLexical, SignalName, SignalSema
 
 func clamp(v, lo, hi int) int { return max(lo, min(hi, v)) }
 
-// Structure is what the structural multiplier looks at. Every field is a
-// positive fact; none of them is "has no callers", because an empty caller
-// list means unresolved, not absent, and is never penalised.
+// Structure is what the structural multiplier looks at.
+//
+// Only the penalty for vendored or generated code is implemented. Plan §11
+// also names a boost for the working-tree diff (+150), one for an exported
+// symbol with a resolved inbound edge (+100) and a penalty for an explicit
+// deprecation marker (-350). None has its fact plumbed to a fusion site
+// (the context pack does not carry the diff, and symbols carry no
+// deprecation marker), and each would change a ranking the recall gate
+// measured, so they are not offered here until they are wired and measured.
+// Nothing is ever penalised for having no callers: an empty caller list
+// means unresolved, not absent.
 type Structure struct {
-	// InDiff: in the working-tree diff, or one CALLS hop from it.
-	InDiff bool
-	// ExportedWithInbound: exported and at least one resolved inbound edge.
-	ExportedWithInbound bool
-	// Deprecated by an explicit marker, or dead as proven at compiler-proven
-	// confidence.
-	Deprecated bool
-	// Vendored or generated, yet indexed.
+	// Vendored: vendored or generated code that is still indexed
+	// (VendoredPath or GeneratedPath).
 	Vendored bool
 }
 
 // StructuralMultiplier is β for s: 1000, adjusted, clamped to [250, 1250].
 func StructuralMultiplier(s Structure) int {
 	b := PerMille
-	if s.InDiff {
-		b += 150
-	}
-	if s.ExportedWithInbound {
-		b += 100
-	}
-	if s.Deprecated {
-		b -= 350
-	}
 	if s.Vendored {
 		b -= 500
 	}
 	return clamp(b, BetaMin, BetaMax)
+}
+
+// PathStructure is the Structure a candidate's path alone tells: vendored
+// or generated. Every fusion site uses it, so the context pack and the
+// search tool penalise the same paths.
+func PathStructure(p string) Structure {
+	return Structure{Vendored: VendoredPath(p) || GeneratedPath(p)}
+}
+
+// generatedMarkers are path fragments that mean "a tool wrote this".
+//
+// Path-only, lowercased, and deliberately conservative: a false positive costs
+// an agent the source of a file it might have wanted, so the list holds only
+// conventions that are near-universal in the ecosystems they come from.
+//
+// Discovery-time excludes (config.Defaults) already keep most of vendor/ and
+// node_modules/ out of the index entirely; the entries here are the ones that
+// survive indexing because they sit inside the source tree.
+var generatedMarkers = []string{
+	"/generated/", "/gen/", "/.gen/", "/vendor/", "/node_modules/",
+	".pb.go", "_pb2.py", "_pb.go", ".pb.cc", ".pb.h",
+	"_generated.", ".generated.", ".g.dart", ".g.cs", ".designer.cs",
+	".min.js", ".min.css",
+}
+
+// GeneratedPath reports whether a path names machine-written source. The
+// path is matched with a leading slash so a directory marker matches at the
+// root as well as in the middle, and so "regenerated/" is not mistaken for
+// "generated/".
+func GeneratedPath(p string) bool {
+	lower := "/" + strings.ToLower(p)
+	for _, m := range generatedMarkers {
+		if strings.Contains(lower, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// ExactName reports whether name is one of query's identifier tokens,
+// ignoring case: the query names the candidate outright. It is the first
+// tie-break between equal scores (Candidate.ExactName).
+func ExactName(query, name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, tok := range strings.FieldsFunc(query, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
+	}) {
+		if strings.EqualFold(tok, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // VendoredPath reports whether a path is vendored or third-party code by
