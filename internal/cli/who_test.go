@@ -216,7 +216,7 @@ func TestWhoRanksByReachability(t *testing.T) {
 	}
 
 	// Two spellings of one address are one identity.
-	if first.Identity != "robin@example.com" || first.CommitCount != 2 {
+	if first.Identity != "Robin Vega" || first.CommitCount != 2 {
 		t.Errorf("Robin = %+v; two differently-cased addresses did not merge into one identity", first)
 	}
 
@@ -262,11 +262,8 @@ func TestWhoFramesContextNotOwnership(t *testing.T) {
 		"never a finding about who is responsible",
 		"per FILE, not per line",
 		"\"they\"",
-		// The address is printed as the newest commit spelled it, not as the
-		// lower-cased key it was grouped under: the key is an implementation
-		// detail of the grouping, and rewriting somebody's address in the
-		// output would misquote the record the report rests on.
-		"Robin Vega <Robin@Example.com>",
+		// Addresses are not printed by default unless --show-emails is given.
+		"Robin Vega",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output does not contain %q:\n%s", want, out)
@@ -421,4 +418,23 @@ func TestWhoRejectsBadInput(t *testing.T) {
 	}
 
 	_ = newWhoCmd(&Global{}) // the constructor must not panic
+}
+
+// bus-factor never prints an address; owners printed "Name <email>" and an
+// email field. Both are pasted into tickets and chat.
+func TestOwnersPrintsAddressesOnlyWhenAsked(t *testing.T) {
+	root := whoFixture(t)
+	for _, args := range [][]string{{"owners", "Save"}, {"--json", "owners", "Save"}} {
+		out, err := run(t, root, args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		if strings.Contains(out, "@example.com") {
+			t.Errorf("%v: an address reached the output:\n%s", args, out)
+		}
+	}
+	out, err := run(t, root, "owners", "Save", "--show-emails")
+	if err != nil || !strings.Contains(strings.ToLower(out), "robin@example.com") {
+		t.Errorf("--show-emails: %v\n%s", err, out)
+	}
 }

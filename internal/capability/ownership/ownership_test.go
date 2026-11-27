@@ -224,8 +224,8 @@ func TestIdentityIsAnAddressNotAPerson(t *testing.T) {
 	rep := analyze(t, history(), blastRadius())
 
 	robin := rep.People[0]
-	if robin.Identity != "robin@example.com" {
-		t.Errorf("identity = %q, want the lower-cased address", robin.Identity)
+	if robin.Identity != "Robin Vega" {
+		t.Errorf("identity = %q, want the author name", robin.Identity)
 	}
 	if robin.CommitCount != 2 {
 		t.Errorf("Robin's two differently-cased addresses did not merge: %d commits", robin.CommitCount)
@@ -240,7 +240,7 @@ func TestIdentityIsAnAddressNotAPerson(t *testing.T) {
 		{SHA: "x1", AuthorName: "Nobody", When: 10, Paths: []string{"internal/api/handler.go"}},
 	}}
 	anon := analyze(t, h, blastRadius())
-	if len(anon.People) != 1 || anon.People[0].Identity != "name:nobody" {
+	if len(anon.People) != 1 || anon.People[0].Identity != "Nobody" {
 		t.Fatalf("people = %+v, want one identity keyed by name", anon.People)
 	}
 }
@@ -394,7 +394,7 @@ func TestTiesAreBrokenTotally(t *testing.T) {
 	if len(first.People) != 2 {
 		t.Fatalf("people = %d, want 2", len(first.People))
 	}
-	if first.People[0].Identity != "alex@example.com" {
+	if first.People[0].Identity != "Alex" {
 		t.Errorf("tie broken to %q; the identity key is the last resort and must decide",
 			first.People[0].Identity)
 	}

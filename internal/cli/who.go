@@ -56,7 +56,9 @@ file — not that they understand it, own it, still work here, or introduced a
 defect. Attribution is per file rather than per line, the history window is
 bounded, and a git identity is an address rather than a person. Every one of
 those limits is printed with the answer, because a list of names read without
-them turns into an accusation the first time something breaks.`,
+them turns into an accusation the first time something breaks.
+
+Addresses are not printed; --show-emails prints them for local use.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path, _ := cmd.Flags().GetString("path")
@@ -69,6 +71,7 @@ them turns into an accusation the first time something breaks.`,
 	cmd.Flags().String("min-confidence", "", "confidence floor for the blast radius (exact|high|medium|low)")
 	cmd.Flags().Int("commits", 0, "how far back from HEAD to read history (0 = default)")
 	cmd.Flags().Int("limit", 0, "maximum identities to list (0 = default)")
+	cmd.Flags().Bool("show-emails", false, "print each person's git address (never in --json without this flag, never over MCP)")
 	return cmd
 }
 
@@ -130,6 +133,19 @@ func runWho(cmd *cobra.Command, g *Global, target, path string) error {
 	rep, err := an.Analyze(ctx, blast)
 	if err != nil {
 		return fmt.Errorf("who: %w", err)
+	}
+
+	showEmails, _ := cmd.Flags().GetBool("show-emails")
+	if !showEmails {
+		for i := range rep.People {
+			rep.People[i].Email = ""
+			if idx := strings.Index(rep.People[i].Name, "@"); idx >= 0 {
+				rep.People[i].Name = rep.People[i].Name[:idx]
+			}
+			if idx := strings.Index(rep.People[i].Identity, "@"); idx >= 0 {
+				rep.People[i].Identity = rep.People[i].Identity[:idx]
+			}
+		}
 	}
 
 	if g.JSON {
