@@ -321,10 +321,36 @@ instances of one client and splits one session at every time boundary.
 
 ### Rotating it
 
-GraphLume does not rotate or expire the log; there is no size or age limit.
-Rotate it with the system's tool. Both styles work: `copytruncate`, and the
-default rename, after which the server notices within a second that the path
-names a new file and writes there (created `0600`).
+Every agent runs its own server, so one log usually has several writers. None
+keeps the file open. Each line is written under an exclusive lock on a file
+beside the log (`audit.lock` for `audit.jsonl`; `flock` on Unix, `LockFileEx`
+on Windows): open, check the size, rotate if this line would pass the limit,
+write, close. Every writer sees a rotation at once, and no line is split or
+written to a file another writer has just rotated away.
+
+A line waits at most 500 ms for the lock. One that cannot get it is dropped,
+not allowed to hold up the tool call it records; the server counts the drops
+and logs a warning with the count when it exits.
+
+The limits are in the user config (`config.yml` in `GRAPHLUME_CONFIG_HOME`
+when set), never in `.graphlume.yml`, which refuses an `audit:` block: a
+repository has no say in how much of the record of what was read from it is
+kept.
+
+```yaml
+audit:
+  max_mb: 100          # rotate before a line would take the log past this; default 100
+  max_backups: 8       # rotated files kept, oldest removed first; default 0 keeps all
+  retention_days: 90   # remove rotated files older than this; default 0 keeps all
+```
+
+A rotated file is named for when it was rotated, `audit-20261127T091520.000000000Z.jsonl`
+beside `audit.jsonl`, so the names sort oldest first. Only files with that
+pattern are ever removed. By default nothing is: removing audit records is a
+choice you make by setting `max_backups` or `retention_days`.
+
+The system's tool still works alongside it. Both `copytruncate` and the default
+rename are safe, because the next line opens the path anew (created `0600`).
 
 ```text
 /path/to/project/.graphlume/audit.jsonl {
@@ -334,6 +360,9 @@ names a new file and writes there (created `0600`).
     missingok
 }
 ```
+
+`graphlume stats` reads one file. To summarise the rotated files too, join them:
+`cat .graphlume/audit-*.jsonl .graphlume/audit.jsonl | graphlume stats -`.
 
 ### Reading it back
 

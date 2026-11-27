@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
@@ -136,13 +136,17 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		auditPath = filepath.Join(cfg.RepoRoot, auditPath)
 	}
 	if auditPath != "" {
-		f, err := openAuditFile(auditPath)
+		w, err := auditfile.Open(auditPath, auditOptions(cfg))
 		if err != nil {
 			cleanup()
 			return nil, nil, err
 		}
-		w := &reopeningFile{path: auditPath, f: f, checkEvery: time.Second}
-		closers = append(closers, func() { _ = w.Close() })
+		closers = append(closers, func() {
+			if n := w.Dropped(); n > 0 {
+				g.Log().Warn("audit log: lines dropped because another process held the log's lock for longer than the wait",
+					"path", auditPath, "dropped", n, "wait", auditfile.DefaultLockWait)
+			}
+		})
 		deps.Audit = devmcp.NewAuditLog(w)
 		// The argument hash is salted per user and the salt persists, so a
 		// user's logs compare across restarts. Without it the log still
@@ -172,65 +176,14 @@ func loadAuditSalt() ([]byte, error) {
 	return devmcp.LoadOrCreateAuditSalt(filepath.Dir(p))
 }
 
-// reopeningFile appends to the file at path and follows a rename-style
-// rotation: at most once per checkEvery, a write checks that path still
-// names the open file, and when it does not (logrotate renamed or removed
-// it) the path is opened anew. Without it the server kept writing to the
-// rotated file for the rest of its life; copytruncate was the only rotation
-// that worked.
-type reopeningFile struct {
-	mu         sync.Mutex
-	path       string
-	f          *os.File
-	checkEvery time.Duration
-	checked    time.Time
-}
-
-func (r *reopeningFile) Write(p []byte) (int, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if now := time.Now(); now.Sub(r.checked) >= r.checkEvery {
-		r.checked = now
-		if !r.stillNamed() {
-			if nf, err := openAuditFile(r.path); err == nil {
-				_ = r.f.Close()
-				r.f = nf
-			}
-		}
+// auditOptions are the audit: block of the user's config as the writer's
+// limits.
+func auditOptions(cfg config.Config) auditfile.Options {
+	return auditfile.Options{
+		MaxBytes:   int64(cfg.AuditMaxMB) << 20,
+		MaxBackups: cfg.AuditMaxBackups,
+		MaxAge:     time.Duration(cfg.AuditRetentionDays) * 24 * time.Hour,
 	}
-	return r.f.Write(p)
-}
-
-// stillNamed reports whether path names the file being written.
-func (r *reopeningFile) stillNamed() bool {
-	open, err := r.f.Stat()
-	if err != nil {
-		return false
-	}
-	named, err := os.Stat(r.path) //nolint:gosec // G703: the path is the user's own flag or environment value
-	return err == nil && os.SameFile(open, named)
-}
-
-func (r *reopeningFile) Close() error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.f.Close()
-}
-
-// openAuditFile opens the audit log for appending, readable only by the user:
-// it records which symbols and tasks an agent asked about, which is a map of
-// what someone is working on.
-func openAuditFile(path string) (*os.File, error) {
-	if dir := filepath.Dir(path); dir != "." {
-		if err := os.MkdirAll(dir, 0o750); err != nil { //nolint:gosec // G703: the path is the user's own flag or environment value
-			return nil, fmt.Errorf("create audit log directory: %w", err)
-		}
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: the path is the user's own flag or environment value
-	if err != nil {
-		return nil, fmt.Errorf("open audit log %s: %w", path, err)
-	}
-	return f, nil
 }
 
 // bindsReferences reports whether the index binds cross-file references for a
