@@ -115,6 +115,12 @@ type Deps struct {
 	// semantic search or fetch a model.
 	Semantic devctx.SemanticSearcher
 
+	// SessionMode is how protocol clients reach this server: stdio, stateful
+	// HTTP or stateless HTTP. It decides what a session is for the audit
+	// log, the usage counters and dedup; see identity.go. The zero value
+	// takes the transport's session as it is.
+	SessionMode SessionMode
+
 	// PackSemantic is the searcher context packs and prompt grounding seed
 	// from. It is nil, and they are lexical, unless the user config opts in
 	// (semantic.experimental_context): the §8 recall gate passed for the
@@ -218,6 +224,10 @@ type Server struct {
 	// its answers were, for stats. Bounded; see usage.go.
 	usage *usageBook
 
+	// stdioSession is this process's session on stdio, stdio-<pid>-<start>;
+	// see identity.go. Shared with scoped views, which are the same process.
+	stdioSession string
+
 	// now is the clock the call measurements read. A field so a test can
 	// make durations deterministic.
 	now func() time.Time
@@ -283,9 +293,14 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		capDeps    capability.Deps
 		prechecker *verify.PreWriteChecker
 	)
+	stdioSession := ""
 	if share != nil {
 		headRepo, assembler, capDeps, prechecker = share.headRepo, share.assembler, share.capDeps, share.prechecker
+		stdioSession = share.stdioSession
 	} else {
+		if deps.SessionMode == SessionModeStdio {
+			stdioSession = newStdioSessionID(time.Now())
+		}
 		headRepo, _ = acquiregit.Open(deps.Config.RepoRoot)
 		assembler = devctx.NewAssembler()
 		capDeps = capability.NewDeps(deps.Registry, deps.Graph)
@@ -305,6 +320,8 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		prechecker: prechecker,
 		usage:      newUsageBook(),
 		now:        time.Now,
+
+		stdioSession: stdioSession,
 	}
 
 	if err := s.registerTools(); err != nil {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -126,7 +127,13 @@ type AuditSummary struct {
 	// count is reported; `graphlume stats --purge-args` removes them.
 	LegacyArgumentEvents int64 `json:"legacy_argument_events,omitempty"`
 
+	// SessionCount is how many sessions the counted calls came from. On
+	// stateless HTTP a call without a session is counted in its client's
+	// group instead (AuditGroupKey), and ClientGroups says how many of
+	// SessionCount are such groups: each may be several conversations, and
+	// its loops and streaks are per client, not per conversation.
 	SessionCount       int64    `json:"session_count,omitempty"`
+	ClientGroups       int64    `json:"client_groups,omitempty"`
 	LoopCount          int64    `json:"loop_count,omitempty"`
 	FailureStreakCount int64    `json:"failure_streak_count,omitempty"`
 	TokenSpikeCount    int64    `json:"token_spike_count,omitempty"`
@@ -429,8 +436,9 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 			sum.FilteredSession++
 			return
 		}
-		if ev.Session != "" && len(sessions) < maxAuditSessions {
-			sessions[ev.Session] = true
+		group := AuditGroupKey(ev)
+		if group != "" && len(sessions) < maxAuditSessions {
+			sessions[group] = true
 		}
 
 		tokens := EstimateTokens(ev.ResultBytes)
@@ -439,8 +447,9 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 		}
 		// A streak is three failed or empty answers in a row within one
 		// session: interleaved sessions are separate agents, and one's
-		// failure says nothing about the other's.
-		streak := streaks.get(ev.Session)
+		// failure says nothing about the other's. A stateless call with no
+		// session counts in its client's group.
+		streak := streaks.get(group)
 		if ev.Outcome != outcomeOK || ev.Empty {
 			*streak++
 			if *streak == 3 {
@@ -451,8 +460,9 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 		}
 		if ev.ArgHash != "" {
 			// A loop is the same call (tool and argument hash) three times
-			// within five minutes.
-			window := loops.get(ev.Tool + ":" + ev.ArgHash)
+			// within five minutes, in one session or client group: two
+			// agents asking the same thing are not one agent going round.
+			window := loops.get(group + "\x00" + ev.Tool + ":" + ev.ArgHash)
 			cutoff := when.Add(-5 * time.Minute)
 			kept := (*window)[:0]
 			for _, pt := range *window {
@@ -506,6 +516,11 @@ func SummarizeAudit(r io.Reader, opts AuditSummaryOptions) (AuditSummary, error)
 
 	sum.FailureRate = rate(sum.Failures, sum.Calls)
 	sum.SessionCount = int64(len(sessions))
+	for g := range sessions {
+		if strings.HasPrefix(g, UnknownSession+" ") {
+			sum.ClientGroups++
+		}
+	}
 	sum.Tools = tools.rows(byCallsThenName)
 	for _, tg := range sum.Tools {
 		if tg.Name == "search" && tg.SharePct > 35 && tg.EmptyRate > 0.30 {

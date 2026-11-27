@@ -43,6 +43,10 @@ type agentServerOptions struct {
 	// Estate is the estate file from serve --estate. Empty falls back to
 	// estate: in user config, then in .graphlume.yml; see serve_estate.go.
 	Estate string
+	// SessionMode is how `serve` reaches its clients (stdio, stateful or
+	// stateless HTTP); see mcp.Deps.SessionMode. Empty for the front ends
+	// that are not a protocol server.
+	SessionMode devmcp.SessionMode
 }
 
 // openAgentServer opens the committed index read-only and builds the tool
@@ -93,6 +97,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		MetaDir:   filepath.Dir(dbPath),
 
 		ListAllProjects: opts.ListAllProjects,
+		SessionMode:     opts.SessionMode,
 	}
 	// Semantic search, when the user consented and the model is cached. The
 	// server only reads it: no tool can enable it or fetch a model.

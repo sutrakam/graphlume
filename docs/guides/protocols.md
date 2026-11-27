@@ -272,6 +272,9 @@ no such guard; keep it under `.graphlume/` or outside the repository.
 | Field | Meaning |
 |---|---|
 | `transport` | `mcp`, `rest` or `cli` |
+| `session` | Which conversation the call belongs to; see [sessions](#which-session-a-call-belongs-to) below. Absent for `rest` and `cli` |
+| `client` | On stateless HTTP only: the client's `name@version`, which calls without a session are grouped by. Absent when the client did not say |
+| `trace` | The trace id of the call's W3C `traceparent`, when it sent one. It correlates this one call with the client's traces and is never used as the session |
 | `token_name` | The name of the token that made the call, on a server started with `--tokens-file`. Never the token or its hash. Absent otherwise |
 | `tool` | The tool that was called |
 | `arg_shape`, `arg_bytes` | The call's arguments without their values: each top-level name, its JSON type and its size, and the total size. A name that is not an identifier is recorded as `(invalid)` |
@@ -290,6 +293,21 @@ the answer and are not written. The file is created readable only by you.
 A relative `--audit-log` path is the project's: it is resolved against the
 project root, whatever directory the agent starts the server in, which is how
 the `.mcp.json` that `init` writes names it.
+
+### Which session a call belongs to
+
+`session` is taken from the first of these that exists. None is invented.
+
+| Transport | `session` | Meaning |
+|---|---|---|
+| stdio | `stdio-<pid>-<start-unix>` | One server process is one agent session |
+| HTTP with an `X-GraphLume-Session` header | `hdr-` and 16 hex digits of a salted hash of its value | A grouping the client asserts, for CI and multi-agent runners. It groups calls and proves nothing. The value itself is never written |
+| Stateful HTTP | The `Mcp-Session-Id` the server issued | As before |
+| Stateless HTTP without the header | `unknown`, with `client` set | No session exists. `graphlume stats` groups these calls by client, says how many of its sessions are such groups, and counts their loops and streaks per client, not per conversation |
+
+A `traceparent` is not a session, because many clients start a trace per
+request, and neither is a hash of client, host and time, which merges two
+instances of one client and splits one session at every time boundary.
 
 ### Rotating it
 

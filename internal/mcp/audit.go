@@ -47,9 +47,20 @@ import (
 // AuditEvent is one tool call.
 type AuditEvent struct {
 	Time string `json:"time"` // RFC 3339, UTC
-	// Session distinguishes concurrent agents on one server. It is the
-	// transport's session id when there is one (HTTP), otherwise empty.
+	// Session distinguishes concurrent agents on one server; identity.go has
+	// the scheme. It is stdio-<pid>-<start> on stdio, "hdr-" and a salted hash
+	// when the client sent X-GraphLume-Session, the transport's session id on
+	// stateful HTTP, and UnknownSession on stateless HTTP without the header.
+	// Empty where the transport has none.
 	Session string `json:"session,omitempty"`
+	// Client is the calling client's name@version, recorded on stateless
+	// HTTP, where calls without a session are grouped by it. Absent when the
+	// client did not say.
+	Client string `json:"client,omitempty"`
+	// Trace is the trace id of the call's W3C traceparent, when it sent one.
+	// It correlates this one call with the client's own traces; it is not a
+	// session, because many clients start a trace per request.
+	Trace string `json:"trace,omitempty"`
 	// Transport is how the call arrived: "mcp" for a protocol client, or the
 	// name of an in-process front end ("rest", "cli", "portal").
 	Transport string `json:"transport"`
@@ -100,6 +111,10 @@ type AuditEvent struct {
 	// rawArgs are the arguments as sent, held only until Record has hashed
 	// and shaped them. Unexported, so never marshalled.
 	rawArgs json.RawMessage
+	// sessionHeader is X-GraphLume-Session as sent, held only until Record
+	// has replaced it with its salted hash in Session. Unexported, so never
+	// marshalled: the value is the client's and may name a CI job or a person.
+	sessionHeader string
 }
 
 // AuditArg is one top-level argument of a call, without its value.
@@ -234,6 +249,19 @@ func ComputeArgHash(salt []byte, tool string, args json.RawMessage) string {
 	return hex.EncodeToString(sum[:4])
 }
 
+// headerSessionKey is the session written for an X-GraphLume-Session value:
+// "hdr-" and 16 hex characters of its salted SHA-256. Equal for equal values
+// in one user's logs, and meaningless without the salt, like ArgHash.
+func headerSessionKey(salt []byte, value string) string {
+	h := sha256.New()
+	h.Write(salt)
+	h.Write([]byte(SessionHeader))
+	h.Write([]byte{0})
+	h.Write([]byte(value))
+	sum := h.Sum(nil)
+	return "hdr-" + hex.EncodeToString(sum[:8])
+}
+
 // canonicalArgs re-encodes JSON with sorted keys. Numbers keep their text.
 // Anything that is not JSON is hashed as sent.
 func canonicalArgs(args json.RawMessage) []byte {
@@ -329,13 +357,16 @@ func (a *AuditLog) Record(ev AuditEvent) {
 		ev.ArgShape = argShape(ev.rawArgs)
 		ev.ArgBytes = int64(len(ev.rawArgs))
 	}
-	raw := ev.rawArgs
-	ev.rawArgs, ev.LegacyArguments, ev.LegacyArgsCut = nil, nil, false
+	raw, header := ev.rawArgs, ev.sessionHeader
+	ev.rawArgs, ev.LegacyArguments, ev.LegacyArgsCut, ev.sessionHeader = nil, nil, false, ""
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if ev.ArgHash == "" && len(a.salt) > 0 {
 		ev.ArgHash = ComputeArgHash(a.salt, ev.Tool, raw)
+	}
+	if header != "" {
+		ev.Session = headerSessionKey(a.salt, header)
 	}
 	line, err := json.Marshal(ev)
 	if err != nil {
@@ -361,9 +392,8 @@ func (s *Server) auditEvent(call *sdk.CallToolRequest, m callMeasure, scratch *c
 	if scratch != nil {
 		ev.CitedFiles, ev.CitedFileBytes = scratch.citedFiles, scratch.citedFileBytes
 	}
-	if call.Session != nil {
-		ev.Session = call.Session.ID()
-	}
+	id := s.identify(call)
+	ev.Session, ev.Client, ev.Trace, ev.sessionHeader = id.session, id.client, id.trace, id.header
 	ev.rawArgs = call.Params.Arguments
 	return ev
 }

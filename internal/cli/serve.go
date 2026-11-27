@@ -147,6 +147,7 @@ someone other than you.`,
 				Estate:     estateFile,
 				// Over stdio the client is this machine's own user.
 				ListAllProjects: httpAddr == "",
+				SessionMode:     serveSessionMode(httpAddr, stateless),
 			}
 			if profileFlag != "" {
 				p := config.MCPProfile(profileFlag)
@@ -327,6 +328,18 @@ someone other than you.`,
 		"serve the estate tool (full profile) over the members in this estate file (YAML: members: [{name, index}])")
 	cmd.AddCommand(newServeCreateTokenCmd(g))
 	return cmd
+}
+
+// serveSessionMode is what a session is for this server's calls.
+func serveSessionMode(httpAddr string, stateless bool) devmcp.SessionMode {
+	switch {
+	case httpAddr == "":
+		return devmcp.SessionModeStdio
+	case stateless:
+		return devmcp.SessionModeStateless
+	default:
+		return devmcp.SessionModeHTTP
+	}
 }
 
 // nopWriteCloser adapts stdout to the io.WriteCloser IOTransport wants without

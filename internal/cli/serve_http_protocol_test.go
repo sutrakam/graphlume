@@ -10,6 +10,8 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 )
 
 // The two MCP protocol generations the HTTP transport serves. 2026-07-28
@@ -187,5 +189,22 @@ func TestServeStatelessNeedsHTTP(t *testing.T) {
 	_, err := run(t, root, "serve", "--stateless")
 	if err == nil || !strings.Contains(err.Error(), "--stateless applies only with --http") {
 		t.Fatalf("serve --stateless without --http: err = %v", err)
+	}
+}
+
+func TestServeSessionMode(t *testing.T) {
+	for _, c := range []struct {
+		addr      string
+		stateless bool
+		want      devmcp.SessionMode
+	}{
+		{"", false, devmcp.SessionModeStdio},
+		{"", true, devmcp.SessionModeStdio},
+		{"127.0.0.1:7788", false, devmcp.SessionModeHTTP},
+		{"127.0.0.1:7788", true, devmcp.SessionModeStateless},
+	} {
+		if got := serveSessionMode(c.addr, c.stateless); got != c.want {
+			t.Errorf("serveSessionMode(%q, %v) = %q, want %q", c.addr, c.stateless, got, c.want)
+		}
 	}
 }

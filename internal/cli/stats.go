@@ -315,6 +315,10 @@ func renderAuditSummary(out io.Writer, path string, sum devmcp.AuditSummary) {
 		fmt.Fprintf(out, "Sessions: %s. Repeated-call loops: %s. Failure streaks (3 failed or empty answers in a row in one session): %s. Answers of 8,000 estimated tokens or more: %s.\n",
 			humanCount(sum.SessionCount), humanCount(sum.LoopCount), humanCount(sum.FailureStreakCount), humanCount(sum.TokenSpikeCount))
 	}
+	if sum.ClientGroups > 0 {
+		fmt.Fprintf(out, "Of those sessions, %s are per client, not per conversation: stateless HTTP calls that sent no %s are grouped by client name and version, so their loops and streaks are per client.\n",
+			humanCount(sum.ClientGroups), devmcp.SessionHeader)
+	}
 	for _, r := range sum.Recommendations {
 		fmt.Fprintf(out, "Suggestion: %s\n", r)
 	}

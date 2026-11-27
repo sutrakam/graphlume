@@ -109,10 +109,11 @@ func openPendingAgentServer(ctx context.Context, g *Global, opts agentServerOpti
 	}
 
 	srv, err := devmcp.New(devmcp.Deps{
-		Registry:  registry.New(db),
-		Graph:     graph.New(db, graph.WithCSR()),
-		Config:    cfg,
-		Judgeable: bindsReferences,
+		Registry:    registry.New(db),
+		Graph:       graph.New(db, graph.WithCSR()),
+		Config:      cfg,
+		Judgeable:   bindsReferences,
+		SessionMode: opts.SessionMode,
 	})
 	if err != nil {
 		_ = db.Close()
