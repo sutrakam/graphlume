@@ -70,16 +70,17 @@ not exist for it, and --audit-log records the token's name with every call:
 
     graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl
 
-With --stateless (or serve: {stateless: true} in user config) the HTTP server
-keeps no sessions: each request stands alone, which is what lets a client
-negotiate MCP 2026-07-28. Without it the server is stateful and clients
-negotiate 2025-11-25, as before.
-
-    graphlume serve --http 127.0.0.1:7788 --stateless
-
 The file is read at start and again on 'graphlume reload' (SIGHUP): added
 tokens work at once, removed or expired ones are refused on their next request,
 and a file that no longer parses leaves the tokens as they were.
+
+With --stateless (or serve: {stateless: true} in user config) the HTTP server
+keeps no sessions: each request stands alone, which is what lets a client
+negotiate MCP 2026-07-28. Without it the server is stateful and clients
+negotiate 2025-11-25, as before. A stateless server cannot tell one
+conversation from another, so it never withholds source it served earlier.
+
+    graphlume serve --http 127.0.0.1:7788 --stateless
 
 On a project with no index yet, a server launched by a client (stdin is a pipe)
 starts anyway: it lists its tools and answers every call with the commands

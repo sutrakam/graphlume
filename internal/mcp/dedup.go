@@ -179,9 +179,14 @@ func (l *sessionLedger) stats() (served, withheld, evicted, saved int64) {
 // line — which already carries the path — so the agent can find what it is
 // pointed at without a second lookup. It deliberately does NOT repeat the path:
 // the line above it is the path, and paths run to 240 bytes.
+//
+// It also names the way back. An agent whose conversation was compacted no
+// longer holds the copy it is pointed at, and must be able to get the lines
+// without reading the whole file: the same call with fresh: true serves them.
 func elidedPointer(k rangeKey) string {
 	return fmt.Sprintf("source withheld: lines %d-%d of this file were already "+
-		"served in this session and are unchanged — reuse that copy", k.start, k.end)
+		"served in this session and are unchanged — reuse that copy, or call again "+
+		"with fresh: true if you no longer hold it", k.start, k.end)
 }
 
 // dedupNote explains the mechanism once per response.
@@ -193,7 +198,19 @@ func dedupNote(n int) string {
 	return fmt.Sprintf("%d source excerpt(s) below are withheld because THIS session already "+
 		"returned those exact lines and they have not changed; each is marked with the lines "+
 		"it covers. Reuse the copy from earlier in this conversation rather than reading the "+
-		"file. Content is only ever withheld after proving it is byte-identical.", n)
+		"file. Content is only ever withheld after proving it is byte-identical. If you no longer "+
+		"hold that copy (after the conversation was compacted, say), call again with fresh: true.", n)
+}
+
+// freshArg is the escape hatch from dedup, embedded in the arguments of every
+// tool whose answer can withhold an excerpt: context, explore and definition,
+// the tools that serve line-anchored source. Only those tools withhold
+// (Server.replyDeduped), so the pointer's advice to call again with
+// fresh: true always names an argument the tool takes. outline and skeleton
+// serve a whole file with no line anchor, and search serves no source, so
+// nothing of theirs is ever withheld and they take no fresh.
+type freshArg struct {
+	Fresh bool `json:"fresh,omitempty" jsonschema:"Serve all source in full, even lines already sent this session (e.g. after compaction)."`
 }
 
 // excerptLines counts the lines an excerpt covers, ignoring a trailing newline.
@@ -225,7 +242,14 @@ func pointerCost(p string) int { return len("  [") + len(p) + len("]") }
 //
 // A nil ledger — an unknown or absent session — serves everything. That is the
 // safe direction, and it is what makes a fresh session behave like one.
-func (l *sessionLedger) apply(project string, r *Response) {
+func (l *sessionLedger) apply(project string, r *Response) { l.deliver(project, r, true) }
+
+// servedFresh records what a fresh: true answer served, withholding nothing.
+// The agent holds those lines again, so a later call may point back at them.
+func (l *sessionLedger) servedFresh(project string, r *Response) { l.deliver(project, r, false) }
+
+// deliver is apply, and with mayWithhold false it is servedFresh.
+func (l *sessionLedger) deliver(project string, r *Response, mayWithhold bool) {
 	if l == nil || r == nil {
 		return
 	}
@@ -259,8 +283,9 @@ func (l *sessionLedger) apply(project string, r *Response) {
 
 		prev, ok := l.seen[key]
 		switch {
-		case !ok || prev.fingerprint != fp:
-			// Never served, or served and since changed. Rule 2: serve it.
+		case !mayWithhold || !ok || prev.fingerprint != fp:
+			// Asked for fresh, never served, or served and since changed.
+			// Rule 2: serve it.
 			record = append(record, candidate{idx: i, key: key, fp: fp})
 		case lines < minDedupLines:
 			// Rule 3: proven duplicate, but too small to be worth a pointer.

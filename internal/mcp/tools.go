@@ -70,6 +70,8 @@ type symbolRefArgs struct {
 	lineArg
 
 	minConfidenceArg
+
+	freshArg
 }
 
 // relationArgs is symbolRefArgs for a tool that lists the relationships of the
@@ -1101,7 +1103,7 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 		resp.markTruncated(fmt.Sprintf("%d more definition(s) named %q are not shown; pass path to narrow, "+
 			"or symbol to list every one", rest, name))
 	}
-	return s.reply(ctx, req, resp)
+	return s.replyDeduped(ctx, req, resp, args.freshArg)
 }
 
 // symbolExcerpt reads a symbol's own lines out of the index.

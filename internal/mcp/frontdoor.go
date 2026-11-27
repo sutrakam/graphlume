@@ -32,6 +32,7 @@ type frontdoorArgs struct {
 	Via            string   `json:"via,omitempty" jsonschema:"Intermediate symbol for path searches."`
 	Exclude        []string `json:"exclude,omitempty" jsonschema:"Symbol names to exclude from path searches."`
 	MaxDepth       int      `json:"max_depth,omitempty" jsonschema:"Maximum hops for 'paths' (default 6) or 'tests' (1 to 8, default 4)."`
+	Fresh          bool     `json:"fresh,omitempty" jsonschema:"explore, context, symbol: serve all source in full, even lines already sent."`
 }
 
 func (s *Server) registerFrontdoor(allowed map[string]bool) {
@@ -65,6 +66,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Line:             args.Line,
 			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
 			Limit:            args.Limit,
+			freshArg:         freshArg{Fresh: args.Fresh},
 		})
 
 	case "context", "task", "task_context":
@@ -83,6 +85,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			MaxTokens:         args.MaxTokens,
 			minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
 			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
+			freshArg:          freshArg{Fresh: args.Fresh},
 		})
 
 	case "search":
@@ -106,6 +109,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 				Path:             args.Path,
 				lineArg:          lineArg{Line: args.Line},
 				minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
+				freshArg:         freshArg{Fresh: args.Fresh},
 			})
 		}
 		return s.findSymbol(ctx, req, symbolArgs{

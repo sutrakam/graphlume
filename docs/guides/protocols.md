@@ -94,6 +94,11 @@ keep one. On 2026-07-28 every request must carry `Mcp-Method`, and `tools/call`
 must carry `Mcp-Name`, matching its body; a request whose headers are missing or
 disagree is refused with `400` and JSON-RPC error `-32020`.
 
+Without sessions, state that belongs to one conversation has nowhere to live:
+
+- Source already sent is never withheld, since there is no conversation to
+  remember it ([tools reference](../reference/mcp-tools.md#source-already-sent-in-this-session)).
+
 The server also sends:
 
 - **Instructions**, once per session: where to start, what the confidence tiers
@@ -232,10 +237,10 @@ on this build:
 
 | Profile | Tools | Schema per request |
 |---|---|---|
-| `compact` | 1 (`graphlume`, a front door to all the others) | about 810 tokens |
-| `minimal` (default for `serve`) | 8 | about 2,420 tokens |
-| `standard` | 19 | about 6,160 tokens |
-| `full` | 48 | about 14,260 tokens |
+| `compact` | 1 (`graphlume`, a front door to all the others) | about 840 tokens |
+| `minimal` (default for `serve`) | 8 | about 2,560 tokens |
+| `standard` | 19 | about 6,310 tokens |
+| `full` | 48 | about 14,410 tokens |
 
 Tokens are estimated as bytes divided by four. Set the profile in `.graphlume.yml`:
 
@@ -247,7 +252,7 @@ The REST endpoint follows the same profile, because an OpenAPI document handed
 to a model is a list of functions with the same cost.
 
 A client that also forwards each tool's output schema to its model pays a
-little more: about 15,000 tokens on `full`. Every tool advertises one compact
+little more: about 17,000 tokens on `full`. Every tool advertises one compact
 output schema rather than a full copy per tool.
 `graphlume tool list --json` reports both as `schema_bytes` and `wire_bytes`.
 

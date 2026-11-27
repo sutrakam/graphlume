@@ -44,6 +44,8 @@ type taskContextArgs struct {
 	// the thing that makes a pack enormous is not a weak edge, it is one wide
 	// node whose neighbourhood is the whole repository.
 	hubDegreeLimitArg
+
+	freshArg
 }
 
 // registerTaskContext adds context when the context engine is wired.
@@ -240,7 +242,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		}
 		resp.Notes = append(resp.Notes, note)
 	}
-	return s.reply(ctx, call, resp)
+	return s.replyDeduped(ctx, call, resp, args.freshArg)
 }
 
 // budgetForTokens is the pack budget for a caller's token figure. The token

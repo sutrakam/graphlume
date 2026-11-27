@@ -690,14 +690,11 @@ func (s *Server) missingSymbol(ctx context.Context, req *sdk.CallToolRequest, ru
 			"and excluded files are not. Absence here is not proof the symbol does not exist.")
 }
 
-// reply packages a Response as an MCP result, bounded, framed and deduped.
+// reply packages a Response as an MCP result, bounded and framed.
 //
 // Every tool returns through here. Centralising it means bounding and untrusted
 // framing cannot be forgotten by a tool author, which is the only way a rule
-// like this survives contact with a growing tool set. Session dedup joins them
-// for the same reason, and it runs AFTER Bound on purpose: the ledger must
-// record what the agent actually received, never what a tool proposed before
-// the bounds trimmed it. See dedup.go.
+// like this survives contact with a growing tool set.
 //
 // It is also the ONE place Provenance is attached. Every tool already sets
 // IndexRevision/IndexStatus on its own Response literal, and every one of
@@ -705,6 +702,21 @@ func (s *Server) missingSymbol(ctx context.Context, req *sdk.CallToolRequest, ru
 // the single site where forgetting is impossible, rather than one more thing
 // each tool author must remember to do.
 func (s *Server) reply(ctx context.Context, req *sdk.CallToolRequest, r *Response) (*sdk.CallToolResult, *Response, error) {
+	return s.respond(ctx, req, r, false, freshArg{})
+}
+
+// replyDeduped is reply for a tool that takes fresh (freshArg): an excerpt
+// this session was already sent, and that is provably unchanged, is replaced
+// by a pointer to the earlier copy unless the caller asked for fresh. Dedup
+// runs AFTER Bound on purpose: the ledger must record what the agent actually
+// received, never what a tool proposed before the bounds trimmed it. See
+// dedup.go.
+func (s *Server) replyDeduped(ctx context.Context, req *sdk.CallToolRequest, r *Response, fresh freshArg) (*sdk.CallToolResult, *Response, error) {
+	return s.respond(ctx, req, r, true, fresh)
+}
+
+// respond is reply and replyDeduped.
+func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Response, dedup bool, fresh freshArg) (*sdk.CallToolResult, *Response, error) {
 	if r.IndexRevision > 0 {
 		if note := s.stagingNote(ctx, r.IndexRevision); note != "" {
 			r.Notes = append(r.Notes, note)
@@ -748,18 +760,40 @@ func (s *Server) reply(ctx context.Context, req *sdk.CallToolRequest, r *Respons
 		}
 	}
 
-	// A front-end session (REST, CLI) is a series of unrelated questions, not
-	// a conversation, so nothing it was sent earlier may be elided now.
-	if ss := sessionOf(req); ss != nil {
-		if _, stateless := s.frontEnds.Load(ss); !stateless {
-			s.ledgers.forSession(ss).apply(s.deps.Config.ProjectName, r)
-		}
+	if dedup {
+		s.dedup(req, r, fresh)
 	}
 	// Last, so it counts the files named by the answer as sent.
 	s.noteCitations(ctx, req, r)
 	return &sdk.CallToolResult{
 		Content: []sdk.Content{&sdk.TextContent{Text: r.RenderText()}},
 	}, r, nil
+}
+
+// dedup withholds what this session already holds, or records what a fresh
+// answer served.
+//
+// Only a conversation has a ledger. A front-end session (REST, CLI) is a
+// series of unrelated questions, so nothing it was sent earlier may be elided
+// now. Nor does a stateless HTTP server have a conversation to remember: each
+// request is a session of its own, and calls are grouped by client at best,
+// which may be several conversations at once. Withholding source from one of
+// them because another was sent it is the failure dedup.go exists to avoid, so
+// there dedup is off.
+func (s *Server) dedup(req *sdk.CallToolRequest, r *Response, fresh freshArg) {
+	ss := sessionOf(req)
+	if ss == nil || s.deps.SessionMode == SessionModeStateless {
+		return
+	}
+	if _, frontEnd := s.frontEnds.Load(ss); frontEnd {
+		return
+	}
+	l := s.ledgers.forSession(ss)
+	if fresh.Fresh {
+		l.servedFresh(s.deps.Config.ProjectName, r)
+		return
+	}
+	l.apply(s.deps.Config.ProjectName, r)
 }
 
 // provenanceFor builds the Provenance envelope for a response reporting

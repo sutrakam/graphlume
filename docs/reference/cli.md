@@ -3589,7 +3589,7 @@ log; that is why the stdio case differs.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~810 tokens), `minimal` (8 tools, ~2.4k tokens, the default), `standard` (19 tools, ~6.1k tokens), `full` (48 tools, ~14.3k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~840 tokens), `minimal` (8 tools, ~2.6k tokens, the default), `standard` (19 tools, ~6.3k tokens), `full` (48 tools, ~14.4k tokens) |
 | `--list-tools` | print the exposed tools and exit |
 | `--http host:port` | serve MCP over Streamable HTTP at `/mcp` instead of stdio, for clients that only accept a remote server |
 | `--allow-remote` | with `--http`, allow a non-loopback listen address |

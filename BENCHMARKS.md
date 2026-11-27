@@ -115,10 +115,10 @@ Every MCP tool's schema is sent to the model on every request, so the profile yo
 
 | Profile | Tools | Schema per request |
 |---|---:|---:|
-| `compact` | 1 (a front door to all of them) | **~810 tokens** |
-| `minimal` (default for `serve`) | 8 | ~2,420 tokens |
-| `standard` | 19 | ~6,160 tokens |
-| `full` | 48 | ~14,260 tokens |
+| `compact` | 1 (a front door to all of them) | **~840 tokens** |
+| `minimal` (default for `serve`) | 8 | ~2,560 tokens |
+| `standard` | 19 | ~6,310 tokens |
+| `full` | 48 | ~14,410 tokens |
 
 Answers are bounded and paged: a list carries at most a page of rows and says how many it left out, so a function with thousands of callers does not flood the context.
 

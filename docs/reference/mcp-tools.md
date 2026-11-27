@@ -39,11 +39,11 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 
 | Tool | Profile | Parameters | What it does |
 |---|---|---|---|
-| `context` | minimal (default) | `task` (required), `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset` | CALL THIS FIRST when you are about to change code, before exploring the repository by hand. |
+| `context` | minimal (default) | `task` (required), `fresh`, `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset` | CALL THIS FIRST when you are about to change code, before exploring the repository by hand. |
 | `overview` | minimal (default) | none | Call this FIRST, before any other GraphLume tool. |
 | `search` | minimal (default) | `query` (required), `limit`, `mode` | Full-text search across indexed source, and by meaning when semantic search is enabled. |
 | `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence` | Locate a symbol's definition by name. |
-| `definition` | minimal (default) | `name` (required), `line`, `min_confidence`, `path` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
+| `definition` | minimal (default) | `name` (required), `fresh`, `line`, `min_confidence`, `path` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
 | `references` | minimal (default) | `name` (required), `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
 | `callers` | minimal (default) | `name` (required), `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
 | `tests` | standard | `symbol` (required), `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
@@ -57,7 +57,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `diff` | standard | `diff` (required) | Compress unified git diffs into structured, token-efficient representations. |
 | `plan` | standard | `symbol` (required), `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Generate an ordered change plan for a symbol: the direct callers the index bound, a risk level, the test files found to cover it, and the steps in order. |
 | `blindspots` | standard | `kind`, `limit`, `offset` | Audit the repository for code intelligence blindspots and hidden risks. |
-| `explore` | minimal (default) | `name` (required), `limit`, `line`, `min_confidence`, `path` | Deep-dive on a symbol in one call: returns its definition with verbatim line-numbered source excerpt, upstream callers, downstream callees, blast-radius impact summary, and linked HTTP routes. |
+| `explore` | minimal (default) | `name` (required), `fresh`, `limit`, `line`, `min_confidence`, `path` | Deep-dive on a symbol in one call: returns its definition with verbatim line-numbered source excerpt, upstream callers, downstream callees, blast-radius impact summary, and linked HTTP routes. |
 | `changes` | full | `base` (required), `head`, `kind`, `limit`, `min_confidence`, `offset` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
 | `patch` | full | `content`, `diff`, `path` | Dry-run a change before writing it: pass a unified diff (one or more files), or one file's path and full new content. |
 | `owners` | full | `symbol` (required), `limit`, `line`, `months`, `path` | Find who has recent context on the code a change would touch: the people who have lately changed the symbols a change to this one can reach, ranked by how much of that code they have worked on. |
@@ -98,6 +98,7 @@ CALL THIS FIRST when you are about to change code, before exploring the reposito
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `task` | string | yes | Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally. |
+| `fresh` | boolean | no | Serve all source in full, even lines already sent this session (e.g. after compaction). |
 | `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `max_files` | integer | no | Cap on returned items (default 20). Raise only if the default answer is genuinely too narrow. |
@@ -162,6 +163,7 @@ Get a symbol's definition with a bounded source excerpt and its immediate relati
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | Symbol name, e.g. 'updateStatus' or 'TransactionService'. |
+| `fresh` | boolean | no | Serve all source in full, even lines already sent this session (e.g. after compaction). |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
@@ -332,6 +334,7 @@ Deep-dive on a symbol in one call: returns its definition with verbatim line-num
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | Symbol name to explore. |
+| `fresh` | boolean | no | Serve all source in full, even lines already sent this session (e.g. after compaction). |
 | `limit` | integer | no | Maximum callers/callees to return (default 10). |
 | `line` | integer | no | 1-based line number for precise symbol selection. |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
@@ -1033,6 +1036,20 @@ Coverage is judged for the language of the symbol asked about, not for the whole
 `coverage` lists the same figures for each language in the index.
 
 An unknown risk is still a risk cut short: when the walk stopped at a depth limit or another bound, the first line says so after "Risk unknown", as it does after every other level.
+
+### Source already sent in this session
+
+`context`, `explore` and `definition` do not send the same lines twice in one
+session. When an excerpt of eight lines or more is byte-identical to one this
+session already received, it is replaced by `source withheld: lines A-B of this
+file were already served in this session ...`, and a note says how many were
+withheld. Nothing is withheld unless it saves more than the note costs. If the
+agent no longer holds the earlier copy, for example after its conversation was
+compacted, the same call with `fresh: true` serves everything in full.
+
+A stateless HTTP server (`serve --http --stateless`) has no session to
+remember, so it never withholds anything; neither do the REST API and
+`graphlume tool call`.
 
 ### A function passed as a value
 
