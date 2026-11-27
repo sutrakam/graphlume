@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/instrfile"
 )
 
 // claudeDesktopPath resolves the cross-platform path to Claude Desktop's config file.
@@ -67,7 +69,7 @@ var guidanceUpdate = []string{
 	".windsurfrules",
 	".clinerules",
 	".roorules",
-	filepath.Join(".github", "copilot-instructions.md"),
+	".github/copilot-instructions.md",
 }
 
 // cliGuidanceOpen marks the block for agents that cannot use MCP.
@@ -101,72 +103,144 @@ func injectAgentGuidance(cmd *cobra.Command, root string, dryRun, noAgentsMD boo
 	return injectAgentGuidanceTo(cmd.OutOrStdout(), root, dryRun, noAgentsMD)
 }
 
+// guidanceBlock and cliBlock are the two blocks GraphLume writes.
+var (
+	guidanceBlock = instrfile.Block{Open: agentGuidanceOpen, Close: agentGuidanceClose, Body: agentGuidance}
+	cliBlock      = instrfile.Block{Open: cliGuidanceOpen, Close: cliGuidanceClose, Body: cliGuidance}
+)
+
+// guidanceTarget is one instruction file the guidance can go into.
+type guidanceTarget struct {
+	rel    string
+	block  instrfile.Block
+	create bool
+}
+
 // injectAgentGuidanceTo is injectAgentGuidance writing its per-file lines to
 // out, so `init` can say it in one line instead.
 func injectAgentGuidanceTo(out io.Writer, root string, dryRun, noAgentsMD bool) error {
+	t, err := instrfile.OpenTree(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = t.Close() }()
 	if !noAgentsMD {
-		if err := ensureBlock(out, root, guidanceCreate, agentGuidance, agentGuidanceOpen, agentGuidanceClose, true, dryRun); err != nil {
+		if err := ensureTarget(out, t, guidanceTarget{rel: guidanceCreate, block: guidanceBlock, create: true}, dryRun); err != nil {
 			return err
 		}
 	}
 	for _, name := range guidanceUpdate {
-		if err := ensureBlock(out, root, name, agentGuidance, agentGuidanceOpen, agentGuidanceClose, false, dryRun); err != nil {
+		if err := ensureTarget(out, t, guidanceTarget{rel: name, block: guidanceBlock}, dryRun); err != nil {
 			return err
 		}
 	}
-	// Aider has no MCP client. It reads CONVENTIONS.md when started with
-	// --read, so it gets the command-line block.
 	_, aiderErr := exec.LookPath("aider")
-	return ensureBlock(out, root, "CONVENTIONS.md", cliGuidance, cliGuidanceOpen, cliGuidanceClose, aiderErr == nil, dryRun)
+	return ensureTarget(out, t, guidanceTarget{rel: "CONVENTIONS.md", block: cliBlock, create: aiderErr == nil}, dryRun)
 }
 
-// ensureBlock appends block to root/name unless it already contains marker.
-// A block GraphLume wrote earlier (between marker and closer) that differs
-// from block is replaced in place, so a changed instruction reaches projects
-// set up by an older version; text around it is never touched. A missing file
-// is created only when create is true.
+// ensureBlock is ensureTarget for one file under root.
 func ensureBlock(out io.Writer, root, name, block, marker, closer string, create, dryRun bool) error {
-	path := filepath.Join(root, name)
-	content, err := os.ReadFile(path) //nolint:gosec // a fixed name under the project root
-	switch {
-	case err == nil:
-		if strings.Contains(string(content), marker) {
-			return refreshBlock(out, path, name, string(content), block, marker, closer, dryRun)
-		}
-		if dryRun {
-			_, _ = fmt.Fprintf(out, "would append guidance to %s\n", name)
-			return nil
-		}
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // a fixed name under the project root
-		if err != nil {
-			return fmt.Errorf("append guidance to %s: %w", name, err)
-		}
-		defer func() { _ = f.Close() }()
-		if _, err := f.WriteString("\n\n" + block); err != nil {
-			return fmt.Errorf("write guidance to %s: %w", name, err)
-		}
-		_, _ = fmt.Fprintf(out, "appended guidance to %s\n", name)
-		return nil
-	case errors.Is(err, os.ErrNotExist):
-		if !create {
-			return nil
-		}
-		if dryRun {
-			_, _ = fmt.Fprintf(out, "would create %s with guidance\n", name)
-			return nil
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-			return fmt.Errorf("create directory for %s: %w", name, err)
-		}
-		if err := os.WriteFile(path, []byte(block), 0o600); err != nil {
-			return fmt.Errorf("create %s: %w", name, err)
-		}
-		_, _ = fmt.Fprintf(out, "created %s with guidance\n", name)
-		return nil
-	default:
-		return fmt.Errorf("inspect %s: %w", name, err)
+	t, err := instrfile.OpenTree(root)
+	if err != nil {
+		return err
 	}
+	defer func() { _ = t.Close() }()
+	return ensureTarget(out, t, guidanceTarget{
+		rel: filepath.ToSlash(name), block: instrfile.Block{Open: marker, Close: closer, Body: block}, create: create,
+	}, dryRun)
 }
+
+// ensureTarget brings one file's block up to date. A file GraphLume refuses to
+// touch is reported as skipped and is not an error.
+func ensureTarget(out io.Writer, t *instrfile.Tree, tg guidanceTarget, dryRun bool) error {
+	f, err := t.Read(tg.rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		if !tg.create {
+			return nil
+		}
+		if dryRun {
+			_, _ = fmt.Fprintf(out, "would create %s with guidance\n", tg.rel)
+			return nil
+		}
+		if err := t.Create(tg.rel, createdGuidance(tg.block)); err != nil {
+			return skipOrFail(out, tg.rel, err)
+		}
+		_, _ = fmt.Fprintf(out, "created %s with guidance\n", tg.rel)
+		return nil
+	}
+	if err != nil {
+		return skipOrFail(out, tg.rel, err)
+	}
+	next, edit := planGuidance(f.Data, tg.block)
+	switch edit {
+	case editNone:
+		_, _ = fmt.Fprintf(out, "guidance already present in %s\n", tg.rel)
+		return nil
+	case editUnterminated:
+		_, _ = fmt.Fprintf(out, "guidance in %s has no end marker, so it was left as it is\n", tg.rel)
+		return nil
+	}
+	done, would := "appended guidance to ", "would append guidance to "
+	if edit == editUpdate {
+		done, would = "updated guidance in ", "would update guidance in "
+	}
+	if dryRun {
+		if err := t.Writable(f); err != nil {
+			return skipOrFail(out, tg.rel, err)
+		}
+		_, _ = fmt.Fprintln(out, would+tg.rel)
+		return nil
+	}
+	if err := t.Write(f, next); err != nil {
+		return skipOrFail(out, tg.rel, err)
+	}
+	_, _ = fmt.Fprintln(out, done+tg.rel)
+	return nil
+}
+
+// skipOrFail reports a refusal as a skip, which is not an error, and returns
+// any other error unchanged for the caller to count.
+func skipOrFail(out io.Writer, rel string, err error) error {
+	if r, ok := instrfile.IsRefusal(err); ok {
+		_, _ = fmt.Fprintf(out, "skipped %s (%s): %s\n", rel, r.Reason, r.Advice())
+		return nil
+	}
+	return err
+}
+
+// guidanceEdit is what ensureTarget does to an existing file.
+type guidanceEdit int
+
+const (
+	editNone guidanceEdit = iota
+	editAppend
+	editUpdate
+	editUnterminated
+)
+
+// planGuidance returns content with b brought up to date, and what that took.
+func planGuidance(content []byte, b instrfile.Block) ([]byte, guidanceEdit) {
+	s := string(content)
+	start := strings.Index(s, b.Open)
+	if start < 0 {
+		return []byte(s + "\n\n" + b.Body), editAppend
+	}
+	end := strings.Index(s[start:], b.Close)
+	if end < 0 {
+		return content, editUnterminated
+	}
+	end += start + len(b.Close)
+	if strings.HasPrefix(s[end:], "\n") {
+		end++
+	}
+	if strings.TrimSpace(s[start:end]) == strings.TrimSpace(b.Body) {
+		return content, editNone
+	}
+	return []byte(s[:start] + b.Body + s[end:]), editUpdate
+}
+
+// createdGuidance is the content of a file created to hold b.
+func createdGuidance(b instrfile.Block) []byte { return []byte(b.Body) }
 
 // installResult is what happened to one client.
 type installResult struct {
@@ -511,35 +585,4 @@ func guidanceSummary(lines string) string {
 		return "Agent guidance already in " + strings.Join(present, ", ")
 	}
 	return "Agent guidance: " + strings.Join(parts, "; ")
-}
-
-// refreshBlock replaces the GraphLume block in content with block when they
-// differ. Only the first block, from marker to closer inclusive, is replaced;
-// a block with no closer is left alone rather than guessed at.
-func refreshBlock(out io.Writer, path, name, content, block, marker, closer string, dryRun bool) error {
-	start := strings.Index(content, marker)
-	end := strings.Index(content[start:], closer)
-	if end < 0 {
-		_, _ = fmt.Fprintf(out, "guidance in %s has no end marker, so it was left as it is\n", name)
-		return nil
-	}
-	end += start + len(closer)
-	if strings.HasPrefix(content[end:], "\n") {
-		end++
-	}
-	current := content[start:end]
-	if strings.TrimSpace(current) == strings.TrimSpace(block) {
-		_, _ = fmt.Fprintf(out, "guidance already present in %s\n", name)
-		return nil
-	}
-	if dryRun {
-		_, _ = fmt.Fprintf(out, "would update guidance in %s\n", name)
-		return nil
-	}
-	updated := content[:start] + block + content[end:]
-	if err := os.WriteFile(path, []byte(updated), 0o600); err != nil { //nolint:gosec // a fixed name under the project root
-		return fmt.Errorf("update guidance in %s: %w", name, err)
-	}
-	_, _ = fmt.Fprintf(out, "updated guidance in %s\n", name)
-	return nil
 }
