@@ -46,3 +46,25 @@ func TestSearchGraphTool(t *testing.T) {
 		t.Errorf("expected rejection, got: %s", errText)
 	}
 }
+
+// A graph row is the index's record of repository content: a symbol's doc and
+// signature columns hold text the repository wrote. The table therefore
+// renders under SOURCE EVIDENCE, below GraphLume's own one-line statement,
+// never as unlabelled text.
+func TestGraphRowsAreSourceEvidence(t *testing.T) {
+	fs := newFullServer(t, seedChain, withProfile(config.MCPFull))
+	text, _ := answer(t, fs.sess, "graph", map[string]any{"query": "SELECT name FROM symbols ORDER BY name"})
+	meta, evidence, ok := strings.Cut(text, "=== SOURCE EVIDENCE ===")
+	if !ok {
+		t.Fatalf("graph rows are not framed as SOURCE EVIDENCE:\n%s", text)
+	}
+	if !strings.HasPrefix(meta, "=== SYSTEM METADATA ===\n") {
+		t.Errorf("graph answer does not open with SYSTEM METADATA:\n%s", text)
+	}
+	if strings.Contains(meta, "| name |") {
+		t.Errorf("graph rows rendered above SOURCE EVIDENCE:\n%s", meta)
+	}
+	if !strings.Contains(evidence, "| name |") || !strings.Contains(evidence, "Query returned") {
+		t.Errorf("graph table missing from SOURCE EVIDENCE:\n%s", evidence)
+	}
+}

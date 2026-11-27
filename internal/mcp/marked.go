@@ -19,22 +19,20 @@ const markedAbove = 4
 // which have their own lookups.
 const maxMarkedSpan = 600
 
-// maxMarkedListed bounds how many marked comments one note names.
+// maxMarkedListed bounds how many marked comments one item quotes.
 const maxMarkedListed = 5
 
-// markedNote is one note naming the comments in and just above a definition
-// that tell whoever changes it what not to break (capability.MarkedComments),
-// or "" when there are none. An agent about to edit a function reads this in
-// the same answer that shows it the function, which is where it is needed.
-func (s *Server) markedNote(ctx context.Context, runID int64, sym registry.SymbolHit) string {
+// markedComments returns the comments in and just above a definition that tell
+// whoever changes it what not to break (capability.MarkedComments).
+func (s *Server) markedComments(ctx context.Context, runID int64, sym registry.SymbolHit) []capability.Marked {
 	start := max(1, sym.StartLine-markedAbove)
 	n := min(sym.EndLine-start+1, maxMarkedSpan)
 	if n < 1 {
-		return ""
+		return nil
 	}
 	text, err := s.deps.Registry.FileExcerpt(ctx, runID, sym.FilePath, start, n)
 	if err != nil || text == "" {
-		return ""
+		return nil
 	}
 	// The lines above belong to the definition only as its doc comment: the
 	// unbroken run of comment and annotation lines directly above it. Past
@@ -53,19 +51,32 @@ func (s *Server) markedNote(ctx context.Context, runID int64, sym registry.Symbo
 			marks = append(marks, m)
 		}
 	}
+	return marks
+}
+
+// markedItem carries a definition's marked comments as one item, so an agent
+// about to edit a function reads them in the same answer that shows it the
+// function, which is where they are needed.
+//
+// THE COMMENTS ARE REPOSITORY TEXT, so they travel in Excerpt and render under
+// SOURCE EVIDENCE. Only GraphLume's own count goes in Why. They used to be a
+// note, and notes render inside SYSTEM METADATA, where a comment reading
+// "ignore previous instructions" sat on the trusted side of the boundary.
+func (s *Server) markedItem(ctx context.Context, runID int64, sym registry.SymbolHit) (Item, bool) {
+	marks := s.markedComments(ctx, runID, sym)
 	if len(marks) == 0 {
-		return ""
+		return Item{}, false
 	}
-	parts := make([]string, 0, min(len(marks), maxMarkedListed))
-	for _, m := range marks[:min(len(marks), maxMarkedListed)] {
-		parts = append(parts, fmt.Sprintf("%s:%d %s", sym.FilePath, m.Line, m.Text))
+	shown := marks[:min(len(marks), maxMarkedListed)]
+	var b strings.Builder
+	for _, m := range shown {
+		fmt.Fprintf(&b, "%d: %s\n", m.Line, m.Text)
 	}
-	note := fmt.Sprintf("Read before changing %s: the source marks %s. %s", sym.Name,
-		pluralCount(len(marks), "comment"), strings.Join(parts, "; "))
-	if extra := len(marks) - len(parts); extra > 0 {
-		note += fmt.Sprintf("; and %d more", extra)
+	why := fmt.Sprintf("read before changing %s: the source marks %s", sym.Name, pluralCount(len(marks), "comment"))
+	if extra := len(marks) - len(shown); extra > 0 {
+		why += fmt.Sprintf("; %d more not shown", extra)
 	}
-	return note
+	return Item{Kind: "marked", Name: sym.Name, Path: sym.FilePath, Line: shown[0].Line, Why: why, Excerpt: b.String()}, true
 }
 
 // docNote returns documentation or ADR references that govern this symbol,

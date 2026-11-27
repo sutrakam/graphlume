@@ -1157,6 +1157,10 @@ func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args t
 		Line: plan.Target.Line,
 		Why:  targetWhy,
 	}}
+	// What the source itself says not to break, beside the target it guards.
+	if it, ok := s.markedItem(ctx, runID, sel.Target.SymbolHit); ok {
+		items = append(items, it)
+	}
 	for _, step := range plan.Steps {
 		items = append(items, Item{
 			Kind: "plan_step",
@@ -1183,10 +1187,6 @@ func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args t
 				"the set to rely on: "+strings.TrimSuffix(plan.TestsUndetermined, ".")+".")
 	}
 	if n := sel.note(q); n != "" {
-		resp.Notes = append(resp.Notes, n)
-	}
-	// What the source itself says not to break, in the plan for changing it.
-	if n := s.markedNote(ctx, runID, sel.Target.SymbolHit); n != "" {
 		resp.Notes = append(resp.Notes, n)
 	}
 	return s.reply(ctx, req, resp)
