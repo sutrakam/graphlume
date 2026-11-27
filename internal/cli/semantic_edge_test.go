@@ -755,8 +755,10 @@ func TestEdgeQueryShapesOverMCP(t *testing.T) {
 	check("on")
 }
 
-// TestEdgeMaxSymbolsBounds: semantic.max_symbols 1, a huge value, 0 (the
-// default) and a negative value.
+// TestEdgeMaxSymbolsBounds: semantic.max_symbols 1 and a huge value are
+// caps; 0 and a negative value are refused by `semantic enable` and, with
+// consent already recorded, turn semantic search off with a note while index
+// and lexical search carry on.
 func TestEdgeMaxSymbolsBounds(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -766,7 +768,7 @@ func TestEdgeMaxSymbolsBounds(t *testing.T) {
 	}{
 		{"one", "1", 1, false},
 		{"huge", "9223372036854775807", -1, false},
-		{"zero is the default", "0", -1, false},
+		{"zero is refused", "0", 0, true},
 		{"negative", "-1", 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -781,9 +783,19 @@ func TestEdgeMaxSymbolsBounds(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error()+out, "max_symbols") {
 					t.Fatalf("max_symbols %s accepted: %v\n%s", tc.value, err, out)
 				}
-				// A bad user config must not break lexical search.
-				if out, err := run(t, root, "tool", "call", "search", "query=refund"); err != nil {
-					t.Logf("lexical search with max_symbols %s also fails: %v\n%.300s", tc.value, err, out)
+				// Consent recorded earlier, and the bad cap written later: a
+				// bad semantic-only setting must not break index or lexical
+				// search; it turns semantic search off, saying so.
+				if err := config.RecordSemanticConsent(cfgPath, f.pin.ModelID, f.pin.SHA256); err != nil {
+					t.Fatal(err)
+				}
+				for _, args := range [][]string{{"index"}, {"tool", "call", "search", "query=refund"}} {
+					if out, err := run(t, root, args...); err != nil {
+						t.Fatalf("%v with max_symbols %s fails: %v\n%.300s", args, tc.value, err, out)
+					}
+				}
+				if st := semStatusJSON(t, root); st.Active || !strings.Contains(st.Note, "max_symbols is "+tc.value) {
+					t.Errorf("status with max_symbols %s: %+v", tc.value, st)
 				}
 				return
 			}

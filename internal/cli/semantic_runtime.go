@@ -92,6 +92,10 @@ func (s *semanticRuntime) load() {
 	if !s.consent.Enabled {
 		return // never opted in: off, and nothing to say
 	}
+	if p := s.consent.CapProblem(); p != "" {
+		s.diag = "semantic search is off: " + p + "; results are lexical only"
+		return
+	}
 	id := strings.TrimSpace(s.consent.Model)
 	if id == "" {
 		id = semantic.DefaultModelID

@@ -927,10 +927,7 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if uc.PromptGrounding.IncludeDiff != nil {
 		cfg.PromptGrounding.IncludeDiff = *uc.PromptGrounding.IncludeDiff
 	}
-	cfg.Semantic = uc.Semantic
-	if cfg.Semantic.MaxSymbols == 0 {
-		cfg.Semantic.MaxSymbols = DefaultSemanticMaxSymbols
-	}
+	cfg.Semantic = uc.Semantic.withDefaultCap()
 }
 
 // applyRepo merges untrusted repository settings.
@@ -1010,9 +1007,9 @@ func (c Config) Validate() error {
 	if err := c.validatePolicy(); err != nil {
 		return err
 	}
-	if c.Semantic.MaxSymbols < 0 {
-		return fmt.Errorf("semantic.max_symbols is %d; it must be positive (omit it for %d)", c.Semantic.MaxSymbols, DefaultSemanticMaxSymbols)
-	}
+	// semantic.max_symbols is not checked here: a bad value turns semantic
+	// search off with one diagnostic (SemanticConsent.CapProblem) and must
+	// not stop index or lexical search.
 	if c.RepoEstate != "" {
 		if msg := policy.EstatePathProblem(c.RepoEstate); msg != "" {
 			return fmt.Errorf("estate %q: %s", c.RepoEstate, msg)

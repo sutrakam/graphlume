@@ -33,6 +33,56 @@ type SemanticConsent struct {
 	Model           string `yaml:"model,omitempty"`
 	ConsentedSHA256 string `yaml:"consented_sha256,omitempty"`
 	MaxSymbols      int    `yaml:"max_symbols,omitempty"`
+
+	// maxSymbolsSet records that the user config names max_symbols at all,
+	// so an explicit 0 is told apart from an omitted key (the default).
+	maxSymbolsSet bool
+}
+
+// UnmarshalYAML decodes the semantic: block and notes whether max_symbols
+// is present, so withDefaultCap can give an omitted cap the default and
+// leave an explicit 0 to be refused.
+func (c *SemanticConsent) UnmarshalYAML(n *yaml.Node) error {
+	type plain SemanticConsent
+	var p plain
+	if err := n.Decode(&p); err != nil {
+		return err
+	}
+	*c = SemanticConsent(p)
+	if n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i].Value == "max_symbols" {
+				c.maxSymbolsSet = true
+			}
+		}
+	}
+	return nil
+}
+
+// withDefaultCap gives a consent whose user config omits max_symbols the
+// default cap. A value the user wrote is kept as written, so CapProblem can
+// name it.
+func (c SemanticConsent) withDefaultCap() SemanticConsent {
+	if !c.maxSymbolsSet && c.MaxSymbols == 0 {
+		c.MaxSymbols = DefaultSemanticMaxSymbols
+	}
+	return c
+}
+
+// CapProblem says what is wrong with semantic.max_symbols, or "" when it is
+// usable. The cap must be a positive number: 0 and negative numbers are
+// refused alike (to embed nothing, turn semantic search off with `graphlume
+// semantic disable`).
+//
+// It is not a config error. The setting matters to semantic search only, so
+// a bad value turns semantic search off with one diagnostic (it FAILS OPEN,
+// plan §2) and every other command, lexical search included, carries on.
+func (c SemanticConsent) CapProblem() string {
+	if c.MaxSymbols > 0 {
+		return ""
+	}
+	return fmt.Sprintf("semantic.max_symbols is %d in your user config; it must be a positive number "+
+		"(omit it for the default, %d; `graphlume semantic disable` turns semantic search off)", c.MaxSymbols, DefaultSemanticMaxSymbols)
 }
 
 // Covers reports whether this consent is for exactly the pinned asset
@@ -62,11 +112,7 @@ func ReadSemanticConsent(path string) (SemanticConsent, error) {
 	if err != nil {
 		return SemanticConsent{}, fmt.Errorf("user config %s: %w", path, err)
 	}
-	c := uc.Semantic
-	if c.MaxSymbols == 0 {
-		c.MaxSymbols = DefaultSemanticMaxSymbols
-	}
-	return c, nil
+	return uc.Semantic.withDefaultCap(), nil
 }
 
 // RecordSemanticConsent writes semantic.enabled: true with the model id and

@@ -42,9 +42,26 @@ func TestUserConfigSemanticConsentIsRead(t *testing.T) {
 		t.Errorf("Semantic = %+v", cfg.Semantic)
 	}
 
-	writeFile(t, filepath.Join(home, "config.yml"), "semantic:\n  max_symbols: -1\n")
-	if _, err := Load(t.TempDir()); err == nil || !strings.Contains(err.Error(), "max_symbols") {
-		t.Errorf("a negative semantic.max_symbols was accepted: %v", err)
+	// A cap that is not positive is a semantic-only problem: the config
+	// loads (index and lexical search must not fail on it), and CapProblem
+	// names the value written. 0 is refused like -1, not read as "omitted".
+	for _, v := range []string{"-1", "0"} {
+		writeFile(t, filepath.Join(home, "config.yml"), "semantic:\n  max_symbols: "+v+"\n")
+		cfg, err := Load(t.TempDir())
+		if err != nil {
+			t.Fatalf("max_symbols %s fails the whole config: %v", v, err)
+		}
+		if p := cfg.Semantic.CapProblem(); !strings.Contains(p, "max_symbols is "+v) || !strings.Contains(p, "positive") {
+			t.Errorf("max_symbols %s: CapProblem = %q", v, p)
+		}
+		c, err := ReadSemanticConsent(filepath.Join(home, "config.yml"))
+		if err != nil || c.CapProblem() == "" {
+			t.Errorf("ReadSemanticConsent with max_symbols %s = %+v, %v", v, c, err)
+		}
+	}
+	writeFile(t, filepath.Join(home, "config.yml"), "semantic:\n  enabled: false\n")
+	if cfg, err := Load(t.TempDir()); err != nil || cfg.Semantic.MaxSymbols != DefaultSemanticMaxSymbols || cfg.Semantic.CapProblem() != "" {
+		t.Errorf("an omitted max_symbols: %+v, %v", cfg.Semantic, err)
 	}
 }
 

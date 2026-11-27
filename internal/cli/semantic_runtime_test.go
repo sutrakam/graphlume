@@ -64,6 +64,28 @@ func tinyRuntime(t *testing.T, data []byte, pin semantic.Pin) (*semanticRuntime,
 	return rt, w
 }
 
+// TestSemanticOffWithABadCapSaysSoOnce: a semantic.max_symbols that is not
+// positive turns semantic search off with one diagnostic naming it; it is
+// not an error of the command.
+func TestSemanticOffWithABadCapSaysSoOnce(t *testing.T) {
+	data, pin := tinyAsset(t)
+	for _, v := range []int{0, -1} {
+		rt, w := tinyRuntime(t, data, pin)
+		rt.consent.MaxSymbols = v
+		for range 3 {
+			if m, _ := rt.Model(); m != nil {
+				t.Fatalf("max_symbols %d: a model was loaded", v)
+			}
+		}
+		if got := w.all(); len(got) != 1 || !strings.Contains(got[0], "max_symbols is "+strconv.Itoa(v)) {
+			t.Fatalf("max_symbols %d: diagnostics %q", v, got)
+		}
+		if rt.vectors() != nil || rt.stale(stdctx.Background(), nil, 1) {
+			t.Fatalf("max_symbols %d: the runtime would still embed", v)
+		}
+	}
+}
+
 func TestSemanticOffWithoutConsentIsSilent(t *testing.T) {
 	w := &warnings{}
 	rt := newSemanticRuntime(config.SemanticConsent{}, t.TempDir(), w.add)

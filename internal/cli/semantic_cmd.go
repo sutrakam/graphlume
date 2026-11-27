@@ -185,6 +185,11 @@ func (g *Global) enableSemantic(ctx context.Context, ask fetch.Ask, modelDir str
 	if err != nil {
 		return res, err
 	}
+	if p := before.CapProblem(); p != "" && !ask.Decline {
+		// Refused before anything is fetched: the vectors could not be
+		// written with this cap, and the runtime would stay off.
+		return res, errors.New(p)
+	}
 	res.WasEnabled = before.Covers(pin.ModelID, pin.SHA256)
 	if !res.WasEnabled && !ask.Decline && (ask.Explicit || ask.AssumeYes) {
 		// Said before the work, because the work is a download.
@@ -639,6 +644,9 @@ func (g *Global) semanticStatusFor(ctx context.Context, deep bool) semanticStatu
 			st.ModelFile = modelPath(pin)
 			st.ModelPresent, st.Note = modelInCache(pin, st.ModelFile, deep)
 			st.Active = st.ModelPresent
+			if p := c.CapProblem(); p != "" {
+				st.Active, st.Note = false, "semantic search is off: "+p
+			}
 		}
 	}
 
