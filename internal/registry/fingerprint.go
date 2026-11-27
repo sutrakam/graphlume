@@ -2,6 +2,8 @@ package registry
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -47,4 +49,20 @@ func (r *Registry) CatalogueFingerprint(ctx context.Context, runID int64) (Finge
 		return fp, fmt.Errorf("registry: catalogue fingerprint for run %d: %w", runID, err)
 	}
 	return fp, nil
+}
+
+// IndexPosition returns the committed run and its mutation sequence: the pair
+// that moves whenever what the index says moves, by a new run or by an
+// in-place edit of the committed one. One indexed row read, cheap enough to
+// take on every tool call. ErrNoCommittedRun when there is no committed run.
+func (r *Registry) IndexPosition(ctx context.Context) (runID, mutationSeq int64, err error) {
+	err = r.db.QueryRowContext(ctx,
+		`SELECT id, COALESCE(mutation_seq, 0) FROM index_runs WHERE committed = 1`).Scan(&runID, &mutationSeq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, ErrNoCommittedRun
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("registry: index position: %w", err)
+	}
+	return runID, mutationSeq, nil
 }
