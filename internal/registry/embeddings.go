@@ -60,12 +60,14 @@ func (r *Registry) BeginEmbeddings(ctx context.Context) (*EmbeddingTx, error) {
 	if err != nil {
 		return nil, fmt.Errorf("registry: begin embeddings: %w", err)
 	}
-	put, err := tx.PrepareContext(ctx, `
-		INSERT INTO symbol_embeddings(symbol_id, text_hash, scale, vec_int8, vec_bin)
-		VALUES(?,?,?,?,?)
-		ON CONFLICT(symbol_id) DO UPDATE SET
-		    text_hash = excluded.text_hash, scale = excluded.scale,
-		    vec_int8 = excluded.vec_int8, vec_bin = excluded.vec_bin`)
+	// A write first, so the transaction holds the write lock before it reads
+	// the meta, the sources and the hashes it then writes against (see
+	// ReplaceFile): it changes no row.
+	if _, err := tx.ExecContext(ctx, `UPDATE semantic_meta SET v = v WHERE k = 'generation'`); err != nil {
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("registry: begin embeddings: %w", err)
+	}
+	put, err := tx.PrepareContext(ctx, putEmbeddingSQL)
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, fmt.Errorf("registry: prepare embedding write: %w", err)

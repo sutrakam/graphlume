@@ -615,6 +615,7 @@ func refreshIndex(
 		RunningAs: Version,
 		Rehash:    rehash,
 		Root:      repoRoot,
+		Vectors:   sem.vectors(),
 	})
 	if err != nil {
 		return stats, 0, err
@@ -625,9 +626,12 @@ func refreshIndex(
 		}
 		current.GitRevision = rev
 	}
-	// The changed files' symbols were replaced, and their vectors went with
-	// them; embed the new ones in the same locked pass. A pass that changed
-	// nothing writes nothing, unless the vectors are not this run's yet.
+	// Each changed file's new symbols were embedded in the transaction that
+	// wrote them (RefreshOptions.Vectors). What is left for one pass over the
+	// run, in the same locked pass: the cap, symbols a whole-run step added,
+	// and a model change. A pass that changed nothing writes nothing, unless
+	// the vectors are not complete and current (an earlier pass could not
+	// embed), which this repairs.
 	if stats.Added+stats.Modified+stats.Deleted > 0 || sem.stale(ctx, reg, current.ID) {
 		sem.embed(ctx, reg, current.ID)
 	}

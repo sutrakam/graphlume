@@ -3,7 +3,6 @@ package cli
 import (
 	stdctx "context"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -127,32 +126,50 @@ func (s *semanticRuntime) searcher(reg *registry.Registry) devctx.SemanticSearch
 	return devctx.NewSemanticIndex(reg, m, pin.SHA256)
 }
 
-// stale reports whether semantic search is on and runID's vectors were not
-// last brought up to date for this run with this model.
-func (s *semanticRuntime) stale(ctx stdctx.Context, reg *registry.Registry, runID int64) bool {
+// options is EmbedRun's configuration for the loaded model, or false when
+// semantic search is off for this process.
+func (s *semanticRuntime) options() (pipeline.EmbedOptions, bool) {
 	m, pin := s.Model()
 	if m == nil {
+		return pipeline.EmbedOptions{}, false
+	}
+	return pipeline.EmbedOptions{Model: m, ModelSHA256: pin.SHA256, MaxSymbols: s.consent.MaxSymbols}, true
+}
+
+// vectors is the writer an incremental pass embeds replaced files with, in
+// the transaction that writes them, or nil when semantic search is off.
+func (s *semanticRuntime) vectors() registry.VectorWriter {
+	o, ok := s.options()
+	if !ok {
+		return nil
+	}
+	return pipeline.VectorWriter(o)
+}
+
+// stale reports whether semantic search is on and runID's vectors are not
+// complete and current for this model: not this run's, another model's, or
+// fewer (or more) than the run's eligible symbols within the cap. The last
+// is what a pass that could not embed leaves (the model unreadable for that
+// pass, a crash or a cancel), so the next pass repairs it even when no file
+// changed.
+func (s *semanticRuntime) stale(ctx stdctx.Context, reg *registry.Registry, runID int64) bool {
+	o, ok := s.options()
+	if !ok {
 		return false
 	}
-	meta, err := reg.SemanticMeta(ctx)
-	if err != nil {
-		return true
-	}
-	return meta["model_id"] != pin.ModelID || meta["model_sha256"] != pin.SHA256 ||
-		meta["run_id"] != strconv.FormatInt(runID, 10)
+	current, err := pipeline.VectorsCurrent(ctx, reg, runID, o)
+	return err != nil || !current
 }
 
 // embed brings runID's vectors up to date when semantic search is on. A
 // failure is reported once and never returned: the index it describes is
 // already correct, and lexical search does not need the vectors.
 func (s *semanticRuntime) embed(ctx stdctx.Context, reg *registry.Registry, runID int64) (pipeline.EmbedStats, bool) {
-	m, pin := s.Model()
-	if m == nil {
+	o, ok := s.options()
+	if !ok {
 		return pipeline.EmbedStats{}, false
 	}
-	st, err := pipeline.EmbedRun(ctx, reg, runID, pipeline.EmbedOptions{
-		Model: m, ModelSHA256: pin.SHA256, MaxSymbols: s.consent.MaxSymbols,
-	})
+	st, err := pipeline.EmbedRun(ctx, reg, runID, o)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.warn(fmt.Sprintf("semantic vectors were not updated (%v); results stay lexical until the next pass", err))

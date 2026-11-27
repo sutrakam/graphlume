@@ -92,6 +92,9 @@ type vecSnapshot struct {
 	metaCount int64 // semantic_meta "embedded"
 	vectors   int64 // vectors on the committed run's symbols
 	malformed int64 // rows whose blobs are not the model's shape
+	// partialFiles are files of the committed run with vectors for some of
+	// their eligible symbols but not all: half a file embedded.
+	partialFiles int64
 }
 
 func readSnapshot(ctx context.Context, db *store.DB, dim int) (vecSnapshot, error) {
@@ -123,6 +126,15 @@ func readSnapshot(ctx context.Context, db *store.DB, dim int) (vecSnapshot, erro
 	if err := tx.QueryRowContext(ctx, `
 		SELECT count(*) FROM symbol_embeddings e JOIN symbols s ON s.id = e.symbol_id
 		 WHERE s.index_run_id = ?`, s.committed).Scan(&s.vectors); err != nil {
+		return s, err
+	}
+	if err := tx.QueryRowContext(ctx, `
+		SELECT count(*) FROM (
+		  SELECT s.file_id, count(e.symbol_id) AS have, count(*) AS eligible
+		    FROM symbols s LEFT JOIN symbol_embeddings e ON e.symbol_id = s.id
+		   WHERE s.index_run_id = ? AND s.kind IN ('function', 'method', 'class', 'interface', 'type_alias', 'endpoint')
+		   GROUP BY s.file_id)
+		 WHERE have > 0 AND have < eligible`, s.committed).Scan(&s.partialFiles); err != nil {
 		return s, err
 	}
 	err = tx.QueryRowContext(ctx, `
@@ -174,10 +186,12 @@ func appendFunc(t *testing.T, path, name string) {
 // malformed vector row, and afterwards the index is intact and enable makes
 // the vectors current. Run with -race -count=20.
 //
-// A reader that sees the committed run's vectors disagree with the count
-// semantic_meta records for that same run has seen a half-embedded run (an
-// incremental update commits the replaced symbols before their vectors);
-// that is logged, and fatal with GRAPHLUME_EDGE_DEFECTS=1.
+// No reader may see a half-embedded run: the committed run's vectors must
+// always number what semantic_meta records for that run, and no file may
+// hold vectors for some of its eligible symbols and not others. An
+// incremental update writes a file's new symbols and their vectors in one
+// transaction, and records the change in semantic_meta in that same
+// transaction.
 func TestEdgeEnableRacesIndexWatchAndReaders(t *testing.T) {
 	f := newSemFixture(t, false)
 	root := edgeRepo(t, 12, 20)
@@ -294,6 +308,9 @@ func TestEdgeEnableRacesIndexWatchAndReaders(t *testing.T) {
 			if s.metaRun == s.committed && s.metaCount > 0 && s.vectors != s.metaCount {
 				halfSeen.Add(1)
 			}
+			if s.partialFiles != 0 {
+				fail("a reader saw %d files with vectors for only some of their eligible symbols", s.partialFiles)
+			}
 		}
 	}()
 
@@ -320,13 +337,9 @@ func TestEdgeEnableRacesIndexWatchAndReaders(t *testing.T) {
 	integrityOK(t, root)
 
 	if n := halfSeen.Load(); n > 0 {
-		msg := fmt.Sprintf("%d of %d reader snapshots saw the committed run with a different number of vectors than semantic_meta records for it (a half-embedded run)", n, reads.Load())
-		if edgeDefects() {
-			t.Error(msg)
-		} else {
-			t.Log(msg)
-		}
+		t.Errorf("%d of %d reader snapshots saw the committed run with a different number of vectors than semantic_meta records for it (a half-embedded run)", n, reads.Load())
 	}
+	t.Logf("%d reader snapshots", reads.Load())
 	mustRun(t, root, "semantic", "enable")
 	st := semStatusJSON(t, root)
 	if !st.Current || st.Embedded != st.Eligible || st.Eligible == 0 {
@@ -334,14 +347,13 @@ func TestEdgeEnableRacesIndexWatchAndReaders(t *testing.T) {
 	}
 }
 
-// TestEdgeSkippedIncrementalEmbedIsNeverRepaired: an incremental update whose
-// embedding did not happen (the model was unreadable for that pass; equally a
-// kill -9, a full disk or a cancel between the update's commit and the
-// embedding's) leaves the changed file's symbols without vectors. The
-// runtime says "results stay lexical until the next pass", but the next
-// `index` with nothing changed does not embed them, because the vectors'
-// run id still matches.
-func TestEdgeSkippedIncrementalEmbedIsNeverRepaired(t *testing.T) {
+// TestEdgeSkippedIncrementalEmbedIsRepairedByTheNextPass: an incremental
+// update whose embedding did not happen (the model was unreadable for that
+// pass; equally a writer without the model, a crash or a cancel) leaves the
+// changed file's symbols without vectors. The next `index`, with nothing
+// changed, embeds them: the vectors are not complete for the run, although
+// their run id still matches.
+func TestEdgeSkippedIncrementalEmbedIsRepairedByTheNextPass(t *testing.T) {
 	data, pin := tinyAsset(t)
 	good, _ := tinyRuntime(t, data, pin)
 	broken, w := tinyRuntime(t, nil, pin) // consent, no cached model
@@ -374,11 +386,10 @@ func TestEdgeSkippedIncrementalEmbedIsNeverRepaired(t *testing.T) {
 	n, meta := vectorCount(t, root)
 	t.Logf("after the repair pass: %d vectors of 3 eligible symbols, meta run %s, committed %s", n, meta["run_id"], meta["committed"])
 	if n != 3 {
-		msg := fmt.Sprintf("the next index left %d of 3 eligible symbols with vectors; the skipped embedding is never repaired by index or watch", n)
-		if edgeDefects() {
-			t.Fatal(msg)
-		}
-		t.Log(msg)
+		t.Fatalf("the next index left %d of 3 eligible symbols with vectors; the skipped embedding was not repaired", n)
+	}
+	if meta["embedded"] != "3" {
+		t.Fatalf("semantic_meta after the repair pass: %v", meta)
 	}
 }
 

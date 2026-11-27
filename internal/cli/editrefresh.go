@@ -210,6 +210,7 @@ func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
 	if _, err := pipeline.Refresh(ctx, r.reg, run.ID, r.walker, pipeline.RefreshOptions{
 		RunningAs: run.ProducerVersion,
 		Root:      r.g.Config().RepoRoot,
+		Vectors:   r.g.semanticRuntime().vectors(),
 	}); err != nil {
 		return devmcp.RefreshOutcome{LastCheck: began, Err: fmt.Errorf("re-index changed files: %w", err)}
 	}
@@ -303,7 +304,7 @@ func (r *editRefresher) refreshInBackground(
 // and figures up to date, as pipeline.Refresh does after a pass.
 func (r *editRefresher) step(ctx stdctx.Context, run *model.IndexRun, batch []pipeline.FileChange) error {
 	stats, err := pipeline.Incremental(ctx, r.reg, run.ID, r.walker, batch, pipeline.IncrementalOptions{
-		Resolve: true, Root: r.g.Config().RepoRoot,
+		Resolve: true, Root: r.g.Config().RepoRoot, Vectors: r.g.semanticRuntime().vectors(),
 	})
 	if err != nil {
 		return err

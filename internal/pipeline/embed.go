@@ -18,14 +18,10 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
-// EmbeddableKinds are the symbol kinds semantic search embeds: functions,
-// methods, types, classes, interfaces and route handlers. Fields, variables
-// and constants say too little on their own, and tests are found through
-// what they cover.
-var EmbeddableKinds = []model.EntityKind{
-	model.KindClass, model.KindInterface, model.KindTypeAlias,
-	model.KindFunction, model.KindMethod, model.KindEndpoint,
-}
+// EmbeddableKinds are the symbol kinds semantic search embeds; see
+// registry.EmbeddableKinds, which the incremental path's vector writes use
+// too.
+var EmbeddableKinds = registry.EmbeddableKinds
 
 // Bounds on the embedded text. The model reads only its first few hundred
 // characters anyway; cutting here keeps a 10,000-character doc line from
@@ -147,14 +143,7 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 			st.Unchanged++
 			continue
 		}
-		v := o.Model.Embed(text)
-		q := make([]byte, len(v.Q))
-		for j, x := range v.Q {
-			q[j] = byte(x) // #nosec G115 -- stored as its two's-complement byte
-		}
-		if err := tx.Put(ctx, registry.StoredEmbedding{
-			SymbolID: s.SymbolID, TextHash: sum[:], Scale: float64(v.Scale), Q: q, Bits: v.Bits,
-		}); err != nil {
+		if err := tx.Put(ctx, embedOne(o.Model, s.SymbolID, text, sum)); err != nil {
 			return st, err
 		}
 		st.Embedded++
@@ -199,6 +188,84 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 		return st, err
 	}
 	return st, nil
+}
+
+// embedOne is one symbol's stored vector.
+func embedOne(m semantic.Embedder, id int64, text string, sum [sha256.Size]byte) registry.StoredEmbedding {
+	v := m.Embed(text)
+	q := make([]byte, len(v.Q))
+	for j, x := range v.Q {
+		q[j] = byte(x) // #nosec G115 -- stored as its two's-complement byte
+	}
+	return registry.StoredEmbedding{SymbolID: id, TextHash: sum[:], Scale: float64(v.Scale), Q: q, Bits: v.Bits}
+}
+
+// VectorWriter returns the writer that embeds an incremental pass's replaced
+// symbols in the transaction that writes them (registry.WithVectors). It
+// makes the same vector, from the same text, as EmbedRun, so the pass that
+// follows finds them unchanged. The cap is EmbedRun's to apply: a file
+// replaced near the cap is embedded, and the next EmbedRun trims to it.
+func VectorWriter(o EmbedOptions) registry.VectorWriter {
+	if o.Model == nil {
+		return nil
+	}
+	return vectorWriter{o}
+}
+
+type vectorWriter struct{ o EmbedOptions }
+
+func (w vectorWriter) Identity() (string, string, string) {
+	return w.o.Model.ModelID(), w.o.ModelSHA256, strconv.Itoa(w.o.Model.Dim())
+}
+
+func (w vectorWriter) Vectors(sources []registry.EmbeddingSource) []registry.StoredEmbedding {
+	out := make([]registry.StoredEmbedding, 0, len(sources))
+	for _, s := range sources {
+		text := EmbeddingText(s)
+		out = append(out, embedOne(w.o.Model, s.SymbolID, text, sha256.Sum256([]byte(text))))
+	}
+	return out
+}
+
+// VectorsCurrent reports whether runID's stored vectors are complete and
+// current for the model o names: semantic_meta names that model, asset and
+// dimension and this run, and the run holds exactly one vector for each
+// eligible symbol within the cap. A pass that skipped embedding (the model
+// unreadable, a crash or a cancel between a write and its embedding, a
+// writer without the model) leaves it false, so the next pass repairs it
+// even when no file changed.
+func VectorsCurrent(ctx context.Context, reg *registry.Registry, runID int64, o EmbedOptions) (bool, error) {
+	if o.Model == nil {
+		return false, errors.New("pipeline: VectorsCurrent needs a model")
+	}
+	meta, err := reg.SemanticMeta(ctx)
+	if err != nil {
+		return false, err
+	}
+	if meta["model_id"] != o.Model.ModelID() || meta["model_sha256"] != o.ModelSHA256 ||
+		meta["dim"] != strconv.Itoa(o.Model.Dim()) || meta["run_id"] != strconv.FormatInt(runID, 10) {
+		return false, nil
+	}
+	limit := o.MaxSymbols
+	if limit <= 0 {
+		limit = config.DefaultSemanticMaxSymbols
+	}
+	if meta["max_symbols"] != strconv.Itoa(limit) {
+		return false, nil
+	}
+	kinds := make([]string, len(EmbeddableKinds))
+	for i, k := range EmbeddableKinds {
+		kinds[i] = string(k)
+	}
+	eligible, err := reg.CountEmbeddable(ctx, runID, kinds)
+	if err != nil {
+		return false, err
+	}
+	have, _, err := reg.EmbeddingStats(ctx, runID)
+	if err != nil {
+		return false, err
+	}
+	return have == min(eligible, int64(limit)), nil
 }
 
 // embedsBefore is the cap's priority order.
