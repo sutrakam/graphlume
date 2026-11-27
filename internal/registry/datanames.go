@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // ConfigKeysReadWithin returns the configuration key names that code in
@@ -34,4 +35,82 @@ func (r *Registry) ConfigKeysReadWithin(ctx context.Context, runID int64, within
 		out = append(out, name)
 	}
 	return out, rows.Err()
+}
+
+// DataTouch is one table access or configuration read, by name only.
+type DataTouch struct {
+	// Name is the table (lowercased, unqualified) or the configuration key.
+	Name string `json:"name"`
+	// Access is READ, WRITE, READ_WRITE, DDL or UNKNOWN for a table, and the
+	// read mechanism (env, viper, ...) for a key.
+	Access string `json:"access"`
+	Path   string `json:"path"`
+	Line   int    `json:"line"`
+	// SymbolID is the definition the access sits in; zero at file scope.
+	SymbolID int64 `json:"symbol_id,omitempty"`
+	// Certain is false for a statement assembled at run time. Always true
+	// for a key.
+	Certain bool `json:"certain"`
+}
+
+// maxDataTouchArgs bounds the ids and paths one DataTouchedBy call binds.
+const maxDataTouchArgs = 400
+
+// DataTouchedBy returns the table accesses and the configuration reads made
+// inside the definitions symbolIDs or anywhere in the files paths, each
+// ordered by name, path and line. At most maxDataTouchArgs ids and paths are
+// read; more is an error, not a silently shorter answer.
+func (r *Registry) DataTouchedBy(ctx context.Context, runID int64, symbolIDs []int64, paths []string) (tables, keys []DataTouch, err error) {
+	if len(symbolIDs)+len(paths) == 0 {
+		return nil, nil, nil
+	}
+	if len(symbolIDs)+len(paths) > maxDataTouchArgs {
+		return nil, nil, fmt.Errorf("registry: data touched by %d symbols and files, over the %d one call reads",
+			len(symbolIDs)+len(paths), maxDataTouchArgs)
+	}
+	where := ` WHERE x.index_run_id = ? AND (0`
+	args := []any{runID}
+	if len(symbolIDs) > 0 {
+		where += ` OR x.src_symbol_id IN (?` + strings.Repeat(`,?`, len(symbolIDs)-1) + `)`
+		for _, id := range symbolIDs {
+			args = append(args, id)
+		}
+	}
+	if len(paths) > 0 {
+		where += ` OR f.path IN (?` + strings.Repeat(`,?`, len(paths)-1) + `)`
+		for _, p := range paths {
+			args = append(args, p)
+		}
+	}
+	where += `)`
+
+	read := func(query string) ([]DataTouch, error) {
+		rows, err := r.db.QueryContext(ctx, query+where+` ORDER BY 1, f.path, x.start_line, 2`, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		var out []DataTouch
+		for rows.Next() {
+			var d DataTouch
+			if err := rows.Scan(&d.Name, &d.Access, &d.Path, &d.Line, &d.SymbolID, &d.Certain); err != nil {
+				return nil, err
+			}
+			out = append(out, d)
+		}
+		return out, rows.Err()
+	}
+	tables, err = read(`
+		SELECT x.table_name, x.access, f.path, x.start_line, COALESCE(x.src_symbol_id, 0), x.certain
+		  FROM table_accesses x JOIN files f ON f.id = x.file_id`)
+	if err != nil {
+		return nil, nil, fmt.Errorf("registry: tables touched: %w", err)
+	}
+	keys, err = read(`
+		SELECT x.key_name, x.mechanism, f.path, x.start_line, COALESCE(x.src_symbol_id, 0), 1
+		  FROM config_usages x JOIN files f ON f.id = x.file_id`)
+	if err != nil {
+		return nil, nil, fmt.Errorf("registry: configuration keys read: %w", err)
+	}
+	return tables, keys, nil
 }

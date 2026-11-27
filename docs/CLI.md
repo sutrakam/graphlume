@@ -2017,8 +2017,39 @@ is `UNKNOWN` with the counts and no score, in place of `LOW`. `MODERATE` and
 | Flag | Effect |
 |---|---|
 | `--min-confidence <tier>` | lowest edge confidence to walk: `exact`, `high`, `medium` (default), `low` |
+| `--symbols <a,b>` | dry run of an edit to these symbols (takes no `<symbol>` argument) |
+| `--files <a,b>` | with or without `--symbols`: files the edit will change, relative to the project root |
 
 MCP equivalent: `plan`.
+
+**Dry run of an edit.** With `--symbols` (and `--files`), `plan-change` checks
+an edit you are about to make across everything it names, in one answer:
+
+```bash
+graphlume plan-change --symbols Charge,Refund --files billing/ledger.go
+graphlume plan-change --symbols billing.Charge --json
+```
+
+- the direct callers proven at `exact` or inferred at `high`, to update, with a
+  count of the `medium` and `low` sites left out (`impact --enumerate` lists
+  them);
+- the routes the planned symbols serve (as a bound handler) or call;
+- the tables the planned code reads or writes and the configuration keys it
+  reads, inside the planned symbols and anywhere in the planned files, names
+  only;
+- the declared policy rules that govern the planned files (the symbols' files
+  included);
+- sibling worktrees with uncommitted edits to those files, with the same
+  deadlines and fail-open note as `context`;
+- the smallest test command for the planned symbols' tests, as `tests` writes it.
+
+A planned symbol or file the index does not hold is listed as **not in index
+(new, excluded, or misspelled)**: the index is a snapshot, so an absent target is
+unresolved, never proof of a mistake, and the rest of the plan is still answered.
+A name several definitions share is listed with the qualified names to plan
+instead. Up to 50 symbols and 50 files; the output is the same for the same
+targets in any order. MCP equivalent: `impact` with `mode: "dry_run"`,
+`planned_symbols` and `planned_files`.
 
 ### `partition <symbol>...`
 

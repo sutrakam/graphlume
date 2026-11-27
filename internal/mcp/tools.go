@@ -442,7 +442,10 @@ func toolDescriptions() map[string]string {
 			"BOUND: treat an empty or short result as 'nothing found', never as proof that changing " +
 			"the symbol is safe. Before a signature change, pass enumerate: true for every direct site " +
 			"at every confidence, bucketed compiler_proven (exact), review_required (high, medium) and " +
-			"low_confidence (low, listed, never dropped), with a count per bucket.",
+			"low_confidence (low, listed, never dropped), with a count per bucket. Before an edit, mode " +
+			"dry_run with planned_symbols and planned_files names the callers to update, routes, tables, " +
+			"configuration keys, governing policy rules, sibling worktree conflicts and the minimal test " +
+			"command in one answer.",
 
 		"patch": "Dry-run a change before writing it: pass a unified diff (one or more files), or one " +
 			"file's path and full new content. Lists the callers that removed or re-signed definitions " +

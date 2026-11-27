@@ -47,7 +47,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `references` | minimal (default) | `name` (required), `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
 | `callers` | minimal (default) | `name` (required), `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
 | `tests` | standard | `symbol` (required), `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
-| `impact` | standard | `symbol` (required), `enumerate`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Before changing a symbol, find out what depends on it. |
+| `impact` | standard | `symbol`, `enumerate`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `mode`, `offset`, `path`, `planned_files`, `planned_symbols` | Before changing a symbol, find out what depends on it. |
 | `coverage` | standard | none | Ask this when a callers, references or impact result came back shorter than you expected, BEFORE concluding anything from it. |
 | `rename` | standard | `name` (required), `new_name` (required), `limit`, `line`, `min_confidence`, `offset`, `path` | Plan a symbol rename. |
 | `endpoints` | standard | `limit`, `method`, `offset`, `query`, `within` | List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. |
@@ -215,18 +215,21 @@ Find the tests covering a symbol, and which signal found each one — a proven c
 
 ### `impact`
 
-Before changing a symbol, find out what depends on it. Separates DIRECT callers (a proven call edge) from INDIRECT reach and from dispatch rows the runtime MAY execute but no call site proves, and names what it CANNOT see — dynamic dispatch, unresolved references, traversal limits. The risk level is 'unknown', never 'low', when the callers could not be determined, and the first line says so. The result is a LOWER BOUND: treat an empty or short result as 'nothing found', never as proof that changing the symbol is safe. Before a signature change, pass enumerate: true for every direct site at every confidence, bucketed compiler_proven (exact), review_required (high, medium) and low_confidence (low, listed, never dropped), with a count per bucket.
+Before changing a symbol, find out what depends on it. Separates DIRECT callers (a proven call edge) from INDIRECT reach and from dispatch rows the runtime MAY execute but no call site proves, and names what it CANNOT see — dynamic dispatch, unresolved references, traversal limits. The risk level is 'unknown', never 'low', when the callers could not be determined, and the first line says so. The result is a LOWER BOUND: treat an empty or short result as 'nothing found', never as proof that changing the symbol is safe. Before a signature change, pass enumerate: true for every direct site at every confidence, bucketed compiler_proven (exact), review_required (high, medium) and low_confidence (low, listed, never dropped), with a count per bucket. Before an edit, mode dry_run with planned_symbols and planned_files names the callers to update, routes, tables, configuration keys, governing policy rules, sibling worktree conflicts and the minimal test command in one answer.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `symbol` | string | yes | The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. |
+| `symbol` | string | no | The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. Required unless mode is dry_run. |
 | `enumerate` | boolean | no | List every direct site of the symbol at every confidence, in three buckets: compiler_proven (exact), review_required (high, medium) and low_confidence (low, never dropped), with a count per bucket. Paged by limit and offset. |
 | `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
 | `min_confidence` | string | no | Lowest confidence to follow: exact, high, medium or low. Default medium, so low relationships (a hint that the name exists, not a defended binding) are left out and counted; pass 'low' to walk them too, or 'high' when the result will gate an automated change. |
+| `mode` | string | no | Empty for the blast radius of symbol. 'dry_run' checks a planned edit before it is made: pass planned_symbols and planned_files, and the answer combines the proven and high callers to update, the routes served or called, the tables and configuration keys touched, the policy rules governing the files, sibling worktrees editing them and the minimal test command. A planned target the index lacks is reported as not in index (new, excluded, or misspelled). |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 | `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `planned_files` | array | no | With mode dry_run: files the edit will change, relative to the project root. |
+| `planned_symbols` | array | no | With mode dry_run: the symbols the edit will change, by name or qualified name. |
 
 ### `coverage`
 

@@ -78,3 +78,44 @@ func TestImpactToolEnumeratesSitesByBucket(t *testing.T) {
 		t.Errorf("enumerate with a floor was accepted:\n%s", text)
 	}
 }
+
+// impact in dry_run mode checks a planned edit: the callers to update, and
+// each planned target the index lacks named as not in the index.
+func TestImpactToolDryRunPlansAnEdit(t *testing.T) {
+	sess := newGraphTestServer(t, seedChargeSites)
+	text, res := answer(t, sess, "impact", map[string]any{
+		"mode":            "dry_run",
+		"planned_symbols": []string{"Charge", "ChargeV2"},
+		"planned_files":   []string{"billing/billing.go", "billing/ledger.go"},
+	})
+	if res.IsError {
+		t.Fatalf("dry run failed:\n%s", text)
+	}
+	for _, want := range []string{
+		"Dry run of 1 planned symbol(s) in 1 planned file(s): 1 proven or high caller(s) to update",
+		"2 planned target(s) not in index (new, excluded, or misspelled)",
+		"ChargeV2", "symbol: not in index (new, excluded, or misspelled)",
+		"billing/ledger.go", "file: not in index (new, excluded, or misspelled)",
+		"Checkout calls planned Charge (CALLS)",
+		"Charge has 2 more direct site(s) at medium or low",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("dry run does not say %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Retry calls planned") {
+		t.Errorf("a medium site is listed among the callers to update:\n%s", text)
+	}
+
+	for _, args := range []map[string]any{
+		{"mode": "bogus", "symbol": "Charge"},
+		{"symbol": "Charge", "planned_symbols": []string{"Charge"}},
+		{"mode": "dry_run"},
+		{"mode": "dry_run", "planned_symbols": []string{"Charge"}, "min_confidence": "high"},
+		{},
+	} {
+		if text, res := answer(t, sess, "impact", args); !res.IsError {
+			t.Errorf("impact %v was accepted:\n%s", args, text)
+		}
+	}
+}
