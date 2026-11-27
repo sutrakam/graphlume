@@ -205,8 +205,11 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	}
 
 	// The files not to open in full, repository-wide by path and size and
-	// for this pack's own files by their header too. A failed read is said,
-	// never shown as an empty list.
+	// for this pack's own files by their header too, and the change
+	// hotspots among this pack's files. A failed read is said, never shown
+	// as an empty list. The hotspot ranking reads git log, so context waits
+	// for it only hotspotSoftWait; a ranking not ready by then is left out,
+	// said, and cached for the next call.
 	focus := make([]string, 0, len(items))
 	for _, it := range items {
 		focus = append(focus, it.Path)
@@ -214,7 +217,11 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	if dnr, total, derr := s.doNotRead(ctx, runID, focus); derr != nil {
 		resp.Notes = append(resp.Notes, "do_not_read is unresolved: "+derr.Error())
 	} else {
-		resp.Stable = newStableContext(dnr, total, nil)
+		adv, note := s.hotspotAdvisories(ctx, runID, focus, hotspotSoftWait)
+		if note != "" {
+			resp.Notes = append(resp.Notes, note)
+		}
+		resp.Stable = newStableContext(dnr, total, adv)
 	}
 
 	// Exclusions are a trust feature, not noise. An agent that can see WHY a

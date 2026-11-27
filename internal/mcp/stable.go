@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
@@ -161,18 +162,23 @@ func (s *Server) doNotRead(ctx context.Context, runID int64, focus []string) ([]
 // hotspotAdvisories names the files among paths that rank in the
 // repository's top change hotspots, with what they change together with.
 // Sorted by path. The note, when not empty, says why there are none to give.
-func (s *Server) hotspotAdvisories(ctx context.Context, runID int64, paths []string) ([]string, string) {
+//
+// The ranking comes from the cache (see hotspotCache); wait bounds how long
+// to wait for one not yet computed, and zero waits for it.
+func (s *Server) hotspotAdvisories(ctx context.Context, runID int64, paths []string, wait time.Duration) ([]string, string) {
 	if len(paths) == 0 {
 		return nil, ""
 	}
 	if s.deps.History == nil {
 		return nil, "No commit history is available, so no hotspot advisory was computed."
 	}
-	rep, err := hotspots.Rank(ctx, s.deps.History, s.deps.Registry, runID, hotspots.Options{
-		Limit: hotspotAdvisoryRank, CommitWindow: hotspotAdvisoryWindow,
-	})
+	rep, ready, err := s.rankHotspots(ctx, runID, wait)
 	if err != nil {
 		return nil, fmt.Sprintf("Hotspot advisories are unresolved: %v.", err)
+	}
+	if !ready {
+		return nil, fmt.Sprintf("Hotspot advisories are still being computed from the commit history and are left out "+
+			"of this answer, which did not wait more than %v for them; a later call at the same HEAD carries them.", wait)
 	}
 	want := make(map[string]bool, len(paths))
 	for _, p := range paths {

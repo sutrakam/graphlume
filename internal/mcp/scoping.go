@@ -129,7 +129,7 @@ func (s *Server) runTaskScope(ctx context.Context, call *sdk.CallToolRequest, ar
 	if dnr, total, derr := s.doNotRead(ctx, runID, paths); derr != nil {
 		resp.Notes = append(resp.Notes, "do_not_read is unresolved: "+derr.Error())
 	} else {
-		adv, note := s.hotspotAdvisories(ctx, runID, paths)
+		adv, note := s.hotspotAdvisories(ctx, runID, paths, 0)
 		if note != "" {
 			resp.Notes = append(resp.Notes, note)
 		}
