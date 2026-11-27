@@ -127,8 +127,8 @@ func TestSemanticSeedIsDiscoveryModeNotConfidence(t *testing.T) {
 	if it.DiscoveryMode != DiscoveryModeSemanticSeed {
 		t.Errorf("discovery_mode = %q, want %q", it.DiscoveryMode, DiscoveryModeSemanticSeed)
 	}
-	if it.Confidence != "low" {
-		t.Errorf("a semantic seed claims confidence %q; semantic search is never evidence", it.Confidence)
+	if it.Confidence != "" {
+		t.Errorf("a semantic seed claims confidence %q; semantic search is a discovery mode, never a confidence", it.Confidence)
 	}
 	if !strings.Contains(it.Why, "semantic search") || !strings.Contains(it.Why, `"card"`) {
 		t.Errorf("why does not say it was found by meaning and corroborated by the text: %q", it.Why)
@@ -176,7 +176,7 @@ func TestSemanticNeverClaimsExact(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, it := range pack.Items {
-			if it.DiscoveryMode == DiscoveryModeSemanticSeed && it.Confidence != "low" {
+			if it.DiscoveryMode == DiscoveryModeSemanticSeed && it.Confidence != "" {
 				t.Errorf("%q: semantic item %s has confidence %q", task, it.Name, it.Confidence)
 			}
 			if it.Confidence == "exact" {
@@ -453,7 +453,7 @@ func TestPromptGroundingUsesSemanticSeeds(t *testing.T) {
 	if found == nil {
 		t.Fatalf("grounding with semantic search did not ground CapturePayment: %+v", on.Symbols)
 	}
-	if found.DiscoveryMode != DiscoveryModeSemanticSeed || found.Confidence == "exact" {
+	if found.DiscoveryMode != DiscoveryModeSemanticSeed || found.Confidence != "" {
 		t.Errorf("grounded semantic symbol = %+v", *found)
 	}
 }
@@ -477,10 +477,45 @@ func TestSemanticSoloRankLetsTheTopHitSeedAlone(t *testing.T) {
 	if it == nil {
 		t.Fatalf("the top semantic hit did not seed alone at SemanticSoloRank 1: %+v", solo.Items)
 	}
-	if it.DiscoveryMode != DiscoveryModeSemanticSeed || it.Confidence == "exact" {
-		t.Errorf("a solo semantic seed is %q / %q, want semantic_seed and never exact", it.DiscoveryMode, it.Confidence)
+	if it.DiscoveryMode != DiscoveryModeSemanticSeed || it.Confidence != "" {
+		t.Errorf("a solo semantic seed is %q / %q, want semantic_seed and no confidence", it.DiscoveryMode, it.Confidence)
 	}
 	if itemNamed(solo, "Record") != nil && itemNamed(solo, "Record").DiscoveryMode == DiscoveryModeSemanticSeed {
 		t.Errorf("the second hit seeded alone at SemanticSoloRank 1")
+	}
+}
+
+// TestGroundedSemanticSeedCarriesNoConfidence: prompt grounding passes a
+// semantic seed on with its discovery mode and no confidence, in the
+// structured symbols and in the text block; it does not map the missing
+// confidence to "low".
+func TestGroundedSemanticSeedCarriesNoConfidence(t *testing.T) {
+	reg, g, run := semanticFixture(t)
+	capture := symbolID(t, reg, run, "CapturePayment")
+	spec, err := GroundPrompt(context.Background(), NewAssembler(), reg, g, run, PromptOptions{
+		RawPrompt: semanticTask, Enabled: true, Mode: PromptModeAuto,
+		Semantic: fakeSemantic{ids: []int64{capture}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *GroundedSymbol
+	for i := range spec.Symbols {
+		if spec.Symbols[i].Name == "CapturePayment" {
+			found = &spec.Symbols[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("the semantic seed is not grounded: %+v", spec.Symbols)
+	}
+	if found.DiscoveryMode != DiscoveryModeSemanticSeed || found.Confidence != "" {
+		t.Errorf("grounded semantic seed = %+v, want discovery_mode only", *found)
+	}
+	line := groundedCandidateLine(*found)
+	if strings.Contains(line, "confidence") || !strings.Contains(line, "discovery_mode=semantic_seed") {
+		t.Errorf("grounded line %q", line)
+	}
+	if got := groundedCandidateLine(GroundedSymbol{Name: "A", File: "a.go", StartLine: 3, Confidence: "high"}); got != "candidate: A (a.go:3, confidence=high)" {
+		t.Errorf("a related symbol's line changed: %q", got)
 	}
 }

@@ -897,7 +897,13 @@ func (b *builder) fit(ctx context.Context, ranked []*candidate, excluded *[]Excl
 			Confidence: string(c.relates),
 		}
 		if c.via == admitSemantic {
+			// Found by meaning, corroborated by one task word: a discovery
+			// mode, never a confidence (plan §2, invariant 3). admit puts a
+			// unit here only when no name, graph path, test or table
+			// relates it, so the confidence finishSignals defaulted to is
+			// not a relationship's, and is dropped.
 			it.DiscoveryMode = DiscoveryModeSemanticSeed
+			it.Confidence = ""
 		}
 		items = append(items, it)
 	}

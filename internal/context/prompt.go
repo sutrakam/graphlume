@@ -62,11 +62,13 @@ type fastPromptSource interface {
 
 // GroundedSymbol is a resolved code entity attached to a grounded prompt.
 type GroundedSymbol struct {
-	Name       string `json:"name"`
-	File       string `json:"file"`
-	StartLine  int    `json:"start_line"`
-	EndLine    int    `json:"end_line,omitempty"`
-	Confidence string `json:"confidence"`
+	Name      string `json:"name"`
+	File      string `json:"file"`
+	StartLine int    `json:"start_line"`
+	EndLine   int    `json:"end_line,omitempty"`
+	// Confidence is the relationship's, and empty for a symbol only
+	// semantic search found: that is a discovery mode, never a confidence.
+	Confidence string `json:"confidence,omitempty"`
 	// DiscoveryMode is "semantic_seed" for a symbol only semantic search
 	// found (see Item.DiscoveryMode).
 	DiscoveryMode string `json:"discovery_mode,omitempty"`
@@ -431,7 +433,7 @@ func runGroundPrompt(ctx context.Context, asm *Assembler, reg Registry, g Graph,
 			}
 			if len(spec.Symbols) < 5 {
 				conf := it.Confidence
-				if conf == "" {
+				if conf == "" && it.DiscoveryMode == "" {
 					conf = "low"
 				}
 				spec.Symbols = append(spec.Symbols, GroundedSymbol{
@@ -564,7 +566,7 @@ func formatGroundedBlock(spec PromptSpec, maxTokens int) (string, string) {
 			}
 		}
 		for _, s := range spec.Symbols[:n.syms] {
-			in.Structure = append(in.Structure, fmt.Sprintf("candidate: %s (%s:%d, confidence=%s)", s.Name, s.File, s.StartLine, s.Confidence))
+			in.Structure = append(in.Structure, groundedCandidateLine(s))
 		}
 		for _, t := range spec.Tests[:n.tests] {
 			in.Structure = append(in.Structure, "test: "+t)
@@ -597,4 +599,15 @@ func formatGroundedBlock(spec PromptSpec, maxTokens int) (string, string) {
 			return text, out.PrefixSHA256
 		}
 	}
+}
+
+// groundedCandidateLine is one symbol of the grounding's structure section:
+// its confidence, or for a symbol only semantic search found, its discovery
+// mode instead.
+func groundedCandidateLine(s GroundedSymbol) string {
+	tag := "confidence=" + s.Confidence
+	if s.Confidence == "" && s.DiscoveryMode != "" {
+		tag = "discovery_mode=" + s.DiscoveryMode
+	}
+	return fmt.Sprintf("candidate: %s (%s:%d, %s)", s.Name, s.File, s.StartLine, tag)
 }
