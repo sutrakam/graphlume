@@ -244,8 +244,12 @@ func shippedWorkflows(t *testing.T) map[string][]byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"README.md", "llms-full.txt", "llms-install.md"} {
-		if err := blocks(filepath.Join(repo, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	rootFiles := []string{filepath.Join(repo, "README.md")}
+	if llms, err := filepath.Glob(filepath.Join(repo, "llms*")); err == nil {
+		rootFiles = append(rootFiles, llms...)
+	}
+	for _, p := range rootFiles {
+		if err := blocks(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatal(err)
 		}
 	}
