@@ -78,10 +78,6 @@ const UnknownSession = "unknown"
 // traceparentHeader carries the W3C trace context.
 const traceparentHeader = "traceparent"
 
-// maxClientLabel bounds the name@version kept per call. The client chooses
-// both, so neither is written in full.
-const maxClientLabel = 96
-
 // processStart is when this process started, for the stdio identity.
 var processStart = time.Now()
 
