@@ -208,7 +208,7 @@ on this build:
 | `compact` | 1 (`graphlume`, a front door to all the others) | about 810 tokens |
 | `minimal` (default for `serve`) | 8 | about 2,420 tokens |
 | `standard` | 19 | about 6,160 tokens |
-| `full` | 48 | about 14,260 tokens |
+| `full` | 49 | about 14,690 tokens |
 
 Tokens are estimated as bytes divided by four. Set the profile in `.graphlume.yml`:
 
