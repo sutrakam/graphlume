@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -166,10 +167,12 @@ func (e benchEdit) apply(tb testing.TB, root string) {
 }
 
 // BenchmarkHandoffAfterEditRefresh is one step of an agent's session on a
-// default server (check-edits on): a file is edited, the next tool call
-// re-indexes it, and that call is handoff. Each iteration edits a file not
-// edited before, Python and Go in turn, so the diff grows as a session's
-// does. PLAN §6.4 sets handoff's p95 at 2 s.
+// default server (check-edits on): a file is edited, another tool's call
+// re-indexes it, and handoff is asked. handoff does not run the check, so
+// only handoff is timed, over an index that holds every edit, and each
+// answer must map the edits on the working tree's lines. Each iteration edits a file not edited before,
+// Python and Go in turn, so the diff grows as a session's does. PLAN §6.4
+// sets handoff's p95 at 2 s.
 func BenchmarkHandoffAfterEditRefresh(b *testing.B) {
 	root := isolate(b)
 	files, edits := syntheticServiceRepo()
@@ -205,6 +208,8 @@ func BenchmarkHandoffAfterEditRefresh(b *testing.B) {
 	// The server reads; the refresher writes, as `serve` wires them. It is
 	// called directly so every iteration checks: a server throttles checks
 	// to one every two seconds, and a step here can be quicker than that.
+	// The server has no refresher of its own: handoff never runs one, and
+	// this way nothing else writes while it is timed.
 	srv, closeSrv, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull})
 	if err != nil {
 		b.Fatal(err)
@@ -224,12 +229,12 @@ func BenchmarkHandoffAfterEditRefresh(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		b.StopTimer()
 		order[i].apply(b, root)
-		b.StartTimer()
-
 		refresher.Invalidate()
 		if out := refresher.Refresh(ctx); out.Err != nil || len(out.Refreshed) != 1 {
 			b.Fatalf("edit %d (%s): refreshed %v, err %v; want the one edited file", i+1, order[i].path, out.Refreshed, out.Err)
 		}
+		b.StartTimer()
+
 		res, err := sess.CallTool(ctx, &sdk.CallToolParams{Name: "handoff", Arguments: map[string]any{"goal": "scripted edits"}})
 		if err != nil {
 			b.Fatalf("handoff: %v", err)
@@ -237,5 +242,15 @@ func BenchmarkHandoffAfterEditRefresh(b *testing.B) {
 		if res.IsError {
 			b.Fatalf("handoff after edit %d failed: %v", i+1, res.Content)
 		}
+		b.StopTimer()
+		var h handoffReply
+		raw, _ := json.Marshal(res.StructuredContent)
+		if err := json.Unmarshal(raw, &h); err != nil {
+			b.Fatal(err)
+		}
+		if h.Handoff.LineMapping != "aligned_to_working_tree" || len(h.Handoff.ChangedSymbols) == 0 {
+			b.Fatalf("handoff after edit %d mapped nothing: %+v", i+1, h.Handoff)
+		}
+		b.StartTimer()
 	}
 }
