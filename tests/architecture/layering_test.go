@@ -236,3 +236,18 @@ func TestStackTraceParserReadsTextOnly(t *testing.T) {
 		}
 	}
 }
+
+// TestGeneratedHeaderReaderReadsTextOnly keeps the generated-file header
+// reader a parser of the bytes it is handed: which indexed file a header's
+// source names is the redirect's question (internal/capability/redirect),
+// asked of the index at lookup time, never of the disk.
+func TestGeneratedHeaderReaderReadsTextOnly(t *testing.T) {
+	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/internal/analyze/generated") {
+		switch {
+		case strings.HasPrefix(imp, "github.com/satyendrakumarsingh/graphlume/"):
+			t.Errorf("layering rule: internal/analyze/generated imports %q — the header reader must not depend on any other layer", imp)
+		case imp == "os" || imp == "net" || strings.HasPrefix(imp, "net/") || strings.HasPrefix(imp, "database/"):
+			t.Errorf("layering rule: internal/analyze/generated imports %q — it reads the bytes it is given and nothing else", imp)
+		}
+	}
+}
