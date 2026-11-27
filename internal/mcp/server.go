@@ -309,7 +309,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 
 	allowed := toolFilter(deps.Config.MCPProfile, deps.AllowTools)
 	s := &Server{
-		sdk:        sdk.NewServer(impl, &sdk.ServerOptions{Instructions: instructionsFor(allowed)}),
+		sdk:        sdk.NewServer(impl, serverOptions(allowed)),
 		deps:       deps,
 		limits:     limits,
 		assembler:  assembler,
@@ -350,6 +350,20 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 
 	s.sdk.AddReceivingMiddleware(s.usageMiddleware)
 	return s, nil
+}
+
+// serverOptions are the SDK options every GraphLume server is built with.
+//
+// Capabilities is set, and empty, on purpose. Left nil the SDK advertises
+// logging, which GraphLume never sends: its diagnostics go to stderr and the
+// audit log, not to the client. Logging and sampling are deprecated from MCP
+// 2026-07-28 (SEP-2577), so a server should not claim either. The SDK still
+// adds tools and prompts, because they are registered.
+func serverOptions(allowed map[string]bool) *sdk.ServerOptions {
+	return &sdk.ServerOptions{
+		Instructions: instructionsFor(allowed),
+		Capabilities: &sdk.ServerCapabilities{},
+	}
 }
 
 // Tools lists the registered tool names. For `graphlume serve --list-tools` and
