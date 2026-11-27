@@ -150,6 +150,8 @@ the compiler; it never stops the onboarding.
 | `--all` | run full onboarding wizard (guided compiler indexer setup, semantic search offer, index, resolve, register agents, inject rules); implies `--index`, `--agents`, `--rules` and `--indexers` |
 | `--index` | run initial indexing and symbol resolution passes |
 | `--agents` | auto-register MCP server with detected coding agents |
+| `--ide all` | the same as `--agents`, under the name people ask for: registers the MCP server in every supported client detected on this machine (Claude Code, Cursor, VS Code, Codex CLI, Gemini CLI, Windsurf, Zed, Cline and the rest `graphlume install --list` names). A client that is not installed gets nothing, and `--local` still writes only the project's own files. `all` is the only value; for one client use `graphlume install --only <client>` |
+| `--local` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
 | `--rules` | inject agent guidance into `AGENTS.md` and `.cursorrules` |
 | `--indexers` | walk through the compiler indexers detected languages need, before indexing (implied by `--all`); says what each download is and asks first |
 | `--semantic` | turn on [semantic search](#semantic-enable-semantic-disable-semantic-status): download the small pinned model, verify it and embed the index, without asking (the flag is the consent). On an existing repository this is `semantic enable` |

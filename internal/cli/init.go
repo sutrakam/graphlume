@@ -35,13 +35,16 @@ func newInitCmd(g *Global) *cobra.Command {
 		allowBuild   bool
 		localOnly    bool
 		profileFlag  string
+		ide          string
 	)
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Initialize GraphLume and configure coding agents for this repository",
 		Long: `Initializes GraphLume for the current project:
 1. Applies the SQLite registry schema to .graphlume/index.db.
-2. Auto-registers GraphLume in detected coding agents (when --agents or --all is passed).
+2. Auto-registers GraphLume in detected coding agents (when --agents, --ide all or --all is
+   passed). Only clients installed on this machine are written, and --local keeps it to the
+   project's own files.
 3. Injects agent guidance into AGENTS.md (when --rules or --all is passed).
 4. Walks you through the compiler indexers the detected languages need, before indexing (when
    --indexers or --all is passed, and at a terminal before --index). Compilers prove most
@@ -70,6 +73,17 @@ func newInitCmd(g *Global) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if withSemantic && noSemantic {
 				return fmt.Errorf("%w: --semantic and --no-semantic contradict each other", errInvalidArgument)
+			}
+			switch ide {
+			case "":
+			case "all":
+				// The same detection as --agents, named the way people ask
+				// for it: every supported client found here, nothing created
+				// for one that is not.
+				withAgents = true
+			default:
+				return fmt.Errorf("%w: --ide %q: the only value is all (every supported client detected on this machine, as --agents); "+
+					"for one client, run 'graphlume install --only <client>'", errInvalidArgument, ide)
 			}
 			wizard := withAll
 			if withAll {
@@ -318,6 +332,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&withAll, "all", false, "run full onboarding wizard (guided compiler indexer setup, index, resolve, register agents, inject rules)")
 	cmd.Flags().BoolVar(&withIndex, "index", false, "run initial indexing and symbol resolution passes")
 	cmd.Flags().BoolVar(&withAgents, "agents", false, "auto-register MCP server with detected coding agents")
+	cmd.Flags().StringVar(&ide, "ide", "", "all: register the MCP server in every supported coding agent and IDE detected on this machine (an alias of --agents)")
 	cmd.Flags().BoolVar(&withRules, "rules", false, "inject agent guidance into AGENTS.md / .cursorrules")
 	cmd.Flags().BoolVar(&withIndexers, "indexers", false, "walk through the compiler indexers detected languages need, before indexing (implied by --all); says what each download is and asks first")
 	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search: download the small pinned model, verify it and embed the index, without asking (the flag is the consent; on an existing repository this is `graphlume semantic enable`)")
