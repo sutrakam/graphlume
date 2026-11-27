@@ -28,7 +28,7 @@ mcp:
 
 | Profile | Tools |
 |---|---|
-| `compact` | 1: `graphlume` (front-door interface saving over 25 KB of prompt context; actions: context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, and estate when an estate is configured) |
+| `compact` | 1: `graphlume` (front-door interface of about 940 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, outline, skeleton, handoff, endpoints, tables, blindspots, plan, rename, config, patch, replace_body, insert_after, safe_delete, paths, mentions, projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots` |
 | `full` | 49: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 48 without an estate |
@@ -82,9 +82,9 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `events` | full | `broker`, `topic` | List the event bus topics the code publishes to or consumes from, each with its producers and consumers. |
 | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
 | `prompt` | full | `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
-| `handoff` | full | `base`, `budget`, `goal` | Token-budgeted handoff from the working tree's diff: changed definitions (deleted first), their callers, tests to run, and every changed file. |
+| `handoff` | full; compact as `action: handoff` | `base`, `budget`, `goal` | Token-budgeted handoff from the working tree's diff: changed definitions (deleted first), their callers, tests to run, and every changed file. |
 | `taint` | full | `max_call_depth`, `max_states_per_source` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
-| `skeleton` | full | `path` (required) | Signature-only view of one file, implementation bodies stripped; each answer reports its measured reduction. |
+| `skeleton` | full; compact as `action: skeleton` | `path` (required) | Signature-only view of one file, implementation bodies stripped; each answer reports its measured reduction. |
 | `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
 | `scope` | full | `max_files`, `task` (required) | Brief a task before coding: entry files, tests to run, files not to read and hotspots. |
 | `estate` | full | `action` (required), `cursor`, `depth`, `limit`, `min_confidence`, `offset`, `path`, `symbol` | Ask across the repositories of a multi-repository estate: HTTP route links, shared tables and Go module links between members, and callers and impact of `member:symbol` across them. |
@@ -831,6 +831,10 @@ grounded, p50 145 ms, p95 203 ms.
 Generate a deterministic, token-budgeted handoff capsule from the working
 tree's git diff and the index, for the next session or the next agent.
 
+On the `compact` profile the `graphlume` front door runs it as
+`action: handoff`, with `name` as `base`, `max_tokens` as `budget` and `query`
+as `goal`; the answer is the same.
+
 - **Changed definitions:** the indexed definitions the diff touches, deleted
   ones first (a deleted file's definitions, or a definition a pure deletion
   removed whole), then modified ones. A rename is mapped on its old path.
@@ -924,6 +928,9 @@ Measured on this project's own files: `internal/registry/registry.go` 53.2%,
 `internal/config/config.go` 58.0%, `internal/mcp/tools.go` 79.9%, the portal's
 JavaScript bundle 26.5% and `scripts/publish.sh` 3.5%. Formats it cannot prune, such as Markdown and YAML,
 come back unchanged (0%).
+
+On the `compact` profile the `graphlume` front door runs it as
+`action: skeleton` with `path`, under the same refusals.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

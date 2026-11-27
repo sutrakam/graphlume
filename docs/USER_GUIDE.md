@@ -268,7 +268,7 @@ A profile decides how many tools, and how much tool schema, enter the agent's co
 
 | Profile | Tools | Use it when |
 |---|---:|---|
-| `compact` | 1 | Context is tight. A single front-door tool of about 870 tokens routes every question |
+| `compact` | 1 | Context is tight. A single front-door tool of about 940 tokens routes every question, `skeleton` and `handoff` included |
 | `minimal` | 8 | You want the core reads: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19 | The agent also edits code: adds `impact`, `tests`, `plan`, `rename`, `blindspots` and the API, database and config tools |
 | `full` | 48 | You want everything, including history, architecture, policy, dependencies, events and the session tools `scope`, `prompt` and `handoff` (about 14,780 tokens of schema) |

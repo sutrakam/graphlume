@@ -1,0 +1,40 @@
+package mcp
+
+import (
+	"context"
+	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+)
+
+// compactSchemaTokens is the compact profile's schema cost as `graphlume tool
+// list --profile compact` measured it on GraphLume's own repository after
+// skeleton and handoff joined the front door (868 before). It is the bound,
+// with no allowance: the front door exists to be small, and any growth is a
+// decision to re-measure, write down here and in the docs, not drift.
+const compactSchemaTokens = 943
+
+// TestProfileSchemaTokenBudget holds the compact profile to one tool and to
+// its measured schema cost. Every exposed schema rides on every request an
+// agent makes, so this is the figure the compact profile is chosen for.
+func TestProfileSchemaTokenBudget(t *testing.T) {
+	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
+	ctx := context.Background()
+	inv, err := fs.srv.NewInvoker(ctx, "cli")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inv.Close()
+	tools, err := inv.Tools(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tools) != 1 || tools[0].Name != "graphlume" {
+		t.Fatalf("compact exposes %d tools, want the front door alone", len(tools))
+	}
+	if got := tools[0].EstimatedTokens; got > compactSchemaTokens {
+		t.Fatalf("the compact profile's schema costs %d tokens, over the measured %d; re-measure with "+
+			"'graphlume tool list --profile compact' and update the figure here and in the docs", got, compactSchemaTokens)
+	}
+	t.Logf("compact profile: %d tokens of schema", tools[0].EstimatedTokens)
+}

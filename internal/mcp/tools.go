@@ -677,10 +677,11 @@ func toolDescriptions() map[string]string {
 
 		"graphlume": "Compact front-door code intelligence interface. Executes targeted code intelligence actions " +
 			"(explore, context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, " +
-			"outline, endpoints, tables, blindspots, plan, rename, config, patch, paths, mentions, projects, estate) " +
+			"outline, skeleton, handoff, endpoints, tables, blindspots, plan, rename, config, patch, paths, mentions, projects, estate) " +
 			"through a single unified schema, saving over 25 KB of agent token context. Use action='context' for task-oriented " +
 			"context packing, 'explore' for single-turn symbol deep dives, 'search' for regex/code search, 'symbol' for definitions, " +
-			"'callers'/'callees'/'references' for graph traversal, 'impact'/'tests'/'plan' for blast-radius analysis, and 'query' for SQL graph queries.",
+			"'callers'/'callees'/'references' for graph traversal, 'impact'/'tests'/'plan' for blast-radius analysis, 'query' for SQL graph queries, " +
+			"'skeleton' for a file's signatures without bodies, and 'handoff' for a session handoff capsule from the working tree's diff.",
 	}
 }
 
