@@ -413,8 +413,8 @@ func TestStatsDurationsExportAndText(t *testing.T) {
 		if len(r) != 11 {
 			t.Fatalf("row has %d columns: %q", len(r), r)
 		}
-		// A name that is not shaped like a tool is grouped, never printed raw.
-		found = found || r[0] == "(not a tool name)"
+		// A name GraphLume does not declare is grouped, never printed raw.
+		found = found || r[0] == "(unknown)"
 	}
 	if !found || len(rows) != 4 {
 		t.Errorf("unexpected CSV:\n%s", csvOut)

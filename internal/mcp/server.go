@@ -79,6 +79,8 @@ type Deps struct {
 	// provenance; empty leaves that field out.
 	MetaDir string
 
+	declareArgs bool // when set, addTool records the declared argument names
+
 	// Refresher, when set, brings the index up to date with the working tree
 	// before every tool call (see refresh.go). `serve` sets it; the portal,
 	// which promises never to cause a write, does not.
@@ -276,6 +278,9 @@ type Server struct {
 
 	// definitionCost memoises the schema cost of the exposed tools, which is
 	// fixed once the server is built. See toolDefinitionCost.
+	// declared maps every tool addTool saw to its argument names, when
+	// deps.declareArgs is set; nil otherwise. See auditvocab.go.
+	declared map[string][]string
 	// ownersWarming is set while a background read of the commit history is
 	// running for structure; see warmOwners.
 	ownersWarming atomic.Bool
@@ -381,6 +386,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		usage:          newUsageBook(),
 		now:            time.Now,
 		cursors:        cursors,
+		declared:       make(map[string][]string),
 		stdioSession:   stdioSession,
 		siblingEdits:   acquiregit.SiblingWorktreeEdits,
 		escalations:    newEscalationRing(),
@@ -610,6 +616,9 @@ func compactOutputSchema() json.RawMessage {
 
 // addTool registers a tool if the active profile allows it.
 func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk.ToolHandlerFor[In, Out]) {
+	if s.deps.declareArgs {
+		s.declared[t.Name] = inputArgNames[In]()
+	}
 	if allowed != nil && !allowed[t.Name] {
 		return
 	}

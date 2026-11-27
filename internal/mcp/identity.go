@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"crypto/sha256"
+	"net/http"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -140,50 +141,67 @@ func (s *Server) callIdentity(call *sdk.CallToolRequest) callIdentity {
 				}
 			}
 		}
-		if sid := call.Session.ID(); sid != "" {
-			return callIdentity{
-				session: sid,
-				key:     "session:" + s.tokenNameOf(call) + ":" + sid,
-			}
-		}
 	}
-	if call.Extra == nil || call.Extra.Header == nil {
+
+	mode := s.deps.SessionMode
+	if mode == SessionModeStdio {
 		return local
 	}
-	header := call.Extra.Header
-	var id callIdentity
-	id.trace = traceID(header.Get(traceparentHeader))
 
-	if v := header.Get(sessionHeader); v != "" {
-		id.header = v
-		h := sha256.New()
-		if s.escalations != nil {
-			h.Write(s.escalations.salt)
-		} else {
-			h.Write([]byte("salt"))
+	var header http.Header
+	if call.Extra != nil {
+		header = call.Extra.Header
+	}
+	if header == nil && call.Session == nil {
+		return local
+	}
+
+	var id callIdentity
+	if header != nil {
+		id.trace = traceID(header.Get(traceparentHeader))
+		if v := strings.TrimSpace(header.Get(sessionHeader)); v != "" {
+			id.header = v
+			h := sha256.New()
+			if s.escalations != nil {
+				h.Write(s.escalations.salt)
+			} else {
+				h.Write([]byte("salt"))
+			}
+			h.Write([]byte(s.tokenNameOf(call)))
+			h.Write([]byte{0})
+			h.Write([]byte(v))
+			id.key = "header:" + hex.EncodeToString(h.Sum(nil)[:16])
+			// id.session left empty so AuditLog.Record sets hdr-<16 hex>
+			return id
 		}
-		h.Write([]byte(s.tokenNameOf(call)))
-		h.Write([]byte{0})
-		h.Write([]byte(v))
-		id.key = "header:" + hex.EncodeToString(h.Sum(nil)[:16])
-		id.session = id.key
+	}
+
+	if mode == SessionModeStateless {
+		client := "unknown client"
+		if ci := call.ClientInfo(); ci != nil && clientLabel(ci.Name, 64) != "" {
+			client = clientLabel(ci.Name, 64)
+			if v := clientLabel(ci.Version, 32); v != "" {
+				client += "@" + v
+			}
+		}
+		id.client = client
+		id.perClient = true
+		id.session = UnknownSession
+		id.key = "client:" + s.tokenNameOf(call) + ":" + client
 		return id
 	}
-	client := "unknown client"
-	if ci := call.ClientInfo(); ci != nil && clientLabel(ci.Name, 64) != "" {
-		client = clientLabel(ci.Name, 64)
-		if v := clientLabel(ci.Version, 32); v != "" {
-			client += "@" + v
+
+	if call.Session != nil {
+		if sid := call.Session.ID(); sid != "" {
+			id.session = sid
+			id.key = "session:" + s.tokenNameOf(call) + ":" + sid
+			return id
 		}
 	}
-	id.client = client
-	id.perClient = true
-	id.session = UnknownSession
-	id.key = "client:" + s.tokenNameOf(call) + ":" + client
-	return id
+
+	return local
 }
 
-// identify aliases callIdentity for callers expecting the identify method name.
 func (s *Server) identify(call *sdk.CallToolRequest) callIdentity {
 	return s.callIdentity(call)
 }

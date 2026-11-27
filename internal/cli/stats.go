@@ -69,10 +69,12 @@ the counting differs: an MCP session counts a file once however many answers
 name it, while each 'graphlume tool call' is a session of its own and counts
 it again.
 
-Only numbers, tool names and transports are printed. The log itself records no
-call arguments, only their shape (names, types, sizes) and a salted hash. Logs
-written before 1.0.1 kept the arguments as sent; stats says when a log holds
-such events, and --purge-args rewrites the file without them:
+Only numbers, tool names and transports are printed: a name GraphLume does not
+declare is counted under (unknown). The log itself records no call arguments,
+only their shape (names, types, sizes) and a salted hash. Logs written before
+1.1.0 kept names a client invented, and logs written before 1.0.1 kept the
+arguments as sent; stats says when a log holds such events, and --purge-args
+rewrites the file without them:
 
   graphlume stats --purge-args .graphlume/audit.jsonl
 
@@ -141,7 +143,11 @@ reports no saving. One log and one ledger always give the same card.`,
 				if path == "-" {
 					return fmt.Errorf("%w: --purge-args rewrites a file; name one", errInvalidArgument)
 				}
-				rep, err := purgeAuditFile(path)
+				salt, err := loadAuditSalt()
+				if err != nil {
+					return fmt.Errorf("read audit salt: %w", err)
+				}
+				rep, err := purgeAuditFile(path, salt)
 				if err != nil {
 					return err
 				}
@@ -149,8 +155,8 @@ reports no saving. One log and one ledger always give the same card.`,
 					return emitJSON(cmd.OutOrStdout(), rep)
 				}
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(),
-					"Rewrote %s: removed the arguments from %s event(s); %s line(s) that were not readable events were dropped.\n",
-					path, humanCount(rep.Purged), humanCount(rep.Dropped))
+					"Rewrote %s: removed the arguments from %s event(s); replaced undeclared tool or argument names in %s event(s); %s line(s) that were not readable events were dropped.\n",
+					path, humanCount(rep.Purged), humanCount(rep.Scrubbed), humanCount(rep.Dropped))
 				return nil
 			}
 
@@ -194,7 +200,7 @@ reports no saving. One log and one ledger always give the same card.`,
 	cmd.Flags().StringVar(&session, "session", "", "filter events to a single session ID")
 	cmd.Flags().StringVar(&export, "export", "", "export format: csv or json (argument-free)")
 	cmd.Flags().BoolVar(&purge, "purge-args", false,
-		"rewrite the log without the call arguments that versions before 1.0.1 recorded")
+		"rewrite the log without arguments and without undeclared tool and argument names (replaces FILE)")
 	cmd.Flags().BoolVar(&card, "card", false,
 		"print a screenshot-sized usage card, with the network requests GraphLume itself sent")
 	cmd.Flags().IntVar(&days, "days", 0, "with --card, count only the last N days of calls and requests")
@@ -265,7 +271,7 @@ func runStatsCard(cmd *cobra.Command, g *Global, path string, days int, opts dev
 // so the check that the log is a regular file, the read, the temporary file
 // and the rename all act on that one directory: a symbolic link swapped in
 // between the check and the rename cannot redirect the rewrite elsewhere.
-func purgeAuditFile(path string) (devmcp.AuditPurgeReport, error) {
+func purgeAuditFile(path string, salt []byte) (devmcp.AuditPurgeReport, error) {
 	var rep devmcp.AuditPurgeReport
 	dir, name := filepath.Split(filepath.Clean(path))
 	if dir == "" {
@@ -299,7 +305,7 @@ func purgeAuditFile(path string) (devmcp.AuditPurgeReport, error) {
 			_ = root.Remove(tmpName)
 		}
 	}()
-	rep, err = devmcp.PurgeAuditArguments(in, tmp)
+	rep, err = devmcp.PurgeAuditArguments(in, tmp, salt)
 	if err != nil {
 		return rep, err
 	}
@@ -488,6 +494,12 @@ func renderAuditFootnotes(out io.Writer, sum devmcp.AuditSummary) {
 			"version before 1.0.1, which recorded each call's input as sent. Current versions record only its "+
 			"shape and a salted hash. Run 'graphlume stats --purge-args FILE' to remove the old values.",
 			humanCount(sum.LegacyArgumentEvents)), 88))
+	}
+	if sum.UndeclaredNameEvents > 0 {
+		fmt.Fprintln(out, wrapText(fmt.Sprintf("NOTE: %s event(s) in this log carry a tool or argument name GraphLume "+
+			"does not declare, written by a version before 1.1.0 that kept names a client invented. They are "+
+			"counted under (unknown) above and never printed. Run 'graphlume stats --purge-args FILE' to replace "+
+			"them in the file.", humanCount(sum.UndeclaredNameEvents)), 88))
 	}
 }
 

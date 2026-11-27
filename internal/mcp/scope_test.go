@@ -266,8 +266,8 @@ func TestAuditRecordsTheTokenNameAndNothingAClientClaims(t *testing.T) {
 		ev.Outcome != "protocol_error" || !hasAuditArg(ev.ArgShape, "limit", "number") {
 		t.Errorf("refused REST call recorded as %+v, want hotspots / protocol_error under ci-bot", ev)
 	}
-	if len(events[2].Tool) != auditToolBytes {
-		t.Errorf("an unmatched tool name was recorded at %d bytes, want it cut to %d", len(events[2].Tool), auditToolBytes)
+	if events[2].Tool != auditUnknownTool || len(events[2].ToolHash) != 8 {
+		t.Errorf("an invented tool name was recorded as %q (hash %q), want %s and a hash", events[2].Tool, events[2].ToolHash, auditUnknownTool)
 	}
 	if events[3].TokenName != "" {
 		t.Errorf("a client named its own token through _meta: recorded %q", events[3].TokenName)
