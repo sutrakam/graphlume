@@ -107,6 +107,12 @@ index 333..444 100644
 // builtSHA.
 func newHandoffServer(t *testing.T) *Server {
 	t.Helper()
+	return newHandoffServerWith(t, nil)
+}
+
+// newHandoffServerWith is newHandoffServer with a Refresher.
+func newHandoffServerWith(t *testing.T, refresher Refresher) *Server {
+	t.Helper()
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
 	if err != nil {
@@ -125,7 +131,7 @@ func newHandoffServer(t *testing.T) *Server {
 	cfg := config.Defaults()
 	cfg.RepoRoot = t.TempDir()
 	cfg.MCPProfile = config.MCPFull
-	srv, err := New(Deps{Registry: reg, Graph: graph.New(db), Config: cfg})
+	srv, err := New(Deps{Registry: reg, Graph: graph.New(db), Config: cfg, Refresher: refresher})
 	if err != nil {
 		t.Fatal(err)
 	}

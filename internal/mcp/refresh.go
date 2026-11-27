@@ -31,6 +31,18 @@ type Invalidator interface {
 	Invalidate()
 }
 
+// answersBeforeRefresh reports whether a tool answers without the edit
+// check. handoff does: it reads the working tree itself (git diff and status)
+// and maps each changed file on whichever side of the diff the index holds,
+// so an index that has not caught up leaves it correct. On a 19,000-file
+// repository re-indexing one edited file took 7-13 s, which every handoff
+// after an edit waited for. Nor does it start the check in the background:
+// measured there, a check running beside each handoff made the next answers
+// slower (every read pays for the run's figures while a write is in flight,
+// and each finished check reloads the server's caches), p95 13.8 s against
+// the 2 s handoff is budgeted. A later call of any other tool runs it.
+func answersBeforeRefresh(tool string) bool { return tool == "handoff" }
+
 // invalidateIndex tells the server's Refresher, if it can be told, that a
 // file was just written.
 func (s *Server) invalidateIndex() {

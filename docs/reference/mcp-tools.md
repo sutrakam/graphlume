@@ -845,6 +845,12 @@ never a silent gap. Paths are relative to the project root, also in a project
 below its repository's top, and the diff's prefixes are pinned, so a user's
 `diff.mnemonicPrefix` cannot turn edits into renames.
 
+On a server that checks edits (`serve`, by default), `handoff` is the one tool
+that does not run the check: mapping each file on the side the index holds
+keeps it correct against an index that has not caught up. When the index does
+not hold the working tree's content of some changed files, a caveat says how
+many; a later call of another tool re-indexes them.
+
 The text counts every byte against `budget` (bytes / 4); the goal is shown up
 to an eighth of it. The header, the
 caveats and each section's heading and count are never dropped; list entries

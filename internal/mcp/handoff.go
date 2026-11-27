@@ -150,6 +150,9 @@ type HandoffCapsule struct {
 	// that is neither the base's nor the working tree's, so their changed
 	// definitions cannot be named.
 	unmappedFiles bool
+	// behind is how many changed files the index holds in a version other
+	// than the working tree's: re-indexing them would change the answer.
+	behind int
 }
 
 func (s *Server) registerHandoff(allowed map[string]bool) {
@@ -389,6 +392,13 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 	}
 	s.handoffCallersAndTests(ctx, runID, lookups, &c)
 	c.Unresolved = unresolvedSections(&c)
+	// handoff does not run the edit check (answersBeforeRefresh), so say
+	// when the index is behind the working tree and what catches it up.
+	if c.behind > 0 && s.deps.Refresher != nil {
+		c.Caveats = append(c.Caveats, fmt.Sprintf("The index does not hold the working tree's content of %d changed "+
+			"file(s) yet, and handoff does not wait for them to be re-indexed, so it maps them as the index holds "+
+			"them (see the line mapping). Other tools re-index them before they answer.", c.behind))
+	}
 
 	// The files not to open in full and the hotspots among the changed
 	// files: the part of the capsule that holds across a session, laid out
@@ -568,6 +578,11 @@ func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string
 		c.Caveats = append(c.Caveats, fmt.Sprintf("%s: the index already holds the edits to %d changed file(s), so "+
 			"their changes were mapped on the working tree's lines; a definition removed from those files is no "+
 			"longer in the index and cannot be named.", mappingWorkingTree, n))
+	}
+	for _, sd := range sides {
+		if sd.path != "" && !sd.newSide {
+			c.behind++
+		}
 	}
 	if why != "" {
 		c.unmappedFiles = true

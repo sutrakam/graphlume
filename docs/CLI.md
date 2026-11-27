@@ -3598,7 +3598,7 @@ log; that is why the stdio case differs.
 | `--allowed-host name` | with `--http`, also accept this `Host`/`Origin` hostname, such as a tunnel's (repeatable) |
 | `--tokens-file FILE` | with `--http`, accept the named, scoped tokens in this file instead of one token; see [`serve create-token`](#serve-create-token) |
 | `--audit-log FILE` | append one JSON line per tool call (default: `$GRAPHLUME_AUDIT_LOG`); records the call, never the answer |
-| `--check-edits` | on by default: before every answer, re-index the files changed in the working tree since the last check; `--check-edits=false` turns it off |
+| `--check-edits` | on by default: before every answer, re-index the files changed in the working tree since the last check (except `handoff`, which reads the working tree itself); `--check-edits=false` turns it off |
 | `--watch` | also keep the index current between questions, as `graphlume watch` does |
 | `--estate FILE` | on the `full` profile, also expose the `estate` tool over the members in this estate file (the format `system --members` reads) |
 
@@ -3622,6 +3622,12 @@ describes the code as it is now. The answer says so: its provenance carries
   and left for `graphlume migrate`.
 - A file saved after the check, or an editor buffer that is not saved, is not
   in the answer.
+- `handoff` does not run the check. It reads the working tree itself (git diff
+  and status) and maps each changed file on the side of the diff the index
+  holds, so an index that has not caught up leaves it correct, and it says how
+  many changed files the index is behind on. A later call of another tool
+  re-indexes them. On a 19,000-file repository one edited file took 7 to 13 s
+  to re-index, which every handoff after an edit used to wait for.
 
 ```bash
 claude mcp add graphlume -- graphlume --project /path/to/repo serve
