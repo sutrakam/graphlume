@@ -18,6 +18,8 @@ type promptArgs struct {
 	MaxTokens   int    `json:"max_tokens,omitempty" jsonschema:"Estimated token budget (bytes/4) for grounded context. Default 1200."`
 	IncludeDiff *bool  `json:"include_diff,omitempty" jsonschema:"Include uncommitted git diff file names when grounding. Default true."`
 	ScopeDir    string `json:"scope_dir,omitempty" jsonschema:"Optional directory prefix to scope candidate symbols and tests."`
+
+	expandArg
 }
 
 func (s *Server) registerPrompt(allowed map[string]bool) {
@@ -74,6 +76,7 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 	if err != nil {
 		return s.reply(ctx, call, &Response{Summary: "Prompt grounding skipped: index unavailable."})
 	}
+	expand, expandNotes := devctx.ValidateExpand(args.Task, args.Expand)
 
 	callCtx, cancelCall := context.WithTimeout(ctx, timeout)
 	defer cancelCall()
@@ -111,6 +114,7 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 		// (0 of 200 prompts grounded within 200 ms on 17,700 files).
 		FastColdStart: true,
 		Semantic:      s.deps.PackSemantic,
+		Expand:        expand,
 	})
 	if err != nil {
 		return failFrom(err, "prompt grounding failed: %v", err)
@@ -137,7 +141,7 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 		IndexStatus:   status,
 		Summary:       summary,
 		Items:         items,
-		Notes:         promptNotes(spec),
+		Notes:         append(promptNotes(spec), expandNotes...),
 	})
 }
 

@@ -28,6 +28,7 @@ func newPromptCmd(g *Global) *cobra.Command {
 		noDiff    bool
 		hookOut   bool
 		scopeDir  string
+		expand    []string
 	)
 	cmd := &cobra.Command{
 		Use:   "prompt [task]",
@@ -162,6 +163,7 @@ so the prompt is still sent, without added context.`,
 				DirtyFingerprint: dirtyFP,
 				DiffFiles:        diffFiles,
 				FastColdStart:    true,
+				Expand:           validExpand(g, raw, expand),
 			})
 			if err != nil {
 				return err
@@ -177,7 +179,19 @@ so the prompt is still sent, without added context.`,
 	cmd.Flags().BoolVar(&noDiff, "no-diff", false, "Do not include uncommitted git diff files")
 	cmd.Flags().BoolVar(&hookOut, "hook", false, "Emit UserPromptSubmit hook JSON payload")
 	cmd.Flags().StringVar(&scopeDir, "scope", "", "Scope candidate symbols to a directory prefix")
+	cmd.Flags().StringSliceVar(&expand, "expand", nil, "Identifier names the code may use, comma-separated (at most 12)")
 	return cmd
+}
+
+// validExpand is the expand terms grounding will search, with what was
+// dropped logged rather than printed: standard output is the prompt, or the
+// hook's JSON.
+func validExpand(g *Global, raw string, terms []string) []string {
+	kept, notes := devctx.ValidateExpand(raw, terms)
+	for _, n := range notes {
+		g.Log().Info(n)
+	}
+	return kept
 }
 
 // hookInputLimit caps the hook's JSON. A prompt is text a person typed; a

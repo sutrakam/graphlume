@@ -1270,12 +1270,20 @@ use `symbol`.
 | Flag | Effect |
 |---|---|
 | `-n`, `--limit N` | maximum files to report (default 20; must be at least 1) |
+| `--expand a,b,c` | identifier names you believe the code uses, at most 12; searched below the query's own words |
 
 The query is built as the MCP `search` tool builds it: punctuation
 separates words, so `a.go`, `main()`, `hello-world` and `x:y` search for those
 words side by side and never reach the full-text parser as syntax. `AND`, `OR`
 and `NOT` between two terms, a trailing `*` and a quoted phrase keep their
 meaning. `--json` keys are `file_id`, `path` and `score`.
+
+`--expand` is the MCP `search` tool's `expand`: the files the names find are
+fused with the query's by reciprocal rank at 0.6 of its weight, a file only
+they find is listed when it matches two of them and tagged
+`discovery_mode=agent_expansion`, and what was dropped is logged. With it the
+`--json` keys are `query`, `expand`, `index_revision`, `matches` (each with
+`path`, `why`, `discovery_mode` and `expand_terms`), `truncated` and `notes`.
 
 ```
 $ graphlume search callback -n 5
@@ -1380,6 +1388,7 @@ way to see *why* an agent received what it received.
 | `--experimental-semantic` | also seed the pack from semantic search, where it is enabled (experimental: it did not pass the recall gate for context packs) |
 | `--max-symbols N` | override the symbol budget |
 | `--show-excluded` | list everything considered and left out, with the reason |
+| `--expand a,b,c` | identifier names you believe the code uses, at most 12; each counts as half a task word, and an item only they admit is tagged `discovery_mode=agent_expansion` with no confidence |
 
 ```
 $ graphlume context "Add secret redaction to MCP responses"
@@ -1443,6 +1452,7 @@ echo '{"hook_event_name":"UserPromptSubmit","prompt":"fix it"}' | graphlume prom
 | `--scope <dir>` | only candidate symbols under this directory |
 | `--no-diff` | leave out the uncommitted diff's files |
 | `--hook` | act as a Claude Code `UserPromptSubmit` hook |
+| `--expand a,b,c` | identifier names you believe the code uses, at most 12; a file only they find is a candidate when it matches two of them |
 
 With `--hook` it reads the hook's JSON from standard input (at most 1 MiB,
 within 3 seconds, never from a terminal) and writes one line of JSON:
@@ -3589,7 +3599,7 @@ log; that is why the stdio case differs.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~810 tokens), `minimal` (8 tools, ~2.4k tokens, the default), `standard` (19 tools, ~6.1k tokens), `full` (48 tools, ~14.3k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~850 tokens), `minimal` (8 tools, ~2.6k tokens, the default), `standard` (19 tools, ~6.4k tokens), `full` (48 tools, ~14.5k tokens) |
 | `--list-tools` | print the exposed tools and exit |
 | `--http host:port` | serve MCP over Streamable HTTP at `/mcp` instead of stdio, for clients that only accept a remote server |
 | `--allow-remote` | with `--http`, allow a non-loopback listen address |

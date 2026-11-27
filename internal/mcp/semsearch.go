@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
 )
 
@@ -37,13 +36,14 @@ const searchFanIn = search.MaxPerSignal
 
 // searchByMeaning answers mode semantic (symbols by meaning) and hybrid
 // (files, by weighted RRF of the bm25 list and the semantic list mapped to
-// files). An error wrapping devctx.ErrSemanticUnavailable means the caller
-// falls back to lexical.
+// files, with the files the expand terms find as a third list). An error
+// wrapping devctx.ErrSemanticUnavailable means the caller falls back to
+// lexical.
 //
 // A result found only by meaning is tagged discovery_mode=semantic_seed and
 // carries no confidence: similarity is a lead, not a relationship.
 func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode, query, match string,
-	limit int, rewritten []string) (*Response, error) {
+	limit int, rewritten, expand []string) (*Response, error) {
 	fan := limit + 1
 	if mode == searchHybrid {
 		fan = max(fan, searchFanIn)
@@ -89,79 +89,36 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 		return resp, nil
 	}
 
-	// Hybrid: files. The bm25 list, and each file's best semantic hit.
+	// Hybrid: files. The bm25 list, each file's best semantic hit, and the
+	// files the expand terms find.
 	matches, err := s.deps.Registry.SearchFiles(ctx, match, searchFanIn)
 	if err != nil {
 		return nil, err
 	}
-	type semFile struct {
-		rank int
-		sym  registry.SymbolHit
-	}
-	byPath := map[string]*search.Candidate{}
-	semOf := map[string]semFile{}
-	var cands []*search.Candidate
-	candFor := func(path string) *search.Candidate {
-		c := byPath[path]
-		if c == nil {
-			c = &search.Candidate{ID: int64(len(cands) + 1), Path: path, Ranks: map[search.Signal]int{},
-				Beta: search.StructuralMultiplier(search.PathStructure(path))}
-			byPath[path] = c
-			cands = append(cands, c)
+	var exp []devctx.ExpansionMatch
+	if len(expand) > 0 {
+		if exp, err = devctx.SearchExpansion(ctx, s.deps.Registry, expand, searchFanIn); err != nil {
+			return nil, err
 		}
-		return c
 	}
-	for i, m := range matches {
-		candFor(m.Path).Ranks[search.SignalLexical] = i + 1
-	}
-	fileRank := 0
+	meaning := map[string]semFile{}
 	for _, h := range hits {
 		sym, ok := syms[h.SymbolID]
 		if !ok {
 			continue
 		}
-		if _, seen := semOf[sym.FilePath]; seen {
+		if _, seen := meaning[sym.FilePath]; seen {
 			continue
 		}
-		fileRank++
-		semOf[sym.FilePath] = semFile{rank: h.Rank, sym: sym}
-		c := candFor(sym.FilePath)
-		c.Ranks[search.SignalSemantic] = fileRank
-		c.ExactName = search.ExactName(query, sym.Name)
+		meaning[sym.FilePath] = semFile{rank: len(meaning) + 1, sym: sym}
 	}
-	// Candidate ids are assigned in first-seen order, which is fixed by the two
-	// ranked lists; the path tie-break makes the output independent of it.
-	flat := make([]search.Candidate, len(cands))
-	for i, c := range cands {
-		flat[i] = *c
-	}
-	fused := search.Fuse(flat, search.WeightsFor(search.QueryShape(query), true))
-	pathOf := make(map[int64]string, len(cands))
-	for _, c := range cands {
-		pathOf[c.ID] = c.Path
-	}
-	more := len(fused) > limit
+	files := fileLists{query: query, semantic: true, lexical: matches, meaning: meaning, expansion: exp}.fuse()
+	more := len(files) > limit
 	if more {
-		fused = fused[:limit]
+		files = files[:limit]
 	}
-	for _, f := range fused {
-		p := pathOf[f.ID]
-		it := Item{Kind: "file", Path: p}
-		_, lexical := f.SignalRanks[search.SignalLexical]
-		sf, semantic := semOf[p]
-		switch {
-		case lexical && semantic:
-			it.Why = fmt.Sprintf("full-text match; also near the query by meaning (%s)", sf.sym.Name)
-		case semantic:
-			it.Why = fmt.Sprintf("near the query by meaning only (%s); no full-text match, a lead to verify", sf.sym.Name)
-			it.DiscoveryMode = devctx.DiscoveryModeSemanticSeed
-		default:
-			it.Why = "full-text match"
-		}
-		if semantic {
-			it.Name, it.Line = sf.sym.Name, sf.sym.StartLine
-		}
-		resp.Items = append(resp.Items, it)
+	for _, f := range files {
+		resp.Items = append(resp.Items, f.item())
 	}
 	resp.Summary = fmt.Sprintf("%d file(s) matching %q by text or meaning.", len(resp.Items), query)
 	if more {

@@ -381,7 +381,8 @@ func toolDescriptions() map[string]string {
 			"searches the index and returns the paths of the matching files, best match first, at a " +
 			"fraction of the context. Use it when you know roughly what you are looking for but not " +
 			"where it lives, and to confirm any relationship result that came back empty, incomplete " +
-			"or low-confidence.",
+			"or low-confidence. For a vague or plain-English query, pass 3-8 identifier names the code " +
+			"likely uses in expand.",
 
 		"symbol": "Locate a symbol's definition by name. Faster and more precise than searching " +
 			"when you already know the identifier. Every definition of the name is listed with its " +
@@ -432,7 +433,8 @@ func toolDescriptions() map[string]string {
 			"there, and notable near-misses are listed with the reason they were excluded. Using this " +
 			"instead of grepping the repository is the point of this server; prefer it over " +
 			"search and symbol when you are starting a change rather than looking up one " +
-			"known symbol.",
+			"known symbol. For a vague or plain-English task, pass 3-8 identifier names the code " +
+			"likely uses in expand.",
 
 		"impact": "Before changing a symbol, find out what depends on it. Separates DIRECT " +
 			"callers (a proven call edge) from INDIRECT reach and from dispatch rows the runtime MAY " +

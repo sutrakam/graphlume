@@ -39,9 +39,9 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 
 | Tool | Profile | Parameters | What it does |
 |---|---|---|---|
-| `context` | minimal (default) | `task` (required), `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset` | CALL THIS FIRST when you are about to change code, before exploring the repository by hand. |
+| `context` | minimal (default) | `task` (required), `expand`, `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset` | CALL THIS FIRST when you are about to change code, before exploring the repository by hand. |
 | `overview` | minimal (default) | none | Call this FIRST, before any other GraphLume tool. |
-| `search` | minimal (default) | `query` (required), `limit`, `mode` | Full-text search across indexed source, and by meaning when semantic search is enabled. |
+| `search` | minimal (default) | `query` (required), `expand`, `limit`, `mode` | Full-text search across indexed source, and by meaning when semantic search is enabled. |
 | `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence` | Locate a symbol's definition by name. |
 | `definition` | minimal (default) | `name` (required), `line`, `min_confidence`, `path` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
 | `references` | minimal (default) | `name` (required), `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
@@ -81,7 +81,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `lessons` | full | `top` | Report what the recorded task lessons say the context keeps missing, and what keeps helping. |
 | `events` | full | `broker`, `topic` | List the event bus topics the code publishes to or consumes from, each with its producers and consumers. |
 | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
-| `prompt` | full | `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
+| `prompt` | full | `expand`, `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
 | `handoff` | full | `base`, `budget`, `goal` | Token-budgeted handoff from the working tree's diff: changed definitions (deleted first), their callers, tests to run, and every changed file. |
 | `taint` | full | `max_call_depth`, `max_states_per_source` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
 | `skeleton` | full | `path` (required) | Signature-only view of one file, implementation bodies stripped; each answer reports its measured reduction. |
@@ -93,11 +93,12 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 
 ### `context`
 
-CALL THIS FIRST when you are about to change code, before exploring the repository by hand. Give it the task in plain English and it returns the minimum set of files, symbols, tests and database tables the change actually touches, found by walking the call graph rather than by keyword matching. Every included item states why it is there, and notable near-misses are listed with the reason they were excluded. Using this instead of grepping the repository is the point of this server; prefer it over search and symbol when you are starting a change rather than looking up one known symbol.
+CALL THIS FIRST when you are about to change code, before exploring the repository by hand. Give it the task in plain English and it returns the minimum set of files, symbols, tests and database tables the change actually touches, found by walking the call graph rather than by keyword matching. Every included item states why it is there, and notable near-misses are listed with the reason they were excluded. Using this instead of grepping the repository is the point of this server; prefer it over search and symbol when you are starting a change rather than looking up one known symbol. For a vague or plain-English task, pass 3-8 identifier names the code likely uses in expand.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `task` | string | yes | Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally. |
+| `expand` | array | no | Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's own words. |
 | `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `max_files` | integer | no | Cap on returned items (default 20). Raise only if the default answer is genuinely too narrow. |
@@ -127,6 +128,22 @@ and not for context packs. It is turned on in the user config with
 `semantic.experimental_context: true` (or `graphlume context
 --experimental-semantic` for one command).
 
+`expand` takes the calling agent's guesses at the names the code uses: for "where
+do we charge the card", `["capturePayment", "settle", "billing"]`. No model and no
+network are involved; the terms are searched as text, as the task's words are,
+with semantic search on or off. At most 12 are used, each 2 to 64 letters, digits
+or `_ . - /`; operators, repeats, respellings (`capture_payment` of
+`capturePayment`) and words already in the task are dropped, and one note says
+how many and why. An expand term counts as half a task word: a file matching one
+task word and one expand term is still not enough, so a single-word coincidence
+stays out, and a file only expand terms match needs two of them. An item admitted
+only because of them is tagged `discovery_mode=agent_expansion` and carries no
+confidence; its reason lists the expand terms it matched, and so does every other
+item's that matched any. Having no confidence, such an item is below `context`'s
+default floor (`medium`), as a text match is; pass `min_confidence: low` to see
+it. Up to four such files can start the graph walk, and what the walk reaches
+keeps its own edge confidence. `prompt` grounding takes the same `expand`.
+
 ### `overview`
 
 Call this FIRST, before any other GraphLume tool. Reports what the project is, how much of it is indexed, which languages it uses, and how much of the code GraphLume could resolve. The resolution figure is the important one: it tells you whether relationship answers for this repo are trustworthy or mostly inferred. Do not guess at coverage — this tool states it.
@@ -135,15 +152,24 @@ No parameters.
 
 ### `search`
 
-Full-text search across indexed source. Prefer this over your own grep: it searches the index and returns the paths of the matching files, best match first, at a fraction of the context. Use it when you know roughly what you are looking for but not where it lives, and to confirm any relationship result that came back empty, incomplete or low-confidence.
+Full-text search across indexed source. Prefer this over your own grep: it searches the index and returns the paths of the matching files, best match first, at a fraction of the context. Use it when you know roughly what you are looking for but not where it lives, and to confirm any relationship result that came back empty, incomplete or low-confidence. For a vague or plain-English query, pass 3-8 identifier names the code likely uses in expand.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `query` | string | yes | Search terms. Matches identifiers and code text; camelCase identifiers are searchable by their parts, so 'callback' finds handleCallback. Punctuation separates words: 'errors.New' finds those two side by side. |
+| `expand` | array | no | Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's own words. |
 | `limit` | integer | no | Most files to return. Default 20, maximum 200. |
 | `mode` | string | no | lexical (full text), semantic (symbols by meaning) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical. |
 
 `mode` matters only where the user has enabled semantic search (`graphlume semantic enable`, in a terminal; no tool can enable it or fetch its model). Without it every mode is a lexical search, and the answer says so. `hybrid` fuses the full-text ranking with the semantic one by reciprocal rank and returns files; `semantic` returns symbols. A result found only by meaning is tagged `discovery_mode=semantic_seed` and carries no confidence: it is a lead to verify, never a relationship. If the stored vectors cannot answer (made by another model, say), the answer is the lexical one with one note.
+
+`expand` adds a ranked list of the files the caller's guessed identifier names
+match, validated as for `context`, and fuses it with the full-text list (and the
+semantic one in `hybrid`) by weighted reciprocal rank, at 0.6 of the full-text
+weight. A file only the expand terms find is listed only when it matches two of
+them, and is tagged `discovery_mode=agent_expansion`; every row says which expand
+terms it matched. `mode: semantic` ranks symbols by meaning alone and does not
+search them, and says so.
 
 ### `symbol`
 
@@ -793,16 +819,21 @@ under `do_not_read` instead of being offered as a target.
 The candidates come from indexed lookups, as on the command line and in the
 hook: the prompt's code-shaped identifiers and its plain words as typed
 (`Transaction`, `save`, a capitalised `Handle`) are looked up as definition
-names, then files holding any of its subject words are searched. The whole
+names, then files holding any of its subject words are searched. With
+`expand` (validated as for `context`), the files the caller's guessed names
+find come after those, each matching at least two of them, and are tagged
+`discovery_mode=agent_expansion` with no confidence. The whole
 call, git included, answers within the configured timeout (200 ms by
 default); git reads `HEAD` and the changed tracked files at once, and lists
 no untracked files, whose directory walk is most of what `git status` costs on
 a large checkout. Past the timeout the prompt comes back unmodified
-(`timeout_fallback`). Measured on a 17,700-file index: 189 of 200 prompts
-grounded, p50 145 ms, p95 203 ms.
+(`timeout_fallback`). Measured on a 17,700-file index, without `expand`: 189
+of 200 prompts grounded, p50 145 ms, p95 203 ms. Each expand term adds one or
+two indexed full-text queries inside the same timeout.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `expand` | array | no | Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's own words. |
 | `include_diff` | boolean | no | Include the changed tracked files from git |
 | `max_tokens` | integer | no | Estimated token budget for grounded context |
 | `mode` | string | no | Grounding mode: 'off', 'auto', or 'always' |
