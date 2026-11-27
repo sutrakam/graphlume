@@ -68,6 +68,7 @@ var validToolNames = map[string]bool{
 var validPromptNames = map[string]bool{
 	"plan_refactor": true,
 	"review_change": true,
+	"review_brief":  true,
 	"get_oriented":  true,
 }
 

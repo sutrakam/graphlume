@@ -273,3 +273,24 @@ func TestWorkspaceManifestsAreReadNeverRun(t *testing.T) {
 		}
 	}
 }
+
+// TestReviewBriefOrdersWhatItIsGiven keeps the review brief an ordering of
+// facts measured elsewhere: the diff analysis, the churn count and the
+// policy check each have one implementation, and a brief that read the
+// index, the disk, git or the network itself would be a second one that
+// could disagree with the tools.
+func TestReviewBriefOrdersWhatItIsGiven(t *testing.T) {
+	allowed := map[string]bool{
+		"github.com/satyendrakumarsingh/graphlume/internal/capability":        true,
+		"github.com/satyendrakumarsingh/graphlume/internal/capability/impact": true,
+		"github.com/satyendrakumarsingh/graphlume/pkg/model":                  true,
+	}
+	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/internal/capability/reviewbrief") {
+		switch {
+		case strings.HasPrefix(imp, "github.com/satyendrakumarsingh/graphlume/") && !allowed[imp]:
+			t.Errorf("layering rule: internal/capability/reviewbrief imports %q — it orders what it is given and measures nothing", imp)
+		case imp == "os" || imp == "os/exec" || imp == "net" || strings.HasPrefix(imp, "net/") || strings.HasPrefix(imp, "database/"):
+			t.Errorf("layering rule: internal/capability/reviewbrief imports %q — it reads nothing but its input", imp)
+		}
+	}
+}

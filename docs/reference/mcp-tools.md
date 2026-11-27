@@ -1240,6 +1240,20 @@ Every tool is `<verb>_<noun>`, with one name and no aliases; see
 
 ## Prompts and instructions
 
-The server sends under 900 bytes of session instructions and offers three
-prompts: `plan_refactor` (argument `symbol`), `changes` (argument
-`symbols`) and `get_oriented`. See [protocols](../guides/protocols.md#mcp).
+The server sends under 900 bytes of session instructions and offers four
+prompts: `plan_refactor` (argument `symbol`), `review_change` (argument
+`symbols`), `review_brief` (arguments `base` and `head`) and `get_oriented`.
+See [protocols](../guides/protocols.md#mcp).
+
+`review_brief` (arguments `base`, optional `head`) is computed when it is
+asked for. It lists the symbols the range changed, each with four factors
+shown as measured: `proven_callers` (direct callers a compiler proved, tests
+excluded), `churn` (recent commits touching the file, counted as `hotspots`
+counts them), `tests` (tests that reach the symbol; `untested` when none do)
+and `policy_violations` (from `graphlume policy check` for the same range, by
+rule id). The list is ordered by those factors in that sequence, each compared
+as a raw count, then by path and name; there is no weighted score. A factor
+that could not be measured (no git history, no policy) is said to be
+unmeasured, never shown as zero. The first 50 entries are listed and the rest
+are paged through `changes`; the review steps follow the list. Outside a git
+repository, or with no index, the prompt answers with why.

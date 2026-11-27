@@ -199,8 +199,9 @@ func TestScopedGuidanceNamesOnlyToolsInScope(t *testing.T) {
 			t.Errorf("%s: the profile's instructions changed:\n%s", p, serverInstructions(p))
 		}
 	}
-	if len(scoped.Prompts()) != 0 || len(full.Prompts()) != 3 {
-		t.Errorf("prompts: scoped has %d (want 0), an unscoped server has %d (want 3)", len(scoped.Prompts()), len(full.Prompts()))
+	if len(scoped.Prompts()) != 0 || len(full.Prompts()) != len(promptSpecs()) {
+		t.Errorf("prompts: scoped has %d (want 0), an unscoped server has %d (want %d)",
+			len(scoped.Prompts()), len(full.Prompts()), len(promptSpecs()))
 	}
 }
 

@@ -195,16 +195,8 @@ func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Opt
 		return nil, fmt.Errorf("hotspots: read history: %w", err)
 	}
 
-	rep := &Report{RunID: runID, CommitsRead: len(commits), WindowFull: len(commits) >= window}
-	for i := range commits {
-		if commits[i].ShallowBoundary {
-			rep.ShallowClone = true
-		}
-		if commits[i].Truncated {
-			rep.Partial = true
-			rep.WindowFull = true // more history exists; it was not read in time
-		}
-	}
+	rep := &Report{RunID: runID}
+	describeWindow(rep, commits, window)
 
 	// Pass 1: change frequency per path.
 	type churn struct {
@@ -413,6 +405,71 @@ func keep(p string, opts Options) bool {
 		return false
 	}
 	return true
+}
+
+// describeWindow records how much history a walk read: the count, whether
+// more exists beyond the window, and whether a shallow clone or the time
+// budget cut it.
+func describeWindow(rep *Report, commits []Commit, window int) {
+	rep.CommitsRead, rep.WindowFull = len(commits), len(commits) >= window
+	for i := range commits {
+		if commits[i].ShallowBoundary {
+			rep.ShallowClone = true
+		}
+		if commits[i].Truncated {
+			rep.Partial = true
+			rep.WindowFull = true // more history exists; it was not read in time
+		}
+	}
+}
+
+// ChurnReport is the change frequency of a set of files, counted the way
+// Rank counts it, with none of the ranking.
+type ChurnReport struct {
+	// Commits maps each asked-for path to how many non-merge commits in the
+	// window touched it. A path no commit touched is present with 0.
+	Commits map[string]int
+	// CommitsRead, WindowFull, ShallowClone, Partial and MergesSkipped say
+	// how much history the counts are drawn from, as on Report.
+	CommitsRead, MergesSkipped        int
+	WindowFull, ShallowClone, Partial bool
+	Notes                             []string
+}
+
+// Churn counts, for each of paths, the commits among the most recent window
+// (zero means DefaultCommitWindow) that touched it. Merge commits are not
+// counted, as in Rank, so the number reproduces from
+// `git log -n <window> --name-only`.
+func Churn(ctx context.Context, hist History, paths []string, window int) (ChurnReport, error) {
+	out := ChurnReport{Commits: make(map[string]int, len(paths))}
+	if hist == nil {
+		return out, fmt.Errorf("hotspots: history is required")
+	}
+	for _, p := range paths {
+		out.Commits[p] = 0
+	}
+	window = orDefault(window, DefaultCommitWindow)
+	commits, err := hist.Commits(ctx, window)
+	if err != nil {
+		return out, fmt.Errorf("hotspots: read history: %w", err)
+	}
+	rep := &Report{}
+	describeWindow(rep, commits, window)
+	for _, c := range commits {
+		if c.Merge {
+			rep.MergesSkipped++
+			continue
+		}
+		for _, p := range uniq(c.Paths) {
+			if n, ok := out.Commits[p]; ok {
+				out.Commits[p] = n + 1
+			}
+		}
+	}
+	out.CommitsRead, out.MergesSkipped = rep.CommitsRead, rep.MergesSkipped
+	out.WindowFull, out.ShallowClone, out.Partial = rep.WindowFull, rep.ShallowClone, rep.Partial
+	out.Notes = historyNotes(rep)
+	return out, nil
 }
 
 // historyNotes says how much of the history the ranking saw, when that is
