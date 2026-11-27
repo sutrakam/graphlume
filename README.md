@@ -418,7 +418,7 @@ jobs:
 
 | Input | Default | Purpose |
 |---|---|---|
-| `version` | `v1.0.1` | GraphLume release to run (`latest` is accepted) |
+| `version` | `v1.1.0` | GraphLume release to run (`latest` is accepted) |
 | `fail-on` | `high` | Lowest severity that fails the check: `high`, `medium`, `low` or `none` |
 | `accuracy` | `auto` | `auto` imports compiler facts first; `fast` uses heuristic edges only |
 | `comment-pr` | `true` | Post or update the sticky pull request report |

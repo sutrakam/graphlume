@@ -330,7 +330,7 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 			if err := os.MkdirAll(filepath.Dir(c.Path), 0o750); err != nil {
 				return results, fmt.Errorf("create directory for %s: %w", c.Name, err)
 			}
-			if err := os.WriteFile(c.Path, merged, 0o600); err != nil { //nolint:gosec // G703: the path comes from the fixed client list, not from input
+			if err := writeFileAtomic(c.Path, merged); err != nil {
 				return results, fmt.Errorf("write %s config: %w", c.Name, err)
 			}
 		}

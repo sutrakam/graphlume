@@ -13,6 +13,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
 	"github.com/satyendrakumarsingh/graphlume/internal/export"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -38,9 +39,10 @@ import (
 // below: a test can construct an exportOptions with nothing but a Format and
 // assert on the refusal, which is exactly what the format-validation test does.
 type exportOptions struct {
-	Format        string
-	Out           string
-	MinConfidence string
+	Format             string
+	Out                string
+	MinConfidence      string
+	IncludeSecretPaths bool
 
 	g   *Global
 	cmd *cobra.Command
@@ -85,6 +87,8 @@ a good artifact with a truncated one.`,
 	f.StringVar(&opts.Out, "out", "", "write to this file instead of stdout")
 	f.StringVar(&opts.MinConfidence, "min-confidence", string(model.ConfidenceLow),
 		"confidence floor for exported facts (exact|high|medium|low)")
+	f.BoolVar(&opts.IncludeSecretPaths, "include-secret-paths", false,
+		"also export definitions in secret-bearing files (.env, credentials, keys, secrets/); names only, never values")
 	if err := cmd.MarkFlagRequired("format"); err != nil {
 		// MarkFlagRequired only fails on a flag that was never registered, two
 		// lines above. Panicking here would be a naked panic in production
@@ -152,7 +156,7 @@ func runExport(opts exportOptions) error {
 	}
 	defer s.close()
 
-	g, st, err := loadExportGraph(ctx, s, floor)
+	g, st, err := loadExportGraph(ctx, s, floor, opts.IncludeSecretPaths)
 	if err != nil {
 		return err
 	}
@@ -177,6 +181,7 @@ type exportStats struct {
 	symbolsRead       int
 	symbolsBelowFloor int
 	symbolsUnkeyable  int // no FQN and no name: nothing to call the node
+	symbolsSecretPath int
 	nodesKept         int // metrics.Graph.Order()
 	disambiguated     int // keys that collided and were made distinct
 
@@ -184,17 +189,60 @@ type exportStats struct {
 	edgesBelowFloor int
 	edgesDangling   int // an endpoint was dropped above, so the edge has none
 	edgesSelfLoop   int // from == to: metrics.NewGraph will not keep it
+	edgesSecretPath int
 	edgesKept       int // len(metrics.Graph.Edges())
 }
 
 // edgesDropped is the sum of the named reasons, so a test can assert that
 // read minus kept is fully explained rather than approximately explained.
 func (st exportStats) edgesDropped() int {
-	return st.edgesBelowFloor + st.edgesDangling + st.edgesSelfLoop
+	return st.edgesBelowFloor + st.edgesDangling + st.edgesSelfLoop + st.edgesSecretPath
+}
+
+// secretCut counts what withoutSecretPaths removed, so the export can say so.
+type secretCut struct{ symbols, edges int }
+
+// withoutSecretPaths removes every symbol defined in a secret-bearing file
+// (security.IsSecretBearingPath) and every edge touching one. This is the
+// bulk-surface half of the secret-path policy: an export enumerates
+// definitions nobody asked about, and a credential file's definitions are
+// its content. Config keys stay, unless the file defining them is
+// secret-bearing.
+func withoutSecretPaths(paths map[int64]string, symbols []model.Symbol, edges []model.Edge) ([]model.Symbol, []model.Edge, secretCut) {
+	var cut secretCut
+	dropped := make(map[int64]bool)
+	kept := make([]model.Symbol, 0, len(symbols))
+	for _, s := range symbols {
+		if security.IsSecretBearingPath(paths[s.FileID]) {
+			dropped[s.ID] = true
+			cut.symbols++
+			continue
+		}
+		kept = append(kept, s)
+	}
+	keptEdges := make([]model.Edge, 0, len(edges))
+	for _, e := range edges {
+		if dropped[e.SrcID] || dropped[e.DstID] {
+			cut.edges++
+			continue
+		}
+		keptEdges = append(keptEdges, e)
+	}
+	return kept, keptEdges, cut
+}
+
+// apply folds the cut into the stats as read-and-dropped, so every count
+// still adds up.
+func (c secretCut) apply(st exportStats) exportStats {
+	st.symbolsRead += c.symbols
+	st.symbolsSecretPath = c.symbols
+	st.edgesRead += c.edges
+	st.edgesSecretPath = c.edges
+	return st
 }
 
 // loadExportGraph reads the committed run into the shape internal/export takes.
-func loadExportGraph(ctx stdctx.Context, s *session, floor model.Confidence) (metrics.Graph, exportStats, error) {
+func loadExportGraph(ctx stdctx.Context, s *session, floor model.Confidence, includeSecret bool) (metrics.Graph, exportStats, error) {
 	files, err := s.reg.Files(ctx, s.runID)
 	if err != nil {
 		return metrics.Graph{}, exportStats{}, fmt.Errorf("export: read files of run %d: %w", s.runID, err)
@@ -221,7 +269,12 @@ func loadExportGraph(ctx stdctx.Context, s *session, floor model.Confidence) (me
 	}
 	symbols = append(symbols, top.Callers...)
 	edges = append(edges, top.Edges...)
-	return buildExportGraph(ctx, paths, symbols, edges, floor)
+	cut := secretCut{}
+	if !includeSecret {
+		symbols, edges, cut = withoutSecretPaths(paths, symbols, edges)
+	}
+	g, st, err := buildExportGraph(ctx, paths, symbols, edges, floor)
+	return g, cut.apply(st), err
 }
 
 // buildExportGraph turns rows into the domain graph, and counts what it loses.
@@ -462,7 +515,10 @@ func reportExportDeltas(errOut io.Writer, st exportStats, floor model.Confidence
 		if st.symbolsUnkeyable > 0 {
 			reasons = append(reasons, fmt.Sprintf("%d have neither an FQN nor a name", st.symbolsUnkeyable))
 		}
-		if unexplained := lost - st.symbolsBelowFloor - st.symbolsUnkeyable; unexplained > 0 {
+		if st.symbolsSecretPath > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d in secret-bearing files (pass --include-secret-paths to export their names; values are never exported)", st.symbolsSecretPath))
+		}
+		if unexplained := lost - st.symbolsBelowFloor - st.symbolsUnkeyable - st.symbolsSecretPath; unexplained > 0 {
 			// Should be unreachable now that keys are disambiguated. Printed
 			// rather than assumed away: an unexplained loss the reader can see
 			// is a bug report, an invisible one is the defect being fixed here.
@@ -487,6 +543,9 @@ func reportExportDeltas(errOut io.Writer, st exportStats, floor model.Confidence
 		}
 		if st.edgesSelfLoop > 0 {
 			reasons = append(reasons, fmt.Sprintf("%d are self-loops (direct recursion), which the graph model does not hold", st.edgesSelfLoop))
+		}
+		if st.edgesSecretPath > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d touch a secret-bearing file", st.edgesSecretPath))
 		}
 		if unexplained := lost - st.edgesDropped(); unexplained > 0 {
 			reasons = append(reasons, fmt.Sprintf("%d for no reason this command can name — please report", unexplained))

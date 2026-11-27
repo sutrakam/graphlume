@@ -117,6 +117,18 @@ func Detect(text string) []Finding {
 // wholesale and replaced with a statement of what was suppressed — which is
 // still useful to an agent ("this service is configured by a .env with 14
 // entries") and cannot leak.
+// SuppressedNotice is what is served in place of a file whose content is
+// never served: its path and size, nothing of what is in it.
+func SuppressedNotice(path, content string) string {
+	lines := strings.Count(content, "\n")
+	if content != "" && !strings.HasSuffix(content, "\n") {
+		lines++ // a final line with no terminator still counts
+	}
+	return fmt.Sprintf("%s%s] %s suppressed in full: %d lines, %d bytes. "+
+		"Files of this kind are credentials end to end, so GraphLume never serves their contents.",
+		redactPrefix, CategorySensitiveFile, path, lines, len(content))
+}
+
 func RedactFile(path, content string) (string, []Finding) {
 	if !IsSensitivePath(path) {
 		// The value literals of a configuration language go first
@@ -127,14 +139,7 @@ func RedactFile(path, content string) (string, []Finding) {
 		masked, _ := MaskValues(path, content)
 		return Redact(masked)
 	}
-	lines := strings.Count(content, "\n")
-	if content != "" && !strings.HasSuffix(content, "\n") {
-		lines++ // a final line with no terminator still counts
-	}
-	notice := fmt.Sprintf("%s%s] %s suppressed in full: %d lines, %d bytes. "+
-		"Files of this kind are credentials end to end, so GraphLume never serves their contents.",
-		redactPrefix, CategorySensitiveFile, path, lines, len(content))
-	return notice, []Finding{{Category: CategorySensitiveFile, Line: 1, Col: 0, Length: len(content)}}
+	return SuppressedNotice(path, content), []Finding{{Category: CategorySensitiveFile, Line: 1, Col: 0, Length: len(content)}}
 }
 
 // span is a byte range of text that must not be served.

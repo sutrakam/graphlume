@@ -5,7 +5,26 @@ All notable changes to GraphLume are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.0] - 2026-11-27
+
+Everything since 1.0.0, in one release. It adds opt-in local semantic search,
+pinned dependency indexing (`deps.db`), OS-level enterprise policy locks, MCP
+`2026-07-28` stateless protocol alignment, cross-service and protocol tracking
+(HTTP clients, gateways, gRPC, GraphQL, WebSocket, MCP, MQTT, Redis/NATS, and
+ORM models across files), agent session and verification tools, background
+compiler proof (`enrich`) and CI SCIP artifact pull, and security hardening
+across indexing, secret masking, audit logs, instruction files, and advisory
+freshness gates.
+
+### Security
+- **Incremental indexing & FIFOs:** Incremental indexing, `watch`, and edit-check refreshes refuse symlinks pointing outside the repository and skip non-regular files (FIFOs, devices) without opening or blocking on them.
+- **Prompt framing isolation:** Repository comments (`markedComments`), docstrings, and string literals are rendered under `SOURCE EVIDENCE` only and never inside `SYSTEM METADATA`.
+- **Secret values & secret-bearing paths:** Terraform/HCL value literals (`default`, `locals`, `user_data`, Lambda/ECS/Kubernetes env values) are masked before indexing and on every output (`search`, `context`, `explore`, `outline`, `skeleton`, `dryrun`). `*.tfstate` and `*.tfstate.backup` are suppressed whole. CLI `outline` and MCP `outline`/`skeleton` suppress secret-bearing files (`secrets/`, `credentials`, `.env`, `.tfstate`) in full. `graphlume export` omits symbols and edges from secret-bearing files by default unless `--include-secret-paths` is passed (names only, never values).
+- **Safe instruction-file & MCP config writes:** `init --rules`, `install`, and `clean` never write through symlinked or hard-linked instruction files (`CLAUDE.md`, `.cursorrules`, etc.), skip read-only or oversized files without aborting, and preserve custom repository briefs. `install` and `clean` update symlinked user-level MCP configs (e.g. `~/.claude.json`) atomically in the target directory while preserving both the symlink and file permissions.
+- **Fail-closed vulnerability checks:** `graphlume vulns --fail-on` judges advisory data freshness and completeness, refusing missing, unverified, or stale advisory directories with exit code 2 instead of silently passing.
+- **Audit log privacy:** `audit.jsonl` records only declared tool names and top-level argument shapes/types plus a per-user salted SHA-256 (`audit.salt`), never raw arguments or client-invented tool/argument keys; `--purge-args` scrubs legacy logs and undeclared names.
+- **Owner email redaction:** `graphlume owners`, `owners --json`, and MCP `owners` redact author email addresses unless `--show-emails` is explicitly passed.
+- **Safe test-plan quoting:** `test-plan` and `capabilities` shell commands safely quote working directories with metacharacters (`cd <quoted-dir> && <cmd>`).
 
 ### Semantic search (opt-in)
 - `graphlume semantic enable|disable|status` turn on, turn off and inspect local by-meaning search. It is off until you say yes: a terminal answer, `--yes`, `init --semantic`, or `semantic enable`. The one network access is a download of a small pinned model, verified against a SHA-256 compiled into the binary; `GRAPHLUME_OFFLINE=1` forbids it, `--model-dir` installs a copy, `GRAPHLUME_MODEL_MIRROR` points at your own server.
@@ -14,17 +33,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - A semantic hit is a discovery mode (`semantic_seed`), never a confidence. `graphlume status` carries a `Semantic search:` line and `--json` a `semantic` object.
 - The index schema is v2 (`symbol_embeddings`, `semantic_meta`); `index` upgrades it.
 
-## [1.0.1] - 2026-11-26
-
-Everything since 1.0.0, in one release. It follows requests across services and
-protocols (HTTP clients in every major language, gateways, gRPC, GraphQL,
-WebSocket, MCP and messaging) and reads ORM models across files; it gives agents
-session tools (`scope`, `prompt`, `handoff`, `skeleton`, `precheck`, `taint`) and
-an edit gate; compiler proof moves to the background and CI can hand its
-compiler indexes to every developer; policy gains `forbid_edge` and
-`acyclic_packages`; and the commands for seeing what GraphLume is doing (`ps`,
-`logs`, `why`, `--trace-file`, `--pprof`, `doctor --locks`, `doctor --size`)
-arrive. The new surface is checked against its limits below.
+### Dependencies (`deps.db`) & Enterprise Governance
+- **Pinned dependency indexing:** `graphlume deps warm` and on-demand `serve` index direct imports from local ecosystem caches into `deps.db` with zero network downloads.
+- **OS policy lock & monotonic restrictions:** Administrators can enforce `/etc/graphlume/policy.json` (or `%ProgramData%\GraphLume\policy.json` on Windows) for `allow_network_downloads`, `allowed_model_sha256`, `allowed_model_hosts`, `enforce_audit_redaction`, and `allow_repo_build`. Lower layers (`GRAPHLUME_OFFLINE`, user config, `.graphlume.yml`) can only tighten restrictions.
+- **Doctor exit codes:** `graphlume doctor` exits 0 when ok, 1 on degraded warnings, and 2 on blocking failures.
+- **MCP `2026-07-28` & stacktrace lookup:** `serve --http --stateless` supports stateless MCP sessions with `X-GraphLume-Session` hashing, `traceparent` correlation, and `fresh: true` source retrieval; `graphlume trace-lookup` and MCP `stacktrace` resolve Go, Java/Kotlin, Python, and V8 stack frames.
 
 ### Requests followed across services and data
 - **Requests followed across services.** Outbound HTTP calls are now read from Python (`requests`, `httpx`, `aiohttp`, and the standard library's `urllib` and `http.client`), Java and Kotlin (`RestTemplate`, `WebClient`, OpenFeign clients, Ktor, and the JDK's `java.net.http.HttpClient` and `HttpURLConnection`), C# (`HttpClient`, `WebClient`, `WebRequest`), Ruby (HTTParty, Faraday, `Net::HTTP`), PHP (Guzzle, Laravel `Http`, curl, `file_get_contents` of a URL), Rust (`reqwest`, `ureq`, `http`) and Node's own `http`/`https` with got, ky, superagent, needle and undici, as well as Go and JavaScript `fetch`/`axios`. Where a request states its verb on a later line (`.POST(...)`, `setRequestMethod("PUT")`, `CURLOPT_CUSTOMREQUEST`) it is read from there. A URL built from a base and a path (`f"{settings.USER_SERVICE_URL}/api/users/{uid}"`, `baseUrl + "/api/users/" + id`, `$"{_base}/api/users/{id}"`) is matched by its path. Calls are attributed to the function that makes them from the parsed symbols, in every language. Calls in test files are not counted as dependencies.
@@ -70,7 +83,7 @@ arrive. The new surface is checked against its limits below.
 - A call that runs past the server's 60 s limit is `error_code: timeout`, a failure, not `cancelled` with a hint to ignore it.
 
 ### Keeping agents and the index safe
-- The audit log records a salted hash of each call's arguments and their shape (each top-level name, its JSON type and size), never the arguments, which versions before 1.0.1 wrote as sent. The salt is yours: `audit.salt`, mode 0600, beside your user configuration, so the same call hashes the same across restarts. `graphlume stats` says when a log holds the older events, and `graphlume stats --purge-args FILE` rewrites it without them (stop servers writing to the log first).
+- The audit log records a salted hash of each call's arguments and their shape (each top-level name, its JSON type and size), never the arguments, which versions before 1.1.0 wrote as sent. The salt is yours: `audit.salt`, mode 0600, beside your user configuration, so the same call hashes the same across restarts. `graphlume stats` says when a log holds the older events, and `graphlume stats --purge-args FILE` rewrites it without them (stop servers writing to the log first).
 - Every tool that reads a file for a caller holds the path to the repository: an absolute path, `..`, a drive or UNC path and a symlink that leads out are refused, as are environment, key and credential files and files over `index.max_file_bytes`.
 - `outline` and `skeleton` never serve a file under `.graphlume/` or `.git/`, by name or through a link: the audit log the docs keep at `.graphlume/audit.jsonl` (other sessions' ids and task text) and `.git/config` were readable by any MCP caller, over `serve --http` too.
 - `graphlume snapshot pack` writes the index as one checksummed file, from a consistent copy of the database, and `graphlume snapshot pull --from FILE` installs one. The file is untrusted: its SHA-256 is required, it may hold only `index.db` and a manifest, decompression is capped, the schema version must be this build's, and `PRAGMA integrity_check` and the graph invariants must pass before the live index is swapped in, under the index lock. A corrupt or oversized file leaves the current index untouched. Pull reads a local file only; nothing is downloaded.
@@ -132,7 +145,7 @@ arrive. The new surface is checked against its limits below.
 - npm: `npm install -g @sutrakam/graphlume`, or `npx -y @sutrakam/graphlume serve` as an MCP server. The package is a small launcher with no install script; npm installs the one platform package (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-x64`) holding the release binary byte for byte. Every release builds the packages and installs them offline as a test, and publishes them when the npm token is configured.
 - Homebrew: the formula picks the archive with `on_arm` and `on_intel`, installs bash, zsh and fish completions, checks the installed version in its test, and has a `livecheck`.
 - `install.sh` resumes a download that drops partway (`curl -C -`, up to four attempts) and stops at once on a missing tag or asset; it reads the latest tag from github.com's redirect instead of the rate-limited API. `install.ps1` retries a failed download, turns off the progress bar that slowed Windows PowerShell 5.1 downloads, enables TLS 1.2 on older .NET, matches the archive name exactly in `SHA256SUMS`, and adds its directory to `PATH` only when that exact entry is missing.
-- A binary from `go install github.com/sutrakam/graphlume/cmd/graphlume@v1.0.1` reports `v1.0.1` instead of `dev`.
+- A binary from `go install github.com/sutrakam/graphlume/cmd/graphlume@v1.1.0` reports `v1.1.0` instead of `dev`.
 - The container image's creation date and `org.opencontainers.image.created` label are the commit's time, so two builds of one tag carry the same metadata.
 
 ### Fixed

@@ -382,7 +382,7 @@ The same holds over `serve --http`, where the caller is a remote token holder.
 
 ## The audit log records no arguments
 
-`--audit-log` writes one JSON line per call. Since 1.0.1 a line holds the tool,
+`--audit-log` writes one JSON line per call. Since 1.1.0 a line holds the tool,
 the outcome, sizes and timings, the arguments' **shape** (each top-level name,
 its JSON type and its size; a name that is not an identifier is written as
 `(invalid)`) and `arg_hash`, a salted SHA-256 of the tool and its canonical
@@ -396,7 +396,7 @@ set). It is created exclusively, so concurrent servers agree on one, and it is
 tightened if someone made it readable. Hashes match across restarts, and a log
 that is shared does not carry a salt.
 
-Logs written before 1.0.1 may hold raw arguments (task text, pasted diffs).
+Logs written before 1.1.0 may hold raw arguments (task text, pasted diffs).
 `graphlume stats` says when a log does, and `graphlume stats --purge-args FILE`
 rewrites it without them, keeping every other field and the owner-only mode.
 Stop servers writing to the log first: the rewrite replaces the file, so one
@@ -503,7 +503,7 @@ names a key this build does not know, or holds a malformed digest or host is
 | `allow_network_downloads: false` | nothing is downloaded: no indexer is provisioned (on any channel: release, `go install`, npm, NuGet, container image), `init`'s setup guide says so before it offers anything and then asks about and runs nothing that downloads (no `brew`, `rustup`, `go mod download` or indexer install, whatever the answer), and the semantic model comes only from the cache or `--model-dir`. `--yes`, `--semantic` and `semantic enable` do not override it |
 | `allowed_model_sha256` | the semantic model assets that may be downloaded, installed from `--model-dir`, or loaded from the cache |
 | `allowed_model_hosts` | the hosts a model may be downloaded from: the release host and `GRAPHLUME_MODEL_MIRROR` alike, as `host` or `host:port`. It is checked on the URL the request is sent to; a redirect must still stay on HTTPS |
-| `enforce_audit_redaction: true` | this build never writes a call's arguments to the audit log; under this key `doctor` also fails while the project's audit log holds arguments recorded before 1.0.1, naming `graphlume stats --purge-args` |
+| `enforce_audit_redaction: true` | this build never writes a call's arguments to the audit log; under this key `doctor` also fails while the project's audit log holds arguments recorded before 1.1.0, naming `graphlume stats --purge-args` |
 | `allow_repo_build: false` | no repository's own build runs: `--allow-repo-build` is ignored with a warning, a build agreed to in the user config is not run, and `init` does not offer one |
 
 **Restrictions only tighten.** The same keys may also be written in the

@@ -675,11 +675,19 @@ func projectCleanRefusal(root, home string) string {
 // their own editors too (Claude Code writes ~/.claude.json while it runs); a
 // truncate-and-write could leave either side reading half a file.
 func writeFileAtomic(path string, data []byte) error {
+	target := path
+	if lfi, err := os.Lstat(path); err == nil && lfi.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return fmt.Errorf("resolve symlink %s: %w", path, err)
+		}
+		target = resolved
+	}
 	mode := os.FileMode(0o600)
-	if fi, err := os.Stat(path); err == nil {
+	if fi, err := os.Stat(target); err == nil {
 		mode = fi.Mode().Perm()
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".graphlume-*")
+	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".graphlume-*")
 	if err != nil {
 		return err
 	}
@@ -696,7 +704,7 @@ func writeFileAtomic(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, path)
+	return os.Rename(name, target)
 }
 
 // packageManagerOf names the package manager that owns an installed binary,

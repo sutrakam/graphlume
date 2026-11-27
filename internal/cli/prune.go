@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -62,9 +63,18 @@ cannot prune (Markdown, YAML), which come back unchanged.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			filePath := args[0]
-			src, err := readRegularFile(resolveUserPath(g.Config().RepoRoot, filePath))
+			full := resolveUserPath(g.Config().RepoRoot, filePath)
+			src, err := readRegularFile(full)
 			if err != nil {
 				return fmt.Errorf("read file: %w", err)
+			}
+			if secretBearingFile(g.Config().RepoRoot, full) {
+				notice := security.SuppressedNotice(filePath, string(src))
+				if g.JSON {
+					return emitJSON(cmd.OutOrStdout(), map[string]any{"path": filePath, "suppressed": true, "content": notice})
+				}
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), notice)
+				return err
 			}
 
 			opts := prune.DefaultOptions()
@@ -99,4 +109,33 @@ cannot prune (Markdown, YAML), which come back unchanged.`,
 	cmd.Flags().BoolVar(&noDocstrings, "no-docstrings", false, "strip docstrings as well as bodies")
 	cmd.Flags().StringVar(&placeholder, "placeholder", "/* ... */", "placeholder text to place in stripped bodies")
 	return cmd
+}
+
+// secretBearingFile judges a file by its path inside the repository and by
+// where it resolves to, so a link named notes.py that points at .env is
+// caught, and a checkout that happens to live under a directory called
+// secrets is not.
+func secretBearingFile(root, full string) bool {
+	base := resolvedOr(root)
+	for _, p := range []string{full, resolvedOr(full)} {
+		if security.IsSecretBearingPath(repoRelative(base, p)) {
+			return true
+		}
+	}
+	return false
+}
+
+func repoRelative(root, p string) string {
+	rel, err := filepath.Rel(root, p)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.Base(p)
+	}
+	return filepath.ToSlash(rel)
+}
+
+func resolvedOr(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
 }

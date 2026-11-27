@@ -72,7 +72,7 @@ curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh 
 The script downloads the release for your platform, checks it against the published checksums and installs it in `~/.local/bin`. To choose the directory or pin a version:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh -s -- --dir /usr/local/bin --version v1.0.1
+curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh -s -- --dir /usr/local/bin --version v1.1.0
 ```
 
 ### Windows (PowerShell)
@@ -940,7 +940,7 @@ jobs:
 | Input | Default | What it does |
 |---|---|---|
 | `fail-on` | `high` | Lowest severity that fails the check: `high`, `medium`, `low` or `none` |
-| `version` | `v1.0.1` | The GraphLume release to run |
+| `version` | `v1.1.0` | The GraphLume release to run |
 | `accuracy` | `auto` | `auto` imports compiler facts; `fast` uses heuristics only |
 | `comment-pr` | `true` | Post or update the sticky pull request comment. It is the only step that reads `github-token`, and it is skipped for a fork's pull request |
 | `sarif-out` | `graphlume-out/graphlume.sarif` | Where the SARIF report is written |

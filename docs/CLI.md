@@ -880,7 +880,7 @@ value as `exit_code`, with the counts as `failed` and `degraded`.
 | `restrictions` | each restriction in force and the layer that set it: the policy, `GRAPHLUME_OFFLINE`, your user config or `.graphlume.yml` |
 | `rejected overrides` | settings a weaker layer wrote that tried to relax a restriction, and so had no effect (a warning) |
 | `semantic model` | the cached model checked offline against its pinned SHA-256 and the policy's `allowed_model_sha256`. A file that is not the pinned asset fails; one the policy does not allow, or a consented model missing from the cache, is a warning |
-| `audit redaction` | only under `enforce_audit_redaction`: fails when the project's audit log still holds the arguments of calls recorded before 1.0.1 |
+| `audit redaction` | only under `enforce_audit_redaction`: fails when the project's audit log still holds the arguments of calls recorded before 1.1.0 |
 
 doctor never makes a network request. See [security](security.md#the-os-policy-lock)
 for the policy file and the layers.
@@ -3837,7 +3837,7 @@ tail -n 500 audit.jsonl | graphlume stats -
 | `--session ID` | count only one session's calls; the others are reported as left out, never as outside the date range |
 | `--export csv\|json` | write the per-tool table as CSV (`encoding/csv`), or the summary as JSON; any other value is refused |
 | `--slowest N` | how many of the slowest calls to list (default 10, at most 100) |
-| `--purge-args` | rewrite the log without the call arguments that versions before 1.0.1 recorded; every other field is kept. Stop servers writing to the log first |
+| `--purge-args` | rewrite the log without the call arguments that versions before 1.1.0 recorded; every other field is kept. Stop servers writing to the log first |
 | `--card` | print a short [usage card](#the-usage-card) sized for a screenshot, with the network requests GraphLume itself sent; `--json` prints it as JSON |
 | `--days N` | with `--card`, count only the last N days of calls and requests (the same as `--since Nd`) |
 | `--svg FILE` | with `--card`, also write the card as one self-contained SVG (`-` writes only the SVG, to stdout) |
@@ -3849,7 +3849,7 @@ above 60 s prints as `>60s` (`60001` in `--json`). The summary counts sessions,
 repeated-call loops (the same call three times in five minutes, remembered for
 the 256 most recently seen calls), failure streaks (three failed or empty
 answers in a row within one session) and answers of 8,000 estimated tokens or
-more. When a log holds events from before 1.0.1,
+more. When a log holds events from before 1.1.0,
 which recorded each call's arguments as sent, the summary says so and names
 `--purge-args`.
 

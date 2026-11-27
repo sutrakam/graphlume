@@ -20,9 +20,9 @@ branding:
 
 inputs:
   version:
-    description: 'GraphLume release version to use (e.g. v1.0.1 or latest)'
+    description: 'GraphLume release version to use (e.g. v1.1.0 or latest)'
     required: false
-    default: 'v1.0.1'
+    default: 'v1.1.0'
   fail-on:
     description: 'Lowest blindspot or architecture severity that fails the check (high | medium | low | none)'
     required: false

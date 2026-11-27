@@ -521,3 +521,10 @@ func TestPrescanGuardsAreSound(t *testing.T) {
 		t.Errorf("prescan raised a signal on plain prose: %+v", sig)
 	}
 }
+
+func TestSuppressedNoticeNamesSizeNotContent(t *testing.T) {
+	n := SuppressedNotice("config/credentials.py", "a\nb")
+	if !strings.HasPrefix(n, "[REDACTED:sensitive-file] config/credentials.py suppressed in full: 2 lines, 3 bytes.") {
+		t.Errorf("notice = %q", n)
+	}
+}

@@ -549,3 +549,48 @@ func TestExportStatesItsProvenanceOnStderr(t *testing.T) {
 		t.Errorf("a stale index must be disclosed on the export too; got:\n%s", errOut.String())
 	}
 }
+
+func TestExportLeavesOutSecretBearingFilesUnlessAsked(t *testing.T) {
+	paths := map[int64]string{1: "app/main.py", 2: "secrets/vault.py", 3: ".env", 4: "app/settings.py"}
+	sym := func(id, file int64, kind model.EntityKind, name, fqn string) model.Symbol {
+		return model.Symbol{ID: id, Name: name, FQN: fqn, FileID: file, Kind: kind, Confidence: model.ConfidenceHigh,
+			Range: model.Range{Start: model.Position{Line: 1}}}
+	}
+	symbols := []model.Symbol{
+		sym(1, 1, model.KindFunction, "boot", "app/main.py:boot"),
+		sym(2, 2, model.KindFunction, "get_db_password", "secrets/vault.py:get_db_password"),
+		sym(3, 3, model.KindConfiguration, "DB_PASSWORD", "config:DB_PASSWORD"),
+		sym(4, 4, model.KindConfiguration, "DATABASE_URL", "config:DATABASE_URL"),
+	}
+	edges := []model.Edge{
+		{SrcID: 1, DstID: 2, Kind: model.EdgeCalls, Confidence: model.ConfidenceHigh},
+		{SrcID: 1, DstID: 4, Kind: model.EdgeConfigures, Confidence: model.ConfidenceHigh},
+	}
+	kept, keptEdges, cut := withoutSecretPaths(paths, symbols, edges)
+	if cut.symbols != 2 || cut.edges != 1 {
+		t.Fatalf("cut = %+v, want 2 symbols and 1 edge", cut)
+	}
+	g, st, err := buildExportGraph(stdctx.Background(), paths, kept, keptEdges, model.ConfidenceLow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st = cut.apply(st)
+	hasKey := func(want string) bool {
+		for _, k := range g.Keys() {
+			if k == want {
+				return true
+			}
+		}
+		return false
+	}
+	if hasKey("secrets/vault.py:get_db_password") || hasKey("config:DB_PASSWORD") || !hasKey("config:DATABASE_URL") {
+		t.Errorf("keys = %v", g.Keys())
+	}
+	var stderr bytes.Buffer
+	reportExportDeltas(&stderr, st, model.ConfidenceLow)
+	for _, want := range []string{"2 in secret-bearing files", "--include-secret-paths", "1 touch a secret-bearing file"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
+		}
+	}
+}

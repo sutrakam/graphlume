@@ -1331,16 +1331,13 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 			"Pass a path relative to the project root that stays inside it, then call outline again.",
 			"path %q is not readable: %v", args.Path, err)
 	}
-	src, requested := f.Src, f.Rel
+	src := f.Src
 
-	// Credential files are never served, outlined or not: the same policy and
-	// notice as security.RedactFile. Both the requested name and the resolved
-	// target are checked, so a link named notes.txt pointing at .env is caught.
-	if security.IsSensitivePath(requested) || security.IsSensitivePath(f.ResolvedRel) {
-		notice, _ := security.RedactFile(requested, string(src))
-		if !security.IsSensitivePath(requested) {
-			notice, _ = security.RedactFile(f.ResolvedRel, string(src))
-		}
+	// Secret-bearing files are never served, outlined or not. Both the
+	// requested name and the resolved target are checked, so a link named
+	// notes.txt pointing at .env or secrets/vault.py is caught.
+	if f.isSecretBearing() {
+		notice := security.SuppressedNotice(args.Path, string(src))
 		return s.reply(ctx, req, &Response{
 			IndexRevision: runID,
 			IndexStatus:   status,

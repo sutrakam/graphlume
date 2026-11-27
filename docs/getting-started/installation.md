@@ -72,7 +72,7 @@ If you have Go installed (Go 1.26 or newer, which is what `go.mod` requires):
 ```bash
 go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
 ```
-*Compiles the pure-Go binary with embedded Tree-sitter parsers and local SQLite, and puts it in `$(go env GOPATH)/bin`. Installed at a release tag (`@v1.0.1`, or `@latest`, which resolves to one), `graphlume version` reports that tag, read from the module version Go records in the binary; the commit and build time are stamped only by the release build, so they read `none` and `unknown`. A build from a checkout between tags reports `dev`.*
+*Compiles the pure-Go binary with embedded Tree-sitter parsers and local SQLite, and puts it in `$(go env GOPATH)/bin`. Installed at a release tag (`@v1.1.0`, or `@latest`, which resolves to one), `graphlume version` reports that tag, read from the module version Go records in the binary; the commit and build time are stamped only by the release build, so they read `none` and `unknown`. A build from a checkout between tags reports `dev`.*
 
 ---
 
@@ -185,7 +185,7 @@ Expected output, with your release, commit, build time and platform:
 ```text
 graphlume v1.0.0 (commit 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b, built 2026-11-12T09:30:00Z, darwin/arm64)
 ```
-A build from source prints `graphlume dev (commit none, built unknown, darwin/arm64)`; `go install ...@v1.0.1` prints `graphlume v1.0.1 (commit none, built unknown, darwin/arm64)`.
+A build from source prints `graphlume dev (commit none, built unknown, darwin/arm64)`; `go install ...@v1.1.0` prints `graphlume v1.1.0 (commit none, built unknown, darwin/arm64)`.
 
 ---
 

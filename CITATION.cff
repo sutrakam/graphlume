@@ -9,8 +9,8 @@ authors:
 repository-code: "https://github.com/satyendrakumarsingh/graphlume"
 url: "https://github.com/satyendrakumarsingh/graphlume"
 license: Apache-2.0
-version: "1.0.1"
-date-released: "2026-11-26"
+version: "1.1.0"
+date-released: "2026-11-27"
 keywords:
   - mcp-server
   - model-context-protocol

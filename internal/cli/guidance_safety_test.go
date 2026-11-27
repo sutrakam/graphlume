@@ -162,3 +162,45 @@ func TestAnOversizedInstructionFileIsNotAppendedTo(t *testing.T) {
 		t.Errorf("output:\n%s", out.String())
 	}
 }
+
+func TestInstallAndCleanPreserveSymlinkedUserMCPConfig(t *testing.T) {
+	home := t.TempDir()
+	root := t.TempDir()
+	targetDir := filepath.Join(home, "dotfiles")
+	if err := os.MkdirAll(targetDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(targetDir, "claude.json")
+	if err := os.WriteFile(target, []byte(`{"mcpServers":{"other":{"command":"other"}}}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, ".claude.json")
+	symlinkOrFatal(t, target, link)
+
+	spec := agentServerSpec{Name: agentMCPName, Command: "graphlume", Args: []string{"serve"}}
+	if _, err := installClients(home, root, spec, false, false, false, []string{"Claude Code"}); err != nil {
+		t.Fatalf("installClients: %v", err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("install replaced the symlink at %s: fi=%v err=%v", link, fi, err)
+	}
+	if fi, err := os.Stat(target); err != nil || fi.Mode().Perm() != 0o640 {
+		t.Errorf("install changed target mode to %v (err=%v), want 0640", fi.Mode().Perm(), err)
+	}
+	if got := readFileT(t, target); !strings.Contains(got, `"graphlume"`) {
+		t.Fatalf("install did not update target %s:\n%s", target, got)
+	}
+
+	if _, err := cleanAgentConfigs(home, root, false); err != nil {
+		t.Fatalf("cleanAgentConfigs: %v", err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("clean replaced the symlink at %s: fi=%v err=%v", link, fi, err)
+	}
+	if fi, err := os.Stat(target); err != nil || fi.Mode().Perm() != 0o640 {
+		t.Errorf("clean changed target mode to %v (err=%v), want 0640", fi.Mode().Perm(), err)
+	}
+	if got := readFileT(t, target); strings.Contains(got, `"graphlume"`) || !strings.Contains(got, `"other"`) {
+		t.Fatalf("clean did not remove graphlume from target %s:\n%s", target, got)
+	}
+}
