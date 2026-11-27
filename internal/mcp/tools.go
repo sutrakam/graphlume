@@ -975,6 +975,7 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 		resp.Notes = append(resp.Notes,
 			"Not found. The name must match exactly; use search for partial matches.")
 	}
+	s.attachRedirects(ctx, runID, resp)
 	return s.reply(ctx, req, resp)
 }
 
@@ -1111,6 +1112,7 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 		resp.markTruncated(fmt.Sprintf("%d more definition(s) named %q are not shown; pass path to narrow, "+
 			"or symbol to list every one", rest, name))
 	}
+	s.attachRedirects(ctx, runID, resp)
 	return s.reply(ctx, req, resp)
 }
 

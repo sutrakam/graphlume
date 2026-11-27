@@ -12,6 +12,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/redirect"
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
@@ -483,10 +484,22 @@ compiler-proven definition is distinguishable from a parsed one.`,
 			if syms == nil {
 				syms = []registry.SymbolHit{}
 			}
+			paths := make([]string, len(syms))
+			for i, sym := range syms {
+				paths[i] = sym.FilePath
+			}
+			redirects, err := redirect.For(ctx, s.reg, s.runID, paths)
+			if err != nil {
+				return fmt.Errorf("symbol lookup: generated files: %w", err)
+			}
+			if redirects == nil {
+				redirects = []redirect.Redirect{}
+			}
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), map[string]any{
 					"name": name, "kind": kind, "index_revision": s.runID, "fuzzy": fuzzy,
 					"symbols": syms, "suggestions": suggestionNames(suggestions),
+					"redirects": redirects,
 				})
 			}
 
@@ -511,6 +524,7 @@ compiler-proven definition is distinguishable from a parsed one.`,
 			}
 			_ = tw.Flush()
 			fmt.Fprintf(out, "\n%d definition(s) named %q.\n", len(syms), name)
+			printRedirects(out, redirects)
 			return nil
 		},
 	}
@@ -518,6 +532,32 @@ compiler-proven definition is distinguishable from a parsed one.`,
 	cmd.Flags().IntVarP(&limit, "limit", "n", 50, "maximum definitions to report")
 	cmd.Flags().BoolVar(&fuzzy, "fuzzy", false, "rank names that resemble the query (prefix, substring, typo) instead of requiring an exact name")
 	return cmd
+}
+
+// printRedirects says, for each generated file among the answer's, which
+// file to edit instead, or why none was chosen.
+func printRedirects(out io.Writer, rds []redirect.Redirect) {
+	if len(rds) == 0 {
+		return
+	}
+	fmt.Fprintln(out, "\nGenerated files (edit the source, then regenerate):")
+	for _, rd := range rds {
+		by := ""
+		if rd.Generator != "" {
+			by = " by " + rd.Generator
+		}
+		switch rd.Status {
+		case redirect.StatusResolved:
+			fmt.Fprintf(out, "  %s (generated%s): source %s [%s, %s]\n", rd.From, by, rd.To, rd.Confidence, rd.Match)
+		case redirect.StatusAmbiguous:
+			fmt.Fprintf(out, "  %s (generated%s): source %q matches %d indexed files (%s); none chosen\n",
+				rd.From, by, rd.Source, rd.CandidateCount, strings.Join(rd.Candidates, ", "))
+		case redirect.StatusUnresolved:
+			fmt.Fprintf(out, "  %s (generated%s): source %q is not in the index\n", rd.From, by, rd.Source)
+		case redirect.StatusUnnamed:
+			fmt.Fprintf(out, "  %s (generated%s): the header names no source\n", rd.From, by)
+		}
+	}
 }
 
 // suggestionNames lists the distinct names in fuzzy hits that are close enough
