@@ -208,3 +208,44 @@ func TestDBTableRejectsUnknownTable(t *testing.T) {
 		t.Errorf("the error should list what IS known; got %q", err)
 	}
 }
+
+// TestDBTableListsColumnsWithTheirSource: db table lists what each schema
+// source says about the table's columns. The fixture's only source is a
+// Flyway migration, so each column is medium and carries the caveat that
+// migrations are not replayed; the same facts are in the JSON.
+func TestDBTableListsColumnsWithTheirSource(t *testing.T) {
+	root := apidbFixture(t)
+
+	out, err := run(t, root, "db", "table", "transactions")
+	if err != nil {
+		t.Fatalf("db table: %v\n%s", err, out)
+	}
+	for _, want := range []string{"COLUMNS (3 statement(s))", "merchant_id", "varchar(64)", "medium",
+		"declare", "migration", "db/V1__init.sql:1", "incremental_migrations_not_replayed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("columns section is missing %q:\n%s", want, out)
+		}
+	}
+
+	out, err = run(t, root, "--json", "db", "table", "transactions")
+	if err != nil {
+		t.Fatalf("db table --json: %v\n%s", err, out)
+	}
+	var got struct {
+		Columns []struct {
+			Column, Confidence, Origin, Operation, Caveat string
+		} `json:"columns"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("db table --json: %v\n%s", err, out)
+	}
+	if len(got.Columns) != 3 {
+		t.Fatalf("db table --json: %d column facts, want 3:\n%s", len(got.Columns), out)
+	}
+	for _, c := range got.Columns {
+		if c.Confidence != "medium" || c.Origin != "migration" || c.Operation != "declare" ||
+			c.Caveat != "incremental_migrations_not_replayed" {
+			t.Errorf("column fact %+v, want a medium migration declaration with the caveat", c)
+		}
+	}
+}

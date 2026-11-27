@@ -473,7 +473,11 @@ func toolDescriptions() map[string]string {
 			"declares is still reported — that is the normal shape of a service reading a database " +
 			"another service owns. Some statements are assembled at run time; the response says how " +
 			"many, because whether that exact statement executes as written cannot be established by " +
-			"a static read. Prefer this over grepping for SQL string literals or ORM calls: those are " +
+			"a static read. With table, the answer also lists the table's columns as each schema source states them: " +
+			"high for a schema.sql or structure.sql snapshot, a Prisma model or an ORM entity; medium for a " +
+			"column a migration creates or adds and low for one it alters, drops or renames away, both with the " +
+			"caveat incremental_migrations_not_replayed, since migrations are read one by one and never replayed. " +
+			"Prefer this over grepping for SQL string literals or ORM calls: those are " +
 			"exactly the queries this scan may also miss, and this tool says so instead of reporting a " +
 			"false all-clear.",
 

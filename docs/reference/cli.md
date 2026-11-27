@@ -1591,6 +1591,17 @@ unbound, not guessed.
 Tables nothing here declares are still reported: that is the normal shape of a
 service reading a database another service owns.
 
+`db table` also lists the table's columns as each schema source states them,
+one line per statement: column, type, confidence, what the statement does
+(`declare`, `add`, `alter`, `drop`, `rename_from`, `rename_to`), the kind of
+source, and where. A schema snapshot (`schema.sql`, `structure.sql`), a Prisma
+model and an ORM entity (GORM struct, JPA entity, SQLAlchemy class) state the
+schema as it is, so their columns are `high`. A migration states one step: a
+column it creates or adds is `medium`, one it alters, drops or renames away is
+`low`, and both carry `incremental_migrations_not_replayed`, because each
+migration is read on its own and never replayed in order. No column is ever
+`exact`. `--json` gives the same rows as `columns`.
+
 ```
 $ graphlume db table transactions
 transactions (declared in this repository)
@@ -1600,6 +1611,12 @@ WRITTEN BY (1)
 
 READ BY (1)
   findById (…/TransactionRepository.java)  …TransactionRepository.java:14  high (SELECT (literal SQL))
+
+COLUMNS (6 statement(s))
+  amount       bigint       medium  declare  migration  …/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+  created_at   timestamp    medium  declare  migration  …/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+  id           varchar(64)  medium  declare  migration  …/V1__create_transactions.sql:1  incremental_migrations_not_replayed
+  …
 ```
 
 ### `config`
