@@ -220,7 +220,7 @@ func PlanEdit(ctx context.Context, deps capability.Deps, runID int64, req DryRun
 	out.SiblingConflicts = append(out.SiblingConflicts, req.Siblings.Overlap(out.Files)...)
 	out.SiblingsSkipped = req.Siblings.Skipped
 
-	out.TestPlan = tests.MinimalCommands(strongestPerTest(hits), req.Workspace)
+	out.TestPlan = tests.MinimalCommands(tests.StrongestPerTest(hits), req.Workspace)
 
 	if testsUndetermined > 0 {
 		out.Unknowns = append(out.Unknowns, fmt.Sprintf(
@@ -304,24 +304,6 @@ func (d *DryRun) addContracts(ctx context.Context, deps capability.Deps, runID i
 		return a.Line < b.Line
 	})
 	return nil
-}
-
-// strongestPerTest keeps one hit per test, the most confident, so a test two
-// planned symbols share is run once.
-func strongestPerTest(hits []tests.TestHit) []tests.TestHit {
-	best := map[int64]int{}
-	var out []tests.TestHit
-	for _, h := range hits {
-		i, ok := best[h.ID]
-		switch {
-		case !ok:
-			best[h.ID] = len(out)
-			out = append(out, h)
-		case h.Confidence.Rank() > out[i].Confidence.Rank():
-			out[i] = h
-		}
-	}
-	return out
 }
 
 func normalisePaths(in []string) []string {

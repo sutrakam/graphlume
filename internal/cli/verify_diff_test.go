@@ -276,3 +276,54 @@ func gitCommitAll(t *testing.T, root string, files map[string]string) {
 		}
 	}
 }
+
+// TestVerifyNamesTheTestsToRun: verify ends with the smallest command that
+// runs the tests the index found reaching what changed, and --json carries
+// it with the changed files, so CI can put both in a pull-request comment.
+// Save's body changes; TestPlace reaches it through Place, a call edge, and
+// TestLoad only sits beside it, which is a weaker claim and its own command.
+func TestVerifyNamesTheTestsToRun(t *testing.T) {
+	root := verifyGitRepo(t)
+	writeFiles(t, root, map[string]string{
+		"store.go": "package m\n\nfunc Save(id string) error {\n\t_ = id\n\treturn nil\n}\n\nfunc Load(id string) string { return id }\n",
+	})
+
+	out, err := run(t, root, "verify", "--json")
+	if code := exitCodeOf(err); code != 0 {
+		t.Fatalf("verify --json exit %d:\n%s", code, out)
+	}
+	var rep struct {
+		ChangedFiles []string `json:"changed_files"`
+		TestPlan     *struct {
+			Commands []struct {
+				Dir     string   `json:"dir"`
+				Command string   `json:"command"`
+				Tests   []string `json:"tests"`
+				Signal  string   `json:"signal"`
+			} `json:"commands"`
+		} `json:"test_plan"`
+	}
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatalf("verify --json: %v\n%s", err, out)
+	}
+	if strings.Join(rep.ChangedFiles, ",") != "store.go" {
+		t.Errorf("changed_files = %v, want [store.go]", rep.ChangedFiles)
+	}
+	if rep.TestPlan == nil || len(rep.TestPlan.Commands) == 0 {
+		t.Fatalf("test_plan = %+v, want commands\n%s", rep.TestPlan, out)
+	}
+	c := rep.TestPlan.Commands[0]
+	if c.Signal != "graph" || strings.Join(c.Tests, ",") != "TestPlace" || !strings.Contains(c.Command, "go test") {
+		t.Errorf("first command = %+v, want go test running TestPlace, found through the call edge", c)
+	}
+	for _, other := range rep.TestPlan.Commands[1:] {
+		if other.Signal == "graph" {
+			t.Errorf("a second command claims a call edge: %+v", other)
+		}
+	}
+
+	text, err := run(t, root, "verify")
+	if exitCodeOf(err) != 0 || !strings.Contains(text, "Run:") || !strings.Contains(text, c.Command) {
+		t.Errorf("verify does not print the Run block:\n%s", text)
+	}
+}

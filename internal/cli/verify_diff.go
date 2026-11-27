@@ -216,6 +216,9 @@ type indexGraph struct {
 	deps  capability.Deps
 	graph *graph.Graph
 	runID int64
+	// found collects every test hit Tests returned, for the plan of what
+	// to run that verify prints after its findings. Nil collects nothing.
+	found *[]tests.TestHit
 }
 
 // definitions are the indexed definitions named name in path.
@@ -291,6 +294,9 @@ func (x indexGraph) Tests(ctx stdctx.Context, path, name string) (verify.TestSet
 		}, tests.Options{})
 		if err != nil {
 			return verify.TestSet{}, err
+		}
+		if x.found != nil {
+			*x.found = append(*x.found, rep.Tests...)
 		}
 		for _, t := range rep.Tests {
 			set.Tests = append(set.Tests, verify.CoveringTest{

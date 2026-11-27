@@ -192,3 +192,31 @@ func TestRootWorkspaceReadsInsideTheRootOnly(t *testing.T) {
 		t.Error("an empty root read a file")
 	}
 }
+
+// TestStrongestPerTestRunsASharedTestOnce: a test found for two changed
+// symbols, once through a call edge and once by its name, is planned once,
+// under the stronger claim, whichever lookup found it first.
+func TestStrongestPerTestRunsASharedTestOnce(t *testing.T) {
+	t.Parallel()
+	ws := files{"go.mod": "module example.com/x\n", "store/store_test.go": ""}
+	withID := func(h TestHit, id int64) TestHit { h.ID = id; return h }
+	byName := withID(runHit("TestSave", "store/store_test.go:TestSave", "store/store_test.go", SignalNaming, model.ConfidenceMedium), 7)
+	byEdge := withID(runHit("TestSave", "store/store_test.go:TestSave", "store/store_test.go", SignalGraph, model.ConfidenceMedium), 7)
+	other := withID(runHit("TestLoad", "store/store_test.go:TestLoad", "store/store_test.go", SignalGraph, model.ConfidenceExact), 8)
+
+	for _, order := range [][]TestHit{{byName, other, byEdge}, {byEdge, other, byName}} {
+		got := StrongestPerTest(order)
+		if len(got) != 2 {
+			t.Fatalf("StrongestPerTest kept %d hits, want one per test: %+v", len(got), got)
+		}
+		for _, h := range got {
+			if h.ID == 7 && h.Strongest != SignalGraph {
+				t.Errorf("TestSave kept by %s, want the call edge over the name match at equal confidence", h.Strongest)
+			}
+		}
+		plan := MinimalCommands(got, ws)
+		if len(plan.Commands) != 1 || !reflect.DeepEqual(plan.Commands[0].Tests, []string{"TestLoad", "TestSave"}) {
+			t.Errorf("plan = %+v, want one command running TestLoad and TestSave", plan.Commands)
+		}
+	}
+}

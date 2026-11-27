@@ -120,6 +120,7 @@ func runVerify(cmd *cobra.Command, g *Global) error {
 		return err
 	}
 
+	var found []tests.TestHit
 	opts := []verify.Option{
 		verify.WithArchitecture(archSource{reg: s.reg, model: g.Config().Architecture}, s.runID),
 		verify.WithChanges(changes, sourceReader{parsers: parse.NewRegistry()}),
@@ -127,6 +128,7 @@ func runVerify(cmd *cobra.Command, g *Global) error {
 			deps:  capability.NewDeps(s.reg, graph.NewForRun(s.db, s.runID)),
 			graph: graph.NewForRun(s.db, s.runID),
 			runID: s.runID,
+			found: &found,
 		}),
 		verify.WithPolicy(policySource{g: g, s: s}),
 	}
@@ -138,17 +140,22 @@ func runVerify(cmd *cobra.Command, g *Global) error {
 		opts = append(opts, verify.WithMinConfidence(c))
 	}
 
-	rep, err := verify.New(opts...).Verify(ctx, contract, changedPathsOf(changes))
+	changed := changedPathsOf(changes)
+	rep, err := verify.New(opts...).Verify(ctx, contract, changed)
 	if err != nil {
 		return fmt.Errorf("verify: %w", err)
 	}
+	// What to run: the tests the index found reaching the changed
+	// definitions, each once, in the fewest runner commands.
+	plan := tests.MinimalCommands(tests.StrongestPerTest(found), tests.RootWorkspace(g.Config().RepoRoot))
 
 	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
-		if err := emitJSON(cmd.OutOrStdout(), rep); err != nil {
+		if err := emitJSON(cmd.OutOrStdout(), verifyOutput{Report: rep, ChangedFiles: changed, TestPlan: plan}); err != nil {
 			return err
 		}
 	} else {
 		renderVerify(cmd, rep)
+		writeTestPlan(cmd.OutOrStdout(), plan)
 	}
 
 	code := rep.Disposition.ExitCode()
@@ -163,6 +170,15 @@ func runVerify(cmd *cobra.Command, g *Global) error {
 			Err: fmt.Errorf("verify: %s", rep.Disposition)}
 	}
 	return nil
+}
+
+// verifyOutput is verify --json: the report, the change set it was asked
+// about, and the commands that run the tests found reaching that change.
+// `graphlume report pr --verify` reads it back.
+type verifyOutput struct {
+	verify.Report
+	ChangedFiles []string       `json:"changed_files"`
+	TestPlan     tests.TestPlan `json:"test_plan"`
 }
 
 // explicitChanged reads the change set from whichever flag supplied it, or

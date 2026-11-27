@@ -188,6 +188,29 @@ func MinimalCommands(hits []TestHit, ws Workspace) TestPlan {
 	return plan
 }
 
+// StrongestPerTest keeps one hit per test (by symbol id): the most confident,
+// and at equal confidence the one found by the stronger signal. A test that
+// several changed symbols share is then planned, and run, once. The order of
+// the result follows the first appearance of each test.
+func StrongestPerTest(hits []TestHit) []TestHit {
+	best := map[int64]int{}
+	var out []TestHit
+	for _, h := range hits {
+		i, ok := best[h.ID]
+		if !ok {
+			best[h.ID] = len(out)
+			out = append(out, h)
+			continue
+		}
+		cur := out[i]
+		if h.Confidence.Rank() > cur.Confidence.Rank() ||
+			(h.Confidence.Rank() == cur.Confidence.Rank() && h.Strongest.rank() > cur.Strongest.rank()) {
+			out[i] = h
+		}
+	}
+	return out
+}
+
 // selector is where one test goes: which runner, from which directory, and
 // under what name.
 type selector struct {

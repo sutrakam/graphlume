@@ -2445,6 +2445,13 @@ unresolved under `UNKNOWN`, never as "no callers" or "no tests". The rules
 that compare two revisions (`max_blast_radius`, `no_new_cycles`, `contracts`)
 are left to `graphlume policy check --base` and named as such.
 
+After the findings, a `Run:` block names the smallest commands that run the
+tests the index found reaching the changed definitions, as
+[`tests`](#tests-symbol) writes them: one command per runner, directory and
+signal, each test once under the strongest signal that found it. A test the
+change added or edited is not in it; run it by name. `--json` carries the same
+plan as `test_plan` and the change set as `changed_files`.
+
 | Flag | Effect |
 |---|---|
 | `--contract <path>` | contract from `compile --json`, or from the MCP `prompt` tool with `contract: true`; without one, check E is not asked |
