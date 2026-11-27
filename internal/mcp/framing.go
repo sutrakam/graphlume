@@ -148,6 +148,11 @@ type Response struct {
 	// it carries its own token_basis and leaves Basis unset.
 	SessionStats *SessionStats `json:"session_stats,omitempty"`
 
+	// Rules are the deny-list and policy documents the two MCP resources
+	// serve, on overview's answer only, so a client without resource support
+	// reads them through a tool. See resources.go.
+	Rules *RuleDocuments `json:"rules,omitempty"`
+
 	// Reliability is how far the index supports this answer: good, incomplete,
 	// low or none, with the sentence that says why. Set by every tool whose
 	// answer is a claim about relationships, and absent otherwise.

@@ -897,6 +897,8 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 			"Resilience alert: %d tree-sitter parser panic(s) were recovered during this session; parsing continued with partial or skipped trees.",
 			recovered))
 	}
+	resp.Rules = &RuleDocuments{DenyList: s.denyList(ctx), Policy: s.policyRules()}
+	resp.Notes = append(resp.Notes, ruleNotes(resp.Rules)...)
 	return s.reply(ctx, req, resp)
 }
 

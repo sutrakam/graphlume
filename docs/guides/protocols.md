@@ -112,6 +112,11 @@ The server also sends:
 - **Three prompts** a user can start by name: `plan_refactor`, `changes`
   and `get_oriented`. Each is the sequence of tool calls an experienced user
   would ask for.
+- **Two resources**, `graphlume://deny-list` (the files GraphLume never
+  offers, and the files not to read in full) and `graphlume://policy` (the
+  active `policy:` rules). `overview` carries the same two documents for
+  clients without resource support
+  ([tools reference](../reference/mcp-tools.md#resources)).
 
 ## REST
 

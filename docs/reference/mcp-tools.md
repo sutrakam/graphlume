@@ -16,6 +16,7 @@ GraphLume runs as an MCP server over stdio (`graphlume --project <repo> serve`).
 - [What an answer will not state as fact](#what-an-answer-will-not-state-as-fact)
 - [Names](#names)
 - [Prompts and instructions](#prompts-and-instructions)
+- [Resources](#resources)
 
 ## Profiles
 
@@ -1252,3 +1253,25 @@ Every tool is `<verb>_<noun>`, with one name and no aliases; see
 The server sends under 900 bytes of session instructions and offers three
 prompts: `plan_refactor` (argument `symbol`), `changes` (argument
 `symbols`) and `get_oriented`. See [protocols](../guides/protocols.md#mcp).
+
+## Resources
+
+Every profile, `compact` included, offers two read-only resources, as
+`application/json`. They add no tool and no schema to the tool list.
+
+| URI | What it holds | `ttlMs` | `cacheScope` |
+|---|---|---|---|
+| `graphlume://deny-list` | `secret_bearing`: the file names, extensions, directory names, name patterns, public suffixes and template suffixes of the files GraphLume never lists, excerpts or serves. `do_not_read`: the rules of the files not to open in full (vendored directories, lockfiles, generated suffixes, generated-file header markers in the first 512 bytes, and the size above which a file is oversized), with this index's files that match them by path and size: the same list, bounded the same way, as `context`'s stable block, and `files_total` for all of them. `index_revision` names the run. Without an index, `unresolved` says why and `files` is null. | 0 | `private` |
+| `graphlume://policy` | The `policy:` block of `.graphlume.yml` the server was started with: each configured rule type in catalogue order with its SARIF id and summary, and the block as configured. With no block, `rules` is empty and `note` says that no rule is checked. | 300000 | `private` |
+
+Both lists are the classifiers' own tables, not a copy kept beside them. The
+deny list changes with every re-index, which `serve` runs as files are edited,
+so it is never served as fresh. The policy changes only when the server
+restarts. Both describe one private repository, so only the requesting user's
+client may cache them.
+
+A client without resource support gets the same two documents from
+`overview`, which every profile exposes (on `compact`, `action: overview`):
+its structured result carries them under `rules.deny_list` and
+`rules.policy`, and two notes give the counts and the configured rule types.
+Conventions are not offered.

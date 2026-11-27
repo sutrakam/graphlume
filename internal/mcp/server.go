@@ -357,6 +357,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerEstate(allowed)
 	s.registerReports(allowed)
 	s.registerPrompts()
+	s.registerResources()
 	s.registerFrontdoor(allowed)
 
 	s.sdk.AddReceivingMiddleware(s.usageMiddleware)
