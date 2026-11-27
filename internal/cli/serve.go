@@ -87,9 +87,10 @@ of a second (0.2 s on a 17,700-file repository) and runs at most every few
 seconds, less often the longer it takes. Re-indexing what changed costs more
 on a large index (about 7 s for one edited file on that repository, paid by
 the next answer), so turn it off on such a repository if answers matter more
-than freshness. handoff is the exception: it reads the working tree itself and
-maps each changed file on the side of the diff the index holds, so it answers
-without the check, and a later call of another tool runs it. The index is
+than freshness. handoff and prompt are the exceptions: handoff reads the
+working tree itself and maps each changed file on the side of the diff the
+index holds, and prompt grounding is a hint inside a 200 ms budget, so both
+answer without the check, and a later call of another tool runs it. The index is
 written through its own handle and under the
 same lock git hooks and --watch use; the agent's connection stays read-only.
 --check-edits=false turns it off, and answers then say working-tree edits

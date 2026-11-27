@@ -521,8 +521,8 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	// Every tool answers from an index that has caught up with the agent's
 	// edits, when the server is set up to check them. Done here so no tool
 	// can forget it; what the check found travels in the context to reply(),
-	// which writes it into the provenance block. The one exception, handoff,
-	// is answersBeforeRefresh's.
+	// which writes it into the provenance block. The exceptions, handoff and
+	// prompt, are answersBeforeRefresh's.
 	if s.deps.Refresher != nil && !answersBeforeRefresh(t.Name) {
 		inner := h
 		h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {

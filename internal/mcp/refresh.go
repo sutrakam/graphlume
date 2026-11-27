@@ -40,8 +40,12 @@ type Invalidator interface {
 // measured there, a check running beside each handoff made the next answers
 // slower (every read pays for the run's figures while a write is in flight,
 // and each finished check reloads the server's caches), p95 13.8 s against
-// the 2 s handoff is budgeted. A later call of any other tool runs it.
-func answersBeforeRefresh(tool string) bool { return tool == "handoff" }
+// the 2 s handoff is budgeted. prompt does too: grounding is a hint read
+// from the index as it stands, inside a 200 ms budget the check ran ahead
+// of, outside it (a 0.15-0.6 s stat walk every few seconds on a 17,700-file
+// repository, so a warm p95 of 248 ms with the check and 133 ms without). A
+// later call of any other tool runs it.
+func answersBeforeRefresh(tool string) bool { return tool == "handoff" || tool == "prompt" }
 
 // invalidateIndex tells the server's Refresher, if it can be told, that a
 // file was just written.

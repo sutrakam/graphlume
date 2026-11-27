@@ -81,3 +81,28 @@ func TestHandoffSaysWhenTheIndexIsBehind(t *testing.T) {
 		t.Fatalf("an index holding every edit was called behind: mapping %q\n%s", c.LineMapping, text)
 	}
 }
+
+// TestPromptDoesNotWaitForTheEditRefresh: prompt grounding has a 200 ms
+// budget, and the edit check ran ahead of it, outside the budget: a stat
+// walk of 0.15-0.6 s every few seconds on a 17,700-file repository (p95
+// 248-393 ms against the 250 ms target), and 7-13 s whenever it re-indexed
+// an edited file. Grounding is a hint read from the index as it stands, so
+// it answers without the check.
+func TestPromptDoesNotWaitForTheEditRefresh(t *testing.T) {
+	r := &blockingRefresher{release: make(chan struct{})}
+	t.Cleanup(func() { close(r.release) })
+	sess := connectTo(t, newHandoffServerWith(t, r))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	res, err := sess.CallTool(ctx, &sdk.CallToolParams{Name: "prompt", Arguments: map[string]any{"task": "fix middle"}})
+	if err != nil {
+		t.Fatalf("prompt waited for the edit check: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("prompt failed: %s", resultText(res))
+	}
+	if n := r.refreshes.Load(); n != 0 {
+		t.Fatalf("prompt ran the edit check on its request path %d time(s)", n)
+	}
+}
