@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/analyze"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/generated"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
@@ -19,6 +20,22 @@ func generatedRows(h generated.Header) []registry.GeneratedFrom {
 	for _, s := range h.Sources {
 		rows = append(rows, registry.GeneratedFrom{
 			Generator: h.Generator, SourcePath: s.Path, MarkerLine: h.Line, SourceLine: s.Line,
+		})
+	}
+	return rows
+}
+
+// schemaColumnRows are a file's column facts as migration 0004 stores them.
+func schemaColumnRows(facts []analyze.ColumnFact) []registry.SchemaColumn {
+	if len(facts) == 0 {
+		return nil
+	}
+	rows := make([]registry.SchemaColumn, 0, len(facts))
+	for _, f := range facts {
+		rows = append(rows, registry.SchemaColumn{
+			Table: f.Table, Column: f.Column, DataType: f.Type,
+			Origin: string(f.Origin), Operation: string(f.Op), Framework: f.Framework,
+			Confidence: string(f.Confidence), Caveat: f.Caveat, Line: f.Line,
 		})
 	}
 	return rows

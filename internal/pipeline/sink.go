@@ -164,6 +164,9 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 	if err := s.writer.AddGeneratedFrom(ctx, fileID, generatedRows(facts.Analysis.Generated)); err != nil {
 		return fmt.Errorf("add generated header of %s: %w", f.Path, err)
 	}
+	if err := s.writer.AddSchemaColumns(ctx, fileID, schemaColumnRows(facts.Analysis.Columns)); err != nil {
+		return fmt.Errorf("add schema columns of %s: %w", f.Path, err)
+	}
 
 	if err := s.writeCalls(ctx, f.Path, fileID, facts.Calls, fqnToID); err != nil {
 		return err
