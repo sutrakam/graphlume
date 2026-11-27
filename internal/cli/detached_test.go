@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,9 @@ func TestInitAtATerminalStartsNoDetachedChild(t *testing.T) {
 
 // TestTestBinaryReRunAsTheEnricherExitsAtOnce: if this test binary is ever
 // started as the enricher (`cli.test enrich --detached --project <dir>`), it
-// exits at once without running a test, instead of running the suite again.
+// exits at once without running a test, instead of running the suite again,
+// and records that it was started, which is how TestMain fails a run whose
+// tests started one.
 func TestTestBinaryReRunAsTheEnricherExitsAtOnce(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -61,7 +64,11 @@ func TestTestBinaryReRunAsTheEnricherExitsAtOnce(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	// This start is deliberate, so it is recorded here rather than in the
+	// directory TestMain checks.
+	spawned := t.TempDir()
 	c := exec.CommandContext(ctx, exe, "enrich", "--detached", "--project", t.TempDir()) //nolint:gosec // G204: this test binary
+	c.Env = append(os.Environ(), spawnedChildrenEnv+"="+spawned)
 	began := time.Now()
 	out, err := c.CombinedOutput()
 	if ctx.Err() != nil {
@@ -76,6 +83,13 @@ func TestTestBinaryReRunAsTheEnricherExitsAtOnce(t *testing.T) {
 	}
 	if took := time.Since(began); took > 10*time.Second {
 		t.Errorf("the test binary run as the enricher took %s to exit", took.Round(time.Millisecond))
+	}
+	children, err := spawnedChildren(spawned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(children) != 1 || !strings.Contains(children[0], "enrich --detached") {
+		t.Errorf("the test binary run as the enricher recorded %q, want its one start", children)
 	}
 	if !isDetachedChild([]string{exe, "enrich", "--detached"}) || isDetachedChild([]string{exe, "-test.run=X"}) {
 		t.Error("isDetachedChild misreads its arguments")
@@ -93,5 +107,43 @@ func TestSpawnEnricherGoesThroughTheHook(t *testing.T) {
 	got := detachedSince(before)
 	if len(got) != 1 || len(got[0]) < 5 || got[0][1] != "enrich" || got[0][2] != "--detached" {
 		t.Fatalf("spawnEnricher recorded %q", got)
+	}
+}
+
+// TestARunningEnricherChildIsSeen: the check TestMain runs after the suite
+// finds a copy of this test binary still running as the enricher, so a test
+// that leaves one behind fails the run on every platform it runs on.
+func TestARunningEnricherChildIsSeen(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	spawned := t.TempDir()
+	c := exec.CommandContext(ctx, exe, "enrich", "--detached", "--project", t.TempDir()) //nolint:gosec // G204: this test binary
+	c.Env = append(os.Environ(), spawnedChildrenEnv+"="+spawned, holdEnricherEnv+"=1")
+	stdin, err := c.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := strconv.Itoa(c.Process.Pid)
+	children, listErr := enricherChildren(exe, spawned)
+	_ = stdin.Close()
+	if err := c.Wait(); err != nil {
+		t.Fatalf("the held enricher child: %v", err)
+	}
+	if listErr != nil {
+		t.Fatal(listErr)
+	}
+	found := false
+	for _, line := range children {
+		found = found || strings.HasPrefix(line, "running: "+pid+" ")
+	}
+	if !found {
+		t.Fatalf("pid %s, running as the enricher, was not listed as running: %q", pid, children)
 	}
 }
