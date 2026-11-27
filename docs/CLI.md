@@ -3394,7 +3394,7 @@ counted on the first line and is not a row.
 ### `tests <symbol>`
 
 Lists the tests that reach a symbol and how each was found. Flags:
-`--min-confidence`, `--path`. Agent tool: `tests`.
+`--min-confidence`, `--path`, `--gaps`. Agent tool: `tests`.
 
 The `SIGNAL` column, strongest first:
 
@@ -3417,6 +3417,14 @@ by different signals never share a command, so each command is labelled with
 the signal its tests share and the weakest of their confidences. A test no
 command can be written for is named with the reason. `--json` carries the
 commands under `plan`.
+
+`--gaps` asks the other half of the question: which of the symbols a change to
+this one reaches has no test found, as a queue to write tests from. It is
+ordered by compiler-proven (`exact`) callers, most first; then by trace spans,
+only when trace data is loaded (the CLI loads none, and says so); then by the
+file's commits over the last 500, only when the history can be read; then by
+file and line. A symbol not examined within the budget is counted, never
+queued, and "no test found" is not "untested": the caveat is printed with it.
 
 ### `coverage import <file>`
 

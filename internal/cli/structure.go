@@ -1,9 +1,11 @@
 package cli
 
 import (
+	stdctx "context"
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -11,6 +13,8 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/deadcode"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/testgap"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/tests"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -685,6 +689,7 @@ exist.`,
 
 func newTestsCmd(g *Global) *cobra.Command {
 	var minConfidence, path string
+	var gaps bool
 	cmd := &cobra.Command{
 		Use:   "tests <symbol>",
 		Short: "Find the tests that reach a symbol",
@@ -699,6 +704,15 @@ the SIGNAL column says which you have. Run the first kind first.
 
 "No tests found" is reported as a finding and still not as proof: a test that
 reaches the symbol through an unresolved reference is one the index cannot see.
+
+The Run block names the smallest commands that run those tests: go test -run
+per package, pytest -k, Jest or Vitest by file, Maven -Dtest and Gradle --tests.
+Tests found by different signals get different commands, each labelled.
+
+--gaps answers the other half: what changing the symbol reaches that no test
+was found for, as a queue. The gaps with the most compiler-proven callers come
+first, then (when history can be read) the ones in the files that change most,
+then by file and line.
 
 To find the tests for everything a change touches, use 'graphlume impact'.`,
 		Args: cobra.ExactArgs(1),
@@ -725,6 +739,9 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 			}
 
 			deps := capability.NewDeps(s.reg, graph.NewForRun(s.db, s.runID))
+			if gaps {
+				return runTestGaps(cmd, g, deps, s, name, opts)
+			}
 			opts.CheckValueUse = true
 			rep, err := tests.FindTestsWith(ctx, deps, s.runID, name, opts)
 			if err != nil {
@@ -806,7 +823,96 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 	cmd.Flags().StringVar(&minConfidence, "min-confidence", "",
 		"only follow edges at or above this confidence (exact, high, medium, low)")
 	cmd.Flags().StringVar(&path, "path", "", "choose a definition by file path, as explore and callers do")
+	cmd.Flags().BoolVar(&gaps, "gaps", false,
+		"list what changing the symbol reaches that no test was found for, in the order to write tests")
 	return cmd
+}
+
+// runTestGaps prints the gap queue for name's blast radius.
+func runTestGaps(cmd *cobra.Command, g *Global, deps capability.Deps, s *session, name string, opts tests.Options) error {
+	ctx := cmd.Context()
+	rep, err := testgap.AnalyzeWith(ctx, deps, s.runID, name, testgap.Options{
+		Impact: impact.Options{MinConfidence: opts.MinConfidence},
+		Tests:  opts,
+	})
+	if err != nil {
+		if errors.Is(err, capability.ErrTargetNotFound) {
+			return fmt.Errorf("no symbol named %q in the index\n%s", name, absenceDiagnosis(ctx, s, name))
+		}
+		return err
+	}
+	hist := openHistory(g)
+	churn, err := commitsPerPath(ctx, hist, hotspots.DefaultCommitWindow)
+	if err != nil {
+		return err
+	}
+	q, err := testgap.BuildQueue(ctx, deps, s.runID, rep, testgap.QueueSignals{Churn: churn})
+	if err != nil {
+		return err
+	}
+	if g.JSON {
+		return emitJSON(cmd.OutOrStdout(), struct {
+			Report testgap.Report `json:"report"`
+			Queue  testgap.Queue  `json:"queue"`
+		}{rep, q})
+	}
+
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "Changing %s reaches %d symbol(s); %d examined, %d with no test found, %d not examined.\n",
+		rep.Target.Name, rep.Reached, rep.Examined, len(rep.Uncovered), rep.NotExamined)
+	if len(q.Entries) > 0 {
+		fmt.Fprintf(out, "\nWrite tests in this order (%s):\n", q.Order)
+		tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
+		fmt.Fprintln(tw, "SYMBOL\tFILE\tREACH\tPROVEN CALLERS\tCHURN")
+		for _, e := range q.Entries {
+			proven := strconv.Itoa(e.ProvenCallers)
+			if e.ProvenCallersAtLeast {
+				proven += "+"
+			}
+			churnCol := "-"
+			if q.HistoryRead {
+				churnCol = strconv.Itoa(e.Churn)
+			}
+			fmt.Fprintf(tw, "%s\t%s:%d\t%s\t%s\t%s\n", e.Name, e.FilePath, e.Line, e.Reach, proven, churnCol)
+		}
+		_ = tw.Flush()
+	}
+	fmt.Fprintln(out)
+	if q.HistoryRead {
+		fmt.Fprintf(out, "History: commits per file over the last %d commits read.\n", hotspots.DefaultCommitWindow)
+	} else {
+		fmt.Fprintln(out, "Churn is not a key. "+strings.TrimSuffix(hist.note, " The blast radius below is still the index's."))
+	}
+	fmt.Fprintln(out, "Trace data: not loaded; span counts are not a key.")
+	fmt.Fprintln(out, testgap.UncoveredCaveat)
+	return nil
+}
+
+// commitsPerPath counts the commits that touched each path in the last
+// window commits, merges left out as hotspots leaves them out. Nil when no
+// history could be read, so the count is not mistaken for zero changes.
+func commitsPerPath(ctx stdctx.Context, hist *gitHistory, window int) (map[string]int, error) {
+	if hist.repo == nil {
+		return nil, nil
+	}
+	commits, err := hist.Commits(ctx, window)
+	if err != nil {
+		return nil, fmt.Errorf("read history: %w", err)
+	}
+	churn := map[string]int{}
+	for _, c := range commits {
+		if c.Merge {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, p := range c.Paths {
+			if !seen[p] {
+				seen[p] = true
+				churn[p]++
+			}
+		}
+	}
+	return churn, nil
 }
 
 // writeTestPlan prints the commands that run the tests found, strongest
