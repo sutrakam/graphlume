@@ -589,7 +589,9 @@ func toolDescriptions() map[string]string {
 			"path, not a proven data flow: treat it as a lead to inspect. Confidence is the weakest edge " +
 			"on the path, high at most and never exact. Calls the index could not bind (libraries, " +
 			"interfaces, reflection, eval) are not followed and are listed in the notes, so an empty " +
-			"result means unresolved, not clean.",
+			"result means unresolved, not clean. By default it walks only the entry points that reach " +
+			"a changed file (the files named, else the working tree's changes); scope 'full' walks " +
+			"every entry point.",
 
 		"skeleton": "Signature-only view of one file: implementation bodies are stripped, types, " +
 			"signatures and doc comments kept. The saving depends on how much of the file is bodies and " +

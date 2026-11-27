@@ -12,6 +12,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/taint"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -36,7 +37,7 @@ func loadLargeIndex(b *testing.B) largeIndex {
 	b.Helper()
 	largeOnce.Do(func() {
 		spec := captest.DefaultSyntheticSpec()
-		spec.Entries, spec.SinkEvery = 2_700, 50
+		spec.Entries, spec.SinkEvery, spec.HandlerFile = 2_700, 50, true
 		spec.TextFiles, spec.TextLines = spec.Files, 40
 		deps, runID, info := captest.BuildSynthetic(b, spec)
 		reg, ok := deps.Registry.(*registry.Registry)
@@ -81,23 +82,42 @@ func benchServer(b *testing.B, cfg config.Config) (*Server, *sdk.ClientSession, 
 
 // BenchmarkTaintDiffScoped is what a taint call costs right after an edit:
 // the analysis is cached by index state, which an edit changes, so the call
-// after one always walks. Taint has no diff scope yet, so whole_index is the
-// walk a diff-scoped call is measured against: every file, symbol and edge
-// of the run read, then up to 1,000 entry points walked.
+// after one always walks.
+//
+// diff_scoped is the default after an edit: here the edit is to a handler's
+// file (captest.SyntheticHandlerFile), so the walk starts only from the one
+// entry point that reaches it and reads only what that reaches.
+// diff_reaching_most edits two ordinary files of the random graph, whose
+// callers within 8 hops are most of the index, so the walk is the whole
+// index's. whole_index is scope 'full': every entry point, up to 1,000.
+// entries/op is how many entry points each walked.
 func BenchmarkTaintDiffScoped(b *testing.B) {
 	srv, _, runID := benchServer(b, config.Defaults())
-	b.Run("whole_index", func(b *testing.B) {
-		b.ReportAllocs()
-		for i := 0; i < b.N; i++ {
-			rep, fail := srv.analyzeTaint(context.Background(), runID, taintArgs{})
-			if fail != nil {
-				b.Fatalf("taint failed: %v", fail.Content)
+	for _, tc := range []struct {
+		name  string
+		scope taint.Scope
+	}{
+		{"diff_scoped", taint.Scope{Changed: []string{captest.SyntheticHandlerFile}}},
+		{"diff_reaching_most", taint.Scope{Changed: []string{"pkg0/file1.go", "pkg52/file523.go"}}},
+		{"whole_index", taint.Scope{}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			var rep taint.Report
+			for i := 0; i < b.N; i++ {
+				var fail *sdk.CallToolResult
+				rep, fail = srv.analyzeTaint(context.Background(), runID, taintArgs{}, tc.scope)
+				if fail != nil {
+					b.Fatalf("taint failed: %v", fail.Content)
+				}
+				if rep.Sources == 0 || len(rep.Findings) == 0 {
+					b.Fatalf("walked %d entry points and found %d paths; the fixture has both", rep.Sources, len(rep.Findings))
+				}
 			}
-			if rep.Sources == 0 || len(rep.Findings) == 0 {
-				b.Fatalf("walked %d entry points and found %d paths; the fixture has both", rep.Sources, len(rep.Findings))
-			}
-		}
-	})
+			b.ReportMetric(float64(rep.Sources), "entries/op")
+			b.Logf("%s: scope %s, %d entry points, %d findings, %d definitions visited", tc.name, rep.Scope, rep.Sources, len(rep.Findings), rep.VisitedStates)
+		})
+	}
 }
 
 // groundingPrompts are the shapes an agent's prompt takes, naming

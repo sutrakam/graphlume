@@ -83,7 +83,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
 | `prompt` | full | `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
 | `handoff` | full | `base`, `budget`, `goal` | Token-budgeted handoff from the working tree's diff: changed definitions (deleted first), their callers, tests to run, and every changed file. |
-| `taint` | full | `max_call_depth`, `max_states_per_source` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
+| `taint` | full | `files`, `max_call_depth`, `max_states_per_source`, `scope` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. Scoped to the changed files by default. |
 | `skeleton` | full | `path` (required) | Signature-only view of one file, implementation bodies stripped; each answer reports its measured reduction. |
 | `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
 | `scope` | full | `max_files`, `task` (required) | Brief a task before coding: entry files, tests to run, files not to read and hotspots. |
@@ -893,6 +893,19 @@ the way.
   one is cut.
 - Only `CALLS` edges are followed. Each entry point has its own budget, so one
   large handler cannot starve the others.
+- **Scope.** When the call names `files`, or (naming none) the working tree
+  has changes (`git status`, untracked files included, both sides of a
+  rename), only the entry points that reach a definition in a changed file
+  within `max_call_depth` bound calls are walked, and each is walked exactly
+  as a whole-index walk would walk it: its findings are reported whole, even
+  those whose path does not pass through the change. A route declared in a
+  changed file makes its handler an entry point. When the change's callers
+  reach more than 50,000 definitions, every entry point is walked instead and
+  the notes say so. A clean working tree, one whose changes cannot be read,
+  or `scope` `full` walks every entry point.
+- Either way, only what the walked entry points reach is read: the calls out
+  of each definition they reach, a frontier at a time, never the whole run's
+  edges.
 
 A finding is a call path, not a proven data flow: it does not show that the
 request's input is what reaches the sink. Its confidence is the weakest edge on
@@ -904,8 +917,10 @@ out are listed in the notes.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `files` | array | no | Changed files, relative to the repository root (at most 10,000): walk only the entry points that reach a definition in one. A path outside the repository is refused (`invalid_argument`). Default: the working tree's changed files |
 | `max_call_depth` | integer | no | Most `CALLS` hops from an entry point, 1 to 32. Default 8 |
 | `max_states_per_source` | integer | no | Each entry point's budget of definitions visited, 1 to 100000. Default 2000 |
+| `scope` | string | no | `auto` (the default): diff-scoped when `files` are named or the working tree has changes, every entry point otherwise. `full`: every entry point; refused with `files` |
 
 ### `skeleton`
 

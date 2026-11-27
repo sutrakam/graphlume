@@ -177,8 +177,12 @@ type Server struct {
 	// whole index can be reused while it holds (see taint.go).
 	runStamp atomic.Value // string
 
-	// taint serialises whole-index taint analyses and keeps the last one.
+	// taint serialises taint analyses and keeps the last one.
 	taint taintCache
+	// workingChanges lists the working tree's changed files, which scope a
+	// taint call that names none (acquiregit.ChangedFiles; a test replaces
+	// it).
+	workingChanges func(ctx context.Context, root string) ([]string, error)
 
 	// headRepo is a git handle opened once for the server's lifetime, used to
 	// read HEAD fresh on every request via HeadSHA.
@@ -313,6 +317,8 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		prechecker: prechecker,
 		usage:      newUsageBook(),
 		now:        time.Now,
+
+		workingChanges: acquiregit.ChangedFiles,
 	}
 
 	if err := s.registerTools(); err != nil {

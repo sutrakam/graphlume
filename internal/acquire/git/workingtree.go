@@ -113,6 +113,26 @@ func TrackedChanges(ctx context.Context, root string) ([]string, error) {
 	return changed, nil
 }
 
+// ChangedFiles lists every file that differs between root's working tree
+// and HEAD: modified, added, deleted, untracked, and for a rename both the
+// new path and the old one. Untracked files are listed one by one, never as
+// the directory that holds them, so a new file in a new directory is named
+// as itself.
+func ChangedFiles(ctx context.Context, root string) ([]string, error) {
+	entries, _, err := workingTreeStatus(ctx, root, "all")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.Path)
+		if e.OrigPath != "" {
+			out = append(out, e.OrigPath)
+		}
+	}
+	return out, nil
+}
+
 func workingTreeStatus(ctx context.Context, root, untracked string) ([]StatusEntry, []byte, error) {
 	prefix, err := repoPrefix(ctx, root)
 	if err != nil {

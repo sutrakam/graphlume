@@ -57,6 +57,13 @@ type SyntheticSpec struct {
 	// and looks for. Zero leaves the fixture without them.
 	Entries, SinkEvery int
 
+	// HandlerFile adds SyntheticHandlerFile: a route bound to a handler that
+	// nothing else calls, which calls a helper in the same file, which calls
+	// the sink and an ordinary function. It is the shape of a typical edited
+	// handler file, which a diff-scoped taint walk starts from. Needs Entries
+	// (for the sink).
+	HandlerFile bool
+
 	Refs Refs
 }
 
@@ -140,6 +147,9 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64, 
 	paths[spec.Files] = "refs.go"
 	if spec.Entries > 0 {
 		paths = append(paths, syntheticSinkFile)
+		if spec.HandlerFile {
+			paths = append(paths, SyntheticHandlerFile)
+		}
 	}
 	for i := 0; i < spec.Files; i++ {
 		// One directory per ten files, and every tenth file a test file, so
@@ -270,6 +280,9 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64, 
 	return capability.NewDeps(registry.New(db), graph.New(db)), runID, info
 }
 
+// SyntheticHandlerFile is the file SyntheticSpec.HandlerFile adds.
+const SyntheticHandlerFile = "svc/orders.go"
+
 // syntheticSinkFile holds the sink definition. Taint's default rules name
 // db.Exec, which a definition answers to as "<directory>.<name>", so the
 // file sits in directory db.
@@ -296,6 +309,12 @@ func seedEntries(tb testing.TB, db *store.DB, runID int64, spec SyntheticSpec, p
 				emit(spec.Symbols+e, runID, fileIDs[path], string(model.KindEndpoint), name, path+"#"+name, 1, 1)
 			}
 			emit(sinkID, runID, fileIDs[syntheticSinkFile], string(model.KindFunction), "Exec", syntheticSinkFile+":Exec", 1, 9)
+			if spec.HandlerFile {
+				f := fileIDs[SyntheticHandlerFile]
+				emit(sinkID+1, runID, f, string(model.KindEndpoint), "POST /orders", SyntheticHandlerFile+"#POST /orders", 1, 1)
+				emit(sinkID+2, runID, f, string(model.KindFunction), "CreateOrder", SyntheticHandlerFile+":CreateOrder", 3, 12)
+				emit(sinkID+3, runID, f, string(model.KindFunction), "saveOrder", SyntheticHandlerFile+":saveOrder", 14, 24)
+			}
 		})
 	callers := 0
 	bulk(tb, db, `
@@ -310,6 +329,12 @@ func seedEntries(tb testing.TB, db *store.DB, runID int64, spec SyntheticSpec, p
 					handler-- // a route exposes production code, never a test
 				}
 				emit(runID, spec.Symbols+e, handler, string(model.EdgeExposes))
+			}
+			if spec.HandlerFile {
+				emit(runID, sinkID+1, sinkID+2, string(model.EdgeExposes))
+				emit(runID, sinkID+2, sinkID+3, string(model.EdgeCalls))
+				emit(runID, sinkID+3, sinkID, string(model.EdgeCalls))
+				emit(runID, sinkID+3, 4242, string(model.EdgeCalls))
 			}
 			if spec.SinkEvery <= 0 {
 				return
