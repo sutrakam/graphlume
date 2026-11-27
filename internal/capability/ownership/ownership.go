@@ -2,6 +2,7 @@ package ownership
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"sort"
 	"strings"
@@ -571,15 +572,29 @@ func (a *Analyzer) rank(r reachSet, commits []Commit) ([]Person, map[string]bool
 		}
 	}
 
+	seenIdentity := map[string]int{}
 	people := make([]Person, 0, len(order))
 	for _, key := range order {
 		t := byKey[key]
 		files := append([]string(nil), t.fileOrder...)
 		sort.Strings(files)
+		ident := t.name
+		if ident == "" {
+			ident = "(no author recorded)"
+		}
+		if idx := strings.Index(ident, "@"); idx >= 0 {
+			ident = ident[:idx]
+		}
+		if seenIdentity[ident] > 0 {
+			h := sha256.Sum256([]byte(key))
+			ident = fmt.Sprintf("%s-%x", ident, h[:4])
+		}
+		seenIdentity[ident]++
+
 		p := Person{
 			Name:          t.name,
 			Email:         t.email,
-			Identity:      t.key,
+			Identity:      ident,
 			Symbols:       t.symbols,
 			Share:         share(t.symbols, r.attributable),
 			FilesTouched:  len(files),

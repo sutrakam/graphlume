@@ -111,6 +111,10 @@ func (s *Server) findOwners(ctx context.Context, req *sdk.CallToolRequest, args 
 	cov := s.coverageFor(ctx, runID, blast.Target.Language, blast.Target.FilePath, blast.Binding, aboutCallers)
 	s.applyCoverage(resp, cov, "the reach this ranking is drawn from")
 	for _, p := range rep.People {
+		name := p.Name
+		if idx := strings.Index(name, "@"); idx >= 0 {
+			name = name[:idx]
+		}
 		why := fmt.Sprintf("changed %d of the reached symbol(s) (%.0f%%) across %d file(s), in %d commit(s)",
 			p.Symbols, 100*p.Share, p.FilesTouched, p.CommitCount)
 		if p.LastTouchUnix > 0 {
@@ -121,7 +125,7 @@ func (s *Server) findOwners(ctx context.Context, req *sdk.CallToolRequest, args 
 		if len(p.Files) > 0 {
 			path = p.Files[0]
 		}
-		resp.Items = append(resp.Items, Item{Kind: "person", Name: p.Name, Path: path, Why: why})
+		resp.Items = append(resp.Items, Item{Kind: "person", Name: name, Path: path, Why: why})
 	}
 
 	resp.Notes = append(resp.Notes,
