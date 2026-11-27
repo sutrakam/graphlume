@@ -346,6 +346,9 @@ type tsFile struct {
 	// (`export = X`, `export default X`, `export { A, B as C }`,
 	// `export as namespace X`).
 	exported map[string]bool
+	// namespace is, per line, the dotted path of the namespace blocks the
+	// line is inside ("" outside any).
+	namespace []string
 }
 
 var (
@@ -355,8 +358,74 @@ var (
 	tsListElement = regexp.MustCompile(`^\s*(?:type\s+)?([A-Za-z_$][\w$]*)`)
 )
 
+// tsNamespaceOpen is a namespace (or dotted module) declaration that opens a
+// block: `export declare namespace Stripe {`, `namespace a.b {`. A quoted
+// `declare module "x"` names the package itself and adds no container.
+var tsNamespaceOpen = regexp.MustCompile(`^(?:export\s+)?(?:declare\s+)?(?:namespace|module)\s+([A-Za-z_$][\w$.]*)\s*\{?`)
+
+// tsNamespaces is, per line, the dotted namespace path the line is inside.
+// Braces are counted outside strings and comments, so a block's members are
+// told from what follows it.
+func tsNamespaces(lines []string) []string {
+	type open struct {
+		name  string
+		depth int
+	}
+	out := make([]string, len(lines))
+	var stack []open
+	depth, pending := 0, ""
+	inBlock := false
+	for i, l := range lines {
+		names := make([]string, len(stack))
+		for j, o := range stack {
+			names[j] = o.name
+		}
+		out[i] = strings.Join(names, ".")
+		if m := tsNamespaceOpen.FindStringSubmatch(strings.TrimSpace(l)); m != nil && !inBlock {
+			pending = m[1]
+		}
+		var quote byte
+		for k := 0; k < len(l); k++ {
+			c := l[k]
+			switch {
+			case inBlock:
+				if c == '*' && k+1 < len(l) && l[k+1] == '/' {
+					inBlock = false
+					k++
+				}
+			case quote != 0:
+				switch c {
+				case '\\':
+					k++
+				case quote:
+					quote = 0
+				}
+			case c == '"' || c == '\'' || c == '`':
+				quote = c
+			case c == '/' && k+1 < len(l) && l[k+1] == '/':
+				k = len(l)
+			case c == '/' && k+1 < len(l) && l[k+1] == '*':
+				inBlock = true
+				k++
+			case c == '{':
+				depth++
+				if pending != "" {
+					stack = append(stack, open{name: pending, depth: depth})
+					pending = ""
+				}
+			case c == '}':
+				if n := len(stack); n > 0 && stack[n-1].depth == depth {
+					stack = stack[:n-1]
+				}
+				depth--
+			}
+		}
+	}
+	return out
+}
+
 func prepareTS(lines []string) any {
-	f := tsFile{exported: map[string]bool{}}
+	f := tsFile{exported: map[string]bool{}, namespace: tsNamespaces(lines)}
 	for _, l := range lines {
 		if l == "" || l[0] == ' ' || l[0] == '\t' {
 			continue
@@ -397,6 +466,13 @@ var tsDeclarationDialect = dialect{
 		return !f.module || strings.HasPrefix(trimmed, "export") || f.exported[s.Name]
 	},
 	tidy: func(s string) string { return strings.TrimSpace(strings.TrimSuffix(s, ";")) },
+	scope: func(file any, s model.Symbol) string {
+		ns := file.(tsFile).namespace
+		if i := s.Range.Start.Line - 1; i >= 0 && i < len(ns) {
+			return ns[i]
+		}
+		return ""
+	},
 }
 
 // jsEntryDialect keeps the top-level declarations a JavaScript entry point

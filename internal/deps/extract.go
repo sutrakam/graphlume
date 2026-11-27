@@ -77,6 +77,9 @@ type dialect struct {
 	docBelow bool
 	// hashComments: "#" starts a comment, as "//" does in every dialect.
 	hashComments bool
+	// scope names the block a declaration the parser gave no container is
+	// nested in (a TypeScript namespace); nil, or "", leaves it top-level.
+	scope func(file any, s model.Symbol) string
 }
 
 var goDialect = dialect{
@@ -118,6 +121,9 @@ func readSourceFile(ctx context.Context, reg parse.Registry, dir, name, rel stri
 	out := make([]Symbol, 0, len(res.Symbols))
 	for _, s := range res.Symbols {
 		container := containerOf(s, rel)
+		if container == "" && d.scope != nil {
+			container = d.scope(file, s)
+		}
 		if !d.keep(file, lines, s, container) {
 			continue
 		}

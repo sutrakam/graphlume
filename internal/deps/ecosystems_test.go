@@ -489,7 +489,10 @@ func TestDepsNPMReadsDefinitelyTyped(t *testing.T) {
   "devDependencies": {"@types/vscode": "~1.125.0", "@types/express": "4.17.21", "@types/acme__payments": "2.0.0"}}`,
 		npmLock("@types/vscode", "1.125.0"))
 	writeNodeModule(t, root, "@types/vscode", "1.125.0", map[string]string{
-		"index.d.ts": "declare module 'vscode' {\n  /** Shows a message. */\n  export function showInformationMessage(message: string): Thenable<string | undefined>;\n}\n",
+		"index.d.ts": "declare module 'vscode' {\n  export namespace window {\n    /** Shows a message. */\n" +
+			"    export function showInformationMessage(message: string): Thenable<string | undefined>;\n  }\n" +
+			"  /** A '{' in a string does not open a block. */\n  export const brace: \"{\";\n" +
+			"  export function topLevel(): void;\n}\n",
 	})
 	writeNodeModule(t, root, "express", "4.18.2", map[string]string{"index.js": "module.exports = function () {};\n"})
 	writeNodeModule(t, root, "@types/express", "4.17.21", map[string]string{
@@ -514,9 +517,12 @@ func TestDepsNPMReadsDefinitelyTyped(t *testing.T) {
 	if _, err := s.Fill(context.Background(), sel, FillOptions{MaxBytes: 1 << 20}); err != nil {
 		t.Fatal(err)
 	}
-	r := lookup(t, s, Query{Ecosystem: EcosystemNPM, ImportPath: "vscode", Symbol: "showInformationMessage"})
+	r := lookup(t, s, Query{Ecosystem: EcosystemNPM, ImportPath: "vscode", Symbol: "window.showInformationMessage"})
 	if len(r.Symbols) != 1 || r.Symbols[0].Doc != "Shows a message." || r.Package.Module != "@types/vscode" {
-		t.Fatalf("vscode.showInformationMessage = %+v", r)
+		t.Fatalf("vscode window.showInformationMessage = %+v", r)
+	}
+	if r := lookup(t, s, Query{Ecosystem: EcosystemNPM, ImportPath: "vscode", Symbol: "topLevel"}); len(r.Symbols) != 1 || r.Symbols[0].Container != "" {
+		t.Fatalf("a declaration after the namespace block closed = %+v", r)
 	}
 	if r := lookup(t, s, Query{Ecosystem: EcosystemNPM, ImportPath: "express", Symbol: "Express.listen"}); len(r.Symbols) != 1 {
 		t.Fatalf("express Express.listen = %+v", r)

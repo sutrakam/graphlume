@@ -17,15 +17,15 @@ package npm @acme/payments 2.3.1 (module @acme/payments, 1 files skipped)
   type_alias Currency [high] index.d.ts:27
     sig: export type Currency = "usd" | "eur"
     doc: 
-  interface ListParams [high] resources/charges.d.ts:24
-    sig: interface ListParams
-    doc: Parameters of a list call.
   class Payments [high] index.d.ts:11
     sig: export declare class Payments
     doc: Payments is the entry point to the API.
   function createClient [high] index.d.ts:22
     sig: export declare function createClient(apiKey: string, options?: ClientOptions): Payments
     doc: createClient makes a client with the default options.
+  interface Charges.ListParams [high] resources/charges.d.ts:24
+    sig: interface ListParams
+    doc: Parameters of a list call.
   method Charges.capture [high] resources/charges.d.ts:18
     sig: capture(id: string, amount?: number): Promise<Charge>
     doc: Captures an authorised charge, for at most its amount.
