@@ -25,7 +25,9 @@ import (
 // package.json declares in dependencies or devDependencies, at the one
 // version the declaration or its lockfile (package-lock.json,
 // npm-shrinkwrap.json, yarn.lock) pins, installed in node_modules at that
-// version.
+// version. Where the import's types come from DefinitelyTyped (its
+// @types package is declared directly, and the package itself is not
+// declared or ships no declarations), the @types package is read for it.
 //
 // Relative and absolute imports, Node's built-in modules and the package's
 // own name are not dependencies and are left out silently. An import nothing
@@ -48,9 +50,12 @@ func SelectNPM(repoRoot string, imports []string) (Selection, error) {
 		}
 	}
 	res := supplychain.NewResolver(repoReader(repoRoot))
-	type pin struct{ version, source string }
-	pins := map[string]pin{}
+	pins := map[string]npmPin{}
 	excluded := map[string]bool{}
+	exclude := func(pkg, why string) {
+		sel.Excluded = append(sel.Excluded, Excluded{Ecosystem: EcosystemNPM, ImportPath: pkg, Reason: why})
+		excluded[pkg] = true
+	}
 	for _, imp := range sortedUnique(imports) {
 		pkg := npmPackageOf(imp)
 		if pkg == "" || pkg == mf.Module {
@@ -60,25 +65,31 @@ func SelectNPM(repoRoot string, imports []string) (Selection, error) {
 			continue
 		}
 		d, ok := declared[pkg]
+		// DefinitelyTyped: @types/<pkg> declared directly is the pin of the
+		// types the compiler reads for the import.
+		types, hasTypes := declared[npmTypesPackage(pkg)]
+		hasTypes = hasTypes && !types.Indirect
 		switch {
+		case !ok && hasTypes:
+			d, hasTypes = types, false
 		case !ok:
-			sel.Excluded = append(sel.Excluded, Excluded{Ecosystem: EcosystemNPM, ImportPath: pkg, Reason: "imported but not declared in package.json"})
-			excluded[pkg] = true
+			exclude(pkg, "imported but not declared in package.json")
 			continue
 		case d.Indirect:
-			sel.Excluded = append(sel.Excluded, Excluded{Ecosystem: EcosystemNPM, ImportPath: pkg,
-				Reason: "a peerDependency in package.json: whoever installs this package supplies it"})
-			excluded[pkg] = true
+			exclude(pkg, "a peerDependency in package.json: whoever installs this package supplies it")
 			continue
 		}
-		v, src, why := pinnedVersion(res, d, "package.json")
-		if v == "" {
-			sel.Excluded = append(sel.Excluded, Excluded{Ecosystem: EcosystemNPM, ImportPath: pkg,
-				Reason: fmt.Sprintf("package.json declares %q and no lockfile pins one version (%s)", d.Version, why)})
-			excluded[pkg] = true
+		p, why := resolveNPMPin(res, d)
+		if p.version == "" {
+			exclude(pkg, why)
 			continue
 		}
-		pins[pkg] = pin{version: v, source: src}
+		if hasTypes {
+			if alt, _ := resolveNPMPin(res, types); alt.version != "" {
+				p.types = &alt
+			}
+		}
+		pins[pkg] = p
 	}
 
 	names := make([]string, 0, len(pins))
@@ -88,21 +99,70 @@ func SelectNPM(repoRoot string, imports []string) (Selection, error) {
 	sort.Strings(names)
 	for _, name := range names {
 		p := pins[name]
-		dir, installed, why := npmInstalled(repoRoot, name)
-		switch {
-		case dir == "":
-			sel.Missing = append(sel.Missing, Missing{Ecosystem: EcosystemNPM, ImportPath: name, Module: name,
-				Version: p.version, Reason: "not available locally: " + why})
-		case installed != p.version:
-			sel.Missing = append(sel.Missing, Missing{Ecosystem: EcosystemNPM, ImportPath: name, Module: name,
-				Version: p.version, Reason: fmt.Sprintf("not available locally: node_modules/%s holds %s, but %s pins %s",
-					name, installed, p.source, p.version)})
-		default:
-			sel.Candidates = append(sel.Candidates, Candidate{Ecosystem: EcosystemNPM, ImportPath: name,
-				Module: name, Version: p.version, Dir: dir})
+		dir, why := npmLocated(repoRoot, p)
+		if dir != "" && p.types != nil && !npmShipsTypes(dir) {
+			// The package ships no declarations of its own and its
+			// @types package is a direct pin: those are its types.
+			if tdir, _ := npmLocated(repoRoot, *p.types); tdir != "" {
+				p, dir = *p.types, tdir
+			}
 		}
+		if dir == "" {
+			sel.Missing = append(sel.Missing, Missing{Ecosystem: EcosystemNPM, ImportPath: name, Module: p.module,
+				Version: p.version, Reason: "not available locally: " + why})
+			continue
+		}
+		sel.Candidates = append(sel.Candidates, Candidate{Ecosystem: EcosystemNPM, ImportPath: name,
+			Module: p.module, Version: p.version, Dir: dir})
 	}
 	return sel, nil
+}
+
+// npmPin is the version a package.json declaration pins.
+type npmPin struct {
+	module, version, source string
+	// types is the pin of the package's @types package, when that is
+	// declared directly too.
+	types *npmPin
+}
+
+func resolveNPMPin(res *supplychain.Resolver, d manifest.Dependency) (npmPin, string) {
+	v, src, why := pinnedVersion(res, d, "package.json")
+	if v == "" {
+		return npmPin{}, fmt.Sprintf("package.json declares %s %q and no lockfile pins one version (%s)", d.Name, d.Version, why)
+	}
+	return npmPin{module: d.Name, version: v, source: src}, ""
+}
+
+// npmLocated is node_modules/<module> when it holds the pinned version, or
+// why it is not available.
+func npmLocated(repoRoot string, p npmPin) (dir, why string) {
+	dir, installed, why := npmInstalled(repoRoot, p.module)
+	switch {
+	case dir == "":
+		return "", why
+	case installed != p.version:
+		return "", fmt.Sprintf("node_modules/%s holds %s, but %s pins %s", p.module, installed, p.source, p.version)
+	}
+	return dir, ""
+}
+
+// npmTypesPackage is the DefinitelyTyped package for pkg: @types/lodash for
+// lodash, @types/scope__pkg for @scope/pkg.
+func npmTypesPackage(pkg string) string {
+	if scope, name, ok := strings.Cut(strings.TrimPrefix(pkg, "@"), "/"); ok && strings.HasPrefix(pkg, "@") {
+		return "@types/" + scope + "__" + name
+	}
+	return "@types/" + pkg
+}
+
+// npmShipsTypes reports whether an installed package carries its own
+// declarations: a types or typings entry, or an index.d.ts at its root.
+func npmShipsTypes(dir string) bool {
+	if pj, err := readPackageJSON(dir); err == nil && (pj.Types != "" || pj.Typings != "") {
+		return true
+	}
+	return isFile(filepath.Join(dir, "index.d.ts"))
 }
 
 // npmPackageOf is the package an import specifier names: "lodash" for

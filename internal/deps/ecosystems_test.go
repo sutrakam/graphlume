@@ -477,3 +477,48 @@ func testPythonSecretsSkipped(t *testing.T) {
 	}
 	checkSkipped(t, s, EcosystemPyPI, "acmepay", 3, []string{"API_KEY", "Wire", "load_credentials"}, "DEFAULT_TOKEN")
 }
+
+// TestDepsNPMReadsDefinitelyTyped: an import whose types come from
+// DefinitelyTyped is read from its @types package when that is declared
+// directly: for a module the host supplies (vscode, declared only as
+// @types/vscode) and for a package that ships no declarations of its own.
+// A package that ships its own keeps them.
+func TestDepsNPMReadsDefinitelyTyped(t *testing.T) {
+	root := npmRepo(t, `{"name": "ext",
+  "dependencies": {"express": "4.18.2", "@acme/payments": "2.3.1"},
+  "devDependencies": {"@types/vscode": "~1.125.0", "@types/express": "4.17.21", "@types/acme__payments": "2.0.0"}}`,
+		npmLock("@types/vscode", "1.125.0"))
+	writeNodeModule(t, root, "@types/vscode", "1.125.0", map[string]string{
+		"index.d.ts": "declare module 'vscode' {\n  /** Shows a message. */\n  export function showInformationMessage(message: string): Thenable<string | undefined>;\n}\n",
+	})
+	writeNodeModule(t, root, "express", "4.18.2", map[string]string{"index.js": "module.exports = function () {};\n"})
+	writeNodeModule(t, root, "@types/express", "4.17.21", map[string]string{
+		"index.d.ts": "/** Creates an app. */\ndeclare function e(): e.Express;\ndeclare namespace e {\n  interface Express { listen(port: number): void; }\n}\nexport = e;\n",
+	})
+	writeNodeModule(t, root, "@acme/payments", "2.3.1", map[string]string{"index.d.ts": acmeIndexDTS})
+	writeNodeModule(t, root, "@types/acme__payments", "2.0.0", map[string]string{"index.d.ts": "export declare function stale(): void;\n"})
+
+	sel, err := SelectNPM(root, []string{"vscode", "express", "@acme/payments"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, c := range sel.Candidates {
+		got[c.ImportPath] = c.Module + "@" + c.Version
+	}
+	want := map[string]string{"vscode": "@types/vscode@1.125.0", "express": "@types/express@4.17.21", "@acme/payments": "@acme/payments@2.3.1"}
+	if !reflect.DeepEqual(got, want) || len(sel.Missing)+len(sel.Excluded) != 0 {
+		t.Fatalf("candidates = %v, want %v (missing %+v, excluded %+v)", got, want, sel.Missing, sel.Excluded)
+	}
+	s, _ := newStore(t)
+	if _, err := s.Fill(context.Background(), sel, FillOptions{MaxBytes: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	r := lookup(t, s, Query{Ecosystem: EcosystemNPM, ImportPath: "vscode", Symbol: "showInformationMessage"})
+	if len(r.Symbols) != 1 || r.Symbols[0].Doc != "Shows a message." || r.Package.Module != "@types/vscode" {
+		t.Fatalf("vscode.showInformationMessage = %+v", r)
+	}
+	if r := lookup(t, s, Query{Ecosystem: EcosystemNPM, ImportPath: "express", Symbol: "Express.listen"}); len(r.Symbols) != 1 {
+		t.Fatalf("express Express.listen = %+v", r)
+	}
+}
