@@ -1,10 +1,15 @@
 package cli
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/report"
 )
@@ -79,5 +84,244 @@ func TestActionCommentIncludesVerifyFindings(t *testing.T) {
 	}
 	if len(got) > report.MaxPRCommentChars {
 		t.Errorf("comment is %d characters, over the %d cap", len(got), report.MaxPRCommentChars)
+	}
+}
+
+// prHeadRef matches an expression that checks out, or fetches, the pull
+// request's own commits. head.repo (the fork guard) is not a checkout.
+var prHeadRef = regexp.MustCompile(`github\.event\.pull_request\.head\.(sha|ref)\b|github\.head_ref\b|refs/pull/`)
+
+// gateGrants is every permission a workflow running GraphLume may grant:
+// read the code, write the one comment, upload SARIF, read run metadata.
+var gateGrants = map[string]string{
+	"contents": "read", "pull-requests": "write", "security-events": "write", "actions": "read",
+}
+
+// workflowTriggers lists the events a workflow's on: names, in any of its
+// three spellings.
+func workflowTriggers(on *yaml.Node) []string {
+	if on == nil {
+		return nil
+	}
+	switch on.Kind {
+	case yaml.ScalarNode:
+		return []string{on.Value}
+	case yaml.SequenceNode:
+		var out []string
+		for _, n := range on.Content {
+			out = append(out, n.Value)
+		}
+		return out
+	case yaml.MappingNode:
+		var out []string
+		for i := 0; i+1 < len(on.Content); i += 2 {
+			out = append(out, on.Content[i].Value)
+		}
+		return out
+	}
+	return nil
+}
+
+func mapValue(m *yaml.Node, key string) *yaml.Node {
+	if m == nil || m.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// permissionProblems checks one permissions: block against gateGrants.
+func permissionProblems(where string, p *yaml.Node) []string {
+	if p.Kind != yaml.MappingNode {
+		return []string{fmt.Sprintf("%s grants %q; grant each permission by name", where, p.Value)}
+	}
+	var out []string
+	for i := 0; i+1 < len(p.Content); i += 2 {
+		k, v := p.Content[i].Value, p.Content[i+1].Value
+		if v != "none" && gateGrants[k] != v {
+			out = append(out, fmt.Sprintf("%s grants %s: %s, beyond what the gate needs", where, k, v))
+		}
+	}
+	return out
+}
+
+// runsTheGate matches a workflow that runs the GraphLume gate: the Action, or
+// the sticky comment it posts.
+var runsTheGate = regexp.MustCompile(`uses:\s*sutrakam/graphlume@|graphlume:pr-report`)
+
+// workflowProblems is what makes one workflow unsafe: a pull_request_target
+// trigger with the pull request's head checked out (its code would run with
+// the base repository's token and secrets), and, for a workflow that runs the
+// GraphLume gate, pull_request_target at all or a grant beyond least
+// privilege.
+func workflowProblems(src string, text []byte) []string {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(text, &doc); err != nil || len(doc.Content) == 0 {
+		if strings.Contains(string(text), "pull_request_target") {
+			return []string{src + ": names pull_request_target and does not parse as YAML, so it cannot be checked"}
+		}
+		return nil
+	}
+	root := doc.Content[0]
+	jobs := mapValue(root, "jobs")
+	if jobs == nil {
+		return nil // a configuration snippet, not a workflow
+	}
+	triggers := workflowTriggers(mapValue(root, "on"))
+	var out []string
+	target := false
+	for _, tr := range triggers {
+		target = target || tr == "pull_request_target"
+	}
+	if target && prHeadRef.Match(text) {
+		out = append(out, src+": runs on pull_request_target and checks out the pull request's head")
+	}
+	if !runsTheGate.Match(text) {
+		return out
+	}
+	if target {
+		out = append(out, src+": runs GraphLume on pull_request_target; use pull_request")
+	}
+	top := mapValue(root, "permissions")
+	if top != nil {
+		out = append(out, permissionProblems(src+" (workflow)", top)...)
+	}
+	for i := 0; i+1 < len(jobs.Content); i += 2 {
+		name, job := jobs.Content[i].Value, jobs.Content[i+1]
+		p := mapValue(job, "permissions")
+		switch {
+		case p != nil:
+			out = append(out, permissionProblems(fmt.Sprintf("%s (job %s)", src, name), p)...)
+		case top == nil:
+			out = append(out, fmt.Sprintf("%s: job %s runs with the default token permissions; declare permissions:", src, name))
+		}
+	}
+	return out
+}
+
+// shippedWorkflows is every workflow the repository ships or tells people to
+// copy: .github/workflows, docs/examples and the YAML blocks of the docs.
+func shippedWorkflows(t *testing.T) map[string][]byte {
+	t.Helper()
+	repo := filepath.Join("..", "..")
+	out := map[string][]byte{}
+	for _, pattern := range []string{".github/workflows/*.yml", ".github/workflows/*.yaml", "docs/examples/*.yml", "docs/examples/*.yaml"} {
+		files, err := filepath.Glob(filepath.Join(repo, filepath.FromSlash(pattern)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rel, _ := filepath.Rel(repo, f)
+			out[filepath.ToSlash(rel)] = b
+		}
+	}
+	fence := regexp.MustCompile("(?ms)^```ya?ml[^\\n]*\\n(.*?)^```")
+	blocks := func(p string) error {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(repo, p)
+		for i, m := range fence.FindAllSubmatch(b, -1) {
+			out[fmt.Sprintf("%s (yaml block %d)", filepath.ToSlash(rel), i+1)] = m[1]
+		}
+		return nil
+	}
+	err := filepath.WalkDir(filepath.Join(repo, "docs"), func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") {
+			return err
+		}
+		return blocks(p)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"README.md", "llms-full.txt", "llms-install.md"} {
+		if err := blocks(filepath.Join(repo, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+// stripYAMLComments drops comment lines, so prose about a trigger is not
+// mistaken for one.
+func stripYAMLComments(s string) string {
+	var keep []string
+	for _, line := range strings.Split(s, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			keep = append(keep, line)
+		}
+	}
+	return strings.Join(keep, "\n")
+}
+
+// TestActionNeverUsesPullRequestTargetWithPRCheckout: the Action and every
+// workflow the repository ships or documents run on pull_request, never on
+// pull_request_target with the pull request's head checked out; a workflow
+// running GraphLume grants only contents: read, pull-requests: write,
+// security-events: write (and actions: read); and the Action reads its token
+// in one step, the sticky comment, which is skipped for a fork's pull request.
+func TestActionNeverUsesPullRequestTargetWithPRCheckout(t *testing.T) {
+	// The checker itself: it must reject what it is here to reject.
+	bad := map[string]string{
+		"target with head checkout": "on: pull_request_target\njobs:\n  j:\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n",
+		"graphlume on target":       "on:\n  pull_request_target:\npermissions:\n  contents: read\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
+		"write-all":                 "on: [pull_request]\npermissions: write-all\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
+		"contents write":            "on: pull_request\njobs:\n  j:\n    permissions:\n      contents: write\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
+		"default token":             "on: pull_request\njobs:\n  j:\n    steps:\n      - run: gh api -F body=@c.md # graphlume:pr-report\n",
+	}
+	for name, wf := range bad {
+		if len(workflowProblems(name, []byte(wf))) == 0 {
+			t.Errorf("the checker accepts %s:\n%s", name, wf)
+		}
+	}
+
+	workflows := shippedWorkflows(t)
+	if _, ok := workflows["docs/examples/graphlume-gate.yml"]; !ok {
+		t.Fatal("docs/examples/graphlume-gate.yml was not found")
+	}
+	for src, text := range workflows {
+		for _, p := range workflowProblems(src, text) {
+			t.Error(p)
+		}
+	}
+	example := string(workflows["docs/examples/graphlume-gate.yml"])
+	if !strings.Contains(example, "\n  pull_request:\n") {
+		t.Error("the example workflow does not run on pull_request")
+	}
+
+	raw, err := os.ReadFile(filepath.Join("..", "..", "action.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := string(raw)
+	if code := stripYAMLComments(action); strings.Contains(code, "pull_request_target") || prHeadRef.MatchString(code) {
+		t.Error("action.yml refers to pull_request_target or checks out the pull request's head")
+	}
+	if !strings.Contains(action, "pull_request_target") {
+		t.Error("action.yml does not document that it must not run on pull_request_target")
+	}
+	steps := action[strings.Index(action, "\nruns:"):]
+	if n := strings.Count(steps, "inputs.github-token") + strings.Count(steps, "github.token"); n != 1 {
+		t.Errorf("the token is read %d times in the action's steps; only the sticky comment may read it", n)
+	}
+	comment := stepBody(t, steps, "Post or Update Sticky PR Comment")
+	for _, want := range []string{
+		"inputs.github-token",
+		"github.event_name == 'pull_request'",
+		"github.event.pull_request.head.repo.full_name == github.repository",
+	} {
+		if !strings.Contains(comment, want) {
+			t.Errorf("the sticky comment step lacks %q", want)
+		}
 	}
 }

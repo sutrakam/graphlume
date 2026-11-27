@@ -898,7 +898,7 @@ graphlume snapshot pull --from /tmp/index.tar.gz      # verified before anything
 
 ## 13. Gate pull requests in CI
 
-The GitHub Action indexes the pull request, posts one sticky comment with its blast radius, checks your architecture and policy rules, and uploads SARIF to code scanning. Save this as `.github/workflows/graphlume.yml`:
+The GitHub Action indexes the pull request, posts one sticky comment with its blast radius and what `verify` found (broken callers by confidence, new table writes and configuration keys, untested changed symbols and hotspots, policy findings, and the commands that run the tests found), checks your architecture and policy rules, and uploads SARIF to code scanning. Run it on `pull_request`, never on `pull_request_target` with the pull request's head checked out; [CI/CD gates](operations/ci-cd-gates.md#3-security-of-the-workflow) says why. Save this as `.github/workflows/graphlume.yml`:
 
 ```yaml
 name: GraphLume
@@ -941,7 +941,7 @@ jobs:
 | `fail-on` | `high` | Lowest severity that fails the check: `high`, `medium`, `low` or `none` |
 | `version` | `v1.0.1` | The GraphLume release to run |
 | `accuracy` | `auto` | `auto` imports compiler facts; `fast` uses heuristics only |
-| `comment-pr` | `true` | Post or update the sticky pull request comment |
+| `comment-pr` | `true` | Post or update the sticky pull request comment. It is the only step that reads `github-token`, and it is skipped for a fork's pull request |
 | `sarif-out` | `graphlume-out/graphlume.sarif` | Where the SARIF report is written |
 | `pr-report-out` | `graphlume-out/pr-report.md` | Where the Markdown report is written |
 | `upload-index` | `false` | Upload the index as `graphlume-index-<sha>` for `graphlume index pull`. Use it on `push` runs |

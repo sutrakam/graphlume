@@ -381,7 +381,7 @@ For HTTP, REST and team servers, see [protocols](docs/guides/protocols.md).
 
 ### GitHub Action
 
-GraphLume runs as a GitHub Action that reports a pull request's blast radius as a sticky comment, uploads SARIF to code scanning, and fails the check on architecture violations or high-severity blind spots.
+GraphLume runs as a GitHub Action that reports a pull request's blast radius and what `verify` found (broken callers by confidence, new table writes and configuration keys, untested changed symbols, policy findings, and the tests to run) as a sticky comment, uploads SARIF to code scanning, and fails the check on architecture violations or high-severity blind spots. Run it on `pull_request`, never on `pull_request_target` with the pull request's head checked out.
 
 ```yaml
 name: GraphLume
