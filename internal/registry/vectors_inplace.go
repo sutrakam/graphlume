@@ -48,8 +48,8 @@ func Embeddable(k model.EntityKind) bool {
 
 // VectorWriter embeds the symbols ReplaceFile writes, inside its
 // transaction. The registry knows nothing about models: it hands over each
-// eligible symbol's source, exactly as EmbeddingTx.Sources reads it, and
-// stores what comes back.
+// eligible symbol's source, exactly as EmbeddingTx.Sources reads it, with the
+// vectors the file's previous symbols held, and stores what comes back.
 type VectorWriter interface {
 	// Identity names the vectors this writer makes. They are written only
 	// into an index whose semantic_meta names the same model, asset digest
@@ -57,9 +57,19 @@ type VectorWriter interface {
 	// model change, or vectors of another run, is left to a full embedding
 	// pass, which rewrites every vector at once.
 	Identity() (modelID, modelSHA256, dim string)
-	// Vectors embeds sources. A source it returns nothing for is left
+	// Vectors embeds sources. prior are the vectors the file's symbols held
+	// before this write replaced them: a source whose qualified name and
+	// text are those of a prior vector can take it, under its new id, instead
+	// of being embedded again. A source it returns nothing for is left
 	// without a vector.
-	Vectors(sources []EmbeddingSource) []StoredEmbedding
+	Vectors(sources []EmbeddingSource, prior []PriorVector) []StoredEmbedding
+}
+
+// PriorVector is a vector a write is about to delete, with the qualified
+// name of the symbol that held it.
+type PriorVector struct {
+	FQN string
+	StoredEmbedding
 }
 
 // WithVectors writes the replacement symbols' vectors in ReplaceFile's own
@@ -67,6 +77,15 @@ type VectorWriter interface {
 func WithVectors(w VectorWriter) ReplaceOption {
 	return func(o *replaceOpts) { o.vectors = w }
 }
+
+// copyEmbeddingSQL gives one symbol (the first argument) the vector another
+// (the second) holds.
+const copyEmbeddingSQL = `
+		INSERT INTO symbol_embeddings(symbol_id, text_hash, scale, vec_int8, vec_bin)
+		SELECT ?, text_hash, scale, vec_int8, vec_bin FROM symbol_embeddings WHERE symbol_id = ?
+		ON CONFLICT(symbol_id) DO UPDATE SET
+		    text_hash = excluded.text_hash, scale = excluded.scale,
+		    vec_int8 = excluded.vec_int8, vec_bin = excluded.vec_bin`
 
 const putEmbeddingSQL = `
 		INSERT INTO symbol_embeddings(symbol_id, text_hash, scale, vec_int8, vec_bin)
@@ -118,16 +137,53 @@ func noteVectorChange(ctx context.Context, tx *sql.Tx, meta map[string]string, r
 	return nil
 }
 
-// writeFileVectors stores w's vectors for the eligible symbols just written
-// for path, when the index's vectors are w's model's and are runID's. It
-// returns how many it stored.
-func writeFileVectors(ctx context.Context, tx *sql.Tx, meta map[string]string, runID int64, path string,
-	symbols []model.Symbol, w VectorWriter) (int64, error) {
+// writesVectors reports whether w writes vectors into this index for runID:
+// the index's vectors are w's model's and are runID's.
+func writesVectors(meta map[string]string, runID int64, w VectorWriter) bool {
 	if w == nil || !metaDescribesRun(meta, runID) {
-		return 0, nil
+		return false
 	}
 	id, sha, dim := w.Identity()
-	if meta["model_id"] != id || meta["model_sha256"] != sha || meta["dim"] != dim {
+	return meta["model_id"] == id && meta["model_sha256"] == sha && meta["dim"] == dim
+}
+
+// fileVectors returns the vectors of path's symbols in runID, which the
+// write that replaces the file hands to w (VectorWriter.Vectors), or nothing
+// when w writes no vectors here.
+func fileVectors(ctx context.Context, tx *sql.Tx, meta map[string]string, runID int64, path string,
+	w VectorWriter) ([]PriorVector, error) {
+	if !writesVectors(meta, runID, w) {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT s.fqn, e.symbol_id, e.text_hash, e.scale, e.vec_int8, e.vec_bin
+		  FROM symbol_embeddings e
+		  JOIN symbols s ON s.id = e.symbol_id
+		  JOIN files f ON f.id = s.file_id
+		 WHERE f.index_run_id = ? AND f.path = ?
+		 ORDER BY e.symbol_id`, runID, path)
+	if err != nil {
+		return nil, fmt.Errorf("read the file's vectors: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []PriorVector
+	for rows.Next() {
+		var p PriorVector
+		if err := rows.Scan(&p.FQN, &p.SymbolID, &p.TextHash, &p.Scale, &p.Q, &p.Bits); err != nil {
+			return nil, fmt.Errorf("scan the file's vectors: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// writeFileVectors stores w's vectors for the eligible symbols just written
+// for path, when the index's vectors are w's model's and are runID's. prior
+// are the vectors the file's previous symbols held (fileVectors). It returns
+// how many it stored.
+func writeFileVectors(ctx context.Context, tx *sql.Tx, meta map[string]string, runID int64, path string,
+	symbols []model.Symbol, prior []PriorVector, w VectorWriter) (int64, error) {
+	if !writesVectors(meta, runID, w) {
 		return 0, nil
 	}
 	var sources []EmbeddingSource
@@ -151,7 +207,7 @@ func writeFileVectors(ctx context.Context, tx *sql.Tx, meta map[string]string, r
 	}
 	defer func() { _ = put.Close() }()
 	var n int64
-	for _, e := range w.Vectors(sources) {
+	for _, e := range w.Vectors(sources, prior) {
 		if _, err := put.ExecContext(ctx, e.SymbolID, e.TextHash, e.Scale, e.Q, e.Bits); err != nil {
 			return n, fmt.Errorf("write the vector of symbol %d: %w", e.SymbolID, err)
 		}

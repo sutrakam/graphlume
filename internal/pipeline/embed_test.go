@@ -56,6 +56,18 @@ func seedSymbols(t *testing.T, syms []symSeed) (*registry.Registry, *store.DB, i
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	reg := registry.New(db)
+	run := stageRun(t, reg, syms)
+	if err := reg.CommitRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	return reg, db, run
+}
+
+// stageRun writes a new, uncommitted run holding syms, one file per path: a
+// full rebuild before it is published.
+func stageRun(t *testing.T, reg *registry.Registry, syms []symSeed) int64 {
+	t.Helper()
+	ctx := context.Background()
 	run, err := reg.BeginRun(ctx, "fast", "")
 	if err != nil {
 		t.Fatal(err)
@@ -89,10 +101,7 @@ func seedSymbols(t *testing.T, syms []symSeed) (*registry.Registry, *store.DB, i
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.CommitRun(ctx, run.ID); err != nil {
-		t.Fatal(err)
-	}
-	return reg, db, run.ID
+	return run.ID
 }
 
 func paymentSymbols() []symSeed {
@@ -444,5 +453,90 @@ func TestInPlaceTextChangeDropsTheVector(t *testing.T) {
 	}
 	if n := vectors(); n != 3 {
 		t.Fatalf("setting the endpoint's doc left %d vectors, want 3", n)
+	}
+}
+
+// TestEmbeddingReusedWhenTextUnchanged: a symbol keeps its vector when its
+// file path, qualified name and embedded text are unchanged, even though a
+// rebuild or an incremental update gave it a new id. Only symbols whose text
+// changed reach the model, and a reused vector is byte for byte the one the
+// model would make.
+func TestEmbeddingReusedWhenTextUnchanged(t *testing.T) {
+	ctx := context.Background()
+	reg, db, run := seedSymbols(t, paymentSymbols())
+	emb := &countingEmbedder{Embedder: tinyModel(t)}
+	opts := EmbedOptions{Model: emb, ModelSHA256: "sha-tiny"}
+	if _, err := EmbedRun(ctx, reg, run, opts); err != nil {
+		t.Fatal(err)
+	}
+
+	// A full rebuild: every symbol gets a new id. CapturePayment's doc
+	// changed and refund moved to another file; the endpoint and Gateway did
+	// not change.
+	next := paymentSymbols()
+	next[0].doc = "CapturePayment captures an authorised charge."
+	next[1].path, next[1].fqn = "pay/refund.go", "pay/refund.go:Gateway.refund"
+	rebuilt := stageRun(t, reg, next)
+	emb.calls.Store(0)
+	emb.texts = nil
+	st, err := EmbedRun(ctx, reg, rebuilt, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := emb.calls.Load(); n != 2 || st.Embedded != 2 || st.Reused != 2 || st.Kept != 4 {
+		t.Fatalf("the rebuild embedded %d (stats %+v); want the 2 changed embedded and the 2 unchanged reused", n, st)
+	}
+	for _, text := range emb.texts {
+		if !strings.Contains(text, "authorised charge") && !strings.Contains(text, "refund") {
+			t.Errorf("the rebuild embedded %q, which did not change", text)
+		}
+	}
+	if err := reg.CommitRun(ctx, rebuilt); err != nil {
+		t.Fatal(err)
+	}
+	fresh, freshDB, freshRun := seedSymbols(t, next)
+	if _, err := EmbedRun(ctx, fresh, freshRun, EmbedOptions{Model: tinyModel(t), ModelSHA256: "sha-tiny"}); err != nil {
+		t.Fatal(err)
+	}
+	got, want := embeddingRows(t, db), embeddingRows(t, freshDB)
+	if len(got) != len(want) {
+		t.Fatalf("%d vectors after the rebuild, %d from scratch", len(got), len(want))
+	}
+	for fqn, v := range want {
+		if !bytes.Equal(got[fqn], v) {
+			t.Errorf("%s: the reused vector differs from the one embedded from scratch", fqn)
+		}
+	}
+
+	// An incremental update rewrites pay/capture.go: its symbols get new ids,
+	// Gateway's text is unchanged and CapturePayment's doc changes again.
+	file := &model.File{Path: "pay/capture.go", Language: "go", ContentHash: "h3", ParseStatus: "ok"}
+	syms := []model.Symbol{
+		{ID: -1, Kind: model.KindFunction, Name: "CapturePayment", FQN: "pay/capture.go:CapturePayment",
+			Doc: "CapturePayment settles the charge.", Exported: true, Range: model.Range{Start: model.Position{Line: 3}},
+			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode},
+		{ID: -2, Kind: model.KindClass, Name: "Gateway", FQN: "pay/capture.go:Gateway", Exported: true,
+			Range: model.Range{Start: model.Position{Line: 15}}, Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode},
+	}
+	before := symbolID(t, db, "pay/capture.go:Gateway")
+	emb.calls.Store(0)
+	emb.texts = nil
+	if err := reg.ReplaceFile(ctx, rebuilt, file, syms, nil, registry.AllowCommittedRun(),
+		registry.WithVectors(VectorWriter(opts))); err != nil {
+		t.Fatal(err)
+	}
+	if after := symbolID(t, db, "pay/capture.go:Gateway"); after == before {
+		t.Fatal("the update kept Gateway's id; the test needs a new one")
+	}
+	if n := emb.calls.Load(); n != 1 || !strings.Contains(emb.texts[0], "settles the charge") {
+		t.Fatalf("the update embedded %d texts %q; want only CapturePayment's new one", n, emb.texts)
+	}
+	got = embeddingRows(t, db)
+	if len(got) != 4 || !bytes.Equal(got["pay/capture.go:Gateway"], want["pay/capture.go:Gateway"]) {
+		t.Fatalf("after the update: %d vectors, Gateway's reused intact: %v",
+			len(got), bytes.Equal(got["pay/capture.go:Gateway"], want["pay/capture.go:Gateway"]))
+	}
+	if st, err := EmbedRun(ctx, reg, rebuilt, opts); err != nil || st.Embedded != 0 || st.Unchanged != 4 {
+		t.Fatalf("the pass after the update: %+v %v; want every vector current", st, err)
 	}
 }

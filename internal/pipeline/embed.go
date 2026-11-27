@@ -55,6 +55,10 @@ type EmbedStats struct {
 	// their text changed); Unchanged kept the vector they had.
 	Embedded  int
 	Unchanged int
+	// Reused is how many of Kept were new symbols (a rebuild's) that took
+	// the vector of a published symbol with the same path, qualified name
+	// and text instead of being embedded again.
+	Reused int
 	// Removed vectors belonged to symbols now beyond the cap.
 	Removed int
 	// Capped is Eligible - Kept; Cap is the limit applied.
@@ -72,7 +76,9 @@ type EmbedStats struct {
 // stored vector's is left alone. Symbols are replaced, not updated, when a
 // file changes (see registry.ReplaceFile), so a changed file's symbols have
 // no vector and are embedded; a symbol that is deleted takes its vector with
-// it through the foreign key.
+// it through the foreign key. A rebuild's symbols are all new, so one with
+// the path, qualified name and text of a published symbol copies that
+// symbol's vector rather than being embedded again (Reused).
 //
 // Above MaxSymbols, exported symbols come first, then top-level ones (every
 // kind but method), then by path, line and name, so which symbols are left
@@ -129,6 +135,25 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 	if err != nil {
 		return st, err
 	}
+	// Other runs' vectors, read the first time a symbol needs one: a
+	// rebuild's run copies the published run's, and a pass over the run
+	// the vectors already describe never reads them.
+	var prior map[string]int64
+	priorFor := func(s registry.EmbeddingSource, sum []byte) (int64, error) {
+		if prior == nil {
+			prior = map[string]int64{}
+			if meta["run_id"] != strconv.FormatInt(runID, 10) {
+				refs, err := tx.PriorVectors(ctx, runID)
+				if err != nil {
+					return 0, err
+				}
+				for _, p := range refs {
+					prior[reuseKey(p.Path, p.FQN, p.TextHash)] = p.SymbolID
+				}
+			}
+		}
+		return prior[reuseKey(s.Path, s.FQN, sum)], nil
+	}
 	keep := make(map[int64]struct{}, len(kept))
 	for i, s := range kept {
 		if i%1024 == 0 {
@@ -141,6 +166,17 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 		sum := sha256.Sum256([]byte(text))
 		if old, ok := hashes[s.SymbolID]; ok && bytes.Equal(old, sum[:]) {
 			st.Unchanged++
+			continue
+		}
+		from, err := priorFor(s, sum[:])
+		if err != nil {
+			return st, err
+		}
+		if from != 0 {
+			if err := tx.Copy(ctx, s.SymbolID, from); err != nil {
+				return st, err
+			}
+			st.Reused++
 			continue
 		}
 		if err := tx.Put(ctx, embedOne(o.Model, s.SymbolID, text, sum)); err != nil {
@@ -168,7 +204,7 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 
 	gen, _ := strconv.ParseInt(meta["generation"], 10, 64)
 	runStr := strconv.FormatInt(runID, 10)
-	if st.Embedded > 0 || st.Removed > 0 || st.Invalidated > 0 || meta["run_id"] != runStr {
+	if st.Embedded > 0 || st.Reused > 0 || st.Removed > 0 || st.Invalidated > 0 || meta["run_id"] != runStr {
 		gen++
 	}
 	if err := tx.SetMeta(ctx, map[string]string{
@@ -190,6 +226,12 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 	return st, nil
 }
 
+// reuseKey identifies a vector that a symbol with a new id may take: the
+// symbol's file path, qualified name and the hash of its embedded text.
+func reuseKey(path, fqn string, textHash []byte) string {
+	return path + "\x00" + fqn + "\x00" + string(textHash)
+}
+
 // embedOne is one symbol's stored vector.
 func embedOne(m semantic.Embedder, id int64, text string, sum [sha256.Size]byte) registry.StoredEmbedding {
 	v := m.Embed(text)
@@ -203,8 +245,10 @@ func embedOne(m semantic.Embedder, id int64, text string, sum [sha256.Size]byte)
 // VectorWriter returns the writer that embeds an incremental pass's replaced
 // symbols in the transaction that writes them (registry.WithVectors). It
 // makes the same vector, from the same text, as EmbedRun, so the pass that
-// follows finds them unchanged. The cap is EmbedRun's to apply: a file
-// replaced near the cap is embedded, and the next EmbedRun trims to it.
+// follows finds them unchanged; a symbol whose qualified name and text are
+// those of one the file held before takes that vector instead of being
+// embedded again. The cap is EmbedRun's to apply: a file replaced near the
+// cap is embedded, and the next EmbedRun trims to it.
 func VectorWriter(o EmbedOptions) registry.VectorWriter {
 	if o.Model == nil {
 		return nil
@@ -218,11 +262,20 @@ func (w vectorWriter) Identity() (string, string, string) {
 	return w.o.Model.ModelID(), w.o.ModelSHA256, strconv.Itoa(w.o.Model.Dim())
 }
 
-func (w vectorWriter) Vectors(sources []registry.EmbeddingSource) []registry.StoredEmbedding {
+func (w vectorWriter) Vectors(sources []registry.EmbeddingSource, prior []registry.PriorVector) []registry.StoredEmbedding {
+	had := make(map[string]registry.StoredEmbedding, len(prior))
+	for _, p := range prior {
+		had[reuseKey("", p.FQN, p.TextHash)] = p.StoredEmbedding
+	}
 	out := make([]registry.StoredEmbedding, 0, len(sources))
 	for _, s := range sources {
 		text := EmbeddingText(s)
-		out = append(out, embedOne(w.o.Model, s.SymbolID, text, sha256.Sum256([]byte(text))))
+		sum := sha256.Sum256([]byte(text))
+		if p, ok := had[reuseKey("", s.FQN, sum[:])]; ok {
+			out = append(out, registry.StoredEmbedding{SymbolID: s.SymbolID, TextHash: sum[:], Scale: p.Scale, Q: p.Q, Bits: p.Bits})
+			continue
+		}
+		out = append(out, embedOne(w.o.Model, s.SymbolID, text, sum))
 	}
 	return out
 }

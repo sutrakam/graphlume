@@ -49,9 +49,10 @@ type StoredEmbedding struct {
 // reader sees every vector of a pass or none of it, never half a pass.
 // Callers hold the index lock for its whole life, as for every other write.
 type EmbeddingTx struct {
-	tx  *sql.Tx
-	put *sql.Stmt
-	del *sql.Stmt
+	tx   *sql.Tx
+	put  *sql.Stmt
+	del  *sql.Stmt
+	copy *sql.Stmt
 }
 
 // BeginEmbeddings opens a write to the vectors.
@@ -78,7 +79,14 @@ func (r *Registry) BeginEmbeddings(ctx context.Context) (*EmbeddingTx, error) {
 		_ = tx.Rollback()
 		return nil, fmt.Errorf("registry: prepare embedding delete: %w", err)
 	}
-	return &EmbeddingTx{tx: tx, put: put, del: del}, nil
+	cp, err := tx.PrepareContext(ctx, copyEmbeddingSQL)
+	if err != nil {
+		_ = put.Close()
+		_ = del.Close()
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("registry: prepare embedding copy: %w", err)
+	}
+	return &EmbeddingTx{tx: tx, put: put, del: del, copy: cp}, nil
 }
 
 // Sources returns the run's symbols of the given kinds, in id order.
@@ -141,6 +149,52 @@ func (t *EmbeddingTx) Hashes(ctx context.Context, runID int64) (map[int64][]byte
 	return out, rows.Err()
 }
 
+// PriorRef names a vector held by a symbol of another run: where the symbol
+// was, what it was called, and the hash of the text the vector was made from.
+type PriorRef struct {
+	Path     string
+	FQN      string
+	TextHash []byte
+	SymbolID int64
+}
+
+// PriorVectors returns a reference to every vector held by a symbol that is
+// not of runID: during a rebuild, the published run's, which a symbol of the
+// new run with the same path, qualified name and text can copy (Copy) rather
+// than embed again.
+func (t *EmbeddingTx) PriorVectors(ctx context.Context, runID int64) ([]PriorRef, error) {
+	rows, err := t.tx.QueryContext(ctx, `
+		SELECT f.path, s.fqn, e.text_hash, e.symbol_id
+		  FROM symbol_embeddings e
+		  JOIN symbols s ON s.id = e.symbol_id
+		  JOIN files f ON f.id = s.file_id
+		 WHERE s.index_run_id <> ?
+		 ORDER BY e.symbol_id`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("registry: prior vectors: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []PriorRef
+	for rows.Next() {
+		var p PriorRef
+		if err := rows.Scan(&p.Path, &p.FQN, &p.TextHash, &p.SymbolID); err != nil {
+			return nil, fmt.Errorf("registry: scan prior vector: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// Copy gives symbol to the vector symbol from holds, replacing any it had.
+// The bytes are copied inside the database; the caller has checked that the
+// two symbols' texts hash the same.
+func (t *EmbeddingTx) Copy(ctx context.Context, to, from int64) error {
+	if _, err := t.copy.ExecContext(ctx, to, from); err != nil {
+		return fmt.Errorf("registry: copy the vector of symbol %d to %d: %w", from, to, err)
+	}
+	return nil
+}
+
 // Meta returns semantic_meta.
 func (t *EmbeddingTx) Meta(ctx context.Context) (map[string]string, error) {
 	return readSemanticMeta(ctx, t.tx)
@@ -192,8 +246,7 @@ func (t *EmbeddingTx) Delete(ctx context.Context, symbolID int64) error {
 
 // Commit publishes the write.
 func (t *EmbeddingTx) Commit() error {
-	_ = t.put.Close()
-	_ = t.del.Close()
+	t.closeStmts()
 	if err := t.tx.Commit(); err != nil {
 		return fmt.Errorf("registry: commit embeddings: %w", err)
 	}
@@ -202,9 +255,14 @@ func (t *EmbeddingTx) Commit() error {
 
 // Rollback abandons the write. Safe after Commit.
 func (t *EmbeddingTx) Rollback() {
+	t.closeStmts()
+	_ = t.tx.Rollback()
+}
+
+func (t *EmbeddingTx) closeStmts() {
 	_ = t.put.Close()
 	_ = t.del.Close()
-	_ = t.tx.Rollback()
+	_ = t.copy.Close()
 }
 
 // DropEmbeddings deletes every vector of every run and the semantic_meta
