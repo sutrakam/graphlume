@@ -12,7 +12,8 @@ import (
 // Weighted reciprocal rank fusion of seed candidate lists.
 //
 // Fusion merges RANKED LISTS that each found candidates a different way: a
-// name match, bm25 full text, semantic similarity, graph proximity. It
+// name match, bm25 full text, semantic similarity, graph proximity, the
+// identifier names the calling agent guessed (agent_expansion). It
 // decides an order and nothing else. Search rank is relevance, not proof, so
 // a fused result never carries a confidence and fusion never changes one:
 // whatever the graph reaches from a fused seed keeps its own edge confidence,
@@ -35,6 +36,11 @@ const (
 	SignalLexical  Signal = "lexical"
 	SignalSemantic Signal = "semantic"
 	SignalGraph    Signal = "graph"
+	// SignalAgentExpansion ranks files by the identifier names the calling
+	// agent guessed the code uses (the expand parameter). It is a lexical
+	// signal from the caller's guesses, not from the query, so it weighs
+	// less than the query's own words: ExpansionShare of them.
+	SignalAgentExpansion Signal = "agent_expansion"
 )
 
 // Fusion constants.
@@ -50,6 +56,10 @@ const (
 	// BetaMin and BetaMax clamp the structural multiplier.
 	BetaMin = 250
 	BetaMax = 1250
+	// ExpansionShare is the agent_expansion weight as per-mille of the
+	// lexical weight. It is the plan's starting value (0.6x), not a tuned
+	// one: no held-out run has measured another.
+	ExpansionShare = 600
 )
 
 // Weights are per-signal weights in per-mille. A signal with no weight
@@ -157,18 +167,23 @@ func isAlnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 // context pack no variant tried passed, so the pack's use of them is behind
 // semantic.experimental_context. A change here needs a new held-out run,
 // committed with its numbers.
+//
+// The agent_expansion weight is ExpansionShare of the lexical weight in every
+// case: the caller's guessed names count for less than the query's own words.
 func WeightsFor(shape Shape, semanticOn bool) Weights {
-	if !semanticOn {
-		return Weights{SignalName: 1000, SignalLexical: 1000, SignalSemantic: 0, SignalGraph: 800}
-	}
-	switch shape {
-	case ShapeIdent:
-		return Weights{SignalName: 1000, SignalLexical: 1500, SignalSemantic: 500, SignalGraph: 1000}
-	case ShapeNL:
-		return Weights{SignalName: 1000, SignalLexical: 700, SignalSemantic: 1400, SignalGraph: 900}
+	var w Weights
+	switch {
+	case !semanticOn:
+		w = Weights{SignalName: 1000, SignalLexical: 1000, SignalSemantic: 0, SignalGraph: 800}
+	case shape == ShapeIdent:
+		w = Weights{SignalName: 1000, SignalLexical: 1500, SignalSemantic: 500, SignalGraph: 1000}
+	case shape == ShapeNL:
+		w = Weights{SignalName: 1000, SignalLexical: 700, SignalSemantic: 1400, SignalGraph: 900}
 	default:
-		return Weights{SignalName: 1000, SignalLexical: 1000, SignalSemantic: 1000, SignalGraph: 800}
+		w = Weights{SignalName: 1000, SignalLexical: 1000, SignalSemantic: 1000, SignalGraph: 800}
 	}
+	w[SignalAgentExpansion] = w[SignalLexical] * ExpansionShare / PerMille
+	return w
 }
 
 // Candidate is one seed candidate with its rank in each list that found it.
@@ -279,7 +294,7 @@ func boolFirst(a bool) int {
 
 // signalOrder is every signal in sorted order: the order DiscoveryMode
 // lists them in. A signal not named here is not counted.
-var signalOrder = [...]Signal{SignalGraph, SignalLexical, SignalName, SignalSemantic}
+var signalOrder = [...]Signal{SignalAgentExpansion, SignalGraph, SignalLexical, SignalName, SignalSemantic}
 
 func clamp(v, lo, hi int) int { return max(lo, min(hi, v)) }
 

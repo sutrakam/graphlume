@@ -232,3 +232,36 @@ func TestExactNameBreaksTies(t *testing.T) {
 		t.Errorf("the exact name did not break the tie: %+v", got)
 	}
 }
+
+// TestAgentExpansionWeighsBelowLexical: the caller's expand terms are their
+// own signal, weighted at ExpansionShare of the lexical weight for every
+// query shape, so a file the query's own words rank first beats a file only
+// the expand terms rank first.
+func TestAgentExpansionWeighsBelowLexical(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		for _, shape := range []Shape{ShapeIdent, ShapeNL, ShapeMixed} {
+			w := WeightsFor(shape, on)
+			if want := w[SignalLexical] * ExpansionShare / PerMille; w[SignalAgentExpansion] != want || want <= 0 {
+				t.Errorf("%s semantic=%t: agent_expansion weight %d, want %d (%d/1000 of lexical %d)",
+					shape, on, w[SignalAgentExpansion], want, ExpansionShare, w[SignalLexical])
+			}
+			got := Fuse([]Candidate{
+				{ID: 1, Path: "a.go", Ranks: map[Signal]int{SignalAgentExpansion: 1}},
+				{ID: 2, Path: "b.go", Ranks: map[Signal]int{SignalLexical: 1}},
+			}, w)
+			if got[0].ID != 2 {
+				t.Errorf("%s semantic=%t: order %v, want the query's own match first", shape, on, ids(got))
+			}
+			if !reflect.DeepEqual(got[1].DiscoveryMode, []Signal{SignalAgentExpansion}) {
+				t.Errorf("%s semantic=%t: discovery_mode %v, want [agent_expansion]", shape, on, got[1].DiscoveryMode)
+			}
+		}
+	}
+	both := Fuse([]Candidate{
+		{ID: 1, Path: "a.go", Ranks: map[Signal]int{SignalLexical: 2, SignalAgentExpansion: 1}},
+		{ID: 2, Path: "b.go", Ranks: map[Signal]int{SignalLexical: 1}},
+	}, WeightsFor(ShapeNL, false))
+	if both[0].ID != 1 || !reflect.DeepEqual(both[0].DiscoveryMode, []Signal{SignalAgentExpansion, SignalLexical}) {
+		t.Errorf("expansion did not fuse with lexical: %+v", both)
+	}
+}
