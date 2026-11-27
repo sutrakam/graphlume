@@ -548,3 +548,90 @@ func TestIncrementalResolveRestoresEdges(t *testing.T) {
 		t.Fatalf("expected 0 pending references after incremental resolve, got %d", pendingCount)
 	}
 }
+
+// The full walk records a symlink as skipped and never reads through it. The
+// incremental path must not either: one escaping the root would put host data
+// in the index, and a FIFO would block the pass forever.
+func TestIncrementalNeverReadsThroughASymlink(t *testing.T) {
+	h := newHarness(t, map[string]string{"pkg/a.go": "package pkg\n"})
+	outside := filepath.Join(t.TempDir(), "secret.go")
+	if err := os.WriteFile(outside, []byte("package leak\n\nfunc LeakedSecretFn() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(h.root, "pkg", "leak.go")); err != nil {
+		t.Fatal(err)
+	}
+	h.sync()
+	if _, leaked := h.symbolNames()["LeakedSecretFn"]; leaked {
+		t.Fatal("incremental re-index read a file outside the root through a symlink")
+	}
+	if !h.filePaths()["pkg/leak.go"] {
+		t.Error("the link is not recorded as a skipped file, as the full walk records it")
+	}
+}
+
+// A file the diff saw as regular can be replaced before it is re-read, by a
+// link to a file outside the root or by a directory link above it. The re-read
+// judges the entry it opens, not the one the walk saw.
+func TestIncrementalNeverReadsAnEntrySwappedForALinkAfterTheDiff(t *testing.T) {
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "a.go")
+	if err := os.WriteFile(outside, []byte("package leak\n\nfunc LeakedSecretFn() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		swap func(h *harness)
+	}{
+		{"file", func(h *harness) {
+			h.remove("pkg/a.go")
+			if err := os.Symlink(outside, filepath.Join(h.root, "pkg", "a.go")); err != nil {
+				h.t.Fatal(err)
+			}
+		}},
+		{"parent directory", func(h *harness) {
+			if err := os.RemoveAll(filepath.Join(h.root, "pkg")); err != nil {
+				h.t.Fatal(err)
+			}
+			if err := os.Symlink(outsideDir, filepath.Join(h.root, "pkg")); err != nil {
+				h.t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, map[string]string{"pkg/a.go": "package pkg\n"})
+			h.write("pkg/a.go", "package pkg\n\nfunc Edited() {}\n")
+			ctx := context.Background()
+			changes, err := Diff(ctx, h.reg, h.runID, h.walker, harnessBuild)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.swap(h)
+			if _, err := Incremental(ctx, h.reg, h.runID, h.walker, changes, IncrementalOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, leaked := h.symbolNames()["LeakedSecretFn"]; leaked {
+				t.Fatal("incremental re-index read a file outside the root through a link swapped in after the diff")
+			}
+		})
+	}
+}
+
+// Whether a change can move a route mount is decided from the file's bytes. A
+// link is recorded without them, so it cannot declare a mount, and reading
+// through it would read outside the root (or block, on a FIFO).
+func TestRouteMountTouchedNeverReadsThroughASymlink(t *testing.T) {
+	h := newHarness(t, map[string]string{"app.py": "x = 1\n"})
+	outside := filepath.Join(t.TempDir(), "routes.py")
+	if err := os.WriteFile(outside, []byte("app.include_router(secret_router)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(h.root, "leak.py")); err != nil {
+		t.Fatal(err)
+	}
+	changes := []FileChange{{Path: "leak.py", Kind: ChangeAdded, SkipReason: fs.SkipSymlinkEscape}}
+	if routeMountTouched(context.Background(), h.reg, h.runID, h.root, changes) {
+		t.Error("a link was read as declaring a route mount")
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -289,9 +290,16 @@ var realHandoffGit = handoffGit{
 
 // diskHashes hashes each path's bytes on disk the way the index does. Only
 // regular files under root are read; one that cannot be read is left out.
+//
+// A symlink is left out too, even one that stays inside root: the walk records
+// a link without reading it, so the bytes behind one are never what the index
+// holds. Lstat, because os.Root follows a link that stays inside.
 func diskHashes(root string, paths []string) map[string]string {
 	out := make(map[string]string, len(paths))
 	for _, p := range paths {
+		if info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p))); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
 		b, _, err := security.ReadFileContained(root, p, security.WithMaxBytes(handoffMaxHashBytes))
 		if err == nil {
 			out[p] = fs.HashBytes(b)

@@ -184,3 +184,26 @@ func splitLines(s string) []string {
 	}
 	return lines
 }
+
+// A component linked in from outside the root is not the repository's: its
+// mirror would hand the compiler indexer host data under a repository path.
+func TestStageSFCMirrorsNeverReadsThroughASymlink(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "Secret.vue")
+	sfc := "<script setup lang=\"ts\">\nexport function leakedSecretFn(): void {}\n</script>\n"
+	if err := os.WriteFile(outside, []byte(sfc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "Leak.vue")); err != nil {
+		t.Fatal(err)
+	}
+	mirrors := stageVueMirrors(root, []indexer.Project{{Language: indexer.LangTypeScript, Dir: "."}})
+	defer func() {
+		for _, m := range mirrors {
+			_ = os.Remove(m)
+		}
+	}()
+	if len(mirrors) != 0 {
+		t.Fatalf("staged %v from a component outside the root", mirrors)
+	}
+}

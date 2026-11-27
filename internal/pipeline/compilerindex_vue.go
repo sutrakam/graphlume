@@ -95,7 +95,13 @@ func stageSFCMirrors(root string, projects []indexer.Project, ext string) []stri
 			if !strings.HasSuffix(d.Name(), ext) {
 				return nil
 			}
-			src, err := os.ReadFile(path) //nolint:gosec // staging SFC mirrors in project dir
+			// Only a regular file inside the root: a linked-in component is
+			// not the repository's, and a FIFO would block the enricher.
+			var src []byte
+			rel, err := filepath.Rel(root, path)
+			if err == nil {
+				src, err = readRegular(root, filepath.ToSlash(rel), 0)
+			}
 			if err != nil || len(src) == 0 {
 				return nil //nolint:nilerr // unreadable SFC file is skipped in staging
 			}
