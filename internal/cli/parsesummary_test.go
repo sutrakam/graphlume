@@ -162,9 +162,10 @@ func TestIndexAndStatusNameWhatWasLeftOut(t *testing.T) {
 	}
 
 	// doctor reports the same gap as a finding.
+	// A file left out for size is a warning, so doctor exits degraded.
 	doctorOut, err := run(t, root, "doctor")
-	if err != nil {
-		t.Fatalf("doctor: %v\n%s", err, doctorOut)
+	if doctorCode(t, err) != doctorDegraded {
+		t.Fatalf("doctor: %v, want exit %d\n%s", err, doctorDegraded, doctorOut)
 	}
 	for _, want := range []string{"parse status", "size limit", "gen/largest.go"} {
 		if !strings.Contains(oneLine(doctorOut), want) {

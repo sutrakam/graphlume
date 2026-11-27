@@ -1749,15 +1749,17 @@ $ graphlume doctor --verify-index
 | uncommitted visible runs | more than one run marked committed |
 
 A failure renders as `[FAIL]  dangling edges  12 found — edges pointing at
-symbols that do not exist`, and `doctor` exits 1 with `error: N check(s) failed`.
+symbols that do not exist`, and `doctor` exits 2 with `error: N check(s) failed`.
+A warning (`[warn]`, which says what to do) makes it exit 1; with every check
+ok it exits 0.
 
 Any failure here means the index is structurally corrupt. `graphlume index --full`
 rebuilds it; if the failure recurs on a fresh index, it is a bug worth reporting
 with the repository that triggers it.
 
 `doctor` also opens an in-memory SQLite database to test the driver, so it works
-even when there is no index — in which case it reports `[warn] index absent — run
-'graphlume init'`.
+even when there is no index — in which case it reports `[warn] index absent`
+with `do: run 'graphlume init'`, and exits 1.
 
 ---
 

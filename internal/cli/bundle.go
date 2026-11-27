@@ -149,6 +149,8 @@ func collectDoctorChecks(ctx context.Context, g *Global, cmd *cobra.Command, ver
 		Status: "ok",
 		Detail: cfg.RepoConfigFile,
 	})
+	checks = append(checks, policyChecks(cfg)...)
+	checks = append(checks, semanticModelCheck(cfg))
 
 	dbPath := g.DBPath()
 	if _, err := os.Stat(dbPath); os.IsNotExist(err) {

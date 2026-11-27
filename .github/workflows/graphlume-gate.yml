@@ -88,7 +88,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify Index Integrity
-        run: ./bin/graphlume doctor --verify-index
+        # doctor exits 1 for a warning, which names its remedy, and 2 for a
+        # failed check; only a failed check fails the step.
+        run: ./bin/graphlume doctor --verify-index || [ "$?" -eq 1 ]
 
       - name: Collect Findings
         run: |

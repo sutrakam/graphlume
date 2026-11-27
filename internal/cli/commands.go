@@ -811,6 +811,16 @@ func newDoctorCmd(g *Global) *cobra.Command {
 		Long: `Checks that GraphLume's runtime prerequisites hold, and optionally
 validates the graph for structural defects.
 
+It also reports the OS policy file (/etc/graphlume/policy.json, or
+%ProgramData%\GraphLume\policy.json) and whether it was accepted, the
+restrictions in force and which layer set each, the settings a weaker layer
+wrote that tried to relax one, and the cached semantic model checked against
+its pin and the policy's allow-list. That check reads the file only; doctor
+never makes a network request.
+
+Exit status: 0 when every check is ok, 1 when one is degraded (a warning,
+which says what to do), 2 when one is blocking (a failure).
+
 --bundle exports a sanitized issue diagnostic bundle (JSON) for reporting bugs.
 
 --verify-index runs the graph invariant gate: dangling edges, orphaned
@@ -928,18 +938,24 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				rcDetail = repoCfg + " (indexing settings only; cannot grant execution)"
 			}
 			checks = append(checks, check{Name: "repo config", Status: "ok", Detail: rcDetail})
+			checks = append(checks, policyChecks(cfg)...)
+			checks = append(checks, semanticModelCheck(cfg))
+			if c, ok := auditRedactionCheck(cfg); ok {
+				checks = append(checks, c)
+			}
 
 			// Index presence.
 			var prec *precisionReport
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-				checks = append(checks, check{Name: "index", Status: "warn", Detail: "absent — run 'graphlume init'"})
+				checks = append(checks, check{Name: "index", Status: "warn", Detail: "absent",
+					Remedy: "run 'graphlume init'"})
 			} else {
 				if bad := indexHealthCheck(cmd, dbPath); bad != nil {
 					// A file that cannot be read, or was made by a newer
 					// build, has nothing further to examine.
 					checks = append(checks, *bad)
-					return renderChecks(cmd, g, checks, nil)
+					return renderDoctor(cmd, g, checks, nil)
 				}
 				checks = append(checks, check{Name: "index", Status: "ok", Detail: dbPath})
 				checks = append(checks, deferredSchemaChecks(cmd, dbPath)...)
@@ -1002,7 +1018,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				}
 			}
 
-			return renderChecks(cmd, g, checks, prec)
+			return renderDoctor(cmd, g, checks, prec)
 		},
 	}
 	cmd.Flags().BoolVar(&verifyIndex, "verify-index", false, "run graph invariant checks")
@@ -1939,16 +1955,26 @@ func queryExamples(ctx context.Context, db *sql.DB, query string) []string {
 // the checks as separate top-level objects on the same stream, which no JSON
 // parser accepts — so the report could not actually be gated on in CI, which
 // is the only reason to emit it as JSON at all.
+// renderChecks prints checks and fails when any check failed.
 func renderChecks(cmd *cobra.Command, g *Global, checks []check, prec *precisionReport) error {
-	failed := 0
-	for _, c := range checks {
-		if c.Status == "fail" {
-			failed++
-		}
+	if err := writeChecks(cmd, g, checks, prec, nil); err != nil {
+		return err
 	}
+	// Failing checks are invariant violations. The precision measurement is
+	// deliberately not part of this: see the note above precisionTier.
+	if failed := countStatus(checks, "fail"); failed > 0 {
+		return fmt.Errorf("%d check(s) failed", failed)
+	}
+	return nil
+}
 
+// writeChecks prints checks as text, or as JSON with extra's keys added.
+func writeChecks(cmd *cobra.Command, g *Global, checks []check, prec *precisionReport, extra map[string]any) error {
 	if g.JSON {
-		doc := map[string]any{"checks": checks, "failed": failed}
+		doc := map[string]any{"checks": checks, "failed": countStatus(checks, "fail"), "degraded": countStatus(checks, "warn")}
+		for k, v := range extra {
+			doc[k] = v
+		}
 		if prec != nil {
 			doc["resolution_precision"] = prec
 		}
@@ -1984,12 +2010,6 @@ func renderChecks(cmd *cobra.Command, g *Global, checks []check, prec *precision
 				return err
 			}
 		}
-	}
-
-	// Failing checks are invariant violations. The precision measurement is
-	// deliberately not part of this: see the note above precisionTier.
-	if failed > 0 {
-		return fmt.Errorf("%d check(s) failed", failed)
 	}
 	return nil
 }

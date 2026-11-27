@@ -833,6 +833,25 @@ the coverage the precision was computed over. `doctor`'s exit status is **not**
 affected by the measurement — add `--json` to gate on it yourself; the report
 lands under `resolution_precision`.
 
+**Exit status.** `0` when every check is ok, `1` when one is degraded (a
+`[warn]` line, which says what to do), `2` when one is blocking (a `[FAIL]`
+line). A CI step that should fail only on a broken index runs
+`graphlume doctor --verify-index || [ "$?" -eq 1 ]`. `--json` carries the same
+value as `exit_code`, with the counts as `failed` and `degraded`.
+
+**Policy and restrictions.** Every run also reports:
+
+| Check | What it says |
+|---|---|
+| `os policy` | the administrator's policy file (`/etc/graphlume/policy.json`, or `%ProgramData%\GraphLume\policy.json` on Windows) and whether it is active. A file anyone but an administrator can write, or one that does not parse, is refused as a whole and fails this check (exit 2) |
+| `restrictions` | each restriction in force and the layer that set it: the policy, `GRAPHLUME_OFFLINE`, your user config or `.graphlume.yml` |
+| `rejected overrides` | settings a weaker layer wrote that tried to relax a restriction, and so had no effect (a warning) |
+| `semantic model` | the cached model checked offline against its pinned SHA-256 and the policy's `allowed_model_sha256`. A file that is not the pinned asset fails; one the policy does not allow, or a consented model missing from the cache, is a warning |
+| `audit redaction` | only under `enforce_audit_redaction`: fails when the project's audit log still holds the arguments of calls recorded before 1.0.1 |
+
+doctor never makes a network request. See [security](../security.md#the-os-policy-lock)
+for the policy file and the layers.
+
 ```
 $ graphlume doctor --verify-index
 [ok  ]  go runtime                go1.25.13 darwin/amd64

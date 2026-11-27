@@ -105,7 +105,9 @@ runs:
 
     - name: Verify Index Integrity
       shell: bash
-      run: graphlume doctor --verify-index
+      # doctor exits 1 for a warning, which names its remedy, and 2 for a
+      # failed check; only a failed check fails the step.
+      run: graphlume doctor --verify-index || [ "$?" -eq 1 ]
 
     - name: Export Index Snapshot
       if: inputs.upload-index == 'true'

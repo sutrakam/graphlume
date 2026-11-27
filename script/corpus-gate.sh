@@ -100,8 +100,11 @@ FP
     fail "$name: digest unstable ($d1 vs $d2)"
   else pass "digest stable"; fi
 
-  # 3. Graph integrity.
-  if (cd "$repo" && "$DEV" doctor --verify-index >/dev/null 2>&1); then
+  # 3. Graph integrity. doctor exits 1 for a warning (which names its
+  #    remedy) and 2 for a failed check; only a failed check fails the gate.
+  rc=0
+  (cd "$repo" && "$DEV" doctor --verify-index >/dev/null 2>&1) || rc=$?
+  if [ "$rc" -lt 2 ]; then
     pass "doctor --verify-index"
   else fail "$name: doctor --verify-index reported a problem"; fi
 
