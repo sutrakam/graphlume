@@ -91,24 +91,69 @@ func (r *Registry) BeginEmbeddings(ctx context.Context) (*EmbeddingTx, error) {
 
 // Sources returns the run's symbols of the given kinds, in id order.
 func (t *EmbeddingTx) Sources(ctx context.Context, runID int64, kinds []string) ([]EmbeddingSource, error) {
+	return t.sources(ctx, runID, kinds, false)
+}
+
+// Missing counts the run's symbols of the given kinds and returns those of
+// them that hold no vector, in id order: all an embedding pass has to read
+// when every vector the run holds is current (see dropChangedVectors).
+func (t *EmbeddingTx) Missing(ctx context.Context, runID int64, kinds []string) (int, []EmbeddingSource, error) {
+	if len(kinds) == 0 {
+		return 0, nil, nil
+	}
+	kindList, err := kindsJSON(kinds)
+	if err != nil {
+		return 0, nil, fmt.Errorf("registry: missing embeddings: %w", err)
+	}
+	var eligible, missing int
+	if err := t.tx.QueryRowContext(ctx, `
+		SELECT count(*), count(*) - count(e.symbol_id)
+		  FROM symbols s
+		  LEFT JOIN symbol_embeddings e ON e.symbol_id = s.id
+		 WHERE s.index_run_id = ? AND s.kind IN (SELECT value FROM json_each(?))`,
+		runID, kindList).Scan(&eligible, &missing); err != nil {
+		return 0, nil, fmt.Errorf("registry: missing embeddings: %w", err)
+	}
+	if missing == 0 {
+		return eligible, nil, nil
+	}
+	out, err := t.sources(ctx, runID, kinds, true)
+	return eligible, out, err
+}
+
+// kindsJSON is kinds, sorted, as the JSON array the queries read with
+// json_each.
+func kindsJSON(kinds []string) (string, error) {
+	sorted := append([]string(nil), kinds...)
+	sort.Strings(sorted)
+	b, err := json.Marshal(sorted)
+	return string(b), err
+}
+
+// sources reads the run's symbols of the given kinds, in id order; with
+// missing, only those that hold no vector.
+func (t *EmbeddingTx) sources(ctx context.Context, runID int64, kinds []string, missing bool) ([]EmbeddingSource, error) {
 	if len(kinds) == 0 {
 		return nil, nil
 	}
-	sorted := append([]string(nil), kinds...)
-	sort.Strings(sorted)
-	kindList, err := json.Marshal(sorted)
+	kindList, err := kindsJSON(kinds)
 	if err != nil {
 		return nil, fmt.Errorf("registry: embedding sources: %w", err)
 	}
-	const q = `
+	q := `
 		SELECT s.id, s.kind, s.name, s.fqn,
 		       substr(COALESCE(s.signature, ''), 1, ?), substr(COALESCE(s.doc, ''), 1, ?),
 		       f.path, s.start_line, s.exported
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind IN (SELECT value FROM json_each(?))
+		 WHERE s.index_run_id = ? AND s.kind IN (SELECT value FROM json_each(?))`
+	if missing {
+		q += `
+		   AND NOT EXISTS (SELECT 1 FROM symbol_embeddings e WHERE e.symbol_id = s.id)`
+	}
+	q += `
 		 ORDER BY s.id`
-	args := []any{embeddingSignatureChars, embeddingDocChars, runID, string(kindList)}
+	args := []any{embeddingSignatureChars, embeddingDocChars, runID, kindList}
 	rows, err := t.tx.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: embedding sources: %w", err)

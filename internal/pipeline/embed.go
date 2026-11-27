@@ -55,6 +55,10 @@ type EmbedStats struct {
 	// their text changed); Unchanged kept the vector they had.
 	Embedded  int
 	Unchanged int
+	// Read is how many symbols' text the pass read from the index: every
+	// eligible symbol on a full pass, only those without a vector on the
+	// fast one.
+	Read int
 	// Reused is how many of Kept were new symbols (a rebuild's) that took
 	// the vector of a published symbol with the same path, qualified name
 	// and text instead of being embedded again.
@@ -79,6 +83,11 @@ type EmbedStats struct {
 // it through the foreign key. A rebuild's symbols are all new, so one with
 // the path, qualified name and text of a published symbol copies that
 // symbol's vector rather than being embedded again (Reused).
+//
+// When the vectors already describe runID, its cap and the text recipe, and
+// the cap leaves every eligible symbol in, the pass reads only the symbols
+// without a vector (Read): a refresh that changed one file does not read and
+// hash the text of every symbol of the run.
 //
 // Above MaxSymbols, exported symbols come first, then top-level ones (every
 // kind but method), then by path, line and name, so which symbols are left
@@ -111,29 +120,56 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 		}
 	}
 
-	kinds := make([]string, len(EmbeddableKinds))
-	for i, k := range EmbeddableKinds {
-		kinds[i] = string(k)
-	}
-	sources, err := tx.Sources(ctx, runID, kinds)
-	if err != nil {
-		return st, err
-	}
-	st.Eligible = len(sources)
-	sort.SliceStable(sources, func(i, j int) bool { return embedsBefore(sources[i], sources[j]) })
-	kept := sources
-	if len(kept) > st.Cap {
-		kept = kept[:st.Cap]
-	}
-	st.Kept = len(kept)
-	st.Capped = st.Eligible - st.Kept
-	// Written in id order, so the pass does the same work in the same order
-	// whatever the cap ordering was.
-	sort.Slice(kept, func(i, j int) bool { return kept[i].SymbolID < kept[j].SymbolID })
+	kinds := embeddableKindNames()
+	runStr := strconv.FormatInt(runID, 10)
+	recipe := textRecipe()
 
-	hashes, err := tx.Hashes(ctx, runID)
-	if err != nil {
-		return st, err
+	// The fast pass. Every vector the run holds matches its symbol's
+	// current text (a write that changes the text drops the vector, see
+	// registry.ReplaceFile and the endpoint writers), so when the vectors
+	// already describe this run, cap and text recipe, and the cap leaves
+	// every eligible symbol in, the only work is the symbols with no vector:
+	// after a one-file update, that file's. Anything else is the full pass,
+	// which reads and hashes every eligible symbol.
+	var kept []registry.EmbeddingSource
+	full := true
+	if st.Invalidated == 0 && meta["run_id"] == runStr && meta["max_symbols"] == strconv.Itoa(st.Cap) &&
+		meta["text_recipe"] == recipe {
+		eligible, missing, err := tx.Missing(ctx, runID, kinds)
+		if err != nil {
+			return st, err
+		}
+		if eligible <= st.Cap {
+			full = false
+			kept = missing
+			st.Eligible, st.Kept = eligible, eligible
+			st.Unchanged = eligible - len(missing)
+			st.Read = len(missing)
+		}
+	}
+	if full {
+		sources, err := tx.Sources(ctx, runID, kinds)
+		if err != nil {
+			return st, err
+		}
+		st.Eligible, st.Read = len(sources), len(sources)
+		sort.SliceStable(sources, func(i, j int) bool { return embedsBefore(sources[i], sources[j]) })
+		kept = sources
+		if len(kept) > st.Cap {
+			kept = kept[:st.Cap]
+		}
+		st.Kept = len(kept)
+		st.Capped = st.Eligible - st.Kept
+		// Written in id order, so the pass does the same work in the same
+		// order whatever the cap ordering was.
+		sort.Slice(kept, func(i, j int) bool { return kept[i].SymbolID < kept[j].SymbolID })
+	}
+
+	hashes := map[int64][]byte{}
+	if full {
+		if hashes, err = tx.Hashes(ctx, runID); err != nil {
+			return st, err
+		}
 	}
 	// Other runs' vectors, read the first time a symbol needs one: a
 	// rebuild's run copies the published run's, and a pass over the run
@@ -142,7 +178,7 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 	priorFor := func(s registry.EmbeddingSource, sum []byte) (int64, error) {
 		if prior == nil {
 			prior = map[string]int64{}
-			if meta["run_id"] != strconv.FormatInt(runID, 10) {
+			if meta["run_id"] != runStr {
 				refs, err := tx.PriorVectors(ctx, runID)
 				if err != nil {
 					return 0, err
@@ -185,6 +221,8 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 		st.Embedded++
 	}
 
+	// Vectors of symbols the cap now leaves out. The fast pass read no
+	// hashes: it runs only when the cap leaves every symbol in.
 	stale := make([]int64, 0)
 	for id := range hashes {
 		if _, ok := keep[id]; !ok {
@@ -203,7 +241,6 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 	}
 
 	gen, _ := strconv.ParseInt(meta["generation"], 10, 64)
-	runStr := strconv.FormatInt(runID, 10)
 	if st.Embedded > 0 || st.Reused > 0 || st.Removed > 0 || st.Invalidated > 0 || meta["run_id"] != runStr {
 		gen++
 	}
@@ -217,6 +254,7 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 		"embedded":     strconv.Itoa(st.Kept),
 		"capped":       strconv.Itoa(st.Capped),
 		"max_symbols":  strconv.Itoa(st.Cap),
+		"text_recipe":  recipe,
 	}); err != nil {
 		return st, err
 	}
@@ -224,6 +262,28 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 		return st, err
 	}
 	return st, nil
+}
+
+// embedTextVersion names the recipe EmbeddingText follows. Change it with
+// any change to what EmbeddingText produces, or to the kinds embedded:
+// vectors recorded under another recipe are then all read and re-hashed,
+// rather than trusted by the fast pass.
+const embedTextVersion = "1"
+
+// textRecipe is what semantic_meta's text_recipe records: the recipe
+// version and the embedded kinds.
+func textRecipe() string {
+	kinds := embeddableKindNames()
+	sort.Strings(kinds)
+	return embedTextVersion + ":" + strings.Join(kinds, ",")
+}
+
+func embeddableKindNames() []string {
+	kinds := make([]string, len(EmbeddableKinds))
+	for i, k := range EmbeddableKinds {
+		kinds[i] = string(k)
+	}
+	return kinds
 }
 
 // reuseKey identifies a vector that a symbol with a new id may take: the
@@ -303,14 +363,10 @@ func VectorsCurrent(ctx context.Context, reg *registry.Registry, runID int64, o 
 	if limit <= 0 {
 		limit = config.DefaultSemanticMaxSymbols
 	}
-	if meta["max_symbols"] != strconv.Itoa(limit) {
+	if meta["max_symbols"] != strconv.Itoa(limit) || meta["text_recipe"] != textRecipe() {
 		return false, nil
 	}
-	kinds := make([]string, len(EmbeddableKinds))
-	for i, k := range EmbeddableKinds {
-		kinds[i] = string(k)
-	}
-	eligible, err := reg.CountEmbeddable(ctx, runID, kinds)
+	eligible, err := reg.CountEmbeddable(ctx, runID, embeddableKindNames())
 	if err != nil {
 		return false, err
 	}
