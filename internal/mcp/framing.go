@@ -165,6 +165,12 @@ type Response struct {
 	// and no total to page against (search). Zero means no override.
 	itemCap int
 
+	// maxBytes overrides Limits.MaxTotalBytes for a tool whose caller states
+	// a token budget (max_tokens): the answer's rows are bounded by that
+	// budget, at MaxBytesForTokens, rather than the whole answer by the
+	// server's default (see byteBudget). Zero means no override.
+	maxBytes int
+
 	// wholeExcerpt is set by a tool whose one item IS the answer (skeleton,
 	// outline): its excerpt is bounded by the response's total size, not by
 	// the per-excerpt limits meant for a list of matches, which cut an 11 KB
@@ -440,6 +446,17 @@ type Limits struct {
 	// can handle more context now" moves it. Anyone raising this value must
 	// first establish that the host's inline cap has itself risen.
 	//
+	// IT IS THE LIMIT OF THE TOOLS THAT TAKE NO BUDGET. context takes
+	// max_tokens and its rows are held to that budget instead, at
+	// MaxBytesForTokens, with GraphLume's own reporting on top (byteBudget):
+	// its answer is assembled for a size, and the size it was assembled for is
+	// the one it is held to. Its default budget of 8,000 tokens gives its rows
+	// 32,000 bytes, above this limit by design. prompt's max_tokens already
+	// bounds its grounded block at the same × 4, and that block is the
+	// answer's summary, which no bound cuts: holding the whole answer to it
+	// would cut every candidate row and open the rewritten prompt with
+	// INCOMPLETE.
+	//
 	// IT BOUNDS THE RENDERED FORM, NOT THE PAYLOAD. The host measures what
 	// RenderText produces, so Bound charges every character RenderText emits:
 	// the metadata header, the untrusted preamble, each note, the provenance
@@ -462,6 +479,28 @@ func DefaultLimits() Limits {
 		MaxWhyBytes:     240,
 		MaxTotalBytes:   24 * 1024,
 	}
+}
+
+// bytesPerTokenEstimate is the bytes/4 estimate every token figure GraphLume
+// quotes is made with (internal/context/pack.go), so a budget a caller states
+// in tokens becomes a size limit in the same unit the answer was assembled in.
+const bytesPerTokenEstimate = 4
+
+// maxTokensCeiling is the largest token budget any tool accepts.
+const maxTokensCeiling = 64000
+
+// MaxBytesForTokens is the size limit of the rows of an answer whose caller
+// stated a token budget: max_tokens × 4, with the budget held to 1..64000.
+//
+// A tool that takes max_tokens is bounded by it, not by
+// DefaultLimits().MaxTotalBytes. A fixed 24 KB limit is smaller than the 8,000
+// token pack context assembles by default, so it cut the tail off an answer
+// sized exactly as asked; and a caller that asked for 1,000 tokens received up
+// to six times that. The default limit stays for the tools that take no
+// budget: measured on GraphLume's own repository, the largest default answer
+// of any of them was skeleton's 21,357 bytes, under its 24,576.
+func MaxBytesForTokens(tokens int) int {
+	return max(1, min(tokens, maxTokensCeiling)) * bytesPerTokenEstimate
 }
 
 // Omission describes the results a bound removed.
@@ -544,6 +583,12 @@ func (r *Response) Bound(l Limits) {
 		}
 	}
 
+	// The excerpt of a whole-file answer is bounded by what the answer may
+	// hold, which a budget the caller stated raises or lowers.
+	whole := l.MaxTotalBytes
+	if r.maxBytes > 0 {
+		whole = r.maxBytes
+	}
 	for i := range r.Items {
 		// SECOND BARRIER. Indexing redacts before storing, so this should
 		// normally find nothing — which is exactly why it belongs here. The
@@ -569,9 +614,9 @@ func (r *Response) Bound(l Limits) {
 					"reported, never their values.")
 		}
 		el := l
-		if r.wholeExcerpt && l.MaxTotalBytes > 0 {
+		if r.wholeExcerpt && whole > 0 {
 			el.MaxExcerptLines = 0
-			el.MaxExcerptBytes = max(l.MaxExcerptBytes, l.MaxTotalBytes-wholeExcerptReserve)
+			el.MaxExcerptBytes = max(l.MaxExcerptBytes, whole-wholeExcerptReserve)
 		}
 		r.Items[i].Excerpt = boundExcerpt(r.Items[i].Excerpt, el)
 
@@ -585,7 +630,7 @@ func (r *Response) Bound(l Limits) {
 	r.recordOmission(prior, all)
 	r.syncPage()
 
-	if l.MaxTotalBytes <= 0 {
+	if l.MaxTotalBytes <= 0 && r.maxBytes <= 0 {
 		return
 	}
 
@@ -596,12 +641,30 @@ func (r *Response) Bound(l Limits) {
 	// ever shrinks.
 	for {
 		before := len(r.Items)
-		r.boundRendered(l.MaxTotalBytes)
+		r.boundRendered(r.byteBudget(l))
 		if len(r.Items) == before {
 			return
 		}
 		r.recordOmission(prior, all)
 	}
+}
+
+// byteBudget is the size the rendered answer is held to.
+//
+// A budget the caller stated (maxBytes, max_tokens × 4) is a budget for the
+// ROWS: GraphLume's own reporting around them (the metadata, the notes, the
+// verdict) is charged on top, the way a context pack's token budget counts its
+// content and not its notes (internal/context/pack.go, ContentTokens). Charged
+// against the budget instead, that reporting starves the rows exactly when the
+// budget is tight, because a tight budget is what makes the pack write its
+// exclusion notes: a 1,000-token context answer on a sixty-caller fixture
+// spent its 4,000 bytes on notes and dropped all eight items it had. The
+// server's default limit stays a limit on the whole rendered answer.
+func (r *Response) byteBudget(l Limits) int {
+	if r.maxBytes > 0 {
+		return r.frameLen() + r.maxBytes
+	}
+	return l.MaxTotalBytes
 }
 
 // wholeExcerptReserve is the part of MaxTotalBytes kept for the metadata,
@@ -808,16 +871,7 @@ func (r *Response) boundRendered(budget int) {
 		r.markTruncated(byteTruncationReason)
 	}
 
-	// Reserve for the truncated line unconditionally: if it turns out not to be
-	// needed we have merely under-filled, which is the safe direction.
-	total := r.overheadLen() + len("truncated: ") + len(byteTruncationReason) + 1
-	if len(r.Items) > 0 {
-		total += len("\n=== " + sectionInferred + " ===\n")
-	}
-	if r.hasExcerpt() {
-		total += len("\n=== "+sectionEvidence+" ===\n") + len(untrustedPreamble) + 1
-	}
-
+	total := r.frameLen()
 	kept := len(r.Items)
 	for i := range r.Items {
 		cost := inferredLineLen(r.Items[i]) + evidenceBlockLen(r.Items[i])
@@ -839,6 +893,23 @@ func (r *Response) boundRendered(budget int) {
 		r.Items = r.Items[:len(r.Items)-1]
 		truncate()
 	}
+}
+
+// frameLen is the rendered length of everything but the items' own lines and
+// source blocks: the metadata and notes, the section headers, the untrusted
+// preamble, and the truncated line.
+//
+// The truncated line is reserved unconditionally: if it turns out not to be
+// needed the answer is merely under-filled, which is the safe direction.
+func (r *Response) frameLen() int {
+	total := r.overheadLen() + len("truncated: ") + len(byteTruncationReason) + 1
+	if len(r.Items) > 0 {
+		total += len("\n=== " + sectionInferred + " ===\n")
+	}
+	if r.hasExcerpt() {
+		total += len("\n=== "+sectionEvidence+" ===\n") + len(untrustedPreamble) + 1
+	}
+	return total
 }
 
 func (r *Response) hasExcerpt() bool {

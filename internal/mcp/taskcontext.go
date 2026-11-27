@@ -26,7 +26,7 @@ type taskContextArgs struct {
 	// MaxTokens is the budget the pack is assembled for. Without it every pack
 	// was built for the default 8,000 whatever the caller planned to spend, so
 	// a larger budget changed nothing and a smaller one was overrun.
-	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 8000. A larger budget carries more source and more items; a smaller one fewer."`
+	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 8000. A larger budget carries more source and more items; a smaller one fewer. The rows of the answer are held to max_tokens x 4 bytes."`
 
 	pageArg
 
@@ -155,6 +155,9 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		// The summary above quotes a bytes/4 token estimate, not a measured
 		// count — see internal/mcp/basis.go.
 		Basis: BasisTokenCount,
+		// The answer is held to the budget the pack was assembled for, the
+		// caller's or the default, not to the limit of tools that take none.
+		maxBytes: MaxBytesForTokens(packTokens(req.Budget)),
 	}
 
 	// The interpretation goes first. Almost every bad pack comes from a
@@ -243,6 +246,15 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		resp.Notes = append(resp.Notes, note)
 	}
 	return s.replyDeduped(ctx, call, resp, args.freshArg)
+}
+
+// packTokens is the token budget a pack is assembled for: the caller's, or
+// the default when the caller named none.
+func packTokens(b devctx.Budget) int {
+	if b.MaxTokensEstimate > 0 {
+		return b.MaxTokensEstimate
+	}
+	return devctx.DefaultMaxTokensEstimate
 }
 
 // budgetForTokens is the pack budget for a caller's token figure. The token

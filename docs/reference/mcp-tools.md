@@ -102,7 +102,7 @@ CALL THIS FIRST when you are about to change code, before exploring the reposito
 | `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `max_files` | integer | no | Cap on returned items (default 20). Raise only if the default answer is genuinely too narrow. |
-| `max_tokens` | integer | no | Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 8000. A larger budget carries more source and more items; a smaller one fewer. |
+| `max_tokens` | integer | no | Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 8000. A larger budget carries more source and more items; a smaller one fewer. The rows of the answer are held to max_tokens x 4 bytes. |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 
@@ -1193,7 +1193,7 @@ An answer that does not carry every row says how many exist and what to pass nex
 truncated: showing rows 1-50 of 195 caller(s), so 145 are not shown here. Pass offset=50 to read on (limit accepts up to 200)
 ```
 
-An answer is also limited to 24 KB, so a page can hold fewer rows than `limit`. `page.returned` and `page.next_offset` say how many it holds. `search`, `deadcode`, `hotspots` and `owners` take `limit` with their own defaults and no `offset`.
+An answer is also limited in size, so a page can hold fewer rows than `limit`. The limit is 24 KB of rendered text, except on `context`: its rows are held to `max_tokens` × 4 bytes (32,000 at the default 8,000 tokens), with GraphLume's own notes and metadata on top. A row is never cut to fit; the last ones are left for the next page. `page.returned` and `page.next_offset` say how many it holds. `search`, `deadcode`, `hotspots` and `owners` take `limit` with their own defaults and no `offset`.
 
 ## What an answer will not state as fact
 
