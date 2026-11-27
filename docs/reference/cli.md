@@ -3478,6 +3478,9 @@ tail -n 500 audit.jsonl | graphlume stats -
 | `--export csv\|json` | write the per-tool table as CSV (`encoding/csv`), or the summary as JSON; any other value is refused |
 | `--slowest N` | how many of the slowest calls to list (default 10, at most 100) |
 | `--purge-args` | rewrite the log without the call arguments that versions before 1.0.1 recorded; every other field is kept. Stop servers writing to the log first |
+| `--card` | print a short [usage card](#the-usage-card) sized for a screenshot, with the network requests GraphLume itself sent; `--json` prints it as JSON |
+| `--days N` | with `--card`, count only the last N days of calls and requests (the same as `--since Nd`) |
+| `--svg FILE` | with `--card`, also write the card as one self-contained SVG (`-` writes only the SVG, to stdout) |
 
 With no file it reads the one named by `GRAPHLUME_AUDIT_LOG`; `-` reads
 standard input. It needs no index. Each table also gives P50, P95 and P99
@@ -3562,6 +3565,58 @@ transports, days, slowest, cited_files, ...}` with `token_basis: "estimated"`.
 number does not travel without its label.
 Agent tool: `stats`, which gives the same accounting for one live
 session; see [MCP tools](../reference/mcp-tools.md#stats).
+
+#### The usage card
+
+```bash
+graphlume stats --card --svg card.svg .graphlume/audit.jsonl
+graphlume stats --card --days 14 .graphlume/audit.jsonl
+```
+
+```
+GraphLume usage card: audit.jsonl
+Window: the whole log (calls from 2026-11-12T09:00:00Z to 2026-11-12T09:10:00Z)
+----------------------------------------------------------------
+Tool calls            5 in 2 session(s)
+Failed                1 (20.0%)
+Answer bytes          7,700
+Est. answer tokens    1,925 (an estimate: bytes / 4, rounded up)
+Loops caught          1 (the same call 3 times in 5 minutes)
+Failure streaks       0 (3 failed or empty answers in a row)
+Files answers named   6, 90,000 bytes when indexed (an upper bound)
+Network requests      0 made by GraphLume itself
+----------------------------------------------------------------
+CALLS PER TOOL    CALLS   FAILED
+callers               3        0
+context               1        0
+search                1        1
+----------------------------------------------------------------
+Usage GraphLume observed. No saving is claimed: no measurement
+supports one. Token figures are estimates. Files named is the
+size of the indexed files the answers pointed at, an upper bound
+on reading them whole; each 'graphlume tool call' counts them
+again. Network requests are counted where GraphLume sends them
+(~/.graphlume/network.jsonl); package managers it runs to
+install an indexer are not counted, and nothing here describes
+what the agent sends.
+```
+
+Every figure is one GraphLume observed. The card prints no saving of any
+kind, and nothing about what the agent sends to its model, which GraphLume
+cannot see. It names the log by its file name only, so a screenshot carries no
+local path, and one log and one ledger always give the same text, JSON and SVG
+bytes. The SVG has no fonts, images, links or scripts.
+
+**Network requests** is read from `~/.graphlume/network.jsonl`. GraphLume's
+one download path (indexer provisioning and the opt-in semantic model) writes
+a line there before each HTTP request it sends, a redirect and a retry each
+counting once, and a request it cannot record is not sent. The line holds the
+time, the host and the file being fetched. The normal count is 0. Package
+managers GraphLume runs to install an indexer (`go install`, `npm`, `docker
+pull`) make their own requests, which are not in the count. Versions before
+1.1.0 kept no ledger. Without `--days`, `--since` or `--until` the card covers
+the whole log and every recorded request; with them, both over the same
+window.
 
 ## Serving
 

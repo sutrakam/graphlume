@@ -313,6 +313,12 @@ By default, nothing GraphLume does makes a network request.
   binary that is absent makes those answers unresolved, never wrong.
 - The single binary has no update check, no analytics, and no telemetry
   destination configured.
+- The requests it does make once you consent (indexer provisioning, the
+  semantic model) all leave through one download path, which records each one
+  in `~/.graphlume/network.jsonl` (time, host, file) before sending it and does
+  not send a request it cannot record. `graphlume stats --card` counts them;
+  the normal count is 0. Package managers GraphLume runs to install an indexer
+  make their own requests, which that count does not include.
 
 **Telemetry is off by default and is currently not wired at all.** OpenTelemetry
 support exists in `internal/observe`, but it is enabled only by calling
