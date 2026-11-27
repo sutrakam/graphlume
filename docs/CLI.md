@@ -1036,8 +1036,8 @@ Any command takes `--trace-file <path>`: when it ends, successful or not, it
 writes where its time went as a Chrome trace. Open the file in
 `chrome://tracing` or [ui.perfetto.dev](https://ui.perfetto.dev). The command is
 the outer span; inside it sit the index lock wait, parsing, binding, the Go type
-check, each compiler indexer on a lane of its own, the imports and the final
-edge count. The file stays on your machine; nothing is sent anywhere.
+check, each compiler indexer on a lane of its own, the imports, the final
+edge count and, with semantic search on, the embedding pass. The file stays on your machine; nothing is sent anywhere.
 
 ```bash
 graphlume resolve --foreground --trace-file resolve.json

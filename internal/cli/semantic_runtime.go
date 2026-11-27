@@ -9,6 +9,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
@@ -190,7 +191,9 @@ func (s *semanticRuntime) embed(ctx stdctx.Context, reg *registry.Registry, runI
 	if !ok {
 		return pipeline.EmbedStats{}, false
 	}
+	end := phasetrace.Begin("semantic", "embed vectors")
 	st, err := pipeline.EmbedRun(ctx, reg, runID, o)
+	end()
 	if err != nil {
 		if ctx.Err() == nil {
 			s.warn(fmt.Sprintf("semantic vectors were not updated (%v); results stay lexical until the next pass", err))
