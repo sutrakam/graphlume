@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/missed"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -37,8 +38,12 @@ type PRInput struct {
 	// Policy is the outcome of the policy: block; nil when the repository has
 	// none, in which case the comment has no policy row at all rather than a
 	// row claiming a pass.
-	Policy  *PolicyResult
-	MaxRows int
+	Policy *PolicyResult
+	// Verify is `graphlume --json verify` over the same change, and Hotspots
+	// `graphlume --json hotspots`; either nil renders as not run.
+	Verify   *VerifyInput
+	Hotspots *hotspots.Report
+	MaxRows  int
 }
 
 // PolicyResult is the policy outcome in the shape the comment needs. It is
@@ -75,6 +80,7 @@ func RenderPR(in PRInput) string {
 	}
 	b.WriteString("| Check | Result |\n|---|---|\n")
 	fmt.Fprintf(&b, "| Blast radius | %s |\n", impactSummary(in.Impact))
+	fmt.Fprintf(&b, "| Change checks | %s |\n", verifySummary(in.Verify))
 	fmt.Fprintf(&b, "| Architecture | %s |\n", archSummary(in.Arch))
 	fmt.Fprintf(&b, "| Blindspots | %s |\n", missedSummary(in.Missed))
 	if in.Policy != nil {
@@ -82,19 +88,38 @@ func RenderPR(in PRInput) string {
 	}
 	writeConfidence(&b, in.Impact)
 	writeImpact(&b, in.Impact, rows)
+	writeVerify(&b, in.Verify, in.Hotspots, in.Impact, rows)
 	writeArch(&b, in.Arch, rows)
 	writeMissed(&b, in.Missed, rows)
 	writePolicy(&b, in.Policy, rows)
 	b.WriteString(prFooter)
 	out := b.String()
 	if len(out) > MaxPRCommentChars {
-		cut := out[:MaxPRCommentChars]
+		out = truncatePR(out)
+	}
+	return out
+}
+
+// truncatePR cuts the body at the last line break that fits, and closes a
+// code block the cut left open so the note after it is not read as code.
+func truncatePR(out string) string {
+	cut := out[:MaxPRCommentChars]
+	if i := strings.LastIndex(cut, "\n"); i >= 0 {
+		cut = cut[:i]
+	}
+	if fence := openFence(cut); fence != "" {
+		limit := MaxPRCommentChars - len(fence) - 1
+		if len(cut) > limit {
+			cut = cut[:limit]
+		}
 		if i := strings.LastIndex(cut, "\n"); i >= 0 {
 			cut = cut[:i]
 		}
-		out = cut + prTruncatedNote
+		if openFence(cut) == fence {
+			cut += "\n" + fence
+		}
 	}
-	return out
+	return cut + prTruncatedNote
 }
 
 func impactSummary(r *impact.DiffReport) string {

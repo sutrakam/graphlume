@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/missed"
 	"github.com/satyendrakumarsingh/graphlume/internal/report"
@@ -24,14 +25,25 @@ func newReportCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "report",
 		Short: "Render SARIF or a pull-request comment from other commands' --json output",
-		Long: `Turns the --json output of arch, missed and impact into CI artefacts.
+		Long: `Turns the --json output of arch, missed, impact, verify and hotspots into CI
+artefacts.
 
   graphlume --json arch   > arch.json
   graphlume --json blindspots > missed.json
   graphlume --json impact --base origin/main --head HEAD > impact.json
+  graphlume --json verify --base origin/main > verify.json
+  graphlume --json hotspots > hotspots.json
 
   graphlume report sarif --arch arch.json --blindspots missed.json --out graphlume.sarif
-  graphlume report pr --impact impact.json --arch arch.json --blindspots missed.json --out comment.md
+  graphlume report pr --impact impact.json --verify verify.json --hotspots hotspots.json \
+    --arch arch.json --blindspots missed.json --out comment.md
+
+The comment states verify's findings as raw factors: broken callers by the
+confidence of the call, new table writes, new configuration key names,
+untested changed symbols, changed hotspots (commits, size, symbols, inbound
+relationships; never the score), policy and credential-file findings, and the
+commands that run the tests found. Nothing is scored, and nothing is asked of
+the index, the network or a model: the files are the whole input.
 
 An input you do not pass is reported as "not run", never as zero findings.`,
 	}
@@ -41,11 +53,16 @@ An input you do not pass is reported as "not run", never as zero findings.`,
 
 type reportInputs struct {
 	impactPath, missedPath, archPath string
+	verifyPath, hotspotsPath         string
 }
 
-func (in *reportInputs) bind(cmd *cobra.Command, withImpact bool) {
-	if withImpact {
+// bind registers the input flags. The change inputs (impact, verify,
+// hotspots) belong to the pull-request comment only.
+func (in *reportInputs) bind(cmd *cobra.Command, withChange bool) {
+	if withChange {
 		cmd.Flags().StringVar(&in.impactPath, "impact", "", "output of 'graphlume --json impact'")
+		cmd.Flags().StringVar(&in.verifyPath, "verify", "", "output of 'graphlume --json verify'")
+		cmd.Flags().StringVar(&in.hotspotsPath, "hotspots", "", "output of 'graphlume --json hotspots'")
 	}
 	cmd.Flags().StringVar(&in.missedPath, "blindspots", "", "output of 'graphlume --json blindspots'")
 	cmd.Flags().StringVar(&in.archPath, "arch", "", "output of 'graphlume --json arch'")
@@ -53,12 +70,24 @@ func (in *reportInputs) bind(cmd *cobra.Command, withImpact bool) {
 
 func (in *reportInputs) load() (report.PRInput, error) {
 	var pr report.PRInput
-	if in.impactPath == "" && in.missedPath == "" && in.archPath == "" {
-		return pr, errors.New("pass at least one of --impact, --blindspots, --arch")
+	if in.impactPath == "" && in.missedPath == "" && in.archPath == "" && in.verifyPath == "" && in.hotspotsPath == "" {
+		return pr, errors.New("pass at least one of --impact, --verify, --hotspots, --blindspots, --arch")
 	}
 	if in.impactPath != "" {
 		pr.Impact = &impact.DiffReport{}
 		if err := readJSONFile(in.impactPath, "base_rev", pr.Impact); err != nil {
+			return pr, err
+		}
+	}
+	if in.verifyPath != "" {
+		pr.Verify = &report.VerifyInput{}
+		if err := readJSONFile(in.verifyPath, "disposition", pr.Verify); err != nil {
+			return pr, err
+		}
+	}
+	if in.hotspotsPath != "" {
+		pr.Hotspots = &hotspots.Report{}
+		if err := readJSONFile(in.hotspotsPath, "hotspots", pr.Hotspots); err != nil {
 			return pr, err
 		}
 	}

@@ -2450,7 +2450,8 @@ tests the index found reaching the changed definitions, as
 [`tests`](#tests-symbol) writes them: one command per runner, directory and
 signal, each test once under the strongest signal that found it. A test the
 change added or edited is not in it; run it by name. `--json` carries the same
-plan as `test_plan` and the change set as `changed_files`.
+plan as `test_plan` and the change set as `changed_files`, which is what
+[`report pr --verify`](#report-sarif-report-pr) puts in the pull-request comment.
 
 | Flag | Effect |
 |---|---|
@@ -2811,6 +2812,8 @@ never silently lost. File URIs are percent-encoded.
 | Flag | Effect |
 |---|---|
 | `--impact FILE` | output of `graphlume --json impact` |
+| `--verify FILE` | output of `graphlume --json verify` |
+| `--hotspots FILE` | output of `graphlume --json hotspots` |
 | `--arch FILE` | output of `graphlume --json arch` |
 | `--blindspots FILE` | output of `graphlume --json blindspots` |
 | `--max-rows N` | rows per table before the rest are counted (default 20) |
@@ -2826,6 +2829,23 @@ as `unlabelled` and never echoed. When no symbol is `exact`, the comment says
 that no part of the blast radius is compiler-proven and how to change that.
 With no `--impact`, or an `impact` that reached nothing, the table is absent
 and the summary row says "not run".
+
+When `--verify` is given, a "Change checks" section states what
+[`verify`](#verify) found, as raw factors with no score: broken callers with
+a count per confidence of the call (`exact (compiler-proven)`, `high`,
+`medium`), new database writes, new configuration key names, untested changed
+symbols, policy violations and credential files, any other finding, and what
+was not checked. Each finding row says FACT or LEAD, its confidence and its
+evidence. A "Tests to run" block gives the commands from verify's
+`test_plan`, each under a comment naming the signal and the weakest
+confidence of its tests; a command over 2000 characters is left out and
+counted, never cut. With `--hotspots`, the changed files that are among the
+listed hotspots get a table of commits, size, symbols and inbound
+relationships (the score is not shown: it is relative to one repository and
+one window), and untested symbols show their file's commit count. The summary
+row gives verify's disposition and its fact, lead and unknown counts. The
+comment is rendered from the files alone: no index, network or model is
+consulted.
 
 The first line is the sticky marker `<!-- graphlume:pr-report -->`, which a
 workflow searches for to edit its own comment instead of adding another. Text
@@ -2843,6 +2863,7 @@ $ graphlume report pr --blindspots missed.json
 | Check | Result |
 |---|---|
 | Blast radius | not run |
+| Change checks | not run |
 | Architecture | not run |
 | Blindspots | 38 (1 high) |
 
