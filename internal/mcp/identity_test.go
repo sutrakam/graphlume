@@ -283,3 +283,57 @@ func TestTraceIDAcceptsOnlyW3CTraceparent(t *testing.T) {
 		}
 	}
 }
+
+// TestUsageStatsLabelledPerClientInStateless: a stateless server has no
+// sessions, so stats counts per client (or per X-GraphLume-Session) and
+// says so, rather than presenting a client's calls as one conversation.
+func TestUsageStatsLabelledPerClientInStateless(t *testing.T) {
+	_, url, _ := auditedHTTP(t, SessionModeStateless)
+
+	agentA := httpClient(t, url, "agent", "1", nil)
+	agentB := httpClient(t, url, "agent", "1", nil) // a second conversation of one client
+	other := httpClient(t, url, "other", "2", nil)
+	runner := httpClient(t, url, "agent", "1", map[string]string{SessionHeader: "job-7"})
+
+	callTool(t, agentA, "symbol", map[string]any{"name": "updateStatus"})
+	callTool(t, agentB, "callers", map[string]any{"name": "updateStatus"})
+	callTool(t, other, "symbol", map[string]any{"name": "updateStatus"})
+	callTool(t, runner, "symbol", map[string]any{"name": "updateStatus"})
+	callTool(t, runner, "symbol", map[string]any{"name": "updateStatus"})
+	callTool(t, runner, "symbol", map[string]any{"name": "updateStatus"})
+
+	st, text := sessionStatsOf(t, agentA)
+	flat := oneLine(text)
+	if st.Scope != "client" || st.Client != "agent@1" || st.Calls != 2 {
+		t.Fatalf("agent@1 stats: scope=%q client=%q calls=%d; want client, agent@1, 2 (both conversations)",
+			st.Scope, st.Client, st.Calls)
+	}
+	for _, want := range []string{
+		"This client (agent@1) has made 2 tool call(s)",
+		"Counts are per client, not per conversation",
+		"scope=client client=agent@1",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("agent@1 report does not say %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(flat, "This session") {
+		t.Errorf("a stateless report speaks of a session:\n%s", text)
+	}
+
+	if st, _ := sessionStatsOf(t, other); st.Scope != "client" || st.Client != "other@2" || st.Calls != 1 {
+		t.Errorf("other@2 stats: scope=%q client=%q calls=%d; want client, other@2, 1", st.Scope, st.Client, st.Calls)
+	}
+	st, text = sessionStatsOf(t, runner)
+	if st.Scope != "client" || st.Calls != 3 || !strings.Contains(oneLine(text), "This "+SessionHeader+" group has made 3") {
+		t.Errorf("header group stats: scope=%q calls=%d; want client, 3, grouped by the header:\n%s", st.Scope, st.Calls, text)
+	}
+
+	// The stateful server still reports one session.
+	_, statefulURL, _ := auditedHTTP(t, SessionModeHTTP)
+	cs := httpClient(t, statefulURL, "agent", "1", nil)
+	callTool(t, cs, "symbol", map[string]any{"name": "updateStatus"})
+	if st, _ := sessionStatsOf(t, cs); st.Scope != "session" || st.Client != "" || st.Calls != 1 {
+		t.Errorf("stateful stats: scope=%q client=%q calls=%d; want session, none, 1", st.Scope, st.Client, st.Calls)
+	}
+}

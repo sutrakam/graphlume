@@ -78,7 +78,8 @@ With --stateless (or serve: {stateless: true} in user config) the HTTP server
 keeps no sessions: each request stands alone, which is what lets a client
 negotiate MCP 2026-07-28. Without it the server is stateful and clients
 negotiate 2025-11-25, as before. A stateless server cannot tell one
-conversation from another, so it never withholds source it served earlier.
+conversation from another, so it never withholds source it served earlier
+and its usage counts are per client rather than per session.
 
     graphlume serve --http 127.0.0.1:7788 --stateless
 

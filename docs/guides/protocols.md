@@ -98,6 +98,11 @@ Without sessions, state that belongs to one conversation has nowhere to live:
 
 - Source already sent is never withheld, since there is no conversation to
   remember it ([tools reference](../reference/mcp-tools.md#source-already-sent-in-this-session)).
+- `stats` counts per client, not per conversation: every call from one
+  client name and version, or every call sending one `X-GraphLume-Session`
+  value, and its answer says which (`scope=client`).
+- The audit log records `session: unknown` with the client beside it; see
+  [which session a call belongs to](#which-session-a-call-belongs-to).
 
 The server also sends:
 
