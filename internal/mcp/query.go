@@ -78,16 +78,21 @@ func (s *Server) searchGraph(ctx context.Context, req *sdk.CallToolRequest, args
 	}
 
 	rawJSON, _ := json.Marshal(res)
+	summary := fmt.Sprintf("%d row(s) returned by query", res.TotalRows)
 	resp := &Response{
-		Summary: fmt.Sprintf("%d row(s) returned by query", res.TotalRows),
+		Summary: summary,
 		Notes: []string{
 			fmt.Sprintf("Query executed against index database: %s", q),
 		},
 		Truncated: res.Truncated,
 	}
 
+	// The rows are the index's record of the repository, and text columns such
+	// as a symbol's doc and signature hold what the repository wrote, so the
+	// table is framed as SOURCE EVIDENCE. limit already bounds it.
+	runID, status, _ := s.currentRun(ctx)
 	return &sdk.CallToolResult{
-		Content: []sdk.Content{&sdk.TextContent{Text: b.String()}},
+		Content: []sdk.Content{&sdk.TextContent{Text: frameEvidence(summary, runID, status, b.String(), 0)}},
 		Meta: map[string]any{
 			"structured": json.RawMessage(rawJSON),
 		},

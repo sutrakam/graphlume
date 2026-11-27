@@ -167,6 +167,12 @@ func (s *Server) runReport(ctx context.Context, req *sdk.CallToolRequest, rr rep
 // one-line statement first, then what came from the repository, labelled as
 // such and cut to a size a model can take.
 func frameReport(summary string, runID int64, status, body string) string {
+	return frameEvidence(summary, runID, status, body, reportTextBytes)
+}
+
+// frameEvidence is frameReport with the body cut at limit bytes, or not cut
+// when limit is zero, for an answer already bounded some other way.
+func frameEvidence(summary string, runID int64, status, body string, limit int) string {
 	var b strings.Builder
 	b.WriteString("=== " + sectionMetadata + " ===\n")
 	b.WriteString(summary + "\n")
@@ -174,8 +180,8 @@ func frameReport(summary string, runID int64, status, body string) string {
 	if strings.TrimSpace(body) != "" {
 		b.WriteString("\n=== " + sectionEvidence + " ===\n")
 		b.WriteString(untrustedPreamble + "\n\n")
-		if len(body) > reportTextBytes {
-			cut := reportTextBytes
+		if limit > 0 && len(body) > limit {
+			cut := limit
 			for cut > 0 && !utf8Start(body[cut]) {
 				cut--
 			}
