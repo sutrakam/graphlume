@@ -1,4 +1,4 @@
-package config
+package config_test
 
 import (
 	"errors"
@@ -7,11 +7,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 func bp(b bool) *bool { return &b }
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // lockedPolicy is an accepted OS policy file, as security.LoadPolicyFile
 // returns one for a root-owned file (which a test cannot create).
@@ -22,25 +33,25 @@ func lockedPolicy(l security.Layer) security.PolicyFile {
 
 // loadIn loads repo with policy, from a fresh user-config home holding
 // userYAML and a repository holding repoYAML (either may be empty).
-func loadIn(t *testing.T, policy security.PolicyFile, userYAML, repoYAML string) Config {
+func loadIn(t *testing.T, policy security.PolicyFile, userYAML, repoYAML string) config.Config {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("GRAPHLUME_CONFIG_HOME", home)
 	if userYAML != "" {
-		writeFile(t, filepath.Join(home, "config.yml"), userYAML)
+		writeTestFile(t, filepath.Join(home, "config.yml"), userYAML)
 	}
 	repo := t.TempDir()
 	if repoYAML != "" {
-		writeFile(t, filepath.Join(repo, RepoConfigName), repoYAML)
+		writeTestFile(t, filepath.Join(repo, config.RepoConfigName), repoYAML)
 	}
-	cfg, err := LoadWith(repo, LoadOptions{OSPolicy: policy})
+	cfg, err := config.LoadWith(repo, config.LoadOptions{OSPolicy: policy})
 	if err != nil {
 		t.Fatalf("LoadWith: %v", err)
 	}
 	return cfg
 }
 
-func overrideKeys(cfg Config) map[string]bool {
+func overrideKeys(cfg config.Config) map[string]bool {
 	out := map[string]bool{}
 	for _, o := range cfg.RejectedOverrides {
 		out[o.Layer+"|"+o.Key+"|"+o.Value] = true
@@ -58,7 +69,7 @@ func TestPolicyLockBeatsEnvFlagAndRepo(t *testing.T) {
 		"restrictions:\n  allow_network_downloads: true\n  allow_repo_build: true\n"+
 			"accuracy:\n  indexers:\n    provision: auto\n",
 		"restrictions:\n  allow_network_downloads: true\n  allow_repo_build: true\n")
-	cfg.IndexerRepoBuilds = []RepoBuild{{Path: cfg.RepoRoot, Languages: []string{"java"}}}
+	cfg.IndexerRepoBuilds = []config.RepoBuild{{Path: cfg.RepoRoot, Languages: []string{"java"}}}
 
 	r := cfg.Restrictions
 	if !r.DownloadsForbidden() || r.DownloadsForbiddenBy != policy.Layer.Name {
@@ -75,8 +86,8 @@ func TestPolicyLockBeatsEnvFlagAndRepo(t *testing.T) {
 		"environment (GRAPHLUME_OFFLINE=0)|allow_network_downloads|true",
 		"user config " + filepath.Join(os.Getenv("GRAPHLUME_CONFIG_HOME"), "config.yml") + "|allow_network_downloads|true",
 		"user config " + filepath.Join(os.Getenv("GRAPHLUME_CONFIG_HOME"), "config.yml") + "|allow_repo_build|true",
-		"repo config " + filepath.Join(cfg.RepoRoot, RepoConfigName) + "|allow_network_downloads|true",
-		"repo config " + filepath.Join(cfg.RepoRoot, RepoConfigName) + "|allow_repo_build|true",
+		"repo config " + filepath.Join(cfg.RepoRoot, config.RepoConfigName) + "|allow_network_downloads|true",
+		"repo config " + filepath.Join(cfg.RepoRoot, config.RepoConfigName) + "|allow_repo_build|true",
 	} {
 		if !keys[want] {
 			t.Errorf("override %q not reported; got %v", want, keys)
@@ -111,21 +122,21 @@ func TestSettingsPrecedenceUnchangedByRestrictions(t *testing.T) {
 	policy := lockedPolicy(security.Layer{AllowNetworkDownloads: bp(false)})
 	user := "prompt_grounding:\n  enabled: true\naccuracy:\n  indexers:\n    provision: auto\n"
 
-	t.Setenv(PromptGroundingEnv, "")
+	t.Setenv(config.PromptGroundingEnv, "")
 	cfg := loadIn(t, policy, user, "")
-	if cfg.ProvisionPolicy != ProvisionAuto {
+	if cfg.ProvisionPolicy != config.ProvisionAuto {
 		t.Errorf("provision = %q, want the user's auto", cfg.ProvisionPolicy)
 	}
-	if on, src := cfg.PromptGrounding.Resolve(false, false); !on || src != GroundingFromConfig {
+	if on, src := cfg.PromptGrounding.Resolve(false, false); !on || src != config.GroundingFromConfig {
 		t.Errorf("Resolve() = %v, %s; want the user config's on", on, src)
 	}
-	if on, src := cfg.PromptGrounding.Resolve(false, true); on || src != GroundingFromFlag {
+	if on, src := cfg.PromptGrounding.Resolve(false, true); on || src != config.GroundingFromFlag {
 		t.Errorf("Resolve(--no-ground) = %v, %s; want the flag to beat the user config", on, src)
 	}
-	t.Setenv(PromptGroundingEnv, "0")
+	t.Setenv(config.PromptGroundingEnv, "0")
 	cfg = loadIn(t, policy, user, "")
-	if on, src := cfg.PromptGrounding.Resolve(true, false); on || src != GroundingFromEnv {
-		t.Errorf("Resolve(--ground) with %s=0 = %v, %s; want the environment to beat the flag", PromptGroundingEnv, on, src)
+	if on, src := cfg.PromptGrounding.Resolve(true, false); on || src != config.GroundingFromEnv {
+		t.Errorf("Resolve(--ground) with %s=0 = %v, %s; want the environment to beat the flag", config.PromptGroundingEnv, on, src)
 	}
 	if !cfg.Restrictions.DownloadsForbidden() {
 		t.Error("the policy was lost")
@@ -146,8 +157,8 @@ func TestUntrustedRepoCannotSetModelURLOrHost(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("GRAPHLUME_CONFIG_HOME", home)
 		dir := t.TempDir()
-		writeFile(t, filepath.Join(dir, RepoConfigName), repo)
-		cfg, err := LoadWith(dir, LoadOptions{})
+		writeTestFile(t, filepath.Join(dir, config.RepoConfigName), repo)
+		cfg, err := config.LoadWith(dir, config.LoadOptions{})
 		if err == nil {
 			if cfg.Semantic.Enabled || countContaining(cfg.Warnings, "semantic") == 0 {
 				t.Errorf("%q: semantic = %+v, warnings %v; want it ignored out loud", repo, cfg.Semantic, cfg.Warnings)
@@ -165,7 +176,7 @@ func TestUntrustedRepoCannotSetModelURLOrHost(t *testing.T) {
 	if cfg.Restrictions.ModelHostAllowed("https://evil.example/m.bin") {
 		t.Error("the repository added a host to the policy's allow-list")
 	}
-	if !overrideKeys(cfg)["repo config "+filepath.Join(cfg.RepoRoot, RepoConfigName)+"|allowed_model_hosts|evil.example"] {
+	if !overrideKeys(cfg)["repo config "+filepath.Join(cfg.RepoRoot, config.RepoConfigName)+"|allowed_model_hosts|evil.example"] {
 		t.Errorf("the repository's host was not reported as rejected: %+v", cfg.RejectedOverrides)
 	}
 
@@ -181,8 +192,8 @@ func TestUntrustedRepoCannotSetModelURLOrHost(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("GRAPHLUME_CONFIG_HOME", home)
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, RepoConfigName), "restrictions:\n  allowed_model_hosts: [\"https://evil.example/\"]\n")
-	if _, err := LoadWith(dir, LoadOptions{}); err == nil || !strings.Contains(err.Error(), "allowed_model_hosts") {
+	writeTestFile(t, filepath.Join(dir, config.RepoConfigName), "restrictions:\n  allowed_model_hosts: [\"https://evil.example/\"]\n")
+	if _, err := config.LoadWith(dir, config.LoadOptions{}); err == nil || !strings.Contains(err.Error(), "allowed_model_hosts") {
 		t.Errorf("a URL as a host: err = %v, want it refused", err)
 	}
 }
@@ -203,7 +214,7 @@ func TestRefusedPolicyIsReportedNotApplied(t *testing.T) {
 
 	// The fallback a broken config falls back to keeps the policy.
 	locked := lockedPolicy(security.Layer{AllowNetworkDownloads: bp(false)})
-	fb := Fallback(t.TempDir(), LoadOptions{OSPolicy: locked})
+	fb := config.Fallback(t.TempDir(), config.LoadOptions{OSPolicy: locked})
 	if !fb.Restrictions.DownloadsForbidden() || fb.OSPolicy.Path != locked.Path {
 		t.Errorf("Fallback dropped the policy: %+v", fb.Restrictions)
 	}
