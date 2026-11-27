@@ -38,6 +38,12 @@ type SemanticConsent struct {
 	// search tool and failed for the context pack, so that use stays
 	// experimental until a tuned variant passes on held-out queries.
 	ExperimentalContext bool `yaml:"experimental_context,omitempty"`
+	// DeclinedSHA256 is the pinned asset a person said no to at init's
+	// terminal question. init does not ask about that asset again (as a
+	// declined indexer is not offered again); `graphlume semantic enable`
+	// and `init --semantic` still turn it on, and a release that pins a
+	// different asset asks again.
+	DeclinedSHA256 string `yaml:"declined_sha256,omitempty"`
 
 	// maxSymbolsSet records that the user config names max_symbols at all,
 	// so an explicit 0 is told apart from an omitted key (the default).
@@ -136,6 +142,30 @@ func RecordSemanticConsent(path, modelID, sha256 string) error {
 	setScalar(m, "enabled", "!!bool", "true")
 	setScalar(m, "model", "!!str", modelID)
 	setScalar(m, "consented_sha256", "!!str", strings.ToLower(strings.TrimSpace(sha256)))
+	deleteKey(m, "declined_sha256")
+	return writeUserDoc(path, doc)
+}
+
+// Declined reports whether this config remembers a no to exactly the pinned
+// asset sha256.
+func (c SemanticConsent) Declined(sha256 string) bool {
+	return strings.TrimSpace(sha256) != "" && strings.EqualFold(strings.TrimSpace(c.DeclinedSHA256), strings.TrimSpace(sha256))
+}
+
+// RememberSemanticDeclined records in the user config at path that the
+// person declined the pinned asset sha256, so init does not ask again. Like
+// RecordSemanticConsent it edits the YAML node tree, so comments and other
+// keys survive. RecordSemanticConsent forgets it.
+func RememberSemanticDeclined(path, sha256 string) error {
+	if strings.TrimSpace(sha256) == "" {
+		return errors.New("a declined semantic model needs its SHA-256")
+	}
+	doc, err := readUserDoc(path)
+	if err != nil {
+		return err
+	}
+	m := ensureMap(doc, semanticKey)
+	setScalar(m, "declined_sha256", "!!str", strings.ToLower(strings.TrimSpace(sha256)))
 	return writeUserDoc(path, doc)
 }
 

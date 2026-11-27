@@ -46,7 +46,9 @@ type Outcome struct {
 	Enabled bool
 	// Skipped is one line saying why nothing was enabled, when it was not.
 	Skipped string
-	Result  Result
+	// Declined means a person was asked and said no.
+	Declined bool
+	Result   Result
 }
 
 // Enable is the consent flow behind `init` and `semantic enable`:
@@ -90,7 +92,7 @@ func Enable(ctx context.Context, ask Ask, o Options) (Outcome, error) {
 				return Outcome{}, err
 			}
 			if !ok {
-				return Outcome{Skipped: "semantic search not enabled; run `graphlume semantic enable` at any time"}, nil
+				return Outcome{Declined: true, Skipped: "semantic search not enabled; run `graphlume semantic enable` at any time"}, nil
 			}
 		case covered:
 			return Outcome{Skipped: fmt.Sprintf("semantic search is on, but its model %s is not in the cache and there is no "+

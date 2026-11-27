@@ -350,6 +350,18 @@ func runInitSemantic(ctx context.Context, g *Global, in *bufio.Reader, out io.Wr
 		ask.Prompt = newSemanticPrompter(in, out).prompt
 	}
 	_, _ = fmt.Fprintln(out)
+	// A no given at this question before is not asked again, as a declined
+	// indexer is not offered again; `semantic enable` and --semantic still
+	// turn it on.
+	uc, ucErr := config.UserConfigPath()
+	if !o.explicit && ucErr == nil {
+		if pin, ok := lookupSemanticPin(semanticDefaultName); ok {
+			if c, err := config.ReadSemanticConsent(uc); err == nil && !c.Covers(pin.ModelID, pin.SHA256) && c.Declined(pin.SHA256) {
+				_, _ = fmt.Fprintf(out, "Semantic search: skipped; you declined it before (`graphlume semantic enable` turns it on).\n")
+				return nil
+			}
+		}
+	}
 	res, err := g.enableSemantic(ctx, ask, "", o.embedNow, out)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -364,6 +376,11 @@ func runInitSemantic(ctx context.Context, g *Global, in *bufio.Reader, out io.Wr
 		return nil
 	}
 	if !res.Outcome.Enabled {
+		if res.Outcome.Declined && ucErr == nil {
+			if err := config.RememberSemanticDeclined(uc, res.Pin.SHA256); err != nil {
+				ui.Warn("Could not remember that you declined semantic search (%v); the next init asks again.", err)
+			}
+		}
 		_, _ = fmt.Fprintf(out, "%s\n", res.Outcome.Skipped)
 		return nil
 	}

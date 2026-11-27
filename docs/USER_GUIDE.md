@@ -403,6 +403,7 @@ graphlume semantic disable    # clear the consent and delete the vectors (--purg
 Turning it on:
 
 - `graphlume init --all` asks at the end of its setup. At a terminal it names the model, its size (about 17 MB), where it comes from and its SHA-256, and `[Y/n]` defaults to yes. Without a terminal it asks nothing and downloads nothing unless you pass `--yes`.
+- A no at that question is remembered for that model file (`semantic.declined_sha256` in your user config), so the next `init` does not ask again; `graphlume semantic enable` or `init --semantic` still turns it on.
 - `graphlume init --semantic` turns it on without a question, because the flag is your yes. `--no-semantic` leaves the model out of `--all`.
 - `graphlume semantic enable` turns it on at any time, in any repository that is already indexed. It does not re-index: the index run is unchanged, and running it again does nothing it has not already done.
 

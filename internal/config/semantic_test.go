@@ -214,3 +214,28 @@ func TestSemanticExperimentalContextIsOffByDefault(t *testing.T) {
 		t.Fatalf("opted in: %+v, %v", cfg.Semantic, err)
 	}
 }
+
+// TestSemanticDeclineIsRememberedUntilConsent: a no is kept for the asset
+// it was given to, and recording consent forgets it.
+func TestSemanticDeclineIsRememberedUntilConsent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yml")
+	writeFile(t, path, "# mine\nsemantic:\n  max_symbols: 4000\n")
+	if err := RememberSemanticDeclined(path, strings.ToUpper(testSHA)); err != nil {
+		t.Fatal(err)
+	}
+	c, err := ReadSemanticConsent(path)
+	if err != nil || !c.Declined(testSHA) || c.Declined("other") || c.MaxSymbols != 4000 {
+		t.Fatalf("after a no: %+v, %v", c, err)
+	}
+	if err := RecordSemanticConsent(path, testModel, testSHA); err != nil {
+		t.Fatal(err)
+	}
+	c, err = ReadSemanticConsent(path)
+	if err != nil || c.Declined(testSHA) || !c.Covers(testModel, testSHA) {
+		t.Fatalf("after consent: %+v, %v", c, err)
+	}
+	raw, _ := os.ReadFile(path)
+	if !strings.Contains(string(raw), "# mine") {
+		t.Errorf("the comment was lost:\n%s", raw)
+	}
+}
