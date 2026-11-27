@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/instrfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 )
 
@@ -476,37 +478,76 @@ func stripDelimited(content, openTag, closeTag string) (string, bool) {
 }
 
 func cleanProjectGuidance(root string, dryRun bool) ([]string, error) {
+	t, err := instrfile.OpenTree(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = t.Close() }()
 	var actions []string
-	candidates := append([]string{"AGENTS.md", "CONVENTIONS.md"}, guidanceUpdate...)
-	for _, name := range candidates {
-		path := filepath.Join(root, name)
-		data, err := os.ReadFile(path) //nolint:gosec // G304: a fixed guidance file name under the project root
+	for _, rel := range append([]string{guidanceCreate, "CONVENTIONS.md"}, guidanceUpdate...) {
+		act, err := cleanOne(t, rel, dryRun)
 		if err != nil {
-			continue
+			return actions, fmt.Errorf("clean %s: %w", rel, err)
 		}
-		s := string(data)
-		cleaned, hadAgent := stripDelimited(s, agentGuidanceOpen, agentGuidanceClose)
-		cleaned, hadCli := stripDelimited(cleaned, cliGuidanceOpen, cliGuidanceClose)
-		if !hadAgent && !hadCli {
-			continue
-		}
-		if strings.TrimSpace(cleaned) == "" {
-			if !dryRun {
-				_ = os.Remove(path)
-			}
-			actions = append(actions, fmt.Sprintf("Removed %s (contained only GraphLume guidance)", name))
-		} else {
-			if !dryRun {
-				// Only the block goes: the rest of the file keeps its own
-				// whitespace, so a git-tracked file shows just that change.
-				if err := writeFileAtomic(path, []byte(cleaned)); err != nil {
-					return actions, fmt.Errorf("write %s: %w", path, err)
-				}
-			}
-			actions = append(actions, fmt.Sprintf("Removed GraphLume guidance block from %s", name))
+		if act != "" {
+			actions = append(actions, act)
 		}
 	}
 	return actions, nil
+}
+
+// cleanOne takes GraphLume's blocks out of one file, or removes the file when
+// nothing else was in it. A refusal becomes a "Skipped" action.
+func cleanOne(t *instrfile.Tree, rel string, dryRun bool) (string, error) {
+	f, err := t.Read(rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if r, ok := instrfile.IsRefusal(err); ok {
+		if r.Reason == instrfile.ReasonDirectory {
+			return "", nil
+		}
+		return skipAction(r), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	cleaned, removed, created := stripGuidance(f.Data)
+	if !removed {
+		return "", nil
+	}
+	var werr error
+	switch {
+	case dryRun:
+		werr = t.Writable(f)
+	case created:
+		werr = t.Remove(f)
+	default:
+		werr = t.Write(f, cleaned)
+	}
+	if r, ok := instrfile.IsRefusal(werr); ok {
+		return skipAction(r), nil
+	}
+	if werr != nil {
+		return "", werr
+	}
+	if created {
+		return fmt.Sprintf("Removed %s (contained only GraphLume guidance)", rel), nil
+	}
+	return fmt.Sprintf("Removed GraphLume guidance block from %s", rel), nil
+}
+
+func skipAction(r *instrfile.Refusal) string {
+	return fmt.Sprintf("Skipped %s (%s): %s", r.Rel, r.Reason, r.Advice())
+}
+
+// stripGuidance removes both GraphLume blocks. created says only GraphLume's
+// text was in the file, so the file itself can go.
+func stripGuidance(content []byte) (out []byte, removed, created bool) {
+	s, hadAgent := stripDelimited(string(content), agentGuidanceOpen, agentGuidanceClose)
+	s, hadCLI := stripDelimited(s, cliGuidanceOpen, cliGuidanceClose)
+	removed = hadAgent || hadCLI
+	return []byte(s), removed, removed && strings.TrimSpace(s) == ""
 }
 
 func cleanGlobalState(home string, dryRun bool) ([]string, error) {
