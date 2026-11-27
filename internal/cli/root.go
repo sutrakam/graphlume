@@ -193,6 +193,7 @@ QUICK START:
 		newMissedCmd(g),
 		newPlanChangeCmd(g),
 		newPartitionCmd(g),
+		newBriefCmd(g),
 		newEventsCmd(g),
 		newReportCmd(),
 		newToolCmd(g),

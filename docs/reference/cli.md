@@ -3925,6 +3925,51 @@ $ graphlume agent --check
                             means: the agent has the tools but no rule telling it when to use them
 ```
 
+### `brief`
+
+**Answers:** what an agent should know about *this* repository before its first
+edit, kept in the GraphLume block of `AGENTS.md`.
+
+```bash
+graphlume brief --agents-md                       # the root AGENTS.md
+graphlume brief --agents-md --dir services/api    # services/api/AGENTS.md
+graphlume brief --agents-md --check               # exit 1 when it has drifted
+```
+
+| Flag | Effect |
+|---|---|
+| `--agents-md` | write the brief into the GraphLume block of `AGENTS.md` (required: the one format) |
+| `--dir <subdir>` | brief that directory, in its own `AGENTS.md` (default: the root) |
+| `--check` | write nothing; exit 0 when the file already says what the index says, 1 when it does not |
+
+The brief regenerates the existing managed block, between
+`<!-- graphlume:guidance -->` and `<!-- /graphlume:guidance -->`, and keeps every
+byte outside it. A file without the block gets it appended after a blank line; a
+missing file is created; an opening marker with no closing one is refused. At the
+root the block keeps the standard guidance (what `agent --guidance` prints) and
+adds a `## Repository brief` after it; `init --rules` keeps that brief when it
+refreshes the guidance.
+
+The brief, read from the index:
+
+- **Commands:** build, test and vet from `go.mod`; the `build`, `test`, `lint`
+  and `typecheck` scripts of `package.json` (with pnpm or yarn when their lock
+  file is there); pytest, Maven, Gradle (through the wrapper when there is one)
+  and Cargo; then `graphlume context` and `graphlume verify`. In a subdirectory
+  the Go commands name its packages.
+- **Entry points:** the routes with a bound handler and the `main` functions that
+  reach the most, as `tour` ranks them (8 at the root, 5 in a subdirectory).
+- **Tables written** and **configuration keys read** by code, names only; a
+  value is never read.
+- **ALWAYS / ASK / NEVER** rules, and each declared policy rule in a line (in a
+  subdirectory, the rules that govern a file there).
+
+The block is at most 120 lines at the root and 30 to 60 in a subdirectory. Every
+list is capped and says how many it left out. Names from the index keep only
+letters, digits and the punctuation names and routes use, so no indexed name can
+close the markers. Nothing in the block depends on the index revision or the
+clock, so `--check` reports drift only when what the brief says has changed.
+
 ### `completion`
 
 Standard Cobra shell-completion generator: `graphlume completion bash|zsh|fish|powershell`.
