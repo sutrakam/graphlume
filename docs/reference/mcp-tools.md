@@ -81,7 +81,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `lessons` | full | `top` | Report what the recorded task lessons say the context keeps missing, and what keeps helping. |
 | `events` | full | `broker`, `topic` | List the event bus topics the code publishes to or consumes from, each with its producers and consumers. |
 | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
-| `prompt` | full | `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
+| `prompt` | full | `contract`, `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
 | `handoff` | full | `base`, `budget`, `goal` | Token-budgeted handoff from the working tree's diff: changed definitions (deleted first), their callers, tests to run, and every changed file. |
 | `taint` | full | `max_call_depth`, `max_states_per_source` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
 | `skeleton` | full | `path` (required) | Signature-only view of one file, implementation bodies stripped; each answer reports its measured reduction. |
@@ -807,8 +807,17 @@ The grounded candidates and the changed files are checked against
 [sibling worktrees](#sibling-worktrees) within the same timeout. The check is
 not run when grounding is off.
 
+With `contract: true`, a grounded prompt also returns a compact task contract
+under `contract`: the task as `intent` and the grounded definitions as `scope`,
+in the format `graphlume compile --json` writes. It holds no state on the
+server. Save it and pass it back after the change with
+`graphlume verify --contract <file>`, which checks the change for scope drift
+against it. It names no blast radius, tests or exclusions, and its `unknowns`
+say so. When nothing was grounded, there is no contract and a note says so.
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `contract` | boolean | no | Also return a compact task contract for `graphlume verify --contract` |
 | `include_diff` | boolean | no | Include the changed tracked files from git |
 | `max_tokens` | integer | no | Estimated token budget for grounded context |
 | `mode` | string | no | Grounding mode: 'off', 'auto', or 'always' |
@@ -1098,6 +1107,7 @@ An answer whose rows carry a confidence tier has a `verdict` line, in structured
 | `truncated`, `truncated_reason` | `truncated:` | Rows or traversal were cut, and why |
 | `omitted` | `omitted:` | What the cut rows were, by kind and confidence |
 | `notes` | `note:` | Caveats, most important first |
+| `contract` | none | On `prompt` with `contract: true`: the compact task contract for `graphlume verify --contract` |
 | `sibling_worktrees` | `note: Sibling worktree: ...`, `note: worktree_check_skipped: ...` | On `context`, `handoff` and `prompt`: files of the answer with uncommitted edits in another worktree, and why the check was incomplete. See [Sibling worktrees](#sibling-worktrees) |
 
 ### Sibling worktrees

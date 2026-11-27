@@ -6,6 +6,7 @@ import (
 	"time"
 
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	"github.com/satyendrakumarsingh/graphlume/internal/compile"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 
@@ -18,6 +19,7 @@ type promptArgs struct {
 	MaxTokens   int    `json:"max_tokens,omitempty" jsonschema:"Estimated token budget (bytes/4) for grounded context. Default 1200."`
 	IncludeDiff *bool  `json:"include_diff,omitempty" jsonschema:"Include uncommitted git diff file names when grounding. Default true."`
 	ScopeDir    string `json:"scope_dir,omitempty" jsonschema:"Optional directory prefix to scope candidate symbols and tests."`
+	Contract    bool   `json:"contract,omitempty" jsonschema:"Also return a compact task contract (the task and the grounded definitions as its scope) to save and pass back to 'graphlume verify --contract' after the change. Default false."`
 }
 
 func (s *Server) registerPrompt(allowed map[string]bool) {
@@ -145,6 +147,12 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 		Items:         items,
 		Notes:         promptNotes(spec),
 	}
+	if args.Contract {
+		resp.Contract = compactContract(args.Task, spec)
+		if resp.Contract == nil {
+			resp.Notes = append(resp.Notes, "No contract: nothing was grounded, so there is no scope to state.")
+		}
+	}
 	files := append([]string(nil), diffFiles...)
 	for _, sym := range spec.Symbols {
 		files = append(files, sym.File)
@@ -168,4 +176,31 @@ func promptNotes(spec devctx.PromptSpec) []string {
 		notes = append(notes, spec.StaleWarning)
 	}
 	return notes
+}
+
+// compactContract is the contract a grounded prompt states: the task as its
+// intent and the grounded definitions as its scope. It is stateless: the
+// agent keeps it and passes it back to `graphlume verify --contract`, which
+// checks the change against that scope. It carries no blast radius, tests or
+// exclusions, and says so; `graphlume compile` produces a full contract. nil
+// when nothing was grounded.
+func compactContract(task string, spec devctx.PromptSpec) *compile.Contract {
+	if !spec.Grounded || len(spec.Symbols) == 0 {
+		return nil
+	}
+	c := &compile.Contract{
+		Intent: task,
+		Unknowns: []string{
+			"Compact contract from prompt grounding: its scope is the grounded definitions only, with no blast radius, " +
+				"tests or exclusions. 'graphlume compile' produces a full contract.",
+		},
+	}
+	for _, sym := range spec.Symbols {
+		why := "grounded for the task by name or file text"
+		if sym.DiscoveryMode != "" {
+			why = "found for the task by " + sym.DiscoveryMode
+		}
+		c.Scope = append(c.Scope, compile.ScopeItem{Path: sym.File, Symbol: sym.Name, Why: why})
+	}
+	return c
 }

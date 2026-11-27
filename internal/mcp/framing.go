@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/compile"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
 )
@@ -192,6 +193,10 @@ type Response struct {
 	// stable tiers first with its hash. Present on context, scope and
 	// handoff when there is anything in it.
 	Stable *StableContext `json:"stable_context,omitempty"`
+
+	// Contract is the compact task contract prompt returns when asked
+	// (contract: true), for `graphlume verify --contract`.
+	Contract *compile.Contract `json:"contract,omitempty"`
 
 	// Handoff is handoff's capsule, present only on that tool's response:
 	// the complete lists the text summary renders within its budget, so
