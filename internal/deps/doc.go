@@ -53,6 +53,8 @@
 // one is invalidated when the pin is next seen.
 //
 // The query path only reads: OpenReadOnly never creates, migrates or records
-// an access. Fill and Touch are the only writers, and Fill holds the deps
-// lock while it runs.
+// an access, and a Service lookup opens nothing else. Fill and Touch are the
+// only writers, through a Store from Open, which holds the deps lock until it
+// is closed. A Service's lazy fills and recorded accesses run on a
+// background goroutine after the lookup that asked for them has returned.
 package deps

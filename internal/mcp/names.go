@@ -62,6 +62,7 @@ var validToolNames = map[string]bool{
 	"skeleton":        true,
 	"precheck":        true,
 	"scope":           true,
+	"dependency":      true,
 }
 
 var validPromptNames = map[string]bool{

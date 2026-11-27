@@ -86,7 +86,9 @@ func (s *Selection) sort() {
 	sort.SliceStable(s.Missing, func(i, j int) bool {
 		return lessKey(s.Missing[i].Ecosystem, s.Missing[i].ImportPath, s.Missing[j].Ecosystem, s.Missing[j].ImportPath)
 	})
-	sort.SliceStable(s.Excluded, func(i, j int) bool { return s.Excluded[i].ImportPath < s.Excluded[j].ImportPath })
+	sort.SliceStable(s.Excluded, func(i, j int) bool {
+		return lessKey(s.Excluded[i].Ecosystem, s.Excluded[i].ImportPath, s.Excluded[j].Ecosystem, s.Excluded[j].ImportPath)
+	})
 }
 
 // Only narrows a selection to the packages keys names, so a fill for one
@@ -117,13 +119,19 @@ type PackageKey struct {
 	ImportPath string
 }
 
-// PackageOf is the package an import path is stored under: a Go import is
-// its own package, an npm specifier belongs to its package ("lodash" for
+// PackageOf is the package an import path is stored under: a Go import of a
+// dependency is its own package, an npm specifier belongs to its package ("lodash" for
 // "lodash/fp"), a Python import to its top-level module ("requests" for
 // "requests.adapters"). "" when no package supplies it.
 func PackageOf(ecosystem, importPath string) string {
 	switch ecosystem {
 	case EcosystemGo:
+		// A dependency's import path starts with a domain; the standard
+		// library's does not, and an npm scope or a Python module is not a
+		// Go path at all.
+		if isGoStd(importPath) || strings.ContainsAny(importPath, "@ \\:") {
+			return ""
+		}
 		return importPath
 	case EcosystemNPM:
 		return npmPackageOf(importPath)

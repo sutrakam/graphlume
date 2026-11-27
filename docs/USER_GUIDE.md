@@ -264,14 +264,14 @@ To serve a project other than the agent's working directory, add `"--project", "
 
 ### Choose a profile
 
-A profile decides how many tools, and how much tool schema, enter the agent's context. There are 48 tools in all (49 with an estate, which adds `estate`).
+A profile decides how many tools, and how much tool schema, enter the agent's context. There are 49 tools in all (50 with an estate, which adds `estate`).
 
 | Profile | Tools | Use it when |
 |---|---:|---|
 | `compact` | 1 | Context is tight. A single front-door tool of about 810 tokens routes every question |
 | `minimal` | 8 | You want the core reads: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19 | The agent also edits code: adds `impact`, `tests`, `plan`, `rename`, `blindspots` and the API, database and config tools |
-| `full` | 48 | You want everything, including history, architecture, policy, dependencies, events and the session tools `scope`, `prompt` and `handoff` (about 14,300 tokens of schema) |
+| `full` | 49 | You want everything, including history, architecture, policy, dependencies and their signatures, events and the session tools `scope`, `prompt` and `handoff` (about 14,300 tokens of schema) |
 
 `graphlume serve` uses `minimal` unless told otherwise. `init --all` registers `compact` and `setup` registers `standard`. To change it, pass `--profile` in the registration, or set it for the project:
 

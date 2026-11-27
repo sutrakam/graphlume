@@ -473,9 +473,16 @@ func fileDigest(t *testing.T, path string) [32]byte {
 	return sha256.Sum256(b)
 }
 
-// TestDepsQueryPathReadOnly: a lookup through the read-only store changes
-// nothing on disk, records no access, and refuses every write.
+// TestDepsQueryPathReadOnly: the query path never writes, through the store
+// or through the service the dependency tool and context answer from.
 func TestDepsQueryPathReadOnly(t *testing.T) {
+	t.Run("store", testStoreReadOnly)
+	t.Run("service", testServiceReadOnly)
+}
+
+// testStoreReadOnly: a lookup through the read-only store changes nothing on
+// disk, records no access, and refuses every write.
+func testStoreReadOnly(t *testing.T) {
 	ctx := context.Background()
 	s, path := newStore(t)
 	v1 := goCandidate(t, "example.com/stripe", "v1.2.0", map[string]string{"charge.go": stripeCharge})
@@ -625,24 +632,23 @@ func TestDepsFillIsDeterministic(t *testing.T) {
 	}
 }
 
-// TestDepsFillHoldsTheLock: a second filler is turned away while one runs,
-// rather than both reading the same packages.
+// TestDepsFillHoldsTheLock: a second writer is turned away while one has
+// deps.db open, rather than both filling it, and gets in once it closes.
 func TestDepsFillHoldsTheLock(t *testing.T) {
 	ctx := context.Background()
 	s, path := newStore(t)
+	if _, err := Open(ctx, path); !errors.Is(err, ErrBusy) {
+		t.Fatalf("Open while another writer holds deps.db = %v, want ErrBusy", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
 	other, err := Open(ctx, path)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Open after the first writer closed: %v", err)
 	}
-	defer other.Close()
-	unlock, err := other.lock()
-	if err != nil {
+	if err := other.Close(); err != nil {
 		t.Fatal(err)
-	}
-	defer unlock()
-	a := goCandidate(t, "example.com/a", "v1.0.0", padded("a", "A", 1))
-	if _, err := s.Fill(ctx, Selection{Candidates: []Candidate{a}}, FillOptions{MaxBytes: 1 << 20}); !errors.Is(err, ErrBusy) {
-		t.Fatalf("Fill while another holds the lock = %v, want ErrBusy", err)
 	}
 }
 

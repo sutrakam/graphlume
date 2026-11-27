@@ -939,6 +939,8 @@ func TestEveryAgentToolHasACommand(t *testing.T) {
 		// reached as `graphlume tool call precheck`.
 		"precheck": "tool",
 		"scope":    "scope",
+		// The dependency tool answers what `graphlume deps lookup` does.
+		"dependency": "deps",
 	}
 	root := NewRoot()
 	commands := map[string]bool{}

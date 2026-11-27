@@ -18,6 +18,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/ownership"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	depsdb "github.com/satyendrakumarsingh/graphlume/internal/deps"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -121,6 +122,12 @@ type Deps struct {
 	// search tool only, and failed for the context pack on every model, so
 	// that surface stays experimental.
 	PackSemantic devctx.SemanticSearcher
+
+	// Dependencies answers the dependency tool and the dependency
+	// signatures context attaches, from .graphlume/deps.db. `serve` supplies
+	// one that fills deps.db lazily, in the background and outside the
+	// request; nil gets a read-only one over Config.RepoRoot's deps.db.
+	Dependencies *depsdb.Service
 }
 
 // Server wraps the SDK server with GraphLume's tool set.
@@ -197,6 +204,9 @@ type Server struct {
 	// prechecker serves precheck. One for the server's lifetime, shared with
 	// scoped views, so its breaker sees every call rather than one each.
 	prechecker *verify.PreWriteChecker
+
+	// depsSvc answers the dependency tool; see dependencyService.
+	depsSvc *depsdb.Service
 
 	// diffs remembers recent range analyses for changes; see diffCache.
 	diffs diffCache
@@ -282,14 +292,21 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		assembler  *devctx.Assembler
 		capDeps    capability.Deps
 		prechecker *verify.PreWriteChecker
+		depsSvc    *depsdb.Service
 	)
 	if share != nil {
-		headRepo, assembler, capDeps, prechecker = share.headRepo, share.assembler, share.capDeps, share.prechecker
+		headRepo, assembler, capDeps, prechecker, depsSvc = share.headRepo, share.assembler, share.capDeps, share.prechecker, share.depsSvc
 	} else {
 		headRepo, _ = acquiregit.Open(deps.Config.RepoRoot)
 		assembler = devctx.NewAssembler()
 		capDeps = capability.NewDeps(deps.Registry, deps.Graph)
 		prechecker = verify.NewPreWriteChecker()
+		depsSvc = deps.Dependencies
+		if depsSvc == nil && deps.Config.RepoRoot != "" {
+			// Read-only: without the CLI's service nothing fills deps.db
+			// from here, and a lookup only ever reads it.
+			depsSvc = depsdb.NewService(depsdb.ServiceOptions{RepoRoot: deps.Config.RepoRoot})
+		}
 	}
 
 	allowed := toolFilter(deps.Config.MCPProfile, deps.AllowTools)
@@ -303,6 +320,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		runMeta:    make(map[int64]runMeta),
 		headRepo:   headRepo,
 		prechecker: prechecker,
+		depsSvc:    depsSvc,
 		usage:      newUsageBook(),
 		now:        time.Now,
 	}
@@ -316,6 +334,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerTaint(allowed)
 	s.registerSkeleton(allowed)
 	s.registerPrecheck(allowed)
+	s.registerDependency(allowed)
 	s.registerTaskScope(allowed)
 	s.registerCapabilities(allowed)
 	s.registerStructure(allowed)
@@ -434,6 +453,9 @@ func fullOnlyTools() []string {
 		"skeleton",
 		"precheck",
 		"scope",
+		// Signatures of the dependencies the repository pins (deps.db). A
+		// question an agent asks about third-party code, not this repository.
+		"dependency",
 	}
 }
 

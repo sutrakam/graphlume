@@ -31,7 +31,7 @@ mcp:
 | `compact` | 1: `graphlume` (front-door interface saving over 25 KB of prompt context; actions: context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots` |
-| `full` | 49: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 48 without an estate |
+| `full` | 50: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `dependency`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 49 without an estate |
 
 The counts are what `graphlume tool list --profile <name>` prints with an estate configured. `estate` is listed only when the server has an estate: `graphlume serve --estate <file>`, `estate:` in user config, or `estate:` in `.graphlume.yml` (see [`estate`](#estate)).
 
@@ -87,6 +87,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `skeleton` | full | `path` (required) | Signature-only view of one file, implementation bodies stripped; each answer reports its measured reduction. |
 | `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
 | `scope` | full | `max_files`, `task` (required) | Brief a task before coding: entry files, tests to run, files not to read and hotspots. |
+| `dependency` | full | `detail`, `package` (required), `symbol` | Signatures and first doc lines of a directly imported dependency, read from the version the repository pins; never downloads. |
 | `estate` | full | `action` (required), `depth`, `limit`, `min_confidence`, `offset`, `path`, `symbol` | Ask across the repositories of a multi-repository estate: HTTP route links, shared tables and Go module links between members, and callers and impact of `member:symbol` across them. |
 
 ## Parameters
@@ -935,6 +936,44 @@ to `index.max_file_bytes`, as a read would be.
 |---|---|---|---|
 | `file_path` | string | yes | File being modified, relative to the repository root; its extension chooses the checker |
 | `proposed_content` | string | yes | The complete proposed file content |
+
+### `dependency`
+
+Check a third-party API before calling it. The answer comes from
+`.graphlume/deps.db`, which holds the exported declarations (the declaration
+line, no body) and first doc lines of the packages the repository both imports
+and pins directly, read from the pinned version:
+
+- **Go:** a `go.mod` require without `// indirect`, read from the module cache.
+- **npm:** `dependencies` or `devDependencies` of the root `package.json`, at the
+  version it states exactly or its `package-lock.json`, `npm-shrinkwrap.json` or
+  `yarn.lock` resolves, read from `node_modules/<package>` (`.d.ts` files first).
+- **Python:** the root `pyproject.toml` or a root `requirements*.txt`, at an `==`
+  pin or the `poetry.lock` or `uv.lock` version, read from the active
+  virtualenv's `site-packages` (`.pyi` stubs first).
+
+Nothing is downloaded, and npm, pip and python are never run: a package not on
+disk at the pinned version is reported as not available locally. Every row is
+`high`: a signature read from the pinned source, not proof that a call binds to
+it. The declaration and its doc line are the dependency's own text and come back
+under SOURCE EVIDENCE.
+
+A package deps.db does not hold yet comes back `INCOMPLETE`. Under `graphlume
+serve` the lookup then queues a fill of that one package, which runs in the
+background after the answer is sent, under the deps lock, so the lookup itself
+never writes; ask again. A package stored at a version the repository no longer
+pins is not served. When the answer says files were skipped (secret-bearing,
+generated, oversized or unparseable), a name absent from it is not proof the
+package lacks it. `graphlume deps warm` fills every package at once.
+
+[`context`](#context) attaches the same signatures, after the pack's own items,
+for the dependency calls its cited definitions make.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `package` | string | yes | The dependency as code imports it: a Go import path, an npm specifier (`lodash/fp` is `lodash`'s) or a Python module (`requests.adapters` is `requests`'). |
+| `symbol` | string | no | A name, or `Type.method` for a method. Omitted, the package's declarations are listed. |
+| `detail` | string | no | `names` (kinds and names), `signatures` (default: the declaration and its first doc line) or `full` (also the file and line in the dependency). |
 
 ### `scope`
 

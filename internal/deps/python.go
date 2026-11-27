@@ -80,7 +80,7 @@ func SelectPython(repoRoot string, imports []string, opts PythonOptions) (Select
 		}
 		if decl == nil {
 			if len(providers[top]) > 0 {
-				sel.Excluded = append(sel.Excluded, Excluded{ImportPath: top, Reason: fmt.Sprintf(
+				sel.Excluded = append(sel.Excluded, Excluded{Ecosystem: EcosystemPyPI, ImportPath: top, Reason: fmt.Sprintf(
 					"installed by %s, which pyproject.toml and requirements*.txt do not declare directly",
 					dists[providers[top][0]].name)})
 				continue
@@ -106,7 +106,7 @@ func SelectPython(repoRoot string, imports []string, opts PythonOptions) (Select
 
 		v, src, why := pinnedVersion(res, decl.dep, decl.manifest)
 		if v == "" {
-			sel.Excluded = append(sel.Excluded, Excluded{ImportPath: top, Reason: fmt.Sprintf(
+			sel.Excluded = append(sel.Excluded, Excluded{Ecosystem: EcosystemPyPI, ImportPath: top, Reason: fmt.Sprintf(
 				"%s declares %s %q and no lockfile pins one version (%s)", decl.manifest, decl.dep.Name, decl.dep.Version, why)})
 			continue
 		}

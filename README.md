@@ -315,13 +315,13 @@ Fresh on your machine, shared across your team and CI.
 
 #### MCP tool profiles
 
-48 tools in four profiles, so you decide how much schema enters the agent's context:
+49 tools in four profiles, so you decide how much schema enters the agent's context:
 
 | Profile | Tools | Includes |
 |---|---:|---|
 | `minimal` | 8 | `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19 | minimal plus `impact`, `tests`, `plan`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `coverage`, `blindspots` |
-| `full` | 48 | standard plus `trace`, `callees`, `implementations`, `changes`, `patch`, `owners`, `hotspots`, `deadcode`, `communities`, `structure`, `tour`, `arch`, `policy`, `deps`, `licenses`, `vulns`, `sbom`, `events`, `graph`, the session tools `scope`, `prompt` and `handoff`, `skeleton`, `precheck`, `taint` and more |
+| `full` | 49 | standard plus `trace`, `callees`, `implementations`, `changes`, `patch`, `owners`, `hotspots`, `deadcode`, `communities`, `structure`, `tour`, `arch`, `policy`, `deps`, `dependency`, `licenses`, `vulns`, `sbom`, `events`, `graph`, the session tools `scope`, `prompt` and `handoff`, `skeleton`, `precheck`, `taint` and more |
 | `compact` | 1 | a single front-door tool of about 810 tokens |
 
 > [!NOTE]

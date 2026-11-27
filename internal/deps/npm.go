@@ -62,18 +62,18 @@ func SelectNPM(repoRoot string, imports []string) (Selection, error) {
 		d, ok := declared[pkg]
 		switch {
 		case !ok:
-			sel.Excluded = append(sel.Excluded, Excluded{ImportPath: pkg, Reason: "imported but not declared in package.json"})
+			sel.Excluded = append(sel.Excluded, Excluded{Ecosystem: EcosystemNPM, ImportPath: pkg, Reason: "imported but not declared in package.json"})
 			excluded[pkg] = true
 			continue
 		case d.Indirect:
-			sel.Excluded = append(sel.Excluded, Excluded{ImportPath: pkg,
+			sel.Excluded = append(sel.Excluded, Excluded{Ecosystem: EcosystemNPM, ImportPath: pkg,
 				Reason: "a peerDependency in package.json: whoever installs this package supplies it"})
 			excluded[pkg] = true
 			continue
 		}
 		v, src, why := pinnedVersion(res, d, "package.json")
 		if v == "" {
-			sel.Excluded = append(sel.Excluded, Excluded{ImportPath: pkg,
+			sel.Excluded = append(sel.Excluded, Excluded{Ecosystem: EcosystemNPM, ImportPath: pkg,
 				Reason: fmt.Sprintf("package.json declares %q and no lockfile pins one version (%s)", d.Version, why)})
 			excluded[pkg] = true
 			continue

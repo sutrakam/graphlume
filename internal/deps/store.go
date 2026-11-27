@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -26,7 +27,7 @@ var (
 	// ErrReadOnly is returned by a write through a store opened with
 	// OpenReadOnly: the query path never writes.
 	ErrReadOnly = errors.New("deps.db is open read-only; lookups never write")
-	// ErrBusy is returned by Fill while another fill holds the deps lock.
+	// ErrBusy is returned by Open while another writer holds the deps lock.
 	ErrBusy = errors.New("another process is filling deps.db")
 )
 
@@ -65,6 +66,7 @@ type Missing struct {
 
 // Excluded is an import that is not indexed because it is not a direct pin.
 type Excluded struct {
+	Ecosystem  string
 	ImportPath string
 	Reason     string
 }
@@ -119,21 +121,41 @@ type Store struct {
 	db       *store.DB
 	path     string
 	readOnly bool
+	// unlock releases the deps lock a writable store holds.
+	unlock func()
 }
 
 // Open opens or creates deps.db at path for filling, migrating an older
-// schema.
+// schema. It takes the deps lock first and holds it until Close, so one
+// writer at a time touches the file, its own schema write included; while
+// another holds it, Open fails with ErrBusy and changes nothing.
 func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := store.InitDepsDB(ctx, path)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return nil, err
+	}
+	l, err := acqfs.TryLock(LockPath(path))
+	if errors.Is(err, acqfs.ErrLocked) {
+		return nil, ErrBusy
+	}
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: db, path: path}, nil
+	db, err := store.InitDepsDB(ctx, path)
+	if err != nil {
+		_ = l.Unlock()
+		return nil, err
+	}
+	return &Store{db: db, path: path, unlock: func() { _ = l.Unlock() }}, nil
+}
+
+// LockPath is the deps lock beside the deps.db at path.
+func LockPath(path string) string {
+	return strings.TrimSuffix(path, ".db") + ".lock"
 }
 
 // OpenReadOnly opens an existing deps.db for lookups. It never creates the
-// file or its directory, never migrates, and every write through it fails
-// with ErrReadOnly.
+// file or its directory, never migrates, takes no lock, and every write
+// through it fails with ErrReadOnly.
 func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
 	db, err := store.OpenDepsDBReadOnly(ctx, path)
 	if err != nil {
@@ -142,20 +164,14 @@ func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
 	return &Store{db: db, path: path, readOnly: true}, nil
 }
 
-// Close closes the database.
-func (s *Store) Close() error { return s.db.Close() }
-
-// lock takes the deps lock, the one that keeps two fills from reading the
-// same packages at once. It sits beside deps.db.
-func (s *Store) lock() (unlock func(), err error) {
-	l, err := acqfs.TryLock(strings.TrimSuffix(s.path, ".db") + ".lock")
-	if errors.Is(err, acqfs.ErrLocked) {
-		return nil, ErrBusy
+// Close closes the database and releases the deps lock.
+func (s *Store) Close() error {
+	err := s.db.Close()
+	if s.unlock != nil {
+		s.unlock()
+		s.unlock = nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	return func() { _ = l.Unlock() }, nil
+	return err
 }
 
 // FillOptions bounds a fill.
@@ -194,8 +210,8 @@ type FillReport struct {
 // Fill stores the selection's candidates that are not already stored at
 // their pinned version, and drops what a moved pin made stale. Each package
 // is stored in its own transaction together with the evictions that make
-// room for it, so the cap holds after every commit. It fails with ErrBusy
-// while another fill runs.
+// room for it, so the cap holds after every commit. The store's deps lock
+// keeps any other writer out while it runs.
 //
 // On a cancelled ctx it stops between packages and returns what it did with
 // the context's error.
@@ -207,11 +223,6 @@ func (s *Store) Fill(ctx context.Context, sel Selection, opts FillOptions) (Fill
 	if opts.MaxBytes <= 0 {
 		return rep, fmt.Errorf("deps fill needs a positive cap, got %d bytes", opts.MaxBytes)
 	}
-	unlock, err := s.lock()
-	if err != nil {
-		return rep, err
-	}
-	defer unlock()
 	reg := opts.Registry
 	if reg == nil {
 		reg = parse.NewRegistry()

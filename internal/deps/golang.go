@@ -111,9 +111,9 @@ func SelectGo(ctx context.Context, repoRoot string, imports []string, opts GoOpt
 		pin, ok := longestPin(pins, imp)
 		switch {
 		case !ok:
-			sel.Excluded = append(sel.Excluded, Excluded{ImportPath: imp, Reason: "imported but not pinned in go.mod"})
+			sel.Excluded = append(sel.Excluded, Excluded{Ecosystem: EcosystemGo, ImportPath: imp, Reason: "imported but not pinned in go.mod"})
 		case pin.Indirect:
-			sel.Excluded = append(sel.Excluded, Excluded{ImportPath: imp,
+			sel.Excluded = append(sel.Excluded, Excluded{Ecosystem: EcosystemGo, ImportPath: imp,
 				Reason: "its module " + pin.Name + " is pinned only as // indirect in go.mod"})
 		default:
 			byModule[pin.Name] = append(byModule[pin.Name], imp)
