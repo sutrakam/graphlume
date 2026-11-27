@@ -1,0 +1,293 @@
+package deps
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/satyendrakumarsingh/graphlume/internal/slice"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+)
+
+// readPackage reads one candidate's exported declarations. skipped counts
+// the source files it left unread.
+func readPackage(ctx context.Context, reg parse.Registry, c Candidate) (syms []Symbol, skipped int, err error) {
+	switch c.Ecosystem {
+	case EcosystemGo:
+		return readGoPackage(ctx, reg, c)
+	}
+	return nil, 0, fmt.Errorf("no reader for the %q ecosystem", c.Ecosystem)
+}
+
+// readGoPackage reads the non-test .go files of one package directory (a Go
+// package is one directory; its subdirectories are other packages) and keeps
+// the exported declarations: an exported name, and for a method or member an
+// exported type too.
+func readGoPackage(ctx context.Context, reg parse.Registry, c Candidate) ([]Symbol, int, error) {
+	entries, err := os.ReadDir(c.Dir)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read %s: %w", c.ImportPath, err)
+	}
+	sub := strings.Trim(strings.TrimPrefix(c.ImportPath, c.Module), "/")
+	var out []Symbol
+	skipped := 0
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
+		rel := path.Join(sub, name)
+		syms, ok := readSourceFile(ctx, reg, c.Dir, name, rel)
+		if !ok {
+			skipped++
+			continue
+		}
+		for _, s := range syms {
+			if goExported(s.Name) && (s.Container == "" || goExported(s.Container)) {
+				out = append(out, s)
+			}
+		}
+	}
+	return dedupe(out), skipped, nil
+}
+
+// readSourceFile reads and parses one file of a dependency. It refuses what
+// the repository index would not hand an agent: a secret-bearing file, a
+// generated one, a link or other non-regular file, one over the parser's size
+// limit, and one the parser cannot read. ok is false for a refused file.
+func readSourceFile(ctx context.Context, reg parse.Registry, dir, name, rel string) ([]Symbol, bool) {
+	if security.IsSecretBearingPath(rel) {
+		return nil, false
+	}
+	p := reg.ForFile(name)
+	if p == nil {
+		return nil, false
+	}
+	src, _, err := security.ReadFileContained(dir, name, security.WithMaxBytes(parse.DefaultMaxSourceBytes))
+	if err != nil {
+		return nil, false
+	}
+	if slice.ClassifyFile(rel, int64(len(src)), src).Kind == "generated" {
+		return nil, false
+	}
+	res, err := p.Parse(ctx, rel, src)
+	if err != nil || res == nil || res.Status == parse.StatusFailed || res.Status == parse.StatusSkipped {
+		return nil, false
+	}
+	lines := strings.Split(string(src), "\n")
+	out := make([]Symbol, 0, len(res.Symbols))
+	for _, s := range res.Symbols {
+		sig := declaration(lines, s.Range.Start.Line, s.Kind)
+		if sig == "" {
+			continue
+		}
+		out = append(out, Symbol{
+			Name:       s.Name,
+			Container:  containerOf(s, rel),
+			Kind:       string(s.Kind),
+			Signature:  sig,
+			Doc:        docAbove(lines, s.Range.Start.Line),
+			File:       rel,
+			Line:       s.Range.Start.Line,
+			Confidence: model.ConfidenceHigh,
+		})
+	}
+	return out, true
+}
+
+// containerOf reads the enclosing type from a symbol's FQN, which the parser
+// writes as "<file>:<Container>.<Name>" for a member and leaves empty for a
+// top-level declaration.
+func containerOf(s model.Symbol, file string) string {
+	q := strings.TrimPrefix(s.FQN, file+":")
+	if q == s.FQN || !strings.HasSuffix(q, "."+s.Name) {
+		return ""
+	}
+	return strings.TrimSuffix(q, "."+s.Name)
+}
+
+func goExported(name string) bool {
+	r, _ := utf8.DecodeRuneInString(name)
+	return unicode.IsUpper(r)
+}
+
+// dedupe drops declarations repeated across a package's files (the same
+// function in a _linux.go and a _darwin.go file keeps one row) and orders
+// what is left by container, name, file and line.
+func dedupe(in []Symbol) []Symbol {
+	sort.SliceStable(in, func(i, j int) bool {
+		a, b := in[i], in[j]
+		if a.Container != b.Container {
+			return a.Container < b.Container
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		if a.File != b.File {
+			return a.File < b.File
+		}
+		return a.Line < b.Line
+	})
+	type key struct{ container, name, kind, sig string }
+	seen := map[key]bool{}
+	out := in[:0]
+	for _, s := range in {
+		k := key{s.Container, s.Name, s.Kind, s.Signature}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+// Bounds of what one declaration stores.
+const (
+	maxDeclLines = 8
+	maxDeclChars = 200
+)
+
+// declaration is a symbol's declaration as source writes it, from its first
+// line: the lines a parameter list spans are joined, and it stops before a
+// body, a trailing comment, or a variable's initialiser, so no code beyond
+// the signature is kept. Secrets in it are redacted.
+func declaration(lines []string, start int, kind model.EntityKind) string {
+	if start < 1 || start > len(lines) {
+		return ""
+	}
+	var parts []string
+	depth := 0
+	for i := start - 1; i < len(lines) && i < start-1+maxDeclLines; i++ {
+		text, d, done := scanDeclLine(strings.TrimSpace(lines[i]), depth, kind == model.KindVariable)
+		depth = d
+		if text != "" {
+			parts = append(parts, text)
+		}
+		if done || depth <= 0 {
+			break
+		}
+	}
+	sig := strings.Join(parts, " ")
+	sig = strings.NewReplacer("( ", "(", " )", ")", ", )", ")", "[ ", "[", " ]", "]").Replace(sig)
+	sig = strings.TrimSpace(sig)
+	if utf8.RuneCountInString(sig) > maxDeclChars {
+		sig = string([]rune(sig)[:maxDeclChars-1]) + "…"
+	}
+	clean, _ := security.Redact(sig)
+	return clean
+}
+
+// scanDeclLine returns the part of one line that belongs to a declaration,
+// the bracket depth after it, and whether the declaration ended on it: at a
+// body's "{" or, for a variable, an "=" outside brackets. A comment ends the
+// line's contribution. Quotes are tracked so a brace or a "//" inside a
+// string literal does not cut it.
+func scanDeclLine(line string, depth int, variable bool) (string, int, bool) {
+	var quote rune
+	for i, r := range line {
+		if quote != 0 {
+			if r == quote && (quote == '`' || i == 0 || line[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		switch r {
+		case '"', '\'', '`':
+			quote = r
+		case '(', '[':
+			depth++
+		case ')', ']':
+			depth--
+		case '{':
+			if depth == 0 {
+				return strings.TrimSpace(line[:i]), depth, true
+			}
+		case '/':
+			if strings.HasPrefix(line[i:], "//") || strings.HasPrefix(line[i:], "/*") {
+				return strings.TrimSpace(line[:i]), depth, false
+			}
+		case '=':
+			if variable && depth == 0 && isAssign(line, i) {
+				return strings.TrimSpace(line[:i]), depth, true
+			}
+		}
+	}
+	return line, depth, false
+}
+
+// isAssign reports whether the "=" at i is an assignment, not part of
+// "==", "!=", "<=", ">=" or ":=" (":=" never starts a declaration line).
+func isAssign(line string, i int) bool {
+	if i+1 < len(line) && line[i+1] == '=' {
+		return false
+	}
+	if i > 0 && strings.ContainsRune("=!<>:", rune(line[i-1])) {
+		return false
+	}
+	return true
+}
+
+// goDirective matches a Go comment directive (//go:generate, //nolint:x,
+// //export f, //line f:1), which is a comment line and not documentation.
+var goDirective = regexp.MustCompile(`^//(go:|line |export |extern |[a-z0-9]+:[a-z0-9])`)
+
+// docAbove is the first line of the comment written directly above line
+// start (1-based): a run of "//" lines, or a "/* */" block ending on the
+// line above. Directives are skipped. Secrets in it are redacted.
+func docAbove(lines []string, start int) string {
+	i := start - 2
+	if i < 0 || i >= len(lines) {
+		return ""
+	}
+	var block []string
+	trimmed := strings.TrimSpace(lines[i])
+	switch {
+	case strings.HasPrefix(trimmed, "//"):
+		for ; i >= 0; i-- {
+			t := strings.TrimSpace(lines[i])
+			if !strings.HasPrefix(t, "//") {
+				break
+			}
+			if goDirective.MatchString(t) {
+				continue
+			}
+			block = append([]string{strings.TrimPrefix(t, "//")}, block...)
+		}
+	case strings.HasSuffix(trimmed, "*/"):
+		for ; i >= 0 && i > start-2-maxDocBlockLines; i-- {
+			t := strings.TrimSpace(lines[i])
+			block = append([]string{t}, block...)
+			if strings.HasPrefix(t, "/*") {
+				break
+			}
+		}
+	}
+	for _, l := range block {
+		l = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(l, "/**"), "/*"), "*/"))
+		l = strings.TrimSpace(strings.TrimPrefix(l, "*"))
+		if l == "" {
+			continue
+		}
+		if utf8.RuneCountInString(l) > maxDeclChars {
+			l = string([]rune(l)[:maxDeclChars-1]) + "…"
+		}
+		clean, _ := security.Redact(l)
+		return clean
+	}
+	return ""
+}
+
+// maxDocBlockLines bounds how far up a block comment is followed.
+const maxDocBlockLines = 64

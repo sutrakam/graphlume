@@ -220,3 +220,26 @@ func TestNoMCPPathCanEnableSemantic(t *testing.T) {
 		}
 	}
 }
+
+// TestDepsIndexCannotDownload enforces the deps.db invariant (roadmap §5b):
+// a dependency's source is read from where its ecosystem already put it and
+// is never fetched. The package that fills deps.db must therefore not reach
+// an HTTP or TLS client, nor the packages that download indexers and models,
+// and no download decision exists in it for the policy lock to have to gate.
+// (It may reach "net" itself: the SQLite driver and the path checks import
+// it for address types, which open no connection.)
+func TestDepsIndexCannotDownload(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "github.com/satyendrakumarsingh/graphlume/internal/deps").Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		switch {
+		case dep == "net/http" || strings.HasPrefix(dep, "net/http/") || dep == "crypto/tls":
+			t.Errorf("deps invariant: internal/deps depends on %q; deps.db is filled from local sources only", dep)
+		case dep == "github.com/satyendrakumarsingh/graphlume/internal/download",
+			dep == "github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch":
+			t.Errorf("deps invariant: internal/deps depends on %q, which downloads", dep)
+		}
+	}
+}

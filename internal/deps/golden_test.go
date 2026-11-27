@@ -1,0 +1,106 @@
+package deps
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+var update = flag.Bool("update", false, "rewrite the deps golden files")
+
+// readFixture loads a fixture tree as a name-to-content map.
+func readFixture(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		files[filepath.ToSlash(rel)] = string(b)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// dumpStore renders every stored package and symbol, one line each, in the
+// store's own order.
+func dumpStore(t *testing.T, s *Store) string {
+	t.Helper()
+	ctx := context.Background()
+	st, err := s.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, p := range st.List {
+		fmt.Fprintf(&b, "package %s %s %s (module %s, %d files skipped)\n", p.Ecosystem, p.ImportPath, p.Version, p.Module, p.FilesSkipped)
+		r := lookup(t, s, Query{Ecosystem: p.Ecosystem, ImportPath: p.ImportPath, Limit: 1000})
+		for _, sym := range r.Symbols {
+			name := sym.Name
+			if sym.Container != "" {
+				name = sym.Container + "." + name
+			}
+			fmt.Fprintf(&b, "  %s %s [%s] %s:%d\n    sig: %s\n    doc: %s\n",
+				sym.Kind, name, sym.Confidence, sym.File, sym.Line, sym.Signature, sym.Doc)
+		}
+	}
+	return b.String()
+}
+
+func checkGolden(t *testing.T, path, got string) {
+	t.Helper()
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run with -update to create it)", err)
+	}
+	if got != string(want) {
+		t.Fatalf("deps.db differs from %s (run with -update after checking the change):\n--- got\n%s\n--- want\n%s", path, got, want)
+	}
+}
+
+// TestDepsGoGolden selects, reads and stores a fixture Go module from a
+// module cache, end to end through the go command, and compares everything
+// deps.db then holds with the golden file: which packages, which exported
+// declarations, their signatures, kinds, first doc lines and places.
+func TestDepsGoGolden(t *testing.T) {
+	ctx := context.Background()
+	cache := t.TempDir()
+	writeModule(t, cache, "example.com/payments", "v1.4.0", readFixture(t, filepath.Join("testdata", "golden", "go", "payments")))
+	root := fixtureRepo(t, "module example.com/shop\n\ngo 1.21\n\nrequire example.com/payments v1.4.0\n")
+
+	sel, err := SelectGo(ctx, root, []string{"example.com/payments", "example.com/payments/refund", "context"},
+		GoOptions{Env: goEnv(cache)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sel.Candidates) != 2 || len(sel.Missing)+len(sel.Excluded) != 0 {
+		t.Fatalf("selection = %+v, want the two imported packages", sel)
+	}
+	s, _ := newStore(t)
+	if _, err := s.Fill(ctx, sel, FillOptions{MaxBytes: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	checkGolden(t, filepath.Join("testdata", "golden", "go.golden"), dumpStore(t, s))
+}
