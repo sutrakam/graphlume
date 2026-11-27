@@ -406,6 +406,10 @@ func TestEveryToolAnswerStaysBoundedAtScale(t *testing.T) {
 		"skeleton":    {"path": "pkg0/file0.go"},
 		"precheck":    {"file_path": "pkg0/file0.go", "proposed_content": "package pkg0\n\nfunc F() {}\n"},
 		"taint":       {},
+		// A goroutine dump of 2,000 frames, half in an indexed file and half
+		// in files the index does not hold: every frame is listed in the
+		// structured result, and the text must still fit.
+		"stacktrace": {"trace": goroutineDump(2_000)},
 		// The widest grouping: every folder level, counted with its
 		// subfolders, and who changed it.
 		"structure": {"depth": 3},
@@ -533,4 +537,19 @@ func firstLines(s string, n int) string {
 		lines = lines[:n]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// goroutineDump is a Go goroutine dump of n frames, alternating between the
+// fixture's pkg0/file0.go and a file no index holds, under a container prefix.
+func goroutineDump(n int) string {
+	var b strings.Builder
+	b.WriteString("goroutine 1 [running]:\n")
+	for i := 0; i < n; i++ {
+		file := "pkg0/file0.go"
+		if i%2 == 1 {
+			file = "vendor/lib/lib.go"
+		}
+		fmt.Fprintf(&b, "example.com/scale/pkg0.F%d()\n\t/app/%s:%d +0x1\n", i, file, i+1)
+	}
+	return b.String()
 }

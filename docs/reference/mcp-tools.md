@@ -31,7 +31,7 @@ mcp:
 | `compact` | 1: `graphlume` (front-door interface saving over 25 KB of prompt context; actions: context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots` |
-| `full` | 49: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 48 without an estate |
+| `full` | 50: the 19 above and `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 49 without an estate |
 
 The counts are what `graphlume tool list --profile <name>` prints with an estate configured. `estate` is listed only when the server has an estate: `graphlume serve --estate <file>`, `estate:` in user config, or `estate:` in `.graphlume.yml` (see [`estate`](#estate)).
 
@@ -87,6 +87,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `skeleton` | full | `path` (required) | Signature-only view of one file, implementation bodies stripped; each answer reports its measured reduction. |
 | `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
 | `scope` | full | `max_files`, `task` (required) | Brief a task before coding: entry files, tests to run, files not to read and hotspots. |
+| `stacktrace` | full | `trace` (required) | Resolve a pasted stack trace: each frame owned (definition, declaration, tests), ambiguous (candidates), external or unmatched; the innermost owned frame of the root cause is the primary suspect. |
 | `estate` | full | `action` (required), `depth`, `limit`, `min_confidence`, `offset`, `path`, `symbol` | Ask across the repositories of a multi-repository estate: HTTP route links, shared tables and Go module links between members, and callers and impact of `member:symbol` across them. |
 
 ## Parameters
@@ -961,6 +962,44 @@ the answer lists:
 | `max_files` | integer | no | Most entry files to list, 1 to 50. Default 10 |
 | `task` | string | yes | The change you are about to make, in plain English |
 
+
+### `stacktrace`
+
+Resolve a stack trace an agent was given: a Go panic or goroutine dump, a Java
+or Kotlin exception (`Caused by:`, `Suppressed:`, `... N more`), a Python
+traceback or a V8 (Node.js, Chrome) stack. The CLI form is
+`graphlume trace-lookup < file`.
+
+Each frame is `owned` (tied to one indexed file, with the definition its line
+falls in, that definition's declaration and up to five runnable tests that
+reach it), `ambiguous` (several indexed files match equally well: unresolved,
+with `candidates`, and no definition chosen), `external` (the standard library
+or a dependency by the runtime's own layout: GOROOT, the Go module cache,
+`site-packages`, `node_modules`, `node:`, the JDK) or `unmatched` (no indexed
+file; not proof it is third-party). Frames outside the repository are listed,
+never dropped.
+
+Container and CI prefixes are stripped by the longest run of trailing path
+components a frame shares with an indexed file, not by a prefix list, so
+`/go/src/github.com/acme/shop/internal/pay/charge.go` reaches
+`internal/pay/charge.go` before `pay/charge.go`. Java and Kotlin frames, which
+name only `OrderService.java`, resolve through package and class to
+`com/shop/orders/OrderService.java`. The innermost owned frame of the
+root-cause section is the primary suspect and comes first, as a `suspect`
+item; the other frames follow as `owned_frame`, `ambiguous_frame`,
+`external_frame` and `unmatched_frame` items.
+
+Confidence is `high` at most, never `exact`: `high` for a whole-path or
+package match whose line is in a definition of the frame's own name; `medium`
+for a partial path, a closure, lambda or generator, or no line; `low` for a
+match on the file name alone. The declaration is the definition's stored
+signature or its declaration line from the indexed text, with the body cut.
+The structured result carries every frame under `stack_trace`. A trace over
+256 KB is refused.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `trace` | string | yes | The stack trace as the runtime printed it, at most 256 KB |
 ### `estate`
 
 Ask across the repositories of a multi-repository estate, the members named in its estate file. It answers what [`graphlume system`](../CLI.md#system) answers on the command line, for an agent.

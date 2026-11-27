@@ -1197,7 +1197,12 @@ Vectors are written under the same index lock as every other write, on every
 write path: a full index, an incremental update, `resolve` and `watch`. The cap,
 `semantic.max_symbols` in your user config (default 300000), keeps exported and
 top-level symbols first when a repository has more; `status` names the number
-left out. See [security](../security.md#the-semantic-search-model) for the trust
+left out. It must be a positive number: 0 or a negative value turns semantic
+search off with one diagnostic (`enable` refuses it) while every other command
+carries on lexically. `semantic.experimental_context: true` also lets
+`context` packs and prompt grounding seed from semantic hits (`context
+--experimental-semantic` does so for one command); it is off by default because
+that use did not pass the recall gate. See [security](../security.md#the-semantic-search-model) for the trust
 model.
 
 ### `scip import`
@@ -1372,6 +1377,7 @@ way to see *why* an agent received what it received.
 |---|---|
 | `--max-files N` | override the file budget |
 | `--max-lines N` | override the excerpt line budget |
+| `--experimental-semantic` | also seed the pack from semantic search, where it is enabled (experimental: it did not pass the recall gate for context packs) |
 | `--max-symbols N` | override the symbol budget |
 | `--show-excluded` | list everything considered and left out, with the reason |
 
@@ -1410,6 +1416,51 @@ index. An empty test list is unresolved, not absent.
 
 `--json` prints the structured answer, with the stable block under
 `stable_context`.
+
+### `trace-lookup [file]`
+
+**Answers:** where in this repository did this crash happen, and what do I run
+to test it? It reads a stack trace from a file, or from standard input when no
+file (or `-`) is given, and ties each frame to the index. It is the MCP
+`stacktrace` tool printed for a person.
+
+```
+graphlume trace-lookup < crash.txt
+graphlume trace-lookup panic.log
+pbpaste | graphlume trace-lookup --json
+```
+
+It reads Go panics and goroutine dumps, Java and Kotlin exceptions (`Caused
+by:`, `Suppressed:`, `... N more`), Python tracebacks (chained, exception
+groups) and V8 stacks (Node.js, Chrome, `[cause]:`). Each frame is one of:
+
+- **owned:** tied to one indexed file, with the definition its line falls in,
+  that definition's declaration and up to five tests that reach it;
+- **ambiguous:** several indexed files match equally well. It is left
+  unresolved with its candidates, and no definition is chosen;
+- **external:** the runtime's own layout puts it in the standard library or a
+  dependency (GOROOT, the Go module cache, `site-packages`, `node_modules`,
+  `node:`, the JDK), and no indexed path matches it whole;
+- **unmatched:** no indexed file matches. That is not proof it is
+  third-party: generated, oversized and excluded files are not indexed.
+
+Container and CI prefixes (`/app/`, `/go/src/<module>/`,
+`/home/runner/work/<repo>/<repo>/`, `C:\a\`) are not read from a list: a
+Go, Python or JavaScript frame matches the indexed file sharing the longest
+run of trailing path components with it. A Java or Kotlin frame names only
+its file (`OrderService.java`), so it resolves through its package and class
+instead (`com/shop/orders/OrderService.java`). The innermost owned frame of
+the root cause (the last `Caused by:` in Java, the first traceback in a Python
+chain, the panicking goroutine in Go) is the primary suspect.
+
+Confidence is `high` at most and never `exact`: a whole-path or package match
+whose line falls in a definition of the frame's own name is `high`; a partial
+path, a closure or lambda, or a frame with no line is `medium`; a match on the
+file name alone is `low`. Lines are matched against the indexed text, so a
+trace from another revision can point at lines that have moved.
+
+The trace is read up to 256 KB; a longer one is refused, exit 1. `--json`
+carries every frame under `stack_trace`.
 
 ### `prompt [task]`
 

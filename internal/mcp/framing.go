@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/tracelookup"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
 )
@@ -197,6 +198,11 @@ type Response struct {
 	// the complete lists the text summary renders within its budget, so
 	// --json loses nothing the budget cut.
 	Handoff *HandoffCapsule `json:"handoff,omitempty"`
+
+	// StackTrace is stacktrace's resolved trace, present only on that tool's
+	// response: every frame, owned or not, which the items list within the
+	// response budget.
+	StackTrace *tracelookup.Report `json:"stack_trace,omitempty"`
 }
 
 // Page is the position of a list answer within the full result.

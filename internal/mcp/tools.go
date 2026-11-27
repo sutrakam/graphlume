@@ -597,6 +597,16 @@ func toolDescriptions() map[string]string {
 			"Go config package, 27% for a JavaScript bundle, 4% for a shell script); formats it cannot " +
 			"prune (Markdown, YAML) come back unchanged.",
 
+		"stacktrace": "Resolve a pasted stack trace (Go panic or goroutine dump, Java or Kotlin exception, " +
+			"Python traceback, V8 stack) against the index. Each frame is owned (tied to one indexed file, " +
+			"with the definition its line falls in, that definition's declaration and the tests that reach " +
+			"it), ambiguous (several indexed files match equally well; unresolved, candidates listed), " +
+			"external (standard library or a dependency) or unmatched (no indexed file; not proof it is " +
+			"third-party). Container and CI prefixes are stripped by the longest path suffix shared with an " +
+			"indexed file; Java and Kotlin frames resolve through package and class. The innermost owned " +
+			"frame of the root cause is the primary suspect. Confidence is high at most, never exact. The " +
+			"full resolution is in the structured result under stack_trace.",
+
 		"precheck": "Check proposed file content in memory before writing it, without touching the disk. " +
 			"For Go it is a syntax check only (go/parser, verifier go_syntax): undefined names, types and " +
 			"imports are NOT checked, so a pass means the file parses, not that it compiles. Every other " +

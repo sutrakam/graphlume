@@ -937,8 +937,9 @@ func TestEveryAgentToolHasACommand(t *testing.T) {
 		// precheck has no command of its own: `graphlume verify` checks a
 		// change against its contract, which is a different question. It is
 		// reached as `graphlume tool call precheck`.
-		"precheck": "tool",
-		"scope":    "scope",
+		"precheck":   "tool",
+		"scope":      "scope",
+		"stacktrace": "trace-lookup",
 	}
 	root := NewRoot()
 	commands := map[string]bool{}

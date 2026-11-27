@@ -186,6 +186,7 @@ QUICK START:
 		newPackCmd(g),
 		newPromptCmd(g),
 		newHandoffCmd(g),
+		newTraceLookupCmd(g),
 		newSnapshotCmd(g),
 		newScopeCmd(g),
 		newPruneCmd(g),

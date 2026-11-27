@@ -61,6 +61,7 @@ func commandGroupOf() map[string]string {
 		"outline": groupAsk, "api": groupAsk, "db": groupAsk,
 		"config": groupAsk, "deps": groupAsk, "events": groupAsk, "infra": groupAsk,
 		"communities": groupAsk, "query": groupAsk, "prompt": groupAsk, "scope": groupAsk,
+		"trace-lookup": groupAsk,
 
 		// Before and after a change.
 		"impact": groupChange, "pr-impact": groupChange, "plan-change": groupChange, "rename": groupChange,

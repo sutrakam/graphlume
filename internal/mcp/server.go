@@ -317,6 +317,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerSkeleton(allowed)
 	s.registerPrecheck(allowed)
 	s.registerTaskScope(allowed)
+	s.registerStackTrace(allowed)
 	s.registerCapabilities(allowed)
 	s.registerStructure(allowed)
 	s.registerFolders(allowed)
@@ -434,6 +435,9 @@ func fullOnlyTools() []string {
 		"skeleton",
 		"precheck",
 		"scope",
+		// A pasted stack trace is a debugging session's question, not every
+		// session's: full only, like the other single-purpose tools.
+		"stacktrace",
 	}
 }
 
