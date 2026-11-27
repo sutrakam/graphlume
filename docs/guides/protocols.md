@@ -72,9 +72,11 @@ The server also sends:
 - **Instructions**, once per session: where to start, what the confidence tiers
   license, and that an empty result is not proof. Under 900 bytes, and they name
   only tools the active profile exposes.
-- **Three prompts** a user can start by name: `plan_refactor`, `changes`
-  and `get_oriented`. Each is the sequence of tool calls an experienced user
-  would ask for.
+- **Four prompts** a user can start by name: `plan_refactor`, `review_change`,
+  `get_oriented` and `partition_work`. Each is the sequence of tool calls an
+  experienced user would ask for. `partition_work` splits a task's symbols into
+  groups for sub-agents with `graphlume partition`, and keeps a group marked
+  `independence_unproven` with the work its reason names.
 
 ## REST
 

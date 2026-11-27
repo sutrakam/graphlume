@@ -1286,6 +1286,7 @@ Every tool is `<verb>_<noun>`, with one name and no aliases; see
 
 ## Prompts and instructions
 
-The server sends under 900 bytes of session instructions and offers three
-prompts: `plan_refactor` (argument `symbol`), `changes` (argument
-`symbols`) and `get_oriented`. See [protocols](../guides/protocols.md#mcp).
+The server sends under 900 bytes of session instructions and offers four
+prompts: `plan_refactor` (argument `symbol`), `review_change` (argument
+`symbols`), `get_oriented` and `partition_work` (arguments `symbols` and, optionally,
+`task`). See [protocols](../guides/protocols.md#mcp).

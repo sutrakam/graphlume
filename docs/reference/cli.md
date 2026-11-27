@@ -2054,6 +2054,9 @@ share is refused with the qualified names to pass instead.
 | `--base <rev>` | measure the change set from this revision (default: the working tree against `HEAD`) |
 | `--changed <paths>` | comma-separated changed files instead of reading git; an empty value is an empty change set |
 
+MCP equivalent: the `partition_work` prompt, which runs this command and hands
+each proven-apart partition to its own sub-agent.
+
 ### `rename <old> <new>`
 
 **Answers:** can this symbol be renamed at its definition and at every
