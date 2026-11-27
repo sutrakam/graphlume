@@ -13,7 +13,7 @@ import (
 )
 
 // run executes the CLI in-process against an isolated project root.
-func run(t *testing.T, projectRoot string, args ...string) (stdout string, err error) {
+func run(t testing.TB, projectRoot string, args ...string) (stdout string, err error) {
 	t.Helper()
 	root := NewRoot()
 	var out bytes.Buffer
@@ -27,7 +27,7 @@ func run(t *testing.T, projectRoot string, args ...string) (stdout string, err e
 
 // isolate gives each test its own project root and user-config home so tests
 // never read the developer's real ~/.config/graphlume.
-func isolate(t *testing.T) string {
+func isolate(t testing.TB) string {
 	t.Helper()
 	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
 	return t.TempDir()

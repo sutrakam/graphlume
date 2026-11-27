@@ -10,7 +10,7 @@ import (
 )
 
 // gitRepo makes root a git repository holding files in one commit.
-func gitRepo(t *testing.T, root string, files map[string]string) {
+func gitRepo(t testing.TB, root string, files map[string]string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git on PATH")
