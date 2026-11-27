@@ -80,6 +80,7 @@ graph TD
 | `internal/mcp` | Model Context Protocol server exposing JSON-RPC tools and prompts to autonomous coding agents. | `internal/capability`, `internal/graph`, `internal/registry`, `pkg/model` | Must not expose internal database drivers directly over the wire. |
 | `internal/restapi` | The agent tools as plain HTTP and JSON, and the OpenAPI document generated from them. | `internal/mcp` | Must contain **no** tool handlers; every call is forwarded through `mcp.Invoker`. |
 | `internal/portal` | The local portal: embedded HTML, JS and CSS assets and its loopback, same-origin and CSP guard. Served by `graphlume ui`. | None (standard library only). | Must not read the index and has no data routes; every figure on a page is a call to the tool endpoint under `/api/v1`. |
+| `internal/portal/static` | Draws one portal view as a self-contained HTML or SVG file for `graphlume ui export`: layout, inline CSS and script, and a Content-Security-Policy that allows only those two blocks by hash. | None (standard library only). | Must not read the index or reach the network (`tests/architecture`); it draws what `internal/cli` hands it, and the same input draws the same bytes. |
 | `internal/cli` | Cobra command definitions, flag parsing, human terminal formatting, and structured JSON output. | All `internal/...` packages. | Should contain **zero** business logic; strictly delegates to `internal/capability` or `internal/pipeline`. |
 
 ---

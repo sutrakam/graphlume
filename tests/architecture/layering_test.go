@@ -294,3 +294,25 @@ func TestReviewBriefOrdersWhatItIsGiven(t *testing.T) {
 		}
 	}
 }
+
+// TestPortalExportRendererOnlyDraws enforces the export's two promises at the
+// package that writes the file: it draws what it is handed, so it cannot read
+// the index, and nothing in it can reach the network, so no request can be
+// built into the file by the code that writes it.
+func TestPortalExportRendererOnlyDraws(t *testing.T) {
+	const self = "github.com/satyendrakumarsingh/graphlume/internal/portal/static"
+	out, err := exec.Command("go", "list", "-deps", self).Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		switch {
+		case dep == self:
+		case dep == "net" || strings.HasPrefix(dep, "net/"):
+			t.Errorf("portal export: internal/portal/static depends on %q — the renderer must not touch the network", dep)
+		case dep == "database/sql" || strings.Contains(dep, "sqlite"),
+			strings.HasPrefix(dep, "github.com/satyendrakumarsingh/graphlume/internal/"):
+			t.Errorf("portal export: internal/portal/static depends on %q — it draws what it is handed and reads no index", dep)
+		}
+	}
+}

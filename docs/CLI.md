@@ -3852,6 +3852,55 @@ $ graphlume ui --print-url
 http://127.0.0.1:7777/
 ```
 
+### `ui export`
+
+**Answers:** one portal view as a single file you can attach to a ticket or
+keep with a review, which opens offline in any browser with nothing installed.
+
+| Flag | Effect |
+|---|---|
+| `--view VIEW` | `map` (default), `pipeline`, `radial`, `cluster`, `sequence` or `tables` |
+| `--at PATH\|SYMBOL` | the directory, file or symbol the view is drawn at (default: the whole index) |
+| `--out FILE` | the file to write (required); `-` writes to stdout |
+| `--svg` | write a standalone SVG instead of an HTML page |
+| `--depth N` | hops to follow, 1 to 6 (default 3); `radial` draws at most 2 rings |
+| `--min-confidence TIER` | weakest relationship drawn (default `medium`) |
+
+| View | What it draws | `--at` |
+|---|---|---|
+| `map` | the entries of a directory and the relationships between them, summed by file | a directory |
+| `pipeline` | routes, their handlers, what those call, and the tables reached | a directory or a symbol |
+| `radial` | what a symbol calls and what calls it, in rings by distance | a symbol, or a directory to start at its first route handler |
+| `cluster` | the directories under a path as groups, each listing its largest files | a directory |
+| `sequence` | the calls a symbol makes, in source order, as a sequence diagram | a symbol, or a directory to start at its first route handler |
+| `tables` | the tables used under a path, the code that reads and writes them, and their column facts | a directory |
+
+The file is self-contained. Its CSS, SVG and script are inline, it links to
+nothing, and its Content-Security-Policy allows only its own style sheet and
+script (by SHA-256) and refuses every request, so opening it fetches nothing.
+Text from the index that contains `://` is written with the colon as a
+character reference, so it reads the same in a browser and no address appears
+in the file's bytes. The header names the index revision and run, and the
+confidence legend.
+
+It draws only what the index holds, read-only. Anything defined in, or found
+through, a secret-bearing path (`.env` files, keys, credentials, `secrets/`
+directories) is left out with the edges that touch it, and the header says how
+many items were left out without naming them; `--at` cannot name such a path.
+The same index and flags write the same bytes. The file carries the structure
+of your code, so it is only ever written by this command, readable by you
+alone (mode `0600`).
+
+Each view is capped so it stays legible (for example 24 nodes per pipeline
+column and 40 map entries); the note under the heading says what was cut.
+
+```
+$ graphlume ui export --view pipeline --out pipeline.html
+Wrote the pipeline view to pipeline.html (html, 12953 bytes): 9 nodes, 9 edges.
+Left out 1 item from secret-bearing paths.
+The file is self-contained: it opens offline and requests nothing.
+```
+
 ### `install`
 
 **Answers:** register GraphLume's MCP server with every coding agent detected on
