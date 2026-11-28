@@ -1898,10 +1898,8 @@ function invariantsView() {
 
   const sql = "SELECT id, target_kind, target_key, title, body, severity, status, proposed_by, COALESCE(approved_by,'') AS approved_by FROM invariants ORDER BY CASE status WHEN 'pending' THEN 1 WHEN 'stale' THEN 2 WHEN 'approved' THEN 3 ELSE 4 END, CASE severity WHEN 'block' THEN 3 WHEN 'warn' THEN 2 ELSE 1 END DESC, created_at ASC LIMIT 200";
 
-  call('graph', { query: sql }).then((ans) => {
-    const rows = (ans.items || []).map((it) => {
-      try { return JSON.parse(it.snippet || it.excerpt || '{}'); } catch { return {}; }
-    }).filter((r) => r.id);
+  call('graph', { query: sql, limit: 200 }).then((ans) => {
+    const rows = parseTable(ans.text || '').filter((r) => r.id);
 
     const draw = () => {
       const counts = { approved: 0, pending: 0, stale: 0, block: 0 };
