@@ -251,8 +251,10 @@ func newInvariantReviewCmd(g *Global) *cobra.Command {
 			}
 			u.Header(fmt.Sprintf("Invariant Review Queue (%d item(s))", len(items)))
 			for _, inv := range items {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s [%s/%s] %s (%s)\n    %s\n    %s\n",
-					inv.ID, u.SeverityBadge(inv.Severity), inv.Status, inv.TargetKey, inv.ProposedBy, inv.Title, inv.Body)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s [%s/%s] %s (%s)\n    %s\n",
+					u.StateDot(inv.Status), inv.ID, u.SeverityBadge(inv.Severity), inv.Status, inv.TargetKey, inv.ProposedBy, inv.Title)
+				u.Hint("%s", inv.Body)
+				u.Hint("approve: graphlume invariant approve %s", inv.ID)
 			}
 			return nil
 		},

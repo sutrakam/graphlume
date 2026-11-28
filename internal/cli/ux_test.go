@@ -159,12 +159,20 @@ func TestUXPrimitivesAndPositionalUIPort(t *testing.T) {
 	u.Error("blocked")
 	u.TreeItem(false, "first")
 	u.TreeItem(true, "last")
+	u.Hint("run graphlume index")
+	u.BoxCard("Summary", []string{u.StateDot("ready") + " Ready", u.CheckBox("ok") + " Checks", u.Sparkline([]int64{1, 4, 2, 8})})
 
 	out := buf.String()
-	for _, want := range []string{"Deterministic code-graph intelligence", "Setup Wizard", "[1/3]", "Indexing", "███", "blocked", "├─", "└─"} {
+	for _, want := range []string{"Deterministic code-graph intelligence", "Setup Wizard", "[1/3]", "Indexing", "blocked", "├──", "└──", "↳", "╭─", "╰", "●", "☑", "▁▄▂█"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in UX output:\n%s", want, out)
 		}
+	}
+	if progressColor(10) != ansiWhite || progressColor(50) != ansiBrightCyan || progressColor(85) != ansiBrightGreen || progressColor(100) != ansiGreen {
+		t.Errorf("progressColor ramp mismatch")
+	}
+	if bar := renderFractionalBar(50, 50, 100, 10); len([]rune(bar)) != 10 {
+		t.Errorf("renderFractionalBar rune width = %d, want 10 (%q)", len([]rune(bar)), bar)
 	}
 	if !strings.Contains(u.SeverityBadge("block"), ansiRed) || !strings.Contains(u.SeverityBadge("warn"), ansiYellow) {
 		t.Errorf("SeverityBadge missing expected ANSI colors")

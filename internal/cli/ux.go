@@ -14,13 +14,17 @@ import (
 // Terminal & ANSI UX helpers for Homebrew-grade CLI presentation.
 
 const (
-	ansiReset  = "\033[0m"
-	ansiBold   = "\033[1m"
-	ansiDim    = "\033[2m"
-	ansiCyan   = "\033[36m"
-	ansiGreen  = "\033[32m"
-	ansiYellow = "\033[33m"
-	ansiRed    = "\033[31m"
+	ansiReset       = "\033[0m"
+	ansiBold        = "\033[1m"
+	ansiDim         = "\033[2m"
+	ansiCyan        = "\033[36m"
+	ansiBrightCyan  = "\033[96m"
+	ansiGreen       = "\033[32m"
+	ansiBrightGreen = "\033[92m"
+	ansiYellow      = "\033[33m"
+	ansiRed         = "\033[31m"
+	ansiGray        = "\033[90m"
+	ansiWhite       = "\033[97m"
 	// Return, then erase: a reader that splits on carriage returns (a log,
 	// a pty) otherwise sees a bare erase sequence as a line of its own on
 	// every redraw.
@@ -96,11 +100,11 @@ func (u *UI) Info(format string, args ...any) {
 	}
 }
 
-// Warn prints a yellow warning item: ▲ Text
+// Warn prints a yellow warning item: ⚠ Text on TTY (▲ Text in plain mode).
 func (u *UI) Warn(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	if u.color {
-		_, _ = fmt.Fprintf(u.w, "%s▲%s %s\n", ansiYellow, ansiReset, msg)
+		_, _ = fmt.Fprintf(u.w, "%s⚠%s %s\n", ansiYellow, ansiReset, msg)
 	} else {
 		_, _ = fmt.Fprintf(u.w, "▲ %s\n", msg)
 	}
@@ -146,40 +150,185 @@ func (u *UI) BrandHeader(title, subtitle string) {
 	}
 }
 
-// StepHeader prints a numbered stage header with a step progress loader: ▸ [1/2] Title [█████░░░░░]
+// StepHeader prints a numbered stage header with a semantic-colored progress loader.
 func (u *UI) StepHeader(step, total int, title string) {
 	if total <= 0 {
 		u.Header(title)
 		return
 	}
-	width := 10
-	filled := step * width / total
-	if filled > width {
-		filled = width
-	}
-	loader := strings.Repeat("█", filled) + strings.Repeat("░", width-filled)
+	pct := int64(step * 100 / total)
+	loader := renderFractionalBar(pct, int64(step), int64(total), 10)
 	if u.color {
 		_, _ = fmt.Fprintf(u.w, "%s%s▸ [%d/%d]%s %s%s%s  %s[%s]%s\n",
 			ansiBold, ansiCyan, step, total, ansiReset,
 			ansiBold, title, ansiReset,
-			ansiCyan, loader, ansiReset)
+			progressColor(pct), loader, ansiReset)
 		return
 	}
 	_, _ = fmt.Fprintf(u.w, "==> [%d/%d] %s [%s]\n", step, total, title, loader)
 }
 
-// TreeItem prints an indented tree branch line (├─ or └─).
+// TreeItem prints an indented tree branch line (├── or └──).
 func (u *UI) TreeItem(last bool, format string, args ...any) {
-	branch := "├─"
+	branch := "├──"
 	if last {
-		branch = "└─"
+		branch = "└──"
 	}
 	msg := fmt.Sprintf(format, args...)
 	if u.color {
-		_, _ = fmt.Fprintf(u.w, "  %s%s%s %s\n", ansiDim, branch, ansiReset, msg)
+		_, _ = fmt.Fprintf(u.w, "  %s%s%s %s\n", ansiGray, branch, ansiReset, msg)
 	} else {
 		_, _ = fmt.Fprintf(u.w, "  %s %s\n", branch, msg)
 	}
+}
+
+// Hint prints an indented actionable hint line: ↳ Text
+func (u *UI) Hint(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	if u.color {
+		_, _ = fmt.Fprintf(u.w, "    %s↳%s %s%s%s\n", ansiCyan, ansiReset, ansiDim, msg, ansiReset)
+	} else {
+		_, _ = fmt.Fprintf(u.w, "    ↳ %s\n", msg)
+	}
+}
+
+// StateDot returns a colored status dot for "ready"/"done", "active"/"importing", or "absent".
+func (u *UI) StateDot(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "ready", "done", "ok", "approved":
+		if u.color {
+			return ansiBrightGreen + "●" + ansiReset
+		}
+		return "●"
+	case "active", "running", "importing", "pending":
+		if u.color {
+			return ansiBrightCyan + "◉" + ansiReset
+		}
+		return "◉"
+	case "warn", "stale", "degraded":
+		if u.color {
+			return ansiYellow + "▲" + ansiReset
+		}
+		return "▲"
+	case "error", "failed", "block":
+		if u.color {
+			return ansiRed + "✘" + ansiReset
+		}
+		return "✘"
+	default:
+		if u.color {
+			return ansiGray + "○" + ansiReset
+		}
+		return "○"
+	}
+}
+
+// CheckBox returns a colored checkbox glyph for passed/pending/failed items.
+func (u *UI) CheckBox(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "ok", "done", "pass", "passed", "true":
+		if u.color {
+			return ansiGreen + "☑" + ansiReset
+		}
+		return "☑"
+	case "fail", "failed", "error", "block":
+		if u.color {
+			return ansiRed + "☒" + ansiReset
+		}
+		return "☒"
+	default:
+		if u.color {
+			return ansiGray + "☐" + ansiReset
+		}
+		return "☐"
+	}
+}
+
+// Sparkline renders a compact Unicode sparkline (▁▂▃▄▅▆▇█) for non-negative values.
+func (u *UI) Sparkline(vals []int64) string {
+	if len(vals) == 0 {
+		return ""
+	}
+	blocks := []rune{'▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
+	var maxV int64
+	for _, v := range vals {
+		if v > maxV {
+			maxV = v
+		}
+	}
+	var b strings.Builder
+	for _, v := range vals {
+		idx := 0
+		if maxV > 0 && v > 0 {
+			idx = int(v * int64(len(blocks)-1) / maxV)
+			if idx >= len(blocks) {
+				idx = len(blocks) - 1
+			}
+		}
+		b.WriteRune(blocks[idx])
+	}
+	s := b.String()
+	if u.color {
+		return ansiBrightCyan + s + ansiReset
+	}
+	return s
+}
+
+// BoxCard renders a rounded box card (╭─ Title ─╮ / │ ... │ / ╰───╯) on TTYs.
+func (u *UI) BoxCard(title string, lines []string) {
+	if !u.color {
+		if title != "" {
+			_, _ = fmt.Fprintf(u.w, "%s\n", title)
+		}
+		for _, l := range lines {
+			_, _ = fmt.Fprintf(u.w, "  %s\n", l)
+		}
+		return
+	}
+	maxW := len([]rune(title)) + 4
+	for _, l := range lines {
+		if n := visibleRuneLen(l); n > maxW {
+			maxW = n
+		}
+	}
+	if maxW < 40 {
+		maxW = 40
+	}
+	topFill := maxW - len([]rune(title)) - 3
+	if topFill < 1 {
+		topFill = 1
+	}
+	_, _ = fmt.Fprintf(u.w, "  %s╭─%s %s%s%s %s%s╮%s\n",
+		ansiGray, ansiReset, ansiBold, title, ansiReset,
+		ansiGray, strings.Repeat("─", topFill), ansiReset)
+	for _, l := range lines {
+		pad := maxW - visibleRuneLen(l)
+		if pad < 0 {
+			pad = 0
+		}
+		_, _ = fmt.Fprintf(u.w, "  %s│%s %s%s %s│%s\n",
+			ansiGray, ansiReset, l, strings.Repeat(" ", pad), ansiGray, ansiReset)
+	}
+	_, _ = fmt.Fprintf(u.w, "  %s╰%s╯%s\n", ansiGray, strings.Repeat("─", maxW+2), ansiReset)
+}
+
+func visibleRuneLen(s string) int {
+	n := 0
+	inEsc := false
+	for _, r := range s {
+		if r == '\033' {
+			inEsc = true
+			continue
+		}
+		if inEsc {
+			if r == 'm' {
+				inEsc = false
+			}
+			continue
+		}
+		n++
+	}
+	return n
 }
 
 // SeverityBadge formats a severity or status badge with ANSI color on terminals.
@@ -387,7 +536,52 @@ func (p *progressBar) Stop() {
 	p.mu.Unlock()
 }
 
-// Update renders progress for done/total files.
+// progressColor chooses the semantic progress-bar fill color:
+//
+//	0–33%:  bright white/gray (warming up)
+//	34–79%: light blue / bright cyan (steady progress)
+//	80–99%: bright green (final stretch)
+//	100%:   green (complete)
+func progressColor(pct int64) string {
+	switch {
+	case pct >= 100:
+		return ansiGreen
+	case pct >= 80:
+		return ansiBrightGreen
+	case pct >= 34:
+		return ansiBrightCyan
+	default:
+		return ansiWhite
+	}
+}
+
+func renderFractionalBar(pct, done, total int64, width int) string {
+	if total <= 0 || pct <= 0 {
+		return strings.Repeat("░", width)
+	}
+	if done >= total || pct >= 100 {
+		return strings.Repeat("█", width)
+	}
+	// 8 sub-character steps per cell: █ ▉ ▊ ▋ ▌ ▍ ▎ ▏
+	partials := []rune{' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉'}
+	totalEighths := int(done * int64(width*8) / total)
+	if totalEighths > width*8 {
+		totalEighths = width * 8
+	}
+	full := totalEighths / 8
+	rem := totalEighths % 8
+	var b strings.Builder
+	b.WriteString(strings.Repeat("█", full))
+	used := full
+	if rem > 0 && full < width {
+		b.WriteRune(partials[rem])
+		used++
+	}
+	if used < width {
+		b.WriteString(strings.Repeat("░", width-used))
+	}
+	return b.String()
+}
 func (p *progressBar) Update(done, total int64) {
 	if p.disabled {
 		return
@@ -419,25 +613,22 @@ func (p *progressBar) Update(done, total int64) {
 		p.lastUpdate = now
 
 		barWidth := 24
-		filled := int(float64(pct) / 100.0 * float64(barWidth))
-		if filled > barWidth {
-			filled = barWidth
-		}
-		bar := strings.Repeat("█", filled) + strings.Repeat("░", barWidth-filled)
+		bar := renderFractionalBar(pct, done, total, barWidth)
+		fillColor := progressColor(pct)
 
 		extra := ""
 		if elapsed := now.Sub(p.startTime); elapsed >= 400*time.Millisecond && done > 0 {
 			rate := float64(done) / elapsed.Seconds()
 			if rate >= 1 && done < total {
 				rem := time.Duration(float64(total-done)/rate) * time.Second
-				extra = fmt.Sprintf("  ·  %.0f/s  ·  ETA %s", rate, rem.Round(time.Second))
+				extra = fmt.Sprintf("  %s·  %.0f/s  ·  ETA %s%s", ansiDim, rate, rem.Round(time.Second), ansiReset)
 			} else if rate >= 1 {
-				extra = fmt.Sprintf("  ·  %.0f/s", rate)
+				extra = fmt.Sprintf("  %s·  %.0f/s%s", ansiDim, rate, ansiReset)
 			}
 		}
 
-		_, _ = fmt.Fprintf(p.w, "%s  %s[%s]%s %3d%% (%d/%d files)%s",
-			ansiClear, ansiCyan, bar, ansiReset, pct, done, total, extra)
+		_, _ = fmt.Fprintf(p.w, "%s  %s%s%s %s%3d%%%s (%d/%d files)%s",
+			ansiClear, fillColor, bar, ansiReset, ansiBold, pct, ansiReset, done, total, extra)
 	} else {
 		// Non-interactive (CI/file redirection): log milestones on 25% boundaries
 		if pct/25 > p.lastPct/25 {
