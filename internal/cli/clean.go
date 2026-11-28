@@ -21,6 +21,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/instrfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 )
 
 func newCleanCmd(g *Global) *cobra.Command {
@@ -144,6 +145,14 @@ EXAMPLES:
 					_, _ = fmt.Fprintf(out, "✓ %s %d running GraphLume process(es) (PIDs: %v)\n", verb, len(pids), pids)
 				} else if processes {
 					_, _ = fmt.Fprintln(out, "• No running GraphLume processes found.")
+				}
+			} else if isDefaultProjectClean {
+				if pids := stopProjectProcesses(root, dryRun); len(pids) > 0 {
+					verb := "Stopped"
+					if dryRun {
+						verb = "Would stop"
+					}
+					_, _ = fmt.Fprintf(out, "✓ %s %d running GraphLume process(es) for this project (PIDs: %v)\n", verb, len(pids), pids)
 				}
 			}
 
@@ -271,6 +280,34 @@ EXAMPLES:
 // answer on. A character-device test also accepted /dev/null.
 func isInteractiveTerminal() bool {
 	return term.IsTerminal(int(os.Stdin.Fd()))
+}
+
+func stopProjectProcesses(root string, dryRun bool) []int {
+	if root == "" {
+		return nil
+	}
+	entries, err := procreg.List()
+	if err != nil {
+		return nil
+	}
+	self := os.Getpid()
+	var pids []int
+	for _, e := range entries {
+		if e.Project != root || e.PID <= 0 || e.PID == self {
+			continue
+		}
+		pids = append(pids, e.PID)
+		if dryRun {
+			continue
+		}
+		if p, err := os.FindProcess(e.PID); err == nil {
+			_ = p.Kill()
+		}
+	}
+	if !dryRun && len(pids) > 0 {
+		time.Sleep(100 * time.Millisecond)
+	}
+	return pids
 }
 
 func killGraphlumeProcesses(dryRun bool) ([]int, error) {

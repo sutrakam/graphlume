@@ -246,7 +246,11 @@ func (p *progressBar) Stop() {
 		return
 	}
 	p.mu.Lock()
+	wasSpinning := p.spinStop != nil
 	p.stopSpinLocked()
+	if wasSpinning && p.isTerminal {
+		_, _ = fmt.Fprint(p.w, ansiClear)
+	}
 	p.mu.Unlock()
 }
 

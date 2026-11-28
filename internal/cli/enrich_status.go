@@ -23,7 +23,9 @@ func enrichSummary(s enrich.State, ok bool) string {
 	switch {
 	case s.Running():
 		line := fmt.Sprintf("running, %d of %d indexers done", done, total)
-		if p := s.Pending(); len(p) > 0 {
+		if total > 0 && done >= total {
+			line = fmt.Sprintf("importing SCIP proof into index (%d of %d indexers done)", done, total)
+		} else if p := s.Pending(); len(p) > 0 {
 			line += "; still running: " + strings.Join(firstStrings(p, 3), ", ")
 			if len(p) > 3 {
 				line += fmt.Sprintf(" and %d more", len(p)-3)

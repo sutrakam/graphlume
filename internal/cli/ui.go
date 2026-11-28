@@ -11,10 +11,12 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/portal"
+	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
 
 	"github.com/spf13/cobra"
@@ -153,6 +155,9 @@ func runUI(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	addr := net.JoinHostPort(opts.Host, fmt.Sprint(opts.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
+		if errors.Is(err, syscall.EADDRINUSE) || strings.Contains(err.Error(), "address already in use") {
+			return fmt.Errorf("%s", portInUseGuidance(addr, opts.Port, err))
+		}
 		return fmt.Errorf("listen on %s: %w", addr, err)
 	}
 	// The listener owns the real port, which is not opts.Port when it was 0.
@@ -246,7 +251,28 @@ func newPortal(ctx stdctx.Context, g *Global) (http.Handler, func(), error) {
 }
 
 // displayURL turns a listener address into something a reader can paste.
-//
+func portInUseGuidance(addr string, port int, err error) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "port %d is already in use (%s: %v)", port, addr, err)
+	if entries, lerr := procreg.List(); lerr == nil {
+		portSuffix := ":" + strconv.Itoa(port)
+		for _, e := range entries {
+			if e.Addr == addr || strings.HasSuffix(e.Addr, portSuffix) {
+				fmt.Fprintf(&b, "\n  running:  graphlume %s (PID %d, project %s)", e.Command, e.PID, e.Project)
+				fmt.Fprintf(&b, "\n  stop it:  kill %d   (or 'graphlume clean --processes')", e.PID)
+				break
+			}
+		}
+	}
+	alt := 8888
+	if port == 8888 {
+		alt = 8889
+	}
+	fmt.Fprintf(&b, "\n  new port: graphlume ui --port %d   (or --port 0 for any free port)", alt)
+	fmt.Fprintf(&b, "\n  list all: graphlume ps")
+	return b.String()
+}
+
 // A wildcard bind reports 0.0.0.0 or ::, neither of which is a URL anyone should
 // paste into a browser, so those become localhost while the real bound address
 // is still printed beside it.

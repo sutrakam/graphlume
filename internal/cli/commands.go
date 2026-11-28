@@ -77,6 +77,10 @@ All figures are read from the registry. Nothing is estimated.`,
 			}
 			st.IndexSizeBytes = fi.Size()
 
+			spin := newProgressBar(cmd.ErrOrStderr(), "status", g.Quiet || g.JSON)
+			spin.StartSpin("Reading index status...")
+			defer spin.Stop()
+
 			// status is the command someone runs *because* something is wrong,
 			// so an out-of-date schema is a thing to report, not a reason to
 			// refuse. Open without the version assertion and diagnose below.
@@ -228,6 +232,7 @@ All figures are read from the registry. Nothing is estimated.`,
 			st.ChangedSinceIndex = changedSinceIndex(ctx, g, db, runID)
 			hooks := AllHooksStatus(cfg.RepoRoot)
 			st.KeptCurrentByHooks = hooks.PostCommit.Installed && hooks.PostMerge.Installed && hooks.PostCheckout.Installed
+			spin.Stop()
 			return renderStatus(cmd, g, st, strings.TrimPrefix(deferredHint(st), "\n"))
 		},
 	}
