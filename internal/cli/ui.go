@@ -58,6 +58,7 @@ func newUICmd(g *Global) *cobra.Command {
 		host        string
 		printOnly   bool
 		openBrowser bool
+		background  bool
 	)
 
 	cmd := &cobra.Command{
@@ -101,6 +102,9 @@ anything from another origin, so it works offline on a machine with no Node.`,
 			if err != nil {
 				return err
 			}
+			if background && !printOnly {
+				return runUIDetached(cmd, g, uiOptions{Host: host, Port: p, Open: openBrowser})
+			}
 			if !printOnly {
 				defer registerProcess(g, "ui", net.JoinHostPort(host, strconv.Itoa(p)), "")()
 			}
@@ -115,7 +119,9 @@ anything from another origin, so it works offline on a machine with no Node.`,
 		"print the URL that would be served and exit, without listening")
 	cmd.Flags().BoolVar(&openBrowser, "open", false,
 		"open the portal URL in your default web browser after starting")
-	cmd.AddCommand(newUIExportCmd(g))
+	cmd.Flags().BoolVarP(&background, "background", "d", false,
+		"start the portal in the background and return to your shell immediately")
+	cmd.AddCommand(newUIExportCmd(g), newUIStopCmd(g))
 
 	return cmd
 }
@@ -187,7 +193,7 @@ func runUI(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		u.BrandHeader("Portal", shown)
 		u.TreeItem(false, "Index:   %s (read-only)", dbPath)
 		u.TreeItem(false, "Binding: loopback only — not reachable from other machines")
-		u.TreeItem(true, "Stop:    Ctrl+C  (or 'graphlume clean --processes')")
+		u.TreeItem(true, "Stop:    Ctrl+C  (or run 'graphlume ui -d' for background, 'graphlume ui stop' to stop)")
 	}
 
 	if opts.Open {
@@ -257,6 +263,88 @@ func newPortal(ctx stdctx.Context, g *Global) (http.Handler, func(), error) {
 }
 
 // displayURL turns a listener address into something a reader can paste.
+func runUIDetached(cmd *cobra.Command, g *Global, opts uiOptions) error {
+	addr := net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port))
+	if opts.Port > 0 {
+		if ln, err := net.Listen("tcp", addr); err != nil {
+			if errors.Is(err, syscall.EADDRINUSE) || strings.Contains(err.Error(), "address already in use") {
+				return fmt.Errorf("%s", portInUseGuidance(addr, opts.Port, err))
+			}
+			return fmt.Errorf("listen on %s: %w", addr, err)
+		} else {
+			_ = ln.Close()
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate executable: %w", err)
+	}
+	args := []string{"ui", "--port", strconv.Itoa(opts.Port), "--host", opts.Host}
+	if root := g.Config().RepoRoot; root != "" {
+		args = append(args, "--project", root)
+	}
+	if opts.Open {
+		args = append(args, "--open")
+	}
+	c := exec.Command(exe, args...)
+	devNull, _ := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if devNull != nil {
+		c.Stdin = devNull
+		c.Stdout = devNull
+		c.Stderr = devNull
+		defer func() { _ = devNull.Close() }()
+	}
+	if err := startDetached(c); err != nil {
+		return fmt.Errorf("start background portal: %w", err)
+	}
+	pid := 0
+	if c.Process != nil {
+		pid = c.Process.Pid
+	}
+	shown := fmt.Sprintf("http://%s/", addr)
+	if opts.Port == 0 {
+		shown = fmt.Sprintf("http://%s:<auto>/", opts.Host)
+	}
+	u := NewUI(cmd.OutOrStdout())
+	u.BrandHeader("Portal (background)", shown)
+	if pid > 0 {
+		u.TreeItem(false, "PID:   %d", pid)
+	}
+	u.TreeItem(true, "Stop:  graphlume ui stop  (or 'graphlume clean --processes')")
+	return nil
+}
+
+func newUIStopCmd(g *Global) *cobra.Command {
+	return &cobra.Command{
+		Use:   "stop",
+		Short: "Stop the running GraphLume portal for this project",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			root := g.Config().RepoRoot
+			entries, err := procreg.List()
+			if err != nil {
+				return err
+			}
+			stopped := 0
+			for _, e := range entries {
+				if e.Command != "ui" || (root != "" && e.Project != root) || e.PID <= 0 {
+					continue
+				}
+				if p, err := os.FindProcess(e.PID); err == nil && p.Kill() == nil {
+					stopped++
+				}
+			}
+			u := NewUI(cmd.OutOrStdout())
+			if stopped == 0 {
+				u.Info("No running GraphLume portal found for this project.")
+			} else {
+				u.Success("Stopped %d GraphLume portal process(es).", stopped)
+			}
+			return nil
+		},
+	}
+}
+
 func portInUseGuidance(addr string, port int, err error) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "✘ Port %d is already in use (%s: %v)", port, addr, err)

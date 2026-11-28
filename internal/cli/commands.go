@@ -78,7 +78,12 @@ All figures are read from the registry. Nothing is estimated.`,
 			st.IndexSizeBytes = fi.Size()
 
 			spin := newProgressBar(cmd.ErrOrStderr(), "status", g.Quiet || g.JSON)
-			spin.StartSpinTTYOnly("Reading index status...")
+			spin.StartSpinCycleTTYOnly([]string{
+				"Opening read-only index snapshot...",
+				"Aggregating symbol & edge confidence tiers...",
+				"Inspecting compiler SCIP coverage...",
+				"Scanning working-tree git delta...",
+			})
 			defer spin.Stop()
 
 			// status is the command someone runs *because* something is wrong,

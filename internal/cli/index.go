@@ -186,7 +186,16 @@ func tryIncremental(cmd *cobra.Command, g *Global, showDigest, rehash bool) (boo
 		return false, fmt.Errorf("prepare discovery: %w", err)
 	}
 
+	incSpin := newProgressBar(cmd.OutOrStdout(), "Incremental", g.Quiet || g.JSON)
+	incSpin.StartSpinCycleTTYOnly([]string{
+		"Scanning working tree for modified files...",
+		"Comparing file hashes against committed revision...",
+		"Updating changed AST symbols & edges...",
+	})
+	defer incSpin.Stop()
+
 	stats, reclaimed, err := refreshIndex(ctx, reg, current, walker, cfg.RepoRoot, rehash, g.compactPolicy(), g.semanticRuntime())
+	incSpin.Stop()
 	if err != nil {
 		return false, fmt.Errorf("incremental update failed: %w", err)
 	}
@@ -416,7 +425,12 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	// callback so the progress bar is updated by one at a time.
 	var progMu sync.Mutex
 	bar := newProgressBar(cmd.OutOrStdout(), "Indexing files", g.Quiet || g.JSON)
-	bar.StartSpin("Discovering repository files...")
+	bar.StartSpinCycle([]string{
+		"Walking repository tree (.gitignore aware)...",
+		"Filtering binary & oversized assets...",
+		"Hashing source files for incremental delta...",
+		"Preparing pure-Go tree-sitter AST parsers...",
+	})
 	defer bar.Stop()
 	runner := pipeline.NewRunner(walker, pipeline.Options{
 		Workers:      workers,
@@ -459,7 +473,12 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		return fmt.Errorf("indexing cancelled; previous revision left in place")
 	}
 	commitSpin := newProgressBar(cmd.OutOrStdout(), "Publishing", g.Quiet || g.JSON)
-	commitSpin.StartSpin("Finalizing index & building lookups...")
+	commitSpin.StartSpinCycle([]string{
+		"Flushing symbol & reference batches...",
+		"Rebuilding SQLite FTS5 & covering indexes...",
+		"Reconciling graph-anchored invariants...",
+		"Committing atomic index revision...",
+	})
 	defer commitSpin.Stop()
 	if err := sink.Flush(ctx); err != nil {
 		commitSpin.Finish("Index flush failed")

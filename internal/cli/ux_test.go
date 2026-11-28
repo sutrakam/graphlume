@@ -161,7 +161,7 @@ func TestUXPrimitivesAndPositionalUIPort(t *testing.T) {
 	u.TreeItem(true, "last")
 
 	out := buf.String()
-	for _, want := range []string{"GRAPHLUME", "Setup Wizard", "[1/3] Indexing", "blocked", "├─", "└─"} {
+	for _, want := range []string{"Deterministic code-graph intelligence", "Setup Wizard", "[1/3]", "Indexing", "███", "blocked", "├─", "└─"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in UX output:\n%s", want, out)
 		}

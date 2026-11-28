@@ -141,6 +141,14 @@ func newInitCmd(g *Global) *cobra.Command {
 				return err
 			}
 
+			initSpin := newProgressBar(cmd.ErrOrStderr(), "init", g.Quiet || g.JSON)
+			initSpin.StartSpinCycleTTYOnly([]string{
+				"Initializing local SQLite WAL store...",
+				"Verifying FTS5 & schema migrations...",
+				"Registering project workspace...",
+			})
+			defer initSpin.Stop()
+
 			db, err := store.Open(ctx, store.Options{Path: primary})
 			if err != nil {
 				return err
@@ -198,6 +206,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				return emitJSON(cmd.OutOrStdout(), doc)
 			}
 
+			initSpin.Stop()
 			out := cmd.OutOrStdout()
 			ui := NewUI(out)
 			if wizard || withIndex {
@@ -266,7 +275,9 @@ func newInitCmd(g *Global) *cobra.Command {
 			// One reader for every question init asks, so an answer typed
 			// ahead is not lost to the first reader's buffer.
 			in := bufio.NewReader(cmd.InOrStdin())
-			if withIndexers || (withIndex && setupInteractive()) {
+			wantIndexers := (!existed || force || cmd.Flags().Changed("indexers")) &&
+				(withIndexers || (withIndex && setupInteractive()))
+			if wantIndexers {
 				runGuidedSetup(ctx, g, in, out, assumeYes, allowBuild)
 				setupRan = true
 				if ctx.Err() != nil {
@@ -285,6 +296,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				if ctx.Err() != nil {
 					return errInterrupted
 				}
+			}
+			if existed && !force && !wantIndexers && withIndex {
+				ui.Info("Existing toolchain setup preserved; running incremental index update (pass --indexers or --force to re-check).")
 			}
 
 			if withIndex {

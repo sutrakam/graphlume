@@ -52,10 +52,10 @@ func NewUI(w io.Writer) *UI {
 	}
 }
 
-// Header prints a Homebrew-style stage header: ==> Title
+// Header prints a styled stage header.
 func (u *UI) Header(title string) {
 	if u.color {
-		_, _ = fmt.Fprintf(u.w, "%s==>%s %s%s%s\n", ansiCyan, ansiReset, ansiBold, title, ansiReset)
+		_, _ = fmt.Fprintf(u.w, "%s%s◆%s %s%s%s\n", ansiBold, ansiCyan, ansiReset, ansiBold, title, ansiReset)
 	} else {
 		_, _ = fmt.Fprintf(u.w, "==> %s\n", title)
 	}
@@ -116,22 +116,28 @@ func (u *UI) Error(format string, args ...any) {
 	}
 }
 
-// BrandWordmark prints the GraphLume CLI wordmark and tagline on interactive terminals.
+// BrandWordmark prints the GraphLume CLI ASCII wordmark and tagline on interactive terminals.
 func (u *UI) BrandWordmark(version string) {
 	if !u.color {
 		return
 	}
-	_, _ = fmt.Fprintf(u.w, "%s%s  ◆ GRAPHLUME%s  %s%s%s\n", ansiBold, ansiCyan, ansiReset, ansiDim, version, ansiReset)
-	_, _ = fmt.Fprintf(u.w, "%s  Deterministic code-graph intelligence · Zero-CGO · Local-first%s\n\n", ansiDim, ansiReset)
+	_, _ = fmt.Fprintf(u.w, "%s%s   ____                 _     _\n", ansiBold, ansiCyan)
+	_, _ = fmt.Fprintf(u.w, "  / ___|_ __ __ _ _ __ | |__ | |   _   _ _ __ ___   ___\n")
+	_, _ = fmt.Fprintf(u.w, " | |  _| '__/ _` | '_ \\| '_ \\| |  | | | | '_ ` _ \\ / _ \\\n")
+	_, _ = fmt.Fprintf(u.w, " | |_| | | | (_| | |_) | | | | |__| |_| | | | | | |  __/\n")
+	_, _ = fmt.Fprintf(u.w, "  \\____|_|  \\__,_| .__/|_| |_|_____\\__,_|_| |_| |_|\\___|%s  %s%s%s\n", ansiReset, ansiDim, version, ansiReset)
+	_, _ = fmt.Fprintf(u.w, "%s                 |_|  Deterministic code-graph intelligence · Zero-CGO%s\n\n", ansiDim, ansiReset)
 }
 
-// BrandHeader prints a compact branded section header for wizards and long-lived servers.
+// BrandHeader prints the GraphLume ASCII wordmark followed by a compact stage/wizard banner.
 func (u *UI) BrandHeader(title, subtitle string) {
 	if u.color {
-		_, _ = fmt.Fprintf(u.w, "%s%s◆ GRAPHLUME%s · %s%s%s\n", ansiBold, ansiCyan, ansiReset, ansiBold, title, ansiReset)
+		u.BrandWordmark(Version)
+		_, _ = fmt.Fprintf(u.w, "%s%s▸%s %s%s%s", ansiBold, ansiCyan, ansiReset, ansiBold, title, ansiReset)
 		if subtitle != "" {
-			_, _ = fmt.Fprintf(u.w, "  %s%s%s\n", ansiDim, subtitle, ansiReset)
+			_, _ = fmt.Fprintf(u.w, " %s· %s%s", ansiDim, subtitle, ansiReset)
 		}
+		_, _ = fmt.Fprintf(u.w, "\n%s  ────────────────────────────────────────────────────────%s\n", ansiDim, ansiReset)
 		return
 	}
 	_, _ = fmt.Fprintf(u.w, "◆ GRAPHLUME · %s\n", title)
@@ -140,9 +146,26 @@ func (u *UI) BrandHeader(title, subtitle string) {
 	}
 }
 
-// StepHeader prints a numbered stage header: ==> [1/3] Title
+// StepHeader prints a numbered stage header with a step progress loader: ▸ [1/2] Title [█████░░░░░]
 func (u *UI) StepHeader(step, total int, title string) {
-	u.Header(fmt.Sprintf("[%d/%d] %s", step, total, title))
+	if total <= 0 {
+		u.Header(title)
+		return
+	}
+	width := 10
+	filled := step * width / total
+	if filled > width {
+		filled = width
+	}
+	loader := strings.Repeat("█", filled) + strings.Repeat("░", width-filled)
+	if u.color {
+		_, _ = fmt.Fprintf(u.w, "%s%s▸ [%d/%d]%s %s%s%s  %s[%s]%s\n",
+			ansiBold, ansiCyan, step, total, ansiReset,
+			ansiBold, title, ansiReset,
+			ansiCyan, loader, ansiReset)
+		return
+	}
+	_, _ = fmt.Fprintf(u.w, "==> [%d/%d] %s [%s]\n", step, total, title, loader)
 }
 
 // TreeItem prints an indented tree branch line (├─ or └─).
@@ -269,17 +292,27 @@ func newProgressBar(w io.Writer, label string, quiet bool) *progressBar {
 	return p
 }
 
+// StartSpin animates an interactive spinner with status text until Update or Finish is called.
+func (p *progressBar) StartSpin(msg string) {
+	p.StartSpinCycle([]string{msg})
+}
+
 // StartSpinTTYOnly animates a spinner only on interactive terminals (silent when piped).
 func (p *progressBar) StartSpinTTYOnly(msg string) {
+	p.StartSpinCycleTTYOnly([]string{msg})
+}
+
+// StartSpinCycleTTYOnly cycles through technical status messages only on interactive terminals.
+func (p *progressBar) StartSpinCycleTTYOnly(msgs []string) {
 	if p.disabled || !p.isTerminal {
 		return
 	}
-	p.StartSpin(msg)
+	p.StartSpinCycle(msgs)
 }
 
-// StartSpin animates an interactive spinner with status text until Update or Finish is called.
-func (p *progressBar) StartSpin(msg string) {
-	if p.disabled {
+// StartSpinCycle animates an interactive spinner while rotating through msgs every ~1.8s.
+func (p *progressBar) StartSpinCycle(msgs []string) {
+	if p.disabled || len(msgs) == 0 {
 		return
 	}
 	p.mu.Lock()
@@ -289,7 +322,7 @@ func (p *progressBar) StartSpin(msg string) {
 	}
 	if !p.isTerminal {
 		p.mu.Unlock()
-		_, _ = fmt.Fprintf(p.w, "  %s\n", msg)
+		_, _ = fmt.Fprintf(p.w, "  %s\n", msgs[0])
 		return
 	}
 	stop := make(chan struct{})
@@ -304,8 +337,10 @@ func (p *progressBar) StartSpin(msg string) {
 		t := time.NewTicker(90 * time.Millisecond)
 		defer t.Stop()
 		i := 0
+		ticks := 0
+		msgIdx := 0
 		p.mu.Lock()
-		_, _ = fmt.Fprintf(p.w, "%s  %s %s", ansiClear, frames[0], msg)
+		_, _ = fmt.Fprintf(p.w, "%s  %s %s", ansiClear, frames[0], msgs[0])
 		p.mu.Unlock()
 		for {
 			select {
@@ -313,8 +348,12 @@ func (p *progressBar) StartSpin(msg string) {
 				return
 			case <-t.C:
 				i = (i + 1) % len(frames)
+				ticks++
+				if len(msgs) > 1 && ticks%20 == 0 {
+					msgIdx = (msgIdx + 1) % len(msgs)
+				}
 				p.mu.Lock()
-				_, _ = fmt.Fprintf(p.w, "%s  %s %s", ansiClear, frames[i], msg)
+				_, _ = fmt.Fprintf(p.w, "%s  %s %s", ansiClear, frames[i], msgs[msgIdx])
 				p.mu.Unlock()
 			}
 		}
