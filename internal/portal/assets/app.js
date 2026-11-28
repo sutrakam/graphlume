@@ -351,10 +351,25 @@ function answerBlock(answer, opts = {}) {
 }
 
 /* section loads a tool and replaces its own placeholder with the answer. */
+function invariantsBanner(answer) {
+  const list = answer && Array.isArray(answer.invariants) ? answer.invariants : [];
+  if (!list.length) return null;
+  return h('div', { class: 'note' },
+    h('h3', { text: `Graph-Anchored Invariants (${list.length})` }),
+    h('ul', null, list.map((inv) =>
+      h('li', null,
+        h('span', { class: `badge ${inv.severity === 'block' ? 'caution' : ''}`, text: (inv.severity || 'warn').toUpperCase() }),
+        ' ',
+        h('strong', { text: inv.title }),
+        inv.target_key ? h('span', { class: 'sub', text: ` (${inv.target_key})` }) : null,
+        inv.body ? h('div', { class: 'sub', text: inv.body }) : null,
+      ))));
+}
+
 function liveSection(title, tool, args, opts = {}) {
   const body = h('div', null, loading(`Reading ${title.toLowerCase()}`));
   call(tool, args)
-    .then((answer) => body.replaceChildren(answerBlock(answer, opts)))
+    .then((answer) => body.replaceChildren(...[invariantsBanner(answer), answerBlock(answer, opts)].filter(Boolean)))
     .catch((err) => body.replaceChildren(failure(title, err)));
   return h('section', { class: 'section' }, h('h2', { text: title }), opts.intro && h('p', { class: 'sub', text: opts.intro }), body);
 }
@@ -1865,9 +1880,77 @@ function sqlQueryView() {
 
   return [
     h('h1', { class: 'page-title', text: 'SQL Query' }),
-    h('p', { class: 'lede', text: 'Run guarded, read-only SQL queries directly against SQLite graph tables (symbols, edges, files, runs).' }),
+    h('p', { class: 'lede', text: 'Run guarded, read-only SQL queries directly against SQLite graph tables (symbols, edges, files, runs, invariants).' }),
     form,
     resultBox
+  ];
+}
+
+function invariantsView() {
+  const box = h('div', null, loading('Loading graph-anchored invariants'));
+  const filters = ['all', 'approved', 'pending', 'stale', 'rejected'];
+  let activeFilter = 'all';
+
+  const card = (value, label, sub, tone) => h('div', { class: 'metric-card' },
+    h('div', { class: `card-val ${tone}`, text: String(value) }),
+    h('div', { class: 'card-lbl', text: label }),
+    h('div', { class: 'card-sub', text: sub }));
+
+  const sql = "SELECT id, target_kind, target_key, title, body, severity, status, proposed_by, COALESCE(approved_by,'') AS approved_by FROM invariants ORDER BY CASE status WHEN 'pending' THEN 1 WHEN 'stale' THEN 2 WHEN 'approved' THEN 3 ELSE 4 END, CASE severity WHEN 'block' THEN 3 WHEN 'warn' THEN 2 ELSE 1 END DESC, created_at ASC LIMIT 200";
+
+  call('graph', { query: sql }).then((ans) => {
+    const rows = (ans.items || []).map((it) => {
+      try { return JSON.parse(it.snippet || it.excerpt || '{}'); } catch { return {}; }
+    }).filter((r) => r.id);
+
+    const draw = () => {
+      const counts = { approved: 0, pending: 0, stale: 0, block: 0 };
+      for (const r of rows) {
+        if (counts[r.status] !== undefined) counts[r.status]++;
+        if (r.severity === 'block' && r.status === 'approved') counts.block++;
+      }
+      const shown = activeFilter === 'all' ? rows : rows.filter((r) => r.status === activeFilter);
+      const filterRow = h('div', { class: 'pills' }, filters.map((f) =>
+        h('button', {
+          type: 'button',
+          class: `pill ${activeFilter === f ? 'active' : ''}`,
+          text: f.charAt(0).toUpperCase() + f.slice(1),
+          onclick: () => { activeFilter = f; draw(); },
+        })));
+
+      const table = shown.length
+        ? h('div', { class: 'table-wrap' },
+          h('table', { class: 'locked-table' },
+            h('thead', null, h('tr', null,
+              ['Status', 'Severity', 'Target', 'Constraint', 'Provenance'].map((c) => h('th', { text: c })))),
+            h('tbody', null, shown.map((r) => h('tr', { class: 'row-52' },
+              h('td', null, h('span', { class: 'badge', text: r.status })),
+              h('td', null, h('span', { class: `badge ${r.severity === 'block' ? 'caution' : ''}`, text: r.severity })),
+              h('td', null, h('span', { class: 'name', text: `${r.target_kind}: ${r.target_key}` })),
+              h('td', null, h('strong', { text: r.title }), h('div', { class: 'sub', text: r.body })),
+              h('td', null, h('div', { class: 'sub', text: r.approved_by ? `approved by ${r.approved_by}` : `proposed by ${r.proposed_by}` }),
+                (r.status === 'pending' || r.status === 'stale') ? copyable(`graphlume invariant approve ${r.id}`) : null))))))
+        : h('div', { class: 'note' },
+          h('h3', { text: 'No invariants match this filter' }),
+          h('p', { text: 'Add a graph-anchored invariant from the CLI so MCP tools deliver it just-in-time:' }),
+          copyable('graphlume invariant add --target "pkg/file.go::Fn" --title "Constraint" --body "Details" --severity block'));
+
+      box.replaceChildren(
+        h('div', { class: 'metric-cards' },
+          card(counts.approved, 'Approved', 'Injected into MCP context', 'val-good'),
+          card(counts.pending, 'Pending Review', 'Awaiting human approval', counts.pending ? 'val-caution' : 'val-ink'),
+          card(counts.stale, 'Stale', 'Symbol AST changed', counts.stale ? 'val-caution' : 'val-ink'),
+          card(counts.block, 'Blocking Rules', 'Active severity=block', 'val-accent')),
+        filterRow,
+        table);
+    };
+    draw();
+  }).catch((err) => box.replaceChildren(failure('Invariants', err)));
+
+  return [
+    h('h1', { class: 'page-title', text: 'Graph-Anchored Invariants' }),
+    h('p', { class: 'lede', text: 'Human-approved architectural constraints attached to stable repo, module, file, and symbol keys. Approved rules are delivered just-in-time in MCP tool responses (capped at 5 items / 1.5 KB).' }),
+    box,
   ];
 }
 
@@ -1911,6 +1994,7 @@ function render() {
   else if (head === 'blindspots') { nodes = blindspotsView(); section = 'blindspots'; title = 'Blindspots'; }
   else if (head === 'doctor') { nodes = doctorView(); section = 'doctor'; title = 'Index health'; }
   else if (head === 'health') { nodes = healthView(); section = 'health'; title = 'Hotspots & Churn'; }
+  else if (head === 'invariants') { nodes = invariantsView(); section = 'invariants'; title = 'Invariants'; }
   else if (head === 'feed') { nodes = mcpFeedView(); section = 'feed'; title = 'Tool Activity'; }
   else if (head === 'sql') { nodes = sqlQueryView(); section = 'sql'; title = 'SQL Query'; }
   else if (head === 'agents') { nodes = agentsView(); section = 'agents'; title = 'Agents & Setup'; }
