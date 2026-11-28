@@ -153,7 +153,7 @@ was found there. Consult each module's own repository to confirm.
 | `golang.org/x/crypto` | v0.59.0 | no | BSD-3-Clause |
 | `golang.org/x/exp` | v0.0.0-20260410095643-746e56fc9e2f | no | BSD-3-Clause |
 | `golang.org/x/mod` | v0.42.0 | no | BSD-3-Clause |
-| `golang.org/x/net` | v0.63.0 | no | BSD-3-Clause |
+| `golang.org/x/net` | v0.63.0 | yes | BSD-3-Clause |
 | `golang.org/x/oauth2` | v0.36.0 | no | BSD-3-Clause |
 | `golang.org/x/sync` | v0.25.0 | yes | BSD-3-Clause |
 | `golang.org/x/sys` | v0.50.0 | yes | BSD-3-Clause |
