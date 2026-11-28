@@ -416,6 +416,8 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	// callback so the progress bar is updated by one at a time.
 	var progMu sync.Mutex
 	bar := newProgressBar(cmd.OutOrStdout(), "Indexing files", g.Quiet || g.JSON)
+	bar.StartSpin("Discovering repository files...")
+	defer bar.Stop()
 	runner := pipeline.NewRunner(walker, pipeline.Options{
 		Workers:      workers,
 		MemoryLimit:  limiter.SizingLimit(),
@@ -456,10 +458,15 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("indexing cancelled; previous revision left in place")
 	}
+	commitSpin := newProgressBar(cmd.OutOrStdout(), "Publishing", g.Quiet || g.JSON)
+	commitSpin.StartSpin("Finalizing index & building lookups...")
+	defer commitSpin.Stop()
 	if err := sink.Flush(ctx); err != nil {
+		commitSpin.Finish("Index flush failed")
 		return fmt.Errorf("flush: %w", err)
 	}
 	if err := writer.Close(); err != nil {
+		commitSpin.Finish("Index writer close failed")
 		return fmt.Errorf("close writer: %w", err)
 	}
 
@@ -468,6 +475,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		// index its queries rely on. A failure here aborts the run, and the
 		// abort puts back whatever is still set aside.
 		if _, err := reg.RestoreDeferred(ctx); err != nil {
+			commitSpin.Finish("Index build failed")
 			return fmt.Errorf("build the indexes: %w", err)
 		}
 	}
@@ -478,10 +486,12 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	g.semanticRuntime().embed(ctx, reg, run.ID)
 
 	if err := reg.CommitRun(ctx, run.ID, registry.WithRecoveredPanics(parse.RecoveredPanics.Load())); err != nil {
+		commitSpin.Finish("Index publish failed")
 		return fmt.Errorf("publish index revision: %w", err)
 	}
 	committed = true
 	_, _ = reg.ReconcileInvariantStaleness(ctx, cfg.RepoRoot)
+	commitSpin.Finish(fmt.Sprintf("Published revision %d", run.ID))
 
 	// Publishing deleted the previous revision's rows, which is where most of
 	// an index's free pages come from.

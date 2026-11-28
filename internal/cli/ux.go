@@ -168,6 +168,8 @@ type progressBar struct {
 	mu         sync.Mutex
 	lastUpdate time.Time
 	lastPct    int64
+	spinStop   chan struct{}
+	spinDone   chan struct{}
 }
 
 func newProgressBar(w io.Writer, label string, quiet bool) *progressBar {
@@ -181,17 +183,96 @@ func newProgressBar(w io.Writer, label string, quiet bool) *progressBar {
 	return p
 }
 
+// StartSpin animates an interactive spinner with status text until Update or Finish is called.
+func (p *progressBar) StartSpin(msg string) {
+	if p.disabled {
+		return
+	}
+	p.mu.Lock()
+	if p.spinStop != nil {
+		p.mu.Unlock()
+		return
+	}
+	if !p.isTerminal {
+		p.mu.Unlock()
+		_, _ = fmt.Fprintf(p.w, "  %s\n", msg)
+		return
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	p.spinStop = stop
+	p.spinDone = done
+	p.mu.Unlock()
+
+	frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+	go func() {
+		defer close(done)
+		t := time.NewTicker(90 * time.Millisecond)
+		defer t.Stop()
+		i := 0
+		p.mu.Lock()
+		_, _ = fmt.Fprintf(p.w, "%s  %s %s", ansiClear, frames[0], msg)
+		p.mu.Unlock()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				i = (i + 1) % len(frames)
+				p.mu.Lock()
+				_, _ = fmt.Fprintf(p.w, "%s  %s %s", ansiClear, frames[i], msg)
+				p.mu.Unlock()
+			}
+		}
+	}()
+}
+
+func (p *progressBar) stopSpinLocked() {
+	if p.spinStop == nil {
+		return
+	}
+	close(p.spinStop)
+	done := p.spinDone
+	p.spinStop = nil
+	p.spinDone = nil
+	p.mu.Unlock()
+	<-done
+	p.mu.Lock()
+}
+
+// Stop halts any active spinner without printing a completion line.
+func (p *progressBar) Stop() {
+	if p.disabled {
+		return
+	}
+	p.mu.Lock()
+	p.stopSpinLocked()
+	p.mu.Unlock()
+}
+
 // Update renders progress for done/total files.
 func (p *progressBar) Update(done, total int64) {
-	if p.disabled || total <= 0 {
+	if p.disabled {
+		return
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stopSpinLocked()
+
+	now := time.Now()
+	if total <= 0 {
+		if p.isTerminal {
+			if now.Sub(p.lastUpdate) < 80*time.Millisecond {
+				return
+			}
+			p.lastUpdate = now
+			_, _ = fmt.Fprintf(p.w, "%s  %s... (%d files)", ansiClear, p.label, done)
+		}
 		return
 	}
 
 	pct := done * 100 / total
-	now := time.Now()
-
-	p.mu.Lock()
-	defer p.mu.Unlock()
 
 	if p.isTerminal {
 		// Throttle updates to at most once every 50ms unless finished
@@ -223,6 +304,7 @@ func (p *progressBar) Finish(finalMessage string) {
 		return
 	}
 	p.mu.Lock()
+	p.stopSpinLocked()
 	defer p.mu.Unlock()
 
 	ui := NewUI(p.w)
