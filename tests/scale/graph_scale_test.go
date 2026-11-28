@@ -406,6 +406,7 @@ func TestEveryToolAnswerStaysBoundedAtScale(t *testing.T) {
 		"skeleton":    {"path": "pkg0/file0.go"},
 		"precheck":    {"file_path": "pkg0/file0.go", "proposed_content": "package pkg0\n\nfunc F() {}\n"},
 		"taint":       {},
+		"dependency":  {"package": "example.com/nonexistent/pkg"},
 		// A goroutine dump of 2,000 frames, half in an indexed file and half
 		// in files the index does not hold: every frame is listed in the
 		// structured result, and the text must still fit.
