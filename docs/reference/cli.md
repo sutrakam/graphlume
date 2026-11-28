@@ -95,7 +95,7 @@ Most commands are 0 on success and 1 on error. Four gate:
 | [`arch --fail-on`](#arch) | 1 when a violation at or above that severity exists |
 | [`bench --fail-on-regression`](#bench) | 1 when any case fails |
 | [`docs --check`](#docs) | 1 when the committed documents have drifted |
-| [`vulns --fail-on`](#vulns) | 1 when a finding at that reachability or stronger exists, when its version could not be compared, or when an advisory file could not be read |
+| [`vulns --fail-on`](#vulns) | 1 findings, 2 advisory data cannot support an answer (missing_db, stale_db, incomplete_db), 3 usage |
 | [`rename`](#rename-old-new) | 0 would apply, or applied with `verify` passing or advisory; 1 error, `verify` `fail`, or an incomplete rollback; 2 refused (nothing written); 3 applied but not verified complete |
 | [`move`](#move-symbol-from-file-to-file) | 0 would apply, or applied and the package built; 1 error or an incomplete rollback; 2 refused (nothing written, or everything restored); 3 applied but no build checked it |
 
@@ -880,7 +880,7 @@ value as `exit_code`, with the counts as `failed` and `degraded`.
 | `restrictions` | each restriction in force and the layer that set it: the policy, `GRAPHLUME_OFFLINE`, your user config or `.graphlume.yml` |
 | `rejected overrides` | settings a weaker layer wrote that tried to relax a restriction, and so had no effect (a warning) |
 | `semantic model` | the cached model checked offline against its pinned SHA-256 and the policy's `allowed_model_sha256`. A file that is not the pinned asset fails; one the policy does not allow, or a consented model missing from the cache, is a warning |
-| `audit redaction` | only under `enforce_audit_redaction`: fails when the project's audit log still holds the arguments of calls recorded before 1.0.1 |
+| `audit redaction` | only under `enforce_audit_redaction`: fails when the project's audit log still holds the arguments of calls recorded before 1.1.0 |
 
 doctor never makes a network request. See [security](../security.md#the-os-policy-lock)
 for the policy file and the layers.
@@ -1088,8 +1088,8 @@ Any command takes `--trace-file <path>`: when it ends, successful or not, it
 writes where its time went as a Chrome trace. Open the file in
 `chrome://tracing` or [ui.perfetto.dev](https://ui.perfetto.dev). The command is
 the outer span; inside it sit the index lock wait, parsing, binding, the Go type
-check, each compiler indexer on a lane of its own, the imports and the final
-edge count. The file stays on your machine; nothing is sent anywhere.
+check, each compiler indexer on a lane of its own, the imports, the final
+edge count and, with semantic search on, the embedding pass. The file stays on your machine; nothing is sent anywhere.
 
 ```bash
 graphlume resolve --foreground --trace-file resolve.json
@@ -1199,8 +1199,11 @@ matches a name in the code? Semantic search embeds each function, method, type,
 class, interface and route handler (its split name, its container, its signature
 and the first line of its doc) with a small static model that runs on this
 machine, and uses the closest matches only to choose where a search or a context
-pack starts. A semantic hit is a *discovery mode* (`semantic_seed`), never a
-confidence: everything reached from it still comes from the graph with its own
+pack starts. Every eligible symbol is embedded, test files' included; the
+semantic ranking hybrid search fuses leaves test files out unless the query
+names tests (`test`, `tests`, `spec`, also inside an identifier), while
+search's `mode semantic` and context packs rank them too. A semantic hit is a
+*discovery mode* (`semantic_seed`), never a confidence: everything reached from it still comes from the graph with its own
 edge confidence, and a semantic hit is never `exact`.
 
 It is **off until you turn it on**, and the one download that turning it on
@@ -1246,7 +1249,11 @@ published by the project owner, and until then `GRAPHLUME_MODEL_MIRROR` or
 `--model-dir` is how the file reaches a machine.
 
 Vectors are written under the same index lock as every other write, on every
-write path: a full index, an incremental update, `resolve` and `watch`. The cap,
+write path: a full index, an incremental update, `resolve` and `watch`. A
+symbol keeps its vector while its file path, qualified name and embedded text
+are unchanged, even when a rebuild or an update gives it a new id, and a pass
+over vectors that are already current reads only the symbols that have none;
+[performance](../performance.md#semantic-search) has the measured cost. The cap,
 `semantic.max_symbols` in your user config (default 300000), keeps exported and
 top-level symbols first when a repository has more; `status` names the number
 left out. It must be a positive number: 0 or a negative value turns semantic
@@ -3830,7 +3837,7 @@ tail -n 500 audit.jsonl | graphlume stats -
 | `--session ID` | count only one session's calls; the others are reported as left out, never as outside the date range |
 | `--export csv\|json` | write the per-tool table as CSV (`encoding/csv`), or the summary as JSON; any other value is refused |
 | `--slowest N` | how many of the slowest calls to list (default 10, at most 100) |
-| `--purge-args` | rewrite the log without the call arguments that versions before 1.0.1 recorded; every other field is kept. Stop servers writing to the log first |
+| `--purge-args` | rewrite the log without the call arguments that versions before 1.1.0 recorded; every other field is kept. Stop servers writing to the log first |
 | `--card` | print a short [usage card](#the-usage-card) sized for a screenshot, with the network requests GraphLume itself sent; `--json` prints it as JSON |
 | `--days N` | with `--card`, count only the last N days of calls and requests (the same as `--since Nd`) |
 | `--svg FILE` | with `--card`, also write the card as one self-contained SVG (`-` writes only the SVG, to stdout) |
@@ -3842,7 +3849,7 @@ above 60 s prints as `>60s` (`60001` in `--json`). The summary counts sessions,
 repeated-call loops (the same call three times in five minutes, remembered for
 the 256 most recently seen calls), failure streaks (three failed or empty
 answers in a row within one session) and answers of 8,000 estimated tokens or
-more. When a log holds events from before 1.0.1,
+more. When a log holds events from before 1.1.0,
 which recorded each call's arguments as sent, the summary says so and names
 `--purge-args`.
 
@@ -4006,7 +4013,7 @@ tried, and how to fix it; it never picks a folder for you.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~940 tokens), `minimal` (8 tools, ~2.7k tokens, the default), `standard` (19 tools, ~6.6k tokens), `full` (49 tools, ~14.8k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~980 tokens), `minimal` (8 tools, ~2.7k tokens, the default), `standard` (19 tools, ~6.6k tokens), `full` (50 tools, ~14.8k tokens) |
 
 | `--list-tools` | print the exposed tools and exit |
 | `--workspace <name\|dir>` | narrow the index the server keeps current to one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
@@ -4370,6 +4377,44 @@ list is capped and says how many it left out. Names from the index keep only
 letters, digits and the punctuation names and routes use, so no indexed name can
 close the markers. Nothing in the block depends on the index revision or the
 clock, so `--check` reports drift only when what the brief says has changed.
+
+### `guard`
+
+Runs tree-sitter AST and call-graph structural anti-slop checks on working-tree changes (`guard diff`).
+
+```bash
+graphlume guard diff --base HEAD
+graphlume guard diff --base HEAD --format json
+graphlume guard diff --base HEAD --format sarif
+```
+
+| Flag | Effect |
+|---|---|
+| `--base REV` | base git revision to compare against (default `HEAD`) |
+| `--format FMT` | output format: `text`, `json`, or `sarif` |
+| `--threshold N` | caller in-degree threshold for `AST004_UNCOVERED_BLAST_RADIUS` warnings (default `5`) |
+
+Exits `2` if any blocking finding (`AST001_ASSERTION_EROSION`, `AST002_TEST_WEAKENING`, `AST003_SILENT_ERROR_SWALLOWING`, or `AST005_BOUNDARY_VIOLATION`) is detected.
+
+### `invariant`
+
+Manages human-approved architectural invariants anchored to stable graph keys (`repo`, `module`, `file`, or `file::symbol`). Approved invariants are delivered just-in-time in MCP tool responses (ordered by severity `block` → `warn` → `info`, capped at 5 items / 1.5 KB).
+
+```bash
+graphlume invariant add --target "internal/pay/pack.go::PackMessage" --title "Never log Field 52" --body "Use RedactField52()." --severity block
+graphlume invariant review
+graphlume invariant approve <id>
+graphlume invariant reject <id>
+graphlume invariant list --status approved
+```
+
+| Subcommand / Flag | Effect |
+|---|---|
+| `add` | add an invariant (immediately `approved` when run by human CLI; pass `--pending` to queue) |
+| `approve <id>` | promote a `pending` or `stale` invariant to `approved` and refresh its `anchored_ast_hash` |
+| `reject <id>` | mark an invariant as `rejected` |
+| `review` | list `pending` and `stale` invariants, or pass `--approve <id>` / `--reject <id>` |
+| `list` | list invariants filtered by `--status` and `--target` |
 
 ### `completion`
 

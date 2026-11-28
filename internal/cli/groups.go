@@ -67,11 +67,11 @@ func commandGroupOf() map[string]string {
 		"impact": groupChange, "pr-impact": groupChange, "plan-change": groupChange, "rename": groupChange,
 		"move":   groupChange,
 		"owners": groupChange, "compile": groupChange, "verify": groupChange,
-		"diff": groupChange, "minimize-diff": groupChange, "handoff": groupChange, "partition": groupChange,
+		"diff": groupChange, "minimize-diff": groupChange, "handoff": groupChange, "partition": groupChange, "guard": groupChange,
 
 		// Check the repository and the index.
 		"status": groupHealth, "doctor": groupHealth, "ps": groupHealth, "reload": groupHealth, "bundle": groupHealth, "languages": groupHealth,
-		"blindspots": groupHealth, "lesson": groupHealth, "dead-code": groupHealth, "hotspots": groupHealth,
+		"blindspots": groupHealth, "lesson": groupHealth, "invariant": groupHealth, "dead-code": groupHealth, "hotspots": groupHealth,
 		"bus-factor": groupHealth, "arch": groupHealth, "policy": groupHealth, "accuracy": groupHealth, "bench": groupHealth,
 		"vulns": groupHealth, "coverage": groupHealth,
 

@@ -4378,6 +4378,44 @@ letters, digits and the punctuation names and routes use, so no indexed name can
 close the markers. Nothing in the block depends on the index revision or the
 clock, so `--check` reports drift only when what the brief says has changed.
 
+### `guard`
+
+Runs tree-sitter AST and call-graph structural anti-slop checks on working-tree changes (`guard diff`).
+
+```bash
+graphlume guard diff --base HEAD
+graphlume guard diff --base HEAD --format json
+graphlume guard diff --base HEAD --format sarif
+```
+
+| Flag | Effect |
+|---|---|
+| `--base REV` | base git revision to compare against (default `HEAD`) |
+| `--format FMT` | output format: `text`, `json`, or `sarif` |
+| `--threshold N` | caller in-degree threshold for `AST004_UNCOVERED_BLAST_RADIUS` warnings (default `5`) |
+
+Exits `2` if any blocking finding (`AST001_ASSERTION_EROSION`, `AST002_TEST_WEAKENING`, `AST003_SILENT_ERROR_SWALLOWING`, or `AST005_BOUNDARY_VIOLATION`) is detected.
+
+### `invariant`
+
+Manages human-approved architectural invariants anchored to stable graph keys (`repo`, `module`, `file`, or `file::symbol`). Approved invariants are delivered just-in-time in MCP tool responses (ordered by severity `block` → `warn` → `info`, capped at 5 items / 1.5 KB).
+
+```bash
+graphlume invariant add --target "internal/pay/pack.go::PackMessage" --title "Never log Field 52" --body "Use RedactField52()." --severity block
+graphlume invariant review
+graphlume invariant approve <id>
+graphlume invariant reject <id>
+graphlume invariant list --status approved
+```
+
+| Subcommand / Flag | Effect |
+|---|---|
+| `add` | add an invariant (immediately `approved` when run by human CLI; pass `--pending` to queue) |
+| `approve <id>` | promote a `pending` or `stale` invariant to `approved` and refresh its `anchored_ast_hash` |
+| `reject <id>` | mark an invariant as `rejected` |
+| `review` | list `pending` and `stale` invariants, or pass `--approve <id>` / `--reject <id>` |
+| `list` | list invariants filtered by `--status` and `--target` |
+
 ### `completion`
 
 Standard Cobra shell-completion generator: `graphlume completion bash|zsh|fish|powershell`.

@@ -831,6 +831,7 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	if r.Provenance == nil {
 		r.Provenance = s.provenanceFor(ctx, r.IndexRevision)
 	}
+	s.attachInvariants(ctx, r)
 	// The tool's own summary, kept so the lead can be recomputed in front of
 	// it. What the lead says depends on what Bound cuts, and what Bound cuts
 	// depends on how long the summary is.

@@ -1,0 +1,283 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	"github.com/satyendrakumarsingh/graphlume/internal/capability"
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/tests"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/diffguard"
+	"github.com/satyendrakumarsingh/graphlume/internal/graph"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/report"
+
+	"github.com/spf13/cobra"
+)
+
+func newGuardCmd(g *Global) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "guard",
+		Short: "Run structural AST and graph anti-slop checks on code changes",
+		Long: `Runs tree-sitter AST and call-graph structural checks over changed files
+to catch assertion erosion, test weakening, silent error swallowing, uncovered
+blast radius, and architectural boundary violations.`,
+	}
+	cmd.AddCommand(newGuardDiffCmd(g))
+	return cmd
+}
+
+type guardDiffOutput struct {
+	Base         string              `json:"base"`
+	FilesChecked int                 `json:"files_checked"`
+	BlockCount   int                 `json:"block_count"`
+	WarnCount    int                 `json:"warn_count"`
+	Findings     []diffguard.Finding `json:"findings"`
+}
+
+func newGuardDiffCmd(g *Global) *cobra.Command {
+	var base string
+	var format string
+	var threshold int
+
+	cmd := &cobra.Command{
+		Use:   "diff",
+		Short: "Check working-tree changes against a base revision using tree-sitter ASTs",
+		Long: `Parses the before (base ref) and after (working tree) versions of every
+changed file into tree-sitter ASTs, aligns modified functions by name, and runs
+structural anti-slop and boundary checks.
+
+Exits 2 if any blocking finding is detected.`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := cmd.Context()
+			cfg := g.Config()
+			root := cfg.RepoRoot
+			if root == "" {
+				root = "."
+			}
+			if format == "" {
+				if g.JSON {
+					format = "json"
+				} else {
+					format = "text"
+				}
+			}
+			switch format {
+			case "text", "json", "sarif":
+			default:
+				return fmt.Errorf("--format %q: want text, json, or sarif", format)
+			}
+
+			entries, err := acquiregit.ChangedPaths(ctx, root, base)
+			if err != nil {
+				return fmt.Errorf("guard diff: %w", err)
+			}
+
+			var paths []string
+			modifiedFiles := make(map[string]bool, len(entries))
+			for _, e := range entries {
+				if e.Deleted() {
+					continue
+				}
+				clean := filepath.ToSlash(e.Path)
+				if diffguard.DetectLanguage(clean) == "" {
+					continue
+				}
+				paths = append(paths, clean)
+				modifiedFiles[clean] = true
+			}
+
+			baseBlobs, _ := acquiregit.BlobsAt(ctx, root, base, paths)
+			boundaryRules := boundaryRulesFromConfig(cfg)
+			eng := diffguard.NewEngine()
+			rootDir, err := os.OpenRoot(root)
+			if err != nil {
+				return fmt.Errorf("guard diff: open root: %w", err)
+			}
+			defer func() { _ = rootDir.Close() }()
+
+			var findings []diffguard.Finding
+			for _, p := range paths {
+				headBytes, err := rootDir.ReadFile(filepath.FromSlash(p))
+				if err != nil {
+					continue
+				}
+				baseBytes := baseBlobs[p]
+				f, err := eng.CheckFile(ctx, "", p, baseBytes, headBytes)
+				if err != nil {
+					return fmt.Errorf("guard diff %s: %w", p, err)
+				}
+				findings = append(findings, f...)
+
+				if len(boundaryRules) > 0 {
+					bf, err := eng.CheckBoundary(ctx, "", p, baseBytes, headBytes, boundaryRules)
+					if err == nil {
+						findings = append(findings, bf...)
+					}
+				}
+			}
+
+			if blast := checkIndexBlastRadius(ctx, g.DBPath(), modifiedFiles, threshold); len(blast) > 0 {
+				findings = append(findings, blast...)
+			}
+
+			blockCount, warnCount := 0, 0
+			for _, f := range findings {
+				if f.Severity == diffguard.SeverityBlock {
+					blockCount++
+				} else {
+					warnCount++
+				}
+			}
+
+			out := cmd.OutOrStdout()
+			switch format {
+			case "json":
+				if findings == nil {
+					findings = []diffguard.Finding{}
+				}
+				if err := emitJSON(out, guardDiffOutput{
+					Base:         base,
+					FilesChecked: len(paths),
+					BlockCount:   blockCount,
+					WarnCount:    warnCount,
+					Findings:     findings,
+				}); err != nil {
+					return err
+				}
+			case "sarif":
+				rf := make([]report.Finding, 0, len(findings))
+				for _, f := range findings {
+					sev := "medium"
+					if f.Severity == diffguard.SeverityBlock {
+						sev = "high"
+					}
+					rf = append(rf, report.Finding{
+						RuleID:          f.RuleID,
+						RuleDescription: f.RuleID,
+						Severity:        sev,
+						Message:         f.Message,
+						Path:            f.FilePath,
+						Line:            f.Line,
+						Confidence:      "high",
+					})
+				}
+				if err := emitJSON(out, report.BuildSARIF(Version, rf)); err != nil {
+					return err
+				}
+			default:
+				if len(findings) == 0 {
+					_, _ = fmt.Fprintf(out, "guard diff (%s): %d file(s) checked, 0 findings.\n", base, len(paths))
+				} else {
+					for _, f := range findings {
+						_, _ = fmt.Fprintf(out, "[%s] %s %s:%d — %s\n", strings.ToUpper(f.Severity), f.RuleID, f.FilePath, f.Line, f.Message)
+					}
+					_, _ = fmt.Fprintf(out, "\nguard diff (%s): %d file(s) checked, %d block, %d warn.\n", base, len(paths), blockCount, warnCount)
+				}
+			}
+
+			if blockCount > 0 {
+				return &ExitCodeError{
+					Code: 2,
+					Err:  fmt.Errorf("guard diff found %d blocking issue(s)", blockCount),
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&base, "base", "HEAD", "base git revision to compare against")
+	cmd.Flags().StringVar(&format, "format", "", "output format: text, json, or sarif")
+	cmd.Flags().IntVar(&threshold, "threshold", 5, "caller in-degree threshold for AST004 uncovered blast-radius warnings")
+	return cmd
+}
+
+func boundaryRulesFromConfig(cfg config.Config) []diffguard.BoundaryRule {
+	var out []diffguard.BoundaryRule
+	for _, r := range cfg.Policy.ForbidEdge {
+		if r.From != "" && r.To != "" {
+			name := r.Name
+			if name == "" {
+				name = r.From + "->" + r.To
+			}
+			out = append(out, diffguard.BoundaryRule{
+				Name:         name,
+				FromPrefix:   r.From,
+				ForbidImport: r.To,
+			})
+		}
+	}
+	return out
+}
+
+func checkIndexBlastRadius(ctx context.Context, dbPath string, modifiedFiles map[string]bool, threshold int) []diffguard.Finding {
+	if len(modifiedFiles) == 0 || dbPath == "" {
+		return nil
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		return nil
+	}
+	db, err := openReadOnly(ctx, dbPath)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = db.Close() }()
+
+	reg := registry.New(db)
+	run, err := reg.CurrentRun(ctx)
+	if err != nil {
+		return nil
+	}
+	deps := capability.Deps{Graph: graph.New(db), Registry: reg}
+
+	var blasts []diffguard.SymbolBlast
+	for path := range modifiedFiles {
+		rows, err := db.QueryContext(ctx, `
+			SELECT s.id, s.name, s.start_line
+			FROM symbols s
+			JOIN files f ON f.id = s.file_id
+			WHERE s.index_run_id = ? AND f.path = ? AND s.kind IN ('function', 'method')`,
+			run.ID, path,
+		)
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var id int64
+			var name string
+			var line int
+			if err := rows.Scan(&id, &name, &line); err != nil {
+				continue
+			}
+			var inDeg int
+			_ = db.QueryRowContext(ctx, `
+				SELECT COUNT(DISTINCT src_symbol_id) FROM edges
+				WHERE index_run_id = ? AND dst_symbol_id = ? AND kind = 'CALLS'`,
+				run.ID, id,
+			).Scan(&inDeg)
+			if inDeg < threshold {
+				continue
+			}
+			var testFiles []string
+			if td, err := tests.FindTests(ctx, deps, run.ID, name); err == nil {
+				for _, t := range td.Tests {
+					if t.FilePath != "" {
+						testFiles = append(testFiles, t.FilePath)
+					}
+				}
+			}
+			blasts = append(blasts, diffguard.SymbolBlast{
+				FilePath:        path,
+				SymbolKey:       path + "::" + name,
+				Line:            line,
+				InDegree:        inDeg,
+				LinkedTestFiles: testFiles,
+			})
+		}
+		_ = rows.Close()
+	}
+	return diffguard.CheckBlastRadius(blasts, modifiedFiles, threshold)
+}

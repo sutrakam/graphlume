@@ -175,6 +175,10 @@ type Response struct {
 	// beside the figures without parsing prose. Absent on other tools.
 	History *HistoryWindow `json:"history_window,omitempty"`
 
+	// Invariants are human-approved architectural constraints matching the
+	// target symbol, file, module, or repository, capped at 5 items / 1.5 KB.
+	Invariants []InvariantBrief `json:"invariants,omitempty"`
+
 	// itemCap overrides Limits.MaxItems for a tool with a `limit` of its own
 	// and no total to page against (search). Zero means no override.
 	itemCap int
@@ -1370,6 +1374,9 @@ func (r *Response) RenderText() string {
 	}
 	for _, n := range r.Notes {
 		fmt.Fprintf(&b, "note: %s\n", n)
+	}
+	for _, inv := range r.Invariants {
+		fmt.Fprintf(&b, "invariant [%s] (%s): %s — %s\n", inv.Severity, inv.TargetKey, inv.Title, inv.Body)
 	}
 	b.WriteString(r.metadataExtras())
 

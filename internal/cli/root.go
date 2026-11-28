@@ -235,6 +235,8 @@ QUICK START:
 		newVulnsCmd(g),
 		newCICmd(g),
 		newPolicyCmd(g),
+		newGuardCmd(g),
+		newInvariantCmd(g),
 	)
 	for _, mk := range optionalCommands {
 		root.AddCommand(mk(g))

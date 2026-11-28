@@ -481,6 +481,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		return fmt.Errorf("publish index revision: %w", err)
 	}
 	committed = true
+	_, _ = reg.ReconcileInvariantStaleness(ctx, cfg.RepoRoot)
 
 	// Publishing deleted the previous revision's rows, which is where most of
 	// an index's free pages come from.
