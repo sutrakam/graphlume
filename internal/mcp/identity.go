@@ -148,7 +148,7 @@ func (s *Server) callIdentity(call *sdk.CallToolRequest) callIdentity {
 	if call.Extra != nil {
 		header = call.Extra.Header
 	}
-	if header == nil && call.Session == nil {
+	if mode != SessionModeStateless && header == nil && call.Session == nil {
 		return local
 	}
 
@@ -173,7 +173,7 @@ func (s *Server) callIdentity(call *sdk.CallToolRequest) callIdentity {
 	}
 
 	if mode == SessionModeStateless {
-		client := "unknown client"
+		client := ""
 		if ci := call.ClientInfo(); ci != nil && clientLabel(ci.Name, 64) != "" {
 			client = clientLabel(ci.Name, 64)
 			if v := clientLabel(ci.Version, 32); v != "" {

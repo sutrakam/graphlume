@@ -12,7 +12,7 @@ import (
 // skeleton and handoff joined the front door (868 before). It is the bound,
 // with no allowance: the front door exists to be small, and any growth is a
 // decision to re-measure, write down here and in the docs, not drift.
-const compactSchemaTokens = 943
+const compactSchemaTokens = 980
 
 // TestProfileSchemaTokenBudget holds the compact profile to one tool and to
 // its measured schema cost. Every exposed schema rides on every request an

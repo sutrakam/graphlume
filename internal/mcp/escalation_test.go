@@ -236,6 +236,7 @@ func TestEscalationSeverityFollowsTheWindow(t *testing.T) {
 // grouped by it. A call whose index position is unknown never proves a loop.
 func TestEscalationPerClientInStatelessMode(t *testing.T) {
 	srv := newHandoffServer(t)
+	srv.deps.SessionMode = SessionModeStateless
 	call := func(header string, client *sdk.Implementation) *sdk.CallToolRequest {
 		h := http.Header{}
 		if header != "" {
@@ -253,8 +254,8 @@ func TestEscalationPerClientInStatelessMode(t *testing.T) {
 	if !plain.perClient || plain.client != "agent@2.1" {
 		t.Fatalf("stateless with no header: identity %+v, want per client agent@2.1", plain)
 	}
-	if id := srv.callIdentity(call("", nil)); !id.perClient || id.client != "unknown client" || id.key == plain.key {
-		t.Fatalf("stateless with no client info: identity %+v, want per client, unknown, not agent's key", id)
+	if id := srv.callIdentity(call("", nil)); !id.perClient || id.client != "" || id.key == plain.key {
+		t.Fatalf("stateless with no client info: identity %+v, want per client, empty client, not agent's key", id)
 	}
 	a, b := srv.callIdentity(call("run-a", agent)), srv.callIdentity(call("run-b", agent))
 	if a.perClient || b.perClient || a.key == b.key || strings.Contains(a.key, "run-a") {

@@ -541,9 +541,6 @@ func fullOnlyTools() []string {
 		"skeleton",
 		"precheck",
 		"scope",
-		"skeleton",
-		"precheck",
-		"scope",
 		"stacktrace",
 		"dependency",
 	}

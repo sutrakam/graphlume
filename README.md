@@ -294,7 +294,7 @@ Give the agent exactly what a task needs, and nothing it does not.
 | `pack` | The repository, or part of it, as one XML, Markdown or JSON prompt with secrets redacted |
 | `minimize-diff` | A unified diff compressed for an agent |
 | `lesson` | A local memory of what context missed, so ranking improves over time |
-| `serve --profile compact` | One front-door MCP tool of about 940 tokens instead of the full schema |
+| `serve --profile compact` | One front-door MCP tool of about 980 tokens instead of the full schema |
 
 
 > [!TIP]
@@ -316,14 +316,14 @@ Fresh on your machine, shared across your team and CI.
 
 #### MCP tool profiles
 
-49 tools in four profiles, so you decide how much schema enters the agent's context:
+50 tools in four profiles, so you decide how much schema enters the agent's context:
 
 | Profile | Tools | Includes |
 |---|---:|---|
 | `minimal` | 8 | `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19 | minimal plus `impact`, `tests`, `plan`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `coverage`, `blindspots` |
-| `full` | 49 | standard plus `trace`, `callees`, `implementations`, `changes`, `patch`, `owners`, `hotspots`, `deadcode`, `communities`, `structure`, `tour`, `arch`, `policy`, `deps`, `licenses`, `vulns`, `sbom`, `events`, `graph`, the session tools `scope`, `prompt` and `handoff`, `skeleton`, `precheck`, `taint`, `stacktrace` and more |
-| `compact` | 1 | a single front-door tool of about 940 tokens, which also routes `skeleton` and `handoff` |
+| `full` | 50 | standard plus `trace`, `callees`, `implementations`, `changes`, `patch`, `owners`, `hotspots`, `deadcode`, `communities`, `structure`, `tour`, `arch`, `policy`, `deps`, `dependency`, `licenses`, `vulns`, `sbom`, `events`, `graph`, the session tools `scope`, `prompt` and `handoff`, `skeleton`, `precheck`, `taint`, `stacktrace` and more |
+| `compact` | 1 | a single front-door tool of about 980 tokens, which also routes `skeleton` and `handoff` |
 
 
 > [!NOTE]
