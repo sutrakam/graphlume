@@ -857,6 +857,9 @@ func goModDownloadItems(repoRoot string, projectDirs []string, tc Toolchain, got
 		fmt.Sprintf("The go command keeps that Go in its module cache; your installed %s is not changed.", installed.String()),
 		fmt.Sprintf("To use your own instead, install Go %s (https://go.dev/dl/) and run graphlume init --all again.", want.String()[2:]),
 	}
+	if isGoToolchainCached(want.toolchain()) {
+		it.Notes = append(it.Notes, fmt.Sprintf("Go %s was detected in your local Go module cache and will be reused directly.", want.String()[2:]))
+	}
 	it.Manual = "GOTOOLCHAIN=" + want.toolchain() + " go mod download"
 	if strings.TrimSpace(gotoolchain) == "local" {
 		// The user refused toolchain downloads: no question, only the advice.
@@ -870,6 +873,41 @@ func goModDownloadItems(repoRoot string, projectDirs []string, tc Toolchain, got
 	}
 	it.Env = []string{"GOTOOLCHAIN=" + want.toolchain()}
 	return append(out, it)
+}
+
+// isGoToolchainCached reports whether the requested Go toolchain version (e.g. "go1.26.5")
+// is already present in the local Go module cache.
+func isGoToolchainCached(tc string) bool {
+	if tc == "" {
+		return false
+	}
+	modCache := os.Getenv("GOMODCACHE")
+	if modCache == "" {
+		if gp := os.Getenv("GOPATH"); gp != "" {
+			modCache = filepath.Join(gp, "pkg", "mod")
+		} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+			modCache = filepath.Join(home, "go", "pkg", "mod")
+		}
+	}
+	if modCache == "" {
+		return false
+	}
+	pattern := filepath.Join(modCache, "golang.org", "toolchain@*"+tc+"*")
+	matches, err := filepath.Glob(pattern)
+	if err != nil || len(matches) == 0 {
+		return false
+	}
+	exe := "go"
+	if runtime.GOOS == "windows" {
+		exe = "go.exe"
+	}
+	for _, m := range matches {
+		bin := filepath.Join(m, "bin", exe)
+		if fi, err := os.Stat(bin); err == nil && !fi.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func goModDownloadItem(repoRoot string, projectDirs []string) SetupItem {

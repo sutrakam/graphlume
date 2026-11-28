@@ -291,7 +291,7 @@ func runMove(cmd *cobra.Command, g *Global, o moveOptions) error {
 	case !applied:
 		return fmt.Errorf("move: %s", msg)
 	case msg != "":
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", msg)
+		warnLine(cmd.ErrOrStderr(), "warning: ", msg)
 	}
 	rep.Applied = true
 	rep.Files = []string{dst.Path, src.Path}

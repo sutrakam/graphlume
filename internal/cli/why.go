@@ -77,7 +77,16 @@ and where is it written?
 				return emitJSON(cmd.OutOrStdout(), map[string]any{"from": args[0], "to": args[1], "edges": out})
 			}
 			w := cmd.OutOrStdout()
+			ui := NewUI(w)
 			if len(out) == 0 {
+				if ui.color {
+					ui.ActionNotice("warn",
+						fmt.Sprintf("No edge from %s to %s is recorded", args[0], args[1]),
+						"unresolved, not proof there is no call",
+						nil,
+						"Inspect callers", fmt.Sprintf("graphlume callers %s", args[1]))
+					return nil
+				}
 				_, _ = fmt.Fprintf(w, "No edge from %s to %s is recorded. That is unresolved, not proof there is no call: "+
 					"graphlume callers %s lists what does reach it.\n", args[0], args[1], args[1])
 				return nil
@@ -93,7 +102,13 @@ and where is it written?
 			}
 			_ = tw.Flush()
 			if out[0].Confidence != "exact" {
-				_, _ = fmt.Fprintln(w, "\nNone of these is compiler-proven. A compiler indexer for the language (graphlume indexers list) would prove or withdraw them.")
+				if ui.color {
+					fmt.Fprintln(w)
+					ui.ActionNotice("info", "None of these edges is compiler-proven", "graded by AST heuristics", nil,
+						"Check indexers", "graphlume indexers list")
+				} else {
+					_, _ = fmt.Fprintln(w, "\nNone of these is compiler-proven. A compiler indexer for the language (graphlume indexers list) would prove or withdraw them.")
+				}
 			}
 			return nil
 		},

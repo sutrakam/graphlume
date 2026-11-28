@@ -415,6 +415,108 @@ func (u *UI) KV(label, value string) {
 	}
 }
 
+// FormatInt formats an integer with comma thousands separators (e.g. 1,932,955).
+func FormatInt(n int64) string {
+	in := fmt.Sprintf("%d", n)
+	neg := false
+	if n < 0 {
+		neg = true
+		in = in[1:]
+	}
+	var out []byte
+	l := len(in)
+	for i, c := range in {
+		if i > 0 && (l-i)%3 == 0 {
+			out = append(out, ',')
+		}
+		out = append(out, byte(c))
+	}
+	if neg {
+		return "-" + string(out)
+	}
+	return string(out)
+}
+
+// CommandChip formats a runnable CLI command in bold bright cyan on interactive terminals.
+func (u *UI) CommandChip(cmd string) string {
+	if u.color {
+		return ansiBold + ansiBrightCyan + cmd + ansiReset
+	}
+	return cmd
+}
+
+// ActionHint prints an indented branch with a highlighted action command chip.
+func (u *UI) ActionHint(actionLabel, cmd string) {
+	if u.color {
+		_, _ = fmt.Fprintf(u.w, "    %s↳%s %-20s %s\n", ansiCyan, ansiReset, u.Dim(actionLabel+":"), u.CommandChip(cmd))
+	} else {
+		_, _ = fmt.Fprintf(u.w, "    ↳ %-20s %s\n", actionLabel+":", cmd)
+	}
+}
+
+// ConfidenceDot formats a colored bullet dot based on edge confidence tier.
+func (u *UI) ConfidenceDot(c string) string {
+	switch strings.ToLower(strings.TrimSpace(c)) {
+	case "exact":
+		if u.color {
+			return ansiBrightGreen + "●" + ansiReset
+		}
+		return "●"
+	case "high":
+		if u.color {
+			return ansiCyan + "●" + ansiReset
+		}
+		return "●"
+	case "medium":
+		if u.color {
+			return ansiYellow + "●" + ansiReset
+		}
+		return "●"
+	case "low":
+		if u.color {
+			return ansiDim + "●" + ansiReset
+		}
+		return "●"
+	default:
+		return "○"
+	}
+}
+
+// ActionNotice prints a structured warning or info callout block with branch items and an action command chip.
+func (u *UI) ActionNotice(level, title, subtitle string, branches []string, actionLabel, cmd string) {
+	badge := u.StateDot(level)
+	if level == "warn" || level == "warning" {
+		if u.color {
+			badge = ansiYellow + "⚠" + ansiReset
+		} else {
+			badge = "▲"
+		}
+	} else if level == "info" {
+		if u.color {
+			badge = ansiCyan + "ℹ" + ansiReset
+		} else {
+			badge = "ℹ"
+		}
+	}
+	header := fmt.Sprintf("%s %s%s%s", badge, ansiBold, title, ansiReset)
+	if subtitle != "" {
+		header += fmt.Sprintf(" %s· %s%s", ansiDim, subtitle, ansiReset)
+	}
+	if !u.color {
+		header = fmt.Sprintf("%s %s", badge, title)
+		if subtitle != "" {
+			header += fmt.Sprintf(" · %s", subtitle)
+		}
+	}
+	_, _ = fmt.Fprintln(u.w, header)
+	for _, b := range branches {
+		u.TreeItem(false, "%s", b)
+	}
+	if cmd != "" {
+		u.ActionHint(actionLabel, cmd)
+	}
+}
+
 // progressBar renders an in-place dynamic progress indicator on interactive terminals.
 type progressBar struct {
 	w          io.Writer
@@ -709,4 +811,62 @@ func (u *UI) NextSteps(project string) {
 	_, _ = fmt.Fprintf(u.w, "  4. %-24s %s\n", u.Bold("graphlume blindspots"), "Detect unindexed files, budget timeouts, and code intelligence blind spots")
 	_, _ = fmt.Fprintf(u.w, "  5. %-24s %s\n", u.Bold("graphlume bundle"), "Export sanitized diagnostic report (to attach to GitHub issue or email)")
 	_, _ = fmt.Fprintln(u.w)
+}
+
+// warnLine prints a warning on w. At a colour terminal it carries the same
+// yellow ⚠ as UI.Warn; anywhere else it is the plain line, after plainPrefix
+// ("warning: " or "graphlume: warning: "), that scripts and logs match on.
+func warnLine(w io.Writer, plainPrefix, msg string) {
+	if colorSupported(w) {
+		_, _ = fmt.Fprintf(w, "%s⚠ warning:%s %s\n", ansiYellow, ansiReset, msg)
+		return
+	}
+	_, _ = fmt.Fprintf(w, "%s%s\n", plainPrefix, msg)
+}
+
+// errorLine prints a command's error on w: a red ✘ at a colour terminal, the
+// plain "error: …" line everywhere else.
+func errorLine(w io.Writer, msg string) {
+	if colorSupported(w) {
+		_, _ = fmt.Fprintf(w, "%s%s✘ error:%s %s\n", ansiBold, ansiRed, ansiReset, msg)
+		return
+	}
+	_, _ = fmt.Fprintf(w, "error: %s\n", msg)
+}
+
+// successMark is the ✔ a finished step starts with, green at a colour terminal.
+func successMark(w io.Writer) string {
+	if colorSupported(w) {
+		return ansiGreen + "✔" + ansiReset
+	}
+	return "✔"
+}
+
+// warnLabel is the WARNING label of a report line, yellow at a colour terminal.
+func warnLabel(w io.Writer) string {
+	if colorSupported(w) {
+		return ansiBold + ansiYellow + "WARNING" + ansiReset
+	}
+	return "WARNING"
+}
+
+// donePrefix is the green "✔ " a finished step starts with at a colour
+// terminal, and nothing anywhere else, so piped output keeps its wording.
+func donePrefix(w io.Writer) string {
+	if colorSupported(w) {
+		return ansiGreen + "✔" + ansiReset + " "
+	}
+	return ""
+}
+
+// nextStepLine prints a command the reader can run next. At a colour
+// terminal it is a ↳ line with the command as a chip; anywhere else it keeps
+// the plain "  Label:   command" column layout.
+func nextStepLine(w io.Writer, label, cmd string) {
+	if colorSupported(w) {
+		_, _ = fmt.Fprintf(w, "  %s↳%s %s%s\n", ansiCyan, ansiReset,
+			alignText(ansiDim+label+ansiReset, 20), ansiBold+ansiBrightCyan+cmd+ansiReset)
+		return
+	}
+	_, _ = fmt.Fprintf(w, "  %-20s%s\n", label, cmd)
 }

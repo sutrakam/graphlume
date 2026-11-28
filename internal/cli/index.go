@@ -231,8 +231,8 @@ func tryIncremental(cmd *cobra.Command, g *Global, showDigest, rehash bool) (boo
 	out := cmd.OutOrStdout()
 	changed := report.Added + report.Modified + report.Deleted
 	if changed == 0 {
-		_, _ = fmt.Fprintf(out, "%s is up to date (%d files, revision %d, %dms)\n",
-			report.Project, report.Unchanged, report.IndexRun, report.DurationMS)
+		_, _ = fmt.Fprintf(out, "%s%s is up to date (%d files, revision %d, %dms)\n",
+			donePrefix(out), report.Project, report.Unchanged, report.IndexRun, report.DurationMS)
 		// Said even when nothing changed. A file left out for its size is left
 		// out on every run, and a command that reports "up to date" over it
 		// without naming it is how it stayed unnoticed.

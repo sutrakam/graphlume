@@ -389,155 +389,126 @@ servers that evaluate project build files).`,
 				})
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "Resolved %s (revision %d)\n", cfg.ProjectName, run.ID)
-			fmt.Fprintf(out, "  References:  %d\n", rs.Total)
-			// The percentage is over BINDABLE references, not over all of
-			// them, so this command publishes the same number the MCP tools
-			// and the portal do — see capability.CoverageFloor. Ambiguous and
-			// Unresolved are printed immediately below, which is the condition
-			// ResolutionStats.Bindable places on that denominator.
-			fmt.Fprintf(out, "  Resolved:    %d (%.1f%% of the %d that name something this index defines)\n",
-				rs.Resolved, rs.BindingRate()*100, rs.Bindable())
-			// The tiers of the REFERENCES this pass bound. They were printed
-			// under "Edges", where they summed to the resolved references and
-			// not to the edge count beside them: 2,564 / 367 / 1 under
-			// "Edges: 2342" on sinatra. A reference's tier is known only to the
-			// pass that binds it, so a later pass with nothing new to bind
-			// prints none.
-			var boundNow int64
-			for _, n := range stats.ByConfidence {
-				boundNow += n
-			}
-			if boundNow > 0 {
-				label := "by confidence:"
-				if boundNow != rs.Resolved {
-					label = fmt.Sprintf("%d bound in this pass, by confidence:", boundNow)
+			ui = NewUI(out)
+			if ui.color {
+				resolveSummary{
+					Project: cfg.ProjectName, RunID: run.ID, Duration: time.Since(start),
+					Refs: rs, Pass: stats, External: external,
+					EdgeTotal: edgeTotal, EdgeTiers: edgeTiers,
+					Access: access, Config: cfgUse, Infra: infra,
+					Mode: mode, SCIP: scipOut, LSP: lspOut, GoTypes: goOut,
+					Compilers: ciOut, ShowCompilers: !background,
+					Suggestions: sugg, Quiet: g.Quiet,
+				}.render(out, ui)
+			} else {
+				fmt.Fprintf(out, "Resolved %s (revision %d)\n", cfg.ProjectName, run.ID)
+				fmt.Fprintf(out, "  References:  %d\n", rs.Total)
+				fmt.Fprintf(out, "  Resolved:    %d (%.1f%% of the %d that name something this index defines)\n",
+					rs.Resolved, rs.BindingRate()*100, rs.Bindable())
+				var boundNow int64
+				for _, n := range stats.ByConfidence {
+					boundNow += n
 				}
-				fmt.Fprintf(out, "    %s\n", label)
-				for _, c := range []model.Confidence{model.ConfidenceHigh, model.ConfidenceMedium, model.ConfidenceLow} {
-					if n := stats.ByConfidence[c]; n > 0 {
-						fmt.Fprintf(out, "      %-8s %d\n", string(c)+":", n)
+				if boundNow > 0 {
+					label := "by confidence:"
+					if boundNow != rs.Resolved {
+						label = fmt.Sprintf("%d bound in this pass, by confidence:", boundNow)
+					}
+					fmt.Fprintf(out, "    %s\n", label)
+					for _, c := range []model.Confidence{model.ConfidenceHigh, model.ConfidenceMedium, model.ConfidenceLow} {
+						if n := stats.ByConfidence[c]; n > 0 {
+							fmt.Fprintf(out, "      %-8s %d\n", string(c)+":", n)
+						}
 					}
 				}
-			}
-			fmt.Fprintf(out, "  Ambiguous:   %d\n", rs.Ambiguous)
-			// A8 — name the part of `Ambiguous` that is a cap drop. Without
-			// this a name with 200 definitions and a name with two are the
-			// same number, and only the second is a disambiguation problem.
-			if stats.CapDropped > 0 {
-				fmt.Fprintf(out, "    %d had more candidates than the cap allows and were left unbound", stats.CapDropped)
-				// Only some paths can rescue an over-cap name by its
-				// receiver; where none did, saying "rescued 0" was noise.
-				if rescued := stats.CapExceeded - stats.CapDropped; rescued > 0 {
-					fmt.Fprintf(out, " (%d more exceeded it and the receiver narrowed them to a binding)", rescued)
-				}
-				fmt.Fprintln(out)
-			}
-			// What "unresolved" is, and only that. The resolver records it when
-			// no definition with that name is in the index. That covers calls
-			// into libraries, and it equally covers calls to code in this
-			// repository that the index holds no definition for: a language
-			// whose definitions are not extracted, a macro, a file that failed
-			// to parse. On redis at least 6,806 of the references labelled
-			// "calls outside this repository" were calls to its own functions.
-			fmt.Fprintf(out, "  Unresolved:  %d  (no definition of that name is indexed: code outside this\n", rs.Unresolved)
-			fmt.Fprintf(out, "               repository, or code in it that the index did not extract)\n")
-			// The part the resolver can SHOW leaves the repository: a call
-			// qualified by the standard library, a declared dependency, or a
-			// type imported from one.
-			if external > 0 {
-				fmt.Fprintf(out, "    %d shown to leave this repository (a standard-library or dependency call)\n", external)
-			}
-			if eventsMerged > 0 {
-				// `index` counts an event topic once per file that declares
-				// it; resolution folds them into one node, so the symbol
-				// count here is lower than the one `index` printed.
-				fmt.Fprintf(out, "  Events:      %d duplicate event-topic symbol(s) merged into one node per topic (symbol count is now %d lower than `index` printed)\n",
-					eventsMerged, eventsMerged)
-			}
-			if stats.Instantiations > 0 {
-				fmt.Fprintf(out, "  Constructs:  %d of the resolved calls create a type (INSTANTIATES, not CALLS)\n", stats.Instantiations)
-			}
-			// Edge rows, from the table: CALLS, INSTANTIATES, REFERENCES,
-			// EXTENDS and IMPLEMENTS, the kinds this pass writes. Fewer than
-			// the resolved references because references between the same two
-			// definitions share one.
-			fmt.Fprintf(out, "  Edges:       %d", edgeTotal)
-			switch {
-			case edgeTotal > 0 && stats.Edges == edgeTotal:
-				fmt.Fprintf(out, "  (one per caller and definition; references between the same pair share one)\n")
-			case edgeTotal > 0 && stats.Edges > 0:
-				fmt.Fprintf(out, "  (this pass wrote %d; the rest were already there)\n", stats.Edges)
-			case edgeTotal > 0:
-				fmt.Fprintf(out, "  (this pass found nothing new to bind)\n")
-			default:
-				fmt.Fprintln(out)
-			}
-			for _, c := range []model.Confidence{
-				model.ConfidenceExact, model.ConfidenceHigh, model.ConfidenceMedium, model.ConfidenceLow,
-			} {
-				if n := edgeTiers[c]; n > 0 {
-					fmt.Fprintf(out, "    %-8s %d\n", string(c)+":", n)
-				}
-			}
-			if access.Total > 0 {
-				fmt.Fprintf(out, "  Data access: %d statement(s), %d bound to a declared table, %d edges\n",
-					access.Total, access.Bound, access.Edges)
-				if access.Models > 0 {
-					fmt.Fprintf(out, "    %d through an ORM model declared in another file, %d resolved to that model's table\n",
-						access.Models, access.ModelsBound)
-				}
-				if access.Unbound > 0 {
-					// Not a failure. A query against a table this repository
-					// does not declare is a service reading somebody else's
-					// database, which is worth naming rather than hiding.
-					fmt.Fprintf(out, "    %d access(es) name tables no migration here declares", access.Unbound)
-					if len(access.UnboundTables) > 0 {
-						shown := access.UnboundTables
-						if len(shown) > 6 {
-							shown = shown[:6]
-						}
-						fmt.Fprintf(out, " (e.g. %s)", strings.Join(shown, ", "))
+				fmt.Fprintf(out, "  Ambiguous:   %d\n", rs.Ambiguous)
+				if stats.CapDropped > 0 {
+					fmt.Fprintf(out, "    %d had more candidates than the cap allows and were left unbound", stats.CapDropped)
+					if rescued := stats.CapExceeded - stats.CapDropped; rescued > 0 {
+						fmt.Fprintf(out, " (%d more exceeded it and the receiver narrowed them to a binding)", rescued)
 					}
 					fmt.Fprintln(out)
 				}
-			}
-			if cfgUse.Total > 0 {
-				fmt.Fprintf(out, "  Config:      %d read(s), %d bound to a declared key, %d edges\n",
-					cfgUse.Total, cfgUse.Bound, cfgUse.Edges)
-				if cfgUse.Unbound > 0 {
-					// The finding that catches a deployment failing at start-up:
-					// code reads a setting no committed file provides.
-					fmt.Fprintf(out, "    %d read(s) name keys no configuration file here declares "+
-						"— see 'graphlume config'\n", cfgUse.Unbound)
+				fmt.Fprintf(out, "  Unresolved:  %d  (no definition of that name is indexed: code outside this\n", rs.Unresolved)
+				fmt.Fprintf(out, "               repository, or code in it that the index did not extract)\n")
+				if external > 0 {
+					fmt.Fprintf(out, "    %d shown to leave this repository (a standard-library or dependency call)\n", external)
+				}
+				if eventsMerged > 0 {
+					fmt.Fprintf(out, "  Events:      %d duplicate event-topic symbol(s) merged into one node per topic (symbol count is now %d lower than `index` printed)\n",
+						eventsMerged, eventsMerged)
+				}
+				if stats.Instantiations > 0 {
+					fmt.Fprintf(out, "  Constructs:  %d of the resolved calls create a type (INSTANTIATES, not CALLS)\n", stats.Instantiations)
+				}
+				fmt.Fprintf(out, "  Edges:       %d", edgeTotal)
+				switch {
+				case edgeTotal > 0 && stats.Edges == edgeTotal:
+					fmt.Fprintf(out, "  (one per caller and definition; references between the same pair share one)\n")
+				case edgeTotal > 0 && stats.Edges > 0:
+					fmt.Fprintf(out, "  (this pass wrote %d; the rest were already there)\n", stats.Edges)
+				case edgeTotal > 0:
+					fmt.Fprintf(out, "  (this pass found nothing new to bind)\n")
+				default:
+					fmt.Fprintln(out)
+				}
+				for _, c := range []model.Confidence{
+					model.ConfidenceExact, model.ConfidenceHigh, model.ConfidenceMedium, model.ConfidenceLow,
+				} {
+					if n := edgeTiers[c]; n > 0 {
+						fmt.Fprintf(out, "    %-8s %d\n", string(c)+":", n)
+					}
+				}
+				if access.Total > 0 {
+					fmt.Fprintf(out, "  Data access: %d statement(s), %d bound to a declared table, %d edges\n",
+						access.Total, access.Bound, access.Edges)
+					if access.Models > 0 {
+						fmt.Fprintf(out, "    %d through an ORM model declared in another file, %d resolved to that model's table\n",
+							access.Models, access.ModelsBound)
+					}
+					if access.Unbound > 0 {
+						fmt.Fprintf(out, "    %d access(es) name tables no migration here declares", access.Unbound)
+						if len(access.UnboundTables) > 0 {
+							shown := access.UnboundTables
+							if len(shown) > 6 {
+								shown = shown[:6]
+							}
+							fmt.Fprintf(out, " (e.g. %s)", strings.Join(shown, ", "))
+						}
+						fmt.Fprintln(out)
+					}
+				}
+				if cfgUse.Total > 0 {
+					fmt.Fprintf(out, "  Config:      %d read(s), %d bound to a declared key, %d edges\n",
+						cfgUse.Total, cfgUse.Bound, cfgUse.Edges)
+					if cfgUse.Unbound > 0 {
+						fmt.Fprintf(out, "    %d read(s) name keys no configuration file here declares "+
+							"— see 'graphlume config'\n", cfgUse.Unbound)
+					}
+				}
+				if infra.Units > 0 {
+					fmt.Fprintf(out, "  Deployment:  %d unit(s), %d naming a build context, %d edges\n",
+						infra.Units, infra.WithContext, infra.Edges)
+					if unplaced := infra.WithContext - infra.Bound; unplaced > 0 {
+						fmt.Fprintf(out, "    %d unit(s) name a build context that matched no endpoint\n", unplaced)
+					}
+					if infra.Ambiguous > 0 {
+						fmt.Fprintf(out, "    %d endpoint(s) matched more than one unit and were left unbound "+
+							"— see 'graphlume infra'\n", infra.Ambiguous)
+					}
 				}
 			}
-			if infra.Units > 0 {
-				fmt.Fprintf(out, "  Deployment:  %d unit(s), %d naming a build context, %d edges\n",
-					infra.Units, infra.WithContext, infra.Edges)
-				// Two different silences. A unit that names no build context
-				// says what runs without saying which directory it came from —
-				// a Kubernetes container or a Terraform resource, and a
-				// coverage fact rather than a failure. An endpoint that matched
-				// several units is a real ambiguity the join REFUSED to guess
-				// at. Reporting them as one number would hide the second.
-				if unplaced := infra.WithContext - infra.Bound; unplaced > 0 {
-					fmt.Fprintf(out, "    %d unit(s) name a build context that matched no endpoint\n", unplaced)
+			if !ui.color {
+				scipOut.render(out)
+				renderLSPBridge(out, lspOut)
+				renderGoTypes(out, mode, goOut)
+				if !background {
+					renderCompilerIndexers(out, mode, ciOut)
 				}
-				if infra.Ambiguous > 0 {
-					fmt.Fprintf(out, "    %d endpoint(s) matched more than one unit and were left unbound "+
-						"— see 'graphlume infra'\n", infra.Ambiguous)
-				}
+				renderSuggestedIndexers(out, g.Quiet, sugg)
+				fmt.Fprintf(out, "  Duration:    %s\n", roundForPeople(time.Since(start)))
+				writeReclaimed(out, "  ", reclaimed)
 			}
-			scipOut.render(out)
-			renderLSPBridge(out, lspOut)
-			renderGoTypes(out, mode, goOut)
-			if !background {
-				renderCompilerIndexers(out, mode, ciOut)
-			}
-			renderSuggestedIndexers(out, g.Quiet, sugg)
-			fmt.Fprintf(out, "  Duration:    %s\n", roundForPeople(time.Since(start)))
-			writeReclaimed(out, "  ", reclaimed)
 			if background {
 				startBackgroundEnrichment(g, ui, out, allowBuild)
 			}

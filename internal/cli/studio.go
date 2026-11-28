@@ -91,7 +91,7 @@ func runStudio(cmd *cobra.Command, g *Global, addr string, allowWrites bool) err
 		fmt.Fprintf(out, "  index      %s\n", dbPath)
 		fmt.Fprintln(out, "  binding    loopback only; requests with a non-loopback Host or a foreign Origin are refused.")
 		if allowWrites {
-			fmt.Fprintln(out, "  WARNING    --allow-writes is ON: Studio may change this machine through its write surface.")
+			fmt.Fprintf(out, "  %s    --allow-writes is ON: Studio may change this machine through its write surface.\n", warnLabel(out))
 		}
 		fmt.Fprintln(out, "\nPress Ctrl-C to stop.")
 	}

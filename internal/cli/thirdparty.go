@@ -214,16 +214,21 @@ downloaded and no package manager is run. A licence not found locally is
 				if !slices.Equal(inventoryRows(string(have)), inventoryRows(want)) {
 					return fmt.Errorf("%s is stale; run: graphlume licenses", thirdPartyFile)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s is current (%d modules)\n", thirdPartyFile, len(mods))
+				fmt.Fprintf(cmd.OutOrStdout(), "%s%s is current (%d modules)\n", donePrefix(cmd.OutOrStdout()), thirdPartyFile, len(mods))
 				return nil
 			}
 
+			stop := func() {}
+			if errOut := cmd.ErrOrStderr(); !g.Quiet && colorSupported(errOut) {
+				stop = whileRunning(NewUI(errOut), "Reading module licences")
+			}
 			detectModuleLicenses(cmd.Context(), root, mods)
+			stop()
 			want := renderThirdParty(mods)
 			if err := os.WriteFile(path, []byte(want), 0o600); err != nil {
 				return fmt.Errorf("write %s: %w", thirdPartyFile, err)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "wrote %s (%d modules)\n", thirdPartyFile, len(mods))
+			fmt.Fprintf(cmd.OutOrStdout(), "%swrote %s (%d modules)\n", donePrefix(cmd.OutOrStdout()), thirdPartyFile, len(mods))
 			return nil
 		},
 	}

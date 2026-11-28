@@ -54,7 +54,7 @@ func applyWorkspace(cmd *cobra.Command, g *Global, cfg *config.Config) error {
 	// Said even under --quiet, like the config's own warnings: a manifest
 	// that did not parse narrowed nothing, and the user should know why.
 	for _, p := range sc.Problems {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "graphlume: warning: workspace: "+p)
+		warnLine(cmd.ErrOrStderr(), "graphlume: warning: ", "workspace: "+p)
 	}
 	if !g.Quiet {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(),

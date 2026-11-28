@@ -181,8 +181,20 @@ This is pure inspection: it changes nothing and installs nothing.`,
 				fmt.Fprintf(out, "\n%s\n", plan.Note)
 			}
 			if len(cfg.IndexerDeclined) > 0 {
-				fmt.Fprintf(out, "\nDeclined during setup, not offered again: %s\n(graphlume indexers install --ask-again forgets these answers.)\n",
-					strings.Join(cfg.IndexerDeclined, ", "))
+				ui := NewUI(out)
+				if ui.color {
+					fmt.Fprintln(out)
+					ui.ActionNotice("warn",
+						"Declined during setup",
+						"not offered again automatically",
+						[]string{
+							fmt.Sprintf("Declined items: %s", strings.Join(cfg.IndexerDeclined, ", ")),
+						},
+						"To re-enable offers", "graphlume indexers install --ask-again")
+				} else {
+					fmt.Fprintf(out, "\nDeclined during setup, not offered again: %s\n(graphlume indexers install --ask-again forgets these answers.)\n",
+						strings.Join(cfg.IndexerDeclined, ", "))
+				}
 			}
 			return nil
 		},

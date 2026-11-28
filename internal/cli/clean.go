@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/instrfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
@@ -143,7 +144,7 @@ EXAMPLES:
 					if dryRun {
 						verb = "Would terminate"
 					}
-					_, _ = fmt.Fprintf(out, "✓ %s %d running GraphLume process(es) (PIDs: %v)\n", verb, len(pids), pids)
+					_, _ = fmt.Fprintf(out, "%s %s %d running GraphLume process(es) (PIDs: %v)\n", successMark(out), verb, len(pids), pids)
 				} else if processes {
 					_, _ = fmt.Fprintln(out, "• No running GraphLume processes found.")
 				}
@@ -153,7 +154,7 @@ EXAMPLES:
 					if dryRun {
 						verb = "Would stop"
 					}
-					_, _ = fmt.Fprintf(out, "✓ %s %d running GraphLume process(es) for this project (PIDs: %v)\n", verb, len(pids), pids)
+					_, _ = fmt.Fprintf(out, "%s %s %d running GraphLume process(es) for this project (PIDs: %v)\n", successMark(out), verb, len(pids), pids)
 				}
 			}
 
@@ -168,7 +169,7 @@ EXAMPLES:
 					if dryRun {
 						verb = "Would unregister"
 					}
-					_, _ = fmt.Fprintf(out, "✓ %s from %d coding agent configuration(s):\n", verb, len(agentActions))
+					_, _ = fmt.Fprintf(out, "%s %s from %d coding agent configuration(s):\n", successMark(out), verb, len(agentActions))
 					for _, act := range agentActions {
 						_, _ = fmt.Fprintf(out, "    - %s\n", act)
 					}
@@ -194,7 +195,7 @@ EXAMPLES:
 					if dryRun {
 						verb = "Would clean"
 					}
-					_, _ = fmt.Fprintf(out, "✓ %s project repository (%s):\n", verb, root)
+					_, _ = fmt.Fprintf(out, "%s %s project repository (%s):\n", successMark(out), verb, root)
 					for _, act := range projActions {
 						_, _ = fmt.Fprintf(out, "    - %s\n", act)
 					}
@@ -215,7 +216,7 @@ EXAMPLES:
 								if dryRun {
 									verb = "Would clean"
 								}
-								_, _ = fmt.Fprintf(out, "✓ %s registered project (%s):\n", verb, proj.RootPath)
+								_, _ = fmt.Fprintf(out, "%s %s registered project (%s):\n", successMark(out), verb, proj.RootPath)
 								for _, act := range pActions {
 									_, _ = fmt.Fprintf(out, "    - %s\n", act)
 								}
@@ -236,7 +237,7 @@ EXAMPLES:
 					if dryRun {
 						verb = "Would remove"
 					}
-					_, _ = fmt.Fprintf(out, "✓ %s global control plane & cache:\n", verb)
+					_, _ = fmt.Fprintf(out, "%s %s global control plane & cache:\n", successMark(out), verb)
 					for _, act := range globalActions {
 						_, _ = fmt.Fprintf(out, "    - %s\n", act)
 					}
@@ -253,7 +254,7 @@ EXAMPLES:
 				if dryRun {
 					verb = "Would remove"
 				}
-				_, _ = fmt.Fprintf(out, "✓ %s GraphLume binary (%s)\n", verb, binaryPath)
+				_, _ = fmt.Fprintf(out, "%s %s GraphLume binary (%s)\n", successMark(out), verb, binaryPath)
 			}
 
 			if dryRun {
@@ -599,6 +600,15 @@ func cleanGlobalState(home string, dryRun bool) ([]string, error) {
 				}
 			}
 			actions = append(actions, fmt.Sprintf("Removed ~/%s", dir))
+		}
+	}
+	if uc, err := config.UserConfigPath(); err == nil {
+		if _, err := os.Stat(uc); err == nil {
+			if !dryRun {
+				_, _ = config.ForgetDeclined(uc)
+				_ = config.ClearSemanticConsent(uc)
+			}
+			actions = append(actions, "Reset remembered declined toolchains and semantic search consent in user config")
 		}
 	}
 	return actions, nil

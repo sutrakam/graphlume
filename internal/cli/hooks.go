@@ -121,11 +121,11 @@ func newHooksInstallCmd(g *Global) *cobra.Command {
 			out := cmd.OutOrStdout()
 			switch {
 			case st.AlreadyCurrent:
-				fmt.Fprintf(out, "Already installed — %s\n", st.Path)
+				fmt.Fprintf(out, "%sAlready installed — %s\n", donePrefix(out), st.Path)
 			case st.Appended:
-				fmt.Fprintf(out, "Appended GraphLume's block to existing hooks in %s\n", filepath.Dir(st.Path))
+				fmt.Fprintf(out, "%sAppended GraphLume's block to existing hooks in %s\n", donePrefix(out), filepath.Dir(st.Path))
 			default:
-				fmt.Fprintf(out, "Installed managed hooks (post-commit, post-merge, post-checkout)\n  %s\n", filepath.Dir(st.Path))
+				fmt.Fprintf(out, "%sInstalled managed hooks (post-commit, post-merge, post-checkout)\n  %s\n", donePrefix(out), filepath.Dir(st.Path))
 			}
 			fmt.Fprintf(out, "  Runs: %s auto-index (serialized background pass, logs to .graphlume/logs/auto-index.log)\n", binary)
 			// A hook that is not a shell script is left untouched; its block

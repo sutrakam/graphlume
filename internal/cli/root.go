@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -311,13 +312,13 @@ func (g *Global) setup(cmd *cobra.Command) error {
 		// restrictions that can still be read, and say so.
 		g.configErr = err
 		cfg = config.Fallback(abs, opts)
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: the configuration could not be read, so the defaults are used: %v\n", err)
+		warnLine(cmd.ErrOrStderr(), "warning: ", fmt.Sprintf("the configuration could not be read, so the defaults are used: %v", err))
 	}
 	// Settings the config read and deliberately ignored (a repository's
 	// semantic: key) are said out loud, even under --quiet: a setting that
 	// silently does nothing is how a user ends up debugging it.
 	for _, w := range cfg.Warnings {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "graphlume: warning: "+w)
+		warnLine(cmd.ErrOrStderr(), "graphlume: warning: ", w)
 	}
 	if cfg.ProjectName == "" {
 		cfg.ProjectName = filepath.Base(abs)
@@ -344,8 +345,8 @@ func clampRepoBuildFlag(cmd *cobra.Command, r security.Restrictions) error {
 	if err := cmd.Flags().Set("allow-repo-build", "false"); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "graphlume: warning: --allow-repo-build is ignored: %s sets %s: false, "+
-		"so no repository's own build runs\n", r.RepoBuildForbiddenBy, security.KeyAllowRepoBuild)
+	warnLine(cmd.ErrOrStderr(), "graphlume: warning: ", fmt.Sprintf("--allow-repo-build is ignored: %s sets %s: false, "+
+		"so no repository's own build runs", r.RepoBuildForbiddenBy, security.KeyAllowRepoBuild))
 	return nil
 }
 
@@ -424,6 +425,28 @@ func (e *ExitCodeError) Error() string {
 
 func (e *ExitCodeError) Unwrap() error { return e.Err }
 
+// usageErrorPrefixes are how cobra and pflag word an invocation mistake.
+var usageErrorPrefixes = []string{
+	"accepts ", "requires at least ", "requires at most ", "required flag(s) ",
+	"unknown command ", "unknown flag: ", "unknown shorthand flag: ", "flag needs an argument: ",
+}
+
+// usageHint follows an invocation error with the command's usage line and
+// its help command, so the next attempt does not start from a guess.
+func usageHint(w io.Writer, ran *cobra.Command, err error) {
+	if ran == nil || err == nil {
+		return
+	}
+	msg := err.Error()
+	for _, p := range usageErrorPrefixes {
+		if strings.HasPrefix(msg, p) || strings.Contains(msg, ": "+p) {
+			nextStepLine(w, "Usage:", ran.UseLine())
+			nextStepLine(w, "Help:", ran.CommandPath()+" --help")
+			return
+		}
+	}
+}
+
 // Execute runs the CLI, returning a process exit code.
 func Execute(ctx context.Context) int {
 	return executeRoot(ctx, NewRoot(), os.Stdout, os.Stderr)
@@ -438,32 +461,35 @@ func executeRoot(ctx context.Context, root *cobra.Command, stdout, stderr io.Wri
 	defer func() {
 		if p, _ := root.PersistentFlags().GetString("trace-file"); p != "" && phasetrace.Enabled() {
 			if err := phasetrace.Write(p); err != nil {
-				_, _ = fmt.Fprintln(stderr, "error: write the trace:", err)
+				errorLine(stderr, "write the trace: "+err.Error())
 			}
 			phasetrace.Disable()
 		}
 		if path, err := stopPprof(); err != nil {
-			_, _ = fmt.Fprintln(stderr, "error: write the profile:", err)
+			errorLine(stderr, "write the profile: "+err.Error())
 		} else if path != "" {
 			_, _ = fmt.Fprintln(stderr, "Profile written to "+path+"; read it with: go tool pprof "+path)
 		}
 	}()
-	if err := root.ExecuteContext(ctx); err != nil {
+	if ran, err := root.ExecuteContextC(ctx); err != nil {
 		// A corrupt index surfaces as a bare driver error from wherever the
 		// first query ran; say what it means and how to recover.
 		err = store.ExplainCorrupt(err)
+		// A wrong argument or flag is answered with how to call the command,
+		// not only with what was wrong.
+		defer usageHint(stderr, ran, err)
 		asJSON, _ := root.PersistentFlags().GetBool("json")
 		var ec *ExitCodeError
 		if errors.As(err, &ec) {
 			if !ec.Silent {
-				fmt.Fprintln(stderr, "error:", err)
+				errorLine(stderr, err.Error())
 				if asJSON {
 					writeJSONError(stdout, err)
 				}
 			}
 			return ec.Code
 		}
-		fmt.Fprintln(stderr, "error:", err)
+		errorLine(stderr, err.Error())
 		if asJSON {
 			writeJSONError(stdout, err)
 		}

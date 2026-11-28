@@ -230,7 +230,7 @@ func serveTeam(ctx context.Context, cmd *cobra.Command, g *Global, base *devmcp.
 		warnings = append(warnings, mcpTokenEnv+" is set and ignored: with --tokens-file only the tokens in the file are accepted")
 	}
 	for _, w := range warnings {
-		_, _ = fmt.Fprintln(errOut, "warning:", w)
+		warnLine(errOut, "warning: ", w)
 	}
 
 	cfg := g.Config()
@@ -382,7 +382,7 @@ token or to revoke one by deleting its line.`,
 				// operator is looking at the file.
 				if fi, err := os.Stat(tokensFile); err == nil {
 					if w := tokensFileModeWarning(tokensFile, fi.Mode()); w != "" {
-						_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
+						warnLine(cmd.ErrOrStderr(), "warning: ", w)
 					}
 				}
 			}

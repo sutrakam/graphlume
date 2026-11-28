@@ -151,7 +151,7 @@ Example:
 					}
 				}
 
-				_, _ = fmt.Fprintf(out, "✓ [%d/%d] Member %q finished in %s\n\n", i+1, total, m.Name, time.Since(start).Round(time.Millisecond))
+				_, _ = fmt.Fprintf(out, "%s [%d/%d] Member %q finished in %s\n\n", successMark(out), i+1, total, m.Name, time.Since(start).Round(time.Millisecond))
 			}
 
 			if len(failed) > 0 {

@@ -185,8 +185,18 @@ func (s *guidedSetup) walk(items []indexer.SetupItem) {
 			continue
 		}
 		if s.declined[it.Key] {
-			s.printf("\n%s: skipped %s; you declined it before (graphlume indexers install --ask-again asks again).\n",
-				it.Language, firstWordLower(it.Missing))
+			ui := NewUI(s.out)
+			if ui.color {
+				s.printf("\n")
+				ui.ActionNotice("warn",
+					fmt.Sprintf("%s: skipped %s", it.Language, firstWordLower(it.Missing)),
+					"you declined it before",
+					nil,
+					"Re-ask & install", "graphlume indexers install --ask-again")
+			} else {
+				s.printf("\n%s: skipped %s; you declined it before (graphlume indexers install --ask-again asks again).\n",
+					it.Language, firstWordLower(it.Missing))
+			}
 			continue
 		}
 		s.offer(it)
@@ -328,7 +338,13 @@ func (s *guidedSetup) remember(key string) {
 		s.printf("    (could not remember this answer in %s: %v)\n", s.configPath, err)
 		return
 	}
-	s.printf("    Remembered in %s; graphlume indexers install --ask-again asks again.\n", s.configPath)
+	ui := NewUI(s.out)
+	if ui.color {
+		s.printf("    %sRemembered in %s%s\n", ansiDim, s.configPath, ansiReset)
+		ui.ActionHint("To re-prompt", "graphlume indexers install --ask-again")
+	} else {
+		s.printf("    Remembered in %s; graphlume indexers install --ask-again asks again.\n", s.configPath)
+	}
 }
 
 // offer describes one item, asks or applies the non-interactive rule, and
@@ -588,7 +604,29 @@ func (s *guidedSetup) close() {
 	}
 	graded := indexer.GradedLanguages(plan)
 	if len(graded) == 0 {
-		s.printf("\nEvery detected language has a compiler indexer ready. graphlume indexers list shows this again.\n")
+		ui := NewUI(s.out)
+		if ui.color {
+			s.printf("\n%s✔ Every detected language has a compiler indexer ready.%s\n", ansiGreen, ansiReset)
+			ui.ActionHint("Inspect indexers", "graphlume indexers list")
+		} else {
+			s.printf("\nEvery detected language has a compiler indexer ready. graphlume indexers list shows this again.\n")
+		}
+		return
+	}
+	ui := NewUI(s.out)
+	if ui.color {
+		s.printf("\n")
+		langs := joinAnd(graded)
+		branches := []string{
+			"Needs:            compiler indexer (e.g. scip-java, rust-analyzer, etc.)",
+			"Check status:     graphlume indexers list",
+			"Run proof:        graphlume resolve --allow-repo-build",
+		}
+		ui.ActionNotice("warn",
+			fmt.Sprintf("%s %s graded, not proven", langs, plural(len(graded), "stays", "stay")),
+			fmt.Sprintf("until a compiler indexer runs for %s", plural(len(graded), "it", "them")),
+			branches,
+			"Install indexer", "graphlume indexers install")
 		return
 	}
 	s.printf("\n%s %s graded, not proven, until a compiler indexer runs for %s. graphlume indexers list shows this again.\n",

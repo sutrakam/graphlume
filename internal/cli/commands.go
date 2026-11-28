@@ -1993,28 +1993,56 @@ func writeChecks(cmd *cobra.Command, g *Global, checks []check, prec *precisionR
 			return err
 		}
 	} else {
-		w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-		for _, c := range checks {
-			mark := "ok  "
-			switch c.Status {
-			case "warn":
-				mark = "warn"
-			case "fail":
-				mark = "FAIL"
+		ui := NewUI(cmd.OutOrStdout())
+		if ui.color {
+			out := cmd.OutOrStdout()
+			for _, c := range checks {
+				badge := ui.StateDot("ready")
+				statusColor := ansiGreen
+				switch c.Status {
+				case "warn":
+					badge = ansiYellow + "⚠" + ansiReset
+					statusColor = ansiYellow
+				case "fail":
+					badge = ansiRed + "✘" + ansiReset
+					statusColor = ansiRed
+				}
+				fmt.Fprintf(out, "%s %s%s%s · %s%s\n", badge, ansiBold, c.Name, ansiReset, statusColor, c.Detail+ansiReset)
+				for _, ex := range c.Examples {
+					fmt.Fprintf(out, "    %sat %s%s\n", ansiDim, ex, ansiReset)
+				}
+				if c.Impact != "" {
+					fmt.Fprintf(out, "    %smeans: %s%s\n", ansiDim, c.Impact, ansiReset)
+				}
+				if c.Remedy != "" {
+					ui.ActionHint("Remedy", c.Remedy)
+				}
+				fmt.Fprintln(out)
 			}
-			_, _ = fmt.Fprintf(w, "[%s]\t%s\t%s\n", mark, c.Name, c.Detail)
-			for _, ex := range c.Examples {
-				_, _ = fmt.Fprintf(w, "\t\t  at %s\n", ex)
+		} else {
+			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+			for _, c := range checks {
+				mark := "ok  "
+				switch c.Status {
+				case "warn":
+					mark = "warn"
+				case "fail":
+					mark = "FAIL"
+				}
+				_, _ = fmt.Fprintf(w, "[%s]\t%s\t%s\n", mark, c.Name, c.Detail)
+				for _, ex := range c.Examples {
+					_, _ = fmt.Fprintf(w, "\t\t  at %s\n", ex)
+				}
+				if c.Impact != "" {
+					_, _ = fmt.Fprintf(w, "\t\t  means: %s\n", c.Impact)
+				}
+				if c.Remedy != "" {
+					_, _ = fmt.Fprintf(w, "\t\t  do:    %s\n", c.Remedy)
+				}
 			}
-			if c.Impact != "" {
-				_, _ = fmt.Fprintf(w, "\t\t  means: %s\n", c.Impact)
+			if err := w.Flush(); err != nil {
+				return err
 			}
-			if c.Remedy != "" {
-				_, _ = fmt.Fprintf(w, "\t\t  do:    %s\n", c.Remedy)
-			}
-		}
-		if err := w.Flush(); err != nil {
-			return err
 		}
 		if prec != nil {
 			if err := renderPrecision(cmd.OutOrStdout(), prec); err != nil {

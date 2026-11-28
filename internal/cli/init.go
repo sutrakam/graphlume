@@ -119,9 +119,11 @@ func newInitCmd(g *Global) *cobra.Command {
 				} else {
 					existed = true
 					if !withIndex && !withAgents && !withRules && !withIndexers && !withSemantic {
-						_, _ = fmt.Fprintf(cmd.OutOrStdout(), "GraphLume is already set up for %q (index at %s).\n"+
-							"  Update the index:   graphlume index\n  Connect agents:     graphlume init --all\n  Start over:         graphlume init --force\n",
-							cfg.ProjectName, primary)
+						w := cmd.OutOrStdout()
+						_, _ = fmt.Fprintf(w, "%sGraphLume is already set up for %q (index at %s).\n", donePrefix(w), cfg.ProjectName, primary)
+						nextStepLine(w, "Update the index:", "graphlume index")
+						nextStepLine(w, "Connect agents:", "graphlume init --all")
+						nextStepLine(w, "Start over:", "graphlume init --force")
 						return nil
 					}
 				}
@@ -394,7 +396,11 @@ func runInitSemantic(ctx context.Context, g *Global, in *bufio.Reader, out io.Wr
 	if !o.explicit && ucErr == nil {
 		if pin, ok := lookupSemanticPin(semanticDefaultName); ok {
 			if c, err := config.ReadSemanticConsent(uc); err == nil && !c.Covers(pin.ModelID, pin.SHA256) && c.Declined(pin.SHA256) {
-				_, _ = fmt.Fprintf(out, "Semantic search: skipped; you declined it before (`graphlume semantic enable` turns it on).\n")
+				if ui.color {
+					ui.ActionNotice("info", "Semantic search skipped", "you declined it before", nil, "Enable at any time", "graphlume semantic enable")
+				} else {
+					_, _ = fmt.Fprintf(out, "Semantic search: skipped; you declined it before (`graphlume semantic enable` turns it on).\n")
+				}
 				return nil
 			}
 		}

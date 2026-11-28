@@ -306,7 +306,7 @@ func renderRename(w io.Writer, rep renameReport) error {
 	}
 	fmt.Fprintln(w)
 	if rep.FloorNote != "" && !rep.notePrinted {
-		fmt.Fprintf(w, "WARNING %s\n", rep.FloorNote)
+		fmt.Fprintf(w, "%s %s\n", warnLabel(w), rep.FloorNote)
 	}
 	switch {
 	case len(rep.Refusals) > 0:
@@ -373,7 +373,7 @@ func applyRename(ctx stdctx.Context, cmd *cobra.Command, g *Global, s *session, 
 	// An opt-in to the high floor is stated before anything is written, not
 	// only in the report that follows.
 	if rep.FloorNote != "" && !g.JSON {
-		fmt.Fprintf(cmd.OutOrStdout(), "WARNING %s\n", rep.FloorNote)
+		fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", warnLabel(cmd.OutOrStdout()), rep.FloorNote)
 		rep.notePrinted = true
 	}
 
@@ -385,7 +385,7 @@ func applyRename(ctx stdctx.Context, cmd *cobra.Command, g *Global, s *session, 
 	case !applied:
 		return fmt.Errorf("rename: %s", msg)
 	case msg != "":
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", msg)
+		warnLine(cmd.ErrOrStderr(), "warning: ", msg)
 	}
 	rep.Applied = true
 	for _, p := range prepared {

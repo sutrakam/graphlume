@@ -395,7 +395,13 @@ func renderAccuracy(out io.Writer, rep accuracyReport) {
 	_, _ = fmt.Fprintf(out, "%s\n\n", wrapIndented("  ", "  ", rep.Restriction))
 
 	for _, warn := range rep.Warnings {
-		_, _ = fmt.Fprintf(out, "%s\n", wrapIndented("  ! ", "    ", warn))
+		text := wrapIndented("  ! ", "    ", warn)
+		if colorSupported(out) {
+			// Wrapped on the plain mark, so the colour codes do not count
+			// towards the line width.
+			text = "  " + ansiYellow + "⚠" + ansiReset + strings.TrimPrefix(text, "  !")
+		}
+		_, _ = fmt.Fprintf(out, "%s\n", text)
 	}
 
 	// The aggregate is printed only when there is something to aggregate. On a

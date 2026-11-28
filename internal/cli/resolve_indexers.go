@@ -239,7 +239,7 @@ func suggestedIndexers(ctx context.Context, reg *registry.Registry, runID int64,
 // renderSuggestedIndexers prints one line per suggestion. quiet suppresses it,
 // as it does every other line that is not an answer.
 func renderSuggestedIndexers(out io.Writer, quiet bool, sugg []indexer.Suggestion) {
-	if quiet {
+	if quiet || len(sugg) == 0 {
 		return
 	}
 	for _, s := range sugg {

@@ -187,6 +187,7 @@ func ClearSemanticConsent(path string) error {
 	setScalar(m, "enabled", "!!bool", strconv.FormatBool(false))
 	deleteKey(m, "model")
 	deleteKey(m, "consented_sha256")
+	deleteKey(m, "declined_sha256")
 	return writeUserDoc(path, doc)
 }
 

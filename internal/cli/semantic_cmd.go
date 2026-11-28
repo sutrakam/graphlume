@@ -775,7 +775,11 @@ With --json the same figures are printed as JSON.`,
 				if st.Note != "" {
 					_, _ = fmt.Fprintf(w, "  %s\n", st.Note)
 				}
-				_, _ = fmt.Fprintf(w, "  Turn it on with `graphlume semantic enable`.\n")
+				if colorSupported(w) {
+					nextStepLine(w, "Turn it on:", "graphlume semantic enable")
+				} else {
+					_, _ = fmt.Fprintf(w, "  Turn it on with `graphlume semantic enable`.\n")
+				}
 				return nil
 			}
 			_, _ = fmt.Fprintf(w, "Semantic search: on\n")
