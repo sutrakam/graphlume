@@ -1756,6 +1756,29 @@ function doctorView() {
         card(built, 'Built from', p.head_matches_build ? 'The commit checked out now' : 'HEAD has moved since: run graphlume index', p.head_matches_build ? 'val-good' : 'val-caution'));
     }),
     liveSection('How complete the index is', 'coverage', {}, { intro: 'Every other answer in this portal is only as complete as this.' }),
+    (() => {
+      const box = h('div', null, loading('Checking skipped and partial files'));
+      const sql = "SELECT path, parse_status, size_bytes, COALESCE(parse_error,'') AS parse_error FROM files WHERE index_run_id = (SELECT id FROM index_runs WHERE committed = 1) AND parse_status <> 'ok' ORDER BY size_bytes DESC LIMIT 100";
+      call('graph', { query: sql, limit: 100 }).then((ans) => {
+        const rows = parseTable(ans.text || '').filter((r) => r.path);
+        if (!rows.length) {
+          box.replaceChildren(h('p', { class: 'sub', text: 'All discovered files parsed cleanly (0 skipped or partial).' }));
+          return;
+        }
+        box.replaceChildren(h('div', { class: 'table-wrap' },
+          h('table', { class: 'locked-table' },
+            h('thead', null, h('tr', null, ['Path', 'Status', 'Size', 'Reason'].map((c) => h('th', { text: c })))),
+            h('tbody', null, rows.map((r) => h('tr', { class: 'row-52' },
+              h('td', null, fileLink(r.path)),
+              h('td', null, h('span', { class: 'badge', text: r.parse_status })),
+              h('td', { class: 'num', text: `${Math.round((Number(r.size_bytes) || 0) / 1024)} KB` }),
+              h('td', null, h('span', { class: 'why', text: r.parse_error || '—' }))))))));
+      }).catch((err) => box.replaceChildren(failure('Parse gaps', err)));
+      return h('section', { class: 'section' },
+        h('h2', { text: 'Skipped, oversized & syntax-recovered files' }),
+        h('p', { class: 'sub', text: 'Top 100 files in the committed index with parse_status <> ok.' }),
+        box);
+    })(),
     h('section', { class: 'section' },
       h('h2', { text: 'The full check' }),
       h('p', { class: 'sub', text: 'The runtime, SQLite and full-text search, the config files, and the graph\'s invariants (no dangling edges, no unproven exact claims) are checked from a shell.' }),
@@ -1954,6 +1977,61 @@ function invariantsView() {
   ];
 }
 
+function configInfraView() {
+  const box = h('div', null, loading('Loading configuration keys and deployment units'));
+  const card = (value, label, sub, tone) => h('div', { class: 'metric-card' },
+    h('div', { class: `card-val ${tone}`, text: String(value) }),
+    h('div', { class: 'card-lbl', text: label }),
+    h('div', { class: 'card-sub', text: sub }));
+
+  const cfgSQL = "SELECT cu.key_name, cu.mechanism, count(*) AS reads, min(f.path) AS sample_file FROM config_usages cu JOIN files f ON f.id = cu.file_id WHERE cu.index_run_id = (SELECT id FROM index_runs WHERE committed = 1) GROUP BY cu.key_name, cu.mechanism ORDER BY reads DESC, cu.key_name ASC LIMIT 200";
+  const infraSQL = "SELECT u.name, u.kind, f.path FROM infra_units u JOIN files f ON f.id = u.file_id WHERE u.index_run_id = (SELECT id FROM index_runs WHERE committed = 1) ORDER BY u.kind ASC, u.name ASC LIMIT 200";
+
+  Promise.all([
+    call('graph', { query: cfgSQL, limit: 200 }),
+    call('graph', { query: infraSQL, limit: 200 }),
+  ]).then(([cfgAns, infraAns]) => {
+    const cfgRows = parseTable(cfgAns.text || '').filter((r) => r.key_name);
+    const infraRows = parseTable(infraAns.text || '').filter((r) => r.name);
+    const totalReads = cfgRows.reduce((acc, r) => acc + (Number(r.reads) || 0), 0);
+
+    const cfgSection = cfgRows.length
+      ? h('div', { class: 'table-wrap' },
+        h('table', { class: 'locked-table' },
+          h('thead', null, h('tr', null, ['Configuration Key', 'Mechanism', 'Reads', 'Sample File'].map((c) => h('th', { text: c })))),
+          h('tbody', null, cfgRows.map((r) => h('tr', { class: 'row-52' },
+            h('td', null, h('span', { class: 'name', text: r.key_name })),
+            h('td', null, h('span', { class: 'badge', text: r.mechanism || 'config' })),
+            h('td', { class: 'num', text: r.reads }),
+            h('td', null, fileLink(r.sample_file)))))))
+      : h('p', { class: 'sub', text: 'No configuration key reads recorded in this index.' });
+
+    const infraSection = infraRows.length
+      ? h('div', { class: 'table-wrap' },
+        h('table', { class: 'locked-table' },
+          h('thead', null, h('tr', null, ['Deployment / Infra Unit', 'Kind', 'Manifest File'].map((c) => h('th', { text: c })))),
+          h('tbody', null, infraRows.map((r) => h('tr', { class: 'row-52' },
+            h('td', null, h('span', { class: 'name', text: r.name })),
+            h('td', null, h('span', { class: 'badge', text: r.kind })),
+            h('td', null, fileLink(r.path)))))))
+      : h('p', { class: 'sub', text: 'No deployment or infrastructure units recorded in this index.' });
+
+    box.replaceChildren(
+      h('div', { class: 'metric-cards' },
+        card(cfgRows.length, 'Config Keys (Top 200)', 'Distinct key/mechanism pairs', 'val-accent'),
+        card(totalReads, 'Config Reads', 'Total reads across shown keys', 'val-ink'),
+        card(infraRows.length, 'Infra Units (Top 200)', 'Services, deployments & stages', 'val-good')),
+      h('section', { class: 'section' }, h('h2', { text: 'Configuration & Environment Keys' }), cfgSection),
+      h('section', { class: 'section' }, h('h2', { text: 'Deployment & Infrastructure Units' }), infraSection));
+  }).catch((err) => box.replaceChildren(failure('Config & Infra', err)));
+
+  return [
+    h('h1', { class: 'page-title', text: 'Configuration Keys & Infrastructure' }),
+    h('p', { class: 'lede', text: 'Environment variables, application config keys (names only, never secret values), and deployment units extracted from the indexed repository.' }),
+    box,
+  ];
+}
+
 // ---------------------------------------------------------------- router
 
 function parseHash() {
@@ -1991,6 +2069,7 @@ function render() {
   else if (head === 'endpoints') { nodes = endpointsView(); section = 'endpoints'; title = 'HTTP Endpoints'; }
   else if (head === 'tables') { nodes = tablesInventoryView(); section = 'tables'; title = 'Database Tables'; }
   else if (head === 'events') { nodes = eventsInventoryView(); section = 'events'; title = 'Event Bus & Topics'; }
+  else if (head === 'config') { nodes = configInfraView(); section = 'config'; title = 'Config & Infra'; }
   else if (head === 'blindspots') { nodes = blindspotsView(); section = 'blindspots'; title = 'Blindspots'; }
   else if (head === 'doctor') { nodes = doctorView(); section = 'doctor'; title = 'Index health'; }
   else if (head === 'health') { nodes = healthView(); section = 'health'; title = 'Hotspots & Churn'; }
