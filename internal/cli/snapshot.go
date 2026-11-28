@@ -186,10 +186,15 @@ snapshot; only the files that changed are indexed again.`,
 				return emitJSON(cmd.OutOrStdout(), rep)
 			}
 			w := cmd.OutOrStdout()
-			_, _ = fmt.Fprintf(w, "Installed the snapshot of %s at %s (%d files, %d symbols, %d edges, schema v%d)\n",
-				shortSHA(rep.Commit), rep.IndexPath, rep.Files, rep.Symbols, rep.Edges, rep.SchemaVersion)
+			_, _ = fmt.Fprintf(w, "%sInstalled the snapshot of %s at %s (%d files, %d symbols, %d edges, schema v%d)\n",
+				donePrefix(w), shortSHA(rep.Commit), rep.IndexPath, rep.Files, rep.Symbols, rep.Edges, rep.SchemaVersion)
 			if rep.Head != "" && rep.Head != rep.Commit {
-				_, _ = fmt.Fprintf(w, "HEAD is %s; run 'graphlume index' to catch up incrementally.\n", shortSHA(rep.Head))
+				if colorSupported(w) {
+					_, _ = fmt.Fprintf(w, "HEAD is %s.\n", shortSHA(rep.Head))
+					nextStepLine(w, "Catch up:", "graphlume index")
+				} else {
+					_, _ = fmt.Fprintf(w, "HEAD is %s; run 'graphlume index' to catch up incrementally.\n", shortSHA(rep.Head))
+				}
 			}
 			return nil
 		},

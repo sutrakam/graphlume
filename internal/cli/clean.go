@@ -124,13 +124,15 @@ EXAMPLES:
 						return nil
 					}
 				} else {
+					// No answer (end of input): finish the prompt's line.
+					_, _ = fmt.Fprintln(out)
 					_, _ = fmt.Fprintln(out, "Cleanup aborted.")
 					return nil
 				}
 			}
 
 			if dryRun {
-				_, _ = fmt.Fprintln(out, "[DRY RUN] Previewing cleanup actions:")
+				_, _ = fmt.Fprintln(out, warnTitle(out, "[DRY RUN]")+" Previewing cleanup actions:")
 			}
 
 			// 1. Terminate running background processes
@@ -144,9 +146,9 @@ EXAMPLES:
 					if dryRun {
 						verb = "Would terminate"
 					}
-					_, _ = fmt.Fprintf(out, "%s %s %d running GraphLume process(es) (PIDs: %v)\n", successMark(out), verb, len(pids), pids)
+					_, _ = fmt.Fprintf(out, "%s %s %d running GraphLume process(es) (PIDs: %s)\n", successMark(out), verb, len(pids), joinPIDs(pids))
 				} else if processes {
-					_, _ = fmt.Fprintln(out, "• No running GraphLume processes found.")
+					_, _ = fmt.Fprintln(out, infoMark(out)+" No running GraphLume processes found.")
 				}
 			} else if isDefaultProjectClean {
 				if pids := stopProjectProcesses(root, dryRun); len(pids) > 0 {
@@ -154,7 +156,7 @@ EXAMPLES:
 					if dryRun {
 						verb = "Would stop"
 					}
-					_, _ = fmt.Fprintf(out, "%s %s %d running GraphLume process(es) for this project (PIDs: %v)\n", successMark(out), verb, len(pids), pids)
+					_, _ = fmt.Fprintf(out, "%s %s %d running GraphLume process(es) for this project (PIDs: %s)\n", successMark(out), verb, len(pids), joinPIDs(pids))
 				}
 			}
 
@@ -171,10 +173,10 @@ EXAMPLES:
 					}
 					_, _ = fmt.Fprintf(out, "%s %s from %d coding agent configuration(s):\n", successMark(out), verb, len(agentActions))
 					for _, act := range agentActions {
-						_, _ = fmt.Fprintf(out, "    - %s\n", act)
+						_, _ = fmt.Fprintf(out, "    - %s\n", actionText(act, dryRun))
 					}
 				} else if agents {
-					_, _ = fmt.Fprintln(out, "• No coding agents were currently registered with GraphLume.")
+					_, _ = fmt.Fprintln(out, infoMark(out)+" No coding agents were currently registered with GraphLume.")
 				}
 			}
 
@@ -184,7 +186,7 @@ EXAMPLES:
 			if reason := projectCleanRefusal(root, home); reason != "" && (isDefaultProjectClean || hooks) && !all {
 				return fmt.Errorf("not cleaning %s: %s", root, reason)
 			} else if reason != "" && all {
-				_, _ = fmt.Fprintf(out, "• Skipping the current directory (%s): %s.\n", root, reason)
+				_, _ = fmt.Fprintf(out, infoMark(out)+" Skipping the current directory (%s): %s.\n", root, reason)
 			} else if isDefaultProjectClean || all || hooks {
 				projActions, err := cleanCurrentProject(root, home, hooks || all || isDefaultProjectClean, dryRun)
 				if err != nil {
@@ -197,10 +199,10 @@ EXAMPLES:
 					}
 					_, _ = fmt.Fprintf(out, "%s %s project repository (%s):\n", successMark(out), verb, root)
 					for _, act := range projActions {
-						_, _ = fmt.Fprintf(out, "    - %s\n", act)
+						_, _ = fmt.Fprintf(out, "    - %s\n", actionText(act, dryRun))
 					}
 				} else if isDefaultProjectClean {
-					_, _ = fmt.Fprintf(out, "• Project %s is already clean (no .graphlume/ or git hooks found).\n", root)
+					_, _ = fmt.Fprintf(out, infoMark(out)+" Project %s is already clean (no .graphlume/ or git hooks found).\n", root)
 				}
 			}
 
@@ -218,7 +220,7 @@ EXAMPLES:
 								}
 								_, _ = fmt.Fprintf(out, "%s %s registered project (%s):\n", successMark(out), verb, proj.RootPath)
 								for _, act := range pActions {
-									_, _ = fmt.Fprintf(out, "    - %s\n", act)
+									_, _ = fmt.Fprintf(out, "    - %s\n", actionText(act, dryRun))
 								}
 							}
 						}
@@ -239,7 +241,7 @@ EXAMPLES:
 					}
 					_, _ = fmt.Fprintf(out, "%s %s global control plane & cache:\n", successMark(out), verb)
 					for _, act := range globalActions {
-						_, _ = fmt.Fprintf(out, "    - %s\n", act)
+						_, _ = fmt.Fprintf(out, "    - %s\n", actionText(act, dryRun))
 					}
 				}
 			}
@@ -774,4 +776,28 @@ var packageManagerUninstall = map[string]string{
 	"Homebrew": "'brew uninstall graphlume'",
 	"Scoop":    "'scoop uninstall graphlume'",
 	"WinGet":   "'winget uninstall graphlume'",
+}
+
+// joinPIDs lists process ids as "12, 34" rather than Go's "[12 34]".
+func joinPIDs(pids []int) string {
+	parts := make([]string, len(pids))
+	for i, p := range pids {
+		parts[i] = strconv.Itoa(p)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// actionText words a cleanup action for the report. The actions are recorded
+// as done ("Removed ..."); under --dry-run nothing was, so the line says what
+// would be done ("Remove ...") beneath its "Would ..." heading.
+func actionText(act string, dryRun bool) string {
+	if !dryRun {
+		return act
+	}
+	for _, v := range [][2]string{{"Removed ", "Remove "}, {"Uninstalled ", "Uninstall "}} {
+		if strings.HasPrefix(act, v[0]) {
+			return v[1] + strings.TrimPrefix(act, v[0])
+		}
+	}
+	return act
 }

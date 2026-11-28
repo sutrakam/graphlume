@@ -350,9 +350,13 @@ index.db.bak until the new one is in place.`,
 				return emitJSON(cmd.OutOrStdout(), rep)
 			}
 			w := cmd.OutOrStdout()
-			_, _ = fmt.Fprintf(w, "Installed the CI-built index for %s at %s (%d files, %d symbols, %d edges)\n",
-				shortSHA(rep.Commit), rep.IndexPath, rep.Files, rep.Symbols, rep.Edges)
-			if rep.CommitsBehind > 0 {
+			_, _ = fmt.Fprintf(w, "%sInstalled the CI-built index for %s at %s (%d files, %d symbols, %d edges)\n",
+				donePrefix(w), shortSHA(rep.Commit), rep.IndexPath, rep.Files, rep.Symbols, rep.Edges)
+			if rep.CommitsBehind > 0 && colorSupported(w) {
+				_, _ = fmt.Fprintf(w, "No artifact exists for %s; this one is %d %s behind it.\n",
+					shortSHA(rep.Requested), rep.CommitsBehind, plural(rep.CommitsBehind, "commit", "commits"))
+				nextStepLine(w, "Catch up:", "graphlume index")
+			} else if rep.CommitsBehind > 0 {
 				_, _ = fmt.Fprintf(w, "No artifact exists for %s; this one is %d %s behind it. "+
 					"Run 'graphlume index' to catch up incrementally (or use --update).\n",
 					shortSHA(rep.Requested), rep.CommitsBehind, plural(rep.CommitsBehind, "commit", "commits"))

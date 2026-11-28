@@ -50,3 +50,22 @@ func TestOutputHelpersArePlainOffATerminal(t *testing.T) {
 		t.Errorf("got:\n%q\nwant:\n%q", b.String(), want)
 	}
 }
+
+// A dry run lists what it would do, not what it did, and process ids read as
+// a list rather than a Go slice.
+func TestCleanReportWording(t *testing.T) {
+	if got := actionText("Removed .graphlume directory", true); got != "Remove .graphlume directory" {
+		t.Errorf("dry run: %q", got)
+	}
+	if got := actionText("Removed .graphlume directory", false); got != "Removed .graphlume directory" {
+		t.Errorf("real run: %q", got)
+	}
+	if got := joinPIDs([]int{86516, 12}); got != "86516, 12" {
+		t.Errorf("pids: %q", got)
+	}
+	var b bytes.Buffer
+	b.WriteString(infoMark(&b) + " " + warnTitle(&b, "[DRY RUN]"))
+	if b.String() != "• [DRY RUN]" {
+		t.Errorf("plain marks: %q", b.String())
+	}
+}

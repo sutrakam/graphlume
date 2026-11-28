@@ -870,3 +870,21 @@ func nextStepLine(w io.Writer, label, cmd string) {
 	}
 	_, _ = fmt.Fprintf(w, "  %-20s%s\n", label, cmd)
 }
+
+// infoMark leads a line that reports a state rather than a change: a cyan ℹ
+// at a colour terminal, the plain "•" anywhere else.
+func infoMark(w io.Writer) string {
+	if colorSupported(w) {
+		return ansiCyan + "ℹ" + ansiReset
+	}
+	return "•"
+}
+
+// warnTitle is a bracketed mode label such as [DRY RUN], yellow and bold at a
+// colour terminal and unchanged anywhere else.
+func warnTitle(w io.Writer, s string) string {
+	if colorSupported(w) {
+		return ansiBold + ansiYellow + s + ansiReset
+	}
+	return s
+}

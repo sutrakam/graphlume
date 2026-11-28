@@ -193,7 +193,13 @@ func runUI(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		u.BrandHeader("Portal", shown)
 		u.TreeItem(false, "Index:   %s (read-only)", dbPath)
 		u.TreeItem(false, "Binding: loopback only — not reachable from other machines")
-		u.TreeItem(true, "Stop:    Ctrl+C  (or run 'graphlume ui -d' for background, 'graphlume ui stop' to stop)")
+		if colorSupported(out) {
+			u.TreeItem(true, "Stop:    Ctrl+C")
+			nextStepLine(out, "Run in background:", "graphlume ui -d")
+			nextStepLine(out, "Stop background:", "graphlume ui stop")
+		} else {
+			u.TreeItem(true, "Stop:    Ctrl+C  (or run 'graphlume ui -d' for background, 'graphlume ui stop' to stop)")
+		}
 	}
 
 	if opts.Open {
