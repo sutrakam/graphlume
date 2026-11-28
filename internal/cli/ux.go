@@ -680,6 +680,10 @@ func printInstallSummary(w io.Writer, results []installResult) {
 	}
 
 	if configuredCount == 0 {
+		ui.Info("No installed coding agents or IDEs were auto-detected.")
+		ui.Hint("Configure a specific tool later: graphlume install --client <name>")
+		ui.Hint("List supported tools:           graphlume install --list")
+		ui.Hint("Create configs for all tools:   graphlume install --all")
 		return
 	}
 
@@ -692,7 +696,7 @@ func printInstallSummary(w io.Writer, results []installResult) {
 		files = fmt.Sprintf(" in %d config files", configuredCount)
 	}
 	ui.Success("Registered GraphLume with %d coding %s%s (%s)", len(agents), plural(len(agents), "agent", "agents"), files, sample)
-	_, _ = fmt.Fprintf(w, "  %s\n", ui.Dim("(graphlume install --list shows the file changed for each agent)"))
+	ui.Hint("List config files: graphlume install --list  ·  Add another IDE: graphlume install --client <name>")
 }
 
 // NextSteps prints an enterprise-grade next steps guide.

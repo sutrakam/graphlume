@@ -227,47 +227,6 @@ func newInitCmd(g *Global) *cobra.Command {
 					"Keep the project on a local disk if you can.", fsName)
 			}
 
-			if withAgents {
-				home, err := os.UserHomeDir()
-				if err == nil {
-					serverArgs := []string{"--project", cfg.RepoRoot, "serve"}
-					if profileFlag != "" {
-						p := config.MCPProfile(profileFlag)
-						if p.Valid() {
-							serverArgs = append(serverArgs, "--profile", profileFlag)
-						} else {
-							serverArgs = append(serverArgs, "--profile", "compact")
-						}
-					} else {
-						serverArgs = append(serverArgs, "--profile", "compact")
-					}
-					serverArgs = append(serverArgs, "--audit-log", filepath.Join(cfg.RepoRoot, IndexDir, "audit.jsonl"))
-					spec := agentServerSpec{
-						Name:    agentMCPName,
-						Command: "graphlume",
-						Args:    serverArgs,
-					}
-					results, _ := installClients(home, cfg.RepoRoot, spec, false, false, localOnly, nil)
-					if g.Verbose {
-						written := printInstallResults(out, results, false)
-						if written > 0 {
-							ui.Success("Registered GraphLume MCP server in detected coding agents.")
-						}
-					} else {
-						printInstallSummary(out, results)
-					}
-				}
-			}
-
-			if withRules {
-				var said strings.Builder
-				if err := injectAgentGuidanceTo(&said, cfg.RepoRoot, false, false); err != nil {
-					g.Log().Warn("inject agent guidance", "error", err)
-				} else if line := guidanceSummary(said.String()); line != "" {
-					ui.Success("%s", line)
-				}
-			}
-
 			// The guided setup runs whenever indexers would be installed, and
 			// is offered at a terminal before a plain --index too. Without a
 			// terminal it prints the plan and installs only what --yes covers.
@@ -324,6 +283,51 @@ func newInitCmd(g *Global) *cobra.Command {
 				resCmd.SetErr(cmd.ErrOrStderr())
 				if err := resCmd.RunE(resCmd, nil); err != nil {
 					return fmt.Errorf("initial resolve: %w", err)
+				}
+			}
+
+			// Wire installed coding agents and guidance only after indexing &
+			// resolution succeed so no agent points at an empty index.
+			if withAgents {
+				home, err := os.UserHomeDir()
+				if err == nil {
+					serverArgs := []string{"--project", cfg.RepoRoot, "serve"}
+					if profileFlag != "" {
+						p := config.MCPProfile(profileFlag)
+						if p.Valid() {
+							serverArgs = append(serverArgs, "--profile", profileFlag)
+						} else {
+							serverArgs = append(serverArgs, "--profile", "compact")
+						}
+					} else {
+						serverArgs = append(serverArgs, "--profile", "compact")
+					}
+					serverArgs = append(serverArgs, "--audit-log", filepath.Join(cfg.RepoRoot, IndexDir, "audit.jsonl"))
+					spec := agentServerSpec{
+						Name:    agentMCPName,
+						Command: "graphlume",
+						Args:    serverArgs,
+					}
+					results, _ := installClients(home, cfg.RepoRoot, spec, false, false, localOnly, nil)
+					_, _ = fmt.Fprintln(out)
+					ui.Header("Coding Agents & IDE Setup")
+					if g.Verbose {
+						written := printInstallResults(out, results, false)
+						if written > 0 {
+							ui.Success("Registered GraphLume MCP server in detected coding agents.")
+						}
+					} else {
+						printInstallSummary(out, results)
+					}
+				}
+			}
+
+			if withRules {
+				var said strings.Builder
+				if err := injectAgentGuidanceTo(&said, cfg.RepoRoot, false, false); err != nil {
+					g.Log().Warn("inject agent guidance", "error", err)
+				} else if line := guidanceSummary(said.String()); line != "" {
+					ui.Success("%s", line)
 				}
 			}
 

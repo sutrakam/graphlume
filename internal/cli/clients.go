@@ -338,7 +338,10 @@ func clientInstalled(c mcpClient) bool {
 	}
 	dirs := c.DetectDirs
 	if len(dirs) == 0 && len(c.DetectBins) == 0 {
-		dirs = []string{filepath.Dir(c.Path)}
+		parent := filepath.Dir(c.Path)
+		if !isSharedConfigParent(parent) {
+			dirs = []string{parent}
+		}
 	}
 	for _, d := range dirs {
 		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
@@ -349,6 +352,17 @@ func clientInstalled(c mcpClient) bool {
 		if _, err := exec.LookPath(b); err == nil {
 			return true
 		}
+	}
+	return false
+}
+
+func isSharedConfigParent(dir string) bool {
+	base := filepath.Base(dir)
+	if base == "." || base == "/" || base == ".config" || base == "Application Support" {
+		return true
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.Clean(dir) == filepath.Clean(home) {
+		return true
 	}
 	return false
 }
