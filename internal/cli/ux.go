@@ -106,6 +106,90 @@ func (u *UI) Warn(format string, args ...any) {
 	}
 }
 
+// Error prints a red error item: ✘ Text
+func (u *UI) Error(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	if u.color {
+		_, _ = fmt.Fprintf(u.w, "%s✘%s %s\n", ansiRed, ansiReset, msg)
+	} else {
+		_, _ = fmt.Fprintf(u.w, "✘ %s\n", msg)
+	}
+}
+
+// BrandWordmark prints the GraphLume CLI wordmark and tagline on interactive terminals.
+func (u *UI) BrandWordmark(version string) {
+	if !u.color {
+		return
+	}
+	_, _ = fmt.Fprintf(u.w, "%s%s  ◆ GRAPHLUME%s  %s%s%s\n", ansiBold, ansiCyan, ansiReset, ansiDim, version, ansiReset)
+	_, _ = fmt.Fprintf(u.w, "%s  Deterministic code-graph intelligence · Zero-CGO · Local-first%s\n\n", ansiDim, ansiReset)
+}
+
+// BrandHeader prints a compact branded section header for wizards and long-lived servers.
+func (u *UI) BrandHeader(title, subtitle string) {
+	if u.color {
+		_, _ = fmt.Fprintf(u.w, "%s%s◆ GRAPHLUME%s · %s%s%s\n", ansiBold, ansiCyan, ansiReset, ansiBold, title, ansiReset)
+		if subtitle != "" {
+			_, _ = fmt.Fprintf(u.w, "  %s%s%s\n", ansiDim, subtitle, ansiReset)
+		}
+		return
+	}
+	_, _ = fmt.Fprintf(u.w, "◆ GRAPHLUME · %s\n", title)
+	if subtitle != "" {
+		_, _ = fmt.Fprintf(u.w, "  %s\n", subtitle)
+	}
+}
+
+// StepHeader prints a numbered stage header: ==> [1/3] Title
+func (u *UI) StepHeader(step, total int, title string) {
+	u.Header(fmt.Sprintf("[%d/%d] %s", step, total, title))
+}
+
+// TreeItem prints an indented tree branch line (├─ or └─).
+func (u *UI) TreeItem(last bool, format string, args ...any) {
+	branch := "├─"
+	if last {
+		branch = "└─"
+	}
+	msg := fmt.Sprintf(format, args...)
+	if u.color {
+		_, _ = fmt.Fprintf(u.w, "  %s%s%s %s\n", ansiDim, branch, ansiReset, msg)
+	} else {
+		_, _ = fmt.Fprintf(u.w, "  %s %s\n", branch, msg)
+	}
+}
+
+// SeverityBadge formats a severity or status badge with ANSI color on terminals.
+func (u *UI) SeverityBadge(label string) string {
+	upper := strings.ToUpper(strings.TrimSpace(label))
+	if !u.color {
+		return upper
+	}
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "block", "failed", "error":
+		return ansiRed + ansiBold + upper + ansiReset
+	case "warn", "warning", "pending", "stale":
+		return ansiYellow + ansiBold + upper + ansiReset
+	case "approved", "done", "ready", "ok":
+		return ansiGreen + upper + ansiReset
+	default:
+		return ansiCyan + upper + ansiReset
+	}
+}
+
+// Prompt prints a styled interactive yes/no confirmation prompt with [Y/n] or [y/N].
+func (u *UI) Prompt(question string, defaultYes bool) {
+	hint := "[y/N]"
+	if defaultYes {
+		hint = "[Y/n]"
+	}
+	if u.color {
+		_, _ = fmt.Fprintf(u.w, "  %s?%s %s%s%s %s%s%s ", ansiCyan, ansiReset, ansiBold, question, ansiReset, ansiDim, hint, ansiReset)
+	} else {
+		_, _ = fmt.Fprintf(u.w, "  ? %s %s ", question, hint)
+	}
+}
+
 // Dim wraps text in dim color if color is enabled.
 func (u *UI) Dim(text string) string {
 	if u.color {
@@ -166,6 +250,7 @@ type progressBar struct {
 	disabled   bool
 	isTerminal bool
 	mu         sync.Mutex
+	startTime  time.Time
 	lastUpdate time.Time
 	lastPct    int64
 	spinStop   chan struct{}
@@ -178,9 +263,18 @@ func newProgressBar(w io.Writer, label string, quiet bool) *progressBar {
 		label:      label,
 		disabled:   quiet,
 		isTerminal: colorSupported(w),
+		startTime:  time.Now(),
 		lastPct:    -1,
 	}
 	return p
+}
+
+// StartSpinTTYOnly animates a spinner only on interactive terminals (silent when piped).
+func (p *progressBar) StartSpinTTYOnly(msg string) {
+	if p.disabled || !p.isTerminal {
+		return
+	}
+	p.StartSpin(msg)
 }
 
 // StartSpin animates an interactive spinner with status text until Update or Finish is called.
@@ -285,14 +379,26 @@ func (p *progressBar) Update(done, total int64) {
 		}
 		p.lastUpdate = now
 
-		barWidth := 20
+		barWidth := 24
 		filled := int(float64(pct) / 100.0 * float64(barWidth))
 		if filled > barWidth {
 			filled = barWidth
 		}
 		bar := strings.Repeat("█", filled) + strings.Repeat("░", barWidth-filled)
 
-		_, _ = fmt.Fprintf(p.w, "%s  [%s] %3d%% (%d/%d files)", ansiClear, bar, pct, done, total)
+		extra := ""
+		if elapsed := now.Sub(p.startTime); elapsed >= 400*time.Millisecond && done > 0 {
+			rate := float64(done) / elapsed.Seconds()
+			if rate >= 1 && done < total {
+				rem := time.Duration(float64(total-done)/rate) * time.Second
+				extra = fmt.Sprintf("  ·  %.0f/s  ·  ETA %s", rate, rem.Round(time.Second))
+			} else if rate >= 1 {
+				extra = fmt.Sprintf("  ·  %.0f/s", rate)
+			}
+		}
+
+		_, _ = fmt.Fprintf(p.w, "%s  %s[%s]%s %3d%% (%d/%d files)%s",
+			ansiClear, ansiCyan, bar, ansiReset, pct, done, total, extra)
 	} else {
 		// Non-interactive (CI/file redirection): log milestones on 25% boundaries
 		if pct/25 > p.lastPct/25 {

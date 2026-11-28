@@ -88,9 +88,16 @@ point your own browser at http://localhost:7777 and read it.
 Everything is served from the binary. There is no npm, no build step and no CDN:
 the assets are embedded, and the page's Content-Security-Policy forbids loading
 anything from another origin, so it works offline on a machine with no Node.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			p, err := uiPort(port, cmd.Flags().Changed("port"))
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 && !cmd.Flags().Changed("port") {
+				parsed, err := strconv.Atoi(args[0])
+				if err != nil || parsed < 0 || parsed > 65535 {
+					return fmt.Errorf("invalid port %q: want 0..65535 (or use --port)", args[0])
+				}
+				port = parsed
+			}
+			p, err := uiPort(port, cmd.Flags().Changed("port") || len(args) == 1)
 			if err != nil {
 				return err
 			}
@@ -176,12 +183,11 @@ func runUI(cmd *cobra.Command, g *Global, opts uiOptions) error {
 			return err
 		}
 	} else {
-		fmt.Fprintf(out, "GraphLume portal: %s\n", shown)
-		fmt.Fprintf(out, "  index      %s (opened read-only; this portal never writes)\n", dbPath)
-		fmt.Fprintln(out, "  binding    loopback only — not reachable from other machines.")
-		fmt.Fprintln(out, "             Requests whose Host header is not a loopback address are refused, so a")
-		fmt.Fprintln(out, "             page on the internet cannot use your browser to read this index.")
-		fmt.Fprintln(out, "\nPress Ctrl-C to stop.")
+		u := NewUI(out)
+		u.BrandHeader("Portal", shown)
+		u.TreeItem(false, "Index:   %s (read-only)", dbPath)
+		u.TreeItem(false, "Binding: loopback only — not reachable from other machines")
+		u.TreeItem(true, "Stop:    Ctrl+C  (or 'graphlume clean --processes')")
 	}
 
 	if opts.Open {
@@ -253,13 +259,13 @@ func newPortal(ctx stdctx.Context, g *Global) (http.Handler, func(), error) {
 // displayURL turns a listener address into something a reader can paste.
 func portInUseGuidance(addr string, port int, err error) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "port %d is already in use (%s: %v)", port, addr, err)
+	fmt.Fprintf(&b, "✘ Port %d is already in use (%s: %v)", port, addr, err)
 	if entries, lerr := procreg.List(); lerr == nil {
 		portSuffix := ":" + strconv.Itoa(port)
 		for _, e := range entries {
 			if e.Addr == addr || strings.HasSuffix(e.Addr, portSuffix) {
-				fmt.Fprintf(&b, "\n  running:  graphlume %s (PID %d, project %s)", e.Command, e.PID, e.Project)
-				fmt.Fprintf(&b, "\n  stop it:  kill %d   (or 'graphlume clean --processes')", e.PID)
+				fmt.Fprintf(&b, "\n  ├─ Running:   graphlume %s (PID %d · %s)", e.Command, e.PID, e.Project)
+				fmt.Fprintf(&b, "\n  ├─ Stop it:   kill %d   (or 'graphlume clean --processes')", e.PID)
 				break
 			}
 		}
@@ -268,8 +274,8 @@ func portInUseGuidance(addr string, port int, err error) string {
 	if port == 8888 {
 		alt = 8889
 	}
-	fmt.Fprintf(&b, "\n  new port: graphlume ui --port %d   (or --port 0 for any free port)", alt)
-	fmt.Fprintf(&b, "\n  list all: graphlume ps")
+	fmt.Fprintf(&b, "\n  ├─ New port:  graphlume ui --port %d   (or 'graphlume ui %d' / '--port 0')", alt, alt)
+	fmt.Fprintf(&b, "\n  └─ List all:  graphlume ps")
 	return b.String()
 }
 

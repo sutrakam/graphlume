@@ -149,3 +149,49 @@ func TestIncrementalIndexWarnsOnIgnoredFlags(t *testing.T) {
 		t.Errorf("expected warning on stderr when --workers passed without --full, got:\n%s", stderr.String())
 	}
 }
+
+func TestUXPrimitivesAndPositionalUIPort(t *testing.T) {
+	var buf bytes.Buffer
+	u := &UI{w: &buf, color: true}
+	u.BrandWordmark("1.1.0")
+	u.BrandHeader("Setup Wizard", "demo")
+	u.StepHeader(1, 3, "Indexing")
+	u.Error("blocked")
+	u.TreeItem(false, "first")
+	u.TreeItem(true, "last")
+
+	out := buf.String()
+	for _, want := range []string{"GRAPHLUME", "Setup Wizard", "[1/3] Indexing", "blocked", "├─", "└─"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in UX output:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(u.SeverityBadge("block"), ansiRed) || !strings.Contains(u.SeverityBadge("warn"), ansiYellow) {
+		t.Errorf("SeverityBadge missing expected ANSI colors")
+	}
+
+	// Non-TTY BrandWordmark and StartSpinTTYOnly must emit nothing.
+	var nonTTY bytes.Buffer
+	plain := &UI{w: &nonTTY, color: false}
+	plain.BrandWordmark("1.1.0")
+	pb := newProgressBar(&nonTTY, "status", false)
+	pb.isTerminal = false
+	pb.StartSpinTTYOnly("Reading...")
+	pb.Stop()
+	if nonTTY.Len() != 0 {
+		t.Errorf("expected empty non-TTY output, got %q", nonTTY.String())
+	}
+
+	// `graphlume ui 8888 --print-url` accepts positional port.
+	root := isolate(t)
+	if out, err := run(t, root, "init"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	uiOut, err := run(t, root, "ui", "8888", "--print-url")
+	if err != nil {
+		t.Fatalf("ui 8888 --print-url: %v\n%s", err, uiOut)
+	}
+	if !strings.Contains(uiOut, "http://127.0.0.1:8888") {
+		t.Errorf("expected http://127.0.0.1:8888, got:\n%s", uiOut)
+	}
+}

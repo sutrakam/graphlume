@@ -242,6 +242,13 @@ QUICK START:
 		root.AddCommand(mk(g))
 	}
 	applyCommandGroups(root)
+	origHelp := root.HelpFunc()
+	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
+		if cmd == root && !g.Quiet && !g.JSON {
+			NewUI(cmd.OutOrStdout()).BrandWordmark(Version)
+		}
+		origHelp(cmd, args)
+	})
 	return root
 }
 

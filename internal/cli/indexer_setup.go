@@ -271,12 +271,9 @@ func (s *guidedSetup) decide(it indexer.SetupItem) bool {
 // ask prints the question and reads one answer. answered is false when input
 // ended before an answer, which is not remembered as a decline.
 func (s *guidedSetup) ask(q string, def bool) (yes bool, answered bool) {
-	hint := "[y/N]"
-	if def {
-		hint = "[Y/n]"
-	}
+	ui := NewUI(s.out)
 	for {
-		s.printf("  %s %s ", q, hint)
+		ui.Prompt(q, def)
 		line, err := s.readLine()
 		if s.ctx.Err() != nil {
 			// Ctrl-C at the question: stop here, install nothing more.

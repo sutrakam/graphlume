@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
@@ -170,13 +169,16 @@ Exits 2 if any blocking finding is detected.`,
 					return err
 				}
 			default:
+				u := NewUI(out)
 				if len(findings) == 0 {
-					_, _ = fmt.Fprintf(out, "guard diff (%s): %d file(s) checked, 0 findings.\n", base, len(paths))
+					u.Success("AST Diff Guard (%s): %d file(s) checked, 0 findings", base, len(paths))
 				} else {
+					u.Header(fmt.Sprintf("AST Diff Guard · base %s (%d file(s) checked)", base, len(paths)))
 					for _, f := range findings {
-						_, _ = fmt.Fprintf(out, "[%s] %s %s:%d — %s\n", strings.ToUpper(f.Severity), f.RuleID, f.FilePath, f.Line, f.Message)
+						_, _ = fmt.Fprintf(out, "  %s  %s  %s:%d — %s\n",
+							u.SeverityBadge(f.Severity), f.RuleID, f.FilePath, f.Line, f.Message)
 					}
-					_, _ = fmt.Fprintf(out, "\nguard diff (%s): %d file(s) checked, %d block, %d warn.\n", base, len(paths), blockCount, warnCount)
+					u.Error("Guard summary: %d block, %d warn", blockCount, warnCount)
 				}
 			}
 

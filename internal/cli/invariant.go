@@ -244,13 +244,15 @@ func newInvariantReviewCmd(g *Global) *cobra.Command {
 				}
 				return emitJSON(cmd.OutOrStdout(), items)
 			}
+			u := NewUI(cmd.OutOrStdout())
 			if len(items) == 0 {
-				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No pending or stale invariants to review.")
+				u.Info("No pending or stale invariants to review.")
 				return nil
 			}
+			u.Header(fmt.Sprintf("Invariant Review Queue (%d item(s))", len(items)))
 			for _, inv := range items {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s [%s/%s] %s (%s)\n  %s\n  %s\n",
-					inv.ID, inv.Status, inv.Severity, inv.TargetKey, inv.ProposedBy, inv.Title, inv.Body)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s [%s/%s] %s (%s)\n    %s\n    %s\n",
+					inv.ID, u.SeverityBadge(inv.Severity), inv.Status, inv.TargetKey, inv.ProposedBy, inv.Title, inv.Body)
 			}
 			return nil
 		},

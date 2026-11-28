@@ -112,8 +112,9 @@ EXAMPLES:
 				if self {
 					target += ", AND remove the graphlume binary"
 				}
-				_, _ = fmt.Fprintf(out, "Warning: You are about to perform a full GraphLume cleanup (%s).\n", target)
-				_, _ = fmt.Fprintf(out, "Are you sure you want to proceed? [y/N]: ")
+				u := NewUI(out)
+				u.Warn("You are about to perform a full GraphLume cleanup (%s).", target)
+				u.Prompt("Are you sure you want to proceed?", false)
 				scanner := bufio.NewScanner(os.Stdin)
 				if scanner.Scan() {
 					ans := strings.ToLower(strings.TrimSpace(scanner.Text()))

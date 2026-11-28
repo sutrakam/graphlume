@@ -200,6 +200,9 @@ func newInitCmd(g *Global) *cobra.Command {
 
 			out := cmd.OutOrStdout()
 			ui := NewUI(out)
+			if wizard || withIndex {
+				ui.BrandHeader("Setup Wizard", cfg.ProjectName)
+			}
 			if existed {
 				_, _ = fmt.Fprintf(out, "Using the existing GraphLume index for %q (schema v%d); it is updated below.\n", cfg.ProjectName, version)
 			} else {
@@ -286,7 +289,7 @@ func newInitCmd(g *Global) *cobra.Command {
 
 			if withIndex {
 				_, _ = fmt.Fprintln(out)
-				ui.Header("Indexing codebase files")
+				ui.StepHeader(1, 2, "Indexing codebase files")
 				idxCmd := newIndexCmd(g)
 				idxCmd.Annotations = map[string]string{"caller": "init"}
 				idxCmd.SetContext(ctx)
@@ -297,7 +300,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				}
 
 				_, _ = fmt.Fprintln(out)
-				ui.Header("Resolving cross-file reference graph")
+				ui.StepHeader(2, 2, "Resolving cross-file reference graph")
 				resCmd := newResolveCmd(g)
 				if allowBuild {
 					_ = resCmd.Flags().Set("allow-repo-build", "true")

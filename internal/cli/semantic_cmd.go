@@ -377,8 +377,9 @@ func (p *semanticPrompter) prompt(ctx context.Context, o fetch.Offer) (bool, err
 	_, _ = fmt.Fprintf(p.out, "    Upstream: %s at %.7s\n", o.UpstreamRepo, o.UpstreamCommit)
 	_, _ = fmt.Fprintf(p.out, "    SHA-256:  %s (the download is refused if it differs)\n", o.SHA256)
 	_, _ = fmt.Fprintf(p.out, "    Nothing else is sent anywhere; the model runs locally. Turn it off with `graphlume semantic disable`.\n")
+	ui := NewUI(p.out)
 	for {
-		_, _ = fmt.Fprintf(p.out, "  Download it and enable semantic search? [Y/n] ")
+		ui.Prompt("Download it and enable semantic search?", true)
 		line, err := readLineContext(ctx, p.in)
 		if ctx.Err() != nil {
 			_, _ = fmt.Fprintf(p.out, "\n")
