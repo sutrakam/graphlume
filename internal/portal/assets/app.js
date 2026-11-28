@@ -558,10 +558,12 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     const own = def && def.kind === 'table' ? h('a', { class: 'tag', href: tableHref(name) }, 'See what reads and writes this table')
       : def && def.kind === 'endpoint' ? h('a', { class: 'tag', href: routeHref(name, def.path) }, 'See what this route reaches') : null;
     const serves = h('span', { class: 'tags' });
-    header.replaceChildren(
+    header.replaceChildren(...[
       h('p', { class: 'crumb' }, def ? fileLink(def.path, def.line) : 'Not found in the index'),
       h('div', { class: 'entity' }, h('h1', { text: name }), def && def.kind && h('span', { class: 'tag', text: kindWord(def.kind) }),
-        (a.items || []).length > 1 && h('span', { class: 'tag', text: `${a.items.length} definitions share this name` }), own, serves));
+        (a.items || []).length > 1 && h('span', { class: 'tag', text: `${a.items.length} definitions share this name` }), own, serves),
+      invariantsBanner(a),
+    ].filter(Boolean));
     if (!def) verdict.textContent = 'Not found in the index.';
     // A function that answers a route says so, and leads to the route's page.
     if (def) {
