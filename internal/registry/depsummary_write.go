@@ -62,7 +62,7 @@ func writeFileDirs(ctx context.Context, tx execer, runID int64, files []fileDir)
 }
 
 // depDirEdgesSQL sums file_edges to directory pairs. dirs is an extra
-// condition on the source directory (sd.dir), "" for every directory.
+// condition on the source directory (sd.dir).
 // Arguments: ?1 the run, then whatever dirs names.
 func depDirEdgesSQL(dirs string) string {
 	return `
@@ -82,22 +82,19 @@ func depDirEdgesSQL(dirs string) string {
 // the source files as sf (dep_file_dirs rows). Arguments: ?1 the run, then
 // whatever sources names.
 //
-// scoped fixes the join order from the source files to their definitions to
+// The join order is fixed, from the source files to their definitions to
 // their edges. Left to choose, SQLite reads every edge of the run in
 // (src_id, dst_id) order to save the GROUP BY a sort, which for a handful of
-// touched files costs hundreds of milliseconds instead of a few.
-func depFanoutSQL(sources string, scoped bool) string {
-	join := "JOIN"
-	if scoped {
-		join = "CROSS JOIN"
-	}
+// touched files costs hundreds of milliseconds instead of a few. (The full
+// sum is done in Go, rollupsum.go.)
+func depFanoutSQL(sources string) string {
 	return `
 		INSERT INTO dep_symbol_fanout (index_run_id, src_id, n_low, n_medium, n_high, n_exact)
 		SELECT ?1, src_id, count(*), sum(r >= 2), sum(r >= 3), sum(r >= 4)
 		  FROM (SELECT e.src_id AS src_id, max(` + rankSQL("e.confidence") + `) AS r
 		          FROM ` + sources + `
-		          ` + join + ` symbols ss ON ss.file_id = sf.file_id
-		          ` + join + ` edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
+		          CROSS JOIN symbols ss ON ss.file_id = sf.file_id
+		          CROSS JOIN edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
 		          JOIN symbols ds ON ds.id = e.dst_id
 		          JOIN dep_file_dirs df ON df.file_id = ds.file_id AND df.index_run_id = ?1
 		         WHERE sf.index_run_id = ?1 AND e.kind IN (` + depKindsSQL + `)
@@ -106,12 +103,11 @@ func depFanoutSQL(sources string, scoped bool) string {
 		 GROUP BY src_id`
 }
 
-// rebuildDepSummaries replaces every summary row of the run. It runs after
-// file_edges is summed, which the directory pairs are summed from.
-func rebuildDepSummaries(ctx context.Context, tx rollupTx, runID int64) error {
+// rebuildFileDirs replaces the run's dep_file_dirs rows and returns them.
+func rebuildFileDirs(ctx context.Context, tx rollupTx, runID int64) ([]fileDir, error) {
 	paths, err := filePathsFrom(ctx, tx, runID)
 	if err != nil {
-		return fmt.Errorf("registry: dependency summaries: %w", err)
+		return nil, fmt.Errorf("registry: dependency summaries: %w", err)
 	}
 	files := make([]fileDir, 0, len(paths))
 	for id, p := range paths {
@@ -119,37 +115,14 @@ func rebuildDepSummaries(ctx context.Context, tx rollupTx, runID int64) error {
 			files = append(files, fileDir{id, dir, test})
 		}
 	}
+	sort.Slice(files, func(a, b int) bool { return files[a].id < files[b].id })
 	if _, err := tx.ExecContext(ctx, `DELETE FROM dep_file_dirs WHERE index_run_id = ?`, runID); err != nil {
-		return fmt.Errorf("registry: dependency summaries: clear directories: %w", err)
+		return nil, fmt.Errorf("registry: dependency summaries: clear directories: %w", err)
 	}
 	if err := writeFileDirs(ctx, tx, runID, files); err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM dep_file_out WHERE index_run_id = ?`, runID); err != nil {
-		return fmt.Errorf("registry: dependency summaries: clear edges of files: %w", err)
-	}
-	refs, err := dependencyEdgeRefs(ctx, tx, runID, policy.DependencyKinds)
-	if err != nil {
-		return fmt.Errorf("registry: dependency summaries: %w", err)
-	}
-	withDir := make(map[int64]bool, len(files))
-	for _, f := range files {
-		withDir[f.id] = true
-	}
-	if err := writeDepOut(ctx, tx, runID, refs, func(id int64) bool { return withDir[id] }); err != nil {
-		return err
-	}
-	for _, stmt := range []struct{ what, sql string }{
-		{"clear directory edges", `DELETE FROM dep_dir_edges WHERE index_run_id = ?1`},
-		{"sum directory edges", depDirEdgesSQL("")},
-		{"clear fan-out", `DELETE FROM dep_symbol_fanout WHERE index_run_id = ?1`},
-		{"count fan-out", depFanoutSQL(`dep_file_dirs sf`, false)},
-	} {
-		if _, err := tx.ExecContext(ctx, stmt.sql, runID); err != nil {
-			return fmt.Errorf("registry: dependency summaries: %s: %w", stmt.what, err)
-		}
-	}
-	return nil
+	return files, nil
 }
 
 // updateTouchedDepSummaries brings the summaries up to date with the files
@@ -261,7 +234,7 @@ func updateTouchedDepSummaries(ctx context.Context, tx rollupTx, runID int64) er
 			`DELETE FROM dep_symbol_fanout WHERE index_run_id = ?1
 			    AND src_id IN (SELECT s.id FROM symbols s WHERE s.file_id IN (SELECT value FROM json_each(?2)))`, jsonIDs(present)},
 		{"count touched files' fan-out",
-			depFanoutSQL(`json_each(?2) t CROSS JOIN dep_file_dirs sf ON sf.file_id = t.value`, true), jsonIDs(present)},
+			depFanoutSQL(`json_each(?2) t CROSS JOIN dep_file_dirs sf ON sf.file_id = t.value`), jsonIDs(present)},
 	} {
 		if _, err := tx.ExecContext(ctx, stmt.sql, runID, stmt.arg); err != nil {
 			return fmt.Errorf("registry: dependency summaries: %s: %w", stmt.what, err)

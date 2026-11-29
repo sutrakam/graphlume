@@ -9,8 +9,9 @@ import (
 // File rollups: the edge graph summed to files (file_edges) and each file's
 // symbol count (file_symbols). See the FILE ROLLUPS section of migration 0001.
 //
-// Both are caches of `edges` and `symbols`. RefreshFileRollup rewrites a run's
-// rows (and its dependency summaries, depsummary_write.go) from scratch;
+// Both are caches of `edges` and `symbols`. RefreshFileRollup sums a run's
+// rows (and its dependency summaries) from scratch in one pass over its
+// definitions and edges (rollupsum.go);
 // UpdateFileRollup rewrites only the rows of the files the file_rollup_*
 // triggers recorded as touched since the last update, and falls back to the
 // full rewrite when that is more than a quarter of the run.
@@ -116,20 +117,23 @@ func (r *Registry) UpdateFileRollup(ctx context.Context, runID int64) (full bool
 	return full, nil
 }
 
-// rebuildFileRollup replaces every rollup row of the run, the dependency
-// summaries included, and forgets the touched files, which the rewrite has
-// covered.
+// rebuildFileRollup sums every rollup row of the run again, the dependency
+// summaries included, in one pass over its definitions and edges
+// (rollupsum.go) that writes only the rows that changed, and forgets the
+// touched files, which the sum has covered.
 func rebuildFileRollup(ctx context.Context, tx rollupTx, runID int64) error {
+	files, err := rebuildFileDirs(ctx, tx, runID)
+	if err != nil {
+		return err
+	}
+	sums, err := sumRun(ctx, tx, runID, files)
+	if err != nil {
+		return err
+	}
+	if err := sums.write(ctx, tx, runID); err != nil {
+		return err
+	}
 	for _, stmt := range []struct{ what, sql string }{
-		{"clear file edges", `DELETE FROM file_edges WHERE index_run_id = ?`},
-		{"sum file edges", `
-			INSERT INTO file_edges (index_run_id, src_file_id, dst_file_id, kind, confidence, n)
-			SELECT e.index_run_id, s.file_id, d.file_id, e.kind, e.confidence, count(*)
-			  FROM edges e
-			  JOIN symbols s ON s.id = e.src_id
-			  JOIN symbols d ON d.id = e.dst_id
-			 WHERE e.index_run_id = ?1 AND s.file_id <> d.file_id
-			 GROUP BY s.file_id, d.file_id, e.kind, e.confidence`},
 		{"clear file symbols", `DELETE FROM file_symbols WHERE index_run_id = ?`},
 		{"count file symbols", `
 			INSERT INTO file_symbols (file_id, index_run_id, n)
@@ -140,9 +144,6 @@ func rebuildFileRollup(ctx context.Context, tx rollupTx, runID int64) error {
 		if _, err := tx.ExecContext(ctx, stmt.sql, runID); err != nil {
 			return fmt.Errorf("registry: file rollup: %s: %w", stmt.what, err)
 		}
-	}
-	if err := rebuildDepSummaries(ctx, tx, runID); err != nil {
-		return err
 	}
 	return forgetTouchedFiles(ctx, tx, runID)
 }
