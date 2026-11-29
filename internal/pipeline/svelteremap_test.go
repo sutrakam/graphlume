@@ -210,8 +210,7 @@ func TestRewriteDropsAnEnclosingRangeThatDoesNotMap(t *testing.T) {
 // loadCounter reads testdata/svelte: Counter.svelte, written by hand, and
 // what svelte2tsx 0.7.63 (with svelte 5.57.3 and typescript 5.9.3, the
 // peers it is pinned with) made of it through svelte2tsx.cjs. To
-// regenerate, follow Task 6 of docs/plans/2026-11-29-plan-E-coverage-gaps.md:
-// npm pack svelte2tsx@0.7.63 and its pinned peers, check each sha256
+// regenerate: npm pack svelte2tsx@0.7.63 and its pinned peers, check each sha256
 // against the pin, install them together with --prefix into a scratch
 // directory and --legacy-peer-deps, and run
 // node svelte2tsx.cjs <prefix>/lib/node_modules/svelte2tsx <work>.

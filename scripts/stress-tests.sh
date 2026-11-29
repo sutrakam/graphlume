@@ -6,8 +6,7 @@
 #   scripts/stress-tests.sh
 #
 # By default it runs the three tests that failed only when about a hundred test
-# packages ran at once (docs/plans/2026-11-29-perf-coverage-release-design.md,
-# section D), and the test that a timed-out probe is reported as one, COUNT
+# packages ran at once, and the test that a timed-out probe is reported as one, COUNT
 # times each, while HOGS busy loops keep every CPU occupied.
 # A test that waits on the wall clock fails here long before it fails in CI.
 #
