@@ -151,6 +151,9 @@ freshness gates.
 - `taint` runs one analysis at a time per server and reuses its last report while the index is unchanged: on a 17,700-file index the first call took 3.6 s and a repeat 5 to 6 ms.
 - `graphlume stats` decodes the log on several cores: 0.46 s for 100,000 lines (0.65 s with every line in its own session), at about 52 MB.
 - `taint` no longer copies the whole path for every node it queues: on a 100,000-symbol index a change reaching most of the graph allocates 634 MB per run instead of 9.2 GB (the whole index 521 MB), and a diff-scoped check stays near 14 ms.
+- The whole-graph policy rules read summaries the index keeps (schema v6) instead of every edge: on a 100,000-symbol index on disk each rule took about 1 s and now takes under 11 ms, and all four together 21 ms. The summaries follow every write; when they are behind, the rules read the edges as before and give the same answer. Refreshing one changed file on that index went from 1.0 s to 77 ms, and the full summary sum from 4.3 s to 1.2 s.
+- `resolve` imports each compiler index as soon as its indexer finishes, settles compiler proof only in the files an import wrote, and upgrades edges a batch at a time: cal.com (9,000 files) resolves in 65 s instead of 125 s, opentelemetry-go in 25 s instead of 33 s.
+- Indexing no longer stops every thread thousands of times per large file (the parser library's process-wide memory check, now off unless `GOT_PARSE_MEMORY_HARD_CEILING_MB` is set), and one writer stores parsed files in batches while the workers keep parsing: opentelemetry-go indexes in 10 s instead of 18 s, cal.com in 18.5 s instead of 26.4 s. Peak memory while indexing is about 7% higher.
 
 ### Installing
 - npm: `npm install -g @sutrakam/graphlume`, or `npx -y @sutrakam/graphlume serve` as an MCP server. The package is a small launcher with no install script; npm installs the one platform package (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-x64`) holding the release binary byte for byte. Every release builds the packages and installs them offline as a test, and publishes them when the npm token is configured.
@@ -169,6 +172,8 @@ freshness gates.
 - A broken `config.yml` or `.graphlume.yml` no longer stops `status`, `doctor` and `policy explain`; `doctor` names the file.
 - A corrupt index names plain `graphlume init` (then `index`) as the repair, not the onboarding wizard `init --all`.
 - `scope` no longer counts a test class's fields as tests to run; `bench` says why a case failed on its token budget; `ui --print-url` refuses a non-loopback host as starting it does; `licenses` outside a Go module names `licenses --json` instead of relaying `go list`.
+- `resolve` gives the same answer on every run, and an incremental index the same answer as a full one. Files are stored in path order whatever thread parses them first, and a choice between same-named definitions goes by file path and position, never by internal id. A Go method declared once per build tag (`FileLock.Unlock` in `flock_unix.go` and `flock_windows.go`) is now always the first by path, and a function naming two SQL constants for one table always cites the first.
+- An incremental index keeps other files' publish and consume edges for an event topic when the file holding the topic is edited or deleted.
 
 ### Changed
 - `outline`'s help and the `skeleton` tool no longer promise a 70-95% token reduction. Each answer reports the reduction it measured; formats they cannot prune, such as Markdown and YAML, come back unchanged.
@@ -176,6 +181,7 @@ freshness gates.
 - Dependencies: go-git v5.19.3, the MCP Go SDK v1.8.0 (transport hardening), OpenTelemetry exporters v1.47.0, x/net v0.63.0, ProtonMail/go-crypto v1.5.2, circl v1.6.5; the release workflow's cosign-installer v4.1.4, pinned by commit. govulncheck reports no vulnerabilities.
 - The index summary prints one symbol count and human-readable durations; data files over the size limit get `index.exclude` advice, and an oversized binary is reported as binary.
 - The `endpoints` tool's `method` filter, `graphlume api` and Studio show routes of every protocol, not only HTTP.
+- The index schema is v6 (migration 0006, the policy summaries). `graphlume index` upgrades an existing index; read-only commands ask for it, as with every migration.
 
 ### Known limitations
 Not in this release:
@@ -186,16 +192,16 @@ Not in this release:
 - Nothing here makes a network request that you did not start: there is no model endpoint, no telemetry export and no `snapshot pull` from a URL.
 - The audit log has no built-in size or age limit; it follows a rename-style rotation such as logrotate's. `stats --purge-args` replaces the file, so a server still appending to the old one loses those lines.
 - `snapshot pack` waits up to 30 s for a running indexer to finish, then refuses rather than copy a half-built index.
+- Pinned npm packages (scip-typescript, scip-python, svelte2tsx and its peers) are checked by SHA-256 at the top level only; their own dependencies come from the npm registry by version range.
+- `taint` on a change that reaches most of a 100,000-symbol index takes about 2.8 s (memory is bounded, at about 0.6 GB).
 
 Measured limits, on a 17,700-file Python and Go monorepo:
 - `handoff` after an edit is slow when the edit check is on. Twelve scripted edits took 10.7 to 34.8 s each, and one ran past the server's 60 s limit and was reported as a timeout; a call with no new edit took 3.4 to 10.2 s. Go edits cost the most, because they type-check again. `handoff` looks up callers and tests for the first 12 changed definitions only, and says so.
-- `policy` with the whole-graph rules (`forbid_edge`, `acyclic_packages`, `no_new_cycles`) takes seconds on an index this size, most of it opening the index and reading the graph.
 
 Not read yet, and not claimed above:
 - ORM models: Django, TypeORM, Sequelize, ActiveRecord, Eloquent, Entity Framework and Exposed.
 - Routes: C# MVC controllers, Rails `routes.rb` and Ktor server routes.
 - A URL a Go or JavaScript call builds from a variable (`"/x/" + id`) stays a dynamic prefix at `medium`, because the remainder is not guessed; Java, Python, C#, Ruby, PHP and Rust read it as `/x/{p}`.
-
 
 ## [1.0.0] - 2026-11-25
 
