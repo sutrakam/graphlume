@@ -346,6 +346,11 @@ func NewRunner(walker *fs.Walker, opts Options) *Runner {
 	return r
 }
 
+// writeWindowPerWorker is how many files per parse worker may be parsed and
+// not yet written: the room the in-order writer gives the workers to run
+// ahead of a file that is slow to parse (see Runner.Run).
+const writeWindowPerWorker = 8
+
 // Workers is the parse concurrency this runner uses.
 func (r *Runner) Workers() int { return r.workers }
 
@@ -389,7 +394,12 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 		total                    = int64(len(discovered))
 	)
 
-	work := make(chan fs.Discovered)
+	// A file to parse, numbered in the order it was dispatched.
+	type job struct {
+		d   fs.Discovered
+		seq int64
+	}
+	work := make(chan job)
 	var wg sync.WaitGroup
 
 	// One error aborts the run. errOnce keeps the first, which is the
@@ -429,33 +439,46 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	// mutex themselves, and on a 1,600-file Go repository each spent 30% of
 	// the run waiting for it.
 	//
-	// The queue holds as many files as there are workers: a writer that falls
-	// behind makes the workers wait, so the facts held in memory stay bounded.
-	// A write that fails stops the run: the writer cancels ctx, which stops
-	// the workers and releases any waiting on the queue, and drops what is
-	// still queued. On cancellation the writer writes what was handed to it,
-	// as a worker that had finished a file used to, and exits when the queue
-	// is closed.
+	// The writer writes the files in the order they were dispatched (by
+	// path, or in the walk's order when streaming), whatever order the
+	// workers finish them in. The rows of a run are numbered as they are
+	// written, and those numbers order the resolver's candidates: written in
+	// completion order, a symbol's id, and every choice the resolver makes
+	// between two definitions of one name in different files by their ids,
+	// changed from one run to the next (FileLock.Unlock, declared in
+	// flock_unix.go and flock_windows.go, was bound to either).
+	//
+	// The window bounds how far dispatch runs ahead of the writer: a file
+	// that takes long to parse holds up the writing of the files after it,
+	// and those wait in memory, at most window of them, while the workers
+	// parse on. A full window makes dispatch wait. A write that fails stops
+	// the run: the writer cancels ctx, which stops the workers and the
+	// dispatch, and drops what is still to write. On cancellation the writer
+	// writes what was handed to it, as a worker that had finished a file used
+	// to: in order, and once the queue is closed, the rest (which a cancelled
+	// worker left gaps between) in order too.
 	type written struct {
 		facts   FileFacts
 		path    string
 		outcome outcome
+		seq     int64
 	}
+	window := make(chan struct{}, r.workers*writeWindowPerWorker)
 	queue := make(chan written, r.workers)
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
 		stopped := false
-		for w := range queue {
+		write := func(w written) {
 			if stopped {
-				continue
+				return
 			}
 			// sinkCtx, not ctx — see the lifetime note above.
 			if err := sink.WriteFile(sinkCtx, w.facts); err != nil {
 				failRun(fmt.Errorf("persist %s: %w", w.path, err))
 				cancel()
 				stopped = true
-				continue
+				return
 			}
 
 			if w.outcome == outcomeIndexed {
@@ -470,17 +493,59 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 				r.onProg(n, total)
 			}
 		}
+		held := map[int64]written{}
+		var next int64
+		for w := range queue {
+			held[w.seq] = w
+			for {
+				x, ok := held[next]
+				if !ok {
+					break
+				}
+				delete(held, next)
+				next++
+				write(x)
+				<-window
+			}
+		}
+		rest := make([]int64, 0, len(held))
+		for seq := range held {
+			rest = append(rest, seq)
+		}
+		sort.Slice(rest, func(i, j int) bool { return rest[i] < rest[j] })
+		for _, seq := range rest {
+			write(held[seq])
+		}
 	}()
+
+	// dispatch hands a file to the workers once the window has room. False
+	// when the run was stopped first.
+	var seq int64
+	dispatch := func(d fs.Discovered) bool {
+		select {
+		case window <- struct{}{}:
+		case <-ctx.Done():
+			return false
+		}
+		select {
+		case work <- job{d: d, seq: seq}:
+			seq++
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
 
 	var parsed atomic.Int64
 	for i := 0; i < r.workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for d := range work {
+			for j := range work {
 				if ctx.Err() != nil {
 					return
 				}
+				d := j.d
 
 				facts, outcome := r.processFile(ctx, d)
 				switch outcome {
@@ -491,7 +556,7 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 				}
 
 				select {
-				case queue <- written{facts: facts, path: d.Path, outcome: outcome}:
+				case queue <- written{facts: facts, path: d.Path, outcome: outcome, seq: j.seq}:
 				case <-ctx.Done():
 					return
 				}
@@ -520,12 +585,10 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 		var found int64
 		werr := r.walker.WalkStream(ctx, func(d fs.Discovered) error {
 			found++
-			select {
-			case work <- d:
-				return nil
-			case <-ctx.Done():
+			if !dispatch(d) {
 				return ctx.Err()
 			}
+			return nil
 		})
 		stats.FilesDiscovered = found
 		if werr != nil && ctx.Err() == nil {
@@ -534,11 +597,7 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 		}
 	} else {
 		for _, d := range discovered {
-			select {
-			case work <- d:
-			case <-ctx.Done():
-			}
-			if ctx.Err() != nil {
+			if !dispatch(d) {
 				break
 			}
 		}

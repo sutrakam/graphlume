@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 )
 
 // writerSink is a Sink that checks how the Runner calls it: one WriteFile at
@@ -214,4 +218,51 @@ func TestCancelWhileTheQueueIsFull(t *testing.T) {
 		t.Error("a cancelled run reads as complete")
 	}
 	noLeak(t, before)
+}
+
+// slowFirstParsers parses the files whose name starts with "a" slowly, so
+// that the workers finish them after files dispatched later.
+type slowFirstParsers struct{ parse.Registry }
+
+type slowParser struct{ parse.Parser }
+
+func (p slowParser) Parse(ctx context.Context, path string, src []byte) (*parse.Result, error) {
+	time.Sleep(30 * time.Millisecond)
+	return p.Parser.Parse(ctx, path, src)
+}
+
+func (r slowFirstParsers) slow(path string, p parse.Parser) parse.Parser {
+	if p == nil || !strings.HasPrefix(filepath.Base(path), "a") {
+		return p
+	}
+	return slowParser{p}
+}
+
+func (r slowFirstParsers) ForFile(path string) parse.Parser {
+	return r.slow(path, r.Registry.ForFile(path))
+}
+
+// TestRunWritesFilesInDispatchOrder: the files reach the sink in the order
+// they were dispatched (by path), whichever worker finishes first. Rows are
+// numbered in the order they are written, so the numbers a run gives its
+// symbols, and every choice made by them, do not depend on scheduling.
+func TestRunWritesFilesInDispatchOrder(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{}
+	var want []string
+	for i := 0; i < 40; i++ {
+		p := fmt.Sprintf("pkg/%c%02d.go", 'a'+rune(i%3), i)
+		files[p] = fmt.Sprintf("package pkg\nfunc F%d() {}\n", i)
+		want = append(want, p)
+	}
+	writeTree(t, root, files)
+	sort.Strings(want)
+	s := &writerSink{}
+	if _, err := runnerFor(t, root, Options{Workers: 6, Parsers: slowFirstParsers{parse.NewRegistry()}}).Run(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	s.check(t)
+	if strings.Join(s.written, "\n") != strings.Join(want, "\n") {
+		t.Errorf("written in the order\n%s\nwant\n%s", strings.Join(s.written, "\n"), strings.Join(want, "\n"))
+	}
 }
