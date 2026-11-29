@@ -529,6 +529,12 @@ type Installed struct {
 	// claiming the pinned version for a binary we did not install would be a
 	// provenance lie.
 	Preexisting bool
+
+	// ProbeTimedOut means the version probe (or, for an image, `docker image
+	// inspect`) did not answer within probeTimeout. The tool was found; what
+	// it is, or whether it can run, is unknown. It is said as a timeout, never
+	// as "not installed" and never as an empty version.
+	ProbeTimedOut bool
 }
 
 // Provisioner installs pinned indexers, subject to policy.
@@ -584,12 +590,23 @@ func (p *Provisioner) Available(ctx context.Context, pin Pin) (Installed, bool) 
 		recordErr(p.Audit, ActionProbe, AuditRecord{
 			Indexer: pin.Indexer, Language: pin.Language, Result: res,
 		}, runErr)
-		if runErr == nil && res.ExitCode == 0 {
+		switch {
+		case runErr == nil && res.ExitCode == 0:
 			inst.Version = firstLine(string(res.Stdout))
 			if inst.Version == "" {
 				inst.Version = firstLine(string(res.Stderr))
 			}
-		} else if pin.Indexer == SCIPRustAnalyzer {
+		case probeTimedOut(res, runErr):
+			// Slow is not absent: a loaded machine misses the deadline, and
+			// reading that as "not installed" sent people to install a tool
+			// they have. rust-analyzer stays unusable, since a slow binary
+			// cannot be told from a proxy without the component, but the
+			// caller is told why.
+			inst.ProbeTimedOut = true
+			if pin.Indexer == SCIPRustAnalyzer {
+				return inst, false
+			}
+		case pin.Indexer == SCIPRustAnalyzer:
 			// rustup puts a `rust-analyzer` proxy on PATH whether or not the
 			// component is installed; without it the proxy exits non-zero on
 			// every call. A binary that cannot report its version is not
@@ -615,6 +632,11 @@ func (p *Provisioner) dockerAvailable(ctx context.Context, pin Pin) (Installed, 
 	recordErr(p.Audit, ActionProbe, AuditRecord{
 		Indexer: pin.Indexer, Language: pin.Language, Tool: ToolDocker, Result: res,
 	}, runErr)
+	if probeTimedOut(res, runErr) {
+		// The daemon did not answer in time, so whether the image is here is
+		// unknown: not usable now, and said as a timeout rather than absence.
+		return Installed{Indexer: pin.Indexer, Image: ref, ProbeTimedOut: true}, false
+	}
 	if runErr != nil || res.ExitCode != 0 {
 		return Installed{}, false
 	}

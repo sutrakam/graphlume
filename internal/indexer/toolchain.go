@@ -2,6 +2,7 @@ package indexer
 
 import (
 	"context"
+	"errors"
 	"os"
 	"sort"
 	"strings"
@@ -185,6 +186,15 @@ func probeCommand(path string, args []string) Command {
 		Env: envWith(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "RUSTUP_AUTO_INSTALL=0"),
 		Dir: os.TempDir(),
 	}
+}
+
+// probeTimedOut reports whether a probe was stopped by its deadline rather
+// than answering. Runner.Run marks the Result and wraps
+// context.DeadlineExceeded; either is enough, since a fake runner may set one.
+// A tool that is slow to answer on a busy machine is not a tool that is
+// absent, and the two are never reported the same way.
+func probeTimedOut(res Result, err error) bool {
+	return res.TimedOut || errors.Is(err, context.DeadlineExceeded)
 }
 
 func probeOne(ctx context.Context, r Runner, audit AuditSink, t Tool) ToolStatus {
