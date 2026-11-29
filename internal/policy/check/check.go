@@ -18,6 +18,7 @@ package check
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
@@ -111,6 +112,10 @@ type Env struct {
 	// in another repository is not given a path that would point at the wrong
 	// file here.
 	LocalIndex string
+
+	// Log receives debug lines about how the evaluation read the index (the
+	// dependency summaries, or every edge). Nil: slog.Default().
+	Log *slog.Logger
 }
 
 // Evaluate runs every configured rule. A rule that cannot run returns an
@@ -148,19 +153,27 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 		res.Violations = append(res.Violations, blastRadius(*r, d, floor)...)
 	}
 
-	// The whole-graph rules read the index once between them.
-	var graph *depGraph
-	getGraph := func() (*depGraph, error) {
-		if graph != nil {
-			return graph, nil
-		}
-		g, err := loadDepGraph(ctx, env.Reg, env.RunID)
-		if err != nil {
-			return nil, err
-		}
-		graph = g
-		return g, nil
+	// The architecture and contracts rules read an index through their
+	// callbacks. They run here, before the whole-graph rules open their read
+	// transaction: an in-memory index has one connection, and a callback
+	// reading it while the transaction holds it would wait forever. Their
+	// results are reported below in rule order, as if they had run there.
+	var archRep architecture.Report
+	var archErr error
+	if p.Architecture != nil {
+		archRep, archErr = env.Arch(ctx)
 	}
+	var conVs []Violation
+	var conNotes []string
+	var conErr error
+	if r := p.Contracts; r != nil {
+		conVs, conNotes, conErr = contracts(ctx, env, *r)
+	}
+
+	// The whole-graph rules read the index through one source, which chooses
+	// once between the dependency summaries and every edge (graphSource).
+	gs := newGraphSource(ctx, env.Reg, env.RunID, env.Log)
+	defer gs.close()
 
 	if r := p.NoNewCycles; r != nil {
 		// The cycle rule needs the changed files, which only the diff holds,
@@ -169,7 +182,7 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 		if err != nil {
 			return res, fmt.Errorf("no_new_cycles: %w", err)
 		}
-		vs, notes, err := cycles(ctx, getGraph, *r, d)
+		vs, notes, err := cycles(ctx, gs, *r, d)
 		if err != nil {
 			return res, fmt.Errorf("no_new_cycles: %w", err)
 		}
@@ -179,31 +192,28 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 	}
 
 	if r := p.Architecture; r != nil {
-		rep, err := env.Arch(ctx)
-		if err != nil {
-			return res, fmt.Errorf("architecture: %w", err)
+		if archErr != nil {
+			return res, fmt.Errorf("architecture: %w", archErr)
 		}
 		res.Evaluated = append(res.Evaluated, policy.RuleArchitecture)
-		res.Violations = append(res.Violations, archViolations(*r, rep)...)
+		res.Violations = append(res.Violations, archViolations(*r, archRep)...)
 	}
 
-	if r := p.Contracts; r != nil {
-		vs, notes, err := contracts(ctx, env, *r)
-		if err != nil {
-			return res, fmt.Errorf("contracts: %w", err)
+	if p.Contracts != nil {
+		if conErr != nil {
+			return res, fmt.Errorf("contracts: %w", conErr)
 		}
 		res.Evaluated = append(res.Evaluated, policy.RuleContracts)
-		res.Violations = append(res.Violations, vs...)
-		res.Notes = append(res.Notes, notes...)
+		res.Violations = append(res.Violations, conVs...)
+		res.Notes = append(res.Notes, conNotes...)
 	}
 
 	if r := p.MaxOutDegree; r != nil {
-		g, err := getGraph()
-		if err != nil {
+		if err := gs.ready(); err != nil {
 			return res, fmt.Errorf("max_out_degree: %w", err)
 		}
 		res.Evaluated = append(res.Evaluated, policy.RuleMaxOutDegree)
-		vs, err := maxOutDegree(g, *r)
+		vs, err := gs.maxOutDegree(*r)
 		if err != nil {
 			return res, fmt.Errorf("max_out_degree: %w", err)
 		}
@@ -211,11 +221,10 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 	}
 
 	if len(p.ForbidEdge) > 0 {
-		g, err := getGraph()
-		if err != nil {
+		if err := gs.ready(); err != nil {
 			return res, fmt.Errorf("forbid_edge: %w", err)
 		}
-		vs, notes, err := forbidEdges(g, p.ForbidEdge)
+		vs, notes, err := gs.forbidEdges(p.ForbidEdge)
 		if err != nil {
 			return res, fmt.Errorf("forbid_edge: %w", err)
 		}
@@ -225,11 +234,10 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 	}
 
 	if r := p.Acyclic; r != nil {
-		g, err := getGraph()
-		if err != nil {
+		if err := gs.ready(); err != nil {
 			return res, fmt.Errorf("acyclic_packages: %w", err)
 		}
-		vs, notes, err := acyclicPackages(ctx, g, *r)
+		vs, notes, err := gs.acyclicPackages(*r)
 		if err != nil {
 			return res, fmt.Errorf("acyclic_packages: %w", err)
 		}

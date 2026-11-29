@@ -77,7 +77,7 @@ type hop struct {
 // whole-graph rules read it, once per evaluation. Reading its own copy of
 // every file, symbol and edge cost 4.7 s on a 17,700-file index, with the
 // same cost for an empty diff.
-func cycles(ctx context.Context, getGraph func() (*depGraph, error), r policy.NoNewCycles, d impact.DiffReport) ([]Violation, []string, error) {
+func cycles(ctx context.Context, gs *graphSource, r policy.NoNewCycles, d impact.DiffReport) ([]Violation, []string, error) {
 	level := r.Level
 	if level == "" {
 		level = policy.LevelPackage
@@ -86,11 +86,14 @@ func cycles(ctx context.Context, getGraph func() (*depGraph, error), r policy.No
 	if len(changed) == 0 {
 		return nil, nil, nil
 	}
-	g, err := getGraph()
+	if err := gs.ready(); err != nil {
+		return nil, nil, err
+	}
+	cg, err := gs.cycleGraphFor(level, changed)
 	if err != nil {
 		return nil, nil, err
 	}
-	return reportCycles(ctx, liveCycleGraph(g, level, changed), r, level, d.IndexRootPrefix)
+	return reportCycles(ctx, cg, r, level, d.IndexRootPrefix)
 }
 
 // changedIndexFiles is the diff's changed files, in index space.
