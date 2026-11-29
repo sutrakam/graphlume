@@ -440,7 +440,7 @@ func lineBreakShadow(t *testing.T, brk string) *svelteShadow {
 // source map or for GraphLume, so a component or mirror holding one cannot
 // be mapped: every occurrence in it is dropped, never moved onto other text.
 func TestMirrorWithAnotherLineBreakIsNotMapped(t *testing.T) {
-	for name, brk := range map[string]string{"lone CR": "\r", "U+2028": " ", "U+2029": " "} {
+	for name, brk := range map[string]string{"lone CR": "\r", "U+2028": "\u2028", "U+2029": "\u2029"} {
 		t.Run(name, func(t *testing.T) {
 			s := lineBreakShadow(t, brk)
 			for _, r := range []scippb.Range{rng(2, 0, 2, 3), rng(3, 0, 3, 3), rng(1, 0, 1, 3)} {
@@ -496,5 +496,81 @@ func TestCRLFComponentStillMaps(t *testing.T) {
 	// A range running onto the "\r" is not a name the component spells.
 	if got, ok := s.mapName(rng(0, 1, 0, 4)); ok {
 		t.Errorf("ab plus the CR mapped to %v", got)
+	}
+}
+
+// A documentation text names a mirror only where a whole name ends in it:
+// a rune module whose name ends like a component's mirror, a file of
+// another directory with the same relative path, and a .svelte.tsx file
+// are not the mirror, and keep their names.
+func TestRenamerTextRenamesWholeMirrorNamesOnly(t *testing.T) {
+	s := newSvelteShadow("web/src/Counter.svelte", nil, nil, nil)
+	ss := &svelteShadows{byMirror: map[string]*svelteShadow{s.Mirror: s}, dirs: []string{"web"}}
+	r := &shadowRenamer{mirrors: ss.renamable("web"), cache: map[string]string{}}
+	for in, want := range map[string]string{
+		"```ts\nmodule \"Counter.svelte.ts\"\n```":                      "```ts\nmodule \"Counter.svelte\"\n```",
+		"```ts\nmodule \"useCounter.svelte.ts\"\n```":                   "```ts\nmodule \"useCounter.svelte.ts\"\n```",
+		"import(\"Counter.svelte.tsx\")":                                "import(\"Counter.svelte.tsx\")",
+		"see other/src/Counter.svelte.ts":                               "see other/src/Counter.svelte.ts",
+		"see src/Counter.svelte.ts and web/src/Counter.svelte.ts":       "see src/Counter.svelte and web/src/Counter.svelte",
+		"at /home/me/repo/web/src/Counter.svelte.ts:3":                  "at /home/me/repo/web/src/Counter.svelte:3",
+		"<Counter.svelte.ts>, `Counter.svelte.ts`, (Counter.svelte.ts)": "<Counter.svelte>, `Counter.svelte`, (Counter.svelte)",
+		"Counter.svelte.ts":                                             "Counter.svelte",
+	} {
+		if got := r.text(in, ""); got != want {
+			t.Errorf("text(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// The user's own Counter.svelte.ts elsewhere documents its own name.
+	if got := r.text("module \"Counter.svelte.ts\"", "Counter.svelte.ts"); got != "module \"Counter.svelte.ts\"" {
+		t.Errorf("the user's own file renamed: %q", got)
+	}
+}
+
+// Project api's index may name a symbol of a component mirrored in project
+// web: that symbol is renamed too, though api has no mirror of its own.
+func TestRewriteSvelteIndexRenamesAnotherProjectsMirror(t *testing.T) {
+	s := tinyShadow(t, "web/src/A.svelte", "ab\ncd\n")
+	ss := &svelteShadows{byMirror: map[string]*svelteShadow{s.Mirror: s}, dirs: []string{"web", "api"}}
+	ref := &scippb.Occurrence{Symbol: "scip-typescript npm web 1.0.0 src/`A.svelte.ts`/ab."}
+	ref.SetSourceRange(rng(0, 0, 0, 2))
+	p := writeIndex(t, &scippb.Index{
+		Metadata: &scippb.Metadata{ProjectRoot: "file:///repo/api", ToolInfo: &scippb.ToolInfo{Name: "scip-typescript", Version: "0.3.14"}},
+		Documents: []*scippb.Document{{
+			RelativePath: "src/use.ts", Language: "typescript", Occurrences: []*scippb.Occurrence{ref},
+			Symbols: []*scippb.SymbolInformation{{
+				Symbol:        "scip-typescript npm api 1.0.0 src/`use.ts`/f().",
+				Documentation: []string{"calls ab from ../web/src/A.svelte.ts"},
+			}},
+		}},
+	})
+	st, err := rewriteSvelteIndex(context.Background(), p, "api", ss)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st != (remapStats{}) {
+		t.Errorf("stats %+v for a project with no mirror document", st)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(".svelte.ts")) {
+		t.Errorf("api's index still names web's mirror: %q", raw)
+	}
+}
+
+// The notes count what each kind of mirror lost.
+func TestSvelteNoteCountsDropsByKind(t *testing.T) {
+	conv := newSvelteShadow("src/A.svelte", nil, nil, &sourcemap.Map{})
+	plain := newSvelteShadow("src/B.svelte", nil, nil, nil)
+	notes := strings.Join(svelteNote(map[string]*svelteShadow{"a": conv, "b": plain}, remapStats{Kept: 3, Dropped: 5, ConvertedDropped: 2}), "\n")
+	for _, want := range []string{
+		"1 Svelte component read whole through svelte2tsx, markup included; 2 compiler occurrences that did not map back to a component line left out",
+		"1 Svelte component read as its <script> blocks only; 3 compiler occurrences that could not be placed in it left out",
+	} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("notes %q, want %q", notes, want)
+		}
 	}
 }

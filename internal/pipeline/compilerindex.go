@@ -337,25 +337,36 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		// inferred into the project and leaves it there. A file the user did
 		// not write does not stay in their repository: note which projects
 		// have none now, and remove what appears.
+		//
+		// svelte2tsx runs first, for as long as an indexer may: it writes
+		// nothing to the repository, so a pass killed meanwhile leaves
+		// nothing there.
+		prep := convertSvelte(ctx, opts.Root, toRunProjects(toRun), files, conv, opts.Logger)
 		tsInferred := inferredTsconfigs(opts.Root, toRunProjects(toRun))
-		written := writePythonSourceRoots(opts.Root, toRunProjects(toRun))
-		written = append(written, stagePythonExcludes(opts.Root, toRunProjects(toRun))...)
-		written = append(written, stageVueMirrors(opts.Root, toRunProjects(toRun))...)
-		shadows, staged := stageSvelteShadows(ctx, opts.Root, toRunProjects(toRun), files, conv, opts.Logger)
-		written = append(written, staged...)
-		written = append(written, stageIpynbMirrors(opts.Root, toRunProjects(toRun), files)...)
-		// Recorded before the indexers run, so a run killed in the middle
-		// leaves a ledger the next run can clean up from (see staging.go).
-		if err := writeStagingLedger(dir, written, tsInferred); err != nil && opts.Logger != nil {
-			opts.Logger.Warn("could not record staged files", "dir", dir, "error", err)
-		}
-		inferred := append(tsInferred, written...)
+		var written []string
 		defer func() {
-			for _, f := range inferred {
+			for _, f := range append(tsInferred, written...) {
 				_ = os.Remove(f)
 			}
 			clearStagingLedger(dir)
 		}()
+		// Recorded after each stager, before the indexers run, so a run
+		// killed in the middle leaves a ledger the next run can clean up
+		// from (see staging.go).
+		ledgerWarned := false
+		record := func(paths []string) {
+			written = append(written, paths...)
+			if err := writeStagingLedger(dir, written, tsInferred); err != nil && opts.Logger != nil && !ledgerWarned {
+				ledgerWarned = true
+				opts.Logger.Warn("could not record staged files", "dir", dir, "error", err)
+			}
+		}
+		record(writePythonSourceRoots(opts.Root, toRunProjects(toRun)))
+		record(stagePythonExcludes(opts.Root, toRunProjects(toRun)))
+		record(stageVueMirrors(opts.Root, toRunProjects(toRun)))
+		shadows, staged := stageSvelteShadows(opts.Root, prep)
+		record(staged)
+		record(stageIpynbMirrors(opts.Root, toRunProjects(toRun), files))
 		sub := plan
 		sub.Accuracy = config.AccuracyAuto
 		sub.Timeout = timeout
@@ -405,6 +416,12 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 						continue
 					}
 					cs.Notes = append(cs.Notes, svelteNote(shadows.under(p.step.Project.Dir), st)...)
+					if prep.convertFailed && hasSvelteFiles(p.step.Project, files) {
+						// Read <script>-only because svelte2tsx failed this
+						// time, under the key of a svelte2tsx index: imported
+						// now, not kept, so the next pass converts again.
+						continue
+					}
 				}
 				if werr := writeCacheKey(dir, p.step.Project, p.key, files, cs.Version, toolFingerprint(p.step.Installed)); werr != nil && opts.Logger != nil {
 					opts.Logger.Warn("could not record the indexer cache key", "dir", dir, "error", werr)

@@ -109,10 +109,10 @@ func (c *svelteConverter) convert(ctx context.Context, comps []svelteInput) (map
 	res, err := c.runner.Run(ctx, indexer.Command{
 		Path: c.node, Args: []string{script, c.module, work}, Dir: work, Env: os.Environ(), Timeout: c.timeout,
 	})
-	if err != nil {
-		return nil, "", err
-	}
 	diag := firstLine(res.Diagnostic())
+	if err != nil {
+		return nil, diag, err
+	}
 	if res.ExitCode != 0 {
 		return nil, diag, fmt.Errorf("svelte2tsx exited %d", res.ExitCode)
 	}
@@ -150,56 +150,91 @@ func readBounded(p string) ([]byte, error) {
 	return b, nil
 }
 
-// stageSvelteShadows writes a mirror, <component>.svelte.ts, beside each
-// Svelte component of the index inside a TypeScript project about to be
-// indexed, and returns the mirrors with what is needed to map positions in
-// them back to their components (rewriteSvelteIndex), and the files written,
-// for the staging ledger. With svelte2tsx (conv non-nil) a mirror is the
-// whole component as TypeScript, markup included; a component it could not
-// convert, or every component when it is not installed, is mirrored as its
-// <script> blocks in place.
+// sveltePrep is what convertSvelte made of the components, before anything
+// is written to the repository.
+type sveltePrep struct {
+	// dirs are the TypeScript projects of the pass, comps the components
+	// in them to mirror, and done what svelte2tsx made of each it converted.
+	dirs  []string
+	comps []svelteInput
+	done  map[string]svelteOutput
+	// convertFailed is set when svelte2tsx's process failed as a whole (it
+	// could not start, crashed, was killed or timed out): the components
+	// are mirrored <script>-only this time, and the index made of them must
+	// not be kept under the svelte2tsx key. svelte2tsx refusing a component
+	// is its answer for that text, not a failure.
+	convertFailed bool
+	// cancelled is set when the pass was cancelled while svelte2tsx ran:
+	// nothing is staged.
+	cancelled bool
+}
+
+// convertSvelte reads each Svelte component of the index inside a
+// TypeScript project about to be indexed and, with svelte2tsx (conv
+// non-nil), converts them in a scratch directory. It writes nothing to the
+// repository, so the conversion, which may run for as long as an indexer,
+// happens before anything is staged there (stageSvelteShadows).
 //
-// Only components in the index are mirrored, as notebooks are:
-// index.exclude, .gitignore and the size limit have been applied to that
-// list, and a component reached through a link is not read. A mirror is
-// created with O_EXCL: a file already at its path is the user's, and that
-// component then has no mirror.
-func stageSvelteShadows(ctx context.Context, root string, projects []indexer.Project, files []model.File, conv *svelteConverter, log *slog.Logger) (*svelteShadows, []string) {
-	ss := &svelteShadows{byMirror: map[string]*svelteShadow{}}
-	var dirs []string
-	for _, p := range projects {
-		if p.Language == indexer.LangTypeScript {
-			dirs = append(dirs, p.Dir)
+// Only components in the index are read, as notebooks are: index.exclude,
+// .gitignore and the size limit have been applied to that list, and a
+// component reached through a link is not read.
+func convertSvelte(ctx context.Context, root string, projects []indexer.Project, files []model.File, conv *svelteConverter, log *slog.Logger) sveltePrep {
+	var p sveltePrep
+	for _, pr := range projects {
+		if pr.Language == indexer.LangTypeScript {
+			p.dirs = append(p.dirs, pr.Dir)
 		}
 	}
-	if len(dirs) == 0 {
-		return ss, nil
+	if len(p.dirs) == 0 {
+		return p
 	}
-	var comps []svelteInput
 	for _, f := range files {
-		if !strings.HasSuffix(f.Path, ".svelte") || f.ParseStatus == model.ParseStatusSkipped || !underAny(f.Path, dirs) {
+		if !strings.HasSuffix(f.Path, ".svelte") || f.ParseStatus == model.ParseStatusSkipped || !underAny(f.Path, p.dirs) {
 			continue
 		}
 		src, err := readRegular(root, f.Path, maxSvelteBytes)
 		if err != nil || len(src) == 0 {
 			continue
 		}
-		comps = append(comps, svelteInput{path: f.Path, src: src})
+		p.comps = append(p.comps, svelteInput{path: f.Path, src: src})
 	}
-	if len(comps) == 0 {
-		return ss, nil
+	if conv == nil || len(p.comps) == 0 {
+		return p
 	}
-	var done map[string]svelteOutput
-	if conv != nil {
-		out, diag, err := conv.convert(ctx, comps)
-		switch {
-		case err != nil && log != nil:
+	out, diag, err := conv.convert(ctx, p.comps)
+	if ctx.Err() != nil {
+		p.cancelled = true
+		return p
+	}
+	switch {
+	case err != nil:
+		p.convertFailed = true
+		if log != nil {
 			log.Warn("svelte2tsx did not run; Svelte components are read as their <script> blocks only", "error", err, "output", diag)
-		case len(out) < len(comps) && log != nil:
-			log.Info("svelte2tsx could not convert some Svelte components; they are read as their <script> blocks only",
-				"converted", len(out), "components", len(comps), "first", diag)
 		}
-		done = out
+	case len(out) < len(p.comps) && log != nil:
+		log.Info("svelte2tsx could not convert some Svelte components; they are read as their <script> blocks only",
+			"converted", len(out), "components", len(p.comps), "first", diag)
+	}
+	p.done = out
+	return p
+}
+
+// stageSvelteShadows writes a mirror, <component>.svelte.ts, beside each
+// component convertSvelte prepared, and returns the mirrors with what is
+// needed to map positions in them back to their components
+// (rewriteSvelteIndex), and the files written, for the staging ledger. A
+// component svelte2tsx converted is mirrored whole as TypeScript, markup
+// included; one it could not convert, or every one when it did not run, is
+// mirrored as its <script> blocks in place. After a cancel nothing is
+// written.
+//
+// A mirror is created with O_EXCL: a file already at its path is the
+// user's, and that component then has no mirror.
+func stageSvelteShadows(root string, p sveltePrep) (*svelteShadows, []string) {
+	ss := &svelteShadows{byMirror: map[string]*svelteShadow{}, dirs: p.dirs}
+	if p.cancelled || len(p.comps) == 0 {
+		return ss, nil
 	}
 	r, err := os.OpenRoot(root)
 	if err != nil {
@@ -207,10 +242,10 @@ func stageSvelteShadows(ctx context.Context, root string, projects []indexer.Pro
 	}
 	defer func() { _ = r.Close() }()
 	var written []string
-	for _, in := range comps {
+	for _, in := range p.comps {
 		var s *svelteShadow
 		var text []byte
-		if c, ok := done[in.path]; ok {
+		if c, ok := p.done[in.path]; ok {
 			text, s = c.code, newSvelteShadow(in.path, in.src, c.code, c.m)
 		} else if masked, ok := transformVueToTS(in.src); ok {
 			text, s = masked, newSvelteShadow(in.path, in.src, masked, nil)
@@ -255,13 +290,20 @@ func svelteNote(mirrors map[string]*svelteShadow, st remapStats) []string {
 	var notes []string
 	if converted > 0 {
 		notes = append(notes, fmt.Sprintf("%s read whole through svelte2tsx, markup included; %s that did not map back to a component line left out",
-			countOf(converted, "Svelte component", "Svelte components"), countOf(st.Dropped, "compiler occurrence", "compiler occurrences")))
+			countOf(converted, "Svelte component", "Svelte components"), countOf(st.ConvertedDropped, "compiler occurrence", "compiler occurrences")))
 	}
-	switch {
-	case masked == 1:
-		notes = append(notes, "1 Svelte component read as its <script> blocks only")
-	case masked > 1:
-		notes = append(notes, fmt.Sprintf("%d Svelte components read as their <script> blocks only", masked))
+	if masked > 0 {
+		note := countOf(masked, "Svelte component read as its <script> blocks only", "Svelte components read as their <script> blocks only")
+		if dropped := st.Dropped - st.ConvertedDropped; dropped > 0 {
+			// A line break TypeScript counts and GraphLume does not
+			// (otherLineBreak) leaves such a mirror unplaced.
+			them := "them"
+			if masked == 1 {
+				them = "it"
+			}
+			note += fmt.Sprintf("; %s that could not be placed in %s left out", countOf(dropped, "compiler occurrence", "compiler occurrences"), them)
+		}
+		notes = append(notes, note)
 	}
 	return notes
 }

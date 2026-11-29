@@ -194,6 +194,9 @@ func spanHolds(span, name scippb.Range) bool {
 // remapStats count a mirror's occurrences kept and left out.
 type remapStats struct {
 	Kept, Dropped int
+	// ConvertedDropped is the part of Dropped from mirrors svelte2tsx made;
+	// the rest are from <script>-only mirrors.
+	ConvertedDropped int
 }
 
 // rewrite turns the mirror's document into the component's: renamed, its
@@ -210,6 +213,9 @@ func (s *svelteShadow) rewrite(d *scippb.Document, component string, r *shadowRe
 		}
 		if !ok {
 			st.Dropped++
+			if s.Map != nil {
+				st.ConvertedDropped++
+			}
 			continue
 		}
 		occ.SetSourceRange(rng)
@@ -244,9 +250,22 @@ func dropEnclosingRange(occ *scippb.Occurrence) {
 // becomes src/`Counter.svelte`/increment(). scip-typescript writes the file
 // into every global symbol it defines, and the graph keeps symbols verbatim.
 type shadowRenamer struct {
-	mirrors map[string]*svelteShadow // by path relative to the project
+	// mirrors are every mirror of the pass, keyed by their path relative to
+	// each TypeScript project that holds them (svelteShadows.renamable): a
+	// project's index names another project's files relative to that one.
+	mirrors map[string]*svelteShadow
 	cache   map[string]string
-	texts   map[string]*strings.Replacer // by the file name it leaves alone
+	names   []mirrorName // built on first use, longest first
+}
+
+// mirrorName is a name a text may give a mirror: a path relative to a
+// project or to the repository, or the file name alone.
+type mirrorName struct {
+	name string
+	// file is set for a file name alone; afterSlash for the repository
+	// path, which is how an absolute path or a path from elsewhere in the
+	// repository ends.
+	file, afterSlash bool
 }
 
 func (r *shadowRenamer) symbol(sym string) string {
@@ -298,53 +317,117 @@ func (r *shadowRenamer) infos(infos []*scippb.SymbolInformation, own string) {
 	}
 }
 
-// text renames each mirror a documentation text names to its component:
-// its path, relative to the project or to the repository, and its file
-// name, which scip-typescript writes into every file's module symbol
-// (```ts module "Counter.svelte.ts"```). own is the file name of the user's
-// file the text documents, which a mirror elsewhere may share; that name is
-// the user's and stays. Longer names are tried first, so a path is renamed
-// whole rather than by its file name.
+// text renames each mirror a documentation text names to its component,
+// by dropping its ".ts": its path, relative to a project or to the
+// repository, or its file name, which scip-typescript writes into every
+// file's module symbol (```ts module "Counter.svelte.ts"```). A name counts
+// only whole: what follows ".svelte.ts" is not part of a name (so
+// Counter.svelte.tsx is not it), and what precedes the name starts the text
+// or is a quote, a backtick, "(", "<" or white space (so useCounter.svelte.ts
+// and other/src/Counter.svelte.ts are not it); the repository path may
+// also follow "/" or "\", ending an absolute path. The longest name is
+// tried first. own is the file name of the user's file the text belongs
+// to, which a mirror elsewhere may share: that name is the user's and stays.
 func (r *shadowRenamer) text(s, own string) string {
-	if !strings.Contains(s, ".svelte.ts") {
+	const suffix = ".svelte.ts"
+	if !strings.Contains(s, suffix) {
 		return s
 	}
-	if rep, ok := r.texts[own]; ok {
-		return rep.Replace(s)
+	names := r.mirrorNames()
+	var b strings.Builder
+	last := 0
+	for from := 0; ; {
+		i := strings.Index(s[from:], suffix)
+		if i < 0 {
+			break
+		}
+		end := from + i + len(suffix)
+		from = end
+		if end < len(s) && identUnit(uint16(s[end])) {
+			continue
+		}
+		for _, n := range names {
+			start := end - len(n.name)
+			if start < last || s[start:end] != n.name || (n.file && n.name == own) || !nameBoundary(s, start, n.afterSlash) {
+				continue
+			}
+			b.WriteString(s[last:start])
+			b.WriteString(strings.TrimSuffix(n.name, ".ts"))
+			last = end
+			break
+		}
 	}
-	names := map[string]string{}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// nameBoundary reports whether a name may start at s[start].
+func nameBoundary(s string, start int, afterSlash bool) bool {
+	if start == 0 {
+		return true
+	}
+	switch s[start-1] {
+	case '"', '\'', '`', '(', '<', ' ', '\t', '\n', '\r':
+		return true
+	case '/', '\\':
+		return afterSlash
+	}
+	return false
+}
+
+// mirrorNames are the names text looks for, longest first.
+func (r *shadowRenamer) mirrorNames() []mirrorName {
+	if r.names != nil {
+		return r.names
+	}
+	byName := map[string]mirrorName{}
+	add := func(n mirrorName) {
+		old := byName[n.name]
+		byName[n.name] = mirrorName{name: n.name, file: old.file || n.file, afterSlash: old.afterSlash || n.afterSlash}
+	}
 	for rel, sh := range r.mirrors {
-		names[rel] = strings.TrimSuffix(rel, ".ts")
-		names[sh.Mirror] = sh.Component
-		if base := path.Base(rel); base != own {
-			names[base] = strings.TrimSuffix(base, ".ts")
-		}
+		add(mirrorName{name: rel})
+		add(mirrorName{name: sh.Mirror, afterSlash: true})
+		add(mirrorName{name: path.Base(rel), file: true})
 	}
-	olds := make([]string, 0, len(names))
-	for old := range names {
-		olds = append(olds, old)
+	r.names = make([]mirrorName, 0, len(byName))
+	for _, n := range byName {
+		r.names = append(r.names, n)
 	}
-	sort.Slice(olds, func(i, j int) bool {
-		if len(olds[i]) != len(olds[j]) {
-			return len(olds[i]) > len(olds[j])
+	sort.Slice(r.names, func(i, j int) bool {
+		if len(r.names[i].name) != len(r.names[j].name) {
+			return len(r.names[i].name) > len(r.names[j].name)
 		}
-		return olds[i] < olds[j]
+		return r.names[i].name < r.names[j].name
 	})
-	pairs := make([]string, 0, 2*len(olds))
-	for _, old := range olds {
-		pairs = append(pairs, old, names[old])
-	}
-	rep := strings.NewReplacer(pairs...)
-	if r.texts == nil {
-		r.texts = map[string]*strings.Replacer{}
-	}
-	r.texts[own] = rep
-	return rep.Replace(s)
+	return r.names
 }
 
 // svelteShadows are the mirrors staged for one compiler pass, by Mirror.
 type svelteShadows struct {
 	byMirror map[string]*svelteShadow
+	// dirs are the pass's TypeScript projects.
+	dirs []string
+}
+
+// renamable returns every mirror, keyed by its path relative to dir and to
+// each of the pass's TypeScript projects holding it: a symbol scip-typescript
+// writes names its file relative to the project the file belongs to, which
+// for a reference from dir may be another project.
+func (ss *svelteShadows) renamable(dir string) map[string]*svelteShadow {
+	out := ss.under(dir)
+	if ss == nil {
+		return out
+	}
+	for _, d := range ss.dirs {
+		for rel, s := range ss.under(d) {
+			out[rel] = s
+		}
+	}
+	return out
 }
 
 // under returns the mirrors inside project directory dir, keyed by their
@@ -377,7 +460,8 @@ func (ss *svelteShadows) under(dir string) map[string]*svelteShadow {
 func rewriteSvelteIndex(ctx context.Context, indexPath, dir string, ss *svelteShadows) (remapStats, error) {
 	var st remapStats
 	mirrors := ss.under(dir)
-	if len(mirrors) == 0 {
+	renamable := ss.renamable(dir)
+	if len(renamable) == 0 {
 		return st, nil
 	}
 	in, err := os.Open(filepath.Clean(indexPath))
@@ -390,7 +474,7 @@ func rewriteSvelteIndex(ctx context.Context, indexPath, dir string, ss *svelteSh
 		return st, err
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
-	r := &shadowRenamer{mirrors: mirrors, cache: map[string]string{}}
+	r := &shadowRenamer{mirrors: renamable, cache: map[string]string{}}
 	werr := scip.Rewrite(ctx, in, tmp, scip.Options{}, scip.Editor{
 		Document: func(d *scippb.Document) bool {
 			rel := path.Clean(filepath.ToSlash(d.GetRelativePath()))

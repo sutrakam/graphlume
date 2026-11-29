@@ -35,6 +35,8 @@ type fakeIndexers struct {
 	// to 5, where `let x = 1;` puts it, and the file's module symbol with the
 	// documentation scip-typescript writes for it, which names the file.
 	svelteMirror bool
+	// svelte2tsx answers for node running GraphLume's svelte2tsx driver.
+	svelte2tsx func(ctx context.Context, c indexer.Command) (indexer.Result, error)
 }
 
 func bin(name string) string { return filepath.Join(os.TempDir(), "graphlume-fake-bin", name) }
@@ -46,10 +48,13 @@ func (f *fakeIndexers) LookPath(file string) (string, error) {
 	return bin(file), nil
 }
 
-func (f *fakeIndexers) Run(_ context.Context, c indexer.Command) (indexer.Result, error) {
+func (f *fakeIndexers) Run(ctx context.Context, c indexer.Command) (indexer.Result, error) {
 	f.mu.Lock()
 	f.ran = append(f.ran, filepath.Base(c.Path)+" "+strings.Join(c.Args, " "))
 	f.mu.Unlock()
+	if f.svelte2tsx != nil && filepath.Base(c.Path) == "node" && len(c.Args) == 3 && filepath.Base(c.Args[0]) == "svelte2tsx.cjs" {
+		return f.svelte2tsx(ctx, c)
+	}
 	res := indexer.Result{Argv: c.Argv(), Dir: c.Dir, Stdout: []byte(filepath.Base(c.Path) + " 1.2.3\n")}
 	if filepath.Base(c.Path) != "scip-typescript" || len(c.Args) == 0 || c.Args[0] != "index" {
 		return res, nil

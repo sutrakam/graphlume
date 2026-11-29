@@ -21,8 +21,12 @@ import (
 // refuses every other component, as svelte2tsx does one it cannot parse.
 type fakeNode struct {
 	exit int
-	jobs []svelteJob
-	ran  int
+	// err is node failing to start or being killed, with stderr so far.
+	err error
+	// cancel is the pass being cancelled while node runs.
+	cancel func()
+	jobs   []svelteJob
+	ran    int
 }
 
 func (f *fakeNode) LookPath(file string) (string, error) {
@@ -34,6 +38,13 @@ func (f *fakeNode) LookPath(file string) (string, error) {
 
 func (f *fakeNode) Run(_ context.Context, c indexer.Command) (indexer.Result, error) {
 	f.ran++
+	if f.err != nil {
+		return indexer.Result{Stderr: []byte("node: out of memory\n    at ...")}, f.err
+	}
+	if f.cancel != nil {
+		f.cancel()
+		return indexer.Result{}, context.Canceled
+	}
 	if f.exit != 0 {
 		return indexer.Result{ExitCode: f.exit, Stderr: []byte("Error: Cannot find module 'svelte/compiler'\n    at ...")}, nil
 	}
@@ -110,7 +121,7 @@ func TestStageSvelteShadowsConvertsWithSvelte2TSX(t *testing.T) {
 	root, files := svelteRepo(t)
 	fake := &fakeNode{}
 	conv := &svelteConverter{runner: fake, node: "/fake/node", module: "/fake/svelte2tsx", version: "0.7.63", timeout: time.Minute}
-	ss, written := stageSvelteShadows(context.Background(), root, tsRoot, files, conv, nil)
+	ss, written := stageSvelteShadows(root, convertSvelte(context.Background(), root, tsRoot, files, conv, nil))
 	defer removeAll(written)
 
 	if len(written) != 2 || len(ss.byMirror) != 2 {
@@ -138,7 +149,7 @@ func TestStageSvelteShadowsConvertsWithSvelte2TSX(t *testing.T) {
 func TestStageSvelteShadowsFallsBackWhenSvelte2TSXFails(t *testing.T) {
 	root, files := svelteRepo(t)
 	conv := &svelteConverter{runner: &fakeNode{exit: 1}, node: "/fake/node", module: "/fake/svelte2tsx", version: "0.7.63", timeout: time.Minute}
-	ss, written := stageSvelteShadows(context.Background(), root, tsRoot, files, conv, nil)
+	ss, written := stageSvelteShadows(root, convertSvelte(context.Background(), root, tsRoot, files, conv, nil))
 	defer removeAll(written)
 	if len(written) != 2 {
 		t.Fatalf("written %v", written)
@@ -152,7 +163,7 @@ func TestStageSvelteShadowsFallsBackWhenSvelte2TSXFails(t *testing.T) {
 
 func TestStageSvelteShadowsWithoutSvelte2TSX(t *testing.T) {
 	root, files := svelteRepo(t)
-	ss, written := stageSvelteShadows(context.Background(), root, tsRoot, files, nil, nil)
+	ss, written := stageSvelteShadows(root, convertSvelte(context.Background(), root, tsRoot, files, nil, nil))
 	defer removeAll(written)
 	if len(written) != 2 || ss.byMirror["src/Counter.svelte.ts"] == nil || ss.byMirror["src/Counter.svelte.ts"].Map != nil {
 		t.Fatalf("written %v, mirrors %v: want both as <script>-only mirrors", written, ss.byMirror)
@@ -165,7 +176,7 @@ func TestStageSvelteShadowsLeavesAUserFileAlone(t *testing.T) {
 	if err := os.WriteFile(mine, []byte("// mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ss, written := stageSvelteShadows(context.Background(), root, tsRoot, files, nil, nil)
+	ss, written := stageSvelteShadows(root, convertSvelte(context.Background(), root, tsRoot, files, nil, nil))
 	defer removeAll(written)
 	if got, _ := os.ReadFile(mine); string(got) != "// mine\n" {
 		t.Fatalf("the user's file was overwritten: %q", got)
@@ -182,7 +193,7 @@ func TestStageSvelteShadowsLeavesAUserFileAlone(t *testing.T) {
 
 func TestStageSvelteShadowsOnlyInTypeScriptProjects(t *testing.T) {
 	root, files := svelteRepo(t)
-	ss, written := stageSvelteShadows(context.Background(), root, []indexer.Project{{Language: indexer.LangPython, Dir: "."}}, files, nil, nil)
+	ss, written := stageSvelteShadows(root, convertSvelte(context.Background(), root, []indexer.Project{{Language: indexer.LangPython, Dir: "."}}, files, nil, nil))
 	if len(written) != 0 || len(ss.byMirror) != 0 {
 		t.Fatalf("staged %v outside any TypeScript project", written)
 	}
@@ -201,7 +212,7 @@ func TestStageSvelteShadowsScriptOnlyMirrorSeesTheComponent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "src", "Plain.svelte"), []byte("<script>\nlet s = \"\r\";\nlet a = 1;\n</script>\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ss, written := stageSvelteShadows(context.Background(), root, tsRoot, files, nil, nil)
+	ss, written := stageSvelteShadows(root, convertSvelte(context.Background(), root, tsRoot, files, nil, nil))
 	defer removeAll(written)
 	plain := ss.byMirror["src/Plain.svelte.ts"]
 	if plain == nil {
@@ -212,5 +223,44 @@ func TestStageSvelteShadowsScriptOnlyMirrorSeesTheComponent(t *testing.T) {
 	}
 	if got, ok := ss.byMirror["src/Counter.svelte.ts"].mapName(rng(4, 5, 4, 10)); !ok || got != rng(4, 5, 4, 10) {
 		t.Errorf("Counter, with no such break, moved: %v, %v", got, ok)
+	}
+}
+
+// A conversion that failed as a whole is reported, with node's first line
+// of output; svelte2tsx refusing a component is not a failure.
+func TestConvertSvelteReportsAProcessFailure(t *testing.T) {
+	root, files := svelteRepo(t)
+	newConv := func(f *fakeNode) *svelteConverter {
+		return &svelteConverter{runner: f, node: "/fake/node", module: "/fake/svelte2tsx", version: "0.7.63", timeout: time.Minute}
+	}
+	if prep := convertSvelte(context.Background(), root, tsRoot, files, newConv(&fakeNode{}), nil); prep.convertFailed || prep.cancelled || len(prep.done) != 1 {
+		t.Errorf("Plain refused, Counter converted: failed %v, cancelled %v, %d converted", prep.convertFailed, prep.cancelled, len(prep.done))
+	}
+	for _, f := range []*fakeNode{{exit: 1}, {err: errors.New("signal: killed")}} {
+		if prep := convertSvelte(context.Background(), root, tsRoot, files, newConv(f), nil); !prep.convertFailed || len(prep.done) != 0 {
+			t.Errorf("exit %d, err %v: failed %v, %d converted", f.exit, f.err, prep.convertFailed, len(prep.done))
+		}
+	}
+	_, diag, err := newConv(&fakeNode{err: errors.New("signal: killed")}).convert(context.Background(), []svelteInput{{path: "src/A.svelte", src: []byte("<p/>")}})
+	if err == nil || diag != "node: out of memory" {
+		t.Errorf("err %v, diag %q: want node's first line kept with the error", err, diag)
+	}
+}
+
+// A pass cancelled while svelte2tsx runs stages nothing, not even
+// <script>-only mirrors.
+func TestStageSvelteShadowsAfterCancelStagesNothing(t *testing.T) {
+	root, files := svelteRepo(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	conv := &svelteConverter{runner: &fakeNode{cancel: cancel}, node: "/fake/node", module: "/fake/svelte2tsx", version: "0.7.63", timeout: time.Minute}
+	prep := convertSvelte(ctx, root, tsRoot, files, conv, nil)
+	if !prep.cancelled {
+		t.Fatal("the cancel was not seen")
+	}
+	ss, written := stageSvelteShadows(root, prep)
+	defer removeAll(written)
+	if len(written) != 0 || len(ss.byMirror) != 0 {
+		t.Fatalf("staged %v after a cancel", written)
 	}
 }

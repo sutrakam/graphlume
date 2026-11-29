@@ -8,12 +8,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
 	scippb "github.com/scip-code/scip/bindings/go/scip"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -144,5 +146,155 @@ func TestCompilerIndexersKeepNoSvelteMirrorInTheIndex(t *testing.T) {
 		if s := fmt.Sprintf("%+v", v); strings.Contains(s, ".svelte.ts") {
 			t.Errorf("the graph's %s name a mirror: %s", what, s)
 		}
+	}
+}
+
+// withSvelte2TSX gives the pass a converter: what GraphLume takes for the
+// pinned svelte2tsx and its peers (their package.json files) under a
+// temporary HOME, and a Svelte config in the repository.
+func withSvelte2TSX(t *testing.T, root string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	pin := indexer.Svelte2TSXPin()
+	pkgs := map[string]string{pin.NPMPackage: pin.Version}
+	for _, p := range pin.Peers {
+		pkgs[p.Package] = p.Version
+	}
+	for pkg, version := range pkgs {
+		dir := indexer.NPMModuleDir(pkg)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"`+pkg+`","version":"`+version+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "svelte.config.js"), []byte("export default {};\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// repoFiles lists the files under root outside .graphlume, slash paths.
+func repoFiles(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, rerr := filepath.Rel(root, p)
+		if rerr != nil {
+			return rerr
+		}
+		if d.IsDir() {
+			if rel == ".graphlume" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		out = append(out, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// A svelte2tsx process that fails as a whole (a crash, a kill, a timeout)
+// leaves every component <script>-only: that index is imported, but not
+// kept under the svelte2tsx key, so the next pass runs again. svelte2tsx
+// refusing a component is its answer for that text, and is kept.
+func TestCompilerIndexersDoNotKeepAnIndexWhoseSvelte2TSXFailed(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		exit  int
+		runs2 int
+	}{{"process failed", 1, 2}, {"components refused", 0, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, reg, runID := repoWithComponent(t, "<script lang=\"ts\">\nlet x = 1;\n</script>\n<p>{x}</p>\n")
+			withSvelte2TSX(t, root)
+			fake := &fakeIndexers{
+				present: map[string]bool{"node": true, "scip-typescript": true},
+				svelte2tsx: func(context.Context, indexer.Command) (indexer.Result, error) {
+					// Exit 0 with no output: every component refused.
+					return indexer.Result{ExitCode: tc.exit, Stderr: []byte("node: killed")}, nil
+				},
+			}
+			opts := CompilerIndexOptions{Root: root, Config: autoConfig(), Runner: fake}
+			first := RunCompilerIndexers(ctx, reg, runID, opts)
+			if first.Err != nil || len(first.Steps) != 1 || !first.Steps[0].Ran || first.Imported() != 1 {
+				t.Fatalf("first pass %+v, %v: want the index run and imported", first.Steps, first.Err)
+			}
+			second := RunCompilerIndexers(ctx, reg, runID, opts)
+			if second.Err != nil {
+				t.Fatal(second.Err)
+			}
+			if got := fake.indexRuns("scip-typescript"); got != tc.runs2 {
+				t.Errorf("scip-typescript ran %d times in two passes, want %d", got, tc.runs2)
+			}
+		})
+	}
+}
+
+// svelte2tsx runs before anything is staged in the repository, so a pass
+// killed or cancelled while it runs leaves nothing there, recorded or not.
+func TestCompilerIndexersConvertSvelteBeforeStagingAnything(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+	}{{"failed", false}, {"cancelled", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			root, reg, runID := repoWithComponent(t, "<script lang=\"ts\">\nlet x = 1;\n</script>\n<p>{x}</p>\n")
+			withSvelte2TSX(t, root)
+			// A Vue component and a Python project: their stagers write too.
+			for p, content := range map[string]string{
+				"src/V.vue":   "<script lang=\"ts\">\nexport const v = 1;\n</script>\n",
+				"py/setup.py": "", "py/src/m/__init__.py": "x = 1\n",
+			} {
+				full := filepath.Join(root, filepath.FromSlash(p))
+				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := repoFiles(t, root)
+			converted := false
+			fake := &fakeIndexers{
+				present: map[string]bool{"node": true, "scip-typescript": true, "scip-python": true},
+				svelte2tsx: func(ctx context.Context, _ indexer.Command) (indexer.Result, error) {
+					converted = true
+					if during := repoFiles(t, root); strings.Join(during, "\n") != strings.Join(before, "\n") {
+						t.Errorf("staged while svelte2tsx runs: %v, before %v", during, before)
+					}
+					if _, err := os.Stat(filepath.Join(root, ".graphlume", "scip", stagingLedger)); !errors.Is(err, fs.ErrNotExist) {
+						t.Errorf("a staging ledger exists while svelte2tsx runs: %v", err)
+					}
+					if tc.cancel {
+						cancel()
+						return indexer.Result{}, ctx.Err()
+					}
+					return indexer.Result{ExitCode: 1}, nil
+				},
+			}
+			RunCompilerIndexers(ctx, reg, runID, CompilerIndexOptions{Root: root, Config: autoConfig(), Runner: fake})
+			if !converted {
+				t.Fatal("svelte2tsx was not run")
+			}
+			if after := repoFiles(t, root); strings.Join(after, "\n") != strings.Join(before, "\n") {
+				t.Errorf("left in the repository: %v, before %v", after, before)
+			}
+			if _, err := os.Stat(filepath.Join(root, ".graphlume", "scip", stagingLedger)); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("a staging ledger was left: %v", err)
+			}
+		})
 	}
 }
