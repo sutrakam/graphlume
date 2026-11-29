@@ -1,0 +1,552 @@
+package cli
+
+import (
+	"bufio"
+	stdctx "context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
+	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
+
+	"github.com/spf13/cobra"
+)
+
+// The CLI side of the portal hub: how `ui` finds, starts and joins it, how the
+// hub builds one project's API, and the projects/attach/detach commands. The
+// hub itself (routing, the runtime cache, hub.json) is internal/uihub.
+
+func hubHome() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve user home: %w", err)
+	}
+	return home, nil
+}
+
+func hubCatalog(home string) uihub.Catalog {
+	return uihub.Catalog{Home: home, IndexPath: projectIndexPath}
+}
+
+// findByRoot is the registered project whose root is root.
+func findByRoot(ps []uihub.Project, root string) (uihub.Project, bool) {
+	want := multirepo.CanonicalPath(root)
+	for _, p := range ps {
+		if p.Path != "" && multirepo.CanonicalPath(p.Path) == want {
+			return p, true
+		}
+	}
+	return uihub.Project{}, false
+}
+
+// hubProjectID is this repository's registry ID, or its directory name when
+// it is not registered (the ID registration would give it). It only reads.
+func hubProjectID(g *Global) string {
+	root := g.Config().RepoRoot
+	if home, err := hubHome(); err == nil {
+		if ps, err := hubCatalog(home).Load(); err == nil {
+			if p, ok := findByRoot(ps, root); ok {
+				return p.ID
+			}
+		}
+	}
+	return filepath.Base(root)
+}
+
+// ensureAttached checks this repository has an index, registers it when the
+// registry lacks it (an index built before the registry existed), attaches it
+// to the hub and returns it.
+func ensureAttached(ctx stdctx.Context, g *Global, home string) (uihub.Project, error) {
+	root := g.Config().RepoRoot
+	dbPath := g.DBPath()
+	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
+		return uihub.Project{}, fmt.Errorf("no index at %s — run 'graphlume init' and 'graphlume index' first", dbPath)
+	}
+	cat := hubCatalog(home)
+	ps, err := cat.Load()
+	if err != nil {
+		return uihub.Project{}, err
+	}
+	p, ok := findByRoot(ps, root)
+	if !ok {
+		if err := multirepo.RegisterProject(ctx, home, multirepo.ProjectEntry{
+			Name:     g.Config().ProjectName,
+			RootPath: root,
+			DBPath:   dbPath,
+			LockPath: filepath.Join(filepath.Dir(dbPath), "reindex.lock"),
+			Mode:     "single_repo",
+		}); err != nil {
+			return uihub.Project{}, fmt.Errorf("register %s: %w", root, err)
+		}
+		if ps, err = cat.Load(); err != nil {
+			return uihub.Project{}, err
+		}
+		if p, ok = findByRoot(ps, root); !ok {
+			return uihub.Project{}, fmt.Errorf("register %s: not in the registry after registering", root)
+		}
+	}
+	if err := multirepo.MutateHubState(ctx, home, func(s *multirepo.HubState) error {
+		s.Attach(p.ID)
+		return nil
+	}); err != nil {
+		return uihub.Project{}, err
+	}
+	p.Attached = true
+	return p, nil
+}
+
+// projectGlobal is a Global for another project root, as --project would make
+// it. The semantic model is shared with parent when consent and restrictions
+// are the same, so several open projects never load several copies of it.
+func projectGlobal(parent *Global, root string) (*Global, error) {
+	if multirepo.CanonicalPath(root) == multirepo.CanonicalPath(parent.cfg.RepoRoot) {
+		return parent, nil
+	}
+	pg := &Global{
+		JSON: parent.JSON, Verbose: parent.Verbose, Quiet: parent.Quiet, Project: root,
+		log: parent.log, osPolicy: parent.osPolicy,
+	}
+	cfg, err := config.LoadWith(root, config.LoadOptions{OSPolicy: pg.loadOSPolicy()})
+	if err != nil {
+		return nil, fmt.Errorf("read the configuration of %s: %w", root, err)
+	}
+	for _, w := range cfg.Warnings {
+		pg.Log().Warn(w, "project", root)
+	}
+	if cfg.ProjectName == "" {
+		cfg.ProjectName = filepath.Base(root)
+	}
+	pg.cfg = cfg
+	if reflect.DeepEqual(cfg.Semantic, parent.cfg.Semantic) && reflect.DeepEqual(cfg.Restrictions, parent.cfg.Restrictions) {
+		sem := parent.semanticRuntime()
+		pg.semOnce.Do(func() { pg.sem = sem })
+	}
+	return pg, nil
+}
+
+// portalRuntime is the hub's builder: the API a single-project portal served,
+// for one project, read-only, with the full tool profile (a page pays nothing
+// for a tool it does not call, and Health needs the full-profile tools).
+func portalRuntime(parent *Global) uihub.Builder {
+	return func(ctx stdctx.Context, p uihub.Project) (http.Handler, func(), error) {
+		pg, err := projectGlobal(parent, p.Path)
+		if err != nil {
+			return nil, nil, err
+		}
+		srv, closeServer, err := openAgentServer(ctx, pg, agentServerOptions{Profile: config.MCPFull})
+		if err != nil {
+			return nil, nil, err
+		}
+		inv, err := srv.NewInvoker(ctx, "portal")
+		if err != nil {
+			closeServer()
+			return nil, nil, err
+		}
+		api := restapi.Handler(inv, restapi.Info{
+			Project: pg.Config().ProjectName,
+			Version: Version,
+			Profile: string(config.MCPFull),
+		})
+		return api, func() {
+			_ = inv.Close()
+			closeServer()
+		}, nil
+	}
+}
+
+func newHubToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("make the hub token: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// ---------------------------------------------------------------- finding the hub
+
+type hubInfo struct {
+	Name        string `json:"name"`
+	Hub         bool   `json:"hub"`
+	Version     string `json:"version"`
+	PID         int    `json:"pid"`
+	Address     string `json:"address"`
+	HomeProject string `json:"home_project"`
+}
+
+type probeResult int
+
+const (
+	probeFree    probeResult = iota // nothing listens there
+	probeIsHub                      // a GraphLume hub answers
+	probeForeign                    // something else holds the port
+)
+
+var hubClient = &http.Client{
+	Timeout:       2 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// probeHub asks addr whether it is a GraphLume hub. When nothing answers, it
+// tries to bind addr: a port that binds is free, one that does not is held by
+// something that does not speak HTTP.
+func probeHub(addr string) (hubInfo, probeResult) {
+	res, err := hubClient.Get("http://" + addr + "/api/v1/hub")
+	if err == nil {
+		defer func() { _ = res.Body.Close() }()
+		var info hubInfo
+		if res.StatusCode == http.StatusOK &&
+			json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&info) == nil &&
+			info.Name == "GraphLume" && info.Hub {
+			if info.Address == "" {
+				info.Address = addr
+			}
+			return info, probeIsHub
+		}
+		return hubInfo{}, probeForeign
+	}
+	ln, lerr := net.Listen("tcp", addr)
+	if lerr != nil {
+		return hubInfo{}, probeForeign
+	}
+	_ = ln.Close()
+	return hubInfo{}, probeFree
+}
+
+// findHub finds the hub `ui` should join. With a port, it is whatever answers
+// there. With port 0 (any port), it is the newest recorded portal that
+// answers as a hub.
+func findHub(host string, port int) (hubInfo, probeResult, string) {
+	if port != 0 {
+		addr := net.JoinHostPort(host, strconv.Itoa(port))
+		info, res := probeHub(addr)
+		return info, res, addr
+	}
+	entries, _ := procreg.List()
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if e.Command != "ui" || e.Addr == "" {
+			continue
+		}
+		if info, res := probeHub(e.Addr); res == probeIsHub {
+			return info, res, e.Addr
+		}
+	}
+	return hubInfo{}, probeFree, ""
+}
+
+// spawnHub starts `ui --foreground` detached, its output in
+// ~/.graphlume/hub.log, and waits for it to answer.
+func spawnHub(g *Global, home string, opts uiOptions) (hubInfo, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return hubInfo{}, fmt.Errorf("locate executable: %w", err)
+	}
+	args := []string{"ui", "--foreground", "--port", strconv.Itoa(opts.Port), "--host", opts.Host}
+	if root := g.Config().RepoRoot; root != "" {
+		args = append(args, "--project", root)
+	}
+	logPath := filepath.Join(home, multirepo.GlobalRegistryDir, "hub.log")
+	c := exec.Command(exe, args...) //nolint:gosec // G204: this binary, with arguments built here
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o750); err == nil {
+		if logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil { //nolint:gosec // G304: GraphLume's own log under the user's home
+			defer func() { _ = logf.Close() }()
+			c.Stdout, c.Stderr = logf, logf
+		}
+	}
+	started := time.Now().Add(-time.Second).Unix()
+	if err := startDetached(c); err != nil {
+		return hubInfo{}, fmt.Errorf("start the portal hub: %w", err)
+	}
+
+	deadline := time.Now().Add(hubStartWait)
+	for time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+		if opts.Port != 0 {
+			// Any hub: a `ui` started at the same moment in another terminal
+			// may have won the port, and joining it is the right outcome.
+			if info, res := probeHub(net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port))); res == probeIsHub {
+				return info, nil
+			}
+			continue
+		}
+		entries, _ := procreg.List()
+		for i := len(entries) - 1; i >= 0; i-- {
+			e := entries[i]
+			if e.Command != "ui" || e.Addr == "" || e.Started < started {
+				continue
+			}
+			if info, res := probeHub(e.Addr); res == probeIsHub {
+				return info, nil
+			}
+		}
+	}
+	return hubInfo{}, fmt.Errorf("the portal hub did not answer within %s; its output is in %s", hubStartWait, logPath)
+}
+
+// runningHubURL is the project's URL on a hub already running on the default
+// (or configured) port, or "" when none answers.
+func runningHubURL(id string) string {
+	port, err := uiPort(defaultUIPort, false)
+	if err != nil {
+		return ""
+	}
+	if info, res, _ := findHub(defaultUIHost, port); res == probeIsHub {
+		return projectURL(info.Address, id)
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------- projects, attach, detach
+
+func newUIProjectsCmd(g *Global) *cobra.Command {
+	var attachedOnly, availableOnly bool
+	cmd := &cobra.Command{
+		Use:     "projects",
+		Aliases: []string{"ls"},
+		Short:   "List the indexes the portal hub can serve, and which are attached",
+		Long: `Lists every repository in the GraphLume registry (~/.graphlume/registry.json)
+with its ID, whether the portal hub serves it (attached) or could (available),
+and whether it has an index. 'graphlume ui attach <id>' adds one.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			home, err := hubHome()
+			if err != nil {
+				return err
+			}
+			ps, err := hubCatalog(home).Load()
+			if err != nil {
+				return err
+			}
+			shown := ps[:0:0]
+			for _, p := range ps {
+				if (attachedOnly && !p.Attached) || (availableOnly && p.Attached) {
+					continue
+				}
+				shown = append(shown, p)
+			}
+			out := cmd.OutOrStdout()
+			if g.JSON {
+				return emitJSON(out, map[string]any{"projects": shown})
+			}
+			return printProjects(out, home, shown)
+		},
+	}
+	cmd.Flags().BoolVar(&attachedOnly, "attached", false, "only the projects the hub serves")
+	cmd.Flags().BoolVar(&availableOnly, "available", false, "only the projects the hub does not serve yet")
+	return cmd
+}
+
+func printProjects(out io.Writer, home string, ps []uihub.Project) error {
+	if len(ps) == 0 {
+		_, _ = fmt.Fprintln(out, "No projects. Run 'graphlume init' and 'graphlume index' in a repository to add one.")
+		return nil
+	}
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "  ID\tNAME\tHUB\tSTATUS\tLAST INDEXED\tLANGS\tPATH")
+	var fixes []string
+	for _, p := range ps {
+		hub := "available"
+		if p.Attached {
+			hub = "attached"
+		}
+		langs := strings.Join(p.Languages, ", ")
+		if langs == "" {
+			langs = "—"
+		}
+		_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			p.ID, p.Name, hub, p.Status, humanAge(p.LastIndexedAt), langs, homeRelative(home, p.Path))
+		switch p.Status {
+		case uihub.StatusNotIndexed:
+			fixes = append(fixes, fmt.Sprintf("%s: run 'graphlume index' in %s", p.ID, homeRelative(home, p.Path)))
+		case uihub.StatusPathMissing:
+			if p.Attached {
+				fixes = append(fixes, fmt.Sprintf("%s: its directory is gone; 'graphlume ui detach %s'", p.ID, p.ID))
+			}
+		}
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, f := range fixes {
+		_, _ = fmt.Fprintln(out, "  "+f)
+	}
+	_, _ = fmt.Fprintln(out, "\n  Attach: graphlume ui attach <id>   Detach: graphlume ui detach <id>")
+	return nil
+}
+
+func newUIAttachCmd(g *Global) *cobra.Command {
+	return &cobra.Command{
+		Use:   "attach [id|path|name]",
+		Short: "Add a registered index to the portal hub",
+		Long: `Adds a repository to the portal hub, by its ID (see 'graphlume ui projects'),
+its path, or its name. A name two repositories share is refused: use the ID.
+With no argument at a terminal, offers the available indexes to pick from.
+
+Only an indexed repository can be attached; registering a new one is
+'graphlume init' in it. A running hub shows the change within seconds.`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			home, err := hubHome()
+			if err != nil {
+				return err
+			}
+			ps, err := hubCatalog(home).Load()
+			if err != nil {
+				return err
+			}
+			var p uihub.Project
+			if len(args) == 1 {
+				if p, err = uihub.Resolve(ps, args[0]); err != nil {
+					return err
+				}
+			} else if p, err = pickAvailable(cmd, home, ps); err != nil {
+				return err
+			}
+			if p.Status != uihub.StatusIndexed {
+				return fmt.Errorf("%s is %s; run 'graphlume init' and 'graphlume index' in %s first", p.ID, p.Status, p.Path)
+			}
+			if err := multirepo.MutateHubState(cmd.Context(), home, func(s *multirepo.HubState) error {
+				s.Attach(p.ID)
+				return nil
+			}); err != nil {
+				return err
+			}
+			hubURL := runningHubURL(p.ID)
+			if g.JSON {
+				return emitJSON(cmd.OutOrStdout(), map[string]any{"project": p.ID, "attached": true, "url": hubURL})
+			}
+			u := NewUI(cmd.OutOrStdout())
+			u.Success("Attached %s (%s).", p.ID, p.Path)
+			if hubURL != "" {
+				u.Info("Open: %s", hubURL)
+			} else {
+				u.Info("No hub is running. Start it: graphlume ui")
+			}
+			return nil
+		},
+	}
+}
+
+// pickAvailable offers the attachable projects at a terminal. Without one it
+// lists them and fails, so a script never waits for input that cannot come.
+func pickAvailable(cmd *cobra.Command, home string, ps []uihub.Project) (uihub.Project, error) {
+	var avail []uihub.Project
+	for _, p := range ps {
+		if !p.Attached && p.Status == uihub.StatusIndexed {
+			avail = append(avail, p)
+		}
+	}
+	if len(avail) == 0 {
+		return uihub.Project{}, errors.New("every indexed project is already attached ('graphlume ui projects' lists them)")
+	}
+	out := cmd.OutOrStdout()
+	if !stdinIsTerminal() {
+		_ = printProjects(out, home, avail)
+		return uihub.Project{}, errors.New("name a project: graphlume ui attach <id>")
+	}
+	for i, p := range avail {
+		_, _ = fmt.Fprintf(out, "  %d) %s  %s\n", i+1, p.ID, homeRelative(home, p.Path))
+	}
+	_, _ = fmt.Fprint(out, "Attach which? ")
+	line, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+	n, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil || n < 1 || n > len(avail) {
+		return uihub.Project{}, fmt.Errorf("no choice %q: want 1 to %d", strings.TrimSpace(line), len(avail))
+	}
+	return avail[n-1], nil
+}
+
+func newUIDetachCmd(g *Global) *cobra.Command {
+	return &cobra.Command{
+		Use:   "detach <id|path|name>",
+		Short: "Remove an index from the portal hub (its index is untouched)",
+		Long: `Removes a repository from the portal hub. Its index, and its entry in the
+registry, are not touched: 'graphlume ui attach' adds it back. A running hub
+closes its index within seconds.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			home, err := hubHome()
+			if err != nil {
+				return err
+			}
+			ps, err := hubCatalog(home).Load()
+			if err != nil {
+				return err
+			}
+			var attached []uihub.Project
+			for _, p := range ps {
+				if p.Attached {
+					attached = append(attached, p)
+				}
+			}
+			p, err := uihub.Resolve(attached, args[0])
+			if err != nil {
+				var re *uihub.ResolveError
+				if errors.As(err, &re) && !re.Ambiguous {
+					if _, aerr := uihub.Resolve(ps, args[0]); aerr == nil {
+						return fmt.Errorf("%s is not attached", args[0])
+					}
+				}
+				return err
+			}
+			if err := multirepo.MutateHubState(cmd.Context(), home, func(s *multirepo.HubState) error {
+				s.Detach(p.ID)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if g.JSON {
+				return emitJSON(cmd.OutOrStdout(), map[string]any{"project": p.ID, "attached": false})
+			}
+			NewUI(cmd.OutOrStdout()).Success("Detached %s; its index is untouched.", p.ID)
+			return nil
+		},
+	}
+}
+
+// humanAge is an RFC 3339 time as "3h ago"; "—" when unknown.
+func humanAge(ts string) string {
+	t, err := time.Parse(time.RFC3339, ts)
+	if err != nil {
+		return "—"
+	}
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+	}
+}
+
+// homeRelative shortens a path under home to ~/….
+func homeRelative(home, p string) string {
+	if p == "" {
+		return "—"
+	}
+	if rel, err := filepath.Rel(home, p); err == nil && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, "..") {
+		return "~/" + rel
+	}
+	return p
+}

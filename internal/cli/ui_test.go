@@ -138,7 +138,7 @@ func TestUIServesTheReadOnlyPortalOverAnEphemeralPort(t *testing.T) {
 
 	buf := &syncBuffer{}
 	done := make(chan error, 1)
-	go func() { done <- execUI(ctx, dir, buf, "--port", "0", "--json") }()
+	go func() { done <- execUI(ctx, dir, buf, "--foreground", "--port", "0", "--json") }()
 
 	url := waitForURL(t, buf)
 
@@ -330,7 +330,7 @@ func TestUIOpenOpensTheServedURL(t *testing.T) {
 	defer cancel()
 	buf := &syncBuffer{}
 	done := make(chan error, 1)
-	go func() { done <- execUI(ctx, dir, buf, "--port", "0", "--json", "--open") }()
+	go func() { done <- execUI(ctx, dir, buf, "--foreground", "--port", "0", "--json", "--open") }()
 
 	url := waitForURL(t, buf)
 	select {
@@ -361,7 +361,7 @@ func TestUIWithoutOpenOpensNothing(t *testing.T) {
 	ctx, cancel := stdctx.WithCancel(stdctx.Background())
 	buf := &syncBuffer{}
 	done := make(chan error, 1)
-	go func() { done <- execUI(ctx, dir, buf, "--port", "0", "--json") }()
+	go func() { done <- execUI(ctx, dir, buf, "--foreground", "--port", "0", "--json") }()
 	_ = waitForURL(t, buf)
 	cancel()
 	if err := <-done; err != nil {

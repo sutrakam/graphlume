@@ -1,0 +1,204 @@
+package cli
+
+import (
+	stdctx "context"
+	"encoding/json"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+)
+
+// hubRepo is a directory named name holding a committed (empty) index.
+func hubRepo(t *testing.T, name string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), name)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	seedIndex(t, dir)
+	return dir
+}
+
+func registered(t *testing.T, root, name string) string {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := multirepo.RegisterProject(stdctx.Background(), home, multirepo.ProjectEntry{Name: name, RootPath: root}); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := multirepo.LoadGlobalRegistry(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := multirepo.FindProjectByPath(reg, root)
+	if !ok {
+		t.Fatalf("%s not registered", root)
+	}
+	return p.ID
+}
+
+func attachedIDs(t *testing.T) *multirepo.HubState {
+	t.Helper()
+	home, _ := os.UserHomeDir()
+	st, err := multirepo.LoadHubState(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// A second `ui`, in another repository, joins the running hub instead of
+// failing on the port, and that repository is served through it.
+func TestUIJoinsARunningHub(t *testing.T) {
+	t.Parallel()
+	a, b := hubRepo(t, "hub-join-a"), hubRepo(t, "hub-join-b")
+
+	ctx, cancel := stdctx.WithCancel(stdctx.Background())
+	defer cancel()
+	buf := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() { done <- execUI(ctx, a, buf, "--foreground", "--port", "0", "--json") }()
+	hubURL := waitForURL(t, buf)
+	if !strings.Contains(hubURL, "/p/") {
+		t.Fatalf("hub URL %q does not name the project", hubURL)
+	}
+	u, err := url.Parse(hubURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runUICommand(t, b, "--port", u.Port(), "--json")
+	if err != nil {
+		t.Fatalf("join: %v\n%s", err, out)
+	}
+	var j map[string]any
+	if err := json.Unmarshal([]byte(out), &j); err != nil {
+		t.Fatalf("join output %q: %v", out, err)
+	}
+	if j["joined"] != true {
+		t.Fatalf("did not join the running hub: %s", out)
+	}
+	joined, _ := j["url"].(string)
+	var idx map[string]any
+	getJSON(t, joined+"api/v1", &idx)
+	if idx["project"] != filepath.Base(b) {
+		t.Errorf("served %v through the hub, want %s", idx["project"], filepath.Base(b))
+	}
+	// The first project is still served by the same hub.
+	getJSON(t, hubURL+"api/v1", &idx)
+	if idx["project"] != filepath.Base(a) {
+		t.Errorf("served %v, want %s", idx["project"], filepath.Base(a))
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("hub exited with %v", err)
+	}
+}
+
+func TestUIPrintURLNamesTheProjectPath(t *testing.T) {
+	t.Parallel()
+	dir := hubRepo(t, "hub-print")
+	id := registered(t, dir, "hub-print")
+	out, err := runUICommand(t, dir, "--port", "7788", "--print-url")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "http://127.0.0.1:7788/p/" + id + "/"; strings.TrimSpace(out) != want {
+		t.Errorf("--print-url = %q, want %q", strings.TrimSpace(out), want)
+	}
+}
+
+func TestUIProjectsAttachDetach(t *testing.T) {
+	t.Parallel()
+	repo := hubRepo(t, "hub-attach")
+	id := registered(t, repo, "hub-attach")
+	elsewhere := t.TempDir()
+
+	out, err := runUICommand(t, elsewhere, "projects", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		Projects []struct {
+			ID, Status string
+			Attached   bool
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
+		t.Fatalf("%q: %v", out, err)
+	}
+	found := false
+	for _, p := range list.Projects {
+		if p.ID == id {
+			found = true
+			if p.Status != "indexed" {
+				t.Errorf("status %q, want indexed", p.Status)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("projects does not list %s: %s", id, out)
+	}
+
+	if out, err := runUICommand(t, elsewhere, "attach", repo); err != nil {
+		t.Fatalf("attach by path: %v\n%s", err, out)
+	}
+	if !attachedIDs(t).IsAttached(id) {
+		t.Fatal("attach did not reach hub.json")
+	}
+	if out, err := runUICommand(t, elsewhere, "detach", id); err != nil {
+		t.Fatalf("detach by id: %v\n%s", err, out)
+	}
+	if attachedIDs(t).IsAttached(id) {
+		t.Fatal("detach did not reach hub.json")
+	}
+	if _, err := runUICommand(t, elsewhere, "detach", id); err == nil || !strings.Contains(err.Error(), "not attached") {
+		t.Errorf("detach of a detached project: %v", err)
+	}
+}
+
+func TestUIAttachRefusesAnUnindexedProject(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "hub-unindexed")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	id := registered(t, dir, "hub-unindexed")
+	_, err := runUICommand(t, t.TempDir(), "attach", id)
+	if err == nil || !strings.Contains(err.Error(), "graphlume index") {
+		t.Fatalf("err = %v, want the fix named", err)
+	}
+	if attachedIDs(t).IsAttached(id) {
+		t.Error("an unindexed project was attached")
+	}
+}
+
+// A name is repository content: two projects may share it, and then the
+// command lists their IDs instead of picking one.
+func TestUIAttachAmbiguousNameListsIDs(t *testing.T) {
+	t.Parallel()
+	a := registered(t, hubRepo(t, "hub-amb-1"), "hub-shared-name")
+	b := registered(t, hubRepo(t, "hub-amb-2"), "hub-shared-name")
+	_, err := runUICommand(t, t.TempDir(), "attach", "hub-shared-name")
+	if err == nil || !strings.Contains(err.Error(), a) || !strings.Contains(err.Error(), b) {
+		t.Fatalf("err = %v, want both IDs", err)
+	}
+}
+
+// Without a terminal, attach with no argument lists and fails instead of
+// waiting for input that cannot come.
+func TestUIAttachWithoutArgumentOrTerminalFails(t *testing.T) {
+	t.Parallel()
+	registered(t, hubRepo(t, "hub-noarg"), "hub-noarg")
+	out, err := runUICommand(t, t.TempDir(), "attach")
+	if err == nil {
+		t.Fatalf("attach with no argument succeeded: %s", out)
+	}
+}

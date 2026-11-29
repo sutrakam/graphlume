@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -14,15 +15,23 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/portal"
+	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
-	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
 
 	"github.com/spf13/cobra"
 )
 
 // `graphlume ui` — the local portal.
+//
+// # One hub for every index
+//
+// The portal is a hub: one background process, on one port, that serves every
+// attached index under /p/<id>/. `graphlume ui` in any indexed repository, in
+// any terminal, attaches that repository and joins the hub (starting it when
+// none runs), then returns to the shell. A second terminal therefore gets a
+// URL, not "port in use". See internal/uihub for the runtime cache that keeps
+// at most a handful of indexes open.
 //
 // # Why it binds to loopback and says so
 //
@@ -50,6 +59,13 @@ const (
 
 	// uiShutdownGrace bounds how long a Ctrl-C waits for in-flight reads.
 	uiShutdownGrace = 3 * time.Second
+
+	// hubStartWait bounds how long `ui` waits for a hub it started to answer.
+	hubStartWait = 5 * time.Second
+
+	// hubRefreshEvery is how often the hub re-checks hub.json, so a detach
+	// from another terminal closes that project's index promptly.
+	hubRefreshEvery = 2 * time.Second
 )
 
 func newUICmd(g *Global) *cobra.Command {
@@ -59,12 +75,28 @@ func newUICmd(g *Global) *cobra.Command {
 		printOnly   bool
 		openBrowser bool
 		background  bool
+		foreground  bool
 	)
 
 	cmd := &cobra.Command{
-		Use:   "ui",
-		Short: "Serve a local, read-only portal over the index",
-		Long: `Starts a local web portal over the indexed repository.
+		Use:   "ui [port]",
+		Short: "Open the local, read-only portal over every attached index",
+		Long: `Opens this repository in the GraphLume portal, a local web application over
+the index.
+
+ONE PORTAL FOR EVERY INDEX. The portal is a hub: one background process on one
+port (7777 by default) that serves every attached repository under
+http://127.0.0.1:7777/p/<id>/. Running 'graphlume ui' in a repository attaches
+it to the hub, starts the hub if none is running, prints this repository's URL
+and returns to your shell. Run it in another repository, in another terminal,
+and that repository joins the same hub. Switch between them with the selector
+in the page; add or remove indexes on the page's Indexes view, or with
+'graphlume ui attach', 'detach' and 'projects'. 'graphlume ui stop' stops the
+hub.
+
+The hub opens an index only when it is viewed, keeps at most six open, and
+closes one unused for 15 minutes, so ten attached repositories cost about what
+one does.
 
 Five sections, built around what you came to find out: Home (ask a question,
 and the state of the index), Explore (routes, tables and layout), Change (plan
@@ -77,8 +109,10 @@ The portal asks the index the same questions an agent does, through the same
 tools: it has no data routes of its own, and every figure on every page is a
 call to the tool endpoint under /api/v1. A page and an agent cannot disagree.
 
-The portal is READ-ONLY. It opens the index read-only, the tools it calls are
-read-only, and it serves no route that writes.
+The portal is READ-ONLY over every index. It opens each index read-only and
+the tools it calls are read-only. Its one write is the hub's own list of
+attached repositories (~/.graphlume/hub.json), changed from the Indexes view
+with a per-start token, by registry ID only.
 
 It is reachable from this machine only. It binds to 127.0.0.1, accepts only a
 loopback address for --host, refuses requests whose Host header is not a
@@ -102,104 +136,151 @@ anything from another origin, so it works offline on a machine with no Node.`,
 			if err != nil {
 				return err
 			}
-			if background && !printOnly {
-				return runUIDetached(cmd, g, uiOptions{Host: host, Port: p, Open: openBrowser})
+			if p < 0 || p > 65535 {
+				return fmt.Errorf("--port %d: want 0-65535", p)
 			}
-			if !printOnly {
-				defer registerProcess(g, "ui", net.JoinHostPort(host, strconv.Itoa(p)), "")()
+			if host == "" {
+				host = defaultUIHost
 			}
-			return runUI(cmd, g, uiOptions{Host: host, Port: p, PrintOnly: printOnly, Open: openBrowser})
+			// The portal has no login and calls the tool endpoint without a
+			// token, so it is never served beyond this machine. Checked before
+			// --print-url too: printing a URL the portal would refuse to serve
+			// on is a wrong answer.
+			if !isLoopbackAddr(host) {
+				return fmt.Errorf("--host %s: the portal is served on a loopback address only (127.0.0.1, ::1 or localhost); "+
+					"it renders the structure of your codebase and has no login", host)
+			}
+			opts := uiOptions{Host: host, Port: p, Open: openBrowser}
+			_ = background // the hub runs in the background unless --foreground
+			switch {
+			case printOnly:
+				return printHubURL(cmd, g, opts)
+			case foreground:
+				return runHub(cmd, g, opts)
+			default:
+				return joinOrStartHub(cmd, g, opts)
+			}
 		},
 	}
 
-	cmd.Flags().IntVar(&port, "port", defaultUIPort, "port to listen on (0 picks a free one; default $GRAPHLUME_UI_PORT, else 7777)")
+	cmd.Flags().IntVar(&port, "port", defaultUIPort, "port the hub listens on (0 picks a free one; default $GRAPHLUME_UI_PORT, else 7777)")
 	cmd.Flags().StringVar(&host, "host", defaultUIHost,
 		"loopback address to bind (127.0.0.1, ::1 or localhost); the portal has no login and is never served beyond this machine")
 	cmd.Flags().BoolVar(&printOnly, "print-url", false,
-		"print the URL that would be served and exit, without listening")
+		"print this repository's portal URL and exit, without starting anything")
 	cmd.Flags().BoolVar(&openBrowser, "open", false,
-		"open the portal URL in your default web browser after starting")
+		"open this repository's page in your default web browser")
+	cmd.Flags().BoolVar(&foreground, "foreground", false,
+		"serve the hub in this terminal (Ctrl+C stops it) instead of in the background")
 	cmd.Flags().BoolVarP(&background, "background", "d", false,
-		"start the portal in the background and return to your shell immediately")
-	cmd.AddCommand(newUIExportCmd(g), newUIStopCmd(g))
+		"kept for compatibility: the hub runs in the background unless --foreground")
+	cmd.AddCommand(newUIExportCmd(g), newUIStopCmd(g), newUIProjectsCmd(g), newUIAttachCmd(g), newUIDetachCmd(g))
 
 	return cmd
 }
 
 type uiOptions struct {
-	Host      string
-	Port      int
-	PrintOnly bool
-	Open      bool
+	Host string
+	Port int
+	Open bool
 }
 
-func runUI(cmd *cobra.Command, g *Global, opts uiOptions) error {
+// printHubURL prints this repository's URL on the hub. It reads only: the
+// registry, for the repository's ID (its directory name when unregistered).
+func printHubURL(cmd *cobra.Command, g *Global, opts uiOptions) error {
+	id := hubProjectID(g)
+	_, err := fmt.Fprintln(cmd.OutOrStdout(), projectURL(net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port)), id))
+	return err
+}
+
+// runHub serves the hub in this process until the command's context ends.
+// The background hub `ui` starts is this, run with --foreground.
+func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = stdctx.Background()
+	}
 	out := cmd.OutOrStdout()
 
-	if opts.Host == "" {
-		opts.Host = defaultUIHost
-	}
-	if opts.Port < 0 || opts.Port > 65535 {
-		return fmt.Errorf("--port %d: want 0-65535", opts.Port)
-	}
-	loopback := isLoopbackAddr(opts.Host)
-
-	// The portal has no login and calls the tool endpoint without a token, so
-	// it is never served beyond this machine. Checked before --print-url too:
-	// printing a URL the portal would refuse to serve on is a wrong answer.
-	if !loopback {
-		return fmt.Errorf("--host %s: the portal is served on a loopback address only (127.0.0.1, ::1 or localhost); "+
-			"it renders the structure of your codebase and has no login", opts.Host)
-	}
-
-	if opts.PrintOnly {
-		fmt.Fprintf(out, "http://%s/\n", net.JoinHostPort(opts.Host, fmt.Sprint(opts.Port)))
-		return nil
-	}
-
-	dbPath := g.DBPath()
-	handler, closePortal, err := newPortal(ctx, g)
+	home, err := hubHome()
 	if err != nil {
 		return err
 	}
-	defer closePortal()
+	proj, err := ensureAttached(ctx, g, home)
+	if err != nil {
+		return err
+	}
 
-	addr := net.JoinHostPort(opts.Host, fmt.Sprint(opts.Port))
+	addr := net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		if errors.Is(err, syscall.EADDRINUSE) || strings.Contains(err.Error(), "address already in use") {
+			if info, res := probeHub(addr); res == probeIsHub {
+				return fmt.Errorf("a GraphLume hub (PID %d, %s) already serves on %s; "+
+					"run 'graphlume ui' without --foreground to join it", info.PID, info.Version, addr)
+			}
 			return fmt.Errorf("%s", portInUseGuidance(addr, opts.Port, err))
 		}
 		return fmt.Errorf("listen on %s: %w", addr, err)
 	}
 	// The listener owns the real port, which is not opts.Port when it was 0.
-	// Printing the requested one would hand the reader a URL that does not work.
-	shown := displayURL(opts.Host, ln.Addr())
+	// It is what procreg records, so `ps` and a later `ui` find the real URL.
+	bound := ln.Addr().String()
+	shown := strings.TrimSuffix(displayURL(opts.Host, ln.Addr()), "/") + projectPath(proj.ID)
+	defer registerProcess(g, "ui", bound, "")()
+
+	token, err := newHubToken()
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+	cat := hubCatalog(home)
+	hubCtx, stopHub := stdctx.WithCancel(ctx)
+	defer stopHub()
+	rts := uihub.NewRuntimes(hubCtx, portalRuntime(g), uihub.DefaultConfig())
+	defer rts.Close()
+	live := uihub.NewLive(cat, rts.Retire)
+	live.Refresh()
+	go rts.Run(hubCtx)
+	go func() {
+		t := time.NewTicker(hubRefreshEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-hubCtx.Done():
+				return
+			case <-t.C:
+				live.Refresh()
+			}
+		}
+	}()
+	handler := uihub.Handler(uihub.Options{
+		Catalog: cat, Live: live, Runtimes: rts,
+		HomeProject: proj.ID, Version: Version, Token: token,
+		Addr: func() string { return bound },
+	})
 
 	if g.JSON {
 		if err := emitJSON(out, map[string]any{
 			"url":        shown,
-			"address":    ln.Addr().String(),
+			"address":    bound,
 			"read_only":  true,
-			"loopback":   loopback,
-			"index_path": dbPath,
+			"loopback":   isLoopbackAddr(opts.Host),
+			"index_path": g.DBPath(),
+			"hub":        true,
+			"project":    proj.ID,
 		}); err != nil {
 			_ = ln.Close()
 			return err
 		}
 	} else {
 		u := NewUI(out)
-		u.BrandHeader("Portal", shown)
-		u.TreeItem(false, "Index:   %s (read-only)", dbPath)
+		u.BrandHeader("Portal hub", shown)
+		u.TreeItem(false, "Project: %s (attached)", proj.ID)
+		u.TreeItem(false, "Index:   %s (read-only)", g.DBPath())
 		u.TreeItem(false, "Binding: loopback only — not reachable from other machines")
-		if colorSupported(out) {
-			u.TreeItem(true, "Stop:    Ctrl+C")
-			nextStepLine(out, "Run in background:", "graphlume ui -d")
-			nextStepLine(out, "Stop background:", "graphlume ui stop")
-		} else {
-			u.TreeItem(true, "Stop:    Ctrl+C  (or run 'graphlume ui -d' for background, 'graphlume ui stop' to stop)")
-		}
+		u.TreeItem(false, "Add:     run 'graphlume ui' in any indexed repository, or use the page's Indexes view")
+		u.TreeItem(true, "Stop:    Ctrl+C")
 	}
 
 	if opts.Open {
@@ -232,7 +313,7 @@ func runUI(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		}
 	}()
 
-	g.Log().Info("serving the portal", "url", shown, "loopback", loopback)
+	g.Log().Info("serving the portal hub", "url", shown)
 	err = httpSrv.Serve(ln)
 	<-stopped
 	if errors.Is(err, http.ErrServerClosed) {
@@ -241,115 +322,113 @@ func runUI(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	return err
 }
 
-// newPortal assembles the portal: its embedded page and assets, plus the tool
-// endpoint over the read-only index.
-//
-// It uses the `full` profile whatever .graphlume.yml says. A profile exists to
-// keep tool schemas out of a model's context; a web page pays nothing for a
-// tool it does not call, and the Health section needs the full-profile tools.
-func newPortal(ctx stdctx.Context, g *Global) (http.Handler, func(), error) {
-	srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull})
-	if err != nil {
-		return nil, nil, err
+// joinOrStartHub attaches this repository, joins the hub on the chosen port
+// (starting it in the background when none runs) and prints the URL.
+func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = stdctx.Background()
 	}
-	inv, err := srv.NewInvoker(ctx, "portal")
+	home, err := hubHome()
 	if err != nil {
-		closeServer()
-		return nil, nil, err
+		return err
 	}
-	api := restapi.Handler(inv, restapi.Info{
-		Project: g.Config().ProjectName,
-		Version: Version,
-		Profile: string(config.MCPFull),
-	})
-	return portal.Handler(api), func() {
-		_ = inv.Close()
-		closeServer()
-	}, nil
-}
+	proj, err := ensureAttached(ctx, g, home)
+	if err != nil {
+		return err
+	}
 
-// displayURL turns a listener address into something a reader can paste.
-func runUIDetached(cmd *cobra.Command, g *Global, opts uiOptions) error {
-	addr := net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port))
-	if opts.Port > 0 {
-		if ln, err := net.Listen("tcp", addr); err != nil {
-			if errors.Is(err, syscall.EADDRINUSE) || strings.Contains(err.Error(), "address already in use") {
-				return fmt.Errorf("%s", portInUseGuidance(addr, opts.Port, err))
-			}
-			return fmt.Errorf("listen on %s: %w", addr, err)
-		} else {
-			_ = ln.Close()
+	info, res, addr := findHub(opts.Host, opts.Port)
+	joined := true
+	switch res {
+	case probeIsHub:
+	case probeForeign:
+		return fmt.Errorf("%s", portInUseGuidance(addr, opts.Port, errors.New("held by a program that is not a GraphLume hub")))
+	default:
+		joined = false
+		if info, err = spawnHub(g, home, opts); err != nil {
+			return err
 		}
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("locate executable: %w", err)
-	}
-	args := []string{"ui", "--port", strconv.Itoa(opts.Port), "--host", opts.Host}
-	if root := g.Config().RepoRoot; root != "" {
-		args = append(args, "--project", root)
+	shown := projectURL(info.Address, proj.ID)
+
+	out := cmd.OutOrStdout()
+	if g.JSON {
+		if err := emitJSON(out, map[string]any{
+			"url": shown, "project": proj.ID, "hub_pid": info.PID, "hub_version": info.Version,
+			"address": info.Address, "joined": joined,
+		}); err != nil {
+			return err
+		}
+	} else {
+		u := NewUI(out)
+		u.BrandHeader("Portal", shown)
+		u.TreeItem(false, "Project: %s (attached)", proj.ID)
+		how := "started in the background"
+		if joined {
+			how = "already running"
+		}
+		u.TreeItem(false, "Hub:     PID %d · %s · %s", info.PID, info.Address, how)
+		u.TreeItem(false, "Others:  graphlume ui projects · graphlume ui attach <id>")
+		u.TreeItem(true, "Stop:    graphlume ui stop")
+		if info.Version != "" && info.Version != Version {
+			u.Warn("The running hub is GraphLume %s; this is %s. Restart it to use this version: graphlume ui stop && graphlume ui",
+				info.Version, Version)
+		}
 	}
 	if opts.Open {
-		args = append(args, "--open")
+		openBrowser(shown)
 	}
-	c := exec.Command(exe, args...)
-	devNull, _ := os.OpenFile(os.DevNull, os.O_RDWR, 0)
-	if devNull != nil {
-		c.Stdin = devNull
-		c.Stdout = devNull
-		c.Stderr = devNull
-		defer func() { _ = devNull.Close() }()
-	}
-	if err := startDetached(c); err != nil {
-		return fmt.Errorf("start background portal: %w", err)
-	}
-	pid := 0
-	if c.Process != nil {
-		pid = c.Process.Pid
-	}
-	shown := fmt.Sprintf("http://%s/", addr)
-	if opts.Port == 0 {
-		shown = fmt.Sprintf("http://%s:<auto>/", opts.Host)
-	}
-	u := NewUI(cmd.OutOrStdout())
-	u.BrandHeader("Portal (background)", shown)
-	if pid > 0 {
-		u.TreeItem(false, "PID:   %d", pid)
-	}
-	u.TreeItem(true, "Stop:  graphlume ui stop  (or 'graphlume clean --processes')")
 	return nil
 }
 
 func newUIStopCmd(g *Global) *cobra.Command {
 	return &cobra.Command{
 		Use:   "stop",
-		Short: "Stop the running GraphLume portal for this project",
-		Args:  cobra.NoArgs,
+		Short: "Stop the GraphLume portal hub",
+		Long: `Stops the portal hub, which serves every attached repository: their pages
+stop answering until 'graphlume ui' starts it again. The list of attached
+repositories is kept.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			root := g.Config().RepoRoot
 			entries, err := procreg.List()
 			if err != nil {
 				return err
 			}
+			u := NewUI(cmd.OutOrStdout())
+			var attached []string
+			if home, err := hubHome(); err == nil {
+				if st, err := multirepo.LoadHubState(home); err == nil {
+					attached = st.Attached
+				}
+			}
 			stopped := 0
 			for _, e := range entries {
-				if e.Command != "ui" || (root != "" && e.Project != root) || e.PID <= 0 {
+				if e.Command != "ui" || e.PID <= 0 || e.PID == os.Getpid() {
 					continue
 				}
 				if p, err := os.FindProcess(e.PID); err == nil && p.Kill() == nil {
 					stopped++
 				}
 			}
-			u := NewUI(cmd.OutOrStdout())
 			if stopped == 0 {
-				u.Info("No running GraphLume portal found for this project.")
-			} else {
-				u.Success("Stopped %d GraphLume portal process(es).", stopped)
+				u.Info("No GraphLume portal hub is running.")
+				return nil
+			}
+			u.Success("Stopped %d GraphLume portal process(es).", stopped)
+			if len(attached) > 0 {
+				u.Info("It was serving: %s. They stay attached for the next 'graphlume ui'.", strings.Join(attached, ", "))
 			}
 			return nil
 		},
 	}
 }
+
+// projectPath is a project's page path on the hub.
+func projectPath(id string) string { return "/p/" + url.PathEscape(id) + "/" }
+
+// projectURL is a project's page on the hub at addr (host:port).
+func projectURL(addr, id string) string { return "http://" + addr + projectPath(id) }
 
 func portInUseGuidance(addr string, port int, err error) string {
 	var b strings.Builder
