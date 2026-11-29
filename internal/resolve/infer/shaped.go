@@ -1434,18 +1434,27 @@ func (r *Resolver) memberOfTypeIn(c call, m module, name string, stats *Stats) d
 	if m.contains == nil {
 		return unresolvedCall
 	}
+	// A package can declare a type more than once, one declaration per build
+	// tag (FileLock in flock_unix.go and flock_windows.go). The first by file
+	// path stands for them, as in typeNamed, and never the first by id: ids
+	// number definitions in the order files were written, which is not a
+	// property of the source.
+	var first registry.SymbolIndexEntry
+	found := false
 	for _, s := range c.symbols[name] {
-		if !isTypeKind(s.Kind) || !m.contains(s) {
-			continue
+		if isTypeKind(s.Kind) && m.contains(s) && (!found || declaredBefore(s, first)) {
+			first, found = s, true
 		}
-		qual, _ := strings.CutPrefix(s.FQN, s.FilePath+":")
-		t := typeRef{name: name, fileID: s.FileID, filePath: s.FilePath, qual: qual, strong: true}
-		if d, ok := c.bindMember(t, ruleStatedType); ok {
-			return d
-		}
-		return r.inherit(c, t, false, unresolvedCall, stats)
 	}
-	return unresolvedCall
+	if !found {
+		return unresolvedCall
+	}
+	qual, _ := strings.CutPrefix(first.FQN, first.FilePath+":")
+	t := typeRef{name: name, fileID: first.FileID, filePath: first.FilePath, qual: qual, strong: true}
+	if d, ok := c.bindMember(t, ruleStatedType); ok {
+		return d
+	}
+	return r.inherit(c, t, false, unresolvedCall, stats)
 }
 
 // importedFromOutside reports whether the file's imports show a name comes
