@@ -63,6 +63,37 @@ func ForgetDeclined(path string) (int, error) {
 	return 0, nil
 }
 
+// ForgetDeclinedKey removes key from accuracy.indexers.declined in the user
+// config at path, when it is there: the person said yes to an offer they had
+// declined before. A missing file, list or key is not an error.
+func ForgetDeclinedKey(path, key string) error {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	doc, err := readUserDoc(path)
+	if err != nil {
+		return err
+	}
+	parent := lookupMap(doc, declinedPath[:len(declinedPath)-1])
+	if parent == nil {
+		return nil
+	}
+	last := declinedPath[len(declinedPath)-1]
+	for i := 0; i+1 < len(parent.Content); i += 2 {
+		if parent.Content[i].Value != last {
+			continue
+		}
+		seq := parent.Content[i+1]
+		for j, n := range seq.Content {
+			if n.Value == key {
+				seq.Content = append(seq.Content[:j], seq.Content[j+1:]...)
+				return writeUserDoc(path, doc)
+			}
+		}
+	}
+	return nil
+}
+
 // readUserDoc parses the user config into a document whose root is a mapping.
 // A missing or empty file is an empty mapping.
 func readUserDoc(path string) (*yaml.Node, error) {

@@ -136,8 +136,11 @@ checksum is never kept and consent is not recorded: `--semantic` then exits
 non-zero, while `--all` warns and carries on with everything else.
 
 A "no" is remembered in your user config (`accuracy.indexers.declined`), never
-in the repository, and is not asked again; `graphlume indexers install
---ask-again` forgets those answers. Without a terminal (CI) nothing is asked
+in the repository. At a terminal the next `init` offers it again with no as the
+default, so Enter keeps it skipped and only a typed yes (never `--yes`) carries
+it out; without a terminal it stays skipped until `graphlume indexers install
+--ask-again` forgets those answers. A declined semantic model is asked about
+the same way. Without a terminal (CI) nothing is asked
 and nothing is installed: setup prints the plan. `--yes` accepts only the
 `[Y/n]` offers; a repository build runs only with `--allow-repo-build`, and a
 toolchain is never installed without a yes typed at a terminal. Setup ends with
@@ -183,7 +186,7 @@ C# stays graded, not proven, until a compiler indexer runs for it. graphlume ind
 
 ```
 $ graphlume init --all
-Initialized GraphLume for "payfix2" (schema v2, 2 migrations applied)
+Initialized GraphLume for "payfix2"
 Registered GraphLume MCP server in detected coding agents.
 ✔ Agent guidance: created AGENTS.md; added to CLAUDE.md
 

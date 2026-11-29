@@ -173,8 +173,9 @@ The first release shipped one migration, `0001_schema`, which creates the whole
 schema. `0002_semantic` adds the two tables of opt-in semantic search
 (`symbol_embeddings`, `semantic_meta`), `0003_generated_from` records
 generated-file headers, and `0004_schema_columns` records what each schema
-source says about each table column, so `graphlume init` reports schema v4 and
-the next migration is `0005_`. Their comments say why each table, column and
+source says about each table column, and `0005_invariants` stores approved
+architectural invariants, so `graphlume status` reports schema v5 and the next
+migration is `0006_`. Their comments say why each table, column and
 index exists; read the
 relevant one before adding to it. Several tables follow one pattern (extract a
 fact during indexing, stage it, bind it in a second pass), and the comment

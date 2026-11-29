@@ -360,6 +360,9 @@ func (r semanticEnabled) report() semanticReport {
 type semanticPrompter struct {
 	in  *bufio.Reader
 	out io.Writer
+	// declinedBefore asks again after an earlier no: the default turns to
+	// no, so Enter keeps semantic search off.
+	declinedBefore bool
 }
 
 func newSemanticPrompter(in *bufio.Reader, out io.Writer) *semanticPrompter {
@@ -377,9 +380,13 @@ func (p *semanticPrompter) prompt(ctx context.Context, o fetch.Offer) (bool, err
 	_, _ = fmt.Fprintf(p.out, "    Upstream: %s at %.7s\n", o.UpstreamRepo, o.UpstreamCommit)
 	_, _ = fmt.Fprintf(p.out, "    SHA-256:  %s (the download is refused if it differs)\n", o.SHA256)
 	_, _ = fmt.Fprintf(p.out, "    Nothing else is sent anywhere; the model runs locally. Turn it off with `graphlume semantic disable`.\n")
+	def := !p.declinedBefore
+	if p.declinedBefore {
+		_, _ = fmt.Fprintf(p.out, "    You declined this before; Enter keeps it off.\n")
+	}
 	ui := NewUI(p.out)
 	for {
-		ui.Prompt("Download it and enable semantic search?", true)
+		ui.Prompt("Download it and enable semantic search?", def)
 		line, err := readLineContext(ctx, p.in)
 		if ctx.Err() != nil {
 			_, _ = fmt.Fprintf(p.out, "\n")
@@ -391,7 +398,9 @@ func (p *semanticPrompter) prompt(ctx context.Context, o fetch.Offer) (bool, err
 			return false, nil
 		}
 		switch ans {
-		case "", "y", "yes":
+		case "":
+			return def, nil
+		case "y", "yes":
 			return true, nil
 		case "n", "no":
 			return false, nil

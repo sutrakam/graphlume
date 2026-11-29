@@ -175,8 +175,7 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		_, _ = fmt.Fprintf(out, "[dry-run] Setup plan for %q:\n", cfg.ProjectName)
 		_, _ = fmt.Fprintf(out, "  - Would initialize %s (schema v%d)\n", primary, version)
 	} else {
-		_, _ = fmt.Fprintf(out, "Initialized GraphLume for %q (schema v%d, %d %s applied)\n", cfg.ProjectName, version, len(applied),
-			plural(len(applied), "migration", "migrations"))
+		_, _ = fmt.Fprintf(out, "Initialized GraphLume for %q\n", cfg.ProjectName)
 	}
 
 	if len(installSummary) > 0 {

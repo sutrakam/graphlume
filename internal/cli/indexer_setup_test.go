@@ -196,7 +196,9 @@ func TestSetupPinnedIndexerDefaultsToYes(t *testing.T) {
 }
 
 // A toolchain defaults to no: Enter installs nothing and the answer is
-// remembered in the user config, not in the repository.
+// remembered in the user config, not in the repository. The next run at a
+// terminal offers it again with no as the default; without a terminal it is
+// skipped until --ask-again.
 func TestSetupToolchainDefaultsToNoAndIsRemembered(t *testing.T) {
 	h := newSetupHarness(t, true, "brew")
 	dir := csharpRepo(t)
@@ -213,13 +215,25 @@ func TestSetupToolchainDefaultsToNoAndIsRemembered(t *testing.T) {
 		t.Fatal("setup wrote into the repository's config")
 	}
 
-	// Asked again later: not asked, and nothing runs.
+	// At a terminal it is offered again, default no: Enter keeps the no.
 	h.runner.ran = nil
+	out = h.run(dir, "\n", true, true)
+	mustContain(t, out, "You declined this before; Enter keeps it skipped.", "[y/N]")
+	if len(h.runner.ran) != 0 {
+		t.Fatalf("Enter at a re-offer ran %v; --yes and --allow-repo-build must not override an earlier no", h.runner.ran)
+	}
+	if b, _ := os.ReadFile(h.cfgPath); !strings.Contains(string(b), "toolchain:dotnet") {
+		t.Fatalf("Enter at a re-offer forgot the no:\n%s", b)
+	}
+
+	// Without a terminal: not asked, and nothing runs.
+	setupInteractive = func() bool { return false }
 	out = h.run(dir, "y\ny\n", false, false)
 	mustContain(t, out, "you declined it before", "--ask-again")
 	if strings.Contains(out, "[y/N]") || len(h.runner.ran) != 0 {
-		t.Fatalf("a remembered decline was asked again (ran %v):\n%s", h.runner.ran, out)
+		t.Fatalf("a remembered decline was asked again without a terminal (ran %v):\n%s", h.runner.ran, out)
 	}
+	setupInteractive = func() bool { return true }
 
 	// --ask-again forgets it.
 	cmd := newIndexersInstallCmd(&Global{})
@@ -232,6 +246,24 @@ func TestSetupToolchainDefaultsToNoAndIsRemembered(t *testing.T) {
 	mustContain(t, buf.String(), "Forgot 1 declined setup answer")
 	out = h.run(dir, "\n", false, false)
 	mustContain(t, out, "[y/N]")
+	if strings.Contains(out, "You declined this before") {
+		t.Fatalf("--ask-again left the earlier no in place:\n%s", out)
+	}
+}
+
+// A typed yes at a re-offer carries it out and forgets the earlier no.
+func TestSetupDeclinedOfferTypedYesForgetsTheNo(t *testing.T) {
+	h := newSetupHarness(t, true, "brew")
+	dir := csharpRepo(t)
+	h.run(dir, "n\n", false, false)
+	out := h.run(dir, "y\n", false, false)
+	mustContain(t, out, "You declined this before")
+	if len(h.runner.ran) == 0 {
+		t.Fatalf("a typed yes at the re-offer ran nothing:\n%s", out)
+	}
+	if b, _ := os.ReadFile(h.cfgPath); strings.Contains(string(b), "toolchain:dotnet") {
+		t.Fatalf("a typed yes left the earlier no in the user config:\n%s", b)
+	}
 }
 
 // Yes to the toolchain runs the Homebrew command, then offers the indexer that

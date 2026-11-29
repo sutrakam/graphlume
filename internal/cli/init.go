@@ -57,7 +57,9 @@ func newInitCmd(g *Global) *cobra.Command {
      [y/N]  generating compile_commands.json for C/C++ (CMake configure, or the build under
             bear), which runs the repository's own build scripts
    A "no" is remembered in your user config (accuracy.indexers.declined), never in the
-   repository; 'graphlume indexers install --ask-again' forgets those answers.
+   repository. At a terminal the next init offers it again with no as the default, so
+   Enter keeps it skipped; without one it stays skipped until
+   'graphlume indexers install --ask-again' forgets those answers.
    Without a terminal nothing is asked and nothing is installed: the plan is printed. --yes
    accepts only the [Y/n] offers; a repository build also needs --allow-repo-build; a toolchain
    is never installed without a yes typed at a terminal. A failure is reported and indexing
@@ -215,10 +217,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				ui.BrandHeader("Setup Wizard", cfg.ProjectName)
 			}
 			if existed {
-				_, _ = fmt.Fprintf(out, "Using the existing GraphLume index for %q (schema v%d); it is updated below.\n", cfg.ProjectName, version)
+				_, _ = fmt.Fprintf(out, "Using the existing GraphLume index for %q; it is updated below.\n", cfg.ProjectName)
 			} else {
-				_, _ = fmt.Fprintf(out, "Initialized GraphLume for %q (schema v%d, %d %s applied)\n", cfg.ProjectName, version, len(applied),
-					plural(len(applied), "migration", "migrations"))
+				_, _ = fmt.Fprintf(out, "Initialized GraphLume for %q\n", cfg.ProjectName)
 			}
 			if !hasProjectFiles(cfg.RepoRoot) {
 				_, _ = fmt.Fprintf(out, "No source files in %s yet, so the index will be empty. Run graphlume index after you add code.\n", cfg.RepoRoot)
@@ -389,19 +390,28 @@ func runInitSemantic(ctx context.Context, g *Global, in *bufio.Reader, out io.Wr
 		ask.Prompt = newSemanticPrompter(in, out).prompt
 	}
 	_, _ = fmt.Fprintln(out)
-	// A no given at this question before is not asked again, as a declined
-	// indexer is not offered again; `semantic enable` and --semantic still
-	// turn it on.
+	// A no given at this question before is asked again at a terminal with
+	// no as the default, as a declined indexer is offered again: Enter keeps
+	// it off, and only a typed yes (never --yes) turns it on. Without a
+	// terminal it is skipped; `semantic enable` and --semantic still turn it
+	// on.
 	uc, ucErr := config.UserConfigPath()
 	if !o.explicit && ucErr == nil {
 		if pin, ok := lookupSemanticPin(semanticDefaultName); ok {
 			if c, err := config.ReadSemanticConsent(uc); err == nil && !c.Covers(pin.ModelID, pin.SHA256) && c.Declined(pin.SHA256) {
-				if ui.color {
+				if ask.Interactive {
+					p := newSemanticPrompter(in, out)
+					p.declinedBefore = true
+					ask.Prompt = p.prompt
+					ask.AssumeYes = false
+				} else if ui.color {
 					ui.ActionNotice("info", "Semantic search skipped", "you declined it before", nil, "Enable at any time", "graphlume semantic enable")
 				} else {
 					_, _ = fmt.Fprintf(out, "Semantic search: skipped; you declined it before (`graphlume semantic enable` turns it on).\n")
 				}
-				return nil
+				if !ask.Interactive {
+					return nil
+				}
 			}
 		}
 	}

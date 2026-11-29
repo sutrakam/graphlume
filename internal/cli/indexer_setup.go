@@ -30,7 +30,9 @@ import (
 // repository build run. A toolchain is never installed without a typed yes.
 //
 // A declined offer is remembered in the user config
-// (accuracy.indexers.declined) and not made again until
+// (accuracy.indexers.declined). At a terminal the next run offers it again
+// with no as the default, so Enter keeps it skipped and a typed yes forgets
+// the no; without a terminal it is skipped until
 // `graphlume indexers install --ask-again`. Nothing is ever written into the
 // repository's configuration, and nothing here can stop the onboarding.
 
@@ -114,7 +116,10 @@ type guidedSetup struct {
 	allowBuild  bool
 	run         setupRunner
 	declined    map[string]bool
-	configPath  string
+	// again marks the offers declined in an earlier run that this run makes
+	// again at the terminal, with no as the default.
+	again      map[string]bool
+	configPath string
 	// present marks a toolchain offer as satisfied in this run, so the
 	// indexer that depends on it is offered next.
 	present map[string]bool
@@ -147,7 +152,7 @@ func runGuidedSetup(ctx context.Context, g *Global, in io.Reader, out io.Writer,
 	s := &guidedSetup{
 		ctx: ctx, g: g, cfg: cfg, out: out, in: bufio.NewReader(in),
 		interactive: setupInteractive(), yes: yes, allowBuild: allowBuild,
-		run: run, declined: map[string]bool{}, present: map[string]bool{},
+		run: run, declined: map[string]bool{}, again: map[string]bool{}, present: map[string]bool{},
 	}
 	s.configPath, _ = config.UserConfigPath()
 	for _, k := range cfg.IndexerDeclined {
@@ -183,6 +188,14 @@ func (s *guidedSetup) walk(items []indexer.SetupItem) {
 	}
 	for _, it := range items {
 		if it.After != "" && !s.present[it.After] {
+			continue
+		}
+		if s.declined[it.Key] && s.interactive {
+			// A person at the terminal gets the choice again; Enter keeps
+			// the earlier no.
+			s.again[it.Key] = true
+			it.DefaultYes = false
+			s.offer(it)
 			continue
 		}
 		if s.declined[it.Key] {
@@ -240,6 +253,16 @@ func (s *guidedSetup) describe(it indexer.SetupItem) {
 
 // decide returns whether to act on an offer.
 func (s *guidedSetup) decide(it indexer.SetupItem) bool {
+	if s.again[it.Key] {
+		// An earlier no is overridden only by a typed yes, never by --yes or
+		// --allow-repo-build.
+		s.printf("    You declined this before; Enter keeps it skipped.\n")
+		ok, _ := s.ask(it.Question, false)
+		if ok {
+			s.forget(it.Key)
+		}
+		return ok
+	}
 	if s.yes && (it.Kind == indexer.SetupIndexer || it.Kind == indexer.SetupFetch || it.Kind == indexer.SetupContainer) {
 		return true
 	}
@@ -327,6 +350,17 @@ func (s *guidedSetup) readLine() (string, error) {
 		return a.line, a.err
 	case <-s.ctx.Done():
 		return "", s.ctx.Err()
+	}
+}
+
+// forget drops an earlier no the person has just answered yes to.
+func (s *guidedSetup) forget(key string) {
+	delete(s.declined, key)
+	if s.configPath == "" {
+		return
+	}
+	if err := config.ForgetDeclinedKey(s.configPath, key); err != nil {
+		s.printf("    (could not forget the earlier no in %s: %v)\n", s.configPath, err)
 	}
 }
 

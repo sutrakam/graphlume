@@ -186,13 +186,13 @@ This is pure inspection: it changes nothing and installs nothing.`,
 					fmt.Fprintln(out)
 					ui.ActionNotice("warn",
 						"Declined during setup",
-						"not offered again automatically",
+						"offered again at a terminal, default no",
 						[]string{
 							fmt.Sprintf("Declined items: %s", strings.Join(cfg.IndexerDeclined, ", ")),
 						},
 						"To re-enable offers", "graphlume indexers install --ask-again")
 				} else {
-					fmt.Fprintf(out, "\nDeclined during setup, not offered again: %s\n(graphlume indexers install --ask-again forgets these answers.)\n",
+					fmt.Fprintf(out, "\nDeclined during setup: %s\n(init offers them again at a terminal, with no as the default; graphlume indexers install --ask-again forgets these answers.)\n",
 						strings.Join(cfg.IndexerDeclined, ", "))
 				}
 			}
