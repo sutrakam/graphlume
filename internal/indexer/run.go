@@ -400,11 +400,18 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		// build files. See Options.AllowRepoBuild for why reaching this point
 		// requires an explicit decision, and java.go for why the argv is not
 		// simply "index --output".
+		env := jvmEnv(os.Environ(), e.Toolchain)
+		if searchesOffPath(e.Runner) {
+			if dir := oldBashShim(env); dir != "" {
+				// See bashshim.go: scip-java's javac stand-in fails on bash 3.2.
+				env = prependEnv(env, "PATH", dir, filepath.ListSeparator)
+			}
+		}
 		return Command{
 			Path: inst.Path,
 			Args: javaArgs(p, indexPath),
 			Dir:  projectDir,
-			Env:  jvmEnv(os.Environ(), e.Toolchain),
+			Env:  env,
 		}, nil
 	}
 	return Command{}, errs.New(errs.KindInternal, "indexer.Run",
@@ -1069,6 +1076,10 @@ func failureHint(ix Indexer, diag string) string {
 		// scip-java's javac stand-in is a bash script that expands an empty
 		// array under set -u, which bash before 4.4 rejects; macOS ships 3.2.
 		return "scip-java's javac stand-in needs bash 4.4 or later, and the bash on PATH is older (macOS ships 3.2): install a newer bash (brew install bash) so it comes first on PATH, then resolve again"
+	case ix == SCIPJava && strings.Contains(diag, "Unsupported class file major version"):
+		// The build tool (an old Gradle, usually through the project's
+		// wrapper) cannot read classes of the JDK it was started on.
+		return "the project's build tool is older than this JDK (\"Unsupported class file major version\"): set JAVA_HOME to a JDK the project's Gradle or Maven supports (for an older Gradle, JDK 17 or 21), then resolve again"
 	case ix == SCIPJava && (strings.Contains(diag, "release version") || strings.Contains(diag, "UnsupportedClassVersionError") || strings.Contains(diag, "source release")):
 		return "the project requires a newer JDK than this environment provides: configure a compatible JDK or use a supported version"
 	case ix == SCIPJava && (strings.Contains(diag, "gradlew: not found") || strings.Contains(diag, "GradleWrapperMain")):

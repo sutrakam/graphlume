@@ -32,3 +32,11 @@ func TestFailureHintNamesTheOldBash(t *testing.T) {
 		t.Errorf("hint = %q", h)
 	}
 }
+
+// An old Gradle on a new JDK names the JDK fix.
+func TestFailureHintNamesTheJDKMismatch(t *testing.T) {
+	diag := "> BUG! exception in phase 'semantic analysis' in source unit '_BuildScript_' Unsupported class file major version 69"
+	if h := failureHint(SCIPJava, diag); !strings.Contains(h, "JAVA_HOME") {
+		t.Errorf("hint = %q", h)
+	}
+}
