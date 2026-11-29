@@ -201,7 +201,13 @@ def main():
         if r:
             results.append(r)
     os.makedirs(outdir, exist_ok=True)
-    doc = dict(record_date=date, graphlume=read(os.path.join(rawdir, "..", "version.txt")).strip(), results=results)
+    version = read(os.path.join(rawdir, "..", "version.txt")).strip()
+    if version.startswith("graphlume version "):
+        version = version[len("graphlume version "):]
+    elif version.startswith("graphlume "):
+        version = version[len("graphlume "):]
+    flags = read(os.path.join(rawdir, "..", "init_flags.txt")).strip()
+    doc = dict(record_date=date, graphlume=version, init_flags=flags, results=results)
     with open(os.path.join(outdir, "results.json"), "w") as f:
         json.dump(doc, f, indent=2)
         f.write("\n")
@@ -220,9 +226,9 @@ def main():
             ("%d MB" % r["peak_rss_mb"]) if r.get("peak_rss_mb") else "-"))
     readme = ["# Compatibility record", "",
               "GraphLume run cold, the way a new user would, on %d public repositories pinned to a tag or commit. "
-              "Each run is `graphlume init --index --indexers` in a fresh shallow clone, with a throwaway home directory "
+              "Each run is `graphlume init --index --indexers%s` in a fresh shallow clone, with a throwaway home directory "
               "and a PATH that holds the language toolchains but none of the compiler indexers, so every indexer is "
-              "downloaded by GraphLume itself. No agent registration, no hand fixes." % len(results),
+              "downloaded by GraphLume itself. No agent registration, no hand fixes." % (len(results), (" " + flags) if flags else ""),
               "",
               "Reproduce with `scripts/compat/run.sh` then `python3 -I scripts/compat/report.py <raw dir>`. "
               "The corpus, with the reason each repository is in it, is `scripts/compat/corpus.tsv`; the "

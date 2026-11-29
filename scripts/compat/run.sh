@@ -43,6 +43,7 @@ case $bin in */*) bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin") ;; esa
 mkdir -p "$work/raw" "$work/shim" "$work/home"
 work=$(cd "$work" && pwd)
 "$bin" --version >"$work/version.txt" 2>&1 || true
+printf '%s\n' "${COMPAT_INIT_FLAGS:-}" >"$work/init_flags.txt"
 
 # Real locations of toolchain state, kept when HOME is swapped out.
 real_home=$HOME
