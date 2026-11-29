@@ -281,6 +281,16 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64, 
 		tb.Fatalf("count edges: %v", err)
 	}
 
+	// Published as an index is: the rows went in under a run already marked
+	// committed, so the file_rollup_* triggers recorded every file as touched
+	// and nothing summed them. A real index sums its rollups (and the
+	// dependency summaries kept with them) before a reader sees it, and a
+	// benchmark of a reader must see the same.
+	reg := registry.New(db)
+	if err := reg.RefreshFileRollup(ctx, runID); err != nil {
+		tb.Fatalf("sum the file rollups: %v", err)
+	}
+
 	// Pick the reporting targets by construction rather than by search, so the
 	// benchmark measures the same shape on every run.
 	info.TargetHub = int64(spec.Symbols/spec.Hubs) + 1 // h=2
@@ -294,7 +304,7 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64, 
 
 	tb.Logf("synthetic fixture: %d symbols, %d edges, %d files, built in %s",
 		info.Symbols, info.Edges, info.Files, info.BuildIn.Round(time.Millisecond))
-	return capability.NewDeps(registry.New(db), graph.New(db)), runID, info
+	return capability.NewDeps(reg, graph.New(db)), runID, info
 }
 
 // SyntheticHandlerFile is the file SyntheticSpec.HandlerFile adds.

@@ -77,8 +77,10 @@ func syntheticDiskRegistry(b *testing.B) (*registry.Registry, int64) {
 
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if diskDir != "" {
-		_ = os.RemoveAll(diskDir)
+	for _, dir := range []string{diskDir, writeDir} {
+		if dir != "" {
+			_ = os.RemoveAll(dir)
+		}
 	}
 	os.Exit(code)
 }
