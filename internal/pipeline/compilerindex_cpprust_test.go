@@ -249,10 +249,11 @@ func TestCPPStandInIsPlannedRunCachedAndImported(t *testing.T) {
 	writeScip(t, fixture, "scip-clang", cppDocument())
 	standIn(t, bins, "scip-clang", "scip-clang 0.3.2", "--index-output-path=", fixture, logFile)
 	onlyPath(t, bins)
+	probes := standInRunner{banners: map[string]string{"scip-clang": "scip-clang 0.3.2"}}
 
 	// Without the opt-in the installed stand-in is not run: the compilers and
 	// flags in compile_commands.json are the repository's to choose.
-	blocked := RunCompilerIndexers(ctx, f.reg, f.runID, CompilerIndexOptions{Root: f.root, Config: allowAll()})
+	blocked := RunCompilerIndexers(ctx, f.reg, f.runID, CompilerIndexOptions{Root: f.root, Config: allowAll(), Runner: probes})
 	if len(blocked.Steps) != 1 || !strings.Contains(blocked.Steps[0].Skipped, "indexing C/C++ runs the compilers and flags named in the repository's compile_commands.json, which executes code the repository chooses; re-run with --allow-repo-build") {
 		t.Fatalf("without the opt-in: steps = %+v, want one blocked with the opt-in reason", blocked.Steps)
 	}
@@ -260,7 +261,7 @@ func TestCPPStandInIsPlannedRunCachedAndImported(t *testing.T) {
 		t.Fatal("scip-clang ran without --allow-repo-build")
 	}
 
-	opts := CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true}
+	opts := CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true, Runner: probes}
 	out := RunCompilerIndexers(ctx, f.reg, f.runID, opts)
 	if out.Err != nil {
 		t.Fatalf("pass: %v", out.Err)
@@ -447,9 +448,10 @@ func TestRustStandInRunsOnlyWithTheBuildOptInAndIsImported(t *testing.T) {
 		t.Fatal(err)
 	}
 	onlyPath(t, bins)
+	probes := standInRunner{banners: map[string]string{"rust-analyzer": "rust-analyzer 1.80.0", "cargo": "cargo 1.80.0"}}
 
 	// Without the opt-in: rust-analyzer runs with safe config (no build scripts/macros, offline).
-	out := RunCompilerIndexers(ctx, f.reg, f.runID, CompilerIndexOptions{Root: f.root, Config: allowAll()})
+	out := RunCompilerIndexers(ctx, f.reg, f.runID, CompilerIndexOptions{Root: f.root, Config: allowAll(), Runner: probes})
 	if len(out.Steps) != 1 || !out.Steps[0].Ran || len(out.Steps[0].Notes) == 0 || !strings.Contains(out.Steps[0].Notes[0], "build scripts and procedural macros are not run") {
 		t.Fatalf("without build opt-in: %+v", out.Steps)
 	}
@@ -458,7 +460,7 @@ func TestRustStandInRunsOnlyWithTheBuildOptInAndIsImported(t *testing.T) {
 		t.Errorf("invocation %q should pass --config-path when repo build is not allowed", log)
 	}
 
-	opts := CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true}
+	opts := CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true, Runner: probes}
 	out = RunCompilerIndexers(ctx, f.reg, f.runID, opts)
 	if out.Err != nil || len(out.Steps) != 1 || !out.Steps[0].Ran || out.Steps[0].Err != nil {
 		t.Fatalf("pass = %+v, want rust-analyzer to have run and imported", out)
@@ -515,8 +517,9 @@ func TestRustWorkspaceRunsFromRootAndCoversMembers(t *testing.T) {
 	}
 	onlyPath(t, bins)
 
+	probes := standInRunner{banners: map[string]string{"rust-analyzer": "rust-analyzer 1.80.0", "cargo": "cargo 1.80.0"}}
 	out := RunCompilerIndexers(context.Background(), f.reg, f.runID,
-		CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true})
+		CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true, Runner: probes})
 	if len(out.Steps) != 1 {
 		t.Fatalf("steps = %+v, want one step for the workspace root and none for its members", out.Steps)
 	}

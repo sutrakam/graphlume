@@ -68,7 +68,8 @@ func restoreRepo(t *testing.T) (*harness, CompilerIndexOptions) {
 		t.Fatal(err)
 	}
 	onlyPath(t, bins)
-	opts := CompilerIndexOptions{Root: h.root, Config: allowAll(), AllowRepoBuild: true}
+	probes := standInRunner{banners: map[string]string{"rust-analyzer": "rust-analyzer 1.80.0", "cargo": "cargo 1.80.0"}}
+	opts := CompilerIndexOptions{Root: h.root, Config: allowAll(), AllowRepoBuild: true, Runner: probes}
 	out := RunCompilerIndexers(ctx, h.reg, h.runID, opts)
 	if out.Err != nil || out.Imported() != 1 {
 		t.Fatalf("stand-in pass: imported %d, err %v, steps %+v", out.Imported(), out.Err, out.Steps)
