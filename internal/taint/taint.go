@@ -321,6 +321,16 @@ func Walk(ctx context.Context, g Graph, rules []Rule, opts Options, scope Scope)
 	return rep, nil
 }
 
+// pathStep is one step of a walk, stored once in the walk's arena; parent is
+// the index of the step before it, -1 for the source. A queued definition
+// carries its step's index instead of a copy of its path, so the walk's
+// memory grows with the definitions it reaches, not with their depth, and a
+// path is rebuilt only when a finding needs it.
+type pathStep struct {
+	step   FlowStep
+	parent int32
+}
+
 // walk walks sg from each of its sources, for each rule.
 func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Report) {
 	// Sink definitions and sink call sites, per rule.
@@ -385,9 +395,33 @@ func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Rep
 		return FlowStep{File: d.File, Line: d.Range.Start.Line, Symbol: d.Name, Kind: kind}
 	}
 	type item struct {
-		id   int64
-		path []FlowStep
-		conf model.Confidence
+		id    int64
+		at    int32 // the step that reached id, in steps
+		depth int   // calls from the source
+		conf  model.Confidence
+	}
+	var steps []pathStep
+	// pathTo is the path from the source to the step at, then last when it
+	// is not nil.
+	pathTo := func(at int32, last *FlowStep) []FlowStep {
+		n := 0
+		for i := at; i >= 0; i = steps[i].parent {
+			n++
+		}
+		if last != nil {
+			n++
+		}
+		p := make([]FlowStep, n)
+		k := n - 1
+		if last != nil {
+			p[k] = *last
+			k--
+		}
+		for i := at; i >= 0; i = steps[i].parent {
+			p[k] = steps[i].step
+			k--
+		}
+		return p
 	}
 
 	for _, srcID := range sg.sources {
@@ -418,7 +452,8 @@ func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Rep
 			}
 
 			visited := map[int64]bool{srcID: true}
-			queue := []item{{id: srcID, path: []FlowStep{stepFor(src, "source")}, conf: Ceiling}}
+			steps = append(steps[:0], pathStep{step: stepFor(src, "source"), parent: -1})
+			queue := []item{{id: srcID, at: 0, depth: 0, conf: Ceiling}}
 			states := 0
 			for len(queue) > 0 {
 				if states >= opts.MaxStatesPerSource {
@@ -451,18 +486,17 @@ func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Rep
 					if !ri.sinks[h.sink] {
 						continue
 					}
-					p := append(append([]FlowStep(nil), cur.path...),
-						FlowStep{File: h.site.File, Line: h.site.Line, Symbol: h.sink, Kind: "sink"})
+					last := FlowStep{File: h.site.File, Line: h.site.Line, Symbol: h.sink, Kind: "sink"}
 					// Matched on the call's text, not on a binding.
-					addFinding(p, weaker(cur.conf, model.ConfidenceMedium), h.sink)
+					addFinding(pathTo(cur.at, &last), weaker(cur.conf, model.ConfidenceMedium), h.sink)
 				}
 
-				if len(cur.path)-1 >= opts.MaxCallDepth {
+				if cur.depth >= opts.MaxCallDepth {
 					if len(sg.adj[cur.id]) > 0 {
 						depthHits++
 						if depthHits <= maxListed {
 							rep.Blindspots = append(rep.Blindspots, fmt.Sprintf("%s from %s: depth %d reached at %s; "+
-								"calls beyond are unverified.", ri.rule.ID, src.Name, opts.MaxCallDepth, cur.path[len(cur.path)-1].Symbol))
+								"calls beyond are unverified.", ri.rule.ID, src.Name, opts.MaxCallDepth, steps[cur.at].step.Symbol))
 						}
 					}
 					continue
@@ -478,14 +512,12 @@ func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Rep
 					}
 					conf := weaker(cur.conf, e.Confidence)
 					if sink, ok := ri.sinkSyms[dst.ID]; ok {
-						addFinding(append(append([]FlowStep(nil), cur.path...), stepFor(dst, "sink")), conf, sink)
+						last := stepFor(dst, "sink")
+						addFinding(pathTo(cur.at, &last), conf, sink)
 						continue
 					}
-					queue = append(queue, item{
-						id:   dst.ID,
-						path: append(append([]FlowStep(nil), cur.path...), stepFor(dst, "propagate")),
-						conf: conf,
-					})
+					steps = append(steps, pathStep{step: stepFor(dst, "propagate"), parent: cur.at})
+					queue = append(queue, item{id: dst.ID, at: int32(len(steps) - 1), depth: cur.depth + 1, conf: conf})
 				}
 			}
 		}

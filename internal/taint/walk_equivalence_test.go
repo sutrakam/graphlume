@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -81,5 +82,41 @@ func TestWalkMatchesTheCopyingWalk(t *testing.T) {
 			t.Fatalf("case %d (depth %d, budget %d): reports differ\n got: %+v\nwant: %+v",
 				i, opts.MaxCallDepth, opts.MaxStatesPerSource, got, want)
 		}
+	}
+}
+
+// On a call chain, what the walk allocates per definition it visits must not
+// grow with the chain's length: copying each path made it grow linearly, so
+// the walk's total memory grew with the square of its depth.
+func TestWalkMemoryDoesNotGrowWithPathLength(t *testing.T) {
+	chain := func(n int) subgraph {
+		sg := subgraph{syms: map[int64]Definition{}, adj: map[int64][]model.Edge{}, byFile: map[string][]model.Symbol{}}
+		for i := 1; i <= n; i++ {
+			s := model.Symbol{ID: int64(i), Kind: model.KindFunction, Name: fmt.Sprintf("f%d", i), FQN: fmt.Sprintf("a/a.go:f%d", i),
+				Range: model.Range{Start: model.Position{Line: i * 10}, End: model.Position{Line: i*10 + 5}}}
+			sg.syms[s.ID] = Definition{Symbol: s, File: "a/a.go"}
+			if i < n {
+				sg.adj[int64(i)] = []model.Edge{{SrcID: int64(i), DstID: int64(i + 1), Kind: model.EdgeCalls, Confidence: model.ConfidenceHigh}}
+			}
+		}
+		sg.sources = []int64{1}
+		return sg
+	}
+	perVisit := func(n int) float64 {
+		sg := chain(n)
+		opts := Options{MaxCallDepth: n + 1, MaxStatesPerSource: n + 1, MaxSources: 1}
+		rules := []Rule{{ID: "cmd", Severity: "critical", Sinks: []string{"os.Exec"}}}
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		var rep Report
+		walk(context.Background(), sg, rules, opts, &rep)
+		runtime.ReadMemStats(&after)
+		return float64(after.TotalAlloc-before.TotalAlloc) / float64(rep.VisitedStates)
+	}
+	short, long := perVisit(500), perVisit(4000)
+	// Linear growth would make long/short about 8; a flat cost keeps it near 1.
+	if long > 2*short {
+		t.Fatalf("bytes per visited definition grew with the chain: %.0f at 500, %.0f at 4000", short, long)
 	}
 }
