@@ -65,6 +65,13 @@ func maxOutDegree(g *depGraph, r policy.MaxOutDegree) ([]Violation, error) {
 			Message: fmt.Sprintf("%s has %d outgoing dependencies (limit %d)", g.srcNameOf(s), distinct, r.Limit),
 		})
 	}
+	sortOutDegree(vs)
+	return vs, nil
+}
+
+// sortOutDegree orders max_out_degree violations by where they are, then by
+// message, whichever read produced them.
+func sortOutDegree(vs []Violation) {
 	sort.Slice(vs, func(i, j int) bool {
 		if vs[i].Path != vs[j].Path {
 			return vs[i].Path < vs[j].Path
@@ -74,5 +81,4 @@ func maxOutDegree(g *depGraph, r policy.MaxOutDegree) ([]Violation, error) {
 		}
 		return vs[i].Message < vs[j].Message
 	})
-	return vs, nil
 }

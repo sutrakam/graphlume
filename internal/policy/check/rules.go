@@ -283,8 +283,17 @@ func loadDepGraphJoined(ctx context.Context, reg Registry, ds dependencyEdgeSour
 	if err != nil {
 		return nil, fmt.Errorf("read file paths: %w", err)
 	}
-	g := &depGraph{edges: make([]depEdge, 0, len(refs))}
-	g.lookup = func(ids []int64) (map[int64]string, error) { return ds.SymbolNames(ctx, ids) }
+	return buildDepGraph(refs, paths, func(ids []int64) (map[int64]string, error) { return ds.SymbolNames(ctx, ids) }), nil
+}
+
+// buildDepGraph is the dependency graph of the given edges, with their files'
+// paths from paths: an edge with an end in a file paths does not hold, or
+// holds as "", is left out. lookup reads names for the edges a rule reports
+// (nil: the edges are never named). The whole graph (loadDepGraphJoined) and
+// the parts the summaries read on demand (graphSource) are both built here,
+// so an edge is placed, and where it is written chosen, the same way in both.
+func buildDepGraph(refs []registry.DependencyEdgeRef, paths map[int64]string, lookup func([]int64) (map[int64]string, error)) *depGraph {
+	g := &depGraph{edges: make([]depEdge, 0, len(refs)), lookup: lookup}
 	fileIdx := map[int64]int{}
 	dirIdx := map[string]int{}
 	var fileDir []int
@@ -329,7 +338,7 @@ func loadDepGraphJoined(ctx context.Context, reg Registry, ds dependencyEdgeSour
 		}
 		g.edges = append(g.edges, d)
 	}
-	return g, nil
+	return g
 }
 
 func floorOf(c string, def model.Confidence) model.Confidence {
@@ -348,51 +357,68 @@ const maxForbidViolations = 200
 // forbidEdges implements forbid_edge: one violation per forbidden dependency,
 // at the file and line that write it, in the order they are written.
 func forbidEdges(g *depGraph, rules []policy.ForbidEdge) ([]Violation, []string, error) {
-	id := policy.RuleID(policy.RuleForbidEdge)
 	var out []Violation
 	var notes []string
 	for i, r := range rules {
-		floor := floorRank(r.MinConfidence, model.ConfidenceMedium)
-		kinds := map[model.EdgeKind]bool{}
-		for _, k := range r.Kinds {
-			kinds[model.EdgeKind(k)] = true
+		vs, note, err := forbidEdge(g, i, r)
+		if err != nil {
+			return nil, nil, err
 		}
-		label := r.Name
-		if label == "" {
-			label = fmt.Sprintf("#%d (%s -> %s)", i+1, r.From, r.To)
-		}
-		// A glob is matched once per distinct file, not once per edge.
-		from := newMemo(g.files, func(p string) bool { return arch.MatchPath(r.From, p) })
-		to := newMemo(g.files, func(p string) bool { return arch.MatchPath(r.To, p) })
-		var hits []*depEdge
-		for k := range g.edges {
-			e := &g.edges[k]
-			if (len(kinds) > 0 && !kinds[e.Kind]) || !e.atLeast(floor) ||
-				e.srcFile == e.dstFile || !from.get(e.srcFile) || !to.get(e.dstFile) {
-				continue
-			}
-			hits = append(hits, e)
-		}
-		sort.Slice(hits, func(a, b int) bool { return edgeBefore(hits[a], hits[b]) })
-		n := len(hits)
-		if err := g.needNames(hits[:min(n, maxForbidViolations)]); err != nil {
-			return nil, nil, fmt.Errorf("read names: %w", err)
-		}
-		for _, e := range hits[:min(n, maxForbidViolations)] {
-			p, line := e.where()
-			out = append(out, Violation{
-				Rule: policy.RuleForbidEdge, RuleID: id, Severity: r.Severity.Or(),
-				Message: fmt.Sprintf("forbid_edge %s: %s (%s) %s %s (%s)",
-					label, g.srcNameOf(e), g.files[e.srcFile], e.Kind, g.dstNameOf(e), g.files[e.dstFile]),
-				Path: p, Line: line, Confidence: string(e.Confidence),
-				Evidence: []Evidence{{Path: p, Line: line, Detail: fmt.Sprintf("%s edge, %s", e.Kind, e.Confidence)}},
-			})
-		}
-		if n > maxForbidViolations {
-			notes = append(notes, fmt.Sprintf("forbid_edge %s: %d violations, the first %d listed", label, n, maxForbidViolations))
+		out = append(out, vs...)
+		if note != "" {
+			notes = append(notes, note)
 		}
 	}
 	return out, notes, nil
+}
+
+// forbidEdge is the policy's i-th forbid_edge entry over g (i labels an entry
+// with no name): at most maxForbidViolations violations, and a note when
+// there were more.
+func forbidEdge(g *depGraph, i int, r policy.ForbidEdge) ([]Violation, string, error) {
+	id := policy.RuleID(policy.RuleForbidEdge)
+	floor := floorRank(r.MinConfidence, model.ConfidenceMedium)
+	kinds := map[model.EdgeKind]bool{}
+	for _, k := range r.Kinds {
+		kinds[model.EdgeKind(k)] = true
+	}
+	label := r.Name
+	if label == "" {
+		label = fmt.Sprintf("#%d (%s -> %s)", i+1, r.From, r.To)
+	}
+	// A glob is matched once per distinct file, not once per edge.
+	from := newMemo(g.files, func(p string) bool { return arch.MatchPath(r.From, p) })
+	to := newMemo(g.files, func(p string) bool { return arch.MatchPath(r.To, p) })
+	var hits []*depEdge
+	for k := range g.edges {
+		e := &g.edges[k]
+		if (len(kinds) > 0 && !kinds[e.Kind]) || !e.atLeast(floor) ||
+			e.srcFile == e.dstFile || !from.get(e.srcFile) || !to.get(e.dstFile) {
+			continue
+		}
+		hits = append(hits, e)
+	}
+	sort.Slice(hits, func(a, b int) bool { return edgeBefore(hits[a], hits[b]) })
+	n := len(hits)
+	if err := g.needNames(hits[:min(n, maxForbidViolations)]); err != nil {
+		return nil, "", fmt.Errorf("read names: %w", err)
+	}
+	var out []Violation
+	for _, e := range hits[:min(n, maxForbidViolations)] {
+		p, line := e.where()
+		out = append(out, Violation{
+			Rule: policy.RuleForbidEdge, RuleID: id, Severity: r.Severity.Or(),
+			Message: fmt.Sprintf("forbid_edge %s: %s (%s) %s %s (%s)",
+				label, g.srcNameOf(e), g.files[e.srcFile], e.Kind, g.dstNameOf(e), g.files[e.dstFile]),
+			Path: p, Line: line, Confidence: string(e.Confidence),
+			Evidence: []Evidence{{Path: p, Line: line, Detail: fmt.Sprintf("%s edge, %s", e.Kind, e.Confidence)}},
+		})
+	}
+	note := ""
+	if n > maxForbidViolations {
+		note = fmt.Sprintf("forbid_edge %s: %d violations, the first %d listed", label, n, maxForbidViolations)
+	}
+	return out, note, nil
 }
 
 // maxPackageCycles bounds the cycles acyclic_packages reports.
@@ -413,6 +439,19 @@ type pkgHop struct {
 // Everything is sorted, so the same index always yields the same cycles in
 // the same order with the same paths.
 func acyclicPackages(ctx context.Context, g *depGraph, r policy.AcyclicPackages) ([]Violation, []string, error) {
+	hops := packagePairs(g, r)
+	pairs := make([]pair, 0, len(hops))
+	for p := range hops {
+		pairs = append(pairs, p)
+	}
+	return packageCycles(ctx, pairs, func([]pair) (map[pair]pkgHop, error) { return hops, nil }, r)
+}
+
+// packagePairs is g's package graph as acyclic_packages reads it: a pair for
+// two packages (directories), both in scope, with a dependency between them
+// at or above the floor that is not written in a Go test file, and for each
+// the evidence chosen (see pkgHop).
+func packagePairs(g *depGraph, r policy.AcyclicPackages) map[pair]pkgHop {
 	floor := floorRank(r.MinConfidence, model.ConfidenceMedium)
 	type dirPair struct{ from, to int }
 	best := map[dirPair]pkgHop{}
@@ -428,30 +467,37 @@ func acyclicPackages(ctx context.Context, g *depGraph, r policy.AcyclicPackages)
 			continue
 		}
 		h := pkgHop{e.path, e.line, e.Confidence, e.rank}
-		k := dirPair{e.srcDir, e.dstDir}
+		key := dirPair{e.srcDir, e.dstDir}
 		// The strongest edge, then the first written: chosen by value, so
 		// the order the index returned the edges in does not matter.
-		if cur, seen := best[k]; !seen || h.rank > cur.rank ||
+		if cur, seen := best[key]; !seen || h.rank > cur.rank ||
 			(h.rank == cur.rank && (h.path < cur.path || (h.path == cur.path && h.line < cur.line))) {
-			best[k] = h
+			best[key] = h
 		}
 	}
 	hops := make(map[pair]pkgHop, len(best))
-	nodeSet := map[string]bool{}
 	for k, h := range best {
-		from, to := g.dirs[k.from], g.dirs[k.to]
-		hops[pair{from, to}] = h
-		nodeSet[from], nodeSet[to] = true, true
+		hops[pair{g.dirs[k.from], g.dirs[k.to]}] = h
+	}
+	return hops
+}
+
+// packageCycles is acyclic_packages over a package graph given as its pairs.
+// hopsOf returns the evidence of the pairs it is given, which are the hops
+// of the cycles reported: the whole graph has it for every pair already, the
+// summaries read it for those pairs only.
+func packageCycles(ctx context.Context, pairs []pair, hopsOf func([]pair) (map[pair]pkgHop, error), r policy.AcyclicPackages) ([]Violation, []string, error) {
+	nodeSet := map[string]bool{}
+	adj := map[string][]string{}
+	for _, p := range pairs {
+		nodeSet[p.from], nodeSet[p.to] = true, true
+		adj[p.from] = append(adj[p.from], p.to)
 	}
 	nodes := make([]string, 0, len(nodeSet))
 	for n := range nodeSet {
 		nodes = append(nodes, n)
 	}
 	sort.Strings(nodes)
-	adj := map[string][]string{}
-	for k := range hops {
-		adj[k.from] = append(adj[k.from], k.to)
-	}
 	for _, v := range adj {
 		sort.Strings(v)
 	}
@@ -467,19 +513,39 @@ func acyclicPackages(ctx context.Context, g *depGraph, r policy.AcyclicPackages)
 		}
 	}
 
-	id := policy.RuleID(policy.RuleAcyclic)
-	var out []Violation
+	type cycle struct {
+		loop []string
+		size int
+	}
+	var found []cycle
 	total := 0
 	for _, c := range comps {
 		if len(c) < 2 {
 			continue
 		}
 		total++
-		if len(out) >= maxPackageCycles {
+		if len(found) >= maxPackageCycles {
 			continue
 		}
-		loop := shortestCycle(adj, compOf, c[0])
-		out = append(out, packageCycleViolation(r.Severity.Or(), id, loop, len(c), hops))
+		found = append(found, cycle{shortestCycle(adj, compOf, c[0]), len(c)})
+	}
+
+	var out []Violation
+	if len(found) > 0 {
+		var need []pair
+		for _, c := range found {
+			for i := range c.loop {
+				need = append(need, pair{c.loop[i], c.loop[(i+1)%len(c.loop)]})
+			}
+		}
+		hops, err := hopsOf(need)
+		if err != nil {
+			return nil, nil, err
+		}
+		id := policy.RuleID(policy.RuleAcyclic)
+		for _, c := range found {
+			out = append(out, packageCycleViolation(r.Severity.Or(), id, c.loop, c.size, hops))
+		}
 	}
 	var notes []string
 	if total > len(out) {
