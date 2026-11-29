@@ -52,6 +52,12 @@ const (
 	// it recorded — it is trust-on-first-use against the registry itself. So
 	// this channel additionally packs the tarball first and compares its SHA256
 	// against a digest pinned in this file before anything is installed.
+	//
+	// Only the package's own tarball and its pinned peers' tarballs are
+	// checked that way. Their dependencies are not: npm resolves each one
+	// from the registry by the semver range in package.json at install time,
+	// with no lockfile and no digest of ours. --ignore-scripts stops npm's
+	// install-time lifecycle scripts and nothing else.
 	ChannelNPM Channel = "npm"
 
 	// ChannelDocker pulls an image BY DIGEST. Pulling by digest is the
@@ -116,19 +122,22 @@ type Pin struct {
 
 	// TarballSHA256 is the hex SHA256 of the published npm tarball for exactly
 	// this version. Empty means "not recorded", and provisioning REFUSES rather
-	// than installing something unverified. See ErrNoRecordedDigest.
+	// than installing a package whose own tarball is unverified. See
+	// ErrNoRecordedDigest. It covers that tarball only: the package's
+	// dependencies are fetched by semver range and are not digest-checked
+	// (see ChannelNPM).
 	TarballSHA256 string
 
 	// Peers are npm peer dependencies installed with the package from their
 	// own verified tarballs (npm is told not to fetch peers itself), for a
 	// package whose output depends on its peers' versions.
-	Peers []NPMPeer
+	Peers []NPMPeer `json:",omitempty"`
 
 	// Library marks an npm package that is a library, not a command: it
 	// installs no executable, so it is found by its package directory under
 	// GraphLume's npm prefix (NPMModuleDir) and its version is read from that
 	// directory's package.json. Binary and VersionArgs are empty.
-	Library bool
+	Library bool `json:",omitempty"`
 
 	// Image and ImageDigest identify a container image. ImageDigest is the
 	// "sha256:..." manifest digest and, as with TarballSHA256, an empty value
@@ -457,12 +466,22 @@ func PinFor(l Language) (Pin, bool) {
 }
 
 // Ref renders the pinned artifact reference for humans and for the prompt.
+// An npm pin with peers names them too, since one yes installs all of them.
+// It is display text, never an install argument or a file name.
 func (p Pin) Ref() string {
 	switch p.Channel {
 	case ChannelGoInstall:
 		return p.Module + "@" + p.Version
 	case ChannelNPM:
-		return p.NPMPackage + "@" + p.Version
+		ref := p.NPMPackage + "@" + p.Version
+		if len(p.Peers) > 0 {
+			peers := make([]string, len(p.Peers))
+			for i, peer := range p.Peers {
+				peers[i] = peer.Package + "@" + peer.Version
+			}
+			ref += " (with " + strings.Join(peers, ", ") + ")"
+		}
+		return ref
 	case ChannelDocker:
 		if p.ImageDigest != "" {
 			return p.Image + "@" + p.ImageDigest
@@ -1043,7 +1062,7 @@ func (p *Provisioner) locateInstalled(pin Pin) (Installed, error) {
 		inst, ok := libraryAvailable(pin)
 		if !ok {
 			return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
-				fmt.Errorf("installed %s but %s holds no package.json of that version", pin.Ref(), NPMModuleDir(pin.NPMPackage)))
+				fmt.Errorf("installed %s but %s does not hold every package of it at its pinned version", pin.Ref(), NPMPrefixDir()))
 		}
 		inst.Preexisting = false
 		return inst, nil
@@ -1101,30 +1120,46 @@ func NPMModuleDir(pkg string) string {
 }
 
 // libraryAvailable finds a Library pin installed under GraphLume's npm
-// prefix at exactly the pinned version. Another version is not the one
-// pinned, and a copy anywhere else is not one GraphLume verified.
+// prefix at exactly the pinned version, with every peer it pins at exactly
+// its pinned version beside it. Another version is not the one pinned, and a
+// copy anywhere else is not one GraphLume verified. A missing or stale peer
+// makes the pin not ready, so a re-pinned peer reaches an existing install.
 func libraryAvailable(pin Pin) (Installed, bool) {
-	dir := NPMModuleDir(pin.NPMPackage)
-	if dir == "" {
+	if v, ok := installedVersion(pin.NPMPackage); !ok || v != pin.Version {
 		return Installed{}, false
+	}
+	for _, peer := range pin.Peers {
+		if v, ok := installedVersion(peer.Package); !ok || v != peer.Version {
+			return Installed{}, false
+		}
+	}
+	return Installed{Indexer: pin.Indexer, Version: pin.Version, Path: NPMModuleDir(pin.NPMPackage), Preexisting: true}, true
+}
+
+// installedVersion reads the version of npm package pkg installed under
+// GraphLume's npm prefix from its package.json, which must name pkg.
+func installedVersion(pkg string) (string, bool) {
+	dir := NPMModuleDir(pkg)
+	if dir == "" {
+		return "", false
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return Installed{}, false
+		return "", false
 	}
 	defer func() { _ = root.Close() }()
 	raw, err := root.ReadFile("package.json")
 	if err != nil {
-		return Installed{}, false
+		return "", false
 	}
-	var pkg struct {
+	var meta struct {
 		Name    string `json:"name"`
 		Version string `json:"version"`
 	}
-	if json.Unmarshal(raw, &pkg) != nil || pkg.Name != pin.NPMPackage || pkg.Version != pin.Version {
-		return Installed{}, false
+	if json.Unmarshal(raw, &meta) != nil || meta.Name != pkg || meta.Version == "" {
+		return "", false
 	}
-	return Installed{Indexer: pin.Indexer, Version: pkg.Version, Path: dir, Preexisting: true}, true
+	return meta.Version, true
 }
 
 // Svelte2TSXPin is the pin of the Svelte component converter.
@@ -1139,6 +1174,12 @@ func Svelte2TSXPin() Pin {
 
 // npmBinDir is where npm puts executables for a prefix: <prefix>/bin on Unix,
 // the prefix itself on Windows.
+//
+// It holds the commands of every package installed into the prefix, peers
+// included: typescript's tsc and tsserver sit beside the indexers. So it is
+// never put on PATH and never searched before PATH (ExecRunner.LookPath looks
+// there only after PATH has no answer), or a user's own tsc would be
+// shadowed by one GraphLume installed for svelte2tsx.
 func npmBinDir() string {
 	prefix := NPMPrefixDir()
 	if prefix == "" {

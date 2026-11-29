@@ -274,7 +274,8 @@ func newIndexersPinsCmd(g *Global) *cobra.Command {
 		Long: `Prints one line per compiler-backed indexer this build of GraphLume may
 install: name, version, channel, the reference it installs, and the digest it
 verifies (or "-" where the channel verifies itself, as go install does against
-the checksum database).
+the checksum database). A pin installed with pinned peer packages lists their
+digests after its own, comma-separated as package@version=sha256.
 
 The output depends on nothing but the binary — no repository, config or
 network is read — which makes it a sound CI cache key: when a pin changes, the
@@ -313,6 +314,11 @@ func writePins(w io.Writer, pins []indexer.Pin) error {
 			digest = "sha256:" + p.ReleaseSHA256
 		case p.Channel == indexer.ChannelDocker && p.ImageDigest != "":
 			digest = p.ImageDigest
+		}
+		// Peers are installed with the pin, so their digests are part of
+		// the key: a re-pinned peer changes the line.
+		for _, peer := range p.Peers {
+			digest += "," + peer.Package + "@" + peer.Version + "=" + peer.TarballSHA256
 		}
 		// One line per pin: callers key caches on it. A pin's container image
 		// shares its version, and --json lists the image digest too.

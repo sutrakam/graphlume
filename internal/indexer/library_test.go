@@ -47,9 +47,45 @@ func TestLibraryPinIsFoundByItsPackageDirectory(t *testing.T) {
 		t.Fatalf("another version was taken for the pinned one: %+v", inst)
 	}
 	dir := writeLibrary(t, home, "svelte2tsx", pin.Version)
+	if len(pin.Peers) == 0 {
+		t.Fatal("svelte2tsx pins no peers")
+	}
+	// A peer missing: svelte2tsx alone is not ready.
+	if inst, ok := p.Available(ctx, pin); ok {
+		t.Fatalf("found %+v with its peers missing", inst)
+	}
+	// A peer at another version (an install from before a re-pin) is not
+	// the pinned one either, so the re-pinned peer gets installed.
+	for _, peer := range pin.Peers {
+		writeLibrary(t, home, peer.Package, peer.Version)
+	}
+	writeLibrary(t, home, pin.Peers[0].Package, "0.0.1")
+	if inst, ok := p.Available(ctx, pin); ok {
+		t.Fatalf("found %+v with %s at another version", inst, pin.Peers[0].Package)
+	}
+	writeLibrary(t, home, pin.Peers[0].Package, pin.Peers[0].Version)
 	inst, ok := p.Available(ctx, pin)
 	if !ok || inst.Path != dir || inst.Version != pin.Version || !inst.Preexisting {
 		t.Fatalf("Available = %+v, %v; want the package directory %s at %s", inst, ok, dir, pin.Version)
+	}
+}
+
+// Ref is what the consent prompt and the setup offer show: a pin with peers
+// names every package it installs.
+func TestRefNamesThePeers(t *testing.T) {
+	pin := Svelte2TSXPin()
+	want := "svelte2tsx@" + pin.Version + " (with " +
+		pin.Peers[0].Package + "@" + pin.Peers[0].Version + ", " +
+		pin.Peers[1].Package + "@" + pin.Peers[1].Version + ")"
+	if got := pin.Ref(); got != want {
+		t.Errorf("Ref() = %q, want %q", got, want)
+	}
+	pin.Peers = nil
+	if got := pin.Ref(); got != "svelte2tsx@"+pin.Version {
+		t.Errorf("Ref() without peers = %q", got)
+	}
+	if indexerSize[Svelte2TSX] == "" {
+		t.Error("no installed size recorded for svelte2tsx")
 	}
 }
 
@@ -117,6 +153,9 @@ func TestNPMInstallVerifiesAndInstallsPeers(t *testing.T) {
 		case contains(c.Args, "install"):
 			installArgs = c.Args
 			writeLibrary(t, home, "svelte2tsx", pin.Version)
+			for _, peer := range pin.Peers {
+				writeLibrary(t, home, peer.Package, peer.Version)
+			}
 		}
 		return Result{}, nil
 	})
@@ -139,7 +178,11 @@ func TestNPMInstallVerifiesAndInstallsPeers(t *testing.T) {
 
 	// A peer whose bytes differ from its digest stops the install.
 	pin.Peers[1].TarballSHA256 = sha256Of("something else")
+	installArgs = nil
 	if _, err := p.npmInstall(context.Background(), pin); !errors.Is(err, ErrChecksumMismatch) {
 		t.Fatalf("a tampered peer was installed: %v", err)
+	}
+	if installArgs != nil {
+		t.Fatalf("npm install ran after a peer failed its digest: %v", installArgs)
 	}
 }

@@ -289,10 +289,13 @@ func javaContainerItem(plan Plan, env SetupEnv, missing []Tool) SetupItem {
 var indexerSize = map[Indexer]string{
 	SCIPPython:     "about 20 MB installed",
 	SCIPTypeScript: "about 25 MB installed, with the TypeScript compiler it uses",
-	SCIPGo:         "about 15 MB installed",
-	SCIPDotnet:     "about 160 MB installed (a 57 MB download)",
-	SCIPRuby:       "about 20 MB installed",
-	SCIPJava:       "about 85 MB, once",
+	// The sum of the registry's unpacked sizes of svelte2tsx, svelte and
+	// typescript at their pins and of their dependencies (23 packages).
+	Svelte2TSX: "about 30 MB installed, with the svelte compiler and TypeScript it uses",
+	SCIPGo:     "about 15 MB installed",
+	SCIPDotnet: "about 160 MB installed (a 57 MB download)",
+	SCIPRuby:   "about 20 MB installed",
+	SCIPJava:   "about 85 MB, once",
 }
 
 // LooseLanguage is a language with source files and no project to index them
@@ -616,13 +619,17 @@ func pinnedIndexerItem(pin Pin, lang Language, after string) SetupItem {
 	// No guess when the size is not recorded: "small" was printed for the
 	// 85 MB scip-java release. An empty size leaves the row out.
 	size := indexerSize[pin.Indexer]
+	pinned := " (pinned version)"
+	if len(pin.Peers) > 0 {
+		pinned = " (pinned versions)"
+	}
 	return SetupItem{
 		Key:        "indexer:" + string(pin.Indexer),
 		Kind:       SetupIndexer,
 		Language:   LanguageLabel(lang),
 		Question:   "Install " + string(pin.Indexer) + " " + pin.Version + "?",
 		Missing:    string(pin.Indexer) + ", the " + LanguageLabel(lang) + " compiler indexer",
-		Download:   pin.Ref() + " (pinned version)",
+		Download:   pin.Ref() + pinned,
 		Source:     pin.Source(),
 		Size:       size,
 		Manual:     "graphlume indexers install",

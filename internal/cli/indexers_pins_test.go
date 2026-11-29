@@ -39,6 +39,15 @@ func TestIndexersPinsIsAStableCacheKey(t *testing.T) {
 			t.Errorf("line has %d fields, want 5: %q", n, l)
 		}
 	}
+	// A peer is part of what a pin installs, so the line changes with it.
+	for _, p := range indexer.Pins() {
+		for _, peer := range p.Peers {
+			want := peer.Package + "@" + peer.Version + "=" + peer.TarballSHA256
+			if !strings.Contains(first, want) {
+				t.Errorf("pin %s: peer %s missing from:\n%s", p.Indexer, want, first)
+			}
+		}
+	}
 }
 
 func TestPrepareIndexerOutDir(t *testing.T) {

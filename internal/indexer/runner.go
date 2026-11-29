@@ -275,6 +275,8 @@ func (r ExecRunner) LookPath(file string) (string, error) {
 		}
 		return p, nil
 	}
+	// Only after PATH: npmBinDir also holds peer commands (tsc, tsserver)
+	// that must not shadow the user's own. See npmBinDir.
 	for _, binDir := range []string{GraphlumeBinDir(), npmBinDir(), DotnetToolDir()} {
 		if binDir == "" {
 			continue

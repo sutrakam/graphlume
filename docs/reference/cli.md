@@ -1171,7 +1171,10 @@ installing, and an indexer with no recorded digest is never fetched at all.
 `indexers pins` prints one tab-separated line per indexer this build may
 install, with five fields: name, version, channel, the reference it installs,
 and the digest it verifies (`-` where the channel verifies itself, as
-`go install` does against the checksum database).
+`go install` does against the checksum database). A pin installed together with
+pinned peer packages (svelte2tsx, with the svelte compiler and TypeScript) names
+them in its reference and lists their digests after its own in the digest field,
+comma-separated as `package@version=sha256`, so the line changes when a peer does.
 
 ```
 $ graphlume indexers pins
@@ -1179,6 +1182,7 @@ scip-go	v0.2.10	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.10	-
 scip-java	0.14.1	standalone-release	scip-java@0.14.1 (standalone release)	sha256:06be799e...
 scip-python	0.6.8	npm	@sourcegraph/scip-python@0.6.8	2fbf424f...
 scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14	92a88678...
+svelte2tsx	0.7.63	npm	svelte2tsx@0.7.63 (with svelte@5.57.3, typescript@5.9.3)	f7232c6b...,svelte@5.57.3=afda7767...,typescript@5.9.3=10e108c9...
 ```
 
 `scip-clang` and `rust-analyzer` are not in this table: they are installed by you,
