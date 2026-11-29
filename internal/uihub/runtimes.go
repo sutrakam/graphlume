@@ -1,0 +1,296 @@
+package uihub
+
+import (
+	"container/list"
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+)
+
+// Builder makes one project's API handler and the function that frees it. It
+// is given the hub's context, not a request's: a runtime outlives the request
+// that built it.
+type Builder func(ctx context.Context, p Project) (http.Handler, func(), error)
+
+// Config bounds the runtimes kept open.
+type Config struct {
+	// Max is how many runtimes stay open. It is a soft cap: a runtime serving
+	// a request is never closed, so a burst can exceed it until requests end.
+	Max int
+	// Idle is how long a released runtime may go unused before it is closed.
+	Idle time.Duration
+	// Now is the clock; nil is time.Now.
+	Now func() time.Time
+}
+
+// DefaultConfig uses the numbers the multi-repository store pool uses, so the
+// two bound open indexes the same way.
+func DefaultConfig() Config {
+	d := multirepo.DefaultPoolConfig()
+	return Config{Max: d.MaxOpenStores, Idle: d.IdleEvictAfter}
+}
+
+// ErrClosed is returned once the hub is shutting down.
+var ErrClosed = errors.New("the hub is shutting down")
+
+type projectRuntime struct {
+	id       string
+	h        http.Handler
+	close    func()
+	refs     int
+	lastUsed time.Time
+	retired  bool
+	elem     *list.Element
+	dbPath   string
+	file     os.FileInfo
+}
+
+type flight struct {
+	done chan struct{}
+	err  error
+}
+
+// Runtimes is the hub's cache of per-project APIs: built on first use,
+// shared by concurrent first requests, reference counted while serving,
+// closed least-recently-used first beyond Max, after Idle, on Retire, and
+// rebuilt when the index file is replaced on disk.
+type Runtimes struct {
+	base  context.Context
+	build Builder
+	cfg   Config
+
+	mu      sync.Mutex
+	entries map[string]*projectRuntime
+	lru     *list.List // front: most recently used
+	flights map[string]*flight
+	closed  bool
+}
+
+// NewRuntimes returns an empty cache whose builds run under base.
+func NewRuntimes(base context.Context, b Builder, cfg Config) *Runtimes {
+	def := DefaultConfig()
+	if cfg.Max <= 0 {
+		cfg.Max = def.Max
+	}
+	if cfg.Idle <= 0 {
+		cfg.Idle = def.Idle
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	return &Runtimes{
+		base: base, build: b, cfg: cfg,
+		entries: map[string]*projectRuntime{}, lru: list.New(), flights: map[string]*flight{},
+	}
+}
+
+// Acquire returns p's handler, building it on first use, and the release the
+// caller must call when its request ends. dbPath is p's index file, watched
+// for replacement.
+func (r *Runtimes) Acquire(ctx context.Context, p Project, dbPath string) (http.Handler, func(), error) {
+	for {
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			return nil, nil, ErrClosed
+		}
+		var stale []*projectRuntime
+		if e, ok := r.entries[p.ID]; ok {
+			if !replacedOnDisk(e) {
+				e.refs++
+				e.lastUsed = r.cfg.Now()
+				r.lru.MoveToFront(e.elem)
+				r.mu.Unlock()
+				return e.h, r.releaser(e), nil
+			}
+			stale = r.retireLocked(e)
+		}
+		if f, ok := r.flights[p.ID]; ok {
+			r.mu.Unlock()
+			closeAll(stale)
+			select {
+			case <-f.done:
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			}
+			if f.err != nil {
+				return nil, nil, f.err
+			}
+			continue
+		}
+		f := &flight{done: make(chan struct{})}
+		r.flights[p.ID] = f
+		r.mu.Unlock()
+		closeAll(stale)
+
+		// Stat before building: if the file is replaced while the build reads
+		// it, the next request sees a different file and rebuilds, instead of
+		// this runtime being trusted for a file it may not have read.
+		fi, _ := os.Stat(dbPath)
+		h, closeFn, err := r.build(r.base, p)
+
+		r.mu.Lock()
+		delete(r.flights, p.ID)
+		if err != nil {
+			// Not cached: a re-index or a fix is picked up by the next request.
+			f.err = err
+			close(f.done)
+			r.mu.Unlock()
+			return nil, nil, err
+		}
+		if r.closed {
+			close(f.done)
+			r.mu.Unlock()
+			if closeFn != nil {
+				closeFn()
+			}
+			return nil, nil, ErrClosed
+		}
+		e := &projectRuntime{id: p.ID, h: h, close: closeFn, refs: 1, lastUsed: r.cfg.Now(), dbPath: dbPath, file: fi}
+		e.elem = r.lru.PushFront(e)
+		r.entries[p.ID] = e
+		victims := r.trimLocked()
+		close(f.done)
+		r.mu.Unlock()
+		closeAll(victims)
+		return e.h, r.releaser(e), nil
+	}
+}
+
+func (r *Runtimes) releaser(e *projectRuntime) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.mu.Lock()
+			e.refs--
+			e.lastUsed = r.cfg.Now()
+			var victims []*projectRuntime
+			if e.retired {
+				if e.refs == 0 {
+					victims = []*projectRuntime{e}
+				}
+			} else {
+				victims = r.trimLocked()
+			}
+			r.mu.Unlock()
+			closeAll(victims)
+		})
+	}
+}
+
+// retireLocked removes e from the cache. It is returned for closing when no
+// request holds it; otherwise its last release closes it.
+func (r *Runtimes) retireLocked(e *projectRuntime) []*projectRuntime {
+	if e.retired {
+		return nil
+	}
+	e.retired = true
+	delete(r.entries, e.id)
+	r.lru.Remove(e.elem)
+	if e.refs == 0 {
+		return []*projectRuntime{e}
+	}
+	return nil
+}
+
+// trimLocked retires released runtimes from the least recently used end while
+// more than Max are open.
+func (r *Runtimes) trimLocked() []*projectRuntime {
+	var out []*projectRuntime
+	for el := r.lru.Back(); el != nil && r.lru.Len() > r.cfg.Max; {
+		prev := el.Prev()
+		if e := el.Value.(*projectRuntime); e.refs == 0 {
+			out = append(out, r.retireLocked(e)...)
+		}
+		el = prev
+	}
+	return out
+}
+
+// Retire closes id's runtime now, or at its last release if it is serving.
+func (r *Runtimes) Retire(id string) {
+	r.mu.Lock()
+	var victims []*projectRuntime
+	if e, ok := r.entries[id]; ok {
+		victims = r.retireLocked(e)
+	}
+	r.mu.Unlock()
+	closeAll(victims)
+}
+
+// EvictIdle closes released runtimes unused for Idle and returns how many.
+func (r *Runtimes) EvictIdle() int {
+	now := r.cfg.Now()
+	r.mu.Lock()
+	var victims []*projectRuntime
+	for _, e := range r.entries {
+		if e.refs == 0 && now.Sub(e.lastUsed) >= r.cfg.Idle {
+			victims = append(victims, r.retireLocked(e)...)
+		}
+	}
+	r.mu.Unlock()
+	closeAll(victims)
+	return len(victims)
+}
+
+// Run evicts idle runtimes until ctx is done.
+func (r *Runtimes) Run(ctx context.Context) {
+	t := time.NewTicker(max(r.cfg.Idle/4, time.Second))
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			r.EvictIdle()
+		}
+	}
+}
+
+// Len is how many runtimes are open.
+func (r *Runtimes) Len() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.entries)
+}
+
+// Open reports whether id has an open runtime.
+func (r *Runtimes) Open(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.entries[id]
+	return ok
+}
+
+// Close retires every runtime; ones still serving close at their last release.
+func (r *Runtimes) Close() {
+	r.mu.Lock()
+	r.closed = true
+	var victims []*projectRuntime
+	for _, e := range r.entries {
+		victims = append(victims, r.retireLocked(e)...)
+	}
+	r.mu.Unlock()
+	closeAll(victims)
+}
+
+func replacedOnDisk(e *projectRuntime) bool {
+	if e.file == nil {
+		return false
+	}
+	now, err := os.Stat(e.dbPath)
+	return err != nil || !os.SameFile(e.file, now)
+}
+
+func closeAll(rs []*projectRuntime) {
+	for _, e := range rs {
+		if e.close != nil {
+			e.close()
+		}
+	}
+}
