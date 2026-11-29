@@ -210,6 +210,56 @@ var equivalenceCases = []struct {
 			writeOp("f9.py", "def ambig_func(): pass\n"),
 		},
 	},
+	{
+		// Re-indexing ReadA.scala numbers its definitions after ReadB's; the
+		// object a qualified call binds into is still the first by path.
+		name: "edit the first of two files declaring one Scala object",
+		tree: scalaObjectsTree,
+		ops: []equivOp{
+			writeOp("src/ReadA.scala", scalaObjectsTree["src/ReadA.scala"]+"// edited\n"),
+		},
+	},
+	{
+		// The topic's node is the first file's; re-indexing that file must not
+		// take the other file's publish edge with it.
+		name: "edit the file that holds a topic's node",
+		tree: eventTopicTree,
+		ops: []equivOp{
+			writeOp("services/a/pub.go", eventTopicTree["services/a/pub.go"]+"// edited\n"),
+		},
+	},
+	{
+		name: "delete the file that holds a topic's node",
+		tree: eventTopicTree,
+		ops:  []equivOp{removeOp("services/a/pub.go")},
+	},
+	{
+		// a.go holds orders.created; b.go publishes it and holds
+		// payments.done, which c.go consumes. Reading b.go again takes the
+		// payments.done node, so c.go is read again too.
+		name: "edit a file whose re-read takes another topic's node",
+		tree: map[string]string{
+			"services/a/pub.go": eventTopicTree["services/a/pub.go"],
+			"services/b/pub.go": "package b\n\nfunc PublishB() error {\n\tmsg := &sarama.ProducerMessage{\n\t\tTopic: \"orders.created\",\n\t}\n\t_ = msg\n\treturn nil\n}\n\n" +
+				"func PublishDone() error {\n\tmsg := &sarama.ProducerMessage{\n\t\tTopic: \"payments.done\",\n\t}\n\t_ = msg\n\treturn nil\n}\n",
+			"services/c/sub.go": "package c\n\nfunc HandleDone() {\n\tconsumer.subscribe(&kafka.Consumer{\n\t\tTopic: \"payments.done\",\n\t})\n}\n",
+		},
+		ops: []equivOp{
+			writeOp("services/a/pub.go", eventTopicTree["services/a/pub.go"]+"// edited\n"),
+		},
+	},
+}
+
+var scalaObjectsTree = map[string]string{
+	"src/ReadA.scala": "object read {\n  def bytes(p: String): Int = 1\n}\n",
+	"src/ReadB.scala": "object read {\n  def bytes(p: String): Int = 2\n}\n",
+	"src/Main.scala":  "object Main {\n  def go(): Int = read.bytes(\"x\")\n}\n",
+}
+
+var eventTopicTree = map[string]string{
+	"services/a/pub.go": "package a\n\nfunc PublishA() error {\n\tmsg := &sarama.ProducerMessage{\n\t\tTopic: \"orders.created\",\n\t}\n\t_ = msg\n\treturn nil\n}\n",
+	"services/b/pub.go": "package b\n\nfunc PublishB() error {\n\tmsg := &sarama.ProducerMessage{\n\t\tTopic: \"orders.created\",\n\t}\n\t_ = msg\n\treturn nil\n}\n",
+	"services/c/sub.go": "package c\n\nfunc HandleOrders() {\n\tconsumer.subscribe(&kafka.Consumer{\n\t\tTopic: \"orders.created\",\n\t})\n}\n",
 }
 
 // applyOps changes a tree map the way ops change a directory.

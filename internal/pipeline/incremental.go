@@ -315,6 +315,15 @@ func Incremental(
 		parsers = parse.NewRegistry(parse.WithMaxSourceBytes(int(walker.MaxFileSize())))
 	}
 
+	// Files whose event edges meet at a topic node a replaced or deleted file
+	// holds lose those edges with the node, and are read again so that they
+	// write them back (registry.EventEdgeFiles). They are not counted as
+	// modified: their content is what the index holds.
+	rereads, changes, err := withEventRereads(ctx, reg, runID, changes)
+	if err != nil {
+		return stats, err
+	}
+
 	// What the run holds for the files about to be replaced, read before they
 	// are: choosing which references to resolve again compares it with what
 	// replaces it. See reresolve.go.
@@ -425,9 +434,11 @@ func Incremental(
 				plan.noteWritten(f, symbols, registryImports(facts))
 			}
 			stats.Symbols += int64(len(symbols))
-			if ch.Kind == ChangeAdded {
+			switch {
+			case rereads[ch.Path]:
+			case ch.Kind == ChangeAdded:
 				stats.Added++
-			} else {
+			default:
 				stats.Modified++
 			}
 		}
@@ -494,6 +505,50 @@ var (
 		`@[\w.]+\.(?:get|post|put|patch|delete|head|options|route|api_route|websocket)\s*\(`)
 	routeDeclJS = regexp.MustCompile(`\.(?:use|get|post|put|patch|delete|all|route)\s*\(\s*['"\x60/]|express|Router\s*\(`)
 )
+
+// withEventRereads returns changes with every unchanged file whose event
+// edges a replaced or deleted file's topic nodes hold marked to be read again
+// (added when changes does not list it), and the set of those files. A file
+// read again is replaced too, so the files whose edges meet at ITS topic
+// nodes are added in turn, until no file is added.
+func withEventRereads(ctx context.Context, reg *registry.Registry, runID int64, changes []FileChange) (map[string]bool, []FileChange, error) {
+	var replaced []string
+	listed := make(map[string]int, len(changes))
+	for i, ch := range changes {
+		listed[ch.Path] = i
+		if ch.Kind == ChangeModified || ch.Kind == ChangeDeleted {
+			replaced = append(replaced, ch.Path)
+		}
+	}
+	var rereads map[string]bool
+	out := changes
+	for len(replaced) > 0 {
+		paths, err := reg.EventEdgeFiles(ctx, runID, replaced)
+		if err != nil {
+			return nil, changes, err
+		}
+		replaced = nil
+		for _, p := range paths {
+			i, ok := listed[p]
+			if ok && out[i].Kind != ChangeSame {
+				continue // replaced or deleted already, or read again
+			}
+			if rereads == nil {
+				rereads = map[string]bool{}
+				out = append([]FileChange(nil), changes...)
+			}
+			rereads[p] = true
+			replaced = append(replaced, p)
+			if ok {
+				out[i].Kind, out[i].Touched = ChangeModified, false
+			} else {
+				listed[p] = len(out)
+				out = append(out, FileChange{Path: p, Kind: ChangeModified})
+			}
+		}
+	}
+	return rereads, out, nil
+}
 
 // routeMountTouched reports whether any changed Python or JavaScript file
 // declares, creates or mounts routes, in its indexed text (before) or on disk
