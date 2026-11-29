@@ -381,7 +381,7 @@ func (s *batchSink) WriteFiles(ctx context.Context, files []FileFacts) (int, err
 			s.mu.Unlock()
 			return i, s.failErr
 		}
-		if err := s.writerSink.WriteFile(ctx, f); err != nil {
+		if err := s.WriteFile(ctx, f); err != nil {
 			return i, err
 		}
 	}

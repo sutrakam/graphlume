@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -114,7 +113,7 @@ func TestDependencySummaryReads(t *testing.T) {
 		return m
 	}
 	f := d.file
-	medium, err := s.FilePairs(ctx, policy.DependencyKinds, model.ConfidenceMedium, nil, nil)
+	medium, err := s.FilePairs(ctx, model.DependencyKinds, model.ConfidenceMedium, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,14 +130,14 @@ func TestDependencySummaryReads(t *testing.T) {
 			}
 		}
 	}
-	high, err := s.FilePairs(ctx, policy.DependencyKinds, model.ConfidenceHigh, nil, nil)
+	high, err := s.FilePairs(ctx, model.DependencyKinds, model.ConfidenceHigh, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(high) != 3 {
 		t.Errorf("FilePairs(high) = %v; want a->b, c_test->a, main->c", high)
 	}
-	fromC, err := s.FilePairs(ctx, policy.DependencyKinds, model.ConfidenceLow, []int64{f["core/c.go"]}, nil)
+	fromC, err := s.FilePairs(ctx, model.DependencyKinds, model.ConfidenceLow, []int64{f["core/c.go"]}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +145,7 @@ func TestDependencySummaryReads(t *testing.T) {
 		t.Errorf("FilePairs(from core/c.go) = %v; want core/c.go -> e//u.go (READS is not a dependency)", fromC)
 	}
 
-	written, err := s.EdgesWrittenIn(ctx, []string{"lone/a.go"}, []int64{f["main.go"]}, policy.DependencyKinds)
+	written, err := s.EdgesWrittenIn(ctx, []string{"lone/a.go"}, []int64{f["main.go"]}, model.DependencyKinds)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // A file's packed dependency edges read back as the edges themselves, as the
@@ -18,7 +18,7 @@ import (
 func TestPackedEdgesReadBackAsTheEdges(t *testing.T) {
 	ctx := context.Background()
 	d := newDepRun(t)
-	live, err := d.r.DependencyEdgeRefs(ctx, d.run, policy.DependencyKinds)
+	live, err := d.r.DependencyEdgeRefs(ctx, d.run, model.DependencyKinds)
 	if err != nil {
 		t.Fatal(err)
 	}

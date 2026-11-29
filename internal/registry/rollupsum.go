@@ -10,7 +10,6 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -28,7 +27,7 @@ import (
 // Each sum is what the SQL of the scoped update computes for every file:
 // file_edges groups every edge whose two ends are in different files by the
 // two files, kind and confidence; the dependency summaries count edges of
-// policy.DependencyKinds between files of the run that have a path
+// model.DependencyKinds between files of the run that have a path
 // (dep_file_dirs), as depDirEdgesSQL, depFanoutSQL and depEdgesFrom describe.
 // The parity and doctor tests compare the two.
 
@@ -73,7 +72,7 @@ func sumRun(ctx context.Context, q rowsQuerier, runID int64, files []fileDir) (*
 		dirOfFile[f.id] = f
 	}
 	dep := map[string]bool{}
-	for _, k := range policy.DependencyKinds {
+	for _, k := range model.DependencyKinds {
 		dep[k] = true
 	}
 	s := &runSums{fileEdges: map[fileEdgeKey]int{}, dirEdges: map[[2]string][2]int{}, fanout: map[int64][4]int{}, out: map[int64][]byte{}}

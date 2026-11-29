@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
-// depKindsSQL is policy.DependencyKinds as an SQL list: the edge kinds the
+// depKindsSQL is model.DependencyKinds as an SQL list: the edge kinds the
 // summaries count. Changing that list changes what stored rows mean, so it
 // needs a migration that marks every run for a full sum.
-var depKindsSQL = sqlList(policy.DependencyKinds)
+var depKindsSQL = sqlList(model.DependencyKinds)
 
 // rankSQL is model.Confidence.Rank of the confidence column col.
 func rankSQL(col string) string {

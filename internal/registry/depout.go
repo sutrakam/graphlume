@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -29,7 +28,7 @@ import (
 //	    target id - definition id, target file id, kind<<2 | confidence,
 //	    evidence file (string index), evidence line
 //
-// kind indexes policy.DependencyKinds and confidence depConfidences: the
+// kind indexes model.DependencyKinds and confidence depConfidences: the
 // edges' columns allow nothing else for these kinds, and a change to either
 // list needs a migration that marks every run for a full sum.
 
@@ -44,7 +43,7 @@ var depConfidences = []model.Confidence{model.ConfidenceExact, model.ConfidenceH
 // they are sorted to make the packing deterministic.
 func encodeDepOut(refs []DependencyEdgeRef) ([]byte, error) {
 	kindIdx := map[model.EdgeKind]int{}
-	for i, k := range policy.DependencyKinds {
+	for i, k := range model.DependencyKinds {
 		kindIdx[model.EdgeKind(k)] = i
 	}
 	confIdx := map[model.Confidence]int{}
@@ -190,11 +189,11 @@ func decodeDepOut(fileID int64, b []byte) ([]DependencyEdgeRef, error) {
 			ev := sv()
 			evLine := int(sv())
 			k, c := kc>>2, kc&3
-			if b == nil || kc < 0 || k >= int64(len(policy.DependencyKinds)) || ev < 0 || ev >= int64(len(strs)) {
+			if b == nil || kc < 0 || k >= int64(len(model.DependencyKinds)) || ev < 0 || ev >= int64(len(strs)) {
 				return nil, errDepOutCorrupt
 			}
 			out = append(out, DependencyEdgeRef{SrcID: src, DstID: dst,
-				Kind: model.EdgeKind(policy.DependencyKinds[k]), Confidence: depConfidences[c],
+				Kind: model.EdgeKind(model.DependencyKinds[k]), Confidence: depConfidences[c],
 				EvidenceFile: strs[ev], EvidenceLine: evLine,
 				SrcTopLevel: top, SrcFileID: fileID, DstFileID: dstFile, SrcLine: line})
 		}

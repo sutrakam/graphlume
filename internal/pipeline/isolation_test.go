@@ -244,7 +244,7 @@ func TestWriteFilesWritesWhatWriteFileWrites(t *testing.T) {
 			for _, n := range split {
 				written, err := s.WriteFiles(ctx, files[at:at+n])
 				if err != nil || written != n {
-					return fmt.Errorf("WriteFiles(%d files) = %d, %v", n, written, err)
+					return fmt.Errorf("WriteFiles(%d files) = %d, %w", n, written, err)
 				}
 				at += n
 			}

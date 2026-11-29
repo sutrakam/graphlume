@@ -498,3 +498,10 @@ func (s Symbol) Flags() int {
 	}
 	return f
 }
+
+// DependencyKinds are the edge kinds that make one unit of code depend on
+// another: what the whole-graph policy rules count and what the index's
+// dependency summaries hold. The rest (CONTAINS, DOCUMENTS, EXPOSES, READS,
+// WRITES, TESTED_BY, ...) are structure, routes or data, not dependencies.
+// Changing this list needs a migration that marks every run for a full sum.
+var DependencyKinds = []string{"CALLS", "EXTENDS", "IMPLEMENTS", "IMPORTS", "INSTANTIATES", "REFERENCES"}

@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/arch"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // Severity says whether a violation fails the check.
@@ -129,7 +130,7 @@ type AcyclicPackages struct {
 // another, and the only kinds max_out_degree, forbid_edge and
 // acyclic_packages count. The rest (CONTAINS, DOCUMENTS, EXPOSES, READS,
 // WRITES, TESTED_BY, ...) are structure, routes or data, not dependencies.
-var DependencyKinds = []string{"CALLS", "EXTENDS", "IMPLEMENTS", "IMPORTS", "INSTANTIATES", "REFERENCES"}
+var DependencyKinds = model.DependencyKinds
 
 // MaxOutDegree fails or warns when any symbol in Scope has more distinct
 // outgoing dependencies than Limit.

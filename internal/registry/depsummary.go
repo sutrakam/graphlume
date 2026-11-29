@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -119,7 +118,7 @@ func (r *Registry) VerifyDependencySummaries(ctx context.Context, runID int64) (
 	if !s.Fresh() {
 		return nil, false, nil
 	}
-	refs, err := dependencyEdgeRefs(ctx, s.tx, runID, policy.DependencyKinds)
+	refs, err := dependencyEdgeRefs(ctx, s.tx, runID, model.DependencyKinds)
 	if err != nil {
 		return nil, true, err
 	}

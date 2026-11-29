@@ -97,7 +97,7 @@
     },
     {
      "path": "internal/portal/portal.go",
-     "symbol": "guard"
+     "symbol": "Guard"
     }
    ]
   },
