@@ -2,6 +2,7 @@ package indexer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -117,6 +118,12 @@ type Pin struct {
 	// this version. Empty means "not recorded", and provisioning REFUSES rather
 	// than installing something unverified. See ErrNoRecordedDigest.
 	TarballSHA256 string
+
+	// Library marks an npm package that is a library, not a command: it
+	// installs no executable, so it is found by its package directory under
+	// GraphLume's npm prefix (NPMModuleDir) and its version is read from that
+	// directory's package.json. Binary and VersionArgs are empty.
+	Library bool
 
 	// Image and ImageDigest identify a container image. ImageDigest is the
 	// "sha256:..." manifest digest and, as with TarballSHA256, an empty value
@@ -283,15 +290,20 @@ var pins = []Pin{
 		InstallHint:   "download the scip-ruby release from https://github.com/sourcegraph/scip-ruby/releases or run `gem install scip-ruby`",
 	},
 	{
+		// svelte2tsx is the Svelte language tools' converter from a .svelte
+		// component to TypeScript, with a source map back to the component.
+		// It is a library with no command: GraphLume runs it with node through
+		// a script of its own (internal/pipeline/svelte2tsx.cjs). npm installs
+		// its peer dependencies beside it, the svelte compiler it parses with
+		// and typescript; the digest below covers svelte2tsx's tarball only.
 		Indexer:       Svelte2TSX,
 		Language:      "svelte",
 		Version:       "0.7.63",
-		Binary:        "svelte2tsx",
-		VersionArgs:   []string{"--version"},
+		Library:       true,
 		Channel:       ChannelNPM,
 		NPMPackage:    "svelte2tsx",
 		TarballSHA256: "f7232c6bbd19be3fc1cbc16f6e1e0c0ab228edfc21e5b2c9e66dcfa63a479e79",
-		InstallHint:   "npm install -g svelte2tsx",
+		InstallHint:   "graphlume init --indexers (offered for a TypeScript project with a svelte.config file)",
 	},
 }
 
@@ -574,6 +586,9 @@ type Provisioner struct {
 // This is what makes `Plan` free of side effects and what implements "if a tool
 // is already on PATH, use it and record the version rather than installing".
 func (p *Provisioner) Available(ctx context.Context, pin Pin) (Installed, bool) {
+	if pin.Library {
+		return libraryAvailable(pin)
+	}
 	if p.kindFor(pin.Language) == RunnerDocker && (pin.Channel == ChannelDocker || pin.Image != "") {
 		return p.dockerAvailable(ctx, pin)
 	}
@@ -992,6 +1007,15 @@ func (p *Provisioner) dockerPull(ctx context.Context, pin Pin) (Installed, error
 // locateInstalled finds the binary that was just installed and records what it
 // says its version is, rather than assuming the pin took effect.
 func (p *Provisioner) locateInstalled(pin Pin) (Installed, error) {
+	if pin.Library {
+		inst, ok := libraryAvailable(pin)
+		if !ok {
+			return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
+				fmt.Errorf("installed %s but %s holds no package.json of that version", pin.Ref(), NPMModuleDir(pin.NPMPackage)))
+		}
+		inst.Preexisting = false
+		return inst, nil
+	}
 	pathTo, err := p.Runner.LookPath(pin.Binary)
 	if err != nil {
 		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
@@ -1029,6 +1053,57 @@ func GraphlumeBinDir() string { return download.UserDir("bin") }
 // NPMPrefixDir is the npm prefix GraphLume installs its npm-distributed
 // indexers into: ~/.graphlume/npm.
 func NPMPrefixDir() string { return download.UserDir("npm") }
+
+// NPMModuleDir is where npm puts package pkg installed into GraphLume's npm
+// prefix: <prefix>/lib/node_modules/<pkg> on Unix, <prefix>/node_modules/<pkg>
+// on Windows.
+func NPMModuleDir(pkg string) string {
+	prefix := NPMPrefixDir()
+	if prefix == "" {
+		return ""
+	}
+	if runtime.GOOS == "windows" {
+		return filepath.Join(prefix, "node_modules", filepath.FromSlash(pkg))
+	}
+	return filepath.Join(prefix, "lib", "node_modules", filepath.FromSlash(pkg))
+}
+
+// libraryAvailable finds a Library pin installed under GraphLume's npm
+// prefix at exactly the pinned version. Another version is not the one
+// pinned, and a copy anywhere else is not one GraphLume verified.
+func libraryAvailable(pin Pin) (Installed, bool) {
+	dir := NPMModuleDir(pin.NPMPackage)
+	if dir == "" {
+		return Installed{}, false
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return Installed{}, false
+	}
+	defer func() { _ = root.Close() }()
+	raw, err := root.ReadFile("package.json")
+	if err != nil {
+		return Installed{}, false
+	}
+	var pkg struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(raw, &pkg) != nil || pkg.Name != pin.NPMPackage || pkg.Version != pin.Version {
+		return Installed{}, false
+	}
+	return Installed{Indexer: pin.Indexer, Version: pkg.Version, Path: dir, Preexisting: true}, true
+}
+
+// Svelte2TSXPin is the pin of the Svelte component converter.
+func Svelte2TSXPin() Pin {
+	for _, p := range pins {
+		if p.Indexer == Svelte2TSX {
+			return p
+		}
+	}
+	return Pin{}
+}
 
 // npmBinDir is where npm puts executables for a prefix: <prefix>/bin on Unix,
 // the prefix itself on Windows.

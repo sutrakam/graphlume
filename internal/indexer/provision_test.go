@@ -369,7 +369,16 @@ func TestPinsAreFullySpecified(t *testing.T) {
 		if p.Version == "" || strings.Contains(p.Version, "latest") {
 			t.Errorf("%s: version %q must be an exact pin", p.Indexer, p.Version)
 		}
-		if p.Binary == "" || p.Language == "" || p.Channel == "" {
+		if p.Language == "" || p.Channel == "" {
+			t.Errorf("%s: incomplete pin %+v", p.Indexer, p)
+		}
+		// A library installs no command: it is found by its npm package
+		// directory instead, so it names the package and no binary.
+		if p.Library {
+			if p.Channel != ChannelNPM || p.NPMPackage == "" || p.Binary != "" || len(p.VersionArgs) != 0 {
+				t.Errorf("%s: a library pin needs an npm package and no binary: %+v", p.Indexer, p)
+			}
+		} else if p.Binary == "" {
 			t.Errorf("%s: incomplete pin %+v", p.Indexer, p)
 		}
 		if seen[p.Language] {
