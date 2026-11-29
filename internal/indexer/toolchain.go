@@ -93,6 +93,11 @@ type ToolStatus struct {
 	// only: a tool whose banner could not be parsed is still present.
 	ProbeErr string
 
+	// TimedOut means the probe did not answer within probeTimeout. A tool on
+	// PATH stays Present (only its version is unknown); Docker, whose probe
+	// is the proof of use, is not usable. Either way it is said as a timeout.
+	TimedOut bool
+
 	// OffPath is true for a JDK, Maven or Gradle found where it is usually
 	// installed rather than on PATH (jvmtools.go); a run is given its
 	// directory.
@@ -140,10 +145,14 @@ func (tc Toolchain) Summary() string {
 	for _, n := range names {
 		st := tc.Tools[Tool(n)]
 		switch {
+		case !st.Present && st.TimedOut:
+			parts = append(parts, n+": timed out (no answer within "+probeTimeout.String()+")")
 		case !st.Present:
 			parts = append(parts, n+": missing")
 		case st.Version != "":
 			parts = append(parts, n+": "+st.Version)
+		case st.TimedOut:
+			parts = append(parts, n+": present, version probe timed out")
 		default:
 			parts = append(parts, n+": present")
 		}
@@ -224,6 +233,7 @@ func probeOne(ctx context.Context, r Runner, audit AuditSink, t Tool) ToolStatus
 	recordErr(audit, ActionProbe, AuditRecord{Tool: t, Result: res}, runErr)
 	if runErr != nil {
 		st.ProbeErr = runErr.Error()
+		st.TimedOut = probeTimedOut(res, runErr)
 		if p.requiresSuccess {
 			st.Present = false
 		}

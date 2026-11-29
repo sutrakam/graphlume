@@ -99,3 +99,24 @@ func TestPlanSaysTimedOutWhereAProbeTimedOut(t *testing.T) {
 		t.Errorf("notes %q: want the last one to say the version probe timed out", s.Notes)
 	}
 }
+
+// The toolchain line `graphlume indexers list` prints: node on PATH stays
+// present with the timeout said; docker, whose probe is the proof a daemon
+// answers, is not usable, and is said to have timed out rather than be missing.
+func TestProbeSaysATimedOutToolTimedOut(t *testing.T) {
+	t.Parallel()
+	r := newFakeRunner("node", "docker")
+	r.handle("node", timedOut)
+	r.handle("docker", timedOut)
+	tc := Probe(context.Background(), r, nil, ToolNode, ToolDocker)
+	if st := tc.Tools[ToolNode]; !st.Present || !st.TimedOut {
+		t.Errorf("node = %+v, want present (it is on PATH) and TimedOut", st)
+	}
+	if st := tc.Tools[ToolDocker]; st.Present || !st.TimedOut {
+		t.Errorf("docker = %+v, want not usable and TimedOut", st)
+	}
+	want := "docker: timed out (no answer within 10s), node: present, version probe timed out"
+	if got := tc.Summary(); got != want {
+		t.Errorf("Summary() = %q, want %q", got, want)
+	}
+}
