@@ -108,6 +108,11 @@ func scanEdgeRefs(rows *sql.Rows, keep func(*DependencyEdgeRef) bool) ([]Depende
 // SymbolNames returns the names of the given symbols, read in batches; a
 // repeated id is read once.
 func (r *Registry) SymbolNames(ctx context.Context, ids []int64) (map[int64]string, error) {
+	return symbolNames(ctx, r.db, ids)
+}
+
+// symbolNames is SymbolNames through q, a connection or a transaction.
+func symbolNames(ctx context.Context, q rowsQuerier, ids []int64) (map[int64]string, error) {
 	out := make(map[int64]string, len(ids))
 	seen := make(map[int64]bool, len(ids))
 	uniq := make([]int64, 0, len(ids))
@@ -124,7 +129,7 @@ func (r *Registry) SymbolNames(ctx context.Context, ids []int64) (map[int64]stri
 		for i, id := range part {
 			args[i] = id
 		}
-		rows, err := r.db.QueryContext(ctx, `SELECT id, name FROM symbols WHERE id IN (`+
+		rows, err := q.QueryContext(ctx, `SELECT id, name FROM symbols WHERE id IN (`+
 			strings.TrimSuffix(strings.Repeat("?,", len(part)), ",")+`)`, args...)
 		if err != nil {
 			return nil, fmt.Errorf("registry: symbol names: %w", err)

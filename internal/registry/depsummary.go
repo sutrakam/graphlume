@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/policy"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // Dependency summaries (migration 0006): the dependency graph summed for the
@@ -213,4 +215,186 @@ func (r *Registry) VerifyDependencySummaries(ctx context.Context, runID int64) (
 	}
 	sort.Strings(diff)
 	return diff, true, nil
+}
+
+// SymbolFanout is a definition with more distinct dependencies than a limit:
+// N targets reached by an edge at or above the floor asked for. FileID and
+// SrcLine place it; SrcTopLevel marks a file's top-level code.
+type SymbolFanout struct {
+	SrcID, FileID int64
+	SrcLine       int
+	SrcTopLevel   bool
+	N             int
+}
+
+// fanoutColumn is the dep_symbol_fanout count for a floor. Below low (a floor
+// the policy did not name validly) every edge counts, as the rules count it.
+func fanoutColumn(floor model.Confidence) string {
+	switch r := floor.Rank(); {
+	case r >= 4:
+		return "n_exact"
+	case r == 3:
+		return "n_high"
+	case r == 2:
+		return "n_medium"
+	}
+	return "n_low"
+}
+
+// FanoutAbove is every definition with more than limit distinct targets at or
+// above floor.
+func (s *DependencySummaries) FanoutAbove(ctx context.Context, floor model.Confidence, limit int) ([]SymbolFanout, error) {
+	col := fanoutColumn(floor)
+	q := `SELECT f.src_id, s.file_id, s.start_line, s.kind = 'file', f.` + col + `
+	        FROM dep_symbol_fanout f JOIN symbols s ON s.id = f.src_id
+	       WHERE f.index_run_id = ? AND f.` + col + ` > ?`
+	rows, err := s.tx.QueryContext(ctx, q, s.runID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("registry: fan-out: %w", err)
+	}
+	defer rows.Close()
+	var out []SymbolFanout
+	for rows.Next() {
+		var f SymbolFanout
+		if err := rows.Scan(&f.SrcID, &f.FileID, &f.SrcLine, &f.SrcTopLevel, &f.N); err != nil {
+			return nil, fmt.Errorf("registry: fan-out: scan: %w", err)
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// FilePair is a source and a target file with a dependency between them.
+type FilePair struct{ Src, Dst int64 }
+
+// FilePairs is every pair of files (from file_edges) with a dependency of the
+// given kinds at or above floor, from one of srcFiles into one of dstFiles; a
+// nil list means every file.
+func (s *DependencySummaries) FilePairs(ctx context.Context, kinds []string, floor model.Confidence, srcFiles, dstFiles []int64) ([]FilePair, error) {
+	if len(kinds) == 0 {
+		return nil, nil
+	}
+	q := `SELECT DISTINCT src_file_id, dst_file_id FROM file_edges
+	       WHERE index_run_id = ? AND kind IN (` + sqlList(kinds) + `)
+	         AND confidence IN (` + sqlList(tiersAtLeast(floor)) + `)`
+	args := []any{s.runID}
+	if srcFiles != nil {
+		q += ` AND src_file_id IN (SELECT value FROM json_each(?))`
+		args = append(args, jsonIDs(srcFiles))
+	}
+	if dstFiles != nil {
+		q += ` AND dst_file_id IN (SELECT value FROM json_each(?))`
+		args = append(args, jsonIDs(dstFiles))
+	}
+	rows, err := s.tx.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("registry: file dependencies: %w", err)
+	}
+	defer rows.Close()
+	var out []FilePair
+	for rows.Next() {
+		var p FilePair
+		if err := rows.Scan(&p.Src, &p.Dst); err != nil {
+			return nil, fmt.Errorf("registry: file dependencies: scan: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// EdgesBetween is every edge of the given kinds from a definition in one of
+// srcFiles to one in one of dstFiles, as DependencyEdgeRefs returns them. The
+// targets are read first and matched in Go, so each edge costs one row read
+// and no lookup of its target.
+func (s *DependencySummaries) EdgesBetween(ctx context.Context, srcFiles, dstFiles []int64, kinds []string) ([]DependencyEdgeRef, error) {
+	if len(srcFiles) == 0 || len(dstFiles) == 0 || len(kinds) == 0 {
+		return nil, nil
+	}
+	dstFile := map[int64]int64{}
+	rows, err := s.tx.QueryContext(ctx,
+		`SELECT id, file_id FROM symbols WHERE file_id IN (SELECT value FROM json_each(?))`, jsonIDs(dstFiles))
+	if err != nil {
+		return nil, fmt.Errorf("registry: edges between files: targets: %w", err)
+	}
+	for rows.Next() {
+		var id, fid int64
+		if err := rows.Scan(&id, &fid); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("registry: edges between files: targets: %w", err)
+		}
+		dstFile[id] = fid
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("registry: edges between files: targets: %w", err)
+	}
+	_ = rows.Close()
+
+	q := `SELECT e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
+	             ss.kind = 'file', ss.file_id, ss.start_line, 0
+	        FROM symbols ss
+	        JOIN edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
+	       WHERE ss.file_id IN (SELECT value FROM json_each(?2))
+	         AND e.kind IN (` + sqlList(kinds) + `)`
+	edges, err := s.tx.QueryContext(ctx, q, s.runID, jsonIDs(srcFiles))
+	if err != nil {
+		return nil, fmt.Errorf("registry: edges between files: %w", err)
+	}
+	out, err := scanEdgeRefs(edges, func(d *DependencyEdgeRef) bool {
+		fid, ok := dstFile[d.DstID]
+		d.DstFileID = fid
+		return ok
+	})
+	if err != nil {
+		return nil, fmt.Errorf("registry: edges between files: %w", err)
+	}
+	return out, nil
+}
+
+// EdgesWrittenIn is every edge of the given kinds whose evidence is in one of
+// paths (slash paths, compared with the evidence in slash form, as the rules
+// compare them), and every one with no evidence whose source is in one of
+// srcFiles (the rules place such an edge at its source).
+func (s *DependencySummaries) EdgesWrittenIn(ctx context.Context, paths []string, srcFiles []int64, kinds []string) ([]DependencyEdgeRef, error) {
+	if len(kinds) == 0 {
+		return nil, nil
+	}
+	ev := `e.evidence_file`
+	if filepath.Separator != '/' {
+		ev = `replace(e.evidence_file, '` + string(filepath.Separator) + `', '/')`
+	}
+	list, err := json.Marshal(paths)
+	if err != nil {
+		return nil, fmt.Errorf("registry: edges written in files: %w", err)
+	}
+	kl := sqlList(kinds)
+	q := `SELECT e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
+	             ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
+	        FROM edges e
+	        JOIN symbols ss ON ss.id = e.src_id
+	        JOIN symbols ds ON ds.id = e.dst_id
+	       WHERE e.index_run_id = ?1 AND ` + ev + ` IN (SELECT value FROM json_each(?2))
+	         AND e.kind IN (` + kl + `)
+	      UNION ALL
+	      SELECT e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
+	             ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
+	        FROM symbols ss
+	        JOIN edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
+	        JOIN symbols ds ON ds.id = e.dst_id
+	       WHERE ss.file_id IN (SELECT value FROM json_each(?3)) AND e.evidence_file = ''
+	         AND e.kind IN (` + kl + `)`
+	rows, err := s.tx.QueryContext(ctx, q, s.runID, string(list), jsonIDs(srcFiles))
+	if err != nil {
+		return nil, fmt.Errorf("registry: edges written in files: %w", err)
+	}
+	out, err := scanEdgeRefs(rows, nil)
+	if err != nil {
+		return nil, fmt.Errorf("registry: edges written in files: %w", err)
+	}
+	return out, nil
+}
+
+// SymbolNames is Registry.SymbolNames inside the transaction.
+func (s *DependencySummaries) SymbolNames(ctx context.Context, ids []int64) (map[int64]string, error) {
+	return symbolNames(ctx, s.tx, ids)
 }
