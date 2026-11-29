@@ -92,6 +92,7 @@ func ImportPulled(ctx context.Context, reg *registry.Registry, runID int64, root
 		return nil, err
 	}
 	var out []PulledImport
+	marks := &scipimport.MarkScope{}
 	for _, key := range pulledSidecars(root) {
 		if err := ctx.Err(); err != nil {
 			return out, err
@@ -121,7 +122,7 @@ func ImportPulled(ctx context.Context, reg *registry.Registry, runID int64, root
 		imp := scipimport.NewImporter(reg, runID, scip.Options{
 			RepoRoot: root,
 			Skip:     func(repoPath string) bool { return !matched[repoPath] },
-		})
+		}).ShareMarkScope(marks)
 		res, err := imp.Import(ctx, pulledIndexFor(key))
 		if err != nil {
 			pi.Code, pi.Detail = CodeOther, firstLine(err.Error())

@@ -39,6 +39,13 @@ type RetractStats struct {
 // prior_confidence/prior_source; retracting it restores that claim instead of
 // deleting a relationship the heuristic resolver had found.
 func (r *Registry) RetractStale(ctx context.Context, runID int64, detail string, keep map[EdgeKey]struct{}) (RetractStats, error) {
+	return r.RetractStaleNoting(ctx, runID, detail, keep, nil)
+}
+
+// RetractStaleNoting is RetractStale, calling touched with the evidence file
+// of every edge it deletes or restores (once per edge, so a file may come more
+// than once). An import that settles references only where it wrote uses it.
+func (r *Registry) RetractStaleNoting(ctx context.Context, runID int64, detail string, keep map[EdgeKey]struct{}, touched func(file string)) (RetractStats, error) {
 	var st RetractStats
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, src_id, dst_id, kind, evidence_file, evidence_line, prior_confidence
@@ -67,6 +74,9 @@ func (r *Registry) RetractStale(ctx context.Context, runID int64, detail string,
 			continue
 		}
 		drop = append(drop, stale{id: id, upgraded: prior != ""})
+		if touched != nil {
+			touched(file)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()

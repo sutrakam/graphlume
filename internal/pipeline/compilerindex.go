@@ -505,6 +505,9 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 
 	proof := scipimport.NewProof()
 	shared := &scipimport.SharedTables{}
+	// One settlement scope for the pass: each import after the first settles
+	// references only in the files written since (scipimport.MarkScope).
+	marks := &scipimport.MarkScope{}
 	for _, own := range ownPackages(opts.Root, files) {
 		proof.AddOwn(own[0], own[1])
 	}
@@ -550,7 +553,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			impOpts.PathPrefix = cs.Dir
 		}
 		stream.importing(i)
-		imp := scipimport.NewImporter(reg, runID, impOpts).Collect(proof).ShareTables(shared)
+		imp := scipimport.NewImporter(reg, runID, impOpts).Collect(proof).ShareTables(shared).ShareMarkScope(marks)
 		res, err := imp.Import(ctx, filepath.Join(opts.Root, filepath.FromSlash(cs.Output)))
 		cs.ImportTime = time.Since(start)
 		cs.Import = res

@@ -135,6 +135,7 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 
 	// One table read for every project, as resolve shares them.
 	shared := &scipimport.SharedTables{}
+	marks := &scipimport.MarkScope{}
 	for _, rec := range todo {
 		if err := ctx.Err(); err != nil {
 			out.Err = err
@@ -152,7 +153,7 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 		if rec.Dir != "" && rec.Dir != "." {
 			impOpts.PathPrefix = rec.Dir
 		}
-		res, err := scipimport.NewImporter(reg, runID, impOpts).ShareTables(shared).Restore(ctx, path, scipimport.RestoreSpec{
+		res, err := scipimport.NewImporter(reg, runID, impOpts).ShareTables(shared).ShareMarkScope(marks).Restore(ctx, path, scipimport.RestoreSpec{
 			Fresh: func(p string) bool {
 				h, ok := recorded[p]
 				cur, here := current[p]

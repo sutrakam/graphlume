@@ -253,6 +253,77 @@ type Importer struct {
 
 	shared  *SharedTables
 	callers map[string]int64
+	scope   *MarkScope
+}
+
+// MarkScope is shared by the imports of one pass (ShareMarkScope) so that each
+// settles references (registry.MarkCompilerResolutions) only in the files the
+// pass has written edges in since the last settlement, rather than over every
+// compiler edge of the run each time: on a repository of 144 TypeScript
+// projects the whole-run settlement after every import was 36 s of 125.
+//
+// The answer is the one settling the whole run would give, import for import
+// (see registry.MarkCompilerResolutionsIn): the pass's first settlement is of
+// the whole run, and after a settlement nothing outside the files written
+// since can decide anything new. Files an import wrote before failing stay in
+// the scope until a settlement succeeds. The zero value is ready to use; a
+// MarkScope must not be shared by imports that run at the same time, or by
+// imports with other writes to the run between them.
+type MarkScope struct {
+	settled bool
+	pending map[string]struct{}
+}
+
+func (s *MarkScope) touch(file string) {
+	if s.pending == nil {
+		s.pending = map[string]struct{}{}
+	}
+	s.pending[file] = struct{}{}
+}
+
+// ShareMarkScope makes Import settle references through s. See MarkScope.
+func (imp *Importer) ShareMarkScope(s *MarkScope) *Importer {
+	imp.scope = s
+	return imp
+}
+
+// upgradeEdges writes a batch, noting its files in the shared scope first.
+func (imp *Importer) upgradeEdges(ctx context.Context, edges []model.Edge) (registry.UpgradeStats, error) {
+	if imp.scope != nil {
+		for i := range edges {
+			imp.scope.touch(edges[i].Evidence.FilePath)
+		}
+	}
+	return imp.reg.UpgradeEdges(ctx, imp.runID, edges)
+}
+
+// markResolutions settles the references the compiler's edges decide: over
+// the whole run, or, with a shared scope settled before, over the files
+// written since.
+func (imp *Importer) markResolutions(ctx context.Context) (registry.CompilerResolutionStats, error) {
+	s := imp.scope
+	if s == nil {
+		return imp.reg.MarkCompilerResolutions(ctx, imp.runID)
+	}
+	var (
+		st  registry.CompilerResolutionStats
+		err error
+	)
+	if s.settled {
+		files := make([]string, 0, len(s.pending))
+		for f := range s.pending {
+			files = append(files, f)
+		}
+		sort.Strings(files)
+		st, err = imp.reg.MarkCompilerResolutionsIn(ctx, imp.runID, files)
+	} else {
+		st, err = imp.reg.MarkCompilerResolutions(ctx, imp.runID)
+	}
+	if err != nil {
+		return st, err
+	}
+	s.settled, s.pending = true, nil
+	return st, nil
 }
 
 // Collect makes Import record into p which files the index covers and where it
@@ -811,7 +882,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 		pending = append(pending, edges...)
 
 		if len(pending) >= edgeFlushBatch {
-			st, err := imp.reg.UpgradeEdges(ctx, imp.runID, pending)
+			st, err := imp.upgradeEdges(ctx, pending)
 			if err != nil {
 				return err
 			}
@@ -825,7 +896,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	}
 
 	if len(pending) > 0 {
-		st, err := imp.reg.UpgradeEdges(ctx, imp.runID, pending)
+		st, err := imp.upgradeEdges(ctx, pending)
 		if err != nil {
 			return res, err
 		}
@@ -833,7 +904,11 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	}
 
 	if written != nil {
-		rs, err := imp.reg.RetractStale(ctx, imp.runID, mode.detail, written)
+		var touched func(string)
+		if imp.scope != nil {
+			touched = imp.scope.touch
+		}
+		rs, err := imp.reg.RetractStaleNoting(ctx, imp.runID, mode.detail, written, touched)
 		if err != nil {
 			return res, err
 		}
@@ -851,7 +926,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	// Last, and only once every edge is on disk: the reference-level join reads
 	// the edges table, so running it per document would settle a reference
 	// against a partial view and then never revisit it.
-	marked, err := imp.reg.MarkCompilerResolutions(ctx, imp.runID)
+	marked, err := imp.markResolutions(ctx)
 	if err != nil {
 		return res, err
 	}

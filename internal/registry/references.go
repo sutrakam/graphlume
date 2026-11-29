@@ -1211,7 +1211,64 @@ func (g *compilerGroup) decide() []compilerDecision {
 // DETERMINISM. Groups are read in (file, line, name, reference, column) order
 // and each is decided from its own rows alone.
 func (r *Registry) MarkCompilerResolutions(ctx context.Context, runID int64) (CompilerResolutionStats, error) {
+	return r.markCompilerResolutions(ctx, runID, nil, false)
+}
+
+// MarkCompilerResolutionsIn is MarkCompilerResolutions for the groups of the
+// given files only: the references in them and the compiler edges evidenced
+// in them.
+//
+// It decides exactly what MarkCompilerResolutions would, given that the run
+// has not changed outside these files since a settlement of the whole run. A
+// group is decided from its own rows alone, and deciding a group again when
+// none of its rows changed decides nothing new: every reference a decision
+// names is then a compiler resolution, which the rule passes over, and the
+// rest are references the rule declined and still declines. So the groups
+// outside the files would add nothing, and the counts are the same. An import
+// that shares a scipimport.MarkScope names the files it wrote edges in.
+func (r *Registry) MarkCompilerResolutionsIn(ctx context.Context, runID int64, files []string) (CompilerResolutionStats, error) {
+	return r.markCompilerResolutions(ctx, runID, files, true)
+}
+
+// compilerSitesSQL and compilerSitesInSQL read the settlement's groups, of the
+// whole run or of the files in temp.compiler_scope. Driven from edges, the
+// small side: ~94k compiler edges against ~514k references on a real
+// repository (accuracy.go's 160 s query is the lesson).
+const (
+	compilerSitesSQL = `
+		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
+		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
+		  FROM edges e
+		  JOIN symbols s ON s.id = e.dst_id
+		  JOIN files  ef ON ef.path = e.evidence_file AND ef.index_run_id = e.index_run_id
+		  JOIN symbol_references r
+		         ON r.file_id = ef.id
+		        AND r.start_line = e.evidence_line
+		        AND r.name = s.name
+		        AND r.index_run_id = e.index_run_id
+		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.evidence_line > 0
+		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`
+	compilerSitesInSQL = `
+		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
+		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
+		  FROM edges e
+		  JOIN symbols s ON s.id = e.dst_id
+		  JOIN files  ef ON ef.path = e.evidence_file AND ef.index_run_id = e.index_run_id
+		  JOIN symbol_references r
+		         ON r.file_id = ef.id
+		        AND r.start_line = e.evidence_line
+		        AND r.name = s.name
+		        AND r.index_run_id = e.index_run_id
+		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.evidence_line > 0
+		   AND e.evidence_file IN (SELECT path FROM temp.compiler_scope)
+		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`
+)
+
+func (r *Registry) markCompilerResolutions(ctx context.Context, runID int64, files []string, scoped bool) (CompilerResolutionStats, error) {
 	var st CompilerResolutionStats
+	if scoped && len(files) == 0 {
+		return st, nil
+	}
 
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1227,21 +1284,29 @@ func (r *Registry) MarkCompilerResolutions(ctx context.Context, runID int64) (Co
 		return st, fmt.Errorf("registry: mark compiler resolutions: %w", err)
 	}
 
-	// Driven from edges, the small side: ~94k compiler edges against ~514k
-	// references on a real repository (accuracy.go's 160 s query is the lesson).
-	rows, err := tx.QueryContext(ctx, `
-		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
-		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
-		  FROM edges e
-		  JOIN symbols s ON s.id = e.dst_id
-		  JOIN files  ef ON ef.path = e.evidence_file AND ef.index_run_id = e.index_run_id
-		  JOIN symbol_references r
-		         ON r.file_id = ef.id
-		        AND r.start_line = e.evidence_line
-		        AND r.name = s.name
-		        AND r.index_run_id = e.index_run_id
-		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.evidence_line > 0
-		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`, runID)
+	query := compilerSitesSQL
+	if scoped {
+		query = compilerSitesInSQL
+		for _, q := range []string{`DROP TABLE IF EXISTS temp.compiler_scope`,
+			`CREATE TEMP TABLE compiler_scope (path TEXT PRIMARY KEY) WITHOUT ROWID`} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return st, fmt.Errorf("registry: mark compiler resolutions: scope: %w", err)
+			}
+		}
+		ins, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO temp.compiler_scope (path) VALUES (?)`)
+		if err != nil {
+			return st, fmt.Errorf("registry: mark compiler resolutions: scope: %w", err)
+		}
+		for _, f := range files {
+			if _, err := ins.ExecContext(ctx, f); err != nil {
+				_ = ins.Close()
+				return st, fmt.Errorf("registry: mark compiler resolutions: scope: %w", err)
+			}
+		}
+		_ = ins.Close()
+	}
+
+	rows, err := tx.QueryContext(ctx, query, runID)
 	if err != nil {
 		return st, fmt.Errorf("registry: mark compiler resolutions: read: %w", err)
 	}
@@ -1288,8 +1353,8 @@ func (r *Registry) MarkCompilerResolutions(ctx context.Context, runID int64) (Co
 	flush()
 
 	if len(decided) == 0 {
-		if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.compiler_bound`); err != nil {
-			return st, fmt.Errorf("registry: mark compiler resolutions: %w", err)
+		if err := dropCompilerTemps(ctx, tx); err != nil {
+			return st, err
 		}
 		return st, tx.Commit()
 	}
@@ -1332,11 +1397,21 @@ func (r *Registry) MarkCompilerResolutions(ctx context.Context, runID int64) (Co
 		return st, fmt.Errorf("registry: mark compiler resolutions: update: %w", err)
 	}
 
-	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.compiler_bound`); err != nil {
-		return st, fmt.Errorf("registry: mark compiler resolutions: %w", err)
+	if err := dropCompilerTemps(ctx, tx); err != nil {
+		return st, err
 	}
 	if err := tx.Commit(); err != nil {
 		return st, fmt.Errorf("registry: mark compiler resolutions: commit: %w", err)
 	}
 	return st, nil
+}
+
+// dropCompilerTemps removes the settlement's temp tables before it commits.
+func dropCompilerTemps(ctx context.Context, tx *sql.Tx) error {
+	for _, q := range []string{`DROP TABLE IF EXISTS temp.compiler_bound`, `DROP TABLE IF EXISTS temp.compiler_scope`} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("registry: mark compiler resolutions: %w", err)
+		}
+	}
+	return nil
 }
