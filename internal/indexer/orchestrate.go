@@ -541,8 +541,20 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		}
 	}
 
-	if inst, available := availableOnce(ctx, prov, pin, found); available {
+	inst, available := availableOnce(ctx, prov, pin, found)
+	if available {
 		step.Installed = inst
+		if inst.ProbeTimedOut {
+			step.Notes = append(step.Notes, probeTimedOutNote(pin))
+		}
+		return step
+	}
+	if inst.ProbeTimedOut {
+		// Found, but it did not answer in time, so whether it can run is
+		// unknown. "Not installed" here sent people to install a tool they
+		// have; nothing is offered or installed for a timeout.
+		step.Blocked = true
+		step.Reason = probeTimedOutReason(pin, inst)
 		return step
 	}
 
@@ -609,6 +621,26 @@ func missingToolsReason(missing []Tool, runner string) string {
 		}
 	}
 	return reason
+}
+
+// probeTimedOutNote goes with a step whose indexer was found but did not
+// answer its version probe in time: it runs, with its version unknown.
+func probeTimedOutNote(pin Pin) string {
+	return fmt.Sprintf("%s did not answer %s within %s (timed out); its version is unknown for this run",
+		pin.Binary, strings.Join(pin.VersionArgs, " "), probeTimeout)
+}
+
+// probeTimedOutReason is why a step is blocked when the probe that decides
+// whether its indexer can run timed out.
+func probeTimedOutReason(pin Pin, inst Installed) string {
+	if inst.Image != "" {
+		return fmt.Sprintf("docker did not answer `docker image inspect %s` within %s (timed out), so whether the "+
+			"pinned image is present is unknown; nothing was pulled or run: resolve again when the machine is less busy",
+			inst.Image, probeTimeout)
+	}
+	return fmt.Sprintf("%s was found but did not answer %s within %s (timed out), so whether it can run is unknown; "+
+		"nothing was installed or run: resolve again when the machine is less busy",
+		pin.Binary, strings.Join(pin.VersionArgs, " "), probeTimeout)
 }
 
 // languageFilter turns accuracy.indexers.languages into a set. Nil means no

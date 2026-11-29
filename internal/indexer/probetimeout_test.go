@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -61,5 +62,40 @@ func TestAvailableSaysATimedOutProbeTimedOut(t *testing.T) {
 	inst, ok = (&Provisioner{Runner: r, Policy: config.ProvisionNever, RunnerKind: RunnerDocker}).Available(ctx, ts)
 	if ok || !inst.ProbeTimedOut {
 		t.Errorf("docker image inspect timed out: ok=%v inst=%+v, want not usable and ProbeTimedOut", ok, inst)
+	}
+}
+
+// What a user reads. rust-analyzer whose probe timed out is blocked with a
+// reason that says so, never "not installed", and nothing is offered for
+// install; scip-clang that timed out still runs, with a note that its version
+// is unknown.
+func TestPlanSaysTimedOutWhereAProbeTimedOut(t *testing.T) {
+	t.Parallel()
+	rust := writeRepo(t, map[string]string{"Cargo.toml": "[package]\nname = \"a\"\n"})
+	r := newFakeRunner("rust-analyzer", "cargo")
+	r.handle("rust-analyzer", timedOut)
+	plan, err := NewPlanWith(context.Background(), rust, nativeCfg(), Options{Runner: r, AllowRepoBuild: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := plan.Steps[0]
+	if !s.Blocked || s.NeedsProvision || !strings.Contains(s.Reason, "timed out") || strings.Contains(s.Reason, "not installed") {
+		t.Errorf("rust-analyzer probe timed out: blocked=%v needsProvision=%v reason %q; want blocked, said as a timeout, never as not installed",
+			s.Blocked, s.NeedsProvision, s.Reason)
+	}
+
+	cpp := writeRepo(t, map[string]string{"compile_commands.json": "[]"})
+	r = newFakeRunner("scip-clang")
+	r.handle("scip-clang", timedOut)
+	plan, err = NewPlanWith(context.Background(), cpp, nativeCfg(), Options{Runner: r, AllowRepoBuild: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = plan.Steps[0]
+	if s.Blocked || s.Installed.Path == "" {
+		t.Fatalf("scip-clang found but slow to answer: %+v, want it runnable", s)
+	}
+	if len(s.Notes) == 0 || !strings.Contains(s.Notes[len(s.Notes)-1], "timed out") {
+		t.Errorf("notes %q: want the last one to say the version probe timed out", s.Notes)
 	}
 }
