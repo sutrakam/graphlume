@@ -32,7 +32,8 @@ type fakeIndexers struct {
 	leaveTsconfig bool
 	// svelteMirror makes scip-typescript also report src/C.svelte.ts when it
 	// exists as the indexer runs: one definition of x on line 1, columns 4
-	// to 5, where `let x = 1;` puts it.
+	// to 5, where `let x = 1;` puts it, and the file's module symbol with the
+	// documentation scip-typescript writes for it, which names the file.
 	svelteMirror bool
 }
 
@@ -95,6 +96,10 @@ func (f *fakeIndexers) Run(_ context.Context, c indexer.Command) (indexer.Result
 				RelativePath: "src/C.svelte.ts", Language: "typescript",
 				PositionEncoding: scippb.PositionEncoding_UTF16CodeUnitOffsetFromLineStart,
 				Occurrences:      []*scippb.Occurrence{o},
+				Symbols: []*scippb.SymbolInformation{{
+					Symbol:        "scip-typescript npm proj 1.0.0 src/`C.svelte.ts`/",
+					Documentation: []string{"```ts\nmodule \"C.svelte.ts\"\n```"},
+				}},
 			})
 		}
 	}

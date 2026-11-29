@@ -213,7 +213,7 @@ func stageSvelteShadows(ctx context.Context, root string, projects []indexer.Pro
 		if c, ok := done[in.path]; ok {
 			text, s = c.code, newSvelteShadow(in.path, in.src, c.code, c.m)
 		} else if masked, ok := transformVueToTS(in.src); ok {
-			text, s = masked, newSvelteShadow(in.path, nil, nil, nil)
+			text, s = masked, newSvelteShadow(in.path, in.src, masked, nil)
 		} else {
 			continue
 		}

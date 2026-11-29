@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode/utf16"
 
@@ -31,14 +32,39 @@ type svelteShadow struct {
 	// source and generated are the component's and the mirror's lines in
 	// UTF-16 code units, the unit scip-typescript and the map count in.
 	source, generated [][]uint16
+	// unmappable is set when the component or the mirror holds a line break
+	// other than "\n" and "\r\n" (see otherLineBreak): no occurrence in the
+	// mirror then maps.
+	unmappable bool
 }
 
 func newSvelteShadow(component string, src, generated []byte, m *sourcemap.Map) *svelteShadow {
 	s := &svelteShadow{Component: component, Mirror: component + ".ts", Map: m}
+	s.unmappable = otherLineBreak(src) || otherLineBreak(generated)
 	if m != nil {
 		s.source, s.generated = utf16Lines(src), utf16Lines(generated)
 	}
 	return s
+}
+
+// otherLineBreak reports whether b holds a lone "\r" (one not followed by
+// "\n"), U+2028 or U+2029. TypeScript, and so scip-typescript, ends a line
+// at each of them; a source map and GraphLume end lines at "\n" only. In
+// such a text scip-typescript's line N is not the map's or the component's
+// line N, and an occurrence would be moved onto whatever text that other
+// line holds, so the whole mirror is left unmapped. "\r\n" is one break
+// for all of them, and the "\r" a split on "\n" leaves at a line's end is
+// never part of a name (identUnit), so it maps as "\n" does.
+func otherLineBreak(b []byte) bool {
+	if bytes.Contains(b, []byte("\u2028")) || bytes.Contains(b, []byte("\u2029")) {
+		return true
+	}
+	for i, c := range b {
+		if c == '\r' && (i+1 == len(b) || b[i+1] != '\n') {
+			return true
+		}
+	}
+	return false
 }
 
 func utf16Lines(b []byte) [][]uint16 {
@@ -59,6 +85,9 @@ func utf16Lines(b []byte) [][]uint16 {
 // in the component, and the caller drops the occurrence rather than put it
 // on the nearest line.
 func (s *svelteShadow) mapName(r scippb.Range) (scippb.Range, bool) {
+	if s.unmappable {
+		return scippb.Range{}, false
+	}
 	if s.Map == nil {
 		return r, true
 	}
@@ -137,6 +166,9 @@ func (s *svelteShadow) point(line, col int32) (scippb.Position, bool) {
 // mapSpan moves an enclosing range, a definition's whole body: its first
 // and its last unit must each map, as in point, and stay in order.
 func (s *svelteShadow) mapSpan(r scippb.Range) (scippb.Range, bool) {
+	if s.unmappable {
+		return scippb.Range{}, false
+	}
 	if s.Map == nil {
 		return r, true
 	}
@@ -194,7 +226,7 @@ func (s *svelteShadow) rewrite(d *scippb.Document, component string, r *shadowRe
 		st.Kept++
 	}
 	d.Occurrences = kept
-	r.infos(d.GetSymbols())
+	r.infos(d.GetSymbols(), "")
 }
 
 // dropEnclosingRange removes an occurrence's enclosing range in both of its
@@ -214,6 +246,7 @@ func dropEnclosingRange(occ *scippb.Occurrence) {
 type shadowRenamer struct {
 	mirrors map[string]*svelteShadow // by path relative to the project
 	cache   map[string]string
+	texts   map[string]*strings.Replacer // by the file name it leaves alone
 }
 
 func (r *shadowRenamer) symbol(sym string) string {
@@ -242,14 +275,71 @@ func (r *shadowRenamer) symbol(sym string) string {
 	return out
 }
 
-func (r *shadowRenamer) infos(infos []*scippb.SymbolInformation) {
+// infos renames the mirrors that symbol informations name: in their
+// symbols, and in their documentation and signature, which the graph keeps
+// as a symbol's doc and signature. own is the file name of the document
+// they belong to, "" for a mirror's or an external symbol.
+func (r *shadowRenamer) infos(infos []*scippb.SymbolInformation, own string) {
 	for _, si := range infos {
 		si.Symbol = r.symbol(si.GetSymbol())
 		si.EnclosingSymbol = r.symbol(si.GetEnclosingSymbol())
 		for _, rel := range si.GetRelationships() {
 			rel.Symbol = r.symbol(rel.GetSymbol())
 		}
+		for i, doc := range si.GetDocumentation() {
+			si.Documentation[i] = r.text(doc, own)
+		}
+		if sig := si.GetSignatureDocumentation(); sig != nil {
+			sig.Text = r.text(sig.GetText(), own)
+			for _, occ := range sig.GetOccurrences() {
+				occ.Symbol = r.symbol(occ.GetSymbol())
+			}
+		}
 	}
+}
+
+// text renames each mirror a documentation text names to its component:
+// its path, relative to the project or to the repository, and its file
+// name, which scip-typescript writes into every file's module symbol
+// (```ts module "Counter.svelte.ts"```). own is the file name of the user's
+// file the text documents, which a mirror elsewhere may share; that name is
+// the user's and stays. Longer names are tried first, so a path is renamed
+// whole rather than by its file name.
+func (r *shadowRenamer) text(s, own string) string {
+	if !strings.Contains(s, ".svelte.ts") {
+		return s
+	}
+	if rep, ok := r.texts[own]; ok {
+		return rep.Replace(s)
+	}
+	names := map[string]string{}
+	for rel, sh := range r.mirrors {
+		names[rel] = strings.TrimSuffix(rel, ".ts")
+		names[sh.Mirror] = sh.Component
+		if base := path.Base(rel); base != own {
+			names[base] = strings.TrimSuffix(base, ".ts")
+		}
+	}
+	olds := make([]string, 0, len(names))
+	for old := range names {
+		olds = append(olds, old)
+	}
+	sort.Slice(olds, func(i, j int) bool {
+		if len(olds[i]) != len(olds[j]) {
+			return len(olds[i]) > len(olds[j])
+		}
+		return olds[i] < olds[j]
+	})
+	pairs := make([]string, 0, 2*len(olds))
+	for _, old := range olds {
+		pairs = append(pairs, old, names[old])
+	}
+	rep := strings.NewReplacer(pairs...)
+	if r.texts == nil {
+		r.texts = map[string]*strings.Replacer{}
+	}
+	r.texts[own] = rep
+	return rep.Replace(s)
 }
 
 // svelteShadows are the mirrors staged for one compiler pass, by Mirror.
@@ -311,10 +401,10 @@ func rewriteSvelteIndex(ctx context.Context, indexPath, dir string, ss *svelteSh
 			for _, occ := range d.GetOccurrences() {
 				occ.Symbol = r.symbol(occ.GetSymbol())
 			}
-			r.infos(d.GetSymbols())
+			r.infos(d.GetSymbols(), path.Base(rel))
 			return true
 		},
-		External: func(si *scippb.SymbolInformation) { r.infos([]*scippb.SymbolInformation{si}) },
+		External: func(si *scippb.SymbolInformation) { r.infos([]*scippb.SymbolInformation{si}, "") },
 	})
 	if cerr := tmp.Close(); werr == nil {
 		werr = cerr

@@ -193,3 +193,24 @@ func removeAll(paths []string) {
 		_ = os.Remove(p)
 	}
 }
+
+// A <script>-only mirror is told the component's text, so a lone "\r" in it
+// leaves the mirror unmapped (see otherLineBreak).
+func TestStageSvelteShadowsScriptOnlyMirrorSeesTheComponent(t *testing.T) {
+	root, files := svelteRepo(t)
+	if err := os.WriteFile(filepath.Join(root, "src", "Plain.svelte"), []byte("<script>\nlet s = \"\r\";\nlet a = 1;\n</script>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ss, written := stageSvelteShadows(context.Background(), root, tsRoot, files, nil, nil)
+	defer removeAll(written)
+	plain := ss.byMirror["src/Plain.svelte.ts"]
+	if plain == nil {
+		t.Fatal("Plain has no mirror")
+	}
+	if got, ok := plain.mapName(rng(2, 4, 2, 5)); ok {
+		t.Errorf("a in a component with a lone CR kept at %v", got)
+	}
+	if got, ok := ss.byMirror["src/Counter.svelte.ts"].mapName(rng(4, 5, 4, 10)); !ok || got != rng(4, 5, 4, 10) {
+		t.Errorf("Counter, with no such break, moved: %v, %v", got, ok)
+	}
+}
