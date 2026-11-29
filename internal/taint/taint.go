@@ -424,6 +424,9 @@ func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Rep
 		return p
 	}
 
+	// One queue and one visited set serve every walk, emptied between them.
+	var queue []item
+	visited := map[int64]bool{}
 	for _, srcID := range sg.sources {
 		if ctx.Err() != nil {
 			rep.Blindspots = append(rep.Blindspots, "Cancelled before every entry point was walked; the rest are unverified.")
@@ -451,11 +454,12 @@ func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Rep
 				})
 			}
 
-			visited := map[int64]bool{srcID: true}
+			clear(visited)
+			visited[srcID] = true
 			steps = append(steps[:0], pathStep{step: stepFor(src, "source"), parent: -1})
-			queue := []item{{id: srcID, at: 0, depth: 0, conf: Ceiling}}
+			queue = append(queue[:0], item{id: srcID, at: 0, depth: 0, conf: Ceiling})
 			states := 0
-			for len(queue) > 0 {
+			for head := 0; head < len(queue); head++ {
 				if states >= opts.MaxStatesPerSource {
 					budgetHits++
 					if budgetHits <= maxListed {
@@ -464,8 +468,7 @@ func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Rep
 					}
 					break
 				}
-				cur := queue[0]
-				queue = queue[1:]
+				cur := queue[head]
 				states++
 				rep.VisitedStates++
 
