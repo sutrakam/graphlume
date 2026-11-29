@@ -619,16 +619,32 @@ func constantUses(path string, src []byte, symbols []model.Symbol, accesses []Ac
 	if len(byConst) == 0 {
 		return nil
 	}
+	// A function is credited once per table and kind of access, from the
+	// first line that names one of the constants, and on that line from the
+	// constant declared first. Lines in source order and constants in
+	// declaration order, never in map order: two constants writing one table
+	// in one function (an INSERT and an UPDATE) were credited in whichever
+	// order the map gave, and the edge cited the one or the other from run to
+	// run.
+	cfqns := make([]string, 0, len(byConst))
+	for cfqn := range byConst {
+		if len(consts[cfqn].name) >= 3 { // shorter is not told from an ordinary word
+			cfqns = append(cfqns, cfqn)
+		}
+	}
+	sort.Slice(cfqns, func(i, j int) bool {
+		if a, b := consts[cfqns[i]], consts[cfqns[j]]; a.start != b.start {
+			return a.start < b.start
+		}
+		return cfqns[i] < cfqns[j]
+	})
 	lines := strings.Split(string(src), "\n")
 	var out []Access
 	seen := map[string]bool{}
-	for cfqn, list := range byConst {
-		d := consts[cfqn]
-		if len(d.name) < 3 {
-			continue // too short to be told from an ordinary word
-		}
-		for i, line := range lines {
-			ln := i + 1
+	for i, line := range lines {
+		ln := i + 1
+		for _, cfqn := range cfqns {
+			d := consts[cfqn]
 			if ln >= d.start && ln <= max(d.end, d.start) {
 				continue
 			}
@@ -642,7 +658,7 @@ func constantUses(path string, src []byte, symbols []model.Symbol, accesses []Ac
 			if k := kind[user]; k == model.KindConstant || k == model.KindVariable {
 				continue
 			}
-			for _, a := range list {
+			for _, a := range byConst[cfqn] {
 				key := user + "|" + a.Table + "|" + string(a.Mode)
 				if seen[key] {
 					continue
