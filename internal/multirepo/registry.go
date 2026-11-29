@@ -149,18 +149,26 @@ func SaveGlobalRegistry(home string, reg *GlobalRegistry) error {
 		return fmt.Errorf("marshal global registry: %w", err)
 	}
 
-	target := GlobalRegistryPath(home)
+	if err := writeFileAtomic(dir, GlobalRegistryPath(home), data); err != nil {
+		return fmt.Errorf("save global registry: %w", err)
+	}
+	return nil
+}
+
+// writeFileAtomic publishes data at target through a synced temporary file and
+// a rename, then syncs the directory: the rename is durable only once the
+// directory entry is, and without that a crash right after can come back with
+// the old file, or none.
+func writeFileAtomic(dir, target string, data []byte) error {
 	tmp := target + fmt.Sprintf(".tmp.%d", time.Now().UnixNano())
 	if err := writeSynced(tmp, data); err != nil {
 		_ = os.Remove(tmp)
-		return fmt.Errorf("write temp registry %s: %w", tmp, err)
+		return fmt.Errorf("write temp %s: %w", tmp, err)
 	}
 	if err := os.Rename(tmp, target); err != nil {
 		_ = os.Remove(tmp)
-		return fmt.Errorf("commit registry %s: %w", target, err)
+		return fmt.Errorf("commit %s: %w", target, err)
 	}
-	// The rename is durable only once the directory entry is: without this a
-	// crash right after can come back with the old file, or none.
 	syncDir(dir)
 	return nil
 }
@@ -200,6 +208,26 @@ func syncDir(dir string) {
 // longer means the holder is stuck and the caller should hear about it.
 const registryLockWait = 5 * time.Second
 
+// acquireLock takes an exclusive cross-process lock on lockPath, retrying for
+// up to registryLockWait, or until ctx is done.
+func acquireLock(ctx context.Context, lockPath string) (*fs.FileLock, error) {
+	deadline := time.Now().Add(registryLockWait)
+	for {
+		lock, err := fs.TryLock(lockPath)
+		if err == nil {
+			return lock, nil
+		}
+		if !errors.Is(err, fs.ErrLocked) || time.Now().After(deadline) {
+			return nil, fmt.Errorf("acquire lock %s: %w", lockPath, err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("acquire lock %s: %w", lockPath, ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
 // MutateGlobalRegistry executes fn under an exclusive cross-process lock on
 // ~/.graphlume/registry.lock. Waiting for the lock stops when ctx is done.
 func MutateGlobalRegistry(ctx context.Context, home string, fn func(reg *GlobalRegistry) error) error {
@@ -208,24 +236,9 @@ func MutateGlobalRegistry(ctx context.Context, home string, fn func(reg *GlobalR
 		return fmt.Errorf("create registry dir %s: %w", dir, err)
 	}
 
-	lockPath := GlobalRegistryLockPath(home)
-	// TryLock with retries for concurrent processes
-	var lock *fs.FileLock
-	var err error
-	deadline := time.Now().Add(registryLockWait)
-	for {
-		lock, err = fs.TryLock(lockPath)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, fs.ErrLocked) || time.Now().After(deadline) {
-			return fmt.Errorf("acquire registry lock %s: %w", lockPath, err)
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("acquire registry lock %s: %w", lockPath, ctx.Err())
-		case <-time.After(50 * time.Millisecond):
-		}
+	lock, err := acquireLock(ctx, GlobalRegistryLockPath(home))
+	if err != nil {
+		return fmt.Errorf("registry: %w", err)
 	}
 	defer func() {
 		_ = lock.Unlock()
