@@ -115,6 +115,11 @@ freshness gates.
 - A JDK, Maven or Gradle installed off PATH (JAVA_HOME, SDKMAN, Homebrew, an IDE's JDK, Android Studio's) is found and used instead of being offered for download. Android projects are recognised before any tool check and are no longer sent to install a JDK, Maven or Docker.
 - Go modules whose `go.mod` asks for a newer Go than the installed one are offered a download of that Go, named with its size, instead of a `go mod download` that could only fail.
 - An indexer download cut part way resumes where it stopped, up to four attempts, and the finished file is checked against its pinned SHA-256 as before.
+- Svelte components get compiler proof. With the pinned svelte2tsx 0.7.63 and its peers, svelte 5.57.3 and typescript 5.9.3 (each tarball's SHA-256 checked before install), every component is converted to TypeScript for scip-typescript and every position is mapped back through svelte2tsx's source map; a position is kept only when it lands exactly on the same name, and nothing of the generated file reaches the index. Without svelte2tsx the `<script>`-only mirror is used as before. A Svelte project without a `tsconfig.json` maps `$lib` to `src/lib`. `init` offers svelte2tsx in a Svelte project and names all three packages it installs.
+- scip-java runs on macOS, whose bash 3.2 its launcher cannot run: GraphLume puts a bash shim in front of scip-java's own scripts only.
+- Gradle builds run on a JDK the wrapper's Gradle version supports, chosen from the installed JDKs, and build `classes` only.
+- scip-ruby is installed for Apple Silicon on Apple Silicon.
+- A tool's version probe that runs out of time is reported as timed out, in the plan, in setup and in `indexers list`, not as a missing tool.
 
 ### Seeing what GraphLume is doing
 - `graphlume ps` lists the servers, watchers, portals and enrichers running for the project (`--all` for every project).
@@ -126,6 +131,11 @@ freshness gates.
 - `graphlume doctor --size` reports where the space under `.graphlume` goes: each table with its indexes and row count, the write-ahead log, free pages and the compiler indexes beside the database.
 - `init` and `doctor` warn when the index is on a network file system, where SQLite's write-ahead log can corrupt it.
 - `graphlume stats`: loops are still detected after hundreds of distinct calls (the least recently seen is forgotten, the stdio session's empty id included), failure streaks are counted per session, latency percentiles reach 60 s and print `>60s` beyond, calls left out by `--session` are counted as such, the text shows P50/P95/P99 and the loop and streak counts, `--export csv` is real CSV, an unknown `--export` is refused, and `--since`/`--until` take `24h` or `7d`.
+- Every command follows one terminal standard: a live spinner or progress line while it works, one form for success, warning and error lines, and command names highlighted at a terminal. Piped and `--json` output are unchanged.
+- `resolve` ends with one summary in five sections.
+- Ctrl-C stops a command cleanly: one `Stopped (Ctrl-C)` line and exit code 130, instead of a page of warnings and a `context canceled` error.
+- `status` and `init` name a compiler indexer that failed, with its own error lines and a hint for the known causes (an old bash, a JDK the build does not support).
+- A setup choice declined on an earlier `init` is offered again on the next one. `init` no longer prints the schema version and migration count.
 
 ### Serving and the portal
 - `graphlume reload` makes a running `serve --tokens-file` read its tokens file again: an added token works and a removed one is refused without a restart. A file that no longer parses leaves the loaded tokens in place.
@@ -140,6 +150,7 @@ freshness gates.
 - An edit on a large index refreshes faster: the router-mount passes run only when a changed file declares or mounts a route (they ran twice on every `.py`/`.js` edit), and the binding figures are summed concurrently.
 - `taint` runs one analysis at a time per server and reuses its last report while the index is unchanged: on a 17,700-file index the first call took 3.6 s and a repeat 5 to 6 ms.
 - `graphlume stats` decodes the log on several cores: 0.46 s for 100,000 lines (0.65 s with every line in its own session), at about 52 MB.
+- `taint` no longer copies the whole path for every node it queues: on a 100,000-symbol index a change reaching most of the graph allocates 634 MB per run instead of 9.2 GB (the whole index 521 MB), and a diff-scoped check stays near 14 ms.
 
 ### Installing
 - npm: `npm install -g @sutrakam/graphlume`, or `npx -y @sutrakam/graphlume serve` as an MCP server. The package is a small launcher with no install script; npm installs the one platform package (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-x64`) holding the release binary byte for byte. Every release builds the packages and installs them offline as a test, and publishes them when the npm token is configured.
@@ -147,6 +158,7 @@ freshness gates.
 - `install.sh` resumes a download that drops partway (`curl -C -`, up to four attempts) and stops at once on a missing tag or asset; it reads the latest tag from github.com's redirect instead of the rate-limited API. `install.ps1` retries a failed download, turns off the progress bar that slowed Windows PowerShell 5.1 downloads, enables TLS 1.2 on older .NET, matches the archive name exactly in `SHA256SUMS`, and adds its directory to `PATH` only when that exact entry is missing.
 - A binary from `go install github.com/sutrakam/graphlume/cmd/graphlume@v1.1.0` reports `v1.1.0` instead of `dev`.
 - The container image's creation date and `org.opencontainers.image.created` label are the commit's time, so two builds of one tag carry the same metadata.
+- More ways to install: PyPI wheels, Debian and RPM packages (signed when a key is configured), an AUR `PKGBUILD`, a Nix flake, an aqua registry entry and a Docker MCP server definition, all built by the release workflow.
 
 ### Fixed
 - `impact`'s co-changed companions ignore commits touching more than 30 files, as `hotspots` already did: one formatter commit made every file a companion of the change.
