@@ -81,14 +81,23 @@ func depDirEdgesSQL(dirs string) string {
 // as the rules read them; two definitions of one file count. sources yields
 // the source files as sf (dep_file_dirs rows). Arguments: ?1 the run, then
 // whatever sources names.
-func depFanoutSQL(sources string) string {
+//
+// scoped fixes the join order from the source files to their definitions to
+// their edges. Left to choose, SQLite reads every edge of the run in
+// (src_id, dst_id) order to save the GROUP BY a sort, which for a handful of
+// touched files costs hundreds of milliseconds instead of a few.
+func depFanoutSQL(sources string, scoped bool) string {
+	join := "JOIN"
+	if scoped {
+		join = "CROSS JOIN"
+	}
 	return `
 		INSERT INTO dep_symbol_fanout (index_run_id, src_id, n_low, n_medium, n_high, n_exact)
 		SELECT ?1, src_id, count(*), sum(r >= 2), sum(r >= 3), sum(r >= 4)
 		  FROM (SELECT e.src_id AS src_id, max(` + rankSQL("e.confidence") + `) AS r
 		          FROM ` + sources + `
-		          JOIN symbols ss ON ss.file_id = sf.file_id
-		          JOIN edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
+		          ` + join + ` symbols ss ON ss.file_id = sf.file_id
+		          ` + join + ` edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
 		          JOIN symbols ds ON ds.id = e.dst_id
 		          JOIN dep_file_dirs df ON df.file_id = ds.file_id AND df.index_run_id = ?1
 		         WHERE sf.index_run_id = ?1 AND e.kind IN (` + depKindsSQL + `)
@@ -120,7 +129,7 @@ func rebuildDepSummaries(ctx context.Context, tx rollupTx, runID int64) error {
 		{"clear directory edges", `DELETE FROM dep_dir_edges WHERE index_run_id = ?1`},
 		{"sum directory edges", depDirEdgesSQL("")},
 		{"clear fan-out", `DELETE FROM dep_symbol_fanout WHERE index_run_id = ?1`},
-		{"count fan-out", depFanoutSQL(`dep_file_dirs sf`)},
+		{"count fan-out", depFanoutSQL(`dep_file_dirs sf`, false)},
 	} {
 		if _, err := tx.ExecContext(ctx, stmt.sql, runID); err != nil {
 			return fmt.Errorf("registry: dependency summaries: %s: %w", stmt.what, err)
@@ -225,7 +234,7 @@ func updateTouchedDepSummaries(ctx context.Context, tx rollupTx, runID int64) er
 			`DELETE FROM dep_symbol_fanout WHERE index_run_id = ?1
 			    AND src_id IN (SELECT s.id FROM symbols s WHERE s.file_id IN (SELECT value FROM json_each(?2)))`, jsonIDs(present)},
 		{"count touched files' fan-out",
-			depFanoutSQL(`json_each(?2) t JOIN dep_file_dirs sf ON sf.file_id = t.value`), jsonIDs(present)},
+			depFanoutSQL(`json_each(?2) t CROSS JOIN dep_file_dirs sf ON sf.file_id = t.value`, true), jsonIDs(present)},
 	} {
 		if _, err := tx.ExecContext(ctx, stmt.sql, runID, stmt.arg); err != nil {
 			return fmt.Errorf("registry: dependency summaries: %s: %w", stmt.what, err)

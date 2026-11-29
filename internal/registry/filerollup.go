@@ -161,23 +161,30 @@ func forgetTouchedFiles(ctx context.Context, tx execer, runID int64) error {
 // every rollup has read them. An edge is read once even when both of its
 // files were touched: the two halves of the UNION select the edge's id with
 // it.
+//
+// Each statement starts from the touched files: their definitions, then the
+// edges from or into them by idx_edges_src and idx_edges_dst, and the rows
+// into them by idx_file_edges_dst. Left to choose, SQLite read every edge of
+// the run (through idx_edges_conf) and every file_edges row of the run, about
+// a second on a 100,000-symbol index, to update a handful of files. CROSS
+// JOIN fixes the order; the unary + keeps the run term off the primary key.
 func updateTouchedFiles(ctx context.Context, tx execer, runID int64) error {
 	const touched = `SELECT d.file_id FROM file_rollup_dirty d JOIN files f ON f.id = d.file_id
 	                  WHERE d.index_run_id = ?1 AND f.index_run_id = ?1`
 	for _, stmt := range []struct{ what, sql string }{
 		{"clear rows from touched files", `DELETE FROM file_edges WHERE index_run_id = ?1 AND src_file_id IN (` + touched + `)`},
-		{"clear rows into touched files", `DELETE FROM file_edges WHERE index_run_id = ?1 AND dst_file_id IN (` + touched + `)`},
+		{"clear rows into touched files", `DELETE FROM file_edges WHERE +index_run_id = ?1 AND dst_file_id IN (` + touched + `)`},
 		{"sum touched files' edges", `
 			WITH t(id) AS (` + touched + `),
 			     x AS (
 			       SELECT e.id, e.kind, e.confidence, s.file_id AS sf, d.file_id AS df
-			         FROM t JOIN symbols s ON s.file_id = t.id
-			         JOIN edges e ON e.index_run_id = ?1 AND e.src_id = s.id
+			         FROM t CROSS JOIN symbols s ON s.file_id = t.id
+			         CROSS JOIN edges e ON e.index_run_id = ?1 AND e.src_id = s.id
 			         JOIN symbols d ON d.id = e.dst_id
 			       UNION
 			       SELECT e.id, e.kind, e.confidence, s.file_id, d.file_id
-			         FROM t JOIN symbols d ON d.file_id = t.id
-			         JOIN edges e ON e.index_run_id = ?1 AND e.dst_id = d.id
+			         FROM t CROSS JOIN symbols d ON d.file_id = t.id
+			         CROSS JOIN edges e ON e.index_run_id = ?1 AND e.dst_id = d.id
 			         JOIN symbols s ON s.id = e.src_id)
 			INSERT INTO file_edges (index_run_id, src_file_id, dst_file_id, kind, confidence, n)
 			SELECT ?1, sf, df, kind, confidence, count(*) FROM x
