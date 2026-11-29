@@ -422,6 +422,57 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// One writer. The workers hand each file's facts over on a buffered
+	// queue and go back to parsing; the writer calls the sink one file at a
+	// time, as the sink requires (SQLite has one writer, and RegistrySink
+	// serialises behind a mutex). The workers used to take turns on that
+	// mutex themselves, and on a 1,600-file Go repository each spent 30% of
+	// the run waiting for it.
+	//
+	// The queue holds as many files as there are workers: a writer that falls
+	// behind makes the workers wait, so the facts held in memory stay bounded.
+	// A write that fails stops the run: the writer cancels ctx, which stops
+	// the workers and releases any waiting on the queue, and drops what is
+	// still queued. On cancellation the writer writes what was handed to it,
+	// as a worker that had finished a file used to, and exits when the queue
+	// is closed.
+	type written struct {
+		facts   FileFacts
+		path    string
+		outcome outcome
+	}
+	queue := make(chan written, r.workers)
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		stopped := false
+		for w := range queue {
+			if stopped {
+				continue
+			}
+			// sinkCtx, not ctx — see the lifetime note above.
+			if err := sink.WriteFile(sinkCtx, w.facts); err != nil {
+				failRun(fmt.Errorf("persist %s: %w", w.path, err))
+				cancel()
+				stopped = true
+				continue
+			}
+
+			if w.outcome == outcomeIndexed {
+				indexed.Add(1)
+				symbols.Add(int64(len(w.facts.Symbols)))
+				refs.Add(int64(len(w.facts.References)))
+				imports.Add(int64(len(w.facts.Imports)))
+			}
+
+			n := done.Add(1)
+			if r.onProg != nil {
+				r.onProg(n, total)
+			}
+		}
+	}()
+
+	var parsed atomic.Int64
 	for i := 0; i < r.workers; i++ {
 		wg.Add(1)
 		go func() {
@@ -439,21 +490,11 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 					failed.Add(1)
 				}
 
-				// sinkCtx, not ctx — see the lifetime note above.
-				if err := sink.WriteFile(sinkCtx, facts); err != nil {
-					failRun(fmt.Errorf("persist %s: %w", d.Path, err))
-					cancel()
+				select {
+				case queue <- written{facts: facts, path: d.Path, outcome: outcome}:
+				case <-ctx.Done():
 					return
 				}
-
-				if outcome == outcomeIndexed {
-					indexed.Add(1)
-					symbols.Add(int64(len(facts.Symbols)))
-					refs.Add(int64(len(facts.References)))
-					imports.Add(int64(len(facts.Imports)))
-				}
-
-				n := done.Add(1)
 
 				// Return pooled parser arenas periodically. gotreesitter holds
 				// them as strong references until drained, so without this the
@@ -465,12 +506,8 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 				// pooled arenas can spike memory significantly. Check the heap
 				// immediately instead of waiting for DrainInterval so generated
 				// files do not pin hundreds of megabytes in the pool.
-				if n%parse.DrainInterval == 0 || d.SizeBytes > LargeFileDrainThreshold {
+				if n := parsed.Add(1); n%parse.DrainInterval == 0 || d.SizeBytes > LargeFileDrainThreshold {
 					r.maybeDrain()
-				}
-
-				if r.onProg != nil {
-					r.onProg(n, total)
 				}
 			}
 		}()
@@ -508,6 +545,10 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	}
 	close(work)
 	wg.Wait()
+	// Every worker has handed over its last file: the writer finishes the
+	// queue and exits.
+	close(queue)
+	<-writerDone
 
 	// Final drain: the run is over, so every arena in the pool is garbage.
 	// Leaving them reachable would keep the indexer's peak footprint resident

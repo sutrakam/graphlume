@@ -1,0 +1,217 @@
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// writerSink is a Sink that checks how the Runner calls it: one WriteFile at
+// a time, none after RecordCompleteness, and none after one has failed.
+type writerSink struct {
+	mu       sync.Mutex
+	written  []string
+	calls    int
+	failAt   int   // the call that fails, 0 for none
+	err      error // what it fails with
+	block    chan struct{}
+	blocked  chan struct{} // closed when the first call is blocked
+	inFlight atomic.Int32
+
+	concurrent    bool
+	afterRecord   bool
+	afterFailure  bool
+	recorded      bool
+	failed        bool
+	recordedCalls int
+}
+
+func (s *writerSink) WriteFile(_ context.Context, f FileFacts) error {
+	if s.inFlight.Add(1) > 1 {
+		s.mu.Lock()
+		s.concurrent = true
+		s.mu.Unlock()
+	}
+	defer s.inFlight.Add(-1)
+
+	s.mu.Lock()
+	s.calls++
+	call := s.calls
+	if s.recorded {
+		s.afterRecord = true
+	}
+	if s.failed {
+		s.afterFailure = true
+	}
+	s.mu.Unlock()
+
+	if call == 1 && s.block != nil {
+		close(s.blocked)
+		<-s.block
+	}
+	if call == s.failAt {
+		s.mu.Lock()
+		s.failed = true
+		s.mu.Unlock()
+		return s.err
+	}
+	s.mu.Lock()
+	s.written = append(s.written, f.File.Path)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *writerSink) RecordCompleteness(context.Context, Reconciliation) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recorded = true
+	s.recordedCalls = s.calls
+	return nil
+}
+
+func (s *writerSink) check(t *testing.T) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.concurrent {
+		t.Error("WriteFile was called while another call was in progress")
+	}
+	if s.afterRecord {
+		t.Error("WriteFile was called after RecordCompleteness")
+	}
+	if s.afterFailure {
+		t.Error("WriteFile was called after one had failed")
+	}
+	if !s.recorded {
+		t.Error("RecordCompleteness was not called")
+	}
+}
+
+// manyFiles writes n small Go files.
+func manyFiles(t *testing.T, n int) string {
+	t.Helper()
+	root := t.TempDir()
+	files := map[string]string{}
+	for i := 0; i < n; i++ {
+		files[fmt.Sprintf("pkg/f%03d.go", i)] = fmt.Sprintf("package pkg\nfunc F%d() {}\n", i)
+	}
+	writeTree(t, root, files)
+	return root
+}
+
+// noLeak waits for the goroutines Run started to be gone.
+func noLeak(t *testing.T, before int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for runtime.NumGoroutine() > before {
+		if time.Now().After(deadline) {
+			buf := make([]byte, 1<<20)
+			t.Fatalf("%d goroutines after Run, %d before:\n%s",
+				runtime.NumGoroutine(), before, buf[:runtime.Stack(buf, true)])
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestRunWritesOneFileAtATime: the parse workers hand their files to a single
+// writer, so the sink sees one WriteFile at a time, every file, and nothing
+// after RecordCompleteness.
+func TestRunWritesOneFileAtATime(t *testing.T) {
+	root := manyFiles(t, 120)
+	s := &writerSink{}
+	var progressed atomic.Int64
+	stats, err := runnerFor(t, root, Options{Workers: 6, OnProgress: func(done, _ int64) {
+		if done > progressed.Load() {
+			progressed.Store(done)
+		}
+	}}).Run(context.Background(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.check(t)
+	if len(s.written) != 120 || stats.FilesIndexed != 120 || progressed.Load() != 120 {
+		t.Errorf("written %d, indexed %d, progress %d; want 120 each", len(s.written), stats.FilesIndexed, progressed.Load())
+	}
+	if s.recordedCalls != 120 {
+		t.Errorf("RecordCompleteness came after %d writes, want all 120", s.recordedCalls)
+	}
+}
+
+// TestSinkErrorStopsTheWorkersAndTheWriter: a write fails while the workers
+// are held back by a full queue. The run ends with that error, naming the
+// file; nothing is written after it; and no worker or writer is left behind.
+func TestSinkErrorStopsTheWorkersAndTheWriter(t *testing.T) {
+	root := manyFiles(t, 200)
+	sentinel := errors.New("disk on fire")
+	s := &writerSink{failAt: 1, err: sentinel, block: make(chan struct{}), blocked: make(chan struct{})}
+	before := runtime.NumGoroutine()
+
+	done := make(chan struct{})
+	var stats Stats
+	var err error
+	go func() {
+		defer close(done)
+		stats, err = runnerFor(t, root, Options{Workers: 4}).Run(context.Background(), s)
+	}()
+	<-s.blocked
+	// The writer is inside the first WriteFile; give the workers time to
+	// fill the queue behind it and block on it before the write fails.
+	time.Sleep(50 * time.Millisecond)
+	close(s.block)
+	<-done
+
+	if !errors.Is(err, sentinel) || !strings.HasPrefix(err.Error(), "persist pkg/f") {
+		t.Fatalf("err = %v; want the sink's error, naming the file", err)
+	}
+	s.check(t)
+	if s.calls != 1 || stats.FilesIndexed != 0 {
+		t.Errorf("%d write(s), %d indexed after the first write failed; want 1 and 0", s.calls, stats.FilesIndexed)
+	}
+	if stats.Reconciliation.Complete() {
+		t.Error("a run stopped by a failed write reads as complete")
+	}
+	noLeak(t, before)
+}
+
+// TestCancelWhileTheQueueIsFull: Ctrl-C while the writer is busy and the
+// workers wait on the queue. The run ends cleanly, the files already handed
+// to the writer are written, nothing more is parsed, and every goroutine has
+// exited.
+func TestCancelWhileTheQueueIsFull(t *testing.T) {
+	root := manyFiles(t, 200)
+	s := &writerSink{block: make(chan struct{}), blocked: make(chan struct{})}
+	before := runtime.NumGoroutine()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+	var stats Stats
+	var err error
+	go func() {
+		defer close(done)
+		stats, err = runnerFor(t, root, Options{Workers: 4}).Run(ctx, s)
+	}()
+	<-s.blocked
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	close(s.block)
+	<-done
+
+	if err != nil {
+		t.Fatalf("a cancelled run should end cleanly, got %v", err)
+	}
+	s.check(t)
+	if len(s.written) == 200 {
+		t.Error("cancellation did not stop the run")
+	}
+	if stats.Reconciliation.Complete() {
+		t.Error("a cancelled run reads as complete")
+	}
+	noLeak(t, before)
+}
