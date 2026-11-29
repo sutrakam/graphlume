@@ -41,29 +41,42 @@ graphlume ui
 `init --index` builds the index and resolves calls between files (for Go, with
 the compiler's type checker), which is what the Map and every caller list read.
 
-`graphlume ui` prints the address and stays in the foreground. Press Ctrl-C to
-stop it.
+`graphlume ui` attaches the repository to the portal hub, starts the hub in
+the background if none is running, prints the repository's address and
+returns to your shell.
 
 ```text
-GraphLume portal: http://127.0.0.1:7777/
-  index      /work/payment-platform/.graphlume/index.db (opened read-only; this portal never writes)
-  binding    loopback only — not reachable from other machines.
-             Requests whose Host header is not a loopback address are refused, so a
-             page on the internet cannot use your browser to read this index.
-
-Press Ctrl-C to stop.
+◆ GRAPHLUME · Portal
+  http://127.0.0.1:7777/p/payment-platform/
+  ├── Project: payment-platform (attached)
+  ├── Hub:     PID 41210 · 127.0.0.1:7777 · started in the background
+  ├── Others:  graphlume ui projects · graphlume ui attach <id>
+  └── Stop:    graphlume ui stop
 ```
 
 Open the address in a browser. Everything is served from the binary: there is
 no npm, no build step and no CDN, so it works offline.
 
+**Several repositories.** Run `graphlume ui` in another indexed repository,
+in any terminal, and it joins the same hub: one process, one port, each
+repository at its own `/p/<id>/` address. The selector beside the logo
+switches between them. **Indexes** (choose *Manage indexes…* in the selector)
+lists every repository GraphLume has registered on this machine, attached or
+not, with Add and Remove; adding or removing changes only which indexes the
+hub serves, never an index. From a terminal: `graphlume ui projects`,
+`graphlume ui attach <id>`, `graphlume ui detach <id>`. The hub opens an index
+only while it is being viewed and closes one unused for 15 minutes, so ten
+attached repositories cost about what one does.
+
 | Flag | Effect |
 |---|---|
-| `--port N` | Port to listen on. `0` picks a free one. Default `7777`. |
+| `--port N` | The hub's port. `0` picks a free one. Default `$GRAPHLUME_UI_PORT`, else `7777`. |
 | `--host ADDR` | Loopback address to bind: `127.0.0.1`, `::1` or `localhost`. Any other address is refused. |
-| `--print-url` | Print the URL that would be served and exit, without listening. |
-| `--project PATH` | Global flag. The repository whose index to serve. |
-| `--json` | Global flag. Print the URL, address and index path as JSON instead of the banner. |
+| `--print-url` | Print this repository's address and exit, without starting anything. |
+| `--open` | Open the page in your default browser. |
+| `--foreground` | Serve the hub in this terminal; Ctrl-C stops it. |
+| `--project PATH` | Global flag. The repository to attach and open. |
+| `--json` | Global flag. Print the URL, project and hub as JSON instead of the banner. |
 
 ---
 

@@ -4171,16 +4171,43 @@ command that returns it. Confidence reads as a word: proven, very likely,
 uncertain or a guess. There is a Light and Dark theme toggle. See the
 [portal guide](guides/portal-guide.md).
 
+**One portal for every index.** The portal is a hub: one background process
+on one port that serves every attached repository at
+`http://127.0.0.1:7777/p/<id>/`. `graphlume ui` in an indexed repository
+attaches it, starts the hub if none is running, prints that repository's URL
+and returns to the shell. Run it in another repository, in another terminal,
+and it joins the same hub instead of failing on the port. Switch indexes with
+the selector at the top of the page; add or remove them on the page's
+**Indexes** view or with the subcommands below. The hub opens an index only
+when it is viewed, keeps at most six open and closes one unused for 15
+minutes.
+
 | Flag | Effect |
 |---|---|
-| `--port N` | port to listen on; `0` picks a free one (default `$GRAPHLUME_UI_PORT`, else `7777`) |
+| `--port N` | the hub's port; `0` picks a free one (default `$GRAPHLUME_UI_PORT`, else `7777`) |
 | `--host ADDR` | loopback address to bind: `127.0.0.1`, `::1` or `localhost`; any other address is refused |
-| `--print-url` | print the URL that would be served and exit |
+| `--print-url` | print this repository's URL on the hub and exit |
+| `--open` | open this repository's page in the default browser |
+| `--foreground` | serve the hub in this terminal (Ctrl+C stops it) instead of in the background |
+| `-d`, `--background` | kept for compatibility; the hub runs in the background unless `--foreground` |
 
-The portal has no route that writes. Run `graphlume index` or keep
-`graphlume watch` running to refresh the index.
+| Subcommand | Does |
+|---|---|
+| `ui projects` (`ls`) | every registered repository: ID, name, attached or available, indexed or not, last indexed, languages, path (`--attached`, `--available`, `--json`) |
+| `ui attach [id\|path\|name]` | add an indexed repository to the hub; with no argument at a terminal, pick from a list. A name two repositories share is refused: use the ID |
+| `ui detach <id\|path\|name>` | remove it from the hub; its index and registry entry are untouched |
+| `ui stop` | stop the hub; the attached list is kept for the next `graphlume ui` |
 
-The portal opens the index read-only and registers no route that writes.
+The attached list is `~/.graphlume/hub.json`; the registry
+(`~/.graphlume/registry.json`, written by `init`) stays the record of which
+repositories exist. A change from the page or the CLI reaches a running hub
+within seconds. Run `graphlume index` or keep `graphlume watch` running to
+refresh an index.
+
+The portal opens every index read-only. Its one write is the hub's attached
+list: the Indexes view's Add and Remove, which need a token the hub issues at
+start, take a registry ID (never a path), and pass the same loopback and
+same-origin checks as every other request.
 
 It binds to `127.0.0.1` and refuses requests whose `Host` is not a loopback
 address, because a page on the public internet can otherwise point your own
@@ -4191,7 +4218,7 @@ other origin, so it works offline.
 
 ```
 $ graphlume ui --print-url
-http://127.0.0.1:7777/
+http://127.0.0.1:7777/p/checkout/
 ```
 
 ### `ui export`

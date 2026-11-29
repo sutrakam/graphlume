@@ -26,6 +26,44 @@ internal/mcp      the tools agents call (overview, symbol, explore, graph, ...)
 return asks for it through the read-only `graph` tool rather than through a new
 route.
 
+## The hub
+
+`graphlume ui` serves the portal from a hub (`internal/uihub`): one process
+that holds every attached index and serves each under `/p/<id>/`.
+
+```
+GET  /p/<id>/…              the embedded page (portal.Assets), for any id
+*    /p/<id>/api/v1/…       that project's runtime: the REST handler above
+GET  /api/v1/hub            health: name, hub: true, version, pid, token
+GET  /api/v1/hub/projects   registry joined with hub.json, fresh each time
+POST|DELETE /api/v1/hub/projects/{id}   attach / detach (token required)
+*    /api/v1/…              the project the hub was started for (pre-hub URLs)
+```
+
+- **Catalog** (`catalog.go`) joins `~/.graphlume/registry.json` (what exists)
+  with `~/.graphlume/hub.json` (what is attached). `Live` caches it on the two
+  files' stamps, so a request costs two `stat` calls; both files are replaced
+  by rename on every write, so a change is never missed or half-read.
+- **Runtimes** (`runtimes.go`) build a project's API on first use (the
+  single-project portal's stack, from that project's own config), share one
+  build between concurrent first requests, keep at most six open (least
+  recently used closed first), close one idle for 15 minutes, never close
+  one serving a request, and rebuild when the index file is replaced. The
+  semantic model is shared between projects with the same consent.
+- **Writes** are only attach and detach, through
+  `multirepo.MutateHubState` under `hub.lock`, the same lock-and-rename the
+  registry uses. The CLI's `ui attach` and `ui detach` use it too; the hub
+  re-checks `hub.json` every two seconds and closes a detached project's
+  runtime.
+- **Joining.** `graphlume ui` probes the port's `/api/v1/hub`: a hub is
+  joined, a free port gets a hub started in the background
+  (`ui --foreground`, output in `~/.graphlume/hub.log`), anything else gets
+  the port-in-use guidance. The hub records its bound address in procreg.
+
+The page's API base is relative (`api/v1`), so the same assets ask the index
+of the path they were loaded from; the hub routes (`/api/v1/hub…`) are
+absolute.
+
 ## Security
 
 The portal shows the structure of a private codebase and has no login, so:
