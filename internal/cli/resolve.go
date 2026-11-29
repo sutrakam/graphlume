@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/lsp"
 	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
@@ -271,6 +272,8 @@ servers that evaluate project build files).`,
 				}
 				if !background {
 					traced := newTraceSteps()
+					ciStarted := time.Now()
+					ranFailed := map[string]bool{}
 					ciOut = pipeline.RunCompilerIndexers(ctx, reg, run.ID, pipeline.CompilerIndexOptions{
 						Root: cfg.RepoRoot, Config: ciCfg, Logger: g.Log(), AllowRepoBuild: allowBuild,
 						Timeout: resolveTimeout,
@@ -282,6 +285,9 @@ servers that evaluate project build files).`,
 						},
 						OnStepDone: func(step indexer.Step, _, total int, d time.Duration, cached bool, err error) {
 							traced.finished(step)
+							if err != nil && !cached {
+								ranFailed[step.Project.Dir+"\x00"+string(step.Indexer)] = true
+							}
 							switch {
 							case progress == nil:
 							case cached:
@@ -300,6 +306,9 @@ servers that evaluate project build files).`,
 					traced.close()
 					if progress != nil {
 						progress.stop()
+					}
+					if ctx.Err() == nil {
+						recordForegroundCompilers(g, run.ID, ciStarted, ciOut, ranFailed)
 					}
 					if err := ctx.Err(); err != nil {
 						// Ctrl-C: the stopped runs are not failures, and
@@ -674,5 +683,47 @@ func lspBridgeJSON(outcome lsp.BridgeOutcome) any {
 		"total_upgraded": outcome.TotalUpgraded(),
 		"total_inserted": outcome.TotalInserted(),
 		"note":           outcome.Note,
+	}
+}
+
+// recordForegroundCompilers writes how this resolve's compiler indexers ended
+// where background enrichment writes it, so `status` and `enrich status` can
+// name a run that failed instead of advising to install an indexer that is
+// installed. It leaves the record alone while a background enrichment is
+// running, and replaces an older one, so a later success clears a failure.
+func recordForegroundCompilers(g *Global, runID int64, started time.Time, out pipeline.CompilerIndexOutcome, ranFailed map[string]bool) {
+	if len(out.Steps) == 0 {
+		return
+	}
+	dir := filepath.Dir(g.DBPath())
+	if cur, ok := enrich.Load(dir); ok && cur.Running() {
+		return
+	}
+	now := time.Now().Unix()
+	s := enrich.State{
+		PID: os.Getpid(), Executable: "resolve", BinaryVersion: Version,
+		Started: started.Unix(), Heartbeat: now, Finished: now, BaseRun: runID,
+		Phase: enrich.PhaseDone,
+		// resolve has just printed how each run ended.
+		Announced: true,
+	}
+	for _, cs := range out.Steps {
+		st := enrich.Step{Project: cs.Dir, Indexer: cs.Indexer, Started: started.Unix(), Finished: now}
+		switch {
+		case cs.Reused:
+			st.Status = "reused"
+		case cs.Ran:
+			st.Status = "done"
+		case cs.Skipped != "" && ranFailed[cs.Dir+"\x00"+cs.Indexer]:
+			st.Status, st.Code, st.Detail, st.Diagnostic = "failed", pipeline.StepCode(cs.Skipped), cs.Skipped, cs.Diagnostic
+		case cs.Skipped != "":
+			st.Status, st.Code, st.Detail = "skipped", pipeline.StepCode(cs.Skipped), cs.Skipped
+		default:
+			continue
+		}
+		s.Steps = append(s.Steps, st)
+	}
+	if err := enrich.Save(dir, s); err != nil {
+		g.Log().Debug("could not record the compiler runs", "error", err)
 	}
 }

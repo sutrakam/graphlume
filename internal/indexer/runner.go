@@ -184,8 +184,18 @@ func (r Result) Diagnostic() string {
 		// or the last seven when none does.
 		lines = append([]string(nil), all[:3]...)
 		var failing []string
+		follow := 0
 		for _, l := range all[3:] {
-			if statesFailure(l) && len(failing) < 12 {
+			keep := statesFailure(l) || (follow > 0 && strings.TrimSpace(l) != "")
+			if follow > 0 && strings.TrimSpace(l) != "" {
+				follow--
+			}
+			if strings.Contains(l, "What went wrong") {
+				// Gradle states the reason on the lines after this one,
+				// in words no marker matches.
+				follow = 2
+			}
+			if keep && len(failing) < 12 {
 				failing = append(failing, l)
 			}
 		}

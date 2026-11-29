@@ -109,8 +109,13 @@ func javaBuildArgs(p Project) []string {
 			// its own --batch-mode, and a second one broke its parsing.
 		}
 	case "gradle":
-		// Same shape: the task comes first, then the exclusions.
-		return []string{"build", "-x", "test", "-x", "javadoc", "-x", "checkstyleMain"}
+		// Only compilation, asked for directly: `classes` compiles the main
+		// sources in every project that has them and runs nothing else. The
+		// earlier `build -x test -x javadoc -x checkstyleMain` failed outright
+		// on any project without a checkstyle plugin ("Task 'checkstyleMain'
+		// not found", spring-petclinic-kotlin), since Gradle refuses to
+		// exclude a task that does not exist.
+		return []string{"classes"}
 	default:
 		return nil
 	}

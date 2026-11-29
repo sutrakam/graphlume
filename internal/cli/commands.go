@@ -843,12 +843,18 @@ var documentLanguage = map[string]bool{
 // failedIndexerFor is the last enrichment's failed run of lang's compiler
 // indexer, if there was one.
 func failedIndexerFor(s enrich.State, lang string) (enrich.Step, bool) {
-	pin, ok := indexer.PinFor(indexer.Language(lang))
-	if !ok {
+	name := ""
+	if pin, ok := indexer.PinFor(indexer.Language(lang)); ok {
+		name = string(pin.Indexer)
+	} else if lang == "kotlin" || lang == "scala" {
+		// scip-java compiles a JVM build's Kotlin and Scala too.
+		name = string(indexer.SCIPJava)
+	}
+	if name == "" {
 		return enrich.Step{}, false
 	}
 	for _, st := range s.Failed() {
-		if st.Indexer == string(pin.Indexer) {
+		if st.Indexer == name {
 			return st, true
 		}
 	}

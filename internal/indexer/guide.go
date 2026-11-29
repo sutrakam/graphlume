@@ -292,6 +292,7 @@ var indexerSize = map[Indexer]string{
 	SCIPGo:         "about 15 MB installed",
 	SCIPDotnet:     "about 160 MB installed (a 57 MB download)",
 	SCIPRuby:       "about 20 MB installed",
+	SCIPJava:       "about 85 MB, once",
 }
 
 // LooseLanguage is a language with source files and no project to index them
@@ -604,10 +605,9 @@ func indexerItem(pin Pin, lang Language, after string) SetupItem {
 
 func pinnedIndexerItem(pin Pin, lang Language, after string) SetupItem {
 	in := Install{Indexer: pin.Indexer, Language: lang, Ref: pin.Ref(), Source: pin.Source(), Pin: pin}
+	// No guess when the size is not recorded: "small" was printed for the
+	// 85 MB scip-java release. An empty size leaves the row out.
 	size := indexerSize[pin.Indexer]
-	if size == "" {
-		size = "small"
-	}
 	return SetupItem{
 		Key:        "indexer:" + string(pin.Indexer),
 		Kind:       SetupIndexer,

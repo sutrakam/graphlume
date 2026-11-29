@@ -637,22 +637,40 @@ func diagnosticLines(d string) []string {
 	// command (the "$ ..." line, when there is one) and the lines that say
 	// what went wrong, without the build tool's boilerplate about how to get
 	// more output; with no such line, the first lines are all there is.
+	// What comes before the command line is GraphLume's own hint about the
+	// failure (indexer.failureHint): kept whole, it is the most useful line.
 	var out []string
-	if len(lines) > 0 && strings.HasPrefix(lines[0], "$ ") {
-		out = append(out, lines[0])
-	}
-	for _, l := range lines {
-		if len(out) == 6 {
+	cmdAt := -1
+	for i := 0; i < len(lines) && i < 3; i++ {
+		if strings.HasPrefix(lines[i], "$ ") {
+			cmdAt = i
 			break
 		}
-		if isErrorLine(l) {
+	}
+	if cmdAt >= 0 {
+		out = append(out, lines[:cmdAt+1]...)
+		lines = lines[cmdAt+1:]
+	}
+	head := len(out)
+	follow := 0
+	for _, l := range lines {
+		if len(out) == head+6 {
+			break
+		}
+		keep := isErrorLine(l) || follow > 0
+		if follow > 0 {
+			follow--
+		}
+		if strings.Contains(l, "What went wrong") {
+			follow = 1 // Gradle's reason is the next line
+		}
+		if keep {
 			out = append(out, l)
 		}
 	}
-	if len(out) <= 1 {
-		out = out[:0]
+	if len(out) == head {
 		for _, l := range lines {
-			if len(out) == 3 {
+			if len(out) == head+3 {
 				break
 			}
 			out = append(out, l)

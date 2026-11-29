@@ -402,6 +402,16 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		// simply "index --output".
 		env := jvmEnv(os.Environ(), e.Toolchain)
 		if searchesOffPath(e.Runner) {
+			if javaBuildTool(p) == "gradle" {
+				// See gradlejdk.go: an older Gradle does not run on a newer JDK.
+				if home, gradle, maxJDK := gradleJDKHome(projectDir, currentJDKHome(env), installedJDKHomes()); home != "" {
+					env = setEnv(env, "JAVA_HOME", home)
+					env = prependEnv(env, "PATH", filepath.Join(home, "bin"), filepath.ListSeparator)
+					if e.Log != nil {
+						e.Log.Info("running the Gradle build on an older JDK", "gradle", gradle, "newest_jdk_it_runs_on", maxJDK, "java_home", home)
+					}
+				}
+			}
 			if dir := oldBashShim(env); dir != "" {
 				// See bashshim.go: scip-java's javac stand-in fails on bash 3.2.
 				env = prependEnv(env, "PATH", dir, filepath.ListSeparator)

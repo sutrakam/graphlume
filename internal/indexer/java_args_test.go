@@ -40,3 +40,13 @@ func TestFailureHintNamesTheJDKMismatch(t *testing.T) {
 		t.Errorf("hint = %q", h)
 	}
 }
+
+// A Gradle build is asked only to compile: excluding a task the project does
+// not have (checkstyleMain) fails the whole build.
+func TestJavaGradleArgsOnlyCompile(t *testing.T) {
+	args := javaArgs(Project{Language: LangJava, Markers: []string{"build.gradle.kts"}}, "out.scip")
+	build := args[slices.Index(args, "--")+1:]
+	if strings.Join(build, " ") != "classes" {
+		t.Errorf("gradle args: %v", build)
+	}
+}

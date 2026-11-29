@@ -26,3 +26,19 @@ func TestDiagnosticLinesKeepTheReason(t *testing.T) {
 		t.Errorf("fallback got %q", got)
 	}
 }
+
+// GraphLume's hint above the command is kept.
+func TestDiagnosticLinesKeepTheHint(t *testing.T) {
+	d := "the project's build tool is older than this JDK: set JAVA_HOME\n$ ./gradlew build\nStarting a Gradle Daemon\n* What went wrong:\n> Unsupported class file major version 69"
+	got := diagnosticLines(d)
+	if len(got) < 3 || !strings.HasPrefix(got[0], "the project's build tool") || got[1] != "$ ./gradlew build" || !strings.Contains(strings.Join(got, "|"), "What went wrong") {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestDiagnosticLinesKeepGradlesReason(t *testing.T) {
+	d := "$ ./gradlew classes\nFAILURE: Build failed with an exception.\n* What went wrong:\nTask 'checkstyleMain' not found in root project 'x'.\n* Try:\n> Run gradlew tasks"
+	if got := strings.Join(diagnosticLines(d), "|"); !strings.Contains(got, "Task 'checkstyleMain' not found") {
+		t.Errorf("got %q", got)
+	}
+}

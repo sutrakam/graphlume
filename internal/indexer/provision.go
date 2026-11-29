@@ -296,7 +296,7 @@ var pins = []Pin{
 }
 
 func rubyReleaseURL() string {
-	switch runtime.GOOS + "/" + runtime.GOARCH {
+	switch runtime.GOOS + "/" + hostArch() {
 	case "darwin/arm64":
 		return "https://github.com/sourcegraph/scip-ruby/releases/download/scip-ruby-v0.5.1/scip-ruby-arm64-darwin"
 	case "linux/amd64":
@@ -307,7 +307,7 @@ func rubyReleaseURL() string {
 }
 
 func rubyReleaseSHA256() string {
-	switch runtime.GOOS + "/" + runtime.GOARCH {
+	switch runtime.GOOS + "/" + hostArch() {
 	case "darwin/arm64":
 		return "af0c8be10e714b56eb4a9ac64ec0014e7eff15cca86eb77a88eac58be222ddb1"
 	case "linux/amd64":

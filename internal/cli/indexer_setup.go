@@ -778,13 +778,13 @@ func (s *guidedSetup) provision(it indexer.SetupItem) error {
 	var stop func()
 	began := time.Now()
 	if ui.color {
-		live := "Installing " + it.Install.Ref + " (" + it.Size + ")"
+		live := "Installing " + it.Install.Ref + sizeNote(it.Size)
 		if it.Install.Pin.Channel == indexer.ChannelDocker {
 			live = "Downloading the " + string(it.Install.Indexer) + " image (" + it.Size + ")"
 		}
 		stop = whileRunning(ui, "  "+live)
 	} else {
-		s.printf("    Installing %s (%s)...\n", it.Install.Ref, it.Size)
+		s.printf("    Installing %s%s...\n", it.Install.Ref, sizeNote(it.Size))
 		what := "still installing " + string(it.Install.Indexer)
 		if it.Install.Pin.Channel == indexer.ChannelDocker {
 			// docker pull is run quietly and says nothing for minutes; the size
@@ -809,4 +809,12 @@ func (s *guidedSetup) provision(it indexer.SetupItem) error {
 		s.printf("    Installed %s %s.\n", d.Indexer, d.Version)
 	}
 	return nil
+}
+
+// sizeNote is " (<size>)", or nothing when the size is not recorded.
+func sizeNote(size string) string {
+	if size == "" {
+		return ""
+	}
+	return " (" + size + ")"
 }
