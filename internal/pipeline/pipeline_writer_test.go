@@ -221,25 +221,42 @@ func TestCancelWhileTheQueueIsFull(t *testing.T) {
 }
 
 // slowFirstParsers parses the files whose name starts with "a" slowly, so
-// that the workers finish them after files dispatched later.
-type slowFirstParsers struct{ parse.Registry }
+// that the workers finish them after files dispatched later, and records the
+// order the parses finished in. Both lookups are wrapped: the runner asks by
+// language, and the path is known only when Parse is called.
+type slowFirstParsers struct {
+	parse.Registry
+	mu       *sync.Mutex
+	finished *[]string
+}
 
-type slowParser struct{ parse.Parser }
+type slowParser struct {
+	parse.Parser
+	r slowFirstParsers
+}
 
 func (p slowParser) Parse(ctx context.Context, path string, src []byte) (*parse.Result, error) {
-	time.Sleep(30 * time.Millisecond)
-	return p.Parser.Parse(ctx, path, src)
-}
-
-func (r slowFirstParsers) slow(path string, p parse.Parser) parse.Parser {
-	if p == nil || !strings.HasPrefix(filepath.Base(path), "a") {
-		return p
+	if strings.HasPrefix(filepath.Base(path), "a") {
+		time.Sleep(30 * time.Millisecond)
 	}
-	return slowParser{p}
+	res, err := p.Parser.Parse(ctx, path, src)
+	p.r.mu.Lock()
+	*p.r.finished = append(*p.r.finished, filepath.ToSlash(path))
+	p.r.mu.Unlock()
+	return res, err
 }
 
-func (r slowFirstParsers) ForFile(path string) parse.Parser {
-	return r.slow(path, r.Registry.ForFile(path))
+func (r slowFirstParsers) wrap(p parse.Parser) parse.Parser {
+	if p == nil {
+		return nil
+	}
+	return slowParser{p, r}
+}
+
+func (r slowFirstParsers) ForFile(path string) parse.Parser { return r.wrap(r.Registry.ForFile(path)) }
+
+func (r slowFirstParsers) ForLanguage(lang string) parse.Parser {
+	return r.wrap(r.Registry.ForLanguage(lang))
 }
 
 // TestRunWritesFilesInDispatchOrder: the files reach the sink in the order
@@ -258,10 +275,20 @@ func TestRunWritesFilesInDispatchOrder(t *testing.T) {
 	writeTree(t, root, files)
 	sort.Strings(want)
 	s := &writerSink{}
-	if _, err := runnerFor(t, root, Options{Workers: 6, Parsers: slowFirstParsers{parse.NewRegistry()}}).Run(context.Background(), s); err != nil {
+	var finished []string
+	parsers := slowFirstParsers{parse.NewRegistry(), &sync.Mutex{}, &finished}
+	if _, err := runnerFor(t, root, Options{Workers: 6, Parsers: parsers}).Run(context.Background(), s); err != nil {
 		t.Fatal(err)
 	}
 	s.check(t)
+	// The test means something only if the parses really finished out of
+	// dispatch order.
+	if len(finished) != len(want) {
+		t.Fatalf("%d parses finished, want %d", len(finished), len(want))
+	}
+	if sort.StringsAreSorted(finished) {
+		t.Fatal("every parse finished in dispatch order; the slow parses did not take effect")
+	}
 	if strings.Join(s.written, "\n") != strings.Join(want, "\n") {
 		t.Errorf("written in the order\n%s\nwant\n%s", strings.Join(s.written, "\n"), strings.Join(want, "\n"))
 	}
