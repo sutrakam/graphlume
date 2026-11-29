@@ -373,6 +373,7 @@ func (p policySource) Check(ctx stdctx.Context) (verify.PolicyReport, error) {
 		Reg:        p.s.reg,
 		RunID:      p.s.runID,
 		LocalIndex: p.g.DBPath(),
+		Log:        p.g.Log(),
 		Diff: func(stdctx.Context, model.Confidence) (impact.DiffReport, error) {
 			return impact.DiffReport{}, errors.New("verify evaluates no rule that needs a revision range")
 		},

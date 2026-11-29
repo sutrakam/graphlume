@@ -2036,7 +2036,43 @@ func verifyGraph(cmd *cobra.Command, dbPath string) []check {
 		}
 		out = append(out, c)
 	}
-	return out
+	return append(out, depSummaryCheck(ctx, db))
+}
+
+// depSummaryCheck compares the policy rules' dependency summaries (schema v6)
+// with a recompute from the edges. The directory of a file is path.Dir of
+// its path, which SQL cannot compute, so this check is Go rather than one of
+// the SQL invariants above. Summaries the rules do not read (a write pending
+// in file_rollup_dirty, or no published run) are not compared.
+func depSummaryCheck(ctx context.Context, db *store.DB) check {
+	const name = "stale dependency summaries"
+	var runID int64
+	err := db.QueryRowContext(ctx, `SELECT id FROM index_runs WHERE committed = 1`).Scan(&runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return check{Name: name, Status: "ok", Detail: "no published run"}
+	}
+	if err != nil {
+		return check{Name: name, Status: "fail", Detail: err.Error()}
+	}
+	diff, inUse, err := registry.New(db).VerifyDependencySummaries(ctx, runID)
+	if err != nil {
+		return check{Name: name, Status: "fail", Detail: err.Error()}
+	}
+	if !inUse {
+		return check{Name: name, Status: "ok",
+			Detail: "not in use until the next 'graphlume index' or 'graphlume resolve' sums them; the policy rules read the edges meanwhile"}
+	}
+	if len(diff) == 0 {
+		return check{Name: name, Status: "ok", Detail: "none"}
+	}
+	return check{
+		Name:     name,
+		Status:   "fail",
+		Detail:   fmt.Sprintf("%d found — dep_dir_edges or dep_symbol_fanout rows that disagree with the edges they sum", len(diff)),
+		Impact:   "policy check (acyclic_packages, no_new_cycles, max_out_degree, forbid_edge) may report dependencies the index no longer holds, or miss ones it does",
+		Remedy:   "run 'graphlume resolve' — it sums them again; report it if the count survives",
+		Examples: diff[:min(3, len(diff))],
+	}
 }
 
 // queryExamples returns up to a few locations for a failing invariant.

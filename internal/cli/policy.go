@@ -189,6 +189,7 @@ func evaluatePolicy(ctx context.Context, g *Global, s *session, repo *acquiregit
 		Reg:        s.reg,
 		RunID:      s.runID,
 		LocalIndex: g.DBPath(),
+		Log:        g.Log(),
 		Diff: func(ctx context.Context, floor model.Confidence) (impact.DiffReport, error) {
 			if pre != nil && pre.diff != nil && pre.diffFloor == floor {
 				return *pre.diff, nil
