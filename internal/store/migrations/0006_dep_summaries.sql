@@ -79,6 +79,23 @@ CREATE INDEX idx_dep_symbol_fanout_medium ON dep_symbol_fanout (index_run_id, n_
 -- cascade knows only its id (as idx_edges_src_fk).
 CREATE INDEX idx_dep_symbol_fanout_src_fk ON dep_symbol_fanout (src_id);
 
+-- Every dependency edge from the definitions of one file of the run with a
+-- path, packed in one value (registry/depout.go has the format): its ends,
+-- their files, kind, confidence, where it is written and its source's start
+-- line, which is everything the rules read of an edge. The rules read the
+-- edges of the files they report on from here, one row per file: forbid_edge
+-- the files its from glob matches, acyclic_packages and no_new_cycles the
+-- files of a reported cycle's hops. From `edges` that is a row lookup per
+-- edge, tens of thousands for a broad glob. A file whose definitions have no
+-- dependency has no row; a deleted file takes its row with it.
+CREATE TABLE dep_file_out (
+    file_id      INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+    index_run_id INTEGER NOT NULL REFERENCES index_runs(id) ON DELETE CASCADE,
+    edges        BLOB    NOT NULL
+);
+-- Foreign-key index for the run's cascade.
+CREATE INDEX idx_dep_file_out_run ON dep_file_out (index_run_id);
+
 -- An upgraded index has no summaries yet: mark its published run for a full
 -- sum. Until the next `graphlume index` or `graphlume resolve` sums it, the
 -- rules read every edge.

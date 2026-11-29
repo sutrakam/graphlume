@@ -2068,7 +2068,7 @@ func depSummaryCheck(ctx context.Context, db *store.DB) check {
 	return check{
 		Name:     name,
 		Status:   "fail",
-		Detail:   fmt.Sprintf("%d found — dep_dir_edges or dep_symbol_fanout rows that disagree with the edges they sum", len(diff)),
+		Detail:   fmt.Sprintf("%d found — dep_dir_edges, dep_symbol_fanout or dep_file_out rows that disagree with the edges they sum", len(diff)),
 		Impact:   "policy check (acyclic_packages, no_new_cycles, max_out_degree, forbid_edge) may report dependencies the index no longer holds, or miss ones it does",
 		Remedy:   "run 'graphlume resolve' — it sums them again; report it if the count survives",
 		Examples: diff[:min(3, len(diff))],

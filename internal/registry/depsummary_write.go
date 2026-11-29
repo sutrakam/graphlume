@@ -125,6 +125,20 @@ func rebuildDepSummaries(ctx context.Context, tx rollupTx, runID int64) error {
 	if err := writeFileDirs(ctx, tx, runID, files); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM dep_file_out WHERE index_run_id = ?`, runID); err != nil {
+		return fmt.Errorf("registry: dependency summaries: clear edges of files: %w", err)
+	}
+	refs, err := dependencyEdgeRefs(ctx, tx, runID, policy.DependencyKinds)
+	if err != nil {
+		return fmt.Errorf("registry: dependency summaries: %w", err)
+	}
+	withDir := make(map[int64]bool, len(files))
+	for _, f := range files {
+		withDir[f.id] = true
+	}
+	if err := writeDepOut(ctx, tx, runID, refs, func(id int64) bool { return withDir[id] }); err != nil {
+		return err
+	}
 	for _, stmt := range []struct{ what, sql string }{
 		{"clear directory edges", `DELETE FROM dep_dir_edges WHERE index_run_id = ?1`},
 		{"sum directory edges", depDirEdgesSQL("")},
@@ -213,6 +227,19 @@ func updateTouchedDepSummaries(ctx context.Context, tx rollupTx, runID int64) er
 		return fmt.Errorf("registry: dependency summaries: clear touched directories: %w", err)
 	}
 	if err := writeFileDirs(ctx, tx, runID, files); err != nil {
+		return err
+	}
+	// The touched files' own edges: every changed edge recorded its source
+	// file, so no other file's packed edges changed.
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM dep_file_out WHERE file_id IN (SELECT value FROM json_each(?))`, jsonIDs(touched)); err != nil {
+		return fmt.Errorf("registry: dependency summaries: clear touched files' edges: %w", err)
+	}
+	refs, err := depEdgesFrom(ctx, tx, runID, present)
+	if err != nil {
+		return err
+	}
+	if err := writeDepOut(ctx, tx, runID, refs, func(int64) bool { return true }); err != nil {
 		return err
 	}
 

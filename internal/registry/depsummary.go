@@ -18,8 +18,10 @@ import (
 // whole-graph policy rules. dep_file_dirs holds each file's directory as the
 // rules compute it, dep_dir_edges the strongest dependency between two
 // directories, dep_symbol_fanout each definition's distinct targets at each
-// floor. They are kept with the file rollups (depsummary_write.go) and read
-// only while they describe the run (DependencySummaries.Fresh).
+// floor, dep_file_out each file's own dependency edges packed in one row
+// (depout.go), which the rules read their evidence from. They are kept with
+// the file rollups (depsummary_write.go) and read only while they describe
+// the run (DependencySummaries.Fresh).
 
 // dirOf is a file's directory and whether it is a Go test file, exactly as
 // the policy rules compute them from its path: slash form, then path.Dir,
@@ -174,6 +176,50 @@ func (r *Registry) VerifyDependencySummaries(ctx context.Context, runID int64) (
 		diff = append(diff, fmt.Sprintf("dep_dir_edges %s -> %s: missing, live %d/%d", k.src, k.dst, live.all, live.nontest))
 	}
 
+	// Each file's packed edges, compared as sorted lists.
+	liveOut := map[int64][]string{}
+	for _, e := range refs {
+		if _, _, ok := dirOf(paths[e.SrcFileID]); ok {
+			liveOut[e.SrcFileID] = append(liveOut[e.SrcFileID], fmt.Sprintf("%+v", e))
+		}
+	}
+	outRows, err := s.tx.QueryContext(ctx, `SELECT file_id, edges FROM dep_file_out WHERE index_run_id = ?`, runID)
+	if err != nil {
+		return nil, true, fmt.Errorf("registry: verify edges of files: %w", err)
+	}
+	for outRows.Next() {
+		var id int64
+		var packed []byte
+		if err := outRows.Scan(&id, &packed); err != nil {
+			_ = outRows.Close()
+			return nil, true, fmt.Errorf("registry: verify edges of files: scan: %w", err)
+		}
+		live := liveOut[id]
+		delete(liveOut, id)
+		got, err := decodeDepOut(id, packed)
+		if err != nil {
+			diff = append(diff, fmt.Sprintf("dep_file_out %s: %v", paths[id], err))
+			continue
+		}
+		kept := make([]string, len(got))
+		for i, e := range got {
+			kept[i] = fmt.Sprintf("%+v", e)
+		}
+		sort.Strings(kept)
+		sort.Strings(live)
+		if strings.Join(kept, "\n") != strings.Join(live, "\n") {
+			diff = append(diff, fmt.Sprintf("dep_file_out %s: kept %d edges, live %d, not the same", paths[id], len(kept), len(live)))
+		}
+	}
+	if err := outRows.Err(); err != nil {
+		_ = outRows.Close()
+		return nil, true, fmt.Errorf("registry: verify edges of files: %w", err)
+	}
+	_ = outRows.Close()
+	for id, live := range liveOut {
+		diff = append(diff, fmt.Sprintf("dep_file_out %s: missing, live %d edges", paths[id], len(live)))
+	}
+
 	// counts is n_low, n_medium, n_high, n_exact of a definition's targets.
 	counts := func(to map[int64]int) [4]int {
 		var c [4]int
@@ -303,48 +349,32 @@ func (s *DependencySummaries) FilePairs(ctx context.Context, kinds []string, flo
 }
 
 // EdgesBetween is every edge of the given kinds from a definition in one of
-// srcFiles to one in one of dstFiles, as DependencyEdgeRefs returns them. The
-// targets are read first and matched in Go, so each edge costs one row read
-// and no lookup of its target.
+// srcFiles to one in one of dstFiles, as DependencyEdgeRefs returns them.
+//
+// The join order is fixed: the source files' definitions, then their edges
+// through idx_edges_src, each target checked against dstFiles' definitions
+// before anything else is read for it. Left to choose, SQLite reads every
+// edge of the run (through idx_edges_conf or the unique key) to save a
+// lookup, which costs as much as the whole-graph read this replaces. The
+// unary + keeps the target and confidence terms off an index for that
+// reason.
 func (s *DependencySummaries) EdgesBetween(ctx context.Context, srcFiles, dstFiles []int64, kinds []string) ([]DependencyEdgeRef, error) {
 	if len(srcFiles) == 0 || len(dstFiles) == 0 || len(kinds) == 0 {
 		return nil, nil
 	}
-	dstFile := map[int64]int64{}
-	rows, err := s.tx.QueryContext(ctx,
-		`SELECT id, file_id FROM symbols WHERE file_id IN (SELECT value FROM json_each(?))`, jsonIDs(dstFiles))
-	if err != nil {
-		return nil, fmt.Errorf("registry: edges between files: targets: %w", err)
-	}
-	for rows.Next() {
-		var id, fid int64
-		if err := rows.Scan(&id, &fid); err != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("registry: edges between files: targets: %w", err)
-		}
-		dstFile[id] = fid
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, fmt.Errorf("registry: edges between files: targets: %w", err)
-	}
-	_ = rows.Close()
-
 	q := `SELECT e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
-	             ss.kind = 'file', ss.file_id, ss.start_line, 0
-	        FROM symbols ss
-	        JOIN edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
-	       WHERE ss.file_id IN (SELECT value FROM json_each(?2))
-	         AND e.kind IN (` + sqlList(kinds) + `)`
-	edges, err := s.tx.QueryContext(ctx, q, s.runID, jsonIDs(srcFiles))
+	             ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
+	        FROM json_each(?2) t
+	        CROSS JOIN symbols ss ON ss.file_id = t.value
+	        CROSS JOIN edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
+	        CROSS JOIN symbols ds ON ds.id = e.dst_id
+	       WHERE e.kind IN (` + sqlList(kinds) + `)
+	         AND +e.dst_id IN (SELECT id FROM symbols WHERE file_id IN (SELECT value FROM json_each(?3)))`
+	rows, err := s.tx.QueryContext(ctx, q, s.runID, jsonIDs(srcFiles), jsonIDs(dstFiles))
 	if err != nil {
 		return nil, fmt.Errorf("registry: edges between files: %w", err)
 	}
-	out, err := scanEdgeRefs(edges, func(d *DependencyEdgeRef) bool {
-		fid, ok := dstFile[d.DstID]
-		d.DstFileID = fid
-		return ok
-	})
+	out, err := scanEdgeRefs(rows, nil)
 	if err != nil {
 		return nil, fmt.Errorf("registry: edges between files: %w", err)
 	}
