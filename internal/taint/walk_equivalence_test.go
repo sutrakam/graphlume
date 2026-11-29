@@ -20,7 +20,8 @@ var equivalenceRules = []Rule{
 
 // randomSubgraph builds a subgraph the walk can run on: callable definitions
 // in a few files, CALLS edges of mixed confidence (cycles included), sink
-// definitions, sanitizers, sink call sites and dynamic call sites.
+// definitions, sanitizers, sink call sites and dynamic call sites, and now
+// and then an edge to a definition outside the subgraph.
 func randomSubgraph(r *rand.Rand) subgraph {
 	n := 5 + r.Intn(60)
 	files := []string{"api/a.go", "store/s.go", "lib/l.go"}
@@ -58,6 +59,9 @@ func randomSubgraph(r *rand.Rand) subgraph {
 	for i := 1; i <= n; i++ {
 		for k := r.Intn(4); k > 0; k-- {
 			dst := int64(1 + r.Intn(n))
+			if r.Intn(8) == 0 {
+				dst = int64(n + 1 + r.Intn(3)) // not in sg.syms: the walk skips it
+			}
 			sg.adj[int64(i)] = append(sg.adj[int64(i)], model.Edge{SrcID: int64(i), DstID: dst,
 				Kind: model.EdgeCalls, Confidence: confs[r.Intn(len(confs))]})
 		}

@@ -328,7 +328,7 @@ func Walk(ctx context.Context, g Graph, rules []Rule, opts Options, scope Scope)
 // path is rebuilt only when a finding needs it.
 type pathStep struct {
 	step   FlowStep
-	parent int32
+	parent int
 }
 
 // walk walks sg from each of its sources, for each rule.
@@ -396,14 +396,14 @@ func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Rep
 	}
 	type item struct {
 		id    int64
-		at    int32 // the step that reached id, in steps
-		depth int   // calls from the source
+		at    int // the step that reached id, in steps
+		depth int // calls from the source
 		conf  model.Confidence
 	}
 	var steps []pathStep
 	// pathTo is the path from the source to the step at, then last when it
 	// is not nil.
-	pathTo := func(at int32, last *FlowStep) []FlowStep {
+	pathTo := func(at int, last *FlowStep) []FlowStep {
 		n := 0
 		for i := at; i >= 0; i = steps[i].parent {
 			n++
@@ -424,7 +424,9 @@ func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Rep
 		return p
 	}
 
-	// One queue and one visited set serve every walk, emptied between them.
+	// One queue, one step arena and one visited set serve every walk, emptied
+	// between them. The queue is read by index rather than sliced from the
+	// front, so its backing array survives for the next walk.
 	var queue []item
 	visited := map[int64]bool{}
 	for _, srcID := range sg.sources {
@@ -520,7 +522,7 @@ func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Rep
 						continue
 					}
 					steps = append(steps, pathStep{step: stepFor(dst, "propagate"), parent: cur.at})
-					queue = append(queue, item{id: dst.ID, at: int32(len(steps) - 1), depth: cur.depth + 1, conf: conf})
+					queue = append(queue, item{id: dst.ID, at: len(steps) - 1, depth: cur.depth + 1, conf: conf})
 				}
 			}
 		}

@@ -11,7 +11,9 @@ import (
 
 // walkReference is walk as it was before the step arena: every queued item
 // carries a copy of its whole path. It is kept, in a test file only, as the
-// reference walk_equivalence_test.go compares walk against.
+// reference walk_equivalence_test.go compares walk against. A deliberate
+// change to what walk reports must be made here too, or this reference and
+// its test retired once the arena walk has its own coverage.
 func walkReference(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Report) {
 	// Sink definitions and sink call sites, per rule.
 	type ruleIndex struct {
