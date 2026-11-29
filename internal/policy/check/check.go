@@ -203,7 +203,11 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 			return res, fmt.Errorf("max_out_degree: %w", err)
 		}
 		res.Evaluated = append(res.Evaluated, policy.RuleMaxOutDegree)
-		res.Violations = append(res.Violations, maxOutDegree(g, *r)...)
+		vs, err := maxOutDegree(g, *r)
+		if err != nil {
+			return res, fmt.Errorf("max_out_degree: %w", err)
+		}
+		res.Violations = append(res.Violations, vs...)
 	}
 
 	if len(p.ForbidEdge) > 0 {
@@ -211,7 +215,10 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 		if err != nil {
 			return res, fmt.Errorf("forbid_edge: %w", err)
 		}
-		vs, notes := forbidEdges(g, p.ForbidEdge)
+		vs, notes, err := forbidEdges(g, p.ForbidEdge)
+		if err != nil {
+			return res, fmt.Errorf("forbid_edge: %w", err)
+		}
 		res.Evaluated = append(res.Evaluated, policy.RuleForbidEdge)
 		res.Violations = append(res.Violations, vs...)
 		res.Notes = append(res.Notes, notes...)

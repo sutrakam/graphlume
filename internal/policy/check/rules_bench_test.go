@@ -66,10 +66,14 @@ func BenchmarkPolicyGraphRulesOnly(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		forbidEdges(g, fe)
+		if _, _, err := forbidEdges(g, fe); err != nil {
+			b.Fatal(err)
+		}
 		if _, _, err := acyclicPackages(context.Background(), g, policy.AcyclicPackages{}); err != nil {
 			b.Fatal(err)
 		}
-		maxOutDegree(g, policy.MaxOutDegree{Scope: "internal", Limit: 10})
+		if _, err := maxOutDegree(g, policy.MaxOutDegree{Scope: "internal", Limit: 10}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
+	"github.com/satyendrakumarsingh/graphlume/internal/policy"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -104,9 +105,17 @@ func TestJoinedDependencyGraphMatchesTheGeneralRead(t *testing.T) {
 		line, srcLine                                                            int
 	}
 	norm := func(g *depGraph) []flat {
+		all := make([]*depEdge, len(g.edges))
+		for i := range g.edges {
+			all[i] = &g.edges[i]
+		}
+		if err := g.needNames(all); err != nil {
+			t.Fatal(err)
+		}
 		var out []flat
-		for _, e := range g.edges {
-			out = append(out, flat{string(e.Confidence), "", string(e.Kind), e.srcName, e.dstName,
+		for i := range g.edges {
+			e := &g.edges[i]
+			out = append(out, flat{string(e.Confidence), "", string(e.Kind), g.srcNameOf(e), g.dstNameOf(e),
 				g.files[e.srcFile], g.files[e.dstFile], g.dirs[e.srcDir], g.dirs[e.dstDir], e.path, e.line, e.srcLine})
 		}
 		sort.Slice(out, func(i, j int) bool {
@@ -116,5 +125,23 @@ func TestJoinedDependencyGraphMatchesTheGeneralRead(t *testing.T) {
 	}
 	if a, b := norm(joined), norm(plain); !reflect.DeepEqual(a, b) || len(a) != 3 {
 		t.Fatalf("joined read:\n%+v\ngeneral read:\n%+v", a, b)
+	}
+
+	// The rules that name what they report, with names read on demand, say
+	// exactly what they say from the general read.
+	p := policy.Policy{
+		MaxOutDegree: &policy.MaxOutDegree{Limit: 0},
+		ForbidEdge:   []policy.ForbidEdge{{Name: "anything", From: "**", To: "**"}},
+	}
+	fromJoined, err := Evaluate(ctx, Env{Policy: p, Reg: reg, RunID: run.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromPlain, err := Evaluate(ctx, Env{Policy: p, Reg: plainRegistry{reg}, RunID: run.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fromJoined.Violations, fromPlain.Violations) || len(fromJoined.Violations) != 6 {
+		t.Fatalf("joined read:\n%+v\ngeneral read:\n%+v", fromJoined.Violations, fromPlain.Violations)
 	}
 }

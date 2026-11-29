@@ -20,11 +20,16 @@ import (
 // packages are interned (see depGraph), so the rules compare and memoise
 // integers, not strings.
 type depEdge struct {
-	SrcID, DstID     int64
-	Kind             model.EdgeKind
-	Confidence       model.Confidence
-	rank             int // Confidence.Rank(), computed once
+	SrcID, DstID int64
+	Kind         model.EdgeKind
+	Confidence   model.Confidence
+	rank         int // Confidence.Rank(), computed once
+	// srcName and dstName are set by the general read. The joined read
+	// leaves them empty and names are read for reported edges only
+	// (depGraph.needNames); srcTop marks a file's top-level code, named by
+	// its path.
 	srcName, dstName string
+	srcTop           bool
 	// srcFile and dstFile index depGraph.files; srcDir and dstDir index
 	// depGraph.dirs, the files' packages (directories).
 	srcFile, dstFile int
@@ -66,6 +71,59 @@ type depGraph struct {
 	edges []depEdge
 	files []string // interned file paths
 	dirs  []string // interned package paths
+	// lookup reads symbol names by id; nil when the edges carry their names.
+	lookup func(ids []int64) (map[int64]string, error)
+	names  map[int64]string
+}
+
+// needNames reads, in one query, the names the given edges' ends lack.
+func (g *depGraph) needNames(es []*depEdge) error {
+	if g.lookup == nil {
+		return nil
+	}
+	var ids []int64
+	for _, e := range es {
+		if _, ok := g.names[e.SrcID]; !ok && !e.srcTop {
+			ids = append(ids, e.SrcID)
+		}
+		if _, ok := g.names[e.DstID]; !ok {
+			ids = append(ids, e.DstID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	got, err := g.lookup(ids)
+	if err != nil {
+		return err
+	}
+	if g.names == nil {
+		g.names = make(map[int64]string, len(got))
+	}
+	for id, n := range got {
+		g.names[id] = n
+	}
+	return nil
+}
+
+// srcNameOf is the name of an edge's source: its file's path for top-level
+// code, as the general read names it.
+func (g *depGraph) srcNameOf(e *depEdge) string {
+	switch {
+	case e.srcTop:
+		return g.files[e.srcFile]
+	case g.lookup == nil:
+		return e.srcName
+	}
+	return g.names[e.SrcID]
+}
+
+// dstNameOf is the name of an edge's target.
+func (g *depGraph) dstNameOf(e *depEdge) string {
+	if g.lookup == nil {
+		return e.dstName
+	}
+	return g.names[e.DstID]
 }
 
 // memo answers a yes-or-no question about interned strings once each.
@@ -94,16 +152,18 @@ var dependencyKinds = func() map[model.EdgeKind]bool {
 	return m
 }()
 
+// dependencyEdgeSource is the registry's integer read of the dependency
+// edges, with file paths and names read on their own.
+type dependencyEdgeSource interface {
+	DependencyEdgeRefs(ctx context.Context, runID int64, kinds []string) ([]registry.DependencyEdgeRef, error)
+	FilePaths(ctx context.Context, runID int64) (map[int64]string, error)
+	SymbolNames(ctx context.Context, ids []int64) (map[int64]string, error)
+}
+
 // loadDepGraph reads the dependency edges of the run, top-level ones (a
 // file's own imports and calls) included. They are in the registry's order;
 // every rule sorts what it reports (see edgeBefore), which is far cheaper
 // than sorting every edge of a large index.
-// dependencyEdgeSource is the registry's one-query read of the dependency
-// edges with both ends joined (registry.DependencyEdges).
-type dependencyEdgeSource interface {
-	DependencyEdges(ctx context.Context, runID int64, kinds []string) ([]registry.DependencyEdge, error)
-}
-
 func loadDepGraph(ctx context.Context, reg Registry, runID int64) (*depGraph, error) {
 	if ds, ok := reg.(dependencyEdgeSource); ok {
 		return loadDepGraphJoined(ctx, reg, ds, runID)
@@ -202,21 +262,30 @@ func loadDepGraph(ctx context.Context, reg Registry, runID int64) (*depGraph, er
 	return g, nil
 }
 
-// loadDepGraphJoined is loadDepGraph from the registry's joined read: the
-// same edges, top-level ones included, without loading every file and symbol
-// of the run into maps first.
+// loadDepGraphJoined is loadDepGraph from the registry's integer read: every
+// edge as ids and lines, every path once, and names only for what a rule
+// reports.
 func loadDepGraphJoined(ctx context.Context, reg Registry, ds dependencyEdgeSource, runID int64) (*depGraph, error) {
-	edges, err := ds.DependencyEdges(ctx, runID, policy.DependencyKinds)
+	refs, err := ds.DependencyEdgeRefs(ctx, runID, policy.DependencyKinds)
 	if err != nil {
 		return nil, fmt.Errorf("read dependency edges: %w", err)
 	}
-	g := &depGraph{edges: make([]depEdge, 0, len(edges))}
-	fileIdx := map[string]int{}
+	paths, err := ds.FilePaths(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("read file paths: %w", err)
+	}
+	g := &depGraph{edges: make([]depEdge, 0, len(refs))}
+	g.lookup = func(ids []int64) (map[int64]string, error) { return ds.SymbolNames(ctx, ids) }
+	fileIdx := map[int64]int{}
 	dirIdx := map[string]int{}
 	var fileDir []int
-	intern := func(p string) int {
-		if i, ok := fileIdx[p]; ok {
-			return i
+	intern := func(fid int64) (int, bool) {
+		if i, ok := fileIdx[fid]; ok {
+			return i, true
+		}
+		p := filepath.ToSlash(paths[fid])
+		if p == "" {
+			return 0, false
 		}
 		d := path.Dir(p)
 		di, ok := dirIdx[d]
@@ -226,28 +295,28 @@ func loadDepGraphJoined(ctx context.Context, reg Registry, ds dependencyEdgeSour
 			g.dirs = append(g.dirs, d)
 		}
 		i := len(g.files)
-		fileIdx[p] = i
+		fileIdx[fid] = i
 		g.files = append(g.files, p)
 		fileDir = append(fileDir, di)
-		return i
+		return i, true
 	}
-	for _, e := range edges {
-		sp, dp := filepath.ToSlash(e.SrcPath), filepath.ToSlash(e.DstPath)
-		if sp == "" || dp == "" {
+	for _, e := range refs {
+		sf, ok1 := intern(e.SrcFileID)
+		df, ok2 := intern(e.DstFileID)
+		if !ok1 || !ok2 {
 			continue
 		}
-		sf, df := intern(sp), intern(dp)
-		srcName, srcLine := e.SrcName, e.SrcLine
+		srcLine := e.SrcLine
 		if e.SrcTopLevel {
-			// A file's top level is named by its path, as loadDepGraph does.
-			srcName, srcLine = sp, 0
+			// A file's top level has no line of its own, as loadDepGraph
+			// reads it; srcNameOf names it by its path.
+			srcLine = 0
 		}
 		d := depEdge{SrcID: e.SrcID, DstID: e.DstID, Kind: e.Kind, Confidence: e.Confidence, rank: e.Confidence.Rank(),
-			srcName: srcName, dstName: e.DstName, srcFile: sf, dstFile: df,
-			srcDir: fileDir[sf], dstDir: fileDir[df], srcLine: srcLine,
+			srcTop: e.SrcTopLevel, srcFile: sf, dstFile: df, srcDir: fileDir[sf], dstDir: fileDir[df], srcLine: srcLine,
 			path: filepath.ToSlash(e.EvidenceFile), line: e.EvidenceLine}
 		if d.path == "" {
-			d.path, d.line = sp, srcLine
+			d.path, d.line = g.files[sf], srcLine
 		}
 		g.edges = append(g.edges, d)
 	}
@@ -269,7 +338,7 @@ const maxForbidViolations = 200
 
 // forbidEdges implements forbid_edge: one violation per forbidden dependency,
 // at the file and line that write it, in the order they are written.
-func forbidEdges(g *depGraph, rules []policy.ForbidEdge) ([]Violation, []string) {
+func forbidEdges(g *depGraph, rules []policy.ForbidEdge) ([]Violation, []string, error) {
 	id := policy.RuleID(policy.RuleForbidEdge)
 	var out []Violation
 	var notes []string
@@ -297,12 +366,15 @@ func forbidEdges(g *depGraph, rules []policy.ForbidEdge) ([]Violation, []string)
 		}
 		sort.Slice(hits, func(a, b int) bool { return edgeBefore(hits[a], hits[b]) })
 		n := len(hits)
+		if err := g.needNames(hits[:min(n, maxForbidViolations)]); err != nil {
+			return nil, nil, fmt.Errorf("read names: %w", err)
+		}
 		for _, e := range hits[:min(n, maxForbidViolations)] {
 			p, line := e.where()
 			out = append(out, Violation{
 				Rule: policy.RuleForbidEdge, RuleID: id, Severity: r.Severity.Or(),
 				Message: fmt.Sprintf("forbid_edge %s: %s (%s) %s %s (%s)",
-					label, e.srcName, g.files[e.srcFile], e.Kind, e.dstName, g.files[e.dstFile]),
+					label, g.srcNameOf(e), g.files[e.srcFile], e.Kind, g.dstNameOf(e), g.files[e.dstFile]),
 				Path: p, Line: line, Confidence: string(e.Confidence),
 				Evidence: []Evidence{{Path: p, Line: line, Detail: fmt.Sprintf("%s edge, %s", e.Kind, e.Confidence)}},
 			})
@@ -311,7 +383,7 @@ func forbidEdges(g *depGraph, rules []policy.ForbidEdge) ([]Violation, []string)
 			notes = append(notes, fmt.Sprintf("forbid_edge %s: %d violations, the first %d listed", label, n, maxForbidViolations))
 		}
 	}
-	return out, notes
+	return out, notes, nil
 }
 
 // maxPackageCycles bounds the cycles acyclic_packages reports.
