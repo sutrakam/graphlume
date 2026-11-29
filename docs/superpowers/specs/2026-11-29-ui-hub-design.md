@@ -29,7 +29,7 @@ building or deleting an index from the page.
 |---|---|
 | `graphlume ui [port]` | Find the hub; start it in the background if none. Attach this repository. Print `http://127.0.0.1:<port>/p/<id>/` (and open it with `--open`). Return to the shell. |
 | `graphlume ui --foreground` | Serve the hub in this terminal (Ctrl+C stops it). Debugging and service managers. |
-| `graphlume ui projects` (alias `ls`) | Table of every registered project: ID, NAME, HUB (attached/available), STATUS (indexed / not indexed / path missing), LAST INDEXED, LANGS, PATH. `--attached`, `--available`, `--json`. |
+| `graphlume ui projects` | Table of every registered project: ID, NAME, HUB (attached/available), STATUS (indexed / not indexed / path missing), LAST INDEXED, LANGS, PATH. `--attached`, `--available`, `--json`. |
 | `graphlume ui attach [id\|path\|name]` | Attach a registered, indexed project. No argument at a terminal: numbered picker; no terminal: print the list, exit non-zero. |
 | `graphlume ui detach <id\|path\|name>` | Detach (index and registry untouched). |
 | `graphlume ui stop` | Stop the hub; first lists the attached projects. |

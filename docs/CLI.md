@@ -4193,7 +4193,7 @@ minutes.
 
 | Subcommand | Does |
 |---|---|
-| `ui projects` (`ls`) | every registered repository: ID, name, attached or available, indexed or not, last indexed, languages, path (`--attached`, `--available`, `--json`) |
+| `ui projects` | every registered repository: ID, name, attached or available, indexed or not, last indexed, languages, path (`--attached`, `--available`, `--json`) |
 | `ui attach [id\|path\|name]` | add an indexed repository to the hub; with no argument at a terminal, pick from a list. A name two repositories share is refused: use the ID |
 | `ui detach <id\|path\|name>` | remove it from the hub; its index and registry entry are untouched |
 | `ui stop` | stop the hub; the attached list is kept for the next `graphlume ui` |

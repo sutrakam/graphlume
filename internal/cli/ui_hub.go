@@ -318,9 +318,8 @@ func runningHubURL(id string) string {
 func newUIProjectsCmd(g *Global) *cobra.Command {
 	var attachedOnly, availableOnly bool
 	cmd := &cobra.Command{
-		Use:     "projects",
-		Aliases: []string{"ls"},
-		Short:   "List the indexes the portal hub can serve, and which are attached",
+		Use:   "projects",
+		Short: "List the indexes the portal hub can serve, and which are attached",
 		Long: `Lists every repository in the GraphLume registry (~/.graphlume/registry.json)
 with its ID, whether the portal hub serves it (attached) or could (available),
 and whether it has an index. 'graphlume ui attach <id>' adds one.`,
