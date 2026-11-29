@@ -33,7 +33,7 @@ func TestConfidenceRankMatchesSQL(t *testing.T) {
 		model.ConfidenceMedium, model.ConfidenceLow,
 	} {
 		var got int
-		if err := db.QueryRowContext(ctx, "SELECT "+rankOfParam, string(c)).Scan(&got); err != nil {
+		if err := db.QueryRowContext(ctx, "SELECT "+rankOfIncoming+" FROM (SELECT ? AS b_confidence)", string(c)).Scan(&got); err != nil {
 			t.Fatalf("rank %q: %v", c, err)
 		}
 		if want := c.Rank(); got != want {
@@ -42,19 +42,19 @@ func TestConfidenceRankMatchesSQL(t *testing.T) {
 		}
 	}
 
-	// The stored-column spelling must encode the same rule as the parameter
+	// The stored-column spelling must encode the same rule as the incoming
 	// spelling. They are compared textually because the only difference
 	// permitted between them is the operand; anything else is drift that would
-	// make the comparison in upgradeSQL asymmetric, and an asymmetric
+	// make the comparison in upgradeBatchSQL asymmetric, and an asymmetric
 	// comparison is how an upgrade quietly becomes a downgrade.
-	if a, b := strings.Replace(rankOfParam, "CASE ?", "CASE X", 1),
+	if a, b := strings.Replace(rankOfIncoming, "CASE b_confidence", "CASE X", 1),
 		strings.Replace(rankOfStored, "CASE confidence", "CASE X", 1); a != b {
-		t.Errorf("the two rank expressions disagree:\n  param  %s\n  stored %s", a, b)
+		t.Errorf("the two rank expressions disagree:\n  incoming %s\n  stored   %s", a, b)
 	}
 
 	// And the production statement must actually use them.
-	if !strings.Contains(upgradeSQL, rankOfParam) || !strings.Contains(upgradeSQL, rankOfStored) {
-		t.Error("upgradeSQL no longer contains the rank expressions this test verifies")
+	if !strings.Contains(upgradeBatchSQL, rankOfIncoming) || !strings.Contains(upgradeBatchSQL, rankOfStored) {
+		t.Error("upgradeBatchSQL no longer contains the rank expressions this test verifies")
 	}
 }
 
