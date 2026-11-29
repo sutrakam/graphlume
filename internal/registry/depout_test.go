@@ -2,10 +2,12 @@ package registry
 
 import (
 	"context"
+	"encoding/binary"
 	"reflect"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/policy"
 )
@@ -84,5 +86,32 @@ func TestVerifyDependencySummariesFindsStalePackedEdges(t *testing.T) {
 	joined := strings.Join(diff, "\n")
 	if len(diff) != 2 || !strings.Contains(joined, "dep_file_out lone/a.go") || !strings.Contains(joined, "dep_file_out solo/b.go") {
 		t.Fatalf("VerifyDependencySummaries = %q; want a line for lone/a.go and one for solo/b.go", diff)
+	}
+}
+
+// A corrupt or truncated packed row is refused, never read forever: a
+// definition count larger than the bytes left once made the decoder count it
+// down without reading anything.
+func TestDecodeDepOutRefusesACorruptRow(t *testing.T) {
+	huge := binary.AppendUvarint(nil, depOutVersion)
+	huge = binary.AppendUvarint(huge, 0)             // total edges
+	huge = binary.AppendUvarint(huge, 0)             // no strings
+	huge = binary.AppendUvarint(huge, ^uint64(0)>>1) // definitions: far more than the bytes left
+	short := binary.AppendUvarint(nil, depOutVersion)
+	short = binary.AppendUvarint(short, 1)
+	short = binary.AppendUvarint(short, 0)
+	short = binary.AppendUvarint(short, 2) // two definitions, then the row ends
+	short = binary.AppendVarint(short, 5)
+	for name, b := range map[string][]byte{"huge definition count": huge, "truncated": short} {
+		done := make(chan error, 1)
+		go func() { _, err := decodeDepOut(1, b); done <- err }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s: decoded without an error", name)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the decoder did not return", name)
+		}
 	}
 }

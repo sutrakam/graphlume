@@ -172,8 +172,14 @@ func decodeDepOut(fileID int64, b []byte) ([]DependencyEdgeRef, error) {
 		b = b[l:]
 	}
 	nSym := uv()
+	if b == nil || nSym > uint64(len(b)) { // every definition takes several bytes
+		return nil, errDepOutCorrupt
+	}
 	var src int64
 	for ; nSym > 0; nSym-- {
+		if b == nil { // ran out of bytes before the last definition
+			return nil, errDepOutCorrupt
+		}
 		src += sv()
 		top := uv() == 1
 		line := int(sv())
