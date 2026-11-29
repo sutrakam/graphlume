@@ -64,14 +64,6 @@ func stageVueMirrors(root string, projects []indexer.Project) []string {
 	return stageSFCMirrors(root, projects, ".vue")
 }
 
-// stageSvelteMirrors writes temporary .svelte.ts mirror files alongside .svelte
-// files in TypeScript projects before running scip-typescript, enabling compiler
-// ground truth for Svelte components. Returns the list of created mirror paths
-// for cleanup.
-func stageSvelteMirrors(root string, projects []indexer.Project) []string {
-	return stageSFCMirrors(root, projects, ".svelte")
-}
-
 // stageSFCMirrors writes temporary <file>.ts mirror files alongside single-file
 // component files (such as .vue and .svelte) in TypeScript projects.
 func stageSFCMirrors(root string, projects []indexer.Project, ext string) []string {

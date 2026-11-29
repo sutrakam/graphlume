@@ -36,7 +36,7 @@ const DefaultCompilerIndexTimeout = 10 * time.Minute
 
 // cacheKeyVersion changes when the key's recipe does, so an old sidecar can
 // never be mistaken for a current one.
-const cacheKeyVersion = "2" // 2: inputs above the project (workspace roots) are keyed
+const cacheKeyVersion = "3" // 3: Svelte mirrors are mapped back to their components in the kept index
 
 // CompilerIndexOptions configures RunCompilerIndexers.
 type CompilerIndexOptions struct {
@@ -206,6 +206,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 	} else if timeout <= 0 {
 		timeout = DefaultCompilerIndexTimeout
 	}
+	conv := newSvelteConverter(plan, opts.Runner, timeout)
 
 	// One compiler pass at a time per repository. Two at once (a hook's
 	// background pass and a manual resolve) shared one staging ledger and one
@@ -294,6 +295,11 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 				// an index from that mode must not satisfy a run that allows them.
 				mode += "+no-build-scripts"
 			}
+			if conv != nil && s.Project.Language == indexer.LangTypeScript && hasSvelteFiles(s.Project, files) {
+				// Mirrors made by svelte2tsx prove what <script>-only mirrors
+				// cannot: an index from one must not stand for the other.
+				mode += "+svelte2tsx@" + conv.version
+			}
 			key := cacheKey(opts.Root, s, cs.Version, mode, files)
 			adopted := !cachedIndexValid(dir, s.Project, key) &&
 				adoptPulled(opts.Root, dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed))
@@ -335,7 +341,8 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		written := writePythonSourceRoots(opts.Root, toRunProjects(toRun))
 		written = append(written, stagePythonExcludes(opts.Root, toRunProjects(toRun))...)
 		written = append(written, stageVueMirrors(opts.Root, toRunProjects(toRun))...)
-		written = append(written, stageSvelteMirrors(opts.Root, toRunProjects(toRun))...)
+		shadows, staged := stageSvelteShadows(ctx, opts.Root, toRunProjects(toRun), files, conv, opts.Logger)
+		written = append(written, staged...)
 		written = append(written, stageIpynbMirrors(opts.Root, toRunProjects(toRun), files)...)
 		// Recorded before the indexers run, so a run killed in the middle
 		// leaves a ledger the next run can clean up from (see staging.go).
@@ -388,6 +395,17 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			id := projectID(p.step.Project)
 			if e, ok := byKey[id]; ok {
 				cs.Ran, cs.RunTime, cs.PeakRSS = true, e.Duration, e.PeakRSS
+				if p.step.Project.Language == indexer.LangTypeScript {
+					// Before the cache key: an index is kept only once it names
+					// components, never the mirrors staged for them.
+					st, rerr := rewriteSvelteIndex(ctx, e.IndexPath, p.step.Project.Dir, shadows)
+					if rerr != nil {
+						removeCachedIndex(dir, p.step.Project)
+						cs.Skipped = "its index could not be mapped from the Svelte mirrors back to the components: " + firstLine(rerr.Error())
+						continue
+					}
+					cs.Notes = append(cs.Notes, svelteNote(shadows.under(p.step.Project.Dir), st)...)
+				}
 				if werr := writeCacheKey(dir, p.step.Project, p.key, files, cs.Version, toolFingerprint(p.step.Installed)); werr != nil && opts.Logger != nil {
 					opts.Logger.Warn("could not record the indexer cache key", "dir", dir, "error", werr)
 				}
@@ -513,6 +531,16 @@ func toRunProjects(ps []pending) []indexer.Project {
 		out[i] = p.step.Project
 	}
 	return out
+}
+
+// hasSvelteFiles reports whether the index has a Svelte component inside p.
+func hasSvelteFiles(p indexer.Project, files []model.File) bool {
+	for _, f := range files {
+		if strings.HasSuffix(f.Path, ".svelte") && underAny(f.Path, []string{p.Dir}) {
+			return true
+		}
+	}
+	return false
 }
 
 // inferredTsconfigs lists the tsconfig.json files an indexer is about to

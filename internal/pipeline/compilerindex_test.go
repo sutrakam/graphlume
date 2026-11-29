@@ -30,6 +30,10 @@ type fakeIndexers struct {
 	tsFails string
 	// leaveTsconfig makes scip-typescript write the tsconfig.json it inferred.
 	leaveTsconfig bool
+	// svelteMirror makes scip-typescript also report src/C.svelte.ts when it
+	// exists as the indexer runs: one definition of x on line 1, columns 4
+	// to 5, where `let x = 1;` puts it.
+	svelteMirror bool
 }
 
 func bin(name string) string { return filepath.Join(os.TempDir(), "graphlume-fake-bin", name) }
@@ -82,6 +86,17 @@ func (f *fakeIndexers) Run(_ context.Context, c indexer.Command) (indexer.Result
 				return o
 			}()},
 		}},
+	}
+	if f.svelteMirror {
+		if _, err := os.Stat(filepath.Join(c.Dir, "src", "C.svelte.ts")); err == nil {
+			o := &scippb.Occurrence{Symbol: "scip-typescript npm proj 1.0.0 src/`C.svelte.ts`/x.", SymbolRoles: int32(scippb.SymbolRole_Definition)}
+			o.SetSourceRange(scippb.Range{Start: scippb.Position{Line: 1, Character: 4}, End: scippb.Position{Line: 1, Character: 5}})
+			idx.Documents = append(idx.Documents, &scippb.Document{
+				RelativePath: "src/C.svelte.ts", Language: "typescript",
+				PositionEncoding: scippb.PositionEncoding_UTF16CodeUnitOffsetFromLineStart,
+				Occurrences:      []*scippb.Occurrence{o},
+			})
+		}
 	}
 	raw, err := proto.Marshal(idx)
 	if err != nil {

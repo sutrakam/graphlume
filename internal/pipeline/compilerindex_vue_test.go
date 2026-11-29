@@ -111,43 +111,6 @@ func TestStageVueMirrors(t *testing.T) {
 	}
 }
 
-func TestStageSvelteMirrors(t *testing.T) {
-	tmp := t.TempDir()
-	projDir := filepath.Join(tmp, "web")
-	if err := os.MkdirAll(filepath.Join(projDir, "src"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	svelteFile := filepath.Join(projDir, "src", "Cart.svelte")
-	svelteContent := "<script context=\"module\" lang=\"ts\">\nexport const meta = 1;\n</script>\n<script lang=\"ts\">\nimport { fmt } from './fmt';\nfmt(meta);\n</script>\n<div>{meta}</div>"
-	if err := os.WriteFile(svelteFile, []byte(svelteContent), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	projects := []indexer.Project{{Dir: "web", Language: indexer.LangTypeScript}}
-	mirrors := stageSvelteMirrors(tmp, projects)
-	if len(mirrors) != 1 {
-		t.Fatalf("expected 1 svelte mirror, got %d", len(mirrors))
-	}
-	expectedMirror := svelteFile + ".ts"
-	if mirrors[0] != expectedMirror {
-		t.Fatalf("mirror path = %s, want %s", mirrors[0], expectedMirror)
-	}
-	raw, err := os.ReadFile(expectedMirror)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(raw) != len(svelteContent) {
-		t.Fatalf("length mismatch: got %d, want %d", len(raw), len(svelteContent))
-	}
-	if !containsStr(string(raw), "export const meta = 1;") || !containsStr(string(raw), "fmt(meta);") {
-		t.Errorf("svelte script content missing: %s", string(raw))
-	}
-	if containsStr(string(raw), "<div>") {
-		t.Errorf("svelte markup was not masked: %s", string(raw))
-	}
-}
-
 func TestTypeScriptFamilyIncludesSFCs(t *testing.T) {
 	fam := languageFamily(indexer.LangTypeScript)
 	for _, lang := range []string{"typescript", "tsx", "javascript", "jsx", "vue", "svelte"} {
