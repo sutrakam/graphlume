@@ -267,7 +267,12 @@ func (r *Registry) tableSymbols(ctx context.Context, runID int64) (map[string]in
 }
 
 func (r *Registry) filePaths(ctx context.Context, runID int64) (map[int64]string, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, path FROM files WHERE index_run_id = ?`, runID)
+	return filePathsFrom(ctx, r.db, runID)
+}
+
+// filePathsFrom is filePaths through q, a connection or a transaction.
+func filePathsFrom(ctx context.Context, q rowsQuerier, runID int64) (map[int64]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, path FROM files WHERE index_run_id = ?`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: read file paths: %w", err)
 	}

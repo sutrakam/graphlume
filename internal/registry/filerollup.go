@@ -10,9 +10,10 @@ import (
 // symbol count (file_symbols). See the FILE ROLLUPS section of migration 0001.
 //
 // Both are caches of `edges` and `symbols`. RefreshFileRollup rewrites a run's
-// rows from scratch; UpdateFileRollup rewrites only the rows of the files the
-// file_rollup_* triggers recorded as touched since the last update, and falls
-// back to the full rewrite when that is more than a quarter of the run.
+// rows (and its dependency summaries, depsummary_write.go) from scratch;
+// UpdateFileRollup rewrites only the rows of the files the file_rollup_*
+// triggers recorded as touched since the last update, and falls back to the
+// full rewrite when that is more than a quarter of the run.
 
 // rollupFullShare is the share of a run's files above which an update
 // rewrites every row instead of the touched files' rows. The scoped rewrite
@@ -84,9 +85,14 @@ func (r *Registry) UpdateFileRollup(ctx context.Context, runID int64) (full bool
 			return false, err
 		}
 	case touched == 0:
-		// Nothing to rewrite: only deleted files, whose rows the cascade took.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM file_rollup_dirty WHERE index_run_id = ?`, runID); err != nil {
-			return false, fmt.Errorf("registry: file rollup: %w", err)
+		// No file_edges row to rewrite: only deleted files, whose rows the
+		// cascade took. The dependency summaries' directory pairs are keyed
+		// by path, which no cascade reaches, so they are summed again.
+		if err := updateTouchedDepSummaries(ctx, tx, runID); err != nil {
+			return false, err
+		}
+		if err := forgetTouchedFiles(ctx, tx, runID); err != nil {
+			return false, err
 		}
 	case touched*rollupFullShare > files:
 		full = true
@@ -97,6 +103,12 @@ func (r *Registry) UpdateFileRollup(ctx context.Context, runID int64) (full bool
 		if err := updateTouchedFiles(ctx, tx, runID); err != nil {
 			return false, err
 		}
+		if err := updateTouchedDepSummaries(ctx, tx, runID); err != nil {
+			return false, err
+		}
+		if err := forgetTouchedFiles(ctx, tx, runID); err != nil {
+			return false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("registry: file rollup: commit: %w", err)
@@ -104,9 +116,10 @@ func (r *Registry) UpdateFileRollup(ctx context.Context, runID int64) (full bool
 	return full, nil
 }
 
-// rebuildFileRollup replaces every rollup row of the run and forgets the
-// touched files, which the rewrite has covered.
-func rebuildFileRollup(ctx context.Context, tx execer, runID int64) error {
+// rebuildFileRollup replaces every rollup row of the run, the dependency
+// summaries included, and forgets the touched files, which the rewrite has
+// covered.
+func rebuildFileRollup(ctx context.Context, tx rollupTx, runID int64) error {
 	for _, stmt := range []struct{ what, sql string }{
 		{"clear file edges", `DELETE FROM file_edges WHERE index_run_id = ?`},
 		{"sum file edges", `
@@ -123,18 +136,31 @@ func rebuildFileRollup(ctx context.Context, tx execer, runID int64) error {
 			SELECT file_id, index_run_id, count(*) FROM symbols
 			 WHERE index_run_id = ?1
 			 GROUP BY file_id`},
-		{"forget touched files", `DELETE FROM file_rollup_dirty WHERE index_run_id = ?`},
 	} {
 		if _, err := tx.ExecContext(ctx, stmt.sql, runID); err != nil {
 			return fmt.Errorf("registry: file rollup: %s: %w", stmt.what, err)
 		}
 	}
+	if err := rebuildDepSummaries(ctx, tx, runID); err != nil {
+		return err
+	}
+	return forgetTouchedFiles(ctx, tx, runID)
+}
+
+// forgetTouchedFiles empties the run's file_rollup_dirty rows, the whole-run
+// mark among them: the rollups now cover every write they recorded.
+func forgetTouchedFiles(ctx context.Context, tx execer, runID int64) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM file_rollup_dirty WHERE index_run_id = ?`, runID); err != nil {
+		return fmt.Errorf("registry: file rollup: forget touched files: %w", err)
+	}
 	return nil
 }
 
-// updateTouchedFiles rewrites the rollup rows that have a touched file at
-// either end. An edge is read once even when both of its files were touched:
-// the two halves of the UNION select the edge's id with it.
+// updateTouchedFiles rewrites the file_edges and file_symbols rows that have
+// a touched file at either end; the caller forgets the touched files once
+// every rollup has read them. An edge is read once even when both of its
+// files were touched: the two halves of the UNION select the edge's id with
+// it.
 func updateTouchedFiles(ctx context.Context, tx execer, runID int64) error {
 	const touched = `SELECT d.file_id FROM file_rollup_dirty d JOIN files f ON f.id = d.file_id
 	                  WHERE d.index_run_id = ?1 AND f.index_run_id = ?1`
@@ -163,7 +189,6 @@ func updateTouchedFiles(ctx context.Context, tx execer, runID int64) error {
 			SELECT s.file_id, ?1, count(*) FROM symbols s
 			 WHERE s.file_id IN (` + touched + `)
 			 GROUP BY s.file_id`},
-		{"forget touched files", `DELETE FROM file_rollup_dirty WHERE index_run_id = ?1`},
 	} {
 		if _, err := tx.ExecContext(ctx, stmt.sql, runID); err != nil {
 			return fmt.Errorf("registry: file rollup: %s: %w", stmt.what, err)

@@ -38,6 +38,12 @@ type DependencyEdgeRef struct {
 // ends' files, in one query joined only to symbols. Kind, confidence and
 // evidence file repeat across edges, so each distinct value is kept once.
 func (r *Registry) DependencyEdgeRefs(ctx context.Context, runID int64, kinds []string) ([]DependencyEdgeRef, error) {
+	return dependencyEdgeRefs(ctx, r.db, runID, kinds)
+}
+
+// dependencyEdgeRefs is DependencyEdgeRefs through q, a connection or a
+// transaction.
+func dependencyEdgeRefs(ctx context.Context, q rowsQuerier, runID int64, kinds []string) ([]DependencyEdgeRef, error) {
 	if len(kinds) == 0 {
 		return nil, nil
 	}
@@ -46,16 +52,29 @@ func (r *Registry) DependencyEdgeRefs(ctx context.Context, runID int64, kinds []
 	for _, k := range kinds {
 		args = append(args, k)
 	}
-	rows, err := r.db.QueryContext(ctx, `
+	query := `
 		SELECT e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
 		       ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
 		  FROM edges e
 		  JOIN symbols ss ON ss.id = e.src_id
 		  JOIN symbols ds ON ds.id = e.dst_id
-		 WHERE e.index_run_id = ? AND e.kind IN (`+strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",")+`)`, args...)
+		 WHERE e.index_run_id = ? AND e.kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `)`
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: dependency edge refs: %w", err)
 	}
+	out, err := scanEdgeRefs(rows, nil)
+	if err != nil {
+		return nil, fmt.Errorf("registry: dependency edge refs: %w", err)
+	}
+	return out, nil
+}
+
+// scanEdgeRefs reads rows of (src_id, dst_id, kind, confidence,
+// evidence_file, evidence_line, source is top level, source file_id, source
+// start_line, target file_id) and closes them. keep, when set, sees every
+// edge and may fill it in; an edge it refuses is left out.
+func scanEdgeRefs(rows *sql.Rows, keep func(*DependencyEdgeRef) bool) ([]DependencyEdgeRef, error) {
 	defer rows.Close()
 	interned := map[string]string{}
 	intern := func(b []byte) string {
@@ -72,12 +91,18 @@ func (r *Registry) DependencyEdgeRefs(ctx context.Context, runID int64, kinds []
 		var d DependencyEdgeRef
 		if err := rows.Scan(&d.SrcID, &d.DstID, &kind, &conf, &evidence, &d.EvidenceLine,
 			&d.SrcTopLevel, &d.SrcFileID, &d.SrcLine, &d.DstFileID); err != nil {
-			return nil, fmt.Errorf("registry: dependency edge refs: scan: %w", err)
+			return nil, fmt.Errorf("scan: %w", err)
 		}
 		d.Kind, d.Confidence, d.EvidenceFile = model.EdgeKind(intern(kind)), model.Confidence(intern(conf)), intern(evidence)
+		if keep != nil && !keep(&d) {
+			continue
+		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // SymbolNames returns the names of the given symbols, read in batches; a
