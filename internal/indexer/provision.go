@@ -314,8 +314,11 @@ var pins = []Pin{
 		Channel:       ChannelNPM,
 		NPMPackage:    "svelte2tsx",
 		TarballSHA256: "f7232c6bbd19be3fc1cbc16f6e1e0c0ab228edfc21e5b2c9e66dcfa63a479e79",
+		// A pin is a release that had been public for at least 14 days when
+		// it was pinned, so a supply-chain problem has had time to surface:
+		// svelte 5.57.3 was published 2026-10-26, typescript 5.9.3 2025-09-30.
 		Peers: []NPMPeer{
-			{Package: "svelte", Version: "5.59.2", TarballSHA256: "c8ae00e000747714dd31cf85621258796a33c77b7d5e6c6cb581f1595863e417"},
+			{Package: "svelte", Version: "5.57.3", TarballSHA256: "afda776761670addcd6f4345c1b4b0665c8dd11b82961cbfee9696d5d9f4546a"},
 			{Package: "typescript", Version: "5.9.3", TarballSHA256: "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3"},
 		},
 		InstallHint: "graphlume init --indexers (offered for a TypeScript project with a svelte.config file)",
