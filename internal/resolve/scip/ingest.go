@@ -463,6 +463,37 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string) *FileFacts {
 		Tool:     run.st.Tool,
 	}
 
+	// Sized before the passes below rather than grown by them: grown by
+	// append, these three slices were most of the bytes a 144-project
+	// TypeScript import allocated. The counts are bounds (an occurrence with
+	// no range is counted and then skipped), and a document with no reference
+	// gets no Relations or Sites slice, as before.
+	nDefs, nRefs, nImpls := 0, 0, 0
+	for _, occ := range d.GetOccurrences() {
+		if occ.GetSymbol() == "" {
+			continue
+		}
+		if occ.GetSymbolRoles()&int32(scippb.SymbolRole_Definition) != 0 {
+			nDefs++
+		} else {
+			nRefs++
+		}
+	}
+	for _, si := range d.GetSymbols() {
+		for _, rel := range si.GetRelationships() {
+			if rel.GetIsImplementation() && rel.GetSymbol() != "" {
+				nImpls++
+			}
+		}
+	}
+	facts.Symbols = make([]model.Symbol, 0, 1+nDefs)
+	if nRefs+nImpls > 0 {
+		facts.Relations = make([]Relation, 0, nRefs+nImpls)
+	}
+	if run.opts.KeepSites && nRefs > 0 {
+		facts.Sites = make([]Site, 0, nRefs)
+	}
+
 	// Placeholder -1 is the file-scope anchor. Every document gets one because
 	// model edges join symbol to symbol: a reference the indexer did not place
 	// inside any definition still has to start somewhere, and "this file
