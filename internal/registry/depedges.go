@@ -16,14 +16,22 @@ import (
 // and two paths for each of hundreds of thousands of edges was most of a
 // policy check's cost.
 type DependencyEdgeRef struct {
-	SrcID, DstID         int64
-	Kind                 model.EdgeKind
-	Confidence           model.Confidence
-	EvidenceFile         string
-	EvidenceLine         int
-	SrcTopLevel          bool
+	// SrcID and DstID are the symbol ids of the edge's two ends.
+	SrcID, DstID int64
+	Kind         model.EdgeKind
+	Confidence   model.Confidence
+	// EvidenceFile and EvidenceLine are where the edge is written; empty and
+	// 0 when it carries no evidence.
+	EvidenceFile string
+	EvidenceLine int
+	// SrcTopLevel marks an edge from a file's own top-level code (the
+	// synthetic file caller, see FileCallerKind).
+	SrcTopLevel bool
+	// SrcFileID and DstFileID are the ids of the files the two ends are
+	// defined in (see FilePaths).
 	SrcFileID, DstFileID int64
-	SrcLine              int
+	// SrcLine is the line the source's definition starts on.
+	SrcLine int
 }
 
 // DependencyEdgeRefs returns the run's edges of the given kinds with their

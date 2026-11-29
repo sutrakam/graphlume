@@ -15,10 +15,6 @@ import (
 func maxOutDegree(g *depGraph, r policy.MaxOutDegree) ([]Violation, error) {
 	floorConf := floorOf(r.MinConfidence, model.ConfidenceMedium)
 	floor := floorConf.Rank()
-	type src struct {
-		file int
-		line int
-	}
 	// Count first: a definition with no more edges than the limit has no
 	// more distinct targets either, so only the few over it are gathered.
 	scoped := newMemo(g.files, func(p string) bool { return policy.InScope(r.Scope, p) })
@@ -30,16 +26,14 @@ func maxOutDegree(g *depGraph, r policy.MaxOutDegree) ([]Violation, error) {
 		}
 	}
 	out := map[int64][]int64{}
-	where := map[int64]src{}
-	// first is an edge of each definition gathered, to name it by.
+	// first is an edge of each definition gathered, to name and place it by.
 	first := map[int64]*depEdge{}
 	for k := range g.edges {
 		e := &g.edges[k]
 		if counts[e.SrcID] <= r.Limit || !e.atLeast(floor) || !scoped.get(e.srcFile) {
 			continue
 		}
-		if _, ok := where[e.SrcID]; !ok {
-			where[e.SrcID] = src{e.srcFile, e.srcLine}
+		if _, ok := first[e.SrcID]; !ok {
 			first[e.SrcID] = e
 		}
 		out[e.SrcID] = append(out[e.SrcID], e.DstID)
@@ -64,11 +58,11 @@ func maxOutDegree(g *depGraph, r policy.MaxOutDegree) ([]Violation, error) {
 		if distinct <= r.Limit {
 			continue
 		}
-		s := where[srcID]
+		s := first[srcID]
 		vs = append(vs, Violation{
 			Rule: policy.RuleMaxOutDegree, RuleID: id, Severity: r.Severity.Or(),
-			Confidence: string(floorConf), Path: g.files[s.file], Line: s.line,
-			Message: fmt.Sprintf("%s has %d outgoing dependencies (limit %d)", g.srcNameOf(first[srcID]), distinct, r.Limit),
+			Confidence: string(floorConf), Path: g.files[s.srcFile], Line: s.srcLine,
+			Message: fmt.Sprintf("%s has %d outgoing dependencies (limit %d)", g.srcNameOf(s), distinct, r.Limit),
 		})
 	}
 	sort.Slice(vs, func(i, j int) bool {
