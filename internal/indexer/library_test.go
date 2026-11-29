@@ -2,6 +2,7 @@ package indexer
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -59,6 +60,9 @@ func TestLibraryPinInstallsIntoTheNPMPrefix(t *testing.T) {
 	const payload = "the svelte2tsx tarball"
 	pin := Svelte2TSXPin()
 	pin.TarballSHA256 = sha256Of(payload)
+	// Where the library lands is the point here; its peers' packing and
+	// verification is TestNPMInstallVerifiesAndInstallsPeers.
+	pin.Peers = nil
 	r := newFakeRunner("npm")
 	r.handle("npm", func(c Command) (Result, error) {
 		switch {
@@ -79,5 +83,63 @@ func TestLibraryPinInstallsIntoTheNPMPrefix(t *testing.T) {
 	}
 	if inst.Preexisting || inst.Path != NPMModuleDir("svelte2tsx") || inst.Version != pin.Version {
 		t.Fatalf("installed %+v; want a fresh install in %s", inst, NPMModuleDir("svelte2tsx"))
+	}
+}
+
+// A pin's peers are packed, checked against their own digests and installed in
+// the same npm call, with npm told not to fetch peers itself.
+func TestNPMInstallVerifiesAndInstallsPeers(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	pin := Svelte2TSXPin()
+	pin.TarballSHA256 = sha256Of("main")
+	pin.Peers = []NPMPeer{
+		{Package: "svelte", Version: "5.0.0", TarballSHA256: sha256Of("svelte")},
+		{Package: "typescript", Version: "5.0.0", TarballSHA256: sha256Of("typescript")},
+	}
+	var installArgs []string
+	r := newFakeRunner("npm")
+	r.handle("npm", func(c Command) (Result, error) {
+		switch {
+		case contains(c.Args, "pack"):
+			dest := flagValue(c.Args, "--pack-destination")
+			name, body := "svelte2tsx-0.7.63.tgz", "main"
+			switch {
+			case contains(c.Args, "svelte@5.0.0"):
+				name, body = "svelte-5.0.0.tgz", "svelte"
+			case contains(c.Args, "typescript@5.0.0"):
+				name, body = "typescript-5.0.0.tgz", "typescript"
+			}
+			if err := os.WriteFile(filepath.Join(dest, name), []byte(body), 0o600); err != nil {
+				return Result{ExitCode: 1}, err
+			}
+		case contains(c.Args, "install"):
+			installArgs = c.Args
+			writeLibrary(t, home, "svelte2tsx", pin.Version)
+		}
+		return Result{}, nil
+	})
+	p := &Provisioner{Runner: r, Audit: &MemoryAudit{}}
+	if _, err := p.npmInstall(context.Background(), pin); err != nil {
+		t.Fatal(err)
+	}
+	if !contains(installArgs, "--legacy-peer-deps") {
+		t.Errorf("npm may fetch peers itself: %v", installArgs)
+	}
+	tgz := 0
+	for _, a := range installArgs {
+		if filepath.Ext(a) == ".tgz" {
+			tgz++
+		}
+	}
+	if tgz != 3 {
+		t.Errorf("want svelte2tsx and both peers installed from verified tarballs, got %v", installArgs)
+	}
+
+	// A peer whose bytes differ from its digest stops the install.
+	pin.Peers[1].TarballSHA256 = sha256Of("something else")
+	if _, err := p.npmInstall(context.Background(), pin); !errors.Is(err, ErrChecksumMismatch) {
+		t.Fatalf("a tampered peer was installed: %v", err)
 	}
 }

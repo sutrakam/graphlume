@@ -119,6 +119,11 @@ type Pin struct {
 	// than installing something unverified. See ErrNoRecordedDigest.
 	TarballSHA256 string
 
+	// Peers are npm peer dependencies installed with the package from their
+	// own verified tarballs (npm is told not to fetch peers itself), for a
+	// package whose output depends on its peers' versions.
+	Peers []NPMPeer
+
 	// Library marks an npm package that is a library, not a command: it
 	// installs no executable, so it is found by its package directory under
 	// GraphLume's npm prefix (NPMModuleDir) and its version is read from that
@@ -160,6 +165,12 @@ type Pin struct {
 	// InstallHint is the tool's own install instruction, shown where
 	// GraphLume cannot or will not install it. Compile-time text only.
 	InstallHint string
+}
+
+// NPMPeer is a peer dependency pinned to an exact version and the SHA-256 of
+// its published tarball.
+type NPMPeer struct {
+	Package, Version, TarballSHA256 string
 }
 
 // pins is the pin table.
@@ -294,8 +305,8 @@ var pins = []Pin{
 		// component to TypeScript, with a source map back to the component.
 		// It is a library with no command: GraphLume runs it with node through
 		// a script of its own (internal/pipeline/svelte2tsx.cjs). npm installs
-		// its peer dependencies beside it, the svelte compiler it parses with
-		// and typescript; the digest below covers svelte2tsx's tarball only.
+		// its peer dependencies beside it; its peers, the svelte compiler it
+		// parses with and typescript, are pinned with their own digests.
 		Indexer:       Svelte2TSX,
 		Language:      "svelte",
 		Version:       "0.7.63",
@@ -303,7 +314,11 @@ var pins = []Pin{
 		Channel:       ChannelNPM,
 		NPMPackage:    "svelte2tsx",
 		TarballSHA256: "f7232c6bbd19be3fc1cbc16f6e1e0c0ab228edfc21e5b2c9e66dcfa63a479e79",
-		InstallHint:   "graphlume init --indexers (offered for a TypeScript project with a svelte.config file)",
+		Peers: []NPMPeer{
+			{Package: "svelte", Version: "5.59.2", TarballSHA256: "c8ae00e000747714dd31cf85621258796a33c77b7d5e6c6cb581f1595863e417"},
+			{Package: "typescript", Version: "5.9.3", TarballSHA256: "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3"},
+		},
+		InstallHint: "graphlume init --indexers (offered for a TypeScript project with a svelte.config file)",
 	},
 }
 
@@ -893,46 +908,21 @@ func (p *Provisioner) npmInstall(ctx context.Context, pin Pin) (Installed, error
 	}
 	defer cleanup()
 
-	packCmd := Command{
-		Path: npmBin,
-		Args: []string{
-			"pack", pin.NPMPackage + "@" + pin.Version,
-			"--pack-destination", scratch,
-			"--ignore-scripts",
-			"--no-audit", "--no-fund", "--loglevel", "error",
-		},
-		Dir:     scratch,
-		Env:     os.Environ(),
-		Timeout: p.timeout(),
-	}
-	res, runErr := p.Runner.Run(ctx, packCmd)
-	recordErr(p.Audit, ActionProvision, AuditRecord{
-		Indexer: pin.Indexer, Language: pin.Language, Result: res,
-	}, runErr)
-	if runErr != nil {
-		return Installed{}, errs.Wrap(errs.KindOf(runErr), "indexer.Ensure", runErr)
-	}
-	if res.ExitCode != 0 {
-		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
-			fmt.Errorf("npm pack %s exited %d: %s", pin.Ref(), res.ExitCode, res.Diagnostic()))
-	}
-
-	tarball, err := soleTarball(scratch)
+	tarball, err := p.packVerified(ctx, npmBin, scratch, pin, pin.NPMPackage, pin.Version, pin.TarballSHA256)
 	if err != nil {
-		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
+		return Installed{}, err
 	}
-	sum, err := download.SHA256File(tarball)
-	if err != nil {
-		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
-	}
-	if !download.EqualHex(sum, pin.TarballSHA256) {
-		// KindCorrupt rather than KindTransient: retrying fetches the same
-		// bytes, and if they really are different bytes than we pinned, the
-		// last thing to do is fetch them again until one gets through.
-		return Installed{}, errs.Wrap(errs.KindCorrupt, "indexer.Ensure",
-			fmt.Errorf("%w: %s has sha256 %s, pinned %s",
-				ErrChecksumMismatch, pin.Ref(), sum, pin.TarballSHA256)).
-			WithField("indexer", string(pin.Indexer))
+	tarballs := []string{tarball}
+	for _, peer := range pin.Peers {
+		dir := filepath.Join(scratch, "peer-"+peer.Package)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return Installed{}, errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
+		}
+		t, err := p.packVerified(ctx, npmBin, dir, pin, peer.Package, peer.Version, peer.TarballSHA256)
+		if err != nil {
+			return Installed{}, err
+		}
+		tarballs = append(tarballs, t)
 	}
 
 	// Into a prefix GraphLume owns, not npm's global one. The global prefix is
@@ -947,15 +937,15 @@ func (p *Provisioner) npmInstall(ctx context.Context, pin Pin) (Installed, error
 	}
 	installCmd := Command{
 		Path: npmBin,
-		Args: []string{
-			"install", "--global", "--prefix", prefix, "--ignore-scripts",
-			"--no-audit", "--no-fund", "--loglevel", "error", tarball,
-		},
+		Args: append([]string{
+			"install", "--global", "--prefix", prefix, "--ignore-scripts", "--legacy-peer-deps",
+			"--no-audit", "--no-fund", "--loglevel", "error",
+		}, tarballs...),
 		Dir:     scratch,
 		Env:     os.Environ(),
 		Timeout: p.timeout(),
 	}
-	res, runErr = p.Runner.Run(ctx, installCmd)
+	res, runErr := p.Runner.Run(ctx, installCmd)
 	recordErr(p.Audit, ActionProvision, AuditRecord{
 		Indexer: pin.Indexer, Language: pin.Language, Result: res,
 	}, runErr)
@@ -967,6 +957,45 @@ func (p *Provisioner) npmInstall(ctx context.Context, pin Pin) (Installed, error
 			fmt.Errorf("npm install %s exited %d: %s", pin.Ref(), res.ExitCode, res.Diagnostic()))
 	}
 	return p.locateInstalled(pin)
+}
+
+// packVerified packs pkg@version into dir and checks the tarball against
+// sha before anything installs it.
+func (p *Provisioner) packVerified(ctx context.Context, npmBin, dir string, pin Pin, pkg, version, sha string) (string, error) {
+	res, runErr := p.Runner.Run(ctx, Command{
+		Path: npmBin,
+		Args: []string{
+			"pack", pkg + "@" + version,
+			"--pack-destination", dir,
+			"--ignore-scripts",
+			"--no-audit", "--no-fund", "--loglevel", "error",
+		},
+		Dir:     dir,
+		Env:     os.Environ(),
+		Timeout: p.timeout(),
+	})
+	recordErr(p.Audit, ActionProvision, AuditRecord{Indexer: pin.Indexer, Language: pin.Language, Result: res}, runErr)
+	if runErr != nil {
+		return "", errs.Wrap(errs.KindOf(runErr), "indexer.Ensure", runErr)
+	}
+	if res.ExitCode != 0 {
+		return "", errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
+			fmt.Errorf("npm pack %s@%s exited %d: %s", pkg, version, res.ExitCode, res.Diagnostic()))
+	}
+	tarball, err := soleTarball(dir)
+	if err != nil {
+		return "", errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
+	}
+	sum, err := download.SHA256File(tarball)
+	if err != nil {
+		return "", errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
+	}
+	if !download.EqualHex(sum, sha) {
+		return "", errs.Wrap(errs.KindCorrupt, "indexer.Ensure",
+			fmt.Errorf("%w: %s@%s has sha256 %s, pinned %s", ErrChecksumMismatch, pkg, version, sum, sha)).
+			WithField("indexer", string(pin.Indexer))
+	}
+	return tarball, nil
 }
 
 // dockerPull fetches the image by digest.
