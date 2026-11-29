@@ -44,10 +44,15 @@ func TestHooksInstalledFromLinkedWorktreeRun(t *testing.T) {
 	gitIn(t, main, "commit", "-q", "-m", "init")
 	gitIn(t, main, "worktree", "add", "-q", wt, "-b", "wt")
 
-	// A stand-in binary that records the project it was asked to index.
+	// A stand-in binary that records the project it was asked to index. It
+	// writes the record whole and renames it into place, so the record
+	// existing is the hook's completion marker: once it is there, it is
+	// complete.
 	record := filepath.Join(base, "record.txt")
 	bin := filepath.Join(base, "fakebin.sh")
-	script := "#!/bin/sh\necho \"$@\" >> " + shellQuote(record) + "\n"
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$*\" > " + shellQuote(record+".tmp") + "\n" +
+		"mv " + shellQuote(record+".tmp") + " " + shellQuote(record) + "\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -73,14 +78,7 @@ func TestHooksInstalledFromLinkedWorktreeRun(t *testing.T) {
 	}
 	gitIn(t, wt, "add", ".")
 	gitIn(t, wt, "commit", "-q", "-m", "second")
-	var got string
-	for i := 0; i < 100 && got == ""; i++ {
-		if b, err := os.ReadFile(record); err == nil {
-			got = string(b)
-		} else {
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
+	got := waitForHookRecord(t, record)
 	if !strings.Contains(got, "--project "+wt) {
 		t.Errorf("the hook did not target the worktree %s; recorded %q", wt, got)
 	}
@@ -91,5 +89,24 @@ func TestHooksInstalledFromLinkedWorktreeRun(t *testing.T) {
 	}
 	if st := AllHooksStatus(main); st.PostCommit.Installed {
 		t.Error("hooks still installed after uninstall")
+	}
+}
+
+// waitForHookRecord returns the stand-in's record once it exists. The hook
+// starts the stand-in in the background after `git commit` has returned, so
+// how long it takes depends only on how busy the machine is, and the wait has
+// no budget of its own: it ends at the record, or, if the hook never ran,
+// shortly before the test binary's own -timeout with a failure that says so.
+func waitForHookRecord(t *testing.T, record string) string {
+	t.Helper()
+	deadline, bounded := t.Deadline()
+	for {
+		if b, err := os.ReadFile(record); err == nil {
+			return string(b)
+		}
+		if bounded && time.Until(deadline) < 10*time.Second {
+			t.Fatalf("the hook never wrote %s before the test binary's -timeout", record)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
