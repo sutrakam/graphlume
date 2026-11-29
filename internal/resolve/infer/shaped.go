@@ -1982,7 +1982,9 @@ func (r *Resolver) callPath(c call, stats *Stats) decision {
 // expression with no name is never more than `low`. Below that limit the tier
 // is the one the language's measurement earned (CallTraits.Measured).
 func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) decision {
-	var members []registry.SymbolIndexEntry
+	// The Resolver's scratch slice (see Resolver.memberScratch): nothing below
+	// keeps members past this call.
+	members := r.memberScratch[:0]
 	delegating := false
 	for _, s := range c.cands {
 		if !isCallableKind(s.Kind) {
@@ -2000,6 +2002,7 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 			members = append(members, s)
 		}
 	}
+	r.memberScratch = members[:0]
 	if len(members) == 0 {
 		if c.spec.Calls.ExtensionCalls {
 			return r.extensionFunction(c)
