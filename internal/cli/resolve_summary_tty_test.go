@@ -18,7 +18,7 @@ import (
 // the ones the summary layout was designed against.
 func sampleSummary() resolveSummary {
 	s := resolveSummary{
-		Project:  "pulse",
+		Project:  "payments",
 		RunID:    1,
 		Duration: 2*time.Minute + 56*time.Second,
 		Refs: registry.ResolutionStats{
@@ -75,7 +75,7 @@ func TestResolveSummaryLaysOutTheFiveSections(t *testing.T) {
 	// Each line is checked whole: the point of the layout is that figures sit
 	// in one right-aligned column, which a substring check would not see.
 	for _, want := range []string{
-		"✔ Resolved pulse · revision 1  (completed in 2m56s)",
+		"✔ Resolved payments · revision 1  (completed in 2m56s)",
 		"  Total references:        1,932,955",
 		"    ├── Bound this pass:     483,814  (452,594 high · 23,211 medium · 8,009 low)",
 		"    └── Type instantiations:  35,977  (constructors bound to target types)",
