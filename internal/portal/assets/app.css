@@ -644,3 +644,16 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 .vec-empty .vec-empty-t { color: var(--ink); font-weight: 600; }
 .muted { color: var(--ink-3); }
 .mp-nomark { display: inline-block; width: 10px; }
+
+/* ---------------------------------------------------------------- hub */
+.hub-select { font: 600 12.5px var(--mono); color: var(--ink-2); background: var(--sheet); border: 1px solid var(--line-strong); border-radius: 999px; padding: 3px 10px; max-width: 30ch; cursor: pointer; }
+.hub-select:hover { border-color: var(--accent); }
+.hub-select[hidden], .project-chip[hidden] { display: none; }
+.indexes-table { width: 100%; border-collapse: collapse; }
+.indexes-table th, .indexes-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.indexes-table td:last-child { text-align: right; white-space: nowrap; }
+.indexes-table .fix { font-size: 12px; color: var(--ink-2); }
+.hub-status { font: 600 12px var(--mono); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); white-space: nowrap; }
+.hub-status.s-indexed { border-color: var(--accent); color: var(--accent); }
+.detached-card { border-left: 3px solid var(--accent); padding-left: 16px; }
+.detached-card .top-action-btn { margin: 4px 0 8px; }

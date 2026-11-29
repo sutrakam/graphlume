@@ -16,7 +16,11 @@
 
 import { mapView } from './map.js';
 
-const API = '/api/v1';
+/* Relative on purpose: the hub serves this page at /p/<id>/ for each attached
+   index, and the same files must ask that index. The hub's own routes are
+   absolute: they are the same for every project. */
+const API = 'api/v1';
+const HUB = '/api/v1/hub';
 
 // ---------------------------------------------------------------- dom
 
@@ -57,8 +61,12 @@ async function call(tool, args = {}) {
     body: JSON.stringify(args),
   });
   if (!res.ok) {
-    let message = `The server answered ${res.status}.`;
-    try { message = (await res.json()).error.message; } catch { /* keep the status */ }
+    let body = null;
+    try { body = await res.json(); } catch { /* keep the status */ }
+    if (body && body.detached) throw new DetachedError(body);
+    // The tool endpoint nests its message; the hub's own errors do not.
+    const message = (body && (body.error && body.error.message || (typeof body.error === 'string' && body.error)))
+      || `The server answered ${res.status}.`;
     throw new Error(message);
   }
   const body = await res.json();
@@ -298,6 +306,7 @@ function loading(what) {
 }
 
 function failure(what, err) {
+  if (err instanceof DetachedError) return detachedCard(err.project);
   return h('div', { class: 'state bad' },
     h('h2', { text: `${what} could not be loaded` }),
     h('p', { text: err.message }),
@@ -2032,6 +2041,155 @@ function configInfraView() {
   ];
 }
 
+// ---------------------------------------------------------------- hub
+
+/* The portal is served by a hub that holds several indexes, one per path:
+   /p/<id>/. The hub's routes list the registered indexes and attach or detach
+   them; that list (~/.graphlume/hub.json) is the only thing the page can
+   change. A page opened without a hub (an export) has none of this, and every
+   hub call below fails quietly. */
+class DetachedError extends Error {
+  constructor(body) {
+    super(body.error || 'This index is not attached to the hub.');
+    this.project = body.project || '';
+  }
+}
+
+const hub = { on: false, token: '', projects: [], current: currentProject() };
+
+function currentProject() {
+  const m = /^\/p\/([^/]+)\//.exec(location.pathname);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+
+const projectHref = (id) => `/p/${encodeURIComponent(id)}/`;
+
+async function hubInit() {
+  const res = await fetch(HUB, { headers: { Accept: 'application/json' } });
+  if (!res.ok) return;
+  const info = await res.json();
+  if (!info.hub) return;
+  hub.on = true;
+  hub.token = info.token || '';
+  await hubLoad();
+}
+
+async function hubLoad() {
+  const res = await fetch(`${HUB}/projects`, { headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error(`The hub answered ${res.status}.`);
+  hub.projects = (await res.json()).projects || [];
+  renderHubSelect();
+}
+
+async function hubChange(id, attach) {
+  const res = await fetch(`${HUB}/projects/${encodeURIComponent(id)}`, {
+    method: attach ? 'POST' : 'DELETE',
+    headers: { Accept: 'application/json', 'X-GraphLume-Hub-Token': hub.token },
+  });
+  let body = {};
+  try { body = await res.json(); } catch { /* the status says enough */ }
+  if (!res.ok) throw new Error(body.error || `The hub answered ${res.status}.`);
+  hub.projects = body.projects || hub.projects;
+  renderHubSelect();
+}
+
+function renderHubSelect() {
+  const sel = $('#hub-project');
+  if (!sel || !hub.on) return;
+  const attached = hub.projects.filter((p) => p.attached);
+  const opts = attached.map((p) => h('option', { value: p.id, text: p.name === p.id ? p.id : `${p.name} (${p.id})` }));
+  if (hub.current && !attached.some((p) => p.id === hub.current)) {
+    opts.unshift(h('option', { value: hub.current, text: `${hub.current} (detached)` }));
+  }
+  if (!hub.current) opts.unshift(h('option', { value: '', text: 'Choose an index…' }));
+  opts.push(h('option', { value: '#indexes', text: 'Manage indexes…' }));
+  sel.replaceChildren(...opts);
+  sel.value = hub.current;
+  sel.hidden = false;
+  const chip = $('#project');
+  if (chip) chip.hidden = true;
+}
+
+const hubSelect = $('#hub-project');
+if (hubSelect) hubSelect.addEventListener('change', () => {
+  const v = hubSelect.value;
+  if (v === '#indexes') { hubSelect.value = hub.current; location.hash = '#/indexes'; return; }
+  if (v && v !== hub.current) location.href = projectHref(v) + location.hash;
+});
+
+function detachedCard(id) {
+  return h('div', { class: 'state detached-card' },
+    h('h2', { text: `${id || 'This index'} is not attached to the hub` }),
+    h('p', { text: 'Its index is untouched. Add it back to see it here, or pick another index from the list at the top.' }),
+    hub.on && id && h('p', null, h('button', { type: 'button', class: 'top-action-btn', text: 'Add it back', onclick: async (e) => {
+      e.target.disabled = true;
+      try { await hubChange(id, true); location.href = projectHref(id); } catch (err) { e.target.disabled = false; toast(err.message); }
+    } })),
+    copyable(`graphlume ui attach ${id || '<id>'}`));
+}
+
+function indexesView() {
+  const box = h('div', null, loading('Reading the registry…'));
+  const draw = () => {
+    if (!hub.on) {
+      box.replaceChildren(nothing('No hub',
+        'This page is not served by the GraphLume hub, so there are no indexes to manage here.',
+        'Run graphlume ui in an indexed repository to open it through the hub.'));
+      return;
+    }
+    const ps = hub.projects;
+    if (!ps.length) {
+      box.replaceChildren(nothing('No indexes yet',
+        'Register a repository by running graphlume init and graphlume index in it; it then appears here.'));
+      return;
+    }
+    const button = (p) => {
+      if (p.status !== 'indexed' && !p.attached) {
+        return h('code', { class: 'fix', text: p.status === 'not indexed' ? `graphlume index  (in ${p.path})` : 'directory is gone' });
+      }
+      const attach = !p.attached;
+      return h('button', { type: 'button', class: attach ? 'top-action-btn' : 'quiet-btn', text: attach ? 'Add' : 'Remove', onclick: async (e) => {
+        e.target.disabled = true;
+        try {
+          await hubChange(p.id, attach);
+          if (!attach && p.id === hub.current) { location.href = '/'; return; }
+          toast(attach ? `${p.id} added` : `${p.id} removed`);
+          draw();
+        } catch (err) { e.target.disabled = false; toast(err.message); }
+      } });
+    };
+    const row = (p) => h('tr', null,
+      h('td', null, p.attached && p.status === 'indexed'
+        ? h('a', { class: 'name', href: projectHref(p.id), text: p.name })
+        : h('span', { class: 'name', text: p.name })),
+      h('td', null, h('code', { text: p.id })),
+      h('td', null, h('span', { class: `hub-status s-${p.status.replace(/\s+/g, '-')}`, text: p.status })),
+      h('td', { text: p.last_indexed_at ? new Date(p.last_indexed_at).toLocaleString() : '—' }),
+      h('td', { text: (p.languages || []).join(', ') || '—' }),
+      h('td', null, h('span', { class: 'why', text: p.path || '—' })),
+      h('td', null, button(p)));
+    const attached = ps.filter((p) => p.attached);
+    const available = ps.filter((p) => !p.attached);
+    const table = (rows) => h('div', { class: 'table-wrap' }, h('table', { class: 'indexes-table' },
+      h('thead', null, h('tr', null, ['Name', 'ID', 'Status', 'Last indexed', 'Languages', 'Path', ''].map((t) => h('th', { text: t })))),
+      h('tbody', null, rows.map(row))));
+    box.replaceChildren(
+      h('section', { class: 'section' }, h('h2', { text: `Attached (${attached.length})` }),
+        attached.length ? table(attached) : h('p', { class: 'sub', text: 'None yet: add one below.' })),
+      h('section', { class: 'section' }, h('h2', { text: `Available (${available.length})` }),
+        available.length ? table(available) : h('p', { class: 'sub', text: 'Every registered index is attached.' })),
+      h('div', { class: 'note' }, h('h3', { text: 'From a terminal' }),
+        copyable('graphlume ui projects'), copyable('graphlume ui attach <id>'), copyable('graphlume ui detach <id>')));
+  };
+  if (hub.on) hubLoad().then(draw, (err) => box.replaceChildren(failure('The registry', err))); else draw();
+  return [
+    h('h1', { class: 'page-title', text: 'Indexes' }),
+    h('p', { class: 'lede', text: 'Every repository GraphLume has registered on this machine. Attached ones are served by this hub and listed at the top of the page; adding or removing one changes only that list, never an index.' }),
+    hub.current && hub.on && !hub.projects.some((p) => p.id === hub.current && p.attached) && detachedCard(hub.current),
+    box,
+  ];
+}
+
 // ---------------------------------------------------------------- router
 
 function parseHash() {
@@ -2077,6 +2235,7 @@ function render() {
   else if (head === 'feed') { nodes = mcpFeedView(); section = 'feed'; title = 'Tool Activity'; }
   else if (head === 'sql') { nodes = sqlQueryView(); section = 'sql'; title = 'SQL Query'; }
   else if (head === 'agents') { nodes = agentsView(); section = 'agents'; title = 'Agents & Setup'; }
+  else if (head === 'indexes') { nodes = indexesView(); section = 'indexes'; title = 'Indexes'; }
   else { nodes = homeView(); section = 'home'; title = 'Home'; }
 
   document.body.classList.toggle('is-map', head === 'map');
@@ -2456,7 +2615,15 @@ if (termForm) termForm.addEventListener('submit', (e) => {
   if (inp) inp.value = '';
 });
 
-fetch(API, { headers: { Accept: 'application/json' } }).then((r) => r.json())
-  .then((info) => { if (info.project) $('#project').textContent = info.project; })
+/* The hub first: a page opened at the hub's root, or for an index that is no
+   longer attached, has nothing to ask and opens on the Indexes view. */
+hubInit().catch(() => {})
+  .then(() => {
+    const attached = hub.projects.some((p) => p.id === hub.current && p.attached);
+    if (hub.on && !attached && !location.hash.startsWith('#/indexes')) history.replaceState(null, '', '#/indexes');
+    if (hub.on && !attached) return;
+    return fetch(API, { headers: { Accept: 'application/json' } }).then((r) => r.json())
+      .then((info) => { if (info.project) $('#project').textContent = info.project; });
+  })
   .catch(() => {})
   .finally(() => { addEventListener('hashchange', render); render(); refreshIndexState().catch(() => {}); setInterval(() => { if (!document.hidden) refreshIndexState().catch(() => {}); }, 60000); });
