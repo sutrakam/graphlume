@@ -166,6 +166,14 @@ type Plan struct {
 	Toolchain  Toolchain
 	Steps      []Step
 
+	// SvelteProjects are the TypeScript projects with a Svelte config file,
+	// and Svelte2TSX the pinned converter that turns their components into
+	// TypeScript for scip-typescript, when it is installed. Both stay empty
+	// under the container runner, where the converter is not run. Not part
+	// of the JSON form, which predates them.
+	SvelteProjects []string  `json:"-"`
+	Svelte2TSX     Installed `json:"-"`
+
 	NodeHeapMB  int
 	MaxParallel int
 
@@ -401,6 +409,14 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 			continue
 		}
 		plan.Steps = append(plan.Steps, planStep(ctx, p, plan, cfg, allowed, prov, opts, found))
+	}
+	if plan.RunnerFor(LangTypeScript) == RunnerNative {
+		plan.SvelteProjects = svelteProjects(abs, plan.Steps)
+		if len(plan.SvelteProjects) > 0 {
+			if inst, ok := prov.Available(ctx, Svelte2TSXPin()); ok {
+				plan.Svelte2TSX = inst
+			}
+		}
 	}
 	return plan, nil
 }

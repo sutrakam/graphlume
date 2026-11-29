@@ -544,6 +544,14 @@ func SetupItems(plan Plan, env SetupEnv) []SetupItem {
 			add(indexerItem(s.Pin, lang, ""))
 		}
 	}
+	if len(plan.SvelteProjects) > 0 && plan.Svelte2TSX.Path == "" && canProvision {
+		if pin := Svelte2TSXPin(); pin.verifiable() == nil {
+			it := pinnedIndexerItem(pin, LangTypeScript, "")
+			it.Missing = "svelte2tsx, which turns Svelte components into TypeScript so scip-typescript can prove their references"
+			it.Notes = append(it.Notes, "Without it only the <script> blocks of a .svelte file are read; nothing in its markup is proved.")
+			add(it)
+		}
+	}
 	for _, l := range plan.Unplanned() {
 		if l.Language == LangCPP {
 			add(cppBuildItem(plan.RepoRoot, l.Dir, env))
