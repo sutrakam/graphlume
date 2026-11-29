@@ -158,7 +158,69 @@ winget install Sutrakam.GraphLume
 
 ---
 
-## 7. Claude Desktop Extension (MCP Bundle)
+## 7. Linux Packages (.deb and .rpm)
+
+> **From the next release.** Each release attaches `.deb` and `.rpm` packages for x86-64 and ARM64, holding the release binary byte for byte, with shell completions and `LINUX_PACKAGES_SHA256SUMS` beside them.
+
+```bash
+# Debian, Ubuntu
+curl -fsSLO https://github.com/satyendrakumarsingh/graphlume/releases/latest/download/graphlume_<version>-1_amd64.deb
+sudo apt install ./graphlume_<version>-1_amd64.deb
+
+# Fedora, RHEL, openSUSE
+sudo rpm --import https://github.com/satyendrakumarsingh/graphlume/releases/latest/download/linux-packages-key.asc
+sudo rpm -i https://github.com/satyendrakumarsingh/graphlume/releases/latest/download/graphlume-<version>-1.x86_64.rpm
+```
+
+*Use `arm64` / `aarch64` in the names on ARM. rpm 6 (Fedora 43 and later) refuses an unsigned package: when a release carries no `linux-packages-key.asc`, its `.rpm` files are unsigned and install with `rpm -i --nosignature`.*
+
+### Arch Linux (AUR)
+
+> **Not available yet.** `graphlume-bin` is published to the AUR with the next release.
+
+```bash
+yay -S graphlume-bin     # or: paru -S graphlume-bin
+```
+
+---
+
+## 8. Python Tooling (pipx, uv)
+
+> **From the next release.** The `graphlume` package on PyPI holds the release binary for your platform and no Python code, so nothing runs at install time.
+
+```bash
+pipx install graphlume
+uv tool install graphlume
+uvx graphlume --version          # run without installing
+```
+
+---
+
+## 9. Nix, mise and aqua
+
+```bash
+nix run github:satyendrakumarsingh/graphlume -- version
+nix profile install github:satyendrakumarsingh/graphlume
+```
+
+*The flake installs the release binary named in `packaging/nix/sources.json`, checked against its hash; each release updates that file.*
+
+```bash
+mise use -g aqua:satyendrakumarsingh/graphlume    # once listed in the aqua registry
+aqua g -i satyendrakumarsingh/graphlume
+```
+
+> **aqua: not available yet.** The registry entry (`packaging/aqua/registry.yaml`) is submitted to [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry); mise reads the same registry.
+
+---
+
+## 10. Editor Extension (VS Code, Cursor, Windsurf)
+
+> **From the next release.** The extension is published to the VS Code Marketplace and to Open VSX, which Cursor, Windsurf and VSCodium install from. Each release also attaches `graphlume-vscode-<tag>.vsix`, which any of them installs with **Extensions: Install from VSIX**.
+
+---
+
+## 11. Claude Desktop Extension (MCP Bundle)
 
 Bundles are attached to each release as `graphlume_<tag>_<platform>.mcpb`.
 
@@ -175,7 +237,7 @@ The bundle serves an index; it does not build one. The repository you pick must 
 
 ---
 
-## 8. Verification
+## 12. Verification
 
 Confirm installation:
 ```bash

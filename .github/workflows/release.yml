@@ -533,6 +533,212 @@ jobs:
         if: ${{ env.NODE_AUTH_TOKEN == '' }}
         run: echo "::notice::NPM_TOKEN is not set; the npm packages were built and tested, and not published."
 
+  # Wheels that carry the release binary as a script, for pipx, uv tool and
+  # uvx. Built and checked always; uploaded when PYPI_TOKEN is set.
+  pypi:
+    name: PyPI Wheels
+    needs: release
+    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # checkout
+    env:
+      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      TWINE_USERNAME: __token__
+      TWINE_PASSWORD: ${{ secrets.PYPI_TOKEN }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: graphlume-release-${{ needs.release.outputs.version }}
+          path: dist
+
+      - name: Build and Check the Wheels
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          python3 -I scripts/release/build-pypi.py "$TAG_NAME" dist wheels
+          python3 -m venv /tmp/wheel-check
+          /tmp/wheel-check/bin/pip install --no-index wheels/*manylinux_2_17_x86_64*.whl
+          /tmp/wheel-check/bin/graphlume version
+
+      - name: Publish to PyPI
+        if: ${{ env.TWINE_PASSWORD != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet twine
+          python3 -m twine upload --skip-existing wheels/*.whl
+
+      - name: No PyPI Token
+        if: ${{ env.TWINE_PASSWORD == '' }}
+        run: echo "::notice::PYPI_TOKEN is not set; the wheels were built and checked, and not published."
+
+  # The editor extension, for the VS Code Marketplace and Open VSX (which
+  # Cursor, Windsurf and VSCodium install from). The .vsix is attached to the
+  # release either way; each store is published to when its token is set.
+  vscode:
+    name: VS Code Extension
+    needs: release
+    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # attach the .vsix to the release
+    env:
+      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Package the Extension
+        shell: bash
+        working-directory: editors/vscode
+        run: |
+          set -euo pipefail
+          npm ci
+          npm version "${TAG_NAME#v}" --no-git-tag-version --allow-same-version
+          npm test
+          npx --yes @vscode/vsce package --no-dependencies -o "graphlume-vscode-${TAG_NAME}.vsix"
+          gh release upload "$TAG_NAME" "graphlume-vscode-${TAG_NAME}.vsix" --clobber
+
+      - name: Publish to the VS Code Marketplace
+        if: ${{ env.VSCE_PAT != '' }}
+        working-directory: editors/vscode
+        run: npx --yes @vscode/vsce publish --no-dependencies --packagePath "graphlume-vscode-${TAG_NAME}.vsix" --pat "$VSCE_PAT"
+
+      - name: Publish to Open VSX
+        if: ${{ env.OVSX_PAT != '' }}
+        working-directory: editors/vscode
+        run: npx --yes ovsx publish "graphlume-vscode-${TAG_NAME}.vsix" --pat "$OVSX_PAT"
+
+  # .deb and .rpm packages of the release binaries, attached to the release.
+  linux-packages:
+    name: deb and rpm Packages
+    needs: release
+    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # attach the packages to the release
+    env:
+      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      RPM_GPG_PRIVATE_KEY: ${{ secrets.RPM_GPG_PRIVATE_KEY }}
+      NFPM_RPM_PASSPHRASE: ${{ secrets.RPM_GPG_PASSPHRASE }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "${{ env.GO_VERSION }}"
+
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: graphlume-release-${{ needs.release.outputs.version }}
+          path: dist
+
+      - name: Build, Check and Attach the Packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          extra=()
+          if [ -n "$RPM_GPG_PRIVATE_KEY" ]; then
+            # Sign the .rpm files, and publish the public key users import.
+            printf '%s\n' "$RPM_GPG_PRIVATE_KEY" > "$RUNNER_TEMP/rpm.key"
+            export RPM_SIGNING_KEY_FILE="$RUNNER_TEMP/rpm.key"
+            gpg --batch --import "$RPM_SIGNING_KEY_FILE"
+            gpg --batch --armor --export > linux-packages-key.asc
+            extra+=(linux-packages-key.asc)
+          else
+            echo "::notice::RPM_GPG_PRIVATE_KEY is not set; the .rpm files are unsigned (install them with rpm -i --nosignature)."
+          fi
+          ./scripts/release/build-linux-packages.sh "$TAG_NAME" dist linux-packages
+          sudo dpkg -i linux-packages/graphlume_*_amd64.deb
+          graphlume version
+          gh release upload "$TAG_NAME" linux-packages/*.deb linux-packages/*.rpm linux-packages/LINUX_PACKAGES_SHA256SUMS "${extra[@]}" --clobber
+
+  # The AUR package (graphlume-bin) and the Nix flake's sources.json, both
+  # rendered from SHA256SUMS. The AUR is pushed to when AUR_SSH_KEY is set;
+  # sources.json is proposed as a pull request to this repository.
+  aur-nix:
+    name: AUR and Nix
+    needs: release
+    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the sources.json branch and attach the PKGBUILD
+      pull-requests: write # open the sources.json pull request
+    env:
+      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: graphlume-release-${{ needs.release.outputs.version }}
+          path: dist
+
+      - name: Render
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          ./scripts/release/render-aur.sh "$TAG_NAME" dist/SHA256SUMS aur
+          python3 -I scripts/release/render-nix.py "$TAG_NAME" dist/SHA256SUMS > packaging/nix/sources.json
+          cp aur/PKGBUILD "graphlume-bin-${TAG_NAME}.PKGBUILD"
+          gh release upload "$TAG_NAME" "graphlume-bin-${TAG_NAME}.PKGBUILD" --clobber
+
+      - name: Push to the AUR
+        if: ${{ env.AUR_SSH_KEY != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
+          git clone ssh://aur@aur.archlinux.org/graphlume-bin.git aur-repo
+          cp aur/PKGBUILD aur/.SRCINFO aur-repo/
+          cd aur-repo
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then echo "The AUR already has this release."; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "graphlume ${TAG_NAME}"
+          git push -q origin HEAD:master
+
+      - name: Propose the Nix sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- packaging/nix/sources.json; then echo "sources.json already names ${TAG_NAME}."; exit 0; fi
+          branch="nix-${TAG_NAME}"
+          git checkout -b "$branch"
+          git add packaging/nix/sources.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "nix: graphlume ${TAG_NAME}"
+          git push -q --force origin "$branch"
+          gh pr view "$branch" >/dev/null 2>&1 || gh pr create --head "$branch" --base main \
+            --title "nix: graphlume ${TAG_NAME}" --body "sources.json rendered from the ${TAG_NAME} SHA256SUMS by the release workflow."
+
   # The registry checks that the bundles and the image server.json names exist,
   # so this waits for both. A published version cannot be changed or deleted.
   mcp-registry:

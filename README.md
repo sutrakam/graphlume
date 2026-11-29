@@ -125,7 +125,7 @@ curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh 
 ```
 
 <details>
-<summary>Windows, Homebrew, npm, Go toolchain and container</summary>
+<summary>Windows, Homebrew, npm, Go, container, pipx/uv, Nix, AUR, .deb/.rpm</summary>
 
 ```powershell
 irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1 | iex
@@ -144,7 +144,13 @@ go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
 docker run --rm -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
 ```
 
-Pinned versions, checksum verification and offline installs: [installation guide](docs/getting-started/installation.md).
+```bash
+pipx install graphlume          # or: uv tool install graphlume
+nix run github:satyendrakumarsingh/graphlume -- version
+yay -S graphlume-bin            # Arch Linux (AUR)
+```
+
+`.deb` and `.rpm` packages are attached to each release. PyPI, AUR, the `.deb`/`.rpm` packages and the editor extension (VS Code Marketplace, Open VSX) start with the next release. Pinned versions, checksum verification and offline installs: [installation guide](docs/getting-started/installation.md).
 </details>
 
 **2. Index the project and connect your agents**

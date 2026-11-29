@@ -1,0 +1,25 @@
+# aqua registry entry for GraphLume: the file to submit as
+# pkgs/satyendrakumarsingh/graphlume/registry.yaml in a pull request to
+# https://github.com/aquaproj/aqua-registry (see docs/operations/distribution.md).
+# It needs no change per release: aqua reads the version from the tag and the
+# checksums from the release's SHA256SUMS. mise reads aqua's registry too.
+packages:
+  - type: github_release
+    repo_owner: satyendrakumarsingh
+    repo_name: graphlume
+    description: Deterministic code intelligence and change safety for AI coding agents
+    files:
+      - name: graphlume
+    asset: graphlume_{{.Version}}_{{.OS}}_{{.Arch}}.{{.Format}}
+    format: tar.gz
+    overrides:
+      - goos: windows
+        format: zip
+    supported_envs:
+      - darwin
+      - linux
+      - windows/amd64
+    checksum:
+      type: github_release
+      asset: SHA256SUMS
+      algorithm: sha256
