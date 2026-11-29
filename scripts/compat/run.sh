@@ -19,6 +19,11 @@
 #
 # COMPAT_KEEP=1 keeps each clone (for diagnosing a failure); delete it yourself.
 #
+# COMPAT_INIT_FLAGS adds flags to the init command. With no terminal, init
+# installs nothing on its own, so the default run measures a checkout with no
+# indexer at all; "--yes --allow-repo-build" measures the user who says yes to
+# every offer, indexers installed and the repository's build allowed.
+#
 # Low CPU by design: GOMAXPROCS=2 and nice -n 19; repositories run serially.
 set -eu
 
@@ -80,7 +85,7 @@ while IFS='	' read -r id stack url pin why; do
 
 	start=$(date +%s)
 	set +e
-	(cd "$repo" && nice -n 19 /usr/bin/time -l "$bin" init --index --indexers </dev/null >"$raw/init.out" 2>"$raw/init.err")
+	(cd "$repo" && nice -n 19 /usr/bin/time -l "$bin" init --index --indexers ${COMPAT_INIT_FLAGS:-} </dev/null >"$raw/init.out" 2>"$raw/init.err")
 	echo $? >"$raw/exit_code.txt"
 	set -e
 	echo $(($(date +%s) - start)) >"$raw/wall_seconds.txt"

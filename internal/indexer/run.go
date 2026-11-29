@@ -1065,6 +1065,10 @@ func failureHint(ix Indexer, diag string) string {
 		return "scip-ruby could not resolve dependencies: run bundle install if gems are missing, then resolve again"
 	case ix == SCIPTypeScript && strings.Contains(diag, ".svelte-kit/tsconfig.json"):
 		return "the project's tsconfig extends .svelte-kit/tsconfig.json, which SvelteKit generates: run `npx svelte-kit sync` in the project, then resolve again"
+	case ix == SCIPJava && strings.Contains(diag, "unbound variable"):
+		// scip-java's javac stand-in is a bash script that expands an empty
+		// array under set -u, which bash before 4.4 rejects; macOS ships 3.2.
+		return "scip-java's javac stand-in needs bash 4.4 or later, and the bash on PATH is older (macOS ships 3.2): install a newer bash (brew install bash) so it comes first on PATH, then resolve again"
 	case ix == SCIPJava && (strings.Contains(diag, "release version") || strings.Contains(diag, "UnsupportedClassVersionError") || strings.Contains(diag, "source release")):
 		return "the project requires a newer JDK than this environment provides: configure a compatible JDK or use a supported version"
 	case ix == SCIPJava && (strings.Contains(diag, "gradlew: not found") || strings.Contains(diag, "GradleWrapperMain")):

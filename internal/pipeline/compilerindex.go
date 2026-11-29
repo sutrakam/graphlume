@@ -623,19 +623,63 @@ func firstLine(s string) string {
 // diagnosticLines keeps the indexer's own first few lines, which usually name
 // the fix.
 func diagnosticLines(d string) []string {
-	var out []string
+	var lines []string
 	for _, l := range strings.Split(strings.TrimSpace(d), "\n") {
 		if l = strings.TrimSpace(l); l != "" {
-			if len(l) > 200 {
-				l = l[:200] + "..."
+			if len(l) > 300 {
+				l = l[:300] + "..."
+			}
+			lines = append(lines, l)
+		}
+	}
+	// A build tool prints a banner before it fails ("[INFO] Scanning for
+	// projects..."), so the first lines are rarely the reason. Keep the
+	// command (the "$ ..." line, when there is one) and the lines that say
+	// what went wrong, without the build tool's boilerplate about how to get
+	// more output; with no such line, the first lines are all there is.
+	var out []string
+	if len(lines) > 0 && strings.HasPrefix(lines[0], "$ ") {
+		out = append(out, lines[0])
+	}
+	for _, l := range lines {
+		if len(out) == 6 {
+			break
+		}
+		if isErrorLine(l) {
+			out = append(out, l)
+		}
+	}
+	if len(out) <= 1 {
+		out = out[:0]
+		for _, l := range lines {
+			if len(out) == 3 {
+				break
 			}
 			out = append(out, l)
 		}
-		if len(out) == 3 {
-			break
-		}
 	}
 	return out
+}
+
+// isErrorLine is a line that states a failure, not a build tool's advice on
+// how to see one.
+func isErrorLine(l string) bool {
+	lower := strings.ToLower(l)
+	for _, noise := range []string{"to see the full stack trace", "re-run maven", "for more information about the errors",
+		"re-run with", "run with --stacktrace", "run with --info", "run with --debug", "get more help at"} {
+		if strings.Contains(lower, noise) {
+			return false
+		}
+	}
+	if rest := strings.TrimSpace(strings.TrimPrefix(l, "[ERROR]")); rest == "" || strings.HasPrefix(rest, "[Help") {
+		return false
+	}
+	for _, mark := range []string{"[error]", "error:", "error ", "exception", "failed", "fatal", "unbound variable", "failure:", "what went wrong"} {
+		if strings.Contains(lower, mark) {
+			return true
+		}
+	}
+	return false
 }
 
 // noSourceFiles reports whether a project of a language whose sources are

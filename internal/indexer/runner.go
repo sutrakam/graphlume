@@ -174,15 +174,48 @@ func (r Result) Diagnostic() string {
 	if s == "" {
 		return ""
 	}
-	lines := strings.Split(s, "\n")
-	if len(lines) > 10 {
-		lines = lines[:10]
+	all := strings.Split(s, "\n")
+	lines := all
+	if len(all) > 10 {
+		// A build tool's failure is at the end of its output, after a banner
+		// and progress: the first ten lines of a failed Maven build are all
+		// "[INFO]", and the reason (and so failureHint's match) was cut off.
+		// Keep the first three lines, then the lines that state a failure,
+		// or the last seven when none does.
+		lines = append([]string(nil), all[:3]...)
+		var failing []string
+		for _, l := range all[3:] {
+			if statesFailure(l) && len(failing) < 12 {
+				failing = append(failing, l)
+			}
+		}
+		if len(failing) == 0 {
+			failing = all[len(all)-7:]
+		}
+		lines = append(append(lines, "…"), failing...)
 	}
 	out := strings.Join(lines, "\n")
-	if r.Truncated() || len(lines) < len(strings.Split(s, "\n")) {
+	if r.Truncated() || len(lines) < len(all) {
 		out += "\n… (output truncated)"
 	}
 	return out
+}
+
+// statesFailure is a line that says what went wrong, not a build tool's
+// banner, progress or advice on getting more output.
+func statesFailure(l string) bool {
+	lower := strings.ToLower(strings.TrimSpace(l))
+	if rest := strings.TrimSpace(strings.TrimPrefix(lower, "[error]")); rest == "" || strings.HasPrefix(rest, "[help") ||
+		strings.Contains(rest, "to see the full stack trace") || strings.Contains(rest, "re-run maven") ||
+		strings.Contains(rest, "for more information about the errors") {
+		return false
+	}
+	for _, mark := range []string{"[error]", "error:", "exception", "failed", "fatal", "unbound variable", "failure:", "what went wrong"} {
+		if strings.Contains(lower, mark) {
+			return true
+		}
+	}
+	return false
 }
 
 // Runner is the only way this package reaches the operating system.

@@ -2,6 +2,7 @@ package indexer
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -21,5 +22,13 @@ func TestJavaMavenArgsGiveTheCompilerAJVMOption(t *testing.T) {
 	}
 	if build[0] != "clean" || build[1] != "verify" {
 		t.Errorf("the goals must come first: %v", build)
+	}
+}
+
+// The bash 3.2 failure of scip-java's javac stand-in names its fix.
+func TestFailureHintNamesTheOldBash(t *testing.T) {
+	diag := "[ERROR] Failed to execute goal ...: Could not retrieve version from /tmp/scip-java1/bin/javac. Exit code 1, Output: , Error: /tmp/scip-java1/bin/javac: line 38: LAUNCHER_ARGS[@]: unbound variable"
+	if h := failureHint(SCIPJava, diag); !strings.Contains(h, "brew install bash") {
+		t.Errorf("hint = %q", h)
 	}
 }
