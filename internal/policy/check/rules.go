@@ -76,7 +76,12 @@ type depGraph struct {
 	names  map[int64]string
 }
 
-// needNames reads, in one query, the names the given edges' ends lack.
+// needNames reads, with one lookup, the names of the given edges' ends that
+// are not named yet: ends already in g.names and top-level sources (named by
+// their file's path) are skipped, and it does nothing when the edges carry
+// their names (lookup is nil). A rule calls it for the edges it reports,
+// before naming them. A requested symbol the lookup does not return was
+// removed from the index after the graph was read, and is an error.
 func (g *depGraph) needNames(es []*depEdge) error {
 	if g.lookup == nil {
 		return nil
@@ -100,7 +105,11 @@ func (g *depGraph) needNames(es []*depEdge) error {
 	if g.names == nil {
 		g.names = make(map[int64]string, len(got))
 	}
-	for id, n := range got {
+	for _, id := range ids {
+		n, ok := got[id]
+		if !ok {
+			return fmt.Errorf("symbol %d is no longer in the index; it changed during the check", id)
+		}
 		g.names[id] = n
 	}
 	return nil

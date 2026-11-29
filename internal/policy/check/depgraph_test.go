@@ -13,7 +13,8 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
-// plainRegistry hides the joined read, so loadDepGraph takes the general path.
+// plainRegistry hides the integer read (DependencyEdgeRefs, FilePaths and
+// SymbolNames), so loadDepGraph takes the general path.
 type plainRegistry struct{ r *registry.Registry }
 
 func (p plainRegistry) Files(ctx context.Context, id int64) ([]model.File, error) {
@@ -31,8 +32,9 @@ func (p plainRegistry) TopLevelEdges(ctx context.Context, id int64) ([]registry.
 
 var _ architecture.TopLevelSource = plainRegistry{}
 
-// The one-query read of the dependency graph and the general read build the
-// same graph, top-level edges included.
+// The integer read of the dependency graph (edges as ids, paths once, names
+// only for what a rule reports) and the general read build the same graph,
+// top-level edges included.
 func TestJoinedDependencyGraphMatchesTheGeneralRead(t *testing.T) {
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
@@ -143,5 +145,29 @@ func TestJoinedDependencyGraphMatchesTheGeneralRead(t *testing.T) {
 	}
 	if !reflect.DeepEqual(fromJoined.Violations, fromPlain.Violations) || len(fromJoined.Violations) != 6 {
 		t.Fatalf("joined read:\n%+v\ngeneral read:\n%+v", fromJoined.Violations, fromPlain.Violations)
+	}
+}
+
+// A symbol that a rule reports but the name lookup no longer finds (the index
+// changed during the check) is an error, not an empty name in the message.
+func TestNeedNamesFailsOnASymbolThatVanished(t *testing.T) {
+	var asked []int64
+	g := &depGraph{
+		edges: []depEdge{{SrcID: 1, DstID: 2}, {SrcID: 3, DstID: 4, srcTop: true}},
+		lookup: func(ids []int64) (map[int64]string, error) {
+			asked = append(asked, ids...)
+			return map[int64]string{1: "A", 4: "D"}, nil // 2 vanished
+		},
+	}
+	es := []*depEdge{&g.edges[0], &g.edges[1]}
+	err := g.needNames(es)
+	if err == nil {
+		t.Fatalf("no error; names: %v", g.names)
+	}
+	if want := "symbol 2 is no longer in the index; it changed during the check"; err.Error() != want {
+		t.Errorf("error: %q, want %q", err, want)
+	}
+	if !reflect.DeepEqual(asked, []int64{1, 2, 4}) {
+		t.Errorf("asked for %v; a top-level source is named by its path, not looked up", asked)
 	}
 }
