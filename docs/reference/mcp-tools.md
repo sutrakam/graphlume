@@ -1009,6 +1009,11 @@ the way.
 - Either way, only what the walked entry points reach is read: the calls out
   of each definition they reach, a frontier at a time, never the whole run's
   edges.
+- **Cost on a wide change.** A change reached by most entry points is walked
+  like the whole index: on a 100,000-definition synthetic index that took
+  2.8 s and 521 MB per call (Apple M4 Pro), and
+  memory grows with the definitions reached, not with path length. The
+  narrow case, one changed file, took 13.8 ms.
 
 A finding is a call path, not a proven data flow: it does not show that the
 request's input is what reaches the sink. Its confidence is the weakest edge on
