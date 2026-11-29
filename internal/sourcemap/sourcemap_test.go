@@ -35,7 +35,9 @@ func TestDecodeAccumulatesAcrossLines(t *testing.T) {
 }
 
 func TestDecodeRefusesMalformedMappings(t *testing.T) {
-	for _, in := range []string{"A$", "AA", "AAAAAA", "g", "AAAD"} {
+	// "gggggggB" is a value longer than a 32-bit VLQ; "C,F" moves the
+	// generated column to -1.
+	for _, in := range []string{"A$", "AA", "AAAAAA", "g", "AAAD", "gggggggB", "C,F"} {
 		if _, err := Decode(in); !errors.Is(err, ErrInvalid) {
 			t.Errorf("Decode(%q) err = %v, want ErrInvalid", in, err)
 		}

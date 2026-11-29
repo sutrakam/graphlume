@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	scippb "github.com/scip-code/scip/bindings/go/scip"
@@ -73,7 +74,8 @@ func TestRewriteRefusesAnOversizedMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Rewrite(context.Background(), bytes.NewReader(raw), &bytes.Buffer{}, Options{MaxMessageBytes: 16}, Editor{}); err == nil {
-		t.Fatal("a message over the limit was read")
+	err = Rewrite(context.Background(), bytes.NewReader(raw), &bytes.Buffer{}, Options{MaxMessageBytes: 16}, Editor{})
+	if err == nil || !strings.Contains(err.Error(), "over the 16 byte limit") {
+		t.Fatalf("err = %v; want the framing check's refusal of a message over the 16 byte limit", err)
 	}
 }

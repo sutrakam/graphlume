@@ -31,6 +31,10 @@ const (
 // largest document, as in Ingest, and Ingest's limits apply: the index is
 // read through the framing check that refuses an oversized message before
 // it is allocated, and a parser panic on a malformed index is an error.
+//
+// On an error, w may already hold part of the index: a truncated stream
+// that still parses as a shorter index. The caller writes to a temporary
+// file and renames it over the original only when Rewrite returns nil.
 func Rewrite(ctx context.Context, r io.Reader, w io.Writer, opts Options, ed Editor) (err error) {
 	if opts.MaxBytes == 0 {
 		opts.MaxBytes = DefaultMaxBytes
