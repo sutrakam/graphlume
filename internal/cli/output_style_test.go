@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/spf13/cobra"
 )
 
@@ -67,5 +68,25 @@ func TestCleanReportWording(t *testing.T) {
 	b.WriteString(infoMark(&b) + " " + warnTitle(&b, "[DRY RUN]"))
 	if b.String() != "• [DRY RUN]" {
 		t.Errorf("plain marks: %q", b.String())
+	}
+}
+
+// The graded-languages warning names the indexers those languages wait on,
+// and offers --allow-repo-build only when a step waits on that opt-in.
+func TestGradedIndexersNamesWhatIsMissing(t *testing.T) {
+	plan := indexer.Plan{Steps: []indexer.Step{
+		{Project: indexer.Project{Language: indexer.LangPython}, Indexer: "scip-python", NeedsProvision: true},
+		{Project: indexer.Project{Language: indexer.LangGo}, Indexer: "scip-go", NeedsProvision: true},
+		{Project: indexer.Project{Language: indexer.LangTypeScript}, Indexer: "scip-typescript"},
+	}}
+	names, repoBuild := gradedIndexers(plan)
+	if strings.Join(names, ",") != "scip-python" || repoBuild {
+		t.Errorf("python missing: names %v, repoBuild %v", names, repoBuild)
+	}
+	plan.Steps = append(plan.Steps, indexer.Step{Project: indexer.Project{Language: indexer.LangJava},
+		Indexer: "scip-java", Blocked: true, NeedsBuildConsent: true})
+	names, repoBuild = gradedIndexers(plan)
+	if strings.Join(names, ",") != "scip-java,scip-python" || !repoBuild {
+		t.Errorf("java blocked on consent: names %v, repoBuild %v", names, repoBuild)
 	}
 }

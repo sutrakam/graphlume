@@ -193,6 +193,10 @@ func (s resolveSummary) renderBinding(out io.Writer) {
 			note = "(" + FormatInt(s.External) + " confirmed external stdlib/dependency calls)"
 		}
 		figureLine(out, "  "+ansiDim+"○"+ansiReset+" Unresolved:", FormatInt(rs.Unresolved), note, summaryValueEnd)
+		// What unresolved means, as the plain summary says it: a reader (or an
+		// agent at a terminal) must not take it for "no such call exists".
+		fmt.Fprintf(out, "    %s%s\n", treeConnector(0, 1),
+			dimText("no definition of that name is indexed: code outside this repository, or not extracted"))
 	}
 }
 

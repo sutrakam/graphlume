@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -617,10 +618,17 @@ func (s *guidedSetup) close() {
 	if ui.color {
 		s.printf("\n")
 		langs := joinAnd(graded)
+		names, repoBuild := gradedIndexers(plan)
+		needs := "a compiler indexer"
+		if len(names) > 0 {
+			needs = joinAnd(names)
+		}
 		branches := []string{
-			"Needs:            compiler indexer (e.g. scip-java, rust-analyzer, etc.)",
+			"Needs:            " + needs,
 			"Check status:     graphlume indexers list",
-			"Run proof:        graphlume resolve --allow-repo-build",
+		}
+		if repoBuild {
+			branches = append(branches, "Run proof:        graphlume resolve --allow-repo-build")
 		}
 		ui.ActionNotice("warn",
 			fmt.Sprintf("%s %s graded, not proven", langs, plural(len(graded), "stays", "stay")),
@@ -631,6 +639,34 @@ func (s *guidedSetup) close() {
 	}
 	s.printf("\n%s %s graded, not proven, until a compiler indexer runs for %s. graphlume indexers list shows this again.\n",
 		joinAnd(graded), plural(len(graded), "stays", "stay"), plural(len(graded), "it", "them"))
+}
+
+// gradedIndexers names the indexers the graded steps are waiting on, and says
+// whether any of them waits only on --allow-repo-build: the warning must not
+// name scip-java for a Python repository, nor offer a build opt-in that
+// changes nothing for it.
+func gradedIndexers(plan indexer.Plan) (names []string, repoBuild bool) {
+	proven := map[indexer.Language]bool{}
+	for _, st := range plan.Steps {
+		if !st.Blocked && !st.NeedsProvision {
+			proven[st.Project.Language] = true
+		}
+	}
+	seen := map[string]bool{}
+	for _, st := range plan.Steps {
+		if st.Project.Language == indexer.LangGo || proven[st.Project.Language] || (!st.Blocked && !st.NeedsProvision) {
+			continue
+		}
+		if n := string(st.Indexer); n != "" && !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+		if st.NeedsBuildConsent || strings.Contains(st.Reason, "--allow-repo-build") {
+			repoBuild = true
+		}
+	}
+	sort.Strings(names)
+	return names, repoBuild
 }
 
 func joinAnd(xs []string) string {

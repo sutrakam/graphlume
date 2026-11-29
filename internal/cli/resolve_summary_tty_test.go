@@ -81,6 +81,7 @@ func TestResolveSummaryLaysOutTheFiveSections(t *testing.T) {
 		"    └── Type instantiations:  35,977  (constructors bound to target types)",
 		"  ▲ Ambiguous:               431,780  (86,553 hit candidate cap; 92,539 narrowed by receiver)",
 		"  ○ Unresolved:            1,013,642  (229,917 confirmed external stdlib/dependency calls)",
+		"    └── no definition of that name is indexed: code outside this repository, or not extracted",
 		"◆ Graph Relationships & Provenance (486,829 edges total)",
 		"  ● exact:                    36,930   ( 7.6%)  compiler type-checked (go/types)",
 		"  ● high:                    421,857   (86.7%)  unique identifier & receiver match",
