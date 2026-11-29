@@ -324,6 +324,9 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		out.Steps = append(out.Steps, cs)
 	}
 
+	// Set when indexes are imported as their indexers exit (see
+	// startIndexStream); nil when every run has ended before the first import.
+	var stream *indexStream
 	if len(toRun) > 0 {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			out.Err = fmt.Errorf("create %s: %w", dir, err)
@@ -375,7 +378,47 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			removeCachedIndex(dir, p.step.Project)
 			sub.Steps = append(sub.Steps, p.step)
 		}
-		results, err := indexer.Execute(ctx, sub, indexer.Options{
+		// settle records what one project's run produced. It runs on this
+		// goroutine, once the run has ended and before its index is imported.
+		settle := func(p pending, e *indexer.Execution, s *indexer.Skip) {
+			cs := &out.Steps[p.idx]
+			if e != nil {
+				cs.Ran, cs.RunTime, cs.PeakRSS = true, e.Duration, e.PeakRSS
+				if p.step.Project.Language == indexer.LangTypeScript {
+					// Before the cache key: an index is kept only once it names
+					// components, never the mirrors staged for them.
+					st, rerr := rewriteSvelteIndex(ctx, e.IndexPath, p.step.Project.Dir, shadows)
+					if rerr != nil {
+						removeCachedIndex(dir, p.step.Project)
+						cs.Skipped = "its index could not be mapped from the Svelte mirrors back to the components: " + firstLine(rerr.Error())
+						return
+					}
+					cs.Notes = append(cs.Notes, svelteNote(shadows.under(p.step.Project.Dir), st)...)
+					if prep.convertFailed && hasSvelteFiles(p.step.Project, files) {
+						// Read <script>-only because svelte2tsx failed this
+						// time, under the key of a svelte2tsx index: imported
+						// now, not kept, so the next pass converts again.
+						return
+					}
+				}
+				if werr := writeCacheKey(dir, p.step.Project, p.key, files, cs.Version, toolFingerprint(p.step.Installed)); werr != nil && opts.Logger != nil {
+					opts.Logger.Warn("could not record the indexer cache key", "dir", dir, "error", werr)
+				}
+				return
+			}
+			if s != nil {
+				cs.Skipped = firstLine(s.Reason)
+				if errors.Is(s.Err, context.DeadlineExceeded) {
+					cs.Skipped = fmt.Sprintf("timed out after %s", timeout)
+				}
+				cs.Diagnostic = diagnosticLines(s.Diagnostic)
+				return
+			}
+			if cs.Skipped == "" {
+				cs.Skipped = "the indexer did not run"
+			}
+		}
+		xopts := indexer.Options{
 			Runner: opts.Runner, Logger: opts.Logger, Audit: iopts.Audit, OutputDir: dir,
 			OnStepStart: func(step indexer.Step, current, total int) {
 				if opts.OnStepStart != nil {
@@ -387,58 +430,47 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 					opts.OnStepDone(step, current, total, d, false, err)
 				}
 			},
-		})
-		if err != nil {
+		}
+		if opts.BeforeImport != nil {
+			// Background enrichment takes the index's write lock at
+			// BeforeImport, after the last indexer: taking it at the first
+			// import instead would hold it, and stop every other writer, for
+			// as long as the slowest indexer runs. So it imports nothing
+			// until every indexer has exited, as it always has.
+			results, err := indexer.Execute(ctx, sub, xopts)
+			if err != nil {
+				for _, p := range toRun {
+					out.Steps[p.idx].Skipped = firstLine(err.Error())
+				}
+			}
+			byKey := map[string]indexer.Execution{}
+			for _, e := range results.Indexes {
+				byKey[projectID(e.Project)] = e
+			}
+			skipped := map[string]indexer.Skip{}
+			for _, s := range results.Skipped {
+				skipped[projectID(s.Project)] = s
+			}
 			for _, p := range toRun {
-				out.Steps[p.idx].Skipped = firstLine(err.Error())
-			}
-		}
-		byKey := map[string]indexer.Execution{}
-		for _, e := range results.Indexes {
-			byKey[projectID(e.Project)] = e
-		}
-		skipped := map[string]indexer.Skip{}
-		for _, s := range results.Skipped {
-			skipped[projectID(s.Project)] = s
-		}
-		for _, p := range toRun {
-			cs := &out.Steps[p.idx]
-			id := projectID(p.step.Project)
-			if e, ok := byKey[id]; ok {
-				cs.Ran, cs.RunTime, cs.PeakRSS = true, e.Duration, e.PeakRSS
-				if p.step.Project.Language == indexer.LangTypeScript {
-					// Before the cache key: an index is kept only once it names
-					// components, never the mirrors staged for them.
-					st, rerr := rewriteSvelteIndex(ctx, e.IndexPath, p.step.Project.Dir, shadows)
-					if rerr != nil {
-						removeCachedIndex(dir, p.step.Project)
-						cs.Skipped = "its index could not be mapped from the Svelte mirrors back to the components: " + firstLine(rerr.Error())
-						continue
-					}
-					cs.Notes = append(cs.Notes, svelteNote(shadows.under(p.step.Project.Dir), st)...)
-					if prep.convertFailed && hasSvelteFiles(p.step.Project, files) {
-						// Read <script>-only because svelte2tsx failed this
-						// time, under the key of a svelte2tsx index: imported
-						// now, not kept, so the next pass converts again.
-						continue
-					}
+				id := projectID(p.step.Project)
+				if e, ok := byKey[id]; ok {
+					settle(p, &e, nil)
+				} else if s, ok := skipped[id]; ok {
+					settle(p, nil, &s)
+				} else {
+					settle(p, nil, nil)
 				}
-				if werr := writeCacheKey(dir, p.step.Project, p.key, files, cs.Version, toolFingerprint(p.step.Installed)); werr != nil && opts.Logger != nil {
-					opts.Logger.Warn("could not record the indexer cache key", "dir", dir, "error", werr)
+			}
+		} else {
+			stream = startIndexStream(ctx, sub, xopts, toRun, func(p pending, e *indexer.Execution, s *indexer.Skip, execErr error) {
+				if e == nil && s == nil && execErr != nil {
+					out.Steps[p.idx].Skipped = firstLine(execErr.Error())
 				}
-				continue
-			}
-			if s, ok := skipped[id]; ok {
-				cs.Skipped = firstLine(s.Reason)
-				if errors.Is(s.Err, context.DeadlineExceeded) {
-					cs.Skipped = fmt.Sprintf("timed out after %s", timeout)
-				}
-				cs.Diagnostic = diagnosticLines(s.Diagnostic)
-				continue
-			}
-			if cs.Skipped == "" {
-				cs.Skipped = "the indexer did not run"
-			}
+				settle(p, e, s)
+			})
+			// Before the staged files are removed (deferred above, so run
+			// after this): no indexer may still be reading them.
+			defer stream.wait()
 		}
 	}
 
@@ -476,21 +508,35 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 	for _, own := range ownPackages(opts.Root, files) {
 		proof.AddOwn(own[0], own[1])
 	}
-	toImport := 0
-	for i := range out.Steps {
-		if cs := &out.Steps[i]; cs.Skipped == "" && (cs.Ran || cs.Reused) {
-			toImport++
+	// How many indexes there are to import: those landed so far, and those
+	// whose indexer is still running.
+	toImport := func() int {
+		n := 0
+		for i := range out.Steps {
+			if cs := &out.Steps[i]; stream.running(i) || (cs.Skipped == "" && (cs.Ran || cs.Reused)) {
+				n++
+			}
 		}
+		return n
 	}
+	// The indexes are imported one at a time, on this goroutine, in the
+	// order of out.Steps, whatever order the indexers finish in: an import
+	// waits for its own indexer and for every import before it. SQLite has
+	// one writer, and the graph depends on the order the imports run in
+	// (UpgradeEdges keeps the first of two equal edges, and each import
+	// settles references against the edges written so far), so a fixed order
+	// keeps it the graph it was when every import waited for the last
+	// indexer.
 	imported := 0
 	for i := range out.Steps {
+		stream.await(i)
 		cs := &out.Steps[i]
 		if cs.Skipped != "" || (!cs.Ran && !cs.Reused) {
 			continue
 		}
 		imported++
 		if opts.OnPhase != nil {
-			opts.OnPhase(fmt.Sprintf("Importing %s's index of %s (%d of %d)", cs.Indexer, dirLabelOf(cs.Dir), imported, toImport))
+			opts.OnPhase(fmt.Sprintf("Importing %s's index of %s (%d of %d)", cs.Indexer, dirLabelOf(cs.Dir), imported, toImport()))
 		}
 		if err := ctx.Err(); err != nil {
 			out.Err = err
@@ -503,12 +549,23 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		if cs.Dir != "" && cs.Dir != "." {
 			impOpts.PathPrefix = cs.Dir
 		}
+		stream.importing(i)
 		imp := scipimport.NewImporter(reg, runID, impOpts).Collect(proof).ShareTables(shared)
 		res, err := imp.Import(ctx, filepath.Join(opts.Root, filepath.FromSlash(cs.Output)))
 		cs.ImportTime = time.Since(start)
 		cs.Import = res
 		if err != nil {
 			cs.Err = err
+		}
+	}
+	// Every run has ended and been recorded before the outcome is read. A
+	// pass Execute ended early (Ctrl-C) reports its error for the runs that
+	// were not imported, as it did when it ended before the first import.
+	if notImported, err := stream.finish(); err != nil {
+		for _, p := range notImported {
+			if cs := &out.Steps[p.idx]; cs.Skipped == "" {
+				cs.Skipped = firstLine(err.Error())
+			}
 		}
 	}
 	if out.Imported() > 0 && out.Err == nil {

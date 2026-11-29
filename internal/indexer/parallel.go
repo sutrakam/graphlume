@@ -47,12 +47,16 @@ func executeParallel(ctx context.Context, plan Plan, runnable []Step, prov *Prov
 					return res, errs.Wrap(errs.KindOf(err), "indexer.Execute",
 						fmt.Errorf("accuracy.mode=exact needs %s for %s: %w", s.Pin.Indexer, s.Project, err))
 				}
-				res.Skipped = append(res.Skipped, Skip{
+				skip := Skip{
 					Project: s.Project, Indexer: s.Indexer,
 					Reason: "could not install " + s.Pin.Ref(), Err: err,
-				})
+				}
+				res.Skipped = append(res.Skipped, skip)
 				if opts.OnStepDone != nil {
 					opts.OnStepDone(s, idx+1, len(runnable), 0, err)
+				}
+				if opts.OnStepResult != nil {
+					opts.OnStepResult(s, nil, &skip)
 				}
 				continue
 			}
@@ -103,6 +107,19 @@ func executeParallel(ctx context.Context, plan Plan, runnable []Step, prov *Prov
 			}
 			genuine := err != nil && (runCtx.Err() == nil || ctx.Err() != nil)
 			outcomes[i] = outcome{out: out, err: err, dur: dur, genuine: genuine}
+			if opts.OnStepResult != nil {
+				// What the loop after wg.Wait records for this step.
+				switch {
+				case err == nil:
+					opts.OnStepResult(j.step, &out, nil)
+				case plan.Accuracy != config.AccuracyExact:
+					opts.OnStepResult(j.step, nil, &Skip{
+						Project: j.step.Project, Indexer: j.step.Indexer,
+						Reason: failureReason(err), Err: err,
+						Diagnostic: out.Diagnostic,
+					})
+				}
+			}
 			if genuine && plan.Accuracy == config.AccuracyExact {
 				cancel()
 			}

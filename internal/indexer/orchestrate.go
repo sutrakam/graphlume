@@ -64,6 +64,15 @@ type Options struct {
 	// OnStepDone is called when an individual indexer finishes running.
 	OnStepDone func(step Step, current, total int, d time.Duration, err error)
 
+	// OnStepResult, when set, is given each step's outcome as soon as that
+	// step has ended, before Execute returns: exactly one of out and skip is
+	// set, and it is the Execution or the Skip that Results will hold for the
+	// step unless Execute ends with an error (cancelled; in exact mode a
+	// failure ends it so and is not reported here). It is called from the
+	// goroutine that ran the step, so a caller can use one index while the
+	// other indexers are still running.
+	OnStepResult func(step Step, out *Execution, skip *Skip)
+
 	// OnInstall is called before a step's indexer is downloaded or built,
 	// which can take minutes (go install, npm install); the function it
 	// returns is called when the install has ended, either way.
@@ -819,12 +828,16 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 					return res, errs.Wrap(errs.KindOf(err), "indexer.Execute",
 						fmt.Errorf("accuracy.mode=exact needs %s for %s: %w", s.Pin.Indexer, s.Project, err))
 				}
-				res.Skipped = append(res.Skipped, Skip{
+				skip := Skip{
 					Project: s.Project, Indexer: s.Indexer,
 					Reason: "could not install " + s.Pin.Ref(), Err: err,
-				})
+				}
+				res.Skipped = append(res.Skipped, skip)
 				if opts.OnStepDone != nil {
 					opts.OnStepDone(s, idx+1, len(runnable), 0, err)
+				}
+				if opts.OnStepResult != nil {
+					opts.OnStepResult(s, nil, &skip)
 				}
 				continue
 			}
@@ -852,14 +865,21 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 			if plan.Accuracy == config.AccuracyExact {
 				return res, errs.Wrap(errs.KindOf(err), "indexer.Execute", err)
 			}
-			res.Skipped = append(res.Skipped, Skip{
+			skip := Skip{
 				Project: s.Project, Indexer: s.Indexer,
 				Reason: failureReason(err), Err: err,
 				Diagnostic: out.Diagnostic,
-			})
+			}
+			res.Skipped = append(res.Skipped, skip)
+			if opts.OnStepResult != nil {
+				opts.OnStepResult(s, nil, &skip)
+			}
 			continue
 		}
 		res.Indexes = append(res.Indexes, out)
+		if opts.OnStepResult != nil {
+			opts.OnStepResult(s, &out, nil)
+		}
 	}
 	return res, nil
 }
