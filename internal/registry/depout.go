@@ -200,7 +200,9 @@ func decodeDepOut(fileID int64, b []byte) ([]DependencyEdgeRef, error) {
 }
 
 // depEdgesFrom reads the dependency edges from the definitions of the given
-// files, in an order fixed for the reason EdgesBetween gives.
+// files. The join order is fixed: the files' definitions, then their edges
+// by idx_edges_src. Left to choose, SQLite reads every edge of the run
+// through idx_edges_conf to save a lookup.
 func depEdgesFrom(ctx context.Context, q rowsQuerier, runID int64, files []int64) ([]DependencyEdgeRef, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,

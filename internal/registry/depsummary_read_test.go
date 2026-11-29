@@ -2,7 +2,6 @@ package registry
 
 import (
 	"context"
-	"sort"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/policy"
@@ -145,22 +144,6 @@ func TestDependencySummaryReads(t *testing.T) {
 	}
 	if len(fromC) != 1 || fromC[0] != (FilePair{f["core/c.go"], f["e//u.go"]}) {
 		t.Errorf("FilePairs(from core/c.go) = %v; want core/c.go -> e//u.go (READS is not a dependency)", fromC)
-	}
-
-	between, err := s.EdgesBetween(ctx, []int64{f["core/c.go"]}, []int64{f["e//u.go"]}, policy.DependencyKinds)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var kinds []string
-	for _, e := range between {
-		if e.SrcID != d.sym["C"] || e.DstID != d.sym["U"] || e.DstFileID != f["e//u.go"] || e.SrcFileID != f["core/c.go"] {
-			t.Errorf("EdgesBetween: unexpected %+v", e)
-		}
-		kinds = append(kinds, string(e.Kind))
-	}
-	sort.Strings(kinds)
-	if len(kinds) != 2 || kinds[0] != "CALLS" || kinds[1] != "REFERENCES" {
-		t.Errorf("EdgesBetween(core/c.go, e//u.go) kinds %v; want CALLS and REFERENCES", kinds)
 	}
 
 	written, err := s.EdgesWrittenIn(ctx, []string{"lone/a.go"}, []int64{f["main.go"]}, policy.DependencyKinds)

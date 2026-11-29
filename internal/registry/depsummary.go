@@ -348,39 +348,6 @@ func (s *DependencySummaries) FilePairs(ctx context.Context, kinds []string, flo
 	return out, rows.Err()
 }
 
-// EdgesBetween is every edge of the given kinds from a definition in one of
-// srcFiles to one in one of dstFiles, as DependencyEdgeRefs returns them.
-//
-// The join order is fixed: the source files' definitions, then their edges
-// through idx_edges_src, each target checked against dstFiles' definitions
-// before anything else is read for it. Left to choose, SQLite reads every
-// edge of the run (through idx_edges_conf or the unique key) to save a
-// lookup, which costs as much as the whole-graph read this replaces. The
-// unary + keeps the target and confidence terms off an index for that
-// reason.
-func (s *DependencySummaries) EdgesBetween(ctx context.Context, srcFiles, dstFiles []int64, kinds []string) ([]DependencyEdgeRef, error) {
-	if len(srcFiles) == 0 || len(dstFiles) == 0 || len(kinds) == 0 {
-		return nil, nil
-	}
-	q := `SELECT e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
-	             ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
-	        FROM json_each(?2) t
-	        CROSS JOIN symbols ss ON ss.file_id = t.value
-	        CROSS JOIN edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
-	        CROSS JOIN symbols ds ON ds.id = e.dst_id
-	       WHERE e.kind IN (` + sqlList(kinds) + `)
-	         AND +e.dst_id IN (SELECT id FROM symbols WHERE file_id IN (SELECT value FROM json_each(?3)))`
-	rows, err := s.tx.QueryContext(ctx, q, s.runID, jsonIDs(srcFiles), jsonIDs(dstFiles))
-	if err != nil {
-		return nil, fmt.Errorf("registry: edges between files: %w", err)
-	}
-	out, err := scanEdgeRefs(rows, nil)
-	if err != nil {
-		return nil, fmt.Errorf("registry: edges between files: %w", err)
-	}
-	return out, nil
-}
-
 // EdgesWrittenIn is every edge of the given kinds whose evidence is in one of
 // paths (slash paths, compared with the evidence in slash form, as the rules
 // compare them), and every one with no evidence whose source is in one of
