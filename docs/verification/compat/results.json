@@ -627,8 +627,8 @@
       "commit": "500158f732419217507c7656904b8e6aa1bcc0d6",
       "tracked_files": 132,
       "exit_code": 0,
-      "wall_seconds": 19,
-      "peak_rss_mb": 347,
+      "wall_seconds": 20,
+      "peak_rss_mb": 329,
       "files_indexed_total": 132,
       "symbols": 3267,
       "relationships": 736,
@@ -641,7 +641,7 @@
           "language": "java",
           "outcome": "ran",
           "detail": "",
-          "text": "scip-java scip-java version 0.0.0-SNAPSHOT at the repository root (java): ran in 16.3s; imported in 58ms"
+          "text": "scip-java scip-java version 0.0.0-SNAPSHOT at the repository root (java): ran in 16.2s; imported in 59ms"
         }
       ],
       "install_lines": [],
@@ -657,21 +657,21 @@
       "commit": "4199f2d26fc5f9af5c9c5043ec91dd5c9820c156",
       "tracked_files": 103,
       "exit_code": 0,
-      "wall_seconds": 6,
-      "peak_rss_mb": 309,
+      "wall_seconds": 24,
+      "peak_rss_mb": 461,
       "files_indexed_total": 103,
       "symbols": 1187,
-      "relationships": 121,
-      "relationships_exact": 0,
-      "exact_percent": 0.0,
+      "relationships": 162,
+      "relationships_exact": 73,
+      "exact_percent": 45.1,
       "indexed_ok": true,
       "compilers": [
         {
           "tool": "scip-java",
           "language": "java",
-          "outcome": "not run",
-          "detail": "scip-java exited 1 for java at repository root FAILURE: Build failed with an exception. * What went wrong: > BUG! exception in phase 'semantic analysis' in source unit '_BuildScript_' Unsupported class file major version 69 BUILD FAILED in 2s",
-          "text": "scip-java (java): not run: scip-java exited 1 for java at repository root"
+          "outcome": "ran",
+          "detail": "",
+          "text": "scip-java scip-java version 0.0.0-SNAPSHOT at the repository root (java): ran in 21.5s; imported in 26ms"
         }
       ],
       "install_lines": [],
@@ -838,21 +838,21 @@
       "commit": "6f51e324634a0820c54be2fc28533b721abadc95",
       "tracked_files": 1936,
       "exit_code": 0,
-      "wall_seconds": 11,
-      "peak_rss_mb": 340,
+      "wall_seconds": 29,
+      "peak_rss_mb": 331,
       "files_indexed_total": 1907,
       "symbols": 18691,
-      "relationships": 10825,
-      "relationships_exact": 0,
-      "exact_percent": 0.0,
+      "relationships": 18573,
+      "relationships_exact": 10242,
+      "exact_percent": 55.1,
       "indexed_ok": true,
       "compilers": [
         {
           "tool": "scip-ruby",
           "language": "ruby",
-          "outcome": "not run",
-          "detail": "scip-ruby@0.5.1 (standalone release) is not installed and has no pinned digest recorded, so it cannot be verified",
-          "text": "scip-ruby (ruby): not run: scip-ruby@0.5.1 (standalone release) is not installed and has no pinned digest recorded, so it cannot be verified"
+          "outcome": "ran",
+          "detail": "",
+          "text": "scip-ruby scip-ruby 0.5.1 git fe92d977da9cec04c964de881b07001f96162f0c debug_symbols=true clean=1 at the repository root (ruby): ran in 331ms; imported in 1.4s"
         }
       ],
       "install_lines": [],
