@@ -148,7 +148,7 @@ func TestRunWritesOneFileAtATime(t *testing.T) {
 }
 
 // TestSinkErrorStopsTheWorkersAndTheWriter: a write fails while the workers
-// are held back by a full queue. The run ends with that error, naming the
+// are held back by a full window. The run ends with that error, naming the
 // file; nothing is written after it; and no worker or writer is left behind.
 func TestSinkErrorStopsTheWorkersAndTheWriter(t *testing.T) {
 	root := manyFiles(t, 200)
@@ -165,7 +165,7 @@ func TestSinkErrorStopsTheWorkersAndTheWriter(t *testing.T) {
 	}()
 	<-s.blocked
 	// The writer is inside the first WriteFile; give the workers time to
-	// fill the queue behind it and block on it before the write fails.
+	// fill the window behind it before the write fails.
 	time.Sleep(50 * time.Millisecond)
 	close(s.block)
 	<-done
@@ -184,7 +184,7 @@ func TestSinkErrorStopsTheWorkersAndTheWriter(t *testing.T) {
 }
 
 // TestCancelWhileTheQueueIsFull: Ctrl-C while the writer is busy and the
-// workers wait on the queue. The run ends cleanly, the files already handed
+// window behind it is full. The run ends cleanly, the files already handed
 // to the writer are written, nothing more is parsed, and every goroutine has
 // exited.
 func TestCancelWhileTheQueueIsFull(t *testing.T) {
@@ -265,4 +265,172 @@ func TestRunWritesFilesInDispatchOrder(t *testing.T) {
 	if strings.Join(s.written, "\n") != strings.Join(want, "\n") {
 		t.Errorf("written in the order\n%s\nwant\n%s", strings.Join(s.written, "\n"), strings.Join(want, "\n"))
 	}
+}
+
+// countingParsers counts the files parsed.
+type countingParsers struct {
+	parse.Registry
+	n *atomic.Int64
+}
+
+type countingParser struct {
+	parse.Parser
+	n *atomic.Int64
+}
+
+func (p countingParser) Parse(ctx context.Context, path string, src []byte) (*parse.Result, error) {
+	defer p.n.Add(1)
+	return p.Parser.Parse(ctx, path, src)
+}
+
+func (r countingParsers) count(p parse.Parser) parse.Parser {
+	if p == nil {
+		return nil
+	}
+	return countingParser{p, r.n}
+}
+
+func (r countingParsers) ForFile(path string) parse.Parser { return r.count(r.Registry.ForFile(path)) }
+
+func (r countingParsers) ForLanguage(lang string) parse.Parser {
+	return r.count(r.Registry.ForLanguage(lang))
+}
+
+// TestWorkersParseOnWhileTheWriterIsBusy: a write that takes long does not
+// stop the workers handing over what they parsed. They go on parsing until
+// the window is full, so the writer finds the files after it already parsed.
+// (The queue to the writer used to hold one file per worker: behind a slow
+// write, each worker waited with a parsed file in hand instead of parsing the
+// next.)
+func TestWorkersParseOnWhileTheWriterIsBusy(t *testing.T) {
+	root := manyFiles(t, 200)
+	s := &writerSink{block: make(chan struct{}), blocked: make(chan struct{})}
+	var parsed atomic.Int64
+	const workers = 2
+	window := int64(workers * writeWindowPerWorker)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := runnerFor(t, root, Options{Workers: workers,
+			Parsers: countingParsers{parse.NewRegistry(), &parsed}}).Run(context.Background(), s)
+		done <- err
+	}()
+	<-s.blocked
+	deadline := time.Now().Add(5 * time.Second)
+	for parsed.Load() < window && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	got := parsed.Load()
+	close(s.block)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	s.check(t)
+	if got < window {
+		t.Errorf("%d files parsed while the first write was held; want the window, %d", got, window)
+	}
+	if got > window {
+		t.Errorf("%d files parsed while the first write was held; the window is %d", got, window)
+	}
+}
+
+// batchSink is a writerSink that also takes files in batches.
+type batchSink struct {
+	writerSink
+	batches  []int // the size of each WriteFiles call
+	failFile string
+	failErr  error
+}
+
+func (s *batchSink) WriteFiles(ctx context.Context, files []FileFacts) (int, error) {
+	s.mu.Lock()
+	s.batches = append(s.batches, len(files))
+	s.mu.Unlock()
+	for i, f := range files {
+		if f.File.Path == s.failFile {
+			s.mu.Lock()
+			s.calls++
+			s.failed = true
+			s.mu.Unlock()
+			return i, s.failErr
+		}
+		if err := s.writerSink.WriteFile(ctx, f); err != nil {
+			return i, err
+		}
+	}
+	return len(files), nil
+}
+
+// TestTheWriterWritesWhatIsReadyInBatches: files parsed while the writer was
+// busy are handed to a sink that takes batches together, in dispatch order,
+// never more than writeBatchFiles at once.
+func TestTheWriterWritesWhatIsReadyInBatches(t *testing.T) {
+	root := manyFiles(t, 120)
+	s := &batchSink{writerSink: writerSink{block: make(chan struct{}), blocked: make(chan struct{})}}
+	var progressed atomic.Int64
+	done := make(chan error, 1)
+	var stats Stats
+	go func() {
+		var err error
+		stats, err = runnerFor(t, root, Options{Workers: 4, OnProgress: func(n, _ int64) {
+			if n > progressed.Load() {
+				progressed.Store(n)
+			}
+		}}).Run(context.Background(), s)
+		done <- err
+	}()
+	<-s.blocked
+	time.Sleep(100 * time.Millisecond)
+	close(s.block)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	s.check(t)
+	want := make([]string, 120)
+	for i := range want {
+		want[i] = fmt.Sprintf("pkg/f%03d.go", i)
+	}
+	if strings.Join(s.written, ",") != strings.Join(want, ",") {
+		t.Errorf("written out of dispatch order:\n%v", s.written)
+	}
+	largest := 0
+	for _, n := range s.batches {
+		largest = max(largest, n)
+	}
+	if largest < 2 || largest > writeBatchFiles {
+		t.Errorf("batches %v: want one of 2 to %d files behind the held write", s.batches, writeBatchFiles)
+	}
+	if stats.FilesIndexed != 120 || progressed.Load() != 120 {
+		t.Errorf("indexed %d, progress %d; want 120", stats.FilesIndexed, progressed.Load())
+	}
+}
+
+// TestAFailedBatchNamesItsFile: a batch that fails part way counts the files
+// written before the failure, names the file that failed, and writes nothing
+// after it.
+func TestAFailedBatchNamesItsFile(t *testing.T) {
+	root := manyFiles(t, 120)
+	sentinel := errors.New("disk on fire")
+	s := &batchSink{writerSink: writerSink{block: make(chan struct{}), blocked: make(chan struct{})},
+		failFile: "pkg/f005.go", failErr: sentinel}
+	before := runtime.NumGoroutine()
+	done := make(chan error, 1)
+	var stats Stats
+	go func() {
+		var err error
+		stats, err = runnerFor(t, root, Options{Workers: 4}).Run(context.Background(), s)
+		done <- err
+	}()
+	<-s.blocked
+	time.Sleep(100 * time.Millisecond)
+	close(s.block)
+	err := <-done
+	if !errors.Is(err, sentinel) || !strings.HasPrefix(err.Error(), "persist pkg/f005.go: ") {
+		t.Fatalf("err = %v; want the sink's error, naming pkg/f005.go", err)
+	}
+	s.check(t)
+	if len(s.written) != 5 || stats.FilesIndexed != 5 {
+		t.Errorf("%d written, %d indexed; want the 5 before the failure", len(s.written), stats.FilesIndexed)
+	}
+	noLeak(t, before)
 }

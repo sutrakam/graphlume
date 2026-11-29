@@ -204,6 +204,14 @@ func (w *Writer) AddEdge(ctx context.Context, e *model.Edge) (int64, error) {
 // identifier as one opaque token, so without the expansion a bare-word query —
 // the most common shape in code search — silently misses.
 func (w *Writer) IndexFileText(ctx context.Context, fileID int64, path, content string) error {
+	return w.IndexExpandedFileText(ctx, fileID, path, content, search.ExpandIdentifiers(content))
+}
+
+// IndexExpandedFileText is IndexFileText for a caller that has already
+// expanded the content's identifiers: expanded must be
+// search.ExpandIdentifiers(content). The pipeline expands them in its parse
+// workers, so the one writer does not.
+func (w *Writer) IndexExpandedFileText(ctx context.Context, fileID int64, path, content, expanded string) error {
 	if w.failed != nil {
 		return w.failed
 	}
@@ -213,7 +221,7 @@ func (w *Writer) IndexFileText(ctx context.Context, fileID int64, path, content 
 	if err := w.ensureTx(ctx); err != nil {
 		return err
 	}
-	res, err := w.st.fts.ExecContext(ctx, path, content, search.ExpandIdentifiers(content))
+	res, err := w.st.fts.ExecContext(ctx, path, content, expanded)
 	if err != nil {
 		return w.fail(fmt.Errorf("registry: index text for %q: %w", path, err))
 	}

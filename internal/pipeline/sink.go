@@ -48,14 +48,78 @@ func NewRegistrySink(w *registry.Writer) *RegistrySink {
 func (s *RegistrySink) WriteFile(ctx context.Context, facts FileFacts) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.writeFile(ctx, facts)
+}
 
+// WriteFiles persists files in order under one savepoint, which is what makes
+// it cheaper than WriteFile for each: a savepoint costs two statements, and
+// SQLite copies each page a savepoint's rows change into its journal once
+// per savepoint, and the pages every file touches (the tail of each index)
+// were copied for every file.
+//
+// It leaves exactly what WriteFile leaves for each in turn. Rows are numbered
+// in the order they are written, the same order either way; and when one
+// file's rows cannot be persisted, the whole batch is rolled back, which
+// returns the row numbers too, and its files are written again one at a time,
+// each under its own savepoint as WriteFile does. See BatchSink.
+func (s *RegistrySink) WriteFiles(ctx context.Context, files []FileFacts) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(files) > 1 {
+		n, ok, err := s.writeBatch(ctx, files)
+		if ok || err != nil {
+			return n, err
+		}
+	}
+	for i, facts := range files {
+		if err := s.writeFile(ctx, facts); err != nil {
+			return i, err
+		}
+	}
+	return len(files), nil
+}
+
+// writeBatch writes files under one savepoint. ok is false, with nothing of
+// the batch left and no error, when a file's rows could not be persisted.
+// On an error, files[n] is the file it belongs to.
+func (s *RegistrySink) writeBatch(ctx context.Context, files []FileFacts) (n int, ok bool, err error) {
+	if err := s.writer.BeginFile(ctx); err != nil {
+		return 0, false, err
+	}
+	secrets, duplicates := s.secretsFound, s.duplicateSymbols
+	for i, facts := range files {
+		// Without ctx's cancellation; see writeFile.
+		if err := s.writeFileRows(context.WithoutCancel(ctx), facts); err != nil {
+			if rbErr := s.writer.RollbackFile(ctx); rbErr != nil {
+				return i, false, fmt.Errorf("persist %s: %w", facts.File.Path, err)
+			}
+			s.secretsFound, s.duplicateSymbols = secrets, duplicates
+			return 0, false, nil
+		}
+	}
+	if err := s.writer.CommitFile(ctx); err != nil {
+		return len(files) - 1, false, err
+	}
+	return len(files), true, nil
+}
+
+// writeFile is WriteFile with s.mu held.
+func (s *RegistrySink) writeFile(ctx context.Context, facts FileFacts) error {
 	// One file, one savepoint. If persisting this file fails for a reason
 	// local to its rows, undo just those rows and record the file as failed
 	// rather than taking the run down with it — see Writer.BeginFile.
 	if err := s.writer.BeginFile(ctx); err != nil {
 		return err
 	}
-	if err := s.writeFileRows(ctx, facts); err != nil {
+	// The rows are written under ctx without its cancellation. The SQLite
+	// driver watches a context that can be cancelled with a goroutine of its
+	// own for the length of each statement, and that is two thread wake-ups
+	// for every row of a run, all in the one writer every file waits for. A
+	// row is a single INSERT that takes microseconds, and cancellation still
+	// stops the run where it did: the transaction was begun under ctx (and is
+	// rolled back when ctx is cancelled), and the savepoint is released or
+	// rolled back under ctx.
+	if err := s.writeFileRows(context.WithoutCancel(ctx), facts); err != nil {
 		if rbErr := s.writer.RollbackFile(ctx); rbErr != nil {
 			// The rollback failed, so the batch really is doomed. Report the
 			// original cause, not the rollback.
@@ -214,35 +278,68 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 		}
 	}
 
-	// Search rows only for files that actually carry text. Skipped files
-	// (binary, oversized) are recorded in `files` so the gap stays visible,
-	// but they must not pollute the search index.
-	//
-	// A file whose grammar yields no definitions is the exception among the
-	// skipped: it has text and nothing else, and a function name that appears
-	// only in a Perl or Haskell file must still be findable.
-	if len(facts.Content) > 0 && model.TextIndexed(f.ParseStatus, f.ParseError) {
-		// REDACT BEFORE STORING. This is the first of two barriers, and the
-		// more important one: a credential that never enters the index cannot
-		// leak from it later, through search results, an excerpt, a backup of
-		// .graphlume/, or a future tool nobody has written yet.
-		//
-		// RedactFile classifies by path first, so an entire .env or private key
-		// is suppressed wholesale rather than pattern-matched line by line.
-		text, findings := security.RedactFile(f.Path, string(facts.Content))
+	// Search rows for the files that carry text (see hasSearchText), made
+	// ready by PrepareFile in the parse worker, or here when it was not.
+	st := facts.searchText
+	if st == nil && hasSearchText(facts) {
+		st = newSearchText(facts)
+	}
+	if st != nil {
 		// s.mu is already held for the whole of WriteFile; taking it again here
 		// would deadlock on Go's non-reentrant Mutex.
-		s.secretsFound += len(findings)
-		if err := s.writer.IndexFileText(ctx, fileID, f.Path, text); err != nil {
+		s.secretsFound += st.secrets
+		if err := s.writer.IndexExpandedFileText(ctx, fileID, f.Path, st.text, st.expanded); err != nil {
 			return fmt.Errorf("index text for %s: %w", f.Path, err)
 		}
 		// Each function's and method's own text, so a definition deep in a
 		// long file can be found by what it does (migration 0001).
-		if err := s.writer.IndexDefinitionText(ctx, text, defSpans); err != nil {
+		if err := s.writer.IndexDefinitionText(ctx, st.text, defSpans); err != nil {
 			return fmt.Errorf("index definition text for %s: %w", f.Path, err)
 		}
 	}
 	return nil
+}
+
+// searchText is a file's text as the search index stores it.
+type searchText struct {
+	text     string // the content, redacted
+	expanded string // its identifiers split into words (search.ExpandIdentifiers)
+	secrets  int    // the credentials redaction removed
+}
+
+// hasSearchText reports whether the file gets search rows. Only files that
+// actually carry text do. Skipped files (binary, oversized) are recorded in
+// `files` so the gap stays visible, but they must not pollute the search
+// index.
+//
+// A file whose grammar yields no definitions is the exception among the
+// skipped: it has text and nothing else, and a function name that appears
+// only in a Perl or Haskell file must still be findable.
+func hasSearchText(facts FileFacts) bool {
+	return len(facts.Content) > 0 && model.TextIndexed(facts.File.ParseStatus, facts.File.ParseError)
+}
+
+// newSearchText redacts the file's content and expands its identifiers.
+//
+// REDACT BEFORE STORING. This is the first of two barriers, and the more
+// important one: a credential that never enters the index cannot leak from it
+// later, through search results, an excerpt, a backup of .graphlume/, or a
+// future tool nobody has written yet.
+//
+// RedactFile classifies by path first, so an entire .env or private key is
+// suppressed wholesale rather than pattern-matched line by line.
+func newSearchText(facts FileFacts) *searchText {
+	text, findings := security.RedactFile(facts.File.Path, string(facts.Content))
+	return &searchText{text: text, expanded: search.ExpandIdentifiers(text), secrets: len(findings)}
+}
+
+// PrepareFile redacts the file's text and expands its identifiers for the
+// search index, so the parse worker does it and not the writer: on cal.com it
+// was 1.5 s of the writer's 17 s. See FilePreparer.
+func (s *RegistrySink) PrepareFile(facts *FileFacts) {
+	if facts.searchText == nil && hasSearchText(*facts) {
+		facts.searchText = newSearchText(*facts)
+	}
 }
 
 // SecretsRedacted reports how many credentials were removed during indexing.

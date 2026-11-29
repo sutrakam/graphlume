@@ -71,6 +71,10 @@ type FileFacts struct {
 	// source; the registry stores an FTS row and line ranges, never a copy of
 	// the repository.
 	Content []byte
+
+	// searchText is Content made ready for the search index by
+	// RegistrySink.PrepareFile, or nil when it was not prepared.
+	searchText *searchText
 }
 
 // Sink receives facts as they are produced.
@@ -99,6 +103,36 @@ type Sink interface {
 // shortfall the sink refused to record is a shortfall nobody will ever see.
 type CompletenessRecorder interface {
 	RecordCompleteness(ctx context.Context, r Reconciliation) error
+}
+
+// FilePreparer is an optional capability of a Sink: work on a file that needs
+// nothing from the store, done before the file reaches WriteFile.
+//
+// The Runner calls PrepareFile in the parse worker that parsed the file, so
+// it runs on many files at once and in parallel with the writer, which writes
+// one file at a time and so bounds how fast a run can go. PrepareFile must be
+// safe for concurrent use, must not touch the store, and must leave WriteFile
+// writing exactly what it would have written for the unprepared file: a file
+// can reach WriteFile without it (a Sink called some other way).
+type FilePreparer interface {
+	PrepareFile(facts *FileFacts)
+}
+
+// BatchSink is an optional capability of a Sink: it can write several files
+// together, more cheaply than one at a time.
+//
+// WriteFiles writes files in order and must leave exactly what WriteFile
+// would, called for each in turn: the same rows, the same ids, the same
+// counts, and a file that cannot be persisted recorded as WriteFile records
+// it. It returns how many files it wrote; when it returns an error, files[n]
+// is the one that failed (as WriteFile's error would have been) and none
+// after it was written.
+//
+// The Runner's writer hands it the files that are parsed and next in dispatch
+// order, at most writeBatchFiles of them: several when the writer has fallen
+// behind the workers, which is when the cost per file matters.
+type BatchSink interface {
+	WriteFiles(ctx context.Context, files []FileFacts) (int, error)
 }
 
 // SinkFunc adapts a function to Sink.
@@ -351,6 +385,9 @@ func NewRunner(walker *fs.Walker, opts Options) *Runner {
 // ahead of a file that is slow to parse (see Runner.Run).
 const writeWindowPerWorker = 8
 
+// writeBatchFiles is the most files the writer hands a BatchSink at once.
+const writeBatchFiles = 32
+
 // Workers is the parse concurrency this runner uses.
 func (r *Runner) Workers() int { return r.workers }
 
@@ -433,9 +470,10 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	defer cancel()
 
 	// One writer. The workers hand each file's facts over on a buffered
-	// queue and go back to parsing; the writer calls the sink one file at a
+	// queue and go back to parsing; the writer calls the sink one call at a
 	// time, as the sink requires (SQLite has one writer, and RegistrySink
-	// serialises behind a mutex). The workers used to take turns on that
+	// serialises behind a mutex). The files that are ready and next in order
+	// go to a BatchSink in one call. The workers used to take turns on that
 	// mutex themselves, and on a 1,600-file Go repository each spent 30% of
 	// the run waiting for it.
 	//
@@ -457,6 +495,12 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	// writes what was handed to it, as a worker that had finished a file used
 	// to: in order, and once the queue is closed, the rest (which a cancelled
 	// worker left gaps between) in order too.
+	//
+	// The queue holds the whole window, so a worker never waits to hand a
+	// file over: the window alone holds dispatch back. With a queue of one
+	// file per worker, a long write left every worker waiting with a parsed
+	// file in hand instead of parsing the next, and the writer then waited
+	// for the file it needed next (3.4 s of a 27 s index of cal.com).
 	type written struct {
 		facts   FileFacts
 		path    string
@@ -464,23 +508,14 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 		seq     int64
 	}
 	window := make(chan struct{}, r.workers*writeWindowPerWorker)
-	queue := make(chan written, r.workers)
+	queue := make(chan written, cap(window))
 	writerDone := make(chan struct{})
+	batcher, _ := sink.(BatchSink)
 	go func() {
 		defer close(writerDone)
 		stopped := false
-		write := func(w written) {
-			if stopped {
-				return
-			}
-			// sinkCtx, not ctx — see the lifetime note above.
-			if err := sink.WriteFile(sinkCtx, w.facts); err != nil {
-				failRun(fmt.Errorf("persist %s: %w", w.path, err))
-				cancel()
-				stopped = true
-				return
-			}
-
+		// account counts a file the sink has written.
+		account := func(w written) {
 			if w.outcome == outcomeIndexed {
 				indexed.Add(1)
 				symbols.Add(int64(len(w.facts.Symbols)))
@@ -493,19 +528,76 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 				r.onProg(n, total)
 			}
 		}
+		// write writes files that follow one another in dispatch order: in one
+		// call to a BatchSink, or one at a time.
+		var batch []FileFacts
+		write := func(ws []written) {
+			if stopped || len(ws) == 0 {
+				return
+			}
+			n, err := len(ws), error(nil)
+			if batcher != nil && len(ws) > 1 {
+				batch = batch[:0]
+				for _, w := range ws {
+					batch = append(batch, w.facts)
+				}
+				// sinkCtx, not ctx — see the lifetime note above.
+				n, err = batcher.WriteFiles(sinkCtx, batch)
+				clear(batch)
+			} else {
+				for i, w := range ws {
+					if err = sink.WriteFile(sinkCtx, w.facts); err != nil {
+						n = i
+						break
+					}
+				}
+			}
+			for _, w := range ws[:n] {
+				account(w)
+			}
+			if err != nil {
+				failRun(fmt.Errorf("persist %s: %w", ws[n].path, err))
+				cancel()
+				stopped = true
+			}
+		}
 		held := map[int64]written{}
 		var next int64
+		ready := make([]written, 0, writeBatchFiles)
 		for w := range queue {
 			held[w.seq] = w
+			// Take what else has arrived, so that one batch can carry it.
+		drain:
 			for {
-				x, ok := held[next]
-				if !ok {
+				select {
+				case w, ok := <-queue:
+					if !ok {
+						break drain
+					}
+					held[w.seq] = w
+				default:
+					break drain
+				}
+			}
+			for {
+				for len(ready) < writeBatchFiles {
+					x, ok := held[next]
+					if !ok {
+						break
+					}
+					delete(held, next)
+					next++
+					ready = append(ready, x)
+				}
+				if len(ready) == 0 {
 					break
 				}
-				delete(held, next)
-				next++
-				write(x)
-				<-window
+				write(ready)
+				for range ready {
+					<-window
+				}
+				clear(ready)
+				ready = ready[:0]
 			}
 		}
 		rest := make([]int64, 0, len(held))
@@ -514,7 +606,7 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 		}
 		sort.Slice(rest, func(i, j int) bool { return rest[i] < rest[j] })
 		for _, seq := range rest {
-			write(held[seq])
+			write([]written{held[seq]})
 		}
 	}()
 
@@ -536,6 +628,7 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 		}
 	}
 
+	prep, _ := sink.(FilePreparer)
 	var parsed atomic.Int64
 	for i := 0; i < r.workers; i++ {
 		wg.Add(1)
@@ -548,6 +641,9 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 				d := j.d
 
 				facts, outcome := r.processFile(ctx, d)
+				if prep != nil {
+					prep.PrepareFile(&facts)
+				}
 				switch outcome {
 				case outcomeSkipped:
 					skipped.Add(1)
