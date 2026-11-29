@@ -45,6 +45,8 @@ type graphSource struct {
 	pathFiles    map[string][]int64 // slash path -> its files
 	dirEdges     []registry.DirEdge
 	haveDirEdges bool
+	// out holds the dependency edges from each file read so far.
+	out map[int64][]registry.DependencyEdgeRef
 }
 
 func newGraphSource(ctx context.Context, reg Registry, runID int64, log *slog.Logger) *graphSource {
@@ -118,11 +120,88 @@ func (s *graphSource) names(ids []int64) (map[int64]string, error) {
 // subgraph is the dependency graph of the edges from srcFiles into dstFiles,
 // built as the whole graph is, names read on demand.
 func (s *graphSource) subgraph(srcFiles, dstFiles []int64) (*depGraph, error) {
-	refs, err := s.sum.EdgesBetween(s.ctx, srcFiles, dstFiles, policy.DependencyKinds)
-	if err != nil {
-		return nil, fmt.Errorf("read dependency edges: %w", err)
+	if len(srcFiles) == 0 || len(dstFiles) == 0 {
+		return buildDepGraph(nil, s.paths, s.names), nil
+	}
+	if err := s.readOut(srcFiles); err != nil {
+		return nil, err
+	}
+	into := make(map[int64]bool, len(dstFiles))
+	for _, f := range dstFiles {
+		into[f] = true
+	}
+	var refs []registry.DependencyEdgeRef
+	for _, f := range srcFiles {
+		for _, e := range s.out[f] {
+			if into[e.DstFileID] {
+				refs = append(refs, e)
+			}
+		}
 	}
 	return buildDepGraph(refs, s.paths, s.names), nil
+}
+
+// readOut reads the dependency edges from the given files' definitions that
+// this evaluation has not read yet (dep_file_out), once for all the rules.
+func (s *graphSource) readOut(files []int64) error {
+	if s.out == nil {
+		s.out = map[int64][]registry.DependencyEdgeRef{}
+	}
+	var need []int64
+	for _, f := range files {
+		if _, ok := s.out[f]; !ok {
+			need = append(need, f)
+			s.out[f] = nil // read below; a file with no row has no edge
+		}
+	}
+	if len(need) == 0 {
+		return nil
+	}
+	got, err := s.sum.OutEdges(s.ctx, need)
+	if err != nil {
+		return fmt.Errorf("read dependency edges: %w", err)
+	}
+	for f, refs := range got {
+		s.out[f] = refs
+	}
+	return nil
+}
+
+// eachHopGraph reads the edges of the given pairs (nodes named as filesOf
+// names them: directories or paths) with one read per source node: the edges
+// from its files into the files of every target it is paired with. use is
+// given each such graph and the pairs it holds. A hop is chosen from the
+// edges of its own pair only, so the other targets' edges in the same graph
+// change nothing.
+func (s *graphSource) eachHopGraph(need []pair, filesOf map[string][]int64, use func(*depGraph, []pair) error) error {
+	byFrom := map[string][]pair{}
+	var froms []string
+	for _, p := range need {
+		if _, ok := byFrom[p.from]; !ok {
+			froms = append(froms, p.from)
+		}
+		byFrom[p.from] = append(byFrom[p.from], p)
+	}
+	sort.Strings(froms)
+	for _, from := range froms {
+		want := byFrom[from]
+		seen := map[string]bool{}
+		var dst []int64
+		for _, p := range want {
+			if !seen[p.to] {
+				seen[p.to] = true
+				dst = append(dst, filesOf[p.to]...)
+			}
+		}
+		g, err := s.subgraph(filesOf[from], dst)
+		if err != nil {
+			return err
+		}
+		if err := use(g, want); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *graphSource) dirEdgeRows() ([]registry.DirEdge, error) {
@@ -203,7 +282,7 @@ func (s *graphSource) maxOutDegree(r policy.MaxOutDegree) ([]Violation, error) {
 }
 
 // forbidEdges is forbid_edge. From the summaries, each entry is evaluated by
-// forbidEdge over the part of the graph it can match (forbidCandidates).
+// forbidEntry.
 func (s *graphSource) forbidEdges(rules []policy.ForbidEdge) ([]Violation, []string, error) {
 	if s.sum == nil {
 		return forbidEdges(s.graph, rules)
@@ -211,11 +290,7 @@ func (s *graphSource) forbidEdges(rules []policy.ForbidEdge) ([]Violation, []str
 	var out []Violation
 	var notes []string
 	for i, r := range rules {
-		g, err := s.forbidCandidates(r)
-		if err != nil {
-			return nil, nil, err
-		}
-		vs, note, err := forbidEdge(g, i, r)
+		vs, note, err := s.forbidEntry(i, r)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -227,22 +302,10 @@ func (s *graphSource) forbidEdges(rules []policy.ForbidEdge) ([]Violation, []str
 	return out, notes, nil
 }
 
-// forbidCandidates is the part of the graph a forbid_edge entry can match:
-// the edges between the files that file_edges says have a dependency of the
-// entry's kinds at or above its floor, from a file its from glob matches into
-// one its to glob matches. forbidEdge filters them as it filters the whole
-// graph, so it reports the same edges, in the same order, with the same
-// count.
-func (s *graphSource) forbidCandidates(r policy.ForbidEdge) (*depGraph, error) {
-	kinds := policy.DependencyKinds
-	if len(r.Kinds) > 0 {
-		kinds = nil
-		for _, k := range r.Kinds {
-			if dependencyKinds[model.EdgeKind(k)] {
-				kinds = append(kinds, k)
-			}
-		}
-	}
+// forbidEntry is the i-th forbid_edge entry from the summaries: forbidEdge
+// over the edges from the files its from glob matches into the files its to
+// glob matches, which are every edge it can report or count.
+func (s *graphSource) forbidEntry(i int, r policy.ForbidEdge) ([]Violation, string, error) {
 	var from, to []int64
 	for sp, ids := range s.pathFiles {
 		if arch.MatchPath(r.From, sp) {
@@ -252,22 +315,11 @@ func (s *graphSource) forbidCandidates(r policy.ForbidEdge) (*depGraph, error) {
 			to = append(to, ids...)
 		}
 	}
-	empty := &depGraph{lookup: s.names}
-	if len(kinds) == 0 || len(from) == 0 || len(to) == 0 {
-		return empty, nil
-	}
-	pairs, err := s.sum.FilePairs(s.ctx, kinds, floorOf(r.MinConfidence, model.ConfidenceMedium), from, to)
+	g, err := s.subgraph(from, to)
 	if err != nil {
-		return nil, fmt.Errorf("read file dependencies: %w", err)
+		return nil, "", err
 	}
-	if len(pairs) == 0 {
-		return empty, nil
-	}
-	srcSet, dstSet := map[int64]bool{}, map[int64]bool{}
-	for _, p := range pairs {
-		srcSet[p.Src], dstSet[p.Dst] = true, true
-	}
-	return s.subgraph(sortedIDs(srcSet), sortedIDs(dstSet))
+	return forbidEdge(g, i, r)
 }
 
 // acyclicPackages is acyclic_packages. From the summaries: the package graph
@@ -292,21 +344,18 @@ func (s *graphSource) acyclicPackages(r policy.AcyclicPackages) ([]Violation, []
 	}
 	return packageCycles(s.ctx, pairs, func(need []pair) (map[pair]pkgHop, error) {
 		hops := map[pair]pkgHop{}
-		for _, p := range need {
-			if _, done := hops[p]; done {
-				continue
+		err := s.eachHopGraph(need, s.dirFiles, func(g *depGraph, want []pair) error {
+			found := packagePairs(g, r)
+			for _, p := range want {
+				h, ok := found[p]
+				if !ok {
+					return fmt.Errorf("the summaries hold %s -> %s but no edge of the index makes it; the index changed during the check", p.from, p.to)
+				}
+				hops[p] = h
 			}
-			g, err := s.subgraph(s.dirFiles[p.from], s.dirFiles[p.to])
-			if err != nil {
-				return nil, err
-			}
-			h, ok := packagePairs(g, r)[p]
-			if !ok {
-				return nil, fmt.Errorf("the summaries hold %s -> %s but no edge of the index makes it; the index changed during the check", p.from, p.to)
-			}
-			hops[p] = h
-		}
-		return hops, nil
+			return nil
+		})
+		return hops, err
 	}, r)
 }
 
@@ -375,30 +424,18 @@ func (s *graphSource) cycleGraphFor(level string, changed map[string]bool) (cycl
 
 	cg.hopsOf = func(need []pair) (map[pair]hop, error) {
 		hops := map[pair]hop{}
-		for _, p := range need {
-			if _, done := hops[p]; done {
-				continue
+		err := s.eachHopGraph(need, filesOf, func(g *depGraph, want []pair) error {
+			found := cycleHops(g, level, changed)
+			for _, p := range want {
+				h, ok := found[p]
+				if !ok {
+					return fmt.Errorf("the summaries hold %s -> %s but no edge of the index makes it; the index changed during the check", p.from, p.to)
+				}
+				hops[p] = h
 			}
-			g, err := s.subgraph(filesOf[p.from], filesOf[p.to])
-			if err != nil {
-				return nil, err
-			}
-			h, ok := cycleHops(g, level, changed)[p]
-			if !ok {
-				return nil, fmt.Errorf("the summaries hold %s -> %s but no edge of the index makes it; the index changed during the check", p.from, p.to)
-			}
-			hops[p] = h
-		}
-		return hops, nil
+			return nil
+		})
+		return hops, err
 	}
 	return cg, nil
-}
-
-func sortedIDs(set map[int64]bool) []int64 {
-	out := make([]int64, 0, len(set))
-	for id := range set {
-		out = append(out, id)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
 }
