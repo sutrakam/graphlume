@@ -1,0 +1,25 @@
+///<reference types="svelte" />
+;
+import { formatCount } from './format';
+
+;type $$ComponentProps =  { start?: number };function $$render() {
+
+	
+
+	let { start = 0 }:/*Ωignore_startΩ*/$$ComponentProps/*Ωignore_endΩ*/ = $props();
+	let count = $state(start);
+
+	function increment(): void {
+		count += 1;
+	}
+;
+async () => {
+
+ { svelteHTML.createElement("button", { "onclick":increment,});
+	formatCount(count);
+ }
+};
+return { props: {} as any as $$ComponentProps, exports: {}, bindings: __sveltets_$$bindings(''), slots: {}, events: {} }}
+const Counter__SvelteComponent_ = __sveltets_2_fn_component($$render());
+/*Ωignore_startΩ*/type Counter__SvelteComponent_ = ReturnType<typeof Counter__SvelteComponent_>;
+/*Ωignore_endΩ*/export default Counter__SvelteComponent_;
