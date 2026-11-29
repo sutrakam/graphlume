@@ -14,8 +14,9 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/portal"
 )
 
-// TokenHeader carries the hub's per-start token on the routes that write.
-const TokenHeader = "X-GraphLume-Hub-Token"
+// HubAuthHeader names the header that carries the hub's per-start token
+// on the routes that write.
+const HubAuthHeader = "X-GraphLume-Hub-Token"
 
 // Options wires a hub handler.
 type Options struct {
@@ -101,7 +102,7 @@ func (s *server) attach(w http.ResponseWriter, r *http.Request) { s.mutate(w, r,
 func (s *server) detach(w http.ResponseWriter, r *http.Request) { s.mutate(w, r, false) }
 
 func (s *server) mutate(w http.ResponseWriter, r *http.Request, attach bool) {
-	if s.Token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get(TokenHeader)), []byte(s.Token)) != 1 {
+	if s.Token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get(HubAuthHeader)), []byte(s.Token)) != 1 {
 		writeErr(w, http.StatusForbidden, "missing or wrong hub token", nil)
 		return
 	}

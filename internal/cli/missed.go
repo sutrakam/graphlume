@@ -264,7 +264,7 @@ func writeBlindspotsTTY(out io.Writer, rep *missed.Report, limit int) {
 		if b.Path != "" {
 			loc = dimText(fmt.Sprintf(" %s:%d", b.Path, b.Line))
 		}
-		_, _ = fmt.Fprintf(out, "  %s %s%s%s%s  %s\n", severityMark(string(b.Severity)), ansiBold, b.Target, ansiReset, loc, b.Description)
+		_, _ = fmt.Fprintf(out, "  %s %s%s%s%s  %s\n", severityMark(b.Severity), ansiBold, b.Target, ansiReset, loc, b.Description)
 		_, _ = fmt.Fprintf(out, "      %s↳%s %s\n", ansiCyan, ansiReset, dimText(b.Remediation))
 	}
 }

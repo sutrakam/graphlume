@@ -131,10 +131,10 @@ func TestServerAttachDetachNeedToken(t *testing.T) {
 	if code, _ := h.do(t, http.MethodPost, path, nil); code != http.StatusForbidden {
 		t.Fatalf("no token: %d", code)
 	}
-	if code, _ := h.do(t, http.MethodPost, path, map[string]string{TokenHeader: "wrong"}); code != http.StatusForbidden {
+	if code, _ := h.do(t, http.MethodPost, path, map[string]string{HubAuthHeader: "wrong"}); code != http.StatusForbidden {
 		t.Fatalf("wrong token: %d", code)
 	}
-	if code, body := h.do(t, http.MethodPost, path, map[string]string{TokenHeader: h.token}); code != 200 {
+	if code, body := h.do(t, http.MethodPost, path, map[string]string{HubAuthHeader: h.token}); code != 200 {
 		t.Fatalf("attach: %d %s", code, body)
 	}
 	if st, _ := multirepo.LoadHubState(h.cat.Home); !st.IsAttached(beta.ID) {
@@ -143,7 +143,7 @@ func TestServerAttachDetachNeedToken(t *testing.T) {
 	if code, body := h.do(t, http.MethodGet, "/p/"+beta.ID+"/api/v1", nil); code != 200 || !strings.HasPrefix(body, "beta ") {
 		t.Fatalf("attached project not served: %d %s", code, body)
 	}
-	if code, _ := h.do(t, http.MethodDelete, path, map[string]string{TokenHeader: h.token}); code != 200 {
+	if code, _ := h.do(t, http.MethodDelete, path, map[string]string{HubAuthHeader: h.token}); code != 200 {
 		t.Fatalf("detach: %d", code)
 	}
 	if h.rts.Open(beta.ID) {
@@ -157,11 +157,11 @@ func TestServerAttachDetachNeedToken(t *testing.T) {
 func TestServerRefusesAttachOfUnindexedProject(t *testing.T) {
 	t.Parallel()
 	h := newHub(t)
-	code, _ := h.do(t, http.MethodPost, "/api/v1/hub/projects/"+h.ids.unindexed, map[string]string{TokenHeader: h.token})
+	code, _ := h.do(t, http.MethodPost, "/api/v1/hub/projects/"+h.ids.unindexed, map[string]string{HubAuthHeader: h.token})
 	if code != http.StatusConflict {
 		t.Fatalf("%d, want 409", code)
 	}
-	if code, _ := h.do(t, http.MethodPost, "/api/v1/hub/projects/nope", map[string]string{TokenHeader: h.token}); code != http.StatusNotFound {
+	if code, _ := h.do(t, http.MethodPost, "/api/v1/hub/projects/nope", map[string]string{HubAuthHeader: h.token}); code != http.StatusNotFound {
 		t.Fatalf("unknown id: %d, want 404", code)
 	}
 }
@@ -170,7 +170,7 @@ func TestServerRefusesCrossOrigin(t *testing.T) {
 	t.Parallel()
 	h := newHub(t)
 	code, _ := h.do(t, http.MethodPost, "/api/v1/hub/projects/"+h.ids.indexed,
-		map[string]string{TokenHeader: h.token, "Origin": "http://evil.example"})
+		map[string]string{HubAuthHeader: h.token, "Origin": "http://evil.example"})
 	if code != http.StatusForbidden {
 		t.Fatalf("%d, want 403", code)
 	}

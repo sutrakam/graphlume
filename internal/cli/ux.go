@@ -425,11 +425,11 @@ func FormatInt(n int64) string {
 	}
 	var out []byte
 	l := len(in)
-	for i, c := range in {
+	for i := 0; i < l; i++ {
 		if i > 0 && (l-i)%3 == 0 {
 			out = append(out, ',')
 		}
-		out = append(out, byte(c))
+		out = append(out, in[i])
 	}
 	if neg {
 		return "-" + string(out)
@@ -485,13 +485,14 @@ func (u *UI) ConfidenceDot(c string) string {
 // ActionNotice prints a structured warning or info callout block with branch items and an action command chip.
 func (u *UI) ActionNotice(level, title, subtitle string, branches []string, actionLabel, cmd string) {
 	badge := u.StateDot(level)
-	if level == "warn" || level == "warning" {
+	switch level {
+	case "warn", "warning":
 		if u.color {
 			badge = ansiYellow + "⚠" + ansiReset
 		} else {
 			badge = "▲"
 		}
-	} else if level == "info" {
+	case "info":
 		if u.color {
 			badge = ansiCyan + "ℹ" + ansiReset
 		} else {

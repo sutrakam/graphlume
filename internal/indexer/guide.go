@@ -3,6 +3,7 @@ package indexer
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -907,8 +908,15 @@ func isGoToolchainCached(tc string) bool {
 	if modCache == "" {
 		return false
 	}
-	pattern := filepath.Join(modCache, "golang.org", "toolchain@*"+tc+"*")
-	matches, err := filepath.Glob(pattern)
+	// The cache comes from the environment, so every look inside it goes
+	// through a root opened on it: a match cannot lead out of the cache.
+	root, err := os.OpenRoot(modCache)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	cache := root.FS()
+	matches, err := fs.Glob(cache, "golang.org/toolchain@*"+tc+"*")
 	if err != nil || len(matches) == 0 {
 		return false
 	}
@@ -917,8 +925,7 @@ func isGoToolchainCached(tc string) bool {
 		exe = "go.exe"
 	}
 	for _, m := range matches {
-		bin := filepath.Join(m, "bin", exe)
-		if fi, err := os.Stat(bin); err == nil && !fi.IsDir() {
+		if fi, err := fs.Stat(cache, path.Join(m, "bin", exe)); err == nil && !fi.IsDir() {
 			return true
 		}
 	}

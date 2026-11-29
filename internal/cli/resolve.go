@@ -178,11 +178,6 @@ servers that evaluate project build files).`,
 				bar.Finish("Bound references across codebase files")
 			}
 			stopLink := busy(cmd.OutOrStdout(), g, "Linking database queries and configuration keys")
-			rs, err := reg.ResolutionStats(ctx, run.ID)
-			if err != nil {
-				stopLink()
-				return err
-			}
 			external, err := reg.ExternalReferences(ctx, run.ID)
 			if err != nil {
 				stopLink()
@@ -352,7 +347,8 @@ servers that evaluate project build files).`,
 			// and the compiler imports add and bind references, and reading
 			// them before those passes made the first resolve of an index
 			// report one reference fewer than every later resolve of it.
-			if rs, err = reg.ResolutionStats(ctx, run.ID); err != nil {
+			rs, err := reg.ResolutionStats(ctx, run.ID)
+			if err != nil {
 				stopFinishing()
 				return err
 			}

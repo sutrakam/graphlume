@@ -273,28 +273,42 @@ type SymbolFanout struct {
 	N             int
 }
 
-// fanoutColumn is the dep_symbol_fanout count for a floor. Below low (a floor
-// the policy did not name validly) every edge counts, as the rules count it.
-func fanoutColumn(floor model.Confidence) string {
+// The fan-out query for each floor: it reads the dep_symbol_fanout count of
+// that floor. A column cannot be a parameter, so each floor has its query
+// whole; fanoutAboveSQL picks one.
+const (
+	fanoutAboveExactSQL = `SELECT f.src_id, s.file_id, s.start_line, s.kind = 'file', f.n_exact
+	        FROM dep_symbol_fanout f JOIN symbols s ON s.id = f.src_id
+	       WHERE f.index_run_id = ? AND f.n_exact > ?`
+	fanoutAboveHighSQL = `SELECT f.src_id, s.file_id, s.start_line, s.kind = 'file', f.n_high
+	        FROM dep_symbol_fanout f JOIN symbols s ON s.id = f.src_id
+	       WHERE f.index_run_id = ? AND f.n_high > ?`
+	fanoutAboveMediumSQL = `SELECT f.src_id, s.file_id, s.start_line, s.kind = 'file', f.n_medium
+	        FROM dep_symbol_fanout f JOIN symbols s ON s.id = f.src_id
+	       WHERE f.index_run_id = ? AND f.n_medium > ?`
+	fanoutAboveLowSQL = `SELECT f.src_id, s.file_id, s.start_line, s.kind = 'file', f.n_low
+	        FROM dep_symbol_fanout f JOIN symbols s ON s.id = f.src_id
+	       WHERE f.index_run_id = ? AND f.n_low > ?`
+)
+
+// fanoutAboveSQL is the fan-out query for a floor. Below low (a floor the
+// policy did not name validly) every edge counts, as the rules count it.
+func fanoutAboveSQL(floor model.Confidence) string {
 	switch r := floor.Rank(); {
 	case r >= 4:
-		return "n_exact"
+		return fanoutAboveExactSQL
 	case r == 3:
-		return "n_high"
+		return fanoutAboveHighSQL
 	case r == 2:
-		return "n_medium"
+		return fanoutAboveMediumSQL
 	}
-	return "n_low"
+	return fanoutAboveLowSQL
 }
 
 // FanoutAbove is every definition with more than limit distinct targets at or
 // above floor.
 func (s *DependencySummaries) FanoutAbove(ctx context.Context, floor model.Confidence, limit int) ([]SymbolFanout, error) {
-	col := fanoutColumn(floor)
-	q := `SELECT f.src_id, s.file_id, s.start_line, s.kind = 'file', f.` + col + `
-	        FROM dep_symbol_fanout f JOIN symbols s ON s.id = f.src_id
-	       WHERE f.index_run_id = ? AND f.` + col + ` > ?`
-	rows, err := s.tx.QueryContext(ctx, q, s.runID, limit)
+	rows, err := s.tx.QueryContext(ctx, fanoutAboveSQL(floor), s.runID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("registry: fan-out: %w", err)
 	}
@@ -313,6 +327,12 @@ func (s *DependencySummaries) FanoutAbove(ctx context.Context, floor model.Confi
 // FilePair is a source and a target file with a dependency between them.
 type FilePair struct{ Src, Dst int64 }
 
+// filePairsSQL is the head of FilePairs' query; the kinds and the tiers are
+// JSON lists, bound.
+const filePairsSQL = `SELECT DISTINCT src_file_id, dst_file_id FROM file_edges
+	       WHERE index_run_id = ? AND kind IN (SELECT value FROM json_each(?))
+	         AND confidence IN (SELECT value FROM json_each(?))`
+
 // FilePairs is every pair of files (from file_edges) with a dependency of the
 // given kinds at or above floor, from one of srcFiles into one of dstFiles; a
 // nil list means every file.
@@ -320,10 +340,16 @@ func (s *DependencySummaries) FilePairs(ctx context.Context, kinds []string, flo
 	if len(kinds) == 0 {
 		return nil, nil
 	}
-	q := `SELECT DISTINCT src_file_id, dst_file_id FROM file_edges
-	       WHERE index_run_id = ? AND kind IN (` + sqlList(kinds) + `)
-	         AND confidence IN (` + sqlList(tiersAtLeast(floor)) + `)`
-	args := []any{s.runID}
+	kl, err := json.Marshal(kinds)
+	if err != nil {
+		return nil, fmt.Errorf("registry: file dependencies: %w", err)
+	}
+	tl, err := json.Marshal(tiersAtLeast(floor))
+	if err != nil {
+		return nil, fmt.Errorf("registry: file dependencies: %w", err)
+	}
+	q := filePairsSQL
+	args := []any{s.runID, string(kl), string(tl)}
 	if srcFiles != nil {
 		q += ` AND src_file_id IN (SELECT value FROM json_each(?))`
 		args = append(args, jsonIDs(srcFiles))
@@ -348,6 +374,32 @@ func (s *DependencySummaries) FilePairs(ctx context.Context, kinds []string, flo
 	return out, rows.Err()
 }
 
+// EdgesWrittenIn's query: ?1 the run, ?2 the paths, ?3 the source files and
+// ?4 the kinds, each list as JSON. The evidence is compared in slash form;
+// where the separator is a backslash, edgesWrittenInBackslashSQL turns it
+// into one first, and where it is a slash the column is compared as it is,
+// so idx_edges_evidence serves the comparison.
+const (
+	edgesWrittenInSQL          = `SELECT ` + edgesWrittenInCols + ` WHERE e.index_run_id = ?1 AND e.evidence_file` + edgesWrittenInTail
+	edgesWrittenInBackslashSQL = `SELECT ` + edgesWrittenInCols + ` WHERE e.index_run_id = ?1 AND replace(e.evidence_file, '\', '/')` + edgesWrittenInTail
+	edgesWrittenInCols         = `e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
+	             ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
+	        FROM edges e
+	        JOIN symbols ss ON ss.id = e.src_id
+	        JOIN symbols ds ON ds.id = e.dst_id
+	      `
+	edgesWrittenInTail = ` IN (SELECT value FROM json_each(?2))
+	         AND e.kind IN (SELECT value FROM json_each(?4))
+	      UNION ALL
+	      SELECT e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
+	             ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
+	        FROM symbols ss
+	        JOIN edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
+	        JOIN symbols ds ON ds.id = e.dst_id
+	       WHERE ss.file_id IN (SELECT value FROM json_each(?3)) AND e.evidence_file = ''
+	         AND e.kind IN (SELECT value FROM json_each(?4))`
+)
+
 // EdgesWrittenIn is every edge of the given kinds whose evidence is in one of
 // paths (slash paths, compared with the evidence in slash form, as the rules
 // compare them), and every one with no evidence whose source is in one of
@@ -356,31 +408,19 @@ func (s *DependencySummaries) EdgesWrittenIn(ctx context.Context, paths []string
 	if len(kinds) == 0 {
 		return nil, nil
 	}
-	ev := `e.evidence_file`
+	q := edgesWrittenInSQL
 	if filepath.Separator != '/' {
-		ev = `replace(e.evidence_file, '` + string(filepath.Separator) + `', '/')`
+		q = edgesWrittenInBackslashSQL
 	}
 	list, err := json.Marshal(paths)
 	if err != nil {
 		return nil, fmt.Errorf("registry: edges written in files: %w", err)
 	}
-	kl := sqlList(kinds)
-	q := `SELECT e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
-	             ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
-	        FROM edges e
-	        JOIN symbols ss ON ss.id = e.src_id
-	        JOIN symbols ds ON ds.id = e.dst_id
-	       WHERE e.index_run_id = ?1 AND ` + ev + ` IN (SELECT value FROM json_each(?2))
-	         AND e.kind IN (` + kl + `)
-	      UNION ALL
-	      SELECT e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
-	             ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
-	        FROM symbols ss
-	        JOIN edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
-	        JOIN symbols ds ON ds.id = e.dst_id
-	       WHERE ss.file_id IN (SELECT value FROM json_each(?3)) AND e.evidence_file = ''
-	         AND e.kind IN (` + kl + `)`
-	rows, err := s.tx.QueryContext(ctx, q, s.runID, string(list), jsonIDs(srcFiles))
+	kl, err := json.Marshal(kinds)
+	if err != nil {
+		return nil, fmt.Errorf("registry: edges written in files: %w", err)
+	}
+	rows, err := s.tx.QueryContext(ctx, q, s.runID, string(list), jsonIDs(srcFiles), string(kl))
 	if err != nil {
 		return nil, fmt.Errorf("registry: edges written in files: %w", err)
 	}

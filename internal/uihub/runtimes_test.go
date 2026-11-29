@@ -35,7 +35,7 @@ func (f *fakeBuilds) build(_ context.Context, p Project) (http.Handler, func(), 
 		return nil, nil, err
 	}
 	f.built[p.ID]++
-	h := http.Handler(http.NotFoundHandler())
+	h := http.NotFoundHandler()
 	if f.h != nil {
 		h = f.h(p.ID)
 	}
