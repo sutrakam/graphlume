@@ -96,6 +96,15 @@ func javaBuildArgs(p Project) []string {
 			"-Denforcer.skip=true",
 			"-Danimal.sniffer.skip=true",
 			"-Djacoco.skip=true",
+			// Gives the forked compiler one JVM option, so Maven hands the
+			// javac scip-java substitutes a -J argument. That substitute is a
+			// bash script under `set -u`, and with no -J argument it expands
+			// an empty array, which bash 3.2 -- macOS's /bin/bash -- rejects
+			// as unbound: the script exits before javac runs and Maven
+			// reports a bare "Compilation failure" (pay-core, Spring Boot
+			// 3.4 on JDK 25). An initial heap only: no ceiling is set, so the
+			// compiler keeps whatever memory it would have had.
+			"-Dmaven.compiler.meminitial=64m",
 			// Properties only past this point, never a flag: scip-java adds
 			// its own --batch-mode, and a second one broke its parsing.
 		}
