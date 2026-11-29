@@ -275,10 +275,14 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		}
 		args := []string{"index", "--output", indexPath}
 		if !p.hasMarker("tsconfig.json") {
-			if dir, ok := workspaceStandIn(projectDir, repoRoot, filepath.Join(outDir, slugFor(p)+workspaceDirSuffix)); ok {
+			standIn := filepath.Join(outDir, slugFor(p)+workspaceDirSuffix)
+			if dir, ok := workspaceStandIn(projectDir, repoRoot, standIn); ok {
 				// A workspace root that was never installed: one program
 				// over every member, with each member's name mapped to its
 				// source, so an import of a sibling package is followed.
+				args = []string{"index", "--cwd", projectDir, "--output", indexPath, dir}
+			} else if dir, ok := svelteStandIn(projectDir, repoRoot, standIn); ok {
+				// A Svelte project: SvelteKit's $lib mapped (svelteStandIn).
 				args = []string{"index", "--cwd", projectDir, "--output", indexPath, dir}
 			} else {
 				// Decided by a file NAME, never by its contents.
@@ -954,7 +958,8 @@ func argAfter(args []string, name string) string {
 const workspaceDirSuffix = "-workspace"
 
 // isWorkspaceStandIn reports whether args are the command built by
-// workspaceStandIn: the tsconfig directory it passes ends in the suffix.
+// workspaceStandIn or svelteStandIn: the tsconfig directory they pass ends in
+// the suffix, and a failure on either is retried with the inferred tsconfig.
 func isWorkspaceStandIn(args []string) bool {
 	return len(args) > 0 && hasArg(args, "--cwd") && strings.HasSuffix(args[len(args)-1], workspaceDirSuffix)
 }
@@ -1012,6 +1017,15 @@ func writeStandInTsconfig(dir, projectDir, repoRoot string) error {
 	paths := map[string][]string{}
 	for _, alias := range []string{"~", "@", "~~", "@@"} {
 		paths[alias+"/*"] = []string{filepath.Join(projectDir, "*")}
+	}
+	if hasSvelteConfig(projectDir) {
+		// SvelteKit's $lib is src/lib unless svelte.config.js moves it, and
+		// that file is program text GraphLume does not run: this is what
+		// `svelte-kit sync` writes into .svelte-kit/tsconfig.json by default.
+		// The project's own paths, merged below, still win.
+		lib := filepath.Join(projectDir, "src", "lib")
+		paths["$lib"] = []string{lib}
+		paths["$lib/*"] = []string{filepath.Join(lib, "*")}
 	}
 	var members []workspacePackage
 	if root, patterns, ok := findWorkspaceRoot(top, projectDir); ok {
