@@ -65,6 +65,11 @@ type SyntheticSpec struct {
 	HandlerFile bool
 
 	Refs Refs
+
+	// Path, when set, builds the index in that SQLite file instead of in
+	// memory: what a real index is, so a benchmark gated on time measures
+	// what users run. The caller owns the file and removes it.
+	Path string
 }
 
 // DefaultSyntheticSpec is the 100k-symbol / ~500k-edge shape.
@@ -121,15 +126,27 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64, 
 		spec.Files = 1000
 	}
 
-	db, err := store.OpenMemory(ctx)
+	var db *store.DB
+	var err error
+	if spec.Path == "" {
+		db, err = store.OpenMemory(ctx)
+	} else {
+		db, err = store.Open(ctx, store.Options{Path: spec.Path})
+		if err == nil {
+			if _, err = store.Migrate(ctx, db.DB, func() int64 { return 0 }); err != nil {
+				_ = db.Close()
+			}
+		}
+	}
 	if err != nil {
 		tb.Fatalf("open store: %v", err)
 	}
 	// Deliberately NO tb.Cleanup(db.Close). This fixture costs ~10s to build,
 	// so callers share one via sync.Once across every benchmark in a package —
 	// and a cleanup registered on whichever *testing.B happened to be first
-	// would close the database out from under all the later ones. The store is
-	// in memory and is reclaimed when the test binary exits.
+	// would close the database out from under all the later ones. An in-memory
+	// store is reclaimed when the test binary exits; an on-disk one's file is
+	// the caller's to remove (see Path).
 
 	res, err := db.ExecContext(ctx,
 		`INSERT INTO index_runs (status, committed, started_unix) VALUES ('ready', 1, 0)`)
