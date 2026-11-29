@@ -1,16 +1,3 @@
 {
-  "mcpServers": {
-    "graphlume": {
-      "args": [
-        "--project",
-        "/Users/satyendra/Documents/AI-TOOLS/graphlume",
-        "serve",
-        "--profile",
-        "compact",
-        "--audit-log",
-        "/Users/satyendra/Documents/AI-TOOLS/graphlume/.graphlume/audit.jsonl"
-      ],
-      "command": "graphlume"
-    }
-  }
+  "mcpServers": {}
 }
