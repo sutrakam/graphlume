@@ -22,12 +22,12 @@ func TestATimedOutProbeIsReportedAsTimedOut(t *testing.T) {
 	bins, scratch := t.TempDir(), t.TempDir()
 	fixture, logFile := filepath.Join(scratch, "rust.scip"), filepath.Join(scratch, "runs.log")
 	writeScip(t, fixture, "rust-analyzer", rustDocument())
-	standIn(t, bins, "rust-analyzer", "rust-analyzer 1.80.0", " --output", fixture, logFile)
-	if err := os.WriteFile(filepath.Join(bins, "cargo"), []byte("#!/bin/sh\necho cargo 1.80.0\n"), 0o755); err != nil {
+	standIn(t, bins, "rust-analyzer", rustAnalyzerBanner, " --output", fixture, logFile)
+	if err := os.WriteFile(filepath.Join(bins, "cargo"), []byte("#!/bin/sh\necho "+cargoBanner+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	onlyPath(t, bins)
-	r := standInRunner{banners: map[string]string{"cargo": "cargo 1.80.0"}, timedOut: map[string]bool{"rust-analyzer": true}}
+	r := standInRunner{banners: map[string]string{"cargo": cargoBanner}, timedOut: map[string]bool{"rust-analyzer": true}}
 	out := RunCompilerIndexers(ctx, rf.reg, rf.runID, CompilerIndexOptions{Root: rf.root, Config: allowAll(), AllowRepoBuild: true, Runner: r})
 	if len(out.Steps) != 1 || out.Steps[0].Ran ||
 		!strings.Contains(out.Steps[0].Skipped, "timed out") || strings.Contains(out.Steps[0].Skipped, "not installed") {
@@ -44,7 +44,7 @@ func TestATimedOutProbeIsReportedAsTimedOut(t *testing.T) {
 	bins, scratch = t.TempDir(), t.TempDir()
 	fixture, logFile = filepath.Join(scratch, "cpp.scip"), filepath.Join(scratch, "runs.log")
 	writeScip(t, fixture, "scip-clang", cppDocument())
-	standIn(t, bins, "scip-clang", "scip-clang 0.3.2", "--index-output-path=", fixture, logFile)
+	standIn(t, bins, "scip-clang", clangBanner, "--index-output-path=", fixture, logFile)
 	onlyPath(t, bins)
 	r = standInRunner{timedOut: map[string]bool{"scip-clang": true}}
 	out = RunCompilerIndexers(ctx, cf.reg, cf.runID, CompilerIndexOptions{Root: cf.root, Config: allowAll(), AllowRepoBuild: true, Runner: r})
@@ -55,6 +55,15 @@ func TestATimedOutProbeIsReportedAsTimedOut(t *testing.T) {
 		t.Errorf("notes %q: want one saying scip-clang's version probe timed out", notes)
 	}
 }
+
+// The banners the stand-ins answer --version with. Each is written into its
+// stand-in script and answered by standInRunner from this one place, so the
+// two cannot drift apart.
+const (
+	clangBanner        = "scip-clang 0.3.2"
+	rustAnalyzerBanner = "rust-analyzer 1.80.0"
+	cargoBanner        = "cargo 1.80.0"
+)
 
 // standInRunner is the indexer.Runner the stand-in tests use. A version probe
 // (a stand-in run with the single argument --version) is answered from the

@@ -62,13 +62,13 @@ func restoreRepo(t *testing.T) (*harness, CompilerIndexOptions) {
 	bins, scratch := t.TempDir(), t.TempDir()
 	fixture, logFile := filepath.Join(scratch, "rust.scip"), filepath.Join(scratch, "runs.log")
 	writeScip(t, fixture, "rust-analyzer", restoreIndex()...)
-	standIn(t, bins, "rust-analyzer", "rust-analyzer 1.80.0", " --output", fixture, logFile)
+	standIn(t, bins, "rust-analyzer", rustAnalyzerBanner, " --output", fixture, logFile)
 	// cargo is checked for, not run, before rust-analyzer is.
-	if err := os.WriteFile(filepath.Join(bins, "cargo"), []byte("#!/bin/sh\necho cargo 1.80.0\n"), 0o755); err != nil { //nolint:gosec // G306: a test executable
+	if err := os.WriteFile(filepath.Join(bins, "cargo"), []byte("#!/bin/sh\necho "+cargoBanner+"\n"), 0o755); err != nil { //nolint:gosec // G306: a test executable
 		t.Fatal(err)
 	}
 	onlyPath(t, bins)
-	probes := standInRunner{banners: map[string]string{"rust-analyzer": "rust-analyzer 1.80.0", "cargo": "cargo 1.80.0"}}
+	probes := standInRunner{banners: map[string]string{"rust-analyzer": rustAnalyzerBanner, "cargo": cargoBanner}}
 	opts := CompilerIndexOptions{Root: h.root, Config: allowAll(), AllowRepoBuild: true, Runner: probes}
 	out := RunCompilerIndexers(ctx, h.reg, h.runID, opts)
 	if out.Err != nil || out.Imported() != 1 {

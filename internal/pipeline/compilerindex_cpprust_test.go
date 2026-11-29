@@ -247,9 +247,9 @@ func TestCPPStandInIsPlannedRunCachedAndImported(t *testing.T) {
 	bins, scratch := t.TempDir(), t.TempDir()
 	fixture, logFile := filepath.Join(scratch, "cpp.scip"), filepath.Join(scratch, "runs.log")
 	writeScip(t, fixture, "scip-clang", cppDocument())
-	standIn(t, bins, "scip-clang", "scip-clang 0.3.2", "--index-output-path=", fixture, logFile)
+	standIn(t, bins, "scip-clang", clangBanner, "--index-output-path=", fixture, logFile)
 	onlyPath(t, bins)
-	probes := standInRunner{banners: map[string]string{"scip-clang": "scip-clang 0.3.2"}}
+	probes := standInRunner{banners: map[string]string{"scip-clang": clangBanner}}
 
 	// Without the opt-in the installed stand-in is not run: the compilers and
 	// flags in compile_commands.json are the repository's to choose.
@@ -273,7 +273,7 @@ func TestCPPStandInIsPlannedRunCachedAndImported(t *testing.T) {
 	if s.Language != "cpp" || s.Indexer != "scip-clang" || !s.Ran || s.Skipped != "" || s.Err != nil {
 		t.Fatalf("step = %+v, want scip-clang to have run and imported", s)
 	}
-	if s.Version != "scip-clang 0.3.2" {
+	if s.Version != clangBanner {
 		t.Errorf("version %q: want what the tool reports about itself", s.Version)
 	}
 
@@ -359,7 +359,7 @@ func TestCPPWithoutACompilationDatabaseIsReportedNotAttempted(t *testing.T) {
 	bins, scratch := t.TempDir(), t.TempDir()
 	fixture, logFile := filepath.Join(scratch, "cpp.scip"), filepath.Join(scratch, "runs.log")
 	writeScip(t, fixture, "scip-clang", cppDocument())
-	standIn(t, bins, "scip-clang", "scip-clang 0.3.2", "--index-output-path=", fixture, logFile)
+	standIn(t, bins, "scip-clang", clangBanner, "--index-output-path=", fixture, logFile)
 	onlyPath(t, bins)
 
 	out := RunCompilerIndexers(context.Background(), f.reg, f.runID, CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true})
@@ -443,12 +443,12 @@ func TestRustStandInRunsOnlyWithTheBuildOptInAndIsImported(t *testing.T) {
 	bins, scratch := t.TempDir(), t.TempDir()
 	fixture, logFile := filepath.Join(scratch, "rust.scip"), filepath.Join(scratch, "runs.log")
 	writeScip(t, fixture, "rust-analyzer", rustDocument())
-	standIn(t, bins, "rust-analyzer", "rust-analyzer 1.80.0", " --output", fixture, logFile)
-	if err := os.WriteFile(filepath.Join(bins, "cargo"), []byte("#!/bin/sh\necho cargo 1.80.0\n"), 0o755); err != nil { //nolint:gosec // G306: a test executable
+	standIn(t, bins, "rust-analyzer", rustAnalyzerBanner, " --output", fixture, logFile)
+	if err := os.WriteFile(filepath.Join(bins, "cargo"), []byte("#!/bin/sh\necho "+cargoBanner+"\n"), 0o755); err != nil { //nolint:gosec // G306: a test executable
 		t.Fatal(err)
 	}
 	onlyPath(t, bins)
-	probes := standInRunner{banners: map[string]string{"rust-analyzer": "rust-analyzer 1.80.0", "cargo": "cargo 1.80.0"}}
+	probes := standInRunner{banners: map[string]string{"rust-analyzer": rustAnalyzerBanner, "cargo": cargoBanner}}
 
 	// Without the opt-in: rust-analyzer runs with safe config (no build scripts/macros, offline).
 	out := RunCompilerIndexers(ctx, f.reg, f.runID, CompilerIndexOptions{Root: f.root, Config: allowAll(), Runner: probes})
@@ -511,13 +511,13 @@ func TestRustWorkspaceRunsFromRootAndCoversMembers(t *testing.T) {
 	bins, scratch := t.TempDir(), t.TempDir()
 	fixture, logFile := filepath.Join(scratch, "rust.scip"), filepath.Join(scratch, "runs.log")
 	writeScip(t, fixture, "rust-analyzer", rustDocument())
-	standIn(t, bins, "rust-analyzer", "rust-analyzer 1.80.0", " --output", fixture, logFile)
-	if err := os.WriteFile(filepath.Join(bins, "cargo"), []byte("#!/bin/sh\necho cargo 1.80.0\n"), 0o755); err != nil { //nolint:gosec // G306: a test executable
+	standIn(t, bins, "rust-analyzer", rustAnalyzerBanner, " --output", fixture, logFile)
+	if err := os.WriteFile(filepath.Join(bins, "cargo"), []byte("#!/bin/sh\necho "+cargoBanner+"\n"), 0o755); err != nil { //nolint:gosec // G306: a test executable
 		t.Fatal(err)
 	}
 	onlyPath(t, bins)
 
-	probes := standInRunner{banners: map[string]string{"rust-analyzer": "rust-analyzer 1.80.0", "cargo": "cargo 1.80.0"}}
+	probes := standInRunner{banners: map[string]string{"rust-analyzer": rustAnalyzerBanner, "cargo": cargoBanner}}
 	out := RunCompilerIndexers(context.Background(), f.reg, f.runID,
 		CompilerIndexOptions{Root: f.root, Config: allowAll(), AllowRepoBuild: true, Runner: probes})
 	if len(out.Steps) != 1 {
