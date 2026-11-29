@@ -155,7 +155,8 @@ func writeDepsLookup(out io.Writer, a deps.Answer, req deps.Request, detail stri
 		fmt.Fprintf(out, "%s: not indexed.\n", a.Package)
 	}
 	for _, n := range a.Notes {
-		fmt.Fprintf(out, "\nnote: %s\n", n)
+		_, _ = fmt.Fprintln(out)
+		noteLine(out, "note: ", n)
 	}
 }
 
@@ -199,7 +200,9 @@ carries on from there.`,
 			}
 			defer func() { _ = st.Close() }()
 			start := time.Now()
+			stopWarm := busy(cmd.OutOrStdout(), g, "Reading the dependency caches")
 			rep, err := svc.Warm(ctx, st)
+			stopWarm()
 			if err != nil {
 				return err
 			}

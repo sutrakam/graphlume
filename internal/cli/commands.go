@@ -400,12 +400,12 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 			}
 		}
 		if isOnlyData && dataCount > 0 {
-			_, _ = fmt.Fprintf(w, "Index:\tDEGRADED (codebase is intact; %d data/migration file reached parse ceiling)\n", dataCount)
+			_, _ = fmt.Fprintf(w, "Index:\t%s (codebase is intact; %d data/migration file reached parse ceiling)\n", stateValue(cmd.OutOrStdout(), "DEGRADED"), dataCount)
 		} else {
-			_, _ = fmt.Fprintf(w, "Index:\t%s\n", strings.ToUpper(st.IndexStatus))
+			_, _ = fmt.Fprintf(w, "Index:\t%s\n", stateValue(cmd.OutOrStdout(), strings.ToUpper(st.IndexStatus)))
 		}
 	} else {
-		_, _ = fmt.Fprintf(w, "Index:\t%s\n", strings.ToUpper(st.IndexStatus))
+		_, _ = fmt.Fprintf(w, "Index:\t%s\n", stateValue(cmd.OutOrStdout(), strings.ToUpper(st.IndexStatus)))
 	}
 	if st.SchemaVersion > 0 {
 		_, _ = fmt.Fprintf(w, "Schema:\tv%d\n", st.SchemaVersion)
@@ -481,6 +481,9 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 			_, _ = fmt.Fprintf(w, "Last indexed:\t%s\n", st.LastIndexed)
 		}
 		if line := enrichSummary(enrich.Load(filepath.Dir(g.DBPath()))); line != "" {
+			if strings.Contains(line, "failed") || strings.HasPrefix(line, "interrupted") || strings.HasPrefix(line, "stopped") {
+				line = warnValue(cmd.OutOrStdout(), line)
+			}
 			_, _ = fmt.Fprintf(w, "Compiler enrichment:\t%s (graphlume enrich status)\n", line)
 		}
 		if st.Semantic != nil {
@@ -528,7 +531,7 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 		return err
 	}
 	if v := qualityVerdict(st); v != "" {
-		fmt.Fprintf(cmd.OutOrStdout(), "\n%s\n", v)
+		writeQualityVerdict(cmd.OutOrStdout(), v)
 	}
 	if hint != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "\n%s\n", hint)
@@ -704,6 +707,44 @@ const verdictMinFiles = 20
 // be trusted, for a reader who will not read the rows above it: how much a
 // compiler proved, which sizeable languages nothing proved, and the command
 // that says how to raise it. Empty when the index holds no relationship.
+// writeQualityVerdict prints the verdict after a blank line. At a terminal
+// it takes the report layout: a marked heading (⚠ when nothing is proven),
+// the languages as tree rows and the command as a ↳ hint; elsewhere the
+// plain lines scripts read.
+func writeQualityVerdict(w io.Writer, v string) {
+	_, _ = fmt.Fprintln(w)
+	if !colorSupported(w) {
+		_, _ = fmt.Fprintln(w, v)
+		return
+	}
+	lines := strings.Split(v, "\n")
+	head := strings.TrimPrefix(lines[0], "Quality: ")
+	mark := ansiCyan + "ℹ" + ansiReset
+	if strings.HasPrefix(head, "no relationship") {
+		mark = ansiYellow + "⚠" + ansiReset
+	}
+	_, _ = fmt.Fprintf(w, "%s %sQuality:%s %s\n", mark, ansiBold, ansiReset, head)
+	var rows []string
+	raise := ""
+	for _, l := range lines[1:] {
+		if strings.HasPrefix(l, "Raise it:") {
+			raise = l
+			continue
+		}
+		rows = append(rows, l)
+	}
+	for i, l := range rows {
+		label, rest, ok := strings.Cut(l, ": ")
+		if ok {
+			l = ansiDim + label + ":" + ansiReset + " " + rest
+		}
+		_, _ = fmt.Fprintf(w, "  %s%s%s%s\n", ansiGray, treeConnector(i, len(rows)), ansiReset, l)
+	}
+	if raise != "" {
+		nextStepLine(w, "Raise it:", "graphlume indexers list")
+	}
+}
+
 func qualityVerdict(st statusReport) string {
 	if st.Edges == 0 {
 		return ""
@@ -972,10 +1013,14 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				checks = append(checks, deferredSchemaChecks(cmd, dbPath)...)
 				checks = append(checks, parseChecks(cmd, dbPath)...)
 				if verifyIndex {
+					stop := busy(cmd.OutOrStdout(), g, "Verifying the graph's invariants")
 					checks = append(checks, verifyGraph(cmd, dbPath)...)
+					stop()
 				}
 				if precision {
+					stop := busy(cmd.OutOrStdout(), g, "Measuring precision")
 					prec, err = collectPrecision(cmd, dbPath)
+					stop()
 					if err != nil {
 						return err
 					}
@@ -989,7 +1034,9 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 						if fi, err := os.Stat(dbPath); err == nil {
 							beforeSize = fi.Size()
 						}
+						stop := busy(cmd.OutOrStdout(), g, "Compacting the index (VACUUM)")
 						_, vErr := rw.ExecContext(ctx, "VACUUM")
+						stop()
 						_ = rw.Close()
 						if vErr != nil {
 							checks = append(checks, check{Name: "vacuum", Status: "fail", Detail: vErr.Error()})
@@ -1995,19 +2042,29 @@ func writeChecks(cmd *cobra.Command, g *Global, checks []check, prec *precisionR
 	} else {
 		ui := NewUI(cmd.OutOrStdout())
 		if ui.color {
+			// One aligned row per check with the marks every command uses
+			// (✔ ⚠ ✘); colour goes to what needs attention, and a blank line
+			// only after a check that has more to say.
 			out := cmd.OutOrStdout()
+			nameW := 0
 			for _, c := range checks {
-				badge := ui.StateDot("ready")
-				statusColor := ansiGreen
+				if n := visibleWidth(c.Name); n > nameW {
+					nameW = n
+				}
+			}
+			var warns, fails int
+			for i, c := range checks {
+				mark, detail := ansiGreen+"✔"+ansiReset, c.Detail
 				switch c.Status {
 				case "warn":
-					badge = ansiYellow + "⚠" + ansiReset
-					statusColor = ansiYellow
+					warns++
+					mark, detail = ansiYellow+"⚠"+ansiReset, ansiYellow+c.Detail+ansiReset
 				case "fail":
-					badge = ansiRed + "✘" + ansiReset
-					statusColor = ansiRed
+					fails++
+					mark, detail = ansiRed+"✘"+ansiReset, ansiRed+c.Detail+ansiReset
 				}
-				fmt.Fprintf(out, "%s %s%s%s · %s%s\n", badge, ansiBold, c.Name, ansiReset, statusColor, c.Detail+ansiReset)
+				fmt.Fprintf(out, "%s %s %s\n", mark, alignText(ansiBold+c.Name+ansiReset, nameW+2), detail)
+				more := len(c.Examples) > 0 || c.Impact != "" || c.Remedy != ""
 				for _, ex := range c.Examples {
 					fmt.Fprintf(out, "    %sat %s%s\n", ansiDim, ex, ansiReset)
 				}
@@ -2017,7 +2074,18 @@ func writeChecks(cmd *cobra.Command, g *Global, checks []check, prec *precisionR
 				if c.Remedy != "" {
 					ui.ActionHint("Remedy", c.Remedy)
 				}
-				fmt.Fprintln(out)
+				if more && i < len(checks)-1 {
+					fmt.Fprintln(out)
+				}
+			}
+			fmt.Fprintln(out)
+			switch {
+			case fails > 0:
+				ui.Error("%d of %d checks failed%s", fails, len(checks), plusWarnings(warns))
+			case warns > 0:
+				ui.Warn("%d of %d checks need attention", warns, len(checks))
+			default:
+				ui.Success("All %d checks passed", len(checks))
 			}
 		} else {
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
@@ -2053,6 +2121,36 @@ func writeChecks(cmd *cobra.Command, g *Global, checks []check, prec *precisionR
 	return nil
 }
 
+func plusWarnings(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", %d more need attention", n)
+}
+
+// stateValue colours an index state at a terminal: READY green, DEGRADED or
+// STALE yellow, anything else (ABSENT, EMPTY, CORRUPT) red.
+func stateValue(w io.Writer, state string) string {
+	if !colorSupported(w) {
+		return state
+	}
+	switch state {
+	case "READY":
+		return ansiBold + ansiGreen + state + ansiReset
+	case "DEGRADED", "STALE", "PARTIAL":
+		return ansiBold + ansiYellow + state + ansiReset
+	}
+	return ansiBold + ansiRed + state + ansiReset
+}
+
+// warnValue colours a value that needs attention yellow at a terminal.
+func warnValue(w io.Writer, s string) string {
+	if !colorSupported(w) {
+		return s
+	}
+	return ansiYellow + s + ansiReset
+}
+
 // ---------------------------------------------------------------- migrate
 
 func newMigrateCmd(g *Global) *cobra.Command {
@@ -2073,7 +2171,9 @@ Safe and idempotent; does not rebuild or clear existing indexed data.`,
 			}
 			defer func() { _ = db.Close() }()
 
+			stopMigrate := busy(cmd.OutOrStdout(), g, "Applying schema migrations")
 			applied, err := store.Migrate(ctx, db.DB, time.Now().Unix)
+			stopMigrate()
 			if err != nil {
 				return fmt.Errorf("apply schema: %w", err)
 			}
@@ -2082,9 +2182,17 @@ Safe and idempotent; does not rebuild or clear existing indexed data.`,
 				return err
 			}
 			if len(applied) == 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "index is already at latest schema version v%d\n", version)
+				if ui := NewUI(cmd.OutOrStdout()); ui.color {
+					ui.Success("The index is already at the latest schema, v%d", version)
+				} else {
+					fmt.Fprintf(cmd.OutOrStdout(), "index is already at latest schema version v%d\n", version)
+				}
 			} else {
-				fmt.Fprintf(cmd.OutOrStdout(), "upgraded index schema to v%d (applied migrations: %v)\n", version, applied)
+				if ui := NewUI(cmd.OutOrStdout()); ui.color {
+					ui.Success("Upgraded the index schema to v%d (applied migrations: %v)", version, applied)
+				} else {
+					fmt.Fprintf(cmd.OutOrStdout(), "upgraded index schema to v%d (applied migrations: %v)\n", version, applied)
+				}
 			}
 			reg := registry.New(db)
 			if run, err := reg.CurrentRun(ctx); err == nil {

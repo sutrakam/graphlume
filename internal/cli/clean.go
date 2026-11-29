@@ -146,7 +146,7 @@ EXAMPLES:
 					if dryRun {
 						verb = "Would terminate"
 					}
-					_, _ = fmt.Fprintf(out, "%s %s %d running GraphLume process(es) (PIDs: %s)\n", successMark(out), verb, len(pids), joinPIDs(pids))
+					_, _ = fmt.Fprintf(out, "%s %s %d running GraphLume process(es) (PIDs: %s)\n", headMark(out, dryRun), verb, len(pids), joinPIDs(pids))
 				} else if processes {
 					_, _ = fmt.Fprintln(out, infoMark(out)+" No running GraphLume processes found.")
 				}
@@ -156,7 +156,7 @@ EXAMPLES:
 					if dryRun {
 						verb = "Would stop"
 					}
-					_, _ = fmt.Fprintf(out, "%s %s %d running GraphLume process(es) for this project (PIDs: %s)\n", successMark(out), verb, len(pids), joinPIDs(pids))
+					_, _ = fmt.Fprintf(out, "%s %s %d running GraphLume process(es) for this project (PIDs: %s)\n", headMark(out, dryRun), verb, len(pids), joinPIDs(pids))
 				}
 			}
 
@@ -171,10 +171,8 @@ EXAMPLES:
 					if dryRun {
 						verb = "Would unregister"
 					}
-					_, _ = fmt.Fprintf(out, "%s %s from %d coding agent configuration(s):\n", successMark(out), verb, len(agentActions))
-					for _, act := range agentActions {
-						_, _ = fmt.Fprintf(out, "    - %s\n", actionText(act, dryRun))
-					}
+					_, _ = fmt.Fprintf(out, "%s %s from %d coding agent configuration(s):\n", headMark(out, dryRun), verb, len(agentActions))
+					actionList(out, agentActions, dryRun)
 				} else if agents {
 					_, _ = fmt.Fprintln(out, infoMark(out)+" No coding agents were currently registered with GraphLume.")
 				}
@@ -197,10 +195,8 @@ EXAMPLES:
 					if dryRun {
 						verb = "Would clean"
 					}
-					_, _ = fmt.Fprintf(out, "%s %s project repository (%s):\n", successMark(out), verb, root)
-					for _, act := range projActions {
-						_, _ = fmt.Fprintf(out, "    - %s\n", actionText(act, dryRun))
-					}
+					_, _ = fmt.Fprintf(out, "%s %s project repository (%s):\n", headMark(out, dryRun), verb, root)
+					actionList(out, projActions, dryRun)
 				} else if isDefaultProjectClean {
 					_, _ = fmt.Fprintf(out, infoMark(out)+" Project %s is already clean (no .graphlume/ or git hooks found).\n", root)
 				}
@@ -218,10 +214,8 @@ EXAMPLES:
 								if dryRun {
 									verb = "Would clean"
 								}
-								_, _ = fmt.Fprintf(out, "%s %s registered project (%s):\n", successMark(out), verb, proj.RootPath)
-								for _, act := range pActions {
-									_, _ = fmt.Fprintf(out, "    - %s\n", actionText(act, dryRun))
-								}
+								_, _ = fmt.Fprintf(out, "%s %s registered project (%s):\n", headMark(out, dryRun), verb, proj.RootPath)
+								actionList(out, pActions, dryRun)
 							}
 						}
 					}
@@ -239,10 +233,8 @@ EXAMPLES:
 					if dryRun {
 						verb = "Would remove"
 					}
-					_, _ = fmt.Fprintf(out, "%s %s global control plane & cache:\n", successMark(out), verb)
-					for _, act := range globalActions {
-						_, _ = fmt.Fprintf(out, "    - %s\n", actionText(act, dryRun))
-					}
+					_, _ = fmt.Fprintf(out, "%s %s global control plane & cache:\n", headMark(out, dryRun), verb)
+					actionList(out, globalActions, dryRun)
 				}
 			}
 
@@ -800,4 +792,26 @@ func actionText(act string, dryRun bool) string {
 		}
 	}
 	return act
+}
+
+// headMark starts a cleanup heading: ✔ for what was done, the info mark for
+// what a dry run would do, which has not happened.
+func headMark(out io.Writer, dryRun bool) string {
+	if dryRun {
+		return infoMark(out)
+	}
+	return successMark(out)
+}
+
+// actionList prints a heading's actions: tree connectors at a terminal, as
+// every other command lists children, and the plain "- " lines elsewhere.
+func actionList(out io.Writer, acts []string, dryRun bool) {
+	color := colorSupported(out)
+	for i, act := range acts {
+		if !color {
+			_, _ = fmt.Fprintf(out, "    - %s\n", actionText(act, dryRun))
+			continue
+		}
+		_, _ = fmt.Fprintf(out, "    %s%s%s%s\n", ansiGray, treeConnector(i, len(acts)), ansiReset, actionText(act, dryRun))
+	}
 }

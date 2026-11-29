@@ -159,13 +159,13 @@ func ensureTarget(out io.Writer, t *instrfile.Tree, tg guidanceTarget, dryRun bo
 			return nil
 		}
 		if dryRun {
-			_, _ = fmt.Fprintf(out, "would create %s with guidance\n", tg.rel)
+			guidanceLine(out, "info", fmt.Sprintf("would create %s with guidance", tg.rel))
 			return nil
 		}
 		if err := t.Create(tg.rel, createdGuidance(tg.block)); err != nil {
 			return skipOrFail(out, tg.rel, err)
 		}
-		_, _ = fmt.Fprintf(out, "created %s with guidance\n", tg.rel)
+		guidanceLine(out, "done", fmt.Sprintf("created %s with guidance", tg.rel))
 		return nil
 	}
 	if err != nil {
@@ -174,10 +174,10 @@ func ensureTarget(out io.Writer, t *instrfile.Tree, tg guidanceTarget, dryRun bo
 	next, edit := planGuidance(f.Data, tg.block)
 	switch edit {
 	case editNone:
-		_, _ = fmt.Fprintf(out, "guidance already present in %s\n", tg.rel)
+		guidanceLine(out, "same", fmt.Sprintf("guidance already present in %s", tg.rel))
 		return nil
 	case editUnterminated:
-		_, _ = fmt.Fprintf(out, "guidance in %s has no end marker, so it was left as it is\n", tg.rel)
+		guidanceLine(out, "warn", fmt.Sprintf("guidance in %s has no end marker, so it was left as it is", tg.rel))
 		return nil
 	}
 	done, would := "appended guidance to ", "would append guidance to "
@@ -188,21 +188,36 @@ func ensureTarget(out io.Writer, t *instrfile.Tree, tg guidanceTarget, dryRun bo
 		if err := t.Writable(f); err != nil {
 			return skipOrFail(out, tg.rel, err)
 		}
-		_, _ = fmt.Fprintln(out, would+tg.rel)
+		guidanceLine(out, "info", would+tg.rel)
 		return nil
 	}
 	if err := t.Write(f, next); err != nil {
 		return skipOrFail(out, tg.rel, err)
 	}
-	_, _ = fmt.Fprintln(out, done+tg.rel)
+	guidanceLine(out, "done", done+tg.rel)
 	return nil
+}
+
+// guidanceLine prints one guidance outcome. At a terminal it carries the
+// mark every "what changed" line carries; written anywhere else (a buffer
+// the summary reads back, a pipe) it is the bare line.
+func guidanceLine(out io.Writer, kind, msg string) {
+	if !colorSupported(out) {
+		_, _ = fmt.Fprintln(out, msg)
+		return
+	}
+	mark := map[string]string{
+		"done": ansiGreen + "✔" + ansiReset, "same": ansiDim + "○" + ansiReset,
+		"warn": ansiYellow + "⚠" + ansiReset, "info": ansiCyan + "ℹ" + ansiReset,
+	}[kind]
+	_, _ = fmt.Fprintf(out, "%s %s\n", mark, msg)
 }
 
 // skipOrFail reports a refusal as a skip, which is not an error, and returns
 // any other error unchanged for the caller to count.
 func skipOrFail(out io.Writer, rel string, err error) error {
 	if r, ok := instrfile.IsRefusal(err); ok {
-		_, _ = fmt.Fprintf(out, "skipped %s (%s): %s\n", rel, r.Reason, r.Advice())
+		guidanceLine(out, "warn", fmt.Sprintf("skipped %s (%s): %s", rel, r.Reason, r.Advice()))
 		return nil
 	}
 	return err
@@ -363,7 +378,19 @@ func printInstallResults(w io.Writer, results []installResult, dryRun bool) (wri
 		if dryRun {
 			verb = wouldVerb(r.Action)
 		}
-		_, _ = fmt.Fprintf(w, "%-13s %-28s %s\n", verb, r.Client, r.Path)
+		if colorSupported(w) {
+			// The action as a mark and a word, the client in bold: the same
+			// shape as every other "what changed" list.
+			mark := ansiGreen + "✔" + ansiReset
+			if dryRun {
+				mark = infoMark(w)
+			} else if r.Action == "unchanged" {
+				mark = ansiDim + "○" + ansiReset
+			}
+			_, _ = fmt.Fprintf(w, "%s %s%s%s\n", mark, alignText(verb, 13), alignText(ansiBold+r.Client+ansiReset, 29), dimText(r.Path))
+		} else {
+			_, _ = fmt.Fprintf(w, "%-13s %-28s %s\n", verb, r.Client, r.Path)
+		}
 		written++
 	}
 	return written
@@ -486,7 +513,7 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 			}
 			_, _ = fmt.Fprintln(out, "\nRestart your agent, then ask it to use GraphLume.")
 			if noRules || !withRules {
-				_, _ = fmt.Fprintln(out, "Tip: add guidance so your agent reaches for GraphLume instead of grepping: graphlume install --rules")
+				noteLine(out, "Tip: ", "add guidance so your agent reaches for GraphLume instead of grepping: graphlume install --rules")
 			}
 			return nil
 		},

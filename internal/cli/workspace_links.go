@@ -208,16 +208,19 @@ func renderLinks(out interface{ Write([]byte) (int, error) }, res linksResult, l
 		_ = w.Flush()
 	}
 	if res.Truncated {
-		_, _ = fmt.Fprintf(out, "\nNote: more links exist than the --limit of %d; raise it or narrow with --key.\n", limit)
+		_, _ = fmt.Fprintln(out)
+		noteLine(out, "Note: ", fmt.Sprintf("more links exist than the --limit of %d; raise it or narrow with --key.", limit))
 	}
 	if res.FanoutTruncated {
-		_, _ = fmt.Fprintf(out, "\nNote: %s's links were capped at sync time because a contract matched more "+
-			"counterparts than the cap, so this list is incomplete.\n", res.Service)
+		_, _ = fmt.Fprintln(out)
+		noteLine(out, "Note: ", res.Service+"'s links were capped at sync time because a contract matched more "+
+			"counterparts than the cap, so this list is incomplete.")
 	}
 	if len(res.StaleServices) > 0 {
-		_, _ = fmt.Fprintf(out, "\nNote: %s re-indexed since the last sync, so links touching %s may be out of date. "+
-			"Re-run 'graphlume workspace sync'.\n", plural(len(res.StaleServices), "service was", "services were"),
-			strings.Join(res.StaleServices, ", "))
+		_, _ = fmt.Fprintln(out)
+		noteLine(out, "Note: ", fmt.Sprintf("%s re-indexed since the last sync, so links touching %s may be out of date. "+
+			"Re-run 'graphlume workspace sync'.", plural(len(res.StaleServices), "service was", "services were"),
+			strings.Join(res.StaleServices, ", ")))
 	}
 }
 

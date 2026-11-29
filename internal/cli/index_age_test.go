@@ -100,7 +100,7 @@ func TestAnIncrementalIndexMovesTheIndexAge(t *testing.T) {
 			if err := os.WriteFile(path, append(body, "\nfunc Extra() {}\n"...), 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}, "Modified:  1"},
+		}, "Modified:       1"},
 	} {
 		ageRun(t, root)
 		step.edit()

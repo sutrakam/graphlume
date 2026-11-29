@@ -626,7 +626,7 @@ func printVulns(out io.Writer, rep supplychain.Report, showAll bool, limit int) 
 			fmt.Fprintf(out, "      ... and %d more (--json lists the first %d)\n", more, len(ec.FilesNotParsed))
 		}
 		for _, n := range ec.Notes {
-			fmt.Fprintf(out, "    note: %s\n", n)
+			fmt.Fprintf(out, "    %s%s\n", notePrefix(out, "note: "), n)
 		}
 	}
 	if len(rep.Coverage) == 0 {

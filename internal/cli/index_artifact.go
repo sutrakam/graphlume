@@ -102,14 +102,16 @@ than no artifact. --allow-dirty overrides both and records "dirty": true.`,
 			if out == "" {
 				return fmt.Errorf("%w: --out DIR is required", errInvalidArgument)
 			}
+			stopExport := busy(cmd.OutOrStdout(), g, "Exporting the index")
 			m, err := exportIndexArtifact(cmd.Context(), g, out, allowDirty)
+			stopExport()
 			if err != nil {
 				return err
 			}
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), m)
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(),
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), donePrefix(cmd.OutOrStdout())+
 				"Exported the index at %s to %s (%d files, %d symbols, %d edges, %s, sha256 %s)\n",
 				shortSHA(m.Commit), out, m.Files, m.Symbols, m.Edges, humanBytes(m.Size), m.SHA256[:12])
 			return nil
@@ -405,6 +407,9 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 			"(the current one is kept as %s until the new one is installed)", dbPath, filepath.Base(dbPath)+".bak")
 	}
 
+	steps := newBusySteps(cmd.OutOrStdout(), g)
+	defer steps.stop()
+	steps.step("Checking the GitHub CLI sign-in")
 	gh, err := newGHClient(ctx)
 	if err != nil {
 		return nil, err
@@ -425,6 +430,7 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 		return nil, err
 	}
 
+	steps.step("Finding CI's index for " + shortSHA(want) + " in " + repo)
 	art, behind, found, sawExpired, err := findArtifact(ctx, gh, repo, indexArtifactPrefix, want, history)
 	if err != nil {
 		return nil, err
@@ -459,6 +465,7 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 	defer func() { _ = os.RemoveAll(stage) }()
 
 	zipPath := filepath.Join(stage, "artifact.zip")
+	steps.step("Downloading the index for " + shortSHA(artCommit))
 	if err := gh.download(ctx, repo, art.ID, zipPath); err != nil {
 		return nil, err
 	}
@@ -466,6 +473,7 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 	if err := os.Mkdir(extractDir, 0o700); err != nil {
 		return nil, err
 	}
+	steps.step("Unpacking and verifying the index")
 	m, err := extractIndexArtifact(zipPath, extractDir)
 	if err != nil {
 		return nil, err
@@ -489,9 +497,11 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 	if replaced && !opt.Force {
 		return nil, fmt.Errorf("an index appeared at %s while downloading; pass --force to replace it", dbPath)
 	}
+	steps.step("Installing the index")
 	if err := installIndex(ctx, candidate, dbPath); err != nil {
 		return nil, err
 	}
+	steps.stop()
 	return &pullReport{
 		Commit: artCommit, Requested: want, CommitsBehind: behind, ArtifactID: art.ID,
 		IndexPath: dbPath, SchemaVersion: m.SchemaVersion,

@@ -128,7 +128,9 @@ servers that evaluate project build files).`,
 			}
 
 			if reResolve {
+				stopReset := busy(cmd.OutOrStdout(), g, "Clearing heuristic resolutions")
 				refsReset, edgesDropped, err := reg.ResetHeuristicResolutions(ctx, run.ID)
+				stopReset()
 				if err != nil {
 					return fmt.Errorf("reset heuristic resolutions: %w", err)
 				}
@@ -160,19 +162,29 @@ servers that evaluate project build files).`,
 				OnInfraUnits:   func(s pipeline.InfraBindSummary) { infra = s },
 				OnEventsMerged: func(n int) { eventsMerged = n },
 			})
+			endBind()
+			if err != nil {
+				if bar != nil {
+					bar.Stop()
+				}
+				if ctx.Err() != nil {
+					return &stoppedError{msg: "resolve stopped: " + ctx.Err().Error(),
+						detail: "References bound so far are kept; graphlume resolve finishes the rest."}
+				}
+				return err
+			}
 			if bar != nil {
 				bar.Finish("Bound references across codebase files")
 			}
-			endBind()
-			if err != nil {
-				return err
-			}
+			stopLink := busy(cmd.OutOrStdout(), g, "Linking database queries and configuration keys")
 			rs, err := reg.ResolutionStats(ctx, run.ID)
 			if err != nil {
+				stopLink()
 				return err
 			}
 			external, err := reg.ExternalReferences(ctx, run.ID)
 			if err != nil {
+				stopLink()
 				return err
 			}
 
@@ -184,9 +196,11 @@ servers that evaluate project build files).`,
 			// the part nobody remembered to run.
 			access, err := reg.BindTableAccesses(ctx, run.ID)
 			if err != nil {
+				stopLink()
 				return err
 			}
 			cfgUse, err := reg.BindConfigUsages(ctx, run.ID)
+			stopLink()
 			if err != nil {
 				return err
 			}
@@ -200,7 +214,9 @@ servers that evaluate project build files).`,
 			// indistinguishable from "no SCIP index was present".
 			scipOut := scipAutoOutcome{}
 			if !noSCIP {
+				stopSCIP := busy(cmd.OutOrStdout(), g, "Checking for a SCIP index to import")
 				scipOut = autoImportSCIP(ctx, g, reg, run.ID, cfg.RepoRoot)
+				stopSCIP()
 			}
 
 			// The compiler pass for Go, built in: the standard library's own
@@ -218,6 +234,8 @@ servers that evaluate project build files).`,
 			background := false
 			if mode != config.AccuracyFast {
 				if withLSP {
+					stopLSP := busy(cmd.OutOrStdout(), g, "Querying language servers")
+					defer stopLSP()
 					lspOut = lsp.RunLSPBridge(ctx, reg, run.ID, lsp.BridgeOptions{
 						Root:           cfg.RepoRoot,
 						Logger:         g.Log(),
@@ -232,6 +250,12 @@ servers that evaluate project build files).`,
 				goOut = pipeline.CheckGoTypes(ctx, reg, run.ID, pipeline.GoTypesOptions{Root: cfg.RepoRoot})
 				endGo()
 				stopGo()
+				if ctx.Err() != nil {
+					// Stopped mid-check: its figures describe a pass that
+					// did not finish, so they are not reported as one.
+					return &stoppedError{msg: "resolve stopped: " + ctx.Err().Error(),
+						detail: "References bound so far are kept; graphlume resolve finishes the rest."}
+				}
 				if !g.Quiet && !g.JSON && goOut.Ran {
 					ui.Success("go/types: %d package(s) checked (%d exact edges confirmed/added)", goOut.Check.Packages, goOut.Import.Edges.Upgraded+goOut.Import.Edges.Inserted)
 				}
@@ -276,6 +300,12 @@ servers that evaluate project build files).`,
 					traced.close()
 					if progress != nil {
 						progress.stop()
+					}
+					if err := ctx.Err(); err != nil {
+						// Ctrl-C: the stopped runs are not failures, and
+						// counting what is left would only fail next.
+						return &stoppedError{msg: "resolve stopped: " + err.Error(),
+							detail: "References bound so far are kept; graphlume resolve finishes the rest."}
 					}
 				}
 			}

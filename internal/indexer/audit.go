@@ -1,6 +1,7 @@
 package indexer
 
 import (
+	"context"
 	"log/slog"
 	"strings"
 	"sync"
@@ -109,6 +110,13 @@ func (l LogAudit) Record(r AuditRecord) {
 		attrs = append(attrs, "timed_out", true)
 	}
 	if r.Err != "" {
+		// A run stopped because the user pressed Ctrl-C (or the caller gave
+		// up) did not fail: one warning per stopped indexer buried the
+		// command's own "stopped" line.
+		if strings.Contains(r.Err, context.Canceled.Error()) {
+			l.Logger.Debug("indexer subprocess stopped", append(attrs, "error", r.Err)...)
+			return
+		}
 		l.Logger.Warn("indexer subprocess failed", append(attrs, "error", r.Err)...)
 		return
 	}

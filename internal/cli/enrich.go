@@ -233,17 +233,33 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 		}
 		rec.update(func(s *enrich.State) { s.BaseRun = run.ID; s.Phase = enrich.PhaseRunning })
 		traced := newTraceSteps()
+		// A person running `graphlume enrich` at a terminal sees the runs
+		// as resolve shows them; the detached enricher only writes state.
+		var progress *compilerProgress
+		if !opts.Detached && !g.Quiet && !g.JSON && colorSupported(out) {
+			progress = newCompilerProgress(NewUI(out))
+		}
 		outcome := pipeline.RunCompilerIndexers(ctx, reg, run.ID, pipeline.CompilerIndexOptions{
 			Root: cfg.RepoRoot, Config: cfg, Logger: g.Log(), AllowRepoBuild: opts.AllowBuild || cfg.RepoBuildAllowed("java"),
 			Timeout: opts.Timeout,
-			OnStepStart: func(step indexer.Step, _, _ int) {
+			OnStepStart: func(step indexer.Step, _, total int) {
 				traced.started(step)
+				if progress != nil {
+					progress.started(step, total)
+				}
 				rec.step(step.Project.Dir, string(step.Indexer), func(st *enrich.Step) {
 					st.Status, st.Started, st.Finished, st.Code, st.Detail = "running", enrich.Now().Unix(), 0, "", ""
 				})
 			},
-			OnStepDone: func(step indexer.Step, _, _ int, _ time.Duration, cached bool, err error) {
+			OnStepDone: func(step indexer.Step, _, total int, d time.Duration, cached bool, err error) {
 				traced.finished(step)
+				switch {
+				case progress == nil:
+				case cached:
+					progress.reused(step)
+				default:
+					progress.finished(step, total, d, err)
+				}
 				rec.step(step.Project.Dir, string(step.Indexer), func(st *enrich.Step) {
 					st.Finished = enrich.Now().Unix()
 					switch {
@@ -271,8 +287,16 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 				}
 				return cur.ID, unlock, nil
 			},
+			OnPhase: func(what string) {
+				if progress != nil {
+					progress.phaseStarted(what)
+				}
+			},
 		})
 		traced.close()
+		if progress != nil {
+			progress.stop()
+		}
 		for _, cs := range outcome.Steps {
 			if cs.Ran || cs.Reused {
 				rec.step(cs.Dir, cs.Indexer, func(st *enrich.Step) {
@@ -288,6 +312,7 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 						st.Status = "skipped"
 					}
 					st.Code, st.Detail = code, cs.Skipped
+					st.Diagnostic = cs.Diagnostic
 				})
 			}
 		}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
@@ -50,7 +51,9 @@ This is pure inspection: it changes nothing and installs nothing.`,
 			ctx := cmd.Context()
 			cfg := g.Config()
 
+			stopPlan := busy(cmd.OutOrStdout(), g, "Looking for languages and their compiler indexers")
 			plan, err := indexer.NewPlan(ctx, cfg.RepoRoot, cfg)
+			stopPlan()
 			if err != nil {
 				return fmt.Errorf("plan indexers: %w", err)
 			}
@@ -79,7 +82,8 @@ This is pure inspection: it changes nothing and installs nothing.`,
 			}
 
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "LANGUAGE\tINDEXER\tSTATUS\tPATH")
+			color := colorSupported(out)
+			fmt.Fprintf(w, "LANGUAGE\tINDEXER\t%s\tPATH\n", statusCell(color, "STATUS"))
 			// Reasons are collected and printed under the table rather than in
 			// it: they are sentences, and a sentence in a tabwriter column
 			// destroys the alignment of every other row.
@@ -150,7 +154,7 @@ This is pure inspection: it changes nothing and installs nothing.`,
 						status = "skipped (accuracy fast)"
 					}
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.Project.Language, name, status, s.Project.Dir)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.Project.Language, name, statusCell(color, status), s.Project.Dir)
 			}
 			// Languages with source files and no project: listed, with the
 			// file count, rather than left out. Twelve Python scripts with no
@@ -161,7 +165,7 @@ This is pure inspection: it changes nothing and installs nothing.`,
 				if l.Language == indexer.LangCPP {
 					status = fmt.Sprintf("blocked: %d %s, no compile_commands.json", l.Files, plural(l.Files, "file", "files"))
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", l.Language, pin.Indexer, status, l.Dir)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", l.Language, pin.Indexer, statusCell(color, status), l.Dir)
 				if l.Language != indexer.LangCPP {
 					blocked = append(blocked, string(pin.Indexer)+": "+l.Why)
 				}
@@ -394,7 +398,7 @@ them again. It installs nothing.`,
 				if g.JSON {
 					return emitJSON(cmd.OutOrStdout(), map[string]any{"forgotten": n, "config": path})
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Forgot %d declined setup %s in %s; graphlume init --index asks about them again.\n",
+				fmt.Fprintf(cmd.OutOrStdout(), donePrefix(cmd.OutOrStdout())+"Forgot %d declined setup %s in %s; graphlume init --index asks about them again.\n",
 					n, plural(n, "answer", "answers"), path)
 				return nil
 			}
@@ -429,6 +433,21 @@ them again. It installs nothing.`,
 					return err
 				}
 				opts.OutputDir = dir
+			}
+			// Installing builds or downloads each indexer, then every one
+			// runs over its project: minutes either way, so a terminal sees
+			// what is under way and for how long.
+			if !g.Quiet && !g.JSON {
+				ui := NewUI(cmd.OutOrStdout())
+				progress := newCompilerProgress(ui)
+				defer progress.stop()
+				opts.OnInstall = func(step indexer.Step) func() {
+					return whileRunning(ui, "Installing "+step.Pin.Ref())
+				}
+				opts.OnStepStart = func(step indexer.Step, _, total int) { progress.started(step, total) }
+				opts.OnStepDone = func(step indexer.Step, _, total int, d time.Duration, err error) {
+					progress.finished(step, total, d, err)
+				}
 			}
 			results, err := indexer.Execute(ctx, plan, opts)
 			if err != nil {
@@ -471,4 +490,24 @@ them again. It installs nothing.`,
 	cmd.Flags().StringVar(&outDir, "out-dir", "",
 		"write .scip files here (created if absent, must be empty) instead of a temporary directory")
 	return cmd
+}
+
+// statusCell colours an indexer status at a terminal: ready or built in
+// green, blocked red, anything that still needs something yellow. Every
+// cell, the heading's too, gets codes of the same length, so the tabwriter,
+// which counts them as text, still lines the columns up.
+func statusCell(color bool, status string) string {
+	if !color {
+		return status
+	}
+	code := "\033[33m" // yellow
+	switch {
+	case status == "STATUS":
+		code = "\033[39m" // default colour, same length
+	case strings.HasPrefix(status, "ready") && !strings.Contains(status, "degraded"), status == "built in":
+		code = "\033[32m"
+	case strings.HasPrefix(status, "blocked"):
+		code = "\033[31m"
+	}
+	return code + status + ansiReset
 }

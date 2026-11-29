@@ -77,7 +77,7 @@ an index built at another commit; --allow-dirty overrides both and records
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), rep)
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(),
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), donePrefix(cmd.OutOrStdout())+
 				"Packed the index at %s into %s (%d files, %d symbols, %d edges, schema v%d)\nSHA-256: %s (also in %s)\n",
 				shortSHA(rep.Commit), rep.Path, rep.Files, rep.Symbols, rep.Edges, rep.SchemaVersion,
 				rep.SHA256, filepath.Base(rep.Path)+dx.ChecksumSuffix)
@@ -121,6 +121,8 @@ func packSnapshot(cmd *cobra.Command, g *Global, out string, allowDirty bool) (*
 	if err != nil {
 		return nil, err
 	}
+	stopPack := busy(cmd.OutOrStdout(), g, "Packing the index into a snapshot")
+	defer stopPack()
 	m, err := exportIndexArtifact(ctx, g, stage, allowDirty)
 	unlock()
 	if err != nil {
@@ -255,6 +257,9 @@ func pullSnapshot(cmd *cobra.Command, g *Global, from, sha string, force bool) (
 	// The checksum is verified on a private copy and the copy is what is
 	// unpacked, so the file cannot change between the check and the use.
 	archive := filepath.Join(stage, "snapshot.tar.gz")
+	steps := newBusySteps(cmd.OutOrStdout(), g)
+	defer steps.stop()
+	steps.step("Copying and checking the snapshot's SHA-256")
 	if err := copyCapped(from, archive, maxArtifactDBBytes+maxArtifactManifestBytes+(1<<20)); err != nil {
 		return nil, err
 	}
@@ -262,6 +267,7 @@ func pullSnapshot(cmd *cobra.Command, g *Global, from, sha string, force bool) (
 		return nil, fmt.Errorf("refusing the snapshot: %w", err)
 	}
 	extractDir := filepath.Join(stage, "x")
+	steps.step("Unpacking and verifying the index")
 	if err := os.Mkdir(extractDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -296,9 +302,11 @@ func pullSnapshot(cmd *cobra.Command, g *Global, from, sha string, force bool) (
 	if replaced && !force {
 		return nil, fmt.Errorf("an index appeared at %s while the snapshot was checked; pass --force to replace it", dbPath)
 	}
+	steps.step("Installing the index")
 	if err := installIndex(ctx, candidate, dbPath); err != nil {
 		return nil, err
 	}
+	steps.stop()
 	return &snapshotPullReport{
 		From: from, IndexPath: dbPath, Commit: m.Commit, Head: headRevision(ctx, g.Config().RepoRoot),
 		SchemaVersion: m.SchemaVersion, Files: counts.Files, Symbols: counts.Symbols, Edges: counts.Edges,

@@ -140,7 +140,10 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 	// from a stale index would leave those edits invisible until the affected
 	// file happened to be touched again.
 	lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
-	if stats, err := lockedRefresh(ctx, lockPath, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime()); err != nil {
+	stopCatchUp := busy(out, g, "Catching up on changes made while not watching")
+	stats, err := lockedRefresh(ctx, lockPath, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime())
+	stopCatchUp()
+	if err != nil {
 		if ctx.Err() != nil {
 			if !g.JSON {
 				_, _ = fmt.Fprintln(out, "\nStopped before watching began.")

@@ -79,10 +79,10 @@ Includes an ASCII directory tree, token counts, and automated secret redaction.
 				if err != nil {
 					return fmt.Errorf("pack: stream to %s: %w", outPath, err)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Packed %d files (~%d tokens) to %s\n",
+				fmt.Fprintf(cmd.OutOrStdout(), donePrefix(cmd.OutOrStdout())+"Packed %d files (~%d tokens) to %s\n",
 					res.FileCount, res.EstimatedTokens, outPath)
 				if res.RedactedCount > 0 {
-					fmt.Fprintf(cmd.OutOrStdout(), "Note: redacted %d credential(s) from pack\n", res.RedactedCount)
+					noteLine(cmd.OutOrStdout(), "Note: ", fmt.Sprintf("redacted %d credential(s) from pack", res.RedactedCount))
 				}
 				return nil
 			}

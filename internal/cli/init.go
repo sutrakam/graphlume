@@ -114,7 +114,10 @@ func newInitCmd(g *Global) *cobra.Command {
 				// Running init again is how people check their setup, so it
 				// reuses the index rather than failing. A damaged index is
 				// moved aside and rebuilt; nothing is deleted.
-				if moved, err := setAsideIfCorrupt(ctx, primary); err != nil {
+				stopCheck := busy(cmd.OutOrStdout(), g, "Checking the existing index")
+				moved, err := setAsideIfCorrupt(ctx, primary)
+				stopCheck()
+				if err != nil {
 					return err
 				} else if moved != "" {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The index at %s was damaged. It was moved to %s, and a new one is built now.\n", primary, moved)
@@ -339,12 +342,14 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 
 			if !insideGitRepository(cfg.RepoRoot) {
-				_, _ = fmt.Fprintf(out, "\nNote: %s is not a git repository, so answers that read history (owners, hotspots, bus-factor, impact over commits) are unavailable.\n", cfg.RepoRoot)
+				_, _ = fmt.Fprintln(out)
+				noteLine(out, "Note: ", cfg.RepoRoot+" is not a git repository, so answers that read history (owners, hotspots, bus-factor, impact over commits) are unavailable.")
 			}
 			if !withIndex {
 				ui.NextSteps(cfg.ProjectName)
 			} else {
 				printInitQualitySummary(ctx, g, out)
+				_, _ = fmt.Fprintln(out)
 				ui.Header("GraphLume is ready!")
 				ui.NextSteps(cfg.ProjectName)
 			}
@@ -434,7 +439,12 @@ func runInitSemantic(ctx context.Context, g *Global, in *bufio.Reader, out io.Wr
 				ui.Warn("Could not remember that you declined semantic search (%v); the next init asks again.", err)
 			}
 		}
-		_, _ = fmt.Fprintf(out, "%s\n", res.Outcome.Skipped)
+		if ui.color && res.Outcome.Skipped != "" {
+			msg := res.Outcome.Skipped
+			ui.Info("%s", strings.ToUpper(msg[:1])+msg[1:])
+		} else {
+			_, _ = fmt.Fprintf(out, "%s\n", res.Outcome.Skipped)
+		}
 		return nil
 	}
 	res.print(ui)
@@ -469,7 +479,7 @@ func printInitQualitySummary(ctx context.Context, g *Global, out io.Writer) {
 		}
 	}
 	if v := qualityVerdict(st); v != "" {
-		_, _ = fmt.Fprintf(out, "\n%s\n", v)
+		writeQualityVerdict(out, v)
 	}
 }
 

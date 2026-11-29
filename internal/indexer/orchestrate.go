@@ -63,6 +63,11 @@ type Options struct {
 
 	// OnStepDone is called when an individual indexer finishes running.
 	OnStepDone func(step Step, current, total int, d time.Duration, err error)
+
+	// OnInstall is called before a step's indexer is downloaded or built,
+	// which can take minutes (go install, npm install); the function it
+	// returns is called when the install has ended, either way.
+	OnInstall func(step Step) (done func())
 }
 
 func (o Options) withDefaults() Options {
@@ -753,7 +758,12 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 		inst := s.Installed
 		if inst.Path == "" && inst.Image == "" {
 			var err error
+			endInstall := func() {}
+			if opts.OnInstall != nil {
+				endInstall = opts.OnInstall(s)
+			}
 			inst, err = prov.Ensure(ctx, s.Pin)
+			endInstall()
 			if err != nil {
 				// In exact mode a failed install is fatal; the plan said this
 				// step was required and it did not happen.

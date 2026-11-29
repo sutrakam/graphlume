@@ -148,15 +148,15 @@ func renderCompilerIndexers(out io.Writer, mode config.AccuracyMode, o pipeline.
 					s.Import.Promote.Ambiguous, s.Import.Promote.NameMismatch, s.Import.Promote.Receivers)
 			}
 			if s.Import.SymbolsMatched == 0 && s.Import.SymbolsUnmatched > 0 {
-				fmt.Fprintf(out, "               warning: 0 of %d compiler definition(s) matched the index (check commit or path prefix)\n",
-					s.Import.SymbolsUnmatched)
+				fmt.Fprintf(out, "               %s0 of %d compiler definition(s) matched the index (check commit or path prefix)\n",
+					warnPrefix(out, "warning: "), s.Import.SymbolsUnmatched)
 			}
 			if s.Import.Reattributed > 0 || s.Import.Resolutions.Corrected > 0 {
 				fmt.Fprintf(out, "               %d relations outside any indexed definition attached to a top level or an enclosing definition, %d references moved to the definition the compiler named\n",
 					s.Import.Reattributed, s.Import.Resolutions.Corrected)
 			}
 			for _, n := range s.Notes {
-				fmt.Fprintf(out, "               note: %s\n", n)
+				fmt.Fprintf(out, "               %s%s\n", notePrefix(out, "note: "), n)
 			}
 		}
 	}

@@ -105,13 +105,16 @@ func parseSummaryLines(s registry.ParseSummary) []summaryLine {
 // names indented beneath the row they belong to.
 func writeParseSummary(w io.Writer, s registry.ParseSummary, indent string, width int) {
 	for _, l := range parseSummaryLines(s) {
+		// The label column is width wide, value included in none of it, so
+		// these rows line up with the summary rows around them.
 		label := l.Label + ":"
-		if pad := width - len(label); pad > 0 {
-			label += strings.Repeat(" ", pad)
+		pad := width - len(label)
+		if pad < 1 {
+			pad = 1
 		}
-		_, _ = fmt.Fprintf(w, "%s%s %s\n", indent, label, l.Value)
+		_, _ = fmt.Fprintf(w, "%s%s%s%s\n", indent, label, strings.Repeat(" ", pad), l.Value)
 		for _, d := range l.Detail {
-			_, _ = fmt.Fprintf(w, "%s%s   %s\n", indent, strings.Repeat(" ", width), d)
+			_, _ = fmt.Fprintf(w, "%s%s  %s\n", indent, strings.Repeat(" ", width), d)
 		}
 	}
 }

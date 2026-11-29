@@ -134,8 +134,14 @@ func runGuidedSetup(ctx context.Context, g *Global, in io.Reader, out io.Writer,
 	cfg := g.Config()
 	// The scan reads the whole tree and says nothing until it is done, which
 	// on a large repository is long enough to look like a hang.
-	_, _ = fmt.Fprintf(out, "\nLooking for the languages in %s and the compiler indexers they can use...\n", cfg.RepoRoot)
+	stopScan := func() {}
+	if colorSupported(out) {
+		stopScan = busyOn(out, "Looking for the languages and the compiler indexers they can use")
+	} else {
+		_, _ = fmt.Fprintf(out, "\nLooking for the languages in %s and the compiler indexers they can use...\n", cfg.RepoRoot)
+	}
 	plan, err := indexer.NewPlanWith(ctx, cfg.RepoRoot, cfg, indexer.Options{AllowRepoBuild: allowBuild})
+	stopScan()
 	if err != nil {
 		_, _ = fmt.Fprintf(out, "Could not plan compiler indexers (%v); indexing without them.\n", err)
 		return false
@@ -762,14 +768,27 @@ func (s *guidedSetup) provision(it indexer.SetupItem) error {
 	if plan.Runner == "" {
 		plan.Runner = indexer.RunnerNative
 	}
-	s.printf("    Installing %s (%s)...\n", it.Install.Ref, it.Size)
-	what := "still installing " + string(it.Install.Indexer)
-	if it.Install.Pin.Channel == indexer.ChannelDocker {
-		// docker pull is run quietly and says nothing for minutes; the size
-		// is what tells a person how long to expect.
-		what = "still downloading the " + string(it.Install.Indexer) + " image (" + it.Size + ")"
+	// At a terminal: one live line, spinner and elapsed time, replaced by
+	// the result. Elsewhere: the start, a line every heartbeatEvery, the end.
+	ui := NewUI(s.out)
+	var stop func()
+	began := time.Now()
+	if ui.color {
+		live := "Installing " + it.Install.Ref + " (" + it.Size + ")"
+		if it.Install.Pin.Channel == indexer.ChannelDocker {
+			live = "Downloading the " + string(it.Install.Indexer) + " image (" + it.Size + ")"
+		}
+		stop = whileRunning(ui, "  "+live)
+	} else {
+		s.printf("    Installing %s (%s)...\n", it.Install.Ref, it.Size)
+		what := "still installing " + string(it.Install.Indexer)
+		if it.Install.Pin.Channel == indexer.ChannelDocker {
+			// docker pull is run quietly and says nothing for minutes; the size
+			// is what tells a person how long to expect.
+			what = "still downloading the " + string(it.Install.Indexer) + " image (" + it.Size + ")"
+		}
+		stop = s.heartbeat(what)
 	}
-	stop := s.heartbeat(what)
 	done, failed := setupProvision(s.ctx, plan, []indexer.Install{*it.Install}, indexer.Options{
 		AssumeYes: true, Logger: s.g.Log(), Audit: indexer.LogAudit{Logger: s.g.Log()},
 	})
@@ -778,6 +797,11 @@ func (s *guidedSetup) provision(it indexer.SetupItem) error {
 		return fmt.Errorf("could not install %s: %w", failed[0].Install.Indexer, failed[0].Err)
 	}
 	for _, d := range done {
+		if ui.color {
+			s.printf("    %s Installed %s %s %s\n", successMark(s.out), d.Indexer, d.Version,
+				dimText("("+roundForPeople(time.Since(began)).Round(time.Second).String()+")"))
+			continue
+		}
 		s.printf("    Installed %s %s.\n", d.Indexer, d.Version)
 	}
 	return nil

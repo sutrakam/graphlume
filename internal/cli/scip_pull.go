@@ -90,6 +90,9 @@ unpacked, with no network at all.
 				if lookback < 0 {
 					return fmt.Errorf("%w: --lookback must not be negative", errInvalidArgument)
 				}
+				steps := newBusySteps(cmd.OutOrStdout(), g)
+				defer steps.stop()
+				steps.step("Checking the GitHub CLI sign-in")
 				gh, err := newGHClient(ctx)
 				if err != nil {
 					return err
@@ -106,6 +109,7 @@ unpacked, with no network at all.
 				if err != nil {
 					return err
 				}
+				steps.step("Finding CI's compiler indexes for " + shortSHA(want) + " in " + r)
 				art, behind, found, sawExpired, err := findArtifact(ctx, gh, r, scipArtifactPrefix, want, history)
 				if err != nil {
 					return err
@@ -123,12 +127,14 @@ unpacked, with no network at all.
 					rep.Commit = history[behind-1]
 				}
 				zipPath := filepath.Join(stage, "artifact.zip")
+				steps.step("Downloading the compiler indexes")
 				if err := gh.download(ctx, r, art.ID, zipPath); err != nil {
 					return err
 				}
 				if err := extractSCIPArtifact(zipPath, files); err != nil {
 					return err
 				}
+				steps.stop()
 			}
 
 			unlock, err := lockIndex(ctx, dbPath)
@@ -160,14 +166,16 @@ unpacked, with no network at all.
 			if err := reg.MarkFileRollupStale(ctx, run.ID); err != nil {
 				return err
 			}
+			stopImport := busy(cmd.OutOrStdout(), g, "Importing the compiler indexes")
 			rep.Indexes, err = pipeline.ImportPulled(ctx, reg, run.ID, root)
+			if err == nil {
+				err = reg.RefreshRunStats(ctx, run.ID)
+			}
+			if err == nil {
+				err = reg.RefreshFileRollup(ctx, run.ID)
+			}
+			stopImport()
 			if err != nil {
-				return err
-			}
-			if err := reg.RefreshRunStats(ctx, run.ID); err != nil {
-				return err
-			}
-			if err := reg.RefreshFileRollup(ctx, run.ID); err != nil {
 				return err
 			}
 			if rep.Indexes == nil {
@@ -178,7 +186,7 @@ unpacked, with no network at all.
 			}
 			w := cmd.OutOrStdout()
 			if rep.Commit != "" {
-				_, _ = fmt.Fprintf(w, "Pulled CI's compiler indexes for %s", shortSHA(rep.Commit))
+				_, _ = fmt.Fprintf(w, "%sPulled CI's compiler indexes for %s", donePrefix(w), shortSHA(rep.Commit))
 				if rep.CommitsBehind > 0 {
 					_, _ = fmt.Fprintf(w, " (%d %s behind HEAD)", rep.CommitsBehind, plural(rep.CommitsBehind, "commit", "commits"))
 				}

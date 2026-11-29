@@ -179,6 +179,11 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 	if opts.Logger != nil {
 		iopts.Audit = indexer.LogAudit{Logger: opts.Logger}
 	}
+	if opts.OnPhase != nil {
+		// Planning walks the tree and asks each tool its version: seconds
+		// on a large repository, before any indexer starts.
+		opts.OnPhase("Planning compiler indexers")
+	}
 	plan, err := indexer.NewPlanWith(ctx, opts.Root, cfg, iopts)
 	if err != nil {
 		out.Err = fmt.Errorf("plan indexers: %w", err)

@@ -218,7 +218,7 @@ stay on this machine, and are plain lines you can edit.
 			if err := appendLesson(path, l); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Recorded in %s.\n", path)
+			fmt.Fprintf(cmd.OutOrStdout(), "%sRecorded in %s.\n", donePrefix(cmd.OutOrStdout()), path)
 			return nil
 		},
 	}

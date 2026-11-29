@@ -36,7 +36,12 @@ func executeParallel(ctx context.Context, plan Plan, runnable []Step, prov *Prov
 		inst := s.Installed
 		if inst.Path == "" && inst.Image == "" {
 			var err error
+			endInstall := func() {}
+			if opts.OnInstall != nil {
+				endInstall = opts.OnInstall(s)
+			}
 			inst, err = prov.Ensure(ctx, s.Pin)
+			endInstall()
 			if err != nil {
 				if plan.Accuracy == config.AccuracyExact {
 					return res, errs.Wrap(errs.KindOf(err), "indexer.Execute",

@@ -40,6 +40,9 @@ func enrichSummary(s enrich.State, ok bool) string {
 		return "failed: " + s.Error
 	case s.Phase == enrich.PhaseDone:
 		ago := time.Duration(enrich.Now().Unix()-s.Finished) * time.Second
+		if total == 0 {
+			return fmt.Sprintf("finished %s ago; no compiler indexer had anything to run", roundForPeople(ago).Round(time.Second))
+		}
 		line := fmt.Sprintf("finished %s ago, %d of %d indexers", roundForPeople(ago).Round(time.Second), total-len(s.Failed()), total)
 		if f := s.Failed(); len(f) > 0 {
 			line += fmt.Sprintf(", %d failed (%s)", len(f), failedList(f))
@@ -87,8 +90,13 @@ func writeEnrichStatus(w io.Writer, s enrich.State, ok bool) {
 		return
 	}
 	_, _ = fmt.Fprintf(w, "Compiler enrichment: %s\n", enrichSummary(s, ok))
+	color := colorSupported(w)
 	for _, st := range s.Steps {
-		line := fmt.Sprintf("  %-9s %s on %s", st.Status, st.Indexer, st.Project)
+		status := fmt.Sprintf("%-9s", st.Status)
+		if color {
+			status = enrichStatusMark(st.Status) + " " + status
+		}
+		line := fmt.Sprintf("  %s %s on %s", status, st.Indexer, st.Project)
 		if st.Started > 0 && st.Finished == 0 {
 			line += fmt.Sprintf(" (%s)", roundForPeople(time.Duration(enrich.Now().Unix()-st.Started)*time.Second))
 		} else if st.Started > 0 && st.Finished >= st.Started {
@@ -114,6 +122,14 @@ func writeEnrichStatus(w io.Writer, s enrich.State, ok bool) {
 			line += ": " + st.Detail
 		}
 		_, _ = fmt.Fprintln(w, line)
+		// What the indexer itself said, under the line that says it failed.
+		for i, d := range st.Diagnostic {
+			if i == 8 {
+				_, _ = fmt.Fprintf(w, "      %s\n", dimIf(color, fmt.Sprintf("… %d more line(s) in graphlume enrich status --json", len(st.Diagnostic)-8)))
+				break
+			}
+			_, _ = fmt.Fprintf(w, "      %s\n", dimIf(color, "│ "+d))
+		}
 	}
 	if s.Changed > 0 {
 		_, _ = fmt.Fprintf(w, "  %d file(s) changed while the indexers ran; their projects ran again.\n", s.Changed)
@@ -210,9 +226,40 @@ func announceEnrichment(g *Global, w io.Writer) {
 	if !bad {
 		return
 	}
-	_, _ = fmt.Fprintf(w, "Compiler enrichment %s. graphlume enrich status has the details.\n\n", enrichSummary(s, ok))
+	// A failure is a warning, worded and marked as every command words one.
+	if colorSupported(w) {
+		warnLine(w, "", fmt.Sprintf("Compiler enrichment %s.", enrichSummary(s, ok)))
+		nextStepLine(w, "Details:", "graphlume enrich status")
+		_, _ = fmt.Fprintln(w)
+	} else {
+		_, _ = fmt.Fprintf(w, "Compiler enrichment %s. graphlume enrich status has the details.\n\n", enrichSummary(s, ok))
+	}
 	if !s.Interrupted() {
 		s.Announced = true
 		_ = enrich.Save(dir, s)
 	}
+}
+
+// enrichStatusMark is the coloured mark a step's status carries at a
+// terminal: the same marks every other command uses for the same outcomes.
+func enrichStatusMark(status string) string {
+	switch status {
+	case "done", "reused":
+		return ansiGreen + "✔" + ansiReset
+	case "failed":
+		return ansiRed + "✘" + ansiReset
+	case "skipped":
+		return ansiYellow + "⚠" + ansiReset
+	case "running":
+		return ansiCyan + "●" + ansiReset
+	default:
+		return ansiDim + "○" + ansiReset
+	}
+}
+
+func dimIf(color bool, s string) string {
+	if color {
+		return dimText(s)
+	}
+	return s
 }

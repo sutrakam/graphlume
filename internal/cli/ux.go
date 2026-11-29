@@ -36,7 +36,7 @@ func colorSupported(w io.Writer) bool {
 	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
 		return false
 	}
-	if f, ok := w.(*os.File); ok {
+	if f, ok := w.(interface{ Fd() uintptr }); ok {
 		return term.IsTerminal(int(f.Fd()))
 	}
 	return false
@@ -69,7 +69,7 @@ func (u *UI) Header(title string) {
 func (u *UI) Success(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	if u.color {
-		_, _ = fmt.Fprintf(u.w, "%s✔%s %s\n", ansiGreen, ansiReset, msg)
+		_, _ = fmt.Fprintf(u.w, "%s✔%s %s\n", ansiGreen, ansiReset, highlightCommands(msg, ""))
 	} else {
 		_, _ = fmt.Fprintf(u.w, "✔ %s\n", msg)
 	}
@@ -94,7 +94,7 @@ func (u *UI) warnTo(w io.Writer, format string, args ...any) {
 func (u *UI) Info(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	if u.color {
-		_, _ = fmt.Fprintf(u.w, "%sℹ%s %s\n", ansiCyan, ansiReset, msg)
+		_, _ = fmt.Fprintf(u.w, "%sℹ%s %s\n", ansiCyan, ansiReset, highlightCommands(msg, ""))
 	} else {
 		_, _ = fmt.Fprintf(u.w, "ℹ %s\n", msg)
 	}
@@ -104,7 +104,7 @@ func (u *UI) Info(format string, args ...any) {
 func (u *UI) Warn(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	if u.color {
-		_, _ = fmt.Fprintf(u.w, "%s⚠%s %s\n", ansiYellow, ansiReset, msg)
+		_, _ = fmt.Fprintf(u.w, "%s⚠%s %s\n", ansiYellow, ansiReset, highlightCommands(msg, ""))
 	} else {
 		_, _ = fmt.Fprintf(u.w, "▲ %s\n", msg)
 	}
@@ -114,7 +114,7 @@ func (u *UI) Warn(format string, args ...any) {
 func (u *UI) Error(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	if u.color {
-		_, _ = fmt.Fprintf(u.w, "%s✘%s %s\n", ansiRed, ansiReset, msg)
+		_, _ = fmt.Fprintf(u.w, "%s✘%s %s\n", ansiRed, ansiReset, highlightCommands(msg, ""))
 	} else {
 		_, _ = fmt.Fprintf(u.w, "✘ %s\n", msg)
 	}
@@ -150,22 +150,22 @@ func (u *UI) BrandHeader(title, subtitle string) {
 	}
 }
 
-// StepHeader prints a numbered stage header with a semantic-colored progress loader.
+// StepHeader prints a numbered stage header. It carries no bar: printed when
+// the stage starts, a bar of stages done would read as that stage's own
+// progress (half full while indexing, already full before resolve began).
+// The live bar under the header is the progress.
 func (u *UI) StepHeader(step, total int, title string) {
 	if total <= 0 {
 		u.Header(title)
 		return
 	}
-	pct := int64(step * 100 / total)
-	loader := renderFractionalBar(pct, int64(step), int64(total), 10)
 	if u.color {
-		_, _ = fmt.Fprintf(u.w, "%s%s▸ [%d/%d]%s %s%s%s  %s[%s]%s\n",
+		_, _ = fmt.Fprintf(u.w, "%s%s▸ [%d/%d]%s %s%s%s\n",
 			ansiBold, ansiCyan, step, total, ansiReset,
-			ansiBold, title, ansiReset,
-			progressColor(pct), loader, ansiReset)
+			ansiBold, title, ansiReset)
 		return
 	}
-	_, _ = fmt.Fprintf(u.w, "==> [%d/%d] %s [%s]\n", step, total, title, loader)
+	_, _ = fmt.Fprintf(u.w, "==> [%d/%d] %s\n", step, total, title)
 }
 
 // TreeItem prints an indented tree branch line (├── or └──).
@@ -176,7 +176,7 @@ func (u *UI) TreeItem(last bool, format string, args ...any) {
 	}
 	msg := fmt.Sprintf(format, args...)
 	if u.color {
-		_, _ = fmt.Fprintf(u.w, "  %s%s%s %s\n", ansiGray, branch, ansiReset, msg)
+		_, _ = fmt.Fprintf(u.w, "  %s%s%s %s\n", ansiGray, branch, ansiReset, highlightCommands(msg, ""))
 	} else {
 		_, _ = fmt.Fprintf(u.w, "  %s %s\n", branch, msg)
 	}
@@ -186,7 +186,7 @@ func (u *UI) TreeItem(last bool, format string, args ...any) {
 func (u *UI) Hint(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	if u.color {
-		_, _ = fmt.Fprintf(u.w, "    %s↳%s %s%s%s\n", ansiCyan, ansiReset, ansiDim, msg, ansiReset)
+		_, _ = fmt.Fprintf(u.w, "    %s↳%s %s%s%s\n", ansiCyan, ansiReset, ansiDim, highlightCommands(msg, ansiDim), ansiReset)
 	} else {
 		_, _ = fmt.Fprintf(u.w, "    ↳ %s\n", msg)
 	}
@@ -590,8 +590,9 @@ func (p *progressBar) StartSpinCycle(msgs []string) {
 		i := 0
 		ticks := 0
 		msgIdx := 0
+		began := time.Now()
 		p.mu.Lock()
-		_, _ = fmt.Fprintf(p.w, "%s  %s %s", ansiClear, frames[0], msgs[0])
+		_, _ = fmt.Fprintf(p.w, "%s  %s%s%s %s", ansiClear, ansiCyan, frames[0], ansiReset, msgs[0])
 		p.mu.Unlock()
 		for {
 			select {
@@ -604,11 +605,21 @@ func (p *progressBar) StartSpinCycle(msgs []string) {
 					msgIdx = (msgIdx + 1) % len(msgs)
 				}
 				p.mu.Lock()
-				_, _ = fmt.Fprintf(p.w, "%s  %s %s", ansiClear, frames[i], msgs[msgIdx])
+				_, _ = fmt.Fprintf(p.w, "%s  %s%s%s %s%s", ansiClear, ansiCyan, frames[i], ansiReset, msgs[msgIdx], spinElapsed(time.Since(began)))
 				p.mu.Unlock()
 			}
 		}
 	}()
+}
+
+// spinElapsed is the dim running time a spinner shows once a step has taken
+// a few seconds: a frame that keeps turning with no clock looks the same at
+// ten seconds as at ten minutes.
+func spinElapsed(d time.Duration) string {
+	if d < 3*time.Second {
+		return ""
+	}
+	return " " + dimText("("+d.Round(time.Second).String()+")")
 }
 
 func (p *progressBar) stopSpinLocked() {
@@ -632,7 +643,9 @@ func (p *progressBar) Stop() {
 	p.mu.Lock()
 	wasSpinning := p.spinStop != nil
 	p.stopSpinLocked()
-	if wasSpinning && p.isTerminal {
+	// A bar drawn by Update is cleared too: left behind, "4% (90/2196
+	// files)" would sit above the line that says the pass was stopped.
+	if (wasSpinning || !p.lastUpdate.IsZero()) && p.isTerminal {
 		_, _ = fmt.Fprint(p.w, ansiClear)
 	}
 	p.mu.Unlock()
@@ -655,6 +668,21 @@ func progressColor(pct int64) string {
 	default:
 		return ansiWhite
 	}
+}
+
+// renderShareBar draws part of whole as a coloured fill over a rest shaded
+// in restColor: a share, not progress, so it keeps the colours of the
+// figures it stands for rather than the progress ramp.
+func renderShareBar(part, whole int64, width int, fillColor, restColor string) string {
+	bar := []rune(renderFractionalBar(1, part, whole, width))
+	if part <= 0 || whole <= 0 {
+		bar = []rune(strings.Repeat("░", width))
+	}
+	i := 0
+	for i < len(bar) && bar[i] != '░' {
+		i++
+	}
+	return fillColor + string(bar[:i]) + ansiReset + restColor + string(bar[i:]) + ansiReset
 }
 
 func renderFractionalBar(pct, done, total int64, width int) string {
@@ -805,11 +833,22 @@ func printInstallSummary(w io.Writer, results []installResult) {
 func (u *UI) NextSteps(project string) {
 	_, _ = fmt.Fprintln(u.w)
 	u.Header("Next Steps & Common Commands")
-	_, _ = fmt.Fprintf(u.w, "  1. %-24s %s\n", u.Bold("graphlume ui"), "Open interactive local web portal in your browser (http://127.0.0.1:7777)")
-	_, _ = fmt.Fprintf(u.w, "  2. %-24s %s\n", u.Bold("AI Coding Agent"), "Restart Cursor/Claude/VS Code and ask: "+u.Dim("\"What is the blast radius of changing <symbol>?\""))
-	_, _ = fmt.Fprintf(u.w, "  3. %-24s %s\n", u.Bold("graphlume status"), "Inspect index health, entity counts, and compiler vs heuristic breakdown")
-	_, _ = fmt.Fprintf(u.w, "  4. %-24s %s\n", u.Bold("graphlume blindspots"), "Detect unindexed files, budget timeouts, and code intelligence blind spots")
-	_, _ = fmt.Fprintf(u.w, "  5. %-24s %s\n", u.Bold("graphlume bundle"), "Export sanitized diagnostic report (to attach to GitHub issue or email)")
+	steps := []struct{ name, what string }{
+		{"graphlume ui", "Open interactive local web portal in your browser (http://127.0.0.1:7777)"},
+		{"AI Coding Agent", "Restart Cursor/Claude/VS Code and ask: " + u.Dim("\"What is the blast radius of changing <symbol>?\"")},
+		{"graphlume status", "Inspect index health, entity counts, and compiler vs heuristic breakdown"},
+		{"graphlume blindspots", "Detect unindexed files, budget timeouts, and code intelligence blind spots"},
+		{"graphlume bundle", "Export sanitized diagnostic report (to attach to GitHub issue or email)"},
+	}
+	// Padded by what shows, not by bytes: a chip's colour codes are not
+	// columns, and %-24s on them left the descriptions ragged.
+	for i, st := range steps {
+		name := u.Bold(st.name)
+		if strings.HasPrefix(st.name, "graphlume ") {
+			name = u.CommandChip(st.name)
+		}
+		_, _ = fmt.Fprintf(u.w, "  %d. %s%s\n", i+1, alignText(name, 22), st.what)
+	}
 	_, _ = fmt.Fprintln(u.w)
 }
 
@@ -818,17 +857,44 @@ func (u *UI) NextSteps(project string) {
 // ("warning: " or "graphlume: warning: "), that scripts and logs match on.
 func warnLine(w io.Writer, plainPrefix, msg string) {
 	if colorSupported(w) {
-		_, _ = fmt.Fprintf(w, "%s⚠ warning:%s %s\n", ansiYellow, ansiReset, msg)
+		_, _ = fmt.Fprintf(w, "%s⚠ warning:%s %s\n", ansiYellow, ansiReset, highlightCommands(msg, ""))
 		return
 	}
 	_, _ = fmt.Fprintf(w, "%s%s\n", plainPrefix, msg)
+}
+
+// noteLine prints a note on w: a cyan ℹ at a colour terminal, the plain line
+// after plainPrefix ("note: ", "Note: ") everywhere else, so scripts that
+// match the plain wording keep matching.
+func noteLine(w io.Writer, plainPrefix, msg string) {
+	if colorSupported(w) {
+		_, _ = fmt.Fprintf(w, "%sℹ%s %s\n", ansiCyan, ansiReset, highlightCommands(msg, ""))
+		return
+	}
+	_, _ = fmt.Fprintf(w, "%s%s\n", plainPrefix, msg)
+}
+
+// notePrefix and warnPrefix start a note or warning written in parts: the
+// coloured mark at a terminal, the plain prefix elsewhere.
+func notePrefix(w io.Writer, plain string) string {
+	if colorSupported(w) {
+		return ansiCyan + "ℹ" + ansiReset + " "
+	}
+	return plain
+}
+
+func warnPrefix(w io.Writer, plain string) string {
+	if colorSupported(w) {
+		return ansiYellow + "⚠" + ansiReset + " "
+	}
+	return plain
 }
 
 // errorLine prints a command's error on w: a red ✘ at a colour terminal, the
 // plain "error: …" line everywhere else.
 func errorLine(w io.Writer, msg string) {
 	if colorSupported(w) {
-		_, _ = fmt.Fprintf(w, "%s%s✘ error:%s %s\n", ansiBold, ansiRed, ansiReset, msg)
+		_, _ = fmt.Fprintf(w, "%s%s✘ error:%s %s\n", ansiBold, ansiRed, ansiReset, highlightCommands(msg, ""))
 		return
 	}
 	_, _ = fmt.Fprintf(w, "error: %s\n", msg)

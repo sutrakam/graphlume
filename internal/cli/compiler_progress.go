@@ -3,9 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -76,6 +76,9 @@ func (p *compilerProgress) finished(step indexer.Step, total int, d time.Duratio
 	}
 	done := p.done
 	p.mu.Unlock()
+	if err != nil && errors.Is(err, context.Canceled) {
+		return // stopped, not failed: the command says it was stopped
+	}
 	p.live.print(func(w io.Writer) {
 		if err != nil {
 			p.ui.warnTo(w, "%d of %d done: %s failed after %s: %s", done, total, stepLabel(step), roundForPeople(d), firstLine(err.Error()))
@@ -171,8 +174,9 @@ type liveLine struct {
 	stopBeat func()
 }
 
-// liveEvery is how often a terminal status line is redrawn.
-var liveEvery = time.Second
+// liveEvery is how often a terminal status line is redrawn: often enough
+// that the spinner reads as moving, the same pace as every other loader.
+var liveEvery = 100 * time.Millisecond
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
@@ -182,7 +186,7 @@ func newLiveLine(w io.Writer, terminal bool, status func(time.Time) string) *liv
 
 // terminalWidth is the column count of w when it is a terminal, else 0.
 func terminalWidth(w io.Writer) int {
-	f, ok := w.(*os.File)
+	f, ok := w.(interface{ Fd() uintptr })
 	if !ok {
 		return 0
 	}
@@ -329,4 +333,47 @@ func firstLine(s string) string {
 func hasGoFiles(ctx context.Context, reg *registry.Registry, runID int64) bool {
 	counts, err := reg.LanguageCounts(ctx, runID)
 	return err == nil && counts["go"] > 0
+}
+
+// busy shows "<what> (<elapsed>)" as a live spinner line on w while slow
+// work with no progress of its own runs, and returns the function that
+// clears it. It draws only at a terminal and never under --quiet or --json:
+// piped and machine-read output stay exactly as they were.
+func busy(w io.Writer, g *Global, what string) (stop func()) {
+	if g == nil || g.Quiet || g.JSON || !colorSupported(w) {
+		return func() {}
+	}
+	return whileRunning(NewUI(w), what)
+}
+
+// busyOn is busy for a writer with no Global to ask (stdout carrying data,
+// a helper below the command): it draws only when w is a terminal.
+func busyOn(w io.Writer, what string) (stop func()) {
+	if !colorSupported(w) {
+		return func() {}
+	}
+	return whileRunning(NewUI(w), what)
+}
+
+// busySteps is busy for work in named stages: each step replaces the line
+// before it, and stop clears whichever is showing (safe to defer, and to
+// call twice).
+type busySteps struct {
+	w   io.Writer
+	g   *Global
+	end func()
+}
+
+func newBusySteps(w io.Writer, g *Global) *busySteps {
+	return &busySteps{w: w, g: g, end: func() {}}
+}
+
+func (b *busySteps) step(what string) {
+	b.end()
+	b.end = busy(b.w, b.g, what)
+}
+
+func (b *busySteps) stop() {
+	b.end()
+	b.end = func() {}
 }

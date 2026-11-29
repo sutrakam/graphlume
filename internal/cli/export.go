@@ -156,7 +156,9 @@ func runExport(opts exportOptions) error {
 	}
 	defer s.close()
 
+	stopLoad := busyOn(errOut, "Loading the graph")
 	g, st, err := loadExportGraph(ctx, s, floor, opts.IncludeSecretPaths)
+	stopLoad()
 	if err != nil {
 		return err
 	}
@@ -507,7 +509,7 @@ func uniqueKey(taken map[string]bool, want string) string {
 // ordinary invocation and a caveat written there is a parse error, not a caveat.
 func reportExportDeltas(errOut io.Writer, st exportStats, floor model.Confidence) {
 	if lost := st.symbolsRead - st.nodesKept; lost > 0 {
-		fmt.Fprintf(errOut, "note: %d of %d symbol(s) are not in this export", lost, st.symbolsRead)
+		fmt.Fprintf(errOut, "%s%d of %d symbol(s) are not in this export", notePrefix(errOut, "note: "), lost, st.symbolsRead)
 		reasons := make([]string, 0, 3)
 		if st.symbolsBelowFloor > 0 {
 			reasons = append(reasons, fmt.Sprintf("%d below --min-confidence %s", st.symbolsBelowFloor, floor))
@@ -528,7 +530,7 @@ func reportExportDeltas(errOut io.Writer, st exportStats, floor model.Confidence
 	}
 	if st.disambiguated > 0 {
 		fmt.Fprintf(errOut,
-			"note: %d symbol(s) share a fully-qualified name with another; their node ids carry "+
+			notePrefix(errOut, "note: ")+"%d symbol(s) share a fully-qualified name with another; their node ids carry "+
 				"a '@<path>' (and, if that still ties, '#L<line>') suffix so no symbol is dropped "+
 				"and no edge is re-parented\n",
 			st.disambiguated)
@@ -550,11 +552,11 @@ func reportExportDeltas(errOut io.Writer, st exportStats, floor model.Confidence
 		if unexplained := lost - st.edgesDropped(); unexplained > 0 {
 			reasons = append(reasons, fmt.Sprintf("%d for no reason this command can name — please report", unexplained))
 		}
-		fmt.Fprintf(errOut, "note: %d of %d edge(s) are not in this export (%s)\n",
+		fmt.Fprintf(errOut, "%s%d of %d edge(s) are not in this export (%s)\n", notePrefix(errOut, "note: "),
 			lost, st.edgesRead, strings.Join(reasons, ", "))
 	}
 	if st.nodesKept == 0 {
-		fmt.Fprintf(errOut, "note: the exported graph is empty — %s\n", emptyExportReason(st, floor))
+		noteLine(errOut, "note: ", "the exported graph is empty — "+emptyExportReason(st, floor))
 	}
 }
 
@@ -604,7 +606,7 @@ func emptyExportReason(st exportStats, floor model.Confidence) string {
 // yesterday's good one was.
 func emitExport(ctx stdctx.Context, ex export.Exporter, g metrics.Graph, out, errOut io.Writer, path string) error {
 	if note := ex.Lossy(); note != "" {
-		fmt.Fprintf(errOut, "note: %s export is lossy — %s\n", ex.Format(), note)
+		noteLine(errOut, "note: ", fmt.Sprintf("%s export is lossy — %s", ex.Format(), note))
 	}
 
 	if strings.TrimSpace(path) == "" {
@@ -720,7 +722,7 @@ func reportExportProvenance(errOut io.Writer, p exportProvenance) {
 	}
 	fmt.Fprintf(errOut, "index_revision: %d  %s\n", p.runID, at)
 	if p.stale != "" {
-		fmt.Fprintf(errOut, "note: %s\n", p.stale)
+		noteLine(errOut, "note: ", p.stale)
 	}
 }
 

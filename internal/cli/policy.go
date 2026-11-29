@@ -348,7 +348,7 @@ func renderPolicyText(w io.Writer, res policycheck.Result) {
 		fmt.Fprintln(w)
 	}
 	for _, n := range res.Notes {
-		fmt.Fprintf(w, "note: %s\n", n)
+		noteLine(w, "note: ", n)
 	}
 	if len(res.Notes) > 0 {
 		fmt.Fprintln(w)

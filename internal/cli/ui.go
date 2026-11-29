@@ -353,7 +353,7 @@ func newUIStopCmd(g *Global) *cobra.Command {
 
 func portInUseGuidance(addr string, port int, err error) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "✘ Port %d is already in use (%s: %v)", port, addr, err)
+	fmt.Fprintf(&b, "port %d is already in use (%s: %v)", port, addr, err)
 	if entries, lerr := procreg.List(); lerr == nil {
 		portSuffix := ":" + strconv.Itoa(port)
 		for _, e := range entries {

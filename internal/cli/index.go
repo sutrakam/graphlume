@@ -239,17 +239,21 @@ func tryIncremental(cmd *cobra.Command, g *Global, showDigest, rehash bool) (boo
 		writeIndexGaps(out, report.Parse)
 		writeReclaimed(out, "  ", report.Reclaimed)
 	} else {
-		_, _ = fmt.Fprintf(out, "Updated %s (revision %d)\n", report.Project, report.IndexRun)
-		_, _ = fmt.Fprintf(out, "  Added:     %d\n", report.Added)
-		_, _ = fmt.Fprintf(out, "  Modified:  %d\n", report.Modified)
-		_, _ = fmt.Fprintf(out, "  Deleted:   %d\n", report.Deleted)
-		_, _ = fmt.Fprintf(out, "  Unchanged: %d\n", report.Unchanged)
-		_, _ = fmt.Fprintf(out, "  Symbols:   %d written\n", report.Symbols)
-		writeParseSummary(out, report.Parse, "  ", len("Parse failures:"))
-		if report.Digest != "" {
-			_, _ = fmt.Fprintf(out, "  Digest:    %s\n", report.Digest)
+		if colorSupported(out) {
+			_, _ = fmt.Fprintf(out, "%s%s◆%s %sUpdated %s%s · revision %d\n", ansiBold, ansiCyan, ansiReset, ansiBold, report.Project, ansiReset, report.IndexRun)
+		} else {
+			_, _ = fmt.Fprintf(out, "Updated %s (revision %d)\n", report.Project, report.IndexRun)
 		}
-		_, _ = fmt.Fprintf(out, "  Duration:  %s\n", roundForPeople(time.Duration(report.DurationMS)*time.Millisecond))
+		_, _ = fmt.Fprintf(out, "  Added:          %d\n", report.Added)
+		_, _ = fmt.Fprintf(out, "  Modified:       %d\n", report.Modified)
+		_, _ = fmt.Fprintf(out, "  Deleted:        %d\n", report.Deleted)
+		_, _ = fmt.Fprintf(out, "  Unchanged:      %d\n", report.Unchanged)
+		_, _ = fmt.Fprintf(out, "  Symbols:        %d written\n", report.Symbols)
+		writeParseSummary(out, report.Parse, "  ", indexLabelWidth)
+		if report.Digest != "" {
+			_, _ = fmt.Fprintf(out, "  Digest:         %s\n", report.Digest)
+		}
+		_, _ = fmt.Fprintf(out, "  Duration:       %s\n", roundForPeople(time.Duration(report.DurationMS)*time.Millisecond))
 		writeReclaimed(out, "  ", report.Reclaimed)
 	}
 	return true, nil
@@ -461,17 +465,25 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	stats, err := runner.Run(ctx, sink)
 	endParse()
 	if err != nil {
+		if ctx.Err() != nil {
+			bar.Stop()
+			return &stoppedError{msg: "indexing cancelled; previous revision left in place",
+				detail: "Nothing was published; the previous revision is left in place."}
+		}
 		return fmt.Errorf("indexing failed: %w", err)
 	}
 	// No symbol count here: this is what the parsers returned, and the
 	// summary below counts the rows stored, which another pass adds to. Two
 	// different numbers for one thing, a few lines apart, read as a bug.
-	bar.Finish(fmt.Sprintf("Parsed %d files in %s", stats.FilesIndexed, roundForPeople(time.Since(start))))
 	// Refuse to publish or flush a run the user interrupted: a partial index that looks
-	// complete is worse than no new index at all.
+	// complete is worse than no new index at all. Checked before the "Parsed"
+	// line, which would read as a finished pass.
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("indexing cancelled; previous revision left in place")
+		bar.Stop()
+		return &stoppedError{msg: "indexing cancelled; previous revision left in place",
+			detail: "Nothing was published; the previous revision is left in place."}
 	}
+	bar.Finish(fmt.Sprintf("Parsed %d files in %s", stats.FilesIndexed, roundForPeople(time.Since(start))))
 	commitSpin := newProgressBar(cmd.OutOrStdout(), "Publishing", g.Quiet || g.JSON)
 	commitSpin.StartSpinCycle([]string{
 		"Flushing symbol & reference batches...",
@@ -573,38 +585,52 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	return renderIndexReport(cmd, g, report)
 }
 
+// indexLabelWidth is the label column of both index summaries, the parse
+// rows included: the longest label ("Parse failures:") and one space.
+const indexLabelWidth = 16
+
 func renderIndexReport(cmd *cobra.Command, g *Global, r indexReport) error {
 	if g.JSON {
 		return emitJSON(cmd.OutOrStdout(), r)
 	}
 	out := cmd.OutOrStdout()
-	_, _ = fmt.Fprintf(out, "Indexed %s\n", r.Project)
-	_, _ = fmt.Fprintf(out, "  Revision:      %d\n", r.IndexRun)
+	if colorSupported(out) {
+		// The summary's heading, as resolve's is: a section, not a log line.
+		_, _ = fmt.Fprintf(out, "\n%s%s◆%s %sIndexed %s%s\n", ansiBold, ansiCyan, ansiReset, ansiBold, r.Project, ansiReset)
+	} else {
+		_, _ = fmt.Fprintf(out, "Indexed %s\n", r.Project)
+	}
+	_, _ = fmt.Fprintf(out, "  Revision:       %d\n", r.IndexRun)
 	if r.GitRevision != "" {
 		short := r.GitRevision
 		if len(short) > 12 {
 			short = short[:12]
 		}
-		_, _ = fmt.Fprintf(out, "  Git:           %s\n", short)
+		_, _ = fmt.Fprintf(out, "  Git:            %s\n", short)
 	}
-	_, _ = fmt.Fprintf(out, "  Files:         %d indexed, %d skipped (%d discovered)\n", r.Indexed, r.Skipped, r.Files)
-	_, _ = fmt.Fprintf(out, "  Symbols:       %d\n", r.Symbols)
-	_, _ = fmt.Fprintf(out, "  References:    %d (bound by `graphlume resolve`)\n", r.References)
-	_, _ = fmt.Fprintf(out, "  Imports:       %d\n", r.Imports)
+	_, _ = fmt.Fprintf(out, "  Files:          %d indexed, %d skipped (%d discovered)\n", r.Indexed, r.Skipped, r.Files)
+	_, _ = fmt.Fprintf(out, "  Symbols:        %d\n", r.Symbols)
+	_, _ = fmt.Fprintf(out, "  References:     %d (bound by `graphlume resolve`)\n", r.References)
+	_, _ = fmt.Fprintf(out, "  Imports:        %d\n", r.Imports)
 	// What happened to each file, from the index itself. "Skipped" above is
 	// every file no syntax tree was built for; these rows say which of them
 	// are still searchable, which were too large, and name the largest.
-	writeParseSummary(out, r.Parse, "  ", len("Parse failures:"))
+	writeParseSummary(out, r.Parse, "  ", indexLabelWidth)
 	if r.Digest != "" {
-		_, _ = fmt.Fprintf(out, "  Digest:        %s\n", r.Digest)
+		_, _ = fmt.Fprintf(out, "  Digest:         %s\n", r.Digest)
 	}
-	_, _ = fmt.Fprintf(out, "  Duration:      %s (parsing, then writing the index)\n", roundForPeople(time.Duration(r.DurationMS)*time.Millisecond))
+	_, _ = fmt.Fprintf(out, "  Duration:       %s (parsing, then writing the index)\n", roundForPeople(time.Duration(r.DurationMS)*time.Millisecond))
 	writeReclaimed(out, "  ", r.Reclaimed)
 	// A first index records references by name; callers, callees, impact and
 	// the portal's map read them only once resolve has bound them. Said here
 	// because an index that answers nothing looks like a broken tool.
 	if cmd.Name() == "index" && cmd.Annotations["caller"] != "init" && r.References > 0 {
-		_, _ = fmt.Fprintf(out, "\nNext: run `graphlume resolve` to bind these references into callers, callees and impact.\n")
+		_, _ = fmt.Fprintln(out)
+		if colorSupported(out) {
+			nextStepLine(out, "Bind references:", "graphlume resolve")
+		} else {
+			_, _ = fmt.Fprintf(out, "Next: run `graphlume resolve` to bind these references into callers, callees and impact.\n")
+		}
 	}
 	return nil
 }

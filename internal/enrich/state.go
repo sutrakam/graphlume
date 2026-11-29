@@ -38,13 +38,16 @@ func (p Phase) Terminal() bool { return p == PhaseDone || p == PhaseFailed || p 
 
 // Step is one project's compiler indexer.
 type Step struct {
-	Project  string `json:"project"`
-	Indexer  string `json:"indexer"`
-	Status   string `json:"status"` // queued, running, done, reused, skipped, failed
-	Code     string `json:"code,omitempty"`
-	Detail   string `json:"detail,omitempty"`
-	Started  int64  `json:"started_unix,omitempty"`
-	Finished int64  `json:"finished_unix,omitempty"`
+	Project string `json:"project"`
+	Indexer string `json:"indexer"`
+	Status  string `json:"status"` // queued, running, done, reused, skipped, failed
+	Code    string `json:"code,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+	// Diagnostic is the indexer's own first lines when it failed: "exited
+	// 1" alone is a dead end, and the cause is usually in what it printed.
+	Diagnostic []string `json:"diagnostic,omitempty"`
+	Started    int64    `json:"started_unix,omitempty"`
+	Finished   int64    `json:"finished_unix,omitempty"`
 	// What the run cost, for finding why one project is slow: the files the
 	// indexer covered, its peak memory, and how long the import took.
 	Documents int64 `json:"documents,omitempty"`

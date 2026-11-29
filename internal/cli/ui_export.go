@@ -167,7 +167,9 @@ func runUIExport(cmd *cobra.Command, g *Global, opts uiExportOptions) error {
 	defer s.close()
 
 	x := &exportBuilder{ctx: ctx, s: s, floor: floor, depth: opts.Depth, withheld: map[string]bool{}}
+	stopBuild := busyOn(cmd.ErrOrStderr(), "Building the "+view+" view")
 	doc, err := x.build(view, opts.At)
+	stopBuild()
 	if err != nil {
 		return err
 	}
@@ -214,7 +216,7 @@ func runUIExport(cmd *cobra.Command, g *Global, opts uiExportOptions) error {
 			"git_revision": run.GitRevision, "run_id": run.ID,
 		})
 	}
-	fmt.Fprintf(w, "Wrote the %s view to %s (%s, %d bytes): %d nodes, %d edges.\n",
+	fmt.Fprintf(w, donePrefix(w)+"Wrote the %s view to %s (%s, %d bytes): %d nodes, %d edges.\n",
 		view, out, format, buf.Len(), len(doc.Nodes), len(doc.Edges))
 	if doc.Withheld > 0 {
 		fmt.Fprintf(w, "Left out %s from secret-bearing paths.\n", exportCount(doc.Withheld, "item"))

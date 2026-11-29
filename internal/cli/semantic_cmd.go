@@ -197,7 +197,27 @@ func (g *Global) enableSemantic(ctx context.Context, ask fetch.Ask, modelDir str
 		_, _ = fmt.Fprintf(out, "Semantic search model: %s\n", offer)
 	}
 	start := time.Now()
+	// The download is one silent request otherwise. When a question comes
+	// first, the line starts after a yes, not over the question.
+	stopFetch := func() {}
+	startFetch := func() {
+		if !g.Quiet && !g.JSON {
+			stopFetch = busyOn(out, "Getting the semantic search model")
+		}
+	}
+	if inner := ask.Prompt; inner != nil && ask.Interactive && !ask.AssumeYes && !ask.Explicit {
+		ask.Prompt = func(ctx context.Context, o fetch.Offer) (bool, error) {
+			ok, err := inner(ctx, o)
+			if ok && err == nil {
+				startFetch()
+			}
+			return ok, err
+		}
+	} else {
+		startFetch()
+	}
 	res.Outcome, err = fetch.Enable(ctx, ask, opts)
+	stopFetch()
 	if err != nil {
 		return res, err
 	}
@@ -214,7 +234,13 @@ func (g *Global) enableSemantic(ctx context.Context, ask fetch.Ask, modelDir str
 		res.Duration = time.Since(start)
 		return res, nil
 	}
-	if err := g.embedExistingIndex(ctx, &res); err != nil {
+	stopEmbed := func() {}
+	if !g.Quiet && !g.JSON {
+		stopEmbed = busyOn(out, "Embedding the index's symbols")
+	}
+	err = g.embedExistingIndex(ctx, &res)
+	stopEmbed()
+	if err != nil {
 		return res, err
 	}
 	res.Duration = time.Since(start)

@@ -50,7 +50,14 @@ func lockIndex(ctx stdctx.Context, dbPath string) (func(), error) {
 	}
 	lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
 	endWait := phasetrace.Begin("lock", "wait for the index lock")
-	lock, err := lockWithin(ctx, lockPath, indexLockWait)
+	lock, err := lockWithin(ctx, lockPath, 0)
+	if errors.Is(err, fs.ErrLocked) {
+		// Another run holds it: say so while waiting, or the wait reads as
+		// a hang. Only a terminal sees it; nothing is added to piped output.
+		stop := busyOn(os.Stderr, "Waiting for another GraphLume run to finish ("+lockHolder(lockPath)+")")
+		lock, err = lockWithin(ctx, lockPath, indexLockWait)
+		stop()
+	}
 	endWait()
 	if err != nil {
 		if errors.Is(err, fs.ErrLocked) {

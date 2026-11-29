@@ -268,6 +268,11 @@ func (g *Global) setup(cmd *cobra.Command) error {
 		JSON:  g.JSON,
 		Quiet: g.Quiet,
 	})
+	// At a terminal, and unless the records were asked for (--verbose) or
+	// are read by a program (--json), a warning is shown as a warning.
+	if !g.JSON && !g.Quiet && !g.Verbose && colorSupported(cmd.ErrOrStderr()) {
+		g.log = slog.New(observe.WithTrace(newHumanLogHandler(cmd.ErrOrStderr(), observe.Level(level))))
+	}
 
 	root := g.Project
 	if root == "" {
@@ -449,7 +454,11 @@ func usageHint(w io.Writer, ran *cobra.Command, err error) {
 
 // Execute runs the CLI, returning a process exit code.
 func Execute(ctx context.Context) int {
-	return executeRoot(ctx, NewRoot(), os.Stdout, os.Stderr)
+	root := NewRoot()
+	stdout, stderr := terminalOut(os.Stdout), terminalOut(os.Stderr)
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	return executeRoot(ctx, root, stdout, stderr)
 }
 
 // executeRoot runs root and reports its error as text on stderr and, under
@@ -488,6 +497,25 @@ func executeRoot(ctx context.Context, root *cobra.Command, stdout, stderr io.Wri
 				}
 			}
 			return ec.Code
+		}
+		// Ctrl-C reaches a command as a cancelled context, and its error as
+		// "...: context canceled": say it was stopped, not that it failed.
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			detail := "Work already finished is kept."
+			var st *stoppedError
+			if errors.As(err, &st) {
+				detail = st.detail
+			}
+			switch {
+			case asJSON:
+				writeJSONError(stdout, err)
+			case colorSupported(stderr):
+				_, _ = fmt.Fprintf(stderr, "\n%s⚠ Stopped (Ctrl-C).%s %s\n", ansiYellow, ansiReset, detail)
+			default:
+				// The plain line scripts and the troubleshooting guide match.
+				errorLine(stderr, err.Error())
+			}
+			return 130
 		}
 		errorLine(stderr, err.Error())
 		if asJSON {
@@ -556,6 +584,13 @@ func refuseBroadRoot(root string) error {
 	return fmt.Errorf("%s is %s, not a project: GraphLume indexes one repository at a time. "+
 		"cd into a project and run the command there, or pass --project <path to the project>", r, why)
 }
+
+// stoppedError is a command's own account of a Ctrl-C: msg is the plain
+// error line, detail what a person at the terminal is told was kept.
+type stoppedError struct{ msg, detail string }
+
+func (e *stoppedError) Error() string { return e.msg }
+func (e *stoppedError) Unwrap() error { return context.Canceled }
 
 // errInterrupted ends a command the user stopped with Ctrl-C. It has already
 // said what it stopped, so no "error:" line follows; 130 is the shell's code

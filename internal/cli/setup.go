@@ -204,7 +204,7 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		case opts.dryRun:
 			_, _ = fmt.Fprintf(out, "Would add a SessionStart hook to %s.\n", hookPath)
 		default:
-			_, _ = fmt.Fprintf(out, "Added a SessionStart hook to %s.\n", hookPath)
+			_, _ = fmt.Fprintf(out, "%sAdded a SessionStart hook to %s.\n", donePrefix(out), hookPath)
 		}
 	}
 

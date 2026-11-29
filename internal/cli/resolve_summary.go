@@ -148,11 +148,13 @@ func (s resolveSummary) renderBinding(out io.Writer) {
 	figureLine(out, "  Total references:", FormatInt(rs.Total), "", summaryValueEnd)
 
 	rate := rs.BindingRate() * 100
-	pct := int64(rate)
-	bar := renderFractionalBar(pct, rs.Resolved, rs.Bindable(), 20)
-	fmt.Fprintf(out, "%s  [%s%s%s] %.1f%% %s\n",
+	// Green for the resolved share and yellow for the ambiguous rest, the
+	// colours of the ✔ and ▲ lines: the bar is a split of defined-symbol
+	// references, not progress, so the progress ramp's cyan would misread.
+	bar := renderShareBar(rs.Resolved, rs.Bindable(), 20, ansiGreen, ansiYellow)
+	fmt.Fprintf(out, "%s  [%s] %.1f%% %s\n",
 		alignFigure("  "+ansiGreen+"✔"+ansiReset+" "+ansiBold+"Resolved:"+ansiReset, FormatInt(rs.Resolved), summaryValueEnd),
-		progressColor(pct), bar, ansiReset, rate, dimText("of defined symbols"))
+		bar, rate, dimText("of defined symbols"))
 
 	type branch struct{ label, value, note string }
 	var kids []branch

@@ -159,7 +159,7 @@ func newHooksUninstallCmd(g *Global) *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), "Nothing to remove — no GraphLume block in this repository's hooks.")
 				return nil
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "Removed GraphLume's block. Anything else in those hooks is untouched.")
+			fmt.Fprintln(cmd.OutOrStdout(), donePrefix(cmd.OutOrStdout())+"Removed GraphLume's block. Anything else in those hooks is untouched.")
 			return nil
 		},
 	}
@@ -172,9 +172,20 @@ func newHooksStatusCmd(g *Global) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			rep := AllHooksStatus(g.Config().RepoRoot)
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "post-commit:   %s\n", formatHookState(rep.PostCommit))
-			fmt.Fprintf(out, "post-merge:    %s\n", formatHookState(rep.PostMerge))
-			fmt.Fprintf(out, "post-checkout: %s\n", formatHookState(rep.PostCheckout))
+			for _, h := range []struct {
+				name string
+				st   HookState
+			}{{"post-commit", rep.PostCommit}, {"post-merge", rep.PostMerge}, {"post-checkout", rep.PostCheckout}} {
+				if !colorSupported(out) {
+					fmt.Fprintf(out, "%-15s%s\n", h.name+":", formatHookState(h.st))
+					continue
+				}
+				mark := ansiGreen + "✔" + ansiReset
+				if !h.st.Installed {
+					mark = ansiYellow + "⚠" + ansiReset
+				}
+				fmt.Fprintf(out, "%s %s%s\n", mark, alignText(ansiBold+h.name+":"+ansiReset, 15), formatHookState(h.st))
+			}
 			if rep.PostCommit.Installed && rep.PostMerge.Installed && rep.PostCheckout.Installed {
 				fmt.Fprintln(out, "The index is automatically kept current on commits, merges and branch switches.")
 			} else {

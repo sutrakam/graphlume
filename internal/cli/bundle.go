@@ -69,11 +69,15 @@ func runGenerateBundle(cmd *cobra.Command, g *Global, outPath string) error {
 	}
 
 	// 1. Run doctor checks (with verifyIndex = true)
+	stop := busy(cmd.OutOrStdout(), g, "Checking the environment and the graph's integrity")
 	checks := collectDoctorChecks(ctx, g, cmd, true)
+	stop()
 	ui.Success("Environment & graph integrity diagnostics collected (%d checks)", len(checks))
 
 	// 2. Collect index status summary
+	stop = busy(cmd.OutOrStdout(), g, "Reading the index state")
 	stMap := collectStatusMap(ctx, g)
+	stop()
 	if stMap != nil {
 		ui.Success("Index state & parse breakdown gathered")
 	} else {
