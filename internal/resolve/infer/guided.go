@@ -381,7 +381,8 @@ func (g *fileGuide) overlay(
 	return out, nil
 }
 
-// mergeByID is the union of two candidate lists, by id, in id order.
+// mergeByID is the union of two candidate lists, by id, in candidate order
+// (registry.CandidateBefore), the order the lists come in.
 func mergeByID(a, b []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
 	if len(b) == 0 {
 		return a
@@ -396,7 +397,7 @@ func mergeByID(a, b []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool { return registry.CandidateBefore(out[i], out[j]) })
 	return out
 }
 

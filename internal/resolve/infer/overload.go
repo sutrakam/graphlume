@@ -55,8 +55,7 @@ func narrowByArity(ref registry.Reference, group []registry.SymbolIndexEntry) []
 	return out
 }
 
-// earliest is the declaration with the lowest id, which is the first in source
-// order within a file.
+// earliest is the first declaration by path and position (declaredBefore).
 func earliest(group []registry.SymbolIndexEntry) registry.SymbolIndexEntry {
 	first := group[0]
 	for _, c := range group[1:] {

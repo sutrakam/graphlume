@@ -201,8 +201,16 @@ func (r *Resolver) callInObject(c call, segs []string) (decision, bool) {
 			return decision{}, false
 		}
 		owner = strings.Join(segs, ".")
+		// Objects of the name in more than one file of the directory: the
+		// first by path stands for them, never the first by id.
+		first := objects[0]
+		for _, o := range objects[1:] {
+			if declaredBefore(o, first) {
+				first = o
+			}
+		}
 		where = func(s registry.SymbolIndexEntry) bool {
-			return s.FileID == objects[0].FileID
+			return s.FileID == first.FileID
 		}
 	}
 	var members []registry.SymbolIndexEntry

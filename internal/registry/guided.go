@@ -28,7 +28,8 @@ const guidedParamBudget = 900
 // about: a shorter list already holds every definition of its name.
 func (c *CandidateCache) PerNameLimit() int { return c.perName }
 
-// Files returns every file of the run, in id order.
+// Files returns every file of the run, in path order (not id order: ids
+// change when an incremental index replaces a file).
 //
 // It is what lets the resolver turn an import specifier or a directory into
 // file ids without a query per reference. It is one row per FILE, not per
@@ -40,7 +41,7 @@ func (c *CandidateCache) Files(ctx context.Context) ([]FileRec, error) {
 		return c.files, nil
 	}
 	rows, err := c.reg.db.QueryContext(ctx,
-		`SELECT id, path, language FROM files WHERE index_run_id = ? ORDER BY id`, c.runID)
+		`SELECT id, path, language FROM files WHERE index_run_id = ? ORDER BY path, id`, c.runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: list files: %w", err)
 	}
@@ -71,8 +72,8 @@ func (c *CandidateCache) Files(ctx context.Context) ([]FileRec, error) {
 // bounded by the files and not by the name: it reads one index probe per
 // (file, name) pair (idx_symbols_file_name, migration 0001).
 //
-// Rows come back in the order Candidates returns them (by id) so a rule that
-// reads the first of several sees the same one either way. Names with no
+// Rows come back in the order Candidates returns them (CandidateBefore) so a
+// rule that reads the first of several sees the same one either way. Names with no
 // definition in the files are absent from the result. Nothing is cached here:
 // the caller memoises per source file, which is the unit that repeats.
 func (c *CandidateCache) InFiles(ctx context.Context, names []string, fileIDs []int64) (map[string][]SymbolIndexEntry, error) {
@@ -96,7 +97,7 @@ func (c *CandidateCache) InFiles(ctx context.Context, names []string, fileIDs []
 	}
 	for n := range out {
 		b := out[n]
-		sort.Slice(b, func(i, j int) bool { return b[i].ID < b[j].ID })
+		sort.Slice(b, func(i, j int) bool { return CandidateBefore(b[i], b[j]) })
 	}
 	return out, nil
 }
@@ -110,7 +111,8 @@ func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileI
 	for _, id := range fileIDs {
 		args = append(args, id)
 	}
-	q := `SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count, f.language, s.return_type, s.flags
+	q := `SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count, f.language, s.return_type, s.flags,
+	             s.start_line, s.start_col
 	        FROM symbols s INDEXED BY idx_symbols_file_name
 	        JOIN files f ON f.id = s.file_id
 	       WHERE s.index_run_id = ?
@@ -125,7 +127,7 @@ func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileI
 		var e SymbolIndexEntry
 		var exported, paramCount, flags int
 		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
-			&exported, &paramCount, &e.Language, &e.ReturnType, &flags); err != nil {
+			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col); err != nil {
 			return err
 		}
 		e.Exported = exported == 1

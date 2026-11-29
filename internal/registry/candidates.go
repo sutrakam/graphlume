@@ -248,6 +248,24 @@ func (c *CandidateCache) admit(name string, cands []SymbolIndexEntry) {
 	}
 }
 
+// CandidateBefore is the order of a name's candidates: by file path, then
+// where the definition starts, and by id only between two definitions at one
+// position. Ids number rows in the order they were written, which an
+// incremental index changes for every file it re-indexes; nothing else here
+// does.
+func CandidateBefore(a, b SymbolIndexEntry) bool {
+	if a.FilePath != b.FilePath {
+		return a.FilePath < b.FilePath
+	}
+	if a.Line != b.Line {
+		return a.Line < b.Line
+	}
+	if a.Col != b.Col {
+		return a.Col < b.Col
+	}
+	return a.ID < b.ID
+}
+
 // fetch reads candidates for names straight from the run.
 func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string][]SymbolIndexEntry, error) {
 	out := make(map[string][]SymbolIndexEntry, len(names))
@@ -263,24 +281,30 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 		}
 
 		// ROW_NUMBER caps each name's rows inside SQLite rather than reading
-		// them all and discarding the tail in Go. ORDER BY s.id inside the
-		// partition reproduces the order the preloaded index happened to have:
-		// that index came from a table scan with no ORDER BY, so its buckets
-		// arrived in rowid order, and the resolver's single-candidate tiers
-		// read cands[0] directly. Leaving the order to the planner would make
-		// resolution's output depend on which index it chose.
-		q := `SELECT id, name, fqn, kind, file_id, path, exported, param_count, language, return_type, flags FROM (
+		// them all and discarding the tail in Go. The order, inside the
+		// partition and out, is CandidateBefore's: path, line, column, and
+		// the id last. The resolver reads cands[0] directly in its
+		// single-candidate tiers, and the cap keeps a name's first rows, so
+		// the order decides answers. It was the id, and ids number rows in the
+		// order they were written: an incremental index gives a re-indexed
+		// file new, higher ids, which moved its definitions to the end of
+		// every name, and out of the cap, where an index of the same tree from
+		// scratch kept them in front.
+		q := `SELECT id, name, fqn, kind, file_id, path, exported, param_count, language, return_type, flags,
+		             line, col FROM (
 		        SELECT s.id AS id, s.name AS name, s.fqn AS fqn, s.kind AS kind,
 		               s.file_id AS file_id, f.path AS path, s.exported AS exported,
 		               s.param_count AS param_count, f.language AS language,
 		               s.return_type AS return_type, s.flags AS flags,
-		               ROW_NUMBER() OVER (PARTITION BY s.name ORDER BY s.id) AS rn
+		               s.start_line AS line, s.start_col AS col,
+		               ROW_NUMBER() OVER (PARTITION BY s.name
+		                                  ORDER BY f.path, s.start_line, s.start_col, s.id) AS rn
 		          FROM symbols s
 		          JOIN files f ON f.id = s.file_id
 		         WHERE s.index_run_id = ? AND s.name IN (` +
 			strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",") + `))
 		       WHERE rn <= ?
-		       ORDER BY name, id`
+		       ORDER BY name, path, line, col, id`
 		args = append(args, c.perName)
 
 		rows, err := c.reg.db.QueryContext(ctx, q, args...)
@@ -291,7 +315,7 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 			var e SymbolIndexEntry
 			var exported, paramCount, flags int
 			if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
-				&exported, &paramCount, &e.Language, &e.ReturnType, &flags); err != nil {
+				&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col); err != nil {
 				_ = rows.Close()
 				return nil, err
 			}

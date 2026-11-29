@@ -304,7 +304,12 @@ func (m mapCandidates) Files(_ context.Context) ([]registry.FileRec, error) {
 	for _, f := range seen {
 		out = append(out, f)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out, nil
 }
 
@@ -321,7 +326,7 @@ func (m mapCandidates) InFiles(_ context.Context, names []string, fileIDs []int6
 				out[n] = append(out[n], c)
 			}
 		}
-		sort.Slice(out[n], func(i, j int) bool { return out[n][i].ID < out[n][j].ID })
+		sort.Slice(out[n], func(i, j int) bool { return registry.CandidateBefore(out[n][i], out[n][j]) })
 	}
 	return out, nil
 }
@@ -2213,7 +2218,7 @@ func sortCandidates(cs []registry.SymbolIndexEntry) {
 		if cs[i].FQN != cs[j].FQN {
 			return cs[i].FQN < cs[j].FQN
 		}
-		return cs[i].ID < cs[j].ID
+		return registry.CandidateBefore(cs[i], cs[j])
 	})
 }
 

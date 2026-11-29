@@ -42,19 +42,20 @@ func TestInFilesReturnsOnlyTheDefinitionsInThoseFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got["IDisposable"]) != 2 || got["IDisposable"][0].FileID != 3 || got["IDisposable"][1].FileID != 25 {
-		t.Fatalf("IDisposable in files 3, 25, 31 = %+v, want the definitions in files 3 and 25 in id order", got["IDisposable"])
+	// Candidate order, by path: pkg25/ sorts before pkg3/.
+	if len(got["IDisposable"]) != 2 || got["IDisposable"][0].FileID != 25 || got["IDisposable"][1].FileID != 3 {
+		t.Fatalf("IDisposable in files 3, 25, 31 = %+v, want the definitions in files 25 and 3, in path order", got["IDisposable"])
 	}
 	if _, ok := got["Absent"]; ok {
 		t.Errorf("a name with no definition appeared: %+v", got["Absent"])
 	}
-	if e := got["IDisposable"][1]; e.FilePath != "pkg25/types.ts" || e.Kind != "interface" || !e.Exported || e.Language != "typescript" {
+	if e := got["IDisposable"][0]; e.FilePath != "pkg25/types.ts" || e.Line != 25 || e.Kind != "interface" || !e.Exported || e.Language != "typescript" {
 		t.Errorf("the row is incomplete: %+v", e)
 	}
 
 	files, err := c.Files(ctx)
-	if err != nil || len(files) != 31 || files[0].Path != "pkg1/types.ts" {
-		t.Errorf("Files = %d rows (err %v), want 31 in id order", len(files), err)
+	if err != nil || len(files) != 31 || files[0].Path != "other.ts" || files[1].Path != "pkg1/types.ts" || files[2].Path != "pkg10/types.ts" {
+		t.Errorf("Files = %d rows (err %v), want 31 in path order", len(files), err)
 	}
 	if c.PerNameLimit() != 10 {
 		t.Errorf("PerNameLimit = %d, want 10", c.PerNameLimit())

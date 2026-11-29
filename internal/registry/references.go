@@ -433,6 +433,12 @@ type SymbolIndexEntry struct {
 	// RefImpl is true for a Rust method of an impl for a reference type. See
 	// model.Symbol.RefImpl.
 	RefImpl bool
+
+	// Line and Col are where the definition starts. With FilePath they order
+	// a name's candidates (CandidateBefore), so that the order does not
+	// depend on ids. Filled by the CandidateCache; zero where a caller built
+	// the entry without them.
+	Line, Col int
 }
 
 // setFlags reads the symbols.flags bit set into the entry.
