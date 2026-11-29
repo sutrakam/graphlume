@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -540,7 +541,8 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	if v := qualityVerdict(st); v != "" {
+	es, _ := enrich.Load(filepath.Dir(g.DBPath()))
+	if v := qualityVerdictWith(st, es); v != "" {
 		writeQualityVerdict(cmd.OutOrStdout(), v)
 	}
 	if hint != "" {
@@ -751,11 +753,23 @@ func writeQualityVerdict(w io.Writer, v string) {
 		_, _ = fmt.Fprintf(w, "  %s%s%s%s\n", ansiGray, treeConnector(i, len(rows)), ansiReset, l)
 	}
 	if raise != "" {
-		nextStepLine(w, "Raise it:", "graphlume indexers list")
+		// The command is the one the verdict names, in its quotes.
+		cmd := "graphlume indexers list"
+		if _, rest, ok := strings.Cut(raise, "'"); ok {
+			if c, _, ok := strings.Cut(rest, "'"); ok {
+				cmd = c
+			}
+		}
+		nextStepLine(w, "Raise it:", cmd)
 	}
 }
 
-func qualityVerdict(st statusReport) string {
+func qualityVerdict(st statusReport) string { return qualityVerdictWith(st, enrich.State{}) }
+
+// qualityVerdictWith is qualityVerdict knowing the last enrichment: when a
+// parsed-only language's indexer ran and failed, the way to raise it is to
+// read why, not to install what is already installed.
+func qualityVerdictWith(st statusReport, es enrich.State) string {
 	if st.Edges == 0 {
 		return ""
 	}
@@ -801,7 +815,16 @@ func qualityVerdict(st statusReport) string {
 	if len(partialLanguages) > 0 {
 		fmt.Fprintf(&b, "\nPartial compiler coverage (indexer timed out or not resolved): %s.", strings.Join(partialLanguages, ", "))
 	}
-	if exact == 0 || len(parsedOnly) > 0 || len(partialLanguages) > 0 {
+	var failed []string
+	for _, l := range parsedOnly {
+		if f, ok := failedIndexerFor(es, l.Language); ok && !slices.Contains(failed, f.Indexer) {
+			failed = append(failed, f.Indexer)
+		}
+	}
+	switch {
+	case len(failed) > 0:
+		fmt.Fprintf(&b, "\nRaise it: 'graphlume enrich status' shows why %s failed.", joinAnd(failed))
+	case exact == 0 || len(parsedOnly) > 0 || len(partialLanguages) > 0:
 		b.WriteString("\nRaise it: 'graphlume indexers list' shows what each language needs.")
 	}
 	return b.String()

@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
@@ -478,7 +479,8 @@ func printInitQualitySummary(ctx context.Context, g *Global, out io.Writer) {
 			}
 		}
 	}
-	if v := qualityVerdict(st); v != "" {
+	es, _ := enrich.Load(filepath.Dir(g.DBPath()))
+	if v := qualityVerdictWith(st, es); v != "" {
 		writeQualityVerdict(out, v)
 	}
 }

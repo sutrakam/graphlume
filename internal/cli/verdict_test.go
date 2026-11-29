@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
 
@@ -43,5 +44,19 @@ func TestQualityVerdict(t *testing.T) {
 	}})
 	if !strings.Contains(sfcAndRuby, "Ruby (40 files)") || !strings.Contains(sfcAndRuby, "Svelte (25 files)") {
 		t.Errorf("ruby/svelte missing from qualityVerdict: %q", sfcAndRuby)
+	}
+}
+
+// A parsed-only language whose indexer ran and failed is raised by reading
+// why it failed, not by installing it.
+func TestQualityVerdictPointsAtAFailedRun(t *testing.T) {
+	st := statusReport{Edges: 100, Compiler: []registry.CheckedLanguage{{Language: "java", Files: 285}}}
+	es := enrich.State{Steps: []enrich.Step{{Project: ".", Indexer: "scip-java", Status: "failed", Code: "compile_error"}}}
+	v := qualityVerdictWith(st, es)
+	if !strings.Contains(v, "Raise it: 'graphlume enrich status' shows why scip-java failed.") {
+		t.Errorf("verdict = %q", v)
+	}
+	if !strings.Contains(qualityVerdict(st), "graphlume indexers list") {
+		t.Errorf("with no failed run the verdict should still point to indexers list: %q", qualityVerdict(st))
 	}
 }
