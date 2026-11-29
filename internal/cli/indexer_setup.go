@@ -647,10 +647,14 @@ func (s *guidedSetup) close() {
 	if len(graded) == 0 {
 		ui := NewUI(s.out)
 		if ui.color {
-			s.printf("\n%s✔ Every detected language has a compiler indexer ready.%s\n", ansiGreen, ansiReset)
+			// Installed is what is known here; whether each one succeeds is
+			// known only once resolve has run it, and saying "ready" read as
+			// a promise when scip-java then failed on the build.
+			s.printf("\n")
+			ui.Success("Every detected language has its compiler indexer installed; resolve runs them and reports any that fail.")
 			ui.ActionHint("Inspect indexers", "graphlume indexers list")
 		} else {
-			s.printf("\nEvery detected language has a compiler indexer ready. graphlume indexers list shows this again.\n")
+			s.printf("\nEvery detected language has its compiler indexer installed; resolve runs them and reports any that fail. graphlume indexers list shows this again.\n")
 		}
 		return
 	}

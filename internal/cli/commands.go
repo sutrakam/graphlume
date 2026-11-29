@@ -458,10 +458,20 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 				_, _ = fmt.Fprintf(w, "Go graph:\theuristic only (%d Go file(s), no type check on record)%s: run 'graphlume resolve'\n", g.GoFiles, stubWarning)
 			}
 		}
+		enrichState, _ := enrich.Load(filepath.Dir(g.DBPath()))
 		for _, l := range st.Compiler {
 			if l.Checked > 0 {
 				_, _ = fmt.Fprintf(w, "%s graph:\tcompiler-checked (%s): %d exact edge(s) across %d of %d file(s)\n",
 					titleCase(l.Language), l.Tool, l.ExactEdges, l.Checked, l.Files)
+			} else if f, ok := failedIndexerFor(enrichState, l.Language); ok {
+				// The indexer is installed and ran, and failed: "install it"
+				// would send the reader after the wrong problem.
+				line := fmt.Sprintf("heuristic only (%d file(s)): %s failed on %s", l.Files, f.Indexer, f.Project)
+				if f.Code != "" {
+					line += " [" + f.Code + "]"
+				}
+				_, _ = fmt.Fprintf(w, "%s graph:\t%s; 'graphlume enrich status' shows why\n",
+					titleCase(l.Language), warnValue(cmd.OutOrStdout(), line))
 			} else {
 				_, _ = fmt.Fprintf(w, "%s graph:\theuristic only (%d file(s), no compiler index on record)%s\n",
 					titleCase(l.Language), l.Files, compilerHint(l.Language))
@@ -807,6 +817,21 @@ var documentLanguage = map[string]bool{
 
 // compilerHint says what would put a compiler behind a language, when
 // something could.
+// failedIndexerFor is the last enrichment's failed run of lang's compiler
+// indexer, if there was one.
+func failedIndexerFor(s enrich.State, lang string) (enrich.Step, bool) {
+	pin, ok := indexer.PinFor(indexer.Language(lang))
+	if !ok {
+		return enrich.Step{}, false
+	}
+	for _, st := range s.Failed() {
+		if st.Indexer == string(pin.Indexer) {
+			return st, true
+		}
+	}
+	return enrich.Step{}, false
+}
+
 func compilerHint(lang string) string {
 	if hasCompilerIndexer(lang) {
 		return ": run 'graphlume resolve' with the language's indexer installed (see 'graphlume indexers list')"

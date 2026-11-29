@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 )
 
 func chip(s string) string { return ansiBold + ansiBrightCyan + s + ansiReset }
@@ -89,5 +91,23 @@ func TestHumanLogHandlerFormatsAWarning(t *testing.T) {
 	want := ansiClear + ansiYellow + "⚠" + ansiReset + " Indexer subprocess failed " + dimText("(indexer=scip-java, exit_code=1)") + "\n"
 	if b.String() != want {
 		t.Errorf("got  %q\nwant %q", b.String(), want)
+	}
+}
+
+// A language whose indexer ran and failed is reported as that failure, not
+// as "install the indexer".
+func TestFailedIndexerForFindsTheLanguagesRun(t *testing.T) {
+	s := enrich.State{Steps: []enrich.Step{
+		{Project: ".", Indexer: "scip-java", Status: "failed", Code: "compile_error"},
+		{Project: "web", Indexer: "scip-typescript", Status: "done"},
+	}}
+	if f, ok := failedIndexerFor(s, "java"); !ok || f.Code != "compile_error" {
+		t.Errorf("java: %+v %v", f, ok)
+	}
+	if _, ok := failedIndexerFor(s, "typescript"); ok {
+		t.Error("a finished run was reported as failed")
+	}
+	if _, ok := failedIndexerFor(s, "css"); ok {
+		t.Error("a language with no indexer matched")
 	}
 }
