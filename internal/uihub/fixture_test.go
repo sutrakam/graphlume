@@ -11,6 +11,8 @@ import (
 
 func testIndexPath(root string) string { return filepath.Join(root, ".graphlume", "index.db") }
 
+func writeFile(path string) error { return os.WriteFile(path, []byte("db"), 0o600) }
+
 type fixtureIDs struct{ indexed, unindexed, gone string }
 
 // fixture registers three projects under a fresh home: one indexed and

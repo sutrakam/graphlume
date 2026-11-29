@@ -46,21 +46,26 @@ const APIPrefix = "/api/v1"
 
 // Handler serves the portal's page and assets, and forwards APIPrefix to api.
 func Handler(api http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle(APIPrefix, api)
+	mux.Handle(APIPrefix+"/", api)
+	// No method on this pattern: "GET /" would conflict with the method-less
+	// API patterns above, which the mux refuses at registration.
+	mux.Handle("/", Assets())
+	return Guard(mux)
+}
+
+// Assets serves the embedded page and its files, GET and HEAD only. The UI
+// hub mounts it under each project's path; every reference in the page is
+// relative, so the same files work at / and at /p/<id>/.
+func Assets() http.Handler {
 	sub, err := fs.Sub(assets, "assets")
 	if err != nil {
 		// The directory is embedded at build time; its absence is a build
 		// defect, not a runtime condition.
 		panic("portal: embedded assets are missing: " + err.Error())
 	}
-	static := http.FileServer(http.FS(sub))
-
-	mux := http.NewServeMux()
-	mux.Handle(APIPrefix, api)
-	mux.Handle(APIPrefix+"/", api)
-	// No method on this pattern: "GET /" would conflict with the method-less
-	// API patterns above, which the mux refuses at registration.
-	mux.HandleFunc("/", serveAssets(static))
-	return guard(mux)
+	return serveAssets(http.FileServer(http.FS(sub)))
 }
 
 // serveAssets serves the embedded page and its files. It is a named handler,
@@ -77,8 +82,9 @@ func serveAssets(files http.Handler) http.HandlerFunc {
 	}
 }
 
-// guard applies the checks described in the package comment.
-func guard(next http.Handler) http.Handler {
+// Guard applies the checks described in the package comment. The UI hub wraps
+// its own router in it, so every route it serves has the same protections.
+func Guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !loopbackHost(r.Host) {
 			http.Error(w, "this portal answers only on this machine", http.StatusForbidden)
