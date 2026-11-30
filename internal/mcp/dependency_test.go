@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	"github.com/satyendrakumarsingh/graphlume/internal/deps"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -161,5 +163,35 @@ func TestContextAttachesDependencySignatures(t *testing.T) {
 	}
 	if digest(t, db) != before {
 		t.Fatal("context wrote deps.db")
+	}
+}
+
+// TestDependencySignaturesStayOutOfAShortDeadline: audit B-1. The step had no
+// budget of its own, used up the call's 60 s, and the coverage read after it
+// failed. With under 5 s left it is skipped, and the answer says so.
+func TestDependencySignaturesStayOutOfAShortDeadline(t *testing.T) {
+	root, _ := depsRepo(t)
+	fs := newFullServer(t, seedStripeCaller, withRepoRoot(root))
+	runID, _, err := fs.srv.currentRun(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []devctx.Item{{Path: "svc/pay.go", Line: 5}, {Path: "svc/pay.go", Line: 5}}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	resp := &Response{}
+	fs.srv.attachDependencySignatures(ctx, runID, items, resp)
+	if len(resp.Items) != 0 {
+		t.Errorf("signatures were read with under 5s left: %+v", resp.Items)
+	}
+	if !strings.Contains(strings.Join(resp.Notes, "\n"), "Dependency signatures were not attached: less than 5s of this call was left") {
+		t.Errorf("the skip is not said: %q", resp.Notes)
+	}
+
+	resp = &Response{}
+	fs.srv.attachDependencySignatures(context.Background(), runID, items, resp)
+	if len(resp.Items) != 2 {
+		t.Fatalf("with time to spare: want New and Charge.Capture once each, got %+v", resp.Items)
 	}
 }

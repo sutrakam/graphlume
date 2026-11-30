@@ -2,8 +2,10 @@ package mcp
 
 import (
 	stdctx "context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	"github.com/satyendrakumarsingh/graphlume/internal/deps"
@@ -131,42 +133,74 @@ func dependencyItem(pkg, version string, sym deps.Symbol, detail string) Item {
 // attaches.
 const maxCitedSignatures = 12
 
+// depSignatureBudget bounds the dependency-signature step of a context pack,
+// and depSignatureMinLeft is the least time the call must have left for the
+// step to run. On pulse the step took the whole 60 s tool deadline, and the
+// coverage read after it failed (audit B-1). Signatures are an extra; the
+// pack and its coverage verdict are the answer.
+const (
+	depSignatureBudget  = 2 * time.Second
+	depSignatureMinLeft = 5 * time.Second
+)
+
 // attachDependencySignatures adds, after the pack's own items, the signatures
 // of the dependency symbols the cited definitions call, read from deps.db.
 // What it cannot attach it says in a note; a failure to read is a note, not
-// a failed pack.
+// a failed pack. One read per file, whatever the number of items in it.
 func (s *Server) attachDependencySignatures(ctx stdctx.Context, runID int64, items []devctx.Item, resp *Response) {
 	svc := s.dependencyService()
 	if svc == nil || len(items) == 0 {
 		return
 	}
-	imports := map[string][]deps.ImportBinding{}
-	var calls []deps.Call
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < depSignatureMinLeft {
+		resp.Notes = append(resp.Notes, fmt.Sprintf("Dependency signatures were not attached: less than %s of this call "+
+			"was left, and the rest of the answer needs it.", depSignatureMinLeft))
+		return
+	}
+	ctx, cancel := stdctx.WithTimeout(ctx, depSignatureBudget)
+	defer cancel()
+
+	var order []string
+	lines := map[string][]int{}
 	for _, it := range items {
 		if deps.EcosystemOfLanguage(languageOfPath(it.Path)) == "" || security.IsSecretBearingPath(it.Path) {
 			continue
 		}
-		found, _, err := s.deps.Registry.UnboundCallsInDefinition(ctx, runID, it.Path, it.Line, 200)
+		if _, ok := lines[it.Path]; !ok {
+			order = append(order, it.Path)
+		}
+		lines[it.Path] = append(lines[it.Path], it.Line)
+	}
+	var calls []deps.Call
+	for _, path := range order {
+		byLine, _, err := s.deps.Registry.UnboundCallsInDefinitions(ctx, runID, path, lines[path], 200)
 		if err != nil {
-			resp.Notes = append(resp.Notes, "Dependency signatures are unresolved: "+err.Error())
+			resp.Notes = append(resp.Notes, depSignatureFailure(err))
 			return
 		}
-		if len(found) == 0 {
-			continue
-		}
-		binds, ok := imports[it.Path]
-		if !ok {
-			rows, err := s.deps.Registry.ImportsOfFile(ctx, runID, it.Path)
-			if err != nil {
-				resp.Notes = append(resp.Notes, "Dependency signatures are unresolved: "+err.Error())
-				return
+		var binds []deps.ImportBinding
+		read := false
+		seen := map[int]bool{}
+		for _, line := range lines[path] {
+			if line < 0 {
+				line = 0
 			}
-			binds = importBindings(rows)
-			imports[it.Path] = binds
-		}
-		for _, c := range found {
-			calls = append(calls, deps.Call{Language: c.Language, File: c.File, Line: c.Line, Name: c.Name,
-				Receiver: c.Receiver, ReceiverKind: c.ReceiverKind, Imports: binds})
+			if seen[line] || len(byLine[line]) == 0 {
+				continue
+			}
+			seen[line] = true
+			if !read {
+				rows, err := s.deps.Registry.ImportsOfFile(ctx, runID, path)
+				if err != nil {
+					resp.Notes = append(resp.Notes, depSignatureFailure(err))
+					return
+				}
+				binds, read = importBindings(rows), true
+			}
+			for _, c := range byLine[line] {
+				calls = append(calls, deps.Call{Language: c.Language, File: c.File, Line: c.Line, Name: c.Name,
+					Receiver: c.Receiver, ReceiverKind: c.ReceiverKind, Imports: binds})
+			}
 		}
 	}
 	if len(calls) == 0 {
@@ -174,7 +208,7 @@ func (s *Server) attachDependencySignatures(ctx stdctx.Context, runID int64, ite
 	}
 	sigs, notes, err := svc.Signatures(ctx, calls, maxCitedSignatures)
 	if err != nil {
-		resp.Notes = append(resp.Notes, "Dependency signatures are unresolved: "+err.Error())
+		resp.Notes = append(resp.Notes, depSignatureFailure(err))
 		return
 	}
 	for _, sig := range sigs {
@@ -189,6 +223,15 @@ func (s *Server) attachDependencySignatures(ctx stdctx.Context, runID int64, ite
 			"at high confidence: read from the pinned version, not proof that a call binds to them.", len(sigs)))
 	}
 	resp.Notes = append(resp.Notes, notes...)
+}
+
+// depSignatureFailure is the note for a read that failed: running out of the
+// step's budget is said as that, not as a raw "context deadline exceeded".
+func depSignatureFailure(err error) string {
+	if errors.Is(err, stdctx.DeadlineExceeded) {
+		return fmt.Sprintf("Dependency signatures were not attached: reading them took longer than %s.", depSignatureBudget)
+	}
+	return "Dependency signatures are unresolved: " + err.Error()
 }
 
 func importBindings(rows []registry.Import) []deps.ImportBinding {
