@@ -169,6 +169,7 @@ freshness gates.
 - The offers to install the .NET SDK or a JDK through Homebrew say that Homebrew runs the system installer for it, which asks for your administrator password.
 
 ### Fixed
+- **Portal and estates:** a project whose estate file cannot be read is served without the estate tool, and its Estate page says why, instead of every page answering 502.
 - **Portal layout:** The console dock takes its own room, so the map's zoom, fit and overview controls and the side rail's footer are never under it. Below 1440px the header buttons become icons and the search keeps at least 280px. Data pages widen to 1800px on large screens; the home question cards never leave orphans; table places show `file:line` whole.
 - **Portal lists:** HTTP Endpoints and Database Tables say "Showing 50 of N", load 200 more by offset, and filter by method, path or name, instead of silently showing the first 50.
 - **Portal speed:** Answers that change only with the index (overview, coverage, inventories, rankings) are asked once per index revision and shared; the `hotspots` tool answers from the server's per-revision ranking cache.

@@ -150,7 +150,7 @@ func portalRuntime(parent *Global) uihub.Builder {
 		if err != nil {
 			return nil, nil, err
 		}
-		srv, closeServer, err := openAgentServer(ctx, pg, agentServerOptions{Profile: config.MCPFull})
+		srv, closeServer, err := openAgentServer(ctx, pg, agentServerOptions{Profile: config.MCPFull, EstateOptional: true})
 		if err != nil {
 			return nil, nil, err
 		}
