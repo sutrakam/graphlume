@@ -360,6 +360,11 @@ func pageSentence(p *Page) string {
 		noun = "row(s)"
 	}
 	if p.Returned == 0 {
+		if p.Offset < p.Total {
+			// The rows exist; what was said around them took the room.
+			return fmt.Sprintf("%s0 of %d %s fit in this answer from offset %d: its notes took the size limit. "+
+				"Pass a smaller limit, or narrow the question", pageReasonPrefix, p.Total, noun, p.Offset)
+		}
 		return fmt.Sprintf("%s0 of %d %s (offset %d). Pass a smaller offset",
 			pageReasonPrefix, p.Total, noun, p.Offset)
 	}
@@ -699,6 +704,12 @@ func (r *Response) Bound(l Limits) {
 		return
 	}
 
+	// A note must not cost the answer every row. When the notes alone fill
+	// the limit, the long ones are shortened first: the rows are the answer.
+	if len(r.Items) > 0 && r.frameLen() >= r.byteBudget(l) {
+		r.shortenNotes(maxNoteBytesUnderPressure)
+	}
+
 	// The byte bound drops from the same tail, so it feeds the same summary —
 	// and the summary's note costs bytes the byte bound must charge for. Hence
 	// the loop: re-measure after every recompute, and stop only once a pass with
@@ -730,6 +741,21 @@ func (r *Response) byteBudget(l Limits) int {
 		return r.frameLen() + r.maxBytes
 	}
 	return l.MaxTotalBytes
+}
+
+// maxNoteBytesUnderPressure is the longest a note stays when the notes alone
+// would fill the answer.
+const maxNoteBytesUnderPressure = 600
+
+const shortenedNoteSuffix = " (shortened to leave room for the rows)"
+
+// shortenNotes clips every note longer than max, saying that it did.
+func (r *Response) shortenNotes(max int) {
+	for i, n := range r.Notes {
+		if len(n) > max {
+			r.Notes[i] = clip(n, max-len(shortenedNoteSuffix)) + shortenedNoteSuffix
+		}
+	}
 }
 
 // wholeExcerptReserve is the part of MaxTotalBytes kept for the metadata,

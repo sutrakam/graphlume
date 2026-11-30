@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -301,5 +302,39 @@ func TestASharedTagIsSaidOnceAndAMixedAnswerTagsEveryRow(t *testing.T) {
 	mo := mixed.RenderText()
 	if strings.Contains(mo, "all 5 rows") || strings.Count(mo, "[confidence=") != 5 {
 		t.Errorf("a mixed answer must tag every row:\n%s", mo)
+	}
+}
+
+// TestALongNoteNeverCostsAPagedAnswerEveryRow: audit C-1. A 30 KB run command
+// outgrew the 24 KB answer, every row was dropped, and the agent was told
+// "showing rows 0 of 535 test(s) (offset 0). Pass a smaller offset".
+func TestALongNoteNeverCostsAPagedAnswerEveryRow(t *testing.T) {
+	items := make([]Item, 100)
+	for i := range items {
+		items[i] = Item{Kind: "test", Name: fmt.Sprintf("TestCase%03d", i), Path: "store/store_test.go",
+			Confidence: "high", Why: "calls it directly; found by graph"}
+	}
+	r := &Response{Summary: "Save (store/store.go:3): 100 test(s), 100 proven by a call edge."}
+	r.Notes = []string{"Run: go test ./store -run '^(" + strings.Repeat("TestCaseWithALongName|", 1500) + ")$'"}
+	paginate(r, &Page{Limit: 50, noun: "test(s)", max: DefaultMaxPageItems}, items)
+	r.Bound(DefaultLimits())
+	if len(r.Items) == 0 {
+		t.Fatalf("every row was dropped for one note; truncated: %s", r.TruncatedReason)
+	}
+	if strings.Contains(r.TruncatedReason, "smaller offset") {
+		t.Errorf("offset 0 is told to pass a smaller offset: %s", r.TruncatedReason)
+	}
+	if got, limit := len(r.RenderText()), DefaultLimits().MaxTotalBytes; got > limit {
+		t.Errorf("rendered %d bytes, over the %d limit", got, limit)
+	}
+}
+
+func TestAnEmptyFirstPageIsNotToldToPassASmallerOffset(t *testing.T) {
+	got := pageSentence(&Page{Offset: 0, Total: 535, noun: "test(s)", max: 200})
+	if strings.Contains(got, "smaller offset") || !strings.Contains(got, "Pass a smaller limit") {
+		t.Errorf("offset 0 of 535: %q", got)
+	}
+	if got := pageSentence(&Page{Offset: 600, Total: 535, noun: "test(s)", max: 200}); !strings.Contains(got, "Pass a smaller offset") {
+		t.Errorf("offset past the end: %q", got)
 	}
 }
