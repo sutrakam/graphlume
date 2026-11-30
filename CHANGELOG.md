@@ -166,6 +166,13 @@ freshness gates.
 - More ways to install: PyPI wheels, Debian and RPM packages (signed when a key is configured), an AUR `PKGBUILD`, a Nix flake, an aqua registry entry and a Docker MCP server definition, all built by the release workflow.
 - The offers to install the .NET SDK or a JDK through Homebrew say that Homebrew runs the system installer for it, which asks for your administrator password.
 
+### Changed (breaking for JSON readers)
+- **CLI JSON keys are snake_case.** `symbol`, `callers`, `callees`, `api`, `db` and `config` emitted Go field names (`FilePath`, `SrcID`, `StartLine`) beside `index_revision`. They now use `file_path`, `src_id`, `start_line` and so on, the names MCP answers already use.
+- **`api`, `db` and `config` page at 50 rows.** JSON carries `total`, `truncated` and `page` (`offset`, `limit`, `returned`, `next_offset`, as MCP pages do); tables name the next `--offset`. `--limit 0` returns every row. On a large repository `config --json` was 16.8 MB.
+- **`impact --json` summarises each changed symbol** (name, change kind, direct and indirect counts, risk) and caps `impacted` with `impacted_total`. `--detail` restores every seed's full report. `report pr --impact` reads both.
+- **`doctor` exits 0 when checks only warn.** `--strict` makes a warning exit 1, for CI gates. Plain output ends with a summary line.
+- **`symbol` exits 1 when no definition has the name**, as `callers` and `callees` do. `--fuzzy` with no match still exits 0.
+
 ### Fixed
 - An MCP session on the `full` profile that started before the index existed never listed ten report tools (`policy`, `arch`, `deps`, `events`, `vulns` and others), even after the index was built. The tool list is now the same with and without an index, and the start-up text no longer names the project's path.
 - `impact`'s co-changed companions ignore commits touching more than 30 files, as `hotspots` already did: one formatter commit made every file a companion of the change.
@@ -178,6 +185,13 @@ freshness gates.
 - `scope` no longer counts a test class's fields as tests to run; `bench` says why a case failed on its token budget; `ui --print-url` refuses a non-loopback host as starting it does; `licenses` outside a Go module names `licenses --json` instead of relaying `go list`.
 - `resolve` gives the same answer on every run, and an incremental index the same answer as a full one. Files are stored in path order whatever thread parses them first, and a choice between same-named definitions goes by file path and position, never by internal id. A Go method declared once per build tag (`FileLock.Unlock` in `flock_unix.go` and `flock_windows.go`) is now always the first by path, and a function naming two SQL constants for one table always cites the first.
 - An incremental index keeps other files' publish and consume edges for an event topic when the file holding the topic is edited or deleted.
+- `policy check --json` printed text when the repository had no `policy:` block.
+- `doctor` printed "at and 28 more" under a check with a cut list.
+- `status` no longer waits for the working-tree comparison: it runs beside the other reads and, past 1.5 s, is reported as not measured (3.6 s → 2.8 s on a 32,626-file repository).
+- `ui attach` said "No hub is running" when a hub served on a port other than the configured one.
+- `tool list` refused to run before the project was indexed, and its total counted only name, description and input schema; it now also reports the tokens `tools/list` sends (`total_wire_tokens`).
+- `ui projects` showed `LANGS —` for every repository.
+- `handoff --json` differed between runs in `provenance.age_seconds`; the field is dropped from the CLI answer (`last_resolve_at` remains).
 
 ### Changed
 - `outline`'s help and the `skeleton` tool no longer promise a 70-95% token reduction. Each answer reports the reduction it measured; formats they cannot prune, such as Markdown and YAML, come back unchanged.
@@ -185,7 +199,7 @@ freshness gates.
 - Dependencies: go-git v5.19.3, the MCP Go SDK v1.8.0 (transport hardening), OpenTelemetry exporters v1.47.0, x/net v0.63.0, ProtonMail/go-crypto v1.5.2, circl v1.6.5; the release workflow's cosign-installer v4.1.4, pinned by commit. govulncheck reports no vulnerabilities.
 - The index summary prints one symbol count and human-readable durations; data files over the size limit get `index.exclude` advice, and an oversized binary is reported as binary.
 - The `endpoints` tool's `method` filter, `graphlume api` and Studio show routes of every protocol, not only HTTP.
-- The index schema is v6 (migration 0006, the policy summaries). `graphlume index` upgrades an existing index; read-only commands ask for it, as with every migration.
+- The index schema is v7 (migration 0006, the policy summaries; migration 0007, Markdown headings as kind `heading`). `graphlume migrate` upgrades an existing index in place, in about a second; read-only commands, `status` and the portal name it.
 
 ### Known limitations
 Not in this release:
