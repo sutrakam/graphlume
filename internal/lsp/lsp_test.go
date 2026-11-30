@@ -456,6 +456,17 @@ func TestMapFileLanguageAndServerCandidates(t *testing.T) {
 		{"ruby", indexer.LangRuby},
 		{"tsx", indexer.LangTypeScript},
 		{"jsx", indexer.LangTypeScript},
+		{"C++", indexer.LangCPP},
+		{"hpp", indexer.LangCPP},
+		{"rs", indexer.LangRust},
+		{"go", indexer.LangGo},
+		{"py", indexer.LangPython},
+		{"Java", indexer.LangJava},
+		{"c#", indexer.LangCSharp},
+		{"js", indexer.LangTypeScript},
+	}
+	if got := mapFileLanguage("markdown"); got != "" {
+		t.Errorf("mapFileLanguage(markdown) = %q; no server serves it", got)
 	}
 	for _, tc := range cases {
 		got := mapFileLanguage(tc.lang)
