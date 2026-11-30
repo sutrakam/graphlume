@@ -219,6 +219,11 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 .tour-steps li { padding: 2px 0; }
 .tour-steps .depth-2 { padding-left: 18px; }
 .tour-steps .depth-3 { padding-left: 36px; }
+.why-link { margin-left: 8px; font-size: 12px; white-space: nowrap; }
+/* In a fixed-width name cell the name gives way, so the why? link stays in the cell. */
+.name-why { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.name-why > .name { min-width: 0; flex: 0 1 auto; }
+.name-why > .why-link { flex: none; margin-left: 0; }
 .card-val.val-bad { color: var(--bad); }
 .card-val.val-accent { color: var(--accent); }
 

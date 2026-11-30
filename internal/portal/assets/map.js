@@ -1828,11 +1828,11 @@ function head() {
 }
 function busy(body, what) { body.replaceChildren(D.h('p', { class: 'mp-busy busy', text: what })); }
 function failed(body, err) { body.replaceChildren(D.h('p', { class: 'mp-fail', text: `The index could not answer: ${err.message}` })); }
-function tierRow(conf, name, where, href, why) {
+function tierRow(conf, name, where, href, why, extra) {
   const { h } = D;
   return h('li', { class: 'mp-row' }, conf ? D.tierMark(conf) : h('span', { class: 'mp-nomark', 'aria-hidden': 'true' }),
     href ? h('a', { class: 'name', href, text: name }) : h('span', { class: 'name', text: name }),
-    where ? h('span', { class: 'where', text: where }) : '', why ? h('span', { class: 'why', text: why }) : '');
+    where ? h('span', { class: 'where', text: where }) : '', why ? h('span', { class: 'why', text: why }) : '', extra || '');
 }
 
 function tabEvidence(body) {
@@ -1910,7 +1910,7 @@ function tabEvidence(body) {
         const tiers = {}; for (const x of r.rows) tiers[x.c] = (tiers[x.c] || 0) + 1;
         body.replaceChildren(
           h('p', { class: 'mp-summary', text: `${r.rows.length}${r.rows.length >= 60 ? '+' : ''} relationship${r.rows.length === 1 ? '' : 's'}: ${TIER_ORDER.filter((t) => tiers[t]).map((t) => `${tiers[t]} ${D.TIERS[t].label}`).join(', ')}.` }),
-          section('Each one, with where it was found', r.rows.map((x) => tierRow(x.c, `${x.src} → ${x.dst}`, `${x.ef}:${x.el}`, D.symbolHref(x.dst, x.dp, { line: String(x.dl) }), `${D.kindWord(x.k.toLowerCase())} · ${x.src_by}`))));
+          section('Each one, with where it was found', r.rows.map((x) => tierRow(x.c, `${x.src} → ${x.dst}`, `${x.ef}:${x.el}`, D.symbolHref(x.dst, x.dp, { line: String(x.dl) }), `${D.kindWord(x.k.toLowerCase())} · ${x.src_by}`, h('a', { class: 'why-link', href: D.pathHref(x.src, x.dst, x.sp, x.dp), title: 'How the one reaches the other, hop by hop' }, 'why?')))));
       }).catch((err) => failed(body, err));
     return;
   }

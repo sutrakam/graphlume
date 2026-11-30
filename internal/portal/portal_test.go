@@ -623,3 +623,16 @@ func TestATopLevelCallerLinksToItsFile(t *testing.T) {
 		}
 	}
 }
+
+// A line on the map leads to the route that explains it, as a caller row on
+// the symbol page does (audit plan 5: "why?" via trace). Drawn on a canvas,
+// so a browser test cannot click one; this holds the wiring.
+func TestMapEdgeEvidenceLinksToItsWhy(t *testing.T) {
+	js := asset(t, "map.js")
+	if !regexp.MustCompile(`tierRow\(x\.c, [^\n]*D\.pathHref\(x\.src, x\.dst, x\.sp, x\.dp\)`).MatchString(js) {
+		t.Error("map.js: the edge evidence rows no longer pass a why? link (D.pathHref) to tierRow")
+	}
+	if !strings.Contains(asset(t, "app.js"), "pathHref") {
+		t.Error("app.js no longer defines pathHref, which the map's why? links use")
+	}
+}

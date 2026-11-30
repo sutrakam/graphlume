@@ -197,6 +197,7 @@ const symbolHref = (name, path, more = {}) => withQuery(`#/s/${enc(name)}`, { pa
 const fileHref = (path) => `#/f/${String(path).split('/').map(enc).join('/')}`;
 const routeHref = (signature, at, more = {}) => withQuery(`#/r/${enc(signature)}`, { at, ...more });
 const tableHref = (name, more = {}) => withQuery(`#/t/${enc(name)}`, more);
+const pathHref = (from, to, fromPath, toPath) => withQuery('#/path', { from, to, from_path: fromPath, to_path: toPath });
 
 /* TOP_LEVEL reads the name the index gives the code of a file that sits
    outside every definition: a script's statements, a module's import-time
@@ -278,7 +279,7 @@ function nameCell(item, path) {
    headings; either can be turned off where it would repeat itself down the
    whole column. On a file's own page every row is in that file, so lineOnly
    shows the line and not the path again. */
-function itemsTable(items, { showWhy = true, relationship = 'Relationship', why = 'How it was found', pathOnName = false, lineOnly = false } = {}) {
+function itemsTable(items, { showWhy = true, relationship = 'Relationship', why = 'How it was found', pathOnName = false, lineOnly = false, whyLink = null } = {}) {
   const graded = items.some((i) => i.confidence);
   return h('div', { class: 'table-wrap' }, h('table', null,
     h('thead', null, h('tr', null,
@@ -287,7 +288,10 @@ function itemsTable(items, { showWhy = true, relationship = 'Relationship', why 
       h('th', { text: lineOnly ? 'Line' : 'Where' }),
       showWhy && h('th', { text: why }))),
     h('tbody', null, items.map((i) => h('tr', null,
-      h('td', null, nameCell(i, pathOnName ? i.path : '')),
+      h('td', null, whyLink && whyLink(i)
+        ? h('div', { class: 'name-why' }, nameCell(i, pathOnName ? i.path : ''),
+          h('a', { class: 'why-link', href: whyLink(i), title: 'How the one reaches the other, hop by hop' }, 'why?'))
+        : nameCell(i, pathOnName ? i.path : '')),
       relationship && h('td', null, h('span', { class: 'kindtag', text: kindWord(i.kind) })),
       graded && h('td', null, i.confidence ? tierMark(i.confidence) : ''),
       h('td', null, lineOnly ? h('span', { class: 'where', text: i.line || '' }) : (i.path ? whereCell(i.path, i.line) : '')),
@@ -816,8 +820,15 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
   panel.setAttribute('aria-labelledby', `tab-${spec.id}`);
   panel.append(h('div', { class: 'panel-head' }, h('p', { text: spec.lede }), filter), loading('Reading the index'));
   // Unfiltered, the tab shows the answer already fetched for its count.
+  // A row on Callers or Calls links to the route that connects it to this
+  // symbol (trace, on the Path Explorer): "why does this call that?".
+  const isSymbol = (i) => hrefFor(i, i.path).startsWith('#/s/');
+  const whyFor = {
+    callers: (i) => (isSymbol(i) ? pathHref(i.name, name, i.path, path) : ''),
+    calls: (i) => (isSymbol(i) ? pathHref(name, i.name, path, i.path) : ''),
+  };
   (level || !cache.has(spec.id) ? call(spec.tool, args) : cache.get(spec.id))
-    .then((a) => { panel.lastChild.replaceWith(spec.id === 'owners' ? ownersPanel(a, defined) : answerBlock(a)); })
+    .then((a) => { panel.lastChild.replaceWith(spec.id === 'owners' ? ownersPanel(a, defined) : answerBlock(a, { whyLink: whyFor[spec.id] })); })
     .catch((err) => { panel.lastChild.replaceWith(failure(spec.label, err)); });
 
   queueMicrotask(() => {
@@ -3059,7 +3070,7 @@ function refreshIndexState() {
 
 $('#keys-btn').addEventListener('click', () => showKeys());
 
-const MAP_DEPS = { h, call, ask, toast, tierMark, TIERS, commandFor, copyable, symbolHref, fileHref, kindWord };
+const MAP_DEPS = { h, call, ask, toast, tierMark, TIERS, commandFor, copyable, symbolHref, fileHref, kindWord, pathHref };
 
 const THEME_KEY = 'graphlume.theme';
 function applyTheme(theme) {
