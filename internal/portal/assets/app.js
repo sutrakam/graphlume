@@ -2339,6 +2339,8 @@ function render() {
   let title = head;
   // Leaving a page forgets what it asked, so a return to it reads the index afresh.
   if (render.last !== `${head}/${tail}`) asked.clear();
+  // A toast belongs to the page that raised it.
+  if (render.last !== `${head}/${tail}`) { clearTimeout(toast.timer); $('#toast').classList.remove('on'); }
   if (head === 's' && tail) { nodes = symbolView({ name: tail, ...params }); section = ''; title = tail; }
   else if (head === 'f' && tail) { nodes = fileView({ ...params, path: tail }); section = ''; title = tail; }
   else if (head === 'r' && tail) { nodes = routeView({ ...params, signature: tail }); section = ''; title = tail; }
