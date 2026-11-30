@@ -157,7 +157,7 @@ func TestStackTraceResolverAllFourLanguages(t *testing.T) {
 			model.ConfidenceHigh, 2, 1, "TestCharge", "runtime.main"},
 		{"java", javaTrace, "svc-orders/src/main/java/com/shop/orders/OrderService.java", "place", "public void place(String id)",
 			model.ConfidenceHigh, 1, 1, "", "java.lang.Thread.run"},
-		{"python", pythonTrace, "shop/orders.py", "total", "def total(order):",
+		{"python", pythonTrace, "shop/orders.py", "total", "def total(order)",
 			model.ConfidenceHigh, 2, 1, "", "wrapper"},
 		{"v8", v8Trace, "src/orders/service.ts", "place", "place(id: string): string",
 			model.ConfidenceHigh, 1, 2, "", "Layer.handle [as handle_request]"},
