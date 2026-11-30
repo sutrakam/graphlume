@@ -296,3 +296,14 @@ func TestDepsIndexCannotDownload(t *testing.T) {
 		}
 	}
 }
+
+// The status line runs every few seconds inside another program's interface:
+// the package behind it must not reach a file, process, network or database.
+func TestCacheObservationIsPure(t *testing.T) {
+	allowed := map[string]bool{"encoding/json": true, "fmt": true, "io": true, "math": true, "strings": true, "time": true}
+	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/internal/cacheobs") {
+		if !allowed[imp] {
+			t.Errorf("internal/cacheobs imports %q", imp)
+		}
+	}
+}
