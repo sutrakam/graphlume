@@ -76,9 +76,29 @@ async function call(tool, args = {}) {
 /* ask is call, remembered for as long as the reader stays on one page. A tab
    change redraws the page, and a page that follows a route to forty tables
    must not ask forty questions again to show the next tab. render() empties
-   this when the reader moves to another page, so nothing outlives its page. */
+   this when the reader moves to another page, so nothing outlives its page.
+
+   Some answers change only when the index is rebuilt: what is indexed, how
+   complete it is, the inventories, the rankings. Those are kept for the
+   index revision (kept, below) and shared by every page, so Home and Health
+   ask coverage once between them, and two parts of one page asking at once
+   share the request in flight. refreshIndexState empties kept when the
+   revision changes. A failure, or an answer that failed, is never kept. */
 const asked = new Map();
+const PER_REVISION = new Set(['overview', 'coverage', 'blindspots', 'hotspots', 'deadcode', 'endpoints', 'tables']);
+const kept = new Map();
+const keptKey = (tool, args) => `${tool} ${JSON.stringify(args)}`;
+function keep(tool, args = {}) {
+  const key = keptKey(tool, args);
+  if (!kept.has(key)) {
+    kept.set(key, call(tool, args).then(
+      (a) => { if (a.failed) kept.delete(key); return a; },
+      (err) => { kept.delete(key); throw err; }));
+  }
+  return kept.get(key);
+}
 function ask(tool, args = {}) {
+  if (PER_REVISION.has(tool)) return keep(tool, args);
   const key = `${tool} ${JSON.stringify(args)}`;
   if (!asked.has(key)) {
     asked.set(key, call(tool, args).catch((err) => { asked.delete(key); throw err; }));
@@ -393,7 +413,7 @@ function invariantsBanner(answer) {
 
 function liveSection(title, tool, args, opts = {}) {
   const body = h('div', null, loading(`Reading ${title.toLowerCase()}`));
-  call(tool, args)
+  ask(tool, args)
     .then((answer) => body.replaceChildren(...[invariantsBanner(answer), answerBlock(answer, opts)].filter(Boolean)))
     .catch((err) => body.replaceChildren(failure(title, err)));
   return h('section', { class: 'section' }, h('h2', { text: title }), opts.intro && h('p', { class: 'sub', text: opts.intro }), body);
@@ -432,7 +452,7 @@ function homeView() {
   const count = (n) => Number(n).toLocaleString('en-US');
   const statusRow = (tool, href, waiting, title, detail) => {
     const li = h('li', { class: 'plain-row busy', text: waiting });
-    call(tool).then((a) => {
+    ask(tool).then((a) => {
       li.className = '';
       li.replaceChildren(h('a', { class: 'row-link', href },
         h('span', { class: 't', text: title(a.summary || '') || a.summary }),
@@ -1434,7 +1454,7 @@ function changeView({ symbol = '', base = '', head = '' }) {
 */
 function coverageSection() {
   const body = h('div', null, loading('Measuring how complete the index is'));
-  call('coverage').then((a) => {
+  ask('coverage').then((a) => {
     const m = /resolved (\d+) of (\d+)[^(]*\(([\d.]+)%\); (\d+) ambiguous, (\d+) matched no definition/.exec(a.summary || '');
     if (!m) { body.replaceChildren(answerBlock(a)); return; }
     const n = (v) => Number(v).toLocaleString('en-US');
@@ -2406,8 +2426,11 @@ if (!/Mac|iPhone|iPad/.test(navigator.platform)) $('#q-key').textContent = 'Ctrl
 const indexState = { rev: null };
 function refreshIndexState() {
   // Resolves with what the index said, so the console can report it; never
-  // fills in a revision or status the index did not give.
-  return call('overview').then((a) => {
+  // fills in a revision or status the index did not give. The first reading
+  // shares the page's own overview question; later ones ask afresh, since
+  // they are how a rebuilt index is noticed.
+  const asking = indexState.rev == null ? keep('overview') : call('overview');
+  return asking.then((a) => {
     const chip = $('#index-state');
     if (a.failed) throw new Error(a.text || 'overview could not answer');
     const p = a.provenance || {};
@@ -2416,7 +2439,11 @@ function refreshIndexState() {
     chip.textContent = `rev ${a.index_revision ?? '?'}${sha ? ' · ' + sha : ''} · ${status}`;
     chip.className = `index-chip${p.head_matches_build === false ? ' stale' : ''}`;
     chip.title = p.caveat || `Index revision ${a.index_revision ?? 'unknown'}; ${p.exact_share == null ? 'the share proven by a compiler is unknown' : `${Math.round(p.exact_share * 100)}% of bound references proven by a compiler`}.`;
-    if (indexState.rev != null && indexState.rev !== a.index_revision) toast('The index was rebuilt. Answers below may be from the previous revision; reload the page to refresh them.');
+    if (indexState.rev != null && indexState.rev !== a.index_revision) {
+      kept.clear();
+      toast('The index was rebuilt. Answers below may be from the previous revision; reload the page to refresh them.');
+    }
+    kept.set(keptKey('overview', {}), Promise.resolve(a));
     indexState.rev = a.index_revision;
     return { rev: a.index_revision, status, sha };
   }).catch((e) => { const chip = $('#index-state'); chip.textContent = 'index unreachable'; chip.className = 'index-chip down'; throw e; });
