@@ -207,6 +207,12 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 .handoff-form { display: grid; grid-template-columns: 170px minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; align-items: end; margin-top: 16px; }
 .handoff-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); }
 .handoff-form .mp-input { margin-top: 0; }
+.sev { font: 600 12px var(--mono); white-space: nowrap; }
+.sev-bad { color: var(--bad); }
+.sev-caution { color: var(--caution); }
+.sev-good { color: var(--good); }
+.card-val.val-bad { color: var(--bad); }
+.card-val.val-accent { color: var(--accent); }
 
 /* ---------------------------------------------------------------- confidence */
 .fill-exact  { background: var(--t-exact); }

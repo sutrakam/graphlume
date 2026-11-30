@@ -1839,6 +1839,104 @@ function pagedInventory({ tool, noun, controls, filterArgs, head, row }) {
   return [h('form', { class: 'inv-filter', role: 'search', onsubmit: (e) => { e.preventDefault(); load(true); } }, controls), box];
 }
 
+/* Policy & CI: the rules this repository declares for itself (policy: and
+   architecture: in .graphlume.yml), checked the way CI checks them, by the
+   same commands. Read-only: nothing here gates or changes anything. */
+function policyView({ base = '' } = {}) {
+  const baseIn = h('input', { type: 'search', id: 'policy-base', value: base, autocomplete: 'off', spellcheck: 'false',
+    'aria-label': 'Compare from this revision', placeholder: 'Base revision (default: origin/main, main or master)' });
+  const form = h('form', { class: 'search', role: 'search', onsubmit: (e) => {
+    e.preventDefault();
+    const v = baseIn.value.trim();
+    location.hash = v ? `#/policy?base=${encodeURIComponent(v)}` : '#/policy';
+  } }, baseIn);
+  const args = base ? { base } : {};
+  const section = (title, ...kids) => h('section', { class: 'section', 'aria-label': title }, h('h2', { text: title }), kids);
+  return [
+    h('h1', { class: 'page-title', text: 'Policy & CI' }),
+    h('p', { class: 'lede', text: 'The rules this repository declares for itself, checked as CI checks them: against the change from a base revision, and the committed index.' }),
+    form,
+    section('Policy check', pending(ask('policy', args), 'the policy check', (a) => policyBody(a, args))),
+    section('Architecture',
+      h('p', { class: 'sub' }, 'Which declared components call which, and the calls a rule forbids. ', h('a', { href: '#/map?arch=1' }, 'Show them on the map')),
+      pending(ask('arch', {}), 'the architecture', archBody)),
+    section('What each rule checks', pending(ask('overview'), 'the declared rules', rulesBody)),
+    section('Put it in CI',
+      h('p', { class: 'sub', text: 'The same check as SARIF for GitHub code scanning. It exits 2 when an error-severity rule is broken.' }),
+      copyable(`graphlume policy check${base ? ` --base ${base}` : ''} --format sarif --out policy.sarif`)),
+  ];
+}
+
+const sevMark = (severity) => h('span', { class: `sev ${/^(error|high|critical)$/.test(severity) ? 'sev-bad' : 'sev-caution'}`, text: severity || 'error' });
+
+function policyBody(a, args) {
+  if (a.failed) return emptyState(a);
+  const evaluated = a.evaluated || [];
+  if (!evaluated.length) {
+    return withAside(nothing('No policy is declared',
+      'This repository has no policy: block in .graphlume.yml, so the check evaluated no rule. Every rule type, with an example block:',
+      copyable('graphlume policy explain')), askNote(a));
+  }
+  const violations = a.violations || [];
+  const range = `${a.base_rev || args.base || 'base'}..${a.head_rev || 'HEAD'}`;
+  const errors = a.errors || 0;
+  const warnings = a.warnings || 0;
+  return withAside(h('div', null,
+    h('p', { class: 'verdict' }, h('b', { text: a.passed === false ? 'Failed' : 'Passed' }),
+      ` for ${range}: ${plural(errors, 'error')}, ${plural(warnings, 'warning')} from ${plural(evaluated.length, 'rule type')} checked.`),
+    h('div', { class: 'metric-cards' },
+      metric(errors, 'Errors', 'Fail the check (exit 2)', errors ? 'val-bad' : 'val-good'),
+      metric(warnings, 'Warnings', 'Reported; do not fail', warnings ? 'val-caution' : 'val-good'),
+      metric(evaluated.length, 'Rule types', evaluated.join(', '), 'val-accent')),
+    violations.length
+      ? clientPaged(violations, 'violations', (rows) => simpleTable(['Rule', 'Severity', 'Where', 'What', 'How sure'], rows.map((v) => [
+        h('span', { class: 'tag', text: v.rule || '' }), sevMark(v.severity),
+        v.path ? whereCell(v.path, v.line) : h('span', { class: 'muted', text: 'no single file' }),
+        h('span', { class: 'why', text: v.message || '' }), tierMark(v.confidence)])))
+      : h('p', { class: 'sub', text: `No rule is broken between ${range}.` })),
+    limitsNote(a), askNote(a));
+}
+
+function archBody(a) {
+  if (a.failed) return emptyState(a);
+  if (!a.architecture_declared) {
+    return withAside(nothing('No architecture is declared',
+      a.note || 'Add an architecture: block to .graphlume.yml: components by path, and rules saying which may not call which.',
+      copyable('graphlume policy explain')), askNote(a));
+  }
+  const comps = a.components || [];
+  const crossings = a.crossings || [];
+  const violations = a.violations || [];
+  return withAside(h('div', null,
+    h('div', { class: 'metric-cards' },
+      metric(comps.length, 'Components', comps.map((c) => c.name).join(', ')),
+      metric(violations.length, 'Forbidden calls', `${plural(a.rules_evaluated || 0, 'rule')} checked`, violations.length ? 'val-bad' : 'val-good'),
+      metric(a.unassigned_symbols ?? '—', 'Outside every component', 'Definitions no component includes')),
+    h('h3', { class: 'brief-h', text: 'Calls between components' }),
+    crossings.length
+      ? clientPaged(crossings, 'crossings', (rows) => simpleTable(['From', 'To', 'Calls', 'Allowed', 'Weakest link'], rows.map((c) => [
+        h('span', { class: 'name', text: c.from }), h('span', { class: 'name', text: c.to }), h('span', { text: String(c.count) }),
+        h('span', { class: `sev ${c.violation ? 'sev-bad' : 'sev-good'}`, text: c.violation ? 'forbidden' : 'allowed' }),
+        tierMark(c.weakest_confidence)])))
+      : h('p', { class: 'sub', text: 'No component calls another.' }),
+    violations.length > 0 && [h('h3', { class: 'brief-h', text: 'Forbidden calls' }),
+      clientPaged(violations, 'forbidden calls', (rows) => simpleTable(['Rule', 'Call', 'Where', 'How sure'], rows.map((v) => [
+        h('span', { class: 'tag', text: v.rule_id }),
+        h('span', { class: 'why', text: `${v.from_symbol} (${v.from_component}) ${String(v.kind || 'reaches').toLowerCase()} ${v.to_symbol} (${v.to_component})` }),
+        v.file_path ? whereCell(v.file_path, v.line) : '', tierMark(v.confidence)])))]),
+    limitsNote(a), askNote(a));
+}
+
+function rulesBody(a) {
+  if (a.failed) return emptyState(a);
+  const p = (a.rules || {}).policy || {};
+  const rules = p.rules || [];
+  if (!rules.length) return nothing('No rule is configured', 'Every rule type, what it checks and an example block:', copyable('graphlume policy explain'));
+  return h('div', null,
+    h('ul', { class: 'rows' }, rules.map((r) => h('li', { class: 'plain-row' }, h('b', { text: r.name }), ' ', h('span', { class: 'why', text: r.summary })))),
+    p.source && h('p', { class: 'sub', text: `Read from ${p.source}.` }));
+}
+
 function endpointsView() {
   const method = h('select', { 'aria-label': 'Method', class: 'inv-method' },
     ['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => h('option', { value: m, text: m || 'Any method' })));
@@ -2478,6 +2576,7 @@ function render() {
   else if (head === 'sql') { nodes = sqlQueryView(); section = 'sql'; title = 'SQL Query'; }
   else if (head === 'agents') { nodes = agentsView(); section = 'agents'; title = 'Agents & Setup'; }
   else if (head === 'indexes') { nodes = indexesView(); section = 'indexes'; title = 'Indexes'; }
+  else if (head === 'policy') { nodes = policyView(params); section = 'policy'; title = 'Policy & CI'; }
   else { nodes = homeView(); section = 'home'; title = 'Home'; }
 
   document.body.classList.toggle('is-map', head === 'map');
@@ -2543,7 +2642,7 @@ const COMMANDS = [
   ['Map: call flow lanes', '#/map?v=flow'], ['Map: communities', '#/map?v=communities'],
   ['Path between two symbols', '#/path'], ['Explore routes and tables', '#/explore'], ['Blast radius of a change (PR impact)', '#/impact'],
   ['Plan a change', '#/change'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'],
-  ['Blind spots', '#/blindspots'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
+  ['Blind spots', '#/blindspots'], ['Policy and CI checks', '#/policy'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
   ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Home', '#/home'],
 ];
 const jump = { items: [], at: -1, seq: 0 };
