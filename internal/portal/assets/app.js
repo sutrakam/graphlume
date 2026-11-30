@@ -1887,9 +1887,12 @@ function pagedInventory({ tool, noun, controls, filterArgs, head, row, onAnswer 
       if (fresh && !items.length) { box.replaceChildren(emptyState(a)); return; }
       tbody.append(...items.map(row));
       shown += items.length;
+      // The item envelope pages under `page`; an answer paged at the top level
+      // ({limit, offset, total, truncated}, as plan 2 pages the CLI's JSON) is
+      // read the same way, so its count is still the whole.
       const page = a.page || {};
-      const total = typeof page.total === 'number' ? page.total : shown;
-      next = page.next_offset || 0;
+      const total = typeof page.total === 'number' ? page.total : typeof a.total === 'number' ? a.total : shown;
+      next = page.next_offset || (!a.page && a.truncated && shown < total ? (a.offset || 0) + items.length : 0);
       count.textContent = `Showing ${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${noun}`;
       more.hidden = !next;
       more.disabled = false;
@@ -2661,59 +2664,59 @@ function invariantsView() {
   ];
 }
 
+const KEY_STATES = { undeclared: ['read, declared nowhere', 'sev-bad'], unread: ['declared, never read', 'sev-caution'], declared: ['declared and read', 'sev-good'] };
 function configInfraView() {
-  const box = h('div', null, loading('Loading configuration keys and deployment units'));
-  const card = (value, label, sub, tone) => h('div', { class: 'metric-card' },
-    h('div', { class: `card-val ${tone}`, text: String(value) }),
-    h('div', { class: 'card-lbl', text: label }),
-    h('div', { class: 'card-sub', text: sub }));
-
-  const cfgSQL = "SELECT cu.key_name, cu.mechanism, count(*) AS reads, min(f.path) AS sample_file FROM config_usages cu JOIN files f ON f.id = cu.file_id WHERE cu.index_run_id = (SELECT id FROM index_runs WHERE committed = 1) GROUP BY cu.key_name, cu.mechanism ORDER BY reads DESC, cu.key_name ASC LIMIT 200";
-  const infraSQL = "SELECT u.name, u.kind, f.path FROM infra_units u JOIN files f ON f.id = u.file_id WHERE u.index_run_id = (SELECT id FROM index_runs WHERE committed = 1) ORDER BY u.kind ASC, u.name ASC LIMIT 200";
-
-  Promise.all([
-    call('graph', { query: cfgSQL, limit: 200 }),
-    call('graph', { query: infraSQL, limit: 200 }),
-  ]).then(([cfgAns, infraAns]) => {
-    const cfgRows = parseTable(cfgAns.text || '').filter((r) => r.key_name);
-    const infraRows = parseTable(infraAns.text || '').filter((r) => r.name);
-    const totalReads = cfgRows.reduce((acc, r) => acc + (Number(r.reads) || 0), 0);
-
-    const cfgSection = cfgRows.length
-      ? h('div', { class: 'table-wrap' },
-        h('table', { class: 'locked-table' },
-          h('thead', null, h('tr', null, ['Configuration Key', 'Mechanism', 'Reads', 'Sample File'].map((c) => h('th', { text: c })))),
-          h('tbody', null, cfgRows.map((r) => h('tr', { class: 'row-52' },
-            h('td', null, h('span', { class: 'name', text: r.key_name })),
-            h('td', null, h('span', { class: 'badge', text: r.mechanism || 'config' })),
-            h('td', { class: 'num', text: r.reads }),
-            h('td', null, fileLink(r.sample_file)))))))
-      : h('p', { class: 'sub', text: 'No configuration key reads recorded in this index.' });
-
-    const infraSection = infraRows.length
-      ? h('div', { class: 'table-wrap' },
-        h('table', { class: 'locked-table' },
-          h('thead', null, h('tr', null, ['Deployment / Infra Unit', 'Kind', 'Manifest File'].map((c) => h('th', { text: c })))),
-          h('tbody', null, infraRows.map((r) => h('tr', { class: 'row-52' },
-            h('td', null, h('span', { class: 'name', text: r.name })),
-            h('td', null, h('span', { class: 'badge', text: r.kind })),
-            h('td', null, fileLink(r.path)))))))
-      : h('p', { class: 'sub', text: 'No deployment or infrastructure units recorded in this index.' });
-
-    box.replaceChildren(
-      h('div', { class: 'metric-cards' },
-        card(cfgRows.length, 'Config Keys (Top 200)', 'Distinct key/mechanism pairs', 'val-accent'),
-        card(totalReads, 'Config Reads', 'Total reads across shown keys', 'val-ink'),
-        card(infraRows.length, 'Infra Units (Top 200)', 'Services, deployments & stages', 'val-good')),
-      h('section', { class: 'section' }, h('h2', { text: 'Configuration & Environment Keys' }), cfgSection),
-      h('section', { class: 'section' }, h('h2', { text: 'Deployment & Infrastructure Units' }), infraSection));
-  }).catch((err) => box.replaceChildren(failure('Config & Infra', err)));
-
+  const state = h('select', { 'aria-label': 'Key state', class: 'inv-method' },
+    [['', 'Every key'], ['undeclared', 'Read but declared nowhere'], ['unread', 'Declared, never read'], ['declared', 'Declared and read']]
+      .map(([v, t]) => h('option', { value: v, text: t })));
+  const text = h('input', { type: 'search', class: 'mp-input', 'aria-label': 'Filter keys by name', placeholder: 'Filter by key name, e.g. DATABASE' });
+  const cards = h('div', { class: 'metric-cards' });
   return [
     h('h1', { class: 'page-title', text: 'Configuration Keys & Infrastructure' }),
-    h('p', { class: 'lede', text: 'Environment variables, application config keys (names only, never secret values), and deployment units extracted from the indexed repository.' }),
-    box,
+    h('p', { class: 'lede', text: 'Configuration keys the code reads and the files declare (names only, never values), and the deployment units the manifests describe.' }),
+    cards,
+    h('section', { class: 'section' }, h('h2', { text: 'Configuration & Environment Keys' }),
+      pagedInventory({
+        tool: 'config', noun: 'keys', controls: [state, text],
+        filterArgs: () => ({ ...(state.value ? { status: state.value } : {}), ...(text.value.trim() ? { query: text.value.trim() } : {}) }),
+        onAnswer: (a) => {
+          const m = /(\d+) configuration key\(s\): (\d+) read but declared nowhere, (\d+) declared and never read, (\d+) declared and read/.exec(a.summary || '');
+          if (!m) return;
+          cards.replaceChildren(
+            metric(m[1], 'Keys', 'Declared or read anywhere'),
+            metric(m[2], 'Read, declared nowhere', 'A service needing one fails at start-up', Number(m[2]) ? 'val-bad' : 'val-good'),
+            metric(m[3], 'Declared, never read', 'Dead configuration, or a lookup the scan cannot see', Number(m[3]) ? 'val-caution' : 'val-good'));
+        },
+        head: [
+          h('colgroup', null, h('col', { class: 'col-25' }), h('col', { class: 'col-15' }), h('col', { class: 'col-25' }), h('col', { class: 'col-35' })),
+          h('thead', null, h('tr', null, ['Key', 'State', 'Where', 'Detail'].map((c) => h('th', { text: c })))),
+        ],
+        row: (i) => {
+          const st = /^(undeclared|unread|declared):/.exec(i.why || '');
+          const [word, tone] = KEY_STATES[st ? st[1] : 'declared'];
+          return h('tr', { class: 'row-52' },
+            h('td', null, h('span', { class: 'name', text: i.name })),
+            h('td', null, h('span', { class: `sev ${tone}`, text: word })),
+            h('td', null, i.path ? whereCell(i.path, i.line) : ''),
+            h('td', null, h('span', { class: 'why', text: (i.why || '').replace(/^[a-z]+: /, '') })));
+        },
+      })),
+    infraSection(),
   ];
+}
+
+/* Deployment units. No tool lists them yet (parity P3: infra), so this reads
+   them with the graph tool's read-only SQL, as the page always has. */
+function infraSection() {
+  const box = h('div', null, loading('Reading the deployment units'));
+  const sql = "SELECT u.name, u.kind, f.path FROM infra_units u JOIN files f ON f.id = u.file_id WHERE u.index_run_id = (SELECT id FROM index_runs WHERE committed = 1) ORDER BY u.kind ASC, u.name ASC LIMIT 200";
+  ask('graph', { query: sql, limit: 200 }).then((a) => {
+    const rows = parseTable(a.text || '').filter((r) => r.name);
+    if (!rows.length) { box.replaceChildren(h('p', { class: 'sub', text: 'No deployment or infrastructure unit is recorded in this index.' })); return; }
+    box.replaceChildren(clientPaged(rows, 'units', (page) => simpleTable(['Unit', 'Kind', 'Manifest'], page.map((r) => [
+      h('span', { class: 'name', text: r.name }), h('span', { class: 'tag', text: r.kind }), fileLink(r.path)]))));
+  }).catch((err) => box.replaceChildren(failure('The deployment units', err)));
+  return h('section', { class: 'section' }, h('h2', { text: 'Deployment & Infrastructure Units' }), box);
 }
 
 // ---------------------------------------------------------------- hub
