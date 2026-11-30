@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -141,5 +142,46 @@ func TestInterruptedWhenTheProcessIsGone(t *testing.T) {
 	s.Phase = PhaseDone
 	if s.Interrupted() {
 		t.Error("a finished state counted as interrupted")
+	}
+}
+
+// Failed is what `enrich status` names as the indexers that did not finish;
+// a step still running or reused is not one of them.
+func TestFailedListsOnlyTheStepsThatFailed(t *testing.T) {
+	s := State{Steps: []Step{
+		{Project: "a", Status: "done"}, {Project: "b", Status: "failed"},
+		{Project: "c", Status: "running"}, {Project: "d", Status: "failed"}, {Project: "e", Status: "reused"},
+	}}
+	got := s.Failed()
+	if len(got) != 2 || got[0].Project != "b" || got[1].Project != "d" {
+		t.Errorf("Failed() = %+v; want b and d", got)
+	}
+	if (State{}).Failed() != nil {
+		t.Error("a state with no steps has failed steps")
+	}
+}
+
+// The enrich directory can arrive in a repository; Save never writes through
+// one that is a file or a symbolic link.
+func TestSaveRefusesAnEnrichPathThatIsNotADirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(Dir(dir), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(dir, State{PID: 1}); err == nil || !strings.Contains(err.Error(), "is not a directory") {
+		t.Errorf("Save over a file = %v; want a refusal", err)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	link, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.Symlink(elsewhere, Dir(link)); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(link, State{PID: 1}); err == nil {
+		t.Error("Save wrote through a symbolic link")
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Errorf("the link's target was written: %v", entries)
 	}
 }
