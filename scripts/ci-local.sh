@@ -26,6 +26,17 @@ cd "$(git rev-parse --show-toplevel)"
 step() { printf '\n\033[1m==> %s\033[0m\n' "$1"; }
 trap 'printf "\n\033[31mFAILED\033[0m at: %s\n" "${current:-setup}" >&2' ERR
 
+# --- toolchain architecture --------------------------------------------------
+# An amd64 Go on an Apple-silicon Mac runs under Rosetta: timing tests and
+# benchmarks run slower and noisier than CI's, and default builds are x86.
+# Warn, do not fail: the results are still correct.
+if [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] &&
+	[ "$(go env GOHOSTARCH)" != arm64 ]; then
+	printf '\033[33mwarning:\033[0m go is %s/%s on an arm64 Mac (Rosetta): timings are skewed and builds are x86.\n' \
+		"$(go env GOHOSTOS)" "$(go env GOHOSTARCH)" >&2
+	printf '         Install the darwin-arm64 Go from https://go.dev/dl/, or export GOARCH=arm64.\n' >&2
+fi
+
 # --- lint -------------------------------------------------------------------
 current="gofmt"; step "$current"
 unformatted=$(gofmt -l .)

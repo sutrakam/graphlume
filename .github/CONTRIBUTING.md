@@ -13,6 +13,11 @@ go build ./... && go test -race ./...
 
 If that works, you have a complete development environment.
 
+On an Apple-silicon Mac, check `go env GOHOSTARCH` says `arm64`. An amd64 Go
+installs and runs without complaint under Rosetta, but test timings and
+benchmarks are then skewed and builds are x86. `scripts/ci-local.sh` warns
+about it. Install the darwin-arm64 Go, or `export GOARCH=arm64` meanwhile.
+
 ## Before opening a PR
 
 ```bash
