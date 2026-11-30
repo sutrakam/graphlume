@@ -1923,6 +1923,131 @@ function estateBody(action, symbol) {
   })];
 }
 
+/* Dependencies: what the manifests declare and how much of it is imported,
+   checked against advisories the reader supplies (nothing is downloaded),
+   their licences from files on this machine, and the SBOM. Each tab is one
+   report tool, asked when its tab is open. */
+function depsView(params) {
+  const declared = ask('deps');
+  const tabs = [
+    { id: 'declared', label: 'Declared', lede: 'Every dependency a manifest declares, with how many indexed files import it.',
+      count: declared.then((a) => (a.dependencies || []).length), panel: () => pending(declared, 'the declared dependencies', depsDeclaredPanel) },
+    { id: 'vulns', label: 'Advisories', lede: 'Declared dependencies checked against OSV advisories you supply. Nothing is downloaded.',
+      count: null, panel: () => vulnsPanel(params.advisories || '') },
+    { id: 'licences', label: 'Licences', lede: 'The licence of each dependency, read from files already on this machine.',
+      count: null, panel: () => pending(ask('licenses'), 'the licences', licencesPanel) },
+    { id: 'sbom', label: 'SBOM', lede: 'A CycloneDX bill of materials of the declared dependencies.',
+      count: null, panel: () => pending(ask('sbom'), 'the bill of materials', sbomPanel) },
+  ];
+  return [
+    h('h1', { class: 'page-title', text: 'Dependencies' }),
+    h('p', { class: 'lede', text: 'What this repository depends on, what it actually imports, what advisories say about it and under which licences.' }),
+    ...tabbed('#/deps', params, tabs, 'Dependency views'),
+  ];
+}
+
+function depsDeclaredPanel(a) {
+  if (a.failed) return emptyState(a);
+  const all = a.dependencies || [];
+  if (!all.length) return withAside(nothing('No dependency manifest is indexed', a.summary || 'go.mod, package.json, pom.xml, build.gradle, requirements.txt, pyproject.toml and Cargo.toml are read.'), askNote(a));
+  const notImported = (d) => !d.Indirect && d.Importers === 0;
+  const unused = h('input', { type: 'checkbox' });
+  const box = h('div');
+  const draw = () => {
+    const rows = unused.checked ? all.filter(notImported) : all;
+    box.replaceChildren(clientPaged(rows, 'dependencies', (page) => simpleTable(
+      ['Package', 'Version', 'Ecosystem', 'Scope', 'Declared in', 'Imported by'], page.map((d) => [
+        h('span', { class: 'name', text: d.Name }), h('span', { text: d.Version || '—' }), h('span', { class: 'tag', text: d.Ecosystem }),
+        h('span', { text: d.Scope || '—' }), d.Manifest ? whereCell(d.Manifest, d.Line) : '',
+        h('span', { class: 'why', text: d.Indirect ? 'indirect (the manifest says so)' : plural(d.Importers, 'file') })]))));
+  };
+  unused.addEventListener('change', draw);
+  draw();
+  const runtime = all.filter((d) => d.Scope === 'runtime').length;
+  const idle = all.filter(notImported).length;
+  return withAside(h('div', null,
+    h('div', { class: 'metric-cards' },
+      metric(all.length, 'Declared', 'In every manifest the index read'),
+      metric(runtime, 'Runtime', `${all.length - runtime} for development or tests`),
+      metric(idle, 'Not imported', 'No indexed file imports them', idle ? 'val-caution' : 'val-good')),
+    h('label', { class: 'mp-check' }, unused, 'Only the ones no indexed file imports'), box),
+    limitsNote(a), askNote(a));
+}
+
+function vulnsPanel(advisories) {
+  const input = h('input', { type: 'search', class: 'mp-input', value: advisories, 'aria-label': 'Advisory files in this repository',
+    placeholder: 'security/osv.json, or a directory of OSV files' });
+  const form = h('form', { class: 'inv-filter', role: 'search', onsubmit: (e) => {
+    e.preventDefault();
+    location.hash = withQuery('#/deps', { tab: 'vulns', advisories: input.value.trim() });
+  } }, input, h('button', { type: 'submit', class: 'top-action-btn', text: 'Check' }));
+  const paths = advisories.split(',').map((s) => s.trim()).filter(Boolean);
+  return h('div', null, form, pending(ask('vulns', paths.length ? { advisories: paths } : {}), 'the advisory check', vulnsBody));
+}
+
+const REACH_WORDS = {
+  referenced: 'used: a symbol it names is referenced', imported_symbol_use_unknown: 'imported; use not known',
+  import_use_unknown: 'not known', not_imported: 'not imported',
+};
+function vulnsBody(a) {
+  if (a.failed) return emptyState(a);
+  if (a.checked === false) {
+    return withAside(nothing('No advisories were given, so nothing was checked',
+      `${plural(a.declared_dependencies || 0, 'declared dependency', 'declared dependencies')} would be. This is not a clean result.`,
+      ...(a.how_to_obtain_advisories || []),
+      copyable('graphlume vulns --advisories security/osv.json')), askNote(a));
+  }
+  const findings = a.findings || [];
+  const s = a.summary || {};
+  const affected = s.affected ?? findings.length;
+  return withAside(h('div', null,
+    h('div', { class: 'metric-cards' },
+      metric(affected, 'Affected', 'Declared versions an advisory covers', affected ? 'val-bad' : 'val-good'),
+      metric(s.referenced ?? 0, 'Used', 'A symbol the advisory names is referenced'),
+      metric(s.not_affected ?? 0, 'Not affected', 'Compared and cleared')),
+    findings.length
+      ? clientPaged(findings, 'findings', (rows) => simpleTable(['Advisory', 'Package', 'Declared in', 'Fixed in', 'Used here'], rows.map((f) => {
+        const p = f.package || {};
+        return [h('span', { class: 'name', text: [f.advisory, f.severity].filter(Boolean).join(' · ') }),
+          h('span', { class: 'name', text: `${p.name || ''} ${p.version || ''}`.trim() }),
+          p.manifest ? whereCell(p.manifest, p.line) : '',
+          h('span', { class: 'why', text: (f.fixed_in || []).join(', ') || 'no fix listed' }),
+          h('span', { class: 'why', text: REACH_WORDS[(f.reachability || {}).state] || 'not known' })];
+      })))
+      : nothing('No declared dependency is affected', 'By the advisories given. An advisory you did not supply was not checked.')),
+    limitsNote({ ...a, notes: [...(a.caveats || []), ...(a.notes || [])] }), askNote(a));
+}
+
+function licencesPanel(a) {
+  if (a.failed) return emptyState(a);
+  const rows = a.dependencies || [];
+  if (!rows.length) return withAside(nothing('No dependency manifest is indexed', 'So there are no licences to report.'), askNote(a));
+  const cat = (a.summary || {}).by_category || {};
+  const copyleft = (cat.weak_copyleft || 0) + (cat.strong_copyleft || 0);
+  return withAside(h('div', null,
+    h('div', { class: 'metric-cards' },
+      metric(cat.permissive || 0, 'Permissive'),
+      metric(copyleft, 'Copyleft', `${cat.strong_copyleft || 0} strong`, cat.strong_copyleft ? 'val-caution' : 'val-ink'),
+      metric(cat.unknown || 0, 'Unknown', 'No licence found on this machine', cat.unknown ? 'val-caution' : 'val-good')),
+    clientPaged(rows, 'licences', (page) => simpleTable(['Package', 'Licence', 'Category', 'Found in'], page.map((d) => [
+      h('span', { class: 'name', text: `${d.name} ${d.version || ''}`.trim() }), h('span', { text: d.license }),
+      h('span', { class: 'tag', text: String(d.category || '').replace('_', ' ') }),
+      h('span', { class: 'why', text: d.source === 'unknown' ? (d.reason || 'not found') : [d.source, d.path].filter(Boolean).join(': ') })])))),
+    limitsNote({ ...a, notes: [a.note].filter(Boolean) }), askNote(a));
+}
+
+function sbomPanel(a) {
+  if (a.failed) return emptyState(a);
+  const comps = a.components || [];
+  if (!comps.length) return withAside(nothing('The SBOM lists no component', 'The index holds no declared dependency.'), askNote(a));
+  return withAside(h('div', null,
+    h('p', { class: 'sub', text: `CycloneDX ${a.specVersion || ''}: ${plural(comps.length, 'component')}. Packages only a lockfile names are not listed.` }),
+    clientPaged(comps, 'components', (page) => simpleTable(['Component', 'Version', 'Package URL'], page.map((c) => [
+      h('span', { class: 'name', text: c.name }), h('span', { text: c.version || '—' }), h('span', { class: 'where', text: c.purl || '' })]))),
+    h('p', { class: 'sub', text: 'Write the whole document to a file:' }), copyable('graphlume sbom > sbom.cdx.json')),
+    askNote(a));
+}
+
 /* Policy & CI: the rules this repository declares for itself (policy: and
    architecture: in .graphlume.yml), checked the way CI checks them, by the
    same commands. Read-only: nothing here gates or changes anything. */
@@ -2662,6 +2787,7 @@ function render() {
   else if (head === 'indexes') { nodes = indexesView(); section = 'indexes'; title = 'Indexes'; }
   else if (head === 'policy') { nodes = policyView(params); section = 'policy'; title = 'Policy & CI'; }
   else if (head === 'estate') { nodes = estateView(params); section = 'estate'; title = 'Estate'; }
+  else if (head === 'deps') { nodes = depsView(params); section = 'deps'; title = 'Dependencies'; }
   else { nodes = homeView(); section = 'home'; title = 'Home'; }
 
   document.body.classList.toggle('is-map', head === 'map');
@@ -2726,7 +2852,7 @@ const COMMANDS = [
   ['Map: impact rings of a symbol', '#/map?v=impact'], ['Map: dependency matrix', '#/map?v=matrix'], ['Map: risk treemap', '#/map?v=risk'],
   ['Map: call flow lanes', '#/map?v=flow'], ['Map: communities', '#/map?v=communities'],
   ['Path between two symbols', '#/path'], ['Explore routes and tables', '#/explore'], ['Estate: repositories read together', '#/estate'], ['Blast radius of a change (PR impact)', '#/impact'],
-  ['Plan a change', '#/change'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'],
+  ['Plan a change', '#/change'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'], ['Dependencies, advisories and licences', '#/deps'],
   ['Blind spots', '#/blindspots'], ['Policy and CI checks', '#/policy'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
   ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Home', '#/home'],
 ];
