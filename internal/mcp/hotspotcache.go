@@ -19,8 +19,9 @@ const (
 	// hotspotComputeTimeout bounds a ranking that outlives the call that
 	// started it.
 	hotspotComputeTimeout = 30 * time.Second
-	// hotspotCacheSize is how many rankings are kept.
-	hotspotCacheSize = 4
+	// hotspotCacheSize is how many rankings are kept: the advisories' one and
+	// a few the hotspots tool was asked for, per HEAD and index run.
+	hotspotCacheSize = 8
 )
 
 // hotspotKey is what a ranking depends on: the repository's history up to
@@ -32,6 +33,10 @@ type hotspotKey struct {
 	repo  string
 	head  string
 	runID int64
+	// opts is what was ranked: window, limit, path, tests. Every field is
+	// comparable, so two questions share a ranking only when they asked the
+	// same one.
+	opts hotspots.Options
 }
 
 // hotspotFlight is one ranking, in flight or done. rep and err are written
@@ -114,7 +119,16 @@ func (c *hotspotCache) run(ctx context.Context, key hotspotKey, f *hotspotFlight
 // rankHotspots ranks the repository's change hotspots for the advisories,
 // through the cache, keyed by the HEAD read from the repository's files.
 func (s *Server) rankHotspots(ctx context.Context, runID int64, wait time.Duration) (*hotspots.Report, bool, error) {
-	key := hotspotKey{repo: s.deps.Config.RepoRoot, runID: runID}
+	return s.rankHotspotsFor(ctx, runID, hotspots.Options{
+		Limit: hotspotAdvisoryRank, CommitWindow: hotspotAdvisoryWindow,
+	}, wait)
+}
+
+// rankHotspotsFor is one ranking through the cache: the same options on the
+// same HEAD and index run are ranked once, and calls that arrive while it runs
+// share it. A kept Report is shared by every caller and must not be modified.
+func (s *Server) rankHotspotsFor(ctx context.Context, runID int64, opts hotspots.Options, wait time.Duration) (*hotspots.Report, bool, error) {
+	key := hotspotKey{repo: s.deps.Config.RepoRoot, runID: runID, opts: opts}
 	if key.repo != "" {
 		head, err := acquiregit.ResolveHeadSHA(ctx, key.repo)
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -125,8 +139,6 @@ func (s *Server) rankHotspots(ctx context.Context, runID int64, wait time.Durati
 		}
 	}
 	return s.hotspots.rank(ctx, key, wait, func(ctx context.Context) (*hotspots.Report, error) {
-		return hotspots.Rank(ctx, s.deps.History, s.deps.Registry, runID, hotspots.Options{
-			Limit: hotspotAdvisoryRank, CommitWindow: hotspotAdvisoryWindow,
-		})
+		return hotspots.Rank(ctx, s.deps.History, s.deps.Registry, runID, opts)
 	})
 }

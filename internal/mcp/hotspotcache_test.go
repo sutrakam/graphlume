@@ -192,3 +192,56 @@ func TestHotspotCacheBoundsAndForgetsFailures(t *testing.T) {
 		t.Fatalf("a ranking with no HEAD was cached: ran %d time(s), want 2", runs-before)
 	}
 }
+
+// countingHistory is a git log that answers at once and counts its calls.
+type countingHistory struct {
+	commits fixedHistory
+	calls   atomic.Int32
+}
+
+func (c *countingHistory) Commits(ctx context.Context, limit int) ([]hotspots.Commit, error) {
+	c.calls.Add(1)
+	return c.commits.Commits(ctx, limit)
+}
+
+// The hotspots tool answers from the server's ranking cache: on one index
+// revision and one HEAD, the same arguments read git log once. Other
+// arguments are another ranking, and answering from a kept ranking does not
+// change it.
+func TestHotspotsToolReusesTheRankingForOneRevision(t *testing.T) {
+	t.Setenv("PATH", "")
+	hist := &countingHistory{commits: fixedHistory{
+		{SHA: "a", When: 1_700_000_000, Paths: []string{"svc/flow.go", "svc/store.go"}},
+		{SHA: "b", When: 1_700_100_000, Paths: []string{"svc/flow.go", "svc/store.go"}},
+		{SHA: "c", When: 1_700_200_000, Paths: []string{"svc/flow.go"}},
+	}}
+	fs := newFullServer(t, seedScope, withHistory(hist))
+	root := fs.srv.deps.Config.RepoRoot
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("a2dbf38767bd469088e94ee97a761b92deddefc8\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(args map[string]any) Response {
+		t.Helper()
+		res := callTool(t, fs.sess, "hotspots", args)
+		if res.IsError {
+			t.Fatalf("hotspots failed:\n%s", resultText(res))
+		}
+		return structured(t, res.StructuredContent)
+	}
+	first := ask(map[string]any{})
+	second := ask(map[string]any{})
+	if n := hist.calls.Load(); n != 1 {
+		t.Fatalf("git log ran %d times for two identical questions on one revision, want 1", n)
+	}
+	if len(first.Items) == 0 || len(first.Items) != len(second.Items) || len(first.Notes) != len(second.Notes) {
+		t.Fatalf("the second answer differs from the first: %d/%d items, %d/%d notes",
+			len(first.Items), len(second.Items), len(first.Notes), len(second.Notes))
+	}
+	ask(map[string]any{"commits": 2})
+	if n := hist.calls.Load(); n != 2 {
+		t.Fatalf("git log ran %d times after a different window was asked for, want 2", n)
+	}
+}
