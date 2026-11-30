@@ -434,33 +434,39 @@ func TestImpactDiffJSONSummarisesSeedsUnlessDetailed(t *testing.T) {
 		t.Fatalf("impact --json: %v\n%s", err, out)
 	}
 	var sum struct {
-		Seeds         []map[string]json.RawMessage `json:"seeds"`
-		Impacted      []json.RawMessage            `json:"impacted"`
-		ImpactedTotal int                          `json:"impacted_total"`
+		Format string            `json:"format"`
+		Seeds  []json.RawMessage `json:"seeds"`
+		Files  []struct {
+			Seeds []map[string]json.RawMessage `json:"seeds"`
+		} `json:"files"`
+		SeedsTotal    int               `json:"seeds_total"`
+		Impacted      []json.RawMessage `json:"impacted"`
+		ImpactedTotal int               `json:"impacted_total"`
 	}
 	if err := json.Unmarshal([]byte(out), &sum); err != nil {
 		t.Fatalf("parse: %v\n%s", err, out)
 	}
-	if len(sum.Seeds) == 0 {
-		t.Fatal("no seeds")
+	if sum.Format != impact.SummaryFormat || sum.Seeds != nil || sum.SeedsTotal == 0 || len(sum.Files) == 0 {
+		t.Fatalf("not an impact-summary/2 answer: format %q, flat seeds %d, total %d, files %d", sum.Format, len(sum.Seeds), sum.SeedsTotal, len(sum.Files))
 	}
-	for _, sd := range sum.Seeds {
-		if _, ok := sd["report"]; ok {
-			t.Fatal("a seed carries its full report without --detail")
-		}
-		for _, k := range []string{"name", "change_kind", "direct", "indirect", "risk_level"} {
-			if _, ok := sd[k]; !ok {
-				t.Errorf("seed summary lacks %q: %v", k, sd)
+	for _, f := range sum.Files {
+		for _, sd := range f.Seeds {
+			if _, ok := sd["report"]; ok {
+				t.Fatal("a seed carries its full report without --detail")
+			}
+			for _, k := range []string{"name", "direct", "indirect", "risk_level"} {
+				if _, ok := sd[k]; !ok {
+					t.Errorf("seed summary lacks %q: %v", k, sd)
+				}
 			}
 		}
 	}
 	if sum.ImpactedTotal < len(sum.Impacted) {
 		t.Errorf("impacted_total %d < %d rows", sum.ImpactedTotal, len(sum.Impacted))
 	}
-	// report pr reads this file as an impact.DiffReport; it must still decode.
-	var asReport impact.DiffReport
-	if err := json.Unmarshal([]byte(out), &asReport); err != nil || asReport.BaseRev != "HEAD~1" {
-		t.Errorf("summary no longer decodes as a DiffReport: %v", err)
+	// report pr reads this file through impact.DecodeDiffJSON.
+	if asReport, _, err := impact.DecodeDiffJSON([]byte(out)); err != nil || asReport.BaseRev != "HEAD~1" {
+		t.Errorf("summary does not decode as a DiffReport: %v", err)
 	}
 
 	detailed, err := execImpact(t, r.root, true, "--base", "HEAD~1", "--head", "HEAD", "--detail")

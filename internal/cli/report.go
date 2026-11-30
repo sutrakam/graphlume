@@ -74,10 +74,18 @@ func (in *reportInputs) load() (report.PRInput, error) {
 		return pr, errors.New("pass at least one of --impact, --verify, --hotspots, --blindspots, --arch")
 	}
 	if in.impactPath != "" {
-		pr.Impact = &impact.DiffReport{}
-		if err := readJSONFile(in.impactPath, "base_rev", pr.Impact); err != nil {
+		// impact --json prints impact-summary/2 (seeds under files), --detail
+		// prints every seed's report, and files saved before summary/2 hold a
+		// flat seeds array: DecodeDiffJSON reads all three.
+		var raw json.RawMessage
+		if err := readJSONFile(in.impactPath, "base_rev", &raw); err != nil {
 			return pr, err
 		}
+		rep, _, err := impact.DecodeDiffJSON(raw)
+		if err != nil {
+			return pr, fmt.Errorf("parse %s: %w", in.impactPath, err)
+		}
+		pr.Impact = &rep
 	}
 	if in.verifyPath != "" {
 		pr.Verify = &report.VerifyInput{}

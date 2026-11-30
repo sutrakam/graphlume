@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -60,7 +62,10 @@ walks INWARD from each one to everything that depends on it.
   graphlume impact --base main --head my-branch --depth 3
   graphlume impact --base origin/main --json
 
---json names each changed symbol and counts its blast radius; --detail adds each symbol's full report.
+--json groups the changed symbols by file, riskiest first, counts those that
+reach nothing instead of listing them, and stops near 24 KB of them; the answer
+names the next --offset (format impact-summary/2). --limit 0 lists every one;
+--detail prints each symbol's full report instead.
 
 The direction is the whole point. A change to a symbol threatens the code that
 DEPENDS ON it, not the code it calls, so this walks callers rather than callees.
@@ -109,9 +114,13 @@ dropped, so none is left unedited. Each bucket is counted across all pages;
 		fmt.Sprintf("confidence floor for the blast radius (exact|high|medium|low) (default %s)",
 			impact.DefaultMinConfidence))
 	cmd.Flags().Int("max-seeds", 0, "maximum changed symbols to analyse (0 = default)")
-	cmd.Flags().Int("limit", 0, "maximum rows to print per section, or sites per page with --enumerate (0 = default)")
+	cmd.Flags().Int("limit", 0, "rows to print per section; with --json, changed symbols per page (still bounded by size) and impacted rows; --limit 0 prints every row; sites per page with --enumerate")
 	cmd.Flags().String("enumerate", "", "list every direct site of this symbol, bucketed by confidence, instead of a diff's blast radius")
-	cmd.Flags().Int("offset", 0, "with --enumerate, sites to skip: the next page's offset is printed")
+	cmd.Flags().Int("offset", 0, "with --json, changed symbols to skip; with --enumerate, sites to skip: the next page's offset is printed")
+	if cmd.Annotations == nil {
+		cmd.Annotations = map[string]string{}
+	}
+	cmd.Annotations[limitZeroMeansAll] = "true"
 	cmd.Flags().Bool("detail", false, "with --json, include every seed's full blast-radius report (large: about 8 KB per seed)")
 	return cmd
 }
@@ -131,6 +140,9 @@ func runImpactEnumerate(cmd *cobra.Command, g *Global, name string) error {
 	offset := mustInt(cmd, "offset")
 	if offset < 0 || mustInt(cmd, "limit") < 0 {
 		return errors.New("--limit and --offset must not be negative")
+	}
+	if cmd.Flags().Changed("limit") && mustInt(cmd, "limit") == 0 {
+		return fmt.Errorf("--limit 0 is every seed of a diff's --json; --enumerate pages at most %d sites at a time", impact.MaxEnumerateLimit)
 	}
 
 	s, err := openQuery(ctx, g)
@@ -210,6 +222,9 @@ func runImpactDiff(cmd *cobra.Command, g *Global) error {
 	if err != nil {
 		return err
 	}
+	if mustInt(cmd, "offset") < 0 || mustInt(cmd, "limit") < 0 {
+		return errors.New("--limit and --offset must not be negative")
+	}
 
 	root := g.Config().RepoRoot
 	repo, err := acquiregit.Open(root)
@@ -251,11 +266,16 @@ func runImpactDiff(cmd *cobra.Command, g *Global) error {
 		if detail, _ := cmd.Flags().GetBool("detail"); detail {
 			return emitJSON(cmd.OutOrStdout(), rep)
 		}
-		return emitJSON(cmd.OutOrStdout(), summariseDiff(rep, mustInt(cmd, "limit")))
+		return emitJSON(cmd.OutOrStdout(), summariseDiff(rep, impactSummaryArgs{
+			Offset: mustInt(cmd, "offset"), Limit: mustInt(cmd, "limit"), LimitSet: cmd.Flags().Changed("limit"),
+		}))
 	}
 
 	limit := mustInt(cmd, "limit")
-	if limit <= 0 {
+	switch {
+	case limit == 0 && cmd.Flags().Changed("limit"):
+		limit = math.MaxInt // --limit 0: every row
+	case limit <= 0:
 		limit = defaultImpactListLimit
 	}
 	writeImpactDiff(cmd.OutOrStdout(), rep, limit, bindingCaveat(rep.Completeness.Resolution))
@@ -266,52 +286,158 @@ func runImpactDiff(cmd *cobra.Command, g *Global) error {
 // not given: about 10k tokens.
 const defaultImpactJSONRows = 200
 
-// impactSeedSummary is one changed symbol as `impact --json` reports it by
-// default: who it is, what git did to its file, and how far its blast radius
-// reached. The whole per-seed Report is `--detail`.
-type impactSeedSummary struct {
-	capability.Symbol
-	ChangeKind  acquiregit.ChangeKind `json:"change_kind"`
-	IndexedPath string                `json:"indexed_path"`
-	Direct      int                   `json:"direct"`
-	Indirect    int                   `json:"indirect"`
-	RiskLevel   string                `json:"risk_level"`
-	RiskScore   int                   `json:"risk_score"`
-	Truncated   bool                  `json:"truncated,omitempty"`
+// impactSummarySeedBudget bounds the `files` section of `impact --json`, in
+// bytes of compact JSON. The whole answer is meant to stay under 30k tokens
+// (about 120 KB at four bytes a token, as printed with indentation): this
+// section was 109 KB of a 136 KB answer on a 470-seed diff before it was
+// bounded by size (audit follow-up X1), and the other sections (impacted at
+// 200 rows, changed and unindexed files, unknowns) take most of the rest.
+// Seeds are added riskiest first until the next one would pass the budget;
+// the answer says how many were left and where the next page starts.
+// --limit 0 lifts it.
+const impactSummarySeedBudget = 24 << 10
+
+// impactSummaryArgs are the paging flags as `impact --json` read them.
+// LimitSet distinguishes --limit 0 (every seed, no byte budget) from no
+// --limit at all (the byte budget alone).
+type impactSummaryArgs struct {
+	Offset, Limit int
+	LimitSet      bool
 }
 
-// impactDiffSummary is the DiffReport with seeds summarised and impacted
-// capped. Its outer Seeds and Impacted shadow the embedded ones (encoding/json
-// prefers the shallower field), so every other key, and the document's shape
-// as report pr reads it, is unchanged.
+// impactDiffSummary is `impact --json` without --detail: format
+// impact-summary/2. The changed symbols are grouped by file, riskiest first,
+// those that reach nothing are counted in their file's `unreached` rather
+// than listed, and the list is bounded by bytes (impactSummarySeedBudget).
+// The outer Seeds shadows the report's flat seeds array (encoding/json
+// prefers the shallower field) and is always nil, so the key is absent;
+// impact.DecodeDiffJSON reads this form, --detail's and the flat one before
+// it.
+//
+// The seeds_* paging fields mean what listPage's do (offset, limit, total,
+// returned as seeds_shown, next_offset, truncated), prefixed because the
+// report already has a truncated of its own. Paging is over the ranked list
+// of seeds that reach something; seeds_total counts every analysed seed and
+// seeds_unreached the ones that reach nothing.
 type impactDiffSummary struct {
+	Format string `json:"format"`
 	impact.DiffReport
-	Seeds             []impactSeedSummary `json:"seeds"`
-	Impacted          []impact.Impacted   `json:"impacted"`
-	ImpactedTotal     int                 `json:"impacted_total"`
-	ImpactedTruncated bool                `json:"impacted_truncated"`
-	DetailHint        string              `json:"detail_hint"`
+	Seeds                 []impact.Seed        `json:"seeds,omitempty"`
+	Files                 []impact.SummaryFile `json:"files"`
+	SeedsTotal            int                  `json:"seeds_total"`
+	SeedsShown            int                  `json:"seeds_shown"`
+	SeedsUnreached        int                  `json:"seeds_unreached"`
+	SeedsOffset           int                  `json:"seeds_offset"`
+	SeedsLimit            int                  `json:"seeds_limit"`
+	SeedsNextOffset       int                  `json:"seeds_next_offset,omitempty"`
+	SeedsTruncated        bool                 `json:"seeds_truncated"`
+	UnreachedFilesOmitted int                  `json:"unreached_files_omitted,omitempty"`
+	Impacted              []impact.Impacted    `json:"impacted"`
+	ImpactedTotal         int                  `json:"impacted_total"`
+	ImpactedTruncated     bool                 `json:"impacted_truncated"`
+	DetailHint            string               `json:"detail_hint"`
 }
 
-func summariseDiff(rep impact.DiffReport, limit int) impactDiffSummary {
-	if limit <= 0 {
-		limit = defaultImpactJSONRows
+// summaryFileKey groups seeds by file. A file has one change kind and one
+// indexed path, so the path decides; the other two are part of the key so a
+// report that disagreed with itself would show both rather than merge them.
+func summaryFileKey(sd impact.Seed) string {
+	return sd.FilePath + "\x00" + sd.IndexedPath + "\x00" + string(sd.ChangeKind)
+}
+
+func jsonLen(v any) int {
+	b, _ := json.Marshal(v)
+	return len(b)
+}
+
+func summariseDiff(rep impact.DiffReport, a impactSummaryArgs) impactDiffSummary {
+	ranked := impact.RankSeeds(rep.Seeds)
+	var reached, unreached []impact.Seed
+	unreachedIn := map[string]int{}
+	for _, sd := range ranked {
+		if impact.Reaches(sd) {
+			reached = append(reached, sd)
+			continue
+		}
+		unreached = append(unreached, sd)
+		unreachedIn[summaryFileKey(sd)]++
 	}
-	seeds := make([]impactSeedSummary, 0, len(rep.Seeds))
-	for _, sd := range rep.Seeds {
-		seeds = append(seeds, impactSeedSummary{
-			Symbol: sd.Symbol, ChangeKind: sd.ChangeKind, IndexedPath: sd.IndexedPath,
-			Direct: len(sd.Report.Direct), Indirect: len(sd.Report.Indirect),
-			RiskLevel: sd.Report.Risk.Level, RiskScore: sd.Report.Risk.Score,
-			Truncated: sd.Report.Truncated,
-		})
+	budget := impactSummarySeedBudget
+	if a.LimitSet && a.Limit == 0 {
+		budget = 0
 	}
-	impacted, pg := pageRows(rep.Impacted, 0, limit)
-	return impactDiffSummary{
-		DiffReport: rep, Seeds: seeds,
-		Impacted: impacted, ImpactedTotal: pg.Total, ImpactedTruncated: pg.Truncated,
-		DetailHint: "per-seed reports are omitted; pass --detail for them",
+	page, _ := pageRows(reached, a.Offset, a.Limit)
+
+	files := []impact.SummaryFile{}
+	at := map[string]int{}
+	used, shown := 0, 0
+	for _, sd := range page {
+		entry := impact.SummarySeedOf(sd)
+		cost := jsonLen(entry) + 1
+		k := summaryFileKey(sd)
+		i, ok := at[k]
+		var f impact.SummaryFile
+		if !ok {
+			f = impact.SummaryFileOf(sd)
+			f.Unreached = unreachedIn[k]
+			cost += jsonLen(f) + 1
+		}
+		if budget > 0 && shown > 0 && used+cost > budget {
+			break
+		}
+		if !ok {
+			i = len(files)
+			at[k] = i
+			files = append(files, f)
+		}
+		files[i].Seeds = append(files[i].Seeds, entry)
+		used += cost
+		shown++
 	}
+	// The first page also names the files whose every changed symbol reaches
+	// nothing, with their counts, while the budget lasts.
+	omitted := 0
+	if a.Offset == 0 {
+		for _, sd := range unreached {
+			k := summaryFileKey(sd)
+			if _, seen := at[k]; seen {
+				continue
+			}
+			at[k] = -1
+			f := impact.SummaryFileOf(sd)
+			f.Unreached = unreachedIn[k]
+			cost := jsonLen(f) + 1
+			if budget > 0 && used+cost > budget {
+				omitted++
+				continue
+			}
+			files = append(files, f)
+			used += cost
+		}
+	}
+
+	next := min(a.Offset, len(reached)) + shown
+	s := impactDiffSummary{
+		Format: impact.SummaryFormat, DiffReport: rep, Files: files,
+		SeedsTotal: len(rep.Seeds), SeedsShown: shown, SeedsUnreached: len(unreached),
+		SeedsOffset: a.Offset, SeedsLimit: a.Limit, SeedsTruncated: next < len(reached),
+		UnreachedFilesOmitted: omitted,
+		DetailHint: "seeds are grouped by file and those that reach nothing are counted, not listed; " +
+			"pass --detail for every seed's full report",
+	}
+	if s.SeedsTruncated {
+		s.SeedsNextOffset = next
+	}
+	impactedLimit := defaultImpactJSONRows
+	switch {
+	case a.LimitSet && a.Limit == 0:
+		impactedLimit = 0
+	case a.Limit > 0:
+		impactedLimit = a.Limit
+	}
+	impacted, pg := pageRows(rep.Impacted, 0, impactedLimit)
+	s.Impacted, s.ImpactedTotal, s.ImpactedTruncated = impacted, pg.Total, pg.Truncated
+	return s
 }
 
 // canonicalRoot resolves symlinks in the project root.
