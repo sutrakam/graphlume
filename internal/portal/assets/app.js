@@ -630,6 +630,7 @@ const SYMBOL_TABS = [
   { id: 'reach', label: 'What could break', tool: 'impact', arg: 'symbol', floor: true, lede: 'Everything a change to it can reach, nearest first.' },
   { id: 'tests', label: 'Tests', tool: 'tests', arg: 'symbol', lede: 'Tests that reach it. Run the ones found through a call first.' },
   { id: 'types', label: 'Type hierarchy', tool: 'implementations', arg: 'name', lede: 'What it implements or extends, and what is built on it.' },
+  { id: 'owners', label: 'Owners', tool: 'owners', arg: 'symbol', lazy: true, lede: 'Who has recently changed the code a change to it reaches, and how many people hold its own file. Names only, never addresses.' },
 ];
 
 function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
@@ -640,7 +641,12 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
   const panel = h('div', { role: 'tabpanel', id: 'tabpanel' });
   const cache = new Map();
 
-  call('symbol', { name }).then((a) => {
+  const looked = call('symbol', { name });
+  const defined = looked.then((a) => {
+    const inPath = (a.items || []).filter((i) => !path || (i.path || '').includes(path));
+    return inPath.find((i) => !line || String(i.line) === String(line)) || inPath[0] || (a.items || [])[0] || null;
+  }).catch(() => null);
+  looked.then((a) => {
     const inPath = (a.items || []).filter((i) => !path || (i.path || '').includes(path));
     const def = inPath.find((i) => !line || String(i.line) === String(line)) || inPath[0] || (a.items || [])[0];
     // A table and a route are also found by name, and each has a page made
@@ -677,7 +683,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     return a;
   };
   const preload = (t) => call(t.tool, { [t.arg]: name, ...selector() });
-  for (const t of SYMBOL_TABS) cache.set(t.id, preload(t));
+  for (const t of SYMBOL_TABS) if (!t.lazy) cache.set(t.id, preload(t));
 
   // The one-sentence answer: the judgement from impact, and how many
   // tests reach the symbol. It stays one sentence whatever the index can vouch
@@ -719,6 +725,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
       onclick: () => go({ tab: t.id }),
     }, t.label, h('span', { class: 'c', id: `count-${t.id}` }))));
   for (const t of SYMBOL_TABS) {
+    if (!cache.has(t.id)) continue;
     cache.get(t.id).then((a) => {
       const slot = $(`#count-${t.id}`);
       if (!slot) return;
@@ -782,8 +789,8 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
   panel.setAttribute('aria-labelledby', `tab-${spec.id}`);
   panel.append(h('div', { class: 'panel-head' }, h('p', { text: spec.lede }), filter), loading('Reading the index'));
   // Unfiltered, the tab shows the answer already fetched for its count.
-  (level ? call(spec.tool, args) : cache.get(spec.id))
-    .then((a) => { panel.lastChild.replaceWith(answerBlock(a)); })
+  (level || !cache.has(spec.id) ? call(spec.tool, args) : cache.get(spec.id))
+    .then((a) => { panel.lastChild.replaceWith(spec.id === 'owners' ? ownersPanel(a, defined) : answerBlock(a)); })
     .catch((err) => { panel.lastChild.replaceWith(failure(spec.label, err)); });
 
   queueMicrotask(() => {
@@ -791,6 +798,27 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     if (want) { sessionStorage.removeItem('graphlume.focusTab'); const b = $(`#tab-${want}`); if (b) b.focus(); }
   });
   return [header, verdict, caveat, tabs, panel];
+}
+
+/* Owners: the people owners names (who changed what a change here reaches)
+   and the bus factor of the definition's own file (busfactor). */
+function ownersPanel(a, defined) {
+  if (a.failed || !(a.items || []).length) return answerBlock(a);
+  const w = a.history_window || {};
+  const window = w.commits
+    ? `From ${plural(w.commits, 'commit')}${w.from ? ` between ${w.from} and ${w.to}` : ''}${w.partial ? ', where the history was cut short' : ''}.`
+    : '';
+  const bus = h('div', { class: 'note' }, h('h3', { text: 'Bus factor of its file' }), h('p', { class: 'busy', text: 'Reading the history of its file' }));
+  defined.then((def) => {
+    if (!def || !def.path) { bus.lastChild.replaceWith(h('p', { text: 'The definition was not found, so its file could not be measured.' })); return null; }
+    return ask('busfactor', { path: def.path, files: true, min_commits: 1, limit: 1 }).then((b) => {
+      const row = (b.items || [])[0];
+      bus.lastChild.replaceWith(h('p', { text: row ? `${def.path}: ${row.why}` : `${def.path} has too few commits to measure.` }));
+    });
+  }).catch((err) => bus.lastChild.replaceWith(h('p', { text: `Its file could not be measured: ${err.message}` })));
+  return h('div', { class: 'with-aside' },
+    h('div', null, h('p', { class: 'sub', text: `${foundLine(a)} ${window}`.trim() }), itemsTable(a.items, { relationship: false, why: 'What they changed' })),
+    h('aside', null, bus, limitsNote(a), askNote(a)));
 }
 
 // ---------------------------------------------------------------- a file, a route, a table
