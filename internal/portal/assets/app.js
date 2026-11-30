@@ -2554,6 +2554,55 @@ if (dockEl) {
   dockHeight();
 }
 
+/* The console's one running command: Esc, or a new command, stops it. */
+let consoleRun = null;
+
+/* A path with a folder and a line, "services/api/json.go:19", becomes a link
+   to the file's page. Everything else stays text (h() never parses markup). */
+const PATH_LINE = /((?:[\w@.-]+\/)+[\w@.-]+\.[A-Za-z0-9]{1,8}):(\d+)/g;
+function linkified(text) {
+  const s = String(text);
+  const out = [];
+  let at = 0;
+  for (const m of s.matchAll(PATH_LINE)) {
+    if (m.index > at) out.push(s.slice(at, m.index));
+    out.push(h('a', { class: 'term-link', href: fileHref(m[1]), title: `Open ${m[1]}` }, m[0]));
+    at = m.index + m[0].length;
+  }
+  if (at < s.length) out.push(s.slice(at));
+  return out;
+}
+
+/* A tool's text answer in its sections ("=== SYSTEM METADATA ===" and the
+   rest). The metadata's first line is the answer's summary and is shown; the
+   remaining lines (revision, notes) fold under it. */
+function consoleAnswer(text) {
+  const sections = [];
+  let cur = null;
+  for (const line of String(text).split('\n')) {
+    const m = /^=== (.+) ===$/.exec(line);
+    if (m) { cur = { title: m[1], lines: [] }; sections.push(cur); continue; }
+    if (!cur) { cur = { title: '', lines: [] }; sections.push(cur); }
+    cur.lines.push(line);
+  }
+  return sections.flatMap((s) => {
+    if (s.title === 'SYSTEM METADATA') {
+      const [first, ...rest] = s.lines.filter((l) => l.trim());
+      return [
+        first && h('pre', { class: 'term-line term-pre' }, linkified(first)),
+        rest.length && h('details', { class: 'term-meta' },
+          h('summary', { text: `Index details (${rest.length} line${rest.length === 1 ? '' : 's'})` }),
+          h('pre', { class: 'term-pre' }, linkified(rest.join('\n')))),
+      ];
+    }
+    const body = s.lines.join('\n').trim();
+    return [s.title && h('div', { class: 'term-line term-dim', text: s.title.toLowerCase() }),
+      body && h('pre', { class: 'term-line term-pre' }, linkified(body))];
+  }).filter(Boolean);
+}
+
+const LOOKUPS = new Set(['symbol', 'callers', 'callees', 'impact', 'explore']);
+
 async function runTerminalCmd(rawCmd) {
   const status = $('#dock-status-text');
   const body = $('#terminal-body');
@@ -2583,12 +2632,15 @@ async function runTerminalCmd(rawCmd) {
   if (status) status.textContent = `Running: $ ${trimmed}...`;
 
   const appendOutput = (text, isErr = false) => {
-    const pre = h('pre', {
-      class: `term-line ${isErr ? 'term-err' : 'term-pre'}`
-    });
-    pre.textContent = text;
-    body.append(pre);
+    if (isErr) body.append(h('pre', { class: 'term-line term-err', text }));
+    else body.append(...consoleAnswer(text));
     body.scrollTop = body.scrollHeight;
+  };
+
+  const appendNeutral = (msg) => {
+    body.append(h('div', { class: 'term-line term-none', text: `○ ${msg}` }));
+    body.scrollTop = body.scrollHeight;
+    if (status) status.textContent = msg;
   };
 
   const appendSuccess = (msg) => {
@@ -2632,6 +2684,12 @@ Tip: You can prefix commands with 'graphlume' (e.g. 'graphlume doctor') or run t
   }
 
   const t0 = performance.now();
+  if (consoleRun) consoleRun.abort();
+  const run = new AbortController();
+  consoleRun = run;
+  const tick = setInterval(() => {
+    if (status) status.textContent = `Running: $ ${trimmed} · ${((performance.now() - t0) / 1000).toFixed(1)}s · Esc to cancel`;
+  }, 100);
   try {
     let toolName = '';
     let toolArgs = {};
@@ -2705,26 +2763,38 @@ Tip: You can prefix commands with 'graphlume' (e.g. 'graphlume doctor') or run t
       }
     }
 
-    const res = await call(toolName, toolArgs);
+    const res = await call(toolName, toolArgs, { signal: run.signal });
     const elapsed = Math.round(performance.now() - t0);
-    if (res.failed) {
+    if (notFound(res) || (LOOKUPS.has(toolName) && !res.failed && !(res.items || []).length)) {
+      if (res.text) appendOutput(res.text);
+      appendNeutral(`Not found: ${rest} (${elapsed}ms)`);
+    } else if (res.failed) {
       appendOutput(res.text || 'Error executing tool', true);
       appendError(`Command failed (${elapsed}ms)`);
     } else {
+      appendOutput(res.text || JSON.stringify(res, null, 2));
       if (verb === 'doctor') {
-        appendOutput(res.text || JSON.stringify(res, null, 2));
         appendOutput('This is the state of the index. For the full check of the runtime, SQLite and the graph\'s invariants, run in a shell:\n  graphlume doctor --verify-index');
-      } else {
-        appendOutput(res.text || JSON.stringify(res, null, 2));
       }
       appendSuccess(`Command completed: ${clean} (${elapsed}ms)`);
     }
   } catch (err) {
     const elapsed = Math.round(performance.now() - t0);
-    appendOutput(`Error: ${err.message}`, true);
-    appendError(`Command failed (${elapsed}ms)`);
+    if (err.name === 'AbortError') appendNeutral(`Cancelled after ${elapsed}ms: ${trimmed}`);
+    else if (err.code === 'unknown_tool') appendError(`Unknown command '${verb}'. Type help to see the commands.`);
+    else {
+      appendOutput(`Error: ${err.message}`, true);
+      appendError(`Command failed (${elapsed}ms)`);
+    }
+  } finally {
+    clearInterval(tick);
+    if (consoleRun === run) consoleRun = null;
   }
 }
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && consoleRun) { e.preventDefault(); consoleRun.abort(); }
+});
 
 const reindexBtn = $('#reindex-btn');
 if (reindexBtn) reindexBtn.addEventListener('click', () => {
@@ -2742,11 +2812,23 @@ if (dockBtn) dockBtn.addEventListener('click', () => toggleDock());
 
 const dockToggle = $('#dock-toggle');
 if (dockToggle) dockToggle.addEventListener('click', (e) => {
-  if (!e.target.closest('#dock-expand-btn')) toggleDock();
+  if (!e.target.closest('.dock-action-btn')) toggleDock();
 });
 
 const dockExpandBtn = $('#dock-expand-btn');
 if (dockExpandBtn) dockExpandBtn.addEventListener('click', () => toggleDock());
+
+const dockCopyBtn = $('#dock-copy-btn');
+if (dockCopyBtn) dockCopyBtn.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#terminal-body').innerText); toast('Copied the console'); }
+  catch { toast('Copy failed. Select the text instead.'); }
+});
+
+const dockClearBtn = $('#dock-clear-btn');
+if (dockClearBtn) dockClearBtn.addEventListener('click', () => {
+  $('#terminal-body').replaceChildren();
+  const s = $('#dock-status-text'); if (s) s.textContent = 'Ready';
+});
 
 const termForm = $('#terminal-form');
 if (termForm) termForm.addEventListener('submit', (e) => {

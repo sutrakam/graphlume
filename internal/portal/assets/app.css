@@ -655,6 +655,11 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 .term-cmd { color: var(--accent); font-weight: 600; }
 .term-good { color: var(--good); }
 .term-err { color: var(--bad); }
+.term-none { color: var(--ink-2); }
+.term-link { color: var(--accent); }
+.term-meta { margin: 0 0 6px; }
+.term-meta summary { cursor: pointer; color: var(--ink-3); }
+.dock-controls { display: flex; gap: 6px; }
 .term-pre { white-space: pre-wrap; font-family: var(--mono); margin: 6px 0; max-height: 380px; overflow-y: auto; }
 .where-full { color: var(--accent); font-family: var(--mono); font-size: 11px; margin-top: 4px; word-break: break-all; }
 .mp-quick-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
