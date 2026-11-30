@@ -158,7 +158,8 @@ body.is-map .side { padding: 10px 6px; align-items: stretch; }
 body.is-map .side a { grid-template-columns: 1fr; justify-items: center; padding: 9px 0 7px; row-gap: 3px; }
 body.is-map .side .ic { grid-row: auto; }
 body.is-map .side a .n { font: 600 10.5px var(--body); }
-body.is-map .side a .d, body.is-map .side-foot { display: none; }
+/* The 64px icon rail has no room for a heading; each link's own short name .n stays. */
+body.is-map .side a .d, body.is-map .side-foot, body.is-map .side-heading { display: none; }
 main { padding: 24px 32px 64px; min-width: 0; max-width: 1360px; }
 main:focus { outline: none; }
 body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(--dock-h)); overflow: hidden; }
