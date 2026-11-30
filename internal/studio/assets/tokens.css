@@ -15,7 +15,8 @@
   --rail-ink: #E8E9EE; --rail-ink-2: #A3A9B8; --rail-ink-3: #8A91A3;
   --rail-line-hover: #3A4152; --rail-chip: #2C3243; --rail-chip-ink: #C9CEDA;
   --rail-crit-bg: #5A1F1B; --rail-crit-ink: #FFB4AB; --rail-icon-bg: #232A3D;
-  --logo-1: #4C66FF; --logo-2: #2A43C9;
+  /* Same logo colour as the portal (--brand in internal/portal/assets/app.css) and favicon.svg. */
+  --logo-1: #1967d2; --logo-2: #1967d2;
 
   /* Action */
   --acc: #3452F0; --acc-2: #2A43C9; --acc-bg: #E9EDFF; --acc-lume: #8CA0FF;

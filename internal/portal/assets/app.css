@@ -17,6 +17,9 @@
   --ink: #202124; --ink-2: #3c4043; --ink-3: #5f6368;
   --line: #dadce0; --line-strong: #80868b;
   --accent: #1967d2; --accent-hi: #174ea6; --accent-soft: #e8f0fe; --on-accent: #ffffff;
+  /* The logo keeps one colour in both themes: the dark blocks below repeat these values unchanged.
+     favicon.svg and Studio's --logo-* tokens use the same values. */
+  --brand: #1967d2; --brand-on: #ffffff; --brand-soft: #e8f0fe;
   --caution: #b06000; --caution-soft: #fef7e0; --good: #137333; --good-soft: #e6f4ea; --bad: #c5221f;
   --t-exact: #202124; --t-high: #3c4043; --t-medium: #80868b; --t-low: #bdc1c6;
   --c-exact: #1a73e8; --c-high: #188038; --c-medium: #e37400; --c-low: #d93025; --c-dir: #9334e6; --c-file: #5f6368; --c-sym: #1967d2; --c-table: #a142f4;
@@ -31,6 +34,7 @@
     --ink: #e8eaed; --ink-2: #bdc1c6; --ink-3: #9aa0a6;
     --line: #3c4043; --line-strong: #80868b;
     --accent: #8ab4f8; --accent-hi: #aecbfa; --accent-soft: #263a5c; --on-accent: #202124;
+    --brand: #1967d2; --brand-on: #ffffff; --brand-soft: #e8f0fe;
     --caution: #fdd663; --caution-soft: #3c3419; --good: #81c995; --good-soft: #1e3a2b; --bad: #f28b82;
     --t-exact: #e8eaed; --t-high: #bdc1c6; --t-medium: #80868b; --t-low: #5f6368;
     --c-exact: #8ab4f8; --c-high: #81c995; --c-medium: #fdd663; --c-low: #f28b82; --c-dir: #c58af9; --c-file: #9aa0a6; --c-sym: #8ab4f8; --c-table: #d7aefb;
@@ -42,6 +46,7 @@
   --ink: #e8eaed; --ink-2: #bdc1c6; --ink-3: #9aa0a6;
   --line: #3c4043; --line-strong: #80868b;
   --accent: #8ab4f8; --accent-hi: #aecbfa; --accent-soft: #263a5c; --on-accent: #202124;
+  --brand: #1967d2; --brand-on: #ffffff; --brand-soft: #e8f0fe;
   --caution: #fdd663; --caution-soft: #3c3419; --good: #81c995; --good-soft: #1e3a2b; --bad: #f28b82;
   --t-exact: #e8eaed; --t-high: #bdc1c6; --t-medium: #80868b; --t-low: #5f6368;
   --c-exact: #8ab4f8; --c-high: #81c995; --c-medium: #fdd663; --c-low: #f28b82; --c-dir: #c58af9; --c-file: #9aa0a6; --c-sym: #8ab4f8; --c-table: #d7aefb;
@@ -76,10 +81,10 @@ button { font: inherit; color: inherit; }
 .top-crumb { font-size: 13px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
 .brand { display: flex; align-items: center; gap: 10px; height: 100%; min-width: 0; text-decoration: none; color: var(--ink); }
 .logo { width: 28px; height: 28px; flex: none; }
-.logo-bg { fill: var(--accent); }
-.logo-line { fill: none; stroke: var(--on-accent); stroke-width: 2; stroke-linecap: round; opacity: .75; }
-.logo-node { fill: var(--on-accent); }
-.logo-core { fill: var(--accent-soft); stroke: var(--on-accent); stroke-width: 1.4; }
+.logo-bg { fill: var(--brand); }
+.logo-line { fill: none; stroke: var(--brand-on); stroke-width: 2; stroke-linecap: round; opacity: .85; }
+.logo-node { fill: var(--brand-on); }
+.logo-core { fill: var(--brand-soft); stroke: var(--brand-on); stroke-width: 1.4; }
 .brand-name { font: 500 20px var(--display); letter-spacing: .2px; white-space: nowrap; }
 .project-chip { font: 600 12.5px var(--mono); color: var(--ink-2); border: 1px solid var(--line-strong); border-radius: 999px; padding: 3px 11px; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search { position: relative; max-width: 680px; width: 100%; flex: 1; }
