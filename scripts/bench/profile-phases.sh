@@ -10,8 +10,10 @@
 #   graphlume init
 #   graphlume --trace-file <out>/clean-N/index.trace.json index --full --json
 #   graphlume --trace-file <out>/clean-N/resolve.trace.json resolve --foreground --json
-# under /usr/bin/time -l, keeping each command's stdout (<step>.json) and
-# stderr (<step>.err, which ends with time's report).
+# under /usr/bin/time -l, keeping each command's stdout (<step>.json),
+# stderr (<step>.err, which ends with time's report) and its resident size
+# sampled once a second (<step>.rss.tsv; scripts/bench/rss_by_phase.py names
+# the phase that held the peak).
 #
 # Then one profiled run of the same commands, in <out>/profiled/: CPU, block
 # and mutex profiles (GRAPHLUME_PROFILE_DIR for index, GRAPHLUME_RESOLVE_PROFILE
@@ -28,7 +30,7 @@
 set -uo pipefail
 
 if [ "$#" -lt 3 ]; then
-	sed -n '3,27p' "${BASH_SOURCE[0]}" | sed 's|^# \{0,1\}||' >&2
+	sed -n '3,29p' "${BASH_SOURCE[0]}" | sed 's|^# \{0,1\}||' >&2
 	exit 2
 fi
 bin=$(cd -- "$(dirname -- "$1")" && pwd)/$(basename -- "$1")
@@ -45,13 +47,34 @@ fi
 
 printf 'run\tstep\twall_s\tuser_s\tsys_s\tpeak_rss_mb\texit_code\n' >"$out/summary.tsv"
 
+# sample_rss <pid> <tsv>: the resident size of <pid>'s child (the graphlume
+# process /usr/bin/time runs) once a second, as "second<TAB>rss_mb", until
+# <pid> exits. rss_by_phase.py lines it up with the step's trace.
+sample_rss() {
+	local parent=$1 tsv=$2 t0=$SECONDS child rss
+	printf 'second\trss_mb\n' >"$tsv"
+	while kill -0 "$parent" 2>/dev/null; do
+		child=$(pgrep -P "$parent" | head -1)
+		if [ -n "$child" ]; then
+			rss=$(ps -o rss= -p "$child" 2>/dev/null | awk '{printf "%.0f", $1 / 1024}')
+			[ -n "$rss" ] && printf '%s\t%s\n' "$((SECONDS - t0))" "$rss" >>"$tsv"
+		fi
+		sleep 1
+	done
+}
+
 # step <run> <dir> <name> <command...>: one command, from the repository,
 # under /usr/bin/time -l, with one line added to summary.tsv.
 step() {
 	local run=$1 dir=$2 name=$3
 	shift 3
-	(cd "$repo" && /usr/bin/time -l "$@" </dev/null >"$dir/$name.json" 2>"$dir/$name.err")
+	(cd "$repo" && exec /usr/bin/time -l "$@" </dev/null >"$dir/$name.json" 2>"$dir/$name.err") &
+	local tpid=$!
+	sample_rss "$tpid" "$dir/$name.rss.tsv" &
+	local spid=$!
+	wait "$tpid"
 	local code=$? times rss
+	wait "$spid" 2>/dev/null
 	times=$(awk '/ real +[0-9.]+ user/ {w = $1; u = $3; s = $5} END {print w "\t" u "\t" s}' "$dir/$name.err")
 	rss=$(awk '/maximum resident set size/ {v = $1} END {printf "%.0f", v / 1048576}' "$dir/$name.err")
 	printf '%s\t%s\t%s\t%s\t%s\n' "$run" "$name" "$times" "$rss" "$code" >>"$out/summary.tsv"
