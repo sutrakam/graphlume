@@ -5,7 +5,7 @@ All notable changes to GraphLume are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.1.0] - 2026-11-27
+## [1.1.0] - 2026-11-30
 
 Everything since 1.0.0, in one release. It adds opt-in local semantic search,
 pinned dependency indexing (`deps.db`), OS-level enterprise policy locks, MCP
@@ -162,6 +162,7 @@ freshness gates.
 - A binary from `go install github.com/sutrakam/graphlume/cmd/graphlume@v1.1.0` reports `v1.1.0` instead of `dev`.
 - The container image's creation date and `org.opencontainers.image.created` label are the commit's time, so two builds of one tag carry the same metadata.
 - More ways to install: PyPI wheels, Debian and RPM packages (signed when a key is configured), an AUR `PKGBUILD`, a Nix flake, an aqua registry entry and a Docker MCP server definition, all built by the release workflow.
+- The offers to install the .NET SDK or a JDK through Homebrew say that Homebrew runs the system installer for it, which asks for your administrator password.
 
 ### Fixed
 - `impact`'s co-changed companions ignore commits touching more than 30 files, as `hotspots` already did: one formatter commit made every file a companion of the change.
