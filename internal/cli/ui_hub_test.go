@@ -230,3 +230,37 @@ func TestPortalRuntimeOnOutdatedIndexReturnsTheSchemaError(t *testing.T) {
 		t.Fatalf("error %v (%T) does not unwrap to store.ErrSchemaOutdated; the hub would answer 502", err, err)
 	}
 }
+
+// W-15: a hub serving on a non-default port answered, and attach said "No hub
+// is running". The configured port is the first place to look, not the only.
+func TestUIAttachFindsAHubOnAnyPort(t *testing.T) {
+	a, b := hubRepo(t, "hub-anyport-a"), hubRepo(t, "hub-anyport-b")
+	registered(t, b, "hub-anyport-b")
+	t.Setenv("GRAPHLUME_UI_PORT", "1") // nothing answers on the configured port
+
+	ctx, cancel := stdctx.WithCancel(stdctx.Background())
+	defer cancel()
+	buf := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() { done <- execUI(ctx, a, buf, "--foreground", "--port", "0", "--json") }()
+	u, err := url.Parse(waitForURL(t, buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runUICommand(t, t.TempDir(), "attach", b, "--json")
+	if err != nil {
+		t.Fatalf("attach: %v\n%s", err, out)
+	}
+	var j map[string]any
+	if err := json.Unmarshal([]byte(out), &j); err != nil {
+		t.Fatalf("%q: %v", out, err)
+	}
+	if got, _ := j["url"].(string); !strings.Contains(got, ":"+u.Port()+"/") {
+		t.Errorf("attach url = %q, want the hub on port %s", got, u.Port())
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("hub exited with %v", err)
+	}
+}

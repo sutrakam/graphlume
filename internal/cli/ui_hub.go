@@ -300,14 +300,17 @@ func spawnHub(g *Global, home string, opts uiOptions) (hubInfo, error) {
 	return hubInfo{}, fmt.Errorf("the portal hub did not answer within %s; its output is in %s", hubStartWait, logPath)
 }
 
-// runningHubURL is the project's URL on a hub already running on the default
-// (or configured) port, or "" when none answers.
+// runningHubURL is the project's URL on a running hub, or "" when none
+// answers. The configured port is tried first; then every hub procreg
+// recorded, newest first, because `ui --port N` and a hub that lost the
+// default port both serve elsewhere.
 func runningHubURL(id string) string {
-	port, err := uiPort(defaultUIPort, false)
-	if err != nil {
-		return ""
+	if port, err := uiPort(defaultUIPort, false); err == nil {
+		if info, res, _ := findHub(defaultUIHost, port); res == probeIsHub {
+			return projectURL(info.Address, id)
+		}
 	}
-	if info, res, _ := findHub(defaultUIHost, port); res == probeIsHub {
+	if info, res, _ := findHub(defaultUIHost, 0); res == probeIsHub {
 		return projectURL(info.Address, id)
 	}
 	return ""
