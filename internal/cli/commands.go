@@ -155,6 +155,20 @@ All figures are read from the registry. Nothing is estimated.`,
 				return err
 			}
 
+			// Started before the counts: the walk and the coverage query are
+			// the two slowest reads (1.3 s and 0.9 s on pulse) and depend on
+			// nothing below. The pool allows 8 read-only connections.
+			collectChanged := startChangedSinceIndex(ctx, g, db, runID)
+			type coverage struct {
+				langs []registry.CheckedLanguage
+				err   error
+			}
+			covCh := make(chan coverage, 1)
+			go func() {
+				l, err := registry.New(db).CompilerCoverage(ctx, runID, gotypes.Detail)
+				covCh <- coverage{l, err}
+			}()
+
 			// Count live rows rather than reading index_runs' snapshot columns.
 			//
 			// Those columns are written once, by CommitRun. Anything that
@@ -215,7 +229,8 @@ All figures are read from the registry. Nothing is estimated.`,
 					}
 				}
 			}
-			langs, err := registry.New(db).CompilerCoverage(ctx, runID, gotypes.Detail)
+			cov := <-covCh
+			langs, err := cov.langs, cov.err
 			if err != nil {
 				return err
 			}
@@ -243,7 +258,7 @@ All figures are read from the registry. Nothing is estimated.`,
 			st.LastAutoIndex = autorun.Read(filepath.Dir(g.DBPath()))
 			sem := g.semanticStatusFor(ctx, false)
 			st.Semantic = &sem
-			st.ChangedSinceIndex = changedSinceIndex(ctx, g, db, runID)
+			st.ChangedSinceIndex = collectChanged()
 			hooks := AllHooksStatus(cfg.RepoRoot)
 			st.KeptCurrentByHooks = hooks.PostCommit.Installed && hooks.PostMerge.Installed && hooks.PostCheckout.Installed
 			spin.Stop()
@@ -535,6 +550,8 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 				st.ChangedSinceIndex, plural(st.ChangedSinceIndex, "file has", "files have"))
 		case st.ChangedSinceIndex == 0:
 			_, _ = fmt.Fprintf(w, "Changed since:\tnothing; the index matches the files on disk\n")
+		case st.ChangedSinceIndex < 0:
+			_, _ = fmt.Fprintf(w, "Changed since:\tnot measured (the comparison with the files on disk did not finish in time); 'graphlume diff' lists the changes\n")
 		}
 		if st.KeptCurrentByHooks {
 			_, _ = fmt.Fprintf(w, "Kept current:\tby git hooks after every commit, merge and checkout\n")
@@ -2352,6 +2369,35 @@ Safe and idempotent; does not rebuild or clear existing indexed data.`,
 // changedSinceIndex counts the files on disk that differ from run, compared
 // as the build that made the index would (so an upgrade alone does not count).
 // It returns -1 when the comparison cannot be made.
+// changedSinceIndexFn is the working-tree comparison status runs; a variable
+// so a test can stand in a walk that does not finish.
+var changedSinceIndexFn = changedSinceIndex
+
+// statusWalkBudget is how long status waits for that comparison. It walks the
+// whole tree (1.3 s on a 32,626-file repository), so status starts it first
+// and reports "not measured" rather than wait longer than this.
+var statusWalkBudget = 1500 * time.Millisecond
+
+// startChangedSinceIndex starts the comparison and returns the function that
+// collects it: the count, or -1 when it failed or ran past the budget.
+func startChangedSinceIndex(ctx context.Context, g *Global, db *store.DB, runID int64) func() int {
+	wctx, cancel := context.WithCancel(ctx)
+	ch := make(chan int, 1)
+	start := time.Now()
+	go func() { ch <- changedSinceIndexFn(wctx, g, db, runID) }()
+	return func() int {
+		defer cancel()
+		t := time.NewTimer(max(statusWalkBudget-time.Since(start), 0))
+		defer t.Stop()
+		select {
+		case n := <-ch:
+			return n
+		case <-t.C:
+			return -1
+		}
+	}
+}
+
 func changedSinceIndex(ctx context.Context, g *Global, db *store.DB, runID int64) int {
 	reg := registry.New(db)
 	run, err := reg.CurrentRun(ctx)
