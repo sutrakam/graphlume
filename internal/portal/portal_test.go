@@ -311,7 +311,7 @@ func TestThePageCallsOnlyToolsTheServerRegisters(t *testing.T) {
 // one theme was designed for.
 func TestEveryColourIsADefinedToken(t *testing.T) {
 	css := asset(t, "app.css")
-	defined := map[string]bool{"display": true, "body": true, "mono": true} // the three type stacks
+	defined := map[string]bool{"display": true, "body": true, "mono": true, "dock-h": true} // the three type stacks, and the console dock's height (a length, set by app.js)
 	for name := range themes(t)[0] {
 		defined[name] = true
 	}

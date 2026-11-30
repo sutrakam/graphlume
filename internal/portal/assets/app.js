@@ -2411,6 +2411,16 @@ function toggleDock() {
   if (drawer) drawer.classList.toggle('hidden');
 }
 
+/* The dock's height is a layout fact: the bar alone, or the bar and the open
+   drawer. The page reads it as --dock-h (app.css), measured rather than
+   assumed, so a drawer of another height still leaves the page clear. */
+const dockEl = $('#cli-dock');
+if (dockEl) {
+  const dockHeight = () => document.documentElement.style.setProperty('--dock-h', `${Math.ceil(dockEl.getBoundingClientRect().height)}px`);
+  new ResizeObserver(dockHeight).observe(dockEl);
+  dockHeight();
+}
+
 async function runTerminalCmd(rawCmd) {
   const status = $('#dock-status-text');
   const body = $('#terminal-body');

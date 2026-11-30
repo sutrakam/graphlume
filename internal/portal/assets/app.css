@@ -52,10 +52,15 @@
   --c-exact: #8ab4f8; --c-high: #81c995; --c-medium: #fdd663; --c-low: #f28b82; --c-dir: #c58af9; --c-file: #9aa0a6; --c-sym: #8ab4f8; --c-table: #d7aefb;
   color-scheme: dark;
 }
+/* The console dock is part of the layout, not laid over it. --dock-h is its
+   height, kept current by app.js (ResizeObserver on #cli-dock): the collapsed
+   bar, or the bar and the open drawer. Everything sized to the viewport
+   subtracts it, so nothing on the page sits under the dock. */
+:root { --dock-h: 37px; }
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.55 var(--body); -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.55 var(--body); -webkit-font-smoothing: antialiased; padding-bottom: var(--dock-h); }
 h1, h2, h3 { font-family: var(--display); font-weight: 500; margin: 0; line-height: 1.15; }
 p { margin: 0; }
 a { color: var(--accent); text-underline-offset: 3px; }
@@ -120,8 +125,8 @@ button { font: inherit; color: inherit; }
 .quiet-btn:hover { border-color: var(--accent); color: var(--accent); }
 
 /* ---------------------------------------------------------------- shell */
-.shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: calc(100vh - 56px); }
-.side { position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; background: var(--sheet); border-right: 1px solid var(--line); }
+.shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: calc(100vh - 56px - var(--dock-h)); }
+.side { position: sticky; top: 56px; height: calc(100vh - 56px - var(--dock-h)); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; background: var(--sheet); border-right: 1px solid var(--line); }
 .side-group { margin-bottom: 12px; }
 .side-heading { display: block; font: 700 10.5px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); padding: 4px 14px 4px; }
 .side a { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 8px 14px; border-radius: 999px; text-decoration: none; }
@@ -142,7 +147,7 @@ body.is-map .side a .n { font: 600 10.5px var(--body); }
 body.is-map .side a .d, body.is-map .side-foot { display: none; }
 main { padding: 24px 32px 64px; min-width: 0; max-width: 1360px; }
 main:focus { outline: none; }
-body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px); overflow: hidden; }
+body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(--dock-h)); overflow: hidden; }
 
 /* ---------------------------------------------------------------- page */
 .page-title { font-weight: 400; font-size: clamp(24px, 2.1vw, 30px); max-width: 48ch; text-wrap: balance; }
@@ -285,7 +290,7 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .busy::after { animation: none; } }
 
 .bar { display: inline-block; height: 8px; border-radius: 2px; background: var(--accent); vertical-align: middle; margin-right: 8px; }
-.toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--sheet); padding: 8px 16px; border-radius: 6px; font-size: 14px; opacity: 0; pointer-events: none; }
+.toast { position: fixed; bottom: calc(var(--dock-h) + 16px); left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--sheet); padding: 8px 16px; border-radius: 6px; font-size: 14px; opacity: 0; pointer-events: none; z-index: 101; }
 .toast.on { opacity: 1; }
 
 .qgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-top: 14px; }
