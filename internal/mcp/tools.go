@@ -997,6 +997,7 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 			Line:       sym.StartLine,
 			Confidence: sym.Confidence,
 			Source:     sym.Source,
+			Excerpt:    sym.Signature,
 		})
 	}
 	if len(syms) == 0 {

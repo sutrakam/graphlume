@@ -247,3 +247,29 @@ func TestStatusOnOutdatedSchemaDoesNotPrintZeroCounts(t *testing.T) {
 		t.Errorf("symbol on an outdated index: %v", err)
 	}
 }
+
+func TestSymbolJSONCarriesTheSignature(t *testing.T) {
+	root := isolate(t)
+	if err := os.WriteFile(filepath.Join(root, "a.go"),
+		[]byte("package a\n\nfunc A(x int) (string, error) { return \"\", nil }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}, {"index"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	raw, err := run(t, root, "--json", "symbol", "A")
+	if err != nil {
+		t.Fatalf("symbol: %v\n%s", err, raw)
+	}
+	var doc struct {
+		Symbols []struct{ Signature string } `json:"symbols"`
+	}
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Symbols) != 1 || doc.Symbols[0].Signature != "func A(x int) (string, error)" {
+		t.Fatalf("symbols: %+v\n%s", doc.Symbols, raw)
+	}
+}

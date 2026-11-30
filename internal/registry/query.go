@@ -22,6 +22,9 @@ type SymbolHit struct {
 	Confidence string
 	Source     string
 	Exported   bool
+	// Signature is the declaration text internal/parse read ("" when none).
+	// Repository content: an MCP answer shows it as source evidence.
+	Signature string
 }
 
 // FindSymbolsByName looks up definitions by exact name.
@@ -37,7 +40,7 @@ func (r *Registry) FindSymbolsByName(ctx context.Context, runID int64, name, kin
 
 	q := `
 		SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line,
-		       s.confidence, s.source, s.exported
+		       s.confidence, s.source, s.exported, COALESCE(s.signature, '')
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND s.name = ? AND s.kind <> 'file'`
@@ -62,7 +65,7 @@ func (r *Registry) FindSymbolsByName(ctx context.Context, runID int64, name, kin
 		var h SymbolHit
 		var exported int
 		if err := rows.Scan(&h.ID, &h.Name, &h.FQN, &h.Kind, &h.FilePath,
-			&h.StartLine, &h.EndLine, &h.Confidence, &h.Source, &exported); err != nil {
+			&h.StartLine, &h.EndLine, &h.Confidence, &h.Source, &exported, &h.Signature); err != nil {
 			return nil, err
 		}
 		h.Exported = exported == 1
