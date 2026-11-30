@@ -185,6 +185,22 @@ function fileLink(path, line) {
   return h('a', { class: 'where', href: fileHref(path) }, breakablePath(line ? `${path}:${line}` : path));
 }
 
+/* A place in a table: the file and line on one line that is never cut, the
+   folder under it, muted, cut from the left when it is long, so the end of
+   the path (the part that tells files apart) stays. The whole place is the
+   title. fileLink stays for prose, where the path may wrap. */
+function whereCell(path, line) {
+  const p = String(path);
+  const slash = p.lastIndexOf('/');
+  const file = slash >= 0 ? p.slice(slash + 1) : p;
+  const dir = slash >= 0 ? p.slice(0, slash + 1) : './';
+  const place = line ? `${p}:${line}` : p;
+  return h('a', { class: 'where where-cell', href: fileHref(p), title: place },
+    h('span', { class: 'where-file', text: line ? `${file}:${line}` : file }),
+    // The trailing mark keeps the final '/' at the end in a right-to-left box.
+    h('span', { class: 'where-dir', text: `${dir}\u200e` }));
+}
+
 /* A path may break after each '/' or '_' and nowhere else. A table column then
    takes the room of its longest word rather than of the whole path, and the
    last column stays on screen; a path is never split inside a word. */
@@ -245,7 +261,7 @@ function itemsTable(items, { showWhy = true, relationship = 'Relationship', why 
       h('td', null, nameCell(i, pathOnName ? i.path : '')),
       relationship && h('td', null, h('span', { class: 'kindtag', text: kindWord(i.kind) })),
       graded && h('td', null, i.confidence ? tierMark(i.confidence) : ''),
-      h('td', null, lineOnly ? h('span', { class: 'where', text: i.line || '' }) : (i.path ? fileLink(i.path, i.line) : '')),
+      h('td', null, lineOnly ? h('span', { class: 'where', text: i.line || '' }) : (i.path ? whereCell(i.path, i.line) : '')),
       showWhy && h('td', null, h('span', { class: 'why', text: i.why || '' })))))));
 }
 
@@ -1608,7 +1624,7 @@ function endpointsView() {
               h('td', null, h('span', { class: 'tag', text: r.method })),
               h('td', null, h('a', { class: 'name', href: routeHref(r.signature, r.declPath) }, breakableName(r.routePath))),
               h('td', null, r.handler && r.handler !== '—' ? symbolLink(r.handler) : h('span', { class: 'why', text: '—' })),
-              h('td', null, h('a', { class: 'where', href: fileHref(r.declPath) }, breakablePath(r.declPath + (r.declLine ? `:${r.declLine}` : '')))),
+              h('td', null, whereCell(r.declPath, r.declLine)),
               h('td', null, tierMark(r.confidence))
             ))
           )
