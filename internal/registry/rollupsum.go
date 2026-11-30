@@ -87,7 +87,7 @@ func sumRun(ctx context.Context, q rowsQuerier, runID int64, files []fileDir) (*
 	type depEdge struct {
 		src, dst   int64
 		evFile     string
-		evLine     int32
+		evLine     int
 		kind, conf uint8 // indexes into model.DependencyKinds and depConfidences
 	}
 	kindIdx := map[string]uint8{}
@@ -122,7 +122,7 @@ func sumRun(ctx context.Context, q rowsQuerier, runID int64, files []fileDir) (*
 			return
 		}
 		refs[ss.file] = append(refs[ss.file], depEdge{src: e.src, dst: e.dst,
-			evFile: e.evFile, evLine: int32(e.evLine), kind: kindIdx[e.kind], conf: c})
+			evFile: e.evFile, evLine: e.evLine, kind: kindIdx[e.kind], conf: c})
 		dd, dstHasDir := dirOfFile[ds.file]
 		rank := model.Confidence(e.conf).Rank()
 		if !dstHasDir || rank == 0 {
@@ -228,7 +228,7 @@ func sumRun(ctx context.Context, q rowsQuerier, runID int64, files []fileDir) (*
 			ss := syms[e.src]
 			full = append(full, DependencyEdgeRef{SrcID: e.src, DstID: e.dst,
 				Kind: model.EdgeKind(model.DependencyKinds[e.kind]), Confidence: depConfidences[e.conf],
-				EvidenceFile: e.evFile, EvidenceLine: int(e.evLine),
+				EvidenceFile: e.evFile, EvidenceLine: e.evLine,
 				SrcTopLevel: ss.top, SrcFileID: f, DstFileID: syms[e.dst].file, SrcLine: ss.line})
 		}
 		packed, err := encodeDepOut(full)
