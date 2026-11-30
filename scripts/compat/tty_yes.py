@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Runs one command in a pseudo-terminal and answers every yes/no question
-with "y", as a person who accepts every offer would.
+with "y", as a person who accepts every offer would. A password prompt (an
+installer asking for an administrator password) gets no password: the
+driver ends the input (Ctrl-D), so the install fails as it would for a
+person who has none, and the run goes on instead of waiting forever.
 
     python3 -I scripts/compat/tty_yes.py <raw-dir> -- <command> [args...]
 
@@ -9,7 +12,8 @@ Writes into <raw-dir>:
                terminal), escape sequences removed
   init.err     the lines of it that are warnings or errors (level=WARN or
                level=ERROR), which report.py reads from there
-  answers.txt  each question answered, one per line
+  answers.txt  each question answered, one per line; a password prompt
+               as "<prompt> (no password given)"
   time.txt     the command's peak resident memory, in the line format of
                macOS /usr/bin/time -l, which report.py reads
 Exits with the command's exit code.
@@ -26,6 +30,7 @@ import select
 import sys
 
 QUESTION = re.compile(r"\[(Y/n|y/N)\]")
+PASSWORD = re.compile(r"[Pp]assword[^\n]*:\s*$")
 ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 WARN = re.compile(r"level=(ERROR|WARN)")
 
@@ -59,6 +64,11 @@ def main(argv):
             lines.append(pending)
             buf = ""
             os.write(fd, b"y\r")
+        elif PASSWORD.search(pending):
+            answers.append(pending.strip() + " (no password given)")
+            lines.append(pending)
+            buf = ""
+            os.write(fd, b"\x04")
 
     def read_some():
         try:

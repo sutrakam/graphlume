@@ -164,6 +164,9 @@ type toolchainOffer struct {
 	url  string
 	size string
 	note string
+	// admin: Homebrew installs it with the system installer, which asks
+	// for an administrator password (a cask shipped as a .pkg).
+	admin bool
 }
 
 // toolchainOffers is the closed set of toolchains setup can offer. Sizes are
@@ -176,11 +179,13 @@ var toolchainOffers = map[Tool]toolchainOffer{
 	ToolDotnet: {
 		name: "the .NET SDK (dotnet)", brew: []string{"brew", "install", "--cask", "dotnet-sdk"},
 		url: "https://dotnet.microsoft.com/download", size: "about 220 MB download, about 700 MB installed",
+		admin: true,
 	},
 	ToolJava: {
 		name: "a JDK (java)", brew: []string{"brew", "install", "--cask", "temurin"},
 		url: "https://adoptium.net", size: "about 190 MB download, about 330 MB installed",
-		note: "Java is then indexed only with --allow-repo-build, because scip-java runs the project's own Maven or Gradle build, or with accuracy.indexers.runner: docker.",
+		admin: true,
+		note:  "Java is then indexed only with --allow-repo-build, because scip-java runs the project's own Maven or Gradle build, or with accuracy.indexers.runner: docker.",
 	},
 	ToolMaven: {
 		name: "Maven (mvn)", brew: []string{"brew", "install", "maven"},
@@ -594,6 +599,9 @@ func toolchainItem(t Tool, lang Language, env SetupEnv) (SetupItem, bool) {
 		it.Commands = [][]string{o.brew}
 		it.Manual = strings.Join(o.brew, " ")
 		it.Source = "Homebrew (" + o.url + " is the official download)"
+		if o.admin {
+			it.Notes = append(it.Notes, "Homebrew runs the system installer for it, which asks for your administrator password.")
+		}
 	} else {
 		it.Manual = "download and install it from " + o.url
 		it.Source = o.url
