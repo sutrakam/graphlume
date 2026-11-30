@@ -227,6 +227,13 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 .proof-chip[hidden] { display: none; }
 .proof-chip.running { color: var(--accent); }
 @media (max-width: 1439px) { .proof-chip { display: none; } }
+/* From 1440 to 1599 the header has no room for the pill's words (the right
+   cluster would push the page sideways): it shows its dot, as the index chip
+   does below 1440, and its title says the rest. */
+@media (min-width: 1440px) and (max-width: 1599px) {
+  .proof-chip { font-size: 0; gap: 0; width: 32px; padding: 0; justify-content: center; }
+  .top-crumb { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
+}
 .card-val.val-bad { color: var(--bad); }
 .card-val.val-accent { color: var(--accent); }
 
