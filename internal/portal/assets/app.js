@@ -54,11 +54,12 @@ function toast(message) {
 
 // ---------------------------------------------------------------- api
 
-async function call(tool, args = {}) {
+async function call(tool, args = {}, { signal } = {}) {
   const res = await fetch(`${API}/tools/${tool}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(args),
+    signal,
   });
   if (!res.ok) {
     let body = null;
@@ -67,7 +68,14 @@ async function call(tool, args = {}) {
     // The tool endpoint nests its message; the hub's own errors do not.
     const message = (body && (body.error && body.error.message || (typeof body.error === 'string' && body.error)))
       || `The server answered ${res.status}.`;
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = res.status;
+    // The hub names its refusals at the top level ({code, fix}: schema_outdated,
+    // no_index); the tool endpoint inside error ({error: {code}}).
+    err.code = (body && (body.code || (body.error && body.error.code))) || '';
+    err.fix = (body && body.fix) || '';
+    if (err.code === 'schema_outdated') upgradeBanner(err);
+    throw err;
   }
   const body = await res.json();
   return { tool, args, text: body.text, failed: body.is_error, ...(body.result || {}) };
@@ -341,13 +349,23 @@ function loading(what) {
   return h('div', { class: 'state' }, h('p', { class: 'busy', text: what }));
 }
 
-function failure(what, err) {
+/* A part of a page that could not be read: what failed, the server's words,
+   and a Retry that draws the page again (failed answers are never kept, so it
+   asks again). A command is suggested only when the server named the cause it
+   fixes; a 500 is not a missing index. */
+function failure(what, err, retry = () => render()) {
   if (err instanceof DetachedError) return detachedCard(err.project);
+  if (err.code === 'schema_outdated') {
+    return h('div', { class: 'state' }, h('p', { text: `${what} waits for the index to be upgraded: see the note at the top of the page.` }));
+  }
   return h('div', { class: 'state bad' },
     h('h2', { text: `${what} could not be loaded` }),
     h('p', { text: err.message }),
-    h('p', { text: 'If the index is missing or out of date, run graphlume index and graphlume resolve, then reload this page.' }));
+    err.code === 'no_index' && [h('p', { text: 'This project has no index yet. Run this in the project, then press Retry:' }), copyable(err.fix || 'graphlume index')],
+    h('div', { class: 'actions' }, h('button', { class: 'btn quiet', type: 'button', onclick: retry }, 'Retry')));
 }
+
+function upgradeBanner() { /* Task 12 */ }
 
 /* An answer with no rows. The tool's own summary and notes say what that means
    and what to try; this adds nothing of its own. */
@@ -457,7 +475,10 @@ function homeView() {
       li.replaceChildren(h('a', { class: 'row-link', href },
         h('span', { class: 't', text: title(a.summary || '') || a.summary }),
         h('span', { class: 's', text: detail })));
-    }).catch(() => { li.className = 'plain-row'; li.textContent = `${waiting}: could not be read. Run graphlume index, then reload.`; });
+    }).catch(() => {
+      li.className = 'plain-row';
+      li.replaceChildren(`${waiting}: could not be read. `, h('button', { class: 'linklike', type: 'button', onclick: () => render() }, 'Retry'));
+    });
     return li;
   };
   const attention = h('ul', { class: 'rows' },
