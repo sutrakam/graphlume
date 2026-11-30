@@ -187,6 +187,12 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 .row-link:hover .t { text-decoration: underline; text-underline-offset: 3px; }
 .row-link .s { display: block; font-size: 13.5px; color: var(--ink-2); }
 .plain-row { padding: 10px 0; }
+.inv-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; max-width: 720px; }
+.inv-filter .mp-input { margin-top: 0; flex: 1; min-width: 240px; }
+.inv-method { font: inherit; height: 34px; padding: 0 8px; border: 1.5px solid var(--line-strong); border-radius: 7px; background: var(--ground); color: var(--ink); }
+.page-count { margin-top: 14px; }
+.page-more { margin-top: 14px; }
+.page-more[hidden] { display: none; }
 
 .btn { display: inline-block; padding: 9px 20px; border-radius: 999px; font-weight: 500; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; text-decoration: none; }
 .btn:hover { background: var(--accent-hi); border-color: var(--accent-hi); color: var(--on-accent); }

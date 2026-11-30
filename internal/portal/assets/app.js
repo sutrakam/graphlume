@@ -1596,82 +1596,107 @@ function prImpactView({ base = '', head = '' } = {}) {
   ];
 }
 
+/* An inventory the tool pages: the first rows, a sentence that says how much
+   of the whole they are, a filter the tool applies, and a button that asks
+   for the next rows by offset. A page never shows part of a list as if it
+   were all of it. */
+const MORE_ROWS = 200;
+function pagedInventory({ tool, noun, controls, filterArgs, head, row }) {
+  const tbody = h('tbody');
+  const count = h('p', { class: 'sub page-count', role: 'status', 'aria-live': 'polite' });
+  const more = h('button', { class: 'btn quiet page-more', type: 'button', hidden: true }, `Load ${MORE_ROWS} more`);
+  const table = h('div', { class: 'table-wrap' }, h('table', { class: 'locked-table' }, head, tbody));
+  const box = h('div', null, loading(`Reading the ${noun}`));
+  let shown = 0;
+  let next = 0;
+  let asking = 0;
+  async function load(fresh) {
+    const mine = ++asking;
+    more.disabled = true;
+    try {
+      const a = await ask(tool, { ...filterArgs(), ...(fresh ? {} : { offset: next, limit: MORE_ROWS }) });
+      if (mine !== asking) return; // a newer filter was asked for; its answer draws
+      const items = a.items || [];
+      if (fresh) { tbody.replaceChildren(); shown = 0; }
+      if (fresh && !items.length) { box.replaceChildren(emptyState(a)); return; }
+      tbody.append(...items.map(row));
+      shown += items.length;
+      const page = a.page || {};
+      const total = typeof page.total === 'number' ? page.total : shown;
+      next = page.next_offset || 0;
+      count.textContent = `Showing ${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${noun}`;
+      more.hidden = !next;
+      more.disabled = false;
+      if (fresh) box.replaceChildren(count, table, more);
+    } catch (err) {
+      if (mine === asking) box.replaceChildren(failure(`The ${noun}`, err));
+    }
+  }
+  more.addEventListener('click', () => load(false));
+  let wait = 0;
+  const refilter = () => { clearTimeout(wait); wait = setTimeout(() => load(true), 250); };
+  for (const c of controls) c.addEventListener(c.tagName === 'SELECT' ? 'change' : 'input', refilter);
+  load(true);
+  return [h('form', { class: 'inv-filter', role: 'search', onsubmit: (e) => { e.preventDefault(); load(true); } }, controls), box];
+}
+
 function endpointsView() {
-  const routes = ask('endpoints');
+  const method = h('select', { 'aria-label': 'Method', class: 'inv-method' },
+    ['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => h('option', { value: m, text: m || 'Any method' })));
+  const text = h('input', { type: 'search', class: 'mp-input', 'aria-label': 'Filter routes by path or handler', placeholder: 'Filter by path or handler, e.g. /payments' });
   return [
     h('h1', { class: 'page-title', text: 'HTTP Endpoints & API Surface' }),
     h('p', { class: 'lede', text: 'Every HTTP route the index found, with the function that answers it and where it is declared.' }),
-    pending(routes, 'the routes', (a) => {
-      const items = (a.items || []).map(endpointOf);
-      if (!items.length) return emptyState(a);
-      return h('div', { class: 'table-wrap' },
-        h('table', { class: 'locked-table' },
-          h('colgroup', null,
-            h('col', { class: 'col-10' }),
-            h('col', { class: 'col-30' }),
-            h('col', { class: 'col-25' }),
-            h('col', { class: 'col-25' }),
-            h('col', { class: 'col-10' })),
-          h('thead', null,
-            h('tr', null,
-              h('th', { text: 'Method' }),
-              h('th', { text: 'Route Path' }),
-              h('th', { text: 'Handler Function' }),
-              h('th', { text: 'Source File & Line' }),
-              h('th', { text: 'Confidence' }))),
-          h('tbody', null,
-            items.map((r) => h('tr', { class: 'row-52' },
-              h('td', null, h('span', { class: 'tag', text: r.method })),
-              h('td', null, h('a', { class: 'name', href: routeHref(r.signature, r.declPath) }, breakableName(r.routePath))),
-              h('td', null, r.handler && r.handler !== '—' ? symbolLink(r.handler) : h('span', { class: 'why', text: '—' })),
-              h('td', null, whereCell(r.declPath, r.declLine)),
-              h('td', null, tierMark(r.confidence))
-            ))
-          )
-        )
-      );
-    })
+    pagedInventory({
+      tool: 'endpoints',
+      noun: 'routes',
+      controls: [method, text],
+      filterArgs: () => ({ ...(method.value ? { method: method.value } : {}), ...(text.value.trim() ? { query: text.value.trim() } : {}) }),
+      head: [
+        h('colgroup', null, h('col', { class: 'col-10' }), h('col', { class: 'col-30' }), h('col', { class: 'col-25' }), h('col', { class: 'col-25' }), h('col', { class: 'col-10' })),
+        h('thead', null, h('tr', null,
+          h('th', { text: 'Method' }), h('th', { text: 'Route Path' }), h('th', { text: 'Handler Function' }),
+          h('th', { text: 'Source File & Line' }), h('th', { text: 'Confidence' }))),
+      ],
+      row: (item) => {
+        const r = endpointOf(item);
+        return h('tr', { class: 'row-52' },
+          h('td', null, h('span', { class: 'tag', text: r.method })),
+          h('td', null, h('a', { class: 'name', href: routeHref(r.signature, r.declPath) }, breakableName(r.routePath))),
+          h('td', null, r.handler && r.handler !== '—' ? symbolLink(r.handler) : h('span', { class: 'why', text: '—' })),
+          h('td', null, whereCell(r.declPath, r.declLine)),
+          h('td', null, tierMark(r.confidence)));
+      },
+    }),
   ];
 }
 
 function tablesInventoryView() {
-  const tables = ask('tables');
+  const text = h('input', { type: 'search', class: 'mp-input', 'aria-label': 'Filter tables by name', placeholder: 'Filter by table name, e.g. payments' });
   return [
     h('h1', { class: 'page-title', text: 'Database Tables & Storage Surface' }),
     h('p', { class: 'lede', text: 'Relational tables, document collections, and storage stores accessed by repository queries and mutations.' }),
-    pending(tables, 'the tables', (a) => {
-      const rows = a.items || [];
-      if (!rows.length) return emptyState(a);
-      return h('div', { class: 'table-wrap' },
-        h('table', { class: 'locked-table' },
-          h('colgroup', null,
-            h('col', { class: 'col-30' }),
-            h('col', { class: 'col-15' }),
-            h('col', { class: 'col-15' }),
-            h('col', { class: 'col-25' }),
-            h('col', { class: 'col-15' })),
-          h('thead', null,
-            h('tr', null,
-              h('th', { text: 'Table Name' }),
-              h('th', { class: 'num', text: 'Reading Statements' }),
-              h('th', { class: 'num', text: 'Writing Statements' }),
-              h('th', { text: 'Declaration' }),
-              h('th', { text: 'Action' }))),
-          h('tbody', null,
-            rows.map((i) => {
-              const m = /(\d+) read\(s\), (\d+) write\(s\); (.*)/.exec(i.why || '');
-              return h('tr', { class: 'row-52' },
-                h('td', null, h('a', { class: 'name', href: tableHref(i.name) }, breakableName(i.name))),
-                h('td', { class: 'num', text: m ? m[1] : '—' }),
-                h('td', { class: 'num', text: m ? m[2] : '—' }),
-                h('td', null, h('span', { class: 'why', text: m ? (/^declared/.test(m[3]) ? 'in this repository' : 'used but not declared here: probably owned by another service') : (i.why || '') })),
-                h('td', null, h('button', { type: 'button', class: 'top-action-btn', onclick: () => { location.hash = tableHref(i.name); }, text: 'Inspect' }))
-              );
-            })
-          )
-        )
-      );
-    })
+    pagedInventory({
+      tool: 'tables',
+      noun: 'tables',
+      controls: [text],
+      filterArgs: () => (text.value.trim() ? { query: text.value.trim() } : {}),
+      head: [
+        h('colgroup', null, h('col', { class: 'col-30' }), h('col', { class: 'col-15' }), h('col', { class: 'col-15' }), h('col', { class: 'col-25' }), h('col', { class: 'col-15' })),
+        h('thead', null, h('tr', null,
+          h('th', { text: 'Table Name' }), h('th', { class: 'num', text: 'Reading Statements' }), h('th', { class: 'num', text: 'Writing Statements' }),
+          h('th', { text: 'Declaration' }), h('th', { text: 'Action' }))),
+      ],
+      row: (i) => {
+        const m = /(\d+) read\(s\), (\d+) write\(s\); (.*)/.exec(i.why || '');
+        return h('tr', { class: 'row-52' },
+          h('td', null, h('a', { class: 'name', href: tableHref(i.name) }, breakableName(i.name))),
+          h('td', { class: 'num', text: m ? m[1] : '—' }),
+          h('td', { class: 'num', text: m ? m[2] : '—' }),
+          h('td', null, h('span', { class: 'why', text: m ? (/^declared/.test(m[3]) ? 'in this repository' : 'used but not declared here: probably owned by another service') : (i.why || '') })),
+          h('td', null, h('button', { type: 'button', class: 'top-action-btn', onclick: () => { location.hash = tableHref(i.name); }, text: 'Inspect' })));
+      },
+    }),
   ];
 }
 
