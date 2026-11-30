@@ -31,6 +31,12 @@ func detachedCount() int {
 func TestInitAtATerminalStartsNoDetachedChild(t *testing.T) {
 	f := newSemFixture(t, false)
 	withTerminal(t, true)
+	// In CI or a container init enriches in the foreground and starts
+	// nothing; this test is about the start init asks for at a person's
+	// terminal, so it takes that path wherever it runs.
+	inCI := inCIOrContainer
+	inCIOrContainer = func() bool { return false }
+	t.Cleanup(func() { inCIOrContainer = inCI })
 	root := f.project()
 	before := detachedCount()
 	out, errOut, err := runHook(t, root, strings.NewReader("n\n"), "init", "--all", "--local")

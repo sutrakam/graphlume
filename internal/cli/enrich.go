@@ -65,7 +65,11 @@ func backgroundEnrichment(g *Global, foreground bool) bool {
 	return setupInteractive() && !inCIOrContainer() && !onNetworkFS(g)
 }
 
-func inCIOrContainer() bool {
+// inCIOrContainer is true in CI and in a container, where nobody is left at
+// the terminal to wait for a background process. A variable so this package's
+// tests can take the interactive path wherever they run (a CI runner sets CI,
+// a container has /.dockerenv).
+var inCIOrContainer = func() bool {
 	if os.Getenv("CI") != "" || os.Getenv("GRAPHLUME_IN_CONTAINER") != "" {
 		return true
 	}
