@@ -3,6 +3,7 @@ package cli
 import (
 	stdctx "context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
 )
 
 // hubRepo is a directory named name holding a committed (empty) index.
@@ -200,5 +203,30 @@ func TestUIAttachWithoutArgumentOrTerminalFails(t *testing.T) {
 	out, err := runUICommand(t, t.TempDir(), "attach")
 	if err == nil {
 		t.Fatalf("attach with no argument succeeded: %s", out)
+	}
+}
+
+// TestPortalRuntimeOnOutdatedIndexReturnsTheSchemaError pins that the hub's
+// real builder keeps the store's error type, so the hub can answer its 409
+// schema_outdated instead of a 502 (audit C-5).
+func TestPortalRuntimeOnOutdatedIndexReturnsTheSchemaError(t *testing.T) {
+	root := isolate(t)
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}, {"index"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	shipNextMigration(t)
+	_, closeFn, err := portalRuntime(&Global{Quiet: true})(stdctx.Background(), uihub.Project{ID: "a", Path: root})
+	if err == nil {
+		closeFn()
+		t.Fatal("the hub opened an outdated index")
+	}
+	var outdated *store.ErrSchemaOutdated
+	if !errors.As(err, &outdated) {
+		t.Fatalf("error %v (%T) does not unwrap to store.ErrSchemaOutdated; the hub would answer 502", err, err)
 	}
 }

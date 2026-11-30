@@ -106,3 +106,38 @@ commands.
 go test ./internal/portal/...
 graphlume ui --project /path/to/repository
 ```
+
+## Outdated indexes
+
+The hub and `serve` do **not** migrate an outdated index on their own. They answer with the fix. Reasons:
+
+1. `internal/cli/opendb.go` already sets the rule: "'graphlume migrate' stays the one place an upgrade happens". Long-running processes open the index read-only by design (`openReadOnly`), so a query never mutates the user's index.
+2. Migration is one-way. After it, any other graphlume still on an older release refuses the index with `ErrSchemaNewer`. That could be a CI job, a pinned plugin or a second install. Doing this silently from a browser tab strands those binaries without the user deciding it.
+3. Other processes (watch, git hooks, an MCP `serve`) may hold the index. `migrate` takes the index lock in the foreground, where a failure is visible.
+4. The cost of asking is one command that takes under a second. So the gain from auto-migrating is small and the risk is not.
+
+### Contract consumed by the portal
+
+Any project API call through the hub (`/p/{id}/api/v1/...` and the legacy `/api/v1/...` home-project routes) that cannot be served for one of these reasons answers:
+
+```http
+HTTP/1.1 409 Conflict
+Content-Type: application/json
+
+{"error":"<message>","code":"schema_outdated","fix":"graphlume migrate","project":"<id>","schema":{"have":5,"want":6}}
+```
+
+```http
+HTTP/1.1 409 Conflict
+Content-Type: application/json
+
+{"error":"<message>","code":"no_index","fix":"graphlume index","project":"<id>"}
+```
+
+- `schema_outdated`: the project's index is older than this build. `schema.have` is the index's version and `schema.want` is this build's (integers). The portal reads the numbers and does not hard-code them.
+- `no_index`: the project is attached but has no index (deleted, or never built). It has the same keys with `code` and `fix` changed. It has no `schema` member, because there is no schema to report. An index deleted after the hub first read the project is answered the same way.
+- `schema_newer` (the index is newer than this build) uses the same shape with `"code":"schema_newer"` and a sentence in `fix`, because no command of this build repairs it. The portal shows it through its generic error path.
+- The hub sends no other keys in these bodies: no `path`, `status`, `found` or `wanted`.
+- The code stays at the top level. The browser also accepts it nested under `error` (`{"error":{"code":…}}`), because that is how `/api/v1/tools/*` reports tool errors.
+- The portal shows one banner per project and stops calling that project's tools until Refresh. A retry after `graphlume migrate` succeeds without restarting the hub, because a failed runtime build is not cached.
+- Every other hub error keeps its current shape.

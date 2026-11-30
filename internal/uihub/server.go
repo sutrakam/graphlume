@@ -3,6 +3,7 @@ package uihub
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -187,6 +188,16 @@ func (s *server) root(assets http.Handler) http.HandlerFunc {
 	}
 }
 
+// schemaMismatch is an index whose schema is not this build's. The store's
+// ErrSchemaOutdated and ErrSchemaNewer implement it; the hub reads them
+// through this interface so that it does not depend on the store.
+type schemaMismatch interface {
+	error
+	ErrorCode() string
+	Fix() string
+	Versions() (have, want int)
+}
+
 func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path string) {
 	p, ok := s.Live.Lookup(id)
 	if !ok {
@@ -195,12 +206,29 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path strin
 		return
 	}
 	if p.Status != StatusIndexed {
-		writeErr(w, http.StatusConflict, fmt.Sprintf("%s is %s; run 'graphlume index' in %s", id, p.Status, p.Path),
-			map[string]any{"project": id, "status": p.Status})
+		writeNoIndex(w, id, string(p.Status), p.Path)
 		return
 	}
 	h, release, err := s.Runtimes.Acquire(r.Context(), p, s.Catalog.IndexPath(p.Path))
 	if err != nil {
+		// The catalog's status is cached until the registry changes, so an
+		// index deleted since it was read reaches the builder, which fails for
+		// want of the file: still no_index, not a 502.
+		if _, serr := os.Stat(s.Catalog.IndexPath(p.Path)); errors.Is(serr, os.ErrNotExist) {
+			writeNoIndex(w, id, string(StatusNotIndexed), p.Path)
+			return
+		}
+		// The hub advises and never migrates: see docs/portal-architecture.md,
+		// "Outdated indexes".
+		var sm schemaMismatch
+		if errors.As(err, &sm) {
+			have, want := sm.Versions()
+			writeErr(w, http.StatusConflict, sm.Error(), map[string]any{
+				"code": sm.ErrorCode(), "fix": sm.Fix(), "project": id,
+				"schema": map[string]int{"have": have, "want": want},
+			})
+			return
+		}
 		writeErr(w, http.StatusBadGateway, "open "+id+": "+err.Error(), map[string]any{"project": id})
 		return
 	}
@@ -228,6 +256,13 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// writeNoIndex is the 409 for an attached project without an index. Plan 3's
+// contract: code and fix at the top level, nothing else.
+func writeNoIndex(w http.ResponseWriter, id, status, path string) {
+	writeErr(w, http.StatusConflict, fmt.Sprintf("%s has no index (%s); run 'graphlume index' in %s", id, status, path),
+		map[string]any{"code": "no_index", "fix": "graphlume index", "project": id})
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string, extra map[string]any) {

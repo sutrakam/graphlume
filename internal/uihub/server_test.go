@@ -3,14 +3,19 @@ package uihub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 type hubFixture struct {
@@ -201,5 +206,130 @@ func TestServerRecoversAProjectPanic(t *testing.T) {
 	}
 	if code, _ := h.do(t, http.MethodGet, "/p/alpha/api/v1/tools", nil); code != 200 {
 		t.Fatalf("after a panic: %d", code)
+	}
+}
+
+// The bodies below are plan 3's contract (docs/portal-architecture.md,
+// "Outdated indexes"); the portal is built against them, so a key added,
+// renamed or nested here breaks its banner.
+
+// conflictBody reads a 409 and fails unless its keys are exactly want.
+func conflictBody(t *testing.T, code int, body string, want ...string) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		t.Fatalf("%d %s: %v", code, body, err)
+	}
+	if code != http.StatusConflict {
+		t.Fatalf("status %d, want 409: %s", code, body)
+	}
+	got := slices.Sorted(maps.Keys(m))
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("keys %v, want exactly %v: %s", got, want, body)
+	}
+	return m
+}
+
+// The audit saw 40 x 502 and uncaught page errors for a v1.1.0 index; one
+// 409 naming the command is what the page needs.
+func TestServerOutdatedIndexIs409SchemaOutdated(t *testing.T) {
+	t.Parallel()
+	h := newHub(t)
+	h.f.mu.Lock()
+	h.f.fail[h.ids.indexed] = fmt.Errorf("open the index: %w", &store.ErrSchemaOutdated{Found: 5, Wanted: 6})
+	h.f.mu.Unlock()
+
+	code, body := h.do(t, http.MethodGet, "/p/"+h.ids.indexed+"/api/v1/tools/overview", nil)
+	m := conflictBody(t, code, body, "error", "code", "fix", "project", "schema")
+	schema, _ := m["schema"].(map[string]any)
+	if m["code"] != "schema_outdated" || m["fix"] != "graphlume migrate" || m["project"] != h.ids.indexed ||
+		schema["have"] != float64(5) || schema["want"] != float64(6) || len(schema) != 2 {
+		t.Fatalf("%s", body)
+	}
+	if msg, _ := m["error"].(string); !strings.Contains(msg, "graphlume migrate") {
+		t.Errorf("error is not the message string: %v", m["error"])
+	}
+
+	// The legacy home-project route answers the same.
+	code, body = h.do(t, http.MethodGet, "/api/v1/tools", nil)
+	if conflictBody(t, code, body, "error", "code", "fix", "project", "schema")["code"] != "schema_outdated" {
+		t.Fatalf("legacy route: %s", body)
+	}
+
+	// After 'graphlume migrate' the next request opens the project without a
+	// hub restart: a failed build is not cached.
+	h.f.mu.Lock()
+	delete(h.f.fail, h.ids.indexed)
+	h.f.mu.Unlock()
+	if code, body := h.do(t, http.MethodGet, "/p/"+h.ids.indexed+"/api/v1/tools", nil); code != http.StatusOK {
+		t.Fatalf("after migrate: %d %s", code, body)
+	}
+}
+
+// An attached project whose index was deleted (Lookup re-reads the catalog
+// on every request, so it is now "not indexed").
+func TestServerMissingIndexIs409NoIndex(t *testing.T) {
+	t.Parallel()
+	h := newHub(t)
+	ps, err := h.cat.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range ps {
+		if p.ID == h.ids.indexed {
+			if err := os.Remove(testIndexPath(p.Path)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	code, body := h.do(t, http.MethodGet, "/p/"+h.ids.indexed+"/api/v1/tools", nil)
+	m := conflictBody(t, code, body, "error", "code", "fix", "project")
+	if m["code"] != "no_index" || m["fix"] != "graphlume index" || m["project"] != h.ids.indexed {
+		t.Fatalf("%s", body)
+	}
+}
+
+func TestServerNewerIndexIs409SchemaNewer(t *testing.T) {
+	t.Parallel()
+	h := newHub(t)
+	h.f.mu.Lock()
+	h.f.fail[h.ids.indexed] = &store.ErrSchemaNewer{Found: 9, Latest: 7}
+	h.f.mu.Unlock()
+	code, body := h.do(t, http.MethodGet, "/p/"+h.ids.indexed+"/api/v1/tools", nil)
+	m := conflictBody(t, code, body, "error", "code", "fix", "project", "schema")
+	if schema, _ := m["schema"].(map[string]any); m["code"] != "schema_newer" || schema["have"] != float64(9) || schema["want"] != float64(7) {
+		t.Fatalf("%s", body)
+	}
+}
+
+// An index deleted while the hub already holds the project: the catalog's
+// status is cached until the registry changes, so the request reaches the
+// builder, which fails for want of a file. That is still no_index, not a 502
+// (found checking the contract against a real hub, plan 4 Task 3 Step 6).
+func TestServerIndexDeletedAfterLoadIs409NoIndex(t *testing.T) {
+	t.Parallel()
+	h := newHub(t)
+	if code, body := h.do(t, http.MethodGet, "/p/"+h.ids.indexed+"/api/v1/tools", nil); code != http.StatusOK {
+		t.Fatalf("first request: %d %s", code, body)
+	}
+	ps, err := h.cat.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range ps {
+		if p.ID == h.ids.indexed {
+			if err := os.Remove(testIndexPath(p.Path)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	h.f.mu.Lock()
+	h.f.fail[h.ids.indexed] = fmt.Errorf("no index at %s", "the deleted path")
+	h.f.mu.Unlock()
+	code, body := h.do(t, http.MethodGet, "/p/"+h.ids.indexed+"/api/v1/tools", nil)
+	m := conflictBody(t, code, body, "error", "code", "fix", "project")
+	if m["code"] != "no_index" || m["fix"] != "graphlume index" || m["project"] != h.ids.indexed {
+		t.Fatalf("%s", body)
 	}
 }
