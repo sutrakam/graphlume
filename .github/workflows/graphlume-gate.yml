@@ -100,7 +100,7 @@ jobs:
 
       - name: Impact Analysis of the Pull Request
         if: github.event_name == 'pull_request'
-        run: ./bin/graphlume --json impact --base "origin/${{ github.base_ref }}" --head HEAD > graphlume-out/impact.json
+        run: ./bin/graphlume --json impact --base "origin/${{ github.base_ref }}" --head HEAD --limit 0 > graphlume-out/impact.json
 
       - name: Render Reports
         run: |

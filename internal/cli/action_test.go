@@ -329,3 +329,32 @@ func TestActionNeverUsesPullRequestTargetWithPRCheckout(t *testing.T) {
 		}
 	}
 }
+
+// TestImpactJSONForPRCommentIsUncapped: `impact --json` caps `impacted` at
+// 200 rows by default (an agent's context is the reason), but the PR comment
+// counts "symbols reached" and its confidence shares from those rows. Every
+// workflow that writes impact.json for `report pr` must ask for all of them.
+func TestImpactJSONForPRCommentIsUncapped(t *testing.T) {
+	for _, src := range []string{"action.yml", ".github/workflows/graphlume-gate.yml", "docs/examples/graphlume-gate.yml"} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", src))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for i, line := range strings.Split(string(raw), "\n") {
+			if !strings.Contains(line, " impact ") || !strings.Contains(line, "impact.json") {
+				continue
+			}
+			found = true
+			if !strings.Contains(line, "--limit 0") {
+				t.Errorf("%s:%d writes impact.json for the PR comment without --limit 0, so the comment counts only the first 200 symbols reached", src, i+1)
+			}
+		}
+		if src == "action.yml" && !found {
+			t.Error("action.yml no longer writes impact.json; update this test")
+		}
+	}
+}
