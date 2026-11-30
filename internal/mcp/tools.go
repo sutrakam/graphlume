@@ -822,6 +822,10 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 		Summary: fmt.Sprintf("%s — %d files, %d symbols, %d relationships indexed.",
 			s.deps.Config.ProjectName, counts.Files, counts.Symbols, counts.Edges),
 	}
+	if counts.Headings > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%d Markdown headings are indexed for search and not counted as symbols.", counts.Headings))
+	}
 
 	if eps, err := s.deps.Registry.EndpointReport(ctx, runID); err == nil && len(eps) > 0 {
 		liveCount := 0

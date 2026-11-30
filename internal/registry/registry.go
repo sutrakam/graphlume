@@ -507,17 +507,21 @@ type Counts struct {
 	// read to the end is not abandoned work, whether it reported syntax errors
 	// or declared nothing; those are counted and shown by ParseSummary.
 	ParseFailures int64
+	// Headings is document section titles (kind heading). They are indexed
+	// for search and are not counted in Symbols.
+	Headings int64
 }
 
 func countRun(ctx context.Context, q queryer, runID int64) (Counts, error) {
 	var c Counts
 	err := q.QueryRowContext(ctx, `
 		SELECT (SELECT count(*) FROM files   WHERE index_run_id = ?),
-		       (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind <> 'file'),
+		       (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind NOT IN ('file', 'heading')),
 		       (SELECT count(*) FROM edges   WHERE index_run_id = ?),
-		       (SELECT count(*) FROM files   WHERE index_run_id = ? AND `+model.SQLParseAbandoned("")+`)`,
-		runID, runID, runID, runID).
-		Scan(&c.Files, &c.Symbols, &c.Edges, &c.ParseFailures)
+		       (SELECT count(*) FROM files   WHERE index_run_id = ? AND `+model.SQLParseAbandoned("")+`),
+		       (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind = 'heading')`,
+		runID, runID, runID, runID, runID).
+		Scan(&c.Files, &c.Symbols, &c.Edges, &c.ParseFailures, &c.Headings)
 	if err != nil {
 		return c, fmt.Errorf("registry: count run %d: %w", runID, err)
 	}

@@ -1889,7 +1889,7 @@ func kindSpecificity(k model.EntityKind) int {
 		return 4
 	case model.KindConstant, model.KindField:
 		return 3
-	case model.KindVariable, model.KindPackage:
+	case model.KindVariable, model.KindPackage, model.KindHeading:
 		return 2
 	case model.KindFunction:
 		return 1 // the catch-all; never let it displace a specific kind
@@ -1939,6 +1939,8 @@ func kindFromTag(tagKind string) model.EntityKind {
 		return model.KindTypeAlias
 	case "module", "package", "namespace":
 		return model.KindPackage
+	case "heading":
+		return model.KindHeading
 	default:
 		// Unknown kinds become functions rather than being dropped: a symbol
 		// with an imprecise kind is far more useful to an agent than a

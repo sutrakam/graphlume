@@ -852,7 +852,7 @@ func mapHunks(files []fileDiff, sides []indexSide, indexed map[string]*registry.
 // file, directory or package rows, which every hunk would touch.
 func handoffDefinition(k model.EntityKind) bool {
 	switch k {
-	case model.KindRepository, model.KindModule, model.KindDirectory, model.KindFile, model.KindPackage:
+	case model.KindRepository, model.KindModule, model.KindDirectory, model.KindFile, model.KindPackage, model.KindHeading:
 		return false
 	}
 	return true

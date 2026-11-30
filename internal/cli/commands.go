@@ -166,7 +166,7 @@ All figures are read from the registry. Nothing is estimated.`,
 			row := db.QueryRowContext(ctx, `
 				SELECT r.status, COALESCE(r.git_revision,''),
 				       (SELECT count(*) FROM files   WHERE index_run_id = r.id),
-				       (SELECT count(*) FROM symbols WHERE index_run_id = r.id AND kind <> 'file'),
+				       (SELECT count(*) FROM symbols WHERE index_run_id = r.id AND kind NOT IN ('file', 'heading')),
 				       (SELECT count(*) FROM edges   WHERE index_run_id = r.id),
 				       (SELECT count(*) FROM files   WHERE index_run_id = r.id
 				                                       AND detected_by = 'extension_ambiguous'),
@@ -177,6 +177,10 @@ All figures are read from the registry. Nothing is estimated.`,
 			var persistedPanics int64
 			if err := row.Scan(&st.IndexStatus, &st.GitRevision, &st.Files, &st.Symbols,
 				&st.Edges, &st.AmbiguousLanguages, &finished, &st.AccuracyMode, &persistedPanics); err != nil {
+				return err
+			}
+			if err := db.QueryRowContext(ctx,
+				`SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind = 'heading'`, runID).Scan(&st.Headings); err != nil {
 				return err
 			}
 			if persistedPanics > st.RecoveredParserPanics {
@@ -284,6 +288,7 @@ type statusReport struct {
 	GitRevision       string `json:"git_revision,omitempty"`
 	Files             int64  `json:"files"`
 	Symbols           int64  `json:"symbols"`
+	Headings          int64  `json:"headings,omitempty"`
 	Edges             int64  `json:"relationships"`
 	ParseFailures     int64  `json:"parse_failures"`
 	// ParseFailures (above) is files whose indexing was abandoned: the parse
@@ -428,6 +433,9 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 	if st.CountsUnavailable == "" && st.IndexStatus != "absent" && st.IndexStatus != "empty" {
 		_, _ = fmt.Fprintf(w, "Files:\t%d\n", st.Files)
 		_, _ = fmt.Fprintf(w, "Symbols:\t%d\n", st.Symbols)
+		if st.Headings > 0 {
+			_, _ = fmt.Fprintf(w, "Headings:\t%d (Markdown section titles, not counted as symbols)\n", st.Headings)
+		}
 		var totalExactEdges int64
 		if gt := st.GoTypes; gt != nil {
 			totalExactEdges += gt.ExactEdges

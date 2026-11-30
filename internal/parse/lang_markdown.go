@@ -7,7 +7,7 @@ import (
 
 // Markdown. What the index holds, see fixtures/langs/markdown/expected.tsv:
 // every heading, ATX (# Title) and setext (Title over === or ---), as a
-// package named by the heading's text. Nothing else: not links, not code
+// heading named by the heading's text. Nothing else: not links, not code
 // blocks, not list items, not link reference definitions.
 //
 // The rule is narrow on purpose. A heading is the one thing in a document that
@@ -22,8 +22,8 @@ func init() {
 }
 
 const markdownDefinitions = `
-(atx_heading (inline) @name) @definition.module
-(setext_heading (paragraph (inline) @name)) @definition.module
+(atx_heading (inline) @name) @definition.heading
+(setext_heading (paragraph (inline) @name)) @definition.heading
 `
 
 var (

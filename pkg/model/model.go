@@ -100,6 +100,10 @@ const (
 	KindConfiguration EntityKind = "configuration"
 	KindDependency    EntityKind = "dependency"
 	KindCommit        EntityKind = "commit"
+	// KindHeading is a section title of a document (Markdown). It is
+	// searchable by name and is not a code definition: counts of
+	// definitions leave it out.
+	KindHeading EntityKind = "heading"
 )
 
 // EdgeKind enumerates relationship types in the knowledge graph. Spec §8.
