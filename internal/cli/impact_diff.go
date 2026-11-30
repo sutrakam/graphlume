@@ -60,6 +60,8 @@ walks INWARD from each one to everything that depends on it.
   graphlume impact --base main --head my-branch --depth 3
   graphlume impact --base origin/main --json
 
+--json names each changed symbol and counts its blast radius; --detail adds each symbol's full report.
+
 The direction is the whole point. A change to a symbol threatens the code that
 DEPENDS ON it, not the code it calls, so this walks callers rather than callees.
 Renamed and deleted files are seeded under the name the INDEX has for them —
@@ -110,6 +112,7 @@ dropped, so none is left unedited. Each bucket is counted across all pages;
 	cmd.Flags().Int("limit", 0, "maximum rows to print per section, or sites per page with --enumerate (0 = default)")
 	cmd.Flags().String("enumerate", "", "list every direct site of this symbol, bucketed by confidence, instead of a diff's blast radius")
 	cmd.Flags().Int("offset", 0, "with --enumerate, sites to skip: the next page's offset is printed")
+	cmd.Flags().Bool("detail", false, "with --json, include every seed's full blast-radius report (large: about 8 KB per seed)")
 	return cmd
 }
 
@@ -120,7 +123,7 @@ func runImpactEnumerate(cmd *cobra.Command, g *Global, name string) error {
 	if name == "" {
 		return errors.New("--enumerate needs the symbol whose sites to list, e.g. --enumerate Charge")
 	}
-	for _, f := range []string{"base", "head", "depth", "min-confidence", "max-seeds"} {
+	for _, f := range []string{"base", "head", "depth", "min-confidence", "max-seeds", "detail"} {
 		if cmd.Flags().Changed(f) {
 			return fmt.Errorf("--%s is for a diff's blast radius; --enumerate lists one symbol's sites at every confidence", f)
 		}
@@ -245,7 +248,10 @@ func runImpactDiff(cmd *cobra.Command, g *Global) error {
 	}
 
 	if g.JSON {
-		return emitJSON(cmd.OutOrStdout(), rep)
+		if detail, _ := cmd.Flags().GetBool("detail"); detail {
+			return emitJSON(cmd.OutOrStdout(), rep)
+		}
+		return emitJSON(cmd.OutOrStdout(), summariseDiff(rep, mustInt(cmd, "limit")))
 	}
 
 	limit := mustInt(cmd, "limit")
@@ -254,6 +260,58 @@ func runImpactDiff(cmd *cobra.Command, g *Global) error {
 	}
 	writeImpactDiff(cmd.OutOrStdout(), rep, limit, bindingCaveat(rep.Completeness.Resolution))
 	return nil
+}
+
+// defaultImpactJSONRows bounds `impacted` in `impact --json` when --limit is
+// not given: about 10k tokens.
+const defaultImpactJSONRows = 200
+
+// impactSeedSummary is one changed symbol as `impact --json` reports it by
+// default: who it is, what git did to its file, and how far its blast radius
+// reached. The whole per-seed Report is `--detail`.
+type impactSeedSummary struct {
+	capability.Symbol
+	ChangeKind  acquiregit.ChangeKind `json:"change_kind"`
+	IndexedPath string                `json:"indexed_path"`
+	Direct      int                   `json:"direct"`
+	Indirect    int                   `json:"indirect"`
+	RiskLevel   string                `json:"risk_level"`
+	RiskScore   int                   `json:"risk_score"`
+	Truncated   bool                  `json:"truncated,omitempty"`
+}
+
+// impactDiffSummary is the DiffReport with seeds summarised and impacted
+// capped. Its outer Seeds and Impacted shadow the embedded ones (encoding/json
+// prefers the shallower field), so every other key, and the document's shape
+// as report pr reads it, is unchanged.
+type impactDiffSummary struct {
+	impact.DiffReport
+	Seeds             []impactSeedSummary `json:"seeds"`
+	Impacted          []impact.Impacted   `json:"impacted"`
+	ImpactedTotal     int                 `json:"impacted_total"`
+	ImpactedTruncated bool                `json:"impacted_truncated"`
+	DetailHint        string              `json:"detail_hint"`
+}
+
+func summariseDiff(rep impact.DiffReport, limit int) impactDiffSummary {
+	if limit <= 0 {
+		limit = defaultImpactJSONRows
+	}
+	seeds := make([]impactSeedSummary, 0, len(rep.Seeds))
+	for _, sd := range rep.Seeds {
+		seeds = append(seeds, impactSeedSummary{
+			Symbol: sd.Symbol, ChangeKind: sd.ChangeKind, IndexedPath: sd.IndexedPath,
+			Direct: len(sd.Report.Direct), Indirect: len(sd.Report.Indirect),
+			RiskLevel: sd.Report.Risk.Level, RiskScore: sd.Report.Risk.Score,
+			Truncated: sd.Report.Truncated,
+		})
+	}
+	impacted, pg := pageRows(rep.Impacted, 0, limit)
+	return impactDiffSummary{
+		DiffReport: rep, Seeds: seeds,
+		Impacted: impacted, ImpactedTotal: pg.Total, ImpactedTruncated: pg.Truncated,
+		DetailHint: "per-seed reports are omitted; pass --detail for them",
+	}
 }
 
 // canonicalRoot resolves symlinks in the project root.

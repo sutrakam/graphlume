@@ -422,3 +422,66 @@ func TestImpactDiffTruncationSectionsAgree(t *testing.T) {
 		t.Fatalf("expected the three aggregated facts to keep their counts, got %v:\n%s", got, out)
 	}
 }
+
+// C-4: on pay-core `impact --json` was 1.7 MB, because each of 200 seeds
+// carried its whole Report. The default names each seed and counts its blast
+// radius; --detail is the old document.
+func TestImpactDiffJSONSummarisesSeedsUnlessDetailed(t *testing.T) {
+	r := impactFixture(t)
+
+	out, err := execImpact(t, r.root, true, "--base", "HEAD~1", "--head", "HEAD")
+	if err != nil {
+		t.Fatalf("impact --json: %v\n%s", err, out)
+	}
+	var sum struct {
+		Seeds         []map[string]json.RawMessage `json:"seeds"`
+		Impacted      []json.RawMessage            `json:"impacted"`
+		ImpactedTotal int                          `json:"impacted_total"`
+	}
+	if err := json.Unmarshal([]byte(out), &sum); err != nil {
+		t.Fatalf("parse: %v\n%s", err, out)
+	}
+	if len(sum.Seeds) == 0 {
+		t.Fatal("no seeds")
+	}
+	for _, sd := range sum.Seeds {
+		if _, ok := sd["report"]; ok {
+			t.Fatal("a seed carries its full report without --detail")
+		}
+		for _, k := range []string{"name", "change_kind", "direct", "indirect", "risk_level"} {
+			if _, ok := sd[k]; !ok {
+				t.Errorf("seed summary lacks %q: %v", k, sd)
+			}
+		}
+	}
+	if sum.ImpactedTotal < len(sum.Impacted) {
+		t.Errorf("impacted_total %d < %d rows", sum.ImpactedTotal, len(sum.Impacted))
+	}
+	// report pr reads this file as an impact.DiffReport; it must still decode.
+	var asReport impact.DiffReport
+	if err := json.Unmarshal([]byte(out), &asReport); err != nil || asReport.BaseRev != "HEAD~1" {
+		t.Errorf("summary no longer decodes as a DiffReport: %v", err)
+	}
+
+	detailed, err := execImpact(t, r.root, true, "--base", "HEAD~1", "--head", "HEAD", "--detail")
+	if err != nil {
+		t.Fatalf("impact --json --detail: %v\n%s", err, detailed)
+	}
+	if !strings.Contains(detailed, `"report": {`) {
+		t.Error("--detail dropped the per-seed reports")
+	}
+
+	capped, err := execImpact(t, r.root, true, "--base", "HEAD~1", "--head", "HEAD", "--limit", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Impacted          []json.RawMessage `json:"impacted"`
+		ImpactedTotal     int               `json:"impacted_total"`
+		ImpactedTruncated bool              `json:"impacted_truncated"`
+	}
+	_ = json.Unmarshal([]byte(capped), &c)
+	if len(c.Impacted) > 1 || (c.ImpactedTotal > 1 && !c.ImpactedTruncated) {
+		t.Errorf("--limit 1: %d rows of %d, truncated %v", len(c.Impacted), c.ImpactedTotal, c.ImpactedTruncated)
+	}
+}
