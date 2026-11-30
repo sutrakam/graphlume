@@ -129,6 +129,33 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   fs.writeFileSync(path.join(project, 'services', 'bulk', 'go.mod'), 'module example.com/payments-platform/services/bulk\n\ngo 1.22\n');
   fs.writeFileSync(path.join(project, 'services', 'bulk', 'bulk.go'), bulkGo(BULK_ROUTES, BULK_TABLES));
   fs.writeFileSync(path.join(project, 'db', 'migrations', '900_bulk.sql'), bulkSQL(BULK_TABLES));
+  // Audit plan 5: two more repositories, each indexed on its own, and an
+  // estate in payments-platform that reads them together. checkout-api calls
+  // into payments-core's Go module, so the Estate page has links to show.
+  // Both are registered in this run's HOME, which gives the hub more than one
+  // project (plan 6 switches between them).
+  const workspace = path.join(REPO_ROOT, 'internal', 'studio', 'testdata', 'workspace');
+  const members: Record<string, string> = {
+    'checkout-api': path.join(runDir, 'checkout-api'),
+    'payments-core': path.join(runDir, 'payments-core'),
+  };
+  const memberSources: Record<string, string> = {
+    'checkout-api': path.join(workspace, 'services', 'checkout-api'),
+    'payments-core': path.join(workspace, 'libs', 'payments-core'),
+  };
+  for (const [name, dir] of Object.entries(members)) {
+    fs.cpSync(memberSources[name], dir, { recursive: true });
+    run('git', ['init', '-q', '-b', 'main'], dir);
+    run('git', ['add', '-A'], dir);
+    run('git', ['-c', 'user.name=AR', '-c', 'user.email=ar@example.invalid', '-c', 'commit.gpgsign=false',
+      'commit', '-q', '-m', `${name}: its own repository`], dir);
+    run(bin, ['init', '--index', '--project', dir], dir);
+  }
+  fs.writeFileSync(path.join(project, 'estate.yml'), ['members:',
+    ...Object.entries(members).map(([name, dir]) => `  - name: ${name}\n    index: ${path.join(dir, '.graphlume', 'index.db')}`),
+    ''].join('\n'));
+  fs.appendFileSync(path.join(project, '.graphlume.yml'), '\nestate: estate.yml\n');
+  process.env.PORTAL_MEMBERS = JSON.stringify(members);
   run('git', ['add', '-A'], project);
   run('git', ['-c', 'user.name=AR', '-c', 'user.email=ar@example.invalid', 'commit', '-q', '-m', 'bulk: routes and tables for the portal tests'], project);
   run(bin, ['init', '--index', '--project', project], project);
