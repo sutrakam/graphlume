@@ -9,12 +9,12 @@
       <stop offset="100%" stop-color="#0a101d"/>
     </linearGradient>
     <radialGradient id="meshGlowLeft" cx="20%" cy="40%" r="55%">
-      <stop offset="0%" stop-color="#2563eb" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#2563eb" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#1967d2" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#1967d2" stop-opacity="0"/>
     </radialGradient>
     <radialGradient id="meshGlowRight" cx="80%" cy="50%" r="60%">
-      <stop offset="0%" stop-color="#059669" stop-opacity="0.16"/>
-      <stop offset="50%" stop-color="#3b82f6" stop-opacity="0.08"/>
+      <stop offset="0%" stop-color="#137333" stop-opacity="0.16"/>
+      <stop offset="50%" stop-color="#1a73e8" stop-opacity="0.08"/>
       <stop offset="100%" stop-color="#0c1220" stop-opacity="0"/>
     </radialGradient>
 
@@ -28,27 +28,27 @@
       <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/>
     </filter>
     <filter id="nodeActiveGlow" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#10b981" flood-opacity="0.4"/>
+      <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#188038" flood-opacity="0.4"/>
     </filter>
     <filter id="blueActiveGlow" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#3b82f6" flood-opacity="0.4"/>
+      <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#1a73e8" flood-opacity="0.4"/>
     </filter>
 
     <!-- Title Gradient -->
     <linearGradient id="textGrad" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#ffffff"/>
       <stop offset="70%" stop-color="#f1f5f9"/>
-      <stop offset="100%" stop-color="#93c5fd"/>
+      <stop offset="100%" stop-color="#aecbfa"/>
     </linearGradient>
 
     <!-- Edge Gradients -->
     <linearGradient id="edgeExact" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#10b981"/>
-      <stop offset="100%" stop-color="#34d399"/>
+      <stop offset="0%" stop-color="#188038"/>
+      <stop offset="100%" stop-color="#81c995"/>
     </linearGradient>
     <linearGradient id="edgeHigh" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#3b82f6"/>
-      <stop offset="100%" stop-color="#60a5fa"/>
+      <stop offset="0%" stop-color="#1a73e8"/>
+      <stop offset="100%" stop-color="#8ab4f8"/>
     </linearGradient>
     <linearGradient id="edgeInferred" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#f59e0b"/>
@@ -67,7 +67,7 @@
   <g transform="translate(64, 44)">
     <!-- Category Pill -->
     <rect x="0" y="0" width="310" height="28" rx="14" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
-    <circle cx="14" cy="14" r="4.5" fill="#10b981"/>
+    <circle cx="14" cy="14" r="4.5" fill="#188038"/>
     <text x="26" y="18" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#38bdf8">LOCAL CODE INTELLIGENCE · MCP</text>
 
     <!-- Brand Header -->
@@ -89,13 +89,13 @@
       <!-- Badge 1: Local -->
       <g transform="translate(0, 0)">
         <rect width="138" height="34" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1"/>
-        <path d="M14 17 L18 21 L26 13" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M14 17 L18 21 L26 13" fill="none" stroke="#188038" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
         <text x="34" y="21.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace" font-size="12.5" font-weight="600" fill="#e2e8f0">100% Local</text>
       </g>
       <!-- Badge 2: Exactness -->
       <g transform="translate(148, 0)">
         <rect width="158" height="34" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1"/>
-        <circle cx="16" cy="17" r="4" fill="#3b82f6"/>
+        <circle cx="16" cy="17" r="4" fill="#1a73e8"/>
         <text x="28" y="21.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace" font-size="12.5" font-weight="600" fill="#e2e8f0">Compiler-Proven</text>
       </g>
       <!-- Badge 3: Single Binary -->
@@ -112,10 +112,10 @@
 
     <!-- Legend bar at bottom -->
     <g transform="translate(0, 290)">
-      <line x1="0" y1="0" x2="18" y2="0" stroke="#10b981" stroke-width="3" stroke-linecap="round"/>
+      <line x1="0" y1="0" x2="18" y2="0" stroke="#188038" stroke-width="3" stroke-linecap="round"/>
       <text x="26" y="4" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11.5" fill="#94a3b8">exact (compiler)</text>
 
-      <line x1="160" y1="0" x2="178" y2="0" stroke="#3b82f6" stroke-width="3" stroke-linecap="round"/>
+      <line x1="160" y1="0" x2="178" y2="0" stroke="#1a73e8" stroke-width="3" stroke-linecap="round"/>
       <text x="186" y="4" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11.5" fill="#94a3b8">high (AST typed)</text>
 
       <line x1="315" y1="0" x2="333" y2="0" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" stroke-dasharray="4 3"/>
@@ -132,7 +132,7 @@
     <g transform="translate(18, 16)">
       <circle cx="0" cy="0" r="4.5" fill="#ef4444" opacity="0.8"/>
       <circle cx="14" cy="0" r="4.5" fill="#f59e0b" opacity="0.8"/>
-      <circle cx="28" cy="0" r="4.5" fill="#10b981" opacity="0.8"/>
+      <circle cx="28" cy="0" r="4.5" fill="#188038" opacity="0.8"/>
       <text x="44" y="4" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" fill="#64748b">live code graph &amp; blast-radius trace</text>
     </g>
     <line x1="0" y1="32" x2="540" y2="32" stroke="#1e293b" stroke-width="1"/>
@@ -160,9 +160,9 @@
 
     <!-- NODE 1: HTTP API Route (Top Left) -->
     <g transform="translate(24, 72)">
-      <rect width="116" height="36" rx="7" fill="#131e33" stroke="#2563eb" stroke-width="1.2"/>
-      <rect x="6" y="8" width="34" height="20" rx="4" fill="#1e3a8a"/>
-      <text x="11" y="22" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700" fill="#60a5fa">POST</text>
+      <rect width="116" height="36" rx="7" fill="#131e33" stroke="#1967d2" stroke-width="1.2"/>
+      <rect x="6" y="8" width="34" height="20" rx="4" fill="#174ea6"/>
+      <text x="11" y="22" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700" fill="#8ab4f8">POST</text>
       <text x="46" y="23" font-family="ui-monospace, monospace" font-size="11" font-weight="600" fill="#e2e8f0">/orders</text>
     </g>
 
@@ -175,29 +175,29 @@
 
     <!-- NODE 3: Intermediate Handler (Center) -->
     <g transform="translate(200, 126)">
-      <rect width="134" height="42" rx="8" fill="#0f1f38" stroke="#3b82f6" stroke-width="1.4" filter="url(#blueActiveGlow)"/>
-      <text x="10" y="17" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="9" font-weight="700" fill="#60a5fa">CONTROLLER</text>
+      <rect width="134" height="42" rx="8" fill="#0f1f38" stroke="#1a73e8" stroke-width="1.4" filter="url(#blueActiveGlow)"/>
+      <text x="10" y="17" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="9" font-weight="700" fill="#8ab4f8">CONTROLLER</text>
       <text x="10" y="32" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" fill="#ffffff">CreateOrder()</text>
       <!-- Evidence tag -->
-      <rect x="86" y="6" width="40" height="15" rx="3" fill="#1e3a8a"/>
-      <text x="91" y="17" font-family="ui-monospace, monospace" font-size="8.5" font-weight="700" fill="#93c5fd">exact</text>
+      <rect x="86" y="6" width="40" height="15" rx="3" fill="#174ea6"/>
+      <text x="91" y="17" font-family="ui-monospace, monospace" font-size="8.5" font-weight="700" fill="#aecbfa">exact</text>
     </g>
 
     <!-- NODE 4: Target Service / Focus Function (Right Center) -->
     <g transform="translate(380, 165)">
-      <rect width="144" height="50" rx="9" fill="#062d22" stroke="#10b981" stroke-width="1.8" filter="url(#nodeActiveGlow)"/>
-      <circle cx="16" cy="18" r="4.5" fill="#10b981"/>
-      <text x="26" y="21" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="9.5" font-weight="800" fill="#34d399">TARGET FUNCTION</text>
+      <rect width="144" height="50" rx="9" fill="#062d22" stroke="#188038" stroke-width="1.8" filter="url(#nodeActiveGlow)"/>
+      <circle cx="16" cy="18" r="4.5" fill="#188038"/>
+      <text x="26" y="21" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="9.5" font-weight="800" fill="#81c995">TARGET FUNCTION</text>
       <text x="12" y="39" font-family="ui-monospace, monospace" font-size="12" font-weight="800" fill="#ffffff">ProcessPayment()</text>
       <!-- Compiler badge -->
-      <rect x="78" y="30" width="56" height="15" rx="3" fill="#064e3b"/>
-      <text x="83" y="41" font-family="ui-monospace, monospace" font-size="8.5" font-weight="700" fill="#6ee7b7">proven</text>
+      <rect x="78" y="30" width="56" height="15" rx="3" fill="#1e3a2b"/>
+      <text x="83" y="41" font-family="ui-monospace, monospace" font-size="8.5" font-weight="700" fill="#81c995">proven</text>
     </g>
 
     <!-- NODE 5: Test Guard (Top Right) -->
     <g transform="translate(340, 68)">
       <rect width="128" height="34" rx="7" fill="#131e33" stroke="#334155" stroke-width="1"/>
-      <path d="M10 17 L14 21 L20 13" fill="none" stroke="#10b981" stroke-width="1.8" stroke-linecap="round"/>
+      <path d="M10 17 L14 21 L20 13" fill="none" stroke="#188038" stroke-width="1.8" stroke-linecap="round"/>
       <text x="26" y="21.5" font-family="ui-monospace, monospace" font-size="10.5" font-weight="600" fill="#cbd5e1">TestPayment()</text>
     </g>
 
@@ -221,7 +221,7 @@
     <g transform="translate(18, 330)">
       <rect width="504" height="22" rx="5" fill="#0f172a"/>
       <text x="12" y="15" font-family="ui-monospace, monospace" font-size="10.5" fill="#94a3b8">
-        <tspan fill="#10b981" font-weight="700">✓ 88.8% exact</tspan> · 11 direct callers · 1 table written · 1 test guards this
+        <tspan fill="#188038" font-weight="700">✓ 88.8% exact</tspan> · 11 direct callers · 1 table written · 1 test guards this
       </text>
     </g>
   </g>

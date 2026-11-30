@@ -250,5 +250,12 @@ func TestReadmeAndGuideStateTheToolCounts(t *testing.T) {
 				t.Errorf("%s says %q; the full profile registers %d", rel, m[0], full)
 			}
 		}
+		// The README's badge and its evidence table state the count too; the
+		// badge said 49 after the full profile reached 50.
+		for _, m := range regexp.MustCompile(`badge/MCP-(\d+)_tools|\x60full\x60 (\d+),`).FindAllStringSubmatch(page, -1) {
+			if got := m[1] + m[2]; got != fmt.Sprint(full) {
+				t.Errorf("%s says %q; the full profile registers %d", rel, m[0], full)
+			}
+		}
 	}
 }

@@ -21,7 +21,7 @@
   <!-- Window controls -->
   <circle cx="28" cy="21" r="5.5" fill="#ef4444"/>
   <circle cx="48" cy="21" r="5.5" fill="#f59e0b"/>
-  <circle cx="68" cy="21" r="5.5" fill="#10b981"/>
+  <circle cx="68" cy="21" r="5.5" fill="#188038"/>
 
   <!-- Window title -->
   <text x="640" y="26" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" fill="#64748b" letter-spacing="0.2">graphlume — real output, verified against compiler</text>
@@ -32,7 +32,7 @@
     <text font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#0284c7" font-weight="700">$ <tspan fill="#0f172a" font-weight="600">graphlume callers BindEndpointHandlers</tspan></text>
     
     <text y="28" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5" fill="#1e293b">
-      <tspan fill="#2563eb" font-weight="600">BindEndpointHandlers</tspan> <tspan fill="#64748b">(method)</tspan> at <tspan fill="#334155">internal/registry/handlers.go:38</tspan>
+      <tspan fill="#1967d2" font-weight="600">BindEndpointHandlers</tspan> <tspan fill="#64748b">(method)</tspan> at <tspan fill="#334155">internal/registry/handlers.go:38</tspan>
     </text>
 
     <!-- Table Header -->
@@ -42,7 +42,7 @@
 
     <!-- Table Row -->
     <text y="92" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5" fill="#0f172a">
-      <tspan fill="#0284c7">CALLS</tspan>   Resolve            <tspan fill="#334155">internal/pipeline/resolve.go:235</tspan>         <tspan fill="#059669" font-weight="700">exact (compiler)</tspan>
+      <tspan fill="#0284c7">CALLS</tspan>   Resolve            <tspan fill="#334155">internal/pipeline/resolve.go:235</tspan>         <tspan fill="#137333" font-weight="700">exact (compiler)</tspan>
     </text>
 
     <!-- Summary -->
@@ -63,12 +63,12 @@
 
     <!-- Row 1: typed -->
     <text y="54" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" fill="#0f172a">
-      <tspan fill="#059669" font-weight="600">typed</tspan>             12     definitions, imports, receiver discrimination by arity or class — <tspan fill="#0284c7">can reach 'high'</tspan>
+      <tspan fill="#137333" font-weight="600">typed</tspan>             12     definitions, imports, receiver discrimination by arity or class — <tspan fill="#0284c7">can reach 'high'</tspan>
     </text>
 
     <!-- Row 2: resolved -->
     <text y="78" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" fill="#0f172a">
-      <tspan fill="#2563eb" font-weight="600">resolved</tspan>          35     definitions and imports — references bind across files (Vue, Svelte, TSX, Dart, Rust...)
+      <tspan fill="#1967d2" font-weight="600">resolved</tspan>          35     definitions and imports — references bind across files (Vue, Svelte, TSX, Dart, Rust...)
     </text>
 
     <!-- Row 3: parsed -->

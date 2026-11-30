@@ -62,3 +62,47 @@ func TestOneBrandColourEverywhere(t *testing.T) {
 		t.Error("internal/studio/assets/index.html does not link favicon.svg")
 	}
 }
+
+// retiredAccents are the colours the docs used before the brand had one: the
+// teal of the v1.0.0 README and Tailwind's blues and emeralds in the SVGs.
+var retiredAccents = []string{
+	"#0a7468", "#1e3a8a", "#1e40af", "#1d4ed8", "#2563eb", "#3b82f6", "#60a5fa", "#93c5fd", "#bfdbfe",
+	"#064e3b", "#065f46", "#047857", "#059669", "#10b981", "#34d399", "#6ee7b7", "#a7f3d0", "#d1fae5",
+}
+
+func TestReadmeBadgeAndDocSVGsUseTheBrand(t *testing.T) {
+	brand := strings.TrimPrefix(strings.ToLower(regexp.MustCompile(`--brand:\s*(#[0-9a-fA-F]{6})`).FindStringSubmatch(asset(t, "app.css"))[1]), "#")
+	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The badges are neutral (111315) except the release badge, which carries
+	// the brand; none may carry a retired accent.
+	release := regexp.MustCompile(`img\.shields\.io/github/v/release/[^)\s]*color=([0-9A-Fa-f]{6})`).FindStringSubmatch(string(readme))
+	if release == nil || strings.ToLower(release[1]) != brand {
+		t.Errorf("README.md: the release badge's colour is %v; the brand is %s", release, brand)
+	}
+	for _, m := range regexp.MustCompile(`img\.shields\.io/[^)\s]*(?:color=|-)([0-9A-Fa-f]{6})\b`).FindAllStringSubmatch(string(readme), -1) {
+		for _, c := range retiredAccents {
+			if "#"+strings.ToLower(m[1]) == c {
+				t.Errorf("README.md: a badge uses the retired accent %s", c)
+			}
+		}
+	}
+	svgs, err := filepath.Glob(filepath.Join("..", "..", "docs", "assets", "*.svg"))
+	if err != nil || len(svgs) == 0 {
+		t.Fatalf("no SVGs under docs/assets: %v", err)
+	}
+	for _, p := range svgs {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := strings.ToLower(string(b))
+		for _, c := range retiredAccents {
+			if strings.Contains(s, c) {
+				t.Errorf("%s uses the retired accent %s", filepath.Base(p), c)
+			}
+		}
+	}
+}

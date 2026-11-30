@@ -15,9 +15,9 @@ Callers, blast radius, routes, database tables and tests in one tool call,<br>
 every answer backed by `file:line` evidence and a confidence level.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/sutrakam/graphlume/ci.yml?label=CI&style=flat-square&color=111315)](https://github.com/satyendrakumarsingh/graphlume/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/sutrakam/graphlume?label=release&style=flat-square&color=0A7468)](https://github.com/satyendrakumarsingh/graphlume/releases/latest)
+[![Release](https://img.shields.io/github/v/release/sutrakam/graphlume?label=release&style=flat-square&color=1967d2)](https://github.com/satyendrakumarsingh/graphlume/releases/latest)
 [![Go Reference](https://img.shields.io/badge/go-reference-111315?style=flat-square&logo=go&logoColor=white)](https://pkg.go.dev/github.com/satyendrakumarsingh/graphlume)
-[![MCP tools](https://img.shields.io/badge/MCP-49_tools-111315?style=flat-square)](docs/reference/mcp-tools.md)
+[![MCP tools](https://img.shields.io/badge/MCP-50_tools-111315?style=flat-square)](docs/reference/mcp-tools.md)
 [![Languages](https://img.shields.io/badge/languages-206-111315?style=flat-square)](#languages)
 [![License](https://img.shields.io/badge/license-Apache--2.0-111315?style=flat-square)](LICENSE)
 
@@ -442,7 +442,7 @@ All inputs and outputs are in [`action.yml`](action.yml).
 | `high`-confidence edges that are correct | **405 of 420 (96%)** |
 | Calls in the sampled files that were found | **450 of 529 (85%)** |
 | Languages, by depth | **206**: 12 typed, 35 resolved, 68 parsed, 91 text only |
-| MCP tools, by profile | `minimal` 8, `standard` 19, `full` 49, `compact` 1 |
+| MCP tools, by profile | `minimal` 8, `standard` 19, `full` 50, `compact` 1 |
 | Network requests made while indexing or answering | **0** |
 
 
