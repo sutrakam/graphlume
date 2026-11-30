@@ -1,0 +1,77 @@
+name: Weekly
+
+# Cross-package coverage held to tests/coverage/floors.txt, and the
+# large-index performance smoke (300k symbols, about 1M references).
+# Owner only, like ci.yml. Neither job gates a pull request.
+# Dispatch only, by the owner's rule (never run CI unless asked). A weekly
+# run needs a schedule trigger under on:, which the owner adds:
+#   schedule:
+#     - cron: "17 3 * * 1"
+on:
+  workflow_dispatch:
+    inputs:
+      perf:
+        description: "Also run the large-index perf smoke (300k symbols)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.26.11"
+
+jobs:
+  coverage:
+    name: cross-package coverage
+    if: github.event_name == 'schedule' || github.triggering_actor == 'satyendrakumarsingh'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: whole suite with -coverpkg=./...
+        shell: bash
+        run: |
+          set -euo pipefail
+          GOMODCACHE="$(go env GOMODCACHE)"; GOCACHE="$(go env GOCACHE)"; GOPATH="$(go env GOPATH)"
+          export GOMODCACHE GOCACHE GOPATH
+          export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+          go test -count=1 -timeout 50m -coverpkg=./... -coverprofile="$RUNNER_TEMP/cover.out" ./...
+      - name: per-package floors
+        env: { GRAPHLUME_COVER_PROFILE: "${{ runner.temp }}/cover.out" }
+        run: go test -count=1 -v -run TestCoverageMeetsTheFloors ./tests/coverage/
+      - name: functions at 0%
+        shell: bash
+        run: |
+          go tool cover -func="$RUNNER_TEMP/cover.out" > "$RUNNER_TEMP/func.txt"
+          tail -1 "$RUNNER_TEMP/func.txt"
+          awk '$NF=="0.0%"' "$RUNNER_TEMP/func.txt" | sed 's#github.com/satyendrakumarsingh/graphlume/##' > "$RUNNER_TEMP/zero.txt"
+          echo "functions at 0%: $(wc -l < "$RUNNER_TEMP/zero.txt")"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: |
+            ${{ runner.temp }}/func.txt
+            ${{ runner.temp }}/zero.txt
+          retention-days: 30
+
+  perf-smoke:
+    name: large-index perf smoke
+    if: (github.event_name == 'schedule' || github.triggering_actor == 'satyendrakumarsingh') && (github.event_name == 'schedule' || inputs.perf)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GRAPHLUME_SCALE_SYMBOLS: "300000"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: context under 10 s, status under 2 s
+        run: go test ./tests/scale/ -run TestContextAndStatusStayWithinBudgetOnALargeIndex -count=1 -v -timeout 50m
