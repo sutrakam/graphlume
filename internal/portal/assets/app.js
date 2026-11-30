@@ -473,17 +473,22 @@ function taskRows(rows) {
 // ---------------------------------------------------------------- recents
 
 const RECENT_KEY = 'graphlume.recent';
+/* Recents belong to one project. The hub serves every project from one
+   origin, so a single key carried one project's symbols onto another's Home,
+   where their links name things that project may not define. A page without
+   a /p/<id>/ path (an export) keeps the plain key. */
+const recentKey = () => (currentProject() ? `${RECENT_KEY}:${currentProject()}` : RECENT_KEY);
 /* Each entry is [label, address]. An entry saved before files, routes and
    tables had pages is a bare symbol name, and is read as one. */
 function recents() {
   let saved = [];
-  try { saved = JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch { /* nothing remembered */ }
+  try { saved = JSON.parse(localStorage.getItem(recentKey())) || []; } catch { /* nothing remembered */ }
   return saved.map((e) => (Array.isArray(e) ? e : [e, symbolHref(e)])).filter(([label, href]) => label && String(href).startsWith('#/'));
 }
 function remember(label, href = symbolHref(label)) {
   try {
     const next = [[label, href], ...recents().filter(([, other]) => other !== href)].slice(0, 6);
-    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    localStorage.setItem(recentKey(), JSON.stringify(next));
   } catch { /* storage is a convenience; the page works without it */ }
 }
 

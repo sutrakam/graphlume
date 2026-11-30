@@ -176,6 +176,7 @@ freshness gates.
 - **`symbol` exits 1 when no definition has the name**, as `callers` and `callees` do. `--fuzzy` with no match still exits 0.
 
 ### Fixed
+- **Portal recents per project:** "Pick up where you left off" lists only the project on screen; before, every project the hub served shared one list.
 - **Portal and estates:** a project whose estate file cannot be read is served without the estate tool, and its Estate page says why, instead of every page answering 502.
 - **Portal layout:** The console dock takes its own room, so the map's zoom, fit and overview controls and the side rail's footer are never under it. Below 1440px the header buttons become icons and the search keeps at least 280px. Data pages widen to 1800px on large screens; the home question cards never leave orphans; table places show `file:line` whole.
 - **Portal lists:** HTTP Endpoints and Database Tables say "Showing 50 of N", load 200 more by offset, and filter by method, path or name, instead of silently showing the first 50.
