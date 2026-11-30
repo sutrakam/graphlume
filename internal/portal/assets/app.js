@@ -2239,6 +2239,7 @@ function render() {
   else { nodes = homeView(); section = 'home'; title = 'Home'; }
 
   document.body.classList.toggle('is-map', head === 'map');
+  document.body.classList.toggle('is-prose', head === 'agents');
   const main = view();
   main.replaceChildren(...nodes.flat().filter(Boolean));
   if (head !== 'map') onThisPage(main);

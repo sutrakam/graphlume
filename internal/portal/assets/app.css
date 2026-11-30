@@ -160,7 +160,9 @@ body.is-map .side .ic { grid-row: auto; }
 body.is-map .side a .n { font: 600 10.5px var(--body); }
 /* The 64px icon rail has no room for a heading; each link's own short name .n stays. */
 body.is-map .side a .d, body.is-map .side-foot, body.is-map .side-heading { display: none; }
-main { padding: 24px 32px 64px; min-width: 0; max-width: 1360px; }
+main { padding: 24px 32px 64px; min-width: 0; max-width: min(100%, 1800px); }
+/* A page that is mostly prose keeps a reading width; data pages take the room. */
+body.is-prose main { max-width: 1360px; }
 main:focus { outline: none; }
 body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(--dock-h)); overflow: hidden; }
 
@@ -308,7 +310,8 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 .toast { position: fixed; bottom: calc(var(--dock-h) + 16px); left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--sheet); padding: 8px 16px; border-radius: 6px; font-size: 14px; opacity: 0; pointer-events: none; z-index: 101; }
 .toast.on { opacity: 1; }
 
-.qgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-top: 14px; }
+/* At most three columns, so six cards are 3+3 or 2+2+2 and never leave an orphan. */
+.qgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(280px, calc((100% - 24px) / 3)), 1fr)); gap: 12px; margin-top: 14px; }
 .qcard { display: grid; grid-template-rows: auto 1fr auto; gap: 6px; padding: 16px 18px; background: var(--sheet); border: 1px solid var(--line); border-radius: 12px; text-decoration: none; color: var(--ink); }
 .qcard:hover { border-color: var(--accent); background: var(--accent-soft); }
 .qcard .qq { font: 500 16px/1.3 var(--display); color: var(--ink); }
