@@ -265,9 +265,15 @@ type ErrSchemaOutdated struct {
 func (e *ErrSchemaOutdated) Error() string {
 	return fmt.Sprintf(
 		"index schema is v%d but this build of graphlume expects v%d — "+
-			"run 'graphlume index' to upgrade it",
+			"run 'graphlume migrate' to upgrade it in place (about a second; 'graphlume index' upgrades it too)",
 		e.Found, e.Wanted)
 }
+
+// ErrorCode, Fix and Versions are what a server answers with when it cannot
+// open the index (internal/uihub reads them through an interface of its own).
+func (e *ErrSchemaOutdated) ErrorCode() string             { return "schema_outdated" }
+func (e *ErrSchemaOutdated) Fix() string                   { return "graphlume migrate" }
+func (e *ErrSchemaOutdated) Versions() (found, wanted int) { return e.Found, e.Wanted }
 
 // ErrSchemaNewer reports an index written by a newer build than this one.
 // An older graphlume cannot know what a newer migration changed, so it must
@@ -284,6 +290,14 @@ func (e *ErrSchemaNewer) Error() string {
 			"upgrade graphlume, or rebuild the index with 'graphlume init --force' then 'graphlume index'",
 		e.Found, e.Latest)
 }
+
+// ErrorCode, Fix and Versions: see ErrSchemaOutdated. No command of this
+// build repairs a newer index, so Fix is a sentence, not a command.
+func (e *ErrSchemaNewer) ErrorCode() string { return "schema_newer" }
+func (e *ErrSchemaNewer) Fix() string {
+	return "upgrade graphlume, or rebuild with 'graphlume init --force' then 'graphlume index'"
+}
+func (e *ErrSchemaNewer) Versions() (found, wanted int) { return e.Found, e.Latest }
 
 // ErrCorrupt reports an index file SQLite cannot read: truncated, overwritten
 // or empty.

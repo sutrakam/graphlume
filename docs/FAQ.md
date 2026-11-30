@@ -321,7 +321,7 @@ A **schema** mismatch is a different matter and does fail, because the reader
 cannot safely interpret the rows:
 
 ```
-error: index schema is v1 but this build of graphlume expects v2 — run 'graphlume index' to upgrade it
+error: index schema is v1 but this build of graphlume expects v2 — run 'graphlume migrate' to upgrade it in place (about a second; 'graphlume index' upgrades it too)
 ```
 
 ## What is the difference between `search`, `symbol`, `references` and `callers`?

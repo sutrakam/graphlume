@@ -82,7 +82,7 @@ safely interpret the rows at all:
 
 ```
 $ graphlume callers Redact
-error: index schema is v1 but this build of graphlume expects v2 — run 'graphlume index' to upgrade it
+error: index schema is v1 but this build of graphlume expects v2 — run 'graphlume migrate' to upgrade it in place (about a second; 'graphlume index' upgrades it too)
 ```
 
 ## Exit codes

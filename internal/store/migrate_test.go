@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -434,5 +435,36 @@ func TestMigrateRefusesANewerIndex(t *testing.T) {
 	}
 	if v, _ := SchemaVersion(ctx, db.DB); v != next {
 		t.Fatalf("schema version changed to %d, want %d left as found", v, next)
+	}
+}
+
+// TestSchemaErrorsNameTheirFix pins what an upgrading user is told. A v1.1.0
+// index opened by a newer build used to say "run 'graphlume index'", a full
+// rebuild (14 minutes on a 32k-file repository), when 'graphlume migrate'
+// upgrades it in place in under a second. The hub turns the methods into its
+// 409 answer (internal/uihub), so they are part of a contract.
+func TestSchemaErrorsNameTheirFix(t *testing.T) {
+	old := &ErrSchemaOutdated{Found: 5, Wanted: 7}
+	for _, want := range []string{"v5", "v7", "graphlume migrate"} {
+		if !strings.Contains(old.Error(), want) {
+			t.Errorf("outdated: %q lacks %q", old.Error(), want)
+		}
+	}
+	if old.ErrorCode() != "schema_outdated" || old.Fix() != "graphlume migrate" {
+		t.Errorf("outdated: code %q fix %q", old.ErrorCode(), old.Fix())
+	}
+	if f, w := old.Versions(); f != 5 || w != 7 {
+		t.Errorf("outdated versions = %d, %d", f, w)
+	}
+
+	newer := &ErrSchemaNewer{Found: 8, Latest: 7}
+	if newer.ErrorCode() != "schema_newer" {
+		t.Errorf("newer: code %q", newer.ErrorCode())
+	}
+	if strings.Contains(newer.Fix(), "migrate") {
+		t.Errorf("newer: %q offers migrate, which cannot move an index down", newer.Fix())
+	}
+	if f, w := newer.Versions(); f != 8 || w != 7 {
+		t.Errorf("newer versions = %d, %d", f, w)
 	}
 }
