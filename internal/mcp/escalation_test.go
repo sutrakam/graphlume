@@ -344,3 +344,23 @@ func TestEscalationHotspotIsAdvisory(t *testing.T) {
 		t.Fatalf("a hotspot alone escalated: %+v", adv)
 	}
 }
+
+// A loop is found on a busy machine too: an answered call's index position
+// is recorded however long the read takes, so a slow read (here four times
+// the advisory's budget) does not drop the call from the count.
+func TestEscalationLoopWithASlowPositionRead(t *testing.T) {
+	fs := newFullServer(t, seedChain)
+	read := fs.srv.indexPosition
+	fs.srv.indexPosition = func(ctx context.Context) (int64, int64, error) {
+		time.Sleep(4 * escalationBudget)
+		return read(ctx)
+	}
+	for range 3 {
+		callTool(t, fs.sess, "symbol", map[string]any{"name": "NoSuchA"})
+	}
+	fs.srv.indexPosition = read
+	adv := escalationOf(t, callTool(t, fs.sess, "context", map[string]any{"task": "change how entry calls middle"}))
+	if tr, ok := triggerOf(adv, "loop"); !ok || tr.Tool != "symbol" || tr.Count != 3 {
+		t.Fatalf("three identical calls with a slow position read: escalation %+v, want a symbol loop of 3", adv)
+	}
+}

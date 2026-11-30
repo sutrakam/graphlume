@@ -289,13 +289,27 @@ func (s *Server) recordEscalation(ctx context.Context, call *sdk.CallToolRequest
 		when:    m.started,
 		tool:    clip(m.tool, auditToolBytes),
 		argHash: ComputeArgHash(s.escalations.salt, m.tool, call.Params.Arguments),
-		pos:     s.positionWithin(context.WithoutCancel(ctx)),
+		pos:     s.positionOf(context.WithoutCancel(ctx)),
 		outcome: m.outcome,
 	})
 }
 
-// positionWithin reads the index position within escalationBudget; unknown
-// when the read fails or does not finish in time.
+// positionOf reads the index position of a call already answered, with no
+// deadline of its own: the answer has been computed, and one indexed row is
+// small beside it. Under the advisory's 5 ms budget a busy machine lost the
+// read, and with it the call from every loop count (a loop of identical
+// calls went unreported).
+func (s *Server) positionOf(ctx context.Context) indexPos {
+	run, seq, err := s.indexPosition(ctx)
+	if err != nil {
+		return indexPos{}
+	}
+	return indexPos{run: run, seq: seq, known: true}
+}
+
+// positionWithin reads the index position of the call being answered within
+// escalationBudget, which bounds what the advisory adds to that answer;
+// unknown when the read fails or does not finish in time.
 func (s *Server) positionWithin(ctx context.Context) indexPos {
 	ctx, cancel := context.WithTimeout(ctx, escalationBudget)
 	defer cancel()
