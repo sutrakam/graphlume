@@ -258,6 +258,7 @@ func newInitCmd(g *Global) *cobra.Command {
 			if !noSemantic && (withSemantic || wizard) {
 				semanticErr = runInitSemantic(ctx, g, in, out, ui, initSemantic{
 					explicit: withSemantic, assumeYes: assumeYes, embedNow: !withIndex,
+					recheck: !existed || force || cmd.Flags().Changed("indexers"),
 				})
 				if ctx.Err() != nil {
 					return errInterrupted
@@ -338,6 +339,14 @@ func newInitCmd(g *Global) *cobra.Command {
 				}
 			}
 
+			// The agent configs and guidance just written (.mcp.json,
+			// AGENTS.md) are files of the repository, written after the index
+			// pass; without a second, incremental pass the index is out of
+			// date the moment init returns, by init's own files.
+			if withIndex && (withAgents || withRules) {
+				refreshAfterOwnFiles(ctx, g)
+			}
+
 			if !setupRan {
 				setupHints(ctx, g, out)
 			}
@@ -376,6 +385,20 @@ func newInitCmd(g *Global) *cobra.Command {
 	return cmd
 }
 
+// refreshAfterOwnFiles indexes, quietly and incrementally, what init wrote
+// into the repository after its index pass. A failure is logged: the files
+// are picked up by the next index, as any edit is.
+func refreshAfterOwnFiles(ctx context.Context, g *Global) {
+	idx := newIndexCmd(g)
+	idx.Annotations = map[string]string{"caller": "init"}
+	idx.SetContext(ctx)
+	idx.SetOut(io.Discard)
+	idx.SetErr(io.Discard)
+	if err := idx.RunE(idx, nil); err != nil {
+		g.Log().Warn("index the files init wrote", "error", err)
+	}
+}
+
 // initSemantic says how init's semantic step may obtain consent.
 type initSemantic struct {
 	// explicit is --semantic: the flag is the consent, and a failure is an
@@ -385,6 +408,10 @@ type initSemantic struct {
 	// embedNow embeds the index that already exists; false when init
 	// indexes next and that pass embeds.
 	embedNow bool
+	// recheck is a run that sets up again (a new project, --force or
+	// --indexers): only then is an earlier no asked again, as for the
+	// indexers. A plain re-run keeps every earlier answer.
+	recheck bool
 }
 
 // runInitSemantic is init's semantic step. It returns an error only for an
@@ -397,15 +424,16 @@ func runInitSemantic(ctx context.Context, g *Global, in *bufio.Reader, out io.Wr
 	}
 	_, _ = fmt.Fprintln(out)
 	// A no given at this question before is asked again at a terminal with
-	// no as the default, as a declined indexer is offered again: Enter keeps
-	// it off, and only a typed yes (never --yes) turns it on. Without a
-	// terminal it is skipped; `semantic enable` and --semantic still turn it
-	// on.
+	// no as the default, as a declined indexer is offered again, and in the
+	// same runs (o.recheck): Enter keeps it off, and only a typed yes (never
+	// --yes) turns it on. Otherwise it is skipped; `semantic enable` and
+	// --semantic still turn it on.
 	uc, ucErr := config.UserConfigPath()
 	if !o.explicit && ucErr == nil {
 		if pin, ok := lookupSemanticPin(semanticDefaultName); ok {
 			if c, err := config.ReadSemanticConsent(uc); err == nil && !c.Covers(pin.ModelID, pin.SHA256) && c.Declined(pin.SHA256) {
-				if ask.Interactive {
+				reask := ask.Interactive && o.recheck
+				if reask {
 					p := newSemanticPrompter(in, out)
 					p.declinedBefore = true
 					ask.Prompt = p.prompt
@@ -415,7 +443,7 @@ func runInitSemantic(ctx context.Context, g *Global, in *bufio.Reader, out io.Wr
 				} else {
 					_, _ = fmt.Fprintf(out, "Semantic search: skipped; you declined it before (`graphlume semantic enable` turns it on).\n")
 				}
-				if !ask.Interactive {
+				if !reask {
 					return nil
 				}
 			}

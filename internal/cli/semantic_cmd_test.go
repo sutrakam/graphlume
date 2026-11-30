@@ -434,9 +434,10 @@ func TestInitAllAtATerminalNoDownloadsNothing(t *testing.T) {
 
 // TestInitRemembersASemanticNo: a no at init's terminal question is
 // remembered for that pinned asset (release checklist C2: declined offers
-// stay declined). The next init at a terminal asks again with no as the
-// default, so Enter keeps it off; without a terminal it is not asked; and
-// `semantic enable` still turns it on and forgets the no.
+// stay declined), so a plain re-run does not ask again. An init that sets up
+// again (--indexers) asks with no as the default, as for a declined indexer,
+// so Enter keeps it off; without a terminal it is not asked; and `semantic
+// enable` still turns it on and forgets the no.
 func TestInitRemembersASemanticNo(t *testing.T) {
 	f := newSemFixture(t, false)
 	withTerminal(t, true)
@@ -447,12 +448,19 @@ func TestInitRemembersASemanticNo(t *testing.T) {
 	if c := f.consent(); !c.Declined(f.pin.SHA256) || c.Enabled {
 		t.Fatalf("the no was not remembered: %+v", c)
 	}
-	out, errOut, err := runHook(t, root, strings.NewReader("\n"), "init", "--all", "--local")
+	out, errOut, err := runHook(t, root, strings.NewReader("y\n"), "init", "--all", "--local")
 	if err != nil {
 		t.Fatalf("second init --all: %v\n%s%s", err, out, errOut)
 	}
+	if strings.Contains(out, f.pin.SHA256) || !strings.Contains(out, "declined it before") {
+		t.Errorf("a plain re-run at a terminal asked again, or did not say why it did not:\n%s", out)
+	}
+	out, errOut, err = runHook(t, root, strings.NewReader("\n"), "init", "--all", "--local", "--indexers")
+	if err != nil {
+		t.Fatalf("init --all --indexers: %v\n%s%s", err, out, errOut)
+	}
 	if !strings.Contains(out, "You declined this before; Enter keeps it off.") || !strings.Contains(out, "[y/N]") {
-		t.Errorf("the second init at a terminal did not ask again with no as the default:\n%s", out)
+		t.Errorf("init --indexers at a terminal did not ask again with no as the default:\n%s", out)
 	}
 	if c := f.consent(); f.requestCount() != 0 || !c.Declined(f.pin.SHA256) || c.Enabled {
 		t.Fatalf("Enter after a no: %d request(s), consent %+v", f.requestCount(), c)
@@ -460,7 +468,7 @@ func TestInitRemembersASemanticNo(t *testing.T) {
 	withTerminal(t, false)
 	out, errOut, err = runHook(t, root, strings.NewReader("y\n"), "init", "--all", "--local")
 	if err != nil {
-		t.Fatalf("third init --all: %v\n%s%s", err, out, errOut)
+		t.Fatalf("init --all without a terminal: %v\n%s%s", err, out, errOut)
 	}
 	if strings.Contains(out, f.pin.SHA256) || !strings.Contains(out, "declined it before") {
 		t.Errorf("init without a terminal asked again, or did not say why it did not:\n%s", out)
@@ -483,9 +491,9 @@ func TestInitSemanticNoThenTypedYes(t *testing.T) {
 	if out, errOut, err := runHook(t, root, strings.NewReader("n\n"), "init", "--all", "--local"); err != nil {
 		t.Fatalf("init --all: %v\n%s%s", err, out, errOut)
 	}
-	out, errOut, err := runHook(t, root, strings.NewReader("y\n"), "init", "--all", "--local")
+	out, errOut, err := runHook(t, root, strings.NewReader("y\n"), "init", "--all", "--local", "--indexers")
 	if err != nil {
-		t.Fatalf("second init --all: %v\n%s%s", err, out, errOut)
+		t.Fatalf("init --all --indexers: %v\n%s%s", err, out, errOut)
 	}
 	if c := f.consent(); !c.Covers(f.pin.ModelID, f.pin.SHA256) || c.Declined(f.pin.SHA256) || f.requestCount() == 0 {
 		t.Errorf("a typed yes after a no: %d request(s), consent %+v\n%s", f.requestCount(), c, out)
@@ -1071,4 +1079,21 @@ func TestTraceFileShowsTheEmbeddingPass(t *testing.T) {
 		}
 	}
 	t.Fatalf("no embedding phase in the trace: %s", b)
+}
+
+// TestInitAllLeavesTheIndexCurrent: init writes AGENTS.md (and the agent
+// configs of any agent found) after its index pass, and indexes them too, so the next index has nothing to do
+// (release checklist D4: `--quiet index` after init prints one line).
+func TestInitAllLeavesTheIndexCurrent(t *testing.T) {
+	f := newSemFixture(t, false)
+	root := f.project()
+	if out, errOut, err := runHook(t, root, strings.NewReader(""), "init", "--all", "--yes", "--local"); err != nil {
+		t.Fatalf("init --all --yes: %v\n%s%s", err, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(root, "AGENTS.md")); err != nil {
+		t.Fatalf("init did not write AGENTS.md: %v", err)
+	}
+	if out := mustRun(t, root, "index"); !strings.Contains(out, "is up to date") {
+		t.Errorf("the index after init --all is not current:\n%s", out)
+	}
 }

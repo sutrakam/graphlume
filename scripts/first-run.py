@@ -34,6 +34,7 @@ SILENCE = float(os.environ.get("SILENCE", "20"))
 REPEAT = int(os.environ.get("REPEAT", "3"))
 QUESTION = re.compile(r"\[(Y/n|y/N)\]")
 ESC = "\x1b["
+CONTROL = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 results = []  # (id, ok, detail)
 
@@ -57,9 +58,12 @@ class Run:
         return max(gaps, default=0.0)
 
     def repeated(self):
+        # Counted as a person reads them: a live line's redraw leaves
+        # fragments that are only control sequences (erase line), which
+        # nobody sees and which are not repeated output.
         seen = {}
         for _, t in self.lines:
-            t = t.strip()
+            t = CONTROL.sub("", t).strip()
             if t:
                 seen[t] = seen.get(t, 0) + 1
         worst = max(seen.items(), key=lambda kv: kv[1], default=("", 0))

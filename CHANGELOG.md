@@ -135,7 +135,7 @@ freshness gates.
 - `resolve` ends with one summary in five sections.
 - Ctrl-C stops a command cleanly: one `Stopped (Ctrl-C)` line and exit code 130, instead of a page of warnings and a `context canceled` error.
 - `status` and `init` name a compiler indexer that failed, with its own error lines and a hint for the known causes (an old bash, a JDK the build does not support).
-- A setup choice declined on an earlier `init` is offered again on the next one. `init` no longer prints the schema version and migration count.
+- A setup choice declined on an earlier `init` (an indexer, a toolchain, the semantic model) is offered again, with no as the default, when `init` sets up again at a terminal (`--indexers` or `--force`); a plain re-run keeps every earlier answer. `init` no longer prints the schema version and migration count.
 
 ### Serving and the portal
 - `graphlume reload` makes a running `serve --tokens-file` read its tokens file again: an added token works and a removed one is refused without a restart. A file that no longer parses leaves the loaded tokens in place.
