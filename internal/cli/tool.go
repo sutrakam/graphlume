@@ -70,7 +70,9 @@ func newToolListCmd(g *Global) *cobra.Command {
 		Long: `Lists every tool the chosen profile exposes.
 
 The TOKENS column is what the tool's name, description and argument schema cost
-an agent on EVERY request while the tool is exposed, estimated as bytes / 4. It
+an agent on EVERY request while the tool is exposed, estimated as bytes / 4, both
+for the whole definition tools/list sends and for the name, description and
+input schema alone. It
 is why 'graphlume serve' defaults to the minimal profile, and it is the number to
 look at before choosing a larger one.`,
 		Args: cobra.NoArgs,
@@ -78,7 +80,13 @@ look at before choosing a larger one.`,
 	profile := toolProfileFlag(cmd)
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		ctx := cmd.Context()
-		srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPProfile(*profile)})
+		// The tool list does not depend on the index: serve lists the same
+		// tools before one exists (openPendingAgentServer), so this does too.
+		open, noIndex := openAgentServer, false
+		if _, err := os.Stat(g.DBPath()); errors.Is(err, os.ErrNotExist) {
+			open, noIndex = openPendingAgentServer, true
+		}
+		srv, closeServer, err := open(ctx, g, agentServerOptions{Profile: config.MCPProfile(*profile)})
 		if err != nil {
 			return err
 		}
@@ -96,23 +104,27 @@ look at before choosing a larger one.`,
 		minimal, standard := devmcp.ProfileTools()
 		tier := toolTiers(minimal, standard)
 
-		total := 0
+		total, wire := 0, 0
 		for _, t := range tools {
 			total += t.EstimatedTokens
+			wire += int(devmcp.EstimateTokens(int64(t.WireBytes)))
 		}
 		if g.JSON {
 			type row struct {
 				devmcp.ToolInfo
-				Profile string `json:"profile"`
+				WireTokens int    `json:"wire_tokens"`
+				Profile    string `json:"profile"`
 			}
 			rows := make([]row, 0, len(tools))
 			for _, t := range tools {
-				rows = append(rows, row{ToolInfo: t, Profile: tier(t.Name)})
+				rows = append(rows, row{ToolInfo: t, WireTokens: int(devmcp.EstimateTokens(int64(t.WireBytes))), Profile: tier(t.Name)})
 			}
 			return emitJSON(cmd.OutOrStdout(), map[string]any{
 				"profile":                *profile,
 				"tools":                  rows,
 				"total_estimated_tokens": total,
+				"total_wire_tokens":      wire,
+				"index":                  !noIndex,
 				"mcp_version":            devmcp.Version,
 			})
 		}
@@ -124,8 +136,12 @@ look at before choosing a larger one.`,
 			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\n", t.Name, tier(t.Name), t.EstimatedTokens, summaryOf(t.Description, 78))
 		}
 		_ = tw.Flush()
-		fmt.Fprintf(out, "\n%d tool(s) on the %q profile, about %d tokens of schema per request.\n",
-			len(tools), *profile, total)
+		fmt.Fprintf(out, "\n%d tool(s) on the %q profile: about %d tokens per request as tools/list sends them "+
+			"(%d for name, description and input schema alone).\n", len(tools), *profile, wire, total)
+		if noIndex {
+			fmt.Fprintln(out, "No index yet: these are the tools an agent will have. Calling one needs "+
+				"'graphlume init' and 'graphlume index'.")
+		}
 		fmt.Fprintln(out, "Call one with: graphlume tool call <tool> key=value ...")
 		return nil
 	}
