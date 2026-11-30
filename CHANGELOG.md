@@ -167,6 +167,10 @@ freshness gates.
 - The offers to install the .NET SDK or a JDK through Homebrew say that Homebrew runs the system installer for it, which asks for your administrator password.
 
 ### Fixed
+- **Portal layout:** The console dock takes its own room, so the map's zoom, fit and overview controls and the side rail's footer are never under it. Below 1440px the header buttons become icons and the search keeps at least 280px. Data pages widen to 1800px on large screens; the home question cards never leave orphans; table places show `file:line` whole.
+- **Portal lists:** HTTP Endpoints and Database Tables say "Showing 50 of N", load 200 more by offset, and filter by method, path or name, instead of silently showing the first 50.
+- **Portal speed:** Answers that change only with the index (overview, coverage, inventories, rankings) are asked once per index revision and shared; the `hotspots` tool answers from the server's per-revision ranking cache.
+- **Portal errors and console:** A failed section offers Retry and suggests a command only when the server named the cause; an index that needs `graphlume migrate` (or was built by a newer GraphLume) gets one banner. The console copies, clears, cancels with Esc, times a running command, links `file:line`, folds metadata, and says "Not found" instead of a green tick. Symbol tabs offer the map's four confidence levels and count call sites and callers apart.
 - An MCP session on the `full` profile that started before the index existed never listed ten report tools (`policy`, `arch`, `deps`, `events`, `vulns` and others), even after the index was built. The tool list is now the same with and without an index, and the start-up text no longer names the project's path.
 - `impact`'s co-changed companions ignore commits touching more than 30 files, as `hotspots` already did: one formatter commit made every file a companion of the change.
 - `resolve` no longer freezes on a FIFO named `*.go`: the Go type check opened every `*.go` entry with a blocking open that no deadline could interrupt. Only regular files are read, and `outline` refuses anything that is not one.

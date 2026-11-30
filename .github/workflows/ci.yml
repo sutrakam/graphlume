@@ -121,9 +121,33 @@ jobs:
           test -n "$tests"
           go test -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
 
+  portal-e2e:
+    name: portal end-to-end (graphlume ui)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - uses: actions/setup-node@v6
+        with: { node-version: "22", cache: npm, cache-dependency-path: tests/portal/package-lock.json }
+      - name: install
+        working-directory: tests/portal
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: typecheck
+        working-directory: tests/portal
+        run: npm run typecheck
+      - name: portal tests at 1280, 1440 and 1920
+        working-directory: tests/portal
+        env: { CI: "1" }
+        run: npm run test:ci
+
   build:
     name: release targets and vulnerabilities
-    needs: [test, test-cli]
+    needs: [test, test-cli, portal-e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
