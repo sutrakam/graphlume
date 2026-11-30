@@ -176,6 +176,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   process.env.PORTAL_URL = info.url.endsWith('/') ? info.url : info.url + '/';
   process.env.PORTAL_PROJECT = project;
   process.env.PORTAL_BIN = bin;
+  process.env.PORTAL_HOME = home; // specs that index a project of their own register it here
 
   return async () => {
     if (hub.exitCode === null) {
