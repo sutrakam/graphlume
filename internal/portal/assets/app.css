@@ -204,6 +204,9 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 .btn.quiet { background: none; color: var(--accent); border-color: var(--line-strong); }
 .btn.quiet:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .brief-h { margin-top: 20px; font-size: 15px; }
+.handoff-form { display: grid; grid-template-columns: 170px minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; align-items: end; margin-top: 16px; }
+.handoff-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.handoff-form .mp-input { margin-top: 0; }
 
 /* ---------------------------------------------------------------- confidence */
 .fill-exact  { background: var(--t-exact); }

@@ -839,10 +839,10 @@ function tabbed(base, params, tabs, label) {
 
 /* pending holds a place until a promise settles, then shows what draw makes
    of the value. `what` names the thing in the sentence a reader sees. */
-function pending(promise, what, draw) {
+function pending(promise, what, draw, retry) {
   const box = h('div', null, loading(`Reading ${what}`));
   promise.then((value) => box.replaceChildren(...[draw(value)].flat().filter(Boolean)))
-    .catch((err) => box.replaceChildren(failure(what.charAt(0).toUpperCase() + what.slice(1), err)));
+    .catch((err) => box.replaceChildren(failure(what.charAt(0).toUpperCase() + what.slice(1), err, retry)));
   return box;
 }
 
@@ -1658,6 +1658,7 @@ function agentsView() {
       way('Agents that need a URL', 'ChatGPT, Android Studio. Serves MCP over HTTP, with a token.', 'graphlume serve --http 127.0.0.1:7788'),
       way('Anything that calls HTTP', 'Plain JSON, with an OpenAPI document at /api/v1/openapi.json.', 'curl -H "Authorization: Bearer $GRAPHLUME_MCP_TOKEN" -d \'{"name":"ParseConfig"}\' http://127.0.0.1:7788/api/v1/tools/callers'),
       way('A shell and nothing else', 'Aider, a CI step, a script.', 'graphlume tool call callers name=ParseConfig'))),
+    handoffSection(),
     h('section', { class: 'section' }, h('h2', { text: 'What each tool costs' }),
       h('p', { class: 'sub', text: 'Every tool an agent can see spends context on every request, whether or not it is used. Expose the smallest set that covers the work.' }), table),
     h('section', { class: 'section' }, h('h2', { text: 'See what an agent asked' }),
@@ -1666,6 +1667,44 @@ function agentsView() {
         way('Turn the record on', 'Every call an agent makes is added as one line: the tool, what it asked, how long it took and how large the answer was. The question is recorded and never the answer.', 'graphlume serve --audit-log .graphlume/audit.jsonl'),
         way('Read the latest calls', 'Each line is one call, newest last.', 'tail -n 20 .graphlume/audit.jsonl'))),
   ];
+}
+
+/* The handoff capsule: what this session changed, who calls it, the tests to
+   run and what the index could not map, within a token budget. The next
+   agent's first message is the capsule; the page builds it and copies it. */
+function handoffSection() {
+  const budget = h('input', { type: 'number', min: '100', max: '20000', step: '100', value: '1500', class: 'mp-input',
+    'aria-label': 'Token budget for the capsule' });
+  const goal = h('input', { type: 'text', class: 'mp-input', 'aria-label': 'What the session is for', placeholder: 'Optional, e.g. finish the retry work' });
+  const base = h('input', { type: 'text', class: 'mp-input', 'aria-label': 'Compare the working tree against this revision',
+    placeholder: 'Optional; default: the indexed commit' });
+  const out = h('div', null, h('p', { class: 'sub', text: 'Nothing built yet. Building reads the working tree and the index; it changes neither.' }));
+  const build = () => {
+    const args = { budget: Number(budget.value) || 1500 };
+    if (goal.value.trim()) args.goal = goal.value.trim();
+    if (base.value.trim()) args.base = base.value.trim();
+    out.replaceChildren(pending(call('handoff', args), 'the capsule', (a) => {
+      if (a.failed) return emptyState(a);
+      const c = a.handoff || {};
+      const fact = (figure, label) => h('div', { class: 'fact' }, h('b', { text: String(figure) }), h('span', { text: label }));
+      return withAside(h('div', null,
+        h('div', { class: 'facts' },
+          fact((c.changed_symbols || []).length, 'changed definitions'),
+          fact((c.changed_files || []).length, 'changed files'),
+          fact(`${c.estimated_tokens ?? '?'} / ${c.budget_tokens ?? args.budget}`, 'tokens used of the budget')),
+        c.index_stale && h('p', { class: 'note caution', text: 'The index is older than the working tree. Re-index before handing over, or the next agent reads stale callers.' }),
+        h('p', { class: 'sub', text: `Line mapping: ${c.line_mapping || 'unknown'}. Paste the capsule as the next session's first message.` }),
+        copyable(a.summary || '')),
+        limitsNote({ ...a, notes: [...(c.caveats || []), ...(a.notes || [])] }), askNote(a));
+    }, build));
+  };
+  const form = h('form', { class: 'handoff-form', onsubmit: (e) => { e.preventDefault(); build(); } },
+    h('label', null, 'Budget (tokens)', budget), h('label', null, 'Goal', goal), h('label', null, 'Base', base),
+    h('button', { type: 'submit', class: 'btn' }, 'Build the capsule'));
+  return h('section', { class: 'section', 'aria-label': 'Hand this session to the next agent' },
+    h('h2', { text: 'Hand this session to the next agent' }),
+    h('p', { class: 'sub', text: 'A capsule of this session: the definitions it changed, their callers, the tests to run and what the index could not map. The same tree and index give the same capsule.' }),
+    form, out);
 }
 
 // ---------------------------------------------------------------- inventory views
