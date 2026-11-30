@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,3 +93,36 @@ func TestTheImplementationsCommandListsTheTypesThatReachTheTarget(t *testing.T) 
 		t.Errorf("--direct-only listed the deeper type:\n%s", direct)
 	}
 }
+
+// TestTheTestsJSONCountsWhatTheToolCounts: audit C-1. tests --json said 603
+// where the tool said 535: the JSON counted helpers in test files.
+func TestTheTestsJSONCountsWhatTheToolCounts(t *testing.T) {
+	root := indexedFiles(t, map[string]string{
+		"store.py": "def save():\n    return 1\n",
+		"tests/test_store.py": "from store import save\n\n\ndef _make():\n    return save()\n\n\n" +
+			"def test_save_writes():\n    assert _make() == 1\n",
+	})
+	raw, err := run(t, root, "--json", "tests", "save")
+	if err != nil {
+		t.Fatalf("tests --json: %v\n%s", err, raw)
+	}
+	var got struct {
+		Tests    []json.RawMessage `json:"tests"`
+		Runnable int               `json:"runnable"`
+		Helpers  int               `json:"helpers"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("decode: %v\n%s", err, raw)
+	}
+	if len(got.Tests) != 2 {
+		t.Fatalf("fixture: want test_save_writes and the helper _make, got %d rows:\n%s", len(got.Tests), raw)
+	}
+	if got.Runnable != 1 || got.Helpers != 1 {
+		t.Errorf("runnable=%d helpers=%d, want 1 and 1", got.Runnable, got.Helpers)
+	}
+	tool, err := run(t, root, "tool", "call", "tests", "symbol=save")
+	if err != nil || !strings.Contains(tool, ": 1 test(s)") {
+		t.Errorf("the tool does not count 1 test: %v\n%s", err, tool)
+	}
+}
+

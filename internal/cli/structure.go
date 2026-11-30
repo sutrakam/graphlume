@@ -750,12 +750,17 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 				}
 				return err
 			}
-			plan := tests.MinimalCommands(rep.Tests, tests.RootWorkspace(g.Config().RepoRoot))
+			runnable, helpers := splitRunnableCLI(rep.Tests)
+			plan := tests.MinimalCommands(runnable, tests.RootWorkspace(g.Config().RepoRoot))
 			if g.JSON {
+				// runnable is the total the tests tool states; tests also lists
+				// the helpers in test files, which a runner does not run.
 				return emitJSON(cmd.OutOrStdout(), struct {
 					tests.TestReport
-					Plan tests.TestPlan `json:"plan"`
-				}{rep, plan})
+					Runnable int            `json:"runnable"`
+					Helpers  int            `json:"helpers"`
+					Plan     tests.TestPlan `json:"plan"`
+				}{rep, len(runnable), len(helpers), plan})
 			}
 			testArgs := map[string]any{"symbol": name}
 			if minConfidence != "" {
@@ -781,7 +786,6 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 			// Helpers in test files (_create, _make_task_at) reach the symbol
 			// too, but a runner never runs them, so they are not tests to
 			// run: listed apart, as tests does, rather than under TEST.
-			runnable, helpers := splitRunnableCLI(rep.Tests)
 			tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
 			fmt.Fprintln(tw, "TEST\tFILE\tKIND\tSIGNAL\tCONFIDENCE")
 			for _, t := range runnable {
