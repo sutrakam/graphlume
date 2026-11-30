@@ -1,0 +1,39 @@
+import { test as base, expect, Page } from '@playwright/test';
+
+export { expect };
+export const SYM = 'writeJSON'; // services/checkout-api/internal/api/json.go: 8 call sites in the fixture
+
+export const test = base.extend({
+  // The hub's URL is only known after global setup started it.
+  baseURL: async ({}, use) => { await use(process.env.PORTAL_URL); },
+});
+
+/** Opens a route (`home`, `map`, `s/writeJSON`) and waits for the view to draw something. */
+export async function open(page: Page, route: string): Promise<void> {
+  await page.goto(`${process.env.PORTAL_URL}#/${route}`);
+  await expect(page.locator('#view > *').first()).toBeVisible();
+}
+
+export async function noHorizontalOverflow(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    { message: 'horizontal overflow in px' }).toBeLessThanOrEqual(0);
+}
+
+/** True when the element under the centre of `selector`'s box is not inside it. */
+export function coveredAtCentre(page: Page, selector: string): Promise<boolean> {
+  return page.locator(selector).evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !el.contains(top);
+  });
+}
+
+/** Counts POSTs to each tool from now on, by tool name. */
+export function toolCalls(page: Page): Map<string, number> {
+  const counts = new Map<string, number>();
+  page.on('request', (r) => {
+    const m = /\/api\/v1\/tools\/([a-z_]+)$/.exec(new URL(r.url()).pathname);
+    if (m && r.method() === 'POST') counts.set(m[1], (counts.get(m[1]) ?? 0) + 1);
+  });
+  return counts;
+}
