@@ -1800,7 +1800,7 @@ function prImpactView({ base = '', head = '' } = {}) {
    for the next rows by offset. A page never shows part of a list as if it
    were all of it. */
 const MORE_ROWS = 200;
-function pagedInventory({ tool, noun, controls, filterArgs, head, row }) {
+function pagedInventory({ tool, noun, controls, filterArgs, head, row, onAnswer }) {
   const tbody = h('tbody');
   const count = h('p', { class: 'sub page-count', role: 'status', 'aria-live': 'polite' });
   const more = h('button', { class: 'btn quiet page-more', type: 'button', hidden: true }, `Load ${MORE_ROWS} more`);
@@ -1815,6 +1815,7 @@ function pagedInventory({ tool, noun, controls, filterArgs, head, row }) {
     try {
       const a = await ask(tool, { ...filterArgs(), ...(fresh ? {} : { offset: next, limit: MORE_ROWS }) });
       if (mine !== asking) return; // a newer filter was asked for; its answer draws
+      if (fresh && onAnswer) onAnswer(a);
       const items = a.items || [];
       if (fresh) { tbody.replaceChildren(); shown = 0; }
       if (fresh && !items.length) { box.replaceChildren(emptyState(a)); return; }
@@ -1837,6 +1838,89 @@ function pagedInventory({ tool, noun, controls, filterArgs, head, row }) {
   for (const c of controls) c.addEventListener(c.tagName === 'SELECT' ? 'change' : 'input', refilter);
   load(true);
   return [h('form', { class: 'inv-filter', role: 'search', onsubmit: (e) => { e.preventDefault(); load(true); } }, controls), box];
+}
+
+/* The names of the tools this project's server registers, asked once per page
+   load. A page whose tool is conditional (estate) asks before it calls. */
+let toolNamesAsked = null;
+function toolNames() {
+  if (!toolNamesAsked) {
+    toolNamesAsked = fetch(`${API}/tools`, { headers: { Accept: 'application/json' } })
+      .then((r) => { if (!r.ok) throw new Error(`The server answered ${r.status}.`); return r.json(); })
+      .then((b) => new Set((b.tools || []).map((t) => t.name)))
+      .catch((err) => { toolNamesAsked = null; throw err; });
+  }
+  return toolNamesAsked;
+}
+
+/* The estate: repositories read together, each from its own index (estate:
+   in .graphlume.yml). The estate tool exists only when one is configured and
+   readable; without it the page says how to set one up, or why the file
+   could not be read (upkeep reads it). */
+function estateView({ action = 'links', symbol = '' } = {}) {
+  const body = h('div', null, loading('Looking for an estate'));
+  toolNames().then((names) => {
+    if (names.has('estate')) { body.replaceChildren(...estateBody(action, symbol)); return null; }
+    return ask('upkeep').then((u) => body.replaceChildren(estateMissing(u.estate || {})));
+  }).catch((err) => body.replaceChildren(failure('The estate', err)));
+  return [
+    h('h1', { class: 'page-title', text: 'Estate' }),
+    h('p', { class: 'lede', text: 'Several repositories read together: calls from one into another, tables more than one of them touches, and who calls a function from outside its own repository.' }),
+    body,
+  ];
+}
+
+function estateMissing(e) {
+  if (e.configured && e.error) {
+    return h('div', { class: 'state bad' },
+      h('h2', { text: 'The estate file could not be read' }),
+      h('p', { text: e.error }),
+      h('p', { text: 'Fix the file, then restart the portal so it reads it again:' }),
+      copyable('graphlume ui stop && graphlume ui'));
+  }
+  return nothing(`No estate is configured for ${hub.current || $('#project').textContent}`,
+    'An estate lists the repositories to read together, each by the path of its index. Write one in this repository, for example estate.yml:',
+    copyable('members:\n  - name: payments\n    index: ../payments/.graphlume/index.db\n  - name: ledger\n    index: ../ledger/.graphlume/index.db'),
+    'Name it in .graphlume.yml, then restart the portal:',
+    copyable('estate: estate.yml'),
+    copyable('graphlume ui stop && graphlume ui'));
+}
+
+const ESTATE_ACTIONS = [['links', 'Links between repositories'], ['callers', 'Callers from anywhere'], ['impact', 'What depends on it']];
+function estateBody(action, symbol) {
+  const go = (next) => { location.hash = withQuery('#/estate', next); };
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'What to ask the estate' },
+    ESTATE_ACTIONS.map(([id, label]) => h('button', {
+      type: 'button', 'aria-pressed': String(action === id), onclick: () => go({ action: id === 'links' ? '' : id, symbol }),
+    }, label)));
+  const cellOf = (i) => h('td', null, h('span', { class: 'name', text: i.name || '' }), i.path ? whereCell(i.path, i.line) : '');
+  if (action === 'links') {
+    const floor = h('select', { 'aria-label': 'Lowest confidence', class: 'inv-method' },
+      [['', 'Every row'], ['high', `≥ ${TIERS.high.label}`], ['exact', 'Proven only']].map(([v, t]) => h('option', { value: v, text: t })));
+    return [seg, ...pagedInventory({
+      tool: 'estate', noun: 'links', controls: [floor],
+      filterArgs: () => ({ action: 'links', ...(floor.value ? { min_confidence: floor.value } : {}) }),
+      head: [h('thead', null, h('tr', null, ['From', 'To', 'How sure', 'Why'].map((c) => h('th', { text: c }))))],
+      row: (i) => h('tr', { class: 'row-52' }, cellOf(i),
+        h('td', null, h('span', { class: 'name', text: String(i.fqn || '').split(' -> ').pop() || kindWord(i.kind) })),
+        h('td', null, tierMark(i.confidence)),
+        h('td', null, h('span', { class: 'why', text: i.why || '' }))),
+    })];
+  }
+  const input = h('input', { type: 'search', class: 'mp-input', value: symbol, 'aria-label': 'Symbol as member:name',
+    placeholder: 'member:name, for example payments-core:Gateway.Charge' });
+  const form = h('form', { class: 'inv-filter', role: 'search', onsubmit: (e) => {
+    e.preventDefault();
+    const v = input.value.trim();
+    if (v) go({ action, symbol: v });
+  } }, input, h('button', { type: 'submit', class: 'top-action-btn', text: 'Ask' }));
+  if (!symbol) return [seg, form, nothing('Name a symbol', 'Write it as member:name, with the member as the estate file names it.')];
+  return [seg, form, ...pagedInventory({
+    tool: 'estate', noun: action === 'callers' ? 'callers' : 'dependants', controls: [],
+    filterArgs: () => ({ action, symbol }),
+    head: [h('thead', null, h('tr', null, ['Name', 'How sure', 'Why'].map((c) => h('th', { text: c }))))],
+    row: (i) => h('tr', { class: 'row-52' }, cellOf(i), h('td', null, tierMark(i.confidence)), h('td', null, h('span', { class: 'why', text: i.why || '' }))),
+  })];
 }
 
 /* Policy & CI: the rules this repository declares for itself (policy: and
@@ -2577,6 +2661,7 @@ function render() {
   else if (head === 'agents') { nodes = agentsView(); section = 'agents'; title = 'Agents & Setup'; }
   else if (head === 'indexes') { nodes = indexesView(); section = 'indexes'; title = 'Indexes'; }
   else if (head === 'policy') { nodes = policyView(params); section = 'policy'; title = 'Policy & CI'; }
+  else if (head === 'estate') { nodes = estateView(params); section = 'estate'; title = 'Estate'; }
   else { nodes = homeView(); section = 'home'; title = 'Home'; }
 
   document.body.classList.toggle('is-map', head === 'map');
@@ -2640,7 +2725,7 @@ const COMMANDS = [
   ['Map: clusters of the largest parts', '#/map?v=cluster'], ['Map: call sequence across services', '#/map?v=sequence'],
   ['Map: impact rings of a symbol', '#/map?v=impact'], ['Map: dependency matrix', '#/map?v=matrix'], ['Map: risk treemap', '#/map?v=risk'],
   ['Map: call flow lanes', '#/map?v=flow'], ['Map: communities', '#/map?v=communities'],
-  ['Path between two symbols', '#/path'], ['Explore routes and tables', '#/explore'], ['Blast radius of a change (PR impact)', '#/impact'],
+  ['Path between two symbols', '#/path'], ['Explore routes and tables', '#/explore'], ['Estate: repositories read together', '#/estate'], ['Blast radius of a change (PR impact)', '#/impact'],
   ['Plan a change', '#/change'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'],
   ['Blind spots', '#/blindspots'], ['Policy and CI checks', '#/policy'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
   ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Home', '#/home'],
