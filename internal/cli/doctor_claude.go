@@ -1,0 +1,176 @@
+package cli
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+)
+
+// cachePingers are plugins whose purpose is to send requests that keep the
+// prompt cache warm.
+var cachePingers = map[string]bool{"cache-maxxer": true, "claude-code-cache-warmer": true, "claude-code-cache-keep-warm": true}
+
+// claudeChecks examines how Claude Code on this machine is set up to use
+// GraphLume. It reads files only.
+func claudeChecks(ctx context.Context, g *Global, home string, lookPath func(string) (string, error)) []check {
+	root := g.Config().RepoRoot
+	checks := []check{
+		claudeStatusLineCheck(home, root, lookPath),
+		claudeMCPCheck(home, root),
+		claudeToolListCheck(ctx, g),
+	}
+	return append(checks, claudePluginChecks(home)...)
+}
+
+// claudeStatusLineCheck reads the settings files weakest first: the last one
+// with a status line is the one in force (managed settings are not read).
+func claudeStatusLineCheck(home, root string, lookPath func(string) (string, error)) check {
+	c := check{Name: "status line", Status: "warn", Detail: "not set up", Remedy: "run 'graphlume statusline install'"}
+	for _, path := range []string{
+		filepath.Join(home, ".claude", "settings.json"),
+		filepath.Join(root, ".claude", "settings.json"),
+		filepath.Join(root, ".claude", "settings.local.json"),
+	} {
+		data, err := os.ReadFile(filepath.Clean(path))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		var s claudeconfig.StatusLine
+		var ok bool
+		if err == nil {
+			s, ok, err = claudeconfig.Read(data)
+		}
+		switch {
+		case err != nil:
+			return check{Name: "status line", Status: "warn", Detail: path + ": " + err.Error(), Remedy: "fix that file, then run 'graphlume doctor --claude' again"}
+		case !ok:
+		case !s.Ours():
+			c = check{Name: "status line", Status: "ok", Detail: "another one is set in " + path}
+		case s.RefreshInterval < 1:
+			c = check{Name: "status line", Status: "warn", Detail: "set in " + path + " without refreshInterval",
+				Impact: "the time the cache has left stands still while the session is idle",
+				Remedy: "add \"refreshInterval\": 10 to statusLine in that file"}
+		default:
+			c = check{Name: "status line", Status: "ok", Detail: "set in " + path}
+			if strings.HasPrefix(s.Command, "graphlume ") {
+				if _, err := lookPath("graphlume"); err != nil {
+					c.Status, c.Detail = "warn", c.Detail+", but graphlume is not on PATH"
+					c.Remedy = "put graphlume on PATH, or write its full path in statusLine.command"
+				}
+			}
+		}
+	}
+	return c
+}
+
+func claudeMCPCheck(home, root string) check {
+	type servers struct {
+		MCP map[string]json.RawMessage `json:"mcpServers"`
+	}
+	var user struct {
+		servers
+		Projects map[string]servers `json:"projects"`
+	}
+	for _, path := range []string{filepath.Join(home, ".claude.json"), filepath.Join(root, ".mcp.json")} {
+		data, err := os.ReadFile(filepath.Clean(path))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			err = json.Unmarshal(data, &user)
+		}
+		if err != nil {
+			return check{Name: "MCP registration", Status: "warn", Detail: path + ": " + err.Error(), Remedy: "fix that file"}
+		}
+		_, here := user.MCP[agentMCPName]
+		if _, inProject := user.Projects[root].MCP[agentMCPName]; here || inProject {
+			return check{Name: "MCP registration", Status: "ok", Detail: path}
+		}
+	}
+	return check{Name: "MCP registration", Status: "warn", Detail: "GraphLume is not registered with Claude Code", Remedy: "run 'graphlume install'"}
+}
+
+// claudeToolListCheck lists the tools as a session would be sent them, twice,
+// and prints their digest: the same build and profile give the same digest on
+// every repository and machine.
+func claudeToolListCheck(ctx context.Context, g *Global) check {
+	a, n, err := toolListDigest(ctx, g)
+	if err == nil {
+		var b string
+		if b, _, err = toolListDigest(ctx, g); err == nil && a != b {
+			err = errors.New("two servers listed different tools")
+		}
+	}
+	if err != nil {
+		return check{Name: "tool list", Status: "fail", Detail: err.Error(), Impact: "a changing tool list makes the agent's prompt cache miss"}
+	}
+	return check{Name: "tool list", Status: "ok", Detail: fmt.Sprintf("%d tools, compact profile, sha256 %s", n, a[:16])}
+}
+
+func toolListDigest(ctx context.Context, g *Global) (digest string, tools int, err error) {
+	srv, stop, err := openPendingAgentServer(ctx, g, agentServerOptions{Profile: config.MCPCompact})
+	if err != nil {
+		return "", 0, err
+	}
+	defer stop()
+	inv, err := srv.NewInvoker(ctx, "doctor")
+	if err != nil {
+		return "", 0, err
+	}
+	defer func() { _ = inv.Close() }()
+	list, err := inv.Tools(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		return "", 0, err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), len(list), nil
+}
+
+// claudePluginChecks warns of an enabled plugin that keeps the cache warm.
+func claudePluginChecks(home string) []check {
+	dir := filepath.Join(home, ".claude")
+	var installed struct {
+		Plugins map[string]json.RawMessage `json:"plugins"`
+	}
+	var settings struct {
+		Enabled map[string]bool `json:"enabledPlugins"`
+	}
+	for name, into := range map[string]any{filepath.Join("plugins", "installed_plugins.json"): &installed, "settings.json": &settings} {
+		data, err := os.ReadFile(filepath.Clean(filepath.Join(dir, name)))
+		if err == nil {
+			err = json.Unmarshal(data, into)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return []check{{Name: "cache plugins", Status: "warn", Detail: "not checked: " + filepath.Join(dir, name) + " could not be read"}}
+		}
+	}
+	var on []string
+	for id := range installed.Plugins {
+		name, _, _ := strings.Cut(id, "@")
+		if cachePingers[name] && settings.Enabled[id] {
+			on = append(on, id)
+		}
+	}
+	if len(on) == 0 {
+		return nil
+	}
+	sort.Strings(on)
+	return []check{{Name: "cache plugins", Status: "warn", Detail: "enabled: " + strings.Join(on, ", "),
+		Impact: "they send requests to keep the cache warm, so the time left GraphLume shows can be extended by a request you did not make",
+		Remedy: "disable the plugin if you did not mean to pay for those requests"}}
+}

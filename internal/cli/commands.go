@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -908,6 +909,7 @@ func newDoctorCmd(g *Global) *cobra.Command {
 	var vacuum bool
 	var size bool
 	var locks bool
+	var claude bool
 	var bundle bool
 	var bundleOut string
 	cmd := &cobra.Command{
@@ -952,6 +954,13 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if bundle {
 				return runGenerateBundle(cmd, g, bundleOut)
+			}
+			if claude {
+				home, err := os.UserHomeDir()
+				if err != nil {
+					return err
+				}
+				return renderDoctor(cmd, g, claudeChecks(cmd.Context(), g, home, exec.LookPath), nil)
 			}
 			if locks {
 				r := inspectLocks(g.DBPath())
@@ -1138,6 +1147,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 		"measure the heuristic resolver against imported compiler facts")
 	cmd.Flags().BoolVar(&vacuum, "vacuum", false, "reclaim freelist pages and defragment index database")
 	cmd.Flags().BoolVar(&locks, "locks", false, "report who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck")
+	cmd.Flags().BoolVar(&claude, "claude", false, "check only how Claude Code is set up to use GraphLume: status line, MCP registration, tool list and cache plugins; reads files, sends nothing")
 	cmd.Flags().BoolVar(&size, "size", false, "report where the space under .graphlume goes: each table with its indexes, the write-ahead log, free pages and compiler indexes")
 	cmd.Flags().BoolVarP(&bundle, "bundle", "b", false, "export a complete, sanitized issue diagnostic bundle (JSON) for reporting bugs")
 	cmd.Flags().StringVar(&bundleOut, "bundle-out", "", "output file path for --bundle")

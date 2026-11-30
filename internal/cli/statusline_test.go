@@ -82,3 +82,55 @@ func TestStatuslineInstallAndRemove(t *testing.T) {
 		t.Errorf("unknown scope: %v", err)
 	}
 }
+
+func TestDoctorClaude(t *testing.T) {
+	home, root := isolateHome(t), isolate(t)
+	g := &Global{Project: root, Quiet: true}
+	g.cfg.RepoRoot = root
+	onPath := func(string) (string, error) { return "/bin/graphlume", nil }
+	status := func(name string) string {
+		for _, c := range claudeChecks(context.Background(), g, home, onPath) {
+			if c.Name == name {
+				return c.Status + ": " + c.Detail
+			}
+		}
+		return "none"
+	}
+	write := func(rel, text string) {
+		p := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(name, prefix string) {
+		t.Helper()
+		if got := status(name); !strings.HasPrefix(got, prefix) {
+			t.Errorf("%s = %q, want %s...", name, got, prefix)
+		}
+	}
+	expect("status line", "warn: not set up")
+	expect("MCP registration", "warn")
+	expect("tool list", "ok: 1 tools")
+	expect("cache plugins", "none")
+
+	write(".claude/settings.json", `{"statusLine":{"command":"graphlume statusline"},"enabledPlugins":{"cache-maxxer@m":true}}`)
+	expect("status line", "warn: set in")
+	expect("cache plugins", "none")
+	write(".claude/plugins/installed_plugins.json", `{"version":2,"plugins":{"cache-maxxer@m":[{}],"other@m":[{}]}}`)
+	expect("cache plugins", "warn: enabled: cache-maxxer@m")
+	write(".claude/settings.json", `{"statusLine":{"command":"graphlume statusline","refreshInterval":10},"enabledPlugins":{"cache-maxxer@m":false}}`)
+	expect("status line", "ok: set in")
+	expect("cache plugins", "none")
+	write(".claude.json", `{"projects":{"`+root+`":{"mcpServers":{"graphlume":{}}}}}`)
+	expect("MCP registration", "ok")
+	onPath = func(string) (string, error) { return "", os.ErrNotExist }
+	expect("status line", "warn: set in")
+	write(".claude/settings.json", `{"statusLine":{"command":"mine.sh"}}`)
+	expect("status line", "ok: another")
+	write(".claude/settings.json", `{`)
+	expect("status line", "warn")
+	expect("cache plugins", "warn: not checked")
+}
