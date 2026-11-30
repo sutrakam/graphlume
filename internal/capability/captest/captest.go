@@ -75,15 +75,6 @@ func (s Sym) WithFQN(fqn string) Sym { s.FQN = fqn; return s }
 // with NamedRef can be inside it or outside it.
 func (s Sym) Lines(start, end int) Sym { s.Start, s.End = start, end; return s }
 
-// PartialParse marks this symbol's file as partially parsed, so a test can
-// exercise the path where a count is a floor rather than a total.
-//
-// Real repositories make this awkward to reach: a file whose parse failed
-// usually yields no symbols at all, so it never appears in a view that draws
-// symbol-bearing files — which is exactly why the true branch needs a fixture
-// to be testable at all.
-func (s Sym) PartialParse() Sym { s.Partial = true; return s }
-
 // Edge is one relationship to seed.
 type Edge struct {
 	Src, Dst int64

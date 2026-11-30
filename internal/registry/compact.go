@@ -13,8 +13,3 @@ import (
 func (r *Registry) ReclaimFreeSpace(ctx context.Context) (store.CompactResult, error) {
 	return store.Compact(ctx, r.db)
 }
-
-// FreeSpace reports the index's auto-vacuum mode and its free pages.
-func (r *Registry) FreeSpace(ctx context.Context) (store.FreeSpace, error) {
-	return store.ReadFreeSpace(ctx, r.db)
-}
