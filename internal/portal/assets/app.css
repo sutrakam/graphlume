@@ -92,7 +92,7 @@ button { font: inherit; color: inherit; }
 .logo-core { fill: var(--brand-soft); stroke: var(--brand-on); stroke-width: 1.4; }
 .brand-name { font: 500 20px var(--display); letter-spacing: .2px; white-space: nowrap; }
 .project-chip { font: 600 12.5px var(--mono); color: var(--ink-2); border: 1px solid var(--line-strong); border-radius: 999px; padding: 3px 11px; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.search { position: relative; max-width: 680px; width: 100%; flex: 1; }
+.search { position: relative; max-width: 680px; min-width: 280px; width: 100%; flex: 1; }
 .search-ic { position: absolute; left: 15px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); fill: none; stroke: var(--ink-3); stroke-width: 2; pointer-events: none; }
 .search input {
   width: 100%; font: inherit; font-size: 14px; color: var(--ink); height: 38px; padding: 0 56px 0 40px;
@@ -112,6 +112,7 @@ button { font: inherit; color: inherit; }
 .jump-item .w { font: 12px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; }
 .jump-note { padding: 8px 10px; font-size: 12.5px; color: var(--ink-2); }
 .top-right { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.top-right > * { height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; }
 .top-action-btn { background: var(--well); border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
 .top-action-btn:hover { background: var(--sheet); border-color: var(--line-strong); }
 .dock-toggle-btn { background: var(--well); border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 6px; cursor: pointer; font-family: var(--mono); }
@@ -123,6 +124,19 @@ button { font: inherit; color: inherit; }
 .index-chip:hover { border-color: var(--accent); }
 .quiet-btn { background: none; border: 1px solid var(--line-strong); border-radius: 999px; height: 32px; padding: 0 14px; font-weight: 500; cursor: pointer; font-size: 13px; color: var(--ink); }
 .quiet-btn:hover { border-color: var(--accent); color: var(--accent); }
+/* At a 13-inch width the search is what the bar is for. Below 1440 the
+   buttons lose their words on screen and keep them for a screen reader (the
+   text is still the accessible name; only its size is zero), and the index
+   chip keeps its coloured dot. The chip's title still gives the revision. */
+@media (max-width: 1439px) {
+  #reindex-btn, #doctor-btn, #theme, #dock-btn { font-size: 0; width: 32px; padding: 0; justify-content: center; }
+  #reindex-btn::before { content: "↻"; font: 600 16px var(--body); }
+  #doctor-btn::before { content: "✚"; font: 600 13px var(--body); }
+  #theme::before { content: "◐"; font: 600 15px var(--body); }
+  #dock-btn::before { content: "$_"; font: 700 12px var(--mono); }
+  .index-chip { font-size: 0; gap: 0; width: 32px; padding: 0; justify-content: center; }
+  .top-crumb { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
+}
 
 /* ---------------------------------------------------------------- shell */
 .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: calc(100vh - 56px - var(--dock-h)); }
