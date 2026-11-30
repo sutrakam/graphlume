@@ -2312,6 +2312,7 @@ function doctorView() {
         card(built, 'Built from', p.head_matches_build ? 'The commit checked out now' : 'HEAD has moved since: run graphlume index', p.head_matches_build ? 'val-good' : 'val-caution'));
     }),
     liveSection('How complete the index is', 'coverage', {}, { intro: 'Every other answer in this portal is only as complete as this.' }),
+    runsSection(),
     (() => {
       const box = h('div', null, loading('Checking skipped and partial files'));
       const sql = "SELECT path, parse_status, size_bytes, COALESCE(parse_error,'') AS parse_error FROM files WHERE index_run_id = (SELECT id FROM index_runs WHERE committed = 1) AND parse_status <> 'ok' ORDER BY size_bytes DESC LIMIT 100";
@@ -2346,6 +2347,67 @@ function doctorView() {
         h('li', { text: 'It listens on a loopback address only, and refuses a request whose Host header names another machine.' }),
         h('li', { text: 'Its Content-Security-Policy loads nothing from another origin: default-src \'none\'; script-src \'self\'; style-src \'self\'.' }))),
   ];
+}
+
+/* What changed between two runs of this index (rundiff). One index usually
+   holds one run: each re-index replaces the last, and an incremental update
+   rewrites its run in place. Then there is nothing inside it to compare, and
+   the section gives the command that compares two index files. */
+const RUN_LIST = "SELECT id, COALESCE(git_revision,'') AS rev, status, committed FROM index_runs ORDER BY id";
+function runsSection() {
+  return h('section', { class: 'section', 'aria-label': 'What changed between runs' },
+    h('h2', { text: 'What changed between runs' }),
+    h('p', { class: 'sub', text: 'Facts, not lines: definitions added, removed or moved; relationships added, removed or re-graded; routes and tables.' }),
+    pending(ask('graph', { query: RUN_LIST, limit: 50 }), 'the indexed runs', (g) => {
+      const runs = parseTable(g.text || '').filter((r) => r.id);
+      const committed = runs.find((r) => r.committed === '1') || runs[runs.length - 1];
+      if (runs.length < 2) {
+        const at = committed ? ` (run ${committed.id}${committed.rev ? ` at ${committed.rev.slice(0, 7)}` : ''})` : '';
+        return nothing(`This index holds one run${at}`,
+          'Each re-index replaces the run before it, so there is no earlier run inside this index. To compare two commits, index the other one in its own worktree and compare the two index files:',
+          copyable(`git worktree add ../at-base main && (cd ../at-base && graphlume init && graphlume index)\ngraphlume diff --from-index ../at-base/.graphlume/index.db --from $(git -C ../at-base rev-parse HEAD) --to ${committed ? committed.id : 1}`));
+      }
+      const older = runs.filter((r) => r !== committed);
+      const pick = h('select', { class: 'inv-method', 'aria-label': 'Compare from run' },
+        older.map((r) => h('option', { value: r.id, text: `run ${r.id}${r.rev ? ` · ${r.rev.slice(0, 7)}` : ''} · ${r.status}` })));
+      pick.value = older[older.length - 1].id;
+      const out = h('div');
+      const show = () => out.replaceChildren(pending(ask('rundiff', { from: pick.value, to: committed.id }), 'the comparison', runDiffBody, show));
+      pick.addEventListener('change', show);
+      show();
+      return h('div', null, h('label', { class: 'inline-label' }, `Compare run ${committed.id} with `, pick), out);
+    }));
+}
+
+const CHANGE_WORDS = {
+  symbol_added: 'added', symbol_removed: 'removed', symbol_moved: 'moved', symbol_orphaned: 'lost its last caller',
+  edge_added: 'added', edge_removed: 'removed', edge_confidence_changed: 're-graded',
+  endpoint_added: 'added', endpoint_removed: 'removed', endpoint_handler_changed: 'handler changed',
+  table_access_added: 'gained access', table_access_removed: 'lost access', table_access_changed: 'access changed',
+};
+function runDiffBody(a) {
+  if (a.failed) return emptyState(a);
+  const syms = a.symbols || [];
+  const caveats = a.caveats || {};
+  const notes = [...(caveats.notes || []),
+    ...(a.truncations || []).map((t) => `${t.section}: ${t.shown} of ${t.total} shown, ordered by ${t.ordered_by}.`)];
+  if (!caveats.comparable) notes.unshift('NOT VISIBLE: the two runs are not fully comparable, so an absence may be an indexing gap rather than a deletion.');
+  return withAside(h('div', null,
+    h('div', { class: 'metric-cards' },
+      metric(syms.length, 'Definitions', 'added, removed or moved'),
+      metric((a.edges || []).length, 'Relationships', 'added, removed or re-graded'),
+      metric((a.endpoints || []).length, 'Routes', 'added, removed or re-bound'),
+      metric((a.tables || []).length, 'Tables', 'readers or writers changed')),
+    syms.length
+      ? clientPaged(syms, 'definition changes', (rows) => simpleTable(['Change', 'Definition', 'Where'], rows.map((c) => {
+        const f = c.to || c.from || {};
+        const line = f.start && f.start.line;
+        return [h('span', { class: 'tag', text: CHANGE_WORDS[c.change] || c.change }),
+          f.name ? symbolLink(f.name, f.path, line) : h('span', { class: 'name', text: (c.key || {}).fqn || '' }),
+          f.path ? whereCell(f.path, line) : ''];
+      })))
+      : nothing('No definition changed')),
+    limitsNote({ ...a, notes }), askNote(a));
 }
 
 function mcpFeedView() {

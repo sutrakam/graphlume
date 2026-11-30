@@ -211,6 +211,7 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 .sev-bad { color: var(--bad); }
 .sev-caution { color: var(--caution); }
 .sev-good { color: var(--good); }
+.inline-label { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13.5px; color: var(--ink-2); }
 .card-val.val-bad { color: var(--bad); }
 .card-val.val-accent { color: var(--accent); }
 
