@@ -569,11 +569,38 @@ function homeView() {
       h('div', { class: 'cols' },
         taskRows([['#/change', 'Plan a change safely', 'The edits in order, the callers to update and the tests that guard each.'],
           ['#/health', 'Find what to clean up', 'Where change concentrates, and what looks unused.']]),
-        taskRows([['#/explore', 'Find your way around', 'The routes this service exposes and the tables it uses.'],
+        taskRows([['#/explore', 'See the routes and tables', 'The routes this service exposes and the tables it uses.'],
           ['#/health', 'Check what the index missed', 'Calls it could not connect, and how to connect them.']]),
         taskRows([['#/agents', 'Connect your coding agent', 'One command for Claude Code, Cursor and the rest.'],
           ['#/agents', 'See what each tool costs', 'The context every exposed tool spends, per request.']]))),
+    tourSection(),
   ];
+}
+
+/* A reading order for an unfamiliar codebase (tour): entry points first,
+   each followed by what it calls. It walks every entry point, so it is asked
+   for on a button rather than on every visit to Home. */
+function tourSection() {
+  const out = h('div', null,
+    h('p', { class: 'sub', text: 'Entry points first (routes with a handler, main functions), each followed by what it calls, from relationships the index holds. Nothing is guessed.' }));
+  const show = () => out.replaceChildren(pending(ask('tour', { limit: 6, depth: 2, width: 4 }), 'a reading order', tourBody, show));
+  out.append(h('div', { class: 'actions' }, h('button', { class: 'btn quiet', type: 'button', onclick: show }, 'Show a reading order')));
+  return h('section', { class: 'section', 'aria-label': 'Find your way around' }, h('h2', { text: 'Find your way around' }), out);
+}
+
+function tourBody(a) {
+  if (a.failed) return emptyState(a);
+  const stops = a.stops || [];
+  if (!stops.length) return nothing('No entry point was found', a.summary || '');
+  const at = (where) => { const m = /^(.*):(\d+)$/.exec(where || ''); return m ? [m[1], m[2]] : [where || '', '']; };
+  return withAside(h('ol', { class: 'tour' }, stops.map((s) => {
+    const [p, l] = at(s.where);
+    return h('li', null,
+      h('div', { class: 'tour-entry' }, symbolLink(s.entry, p, l), ' ', p ? whereCell(p, l) : ''),
+      (s.routes || []).length ? h('p', { class: 'sub', text: `Serves ${s.routes.join(', ')}` }) : null,
+      (s.steps || []).length ? h('ul', { class: 'tour-steps' }, s.steps.map((st) => h('li', { class: `depth-${Math.min(st.depth || 1, 3)}` },
+        tierMark(st.confidence), ' ', h('span', { class: 'name', text: st.name }), ' ', h('span', { class: 'why', text: `called at ${st.called_at}` })))) : null);
+  })), askNote(a));
 }
 
 function searchView({ q }) {

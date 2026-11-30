@@ -212,6 +212,13 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 .sev-caution { color: var(--caution); }
 .sev-good { color: var(--good); }
 .inline-label { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13.5px; color: var(--ink-2); }
+.tour { margin: 14px 0 0; padding-left: 22px; }
+.tour > li + li { margin-top: 14px; }
+.tour-entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.tour-steps { list-style: none; margin: 6px 0 0; padding: 0; }
+.tour-steps li { padding: 2px 0; }
+.tour-steps .depth-2 { padding-left: 18px; }
+.tour-steps .depth-3 { padding-left: 36px; }
 .card-val.val-bad { color: var(--bad); }
 .card-val.val-accent { color: var(--accent); }
 
