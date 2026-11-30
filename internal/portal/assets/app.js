@@ -657,7 +657,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     const [, direct, indirect, risk, orHigher, riskWhy] = m;
     const floor = level === 'incomplete' || level === 'low';
     const atLeast = floor ? 'at least ' : '';
-    const parts = ['Used directly in ', h('b', { text: `${atLeast}${direct} place${direct === '1' ? '' : 's'}` }),
+    const parts = ['Used directly by ', h('b', { text: `${atLeast}${direct} symbol${direct === '1' ? '' : 's'}` }),
       '. A change can reach ', h('b', { text: `${atLeast}${Number(direct) + Number(indirect)} symbols` })];
     const n = tests.status === 'fulfilled' ? ((tests.value.page || {}).total ?? (tests.value.items || []).length) : 0;
     if (n) parts.push(', and ', h('b', { text: `${n}${tests.value.truncated ? '+' : ''} test${n === 1 ? '' : 's'}` }), ' reach it');
@@ -683,6 +683,20 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
       // about (kind_not_indexed) counted nothing either, and a 0 there reads as
       // an answer.
       if (a.outcome === 'ambiguous_name' || a.outcome === 'kind_not_indexed') slot.textContent = '?';
+      else if (t.id === 'callers' && a.page && typeof a.page.total === 'number') {
+        // A row is a call site; a caller can call from several. Callers are
+        // counted only when every call site is in hand, so a count from part
+        // of them never reads as the whole.
+        const total = a.page.total;
+        const items = a.items || [];
+        const sites = `${total} call site${total === 1 ? '' : 's'}`;
+        // Prefer the server's count (plan 1 Task 9 adds `caller_counts`
+        // {callers, call_sites}); fall back to counting a complete page.
+        const cc = a.caller_counts;
+        const callers = cc && typeof cc.callers === 'number' ? cc.callers
+          : items.length >= total && !a.truncated ? new Set(items.map((i) => `${i.name}\u0000${i.path}`)).size : 0;
+        slot.textContent = callers ? `${sites} · ${callers} caller${callers === 1 ? '' : 's'}` : sites;
+      }
       else if (a.page && typeof a.page.total === 'number') slot.textContent = String(a.page.total);
       else slot.textContent = `${(a.items || []).length}${a.truncated ? '+' : ''}`;
     }).catch(() => {});
@@ -709,16 +723,21 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
 
   const spec = SYMBOL_TABS.find((t) => t.id === tab) || SYMBOL_TABS[0];
   const args = { [spec.arg]: name, ...selector() };
-  if (spec.floor && floor) args.min_confidence = floor;
+  // The same four levels as the map's control (map.js drawBar): proven only,
+  // at least very likely, at least uncertain, everything. 'low' is everything.
+  const level = floor === 'low' ? '' : floor;
+  if (spec.floor && level) args.min_confidence = level;
 
+  const FLOORS = [['exact', 'Proven only'], ['high', `≥ ${TIERS.high.label}`], ['medium', `≥ ${TIERS.medium.label}`], ['', 'All']];
   const filter = spec.floor && h('div', { class: 'seg', role: 'group', 'aria-label': 'Which relationships to show' },
-    h('button', { type: 'button', 'aria-pressed': String(!floor), onclick: () => go({ floor: '' }) }, 'Everything'),
-    h('button', { type: 'button', 'aria-pressed': String(floor === 'high'), onclick: () => go({ floor: 'high' }) }, 'Very likely or better'));
+    FLOORS.map(([value, label]) => h('button', {
+      type: 'button', title: TIERS[value || 'low'].use, 'aria-pressed': String(level === value), onclick: () => go({ floor: value }),
+    }, label)));
 
   panel.setAttribute('aria-labelledby', `tab-${spec.id}`);
   panel.append(h('div', { class: 'panel-head' }, h('p', { text: spec.lede }), filter), loading('Reading the index'));
   // Unfiltered, the tab shows the answer already fetched for its count.
-  (floor ? call(spec.tool, args) : cache.get(spec.id))
+  (level ? call(spec.tool, args) : cache.get(spec.id))
     .then((a) => { panel.lastChild.replaceWith(answerBlock(a)); })
     .catch((err) => { panel.lastChild.replaceWith(failure(spec.label, err)); });
 
