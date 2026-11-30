@@ -113,9 +113,10 @@ func TestJSONErrorsGoToStdout(t *testing.T) {
 
 func TestSymbolNotFoundJSONHasEmptyList(t *testing.T) {
 	root := surfaceProject(t)
+	// A miss exits 1 (audit W-4) and still prints the JSON answer.
 	out, err := run(t, root, "--json", "symbol", "nonexist")
-	if err != nil {
-		t.Fatal(err)
+	if code := exitCodeOf(err); code != 1 {
+		t.Fatalf("symbol miss: exit %d (%v), want 1", code, err)
 	}
 	if !strings.Contains(out, `"symbols": []`) {
 		t.Errorf("symbols must be [] not null:\n%s", out)

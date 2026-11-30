@@ -505,7 +505,10 @@ query — a prefix, a substring, a typo or two — instead of requiring an exact
 Use 'graphlume search' for text matches.
 
 Every result carries the confidence of the EXTRACTION and its source, so a
-compiler-proven definition is distinguishable from a parsed one.`,
+compiler-proven definition is distinguishable from a parsed one.
+
+Exit status: 0 when a definition is found, 1 when none has the name (the
+same rule as callers and callees). With --fuzzy an empty answer is exit 0.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -551,12 +554,22 @@ compiler-proven definition is distinguishable from a parsed one.`,
 			if redirects == nil {
 				redirects = []redirect.Redirect{}
 			}
+			// A name that matches nothing is exit 1, as callers and callees
+			// are: a script must not read "not found" as success. The answer
+			// itself is already printed, so the error is silent.
+			var miss error
+			if len(syms) == 0 && !fuzzy {
+				miss = &ExitCodeError{Code: 1, Silent: true, Err: fmt.Errorf("no definition named %q", name)}
+			}
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), map[string]any{
+				if err := emitJSON(cmd.OutOrStdout(), map[string]any{
 					"name": name, "kind": kind, "index_revision": s.runID, "fuzzy": fuzzy,
 					"symbols": syms, "suggestions": suggestionNames(suggestions),
 					"redirects": redirects,
-				})
+				}); err != nil {
+					return err
+				}
+				return miss
 			}
 
 			out := cmd.OutOrStdout()
@@ -569,7 +582,7 @@ compiler-proven definition is distinguishable from a parsed one.`,
 					fmt.Fprintf(out, "\nDid you mean: %s\n", strings.Join(names, ", "))
 				}
 				fmt.Fprintln(out, "\nNames must match exactly (add --fuzzy for near matches). Use 'graphlume search' for text matches.")
-				return nil
+				return miss
 			}
 
 			tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)

@@ -174,9 +174,9 @@ func TestSymbolExactNotFuzzy(t *testing.T) {
 	// "Settl" is a prefix of a real symbol. Matching it would make every
 	// symbol lookup a guess, and an agent acting on the wrong definition is
 	// worse than one told nothing was found.
-	out, err := run(t, root, "symbol", "Settl")
-	if err != nil {
-		t.Fatalf("symbol: %v", err)
+	out, code := exitCode(t, root, "symbol", "Settl")
+	if code != 1 {
+		t.Fatalf("symbol miss: exit %d, want 1\n%s", code, out)
 	}
 	if !strings.Contains(out, "No definition named") {
 		t.Errorf("prefix matched a symbol; lookup must be exact:\n%s", out)
@@ -407,4 +407,26 @@ func mustConfig(t *testing.T, root string) config.Config {
 		t.Fatalf("load config: %v", err)
 	}
 	return cfg
+}
+
+// W-4: `symbol` exited 0 on a miss while `callers` exited 1. The rule is
+// one: a name that matches no definition is exit 1, in text and JSON. A
+// --fuzzy search with nothing near is an empty search, exit 0.
+func TestNamedSymbolMissExitsOne(t *testing.T) {
+	root := queryFixture(t)
+	for _, args := range [][]string{
+		{"symbol", "Settl"}, {"symbol", "Settl", "--json"}, {"callers", "Settl"}, {"callees", "Settl"},
+	} {
+		if out, code := exitCode(t, root, args...); code != 1 {
+			t.Errorf("%v: exit %d, want 1\n%s", args, code, out)
+		}
+	}
+	out, _ := exitCode(t, root, "symbol", "Settl", "--json")
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Errorf("a miss with --json must still print the JSON answer: %v\n%s", err, out)
+	}
+	if out, code := exitCode(t, root, "symbol", "Zzzqqq", "--fuzzy"); code != 0 {
+		t.Errorf("--fuzzy with no match: exit %d, want 0\n%s", code, out)
+	}
 }
