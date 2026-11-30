@@ -925,6 +925,7 @@ func TestEveryAgentToolHasACommand(t *testing.T) {
 		"tour":     "tour",
 		"lessons":  "lesson",
 		"events":   "events",
+		"upkeep":   "upkeep",
 		"prompt":   "prompt",
 		"handoff":  "handoff",
 		// taint has no command of its own; `graphlume policy` does not

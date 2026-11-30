@@ -23,6 +23,7 @@ func TestOnlyReadOnlyCommandsMayRunAsReports(t *testing.T) {
 		{"tour", "--json"},
 		{"lesson", "report", "--json"},
 		{"licenses", "--json"},
+		{"upkeep", "--json"},
 	} {
 		if err := allowedReport(ok); err != nil {
 			t.Errorf("%v refused: %v", ok, err)

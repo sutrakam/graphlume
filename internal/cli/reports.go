@@ -29,7 +29,8 @@ type reportRunner struct {
 // that makes it read-only. `lesson add`, `policy explain` and everything else
 // are absent. `licenses` is read-only only with --json (without it, it writes
 // THIRD_PARTY.md and runs the Go toolchain), so allowedReport admits exactly
-// `licenses --json` and nothing else of it.
+// `licenses --json` and nothing else of it. `upkeep` reads hook files, the
+// enrichment state and the Claude settings files and writes nothing.
 var reportCommands = map[string][]string{
 	"policy":   {"check"},
 	"arch":     {"", "adr"},
@@ -40,6 +41,7 @@ var reportCommands = map[string][]string{
 	"lesson":   {"report"},
 	"events":   {""},
 	"licenses": {""},
+	"upkeep":   {""},
 }
 
 // maxReportBytes bounds what one command may print into memory.

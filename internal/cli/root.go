@@ -178,6 +178,7 @@ QUICK START:
 		newWhyCmd(g),
 		newLogsCmd(g),
 		newPsCmd(g),
+		newUpkeepCmd(g),
 		newReloadCmd(g),
 		newHooksCmd(g),
 		newAutoIndexCmd(g),

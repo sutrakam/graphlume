@@ -61,7 +61,7 @@ const reportTextBytes = 20 * 1024
 // reportTools are the names of the tools this file registers, in the order the
 // documentation lists them.
 func reportTools() []string {
-	return []string{"policy", "arch", "deps", "licenses", "vulns", "sbom", "tour", "adr", "lessons", "events"}
+	return []string{"policy", "arch", "deps", "licenses", "vulns", "sbom", "tour", "adr", "lessons", "events", "upkeep"}
 }
 
 // reportOut is the structured answer of a report tool: the command's own JSON,
@@ -93,6 +93,7 @@ func (s *Server) registerReports(allowed map[string]bool) {
 	addTool(s, allowed, add("adr"), s.reportADR)
 	addTool(s, allowed, add("lessons"), s.reportLessons)
 	addTool(s, allowed, add("events"), s.reportEvents)
+	addTool(s, allowed, add("upkeep"), s.reportUpkeep)
 }
 
 // ---------------------------------------------------------------- shared

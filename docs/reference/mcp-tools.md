@@ -32,7 +32,7 @@ mcp:
 | `compact` | 1: `graphlume` (front-door interface of about 980 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, outline, skeleton, handoff, endpoints, tables, blindspots, plan, rename, config, patch, replace_body, insert_after, safe_delete, paths, mentions, projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots` |
-| `full` | 51: the 19 above and `dependency`, `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 50 without an estate |
+| `full` | 52: the 19 above and `dependency`, `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 51 without an estate |
 
 The counts are what `graphlume tool list --profile <name>` prints with an estate configured. `estate` is listed only when the server has an estate: `graphlume serve --estate <file>`, `estate:` in user config, or `estate:` in `.graphlume.yml` (see [`estate`](#estate)).
 
@@ -81,6 +81,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `adr` | full | `query` | List the architecture decision records the repository keeps, or show the ones matching a number or part of a title. |
 | `lessons` | full | `top` | Report what the recorded task lessons say the context keeps missing, and what keeps helping. |
 | `events` | full | `broker`, `topic` | List the event bus topics the code publishes to or consumes from, each with its producers and consumers. |
+| `upkeep` | full | none | Report what keeps this index current and proven: compiler proof progress, git hooks or watch, Claude Code registration, the estate file and this project's GraphLume processes. |
 | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
 | `prompt` | full | `contract`, `expand`, `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
 | `handoff` | full; compact as `action: handoff` | `base`, `budget`, `goal` | Token-budgeted handoff from the working tree's diff: changed definitions (deleted first), their callers, tests to run, and every changed file. |
@@ -791,7 +792,11 @@ The event bus topics the code publishes to or consumes from (Kafka, RabbitMQ, SQ
 
 A topic with no producer here is published by another service or by nothing; a topic named only in configuration, or built at run time, is not listed.
 
-All ten run the command of the same name inside the server process. They need the report runner the command line supplies, so they exist wherever the CLI serves tools (`serve`, `serve --http`, `tool`, `ui`, `studio`) and not in a server embedded without it. Their text is the command's own text output (`tour` and `events` lay theirs out from the JSON, so the index is read once), framed and cut to 20 KB; their structured result is not the usual envelope but the command's JSON, unchanged.
+### `upkeep`
+
+What keeps this index current and proven. It takes no parameters. The structured result is `graphlume upkeep`'s JSON: `compiler_proof` (`present`, `running`, `interrupted`, `phase`, `done`, `total`, `failed`, `summary`), `keep_current` (`mode`: `hooks`, `watch`, `hooks+watch` or `none`; `hooks`; `watchers`), `claude_code` (`mcp` and `status_line`, each `status`, `detail`, `remedy`, with the home directory written `~`), `estate` (`configured`, `file`, `members`, `error`) and `processes` (this project's entries from `graphlume ps`). It reads files and the process registry and writes nothing.
+
+All eleven run the command of the same name inside the server process. They need the report runner the command line supplies, so they exist wherever the CLI serves tools (`serve`, `serve --http`, `tool`, `ui`, `studio`) and not in a server embedded without it. Their text is the command's own text output (`tour` and `events` lay theirs out from the JSON, so the index is read once), framed and cut to 20 KB; their structured result is not the usual envelope but the command's JSON, unchanged.
 
 ### `stats`
 

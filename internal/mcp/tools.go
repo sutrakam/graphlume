@@ -349,6 +349,11 @@ func toolDescriptions() map[string]string {
 			"from broker client calls in the code; a topic named only in configuration or built at run time is not " +
 			"listed, and a topic with no producer here may be published by another service. Filter with topic or broker.",
 
+		"upkeep": "Report what keeps this index current and proven: how far the compiler indexers that turn very likely " +
+			"into proven have got, whether git hooks or graphlume watch re-index the code, whether Claude Code is " +
+			"registered to call GraphLume here, whether an estate file is configured and readable, and this " +
+			"project's running GraphLume processes. Reads files only; changes nothing.",
+
 		"tour": "A reading order for an unfamiliar codebase: the HTTP routes with a bound handler and the main " +
 			"functions, each followed by what it calls, breadth first, from relationships the index holds at the " +
 			"confidence asked for. Entry points that reach the most come first. Nothing is guessed and no model is " +

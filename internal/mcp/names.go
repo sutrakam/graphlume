@@ -55,6 +55,7 @@ var validToolNames = map[string]bool{
 	"adr":             true,
 	"lessons":         true,
 	"events":          true,
+	"upkeep":          true,
 	"graphlume":       true,
 	"prompt":          true,
 	"handoff":         true,
