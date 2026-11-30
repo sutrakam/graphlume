@@ -89,6 +89,11 @@ SARIF rule (graphlume.policy.max-blast-radius, .no-new-cycles, .architecture,
 file, because code scanning drops results that have no location.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// The global --json asks for JSON like every other command does;
+			// an explicit --format (sarif for code scanning) still decides.
+			if g.JSON && !cmd.Flags().Changed("format") {
+				format = "json"
+			}
 			ctx := cmd.Context()
 			cfg := g.Config()
 			if cfg.Policy.Empty() {

@@ -610,3 +610,25 @@ func TestPolicyForbidEdgeAndAcyclicPackagesInSARIF(t *testing.T) {
 		t.Errorf("cycles: %q", cycles)
 	}
 }
+
+// W-3: the global --json printed "No policy: block ..." as text, so an agent
+// parsing the answer failed (audit: json_valid=false on both repositories).
+func TestPolicyCheckHonoursTheGlobalJSONFlag(t *testing.T) {
+	r := blastRepo(t)
+	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1", "--json")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("policy check --json without a policy is not JSON: %v\n%s", err, out)
+	}
+	if doc["passed"] != true {
+		t.Errorf("passed = %v, want true", doc["passed"])
+	}
+	// An explicit --format still wins.
+	out, _ = exitCode(t, r.root, "policy", "check", "--base", "HEAD~1", "--json", "--format", "sarif")
+	if !strings.Contains(out, `"version"`) {
+		t.Errorf("--format sarif lost to --json:\n%s", out)
+	}
+}
