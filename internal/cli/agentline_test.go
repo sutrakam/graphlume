@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,3 +127,35 @@ func TestTheTestsJSONCountsWhatTheToolCounts(t *testing.T) {
 	}
 }
 
+// TestTheCallersCommandCountsTheRowsItPrints: audit W-1. On pulse the first
+// line said "rows 1-87 of 2385 are shown" above a table of 100 rows: the tool
+// behind the line was held to the agent's 24 KB, and the table is not.
+func TestTheCallersCommandCountsTheRowsItPrints(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("function target() {\n  return 1\n}\n")
+	for i := 0; i < 150; i++ {
+		fmt.Fprintf(&b, "function %sCaller%03d() {\n  return target()\n}\n", strings.Repeat("Wide", 30), i)
+	}
+	dir := "lib/a_rather_long_directory_name_for_paging/another_long_directory_name/and_one_more"
+	root := indexedFiles(t, map[string]string{dir + "/callers.js": b.String()})
+
+	tool, err := run(t, root, "tool", "call", "callers", "name=target", "limit=100")
+	if err != nil || strings.Contains(tool, "rows 1-100 of 150") {
+		t.Fatalf("fixture: the agent tool must be cut below 100 rows by its byte limit: %v\n%s", err, firstLinesCLI(tool, 3))
+	}
+	out, err := run(t, root, "callers", "target")
+	if err != nil {
+		t.Fatalf("callers: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "\n100 caller(s).\n") {
+		t.Fatalf("fixture: the table must hold 100 rows:\n%s", out)
+	}
+	if first := strings.SplitN(out, "\n", 2)[0]; !strings.Contains(first, "rows 1-100 of 150 are shown") {
+		t.Errorf("the first line does not count the table under it: %q", first)
+	}
+}
+
+func firstLinesCLI(s string, n int) string {
+	lines := strings.SplitN(s, "\n", n+1)
+	return strings.Join(lines[:min(n, len(lines))], "\n")
+}

@@ -52,6 +52,9 @@ type agentServerOptions struct {
 	// stateless HTTP); see mcp.Deps.SessionMode. Empty for the front ends
 	// that are not a protocol server.
 	SessionMode devmcp.SessionMode
+	// Limits overrides the tool limits; the zero value keeps the defaults.
+	// Only the line a CLI command prints above its own table sets it.
+	Limits devmcp.Limits
 }
 
 // openAgentServer opens the committed index read-only and builds the tool
@@ -103,6 +106,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 
 		ListAllProjects: opts.ListAllProjects,
 		SessionMode:     opts.SessionMode,
+		Limits:          opts.Limits,
 	}
 	// Semantic search, when the user consented and the model is cached. The
 	// server only reads it: no tool can enable it or fetch a model.
