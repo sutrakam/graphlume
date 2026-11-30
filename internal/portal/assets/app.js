@@ -74,7 +74,8 @@ async function call(tool, args = {}, { signal } = {}) {
     // no_index); the tool endpoint inside error ({error: {code}}).
     err.code = (body && (body.code || (body.error && body.error.code))) || '';
     err.fix = (body && body.fix) || '';
-    if (err.code === 'schema_outdated') upgradeBanner(err);
+    err.schema = (body && body.schema) || null;
+    if (SCHEMA_CODES.has(err.code)) upgradeBanner(err);
     throw err;
   }
   const body = await res.json();
@@ -355,8 +356,8 @@ function loading(what) {
    fixes; a 500 is not a missing index. */
 function failure(what, err, retry = () => render()) {
   if (err instanceof DetachedError) return detachedCard(err.project);
-  if (err.code === 'schema_outdated') {
-    return h('div', { class: 'state' }, h('p', { text: `${what} waits for the index to be upgraded: see the note at the top of the page.` }));
+  if (SCHEMA_CODES.has(err.code)) {
+    return h('div', { class: 'state' }, h('p', { text: `${what} cannot be read until the index and GraphLume agree: see the note at the top of the page.` }));
   }
   return h('div', { class: 'state bad' },
     h('h2', { text: `${what} could not be loaded` }),
@@ -365,7 +366,30 @@ function failure(what, err, retry = () => render()) {
     h('div', { class: 'actions' }, h('button', { class: 'btn quiet', type: 'button', onclick: retry }, 'Retry')));
 }
 
-function upgradeBanner() { /* Task 12 */ }
+/* An index whose schema this build cannot read: built by an older GraphLume
+   (schema_outdated: upgrade it in place with graphlume migrate, which takes a
+   second, not a re-index) or by a newer one (schema_newer: the fix is a
+   sentence, shown as it is). Every request fails the same way, so the page
+   says it once, at the top, and each section points at it. The hub's 409
+   names the fix in `fix` and the versions in `schema` (contract: audit plan
+   4); the versions are read from the answer, never assumed. */
+const SCHEMA_CODES = new Set(['schema_outdated', 'schema_newer']);
+function upgradeBanner(err) {
+  const b = $('#banner');
+  if (!b || !b.hidden) return;
+  const s = err.schema || {};
+  const versions = s.have != null && s.want != null ? ` (index schema v${s.have}; this GraphLume reads v${s.want})` : '';
+  if (err.code === 'schema_newer') {
+    b.replaceChildren(
+      h('p', null, h('strong', { text: `This index was built by a newer GraphLume${versions}. ` }), err.fix || 'Use the GraphLume that built it.'));
+  } else {
+    b.replaceChildren(
+      h('p', null, h('strong', { text: `This index was built by an older GraphLume${versions}. ` }),
+        'Upgrade it in place (it takes about a second, nothing is re-indexed), then reload this page:'),
+      copyable(err.fix || 'graphlume migrate'));
+  }
+  b.hidden = false;
+}
 
 /* An answer with no rows. The tool's own summary and notes say what that means
    and what to try; this adds nothing of its own. */

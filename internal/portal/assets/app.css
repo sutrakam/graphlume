@@ -124,6 +124,11 @@ button { font: inherit; color: inherit; }
 .index-chip:hover { border-color: var(--accent); }
 .quiet-btn { background: none; border: 1px solid var(--line-strong); border-radius: 999px; height: 32px; padding: 0 14px; font-weight: 500; cursor: pointer; font-size: 13px; color: var(--ink); }
 .quiet-btn:hover { border-color: var(--accent); color: var(--accent); }
+/* One note at the top for an index this build cannot read (upgradeBanner). */
+.banner { margin: 0; padding: 12px 24px; background: var(--caution-soft); border-bottom: 1px solid var(--caution); color: var(--ink); }
+.banner[hidden] { display: none; }
+.banner p { max-width: 90ch; }
+.banner .cmd { max-width: 60ch; }
 /* At a 13-inch width the search is what the bar is for. Below 1440 the
    buttons lose their words on screen and keep them for a screen reader (the
    text is still the accessible name; only its size is zero), and the index
