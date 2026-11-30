@@ -852,6 +852,40 @@ const note = (title, ...kids) => h('div', { class: 'note' }, h('h3', { text: tit
 const plural = (n, one, many = one + 's') => `${Number(n).toLocaleString('en-US')} ${Number(n) === 1 ? one : many}`;
 const count = (answer, rows) => `${rows.length}${answer.truncated ? '+' : ''}`;
 
+/* A metric card, as the Index Health and Tool Activity pages draw them. */
+const metric = (value, label, sub = '', tone = 'val-ink') => h('div', { class: 'metric-card' },
+  h('div', { class: `card-val ${tone}`, text: String(value) }),
+  h('div', { class: 'card-lbl', text: label }),
+  sub && h('div', { class: 'card-sub', text: sub }));
+
+/* A table of plain cells, for answers that are not the item envelope (the
+   report tools answer with their command's own JSON). */
+function simpleTable(headings, rows) {
+  return h('div', { class: 'table-wrap' }, h('table', null,
+    h('thead', null, h('tr', null, headings.map((c) => h('th', { text: c })))),
+    h('tbody', null, rows.map((cells) => h('tr', { class: 'row-52' }, cells.map((c) => h('td', null, c)))))));
+}
+
+/* A list a report tool answered whole, shown a page at a time with the same
+   sentence and button pagedInventory uses, so no page shows the first rows
+   of a list as if they were all of it. */
+const FIRST_ROWS = 50;
+function clientPaged(rows, noun, draw) {
+  const count = h('p', { class: 'sub page-count', role: 'status', 'aria-live': 'polite' });
+  const more = h('button', { class: 'btn quiet page-more', type: 'button' }, `Load ${MORE_ROWS} more`);
+  const slot = h('div');
+  let shown = 0;
+  const show = (n) => {
+    shown = Math.min(rows.length, n);
+    slot.replaceChildren(draw(rows.slice(0, shown)));
+    count.textContent = `Showing ${shown.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')} ${noun}`;
+    more.hidden = shown >= rows.length;
+  };
+  more.addEventListener('click', () => show(shown + MORE_ROWS));
+  show(FIRST_ROWS);
+  return h('div', null, count, slot, more);
+}
+
 /* endpointOf reads one row of endpoints. The tool names the function
    that answers a route in a sentence, "handler: name (file)". When it names
    none, the route is real and only its function is unknown. */
@@ -1466,7 +1500,7 @@ function exploreView() {
   ];
 }
 
-function changeView({ symbol = '', base = '', head = '' }) {
+function changeView({ symbol = '', base = '', head = '', task = '' }) {
   // Two ways in, because a change arrives two ways: as a branch someone has
   // already written, or as one thing someone is about to touch.
   const baseInput = h('input', { type: 'search', id: 'change-base', value: base || 'main', autocomplete: 'off', spellcheck: 'false',
@@ -1484,6 +1518,13 @@ function changeView({ symbol = '', base = '', head = '' }) {
     const v = symbolInput.value.trim();
     if (v) location.hash = `#/change?symbol=${encodeURIComponent(v)}`;
   } }, symbolInput);
+  const taskInput = h('input', { type: 'search', id: 'change-task', value: task, autocomplete: 'off', spellcheck: 'false',
+    'aria-label': 'The task, in a sentence', placeholder: 'For example: add retry to the payment capture' });
+  const taskForm = h('form', { class: 'search', role: 'search', onsubmit: (e) => {
+    e.preventDefault();
+    const v = taskInput.value.trim();
+    if (v) location.hash = `#/change?task=${encodeURIComponent(v)}`;
+  } }, taskInput);
 
   const out = [
     h('h1', { class: 'page-title', text: 'What does a change put at risk?' }),
@@ -1492,7 +1533,9 @@ function changeView({ symbol = '', base = '', head = '' }) {
       h('div', { class: 'note' }, h('h3', { text: 'Review a branch' }),
         h('p', { text: 'Everything from this branch or commit up to the current HEAD. Press Enter to run.' }), branchForm),
       h('div', { class: 'note' }, h('h3', { text: 'Plan a change to one thing' }),
-        h('p', { text: 'The edits in order, the callers to update and the tests that guard each. Press Enter to run.' }), symbolForm)),
+        h('p', { text: 'The edits in order, the callers to update and the tests that guard each. Press Enter to run.' }), symbolForm),
+      h('div', { class: 'note' }, h('h3', { text: 'Brief this task' }),
+        h('p', { text: 'The files to start in, the tests to run first and the files not to open, before you write a line. Press Enter to run.' }), taskForm)),
   ];
   if (base) {
     const args = { base };
@@ -1508,7 +1551,40 @@ function changeView({ symbol = '', base = '', head = '' }) {
     out.push(liveSection(`Plan for ${symbol}`, 'plan', { symbol }));
     out.push(liveSection('Tests to run first', 'tests', { symbol }));
   }
+  if (task) out.push(briefSection(task));
   return out;
+}
+
+/* A brief before coding, from scope: where to start, what to run, what not to
+   open. The page and an agent ask the same tool, so they get the same brief. */
+function briefSection(task) {
+  return h('section', { class: 'section', 'aria-label': `Brief for ${task}` },
+    h('h2', { text: `Brief: ${task}` }),
+    pending(ask('scope', { task }), 'the brief', (a) => {
+      if (a.failed) return emptyState(a);
+      const items = a.items || [];
+      const files = items.filter((i) => i.kind === 'file');
+      const tests = items.filter((i) => i.kind === 'test');
+      const st = a.stable_context || {};
+      const skip = st.do_not_read || [];
+      const skipTotal = st.do_not_read_total ?? skip.length;
+      const fact = (figure, label) => h('div', { class: 'fact' }, h('b', { text: String(figure) }), h('span', { text: label }));
+      const main = h('div', null,
+        h('div', { class: 'facts' }, fact(files.length, 'files to start in'), fact(tests.length, 'tests to run first'), fact(skipTotal, 'files not to open')),
+        files.length
+          ? [h('h3', { class: 'brief-h', text: 'Start in these files' }), itemsTable(files, { relationship: false, why: 'Why this file' })]
+          : nothing('No file matched this task', ...(a.notes || []).slice(0, 2)),
+        tests.length
+          ? [h('h3', { class: 'brief-h', text: 'Run these tests first' }), itemsTable(tests, { relationship: false, why: 'What they test' })]
+          : h('p', { class: 'sub', text: 'No test was found for the entry points. That is unresolved, not absent: the index may not bind the calls that reach them.' }),
+        skip.length > 0 && [h('h3', { class: 'brief-h', text: 'Do not open these in full' }),
+          h('p', { class: 'sub page-count', text: `Showing ${skip.length} of ${skipTotal} files` }),
+          h('ul', { class: 'rows' }, skip.map((s) => h('li', { class: 'plain-row' }, h('span', { class: 'where', text: s }))))],
+        (st.hotspots || []).length > 0 && [h('h3', { class: 'brief-h', text: 'Hotspots among them' }),
+          h('ul', { class: 'rows' }, st.hotspots.map((s) => h('li', { class: 'plain-row' }, h('span', { class: 'why', text: s }))))]);
+      return withAside(main, limitsNote(a), askNote(a),
+        note('Then build the context', 'The files and definitions to read for the same task, within a token budget.', copyable(`graphlume context ${JSON.stringify(task)}`)));
+    }));
 }
 
 /*

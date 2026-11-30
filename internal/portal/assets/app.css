@@ -203,6 +203,7 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 .btn:hover { background: var(--accent-hi); border-color: var(--accent-hi); color: var(--on-accent); }
 .btn.quiet { background: none; color: var(--accent); border-color: var(--line-strong); }
 .btn.quiet:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.brief-h { margin-top: 20px; font-size: 15px; }
 
 /* ---------------------------------------------------------------- confidence */
 .fill-exact  { background: var(--t-exact); }
