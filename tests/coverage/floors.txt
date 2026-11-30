@@ -1,0 +1,23 @@
+# Statement coverage floors, cross-package (go test -coverpkg=./...).
+# Measured 2026-11-30 on audit-remediation@0c3abb8, darwin/arm64, and set
+# about one point below what was measured so a different platform's build
+# tags do not trip them. Raise a floor when a package's coverage rises;
+# never lower one to pass.
+TOTAL                         84.5
+internal/cli                  76
+internal/mcp                  86
+internal/registry             80
+internal/policy               90
+internal/policy/check         89.5
+internal/resolve/infer        88
+internal/capability/missed    84
+internal/capability/impact    85.5
+internal/capability/captest   73
+internal/enrich               63.5
+internal/lsp                  62
+internal/procreg              69
+internal/store                78
+internal/uihub                87.5
+internal/portal               96.5
+internal/restapi              94.5
+pkg/model                     92
