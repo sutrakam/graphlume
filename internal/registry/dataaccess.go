@@ -328,15 +328,15 @@ func (r *Registry) markBindings(ctx context.Context, bindings []accessBinding) e
 
 // TableUsage is one table and how the repository uses it.
 type TableUsage struct {
-	SymbolID int64
-	Table    string
+	SymbolID int64  `json:"symbol_id"`
+	Table    string `json:"table"`
 	// Declared is false for a table only ever named by a query — one this
 	// repository uses but does not own.
-	Declared  bool
-	Readers   int
-	Writers   int
-	Accesses  int
-	Uncertain int
+	Declared  bool `json:"declared"`
+	Readers   int  `json:"readers"`
+	Writers   int  `json:"writers"`
+	Accesses  int  `json:"accesses"`
+	Uncertain int  `json:"uncertain"`
 }
 
 // TableUsageReport summarises every table the run knows about.
@@ -393,16 +393,16 @@ func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, with
 
 // Endpoints lists the run's HTTP endpoints with the handler each exposes.
 type Endpoint struct {
-	SymbolID  int64
-	Signature string
-	FilePath  string
-	Line      int
+	SymbolID  int64  `json:"symbol_id"`
+	Signature string `json:"signature"`
+	FilePath  string `json:"file_path"`
+	Line      int    `json:"line"`
 	// Handler is empty when the framework's syntax did not reveal one. The
 	// endpoint is still real; only its target is unknown.
-	Handler     string
-	HandlerID   int64
-	HandlerPath string
-	Detail      string
+	Handler     string `json:"handler"`
+	HandlerID   int64  `json:"handler_id"`
+	HandlerPath string `json:"handler_path"`
+	Detail      string `json:"detail"`
 }
 
 // EndpointReport lists every endpoint and its handler.

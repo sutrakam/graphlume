@@ -211,18 +211,18 @@ func (r *Registry) markConfigBindings(ctx context.Context, bindings []accessBind
 
 // ConfigKeyUsage is one configuration key and how it is used.
 type ConfigKeyUsage struct {
-	SymbolID int64
-	Name     string
-	FilePath string
-	Line     int
+	SymbolID int64  `json:"symbol_id"`
+	Name     string `json:"name"`
+	FilePath string `json:"file_path"`
+	Line     int    `json:"line"`
 	// Secret is true when the key's NAME indicates a credential. No value was
 	// ever read to determine it.
-	Secret bool
+	Secret bool `json:"secret"`
 	// Readers is how many code sites read this key.
-	Readers int
+	Readers int `json:"readers"`
 	// Declared is false for a key read by code that no configuration file
 	// declares — the case that breaks a deployment at start-up.
-	Declared bool
+	Declared bool `json:"declared"`
 	// ReadBy names who reads the key when it is not application code: "graphlume"
 	// for the tool's own configuration, "docker" for a Compose file. Empty for
 	// an ordinary key. A key with a ReadBy must never be reported as "declared

@@ -12,19 +12,19 @@ import (
 
 // SymbolHit is a symbol as returned to a query caller.
 type SymbolHit struct {
-	ID         int64
-	Name       string
-	FQN        string
-	Kind       string
-	FilePath   string
-	StartLine  int
-	EndLine    int
-	Confidence string
-	Source     string
-	Exported   bool
+	ID         int64  `json:"symbol_id"`
+	Name       string `json:"name"`
+	FQN        string `json:"fqn"`
+	Kind       string `json:"kind"`
+	FilePath   string `json:"file_path"`
+	StartLine  int    `json:"start_line"`
+	EndLine    int    `json:"end_line"`
+	Confidence string `json:"confidence"`
+	Source     string `json:"source"`
+	Exported   bool   `json:"exported"`
 	// Signature is the declaration text internal/parse read ("" when none).
 	// Repository content: an MCP answer shows it as source evidence.
-	Signature string
+	Signature string `json:"signature"`
 }
 
 // FindSymbolsByName looks up definitions by exact name.
@@ -76,31 +76,31 @@ func (r *Registry) FindSymbolsByName(ctx context.Context, runID int64, name, kin
 
 // EdgeHit is a relationship with both endpoints named.
 type EdgeHit struct {
-	SrcID   int64
-	SrcName string
+	SrcID   int64  `json:"src_id"`
+	SrcName string `json:"src_name"`
 	// SrcQualified is the source as a person names it: Owner.member for a
 	// method or a nested definition (Writer.AddEdge), the bare name for a
 	// top-level one. It is read from the symbol's qualified name, which the
 	// index already holds. An answer that printed the bare name left the
 	// reader to guess the owner, and one agent in the benchmark guessed
 	// Registry.AddEdge for Writer.AddEdge.
-	SrcQualified string
-	SrcPath      string
-	DstID        int64
-	DstName      string
-	Kind         string
-	Confidence   string
-	Source       string
-	Detail       string
-	EvidenceFile string
-	EvidenceLine int
+	SrcQualified string `json:"src_qualified"`
+	SrcPath      string `json:"src_path"`
+	DstID        int64  `json:"dst_id"`
+	DstName      string `json:"dst_name"`
+	Kind         string `json:"kind"`
+	Confidence   string `json:"confidence"`
+	Source       string `json:"source"`
+	Detail       string `json:"detail"`
+	EvidenceFile string `json:"evidence_file"`
+	EvidenceLine int    `json:"evidence_line"`
 	// EvidenceCol is edges.evidence_col. It is a HINT, not a byte offset:
 	// tree-sitter edges record the start of the whole call expression (measured:
 	// col 55 for `s.repo.CreateOrder(id)` whose name starts at byte 62), and
 	// SCIP edges record the document's PositionEncoding, UTF-16 units for the
 	// JVM and TypeScript indexers. A consumer must check what is at the column
 	// before relying on it; internal/edit.Locate does.
-	EvidenceCol int
+	EvidenceCol int `json:"evidence_col"`
 }
 
 // EdgeFilter narrows an edge query at the SOURCE, before any LIMIT is applied.
