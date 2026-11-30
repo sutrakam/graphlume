@@ -56,10 +56,10 @@ func (s scriptedServer) run(r io.Reader, w io.Writer) {
 				return map[string]any{"uri": uri, "range": map[string]any{
 					"start": map[string]any{"line": line, "character": 1}, "end": map[string]any{"line": line, "character": 5}}}
 			}
-			send(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(m["id"]),
+			send(map[string]any{"jsonrpc": "2.0", "id": m["id"],
 				"result": []any{loc("file:///w/a.go", 3), loc("file:///w/b.go", 9)}})
 		case "textDocument/hover":
-			send(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(m["id"]),
+			send(map[string]any{"jsonrpc": "2.0", "id": m["id"],
 				"error": map[string]any{"code": -32601, "message": "method not found"}})
 		case "$/cancelRequest":
 			s.cancelled <- m["params"]
