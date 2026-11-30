@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -76,6 +77,11 @@ carries the complete lists under "handoff".
 			if err != nil {
 				return err
 			}
+			if g.JSON && !res.IsError && len(res.Structured) > 0 {
+				if res.Structured, err = stableHandoffJSON(res.Structured); err != nil {
+					return err
+				}
+			}
 			return printToolAnswer(cmd, g, res)
 		},
 	}
@@ -83,4 +89,21 @@ carries the complete lists under "handoff".
 	cmd.Flags().IntVar(&budget, "budget", mcp.HandoffDefaultBudget, "Estimated token budget for the text (bytes/4), 100 to 20000")
 	cmd.Flags().StringVar(&goal, "goal", "", "Optional goal description for the handoff header")
 	return cmd
+}
+
+// stableHandoffJSON drops provenance.age_seconds, the one field that changes
+// with the clock alone, so `handoff --json` is the same bytes for the same
+// tree and index, as its help promises. provenance.last_resolve_at keeps
+// when the index was built.
+func stableHandoffJSON(raw json.RawMessage) (json.RawMessage, error) {
+	var doc map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber() // numbers pass through as written, not via float64
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("handoff: decode the answer: %w", err)
+	}
+	if p, ok := doc["provenance"].(map[string]any); ok {
+		delete(p, "age_seconds")
+	}
+	return json.Marshal(doc)
 }

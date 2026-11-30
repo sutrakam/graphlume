@@ -52,3 +52,27 @@ func TestHandoffCommandRefusesEveryOutOfRangeBudget(t *testing.T) {
 		t.Fatalf("an unresolvable base was reported as git being unavailable:\n%s", out)
 	}
 }
+
+// P-4: the help says deterministic, and two runs differed in
+// provenance.age_seconds alone. last_resolve_at already says when the index
+// was built and does not move with the clock.
+func TestHandoffJSONIsByteDeterministic(t *testing.T) {
+	root := isolate(t)
+	gitRepo(t, root, map[string]string{"go.mod": "module example.com/m\n\ngo 1.22\n", "a.go": "package m\n\nfunc A() {}\n"})
+	for _, args := range [][]string{{"init"}, {"index", "--full"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	first, err := run(t, root, "handoff", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(first, "age_seconds") {
+		t.Errorf("handoff --json carries a clock-dependent age_seconds:\n%s", first)
+	}
+	second, err := run(t, root, "handoff", "--json")
+	if err != nil || second != first {
+		t.Errorf("two runs differ (err %v)", err)
+	}
+}
