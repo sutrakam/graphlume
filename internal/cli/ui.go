@@ -382,6 +382,20 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	return nil
 }
 
+// hubProcesses and killHubProcess are how ui stop finds and ends the hub. A
+// test replaces both, so no test signals a real process. (clean.go's
+// stopProcess is the gentler SIGTERM-then-wait used by clean --processes.)
+var (
+	hubProcesses   = procreg.List
+	killHubProcess = func(pid int) error {
+		p, err := os.FindProcess(pid)
+		if err != nil {
+			return err
+		}
+		return p.Kill()
+	}
+)
+
 func newUIStopCmd(g *Global) *cobra.Command {
 	return &cobra.Command{
 		Use:   "stop",
@@ -391,7 +405,7 @@ stop answering until 'graphlume ui' starts it again. The list of attached
 repositories is kept.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			entries, err := procreg.List()
+			entries, err := hubProcesses()
 			if err != nil {
 				return err
 			}
@@ -407,7 +421,7 @@ repositories is kept.`,
 				if e.Command != "ui" || e.PID <= 0 || e.PID == os.Getpid() {
 					continue
 				}
-				if p, err := os.FindProcess(e.PID); err == nil && p.Kill() == nil {
+				if killHubProcess(e.PID) == nil {
 					stopped++
 				}
 			}
