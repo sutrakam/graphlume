@@ -671,9 +671,17 @@ const SYMBOL_TABS = [
 
 function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
   remember(name, symbolHref(name, path, { line }));
-  const header = h('div', null, h('p', { class: 'crumb busy', text: 'Looking it up' }));
+  const header = h('div', { class: 'symbol-head' }, h('p', { class: 'crumb busy', text: 'Looking it up' }));
   const verdict = h('p', { class: 'verdict' });
   const caveat = h('div', { class: 'verdict-note' });
+  // A tab change redraws the page; the header, verdict and caveat above the
+  // tabs are the same answers, so hold their heights until they are filled
+  // again, and the tabs do not jump down when the answers arrive.
+  if (render.last === `s/${name}`) {
+    for (const [now, was] of [[header, $('#view .symbol-head')], [verdict, $('#view .verdict')], [caveat, $('#view .verdict-note')]]) {
+      if (was && was.offsetHeight > 0) { now.style.minHeight = `${was.offsetHeight}px`; now.classList.add('is-held'); }
+    }
+  }
   const panel = h('div', { role: 'tabpanel', id: 'tabpanel' });
   const cache = new Map();
 
