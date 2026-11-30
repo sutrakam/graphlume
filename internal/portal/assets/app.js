@@ -1725,6 +1725,7 @@ function agentsView() {
       way('Anything that calls HTTP', 'Plain JSON, with an OpenAPI document at /api/v1/openapi.json.', 'curl -H "Authorization: Bearer $GRAPHLUME_MCP_TOKEN" -d \'{"name":"ParseConfig"}\' http://127.0.0.1:7788/api/v1/tools/callers'),
       way('A shell and nothing else', 'Aider, a CI step, a script.', 'graphlume tool call callers name=ParseConfig'))),
     handoffSection(),
+    claudeSection(),
     h('section', { class: 'section' }, h('h2', { text: 'What each tool costs' }),
       h('p', { class: 'sub', text: 'Every tool an agent can see spends context on every request, whether or not it is used. Expose the smallest set that covers the work.' }), table),
     h('section', { class: 'section' }, h('h2', { text: 'See what an agent asked' }),
@@ -2382,6 +2383,7 @@ function doctorView() {
     }),
     liveSection('How complete the index is', 'coverage', {}, { intro: 'Every other answer in this portal is only as complete as this.' }),
     runsSection(),
+    keepCurrentSection(),
     (() => {
       const box = h('div', null, loading('Checking skipped and partial files'));
       const sql = "SELECT path, parse_status, size_bytes, COALESCE(parse_error,'') AS parse_error FROM files WHERE index_run_id = (SELECT id FROM index_runs WHERE committed = 1) AND parse_status <> 'ok' ORDER BY size_bytes DESC LIMIT 100";
@@ -2416,6 +2418,50 @@ function doctorView() {
         h('li', { text: 'It listens on a loopback address only, and refuses a request whose Host header names another machine.' }),
         h('li', { text: 'Its Content-Security-Policy loads nothing from another origin: default-src \'none\'; script-src \'self\'; style-src \'self\'.' }))),
   ];
+}
+
+function keepCurrentSection() {
+  return h('section', { class: 'section', 'aria-label': 'How this index is kept current' },
+    h('h2', { text: 'How this index is kept current' }),
+    pending(ask('upkeep'), 'how this index is kept current', (u) => {
+      if (u.failed) return emptyState(u);
+      const k = u.keep_current || {};
+      const p = u.compiler_proof || {};
+      const hooks = k.hooks || {};
+      const by = { hooks: 'git hooks', watch: 'graphlume watch', 'hooks+watch': 'git hooks and graphlume watch' }[k.mode];
+      const mark = (on, yes, no) => h('span', { class: `sev ${on ? 'sev-good' : 'sev-caution'}`, text: on ? yes : no });
+      return h('div', null,
+        h('p', { class: 'verdict' }, by ? ['Kept current by ', h('b', { text: by }), '.'] : [h('b', { text: 'Kept current by nothing yet.' }), ' It changes only when graphlume index runs.']),
+        h('ul', { class: 'rows' },
+          ['post_commit', 'post_merge', 'post_checkout'].map((name) => h('li', { class: 'plain-row' },
+            mark(hooks[name], 'installed', 'not installed'), ` git ${name.replace('_', '-')} hook`)),
+          h('li', { class: 'plain-row' }, mark(k.watchers, `${k.watchers} running`, 'not running'), ' graphlume watch')),
+        k.mode === 'none' && [h('p', { class: 'sub', text: 'Either keeps every answer here current without a manual re-index:' }), copyable('graphlume hooks install'), copyable('graphlume watch')],
+        h('p', { class: 'sub', text: `Compiler proof: ${p.summary || 'no compiler enrichment has run for this index'}.` }),
+        (p.interrupted || p.phase === 'failed') && copyable('graphlume resolve'));
+    }));
+}
+
+function claudeSection() {
+  return h('section', { class: 'section', 'aria-label': 'Claude Code on this machine' },
+    h('h2', { text: 'Claude Code on this machine' }),
+    pending(ask('upkeep'), 'the Claude Code set-up', (u) => {
+      if (u.failed) return emptyState(u);
+      const c = u.claude_code || {};
+      const registered = (c.mcp || {}).status === 'ok';
+      const line = (label, chk, fix) => h('li', { class: 'plain-row' },
+        h('span', { class: `sev ${chk.status === 'ok' ? 'sev-good' : 'sev-caution'}`, text: chk.status === 'ok' ? 'set up' : 'not set up' }), ` ${label}`,
+        chk.detail && h('span', { class: 'why', text: ` · ${chk.detail}` }),
+        chk.status !== 'ok' && copyable(fix));
+      return h('div', null,
+        h('p', { class: 'verdict' }, h('b', { text: registered ? 'Claude Code: registered' : 'Claude Code: not registered' }),
+          registered ? '. It can call these tools in this repository.' : '. It cannot call these tools here until GraphLume is registered.'),
+        h('ul', { class: 'rows' },
+          line('MCP registration', c.mcp || {}, 'graphlume install'),
+          line('Status line (prompt cache)', c.status_line || {}, 'graphlume statusline install')),
+        h('p', { class: 'sub', text: 'Read from the Claude Code settings files on this machine; nothing is changed. The full check, with the tool list digest:' }),
+        copyable('graphlume doctor --claude'));
+    }));
 }
 
 /* What changed between two runs of this index (rundiff). One index usually
@@ -3071,6 +3117,27 @@ function refreshIndexState() {
   }).catch((e) => { const chip = $('#index-state'); chip.textContent = 'index unreachable'; chip.className = 'index-chip down'; throw e; });
 }
 
+/* The compiler-proof pill: whether the compiler indexers that turn "very
+   likely" into "proven" have run, are running or failed (upkeep). Hidden when
+   upkeep cannot answer: the pill is a convenience, Index Health says it too. */
+function refreshProof() {
+  const pill = $('#proof-state');
+  if (!pill) return;
+  call('upkeep').then((u) => {
+    if (u.failed) { pill.hidden = true; return; }
+    const p = u.compiler_proof || {};
+    const broken = p.interrupted || p.phase === 'failed';
+    pill.textContent = !p.present ? 'proof: not run'
+      : p.running ? `proof: ${p.done} of ${p.total}`
+        : p.interrupted ? 'proof: interrupted'
+          : p.phase === 'failed' ? 'proof: failed'
+            : p.failed ? `proof: ${p.total - p.failed} of ${p.total}` : 'proof: done';
+    pill.title = `Compiler proof: ${p.summary || 'no compiler enrichment has run for this index'}. Index Health says what keeps this index current.`;
+    pill.className = `index-chip proof-chip${p.running ? ' running' : (!p.present || p.failed || broken) ? ' stale' : ''}`;
+    pill.hidden = false;
+  }).catch(() => { pill.hidden = true; });
+}
+
 $('#keys-btn').addEventListener('click', () => showKeys());
 
 const MAP_DEPS = { h, call, ask, toast, tierMark, TIERS, commandFor, copyable, symbolHref, fileHref, kindWord, pathHref };
@@ -3310,6 +3377,7 @@ Tip: You can prefix commands with 'graphlume' (e.g. 'graphlume doctor') or run t
       return;
     } else if (verb === 'refresh') {
       const st = await refreshIndexState();
+      refreshProof();
       const elapsed = Math.round(performance.now() - t0);
       appendSuccess(`Index state read (${elapsed}ms): revision ${st.rev ?? 'unknown'}${st.sha ? ', built from ' + st.sha : ''}, ${st.status}.`);
       if (status) status.textContent = 'Ready';
@@ -3409,4 +3477,4 @@ hubInit().catch(() => {})
       .then((info) => { if (info.project) $('#project').textContent = info.project; });
   })
   .catch(() => {})
-  .finally(() => { addEventListener('hashchange', render); render(); refreshIndexState().catch(() => {}); setInterval(() => { if (!document.hidden) refreshIndexState().catch(() => {}); }, 60000); });
+  .finally(() => { addEventListener('hashchange', render); render(); refreshIndexState().catch(() => {}); refreshProof(); setInterval(() => { if (!document.hidden) refreshIndexState().catch(() => {}); }, 60000); });

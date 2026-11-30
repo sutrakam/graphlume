@@ -26,9 +26,13 @@ test('P-7: the search placeholder is shown whole', async ({ page }) => {
   await expect.poll(() => placeholderFits(page)).toBe(true);
 });
 
-test('P-1: every control in the header right cluster is 32px high', async ({ page }) => {
+test('P-1: every control in the header right cluster is 32px high', async ({ page, viewport }) => {
   await open(page, 'home');
-  const heights = await page.locator('.top-right > *').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+  // The compiler-proof pill (audit plan 5) is drawn from 1440 once upkeep
+  // answers; below 1440 it is not rendered, and what is not rendered has no height.
+  if (viewport!.width >= 1440) await expect(page.locator('#proof-state')).toBeVisible();
+  const heights = await page.locator('.top-right > *').evaluateAll((els) => els
+    .filter((e) => e.getClientRects().length > 0).map((e) => e.getBoundingClientRect().height));
   for (const hgt of heights) expect(hgt).toBeCloseTo(32, 0);
 });
 
