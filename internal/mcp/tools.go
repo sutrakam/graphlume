@@ -428,8 +428,8 @@ func toolDescriptions() map[string]string {
 			"absent, so after applying it, run search for the old name to find bindings that " +
 			"were missed entirely.",
 
-		"context": "CALL THIS FIRST when you are about to change code, before exploring the " +
-			"repository by hand. Give it the task in plain English and it returns the minimum set of " +
+		"context": "Call this BEFORE EDITING: when you are about to change code, call it before exploring the " +
+			"repository by hand (overview orients you in a repository; this plans a change). Give it the task in plain English and it returns the minimum set of " +
 			"files, symbols, tests and database tables the change actually touches, found by walking " +
 			"the call graph rather than by keyword matching. Every included item states why it is " +
 			"there, and notable near-misses are listed with the reason they were excluded. Using this " +

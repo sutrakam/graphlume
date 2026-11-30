@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -107,5 +108,20 @@ func TestEveryRegisteredToolHasADescription(t *testing.T) {
 		if descs[name] == "" {
 			t.Errorf("tool %q is registered with no description entry", name)
 		}
+	}
+}
+
+// TestOnlyOverviewSaysCallThisFirst: audit W-2. overview said "Call this
+// FIRST, before any other GraphLume tool" and context "CALL THIS FIRST when
+// you are about to change code"; an agent spends a turn choosing.
+func TestOnlyOverviewSaysCallThisFirst(t *testing.T) {
+	first := regexp.MustCompile(`(?i)call this first`)
+	for name, desc := range toolDescriptions() {
+		if name != "overview" && first.MatchString(desc) {
+			t.Errorf("%s also claims to be first: %.80q", name, desc)
+		}
+	}
+	if !strings.HasPrefix(toolDescriptions()["context"], "Call this BEFORE EDITING") {
+		t.Errorf("context must say when it comes: %.80q", toolDescriptions()["context"])
 	}
 }

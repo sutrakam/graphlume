@@ -460,7 +460,7 @@ func (s *Server) SDK() *sdk.Server { return s.sdk }
 func profileLists() (minimal, standard []string) {
 	minimal = []string{
 		// First in the list because it is the tool an agent should reach for
-		// first: one call instead of a dozen exploratory ones.
+		// before editing: one call instead of a dozen exploratory ones.
 		"context",
 		"overview",
 		"search",

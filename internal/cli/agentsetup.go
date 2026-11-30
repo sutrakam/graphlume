@@ -41,7 +41,7 @@ import (
 // trigger followed by an action, and each is grounded in behaviour the server
 // actually has:
 //
-//   - context's own description opens "CALL THIS FIRST".
+//   - context's own description opens "Call this BEFORE EDITING".
 //   - impact and tests appear only in the 'standard' and 'full'
 //     profiles, so the blast-radius rule names callers as the fallback
 //     rather than an unavailable tool.

@@ -3408,7 +3408,7 @@ Every rule is grounded in behaviour the server has, not in aspiration:
 
 | Rule | Why it exists |
 | --- | --- |
-| Call `context` first | Its own description opens `CALL THIS FIRST`. One call replaces a dozen exploratory ones. |
+| Call `context` before editing | Its own description opens `Call this BEFORE EDITING`; `overview` is the one that says FIRST, for orientation. One call replaces a dozen exploratory ones. |
 | Ask for a blast radius before editing | `impact` on the `standard` profile, `callers` otherwise. |
 | `tests` before changing behaviour | It reports *which signal* found each test — a proven call edge outranks a filename match. |
 | Treat anything below `exact` as a lead | `exact` means a compiler proved it. `high`/`medium`/`low` were inferred and may be wrong. |
