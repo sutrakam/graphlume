@@ -484,6 +484,10 @@ func isLoopbackAddr(host string) bool {
 	return false
 }
 
+// startBrowser starts the launcher openInBrowser built; a test replaces it,
+// so no test opens a browser.
+var startBrowser = func(c *exec.Cmd) error { return c.Start() }
+
 // openBrowser is how --open opens the portal; a test replaces it.
 var openBrowser = openInBrowser
 
@@ -503,7 +507,7 @@ func openInBrowser(url string) {
 	default:
 		cmd = exec.Command("xdg-open", url)
 	}
-	_ = cmd.Start()
+	_ = startBrowser(cmd)
 }
 
 // uiPort is the port to serve on: --port when given, else GRAPHLUME_UI_PORT,
