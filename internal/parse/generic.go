@@ -799,6 +799,9 @@ func (p *genericParser) Parse(ctx context.Context, path string, src []byte) (*Re
 				continue
 			}
 			sym := p.toSymbol(tag)
+			if hasSignature(sym.Kind) {
+				sym.Signature = declarationSignature(src, int(tag.NameRange.StartByte))
+			}
 			// Keyed by the line of the NAME, not of the range: an annotation or an
 			// attribute above the declaration starts the range a line or more earlier
 			// than the name the arity query captured.
