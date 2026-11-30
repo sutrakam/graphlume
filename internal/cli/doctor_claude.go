@@ -28,9 +28,50 @@ func claudeChecks(ctx context.Context, g *Global, home string, lookPath func(str
 	checks := []check{
 		claudeStatusLineCheck(home, root, lookPath),
 		claudeMCPCheck(home, root),
+		claudeStaleMCPCheck(home),
 		claudeToolListCheck(ctx, g),
 	}
 	return append(checks, claudePluginChecks(home)...)
+}
+
+// claudeStaleMCPCheck finds user-scope MCP servers whose --project folder no
+// longer exists (a renamed tool, a test that registered a temporary folder):
+// Claude Code starts each one in every session and reports it as failed.
+func claudeStaleMCPCheck(home string) check {
+	ok := check{Name: "stale MCP entries", Status: "ok", Detail: "none"}
+	data, err := os.ReadFile(filepath.Join(home, ".claude.json")) //nolint:gosec // G304: the user's own Claude config
+	if err != nil {
+		return ok
+	}
+	var cfg struct {
+		MCP map[string]struct {
+			Args []string `json:"args"`
+		} `json:"mcpServers"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return ok // claudeMCPCheck reports an unreadable file
+	}
+	var stale []string
+	for name, s := range cfg.MCP {
+		for i, a := range s.Args {
+			dir := strings.TrimPrefix(a, "--project=")
+			if a == "--project" && i+1 < len(s.Args) {
+				dir = s.Args[i+1]
+			} else if dir == a {
+				continue
+			}
+			if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+				stale = append(stale, name+" ("+dir+")")
+			}
+		}
+	}
+	if len(stale) == 0 {
+		return ok
+	}
+	sort.Strings(stale)
+	return check{Name: "stale MCP entries", Status: "warn", Detail: strings.Join(stale, ", "),
+		Impact: "Claude Code tries to start each one in every session and reports it as failed",
+		Remedy: "remove each with 'claude mcp remove <name> -s user'"}
 }
 
 // claudeSettings are the settings files Claude Code reads here, weakest first.

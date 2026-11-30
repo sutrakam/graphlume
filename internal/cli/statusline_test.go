@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,4 +134,28 @@ func TestDoctorClaude(t *testing.T) {
 	write(".claude/settings.json", `{`)
 	expect("status line", "warn")
 	expect("cache plugins", "warn: not checked")
+}
+
+func TestDoctorClaudeFindsMCPEntriesForDeletedFolders(t *testing.T) {
+	home, root := isolateHome(t), isolate(t)
+	g := &Global{Project: root, Quiet: true}
+	g.cfg.RepoRoot = root
+	gone := filepath.Join(t.TempDir(), "TestSetupJSON1745312646") // never created
+	cfg := fmt.Sprintf(`{"mcpServers":{
+		"repocortex":{"command":"repocortex","args":["serve","--project",%q]},
+		"graphlume":{"command":"graphlume","args":["serve","--project=%s"]}}}`, gone, root)
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	onPath := func(string) (string, error) { return "/bin/graphlume", nil }
+	var got check
+	for _, c := range claudeChecks(context.Background(), g, home, onPath) {
+		if c.Name == "stale MCP entries" {
+			got = c
+		}
+	}
+	if got.Status != "warn" || !strings.Contains(got.Detail, "repocortex") ||
+		strings.Contains(got.Detail, "graphlume (") || !strings.Contains(got.Remedy, "claude mcp remove") {
+		t.Fatalf("%+v", got)
+	}
 }
