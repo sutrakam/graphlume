@@ -345,8 +345,9 @@ func resolvePyModule(importer, module string, pyFiles []string) (file string, ti
 	}
 	var matches []string
 	for _, suffix := range []string{rest + ".py", rest + "/__init__.py"} {
+		under := "/" + suffix // once, not once per file: this runs for every import of every file
 		for _, f := range pyFiles {
-			if f == suffix || strings.HasSuffix(f, "/"+suffix) {
+			if f == suffix || strings.HasSuffix(f, under) {
 				matches = append(matches, f)
 			}
 		}

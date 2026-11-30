@@ -81,7 +81,25 @@ func sumRun(ctx context.Context, q rowsQuerier, runID int64, files []fileDir) (*
 		rank     int
 	}
 	var fans []fan
-	refs := map[int64][]DependencyEdgeRef{}
+	// Every dependency edge of the run, by source file, until it is packed:
+	// kept compact (the rest of a DependencyEdgeRef is read from syms when
+	// each file is packed), since all of them are held at once.
+	type depEdge struct {
+		src, dst   int64
+		evFile     string
+		evLine     int32
+		kind, conf uint8 // indexes into model.DependencyKinds and depConfidences
+	}
+	kindIdx := map[string]uint8{}
+	for i, k := range model.DependencyKinds {
+		kindIdx[k] = uint8(i)
+	}
+	confIdx := map[string]uint8{}
+	for i, c := range depConfidences {
+		confIdx[string(c)] = uint8(i)
+	}
+	refs := map[int64][]depEdge{}
+	badConf := "" // a dependency edge's confidence no packed form numbers
 	// add sums one edge whose two ends are known.
 	add := func(e edge) {
 		ss, ds := syms[e.src], syms[e.dst]
@@ -98,10 +116,13 @@ func sumRun(ctx context.Context, q rowsQuerier, runID int64, files []fileDir) (*
 		if !srcHasDir {
 			return
 		}
-		refs[ss.file] = append(refs[ss.file], DependencyEdgeRef{SrcID: e.src, DstID: e.dst,
-			Kind: model.EdgeKind(e.kind), Confidence: model.Confidence(e.conf),
-			EvidenceFile: e.evFile, EvidenceLine: e.evLine,
-			SrcTopLevel: ss.top, SrcFileID: ss.file, DstFileID: ds.file, SrcLine: ss.line})
+		c, ok := confIdx[e.conf]
+		if !ok {
+			badConf = e.conf
+			return
+		}
+		refs[ss.file] = append(refs[ss.file], depEdge{src: e.src, dst: e.dst,
+			evFile: e.evFile, evLine: int32(e.evLine), kind: kindIdx[e.kind], conf: c})
 		dd, dstHasDir := dirOfFile[ds.file]
 		rank := model.Confidence(e.conf).Rank()
 		if !dstHasDir || rank == 0 {
@@ -197,8 +218,20 @@ func sumRun(ctx context.Context, q rowsQuerier, runID int64, files []fileDir) (*
 		i = j
 	}
 
+	if badConf != "" {
+		return nil, fmt.Errorf("registry: dependency summaries: edge confidence %q is not a known tier", badConf)
+	}
+	var full []DependencyEdgeRef
 	for f, rs := range refs {
-		packed, err := encodeDepOut(rs)
+		full = full[:0]
+		for _, e := range rs {
+			ss := syms[e.src]
+			full = append(full, DependencyEdgeRef{SrcID: e.src, DstID: e.dst,
+				Kind: model.EdgeKind(model.DependencyKinds[e.kind]), Confidence: depConfidences[e.conf],
+				EvidenceFile: e.evFile, EvidenceLine: int(e.evLine),
+				SrcTopLevel: ss.top, SrcFileID: f, DstFileID: syms[e.dst].file, SrcLine: ss.line})
+		}
+		packed, err := encodeDepOut(full)
 		if err != nil {
 			return nil, fmt.Errorf("registry: dependency summaries: pack the edges of file %d: %w", f, err)
 		}
