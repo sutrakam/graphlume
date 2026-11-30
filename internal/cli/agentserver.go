@@ -48,6 +48,12 @@ type agentServerOptions struct {
 	// Estate is the estate file from serve --estate. Empty falls back to
 	// estate: in user config, then in .graphlume.yml; see serve_estate.go.
 	Estate string
+	// EstateOptional serves without the estate tool when the estate file
+	// cannot be read, instead of failing. The portal sets it: one broken
+	// estate.yml must not turn every page of the project into an error, and
+	// the Estate page reads the reason through upkeep. serve leaves it unset,
+	// so a server started with --estate fails loudly on a bad file.
+	EstateOptional bool
 	// SessionMode is how `serve` reaches its clients (stdio, stateful or
 	// stateless HTTP); see mcp.Deps.SessionMode. Empty for the front ends
 	// that are not a protocol server.
@@ -121,8 +127,12 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	}
 	estate, err := openServeEstate(cfg, opts.Estate)
 	if err != nil {
-		cleanup()
-		return nil, nil, err
+		if !opts.EstateOptional {
+			cleanup()
+			return nil, nil, err
+		}
+		g.Log().Warn("the estate file cannot be read; this project is served without the estate tool", "error", err)
+		estate = nil
 	}
 	if estate != nil {
 		deps.Estate = estate

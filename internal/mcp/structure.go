@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -940,12 +941,14 @@ func (s *Server) findHotspots(ctx context.Context, req *sdk.CallToolRequest, arg
 	}
 	limit = min(limit, s.limits.MaxItems)
 
-	rep, err := hotspots.Rank(ctx, s.deps.History, s.deps.Registry, runID, hotspots.Options{
+	// Through the server's ranking cache: the portal's Health page and an
+	// agent asking twice on one revision read git log once.
+	rep, _, err := s.rankHotspotsFor(ctx, runID, hotspots.Options{
 		Limit:        limit,
 		CommitWindow: args.Commits,
 		PathPrefix:   strings.TrimSpace(args.Path),
 		IncludeTests: args.IncludeTests,
-	})
+	}, 0)
 	if err != nil {
 		return failFrom(err, "hotspot ranking: %v", err)
 	}
@@ -956,7 +959,8 @@ func (s *Server) findHotspots(ctx context.Context, req *sdk.CallToolRequest, arg
 		Summary: fmt.Sprintf("%d file(s) ranked by change frequency x size, from the last %d commit(s) "+
 			"touching %d indexed file(s)%s.", len(rep.Hotspots), rep.CommitsRead, rep.FilesChanged,
 			mergesPhrase(rep.MergesSkipped)),
-		Notes: rep.Notes,
+		// A copy: the notes below are appended, and the report is the cache's.
+		Notes: slices.Clone(rep.Notes),
 	}
 	if rep.CommitsRead > 0 && len(rep.Hotspots) > 0 {
 		// The window stated so a count can be checked: git lists no paths for

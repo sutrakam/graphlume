@@ -54,11 +54,12 @@ function toast(message) {
 
 // ---------------------------------------------------------------- api
 
-async function call(tool, args = {}) {
+async function call(tool, args = {}, { signal } = {}) {
   const res = await fetch(`${API}/tools/${tool}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(args),
+    signal,
   });
   if (!res.ok) {
     let body = null;
@@ -67,7 +68,15 @@ async function call(tool, args = {}) {
     // The tool endpoint nests its message; the hub's own errors do not.
     const message = (body && (body.error && body.error.message || (typeof body.error === 'string' && body.error)))
       || `The server answered ${res.status}.`;
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = res.status;
+    // The hub names its refusals at the top level ({code, fix}: schema_outdated,
+    // no_index); the tool endpoint inside error ({error: {code}}).
+    err.code = (body && (body.code || (body.error && body.error.code))) || '';
+    err.fix = (body && body.fix) || '';
+    err.schema = (body && body.schema) || null;
+    if (SCHEMA_CODES.has(err.code)) upgradeBanner(err);
+    throw err;
   }
   const body = await res.json();
   return { tool, args, text: body.text, failed: body.is_error, ...(body.result || {}) };
@@ -76,9 +85,29 @@ async function call(tool, args = {}) {
 /* ask is call, remembered for as long as the reader stays on one page. A tab
    change redraws the page, and a page that follows a route to forty tables
    must not ask forty questions again to show the next tab. render() empties
-   this when the reader moves to another page, so nothing outlives its page. */
+   this when the reader moves to another page, so nothing outlives its page.
+
+   Some answers change only when the index is rebuilt: what is indexed, how
+   complete it is, the inventories, the rankings. Those are kept for the
+   index revision (kept, below) and shared by every page, so Home and Health
+   ask coverage once between them, and two parts of one page asking at once
+   share the request in flight. refreshIndexState empties kept when the
+   revision changes. A failure, or an answer that failed, is never kept. */
 const asked = new Map();
+const PER_REVISION = new Set(['overview', 'coverage', 'blindspots', 'hotspots', 'deadcode', 'endpoints', 'tables']);
+const kept = new Map();
+const keptKey = (tool, args) => `${tool} ${JSON.stringify(args)}`;
+function keep(tool, args = {}) {
+  const key = keptKey(tool, args);
+  if (!kept.has(key)) {
+    kept.set(key, call(tool, args).then(
+      (a) => { if (a.failed) kept.delete(key); return a; },
+      (err) => { kept.delete(key); throw err; }));
+  }
+  return kept.get(key);
+}
 function ask(tool, args = {}) {
+  if (PER_REVISION.has(tool)) return keep(tool, args);
   const key = `${tool} ${JSON.stringify(args)}`;
   if (!asked.has(key)) {
     asked.set(key, call(tool, args).catch((err) => { asked.delete(key); throw err; }));
@@ -168,6 +197,7 @@ const symbolHref = (name, path, more = {}) => withQuery(`#/s/${enc(name)}`, { pa
 const fileHref = (path) => `#/f/${String(path).split('/').map(enc).join('/')}`;
 const routeHref = (signature, at, more = {}) => withQuery(`#/r/${enc(signature)}`, { at, ...more });
 const tableHref = (name, more = {}) => withQuery(`#/t/${enc(name)}`, more);
+const pathHref = (from, to, fromPath, toPath) => withQuery('#/path', { from, to, from_path: fromPath, to_path: toPath });
 
 /* TOP_LEVEL reads the name the index gives the code of a file that sits
    outside every definition: a script's statements, a module's import-time
@@ -183,6 +213,22 @@ function symbolLink(name, path, line) {
 }
 function fileLink(path, line) {
   return h('a', { class: 'where', href: fileHref(path) }, breakablePath(line ? `${path}:${line}` : path));
+}
+
+/* A place in a table: the file and line on one line that is never cut, the
+   folder under it, muted, cut from the left when it is long, so the end of
+   the path (the part that tells files apart) stays. The whole place is the
+   title. fileLink stays for prose, where the path may wrap. */
+function whereCell(path, line) {
+  const p = String(path);
+  const slash = p.lastIndexOf('/');
+  const file = slash >= 0 ? p.slice(slash + 1) : p;
+  const dir = slash >= 0 ? p.slice(0, slash + 1) : './';
+  const place = line ? `${p}:${line}` : p;
+  return h('a', { class: 'where where-cell', href: fileHref(p), title: place },
+    h('span', { class: 'where-file', text: line ? `${file}:${line}` : file }),
+    // The trailing mark keeps the final '/' at the end in a right-to-left box.
+    h('span', { class: 'where-dir', text: `${dir}\u200e` }));
 }
 
 /* A path may break after each '/' or '_' and nowhere else. A table column then
@@ -233,7 +279,7 @@ function nameCell(item, path) {
    headings; either can be turned off where it would repeat itself down the
    whole column. On a file's own page every row is in that file, so lineOnly
    shows the line and not the path again. */
-function itemsTable(items, { showWhy = true, relationship = 'Relationship', why = 'How it was found', pathOnName = false, lineOnly = false } = {}) {
+function itemsTable(items, { showWhy = true, relationship = 'Relationship', why = 'How it was found', pathOnName = false, lineOnly = false, whyLink = null } = {}) {
   const graded = items.some((i) => i.confidence);
   return h('div', { class: 'table-wrap' }, h('table', null,
     h('thead', null, h('tr', null,
@@ -242,10 +288,13 @@ function itemsTable(items, { showWhy = true, relationship = 'Relationship', why 
       h('th', { text: lineOnly ? 'Line' : 'Where' }),
       showWhy && h('th', { text: why }))),
     h('tbody', null, items.map((i) => h('tr', null,
-      h('td', null, nameCell(i, pathOnName ? i.path : '')),
+      h('td', null, whyLink && whyLink(i)
+        ? h('div', { class: 'name-why' }, nameCell(i, pathOnName ? i.path : ''),
+          h('a', { class: 'why-link', href: whyLink(i), title: 'How the one reaches the other, hop by hop' }, 'why?'))
+        : nameCell(i, pathOnName ? i.path : '')),
       relationship && h('td', null, h('span', { class: 'kindtag', text: kindWord(i.kind) })),
       graded && h('td', null, i.confidence ? tierMark(i.confidence) : ''),
-      h('td', null, lineOnly ? h('span', { class: 'where', text: i.line || '' }) : (i.path ? fileLink(i.path, i.line) : '')),
+      h('td', null, lineOnly ? h('span', { class: 'where', text: i.line || '' }) : (i.path ? whereCell(i.path, i.line) : '')),
       showWhy && h('td', null, h('span', { class: 'why', text: i.why || '' })))))));
 }
 
@@ -305,12 +354,45 @@ function loading(what) {
   return h('div', { class: 'state' }, h('p', { class: 'busy', text: what }));
 }
 
-function failure(what, err) {
+/* A part of a page that could not be read: what failed, the server's words,
+   and a Retry that draws the page again (failed answers are never kept, so it
+   asks again). A command is suggested only when the server named the cause it
+   fixes; a 500 is not a missing index. */
+function failure(what, err, retry = () => render()) {
   if (err instanceof DetachedError) return detachedCard(err.project);
+  if (SCHEMA_CODES.has(err.code)) {
+    return h('div', { class: 'state' }, h('p', { text: `${what} cannot be read until the index and GraphLume agree: see the note at the top of the page.` }));
+  }
   return h('div', { class: 'state bad' },
     h('h2', { text: `${what} could not be loaded` }),
     h('p', { text: err.message }),
-    h('p', { text: 'If the index is missing or out of date, run graphlume index and graphlume resolve, then reload this page.' }));
+    err.code === 'no_index' && [h('p', { text: 'This project has no index yet. Run this in the project, then press Retry:' }), copyable(err.fix || 'graphlume index')],
+    h('div', { class: 'actions' }, h('button', { class: 'btn quiet', type: 'button', onclick: retry }, 'Retry')));
+}
+
+/* An index whose schema this build cannot read: built by an older GraphLume
+   (schema_outdated: upgrade it in place with graphlume migrate, which takes a
+   second, not a re-index) or by a newer one (schema_newer: the fix is a
+   sentence, shown as it is). Every request fails the same way, so the page
+   says it once, at the top, and each section points at it. The hub's 409
+   names the fix in `fix` and the versions in `schema` (contract: audit plan
+   4); the versions are read from the answer, never assumed. */
+const SCHEMA_CODES = new Set(['schema_outdated', 'schema_newer']);
+function upgradeBanner(err) {
+  const b = $('#banner');
+  if (!b || !b.hidden) return;
+  const s = err.schema || {};
+  const versions = s.have != null && s.want != null ? ` (index schema v${s.have}; this GraphLume reads v${s.want})` : '';
+  if (err.code === 'schema_newer') {
+    b.replaceChildren(
+      h('p', null, h('strong', { text: `This index was built by a newer GraphLume${versions}. ` }), err.fix || 'Use the GraphLume that built it.'));
+  } else {
+    b.replaceChildren(
+      h('p', null, h('strong', { text: `This index was built by an older GraphLume${versions}. ` }),
+        'Upgrade it in place (it takes about a second, nothing is re-indexed), then reload this page:'),
+      copyable(err.fix || 'graphlume migrate'));
+  }
+  b.hidden = false;
 }
 
 /* An answer with no rows. The tool's own summary and notes say what that means
@@ -377,7 +459,7 @@ function invariantsBanner(answer) {
 
 function liveSection(title, tool, args, opts = {}) {
   const body = h('div', null, loading(`Reading ${title.toLowerCase()}`));
-  call(tool, args)
+  ask(tool, args)
     .then((answer) => body.replaceChildren(...[invariantsBanner(answer), answerBlock(answer, opts)].filter(Boolean)))
     .catch((err) => body.replaceChildren(failure(title, err)));
   return h('section', { class: 'section' }, h('h2', { text: title }), opts.intro && h('p', { class: 'sub', text: opts.intro }), body);
@@ -416,12 +498,15 @@ function homeView() {
   const count = (n) => Number(n).toLocaleString('en-US');
   const statusRow = (tool, href, waiting, title, detail) => {
     const li = h('li', { class: 'plain-row busy', text: waiting });
-    call(tool).then((a) => {
+    ask(tool).then((a) => {
       li.className = '';
       li.replaceChildren(h('a', { class: 'row-link', href },
         h('span', { class: 't', text: title(a.summary || '') || a.summary }),
         h('span', { class: 's', text: detail })));
-    }).catch(() => { li.className = 'plain-row'; li.textContent = `${waiting}: could not be read. Run graphlume index, then reload.`; });
+    }).catch(() => {
+      li.className = 'plain-row';
+      li.replaceChildren(`${waiting}: could not be read. `, h('button', { class: 'linklike', type: 'button', onclick: () => render() }, 'Retry'));
+    });
     return li;
   };
   const attention = h('ul', { class: 'rows' },
@@ -488,11 +573,38 @@ function homeView() {
       h('div', { class: 'cols' },
         taskRows([['#/change', 'Plan a change safely', 'The edits in order, the callers to update and the tests that guard each.'],
           ['#/health', 'Find what to clean up', 'Where change concentrates, and what looks unused.']]),
-        taskRows([['#/explore', 'Find your way around', 'The routes this service exposes and the tables it uses.'],
+        taskRows([['#/explore', 'See the routes and tables', 'The routes this service exposes and the tables it uses.'],
           ['#/health', 'Check what the index missed', 'Calls it could not connect, and how to connect them.']]),
         taskRows([['#/agents', 'Connect your coding agent', 'One command for Claude Code, Cursor and the rest.'],
           ['#/agents', 'See what each tool costs', 'The context every exposed tool spends, per request.']]))),
+    tourSection(),
   ];
+}
+
+/* A reading order for an unfamiliar codebase (tour): entry points first,
+   each followed by what it calls. It walks every entry point, so it is asked
+   for on a button rather than on every visit to Home. */
+function tourSection() {
+  const out = h('div', null,
+    h('p', { class: 'sub', text: 'Entry points first (routes with a handler, main functions), each followed by what it calls, from relationships the index holds. Nothing is guessed.' }));
+  const show = () => out.replaceChildren(pending(ask('tour', { limit: 6, depth: 2, width: 4 }), 'a reading order', tourBody, show));
+  out.append(h('div', { class: 'actions' }, h('button', { class: 'btn quiet', type: 'button', onclick: show }, 'Show a reading order')));
+  return h('section', { class: 'section', 'aria-label': 'Find your way around' }, h('h2', { text: 'Find your way around' }), out);
+}
+
+function tourBody(a) {
+  if (a.failed) return emptyState(a);
+  const stops = a.stops || [];
+  if (!stops.length) return nothing('No entry point was found', a.summary || '');
+  const at = (where) => { const m = /^(.*):(\d+)$/.exec(where || ''); return m ? [m[1], m[2]] : [where || '', '']; };
+  return withAside(h('ol', { class: 'tour' }, stops.map((s) => {
+    const [p, l] = at(s.where);
+    return h('li', null,
+      h('div', { class: 'tour-entry' }, symbolLink(s.entry, p, l), ' ', p ? whereCell(p, l) : ''),
+      (s.routes || []).length ? h('p', { class: 'sub', text: `Serves ${s.routes.join(', ')}` }) : null,
+      (s.steps || []).length ? h('ul', { class: 'tour-steps' }, s.steps.map((st) => h('li', { class: `depth-${Math.min(st.depth || 1, 3)}` },
+        tierMark(st.confidence), ' ', h('span', { class: 'name', text: st.name }), ' ', h('span', { class: 'why', text: `called at ${st.called_at}` })))) : null);
+  })), askNote(a));
 }
 
 function searchView({ q }) {
@@ -549,6 +661,7 @@ const SYMBOL_TABS = [
   { id: 'reach', label: 'What could break', tool: 'impact', arg: 'symbol', floor: true, lede: 'Everything a change to it can reach, nearest first.' },
   { id: 'tests', label: 'Tests', tool: 'tests', arg: 'symbol', lede: 'Tests that reach it. Run the ones found through a call first.' },
   { id: 'types', label: 'Type hierarchy', tool: 'implementations', arg: 'name', lede: 'What it implements or extends, and what is built on it.' },
+  { id: 'owners', label: 'Owners', tool: 'owners', arg: 'symbol', lazy: true, lede: 'Who has recently changed the code a change to it reaches, and how many people hold its own file. Names only, never addresses.' },
 ];
 
 function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
@@ -559,7 +672,12 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
   const panel = h('div', { role: 'tabpanel', id: 'tabpanel' });
   const cache = new Map();
 
-  call('symbol', { name }).then((a) => {
+  const looked = call('symbol', { name });
+  const defined = looked.then((a) => {
+    const inPath = (a.items || []).filter((i) => !path || (i.path || '').includes(path));
+    return inPath.find((i) => !line || String(i.line) === String(line)) || inPath[0] || (a.items || [])[0] || null;
+  }).catch(() => null);
+  looked.then((a) => {
     const inPath = (a.items || []).filter((i) => !path || (i.path || '').includes(path));
     const def = inPath.find((i) => !line || String(i.line) === String(line)) || inPath[0] || (a.items || [])[0];
     // A table and a route are also found by name, and each has a page made
@@ -596,7 +714,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     return a;
   };
   const preload = (t) => call(t.tool, { [t.arg]: name, ...selector() });
-  for (const t of SYMBOL_TABS) cache.set(t.id, preload(t));
+  for (const t of SYMBOL_TABS) if (!t.lazy) cache.set(t.id, preload(t));
 
   // The one-sentence answer: the judgement from impact, and how many
   // tests reach the symbol. It stays one sentence whatever the index can vouch
@@ -621,7 +739,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     const [, direct, indirect, risk, orHigher, riskWhy] = m;
     const floor = level === 'incomplete' || level === 'low';
     const atLeast = floor ? 'at least ' : '';
-    const parts = ['Used directly in ', h('b', { text: `${atLeast}${direct} place${direct === '1' ? '' : 's'}` }),
+    const parts = ['Used directly by ', h('b', { text: `${atLeast}${direct} symbol${direct === '1' ? '' : 's'}` }),
       '. A change can reach ', h('b', { text: `${atLeast}${Number(direct) + Number(indirect)} symbols` })];
     const n = tests.status === 'fulfilled' ? ((tests.value.page || {}).total ?? (tests.value.items || []).length) : 0;
     if (n) parts.push(', and ', h('b', { text: `${n}${tests.value.truncated ? '+' : ''} test${n === 1 ? '' : 's'}` }), ' reach it');
@@ -638,6 +756,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
       onclick: () => go({ tab: t.id }),
     }, t.label, h('span', { class: 'c', id: `count-${t.id}` }))));
   for (const t of SYMBOL_TABS) {
+    if (!cache.has(t.id)) continue;
     cache.get(t.id).then((a) => {
       const slot = $(`#count-${t.id}`);
       if (!slot) return;
@@ -647,6 +766,20 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
       // about (kind_not_indexed) counted nothing either, and a 0 there reads as
       // an answer.
       if (a.outcome === 'ambiguous_name' || a.outcome === 'kind_not_indexed') slot.textContent = '?';
+      else if (t.id === 'callers' && a.page && typeof a.page.total === 'number') {
+        // A row is a call site; a caller can call from several. Callers are
+        // counted only when every call site is in hand, so a count from part
+        // of them never reads as the whole.
+        const total = a.page.total;
+        const items = a.items || [];
+        const sites = `${total} call site${total === 1 ? '' : 's'}`;
+        // Prefer the server's count (plan 1 Task 9 adds `caller_counts`
+        // {callers, call_sites}); fall back to counting a complete page.
+        const cc = a.caller_counts;
+        const callers = cc && typeof cc.callers === 'number' ? cc.callers
+          : items.length >= total && !a.truncated ? new Set(items.map((i) => `${i.name}\u0000${i.path}`)).size : 0;
+        slot.textContent = callers ? `${sites} · ${callers} caller${callers === 1 ? '' : 's'}` : sites;
+      }
       else if (a.page && typeof a.page.total === 'number') slot.textContent = String(a.page.total);
       else slot.textContent = `${(a.items || []).length}${a.truncated ? '+' : ''}`;
     }).catch(() => {});
@@ -673,17 +806,29 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
 
   const spec = SYMBOL_TABS.find((t) => t.id === tab) || SYMBOL_TABS[0];
   const args = { [spec.arg]: name, ...selector() };
-  if (spec.floor && floor) args.min_confidence = floor;
+  // The same four levels as the map's control (map.js drawBar): proven only,
+  // at least very likely, at least uncertain, everything. 'low' is everything.
+  const level = floor === 'low' ? '' : floor;
+  if (spec.floor && level) args.min_confidence = level;
 
+  const FLOORS = [['exact', 'Proven only'], ['high', `≥ ${TIERS.high.label}`], ['medium', `≥ ${TIERS.medium.label}`], ['', 'All']];
   const filter = spec.floor && h('div', { class: 'seg', role: 'group', 'aria-label': 'Which relationships to show' },
-    h('button', { type: 'button', 'aria-pressed': String(!floor), onclick: () => go({ floor: '' }) }, 'Everything'),
-    h('button', { type: 'button', 'aria-pressed': String(floor === 'high'), onclick: () => go({ floor: 'high' }) }, 'Very likely or better'));
+    FLOORS.map(([value, label]) => h('button', {
+      type: 'button', title: TIERS[value || 'low'].use, 'aria-pressed': String(level === value), onclick: () => go({ floor: value }),
+    }, label)));
 
   panel.setAttribute('aria-labelledby', `tab-${spec.id}`);
   panel.append(h('div', { class: 'panel-head' }, h('p', { text: spec.lede }), filter), loading('Reading the index'));
   // Unfiltered, the tab shows the answer already fetched for its count.
-  (floor ? call(spec.tool, args) : cache.get(spec.id))
-    .then((a) => { panel.lastChild.replaceWith(answerBlock(a)); })
+  // A row on Callers or Calls links to the route that connects it to this
+  // symbol (trace, on the Path Explorer): "why does this call that?".
+  const isSymbol = (i) => hrefFor(i, i.path).startsWith('#/s/');
+  const whyFor = {
+    callers: (i) => (isSymbol(i) ? pathHref(i.name, name, i.path, path) : ''),
+    calls: (i) => (isSymbol(i) ? pathHref(name, i.name, path, i.path) : ''),
+  };
+  (level || !cache.has(spec.id) ? call(spec.tool, args) : cache.get(spec.id))
+    .then((a) => { panel.lastChild.replaceWith(spec.id === 'owners' ? ownersPanel(a, defined) : answerBlock(a, { whyLink: whyFor[spec.id] })); })
     .catch((err) => { panel.lastChild.replaceWith(failure(spec.label, err)); });
 
   queueMicrotask(() => {
@@ -691,6 +836,27 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     if (want) { sessionStorage.removeItem('graphlume.focusTab'); const b = $(`#tab-${want}`); if (b) b.focus(); }
   });
   return [header, verdict, caveat, tabs, panel];
+}
+
+/* Owners: the people owners names (who changed what a change here reaches)
+   and the bus factor of the definition's own file (busfactor). */
+function ownersPanel(a, defined) {
+  if (a.failed || !(a.items || []).length) return answerBlock(a);
+  const w = a.history_window || {};
+  const window = w.commits
+    ? `From ${plural(w.commits, 'commit')}${w.from ? ` between ${w.from} and ${w.to}` : ''}${w.partial ? ', where the history was cut short' : ''}.`
+    : '';
+  const bus = h('div', { class: 'note' }, h('h3', { text: 'Bus factor of its file' }), h('p', { class: 'busy', text: 'Reading the history of its file' }));
+  defined.then((def) => {
+    if (!def || !def.path) { bus.lastChild.replaceWith(h('p', { text: 'The definition was not found, so its file could not be measured.' })); return null; }
+    return ask('busfactor', { path: def.path, files: true, min_commits: 1, limit: 1 }).then((b) => {
+      const row = (b.items || [])[0];
+      bus.lastChild.replaceWith(h('p', { text: row ? `${def.path}: ${row.why}` : `${def.path} has too few commits to measure.` }));
+    });
+  }).catch((err) => bus.lastChild.replaceWith(h('p', { text: `Its file could not be measured: ${err.message}` })));
+  return h('div', { class: 'with-aside' },
+    h('div', null, h('p', { class: 'sub', text: `${foundLine(a)} ${window}`.trim() }), itemsTable(a.items, { relationship: false, why: 'What they changed' })),
+    h('aside', null, bus, limitsNote(a), askNote(a)));
 }
 
 // ---------------------------------------------------------------- a file, a route, a table
@@ -739,10 +905,10 @@ function tabbed(base, params, tabs, label) {
 
 /* pending holds a place until a promise settles, then shows what draw makes
    of the value. `what` names the thing in the sentence a reader sees. */
-function pending(promise, what, draw) {
+function pending(promise, what, draw, retry) {
   const box = h('div', null, loading(`Reading ${what}`));
   promise.then((value) => box.replaceChildren(...[draw(value)].flat().filter(Boolean)))
-    .catch((err) => box.replaceChildren(failure(what.charAt(0).toUpperCase() + what.slice(1), err)));
+    .catch((err) => box.replaceChildren(failure(what.charAt(0).toUpperCase() + what.slice(1), err, retry)));
   return box;
 }
 
@@ -751,6 +917,40 @@ const note = (title, ...kids) => h('div', { class: 'note' }, h('h3', { text: tit
   kids.filter(Boolean).map((k) => (k.nodeType ? k : h('p', { text: k }))));
 const plural = (n, one, many = one + 's') => `${Number(n).toLocaleString('en-US')} ${Number(n) === 1 ? one : many}`;
 const count = (answer, rows) => `${rows.length}${answer.truncated ? '+' : ''}`;
+
+/* A metric card, as the Index Health and Tool Activity pages draw them. */
+const metric = (value, label, sub = '', tone = 'val-ink') => h('div', { class: 'metric-card' },
+  h('div', { class: `card-val ${tone}`, text: String(value) }),
+  h('div', { class: 'card-lbl', text: label }),
+  sub && h('div', { class: 'card-sub', text: sub }));
+
+/* A table of plain cells, for answers that are not the item envelope (the
+   report tools answer with their command's own JSON). */
+function simpleTable(headings, rows) {
+  return h('div', { class: 'table-wrap' }, h('table', null,
+    h('thead', null, h('tr', null, headings.map((c) => h('th', { text: c })))),
+    h('tbody', null, rows.map((cells) => h('tr', { class: 'row-52' }, cells.map((c) => h('td', null, c)))))));
+}
+
+/* A list a report tool answered whole, shown a page at a time with the same
+   sentence and button pagedInventory uses, so no page shows the first rows
+   of a list as if they were all of it. */
+const FIRST_ROWS = 50;
+function clientPaged(rows, noun, draw) {
+  const count = h('p', { class: 'sub page-count', role: 'status', 'aria-live': 'polite' });
+  const more = h('button', { class: 'btn quiet page-more', type: 'button' }, `Load ${MORE_ROWS} more`);
+  const slot = h('div');
+  let shown = 0;
+  const show = (n) => {
+    shown = Math.min(rows.length, n);
+    slot.replaceChildren(draw(rows.slice(0, shown)));
+    count.textContent = `Showing ${shown.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')} ${noun}`;
+    more.hidden = shown >= rows.length;
+  };
+  more.addEventListener('click', () => show(shown + MORE_ROWS));
+  show(FIRST_ROWS);
+  return h('div', null, count, slot, more);
+}
 
 /* endpointOf reads one row of endpoints. The tool names the function
    that answers a route in a sentence, "handler: name (file)". When it names
@@ -1366,7 +1566,7 @@ function exploreView() {
   ];
 }
 
-function changeView({ symbol = '', base = '', head = '' }) {
+function changeView({ symbol = '', base = '', head = '', task = '' }) {
   // Two ways in, because a change arrives two ways: as a branch someone has
   // already written, or as one thing someone is about to touch.
   const baseInput = h('input', { type: 'search', id: 'change-base', value: base || 'main', autocomplete: 'off', spellcheck: 'false',
@@ -1384,6 +1584,13 @@ function changeView({ symbol = '', base = '', head = '' }) {
     const v = symbolInput.value.trim();
     if (v) location.hash = `#/change?symbol=${encodeURIComponent(v)}`;
   } }, symbolInput);
+  const taskInput = h('input', { type: 'search', id: 'change-task', value: task, autocomplete: 'off', spellcheck: 'false',
+    'aria-label': 'The task, in a sentence', placeholder: 'For example: add retry to the payment capture' });
+  const taskForm = h('form', { class: 'search', role: 'search', onsubmit: (e) => {
+    e.preventDefault();
+    const v = taskInput.value.trim();
+    if (v) location.hash = `#/change?task=${encodeURIComponent(v)}`;
+  } }, taskInput);
 
   const out = [
     h('h1', { class: 'page-title', text: 'What does a change put at risk?' }),
@@ -1392,7 +1599,9 @@ function changeView({ symbol = '', base = '', head = '' }) {
       h('div', { class: 'note' }, h('h3', { text: 'Review a branch' }),
         h('p', { text: 'Everything from this branch or commit up to the current HEAD. Press Enter to run.' }), branchForm),
       h('div', { class: 'note' }, h('h3', { text: 'Plan a change to one thing' }),
-        h('p', { text: 'The edits in order, the callers to update and the tests that guard each. Press Enter to run.' }), symbolForm)),
+        h('p', { text: 'The edits in order, the callers to update and the tests that guard each. Press Enter to run.' }), symbolForm),
+      h('div', { class: 'note' }, h('h3', { text: 'Brief this task' }),
+        h('p', { text: 'The files to start in, the tests to run first and the files not to open, before you write a line. Press Enter to run.' }), taskForm)),
   ];
   if (base) {
     const args = { base };
@@ -1408,7 +1617,40 @@ function changeView({ symbol = '', base = '', head = '' }) {
     out.push(liveSection(`Plan for ${symbol}`, 'plan', { symbol }));
     out.push(liveSection('Tests to run first', 'tests', { symbol }));
   }
+  if (task) out.push(briefSection(task));
   return out;
+}
+
+/* A brief before coding, from scope: where to start, what to run, what not to
+   open. The page and an agent ask the same tool, so they get the same brief. */
+function briefSection(task) {
+  return h('section', { class: 'section', 'aria-label': `Brief for ${task}` },
+    h('h2', { text: `Brief: ${task}` }),
+    pending(ask('scope', { task }), 'the brief', (a) => {
+      if (a.failed) return emptyState(a);
+      const items = a.items || [];
+      const files = items.filter((i) => i.kind === 'file');
+      const tests = items.filter((i) => i.kind === 'test');
+      const st = a.stable_context || {};
+      const skip = st.do_not_read || [];
+      const skipTotal = st.do_not_read_total ?? skip.length;
+      const fact = (figure, label) => h('div', { class: 'fact' }, h('b', { text: String(figure) }), h('span', { text: label }));
+      const main = h('div', null,
+        h('div', { class: 'facts' }, fact(files.length, 'files to start in'), fact(tests.length, 'tests to run first'), fact(skipTotal, 'files not to open')),
+        files.length
+          ? [h('h3', { class: 'brief-h', text: 'Start in these files' }), itemsTable(files, { relationship: false, why: 'Why this file' })]
+          : nothing('No file matched this task', ...(a.notes || []).slice(0, 2)),
+        tests.length
+          ? [h('h3', { class: 'brief-h', text: 'Run these tests first' }), itemsTable(tests, { relationship: false, why: 'What they test' })]
+          : h('p', { class: 'sub', text: 'No test was found for the entry points. That is unresolved, not absent: the index may not bind the calls that reach them.' }),
+        skip.length > 0 && [h('h3', { class: 'brief-h', text: 'Do not open these in full' }),
+          h('p', { class: 'sub page-count', text: `Showing ${skip.length} of ${skipTotal} files` }),
+          h('ul', { class: 'rows' }, skip.map((s) => h('li', { class: 'plain-row' }, h('span', { class: 'where', text: s }))))],
+        (st.hotspots || []).length > 0 && [h('h3', { class: 'brief-h', text: 'Hotspots among them' }),
+          h('ul', { class: 'rows' }, st.hotspots.map((s) => h('li', { class: 'plain-row' }, h('span', { class: 'why', text: s }))))]);
+      return withAside(main, limitsNote(a), askNote(a),
+        note('Then build the context', 'The files and definitions to read for the same task, within a token budget.', copyable(`graphlume context ${JSON.stringify(task)}`)));
+    }));
 }
 
 /*
@@ -1418,7 +1660,7 @@ function changeView({ symbol = '', base = '', head = '' }) {
 */
 function coverageSection() {
   const body = h('div', null, loading('Measuring how complete the index is'));
-  call('coverage').then((a) => {
+  ask('coverage').then((a) => {
     const m = /resolved (\d+) of (\d+)[^(]*\(([\d.]+)%\); (\d+) ambiguous, (\d+) matched no definition/.exec(a.summary || '');
     if (!m) { body.replaceChildren(answerBlock(a)); return; }
     const n = (v) => Number(v).toLocaleString('en-US');
@@ -1482,6 +1724,8 @@ function agentsView() {
       way('Agents that need a URL', 'ChatGPT, Android Studio. Serves MCP over HTTP, with a token.', 'graphlume serve --http 127.0.0.1:7788'),
       way('Anything that calls HTTP', 'Plain JSON, with an OpenAPI document at /api/v1/openapi.json.', 'curl -H "Authorization: Bearer $GRAPHLUME_MCP_TOKEN" -d \'{"name":"ParseConfig"}\' http://127.0.0.1:7788/api/v1/tools/callers'),
       way('A shell and nothing else', 'Aider, a CI step, a script.', 'graphlume tool call callers name=ParseConfig'))),
+    handoffSection(),
+    claudeSection(),
     h('section', { class: 'section' }, h('h2', { text: 'What each tool costs' }),
       h('p', { class: 'sub', text: 'Every tool an agent can see spends context on every request, whether or not it is used. Expose the smallest set that covers the work.' }), table),
     h('section', { class: 'section' }, h('h2', { text: 'See what an agent asked' }),
@@ -1490,6 +1734,44 @@ function agentsView() {
         way('Turn the record on', 'Every call an agent makes is added as one line: the tool, what it asked, how long it took and how large the answer was. The question is recorded and never the answer.', 'graphlume serve --audit-log .graphlume/audit.jsonl'),
         way('Read the latest calls', 'Each line is one call, newest last.', 'tail -n 20 .graphlume/audit.jsonl'))),
   ];
+}
+
+/* The handoff capsule: what this session changed, who calls it, the tests to
+   run and what the index could not map, within a token budget. The next
+   agent's first message is the capsule; the page builds it and copies it. */
+function handoffSection() {
+  const budget = h('input', { type: 'number', min: '100', max: '20000', step: '100', value: '1500', class: 'mp-input',
+    'aria-label': 'Token budget for the capsule' });
+  const goal = h('input', { type: 'text', class: 'mp-input', 'aria-label': 'What the session is for', placeholder: 'Optional, e.g. finish the retry work' });
+  const base = h('input', { type: 'text', class: 'mp-input', 'aria-label': 'Compare the working tree against this revision',
+    placeholder: 'Optional; default: the indexed commit' });
+  const out = h('div', null, h('p', { class: 'sub', text: 'Nothing built yet. Building reads the working tree and the index; it changes neither.' }));
+  const build = () => {
+    const args = { budget: Number(budget.value) || 1500 };
+    if (goal.value.trim()) args.goal = goal.value.trim();
+    if (base.value.trim()) args.base = base.value.trim();
+    out.replaceChildren(pending(call('handoff', args), 'the capsule', (a) => {
+      if (a.failed) return emptyState(a);
+      const c = a.handoff || {};
+      const fact = (figure, label) => h('div', { class: 'fact' }, h('b', { text: String(figure) }), h('span', { text: label }));
+      return withAside(h('div', null,
+        h('div', { class: 'facts' },
+          fact((c.changed_symbols || []).length, 'changed definitions'),
+          fact((c.changed_files || []).length, 'changed files'),
+          fact(`${c.estimated_tokens ?? '?'} / ${c.budget_tokens ?? args.budget}`, 'tokens used of the budget')),
+        c.index_stale && h('p', { class: 'note caution', text: 'The index is older than the working tree. Re-index before handing over, or the next agent reads stale callers.' }),
+        h('p', { class: 'sub', text: `Line mapping: ${c.line_mapping || 'unknown'}. Paste the capsule as the next session's first message.` }),
+        copyable(a.summary || '')),
+        limitsNote({ ...a, notes: [...(c.caveats || []), ...(a.notes || [])] }), askNote(a));
+    }, build));
+  };
+  const form = h('form', { class: 'handoff-form', onsubmit: (e) => { e.preventDefault(); build(); } },
+    h('label', null, 'Budget (tokens)', budget), h('label', null, 'Goal', goal), h('label', null, 'Base', base),
+    h('button', { type: 'submit', class: 'btn' }, 'Build the capsule'));
+  return h('section', { class: 'section', 'aria-label': 'Hand this session to the next agent' },
+    h('h2', { text: 'Hand this session to the next agent' }),
+    h('p', { class: 'sub', text: 'A capsule of this session: the definitions it changed, their callers, the tests to run and what the index could not map. The same tree and index give the same capsule.' }),
+    form, out);
 }
 
 // ---------------------------------------------------------------- inventory views
@@ -1580,82 +1862,417 @@ function prImpactView({ base = '', head = '' } = {}) {
   ];
 }
 
+/* An inventory the tool pages: the first rows, a sentence that says how much
+   of the whole they are, a filter the tool applies, and a button that asks
+   for the next rows by offset. A page never shows part of a list as if it
+   were all of it. */
+const MORE_ROWS = 200;
+function pagedInventory({ tool, noun, controls, filterArgs, head, row, onAnswer }) {
+  const tbody = h('tbody');
+  const count = h('p', { class: 'sub page-count', role: 'status', 'aria-live': 'polite' });
+  const more = h('button', { class: 'btn quiet page-more', type: 'button', hidden: true }, `Load ${MORE_ROWS} more`);
+  const table = h('div', { class: 'table-wrap' }, h('table', { class: 'locked-table' }, head, tbody));
+  const box = h('div', null, loading(`Reading the ${noun}`));
+  let shown = 0;
+  let next = 0;
+  let asking = 0;
+  async function load(fresh) {
+    const mine = ++asking;
+    more.disabled = true;
+    try {
+      const a = await ask(tool, { ...filterArgs(), ...(fresh ? {} : { offset: next, limit: MORE_ROWS }) });
+      if (mine !== asking) return; // a newer filter was asked for; its answer draws
+      if (fresh && onAnswer) onAnswer(a);
+      const items = a.items || [];
+      if (fresh) { tbody.replaceChildren(); shown = 0; }
+      if (fresh && !items.length) { box.replaceChildren(emptyState(a)); return; }
+      tbody.append(...items.map(row));
+      shown += items.length;
+      // The item envelope pages under `page`; an answer paged at the top level
+      // ({limit, offset, total, truncated}, as plan 2 pages the CLI's JSON) is
+      // read the same way, so its count is still the whole.
+      const page = a.page || {};
+      const total = typeof page.total === 'number' ? page.total : typeof a.total === 'number' ? a.total : shown;
+      next = page.next_offset || (!a.page && a.truncated && shown < total ? (a.offset || 0) + items.length : 0);
+      count.textContent = `Showing ${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${noun}`;
+      more.hidden = !next;
+      more.disabled = false;
+      if (fresh) box.replaceChildren(count, table, more);
+    } catch (err) {
+      if (mine === asking) box.replaceChildren(failure(`The ${noun}`, err));
+    }
+  }
+  more.addEventListener('click', () => load(false));
+  let wait = 0;
+  const refilter = () => { clearTimeout(wait); wait = setTimeout(() => load(true), 250); };
+  for (const c of controls) c.addEventListener(c.tagName === 'SELECT' ? 'change' : 'input', refilter);
+  load(true);
+  return [h('form', { class: 'inv-filter', role: 'search', onsubmit: (e) => { e.preventDefault(); load(true); } }, controls), box];
+}
+
+/* The names of the tools this project's server registers, asked once per page
+   load. A page whose tool is conditional (estate) asks before it calls. */
+let toolNamesAsked = null;
+function toolNames() {
+  if (!toolNamesAsked) {
+    toolNamesAsked = fetch(`${API}/tools`, { headers: { Accept: 'application/json' } })
+      .then((r) => { if (!r.ok) throw new Error(`The server answered ${r.status}.`); return r.json(); })
+      .then((b) => new Set((b.tools || []).map((t) => t.name)))
+      .catch((err) => { toolNamesAsked = null; throw err; });
+  }
+  return toolNamesAsked;
+}
+
+/* The estate: repositories read together, each from its own index (estate:
+   in .graphlume.yml). The estate tool exists only when one is configured and
+   readable; without it the page says how to set one up, or why the file
+   could not be read (upkeep reads it). */
+function estateView({ action = 'links', symbol = '' } = {}) {
+  const body = h('div', null, loading('Looking for an estate'));
+  toolNames().then((names) => {
+    if (names.has('estate')) { body.replaceChildren(...estateBody(action, symbol)); return null; }
+    return ask('upkeep').then((u) => body.replaceChildren(estateMissing(u.estate || {})));
+  }).catch((err) => body.replaceChildren(failure('The estate', err)));
+  return [
+    h('h1', { class: 'page-title', text: 'Estate' }),
+    h('p', { class: 'lede', text: 'Several repositories read together: calls from one into another, tables more than one of them touches, and who calls a function from outside its own repository.' }),
+    body,
+  ];
+}
+
+function estateMissing(e) {
+  if (e.configured && e.error) {
+    return h('div', { class: 'state bad' },
+      h('h2', { text: 'The estate file could not be read' }),
+      h('p', { text: e.error }),
+      h('p', { text: 'Fix the file, then restart the portal so it reads it again:' }),
+      copyable('graphlume ui stop && graphlume ui'));
+  }
+  return nothing(`No estate is configured for ${hub.current || $('#project').textContent}`,
+    'An estate lists the repositories to read together, each by the path of its index. Write one in this repository, for example estate.yml:',
+    copyable('members:\n  - name: payments\n    index: ../payments/.graphlume/index.db\n  - name: ledger\n    index: ../ledger/.graphlume/index.db'),
+    'Name it in .graphlume.yml, then restart the portal:',
+    copyable('estate: estate.yml'),
+    copyable('graphlume ui stop && graphlume ui'));
+}
+
+const ESTATE_ACTIONS = [['links', 'Links between repositories'], ['callers', 'Callers from anywhere'], ['impact', 'What depends on it']];
+function estateBody(action, symbol) {
+  const go = (next) => { location.hash = withQuery('#/estate', next); };
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'What to ask the estate' },
+    ESTATE_ACTIONS.map(([id, label]) => h('button', {
+      type: 'button', 'aria-pressed': String(action === id), onclick: () => go({ action: id === 'links' ? '' : id, symbol }),
+    }, label)));
+  const cellOf = (i) => h('td', null, h('span', { class: 'name', text: i.name || '' }), i.path ? whereCell(i.path, i.line) : '');
+  if (action === 'links') {
+    const floor = h('select', { 'aria-label': 'Lowest confidence', class: 'inv-method' },
+      [['', 'Every row'], ['high', `≥ ${TIERS.high.label}`], ['exact', 'Proven only']].map(([v, t]) => h('option', { value: v, text: t })));
+    return [seg, ...pagedInventory({
+      tool: 'estate', noun: 'links', controls: [floor],
+      filterArgs: () => ({ action: 'links', ...(floor.value ? { min_confidence: floor.value } : {}) }),
+      head: [h('thead', null, h('tr', null, ['From', 'To', 'How sure', 'Why'].map((c) => h('th', { text: c }))))],
+      row: (i) => h('tr', { class: 'row-52' }, cellOf(i),
+        h('td', null, h('span', { class: 'name', text: String(i.fqn || '').split(' -> ').pop() || kindWord(i.kind) })),
+        h('td', null, tierMark(i.confidence)),
+        h('td', null, h('span', { class: 'why', text: i.why || '' }))),
+    })];
+  }
+  const input = h('input', { type: 'search', class: 'mp-input', value: symbol, 'aria-label': 'Symbol as member:name',
+    placeholder: 'member:name, for example payments-core:Gateway.Charge' });
+  const form = h('form', { class: 'inv-filter', role: 'search', onsubmit: (e) => {
+    e.preventDefault();
+    const v = input.value.trim();
+    if (v) go({ action, symbol: v });
+  } }, input, h('button', { type: 'submit', class: 'top-action-btn', text: 'Ask' }));
+  if (!symbol) return [seg, form, nothing('Name a symbol', 'Write it as member:name, with the member as the estate file names it.')];
+  return [seg, form, ...pagedInventory({
+    tool: 'estate', noun: action === 'callers' ? 'callers' : 'dependants', controls: [],
+    filterArgs: () => ({ action, symbol }),
+    head: [h('thead', null, h('tr', null, ['Name', 'How sure', 'Why'].map((c) => h('th', { text: c }))))],
+    row: (i) => h('tr', { class: 'row-52' }, cellOf(i), h('td', null, tierMark(i.confidence)), h('td', null, h('span', { class: 'why', text: i.why || '' }))),
+  })];
+}
+
+/* Dependencies: what the manifests declare and how much of it is imported,
+   checked against advisories the reader supplies (nothing is downloaded),
+   their licences from files on this machine, and the SBOM. Each tab is one
+   report tool, asked when its tab is open. */
+function depsView(params) {
+  const declared = ask('deps');
+  const tabs = [
+    { id: 'declared', label: 'Declared', lede: 'Every dependency a manifest declares, with how many indexed files import it.',
+      count: declared.then((a) => (a.dependencies || []).length), panel: () => pending(declared, 'the declared dependencies', depsDeclaredPanel) },
+    { id: 'vulns', label: 'Advisories', lede: 'Declared dependencies checked against OSV advisories you supply. Nothing is downloaded.',
+      count: null, panel: () => vulnsPanel(params.advisories || '') },
+    { id: 'licences', label: 'Licences', lede: 'The licence of each dependency, read from files already on this machine.',
+      count: null, panel: () => pending(ask('licenses'), 'the licences', licencesPanel) },
+    { id: 'sbom', label: 'SBOM', lede: 'A CycloneDX bill of materials of the declared dependencies.',
+      count: null, panel: () => pending(ask('sbom'), 'the bill of materials', sbomPanel) },
+  ];
+  return [
+    h('h1', { class: 'page-title', text: 'Dependencies' }),
+    h('p', { class: 'lede', text: 'What this repository depends on, what it actually imports, what advisories say about it and under which licences.' }),
+    ...tabbed('#/deps', params, tabs, 'Dependency views'),
+  ];
+}
+
+function depsDeclaredPanel(a) {
+  if (a.failed) return emptyState(a);
+  const all = a.dependencies || [];
+  if (!all.length) return withAside(nothing('No dependency manifest is indexed', a.summary || 'go.mod, package.json, pom.xml, build.gradle, requirements.txt, pyproject.toml and Cargo.toml are read.'), askNote(a));
+  const notImported = (d) => !d.Indirect && d.Importers === 0;
+  const unused = h('input', { type: 'checkbox' });
+  const box = h('div');
+  const draw = () => {
+    const rows = unused.checked ? all.filter(notImported) : all;
+    box.replaceChildren(clientPaged(rows, 'dependencies', (page) => simpleTable(
+      ['Package', 'Version', 'Ecosystem', 'Scope', 'Declared in', 'Imported by'], page.map((d) => [
+        h('span', { class: 'name', text: d.Name }), h('span', { text: d.Version || '—' }), h('span', { class: 'tag', text: d.Ecosystem }),
+        h('span', { text: d.Scope || '—' }), d.Manifest ? whereCell(d.Manifest, d.Line) : '',
+        h('span', { class: 'why', text: d.Indirect ? 'indirect (the manifest says so)' : plural(d.Importers, 'file') })]))));
+  };
+  unused.addEventListener('change', draw);
+  draw();
+  const runtime = all.filter((d) => d.Scope === 'runtime').length;
+  const idle = all.filter(notImported).length;
+  return withAside(h('div', null,
+    h('div', { class: 'metric-cards' },
+      metric(all.length, 'Declared', 'In every manifest the index read'),
+      metric(runtime, 'Runtime', `${all.length - runtime} for development or tests`),
+      metric(idle, 'Not imported', 'No indexed file imports them', idle ? 'val-caution' : 'val-good')),
+    h('label', { class: 'mp-check' }, unused, 'Only the ones no indexed file imports'), box),
+    limitsNote(a), askNote(a));
+}
+
+function vulnsPanel(advisories) {
+  const input = h('input', { type: 'search', class: 'mp-input', value: advisories, 'aria-label': 'Advisory files in this repository',
+    placeholder: 'security/osv.json, or a directory of OSV files' });
+  const form = h('form', { class: 'inv-filter', role: 'search', onsubmit: (e) => {
+    e.preventDefault();
+    location.hash = withQuery('#/deps', { tab: 'vulns', advisories: input.value.trim() });
+  } }, input, h('button', { type: 'submit', class: 'top-action-btn', text: 'Check' }));
+  const paths = advisories.split(',').map((s) => s.trim()).filter(Boolean);
+  return h('div', null, form, pending(ask('vulns', paths.length ? { advisories: paths } : {}), 'the advisory check', vulnsBody));
+}
+
+const REACH_WORDS = {
+  referenced: 'used: a symbol it names is referenced', imported_symbol_use_unknown: 'imported; use not known',
+  import_use_unknown: 'not known', not_imported: 'not imported',
+};
+function vulnsBody(a) {
+  if (a.failed) return emptyState(a);
+  if (a.checked === false) {
+    return withAside(nothing('No advisories were given, so nothing was checked',
+      `${plural(a.declared_dependencies || 0, 'declared dependency', 'declared dependencies')} would be. This is not a clean result.`,
+      ...(a.how_to_obtain_advisories || []),
+      copyable('graphlume vulns --advisories security/osv.json')), askNote(a));
+  }
+  const findings = a.findings || [];
+  const s = a.summary || {};
+  const affected = s.affected ?? findings.length;
+  return withAside(h('div', null,
+    h('div', { class: 'metric-cards' },
+      metric(affected, 'Affected', 'Declared versions an advisory covers', affected ? 'val-bad' : 'val-good'),
+      metric(s.referenced ?? 0, 'Used', 'A symbol the advisory names is referenced'),
+      metric(s.not_affected ?? 0, 'Not affected', 'Compared and cleared')),
+    findings.length
+      ? clientPaged(findings, 'findings', (rows) => simpleTable(['Advisory', 'Package', 'Declared in', 'Fixed in', 'Used here'], rows.map((f) => {
+        const p = f.package || {};
+        return [h('span', { class: 'name', text: [f.advisory, f.severity].filter(Boolean).join(' · ') }),
+          h('span', { class: 'name', text: `${p.name || ''} ${p.version || ''}`.trim() }),
+          p.manifest ? whereCell(p.manifest, p.line) : '',
+          h('span', { class: 'why', text: (f.fixed_in || []).join(', ') || 'no fix listed' }),
+          h('span', { class: 'why', text: REACH_WORDS[(f.reachability || {}).state] || 'not known' })];
+      })))
+      : nothing('No declared dependency is affected', 'By the advisories given. An advisory you did not supply was not checked.')),
+    limitsNote({ ...a, notes: [...(a.caveats || []), ...(a.notes || [])] }), askNote(a));
+}
+
+function licencesPanel(a) {
+  if (a.failed) return emptyState(a);
+  const rows = a.dependencies || [];
+  if (!rows.length) return withAside(nothing('No dependency manifest is indexed', 'So there are no licences to report.'), askNote(a));
+  const cat = (a.summary || {}).by_category || {};
+  const copyleft = (cat.weak_copyleft || 0) + (cat.strong_copyleft || 0);
+  return withAside(h('div', null,
+    h('div', { class: 'metric-cards' },
+      metric(cat.permissive || 0, 'Permissive'),
+      metric(copyleft, 'Copyleft', `${cat.strong_copyleft || 0} strong`, cat.strong_copyleft ? 'val-caution' : 'val-ink'),
+      metric(cat.unknown || 0, 'Unknown', 'No licence found on this machine', cat.unknown ? 'val-caution' : 'val-good')),
+    clientPaged(rows, 'licences', (page) => simpleTable(['Package', 'Licence', 'Category', 'Found in'], page.map((d) => [
+      h('span', { class: 'name', text: `${d.name} ${d.version || ''}`.trim() }), h('span', { text: d.license }),
+      h('span', { class: 'tag', text: String(d.category || '').replace('_', ' ') }),
+      h('span', { class: 'why', text: d.source === 'unknown' ? (d.reason || 'not found') : [d.source, d.path].filter(Boolean).join(': ') })])))),
+    limitsNote({ ...a, notes: [a.note].filter(Boolean) }), askNote(a));
+}
+
+function sbomPanel(a) {
+  if (a.failed) return emptyState(a);
+  const comps = a.components || [];
+  if (!comps.length) return withAside(nothing('The SBOM lists no component', 'The index holds no declared dependency.'), askNote(a));
+  return withAside(h('div', null,
+    h('p', { class: 'sub', text: `CycloneDX ${a.specVersion || ''}: ${plural(comps.length, 'component')}. Packages only a lockfile names are not listed.` }),
+    clientPaged(comps, 'components', (page) => simpleTable(['Component', 'Version', 'Package URL'], page.map((c) => [
+      h('span', { class: 'name', text: c.name }), h('span', { text: c.version || '—' }), h('span', { class: 'where', text: c.purl || '' })]))),
+    h('p', { class: 'sub', text: 'Write the whole document to a file:' }), copyable('graphlume sbom > sbom.cdx.json')),
+    askNote(a));
+}
+
+/* Policy & CI: the rules this repository declares for itself (policy: and
+   architecture: in .graphlume.yml), checked the way CI checks them, by the
+   same commands. Read-only: nothing here gates or changes anything. */
+function policyView({ base = '' } = {}) {
+  const baseIn = h('input', { type: 'search', id: 'policy-base', value: base, autocomplete: 'off', spellcheck: 'false',
+    'aria-label': 'Compare from this revision', placeholder: 'Base revision (default: origin/main, main or master)' });
+  const form = h('form', { class: 'search', role: 'search', onsubmit: (e) => {
+    e.preventDefault();
+    const v = baseIn.value.trim();
+    location.hash = v ? `#/policy?base=${encodeURIComponent(v)}` : '#/policy';
+  } }, baseIn);
+  const args = base ? { base } : {};
+  const section = (title, ...kids) => h('section', { class: 'section', 'aria-label': title }, h('h2', { text: title }), kids);
+  return [
+    h('h1', { class: 'page-title', text: 'Policy & CI' }),
+    h('p', { class: 'lede', text: 'The rules this repository declares for itself, checked as CI checks them: against the change from a base revision, and the committed index.' }),
+    form,
+    section('Policy check', pending(ask('policy', args), 'the policy check', (a) => policyBody(a, args))),
+    section('Architecture',
+      h('p', { class: 'sub' }, 'Which declared components call which, and the calls a rule forbids. ', h('a', { href: '#/map?arch=1' }, 'Show them on the map')),
+      pending(ask('arch', {}), 'the architecture', archBody)),
+    section('What each rule checks', pending(ask('overview'), 'the declared rules', rulesBody)),
+    section('Put it in CI',
+      h('p', { class: 'sub', text: 'The same check as SARIF for GitHub code scanning. It exits 2 when an error-severity rule is broken.' }),
+      copyable(`graphlume policy check${base ? ` --base ${base}` : ''} --format sarif --out policy.sarif`)),
+  ];
+}
+
+const sevMark = (severity) => h('span', { class: `sev ${/^(error|high|critical)$/.test(severity) ? 'sev-bad' : 'sev-caution'}`, text: severity || 'error' });
+
+function policyBody(a, args) {
+  if (a.failed) return emptyState(a);
+  const evaluated = a.evaluated || [];
+  if (!evaluated.length) {
+    return withAside(nothing('No policy is declared',
+      'This repository has no policy: block in .graphlume.yml, so the check evaluated no rule. Every rule type, with an example block:',
+      copyable('graphlume policy explain')), askNote(a));
+  }
+  const violations = a.violations || [];
+  const range = `${a.base_rev || args.base || 'base'}..${a.head_rev || 'HEAD'}`;
+  const errors = a.errors || 0;
+  const warnings = a.warnings || 0;
+  return withAside(h('div', null,
+    h('p', { class: 'verdict' }, h('b', { text: a.passed === false ? 'Failed' : 'Passed' }),
+      ` for ${range}: ${plural(errors, 'error')}, ${plural(warnings, 'warning')} from ${plural(evaluated.length, 'rule type')} checked.`),
+    h('div', { class: 'metric-cards' },
+      metric(errors, 'Errors', 'Fail the check (exit 2)', errors ? 'val-bad' : 'val-good'),
+      metric(warnings, 'Warnings', 'Reported; do not fail', warnings ? 'val-caution' : 'val-good'),
+      metric(evaluated.length, 'Rule types', evaluated.join(', '), 'val-accent')),
+    violations.length
+      ? clientPaged(violations, 'violations', (rows) => simpleTable(['Rule', 'Severity', 'Where', 'What', 'How sure'], rows.map((v) => [
+        h('span', { class: 'tag', text: v.rule || '' }), sevMark(v.severity),
+        v.path ? whereCell(v.path, v.line) : h('span', { class: 'muted', text: 'no single file' }),
+        h('span', { class: 'why', text: v.message || '' }), tierMark(v.confidence)])))
+      : h('p', { class: 'sub', text: `No rule is broken between ${range}.` })),
+    limitsNote(a), askNote(a));
+}
+
+function archBody(a) {
+  if (a.failed) return emptyState(a);
+  if (!a.architecture_declared) {
+    return withAside(nothing('No architecture is declared',
+      a.note || 'Add an architecture: block to .graphlume.yml: components by path, and rules saying which may not call which.',
+      copyable('graphlume policy explain')), askNote(a));
+  }
+  const comps = a.components || [];
+  const crossings = a.crossings || [];
+  const violations = a.violations || [];
+  return withAside(h('div', null,
+    h('div', { class: 'metric-cards' },
+      metric(comps.length, 'Components', comps.map((c) => c.name).join(', ')),
+      metric(violations.length, 'Forbidden calls', `${plural(a.rules_evaluated || 0, 'rule')} checked`, violations.length ? 'val-bad' : 'val-good'),
+      metric(a.unassigned_symbols ?? '—', 'Outside every component', 'Definitions no component includes')),
+    h('h3', { class: 'brief-h', text: 'Calls between components' }),
+    crossings.length
+      ? clientPaged(crossings, 'crossings', (rows) => simpleTable(['From', 'To', 'Calls', 'Allowed', 'Weakest link'], rows.map((c) => [
+        h('span', { class: 'name', text: c.from }), h('span', { class: 'name', text: c.to }), h('span', { text: String(c.count) }),
+        h('span', { class: `sev ${c.violation ? 'sev-bad' : 'sev-good'}`, text: c.violation ? 'forbidden' : 'allowed' }),
+        tierMark(c.weakest_confidence)])))
+      : h('p', { class: 'sub', text: 'No component calls another.' }),
+    violations.length > 0 && [h('h3', { class: 'brief-h', text: 'Forbidden calls' }),
+      clientPaged(violations, 'forbidden calls', (rows) => simpleTable(['Rule', 'Call', 'Where', 'How sure'], rows.map((v) => [
+        h('span', { class: 'tag', text: v.rule_id }),
+        h('span', { class: 'why', text: `${v.from_symbol} (${v.from_component}) ${String(v.kind || 'reaches').toLowerCase()} ${v.to_symbol} (${v.to_component})` }),
+        v.file_path ? whereCell(v.file_path, v.line) : '', tierMark(v.confidence)])))]),
+    limitsNote(a), askNote(a));
+}
+
+function rulesBody(a) {
+  if (a.failed) return emptyState(a);
+  const p = (a.rules || {}).policy || {};
+  const rules = p.rules || [];
+  if (!rules.length) return nothing('No rule is configured', 'Every rule type, what it checks and an example block:', copyable('graphlume policy explain'));
+  return h('div', null,
+    h('ul', { class: 'rows' }, rules.map((r) => h('li', { class: 'plain-row' }, h('b', { text: r.name }), ' ', h('span', { class: 'why', text: r.summary })))),
+    p.source && h('p', { class: 'sub', text: `Read from ${p.source}.` }));
+}
+
 function endpointsView() {
-  const routes = ask('endpoints');
+  const method = h('select', { 'aria-label': 'Method', class: 'inv-method' },
+    ['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => h('option', { value: m, text: m || 'Any method' })));
+  const text = h('input', { type: 'search', class: 'mp-input', 'aria-label': 'Filter routes by path or handler', placeholder: 'Filter by path or handler, e.g. /payments' });
   return [
     h('h1', { class: 'page-title', text: 'HTTP Endpoints & API Surface' }),
     h('p', { class: 'lede', text: 'Every HTTP route the index found, with the function that answers it and where it is declared.' }),
-    pending(routes, 'the routes', (a) => {
-      const items = (a.items || []).map(endpointOf);
-      if (!items.length) return emptyState(a);
-      return h('div', { class: 'table-wrap' },
-        h('table', { class: 'locked-table' },
-          h('colgroup', null,
-            h('col', { class: 'col-10' }),
-            h('col', { class: 'col-30' }),
-            h('col', { class: 'col-25' }),
-            h('col', { class: 'col-25' }),
-            h('col', { class: 'col-10' })),
-          h('thead', null,
-            h('tr', null,
-              h('th', { text: 'Method' }),
-              h('th', { text: 'Route Path' }),
-              h('th', { text: 'Handler Function' }),
-              h('th', { text: 'Source File & Line' }),
-              h('th', { text: 'Confidence' }))),
-          h('tbody', null,
-            items.map((r) => h('tr', { class: 'row-52' },
-              h('td', null, h('span', { class: 'tag', text: r.method })),
-              h('td', null, h('a', { class: 'name', href: routeHref(r.signature, r.declPath) }, breakableName(r.routePath))),
-              h('td', null, r.handler && r.handler !== '—' ? symbolLink(r.handler) : h('span', { class: 'why', text: '—' })),
-              h('td', null, h('a', { class: 'where', href: fileHref(r.declPath) }, breakablePath(r.declPath + (r.declLine ? `:${r.declLine}` : '')))),
-              h('td', null, tierMark(r.confidence))
-            ))
-          )
-        )
-      );
-    })
+    pagedInventory({
+      tool: 'endpoints',
+      noun: 'routes',
+      controls: [method, text],
+      filterArgs: () => ({ ...(method.value ? { method: method.value } : {}), ...(text.value.trim() ? { query: text.value.trim() } : {}) }),
+      head: [
+        h('colgroup', null, h('col', { class: 'col-10' }), h('col', { class: 'col-30' }), h('col', { class: 'col-25' }), h('col', { class: 'col-25' }), h('col', { class: 'col-10' })),
+        h('thead', null, h('tr', null,
+          h('th', { text: 'Method' }), h('th', { text: 'Route Path' }), h('th', { text: 'Handler Function' }),
+          h('th', { text: 'Source File & Line' }), h('th', { text: 'Confidence' }))),
+      ],
+      row: (item) => {
+        const r = endpointOf(item);
+        return h('tr', { class: 'row-52' },
+          h('td', null, h('span', { class: 'tag', text: r.method })),
+          h('td', null, h('a', { class: 'name', href: routeHref(r.signature, r.declPath) }, breakableName(r.routePath))),
+          h('td', null, r.handler && r.handler !== '—' ? symbolLink(r.handler) : h('span', { class: 'why', text: '—' })),
+          h('td', null, whereCell(r.declPath, r.declLine)),
+          h('td', null, tierMark(r.confidence)));
+      },
+    }),
   ];
 }
 
 function tablesInventoryView() {
-  const tables = ask('tables');
+  const text = h('input', { type: 'search', class: 'mp-input', 'aria-label': 'Filter tables by name', placeholder: 'Filter by table name, e.g. payments' });
   return [
     h('h1', { class: 'page-title', text: 'Database Tables & Storage Surface' }),
     h('p', { class: 'lede', text: 'Relational tables, document collections, and storage stores accessed by repository queries and mutations.' }),
-    pending(tables, 'the tables', (a) => {
-      const rows = a.items || [];
-      if (!rows.length) return emptyState(a);
-      return h('div', { class: 'table-wrap' },
-        h('table', { class: 'locked-table' },
-          h('colgroup', null,
-            h('col', { class: 'col-30' }),
-            h('col', { class: 'col-15' }),
-            h('col', { class: 'col-15' }),
-            h('col', { class: 'col-25' }),
-            h('col', { class: 'col-15' })),
-          h('thead', null,
-            h('tr', null,
-              h('th', { text: 'Table Name' }),
-              h('th', { class: 'num', text: 'Reading Statements' }),
-              h('th', { class: 'num', text: 'Writing Statements' }),
-              h('th', { text: 'Declaration' }),
-              h('th', { text: 'Action' }))),
-          h('tbody', null,
-            rows.map((i) => {
-              const m = /(\d+) read\(s\), (\d+) write\(s\); (.*)/.exec(i.why || '');
-              return h('tr', { class: 'row-52' },
-                h('td', null, h('a', { class: 'name', href: tableHref(i.name) }, breakableName(i.name))),
-                h('td', { class: 'num', text: m ? m[1] : '—' }),
-                h('td', { class: 'num', text: m ? m[2] : '—' }),
-                h('td', null, h('span', { class: 'why', text: m ? (/^declared/.test(m[3]) ? 'in this repository' : 'used but not declared here: probably owned by another service') : (i.why || '') })),
-                h('td', null, h('button', { type: 'button', class: 'top-action-btn', onclick: () => { location.hash = tableHref(i.name); }, text: 'Inspect' }))
-              );
-            })
-          )
-        )
-      );
-    })
+    pagedInventory({
+      tool: 'tables',
+      noun: 'tables',
+      controls: [text],
+      filterArgs: () => (text.value.trim() ? { query: text.value.trim() } : {}),
+      head: [
+        h('colgroup', null, h('col', { class: 'col-30' }), h('col', { class: 'col-15' }), h('col', { class: 'col-15' }), h('col', { class: 'col-25' }), h('col', { class: 'col-15' })),
+        h('thead', null, h('tr', null,
+          h('th', { text: 'Table Name' }), h('th', { class: 'num', text: 'Reading Statements' }), h('th', { class: 'num', text: 'Writing Statements' }),
+          h('th', { text: 'Declaration' }), h('th', { text: 'Action' }))),
+      ],
+      row: (i) => {
+        const m = /(\d+) read\(s\), (\d+) write\(s\); (.*)/.exec(i.why || '');
+        return h('tr', { class: 'row-52' },
+          h('td', null, h('a', { class: 'name', href: tableHref(i.name) }, breakableName(i.name))),
+          h('td', { class: 'num', text: m ? m[1] : '—' }),
+          h('td', { class: 'num', text: m ? m[2] : '—' }),
+          h('td', null, h('span', { class: 'why', text: m ? (/^declared/.test(m[3]) ? 'in this repository' : 'used but not declared here: probably owned by another service') : (i.why || '') })),
+          h('td', null, h('button', { type: 'button', class: 'top-action-btn', onclick: () => { location.hash = tableHref(i.name); }, text: 'Inspect' })));
+      },
+    }),
   ];
 }
 
@@ -1765,6 +2382,8 @@ function doctorView() {
         card(built, 'Built from', p.head_matches_build ? 'The commit checked out now' : 'HEAD has moved since: run graphlume index', p.head_matches_build ? 'val-good' : 'val-caution'));
     }),
     liveSection('How complete the index is', 'coverage', {}, { intro: 'Every other answer in this portal is only as complete as this.' }),
+    runsSection(),
+    keepCurrentSection(),
     (() => {
       const box = h('div', null, loading('Checking skipped and partial files'));
       const sql = "SELECT path, parse_status, size_bytes, COALESCE(parse_error,'') AS parse_error FROM files WHERE index_run_id = (SELECT id FROM index_runs WHERE committed = 1) AND parse_status <> 'ok' ORDER BY size_bytes DESC LIMIT 100";
@@ -1799,6 +2418,111 @@ function doctorView() {
         h('li', { text: 'It listens on a loopback address only, and refuses a request whose Host header names another machine.' }),
         h('li', { text: 'Its Content-Security-Policy loads nothing from another origin: default-src \'none\'; script-src \'self\'; style-src \'self\'.' }))),
   ];
+}
+
+function keepCurrentSection() {
+  return h('section', { class: 'section', 'aria-label': 'How this index is kept current' },
+    h('h2', { text: 'How this index is kept current' }),
+    pending(ask('upkeep'), 'how this index is kept current', (u) => {
+      if (u.failed) return emptyState(u);
+      const k = u.keep_current || {};
+      const p = u.compiler_proof || {};
+      const hooks = k.hooks || {};
+      const by = { hooks: 'git hooks', watch: 'graphlume watch', 'hooks+watch': 'git hooks and graphlume watch' }[k.mode];
+      const mark = (on, yes, no) => h('span', { class: `sev ${on ? 'sev-good' : 'sev-caution'}`, text: on ? yes : no });
+      return h('div', null,
+        h('p', { class: 'verdict' }, by ? ['Kept current by ', h('b', { text: by }), '.'] : [h('b', { text: 'Kept current by nothing yet.' }), ' It changes only when graphlume index runs.']),
+        h('ul', { class: 'rows' },
+          ['post_commit', 'post_merge', 'post_checkout'].map((name) => h('li', { class: 'plain-row' },
+            mark(hooks[name], 'installed', 'not installed'), ` git ${name.replace('_', '-')} hook`)),
+          h('li', { class: 'plain-row' }, mark(k.watchers, `${k.watchers} running`, 'not running'), ' graphlume watch')),
+        k.mode === 'none' && [h('p', { class: 'sub', text: 'Either keeps every answer here current without a manual re-index:' }), copyable('graphlume hooks install'), copyable('graphlume watch')],
+        h('p', { class: 'sub', text: `Compiler proof: ${p.summary || 'no compiler enrichment has run for this index'}.` }),
+        (p.interrupted || p.phase === 'failed') && copyable('graphlume resolve'));
+    }));
+}
+
+function claudeSection() {
+  return h('section', { class: 'section', 'aria-label': 'Claude Code on this machine' },
+    h('h2', { text: 'Claude Code on this machine' }),
+    pending(ask('upkeep'), 'the Claude Code set-up', (u) => {
+      if (u.failed) return emptyState(u);
+      const c = u.claude_code || {};
+      const registered = (c.mcp || {}).status === 'ok';
+      const line = (label, chk, fix) => h('li', { class: 'plain-row' },
+        h('span', { class: `sev ${chk.status === 'ok' ? 'sev-good' : 'sev-caution'}`, text: chk.status === 'ok' ? 'set up' : 'not set up' }), ` ${label}`,
+        chk.detail && h('span', { class: 'why', text: ` · ${chk.detail}` }),
+        chk.status !== 'ok' && copyable(fix));
+      return h('div', null,
+        h('p', { class: 'verdict' }, h('b', { text: registered ? 'Claude Code: registered' : 'Claude Code: not registered' }),
+          registered ? '. It can call these tools in this repository.' : '. It cannot call these tools here until GraphLume is registered.'),
+        h('ul', { class: 'rows' },
+          line('MCP registration', c.mcp || {}, 'graphlume install'),
+          line('Status line (prompt cache)', c.status_line || {}, 'graphlume statusline install')),
+        h('p', { class: 'sub', text: 'Read from the Claude Code settings files on this machine; nothing is changed. The full check, with the tool list digest:' }),
+        copyable('graphlume doctor --claude'));
+    }));
+}
+
+/* What changed between two runs of this index (rundiff). One index usually
+   holds one run: each re-index replaces the last, and an incremental update
+   rewrites its run in place. Then there is nothing inside it to compare, and
+   the section gives the command that compares two index files. */
+const RUN_LIST = "SELECT id, COALESCE(git_revision,'') AS rev, status, committed FROM index_runs ORDER BY id";
+function runsSection() {
+  return h('section', { class: 'section', 'aria-label': 'What changed between runs' },
+    h('h2', { text: 'What changed between runs' }),
+    h('p', { class: 'sub', text: 'Facts, not lines: definitions added, removed or moved; relationships added, removed or re-graded; routes and tables.' }),
+    pending(ask('graph', { query: RUN_LIST, limit: 50 }), 'the indexed runs', (g) => {
+      const runs = parseTable(g.text || '').filter((r) => r.id);
+      const committed = runs.find((r) => r.committed === '1') || runs[runs.length - 1];
+      if (runs.length < 2) {
+        const at = committed ? ` (run ${committed.id}${committed.rev ? ` at ${committed.rev.slice(0, 7)}` : ''})` : '';
+        return nothing(`This index holds one run${at}`,
+          'Each re-index replaces the run before it, so there is no earlier run inside this index. To compare two commits, index the other one in its own worktree and compare the two index files:',
+          copyable(`git worktree add ../at-base main && (cd ../at-base && graphlume init && graphlume index)\ngraphlume diff --from-index ../at-base/.graphlume/index.db --from $(git -C ../at-base rev-parse HEAD) --to ${committed ? committed.id : 1}`));
+      }
+      const older = runs.filter((r) => r !== committed);
+      const pick = h('select', { class: 'inv-method', 'aria-label': 'Compare from run' },
+        older.map((r) => h('option', { value: r.id, text: `run ${r.id}${r.rev ? ` · ${r.rev.slice(0, 7)}` : ''} · ${r.status}` })));
+      pick.value = older[older.length - 1].id;
+      const out = h('div');
+      const show = () => out.replaceChildren(pending(ask('rundiff', { from: pick.value, to: committed.id }), 'the comparison', runDiffBody, show));
+      pick.addEventListener('change', show);
+      show();
+      return h('div', null, h('label', { class: 'inline-label' }, `Compare run ${committed.id} with `, pick), out);
+    }));
+}
+
+const CHANGE_WORDS = {
+  symbol_added: 'added', symbol_removed: 'removed', symbol_moved: 'moved', symbol_orphaned: 'lost its last caller',
+  edge_added: 'added', edge_removed: 'removed', edge_confidence_changed: 're-graded',
+  endpoint_added: 'added', endpoint_removed: 'removed', endpoint_handler_changed: 'handler changed',
+  table_access_added: 'gained access', table_access_removed: 'lost access', table_access_changed: 'access changed',
+};
+function runDiffBody(a) {
+  if (a.failed) return emptyState(a);
+  const syms = a.symbols || [];
+  const caveats = a.caveats || {};
+  const notes = [...(caveats.notes || []),
+    ...(a.truncations || []).map((t) => `${t.section}: ${t.shown} of ${t.total} shown, ordered by ${t.ordered_by}.`)];
+  if (!caveats.comparable) notes.unshift('NOT VISIBLE: the two runs are not fully comparable, so an absence may be an indexing gap rather than a deletion.');
+  return withAside(h('div', null,
+    h('div', { class: 'metric-cards' },
+      metric(syms.length, 'Definitions', 'added, removed or moved'),
+      metric((a.edges || []).length, 'Relationships', 'added, removed or re-graded'),
+      metric((a.endpoints || []).length, 'Routes', 'added, removed or re-bound'),
+      metric((a.tables || []).length, 'Tables', 'readers or writers changed')),
+    syms.length
+      ? clientPaged(syms, 'definition changes', (rows) => simpleTable(['Change', 'Definition', 'Where'], rows.map((c) => {
+        const f = c.to || c.from || {};
+        const line = f.start && f.start.line;
+        return [h('span', { class: 'tag', text: CHANGE_WORDS[c.change] || c.change }),
+          f.name ? symbolLink(f.name, f.path, line) : h('span', { class: 'name', text: (c.key || {}).fqn || '' }),
+          f.path ? whereCell(f.path, line) : ''];
+      })))
+      : nothing('No definition changed')),
+    limitsNote({ ...a, notes }), askNote(a));
 }
 
 function mcpFeedView() {
@@ -1986,59 +2710,59 @@ function invariantsView() {
   ];
 }
 
+const KEY_STATES = { undeclared: ['read, declared nowhere', 'sev-bad'], unread: ['declared, never read', 'sev-caution'], declared: ['declared and read', 'sev-good'] };
 function configInfraView() {
-  const box = h('div', null, loading('Loading configuration keys and deployment units'));
-  const card = (value, label, sub, tone) => h('div', { class: 'metric-card' },
-    h('div', { class: `card-val ${tone}`, text: String(value) }),
-    h('div', { class: 'card-lbl', text: label }),
-    h('div', { class: 'card-sub', text: sub }));
-
-  const cfgSQL = "SELECT cu.key_name, cu.mechanism, count(*) AS reads, min(f.path) AS sample_file FROM config_usages cu JOIN files f ON f.id = cu.file_id WHERE cu.index_run_id = (SELECT id FROM index_runs WHERE committed = 1) GROUP BY cu.key_name, cu.mechanism ORDER BY reads DESC, cu.key_name ASC LIMIT 200";
-  const infraSQL = "SELECT u.name, u.kind, f.path FROM infra_units u JOIN files f ON f.id = u.file_id WHERE u.index_run_id = (SELECT id FROM index_runs WHERE committed = 1) ORDER BY u.kind ASC, u.name ASC LIMIT 200";
-
-  Promise.all([
-    call('graph', { query: cfgSQL, limit: 200 }),
-    call('graph', { query: infraSQL, limit: 200 }),
-  ]).then(([cfgAns, infraAns]) => {
-    const cfgRows = parseTable(cfgAns.text || '').filter((r) => r.key_name);
-    const infraRows = parseTable(infraAns.text || '').filter((r) => r.name);
-    const totalReads = cfgRows.reduce((acc, r) => acc + (Number(r.reads) || 0), 0);
-
-    const cfgSection = cfgRows.length
-      ? h('div', { class: 'table-wrap' },
-        h('table', { class: 'locked-table' },
-          h('thead', null, h('tr', null, ['Configuration Key', 'Mechanism', 'Reads', 'Sample File'].map((c) => h('th', { text: c })))),
-          h('tbody', null, cfgRows.map((r) => h('tr', { class: 'row-52' },
-            h('td', null, h('span', { class: 'name', text: r.key_name })),
-            h('td', null, h('span', { class: 'badge', text: r.mechanism || 'config' })),
-            h('td', { class: 'num', text: r.reads }),
-            h('td', null, fileLink(r.sample_file)))))))
-      : h('p', { class: 'sub', text: 'No configuration key reads recorded in this index.' });
-
-    const infraSection = infraRows.length
-      ? h('div', { class: 'table-wrap' },
-        h('table', { class: 'locked-table' },
-          h('thead', null, h('tr', null, ['Deployment / Infra Unit', 'Kind', 'Manifest File'].map((c) => h('th', { text: c })))),
-          h('tbody', null, infraRows.map((r) => h('tr', { class: 'row-52' },
-            h('td', null, h('span', { class: 'name', text: r.name })),
-            h('td', null, h('span', { class: 'badge', text: r.kind })),
-            h('td', null, fileLink(r.path)))))))
-      : h('p', { class: 'sub', text: 'No deployment or infrastructure units recorded in this index.' });
-
-    box.replaceChildren(
-      h('div', { class: 'metric-cards' },
-        card(cfgRows.length, 'Config Keys (Top 200)', 'Distinct key/mechanism pairs', 'val-accent'),
-        card(totalReads, 'Config Reads', 'Total reads across shown keys', 'val-ink'),
-        card(infraRows.length, 'Infra Units (Top 200)', 'Services, deployments & stages', 'val-good')),
-      h('section', { class: 'section' }, h('h2', { text: 'Configuration & Environment Keys' }), cfgSection),
-      h('section', { class: 'section' }, h('h2', { text: 'Deployment & Infrastructure Units' }), infraSection));
-  }).catch((err) => box.replaceChildren(failure('Config & Infra', err)));
-
+  const state = h('select', { 'aria-label': 'Key state', class: 'inv-method' },
+    [['', 'Every key'], ['undeclared', 'Read but declared nowhere'], ['unread', 'Declared, never read'], ['declared', 'Declared and read']]
+      .map(([v, t]) => h('option', { value: v, text: t })));
+  const text = h('input', { type: 'search', class: 'mp-input', 'aria-label': 'Filter keys by name', placeholder: 'Filter by key name, e.g. DATABASE' });
+  const cards = h('div', { class: 'metric-cards' });
   return [
     h('h1', { class: 'page-title', text: 'Configuration Keys & Infrastructure' }),
-    h('p', { class: 'lede', text: 'Environment variables, application config keys (names only, never secret values), and deployment units extracted from the indexed repository.' }),
-    box,
+    h('p', { class: 'lede', text: 'Configuration keys the code reads and the files declare (names only, never values), and the deployment units the manifests describe.' }),
+    cards,
+    h('section', { class: 'section' }, h('h2', { text: 'Configuration & Environment Keys' }),
+      pagedInventory({
+        tool: 'config', noun: 'keys', controls: [state, text],
+        filterArgs: () => ({ ...(state.value ? { status: state.value } : {}), ...(text.value.trim() ? { query: text.value.trim() } : {}) }),
+        onAnswer: (a) => {
+          const m = /(\d+) configuration key\(s\): (\d+) read but declared nowhere, (\d+) declared and never read, (\d+) declared and read/.exec(a.summary || '');
+          if (!m) return;
+          cards.replaceChildren(
+            metric(m[1], 'Keys', 'Declared or read anywhere'),
+            metric(m[2], 'Read, declared nowhere', 'A service needing one fails at start-up', Number(m[2]) ? 'val-bad' : 'val-good'),
+            metric(m[3], 'Declared, never read', 'Dead configuration, or a lookup the scan cannot see', Number(m[3]) ? 'val-caution' : 'val-good'));
+        },
+        head: [
+          h('colgroup', null, h('col', { class: 'col-25' }), h('col', { class: 'col-15' }), h('col', { class: 'col-25' }), h('col', { class: 'col-35' })),
+          h('thead', null, h('tr', null, ['Key', 'State', 'Where', 'Detail'].map((c) => h('th', { text: c })))),
+        ],
+        row: (i) => {
+          const st = /^(undeclared|unread|declared):/.exec(i.why || '');
+          const [word, tone] = KEY_STATES[st ? st[1] : 'declared'];
+          return h('tr', { class: 'row-52' },
+            h('td', null, h('span', { class: 'name', text: i.name })),
+            h('td', null, h('span', { class: `sev ${tone}`, text: word })),
+            h('td', null, i.path ? whereCell(i.path, i.line) : ''),
+            h('td', null, h('span', { class: 'why', text: (i.why || '').replace(/^[a-z]+: /, '') })));
+        },
+      })),
+    infraSection(),
   ];
+}
+
+/* Deployment units. No tool lists them yet (parity P3: infra), so this reads
+   them with the graph tool's read-only SQL, as the page always has. */
+function infraSection() {
+  const box = h('div', null, loading('Reading the deployment units'));
+  const sql = "SELECT u.name, u.kind, f.path FROM infra_units u JOIN files f ON f.id = u.file_id WHERE u.index_run_id = (SELECT id FROM index_runs WHERE committed = 1) ORDER BY u.kind ASC, u.name ASC LIMIT 200";
+  ask('graph', { query: sql, limit: 200 }).then((a) => {
+    const rows = parseTable(a.text || '').filter((r) => r.name);
+    if (!rows.length) { box.replaceChildren(h('p', { class: 'sub', text: 'No deployment or infrastructure unit is recorded in this index.' })); return; }
+    box.replaceChildren(clientPaged(rows, 'units', (page) => simpleTable(['Unit', 'Kind', 'Manifest'], page.map((r) => [
+      h('span', { class: 'name', text: r.name }), h('span', { class: 'tag', text: r.kind }), fileLink(r.path)]))));
+  }).catch((err) => box.replaceChildren(failure('The deployment units', err)));
+  return h('section', { class: 'section' }, h('h2', { text: 'Deployment & Infrastructure Units' }), box);
 }
 
 // ---------------------------------------------------------------- hub
@@ -2214,6 +2938,8 @@ function render() {
   let title = head;
   // Leaving a page forgets what it asked, so a return to it reads the index afresh.
   if (render.last !== `${head}/${tail}`) asked.clear();
+  // A toast belongs to the page that raised it.
+  if (render.last !== `${head}/${tail}`) { clearTimeout(toast.timer); $('#toast').classList.remove('on'); }
   if (head === 's' && tail) { nodes = symbolView({ name: tail, ...params }); section = ''; title = tail; }
   else if (head === 'f' && tail) { nodes = fileView({ ...params, path: tail }); section = ''; title = tail; }
   else if (head === 'r' && tail) { nodes = routeView({ ...params, signature: tail }); section = ''; title = tail; }
@@ -2236,9 +2962,13 @@ function render() {
   else if (head === 'sql') { nodes = sqlQueryView(); section = 'sql'; title = 'SQL Query'; }
   else if (head === 'agents') { nodes = agentsView(); section = 'agents'; title = 'Agents & Setup'; }
   else if (head === 'indexes') { nodes = indexesView(); section = 'indexes'; title = 'Indexes'; }
+  else if (head === 'policy') { nodes = policyView(params); section = 'policy'; title = 'Policy & CI'; }
+  else if (head === 'estate') { nodes = estateView(params); section = 'estate'; title = 'Estate'; }
+  else if (head === 'deps') { nodes = depsView(params); section = 'deps'; title = 'Dependencies'; }
   else { nodes = homeView(); section = 'home'; title = 'Home'; }
 
   document.body.classList.toggle('is-map', head === 'map');
+  document.body.classList.toggle('is-prose', head === 'agents');
   const main = view();
   main.replaceChildren(...nodes.flat().filter(Boolean));
   if (head !== 'map') onThisPage(main);
@@ -2298,9 +3028,9 @@ const COMMANDS = [
   ['Map: clusters of the largest parts', '#/map?v=cluster'], ['Map: call sequence across services', '#/map?v=sequence'],
   ['Map: impact rings of a symbol', '#/map?v=impact'], ['Map: dependency matrix', '#/map?v=matrix'], ['Map: risk treemap', '#/map?v=risk'],
   ['Map: call flow lanes', '#/map?v=flow'], ['Map: communities', '#/map?v=communities'],
-  ['Path between two symbols', '#/path'], ['Explore routes and tables', '#/explore'], ['Blast radius of a change (PR impact)', '#/impact'],
-  ['Plan a change', '#/change'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'],
-  ['Blind spots', '#/blindspots'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
+  ['Path between two symbols', '#/path'], ['Explore routes and tables', '#/explore'], ['Estate: repositories read together', '#/estate'], ['Blast radius of a change (PR impact)', '#/impact'],
+  ['Plan a change', '#/change'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'], ['Dependencies, advisories and licences', '#/deps'],
+  ['Blind spots', '#/blindspots'], ['Policy and CI checks', '#/policy'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
   ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Home', '#/home'],
 ];
 const jump = { items: [], at: -1, seq: 0 };
@@ -2364,8 +3094,11 @@ if (!/Mac|iPhone|iPad/.test(navigator.platform)) $('#q-key').textContent = 'Ctrl
 const indexState = { rev: null };
 function refreshIndexState() {
   // Resolves with what the index said, so the console can report it; never
-  // fills in a revision or status the index did not give.
-  return call('overview').then((a) => {
+  // fills in a revision or status the index did not give. The first reading
+  // shares the page's own overview question; later ones ask afresh, since
+  // they are how a rebuilt index is noticed.
+  const asking = indexState.rev == null ? keep('overview') : call('overview');
+  return asking.then((a) => {
     const chip = $('#index-state');
     if (a.failed) throw new Error(a.text || 'overview could not answer');
     const p = a.provenance || {};
@@ -2374,15 +3107,40 @@ function refreshIndexState() {
     chip.textContent = `rev ${a.index_revision ?? '?'}${sha ? ' · ' + sha : ''} · ${status}`;
     chip.className = `index-chip${p.head_matches_build === false ? ' stale' : ''}`;
     chip.title = p.caveat || `Index revision ${a.index_revision ?? 'unknown'}; ${p.exact_share == null ? 'the share proven by a compiler is unknown' : `${Math.round(p.exact_share * 100)}% of bound references proven by a compiler`}.`;
-    if (indexState.rev != null && indexState.rev !== a.index_revision) toast('The index was rebuilt. Answers below may be from the previous revision; reload the page to refresh them.');
+    if (indexState.rev != null && indexState.rev !== a.index_revision) {
+      kept.clear();
+      toast('The index was rebuilt. Answers below may be from the previous revision; reload the page to refresh them.');
+    }
+    kept.set(keptKey('overview', {}), Promise.resolve(a));
     indexState.rev = a.index_revision;
     return { rev: a.index_revision, status, sha };
   }).catch((e) => { const chip = $('#index-state'); chip.textContent = 'index unreachable'; chip.className = 'index-chip down'; throw e; });
 }
 
+/* The compiler-proof pill: whether the compiler indexers that turn "very
+   likely" into "proven" have run, are running or failed (upkeep). Hidden when
+   upkeep cannot answer: the pill is a convenience, Index Health says it too. */
+function refreshProof() {
+  const pill = $('#proof-state');
+  if (!pill) return;
+  call('upkeep').then((u) => {
+    if (u.failed) { pill.hidden = true; return; }
+    const p = u.compiler_proof || {};
+    const broken = p.interrupted || p.phase === 'failed';
+    pill.textContent = !p.present ? 'proof: not run'
+      : p.running ? `proof: ${p.done} of ${p.total}`
+        : p.interrupted ? 'proof: interrupted'
+          : p.phase === 'failed' ? 'proof: failed'
+            : p.failed ? `proof: ${p.total - p.failed} of ${p.total}` : 'proof: done';
+    pill.title = `Compiler proof: ${p.summary || 'no compiler enrichment has run for this index'}. Index Health says what keeps this index current.`;
+    pill.className = `index-chip proof-chip${p.running ? ' running' : (!p.present || p.failed || broken) ? ' stale' : ''}`;
+    pill.hidden = false;
+  }).catch(() => { pill.hidden = true; });
+}
+
 $('#keys-btn').addEventListener('click', () => showKeys());
 
-const MAP_DEPS = { h, call, ask, toast, tierMark, TIERS, commandFor, copyable, symbolHref, fileHref, kindWord };
+const MAP_DEPS = { h, call, ask, toast, tierMark, TIERS, commandFor, copyable, symbolHref, fileHref, kindWord, pathHref };
 
 const THEME_KEY = 'graphlume.theme';
 function applyTheme(theme) {
@@ -2410,6 +3168,65 @@ function toggleDock() {
   const drawer = $('#dock-drawer');
   if (drawer) drawer.classList.toggle('hidden');
 }
+
+/* The dock's height is a layout fact: the bar alone, or the bar and the open
+   drawer. The page reads it as --dock-h (app.css), measured rather than
+   assumed, so a drawer of another height still leaves the page clear. */
+const dockEl = $('#cli-dock');
+if (dockEl) {
+  const dockHeight = () => document.documentElement.style.setProperty('--dock-h', `${Math.ceil(dockEl.getBoundingClientRect().height)}px`);
+  new ResizeObserver(dockHeight).observe(dockEl);
+  dockHeight();
+}
+
+/* The console's one running command: Esc, or a new command, stops it. */
+let consoleRun = null;
+
+/* A path with a folder and a line, "services/api/json.go:19", becomes a link
+   to the file's page. Everything else stays text (h() never parses markup). */
+const PATH_LINE = /((?:[\w@.-]+\/)+[\w@.-]+\.[A-Za-z0-9]{1,8}):(\d+)/g;
+function linkified(text) {
+  const s = String(text);
+  const out = [];
+  let at = 0;
+  for (const m of s.matchAll(PATH_LINE)) {
+    if (m.index > at) out.push(s.slice(at, m.index));
+    out.push(h('a', { class: 'term-link', href: fileHref(m[1]), title: `Open ${m[1]}` }, m[0]));
+    at = m.index + m[0].length;
+  }
+  if (at < s.length) out.push(s.slice(at));
+  return out;
+}
+
+/* A tool's text answer in its sections ("=== SYSTEM METADATA ===" and the
+   rest). The metadata's first line is the answer's summary and is shown; the
+   remaining lines (revision, notes) fold under it. */
+function consoleAnswer(text) {
+  const sections = [];
+  let cur = null;
+  for (const line of String(text).split('\n')) {
+    const m = /^=== (.+) ===$/.exec(line);
+    if (m) { cur = { title: m[1], lines: [] }; sections.push(cur); continue; }
+    if (!cur) { cur = { title: '', lines: [] }; sections.push(cur); }
+    cur.lines.push(line);
+  }
+  return sections.flatMap((s) => {
+    if (s.title === 'SYSTEM METADATA') {
+      const [first, ...rest] = s.lines.filter((l) => l.trim());
+      return [
+        first && h('pre', { class: 'term-line term-pre' }, linkified(first)),
+        rest.length && h('details', { class: 'term-meta' },
+          h('summary', { text: `Index details (${rest.length} line${rest.length === 1 ? '' : 's'})` }),
+          h('pre', { class: 'term-pre' }, linkified(rest.join('\n')))),
+      ];
+    }
+    const body = s.lines.join('\n').trim();
+    return [s.title && h('div', { class: 'term-line term-dim', text: s.title.toLowerCase() }),
+      body && h('pre', { class: 'term-line term-pre' }, linkified(body))];
+  }).filter(Boolean);
+}
+
+const LOOKUPS = new Set(['symbol', 'callers', 'callees', 'impact', 'explore']);
 
 async function runTerminalCmd(rawCmd) {
   const status = $('#dock-status-text');
@@ -2440,12 +3257,15 @@ async function runTerminalCmd(rawCmd) {
   if (status) status.textContent = `Running: $ ${trimmed}...`;
 
   const appendOutput = (text, isErr = false) => {
-    const pre = h('pre', {
-      class: `term-line ${isErr ? 'term-err' : 'term-pre'}`
-    });
-    pre.textContent = text;
-    body.append(pre);
+    if (isErr) body.append(h('pre', { class: 'term-line term-err', text }));
+    else body.append(...consoleAnswer(text));
     body.scrollTop = body.scrollHeight;
+  };
+
+  const appendNeutral = (msg) => {
+    body.append(h('div', { class: 'term-line term-none', text: `○ ${msg}` }));
+    body.scrollTop = body.scrollHeight;
+    if (status) status.textContent = msg;
   };
 
   const appendSuccess = (msg) => {
@@ -2489,6 +3309,12 @@ Tip: You can prefix commands with 'graphlume' (e.g. 'graphlume doctor') or run t
   }
 
   const t0 = performance.now();
+  if (consoleRun) consoleRun.abort();
+  const run = new AbortController();
+  consoleRun = run;
+  const tick = setInterval(() => {
+    if (status) status.textContent = `Running: $ ${trimmed} · ${((performance.now() - t0) / 1000).toFixed(1)}s · Esc to cancel`;
+  }, 100);
   try {
     let toolName = '';
     let toolArgs = {};
@@ -2551,6 +3377,7 @@ Tip: You can prefix commands with 'graphlume' (e.g. 'graphlume doctor') or run t
       return;
     } else if (verb === 'refresh') {
       const st = await refreshIndexState();
+      refreshProof();
       const elapsed = Math.round(performance.now() - t0);
       appendSuccess(`Index state read (${elapsed}ms): revision ${st.rev ?? 'unknown'}${st.sha ? ', built from ' + st.sha : ''}, ${st.status}.`);
       if (status) status.textContent = 'Ready';
@@ -2562,26 +3389,38 @@ Tip: You can prefix commands with 'graphlume' (e.g. 'graphlume doctor') or run t
       }
     }
 
-    const res = await call(toolName, toolArgs);
+    const res = await call(toolName, toolArgs, { signal: run.signal });
     const elapsed = Math.round(performance.now() - t0);
-    if (res.failed) {
+    if (notFound(res) || (LOOKUPS.has(toolName) && !res.failed && !(res.items || []).length)) {
+      if (res.text) appendOutput(res.text);
+      appendNeutral(`Not found: ${rest} (${elapsed}ms)`);
+    } else if (res.failed) {
       appendOutput(res.text || 'Error executing tool', true);
       appendError(`Command failed (${elapsed}ms)`);
     } else {
+      appendOutput(res.text || JSON.stringify(res, null, 2));
       if (verb === 'doctor') {
-        appendOutput(res.text || JSON.stringify(res, null, 2));
         appendOutput('This is the state of the index. For the full check of the runtime, SQLite and the graph\'s invariants, run in a shell:\n  graphlume doctor --verify-index');
-      } else {
-        appendOutput(res.text || JSON.stringify(res, null, 2));
       }
       appendSuccess(`Command completed: ${clean} (${elapsed}ms)`);
     }
   } catch (err) {
     const elapsed = Math.round(performance.now() - t0);
-    appendOutput(`Error: ${err.message}`, true);
-    appendError(`Command failed (${elapsed}ms)`);
+    if (err.name === 'AbortError') appendNeutral(`Cancelled after ${elapsed}ms: ${trimmed}`);
+    else if (err.code === 'unknown_tool') appendError(`Unknown command '${verb}'. Type help to see the commands.`);
+    else {
+      appendOutput(`Error: ${err.message}`, true);
+      appendError(`Command failed (${elapsed}ms)`);
+    }
+  } finally {
+    clearInterval(tick);
+    if (consoleRun === run) consoleRun = null;
   }
 }
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && consoleRun) { e.preventDefault(); consoleRun.abort(); }
+});
 
 const reindexBtn = $('#reindex-btn');
 if (reindexBtn) reindexBtn.addEventListener('click', () => {
@@ -2599,11 +3438,23 @@ if (dockBtn) dockBtn.addEventListener('click', () => toggleDock());
 
 const dockToggle = $('#dock-toggle');
 if (dockToggle) dockToggle.addEventListener('click', (e) => {
-  if (!e.target.closest('#dock-expand-btn')) toggleDock();
+  if (!e.target.closest('.dock-action-btn')) toggleDock();
 });
 
 const dockExpandBtn = $('#dock-expand-btn');
 if (dockExpandBtn) dockExpandBtn.addEventListener('click', () => toggleDock());
+
+const dockCopyBtn = $('#dock-copy-btn');
+if (dockCopyBtn) dockCopyBtn.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#terminal-body').innerText); toast('Copied the console'); }
+  catch { toast('Copy failed. Select the text instead.'); }
+});
+
+const dockClearBtn = $('#dock-clear-btn');
+if (dockClearBtn) dockClearBtn.addEventListener('click', () => {
+  $('#terminal-body').replaceChildren();
+  const s = $('#dock-status-text'); if (s) s.textContent = 'Ready';
+});
 
 const termForm = $('#terminal-form');
 if (termForm) termForm.addEventListener('submit', (e) => {
@@ -2626,4 +3477,4 @@ hubInit().catch(() => {})
       .then((info) => { if (info.project) $('#project').textContent = info.project; });
   })
   .catch(() => {})
-  .finally(() => { addEventListener('hashchange', render); render(); refreshIndexState().catch(() => {}); setInterval(() => { if (!document.hidden) refreshIndexState().catch(() => {}); }, 60000); });
+  .finally(() => { addEventListener('hashchange', render); render(); refreshIndexState().catch(() => {}); refreshProof(); setInterval(() => { if (!document.hidden) refreshIndexState().catch(() => {}); }, 60000); });

@@ -52,10 +52,15 @@
   --c-exact: #8ab4f8; --c-high: #81c995; --c-medium: #fdd663; --c-low: #f28b82; --c-dir: #c58af9; --c-file: #9aa0a6; --c-sym: #8ab4f8; --c-table: #d7aefb;
   color-scheme: dark;
 }
+/* The console dock is part of the layout, not laid over it. --dock-h is its
+   height, kept current by app.js (ResizeObserver on #cli-dock): the collapsed
+   bar, or the bar and the open drawer. Everything sized to the viewport
+   subtracts it, so nothing on the page sits under the dock. */
+:root { --dock-h: 37px; }
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.55 var(--body); -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.55 var(--body); -webkit-font-smoothing: antialiased; padding-bottom: var(--dock-h); }
 h1, h2, h3 { font-family: var(--display); font-weight: 500; margin: 0; line-height: 1.15; }
 p { margin: 0; }
 a { color: var(--accent); text-underline-offset: 3px; }
@@ -87,7 +92,7 @@ button { font: inherit; color: inherit; }
 .logo-core { fill: var(--brand-soft); stroke: var(--brand-on); stroke-width: 1.4; }
 .brand-name { font: 500 20px var(--display); letter-spacing: .2px; white-space: nowrap; }
 .project-chip { font: 600 12.5px var(--mono); color: var(--ink-2); border: 1px solid var(--line-strong); border-radius: 999px; padding: 3px 11px; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.search { position: relative; max-width: 680px; width: 100%; flex: 1; }
+.search { position: relative; max-width: 680px; min-width: 280px; width: 100%; flex: 1; }
 .search-ic { position: absolute; left: 15px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); fill: none; stroke: var(--ink-3); stroke-width: 2; pointer-events: none; }
 .search input {
   width: 100%; font: inherit; font-size: 14px; color: var(--ink); height: 38px; padding: 0 56px 0 40px;
@@ -107,6 +112,7 @@ button { font: inherit; color: inherit; }
 .jump-item .w { font: 12px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; }
 .jump-note { padding: 8px 10px; font-size: 12.5px; color: var(--ink-2); }
 .top-right { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.top-right > * { height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; }
 .top-action-btn { background: var(--well); border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
 .top-action-btn:hover { background: var(--sheet); border-color: var(--line-strong); }
 .dock-toggle-btn { background: var(--well); border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 6px; cursor: pointer; font-family: var(--mono); }
@@ -118,10 +124,28 @@ button { font: inherit; color: inherit; }
 .index-chip:hover { border-color: var(--accent); }
 .quiet-btn { background: none; border: 1px solid var(--line-strong); border-radius: 999px; height: 32px; padding: 0 14px; font-weight: 500; cursor: pointer; font-size: 13px; color: var(--ink); }
 .quiet-btn:hover { border-color: var(--accent); color: var(--accent); }
+/* One note at the top for an index this build cannot read (upgradeBanner). */
+.banner { margin: 0; padding: 12px 24px; background: var(--caution-soft); border-bottom: 1px solid var(--caution); color: var(--ink); }
+.banner[hidden] { display: none; }
+.banner p { max-width: 90ch; }
+.banner .cmd { max-width: 60ch; }
+/* At a 13-inch width the search is what the bar is for. Below 1440 the
+   buttons lose their words on screen and keep them for a screen reader (the
+   text is still the accessible name; only its size is zero), and the index
+   chip keeps its coloured dot. The chip's title still gives the revision. */
+@media (max-width: 1439px) {
+  #reindex-btn, #doctor-btn, #theme, #dock-btn { font-size: 0; width: 32px; padding: 0; justify-content: center; }
+  #reindex-btn::before { content: "↻"; font: 600 16px var(--body); }
+  #doctor-btn::before { content: "✚"; font: 600 13px var(--body); }
+  #theme::before { content: "◐"; font: 600 15px var(--body); }
+  #dock-btn::before { content: "$_"; font: 700 12px var(--mono); }
+  .index-chip { font-size: 0; gap: 0; width: 32px; padding: 0; justify-content: center; }
+  .top-crumb { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
+}
 
 /* ---------------------------------------------------------------- shell */
-.shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: calc(100vh - 56px); }
-.side { position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; background: var(--sheet); border-right: 1px solid var(--line); }
+.shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: calc(100vh - 56px - var(--dock-h)); }
+.side { position: sticky; top: 56px; height: calc(100vh - 56px - var(--dock-h)); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; background: var(--sheet); border-right: 1px solid var(--line); }
 .side-group { margin-bottom: 12px; }
 .side-heading { display: block; font: 700 10.5px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); padding: 4px 14px 4px; }
 .side a { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 8px 14px; border-radius: 999px; text-decoration: none; }
@@ -139,10 +163,13 @@ body.is-map .side { padding: 10px 6px; align-items: stretch; }
 body.is-map .side a { grid-template-columns: 1fr; justify-items: center; padding: 9px 0 7px; row-gap: 3px; }
 body.is-map .side .ic { grid-row: auto; }
 body.is-map .side a .n { font: 600 10.5px var(--body); }
-body.is-map .side a .d, body.is-map .side-foot { display: none; }
-main { padding: 24px 32px 64px; min-width: 0; max-width: 1360px; }
+/* The 64px icon rail has no room for a heading; each link's own short name .n stays. */
+body.is-map .side a .d, body.is-map .side-foot, body.is-map .side-heading { display: none; }
+main { padding: 24px 32px 64px; min-width: 0; max-width: min(100%, 1800px); }
+/* A page that is mostly prose keeps a reading width; data pages take the room. */
+body.is-prose main { max-width: 1360px; }
 main:focus { outline: none; }
-body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px); overflow: hidden; }
+body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(--dock-h)); overflow: hidden; }
 
 /* ---------------------------------------------------------------- page */
 .page-title { font-weight: 400; font-size: clamp(24px, 2.1vw, 30px); max-width: 48ch; text-wrap: balance; }
@@ -165,11 +192,50 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px); over
 .row-link:hover .t { text-decoration: underline; text-underline-offset: 3px; }
 .row-link .s { display: block; font-size: 13.5px; color: var(--ink-2); }
 .plain-row { padding: 10px 0; }
+.inv-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; max-width: 720px; }
+.inv-filter .mp-input { margin-top: 0; flex: 1; min-width: 240px; }
+.inv-method { font: inherit; height: 34px; padding: 0 8px; border: 1.5px solid var(--line-strong); border-radius: 7px; background: var(--ground); color: var(--ink); }
+.page-count { margin-top: 14px; }
+.page-more { margin-top: 14px; }
+.page-more[hidden] { display: none; }
 
 .btn { display: inline-block; padding: 9px 20px; border-radius: 999px; font-weight: 500; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; text-decoration: none; }
 .btn:hover { background: var(--accent-hi); border-color: var(--accent-hi); color: var(--on-accent); }
 .btn.quiet { background: none; color: var(--accent); border-color: var(--line-strong); }
 .btn.quiet:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.brief-h { margin-top: 20px; font-size: 15px; }
+.handoff-form { display: grid; grid-template-columns: 170px minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; align-items: end; margin-top: 16px; }
+.handoff-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.handoff-form .mp-input { margin-top: 0; }
+.sev { font: 600 12px var(--mono); white-space: nowrap; }
+.sev-bad { color: var(--bad); }
+.sev-caution { color: var(--caution); }
+.sev-good { color: var(--good); }
+.inline-label { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13.5px; color: var(--ink-2); }
+.tour { margin: 14px 0 0; padding-left: 22px; }
+.tour > li + li { margin-top: 14px; }
+.tour-entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.tour-steps { list-style: none; margin: 6px 0 0; padding: 0; }
+.tour-steps li { padding: 2px 0; }
+.tour-steps .depth-2 { padding-left: 18px; }
+.tour-steps .depth-3 { padding-left: 36px; }
+.why-link { margin-left: 8px; font-size: 12px; white-space: nowrap; }
+/* In a fixed-width name cell the name gives way, so the why? link stays in the cell. */
+.name-why { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.name-why > .name { min-width: 0; flex: 0 1 auto; }
+.name-why > .why-link { flex: none; margin-left: 0; }
+.proof-chip[hidden] { display: none; }
+.proof-chip.running { color: var(--accent); }
+@media (max-width: 1439px) { .proof-chip { display: none; } }
+/* From 1440 to 1599 the header has no room for the pill's words (the right
+   cluster would push the page sideways): it shows its dot, as the index chip
+   does below 1440, and its title says the rest. */
+@media (min-width: 1440px) and (max-width: 1599px) {
+  .proof-chip { font-size: 0; gap: 0; width: 32px; padding: 0; justify-content: center; }
+  .top-crumb { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
+}
+.card-val.val-bad { color: var(--bad); }
+.card-val.val-accent { color: var(--accent); }
 
 /* ---------------------------------------------------------------- confidence */
 .fill-exact  { background: var(--t-exact); }
@@ -214,6 +280,18 @@ td .name, td .where { overflow-wrap: normal; }
    replaced; the underline, not the colour, says it can be followed. */
 a.where { text-decoration-color: var(--line-strong); }
 a.where:hover { color: var(--accent); text-decoration-color: currentColor; }
+/* The place in a table (whereCell in app.js): file:line on its own line and
+   never cut; the folder below it, cut from the left (direction: rtl) so its
+   end stays visible. Two short lines fit the 52px row of a locked table. */
+.table-wrap td a.where-cell { display: grid; max-width: 100%; line-height: 1.3; text-decoration: none; }
+.table-wrap td a.where-cell > span { display: block; max-width: 100%; }
+.where-cell .where-file { color: var(--ink-2); overflow: visible; text-overflow: clip; }
+.where-cell .where-dir { font-size: 11.5px; color: var(--ink-3); direction: rtl; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.where-cell:hover .where-file { color: var(--accent); text-decoration: underline; }
+/* A name in a table breaks only at its separators (breakableName), so a long
+   one takes two lines. The row keeps 52px either way: two lines of a name, or
+   the two of a place, fit inside it with this padding. */
+.table-wrap tbody td { padding-top: 5px; padding-bottom: 5px; }
 .why { font-size: 13px; color: var(--ink-2); max-width: 56ch; }
 /* The explanation column is prose that can quote a whole path, one long word
    that would set the column's width and push it past the frame. Prose may
@@ -285,10 +363,11 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .busy::after { animation: none; } }
 
 .bar { display: inline-block; height: 8px; border-radius: 2px; background: var(--accent); vertical-align: middle; margin-right: 8px; }
-.toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--sheet); padding: 8px 16px; border-radius: 6px; font-size: 14px; opacity: 0; pointer-events: none; }
+.toast { position: fixed; bottom: calc(var(--dock-h) + 16px); left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--sheet); padding: 8px 16px; border-radius: 6px; font-size: 14px; opacity: 0; pointer-events: none; z-index: 101; }
 .toast.on { opacity: 1; }
 
-.qgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-top: 14px; }
+/* At most three columns, so six cards are 3+3 or 2+2+2 and never leave an orphan. */
+.qgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(280px, calc((100% - 24px) / 3)), 1fr)); gap: 12px; margin-top: 14px; }
 .qcard { display: grid; grid-template-rows: auto 1fr auto; gap: 6px; padding: 16px 18px; background: var(--sheet); border: 1px solid var(--line); border-radius: 12px; text-decoration: none; color: var(--ink); }
 .qcard:hover { border-color: var(--accent); background: var(--accent-soft); }
 .qcard .qq { font: 500 16px/1.3 var(--display); color: var(--ink); }
@@ -354,6 +433,7 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 .mp-box.mp-dotted { border-style: dotted; border-color: var(--c-medium); }
 .mp-box.mp-fill-exact { background: var(--c-exact); border-color: var(--c-exact); }
 .mp-box.mp-fill-low { background: var(--c-low); border-color: var(--c-low); }
+.mp-box.mp-arch { border: 2.5px solid var(--bad); }
 .mp-ramp { display: inline-block; width: 26px; height: 12px; border-radius: 3px; background: linear-gradient(90deg, var(--good), var(--caution), var(--bad)); }
 .mp-hatch { display: inline-block; width: 18px; height: 12px; border-radius: 3px; background: repeating-linear-gradient(45deg, var(--ink-3) 0 2px, var(--well) 2px 5px); }
 .mp-zoom { position: absolute; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 4px; }
@@ -609,6 +689,11 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 .term-cmd { color: var(--accent); font-weight: 600; }
 .term-good { color: var(--good); }
 .term-err { color: var(--bad); }
+.term-none { color: var(--ink-2); }
+.term-link { color: var(--accent); }
+.term-meta { margin: 0 0 6px; }
+.term-meta summary { cursor: pointer; color: var(--ink-3); }
+.dock-controls { display: flex; gap: 6px; }
 .term-pre { white-space: pre-wrap; font-family: var(--mono); margin: 6px 0; max-height: 380px; overflow-y: auto; }
 .where-full { color: var(--accent); font-family: var(--mono); font-size: 11px; margin-top: 4px; word-break: break-all; }
 .mp-quick-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }

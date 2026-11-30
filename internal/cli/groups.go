@@ -86,7 +86,7 @@ func commandGroupOf() map[string]string {
 // ungroupedCommands are deliberately left under "Additional Commands":
 // housekeeping a reader does not need in order to understand the product.
 func ungroupedCommands() map[string]bool {
-	return map[string]bool{"version": true, "licenses": true, "help": true, "completion": true, "auto-index": true}
+	return map[string]bool{"version": true, "licenses": true, "help": true, "completion": true, "auto-index": true, "upkeep": true}
 }
 
 // applyCommandGroups registers the groups and assigns each command to its own.

@@ -2920,10 +2920,10 @@ Contents
 - [How to read an answer](#how-to-read-an-answer)
 - [Pages](#pages)
   - [Home](#home)
-  - [Architecture](#architecture): Visual Graph, Path Explorer, Deep Explorer
+  - [Architecture](#architecture): Visual Graph, Path Explorer, Deep Explorer, Estate
   - [Change and risk](#change-and-risk): PR Blast Radius, Refactor Planner
-  - [Surface inventory](#surface-inventory): HTTP Endpoints, Database Tables, Event Bus and Topics
-  - [Health and quality](#health-and-quality): Blindspots, Index Health, Hotspots and Churn
+  - [Surface inventory](#surface-inventory): HTTP Endpoints, Database Tables, Event Bus and Topics, Dependencies
+  - [Health and quality](#health-and-quality): Blindspots, Index Health, Hotspots and Churn, Policy & CI
   - [Agents](#agents): Tool Activity, SQL Query, Agents and Setup
   - [The console](#the-console)
   - [Search results](#search-results)
@@ -3007,9 +3007,12 @@ attached repositories cost about what one does.
 | `#/map?v=&at=&sym=&path=&line=` | Visual Graph. `v` is the view; `at` is a directory (ending in `/`) or a file. |
 | `#/path?from=&to=&from_path=&to_path=` | Path Explorer |
 | `#/explore` | Deep Explorer |
+| `#/estate?action=&symbol=` | Estate |
 | `#/impact?base=&head=` | PR Blast Radius |
 | `#/change?base=&symbol=` | Refactor Planner |
 | `#/endpoints`, `#/tables`, `#/events` | HTTP Endpoints, Database Tables, Event Bus and Topics |
+| `#/deps?tab=` | Dependencies |
+| `#/policy?base=` | Policy & CI |
 | `#/blindspots`, `#/doctor`, `#/health` | Blindspots, Index Health, Hotspots and Churn |
 | `#/feed`, `#/sql`, `#/agents` | Tool Activity, SQL Query, Agents and Setup |
 | `#/search?q=` | Search results |
@@ -3093,6 +3096,12 @@ open the page again with `from_path` (or `to_path`) in the address to choose one
 answers each, and the tables it uses, with how many statements read and write
 each one. Every row leads to its own page.
 
+**Estate** reads several repositories together when `estate:` in
+`.graphlume.yml` names an estate file: calls from one member into another,
+callers of a member's symbol from anywhere, and what depends on it. Without one,
+or with a file it cannot read, the page says how to set one up or why the file
+was refused.
+
 ### Change and risk
 
 **PR Blast Radius** reviews a commit range (default `HEAD~1..HEAD`; enter any
@@ -3115,6 +3124,9 @@ verify the tests) and the tests to run first, each with how it reaches the targe
   repository. **Inspect** opens the table's page.
 - **Event Bus and Topics.** Every topic on Kafka, RabbitMQ, SQS, SNS, Pub/Sub or
   JMS, with the function, file and line of each producer and consumer.
+- **Dependencies.** Every package a manifest declares, with how many indexed
+  files import it; advisories you supply, checked against them (nothing is
+  downloaded); licences read from files on this machine; and the SBOM.
 
 ### Health and quality
 
@@ -3128,6 +3140,9 @@ verify the tests) and the tests to run first, each with how it reaches the targe
 - **Hotspots and Churn.** How complete the index is, files that are both large
   and changed often (this needs git history), definitions that look unused, and
   what the index could not see.
+- **Policy & CI.** The rules `.graphlume.yml` declares, checked as CI checks
+  them against a base revision: the violations, which components call which and
+  the calls a rule forbids, what each rule checks, and the SARIF command for CI.
 
 ### Agents
 
@@ -7659,7 +7674,7 @@ tried, and how to fix it; it never picks a folder for you.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~980 tokens), `minimal` (8 tools, ~2.7k tokens, the default), `standard` (19 tools, ~6.6k tokens), `full` (50 tools, ~14.8k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~980 tokens), `minimal` (8 tools, ~2.7k tokens, the default), `standard` (19 tools, ~6.6k tokens), `full` (52 tools, ~16.7k tokens) |
 
 | `--list-tools` | print the exposed tools and exit |
 | `--workspace <name\|dir>` | narrow the index the server keeps current to one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
