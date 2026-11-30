@@ -18,3 +18,15 @@ test('W-11: the callers tab says call sites and callers apart', async ({ page })
   await expect(page.locator('#count-callers')).toHaveText(/^\d+ call sites? · \d+ callers?$/);
   await expect(page.locator('.verdict')).toContainText('Used directly by');
 });
+
+test('W-11: the callers count is the server\'s caller_counts, not one counted from a page', async ({ page }) => {
+  const answered = page.waitForResponse((r) => r.url().endsWith('/api/v1/tools/callers') && r.request().method() === 'POST');
+  await open(page, `s/${SYM}`);
+  const body = await (await answered).json();
+  const cc = body.result && body.result.caller_counts;
+  expect(cc, 'the callers answer carries caller_counts {callers, call_sites}').toBeTruthy();
+  expect(typeof cc.callers).toBe('number');
+  expect(typeof cc.call_sites).toBe('number');
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  await expect(page.locator('#count-callers')).toHaveText(`${plural(cc.call_sites, 'call site')} · ${plural(cc.callers, 'caller')}`);
+});
