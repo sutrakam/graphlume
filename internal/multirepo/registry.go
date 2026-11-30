@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
@@ -57,6 +59,29 @@ type GlobalRegistry struct {
 // GlobalRegistryPath returns the absolute path to ~/.graphlume/registry.json.
 func GlobalRegistryPath(home string) string {
 	return filepath.Join(home, GlobalRegistryDir, GlobalRegistryFileName)
+}
+
+// realHome is the account's home directory from the user database, not from
+// $HOME, which tests move. Replaced by the guard's own test.
+var realHome = func() string {
+	u, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	return u.HomeDir
+}
+
+// guardRealHome panics inside a test binary that is about to write the
+// registry under the developer's real home. Tests must run with a temporary
+// HOME (internal/testhome); outside tests it does nothing.
+func guardRealHome(home string) {
+	if !testing.Testing() {
+		return
+	}
+	if rh := realHome(); rh != "" && CanonicalPath(home) == CanonicalPath(rh) {
+		panic("multirepo: a test is writing " + GlobalRegistryPath(home) +
+			", the developer's real registry; isolate HOME with internal/testhome.Run in the package's TestMain")
+	}
 }
 
 // GlobalRegistryLockPath returns the path to ~/.graphlume/registry.lock.
@@ -138,6 +163,7 @@ func LoadGlobalRegistry(home string) (*GlobalRegistry, error) {
 // SaveGlobalRegistry writes the global registry atomically under temp-file + rename.
 // It assumes the caller holds the registry lock if running in a mutating context.
 func SaveGlobalRegistry(home string, reg *GlobalRegistry) error {
+	guardRealHome(home)
 	dir := filepath.Join(home, GlobalRegistryDir)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create registry dir %s: %w", dir, err)
@@ -231,6 +257,7 @@ func acquireLock(ctx context.Context, lockPath string) (*fs.FileLock, error) {
 // MutateGlobalRegistry executes fn under an exclusive cross-process lock on
 // ~/.graphlume/registry.lock. Waiting for the lock stops when ctx is done.
 func MutateGlobalRegistry(ctx context.Context, home string, fn func(reg *GlobalRegistry) error) error {
+	guardRealHome(home)
 	dir := filepath.Join(home, GlobalRegistryDir)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create registry dir %s: %w", dir, err)
