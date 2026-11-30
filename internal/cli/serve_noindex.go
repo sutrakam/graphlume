@@ -108,13 +108,28 @@ func openPendingAgentServer(ctx context.Context, g *Global, opts agentServerOpti
 		return nil, nil, fmt.Errorf("prepare a placeholder schema: %w", err)
 	}
 
-	srv, err := devmcp.New(devmcp.Deps{
+	// The tools a server has depend on these two being there, and a client
+	// keeps the list it is sent first: without them a session that began
+	// before the index existed never saw the report tools. Neither runs here;
+	// the middleware answers every call.
+	deps := devmcp.Deps{
 		Registry:    registry.New(db),
 		Graph:       graph.New(db, graph.WithCSR()),
 		Config:      cfg,
 		Judgeable:   bindsReferences,
 		SessionMode: opts.SessionMode,
-	})
+		Reports:     newReportRunner(cfg.RepoRoot),
+	}
+	estate, err := openServeEstate(cfg, opts.Estate)
+	if err != nil {
+		_ = db.Close()
+		_ = os.RemoveAll(tmp)
+		return nil, nil, err
+	}
+	if estate != nil {
+		deps.Estate = estate
+	}
+	srv, err := devmcp.New(deps)
 	if err != nil {
 		_ = db.Close()
 		_ = os.RemoveAll(tmp)
@@ -167,6 +182,11 @@ func cdTarget(path string) string {
 	}
 	return `"` + path + `"`
 }
+
+// noIndexInstructions is the same text in every project.
+const noIndexInstructions = "STATE AT START-UP: this project had no index, so every tool answers with the commands that " +
+	"build one until it exists (graphlume init, graphlume index, graphlume resolve). Once it exists the tools answer " +
+	"normally without a restart.\n\n"
 
 const noIndexSummary = "GraphLume is running, but this project has no index yet, so no tool can answer."
 
@@ -364,9 +384,10 @@ func (p *pendingServer) middleware(next sdk.MethodHandler) sdk.MethodHandler {
 		if method == "initialize" {
 			res, err := next(ctx, method, req)
 			if init, ok := res.(*sdk.InitializeResult); ok && init != nil && err == nil {
-				init.Instructions = "STATE AT START-UP: this project had no index (" + p.db + " did not exist), so " +
-					"tools answer with how to build one until it exists: " + strings.Join(p.steps(), " && ") +
-					". Once it exists the tools answer normally without a restart.\n\n" + init.Instructions
+				// No path: instructions are part of what an agent is sent
+				// before its first question, and the answer to any tool call
+				// names the project and the commands.
+				init.Instructions = noIndexInstructions + init.Instructions
 			}
 			return res, err
 		}
