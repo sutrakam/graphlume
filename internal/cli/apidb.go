@@ -51,6 +51,10 @@ endpoints, which is why the supported list is printed alongside the result.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+			offset, limit, err := listPageArgs(cmd)
+			if err != nil {
+				return err
+			}
 			s, err := openQuery(ctx, g)
 			if err != nil {
 				return err
@@ -78,11 +82,17 @@ endpoints, which is why the supported list is printed alongside the result.`,
 			endpoints = live
 
 			if g.JSON {
+				rows, pg := pageRows(live, offset, limit)
+				fixtures, _ := pageRows(fromTests, 0, limit)
 				return emitJSON(cmd.OutOrStdout(), map[string]any{
-					"index_revision":       s.runID,
-					"endpoints":            live,
-					"test_fixture_routes":  fromTests,
-					"supported_frameworks": api.SupportedFrameworks(),
+					"index_revision":            s.runID,
+					"endpoints":                 rows,
+					"total":                     pg.Total,
+					"truncated":                 pg.Truncated,
+					"page":                      pg,
+					"test_fixture_routes":       fixtures,
+					"test_fixture_routes_total": len(fromTests),
+					"supported_frameworks":      api.SupportedFrameworks(),
 				})
 			}
 
@@ -107,20 +117,26 @@ endpoints, which is why the supported list is printed alongside the result.`,
 				return nil
 			}
 
+			rows, pg := pageRows(endpoints, offset, limit)
 			tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
 			fmt.Fprintln(tw, "METHOD & PATH\tHANDLER\tDECLARED AT")
-			unhandled := 0
-			for _, e := range endpoints {
+			for _, e := range rows {
 				handler := e.Handler
 				if handler == "" {
 					handler = "(not determined)"
-					unhandled++
 				} else if e.HandlerPath != "" && e.HandlerPath != e.FilePath {
 					handler += " (" + e.HandlerPath + ")"
 				}
 				fmt.Fprintf(tw, "%s\t%s\t%s:%d\n", e.Signature, handler, e.FilePath, e.Line)
 			}
 			_ = tw.Flush()
+			writePageFooter(out, pg, "endpoints")
+			unhandled := 0
+			for _, e := range endpoints {
+				if e.Handler == "" {
+					unhandled++
+				}
+			}
 
 			fmt.Fprintf(out, "\n%d endpoint(s). Discovery covers %s.\n",
 				len(endpoints), frameworkList())
@@ -139,6 +155,7 @@ endpoints, which is why the supported list is printed alongside the result.`,
 	}
 	cmd.Flags().BoolVar(&showUnhandled, "all", false, "reserved; endpoints without handlers are always listed")
 	_ = cmd.Flags().MarkHidden("all")
+	addListPageFlags(cmd)
 	return cmd
 }
 
@@ -171,6 +188,10 @@ service reading a database another service owns, and dropping it would make
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+			offset, limit, err := listPageArgs(cmd)
+			if err != nil {
+				return err
+			}
 			s, err := openQuery(ctx, g)
 			if err != nil {
 				return err
@@ -183,8 +204,10 @@ service reading a database another service owns, and dropping it would make
 			}
 
 			if g.JSON {
+				rows, pg := pageRows(usage, offset, limit)
 				return emitJSON(cmd.OutOrStdout(), map[string]any{
-					"index_revision": s.runID, "tables": usage,
+					"index_revision": s.runID, "tables": rows,
+					"total": pg.Total, "truncated": pg.Truncated, "page": pg,
 				})
 			}
 
@@ -198,19 +221,25 @@ service reading a database another service owns, and dropping it would make
 				return nil
 			}
 
+			rows, pg := pageRows(usage, offset, limit)
 			tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
 			fmt.Fprintln(tw, "TABLE\tREADS\tWRITES\tDECLARED HERE")
-			var external, uncertain int
-			for _, u := range usage {
+			for _, u := range rows {
 				declared := "yes"
 				if !u.Declared {
 					declared = "no — not declared in this repository"
-					external++
 				}
-				uncertain += u.Uncertain
 				fmt.Fprintf(tw, "%s\t%d\t%d\t%s\n", u.Table, u.Readers, u.Writers, declared)
 			}
 			_ = tw.Flush()
+			writePageFooter(out, pg, "tables")
+			var external, uncertain int
+			for _, u := range usage {
+				if !u.Declared {
+					external++
+				}
+				uncertain += u.Uncertain
+			}
 
 			fmt.Fprintf(out, "\n%d table(s).\n", len(usage))
 			if external > 0 {
@@ -225,6 +254,7 @@ service reading a database another service owns, and dropping it would make
 			return nil
 		},
 	}
+	addListPageFlags(cmd)
 	cmd.AddCommand(newDBTableCmd(g))
 	return cmd
 }

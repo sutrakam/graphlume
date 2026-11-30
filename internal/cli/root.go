@@ -374,12 +374,19 @@ var errInvalidArgument = errors.New("invalid argument")
 // flag is given it must be a positive number. Zero would otherwise mean "the default"
 // in one command and "no limit" in another, and a negative number would be passed
 // to a query as it is. An unset flag keeps the command's own default.
+//
+// The one exception is a paged list (api, db, config: addListPageFlags),
+// whose help says "0 returns every row": there 0 is the documented way to ask
+// for the complete answer the command gave before it was paged (audit C-4).
 func checkLimitFlags(cmd *cobra.Command) error {
 	f := cmd.Flags().Lookup("limit")
 	if f == nil || !f.Changed || f.Value.Type() != "int" {
 		return nil
 	}
 	n, err := strconv.Atoi(f.Value.String())
+	if err == nil && n == 0 && cmd.Annotations[limitZeroMeansAll] == "true" {
+		return nil
+	}
 	if err != nil || n < 1 {
 		return fmt.Errorf("%w: --limit must be positive, got %s (omit it for the default)", errInvalidArgument, f.Value.String())
 	}
