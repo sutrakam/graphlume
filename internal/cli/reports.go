@@ -30,7 +30,9 @@ type reportRunner struct {
 // are absent. `licenses` is read-only only with --json (without it, it writes
 // THIRD_PARTY.md and runs the Go toolchain), so allowedReport admits exactly
 // `licenses --json` and nothing else of it. `upkeep` reads hook files, the
-// enrichment state and the Claude settings files and writes nothing.
+// enrichment state and the Claude settings files and writes nothing. `diff`
+// opens the index read-only; the tool never passes `--from-index` or
+// `--to-index`, so it compares runs of this index only.
 var reportCommands = map[string][]string{
 	"policy":   {"check"},
 	"arch":     {"", "adr"},
@@ -42,6 +44,7 @@ var reportCommands = map[string][]string{
 	"events":   {""},
 	"licenses": {""},
 	"upkeep":   {""},
+	"diff":     {""},
 }
 
 // maxReportBytes bounds what one command may print into memory.
