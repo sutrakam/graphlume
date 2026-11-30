@@ -33,15 +33,20 @@ func claudeChecks(ctx context.Context, g *Global, home string, lookPath func(str
 	return append(checks, claudePluginChecks(home)...)
 }
 
+// claudeSettings are the settings files Claude Code reads here, weakest first.
+func claudeSettings(home, root string) []string {
+	return []string{
+		filepath.Join(home, ".claude", "settings.json"),
+		filepath.Join(root, ".claude", "settings.json"),
+		filepath.Join(root, ".claude", "settings.local.json"),
+	}
+}
+
 // claudeStatusLineCheck reads the settings files weakest first: the last one
 // with a status line is the one in force (managed settings are not read).
 func claudeStatusLineCheck(home, root string, lookPath func(string) (string, error)) check {
 	c := check{Name: "status line", Status: "warn", Detail: "not set up", Remedy: "run 'graphlume statusline install'"}
-	for _, path := range []string{
-		filepath.Join(home, ".claude", "settings.json"),
-		filepath.Join(root, ".claude", "settings.json"),
-		filepath.Join(root, ".claude", "settings.local.json"),
-	} {
+	for _, path := range claudeSettings(home, root) {
 		data, err := os.ReadFile(filepath.Clean(path))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue

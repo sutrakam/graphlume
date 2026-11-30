@@ -122,6 +122,8 @@ freshness gates.
 - A tool's version probe that runs out of time is reported as timed out, in the plan, in setup and in `indexers list`, not as a missing tool.
 
 ### Seeing what GraphLume is doing
+- `graphlume statusline` shows a Claude Code session's prompt cache in its status line: the time the cache stays warm, its hit ratio, context used, the 5-hour limit, the cause of a miss for two minutes after it, and a suggestion to hand off when a 5-minute cache is about to go cold under a context at least half full. `statusline install` and `statusline remove` edit that one setting and keep every other byte of the file; `clean --agents` takes it out too. It reads standard input only, stores nothing and sends nothing. Needs Claude Code 2.1.251 or later.
+- `doctor --claude` checks how Claude Code is set up to use GraphLume: the status line, the MCP registration, the tool list's digest, and enabled plugins that keep the prompt cache warm.
 - `graphlume ps` lists the servers, watchers, portals and enrichers running for the project (`--all` for every project).
 - `graphlume logs [enrich|auto-index] [-n N] [--follow]` reads what background work wrote.
 - `graphlume why <from> <to>` explains a recorded relationship: kind, confidence, what produced it and the file and line that justify it.
@@ -165,6 +167,7 @@ freshness gates.
 - The offers to install the .NET SDK or a JDK through Homebrew say that Homebrew runs the system installer for it, which asks for your administrator password.
 
 ### Fixed
+- An MCP session on the `full` profile that started before the index existed never listed ten report tools (`policy`, `arch`, `deps`, `events`, `vulns` and others), even after the index was built. The tool list is now the same with and without an index, and the start-up text no longer names the project's path.
 - `impact`'s co-changed companions ignore commits touching more than 30 files, as `hotspots` already did: one formatter commit made every file a companion of the change.
 - `resolve` no longer freezes on a FIFO named `*.go`: the Go type check opened every `*.go` entry with a blocking open that no deadline could interrupt. Only regular files are read, and `outline` refuses anything that is not one.
 - Version probes of the installed tools and indexers run offline and outside the project: `scip-go --version` in a module wanting a newer Go tried to download that toolchain and stalled every resolve for 10 s.

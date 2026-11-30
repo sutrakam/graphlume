@@ -73,6 +73,8 @@ if [ "${ZERO_EGRESS_INSIDE:-}" = 1 ]; then
   echo "// changed" >>"$java"
   step "$gl" verify --changed "$java"
   step "$gl" doctor
+  step bash -c 'echo "{\"context_window\":{\"used_percentage\":8}}" | '"$gl"' statusline'
+  grep -q 'Ctx 8%' "$log" || { echo "verify-zero-egress: statusline did not read its input" | tee -a "$log"; exit 1; }
 
   cp -R /gomod /tmp/gomod
   cd /tmp/gomod

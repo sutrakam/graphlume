@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/instrfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
@@ -395,7 +396,31 @@ func cleanAgentConfigs(home, root string, dryRun bool) ([]string, error) {
 		}
 		actions = append(actions, fmt.Sprintf("%s (%s)", c.Name, c.Path))
 	}
-	return actions, nil
+	return append(actions, cleanStatusLines(home, root, dryRun)...), nil
+}
+
+// cleanStatusLines takes GraphLume's status line out of Claude Code's
+// settings, where it would otherwise run a command that is gone. A file that
+// cannot be read or written is passed over, as a client's config is above.
+func cleanStatusLines(home, root string, dryRun bool) []string {
+	var actions []string
+	for _, path := range claudeSettings(home, root) {
+		data, err := os.ReadFile(filepath.Clean(path))
+		if err != nil {
+			continue
+		}
+		s, ok, err := claudeconfig.Read(data)
+		if err != nil || !ok || !s.Ours() {
+			continue
+		}
+		if !dryRun {
+			if changed, err := claudeconfig.Edit(path, claudeconfig.Remove); err != nil || !changed {
+				continue
+			}
+		}
+		actions = append(actions, fmt.Sprintf("Claude Code status line (%s)", path))
+	}
+	return actions
 }
 
 func cleanCurrentProject(root, home string, doHooks, dryRun bool) ([]string, error) {
