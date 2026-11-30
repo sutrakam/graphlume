@@ -163,7 +163,7 @@ func TestIndexAndStatusNameWhatWasLeftOut(t *testing.T) {
 
 	// doctor reports the same gap as a finding.
 	// A file left out for size is a warning, so doctor exits degraded.
-	doctorOut, err := run(t, root, "doctor")
+	doctorOut, err := run(t, root, "doctor", "--strict")
 	if doctorCode(t, err) != doctorDegraded {
 		t.Fatalf("doctor: %v, want exit %d\n%s", err, doctorDegraded, doctorOut)
 	}

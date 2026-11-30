@@ -161,7 +161,7 @@ func TestEdgeWriterReaderStormLeavesAValidIndex(t *testing.T) {
 	}
 	// The fixture's files over the size limit are a warning: degraded, and
 	// no invariant check fails.
-	if out, err := runWithin(t, edgeDeadline, root, "doctor", "--verify-index"); doctorCode(t, err) != doctorDegraded {
+	if out, err := runWithin(t, edgeDeadline, root, "doctor", "--verify-index", "--strict"); doctorCode(t, err) != doctorDegraded {
 		t.Fatalf("doctor --verify-index after the storm: %v, want exit %d\n%s", err, doctorDegraded, out)
 	}
 	out, err := runWithin(t, edgeDeadline, root, "symbol", "EdgeRound2")

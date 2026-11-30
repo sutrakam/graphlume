@@ -111,7 +111,7 @@ func TestConcurrentIndexesAreSerialised(t *testing.T) {
 	}
 	// The fixture's files over the size limit are a warning: degraded, and
 	// no invariant check fails.
-	out, err := run(t, root, "doctor", "--verify-index")
+	out, err := run(t, root, "doctor", "--verify-index", "--strict")
 	if doctorCode(t, err) != doctorDegraded {
 		t.Fatalf("doctor after concurrent indexes: %v, want exit %d\n%s", err, doctorDegraded, out)
 	}
@@ -276,7 +276,7 @@ func TestDoctorParseTotalsAgreeWithIndex(t *testing.T) {
 		t.Fatalf("index: %v\n%s", err, idx)
 	}
 	// The repository has files over the size limit, a warning: degraded.
-	doc, err := run(t, root, "doctor")
+	doc, err := run(t, root, "doctor", "--strict")
 	if code := doctorCode(t, err); code != doctorDegraded {
 		t.Fatalf("doctor: exit %d (%v), want %d for the size-limit warning\n%s", code, err, doctorDegraded, doc)
 	}

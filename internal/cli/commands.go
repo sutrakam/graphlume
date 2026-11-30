@@ -930,6 +930,7 @@ func newDoctorCmd(g *Global) *cobra.Command {
 	var claude bool
 	var bundle bool
 	var bundleOut string
+	var strict bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Diagnose the environment and verify index integrity",
@@ -943,8 +944,8 @@ wrote that tried to relax one, and the cached semantic model checked against
 its pin and the policy's allow-list. That check reads the file only; doctor
 never makes a network request.
 
-Exit status: 0 when every check is ok, 1 when one is degraded (a warning,
-which says what to do), 2 when one is blocking (a failure).
+Exit status: 0 when every check is ok or only warns, 1 when one warns and
+--strict is given, 2 when one is blocking (a failure).
 
 --bundle exports a sanitized issue diagnostic bundle (JSON) for reporting bugs.
 
@@ -978,7 +979,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				if err != nil {
 					return err
 				}
-				return renderDoctor(cmd, g, claudeChecks(cmd.Context(), g, home, exec.LookPath), nil)
+				return renderDoctor(cmd, g, claudeChecks(cmd.Context(), g, home, exec.LookPath), nil, strict)
 			}
 			if locks {
 				r := inspectLocks(g.DBPath())
@@ -1088,7 +1089,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 					// A file that cannot be read, or was made by a newer
 					// build, has nothing further to examine.
 					checks = append(checks, *bad)
-					return renderDoctor(cmd, g, checks, nil)
+					return renderDoctor(cmd, g, checks, nil, strict)
 				}
 				checks = append(checks, check{Name: "index", Status: "ok", Detail: dbPath})
 				checks = append(checks, deferredSchemaChecks(cmd, dbPath)...)
@@ -1157,10 +1158,11 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				}
 			}
 
-			return renderDoctor(cmd, g, checks, prec)
+			return renderDoctor(cmd, g, checks, prec, strict)
 		},
 	}
 	cmd.Flags().BoolVar(&verifyIndex, "verify-index", false, "run graph invariant checks")
+	cmd.Flags().BoolVar(&strict, "strict", false, "exit 1 when any check warns, for CI gates; without it warnings alone exit 0")
 	cmd.Flags().BoolVar(&precision, "resolution-precision", false,
 		"measure the heuristic resolver against imported compiler facts")
 	cmd.Flags().BoolVar(&vacuum, "vacuum", false, "reclaim freelist pages and defragment index database")
@@ -2147,6 +2149,16 @@ func renderChecks(cmd *cobra.Command, g *Global, checks []check, prec *precision
 	return nil
 }
 
+// exampleLine is one example under a check. noteLines ends a cut list with
+// "and N more; list them with: ...", a sentence rather than a location:
+// prefixing it with "at" printed "at and 28 more".
+func exampleLine(ex string) string {
+	if strings.HasPrefix(ex, "and ") {
+		return "… " + ex
+	}
+	return "at " + ex
+}
+
 // writeChecks prints checks as text, or as JSON with extra's keys added.
 func writeChecks(cmd *cobra.Command, g *Global, checks []check, prec *precisionReport, extra map[string]any) error {
 	if g.JSON {
@@ -2187,7 +2199,7 @@ func writeChecks(cmd *cobra.Command, g *Global, checks []check, prec *precisionR
 				fmt.Fprintf(out, "%s %s %s\n", mark, alignText(ansiBold+c.Name+ansiReset, nameW+2), detail)
 				more := len(c.Examples) > 0 || c.Impact != "" || c.Remedy != ""
 				for _, ex := range c.Examples {
-					fmt.Fprintf(out, "    %sat %s%s\n", ansiDim, ex, ansiReset)
+					fmt.Fprintf(out, "    %s%s%s\n", ansiDim, exampleLine(ex), ansiReset)
 				}
 				if c.Impact != "" {
 					fmt.Fprintf(out, "    %smeans: %s%s\n", ansiDim, c.Impact, ansiReset)
@@ -2220,7 +2232,7 @@ func writeChecks(cmd *cobra.Command, g *Global, checks []check, prec *precisionR
 				}
 				_, _ = fmt.Fprintf(w, "[%s]\t%s\t%s\n", mark, c.Name, c.Detail)
 				for _, ex := range c.Examples {
-					_, _ = fmt.Fprintf(w, "\t\t  at %s\n", ex)
+					_, _ = fmt.Fprintf(w, "\t\t  %s\n", exampleLine(ex))
 				}
 				if c.Impact != "" {
 					_, _ = fmt.Fprintf(w, "\t\t  means: %s\n", c.Impact)
@@ -2231,6 +2243,16 @@ func writeChecks(cmd *cobra.Command, g *Global, checks []check, prec *precisionR
 			}
 			if err := w.Flush(); err != nil {
 				return err
+			}
+			warns, fails := countStatus(checks, "warn"), countStatus(checks, "fail")
+			out := cmd.OutOrStdout()
+			switch {
+			case fails > 0:
+				fmt.Fprintf(out, "\n%d of %d checks failed%s.\n", fails, len(checks), plusWarnings(warns))
+			case warns > 0:
+				fmt.Fprintf(out, "\n%d of %d checks need attention.\n", warns, len(checks))
+			default:
+				fmt.Fprintf(out, "\nAll %d checks passed.\n", len(checks))
 			}
 		}
 		if prec != nil {

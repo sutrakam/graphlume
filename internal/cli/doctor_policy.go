@@ -15,34 +15,42 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
 )
 
-// Doctor's exit status: every check ok, at least one degraded (a warning,
-// which says what to do), or at least one blocking (a failure).
+// Doctor's exit status: every check ok (or, without --strict, only warnings),
+// warnings under --strict, or at least one blocking failure.
 const (
 	doctorHealthy  = 0
 	doctorDegraded = 1
 	doctorBlocking = 2
 )
 
-// doctorExit is the exit status for checks.
-func doctorExit(checks []check) int {
+// doctorExit is the exit status for checks. A warning says what to do and
+// does not stop anything from working, so it fails the run only when the
+// caller asked for that (--strict, for a CI gate).
+func doctorExit(checks []check, strict bool) int {
 	code := doctorHealthy
 	for _, c := range checks {
 		switch c.Status {
 		case "fail":
 			return doctorBlocking
 		case "warn":
-			code = doctorDegraded
+			if strict {
+				code = doctorDegraded
+			}
 		}
 	}
 	return code
 }
 
 // renderDoctor prints the checks and returns doctor's exit status as an
-// error: nil when healthy, exit 1 when degraded, exit 2 when blocking.
-func renderDoctor(cmd *cobra.Command, g *Global, checks []check, prec *precisionReport) error {
-	code := doctorExit(checks)
+// error: nil when healthy (or only warning without --strict), exit 1 when
+// degraded under --strict, exit 2 when blocking.
+func renderDoctor(cmd *cobra.Command, g *Global, checks []check, prec *precisionReport, strict bool) error {
+	code := doctorExit(checks, strict)
 	if err := writeChecks(cmd, g, checks, prec, map[string]any{"exit_code": code}); err != nil {
 		return err
+	}
+	if !g.JSON && !strict && countStatus(checks, "warn") > 0 && countStatus(checks, "fail") == 0 {
+		fmt.Fprintln(cmd.OutOrStdout(), "Warnings do not fail doctor; pass --strict to exit 1 on them.")
 	}
 	switch code {
 	case doctorBlocking:

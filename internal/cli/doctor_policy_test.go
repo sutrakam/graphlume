@@ -28,7 +28,7 @@ func doctorCode(t *testing.T, err error) int {
 // checks by name.
 func doctorJSON(t *testing.T, pf security.PolicyFile, root string) (int, map[string]check, map[string]any) {
 	t.Helper()
-	out, errOut, err := runWithPolicy(t, pf, root, nil, "--json", "doctor")
+	out, errOut, err := runWithPolicy(t, pf, root, nil, "--json", "doctor", "--strict")
 	code := doctorCode(t, err)
 	var doc map[string]any
 	if jerr := json.Unmarshal([]byte(out), &doc); jerr != nil {
@@ -46,7 +46,7 @@ func doctorJSON(t *testing.T, pf security.PolicyFile, root string) (int, map[str
 }
 
 // TestDoctorExitCodes: 0 when every check is ok, 1 when one is degraded
-// (a warning, which says what to do), 2 when one is blocking (a failure).
+// and --strict is given, 2 when one is blocking (a failure).
 // The policy checks drive each: a policy with nothing to complain about, a
 // weaker layer that tried to relax it, and a policy file that was refused.
 func TestDoctorExitCodes(t *testing.T) {

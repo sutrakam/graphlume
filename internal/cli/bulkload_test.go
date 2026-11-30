@@ -66,7 +66,7 @@ func TestAnInterruptedFirstIndexIsReportedAndThenRepaired(t *testing.T) {
 		t.Errorf("status does not report the missing schema objects (err %v):\n%s", err, status)
 	}
 	// The missing objects are a warning, so doctor exits degraded.
-	doctor, err := run(t, root, "doctor")
+	doctor, err := run(t, root, "doctor", "--strict")
 	if doctorCode(t, err) != doctorDegraded || !strings.Contains(oneLine(doctor), "schema objects") ||
 		!strings.Contains(oneLine(doctor), "idx_refs_name_binding") {
 		t.Errorf("doctor does not report the missing schema objects (err %v):\n%s", err, doctor)
