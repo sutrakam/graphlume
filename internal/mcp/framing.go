@@ -141,6 +141,11 @@ type Response struct {
 	// took every row with it (audit C-1).
 	TestPlan *tests.TestPlan `json:"test_plan,omitempty"`
 
+	// CallerCounts separates the two numbers of a callers answer: the
+	// functions that call the target, and the call sites they make between
+	// them (Page.Total counts sites). Present on callers answers only.
+	CallerCounts *CallerCounts `json:"caller_counts,omitempty"`
+
 	// Basis says how ONE specific numeric claim in this response was arrived
 	// at. It is a single label, not a per-field map, so it cannot describe a
 	// response that carries more than one kind of number with more than one
@@ -255,6 +260,12 @@ type Response struct {
 	// Present on context and handoff only when a trigger fires; see
 	// escalation.go.
 	Escalation *EscalationAdvisory `json:"escalation,omitempty"`
+}
+
+// CallerCounts is "27 call sites · 10 callers" as numbers.
+type CallerCounts struct {
+	Callers   int `json:"callers"`
+	CallSites int `json:"call_sites"`
 }
 
 // Page is the position of a list answer within the full result.

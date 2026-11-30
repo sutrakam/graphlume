@@ -94,3 +94,14 @@ func TestAnUnknownRiskStillSaysItWasCutAtADepthLimit(t *testing.T) {
 		t.Errorf("fixture: the walk was not truncated:\n%s", text)
 	}
 }
+
+// TestCallersCarriesCallersAndCallSitesApart: audit W-11. The Callers tab
+// showed 27 (call sites) under a line saying 10 callers.
+func TestCallersCarriesCallersAndCallSitesApart(t *testing.T) {
+	fs := serverFor(t, recursiveWithTwoCallSites)
+	_, res := answer(t, fs.sess, "callers", map[string]any{"name": "build_query"})
+	r := wireResponse(t, res)
+	if r.CallerCounts == nil || r.CallerCounts.Callers != 2 || r.CallerCounts.CallSites != 3 {
+		t.Fatalf("want caller_counts {callers: 2, call_sites: 3}, got %+v", r.CallerCounts)
+	}
+}
