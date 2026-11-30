@@ -1958,13 +1958,16 @@ func verifyGraph(cmd *cobra.Command, dbPath string) []check {
 			// than a missed one earns.
 			name: "implausible table names",
 			desc: "table names containing characters no SQL identifier can hold",
+			// An access through an ORM model declared in another file is
+			// stored as model.EntityRef (@entity:module:Class) until bound:
+			// a reference the extractor wrote, not text read as SQL.
 			sql: `SELECT count(*) FROM table_accesses
-			  WHERE table_name GLOB '*[^A-Za-z0-9_.$ ]*'`,
+			  WHERE table_name GLOB '*[^A-Za-z0-9_.$ ]*' AND table_name NOT GLOB '@entity:*'`,
 			impact: "'graphlume db' lists tables your schema does not have; real tables are still correct",
 			remedy: "ignore those rows, and report the file and line below — a string in that file is being read as SQL",
 			examples: `SELECT f.path || ':' || t.start_line || ' (' || t.table_name || ')'
 			   FROM table_accesses t JOIN files f ON f.id = t.file_id
-			  WHERE t.table_name GLOB '*[^A-Za-z0-9_.$ ]*' LIMIT 3`,
+			  WHERE t.table_name GLOB '*[^A-Za-z0-9_.$ ]*' AND t.table_name NOT GLOB '@entity:*' LIMIT 3`,
 		},
 		{
 			// A configuration key of pure punctuation came from a comment, not

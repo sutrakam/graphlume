@@ -3,7 +3,10 @@ package registry
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // ConfigKeysReadWithin returns the configuration key names that code in
@@ -100,11 +103,40 @@ func (r *Registry) DataTouchedBy(ctx context.Context, runID int64, symbolIDs []i
 		}
 		return out, rows.Err()
 	}
+	// An access through an ORM model declared in another file is stored as
+	// a reference to that model (model.EntityRef), kept so a later resolve
+	// can bind it again; it is named here by the table it was bound to.
 	tables, err = read(`
-		SELECT x.table_name, x.access, f.path, x.start_line, COALESCE(x.src_symbol_id, 0), x.certain
-		  FROM table_accesses x JOIN files f ON f.id = x.file_id`)
+		SELECT CASE WHEN x.table_name GLOB '` + model.EntityRefPrefix + `*'
+		            THEN COALESCE(lower(t.name), x.table_name) ELSE x.table_name END,
+		       x.access, f.path, x.start_line, COALESCE(x.src_symbol_id, 0), x.certain
+		  FROM table_accesses x JOIN files f ON f.id = x.file_id
+		  LEFT JOIN symbols t ON t.id = x.bound_symbol_id`)
 	if err != nil {
 		return nil, nil, fmt.Errorf("registry: tables touched: %w", err)
+	}
+	renamed := false
+	for i := range tables {
+		// Not bound: no file here declares the model's table.
+		if _, class, ok := model.ParseEntityRef(tables[i].Name); ok {
+			tables[i].Name = strings.ToLower(class) + " (ORM model; no table declared for it here)"
+			renamed = true
+		}
+	}
+	if renamed {
+		sort.SliceStable(tables, func(a, b int) bool {
+			x, y := tables[a], tables[b]
+			if x.Name != y.Name {
+				return x.Name < y.Name
+			}
+			if x.Path != y.Path {
+				return x.Path < y.Path
+			}
+			if x.Line != y.Line {
+				return x.Line < y.Line
+			}
+			return x.Access < y.Access
+		})
 	}
 	keys, err = read(`
 		SELECT x.key_name, x.mechanism, f.path, x.start_line, COALESCE(x.src_symbol_id, 0), 1
