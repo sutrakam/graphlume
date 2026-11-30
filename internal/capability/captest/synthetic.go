@@ -66,6 +66,14 @@ type SyntheticSpec struct {
 
 	Refs Refs
 
+	// CallRefsPerFile writes that many unresolved call references into each
+	// symbol-bearing file, spread over its lines and named after symbols the
+	// index holds, the way library calls and unbound method calls sit inside
+	// function bodies. The per-definition read of unbound calls that made
+	// context take 60 s on a 1M-reference index (audit B-1) only costs what it
+	// costs with them. Zero writes none.
+	CallRefsPerFile int
+
 	// Path, when set, builds the index in that SQLite file instead of in
 	// memory: what a real index is, so a benchmark gated on time measures
 	// what users run. The caller owns the file and removes it.
@@ -108,6 +116,9 @@ type SyntheticInfo struct {
 	// Entries is how many routes were added, and SinkCallers how many
 	// functions call the sink (see SyntheticSpec.Entries).
 	Entries, SinkCallers int
+
+	// CallRefs is how many references CallRefsPerFile wrote.
+	CallRefs int
 }
 
 // BuildSynthetic generates a repository-scale fixture and returns Deps over the
@@ -274,6 +285,7 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64, 
 
 	createEdgeIndexes(tb, db)
 	seedRefs(tb, db, runID, fileIDs["refs.go"], spec.Refs)
+	info.CallRefs = seedCallRefs(tb, db, runID, spec, paths, fileIDs)
 	seedText(tb, db, spec, paths, fileIDs)
 
 	if err := db.QueryRowContext(ctx,
@@ -314,6 +326,30 @@ const SyntheticHandlerFile = "svc/orders.go"
 // db.Exec, which a definition answers to as "<directory>.<name>", so the
 // file sits in directory db.
 const syntheticSinkFile = "db/sql.go"
+
+// seedCallRefs writes spec.CallRefsPerFile unresolved call references into
+// each symbol-bearing file (see SyntheticSpec.CallRefsPerFile) and returns how
+// many it wrote.
+func seedCallRefs(tb testing.TB, db *store.DB, runID int64, spec SyntheticSpec, paths []string, fileIDs map[string]int64) int {
+	tb.Helper()
+	if spec.CallRefsPerFile <= 0 {
+		return 0
+	}
+	n := 0
+	bulk(tb, db, `
+		INSERT INTO symbol_references (index_run_id, file_id, name, kind, start_line, end_line, resolution)
+		VALUES (?,?,?, 'reference.call', ?, ?, 'unresolved')`,
+		func(emit func(...any)) {
+			for f := 0; f < spec.Files; f++ {
+				for j := 0; j < spec.CallRefsPerFile; j++ {
+					line := 1 + (j*7)%999
+					emit(runID, fileIDs[paths[f]], fmt.Sprintf("sym%d", 1+(f*31+j*17)%spec.Symbols), line, line)
+					n++
+				}
+			}
+		})
+	return n
+}
 
 // seedEntries adds spec.Entries routes, each exposing the function spread
 // evenly through the symbol ids, and the sink Exec in syntheticSinkFile,
