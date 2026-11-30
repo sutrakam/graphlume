@@ -336,6 +336,9 @@ func RecordIndexed(ctx context.Context, home string, entry ProjectEntry) error {
 				continue
 			}
 			p.LastIndexedAt = entry.LastIndexedAt
+			if len(entry.Languages) > 0 {
+				p.Languages = entry.Languages
+			}
 			if entry.GitHead != "" {
 				p.GitHead = entry.GitHead
 			}

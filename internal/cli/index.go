@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -223,7 +224,8 @@ func tryIncremental(cmd *cobra.Command, g *Global, showDigest, rehash bool) (boo
 		report.Digest = digest
 	}
 
-	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, headRevision(ctx, cfg.RepoRoot))
+	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, headRevision(ctx, cfg.RepoRoot),
+		indexedLanguages(ctx, reg, current.ID))
 
 	if g.JSON {
 		return true, emitJSON(cmd.OutOrStdout(), report)
@@ -580,7 +582,8 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		report.Digest = digest
 	}
 
-	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, report.GitRevision)
+	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, report.GitRevision,
+		indexedLanguages(ctx, reg, run.ID))
 
 	return renderIndexReport(cmd, g, report)
 }
@@ -722,7 +725,7 @@ func headRevision(ctx context.Context, root string) string {
 	return sha
 }
 
-func updateProjectRegistry(ctx context.Context, repoRoot, projectName, dbPath string, gitRev string) {
+func updateProjectRegistry(ctx context.Context, repoRoot, projectName, dbPath, gitRev string, langs []string) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return
@@ -734,5 +737,32 @@ func updateProjectRegistry(ctx context.Context, repoRoot, projectName, dbPath st
 		LockPath:      filepath.Join(filepath.Dir(dbPath), "reindex.lock"),
 		LastIndexedAt: time.Now().UTC().Format(time.RFC3339),
 		GitHead:       gitRev,
+		Languages:     langs,
 	})
+}
+
+// indexedLanguages names the run's code languages, most files first, at most
+// five: the LANGS column of `ui projects`. Prose and data formats are left
+// out, as status leaves them out of compiler coverage.
+func indexedLanguages(ctx context.Context, reg *registry.Registry, runID int64) []string {
+	counts, err := reg.LanguageCounts(ctx, runID)
+	if err != nil {
+		return nil
+	}
+	langs := make([]string, 0, len(counts))
+	for l := range counts {
+		if !documentLanguage[l] {
+			langs = append(langs, l)
+		}
+	}
+	sort.Slice(langs, func(i, j int) bool {
+		if counts[langs[i]] != counts[langs[j]] {
+			return counts[langs[i]] > counts[langs[j]]
+		}
+		return langs[i] < langs[j]
+	})
+	if len(langs) > 5 {
+		langs = langs[:5]
+	}
+	return langs
 }
