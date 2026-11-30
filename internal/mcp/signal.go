@@ -17,6 +17,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -201,6 +202,11 @@ type coverage struct {
 	// says GraphLume looked and found little, the other says it never looked.
 	Known bool
 
+	// Unmeasured is non-empty when the resolution figures could not be read
+	// (the call ran out of time, or the read failed), and holds why. It is not
+	// "no references": zero stats from a failed read are a missing figure.
+	Unmeasured string
+
 	// Extracts is false when the symbol's language yields no reference and no
 	// relationship in this index: its calls are not read at all.
 	Extracts bool
@@ -248,7 +254,9 @@ func (s *Server) coverageFor(ctx context.Context, runID int64, language, filePat
 
 	run, err := s.capDeps.ResolutionStats(ctx, runID)
 	if err != nil {
-		// Zero stats read as "no reference data", which is the safe verdict.
+		// Not zero stats: zero reads as "this index recorded no references
+		// at all", which on pulse was said of 2,006,336 references.
+		c.Unmeasured = unmeasuredReason(err)
 		return c
 	}
 	c.setStats(run)
@@ -272,6 +280,14 @@ func (s *Server) coverageFor(ctx context.Context, runID int64, language, filePat
 		c.Known, c.Reliable = true, true
 	}
 	return c
+}
+
+// unmeasuredReason is the parenthesis after "coverage was not measured".
+func unmeasuredReason(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return "timed out"
+	}
+	return "the read failed: " + err.Error()
 }
 
 // requireHierarchy makes the judgement about TYPE relationships rather than
@@ -324,6 +340,8 @@ func (c coverage) rateIsOverridden() bool {
 // level is the one judgement every surface reads.
 func (c coverage) level() ReliabilityLevel {
 	switch {
+	case c.Unmeasured != "":
+		return ReliabilityIncomplete
 	case !c.Extracts, !c.Known, c.NoHierarchy:
 		return ReliabilityNone
 	case !c.Reliable && !c.nameAccounted():
@@ -403,6 +421,9 @@ func (c coverage) lead() string {
 	case ReliabilityUnverified:
 		return c.Misbound
 	case ReliabilityIncomplete:
+		if c.Unmeasured != "" {
+			return fmt.Sprintf("coverage was not measured (%s), so how much of the call graph this answer could see is not known.", c.Unmeasured)
+		}
 		// Every reason the index holds, strongest first. They were one
 		// either-or before, which is how a function passed as a value could not
 		// be said beside an unbound name.
@@ -469,6 +490,10 @@ func (c coverage) caveat(subject string) []string {
 
 	case ReliabilityIncomplete, ReliabilityUnverified:
 		var out []string
+		if c.Unmeasured != "" {
+			out = append(out, "INCOMPLETE — resolution coverage was not measured ("+c.Unmeasured+"). The rows are what "+
+				"the index holds; whether they are all of it is not known. Call again to measure it.")
+		}
 		if c.Misbound != "" {
 			out = append(out, "SOME ROWS ARE PROBABLY NOT CALLS TO THIS DEFINITION — "+c.Misbound+
 				" The rows say how each call is written; discard the ones made on a value, an instance or "+

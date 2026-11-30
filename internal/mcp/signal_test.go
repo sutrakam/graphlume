@@ -1,10 +1,14 @@
 package mcp
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 	"testing/quick"
+	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 )
 
 var allLevels = []ReliabilityLevel{
@@ -195,5 +199,28 @@ func TestLeadOpensTheFirstLine(t *testing.T) {
 	cut := &Response{Summary: "50 caller(s).", Page: &Page{Offset: 0, Returned: 50, Total: 180, NextOffset: 50}}
 	if got := cut.lead(); !strings.HasPrefix(got, leadIncomplete+" — rows 1-50 of 180 are shown. ") {
 		t.Errorf("a cut answer leads with %q", got)
+	}
+}
+
+// TestCoverageThatCouldNotBeReadIsNotReportedAsNoReferences: audit B-1. The
+// coverage read ran out of time on an index of 2,006,336 references, and the
+// answer opened "UNKNOWN — this index recorded no references at all".
+func TestCoverageThatCouldNotBeReadIsNotReportedAsNoReferences(t *testing.T) {
+	fs := newFullServer(t, seedStripeCaller)
+	runID, _, err := fs.srv.currentRun(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	rel := fs.srv.coverageFor(ctx, runID, "", "", capability.TargetBinding{}, aboutContext).reliability("context assembly")
+	if strings.Contains(rel.Lead, "recorded no references") {
+		t.Fatalf("a failed read is reported as an empty index: %q", rel.Lead)
+	}
+	if rel.Level != ReliabilityIncomplete || !strings.Contains(rel.Lead, "coverage was not measured (timed out)") {
+		t.Errorf("want INCOMPLETE, coverage was not measured (timed out); got %s %q", rel.Level, rel.Lead)
+	}
+	if len(rel.Reasons) == 0 || !strings.HasPrefix(rel.Reasons[0], "INCOMPLETE — resolution coverage was not measured (timed out)") {
+		t.Errorf("the caveat does not say it: %q", rel.Reasons)
 	}
 }
