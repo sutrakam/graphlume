@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/redirect"
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/tests"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/tracelookup"
 	"github.com/satyendrakumarsingh/graphlume/internal/compile"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
@@ -133,6 +134,12 @@ type Response struct {
 	// inside one struct is how a reader comes to believe they are the same
 	// mechanism.
 	Omitted *Omission `json:"omitted,omitempty"`
+
+	// TestPlan is the whole run plan of a tests answer: every command with
+	// every test it selects. Like RenamePlan it is not trimmed, and the notes
+	// carry it shortened. A command naming 535 tests outgrew the answer and
+	// took every row with it (audit C-1).
+	TestPlan *tests.TestPlan `json:"test_plan,omitempty"`
 
 	// Basis says how ONE specific numeric claim in this response was arrived
 	// at. It is a single label, not a per-field map, so it cannot describe a

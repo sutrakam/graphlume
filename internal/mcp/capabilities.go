@@ -1030,7 +1030,9 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	if n := s.testsCoverageNote(ctx, runID, rep.Target.SymbolID, rep.Target.Name); n != "" {
 		resp.Notes = append(resp.Notes, n)
 	}
-	resp.Notes = append(resp.Notes, runNotes(tests.MinimalCommands(runnable, tests.RootWorkspace(s.deps.Config.RepoRoot)))...)
+	plan := tests.MinimalCommands(runnable, tests.RootWorkspace(s.deps.Config.RepoRoot))
+	resp.TestPlan = &plan
+	resp.Notes = append(resp.Notes, runNotes(plan)...)
 	for _, s := range tests.SuggestMissingScenarios(rep.Target, rep) {
 		resp.Notes = append(resp.Notes, "Possible gap: "+s.Scenario+" — "+s.Why)
 	}
@@ -1043,17 +1045,35 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	return s.reply(ctx, req, resp)
 }
 
+// maxRunCommandBytes is the longest run command a note carries whole. A
+// command naming each test grows with the tests; longer ones are shortened in
+// the note and carried whole in Response.TestPlan.
+const maxRunCommandBytes = 400
+
+// maxUnplannedNotes is how many "run by hand" notes an answer carries.
+const maxUnplannedNotes = 10
+
 // runNotes are the commands that run the tests listed, strongest signal
 // first. Each says which signal found its tests and at what confidence, so a
 // command over tests matched by filename is not mistaken for one over proven
 // callers.
 func runNotes(plan tests.TestPlan) []string {
 	var out []string
-	for _, c := range plan.Commands {
+	for i, c := range plan.Commands {
+		line := c.CommandLine()
+		if len(line) > maxRunCommandBytes {
+			line = fmt.Sprintf("%s (shortened from %d bytes: the whole command is test_plan.commands[%d] in the "+
+				"structured answer, and the rows name every test)", clip(line, maxRunCommandBytes), len(line), i)
+		}
 		out = append(out, fmt.Sprintf("Run: %s (%d test(s), found by %s, confidence %s)",
-			c.CommandLine(), len(c.Tests), c.Signal, c.Confidence))
+			line, len(c.Tests), c.Signal, c.Confidence))
 	}
-	for _, u := range plan.Unplanned {
+	for i, u := range plan.Unplanned {
+		if i == maxUnplannedNotes {
+			out = append(out, fmt.Sprintf("%d more test(s) have no command and are run by hand; test_plan.unplanned lists them.",
+				len(plan.Unplanned)-maxUnplannedNotes))
+			break
+		}
 		out = append(out, fmt.Sprintf("Run %s (%s) by hand: %s.", u.Test, u.File, u.Reason))
 	}
 	return out
