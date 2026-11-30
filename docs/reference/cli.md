@@ -493,6 +493,34 @@ with `name: graphlume-index-${{ github.sha }}` and `path: out`. Workflows that
 check out with `actions/checkout` need nothing more; the artifact is readable
 by anyone who can read the repository's Actions.
 
+### `statusline`
+
+Shows the session's prompt cache in Claude Code's status line. Claude Code runs
+it and sends a JSON object on standard input; it prints one line:
+
+```text
+TTL 41s | Hit 91.00% | Ctx 62% | 5h 23% | ⚠ Miss: tools_changed (session +310.2kt) | → handoff before cold rebuild (~45.0kt)
+```
+
+| Part | Meaning |
+|---|---|
+| `TTL` | how long the cached prefix stays warm; `COLD` once it is not, `--` when Claude Code has not said, `Cache off` when no response reported cache tokens. Amber under 90 s and red under 30 s for a 5-minute cache, under 10 and 3 minutes for a 1-hour one |
+| `Hit` | cache-read tokens as a share of all input tokens this session, cut to two decimals, never rounded up |
+| `Ctx`, `5h` | context window used; the 5-hour limit used, when the account has one |
+| `⚠ Miss` | for two minutes after a cache miss, its likely cause. The token count is the session's total for all misses |
+| `→ handoff` | a 5-minute cache has under 60 s left and the context is at least half full: the `handoff` tool (or `/compact`) carries the work over for less than rebuilding the cache |
+
+| Command | What it does |
+|---|---|
+| `statusline install [--scope user\|local] [--replace]` | Adds `statusLine` to `~/.claude/settings.json`, or to this project's `.claude/settings.local.json` with `--scope local`. Every other byte of the file is kept, and the previous file is kept as `<name>.graphlume.bak`. Another status line is left alone unless `--replace` is given |
+| `statusline remove [--scope user\|local]` | Takes it out again; a status line GraphLume did not write is left |
+| `statusline --json` | Prints the state as JSON (`schema_version` 1) instead of the line |
+
+It reads standard input only, stores nothing and sends nothing. Cache figures
+need Claude Code 2.1.251 or later (miss causes 2.1.260), cover the main
+conversation and not its subagents, and appear once the folder is trusted.
+`graphlume doctor --claude` checks the set-up.
+
 ### `snapshot pack`, `snapshot pull`
 
 **Answers:** how do I hand a built index to CI or another workstation without
@@ -1171,10 +1199,7 @@ installing, and an indexer with no recorded digest is never fetched at all.
 `indexers pins` prints one tab-separated line per indexer this build may
 install, with five fields: name, version, channel, the reference it installs,
 and the digest it verifies (`-` where the channel verifies itself, as
-`go install` does against the checksum database). A pin installed together with
-pinned peer packages (svelte2tsx, with the svelte compiler and TypeScript) names
-them in its reference and lists their digests after its own in the digest field,
-comma-separated as `package@version=sha256`, so the line changes when a peer does.
+`go install` does against the checksum database).
 
 ```
 $ graphlume indexers pins
@@ -1182,7 +1207,6 @@ scip-go	v0.2.10	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.10	-
 scip-java	0.14.1	standalone-release	scip-java@0.14.1 (standalone release)	sha256:06be799e...
 scip-python	0.6.8	npm	@sourcegraph/scip-python@0.6.8	2fbf424f...
 scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14	92a88678...
-svelte2tsx	0.7.63	npm	svelte2tsx@0.7.63 (with svelte@5.57.3, typescript@5.9.3)	f7232c6b...,svelte@5.57.3=afda7767...,typescript@5.9.3=10e108c9...
 ```
 
 `scip-clang` and `rust-analyzer` are not in this table: they are installed by you,
@@ -4175,16 +4199,43 @@ command that returns it. Confidence reads as a word: proven, very likely,
 uncertain or a guess. There is a Light and Dark theme toggle. See the
 [portal guide](../guides/portal-guide.md).
 
+**One portal for every index.** The portal is a hub: one background process
+on one port that serves every attached repository at
+`http://127.0.0.1:7777/p/<id>/`. `graphlume ui` in an indexed repository
+attaches it, starts the hub if none is running, prints that repository's URL
+and returns to the shell. Run it in another repository, in another terminal,
+and it joins the same hub instead of failing on the port. Switch indexes with
+the selector at the top of the page; add or remove them on the page's
+**Indexes** view or with the subcommands below. The hub opens an index only
+when it is viewed, keeps at most six open and closes one unused for 15
+minutes.
+
 | Flag | Effect |
 |---|---|
-| `--port N` | port to listen on; `0` picks a free one (default `$GRAPHLUME_UI_PORT`, else `7777`) |
+| `--port N` | the hub's port; `0` picks a free one (default `$GRAPHLUME_UI_PORT`, else `7777`) |
 | `--host ADDR` | loopback address to bind: `127.0.0.1`, `::1` or `localhost`; any other address is refused |
-| `--print-url` | print the URL that would be served and exit |
+| `--print-url` | print this repository's URL on the hub and exit |
+| `--open` | open this repository's page in the default browser |
+| `--foreground` | serve the hub in this terminal (Ctrl+C stops it) instead of in the background |
+| `-d`, `--background` | kept for compatibility; the hub runs in the background unless `--foreground` |
 
-The portal has no route that writes. Run `graphlume index` or keep
-`graphlume watch` running to refresh the index.
+| Subcommand | Does |
+|---|---|
+| `ui projects` | every registered repository: ID, name, attached or available, indexed or not, last indexed, languages, path (`--attached`, `--available`, `--json`) |
+| `ui attach [id\|path\|name]` | add an indexed repository to the hub; with no argument at a terminal, pick from a list. A name two repositories share is refused: use the ID |
+| `ui detach <id\|path\|name>` | remove it from the hub; its index and registry entry are untouched |
+| `ui stop` | stop the hub; the attached list is kept for the next `graphlume ui` |
 
-The portal opens the index read-only and registers no route that writes.
+The attached list is `~/.graphlume/hub.json`; the registry
+(`~/.graphlume/registry.json`, written by `init`) stays the record of which
+repositories exist. A change from the page or the CLI reaches a running hub
+within seconds. Run `graphlume index` or keep `graphlume watch` running to
+refresh an index.
+
+The portal opens every index read-only. Its one write is the hub's attached
+list: the Indexes view's Add and Remove, which need a token the hub issues at
+start, take a registry ID (never a path), and pass the same loopback and
+same-origin checks as every other request.
 
 It binds to `127.0.0.1` and refuses requests whose `Host` is not a loopback
 address, because a page on the public internet can otherwise point your own
@@ -4195,7 +4246,7 @@ other origin, so it works offline.
 
 ```
 $ graphlume ui --print-url
-http://127.0.0.1:7777/
+http://127.0.0.1:7777/p/checkout/
 ```
 
 ### `ui export`

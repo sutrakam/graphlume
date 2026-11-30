@@ -149,6 +149,7 @@ QUICK START:
 
 	root.AddCommand(
 		newInitCmd(g),
+		newStatuslineCmd(g),
 		newIndexCmd(g),
 		newIndexersCmd(g),
 		newSemanticCmd(g),

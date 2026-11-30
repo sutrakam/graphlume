@@ -493,6 +493,34 @@ with `name: graphlume-index-${{ github.sha }}` and `path: out`. Workflows that
 check out with `actions/checkout` need nothing more; the artifact is readable
 by anyone who can read the repository's Actions.
 
+### `statusline`
+
+Shows the session's prompt cache in Claude Code's status line. Claude Code runs
+it and sends a JSON object on standard input; it prints one line:
+
+```text
+TTL 41s | Hit 91.00% | Ctx 62% | 5h 23% | ⚠ Miss: tools_changed (session +310.2kt) | → handoff before cold rebuild (~45.0kt)
+```
+
+| Part | Meaning |
+|---|---|
+| `TTL` | how long the cached prefix stays warm; `COLD` once it is not, `--` when Claude Code has not said, `Cache off` when no response reported cache tokens. Amber under 90 s and red under 30 s for a 5-minute cache, under 10 and 3 minutes for a 1-hour one |
+| `Hit` | cache-read tokens as a share of all input tokens this session, cut to two decimals, never rounded up |
+| `Ctx`, `5h` | context window used; the 5-hour limit used, when the account has one |
+| `⚠ Miss` | for two minutes after a cache miss, its likely cause. The token count is the session's total for all misses |
+| `→ handoff` | a 5-minute cache has under 60 s left and the context is at least half full: the `handoff` tool (or `/compact`) carries the work over for less than rebuilding the cache |
+
+| Command | What it does |
+|---|---|
+| `statusline install [--scope user\|local] [--replace]` | Adds `statusLine` to `~/.claude/settings.json`, or to this project's `.claude/settings.local.json` with `--scope local`. Every other byte of the file is kept, and the previous file is kept as `<name>.graphlume.bak`. Another status line is left alone unless `--replace` is given |
+| `statusline remove [--scope user\|local]` | Takes it out again; a status line GraphLume did not write is left |
+| `statusline --json` | Prints the state as JSON (`schema_version` 1) instead of the line |
+
+It reads standard input only, stores nothing and sends nothing. Cache figures
+need Claude Code 2.1.251 or later (miss causes 2.1.260), cover the main
+conversation and not its subagents, and appear once the folder is trusted.
+`graphlume doctor --claude` checks the set-up.
+
 ### `snapshot pack`, `snapshot pull`
 
 **Answers:** how do I hand a built index to CI or another workstation without
