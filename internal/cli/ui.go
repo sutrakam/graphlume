@@ -60,13 +60,14 @@ const (
 	// uiShutdownGrace bounds how long a Ctrl-C waits for in-flight reads.
 	uiShutdownGrace = 3 * time.Second
 
-	// hubStartWait bounds how long `ui` waits for a hub it started to answer.
-	hubStartWait = 5 * time.Second
-
 	// hubRefreshEvery is how often the hub re-checks hub.json, so a detach
 	// from another terminal closes that project's index promptly.
 	hubRefreshEvery = 2 * time.Second
 )
+
+// hubStartWait bounds how long `ui` waits for a hub it started to answer. A
+// variable only so a test can shorten it.
+var hubStartWait = 5 * time.Second
 
 func newUICmd(g *Global) *cobra.Command {
 	var (
