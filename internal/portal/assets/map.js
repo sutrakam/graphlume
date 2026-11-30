@@ -182,6 +182,7 @@ export function mapView(params, deps) {
   readTokens();
   const { h } = D;
   S.view = VIEWS.some((v) => v.id === params.v) ? params.v : (params.v === 'trace' ? 'trace' : 'map');
+  if ('arch' in params) S.archOn = params.arch === '1';
   const at = params.at || '';
   if (at !== S.at) {
     if (at) S.sel = { type: 'part', key: at, kind: isDir(at) ? 'dir' : 'file', label: lastSeg(at).replace(/\/$/, '') || at, node: at };
@@ -249,8 +250,10 @@ function drawBar() {
     }, n === 1 ? '1 Direct' : n === 2 ? '2 Hops' : '3 All')));
   const refs = h('label', { class: 'mp-check', title: 'Also draw plain references (a name used without a call). There are many; the picture gets busy.' },
     h('input', { type: 'checkbox', checked: S.refs, onchange: (e) => { S.refs = e.target.checked; reload(); } }), 'Include references');
+  const arch = h('label', { class: 'mp-check', title: 'Outline the boxes holding a call the declared architecture forbids (the arch tool).' },
+    h('input', { type: 'checkbox', checked: !!S.archOn, onchange: (e) => { S.archOn = e.target.checked; reload(); } }), 'Architecture');
   const treeBtn = h('button', { type: 'button', class: 'quiet-btn mp-treebtn', 'aria-pressed': String(!S.treeOff), title: 'Show or hide the explorer (E)', onclick: toggleTree }, 'Explorer');
-  ui.bar.replaceChildren(treeBtn, views, h('span', { class: 'mp-sep' }), h('span', { class: 'mp-lab', text: 'Show' }), floors, depth, refs,
+  ui.bar.replaceChildren(treeBtn, views, h('span', { class: 'mp-sep' }), h('span', { class: 'mp-lab', text: 'Show' }), floors, depth, refs, arch,
     h('span', { class: 'mp-grow' }),
     h('button', { type: 'button', class: 'quiet-btn', onclick: () => openTrace(), title: 'Shortest route from one symbol to another' }, 'Trace'),
     h('button', { type: 'button', class: 'quiet-btn', onclick: () => { S.tab = 'context'; drawInspector(); }, title: 'What to read for a task' }, 'Context'));
@@ -974,6 +977,11 @@ async function load() {
     else if (S.view === 'trace') scene = await loadTrace();
     if (seq !== loadSeq) return;
     if (scene.redirect) { location.replace(hashFor(scene.redirect)); return; }
+    if (S.archOn && S.view === 'map' && scene.nodes.length) {
+      await markArchitecture(scene);
+      if (seq !== loadSeq) return;
+    }
+    S.ui.canvas.dataset.archMarked = String(scene.archMarked || 0);
     S.ui.canvas.classList.remove('loading');
     setScene(scene);
     drawCrumbs(scene.note, scene.action);
@@ -988,6 +996,28 @@ async function load() {
     drawCrumbs();
     setStatus(`The index could not answer: ${err.message}`, 'bad');
   }
+}
+
+/* The architecture overlay. Boxes that hold a call the declared architecture
+   forbids are outlined in the "bad" colour and the legend counts the calls.
+   Which rule and which call are on the Policy & CI page; the map says where. */
+async function markArchitecture(scene) {
+  let a;
+  try { a = await tool('arch', {}, 'calls the declared architecture forbids'); } catch (err) {
+    scene.archNote = `The architecture could not be read: ${err.message}`;
+    return;
+  }
+  if (!a.architecture_declared) { scene.archNote = 'No architecture is declared in .graphlume.yml'; return; }
+  const files = (a.violations || []).map((v) => v.file_path).filter(Boolean);
+  let marked = 0;
+  for (const n of scene.nodes) {
+    const k = String(n.id);
+    n.arch = files.filter((f) => (isDir(k) ? f.startsWith(k) : f === k)).length;
+    if (n.arch) marked++;
+  }
+  const v = (a.violations || []).length;
+  scene.archMarked = marked;
+  scene.archNote = `${v} call${v === 1 ? '' : 's'} break the declared architecture`;
 }
 
 async function loadDirs(base) {
@@ -1607,8 +1637,8 @@ function drawNode(c, sc, n, dim) {
   }
   c.fillStyle = sel ? C['accent-soft'] : hov ? C.well : n.boundary ? C.ground : C.sheet;
   rr(c, x, y, n.w, n.h, 8); c.fill();
-  c.lineWidth = sel ? 2 : n.target ? 2.2 : 1.2;
-  c.strokeStyle = n.weak ? tierCol(n.weak) : sel ? C.accent : n.target ? C.accent : C['line-strong'];
+  c.lineWidth = n.arch ? 2.6 : sel ? 2 : n.target ? 2.2 : 1.2;
+  c.strokeStyle = n.arch ? C.bad : n.weak ? tierCol(n.weak) : sel ? C.accent : n.target ? C.accent : C['line-strong'];
   if (n.boundary || n.outside) c.setLineDash([5, 4]); rr(c, x, y, n.w, n.h, 8); c.stroke(); c.setLineDash([]);
   c.save(); rr(c, x, y, n.w, n.h, 8); c.clip(); c.fillStyle = kindCol(n.kind); c.fillRect(x, y, 4, n.h); c.restore();
   if (cam.k < 0.3) { c.globalAlpha = 1; return; }
@@ -2133,6 +2163,7 @@ function drawLegend(sc) {
   } else {
     rows.push(...TIER_ORDER.map(line));
     if (sc.kind === 'map') rows.push(h('li', null, h('span', { class: 'mp-box mp-dashed' }), 'outside this level'));
+    if (sc.archNote) rows.push(h('li', null, h('span', { class: 'mp-box mp-arch' }), sc.archNote));
     if (sc.kind === 'impact') rows.push(h('li', null, h('span', { class: 'mp-box' }), 'border = weakest link to the centre'));
   }
   L.replaceChildren(h('ul', null, rows));

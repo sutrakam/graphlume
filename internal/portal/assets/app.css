@@ -410,6 +410,7 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 .mp-box.mp-dotted { border-style: dotted; border-color: var(--c-medium); }
 .mp-box.mp-fill-exact { background: var(--c-exact); border-color: var(--c-exact); }
 .mp-box.mp-fill-low { background: var(--c-low); border-color: var(--c-low); }
+.mp-box.mp-arch { border: 2.5px solid var(--bad); }
 .mp-ramp { display: inline-block; width: 26px; height: 12px; border-radius: 3px; background: linear-gradient(90deg, var(--good), var(--caution), var(--bad)); }
 .mp-hatch { display: inline-block; width: 18px; height: 12px; border-radius: 3px; background: repeating-linear-gradient(45deg, var(--ink-3) 0 2px, var(--well) 2px 5px); }
 .mp-zoom { position: absolute; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 4px; }
