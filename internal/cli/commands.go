@@ -105,14 +105,17 @@ All figures are read from the registry. Nothing is estimated.`,
 				if errors.As(err, &newer) {
 					st.IndexStatus = "newer"
 					st.ExpectedSchema = newer.Latest
+					st.CountsUnavailable = fmt.Sprintf("schema v%d", newer.Found)
 					return renderStatus(cmd, g, st, newer.Error()+".")
 				}
 				var outdated *store.ErrSchemaOutdated
 				if errors.As(err, &outdated) {
 					st.IndexStatus = "outdated"
 					st.ExpectedSchema = outdated.Wanted
+					st.CountsUnavailable = fmt.Sprintf("schema v%d", outdated.Found)
 					return renderStatus(cmd, g, st, fmt.Sprintf(
-						"Index schema is v%d but this build expects v%d. Run 'graphlume index' to upgrade.",
+						"Index schema is v%d but this build expects v%d. Run 'graphlume migrate' to upgrade it in place "+
+							"(about a second; 'graphlume index' upgrades it too).",
 						outdated.Found, outdated.Wanted))
 				}
 				return err
@@ -272,13 +275,17 @@ type statusReport struct {
 	SchemaVersion int    `json:"schema_version"`
 	// ExpectedSchema is set only when the index is behind this build, so that
 	// a JSON consumer can tell "v4, current" from "v4, needs upgrade to v5".
-	ExpectedSchema int    `json:"expected_schema,omitempty"`
-	IndexRun       int64  `json:"index_run,omitempty"`
-	GitRevision    string `json:"git_revision,omitempty"`
-	Files          int64  `json:"files"`
-	Symbols        int64  `json:"symbols"`
-	Edges          int64  `json:"relationships"`
-	ParseFailures  int64  `json:"parse_failures"`
+	ExpectedSchema int `json:"expected_schema,omitempty"`
+	// CountsUnavailable is set when the index's schema is not this build's,
+	// so its rows were not counted ("schema v5"). Files and Symbols are then
+	// 0 because they were not read, not because the index is empty.
+	CountsUnavailable string `json:"counts_unavailable,omitempty"`
+	IndexRun          int64  `json:"index_run,omitempty"`
+	GitRevision       string `json:"git_revision,omitempty"`
+	Files             int64  `json:"files"`
+	Symbols           int64  `json:"symbols"`
+	Edges             int64  `json:"relationships"`
+	ParseFailures     int64  `json:"parse_failures"`
 	// ParseFailures (above) is files whose indexing was abandoned: the parse
 	// failed, or was stopped before the end of the file. It is what makes an
 	// index DEGRADED.
@@ -415,7 +422,10 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 	if st.GitRevision != "" {
 		_, _ = fmt.Fprintf(w, "Revision:\t%s\n", st.GitRevision)
 	}
-	if st.IndexStatus != "absent" && st.IndexStatus != "empty" {
+	if st.CountsUnavailable != "" {
+		_, _ = fmt.Fprintf(w, "Counts:\tunavailable (%s)\n", st.CountsUnavailable)
+	}
+	if st.CountsUnavailable == "" && st.IndexStatus != "absent" && st.IndexStatus != "empty" {
 		_, _ = fmt.Fprintf(w, "Files:\t%d\n", st.Files)
 		_, _ = fmt.Fprintf(w, "Symbols:\t%d\n", st.Symbols)
 		var totalExactEdges int64
