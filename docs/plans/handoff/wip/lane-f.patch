@@ -1,0 +1,2240 @@
+diff --git a/docs/reference/mcp-tools.md b/docs/reference/mcp-tools.md
+index 0d226fd..ad1433e 100644
+--- a/docs/reference/mcp-tools.md
++++ b/docs/reference/mcp-tools.md
+@@ -83,7 +83,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
+ | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
+ | `prompt` | full | `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
+ | `handoff` | full | `base`, `budget`, `goal` | Token-budgeted handoff from the working tree's diff: changed definitions (deleted first), their callers, tests to run, and every changed file. |
+-| `taint` | full | `max_call_depth`, `max_states_per_source` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
++| `taint` | full | `files`, `max_call_depth`, `max_states_per_source`, `scope` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. Scoped to the changed files by default. |
+ | `skeleton` | full | `path` (required) | Signature-only view of one file, implementation bodies stripped; each answer reports its measured reduction. |
+ | `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
+ | `scope` | full | `max_files`, `task` (required) | Brief a task before coding: entry files, tests to run, files not to read and hotspots. |
+@@ -893,6 +893,19 @@ the way.
+   one is cut.
+ - Only `CALLS` edges are followed. Each entry point has its own budget, so one
+   large handler cannot starve the others.
++- **Scope.** When the call names `files`, or (naming none) the working tree
++  has changes (`git status`, untracked files included, both sides of a
++  rename), only the entry points that reach a definition in a changed file
++  within `max_call_depth` bound calls are walked, and each is walked exactly
++  as a whole-index walk would walk it: its findings are reported whole, even
++  those whose path does not pass through the change. A route declared in a
++  changed file makes its handler an entry point. When the change's callers
++  reach more than 50,000 definitions, every entry point is walked instead and
++  the notes say so. A clean working tree, one whose changes cannot be read,
++  or `scope` `full` walks every entry point.
++- Either way, only what the walked entry points reach is read: the calls out
++  of each definition they reach, a frontier at a time, never the whole run's
++  edges.
+ 
+ A finding is a call path, not a proven data flow: it does not show that the
+ request's input is what reaches the sink. Its confidence is the weakest edge on
+@@ -904,8 +917,10 @@ out are listed in the notes.
+ 
+ | Parameter | Type | Required | Description |
+ |---|---|---|---|
++| `files` | array | no | Changed files, relative to the repository root (at most 10,000): walk only the entry points that reach a definition in one. A path outside the repository is refused (`invalid_argument`). Default: the working tree's changed files |
+ | `max_call_depth` | integer | no | Most `CALLS` hops from an entry point, 1 to 32. Default 8 |
+ | `max_states_per_source` | integer | no | Each entry point's budget of definitions visited, 1 to 100000. Default 2000 |
++| `scope` | string | no | `auto` (the default): diff-scoped when `files` are named or the working tree has changes, every entry point otherwise. `full`: every entry point; refused with `files` |
+ 
+ ### `skeleton`
+ 
+diff --git a/internal/acquire/git/workingtree.go b/internal/acquire/git/workingtree.go
+index 9679923..10bd600 100644
+--- a/internal/acquire/git/workingtree.go
++++ b/internal/acquire/git/workingtree.go
+@@ -113,6 +113,26 @@ func TrackedChanges(ctx context.Context, root string) ([]string, error) {
+ 	return changed, nil
+ }
+ 
++// ChangedFiles lists every file that differs between root's working tree
++// and HEAD: modified, added, deleted, untracked, and for a rename both the
++// new path and the old one. Untracked files are listed one by one, never as
++// the directory that holds them, so a new file in a new directory is named
++// as itself.
++func ChangedFiles(ctx context.Context, root string) ([]string, error) {
++	entries, _, err := workingTreeStatus(ctx, root, "all")
++	if err != nil {
++		return nil, err
++	}
++	out := make([]string, 0, len(entries))
++	for _, e := range entries {
++		out = append(out, e.Path)
++		if e.OrigPath != "" {
++			out = append(out, e.OrigPath)
++		}
++	}
++	return out, nil
++}
++
+ func workingTreeStatus(ctx context.Context, root, untracked string) ([]StatusEntry, []byte, error) {
+ 	prefix, err := repoPrefix(ctx, root)
+ 	if err != nil {
+diff --git a/internal/acquire/git/workingtree_test.go b/internal/acquire/git/workingtree_test.go
+index 2de9307..f9baf3a 100644
+--- a/internal/acquire/git/workingtree_test.go
++++ b/internal/acquire/git/workingtree_test.go
+@@ -6,6 +6,7 @@ import (
+ 	"os/exec"
+ 	"path/filepath"
+ 	"reflect"
++	"sort"
+ 	"testing"
+ )
+ 
+@@ -99,6 +100,46 @@ func TestWorkingTreeStatusOnARealRepository(t *testing.T) {
+ 	}
+ }
+ 
++// TestChangedFilesNamesEachNewFile: a new file in a new directory is
++// listed as itself, not as the directory (which names no file), and a
++// rename lists both sides.
++func TestChangedFilesNamesEachNewFile(t *testing.T) {
++	dir := t.TempDir()
++	run := func(args ...string) {
++		t.Helper()
++		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
++		if out, err := cmd.CombinedOutput(); err != nil {
++			t.Fatalf("git %v: %v\n%s", args, err, out)
++		}
++	}
++	write := func(name, body string) {
++		t.Helper()
++		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	run("init", "-q")
++	write("alpha.go", "package a\n")
++	write("old.go", "package a\n\nfunc Old() {}\n")
++	run("add", ".")
++	run("commit", "-q", "-m", "init")
++	write("alpha.go", "package a\n\nfunc F() {}\n")
++	write("api/v2/handler.go", "package v2\n")
++	run("mv", "old.go", "renamed.go")
++
++	got, err := ChangedFiles(context.Background(), dir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	sort.Strings(got)
++	if want := []string{"alpha.go", "api/v2/handler.go", "old.go", "renamed.go"}; !reflect.DeepEqual(got, want) {
++		t.Fatalf("ChangedFiles = %q, want %q", got, want)
++	}
++}
++
+ func TestParseCatFileBatch(t *testing.T) {
+ 	raw := []byte("aaa blob 3\nx\ny\nHEAD:gone missing\nbbb blob 0\n\n")
+ 	got, err := parseCatFileBatch(raw, []string{"one", "gone", "empty"})
+diff --git a/internal/capability/captest/synthetic.go b/internal/capability/captest/synthetic.go
+index b2ed7da..db84ddd 100644
+--- a/internal/capability/captest/synthetic.go
++++ b/internal/capability/captest/synthetic.go
+@@ -57,6 +57,13 @@ type SyntheticSpec struct {
+ 	// and looks for. Zero leaves the fixture without them.
+ 	Entries, SinkEvery int
+ 
++	// HandlerFile adds SyntheticHandlerFile: a route bound to a handler that
++	// nothing else calls, which calls a helper in the same file, which calls
++	// the sink and an ordinary function. It is the shape of a typical edited
++	// handler file, which a diff-scoped taint walk starts from. Needs Entries
++	// (for the sink).
++	HandlerFile bool
++
+ 	Refs Refs
+ }
+ 
+@@ -140,6 +147,9 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64,
+ 	paths[spec.Files] = "refs.go"
+ 	if spec.Entries > 0 {
+ 		paths = append(paths, syntheticSinkFile)
++		if spec.HandlerFile {
++			paths = append(paths, SyntheticHandlerFile)
++		}
+ 	}
+ 	for i := 0; i < spec.Files; i++ {
+ 		// One directory per ten files, and every tenth file a test file, so
+@@ -270,6 +280,9 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64,
+ 	return capability.NewDeps(registry.New(db), graph.New(db)), runID, info
+ }
+ 
++// SyntheticHandlerFile is the file SyntheticSpec.HandlerFile adds.
++const SyntheticHandlerFile = "svc/orders.go"
++
+ // syntheticSinkFile holds the sink definition. Taint's default rules name
+ // db.Exec, which a definition answers to as "<directory>.<name>", so the
+ // file sits in directory db.
+@@ -296,6 +309,12 @@ func seedEntries(tb testing.TB, db *store.DB, runID int64, spec SyntheticSpec, p
+ 				emit(spec.Symbols+e, runID, fileIDs[path], string(model.KindEndpoint), name, path+"#"+name, 1, 1)
+ 			}
+ 			emit(sinkID, runID, fileIDs[syntheticSinkFile], string(model.KindFunction), "Exec", syntheticSinkFile+":Exec", 1, 9)
++			if spec.HandlerFile {
++				f := fileIDs[SyntheticHandlerFile]
++				emit(sinkID+1, runID, f, string(model.KindEndpoint), "POST /orders", SyntheticHandlerFile+"#POST /orders", 1, 1)
++				emit(sinkID+2, runID, f, string(model.KindFunction), "CreateOrder", SyntheticHandlerFile+":CreateOrder", 3, 12)
++				emit(sinkID+3, runID, f, string(model.KindFunction), "saveOrder", SyntheticHandlerFile+":saveOrder", 14, 24)
++			}
+ 		})
+ 	callers := 0
+ 	bulk(tb, db, `
+@@ -311,6 +330,12 @@ func seedEntries(tb testing.TB, db *store.DB, runID int64, spec SyntheticSpec, p
+ 				}
+ 				emit(runID, spec.Symbols+e, handler, string(model.EdgeExposes))
+ 			}
++			if spec.HandlerFile {
++				emit(runID, sinkID+1, sinkID+2, string(model.EdgeExposes))
++				emit(runID, sinkID+2, sinkID+3, string(model.EdgeCalls))
++				emit(runID, sinkID+3, sinkID, string(model.EdgeCalls))
++				emit(runID, sinkID+3, 4242, string(model.EdgeCalls))
++			}
+ 			if spec.SinkEvery <= 0 {
+ 				return
+ 			}
+diff --git a/internal/mcp/perf_bench_test.go b/internal/mcp/perf_bench_test.go
+index ab058d3..f97822c 100644
+--- a/internal/mcp/perf_bench_test.go
++++ b/internal/mcp/perf_bench_test.go
+@@ -12,6 +12,7 @@ import (
+ 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+ 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
+ 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
++	"github.com/satyendrakumarsingh/graphlume/internal/taint"
+ 
+ 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+ )
+@@ -36,7 +37,7 @@ func loadLargeIndex(b *testing.B) largeIndex {
+ 	b.Helper()
+ 	largeOnce.Do(func() {
+ 		spec := captest.DefaultSyntheticSpec()
+-		spec.Entries, spec.SinkEvery = 2_700, 50
++		spec.Entries, spec.SinkEvery, spec.HandlerFile = 2_700, 50, true
+ 		spec.TextFiles, spec.TextLines = spec.Files, 40
+ 		deps, runID, info := captest.BuildSynthetic(b, spec)
+ 		reg, ok := deps.Registry.(*registry.Registry)
+@@ -81,23 +82,42 @@ func benchServer(b *testing.B, cfg config.Config) (*Server, *sdk.ClientSession,
+ 
+ // BenchmarkTaintDiffScoped is what a taint call costs right after an edit:
+ // the analysis is cached by index state, which an edit changes, so the call
+-// after one always walks. Taint has no diff scope yet, so whole_index is the
+-// walk a diff-scoped call is measured against: every file, symbol and edge
+-// of the run read, then up to 1,000 entry points walked.
++// after one always walks.
++//
++// diff_scoped is the default after an edit: here the edit is to a handler's
++// file (captest.SyntheticHandlerFile), so the walk starts only from the one
++// entry point that reaches it and reads only what that reaches.
++// diff_reaching_most edits two ordinary files of the random graph, whose
++// callers within 8 hops are most of the index, so the walk is the whole
++// index's. whole_index is scope 'full': every entry point, up to 1,000.
++// entries/op is how many entry points each walked.
+ func BenchmarkTaintDiffScoped(b *testing.B) {
+ 	srv, _, runID := benchServer(b, config.Defaults())
+-	b.Run("whole_index", func(b *testing.B) {
+-		b.ReportAllocs()
+-		for i := 0; i < b.N; i++ {
+-			rep, fail := srv.analyzeTaint(context.Background(), runID, taintArgs{})
+-			if fail != nil {
+-				b.Fatalf("taint failed: %v", fail.Content)
+-			}
+-			if rep.Sources == 0 || len(rep.Findings) == 0 {
+-				b.Fatalf("walked %d entry points and found %d paths; the fixture has both", rep.Sources, len(rep.Findings))
++	for _, tc := range []struct {
++		name  string
++		scope taint.Scope
++	}{
++		{"diff_scoped", taint.Scope{Changed: []string{captest.SyntheticHandlerFile}}},
++		{"diff_reaching_most", taint.Scope{Changed: []string{"pkg0/file1.go", "pkg52/file523.go"}}},
++		{"whole_index", taint.Scope{}},
++	} {
++		b.Run(tc.name, func(b *testing.B) {
++			b.ReportAllocs()
++			var rep taint.Report
++			for i := 0; i < b.N; i++ {
++				var fail *sdk.CallToolResult
++				rep, fail = srv.analyzeTaint(context.Background(), runID, taintArgs{}, tc.scope)
++				if fail != nil {
++					b.Fatalf("taint failed: %v", fail.Content)
++				}
++				if rep.Sources == 0 || len(rep.Findings) == 0 {
++					b.Fatalf("walked %d entry points and found %d paths; the fixture has both", rep.Sources, len(rep.Findings))
++				}
+ 			}
+-		}
+-	})
++			b.ReportMetric(float64(rep.Sources), "entries/op")
++			b.Logf("%s: scope %s, %d entry points, %d findings, %d definitions visited", tc.name, rep.Scope, rep.Sources, len(rep.Findings), rep.VisitedStates)
++		})
++	}
+ }
+ 
+ // groundingPrompts are the shapes an agent's prompt takes, naming
+diff --git a/internal/mcp/server.go b/internal/mcp/server.go
+index 8b9a96f..885376f 100644
+--- a/internal/mcp/server.go
++++ b/internal/mcp/server.go
+@@ -177,8 +177,12 @@ type Server struct {
+ 	// whole index can be reused while it holds (see taint.go).
+ 	runStamp atomic.Value // string
+ 
+-	// taint serialises whole-index taint analyses and keeps the last one.
++	// taint serialises taint analyses and keeps the last one.
+ 	taint taintCache
++	// workingChanges lists the working tree's changed files, which scope a
++	// taint call that names none (acquiregit.ChangedFiles; a test replaces
++	// it).
++	workingChanges func(ctx context.Context, root string) ([]string, error)
+ 
+ 	// headRepo is a git handle opened once for the server's lifetime, used to
+ 	// read HEAD fresh on every request via HeadSHA.
+@@ -313,6 +317,8 @@ func newServer(deps Deps, share *Server) (*Server, error) {
+ 		prechecker: prechecker,
+ 		usage:      newUsageBook(),
+ 		now:        time.Now,
++
++		workingChanges: acquiregit.ChangedFiles,
+ 	}
+ 
+ 	if err := s.registerTools(); err != nil {
+diff --git a/internal/mcp/taint.go b/internal/mcp/taint.go
+index 72353c5..e1184d1 100644
+--- a/internal/mcp/taint.go
++++ b/internal/mcp/taint.go
+@@ -3,20 +3,34 @@ package mcp
+ import (
+ 	"context"
+ 	"fmt"
++	"path"
+ 	"path/filepath"
++	"sort"
+ 	"strings"
+ 	"sync"
++	"time"
+ 
++	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+ 	"github.com/satyendrakumarsingh/graphlume/internal/taint"
++	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+ 
+ 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+ )
+ 
+ type taintArgs struct {
+-	MaxCallDepth       int `json:"max_call_depth,omitempty" jsonschema:"Most CALLS hops from an entry point. Default 8."`
+-	MaxStatesPerSource int `json:"max_states_per_source,omitempty" jsonschema:"Each entry point's own budget of definitions visited, so one large handler cannot starve the others. Default 2000."`
++	MaxCallDepth       int      `json:"max_call_depth,omitempty" jsonschema:"Most CALLS hops from an entry point. Default 8."`
++	MaxStatesPerSource int      `json:"max_states_per_source,omitempty" jsonschema:"Each entry point's own budget of definitions visited, so one large handler cannot starve the others. Default 2000."`
++	Files              []string `json:"files,omitempty" jsonschema:"Changed files, relative to the repository root: walk only the entry points that reach a definition in one. Default: the working tree's changed files (git status)."`
++	Scope              string   `json:"scope,omitempty" jsonschema:"'auto' (the default) is diff-scoped when files are named or the working tree has changes, and walks every entry point otherwise; 'full' always walks every entry point."`
+ }
+ 
++// taintMaxFiles caps the files one call may name.
++const taintMaxFiles = 10_000
++
++// taintTreeReadLimit bounds the git status that finds the working tree's
++// changes; on a 17,700-file checkout it takes 100-200 ms.
++const taintTreeReadLimit = 5 * time.Second
++
+ func (s *Server) registerTaint(allowed map[string]bool) {
+ 	if s.deps.Graph == nil {
+ 		return
+@@ -34,13 +48,34 @@ func (s *Server) runTaint(ctx context.Context, call *sdk.CallToolRequest, args t
+ 	if args.MaxStatesPerSource < 0 || args.MaxStatesPerSource > 100000 {
+ 		return failWith("invalid_argument", "Pass max_states_per_source from 1 to 100000.", "max_states_per_source %d is out of range", args.MaxStatesPerSource)
+ 	}
++	switch args.Scope {
++	case "", "auto":
++	case "full":
++		if len(args.Files) > 0 {
++			return failWith("invalid_argument", "Pass files, or scope 'full', not both.", "scope 'full' walks every entry point, so files cannot narrow it")
++		}
++	default:
++		return failWith("invalid_argument", "Pass scope 'auto' or 'full'.", "scope %q is not one of auto, full", args.Scope)
++	}
++	if len(args.Files) > taintMaxFiles {
++		return failWith("invalid_argument", fmt.Sprintf("Pass at most %d files.", taintMaxFiles), "%d files named", len(args.Files))
++	}
++	changed, err := taintFiles(s.deps.Config.RepoRoot, args.Files)
++	if err != nil {
++		return failWith("invalid_argument", "Pass paths relative to the repository root, inside it.", "%v", err)
++	}
++	var notes []string
++	if args.Scope != "full" && len(changed) == 0 {
++		changed, notes = s.taintWorkingChanges(ctx)
++	}
++
+ 	runID, status, err := s.currentRun(ctx)
+ 	if err != nil {
+ 		return s.noRun(ctx, call, err)
+ 	}
+-	// One analysis at a time per server: each loads every file, symbol and
+-	// edge of the run, and four at once took a 17,700-file server from
+-	// 845 MB to 2.4 GB. A caller waits only as long as its own context.
++	// One analysis at a time per server: a whole-index walk reads much of
++	// the index, and four at once took a 17,700-file server from 845 MB to
++	// 2.4 GB. A caller waits only as long as its own context.
+ 	select {
+ 	case s.taint.sem() <- struct{}{}:
+ 	case <-ctx.Done():
+@@ -48,21 +83,64 @@ func (s *Server) runTaint(ctx context.Context, call *sdk.CallToolRequest, args t
+ 	}
+ 	defer func() { <-s.taint.sem() }()
+ 	stamp, _ := s.runStamp.Load().(string)
+-	key := fmt.Sprintf("%s|%d|%d", stamp, args.MaxCallDepth, args.MaxStatesPerSource)
++	key := fmt.Sprintf("%s|%d|%d|%s", stamp, args.MaxCallDepth, args.MaxStatesPerSource, strings.Join(changed, "\x00"))
+ 	rep, ok := s.taint.get(key)
+ 	if !ok {
+ 		var fail *sdk.CallToolResult
+-		if rep, fail = s.analyzeTaint(ctx, runID, args); fail != nil {
++		if rep, fail = s.analyzeTaint(ctx, runID, args, taint.Scope{Changed: changed}); fail != nil {
+ 			return fail, nil, nil
+ 		}
+ 		s.taint.put(key, rep)
+ 	}
+-	return s.taintReply(ctx, call, runID, status, rep)
++	return s.taintReply(ctx, call, runID, status, rep, notes)
+ }
+ 
+-// taintCache holds the last whole-index analysis, keyed by the index state
+-// it read and its options: the analysis is a function of those alone, so a
+-// repeated call on an unchanged index is answered without walking it again.
++// taintFiles turns the files a caller named into the index's paths, sorted
++// and without repeats. They are only looked up in the index, never read, but
++// a path outside the repository can name nothing in it and is refused.
++func taintFiles(root string, files []string) ([]string, error) {
++	seen := map[string]bool{}
++	var out []string
++	for _, f := range files {
++		p := repoRelative(root, f)
++		if p == "" || strings.ContainsRune(p, 0) {
++			return nil, fmt.Errorf("files: an empty path")
++		}
++		p = path.Clean(filepath.ToSlash(p))
++		if path.IsAbs(p) || filepath.IsAbs(p) || filepath.VolumeName(p) != "" || p == ".." || strings.HasPrefix(p, "../") {
++			return nil, fmt.Errorf("files: %q is not inside the repository", clipEchoed(f))
++		}
++		if !seen[p] {
++			seen[p] = true
++			out = append(out, p)
++		}
++	}
++	sort.Strings(out)
++	return out, nil
++}
++
++// taintWorkingChanges returns the working tree's changed files, untracked
++// ones included (a new handler is a new file), or none with a note saying
++// why the walk is not scoped to them.
++func (s *Server) taintWorkingChanges(ctx context.Context) ([]string, []string) {
++	root := s.deps.Config.RepoRoot
++	if root == "" {
++		return nil, []string{"No repository root is configured, so the working tree's changes are unknown: every entry point was walked."}
++	}
++	readCtx, cancel := context.WithTimeout(ctx, taintTreeReadLimit)
++	defer cancel()
++	files, err := s.workingChanges(readCtx, root)
++	if err != nil {
++		return nil, []string{fmt.Sprintf("The working tree's changes could not be read (%s), so every entry point was walked.", clipEchoed(err.Error()))}
++	}
++	out, _ := taintFiles(root, files)
++	return out, nil
++}
++
++// taintCache holds the last analysis, keyed by the index state it read, its
++// options and the changed files it was scoped to: the analysis is a function
++// of those alone, so a repeated call on an unchanged index is answered
++// without walking it again.
+ type taintCache struct {
+ 	once sync.Once
+ 	ch   chan struct{}
+@@ -94,32 +172,70 @@ func (c *taintCache) put(key string, rep taint.Report) {
+ 	c.mu.Unlock()
+ }
+ 
+-// analyzeTaint reads the run and walks it.
+-func (s *Server) analyzeTaint(ctx context.Context, runID int64, args taintArgs) (taint.Report, *sdk.CallToolResult) {
+-	fail := func(err error, format string) (taint.Report, *sdk.CallToolResult) {
+-		res, _, _ := failFrom(err, format, err)
+-		return taint.Report{}, res
++// analyzeTaint walks the run, reading only what the walk reaches.
++func (s *Server) analyzeTaint(ctx context.Context, runID int64, args taintArgs, scope taint.Scope) (taint.Report, *sdk.CallToolResult) {
++	rep, err := taint.Walk(ctx, taintGraph{reg: s.deps.Registry, runID: runID}, taint.DefaultRules(), taint.Options{
++		MaxCallDepth:       args.MaxCallDepth,
++		MaxStatesPerSource: args.MaxStatesPerSource,
++	}, scope)
++	if err == nil {
++		err = ctx.Err() // a walk cut short by the caller is partial: never kept
+ 	}
+-	files, err := s.deps.Registry.Files(ctx, runID)
+ 	if err != nil {
+-		return fail(err, "read files: %v")
++		res, _, _ := failFrom(err, "taint: %v", err)
++		return taint.Report{}, res
+ 	}
+-	symbols, err := s.deps.Registry.Symbols(ctx, runID)
++	return rep, nil
++}
++
++// taintGraph is one run of the registry as taint.Walk reads it.
++type taintGraph struct {
++	reg   *registry.Registry
++	runID int64
++}
++
++func (g taintGraph) ExposedDefinitions(ctx context.Context) ([]int64, error) {
++	return g.reg.EdgeTargets(ctx, g.runID, model.EdgeExposes)
++}
++
++func (g taintGraph) DefinitionsNamed(ctx context.Context, name string) ([]taint.Definition, error) {
++	ps, err := g.reg.PlacedSymbolsNamed(ctx, g.runID, name)
++	return placedDefinitions(ps), err
++}
++
++func (g taintGraph) Definitions(ctx context.Context, ids []int64) ([]taint.Definition, error) {
++	ps, err := g.reg.PlacedSymbols(ctx, g.runID, ids)
++	return placedDefinitions(ps), err
++}
++
++func (g taintGraph) DefinitionsIn(ctx context.Context, files []string) ([]taint.Definition, error) {
++	byFile, err := g.reg.DefinitionsInFiles(ctx, g.runID, files)
+ 	if err != nil {
+-		return fail(err, "read symbols: %v")
++		return nil, err
+ 	}
+-	edges, err := s.deps.Registry.Edges(ctx, runID)
+-	if err != nil {
+-		return fail(err, "read edges: %v")
++	var out []taint.Definition
++	for _, f := range files {
++		if fd := byFile[f]; fd != nil {
++			for _, s := range fd.Symbols {
++				out = append(out, taint.Definition{Symbol: s, File: filepath.ToSlash(f)})
++			}
++		}
+ 	}
+-	rules := taint.DefaultRules()
+-	refs, err := s.deps.Registry.ReferencesNamed(ctx, runID, taint.SinkNames(rules))
++	return out, nil
++}
++
++func (g taintGraph) EdgesFrom(ctx context.Context, ids []int64, kinds ...model.EdgeKind) ([]model.Edge, error) {
++	return g.reg.EdgesFrom(ctx, g.runID, ids, kinds...)
++}
++
++func (g taintGraph) EdgesInto(ctx context.Context, ids []int64, kinds ...model.EdgeKind) ([]model.Edge, error) {
++	return g.reg.EdgesInto(ctx, g.runID, ids, kinds...)
++}
++
++func (g taintGraph) CallSitesIn(ctx context.Context, files, names []string) ([]taint.CallSite, error) {
++	refs, err := g.reg.ReferencesNamedIn(ctx, g.runID, names, files)
+ 	if err != nil {
+-		return fail(err, "read call sites: %v")
+-	}
+-	filePath := make(map[int64]string, len(files))
+-	for _, f := range files {
+-		filePath[f.ID] = filepath.ToSlash(f.Path)
++		return nil, err
+ 	}
+ 	sites := make([]taint.CallSite, 0, len(refs))
+ 	for _, r := range refs {
+@@ -127,19 +243,18 @@ func (s *Server) analyzeTaint(ctx context.Context, runID int64, args taintArgs)
+ 			sites = append(sites, taint.CallSite{File: filepath.ToSlash(r.File), Line: r.Line, Name: r.Name, Receiver: r.Receiver})
+ 		}
+ 	}
++	return sites, nil
++}
+ 
+-	rep := taint.Analyze(ctx, taint.Input{Symbols: symbols, Edges: edges, FilePath: filePath, Sites: sites}, rules, taint.Options{
+-		MaxCallDepth:       args.MaxCallDepth,
+-		MaxStatesPerSource: args.MaxStatesPerSource,
+-	})
+-	if err := ctx.Err(); err != nil {
+-		// A walk cut short by the caller is partial: never kept.
+-		return fail(err, "taint: %v")
++func placedDefinitions(ps []registry.PlacedSymbol) []taint.Definition {
++	out := make([]taint.Definition, len(ps))
++	for i, p := range ps {
++		out[i] = taint.Definition{Symbol: p.Symbol, File: filepath.ToSlash(p.Path)}
+ 	}
+-	return rep, nil
++	return out
+ }
+ 
+-func (s *Server) taintReply(ctx context.Context, call *sdk.CallToolRequest, runID int64, status string, rep taint.Report) (*sdk.CallToolResult, *Response, error) {
++func (s *Server) taintReply(ctx context.Context, call *sdk.CallToolRequest, runID int64, status string, rep taint.Report, notes []string) (*sdk.CallToolResult, *Response, error) {
+ 	items := make([]Item, 0, len(rep.Findings))
+ 	for _, f := range rep.Findings {
+ 		hops := make([]string, 0, len(f.Path))
+@@ -155,17 +270,26 @@ func (s *Server) taintReply(ctx context.Context, call *sdk.CallToolRequest, runI
+ 			Why:        f.Summary + ": " + strings.Join(hops, " -> "),
+ 		})
+ 	}
+-	summary := fmt.Sprintf("%d call path(s) from %d entry point(s) to a sink, %d definition(s) visited. "+
+-		"Leads to inspect, not proven data flows; none is exact.", len(rep.Findings), rep.Sources, rep.VisitedStates)
++	scope := "every entry point"
++	if rep.Scope == "diff" {
++		scope = fmt.Sprintf("the entry points that reach %d changed file(s)", len(rep.Changed))
++	}
++	summary := fmt.Sprintf("%d call path(s) from %d entry point(s) to a sink, walking %s; %d definition(s) visited. "+
++		"Leads to inspect, not proven data flows; none is exact.", len(rep.Findings), rep.Sources, scope, rep.VisitedStates)
+ 	if len(rep.Findings) == 0 {
+-		summary = fmt.Sprintf("No call path to a sink was found from %d entry point(s). That is unresolved, "+
+-			"not clean: see the notes for what was not followed.", rep.Sources)
++		summary = fmt.Sprintf("No call path to a sink was found from %d entry point(s), walking %s. That is unresolved, "+
++			"not clean: see the notes for what was not followed.", rep.Sources, scope)
++	}
++	// The cached report is shared, so its notes are copied.
++	all := append(append([]string(nil), notes...), rep.Blindspots...)
++	if rep.Scope == "diff" {
++		all = append(all, "Pass scope 'full' to walk every entry point.")
+ 	}
+ 	return s.reply(ctx, call, &Response{
+ 		IndexRevision: runID,
+ 		IndexStatus:   status,
+ 		Summary:       summary,
+ 		Items:         items,
+-		Notes:         append([]string(nil), rep.Blindspots...), // the cached report is shared
++		Notes:         all,
+ 	})
+ }
+diff --git a/internal/mcp/taint_scope_test.go b/internal/mcp/taint_scope_test.go
+new file mode 100644
+index 0000000..d98f0c7
+--- /dev/null
++++ b/internal/mcp/taint_scope_test.go
+@@ -0,0 +1,225 @@
++package mcp
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"reflect"
++	"sort"
++	"strconv"
++	"strings"
++	"testing"
++
++	"github.com/satyendrakumarsingh/graphlume/internal/registry"
++	"github.com/satyendrakumarsingh/graphlume/pkg/model"
++)
++
++// seedTaintEstate: four routes in api/routes.go and a ServeHTTP, each
++// reaching a different part of the repository.
++//
++//	GET /orders -> HOrders -> store.Save -> db.Exec (a sink definition)
++//	GET /users  -> HUsers  -> util.Format, db.Query (a sink definition)
++//	GET /admin  -> HAdmin  -> run.Shell, whose body calls exec.Command
++//	GET /health -> HHealth (reaches nothing)
++//	Mux.ServeHTTP          -> run.Shell
++func seedTaintEstate(ctx context.Context, reg *registry.Registry, runID int64) {
++	w, err := reg.NewWriter(ctx, runID)
++	if err != nil {
++		panic(err)
++	}
++	fileIDs := map[string]int64{}
++	file := func(p string) int64 {
++		if id, ok := fileIDs[p]; ok {
++			return id
++		}
++		f := model.File{Path: p, Language: "go", ContentHash: "h-" + p, ParseStatus: "ok", SizeBytes: 100}
++		id, err := w.AddFile(ctx, &f)
++		if err != nil {
++			panic(err)
++		}
++		fileIDs[p] = id
++		return id
++	}
++	ids := map[string]int64{}
++	add := func(p string, kind model.EntityKind, name, fqn string, line, end int) {
++		s := model.Symbol{FileID: file(p), Kind: kind, Name: name, FQN: fqn,
++			Range:      model.Range{Start: model.Position{Line: line}, End: model.Position{Line: end}},
++			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode}
++		id, err := w.AddSymbol(ctx, &s)
++		if err != nil {
++			panic(err)
++		}
++		ids[fqn] = id
++	}
++	for i, r := range []string{"GET /orders", "GET /users", "GET /admin", "GET /health"} {
++		add("api/routes.go", model.KindEndpoint, r, "api/routes.go#"+r, i+1, i+1)
++	}
++	add("api/orders.go", model.KindFunction, "HOrders", "api/orders.go:HOrders", 1, 10)
++	add("api/users.go", model.KindFunction, "HUsers", "api/users.go:HUsers", 1, 10)
++	add("api/admin.go", model.KindFunction, "HAdmin", "api/admin.go:HAdmin", 1, 10)
++	add("api/health.go", model.KindFunction, "HHealth", "api/health.go:HHealth", 1, 10)
++	add("srv/mux.go", model.KindMethod, "ServeHTTP", "srv/mux.go:Mux.ServeHTTP", 1, 10)
++	add("store/store.go", model.KindFunction, "Save", "store/store.go:Save", 1, 10)
++	add("db/sql.go", model.KindFunction, "Exec", "db/sql.go:Exec", 1, 10)
++	add("db/sql.go", model.KindFunction, "Query", "db/sql.go:Query", 20, 30)
++	add("util/fmt.go", model.KindFunction, "Format", "util/fmt.go:Format", 1, 10)
++	add("run/shell.go", model.KindFunction, "Shell", "run/shell.go:Shell", 1, 10)
++	if err := w.AddReference(ctx, fileIDs["run/shell.go"], registry.Reference{Name: "Command", Receiver: "exec", Kind: "reference.call", Line: 5}); err != nil {
++		panic(err)
++	}
++	if err := w.Flush(ctx); err != nil {
++		panic(err)
++	}
++	_ = w.Close()
++
++	ev := model.Evidence{FilePath: "api/routes.go", Range: model.Range{Start: model.Position{Line: 1}}, Source: model.SourceSourceCode}
++	edge := func(src, dst string, kind model.EdgeKind) model.Edge {
++		return model.Edge{SrcID: ids[src], DstID: ids[dst], Kind: kind, Confidence: model.ConfidenceHigh, Evidence: ev}
++	}
++	if _, err := reg.AddResolvedEdges(ctx, runID, []model.Edge{
++		edge("api/routes.go#GET /orders", "api/orders.go:HOrders", model.EdgeExposes),
++		edge("api/routes.go#GET /users", "api/users.go:HUsers", model.EdgeExposes),
++		edge("api/routes.go#GET /admin", "api/admin.go:HAdmin", model.EdgeExposes),
++		edge("api/routes.go#GET /health", "api/health.go:HHealth", model.EdgeExposes),
++		edge("api/orders.go:HOrders", "store/store.go:Save", model.EdgeCalls),
++		edge("store/store.go:Save", "db/sql.go:Exec", model.EdgeCalls),
++		edge("api/users.go:HUsers", "util/fmt.go:Format", model.EdgeCalls),
++		edge("api/users.go:HUsers", "db/sql.go:Query", model.EdgeCalls),
++		edge("api/admin.go:HAdmin", "run/shell.go:Shell", model.EdgeCalls),
++		edge("srv/mux.go:Mux.ServeHTTP", "run/shell.go:Shell", model.EdgeCalls),
++	}); err != nil {
++		panic(err)
++	}
++}
++
++func taintCall(t *testing.T, fs fullServer, args map[string]any) (Response, string) {
++	t.Helper()
++	res := callTool(t, fs.sess, "taint", args)
++	text := resultText(res)
++	if res.IsError {
++		t.Fatalf("taint %v failed:\n%s", args, text)
++	}
++	raw, _ := json.Marshal(res.StructuredContent)
++	var r Response
++	if err := json.Unmarshal(raw, &r); err != nil {
++		t.Fatal(err)
++	}
++	return r, text
++}
++
++// findingKeys returns each finding as its rule and path, sorted.
++func findingKeys(r Response) []string {
++	out := make([]string, 0, len(r.Items))
++	for _, it := range r.Items {
++		out = append(out, it.Name+" "+it.Why)
++	}
++	sort.Strings(out)
++	return out
++}
++
++// TestTaintDiffScopedMatchesFullOnChangedEntries: a diff-scoped call walks
++// the entry points that reach a changed file, and reports for each exactly
++// the findings a whole-index walk reports for it; the other entry points'
++// findings are left out.
++func TestTaintDiffScopedMatchesFullOnChangedEntries(t *testing.T) {
++	fs := newFullServer(t, seedTaintEstate)
++	full, text := taintCall(t, fs, map[string]any{"scope": "full"})
++	if len(full.Items) != 4 {
++		t.Fatalf("whole index: want 4 findings (HOrders, HUsers, HAdmin, ServeHTTP), got:\n%s", text)
++	}
++	for _, tc := range []struct {
++		changed []string
++		entries []string // the entry points that reach the change
++	}{
++		{[]string{"store/store.go"}, []string{"HOrders"}},
++		{[]string{"util/fmt.go"}, []string{"HUsers"}}, // its db.Query finding does not pass through the change
++		{[]string{"run/shell.go"}, []string{"HAdmin", "ServeHTTP"}},
++		{[]string{"db/sql.go"}, []string{"HOrders", "HUsers"}},
++		{[]string{"api/routes.go"}, []string{"HAdmin", "HHealth", "HOrders", "HUsers"}}, // routes bind their handlers
++		{[]string{"api/health.go", "util/fmt.go"}, []string{"HHealth", "HUsers"}},
++	} {
++		diff, text := taintCall(t, fs, map[string]any{"files": tc.changed})
++		var want []string
++		for _, k := range findingKeys(full) {
++			for _, e := range tc.entries {
++				if strings.Contains(k, "call path from "+e+" to") {
++					want = append(want, k)
++				}
++			}
++		}
++		sort.Strings(want)
++		if got := findingKeys(diff); !reflect.DeepEqual(got, want) {
++			t.Errorf("changed %v:\n got %q\nwant %q\n%s", tc.changed, got, want, text)
++		}
++		if !strings.Contains(diff.Summary, "entry point(s)") || !strings.Contains(text, "Diff-scoped") {
++			t.Errorf("changed %v: the answer does not say it was diff-scoped:\n%s", tc.changed, text)
++		}
++		if !strings.Contains(diff.Summary, " "+strconv.Itoa(len(tc.entries))+" entry point(s)") {
++			t.Errorf("changed %v: want %d entry points walked:\n%s", tc.changed, len(tc.entries), diff.Summary)
++		}
++	}
++}
++
++// A changed file the index holds nothing for walks nothing, and says so: it
++// is unresolved, not clean.
++func TestTaintDiffScopedNamesUnindexedFiles(t *testing.T) {
++	fs := newFullServer(t, seedTaintEstate)
++	r, text := taintCall(t, fs, map[string]any{"files": []string{"docs/readme.md"}})
++	notes := strings.Join(r.Notes, "\n")
++	if len(r.Items) != 0 || !strings.Contains(text, "unresolved") ||
++		!strings.Contains(notes, "docs/readme.md") || !strings.Contains(notes, "No entry point reaches") {
++		t.Fatalf("want no findings, unresolved, the file named:\n%s", text)
++	}
++}
++
++// With no files named, the working tree's changes scope the call; a clean
++// tree, or one whose changes cannot be read, walks every entry point, and
++// scope 'full' always does.
++func TestTaintScopesToTheWorkingTreesChanges(t *testing.T) {
++	fs := newFullServer(t, seedTaintEstate)
++	var changes []string
++	var readErr error
++	reads := 0
++	fs.srv.workingChanges = func(context.Context, string) ([]string, error) {
++		reads++
++		return changes, readErr
++	}
++
++	changes = []string{"store/store.go"}
++	r, text := taintCall(t, fs, map[string]any{})
++	if len(r.Items) != 1 || !strings.Contains(r.Items[0].Why, "HOrders") || !strings.Contains(text, "Diff-scoped") {
++		t.Fatalf("working tree changed store/store.go: want HOrders's finding only:\n%s", text)
++	}
++
++	changes = nil
++	if r, text = taintCall(t, fs, map[string]any{}); len(r.Items) != 4 || strings.Contains(text, "Diff-scoped") {
++		t.Fatalf("clean working tree: want every entry point walked:\n%s", text)
++	}
++
++	changes, readErr = []string{"store/store.go"}, errors.New("not a git repository")
++	if r, text = taintCall(t, fs, map[string]any{}); len(r.Items) != 4 ||
++		!strings.Contains(text, "could not be read (not a git repository)") {
++		t.Fatalf("unreadable working tree: want every entry point walked and the reason:\n%s", text)
++	}
++
++	readErr = nil
++	before := reads
++	if r, text = taintCall(t, fs, map[string]any{"scope": "full"}); len(r.Items) != 4 || reads != before {
++		t.Fatalf("scope full: want every entry point walked without reading the tree (%d reads):\n%s", reads-before, text)
++	}
++}
++
++func TestTaintRefusesBadScopes(t *testing.T) {
++	fs := newFullServer(t, seedTaintEstate)
++	for _, args := range []map[string]any{
++		{"scope": "diff-only"},
++		{"scope": "full", "files": []string{"store/store.go"}},
++		{"files": []string{"../outside.go"}},
++		{"files": []string{"/etc/passwd"}},
++		{"files": []string{""}},
++	} {
++		if res := callTool(t, fs.sess, "taint", args); !res.IsError || !strings.Contains(resultText(res), "invalid_argument") {
++			t.Errorf("taint %v was not refused as invalid_argument:\n%s", args, resultText(res))
++		}
++	}
++}
+diff --git a/internal/mcp/tools.go b/internal/mcp/tools.go
+index d687ce5..bd39945 100644
+--- a/internal/mcp/tools.go
++++ b/internal/mcp/tools.go
+@@ -589,7 +589,9 @@ func toolDescriptions() map[string]string {
+ 			"path, not a proven data flow: treat it as a lead to inspect. Confidence is the weakest edge " +
+ 			"on the path, high at most and never exact. Calls the index could not bind (libraries, " +
+ 			"interfaces, reflection, eval) are not followed and are listed in the notes, so an empty " +
+-			"result means unresolved, not clean.",
++			"result means unresolved, not clean. By default it walks only the entry points that reach " +
++			"a changed file (the files named, else the working tree's changes); scope 'full' walks " +
++			"every entry point.",
+ 
+ 		"skeleton": "Signature-only view of one file: implementation bodies are stripped, types, " +
+ 			"signatures and doc comments kept. The saving depends on how much of the file is bodies and " +
+diff --git a/internal/registry/callgraph.go b/internal/registry/callgraph.go
+new file mode 100644
+index 0000000..a7814aa
+--- /dev/null
++++ b/internal/registry/callgraph.go
+@@ -0,0 +1,223 @@
++package registry
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"fmt"
++
++	"github.com/satyendrakumarsingh/graphlume/pkg/model"
++)
++
++// Reads for a walk that loads only the part of the graph it reaches.
++//
++// Edges and Symbols read a whole run: 475k edges and 258k symbols on a
++// 17,700-file repository, 5-9 s and about 700 MB for one taint call. A walk
++// from a few entry points needs the edges out of (or into) the definitions it
++// has reached so far, one frontier at a time, and the definitions at their
++// far ends. Each read here takes a frontier of any size as one JSON array
++// (json_each), so a frontier is one statement, never a statement per id, and
++// is probed through an index on the run and the id.
++
++// PlacedSymbol is a symbol with the path of the file it is in.
++type PlacedSymbol struct {
++	model.Symbol
++	Path string
++}
++
++// EdgesFrom returns the run's edges of the given kinds that start at one of
++// ids, ordered as Edges orders them (source, destination, kind, evidence).
++func (r *Registry) EdgesFrom(ctx context.Context, runID int64, ids []int64, kinds ...model.EdgeKind) ([]model.Edge, error) {
++	return r.edgesTouching(ctx, edgesFromSQL, runID, ids, kinds)
++}
++
++// EdgesInto returns the run's edges of the given kinds that end at one of
++// ids, in the same order.
++func (r *Registry) EdgesInto(ctx context.Context, runID int64, ids []int64, kinds ...model.EdgeKind) ([]model.Edge, error) {
++	return r.edgesTouching(ctx, edgesIntoSQL, runID, ids, kinds)
++}
++
++// edgesFromSQL and edgesIntoSQL read the edges at one end of a frontier
++// (?2, a JSON array of ids) of the given kinds (?3). CROSS JOIN keeps the
++// frontier the outer loop, so each id is one probe of idx_edges_src or
++// idx_edges_dst, whatever the statistics say about the run.
++const (
++	edgesFromSQL = `
++		SELECT e.id, e.src_id, e.dst_id, e.kind, e.confidence,
++		       e.evidence_file, e.evidence_line, e.evidence_col, e.source, COALESCE(e.detail,'')
++		  FROM json_each(?2) AS j
++		 CROSS JOIN edges e ON e.index_run_id = ?1 AND e.src_id = j.value
++		 WHERE e.kind IN (SELECT value FROM json_each(?3))
++		 ORDER BY e.src_id, e.dst_id, e.kind, e.evidence_file, e.evidence_line`
++	edgesIntoSQL = `
++		SELECT e.id, e.src_id, e.dst_id, e.kind, e.confidence,
++		       e.evidence_file, e.evidence_line, e.evidence_col, e.source, COALESCE(e.detail,'')
++		  FROM json_each(?2) AS j
++		 CROSS JOIN edges e ON e.index_run_id = ?1 AND e.dst_id = j.value
++		 WHERE e.kind IN (SELECT value FROM json_each(?3))
++		 ORDER BY e.src_id, e.dst_id, e.kind, e.evidence_file, e.evidence_line`
++)
++
++func (r *Registry) edgesTouching(ctx context.Context, query string, runID int64, ids []int64, kinds []model.EdgeKind) ([]model.Edge, error) {
++	if len(ids) == 0 || len(kinds) == 0 {
++		return nil, nil
++	}
++	names := make([]string, len(kinds))
++	for i, k := range kinds {
++		names[i] = string(k)
++	}
++	kindList, err := json.Marshal(names)
++	if err != nil {
++		return nil, err
++	}
++	rows, err := r.db.QueryContext(ctx, query, runID, jsonIDs(ids), string(kindList))
++	if err != nil {
++		return nil, fmt.Errorf("registry: edges of %d definitions: %w", len(ids), err)
++	}
++	defer rows.Close()
++	var out []model.Edge
++	for rows.Next() {
++		var e model.Edge
++		var kind, conf, src string
++		if err := rows.Scan(&e.ID, &e.SrcID, &e.DstID, &kind, &conf,
++			&e.Evidence.FilePath, &e.Evidence.Range.Start.Line, &e.Evidence.Range.Start.Col,
++			&src, &e.Evidence.Detail); err != nil {
++			return nil, fmt.Errorf("registry: edges of %d definitions: scan: %w", len(ids), err)
++		}
++		e.Kind = model.EdgeKind(kind)
++		e.Confidence = model.Confidence(conf)
++		e.Evidence.Source = model.SourceType(src)
++		e.IndexRunID = runID
++		out = append(out, e)
++	}
++	return out, rows.Err()
++}
++
++// EdgeTargets returns the distinct definitions the run's edges of one kind
++// point at, in id order: for EXPOSES, the handlers routes are bound to.
++func (r *Registry) EdgeTargets(ctx context.Context, runID int64, kind model.EdgeKind) ([]int64, error) {
++	rows, err := r.db.QueryContext(ctx, `
++		SELECT DISTINCT dst_id FROM edges
++		 WHERE index_run_id = ? AND kind = ?
++		 ORDER BY dst_id`, runID, string(kind))
++	if err != nil {
++		return nil, fmt.Errorf("registry: %s targets: %w", kind, err)
++	}
++	defer rows.Close()
++	var out []int64
++	for rows.Next() {
++		var id int64
++		if err := rows.Scan(&id); err != nil {
++			return nil, fmt.Errorf("registry: %s targets: scan: %w", kind, err)
++		}
++		out = append(out, id)
++	}
++	return out, rows.Err()
++}
++
++// PlacedSymbols returns the symbols of ids the run holds (file rows
++// excepted, as Symbols leaves them out), each with its file's path, in id
++// order. An id the run does not hold is absent.
++//
++// The run filter is written `+s.index_run_id` so it cannot use an index: the
++// ids are probed by primary key (see symbolsByIDsSQL).
++func (r *Registry) PlacedSymbols(ctx context.Context, runID int64, ids []int64) ([]PlacedSymbol, error) {
++	if len(ids) == 0 {
++		return nil, nil
++	}
++	rows, err := r.db.QueryContext(ctx, placedSymbolsByIDSQL, runID, jsonIDs(ids))
++	if err != nil {
++		return nil, fmt.Errorf("registry: symbols by id: %w", err)
++	}
++	return scanPlacedSymbols(rows)
++}
++
++const placedSymbolsByIDSQL = `
++		SELECT s.id, s.file_id, f.path, s.kind, s.name, s.fqn,
++		       s.start_line, s.start_col, s.end_line, s.end_col,
++		       COALESCE(s.signature,''), COALESCE(s.doc,''), s.exported, s.confidence, s.source,
++		       s.param_count
++		  FROM json_each(?2) AS j
++		 CROSS JOIN symbols s ON s.id = j.value
++		  JOIN files f ON f.id = s.file_id
++		 WHERE +s.index_run_id = ?1 AND s.kind <> 'file'
++		 ORDER BY s.id`
++
++// PlacedSymbolsNamed returns the run's symbols (file rows excepted) named
++// exactly name, each with its file's path, in id order.
++func (r *Registry) PlacedSymbolsNamed(ctx context.Context, runID int64, name string) ([]PlacedSymbol, error) {
++	rows, err := r.db.QueryContext(ctx, `
++		SELECT s.id, s.file_id, f.path, s.kind, s.name, s.fqn,
++		       s.start_line, s.start_col, s.end_line, s.end_col,
++		       COALESCE(s.signature,''), COALESCE(s.doc,''), s.exported, s.confidence, s.source,
++		       s.param_count
++		  FROM symbols s JOIN files f ON f.id = s.file_id
++		 WHERE s.index_run_id = ? AND s.name = ? AND s.kind <> 'file'
++		 ORDER BY s.id`, runID, name)
++	if err != nil {
++		return nil, fmt.Errorf("registry: symbols named %q: %w", name, err)
++	}
++	return scanPlacedSymbols(rows)
++}
++
++func scanPlacedSymbols(rows *sql.Rows) ([]PlacedSymbol, error) {
++	defer rows.Close()
++	var out []PlacedSymbol
++	for rows.Next() {
++		var s PlacedSymbol
++		var kind, conf, src string
++		var exported, params int
++		if err := rows.Scan(&s.ID, &s.FileID, &s.Path, &kind, &s.Name, &s.FQN,
++			&s.Range.Start.Line, &s.Range.Start.Col, &s.Range.End.Line, &s.Range.End.Col,
++			&s.Signature, &s.Doc, &exported, &conf, &src, &params); err != nil {
++			return nil, fmt.Errorf("registry: placed symbols: scan: %w", err)
++		}
++		s.ParamCount = model.Arity(params)
++		s.Kind = model.EntityKind(kind)
++		s.Confidence = model.Confidence(conf)
++		s.Source = model.SourceType(src)
++		s.Exported = exported == 1
++		out = append(out, s)
++	}
++	return out, rows.Err()
++}
++
++// ReferencesNamedIn is ReferencesNamed for the files at paths only: the
++// references named one of names recorded in those files, ordered by file,
++// line and column. Each path is one probe of the run's files and then of
++// that file's references.
++func (r *Registry) ReferencesNamedIn(ctx context.Context, runID int64, names, paths []string) ([]ReferenceSite, error) {
++	if len(names) == 0 || len(paths) == 0 {
++		return nil, nil
++	}
++	nameList, err := json.Marshal(names)
++	if err != nil {
++		return nil, err
++	}
++	pathList, err := json.Marshal(paths)
++	if err != nil {
++		return nil, err
++	}
++	rows, err := r.db.QueryContext(ctx, referencesNamedInSQL, runID, string(pathList), string(nameList))
++	if err != nil {
++		return nil, fmt.Errorf("registry: references named in files: %w", err)
++	}
++	defer rows.Close()
++	var out []ReferenceSite
++	for rows.Next() {
++		var s ReferenceSite
++		if err := rows.Scan(&s.File, &s.Name, &s.Receiver, &s.Kind, &s.Line); err != nil {
++			return nil, fmt.Errorf("registry: references named in files: scan: %w", err)
++		}
++		out = append(out, s)
++	}
++	return out, rows.Err()
++}
++
++const referencesNamedInSQL = `
++		SELECT f.path, r.name, r.receiver, r.kind, r.start_line
++		  FROM json_each(?2) AS p
++		 CROSS JOIN files f ON f.index_run_id = ?1 AND f.path = p.value
++		 CROSS JOIN symbol_references r ON r.file_id = f.id
++		 WHERE r.name IN (SELECT value FROM json_each(?3))
++		 ORDER BY f.path, r.start_line, r.start_col`
+diff --git a/internal/registry/callgraph_test.go b/internal/registry/callgraph_test.go
+new file mode 100644
+index 0000000..d967261
+--- /dev/null
++++ b/internal/registry/callgraph_test.go
+@@ -0,0 +1,171 @@
++package registry
++
++import (
++	"context"
++	"reflect"
++	"strings"
++	"testing"
++
++	"github.com/satyendrakumarsingh/graphlume/pkg/model"
++)
++
++// TestFrontierReadsMatchTheWholeRunReads: each frontier read returns exactly
++// what filtering the whole-run read would, in the same order, and nothing of
++// another run.
++func TestFrontierReadsMatchTheWholeRunReads(t *testing.T) {
++	ctx := context.Background()
++	r, _ := newTestRegistry(t)
++	run, err := r.BeginRun(ctx, "auto", "rev")
++	if err != nil {
++		t.Fatal(err)
++	}
++	ids := writeContent(t, r, run.ID, []fileSpec{
++		{path: "api/routes.go", lang: "go", hash: "h1", syms: []symSpec{
++			{fqn: "api/routes.go#GET /a", name: "GET /a", line: 1, kind: model.KindEndpoint},
++			{fqn: "api/routes.go#GET /b", name: "GET /b", line: 2, kind: model.KindEndpoint},
++		}},
++		{path: "api/h.go", lang: "go", hash: "h2", syms: []symSpec{
++			{fqn: "api/h.go:A", name: "A", line: 5, kind: model.KindFunction},
++			{fqn: "api/h.go:B", name: "B", line: 20, kind: model.KindFunction},
++			{fqn: "api/h.go:S.ServeHTTP", name: "ServeHTTP", line: 40, kind: model.KindMethod},
++		}},
++		{path: "db/q.go", lang: "go", hash: "h3", syms: []symSpec{
++			{fqn: "db/q.go:Q", name: "Q", line: 3, kind: model.KindFunction},
++		}},
++	}, []edgeSpec{
++		{srcFQN: "api/routes.go#GET /a", dstFQN: "api/h.go:A", kind: model.EdgeExposes, conf: model.ConfidenceHigh, source: model.SourceSourceCode, evFile: "api/routes.go", evLine: 1},
++		{srcFQN: "api/routes.go#GET /b", dstFQN: "api/h.go:A", kind: model.EdgeExposes, conf: model.ConfidenceHigh, source: model.SourceSourceCode, evFile: "api/routes.go", evLine: 2},
++		{srcFQN: "api/h.go:A", dstFQN: "db/q.go:Q", kind: model.EdgeCalls, conf: model.ConfidenceExact, source: model.SourceCompiler, evFile: "api/h.go", evLine: 7},
++		{srcFQN: "api/h.go:A", dstFQN: "api/h.go:B", kind: model.EdgeCalls, conf: model.ConfidenceHigh, source: model.SourceSourceCode, evFile: "api/h.go", evLine: 8},
++		{srcFQN: "api/h.go:B", dstFQN: "db/q.go:Q", kind: model.EdgeCalls, conf: model.ConfidenceMedium, source: model.SourceSourceCode, evFile: "api/h.go", evLine: 21},
++		{srcFQN: "api/h.go:B", dstFQN: "db/q.go:Q", kind: model.EdgeReferences, conf: model.ConfidenceHigh, source: model.SourceSourceCode, evFile: "api/h.go", evLine: 22},
++	})
++	// A second run with the same shape must never leak into the first.
++	other, err := r.BeginRun(ctx, "auto", "rev2")
++	if err != nil {
++		t.Fatal(err)
++	}
++	writeContent(t, r, other.ID, []fileSpec{{path: "api/h.go", lang: "go", hash: "o", syms: []symSpec{
++		{fqn: "api/h.go:A", name: "A", line: 5, kind: model.KindFunction},
++		{fqn: "api/h.go:S.ServeHTTP", name: "ServeHTTP", line: 40, kind: model.KindMethod},
++	}}}, nil)
++
++	allEdges, err := r.Edges(ctx, run.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	filter := func(keep func(model.Edge) bool) []model.Edge {
++		var out []model.Edge
++		for _, e := range allEdges {
++			if keep(e) {
++				out = append(out, e)
++			}
++		}
++		return out
++	}
++	a, b, q := ids["api/h.go:A"], ids["api/h.go:B"], ids["db/q.go:Q"]
++
++	from, err := r.EdgesFrom(ctx, run.ID, []int64{b, a}, model.EdgeCalls)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if want := filter(func(e model.Edge) bool {
++		return (e.SrcID == a || e.SrcID == b) && e.Kind == model.EdgeCalls
++	}); len(from) != 3 || !reflect.DeepEqual(from, want) {
++		t.Fatalf("EdgesFrom:\n got %+v\nwant %+v", from, want)
++	}
++	into, err := r.EdgesInto(ctx, run.ID, []int64{q, a}, model.EdgeCalls, model.EdgeExposes)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if want := filter(func(e model.Edge) bool {
++		return (e.DstID == q || e.DstID == a) && (e.Kind == model.EdgeCalls || e.Kind == model.EdgeExposes)
++	}); len(into) != 4 || !reflect.DeepEqual(into, want) {
++		t.Fatalf("EdgesInto:\n got %+v\nwant %+v", into, want)
++	}
++	if none, err := r.EdgesFrom(ctx, run.ID, nil, model.EdgeCalls); err != nil || none != nil {
++		t.Fatalf("EdgesFrom of no ids = %v, %v", none, err)
++	}
++
++	targets, err := r.EdgeTargets(ctx, run.ID, model.EdgeExposes)
++	if err != nil || !reflect.DeepEqual(targets, []int64{a}) {
++		t.Fatalf("EdgeTargets = %v, %v; want [%d]", targets, err, a)
++	}
++
++	allSyms, err := r.Symbols(ctx, run.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	byID := map[int64]model.Symbol{}
++	for _, s := range allSyms {
++		byID[s.ID] = s
++	}
++	placed, err := r.PlacedSymbols(ctx, run.ID, []int64{q, a, 999999})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(placed) != 2 || placed[0].ID != a || placed[1].ID != q {
++		t.Fatalf("PlacedSymbols = %+v, want A then Q", placed)
++	}
++	for _, p := range placed {
++		if !reflect.DeepEqual(p.Symbol, byID[p.ID]) {
++			t.Errorf("PlacedSymbols %d:\n got %+v\nwant %+v", p.ID, p.Symbol, byID[p.ID])
++		}
++	}
++	if placed[0].Path != "api/h.go" || placed[1].Path != "db/q.go" {
++		t.Errorf("paths %q, %q", placed[0].Path, placed[1].Path)
++	}
++	named, err := r.PlacedSymbolsNamed(ctx, run.ID, "ServeHTTP")
++	if err != nil || len(named) != 1 || named[0].ID != ids["api/h.go:S.ServeHTTP"] || named[0].Path != "api/h.go" {
++		t.Fatalf("PlacedSymbolsNamed = %+v, %v; want this run's ServeHTTP only", named, err)
++	}
++}
++
++func TestReferencesNamedInReadsOnlyTheFilesAsked(t *testing.T) {
++	r, _ := newTestRegistry(t)
++	ctx := context.Background()
++	runID := seedImportsAndRefs(t, r, 0)
++
++	all, err := r.ReferencesNamed(ctx, runID, []string{"ExactArgs", "require"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	got, err := r.ReferencesNamedIn(ctx, runID, []string{"ExactArgs", "require"}, []string{"web/app.js", "gone.go"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	var want []ReferenceSite
++	for _, s := range all {
++		if s.File == "web/app.js" {
++			want = append(want, s)
++		}
++	}
++	if len(want) != 1 || !reflect.DeepEqual(got, want) {
++		t.Fatalf("ReferencesNamedIn = %+v, want %+v", got, want)
++	}
++	if none, err := r.ReferencesNamedIn(ctx, runID, []string{"require"}, nil); err != nil || none != nil {
++		t.Fatalf("ReferencesNamedIn with no files = %v, %v", none, err)
++	}
++}
++
++// TestFrontierReadsProbeByIndex: a frontier is a handful of ids out of a
++// run of hundreds of thousands of edges and symbols, so each read must probe
++// an index by id and never scan the run.
++func TestFrontierReadsProbeByIndex(t *testing.T) {
++	_, db := newTestRegistry(t)
++	for name, tc := range map[string]struct {
++		query string
++		args  []any
++		want  string
++	}{
++		"EdgesFrom":         {edgesFromSQL, []any{int64(1), "[1,2]", `["CALLS"]`}, "idx_edges_src"},
++		"EdgesInto":         {edgesIntoSQL, []any{int64(1), "[1,2]", `["CALLS"]`}, "idx_edges_dst"},
++		"PlacedSymbols":     {placedSymbolsByIDSQL, []any{int64(1), "[1,2]"}, "INTEGER PRIMARY KEY"},
++		"ReferencesNamedIn": {referencesNamedInSQL, []any{int64(1), `["a.go"]`, `["exec"]`}, "idx_refs_file"},
++	} {
++		plan := strings.Join(queryPlan(t, db, tc.query, tc.args...), "\n")
++		if !strings.Contains(plan, tc.want) || strings.Contains(plan, "SCAN e\n") || strings.Contains(plan, "SCAN s\n") {
++			t.Errorf("%s does not probe %s:\n%s", name, tc.want, plan)
++		}
++	}
++}
+diff --git a/internal/taint/graph_test.go b/internal/taint/graph_test.go
+new file mode 100644
+index 0000000..1070e7c
+--- /dev/null
++++ b/internal/taint/graph_test.go
+@@ -0,0 +1,140 @@
++package taint
++
++import (
++	"context"
++	"sort"
++	"testing"
++
++	"github.com/satyendrakumarsingh/graphlume/pkg/model"
++)
++
++// index is an in-memory Graph: the whole index as slices, answered the way
++// the registry answers (definitions in id order, edges by source,
++// destination and kind), so input order never shows through.
++type index struct {
++	Symbols  []model.Symbol
++	Edges    []model.Edge
++	FilePath map[int64]string
++	// Sites are call sites named like a sink or a dynamic call.
++	Sites []CallSite
++	// reads counts the definitions and edges handed out, by the method.
++	reads map[string]int
++}
++
++func (x *index) count(method string, n int) {
++	if x.reads == nil {
++		x.reads = map[string]int{}
++	}
++	x.reads[method] += n
++}
++
++func (x *index) def(s model.Symbol) Definition {
++	return Definition{Symbol: s, File: x.FilePath[s.FileID]}
++}
++
++func (x *index) defsWhere(method string, keep func(model.Symbol) bool) []Definition {
++	var out []Definition
++	for _, s := range x.Symbols {
++		if keep(s) {
++			out = append(out, x.def(s))
++		}
++	}
++	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
++	x.count(method, len(out))
++	return out
++}
++
++func (x *index) ExposedDefinitions(context.Context) ([]int64, error) {
++	var out []int64
++	for _, e := range x.Edges {
++		if e.Kind == model.EdgeExposes {
++			out = append(out, e.DstID)
++		}
++	}
++	x.count("ExposedDefinitions", len(out))
++	return sortedUniqueIDs(out), nil
++}
++
++func (x *index) DefinitionsNamed(_ context.Context, name string) ([]Definition, error) {
++	return x.defsWhere("DefinitionsNamed", func(s model.Symbol) bool { return s.Name == name }), nil
++}
++
++func (x *index) Definitions(_ context.Context, ids []int64) ([]Definition, error) {
++	want := map[int64]bool{}
++	for _, id := range ids {
++		want[id] = true
++	}
++	return x.defsWhere("Definitions", func(s model.Symbol) bool { return want[s.ID] }), nil
++}
++
++func (x *index) DefinitionsIn(_ context.Context, files []string) ([]Definition, error) {
++	want := map[string]bool{}
++	for _, f := range files {
++		want[f] = true
++	}
++	return x.defsWhere("DefinitionsIn", func(s model.Symbol) bool { return want[x.FilePath[s.FileID]] }), nil
++}
++
++func (x *index) edgesWhere(method string, ids []int64, kinds []model.EdgeKind, end func(model.Edge) int64) []model.Edge {
++	want, kind := map[int64]bool{}, map[model.EdgeKind]bool{}
++	for _, id := range ids {
++		want[id] = true
++	}
++	for _, k := range kinds {
++		kind[k] = true
++	}
++	var out []model.Edge
++	for _, e := range x.Edges {
++		if want[end(e)] && kind[e.Kind] {
++			out = append(out, e)
++		}
++	}
++	sort.SliceStable(out, func(i, j int) bool {
++		a, b := out[i], out[j]
++		if a.SrcID != b.SrcID {
++			return a.SrcID < b.SrcID
++		}
++		if a.DstID != b.DstID {
++			return a.DstID < b.DstID
++		}
++		return a.Kind < b.Kind
++	})
++	x.count(method, len(out))
++	return out
++}
++
++func (x *index) EdgesFrom(_ context.Context, ids []int64, kinds ...model.EdgeKind) ([]model.Edge, error) {
++	return x.edgesWhere("EdgesFrom", ids, kinds, func(e model.Edge) int64 { return e.SrcID }), nil
++}
++
++func (x *index) EdgesInto(_ context.Context, ids []int64, kinds ...model.EdgeKind) ([]model.Edge, error) {
++	return x.edgesWhere("EdgesInto", ids, kinds, func(e model.Edge) int64 { return e.DstID }), nil
++}
++
++func (x *index) CallSitesIn(_ context.Context, files, names []string) ([]CallSite, error) {
++	inFile, named := map[string]bool{}, map[string]bool{}
++	for _, f := range files {
++		inFile[f] = true
++	}
++	for _, n := range names {
++		named[n] = true
++	}
++	var out []CallSite
++	for _, cs := range x.Sites {
++		if inFile[cs.File] && named[cs.Name] {
++			out = append(out, cs)
++		}
++	}
++	x.count("CallSitesIn", len(out))
++	return out, nil
++}
++
++// analyze walks the whole of in.
++func analyze(t *testing.T, in index, rules []Rule, opts Options) Report {
++	t.Helper()
++	rep, err := Walk(context.Background(), &in, rules, opts, Scope{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return rep
++}
+diff --git a/internal/taint/load.go b/internal/taint/load.go
+new file mode 100644
+index 0000000..50cc375
+--- /dev/null
++++ b/internal/taint/load.go
+@@ -0,0 +1,322 @@
++package taint
++
++import (
++	"context"
++	"sort"
++
++	"github.com/satyendrakumarsingh/graphlume/pkg/model"
++)
++
++// Graph is the index as the analysis reads it: a frontier at a time, so a
++// walk reads the definitions and calls its entry points reach and nothing
++// else. Every list it returns is in a stable order for the same index.
++type Graph interface {
++	// ExposedDefinitions returns the ids of the definitions a route's
++	// EXPOSES edge points at.
++	ExposedDefinitions(ctx context.Context) ([]int64, error)
++	// DefinitionsNamed returns the definitions named exactly name.
++	DefinitionsNamed(ctx context.Context, name string) ([]Definition, error)
++	// Definitions returns the definitions of ids the index holds; an id that
++	// is not one (or is a file's own row) is absent.
++	Definitions(ctx context.Context, ids []int64) ([]Definition, error)
++	// DefinitionsIn returns every definition in files.
++	DefinitionsIn(ctx context.Context, files []string) ([]Definition, error)
++	// EdgesFrom and EdgesInto return the edges of the given kinds that start
++	// at, or end at, one of ids.
++	EdgesFrom(ctx context.Context, ids []int64, kinds ...model.EdgeKind) ([]model.Edge, error)
++	EdgesInto(ctx context.Context, ids []int64, kinds ...model.EdgeKind) ([]model.Edge, error)
++	// CallSitesIn returns the calls in files named one of names (see
++	// SinkNames), bound to a definition or not.
++	CallSitesIn(ctx context.Context, files, names []string) ([]CallSite, error)
++}
++
++// Definition is a definition with the path of its file.
++type Definition struct {
++	model.Symbol
++	File string
++}
++
++// Scope is which entry points a walk starts from.
++type Scope struct {
++	// Changed is the files changed since the index was taken (or that the
++	// caller names). Empty means every entry point in the index.
++	Changed []string
++}
++
++// maxAffected bounds how many definitions a diff-scoped walk visits through
++// callers looking for the entry points that reach a change. A change to a
++// helper everything calls reaches most of the index; past this, walking
++// every entry point is no more work and says what it covered plainly.
++const maxAffected = 50_000
++
++// entryPoints returns every entry point in the index: a callable definition a
++// route is bound to, or a callable named ServeHTTP, in id order.
++func entryPoints(ctx context.Context, g Graph) ([]int64, error) {
++	ids, err := g.ExposedDefinitions(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defs, err := g.Definitions(ctx, sortedUniqueIDs(ids))
++	if err != nil {
++		return nil, err
++	}
++	serve, err := g.DefinitionsNamed(ctx, "ServeHTTP")
++	if err != nil {
++		return nil, err
++	}
++	seen := map[int64]bool{}
++	var out []int64
++	for _, d := range append(defs, serve...) {
++		if callable(d.Kind) && !seen[d.ID] {
++			seen[d.ID] = true
++			out = append(out, d.ID)
++		}
++	}
++	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
++	return out, nil
++}
++
++// affected is what affectedEntries found.
++type affected struct {
++	entries   []int64  // in id order
++	unindexed []string // changed files with no definition in the index
++	overflow  bool     // more than maxAffected definitions reached; entries is unset
++}
++
++// affectedEntries returns the entry points that reach a definition in one of
++// changed within depth CALLS hops: walked backwards from the changed files'
++// definitions over CALLS edges, an entry point is a definition reached that a
++// route is bound to, or that is named ServeHTTP. A route declared in a
++// changed file makes the handler it is bound to an entry point too.
++//
++// It is the set the forward walk would visit the change from, and no
++// smaller: a forward walk from any other entry point cannot reach a changed
++// definition within depth, so its findings are those of an unchanged
++// path. It ignores sanitizers and budgets, which cut a walk short, so it
++// may name an entry point whose walk then never reaches the change.
++func affectedEntries(ctx context.Context, g Graph, changed []string, depth int) (affected, error) {
++	var aff affected
++	defs, err := g.DefinitionsIn(ctx, changed)
++	if err != nil {
++		return aff, err
++	}
++	inFile := map[string]bool{}
++	for _, d := range defs {
++		inFile[d.File] = true
++	}
++	for _, f := range changed {
++		if !inFile[f] {
++			aff.unindexed = append(aff.unindexed, f)
++		}
++	}
++
++	reached := map[int64]bool{}
++	candidates := map[int64]bool{} // bound to a route, or named ServeHTTP
++	var frontier []int64
++	for _, d := range defs {
++		if !reached[d.ID] {
++			reached[d.ID] = true
++			frontier = append(frontier, d.ID)
++		}
++		if d.Name == "ServeHTTP" {
++			candidates[d.ID] = true
++		}
++	}
++	sort.Slice(frontier, func(i, j int) bool { return frontier[i] < frontier[j] })
++	routes, err := g.EdgesFrom(ctx, frontier, model.EdgeExposes)
++	if err != nil {
++		return aff, err
++	}
++	for _, e := range routes {
++		candidates[e.DstID] = true
++	}
++
++	for level := 0; len(frontier) > 0; level++ {
++		if err := ctx.Err(); err != nil {
++			return aff, err
++		}
++		kinds := []model.EdgeKind{model.EdgeExposes}
++		if level < depth {
++			kinds = append(kinds, model.EdgeCalls)
++		}
++		edges, err := g.EdgesInto(ctx, frontier, kinds...)
++		if err != nil {
++			return aff, err
++		}
++		var callers []int64
++		for _, e := range edges {
++			switch {
++			case e.Kind == model.EdgeExposes:
++				candidates[e.DstID] = true
++			case !reached[e.SrcID]:
++				reached[e.SrcID] = true
++				callers = append(callers, e.SrcID)
++			}
++		}
++		if len(reached) > maxAffected {
++			return affected{overflow: true}, nil
++		}
++		sort.Slice(callers, func(i, j int) bool { return callers[i] < callers[j] })
++		// A caller that is no definition (a file's top-level code) is on no
++		// path from an entry point, so the walk goes no further through it.
++		next, err := g.Definitions(ctx, callers)
++		if err != nil {
++			return aff, err
++		}
++		frontier = frontier[:0]
++		for _, d := range next {
++			frontier = append(frontier, d.ID)
++			if d.Name == "ServeHTTP" {
++				candidates[d.ID] = true
++			}
++		}
++	}
++
++	ids := make([]int64, 0, len(candidates))
++	for id := range candidates {
++		ids = append(ids, id)
++	}
++	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
++	cands, err := g.Definitions(ctx, ids)
++	if err != nil {
++		return aff, err
++	}
++	for _, d := range cands {
++		if callable(d.Kind) {
++			aff.entries = append(aff.entries, d.ID)
++		}
++	}
++	return aff, nil
++}
++
++// subgraph is what a walk from its sources can visit: the definitions within
++// depth CALLS hops of one, the CALLS edges out of each of those, the call
++// sites named like a sink in their files, and those files' callables.
++type subgraph struct {
++	sources []int64
++	syms    map[int64]Definition
++	adj     map[int64][]model.Edge
++	sites   []CallSite
++	byFile  map[string][]model.Symbol // callables, to find the one a site is in
++}
++
++// load reads sources' subgraph, one frontier at a time from all sources at
++// once, so each definition's calls are read once per call however many
++// entry points reach it.
++//
++// One walk visits a definition at its distance from that walk's source,
++// never nearer than its distance from the nearest source, so everything a
++// walk expands (any definition nearer than depth) is in the subgraph with
++// its calls, and so is everything those calls reach. The definitions at
++// depth have their calls read too, though not their targets, so a walk can
++// say a path went on past the depth cap.
++func load(ctx context.Context, g Graph, sources []int64, depth int, siteNames []string) (subgraph, error) {
++	sg := subgraph{sources: sources, syms: map[int64]Definition{}, adj: map[int64][]model.Edge{}, byFile: map[string][]model.Symbol{}}
++	defs, err := g.Definitions(ctx, sources)
++	if err != nil {
++		return sg, err
++	}
++	asked := map[int64]bool{}
++	var frontier []int64
++	for _, d := range defs {
++		sg.syms[d.ID] = d
++		asked[d.ID] = true
++		frontier = append(frontier, d.ID)
++	}
++	for _, id := range sources {
++		asked[id] = true
++	}
++	for level := 0; level <= depth && len(frontier) > 0; level++ {
++		if err := ctx.Err(); err != nil {
++			return sg, err
++		}
++		edges, err := g.EdgesFrom(ctx, frontier, model.EdgeCalls)
++		if err != nil {
++			return sg, err
++		}
++		var targets []int64
++		for _, e := range edges {
++			sg.adj[e.SrcID] = append(sg.adj[e.SrcID], e)
++			if !asked[e.DstID] {
++				asked[e.DstID] = true
++				targets = append(targets, e.DstID)
++			}
++		}
++		if level == depth {
++			break
++		}
++		sort.Slice(targets, func(i, j int) bool { return targets[i] < targets[j] })
++		next, err := g.Definitions(ctx, targets)
++		if err != nil {
++			return sg, err
++		}
++		frontier = frontier[:0]
++		for _, d := range next {
++			sg.syms[d.ID] = d
++			frontier = append(frontier, d.ID)
++		}
++	}
++	// Sorted so the walk, and so the findings, are the same on every run.
++	for id := range sg.adj {
++		es := sg.adj[id]
++		sort.SliceStable(es, func(i, j int) bool { return es[i].DstID < es[j].DstID })
++	}
++
++	files := make([]string, 0, len(sg.syms))
++	seen := map[string]bool{}
++	for _, d := range sg.syms {
++		if !seen[d.File] {
++			seen[d.File] = true
++			files = append(files, d.File)
++		}
++	}
++	sort.Strings(files)
++	if sg.sites, err = g.CallSitesIn(ctx, files, siteNames); err != nil {
++		return sg, err
++	}
++	var siteFiles []string
++	seen = map[string]bool{}
++	for _, cs := range sg.sites {
++		if !seen[cs.File] {
++			seen[cs.File] = true
++			siteFiles = append(siteFiles, cs.File)
++		}
++	}
++	sort.Strings(siteFiles)
++	inSiteFiles, err := g.DefinitionsIn(ctx, siteFiles)
++	if err != nil {
++		return sg, err
++	}
++	for _, d := range inSiteFiles {
++		if callable(d.Kind) {
++			sg.byFile[d.File] = append(sg.byFile[d.File], d.Symbol)
++		}
++	}
++	return sg, nil
++}
++
++func sortedUnique(in []string) []string {
++	out := append([]string(nil), in...)
++	sort.Strings(out)
++	n := 0
++	for i, s := range out {
++		if i == 0 || s != out[n-1] {
++			out[n] = s
++			n++
++		}
++	}
++	return out[:n]
++}
++
++func sortedUniqueIDs(in []int64) []int64 {
++	out := append([]int64(nil), in...)
++	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
++	n := 0
++	for i, id := range out {
++		if i == 0 || id != out[n-1] {
++			out[n] = id
++			n++
++		}
++	}
++	return out[:n]
++}
+diff --git a/internal/taint/scope_test.go b/internal/taint/scope_test.go
+new file mode 100644
+index 0000000..f7dd6a4
+--- /dev/null
++++ b/internal/taint/scope_test.go
+@@ -0,0 +1,137 @@
++package taint
++
++import (
++	"context"
++	"fmt"
++	"strings"
++	"testing"
++
++	"github.com/satyendrakumarsingh/graphlume/pkg/model"
++)
++
++func walkScoped(t *testing.T, in *index, opts Options, changed ...string) Report {
++	t.Helper()
++	rep, err := Walk(context.Background(), in, DefaultRules(), opts, Scope{Changed: changed})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return rep
++}
++
++// withIsland adds n definitions in island/*.go that call each other and that
++// no entry point reaches.
++func withIsland(in index, n int) index {
++	in.FilePath[50] = "island/a.go"
++	for i := 0; i < n; i++ {
++		id := int64(5000 + i)
++		in.Symbols = append(in.Symbols, fn(id, 50, fmt.Sprintf("I%d", i), fmt.Sprintf("island/a.go:I%d", i), 100+i, 100+i))
++		if i > 0 {
++			in.Edges = append(in.Edges, call(id-1, id, model.ConfidenceHigh))
++		}
++	}
++	return in
++}
++
++// A walk reads what its entry points reach, never the rest of the index:
++// a component no entry point reaches is never read, scoped or not.
++func TestWalkReadsOnlyWhatItsEntryPointsReach(t *testing.T) {
++	in := withIsland(fixture(), 300)
++	rep := walkScoped(t, &in, Options{})
++	if len(rep.Findings) != 1 || rep.Scope != "full" {
++		t.Fatalf("want the one finding over the whole index: %+v", rep)
++	}
++	if in.reads["Definitions"] > 10 || in.reads["EdgesFrom"] > 10 {
++		t.Fatalf("read %v; the island of 300 definitions must not be read", in.reads)
++	}
++	if in.reads["EdgesInto"] != 0 {
++		t.Fatalf("a whole-index walk read callers: %v", in.reads)
++	}
++}
++
++// A diff-scoped walk starts from the entry points that reach a changed
++// file, and walks each exactly as a whole-index walk does.
++func TestDiffScopeWalksOnlyTheEntryPointsThatReachTheChange(t *testing.T) {
++	in := fixture()
++	full := analyze(t, in, DefaultRules(), Options{})
++
++	// run/cmd.go holds BuildCmd, which OrderHandler reaches directly and
++	// SafeHandler only through its sanitizer: both are walked, and only
++	// OrderHandler's path survives, as in the whole-index walk.
++	rep := walkScoped(t, &in, Options{}, "run/cmd.go")
++	if rep.Scope != "diff" || rep.Sources != 2 || fmt.Sprint(rep.Findings) != fmt.Sprint(full.Findings) {
++		t.Fatalf("scoped to run/cmd.go:\n got %+v\nwant the whole-index findings %+v", rep, full.Findings)
++	}
++
++	// A changed handler is its own entry point.
++	in = fixture()
++	if rep = walkScoped(t, &in, Options{}, "api/handler.go"); rep.Sources != 2 {
++		t.Fatalf("api/handler.go holds both handlers: walked %d", rep.Sources)
++	}
++
++	// A route declared in a changed file makes its handler an entry point,
++	// though nothing in the handler's body changed.
++	in = fixture()
++	if rep = walkScoped(t, &in, Options{}, "api/routes.go"); rep.Sources != 2 || len(rep.Findings) != 1 {
++		t.Fatalf("api/routes.go binds both handlers: %+v", rep)
++	}
++}
++
++// The walk back from a change stops at max_call_depth, as the walk forward
++// does: an entry point the change is deeper than that from is not walked,
++// because walking it could not reach the change.
++func TestDiffScopeStopsAtTheCallDepth(t *testing.T) {
++	in := fixture()
++	// OrderHandler -> D1 -> D2 -> D3 (deep/d.go).
++	in.FilePath[60] = "deep/d.go"
++	prev := int64(1)
++	for i := int64(1); i <= 3; i++ {
++		id := 600 + i
++		in.Symbols = append(in.Symbols, fn(id, 60, fmt.Sprintf("D%d", i), fmt.Sprintf("deep/d.go:D%d", i), int(10*i), int(10*i+5)))
++		in.Edges = append(in.Edges, call(prev, id, model.ConfidenceHigh))
++		prev = id
++	}
++	in.Symbols = append(in.Symbols, fn(700, 61, "Leaf", "leaf/l.go:Leaf", 1, 2))
++	in.FilePath[61] = "leaf/l.go"
++	in.Edges = append(in.Edges, call(603, 700, model.ConfidenceHigh))
++
++	if rep := walkScoped(t, &in, Options{MaxCallDepth: 4}, "leaf/l.go"); rep.Sources != 1 {
++		t.Fatalf("Leaf is 4 calls from OrderHandler: depth 4 walks it, got %d entry points", rep.Sources)
++	}
++	rep := walkScoped(t, &in, Options{MaxCallDepth: 3}, "leaf/l.go")
++	if rep.Sources != 0 || !strings.Contains(strings.Join(rep.Blindspots, "\n"), "No entry point reaches") {
++		t.Fatalf("Leaf is beyond depth 3: want nothing walked, said to be unresolved: %+v", rep)
++	}
++}
++
++// A change whose callers reach more than maxAffected definitions is walked
++// as the whole index, and the answer says so.
++func TestDiffScopeFallsBackToTheWholeIndexPastItsBound(t *testing.T) {
++	in := fixture()
++	in.FilePath[70] = "callers/c.go"
++	for i := 0; i <= maxAffected; i++ {
++		id := int64(100_000 + i)
++		in.Symbols = append(in.Symbols, fn(id, 70, fmt.Sprintf("C%d", i), fmt.Sprintf("callers/c.go:C%d", i), i, i))
++		in.Edges = append(in.Edges, call(id, 2, model.ConfidenceHigh)) // each calls BuildCmd
++	}
++	rep := walkScoped(t, &in, Options{}, "run/cmd.go")
++	if rep.Scope != "full" || rep.Sources != 2 || len(rep.Findings) != 1 {
++		t.Fatalf("want the whole-index walk: %+v", rep)
++	}
++	if !strings.Contains(strings.Join(rep.Blindspots, "\n"), "every entry point was walked instead") {
++		t.Fatalf("the fallback is not said: %v", rep.Blindspots)
++	}
++}
++
++// A changed file the index holds nothing for is named, and walks nothing.
++func TestDiffScopeNamesChangedFilesTheIndexDoesNotHold(t *testing.T) {
++	in := fixture()
++	rep := walkScoped(t, &in, Options{}, "README.md", "gone.go", "README.md")
++	notes := strings.Join(rep.Blindspots, "\n")
++	if rep.Sources != 0 || len(rep.Findings) != 0 || !strings.Contains(notes, "2 changed file(s) hold no definition") ||
++		!strings.Contains(notes, "README.md, gone.go") {
++		t.Fatalf("want nothing walked and both files named: %+v", rep)
++	}
++	if fmt.Sprint(rep.Changed) != "[README.md gone.go]" {
++		t.Fatalf("changed = %v, want sorted and without repeats", rep.Changed)
++	}
++}
+diff --git a/internal/taint/taint.go b/internal/taint/taint.go
+index 937f1f4..ce3ac1c 100644
+--- a/internal/taint/taint.go
++++ b/internal/taint/taint.go
+@@ -18,6 +18,12 @@
+ // reflection or eval) are not followed, budgets that ran out are named, and
+ // a repository with no route-bound handler has no entry points to start
+ // from. An empty result means no path was found, not that none exists.
++//
++// WHAT IT READS. Only what the walked entry points reach, a frontier at a
++// time through Graph, never the whole run. Scoped to changed files, it walks
++// only the entry points that reach a definition in one (see Walk), which is
++// what makes a call after an edit cheap: on a 17,700-file repository the
++// whole-run read alone was 3-6 s and 700 MB.
+ package taint
+ 
+ import (
+@@ -121,16 +127,6 @@ var dynamicCalls = map[string]struct{ bare bool }{
+ 	"__import__":    {bare: true},
+ }
+ 
+-// Input is the slice of the index the analysis reads.
+-type Input struct {
+-	Symbols  []model.Symbol
+-	Edges    []model.Edge
+-	FilePath map[int64]string
+-	// Sites are call sites named like a sink or a dynamic call (see
+-	// SinkNames); they need not be bound to anything in this index.
+-	Sites []CallSite
+-}
+-
+ // FlowStep is one hop along a path.
+ type FlowStep struct {
+ 	File   string `json:"file"`
+@@ -161,6 +157,11 @@ type Options struct {
+ 
+ // Report is the findings and what the analysis could not see.
+ type Report struct {
++	// Scope is "full" when every entry point was a candidate, "diff" when
++	// only those that reach a changed file were.
++	Scope string `json:"scope"`
++	// Changed is the changed files a diff-scoped walk started from.
++	Changed       []string  `json:"changed,omitempty"`
+ 	Findings      []Finding `json:"findings"`
+ 	Blindspots    []string  `json:"blindspots"`
+ 	Sources       int       `json:"sources"`
+@@ -236,8 +237,13 @@ type siteHit struct {
+ 	sink string // the qualified sink it matches; "" for a dynamic call
+ }
+ 
+-// Analyze walks CALLS edges from every entry point, each with its own budget.
+-func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
++// Walk finds call paths from entry points to sinks, each entry point with
++// its own budget. With scope.Changed empty it starts from every entry point
++// in the index; otherwise only from those that reach a definition in a
++// changed file (see affectedEntries). Either way it reads only the part of
++// the graph its entry points reach (see load), and a scoped walk of an entry
++// point is the same walk a whole-index one makes of it.
++func Walk(ctx context.Context, g Graph, rules []Rule, opts Options, scope Scope) (Report, error) {
+ 	if opts.MaxCallDepth <= 0 {
+ 		opts.MaxCallDepth = 8
+ 	}
+@@ -251,55 +257,54 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
+ 		rules = DefaultRules()
+ 	}
+ 
+-	symByID := make(map[int64]model.Symbol, len(in.Symbols))
+-	byFile := map[string][]model.Symbol{}
+-	for _, s := range in.Symbols {
+-		symByID[s.ID] = s
+-		if callable(s.Kind) {
+-			f := in.FilePath[s.FileID]
+-			byFile[f] = append(byFile[f], s)
+-		}
++	rep := Report{Scope: "full"}
++	rep.Blindspots = []string{
++		"Only calls the index bound to a definition are followed. Calls into libraries, through " +
++			"interfaces without a compiler index, and by reflection or eval are not, so an empty " +
++			"result means no path was found, not that none exists.",
++		"A finding is a call path, not a data flow: it does not prove the input reaches the sink.",
+ 	}
+-
+-	// CALLS only: CONTAINS, TESTED_BY, DOCUMENTS and the rest are not a
+-	// path data can take. Sorted so the walk, and so the findings, are the
+-	// same on every run.
+-	adj := map[int64][]model.Edge{}
+ 	var sources []int64
+-	seenSource := map[int64]bool{}
+-	for _, e := range in.Edges {
+-		switch e.Kind {
+-		case model.EdgeCalls:
+-			adj[e.SrcID] = append(adj[e.SrcID], e)
+-		case model.EdgeExposes:
+-			if s, ok := symByID[e.DstID]; ok && callable(s.Kind) && !seenSource[s.ID] {
+-				seenSource[s.ID] = true
+-				sources = append(sources, s.ID)
++	whole := len(scope.Changed) == 0
++	if !whole {
++		changed := sortedUnique(scope.Changed)
++		aff, err := affectedEntries(ctx, g, changed, opts.MaxCallDepth)
++		if err != nil {
++			return Report{}, err
++		}
++		if aff.overflow {
++			whole = true
++			rep.Blindspots = append(rep.Blindspots, fmt.Sprintf("The %d changed file(s) are reached through "+
++				"more than %d definitions' callers, so every entry point was walked instead of only those "+
++				"that reach the change.", len(changed), maxAffected))
++		} else {
++			rep.Scope, rep.Changed, sources = "diff", changed, aff.entries
++			rep.Blindspots = append(rep.Blindspots, fmt.Sprintf("Diff-scoped: only the %d entry point(s) "+
++				"that reach a definition in the %d changed file(s) within %d bound calls were walked; "+
++				"an entry point that reaches the change only through calls the index could not bind "+
++				"was not.", len(aff.entries), len(changed), opts.MaxCallDepth))
++			if n := len(aff.unindexed); n > 0 {
++				listed := aff.unindexed[:min(n, maxListed)]
++				rep.Blindspots = append(rep.Blindspots, fmt.Sprintf("%d changed file(s) hold no definition "+
++					"in the index (deleted, not yet indexed, or not source): %s.", n, strings.Join(listed, ", ")))
+ 			}
+ 		}
+ 	}
+-	for _, s := range in.Symbols {
+-		if s.Name == "ServeHTTP" && callable(s.Kind) && !seenSource[s.ID] {
+-			seenSource[s.ID] = true
+-			sources = append(sources, s.ID)
++	if whole {
++		var err error
++		if sources, err = entryPoints(ctx, g); err != nil {
++			return Report{}, err
+ 		}
+ 	}
+-	for id := range adj {
+-		sort.Slice(adj[id], func(i, j int) bool { return adj[id][i].DstID < adj[id][j].DstID })
+-	}
+-	sort.Slice(sources, func(i, j int) bool { return sources[i] < sources[j] })
+-
+-	var rep Report
+-	rep.Blindspots = []string{
+-		"Only calls the index bound to a definition are followed. Calls into libraries, through " +
+-			"interfaces without a compiler index, and by reflection or eval are not, so an empty " +
+-			"result means no path was found, not that none exists.",
+-		"A finding is a call path, not a data flow: it does not prove the input reaches the sink.",
+-	}
+ 	if len(sources) == 0 {
+-		rep.Blindspots = append(rep.Blindspots, "No entry points: no route in this index is bound to a "+
+-			"handler and no ServeHTTP method is indexed, so nothing was walked. This is unresolved, not clean.")
+-		return rep
++		if rep.Scope == "diff" {
++			rep.Blindspots = append(rep.Blindspots, "No entry point reaches a definition in the changed "+
++				"files over calls the index bound, so nothing was walked. This is unresolved, not clean.")
++		} else {
++			rep.Blindspots = append(rep.Blindspots, "No entry points: no route in this index is bound to a "+
++				"handler and no ServeHTTP method is indexed, so nothing was walked. This is unresolved, not clean.")
++		}
++		return rep, nil
+ 	}
+ 	if len(sources) > opts.MaxSources {
+ 		rep.Blindspots = append(rep.Blindspots, fmt.Sprintf("%d entry points; walked the first %d (max_sources). "+
+@@ -308,6 +313,16 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
+ 	}
+ 	rep.Sources = len(sources)
+ 
++	sg, err := load(ctx, g, sources, opts.MaxCallDepth, SinkNames(rules))
++	if err != nil {
++		return Report{}, err
++	}
++	walk(ctx, sg, rules, opts, &rep)
++	return rep, nil
++}
++
++// walk walks sg from each of its sources, for each rule.
++func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Report) {
+ 	// Sink definitions and sink call sites, per rule.
+ 	type ruleIndex struct {
+ 		rule     Rule
+@@ -322,13 +337,13 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
+ 				ri.sinks[s] = true
+ 			}
+ 		}
+-		for _, s := range in.Symbols {
+-			if !callable(s.Kind) {
++		for _, d := range sg.syms {
++			if !callable(d.Kind) {
+ 				continue
+ 			}
+-			for _, f := range qualifiedForms(s, in.FilePath[s.FileID]) {
++			for _, f := range qualifiedForms(d.Symbol, d.File) {
+ 				if ri.sinks[f] {
+-					ri.sinkSyms[s.ID] = f
++					ri.sinkSyms[d.ID] = f
+ 					break
+ 				}
+ 			}
+@@ -342,7 +357,7 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
+ 		}
+ 	}
+ 	sitesIn := map[int64][]siteHit{}
+-	for _, cs := range in.Sites {
++	for _, cs := range sg.sites {
+ 		var hit siteHit
+ 		q := cs.Name
+ 		if cs.Receiver != "" {
+@@ -356,7 +371,7 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
+ 		default:
+ 			continue
+ 		}
+-		if owner, ok := enclosing(byFile[cs.File], cs.Line); ok {
++		if owner, ok := enclosing(sg.byFile[cs.File], cs.Line); ok {
+ 			sitesIn[owner] = append(sitesIn[owner], hit)
+ 		}
+ 	}
+@@ -366,8 +381,8 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
+ 		dynamicSeen                        = map[string]bool{}
+ 		findingSeen                        = map[string]bool{}
+ 	)
+-	stepFor := func(s model.Symbol, kind string) FlowStep {
+-		return FlowStep{File: in.FilePath[s.FileID], Line: s.Range.Start.Line, Symbol: s.Name, Kind: kind}
++	stepFor := func(d Definition, kind string) FlowStep {
++		return FlowStep{File: d.File, Line: d.Range.Start.Line, Symbol: d.Name, Kind: kind}
+ 	}
+ 	type item struct {
+ 		id   int64
+@@ -375,12 +390,12 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
+ 		conf model.Confidence
+ 	}
+ 
+-	for _, srcID := range sources {
++	for _, srcID := range sg.sources {
+ 		if ctx.Err() != nil {
+ 			rep.Blindspots = append(rep.Blindspots, "Cancelled before every entry point was walked; the rest are unverified.")
+ 			break
+ 		}
+-		src := symByID[srcID]
++		src := sg.syms[srcID]
+ 		for _, ri := range idx {
+ 			if sanitizerNamed(src.Name, ri.rule.Sanitizers) {
+ 				continue
+@@ -443,7 +458,7 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
+ 				}
+ 
+ 				if len(cur.path)-1 >= opts.MaxCallDepth {
+-					if len(adj[cur.id]) > 0 {
++					if len(sg.adj[cur.id]) > 0 {
+ 						depthHits++
+ 						if depthHits <= maxListed {
+ 							rep.Blindspots = append(rep.Blindspots, fmt.Sprintf("%s from %s: depth %d reached at %s; "+
+@@ -452,8 +467,8 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
+ 					}
+ 					continue
+ 				}
+-				for _, e := range adj[cur.id] {
+-					dst, ok := symByID[e.DstID]
++				for _, e := range sg.adj[cur.id] {
++					dst, ok := sg.syms[e.DstID]
+ 					if !ok || visited[dst.ID] {
+ 						continue
+ 					}
+@@ -494,7 +509,6 @@ func Analyze(ctx context.Context, in Input, rules []Rule, opts Options) Report {
+ 		}
+ 		return a.Path[0].Line < b.Path[0].Line
+ 	})
+-	return rep
+ }
+ 
+ // enclosing returns the innermost callable whose range holds line.
+diff --git a/internal/taint/taint_test.go b/internal/taint/taint_test.go
+index a4845bf..f424d09 100644
+--- a/internal/taint/taint_test.go
++++ b/internal/taint/taint_test.go
+@@ -1,7 +1,6 @@
+ package taint
+ 
+ import (
+-	"context"
+ 	"fmt"
+ 	"strings"
+ 	"testing"
+@@ -20,9 +19,9 @@ func call(src, dst int64, c model.Confidence) model.Edge {
+ 
+ // fixture: a route bound to OrderHandler, which reaches exec.Command through
+ // BuildCmd on compiler-proven edges; SafeHandler goes through SanitizeInput.
+-func fixture() Input {
++func fixture() index {
+ 	files := map[int64]string{1: "api/handler.go", 2: "run/cmd.go", 3: "api/routes.go"}
+-	return Input{
++	return index{
+ 		FilePath: files,
+ 		Symbols: []model.Symbol{
+ 			fn(1, 1, "OrderHandler", "api/handler.go:OrderHandler", 10, 20),
+@@ -49,7 +48,7 @@ func fixture() Input {
+ }
+ 
+ func TestTaintFindsAPathAndHonoursSanitizers(t *testing.T) {
+-	rep := Analyze(context.Background(), fixture(), DefaultRules(), Options{})
++	rep := analyze(t, fixture(), DefaultRules(), Options{})
+ 	if len(rep.Findings) != 1 {
+ 		t.Fatalf("want 1 finding (SanitizeInput cuts SafeHandler's path), got %d: %+v", len(rep.Findings), rep.Findings)
+ 	}
+@@ -71,7 +70,7 @@ func TestTaintNeverClaimsExact(t *testing.T) {
+ 	in.Symbols = append(in.Symbols, fn(20, 2, "ExecSQL", "run/cmd.go:Store.ExecSQL", 30, 40))
+ 	in.Edges = append(in.Edges, call(1, 20, model.ConfidenceExact))
+ 	rules := append(DefaultRules(), Rule{ID: "custom", Severity: "high", Sinks: []string{"run.Store.ExecSQL"}})
+-	rep := Analyze(context.Background(), in, rules, Options{})
++	rep := analyze(t, in, rules, Options{})
+ 	if len(rep.Findings) == 0 {
+ 		t.Fatal("want findings")
+ 	}
+@@ -105,7 +104,7 @@ func TestTaintFollowsCallsOnly(t *testing.T) {
+ 		{SrcID: 1, DstID: 2, Kind: model.EdgeDocuments, Confidence: model.ConfidenceHigh},
+ 		{SrcID: 1, DstID: 2, Kind: model.EdgeReferences, Confidence: model.ConfidenceHigh},
+ 	}
+-	if rep := Analyze(context.Background(), in, DefaultRules(), Options{}); len(rep.Findings) != 0 {
++	if rep := analyze(t, in, DefaultRules(), Options{}); len(rep.Findings) != 0 {
+ 		t.Fatalf("a non-CALLS edge carried a path: %+v", rep.Findings)
+ 	}
+ }
+@@ -121,7 +120,7 @@ func TestTaintSinksAreFullyQualified(t *testing.T) {
+ 	}
+ 	in.Symbols = append(in.Symbols, fn(30, 2, "Command", "run/cmd.go:Command", 20, 25))
+ 	in.Edges = append(in.Edges, call(1, 30, model.ConfidenceExact))
+-	if rep := Analyze(context.Background(), in, DefaultRules(), Options{}); len(rep.Findings) != 0 {
++	if rep := analyze(t, in, DefaultRules(), Options{}); len(rep.Findings) != 0 {
+ 		t.Fatalf("an unqualified or wrongly qualified name matched a sink: %+v", rep.Findings)
+ 	}
+ }
+@@ -143,7 +142,7 @@ func TestTaintBudgetIsPerSource(t *testing.T) {
+ 	in.Edges = append(in.Edges,
+ 		model.Edge{SrcID: 51, DstID: 50, Kind: model.EdgeExposes, Confidence: model.ConfidenceHigh},
+ 		call(50, 2, model.ConfidenceHigh))
+-	rep := Analyze(context.Background(), in, DefaultRules(), Options{MaxStatesPerSource: 50})
++	rep := analyze(t, in, DefaultRules(), Options{MaxStatesPerSource: 50})
+ 	var late bool
+ 	for _, f := range rep.Findings {
+ 		if f.Path[0].Symbol == "LateHandler" {
+@@ -162,14 +161,14 @@ func TestTaintBudgetIsPerSource(t *testing.T) {
+ func TestTaintReportsBlindspots(t *testing.T) {
+ 	in := fixture()
+ 	in.Edges = in.Edges[2:] // no route bindings
+-	rep := Analyze(context.Background(), in, DefaultRules(), Options{})
++	rep := analyze(t, in, DefaultRules(), Options{})
+ 	if len(rep.Findings) != 0 || !strings.Contains(strings.Join(rep.Blindspots, "\n"), "No entry points") {
+ 		t.Fatalf("no entry points must be a blindspot, not a clean result: %+v", rep)
+ 	}
+ 
+ 	in = fixture()
+ 	in.Sites = append(in.Sites, CallSite{File: "api/handler.go", Line: 12, Name: "MethodByName", Receiver: "v"})
+-	rep = Analyze(context.Background(), in, DefaultRules(), Options{})
++	rep = analyze(t, in, DefaultRules(), Options{})
+ 	if !strings.Contains(strings.Join(rep.Blindspots, "\n"), "Dynamic call MethodByName at api/handler.go:12") {
+ 		t.Fatalf("a dynamic call on a walked path is not reported: %v", rep.Blindspots)
+ 	}
+@@ -177,14 +176,14 @@ func TestTaintReportsBlindspots(t *testing.T) {
+ 
+ // The same input gives the same report, and a cycle terminates.
+ func TestTaintIsDeterministic(t *testing.T) {
+-	first := fmt.Sprintf("%+v", Analyze(context.Background(), fixture(), DefaultRules(), Options{}))
++	first := fmt.Sprintf("%+v", analyze(t, fixture(), DefaultRules(), Options{}))
+ 	for i := 0; i < 20; i++ {
+ 		in := fixture()
+ 		// Reverse the edges: input order must not change the answer.
+ 		for l, r := 0, len(in.Edges)-1; l < r; l, r = l+1, r-1 {
+ 			in.Edges[l], in.Edges[r] = in.Edges[r], in.Edges[l]
+ 		}
+-		if got := fmt.Sprintf("%+v", Analyze(context.Background(), in, DefaultRules(), Options{})); got != first {
++		if got := fmt.Sprintf("%+v", analyze(t, in, DefaultRules(), Options{})); got != first {
+ 			t.Fatalf("run %d differs:\n%s\nvs\n%s", i, got, first)
+ 		}
+ 	}
