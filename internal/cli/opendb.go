@@ -53,6 +53,20 @@ func openReadOnly(ctx stdctx.Context, path string) (*store.DB, error) {
 	return db, nil
 }
 
+// openReadOnlySingle is openReadOnly with one connection, for a process that
+// asks one question and exits. Its caller reads one result at a time.
+func openReadOnlySingle(ctx stdctx.Context, path string) (*store.DB, error) {
+	db, err := store.Open(ctx, store.Options{Path: path, ReadOnly: true, SingleConn: true})
+	if err != nil {
+		return nil, err
+	}
+	if err := store.CheckVersion(ctx, db.DB); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
 // openPlaceholder creates an empty, migrated schema at path, for a server
 // that has to exist before the project's index does. See serve_noindex.go.
 //

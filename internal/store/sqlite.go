@@ -29,6 +29,11 @@ type Options struct {
 	// Defaults to 5s. The watcher and MCP server can contend, and a hung
 	// query is worse than a clear error.
 	BusyTimeout time.Duration
+
+	// SingleConn opens one connection instead of a pool, for a process that
+	// writes or reads a row and exits: the pool's connections, each with its
+	// own pragmas, are most of what such a process would spend.
+	SingleConn bool
 }
 
 // DB wraps a *sql.DB with GraphLume's connection policy applied.
@@ -94,7 +99,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		}
 	}
 
-	if err := verifyPragmas(ctx, db); err != nil {
+	if err := verifyPragmas(ctx, db, opts); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -102,6 +107,9 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 }
 
 func maxOpenConns(opts Options) int {
+	if opts.SingleConn {
+		return 1
+	}
 	if opts.Path == "" {
 		// A shared in-memory DB must use one connection: each new connection
 		// to ":memory:" would otherwise get its own empty database.
@@ -206,8 +214,11 @@ func itoa(i int) string { return fmt.Sprintf("%d", i) }
 // is the only way to observe a per-connection setting that was applied to just
 // one connection. Checking once on a single borrowed connection is what let the
 // original bug through — the check reused the connection it had configured.
-func verifyPragmas(ctx context.Context, db *sql.DB) error {
-	const samples = 32
+func verifyPragmas(ctx context.Context, db *sql.DB, opts Options) error {
+	samples := 32
+	if opts.SingleConn {
+		samples = 1 // the one connection there is
+	}
 
 	var (
 		wg  sync.WaitGroup

@@ -52,7 +52,7 @@ func commandGroupOf() map[string]string {
 		"init": groupSetup, "setup": groupSetup, "index": groupSetup, "resolve": groupSetup, "migrate": groupSetup,
 		"scip": groupSetup, "indexers": groupSetup, "semantic": groupSetup, "enrich": groupSetup, "logs": groupSetup, "install": groupSetup,
 		"agent": groupSetup, "brief": groupSetup, "hooks": groupSetup, "watch": groupSetup, "clean": groupSetup, "uninstall": groupSetup,
-		"snapshot": groupSetup, "statusline": groupSetup,
+		"snapshot": groupSetup, "statusline": groupSetup, "hook": groupSetup,
 
 		// Ask the graph.
 		"context": groupAsk, "search": groupAsk, "symbol": groupAsk, "explore": groupAsk,

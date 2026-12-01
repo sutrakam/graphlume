@@ -1,0 +1,165 @@
+// Package hookledger records what the Claude Code hook did: which route a tool
+// call took, and what a wrapped command's output was reduced to.
+//
+// A row holds a SHA-256 of the command, labels, byte counts, an exit code and
+// the path of a local log: never a command, a prompt or file contents. Writing
+// is best effort. A row that cannot be written within a few milliseconds is
+// dropped, because a tool call must not wait for bookkeeping.
+package hookledger
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
+)
+
+// File is the ledger's name under .graphlume.
+const File = "hooks.db"
+
+// Routes a tool call can take.
+const (
+	RouteWrap        = "wrap_compress"
+	RouteDiff        = "semantic_diff"
+	RouteRead        = "read_guard"
+	RouteGrep        = "grep_guard"
+	RoutePassthrough = "passthrough"
+)
+
+const (
+	// busy is how long a write waits for another process's.
+	busy = 5 * time.Millisecond
+	// KeepDays is how long rows are kept.
+	KeepDays = 90
+	// maxSession bounds a session id, which comes from outside.
+	maxSession = 64
+)
+
+// Row is one line of the ledger. ExitCode is nil on a routing decision and
+// set on a wrapped command that ran.
+type Row struct {
+	Session    string
+	Time       time.Time
+	Tool       string
+	Hash       string
+	Route      string
+	Raw        int64
+	Compressed int64
+	ExitCode   *int
+	TeePath    string
+}
+
+// Hash is the SHA-256 of a command, the only form in which one is kept.
+func Hash(command string) string {
+	sum := sha256.Sum256([]byte(command))
+	return hex.EncodeToString(sum[:])
+}
+
+// Path is the ledger of the project at root.
+func Path(root string) string { return filepath.Join(root, ".graphlume", File) }
+
+// session keeps the characters a session id is made of.
+func session(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			return r
+		}
+		return -1
+	}, s)
+	return s[:min(len(s), maxSession)]
+}
+
+// Ledger is an open hooks.db.
+type Ledger struct{ db *store.DB }
+
+// Open opens the ledger of the project at root, creating it if needed.
+func Open(ctx context.Context, root string) (*Ledger, error) {
+	db, err := store.OpenHooksDB(ctx, Path(root), busy)
+	if err != nil {
+		return nil, err
+	}
+	return &Ledger{db: db}, nil
+}
+
+// OpenReadOnly opens an existing ledger; a missing one is fs.ErrNotExist.
+func OpenReadOnly(ctx context.Context, root string) (*Ledger, error) {
+	db, err := store.OpenHooksDBReadOnly(ctx, Path(root))
+	if err != nil {
+		return nil, err
+	}
+	return &Ledger{db: db}, nil
+}
+
+// Close closes the ledger.
+func (l *Ledger) Close() error { return l.db.Close() }
+
+// Add writes one row.
+func (l *Ledger) Add(ctx context.Context, r Row) error {
+	var exit sql.NullInt64
+	if r.ExitCode != nil {
+		exit = sql.NullInt64{Int64: int64(*r.ExitCode), Valid: true}
+	}
+	_, err := l.db.ExecContext(ctx, `INSERT INTO hook_rewrites
+		(session_id, ts, tool_name, orig_cmd_hash, route_target, raw_bytes, compressed_bytes, exit_code, tee_path)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		session(r.Session), r.Time.Unix(), r.Tool, r.Hash, r.Route, r.Raw, r.Compressed, exit, r.TeePath)
+	return err
+}
+
+// Prune deletes rows older than KeepDays.
+func (l *Ledger) Prune(ctx context.Context, now time.Time) error {
+	_, err := l.db.ExecContext(ctx, `DELETE FROM hook_rewrites WHERE ts < ?`, now.AddDate(0, 0, -KeepDays).Unix())
+	return err
+}
+
+// Record opens the ledger, writes one row and closes it. It is dropped
+// silently when the project has no .graphlume directory, the file is locked
+// or anything else fails.
+func Record(ctx context.Context, root string, r Row) {
+	l, err := Open(ctx, root)
+	if err != nil {
+		return
+	}
+	defer func() { _ = l.Close() }()
+	_ = l.Add(ctx, r)
+}
+
+// Since returns the rows written at or after t, oldest first.
+func (l *Ledger) Since(ctx context.Context, t time.Time) ([]Row, error) {
+	rows, err := l.db.QueryContext(ctx, `SELECT session_id, ts, tool_name, orig_cmd_hash, route_target,
+		raw_bytes, compressed_bytes, exit_code, tee_path FROM hook_rewrites WHERE ts >= ? ORDER BY ts, id`, t.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Row
+	for rows.Next() {
+		var r Row
+		var ts int64
+		var exit sql.NullInt64
+		if err := rows.Scan(&r.Session, &ts, &r.Tool, &r.Hash, &r.Route, &r.Raw, &r.Compressed, &exit, &r.TeePath); err != nil {
+			return nil, err
+		}
+		r.Time = time.Unix(ts, 0)
+		if exit.Valid {
+			n := int(exit.Int64)
+			r.ExitCode = &n
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// Health is SQLite's own quick check and the journal mode in force.
+func (l *Ledger) Health(ctx context.Context) (quickCheck, journal string, err error) {
+	if err = l.db.QueryRowContext(ctx, `PRAGMA quick_check`).Scan(&quickCheck); err != nil {
+		return "", "", err
+	}
+	err = l.db.QueryRowContext(ctx, `PRAGMA journal_mode`).Scan(&journal)
+	return quickCheck, journal, err
+}
