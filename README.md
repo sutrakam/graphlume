@@ -80,25 +80,25 @@ Real output from this repository. Every caller below was proved by the Go type c
 
 ```console
 $ graphlume callers RegisterProject
-10 caller(s) of RegisterProject (internal/multirepo/registry.go:247) are recorded, at 13 call sites.
+14 caller(s) of RegisterProject (internal/multirepo/registry.go:287) are recorded, at 18 call sites.
 
 KIND   SYMBOL                                 EVIDENCE                                 CONFIDENCE
 CALLS  TestCleanCommandDefault                internal/cli/clean_test.go:29            exact (compiler)
-CALLS  newInitCmd                             internal/cli/init.go:106                 exact (compiler)
+CALLS  newInitCmd                             internal/cli/init.go:187                 exact (compiler)
+CALLS  ensureAttached                         internal/cli/ui_hub.go:89                exact (compiler)
 CALLS  TestWorkspaceListCLI                   internal/cli/workspace_test.go:80        exact (compiler)
 CALLS  TestProjectsActionIsScopedUnlessLocal  internal/mcp/discovery_scope_test.go:31  exact (compiler)
-CALLS  TestConcurrentRegistryMutations        internal/multirepo/registry_test.go:107  exact (compiler)
 ...
 ```
 
 The blast radius, as an agent receives it over MCP. It leads with the verdict, then states the limits of what it knows:
 
 ```text
-CanonicalPath (internal/multirepo/registry.go:69): 11 direct, 45 indirect.
-Risk moderate or higher (59/100; the analysis was cut at depth 3).
+CanonicalPath (internal/multirepo/registry.go:94): 16 direct, 55 indirect.
+Risk high or higher (61/100; the analysis was cut at depth 3).
 
 note:  public_api (+25): The target is exported. Callers outside this repository are not indexed.
-note:  observed_tests (-10): 38 of the impacted symbols are test code, so a change here is at least partly guarded.
+note:  observed_tests (-10): 37 of the impacted symbols are test code, so a change here is at least partly guarded.
 note:  NOT VISIBLE (unexpanded_frontier): symbols beyond depth 3 are affected-status unknown, not unaffected.
 note:  This is a LOWER BOUND. Do not treat an empty result as proof that nothing breaks.
 ```
@@ -107,7 +107,7 @@ note:  This is a LOWER BOUND. Do not treat an empty result as proof that nothing
 
 ### In the browser
 
-`graphlume ui` opens a local, read-only portal over the same index: pull-request blast radius, event topology, HTTP endpoints, database tables, a visual graph, blind spots and tool activity. It binds to loopback only and never writes to the index.
+`graphlume ui` opens a local, read-only portal over the same index: pull-request blast radius, a refactor planner with the task brief, HTTP endpoints, database tables, events, configuration, policy and CI, dependencies and advisories, a multi-repository estate, agents and tool activity, index health and blind spots, and a visual graph. One hub on port 7777 (`--port` or `GRAPHLUME_UI_PORT` to change it; `--open` opens your browser) serves every project you attach. It binds to loopback only and never writes to the index.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/portal-dark.png">
@@ -150,7 +150,7 @@ nix run github:satyendrakumarsingh/graphlume -- version
 yay -S graphlume-bin            # Arch Linux (AUR)
 ```
 
-`.deb` and `.rpm` packages are attached to each release. PyPI, AUR, the `.deb`/`.rpm` packages and the editor extension (VS Code Marketplace, Open VSX) start with the next release. Pinned versions, checksum verification and offline installs: [installation guide](docs/getting-started/installation.md).
+`.deb` and `.rpm` packages (x86-64 and ARM64), PyPI wheels, the AUR package and the Nix flake are new in v1.1.0. Pinned versions, checksum verification and offline installs: [installation guide](docs/getting-started/installation.md).
 </details>
 
 **2. Index the project and connect your agents**
@@ -160,7 +160,9 @@ cd your-project
 graphlume init --all
 ```
 
-This builds the index in `.graphlume/index.db`, registers the MCP server with every coding agent it finds, and adds a short guidance block to `AGENTS.md` so the agent uses GraphLume before it falls back to grep. Optional compiler indexers are offered one at a time, with what each downloads and from where; nothing is installed without your confirmation.
+This builds the index in `.graphlume/index.db`, registers the MCP server with every coding agent it finds, and adds a short guidance block to `AGENTS.md` so the agent uses GraphLume before it falls back to grep. Optional compiler indexers are offered one at a time, with what each downloads and from where, and last the optional semantic search model (`--no-semantic` skips it); nothing is installed without your confirmation.
+
+Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 reads index schema v7, and read-only commands and the portal say so until you do.
 
 **3. Ask your agent**
 
@@ -225,6 +227,9 @@ Find any symbol and see how it connects, without reading files end to end.
 | `search`, `symbol` | Where is it defined? Full-text and exact-name lookup |
 | `semantic enable` | Where is the code that does X, when no name says so? Opt-in, local, off by default; a hit is a place to start, never a proof |
 | `callers`, `callees`, `references` | Who calls this, what does it call, and where is it used, each with `file:line` and a confidence |
+| `why` | Why the index links A to B: each recorded edge with its kind, confidence, what produced it and the `file:line` that justifies it |
+| `trace-lookup` | Which indexed definitions a pasted stack trace (Go, Java/Kotlin, Python, V8) runs through |
+| `query` | One read-only `SELECT` against the index, for questions no command asks |
 | `implementations` | What implements or extends this type, and what it implements |
 | `explore` | Definition, callers, callees and routes for one symbol in a single call |
 | `path` | How does A reach B, hop by hop |
@@ -301,6 +306,8 @@ Give the agent exactly what a task needs, and nothing it does not.
 | `minimize-diff` | A unified diff compressed for an agent |
 | `lesson` | A local memory of what context missed, so ranking improves over time |
 | `serve --profile compact` | One front-door MCP tool of about 980 tokens instead of the full schema |
+| `init --claude` | A Claude Code hook that shortens noisy command output (the raw output of a failure is kept in `.graphlume/tee`) and answers a whole-file read or an identifier grep from the index; `gain` adds up what it saved and `discover` what it missed. Not part of `init --all` |
+| `statusline install` | Claude Code's status line shows the prompt cache: how long it stays warm, its hit ratio and context used |
 
 
 > [!TIP]
@@ -316,9 +323,12 @@ Fresh on your machine, shared across your team and CI.
 | `index export`, `index pull` | Build the index once in CI and install the verified copy for your commit |
 | `snapshot pack`, `snapshot pull --from` | Pack the index into one checksummed file and install it from a local file. The file is untrusted: its checksum, contents, schema version and integrity are checked, and the live index is replaced only if every check passes |
 | `serve --http`, `serve create-token` | A shared server with named, scoped, expiring tokens and an audit log |
-| `export` | The symbol graph as DOT or GraphML for Graphviz, Gephi, yEd or Cytoscape |
+| `enrich`, `scip pull` | Compiler proof in the background after `resolve` (`enrich status`, `wait`, `stop`), or imported from the indexes CI built (the Action's `upload-scip`) |
+| `migrate` | Upgrade an existing index to this version's schema in place |
+| `export` | The symbol graph as DOT, GraphML, SVG, CSV or JSON for Graphviz, Gephi, yEd or Cytoscape |
 | `docs` | `ARCHITECTURE.md` and `CAPABILITIES.md` generated from the graph, with Mermaid diagrams |
-| `doctor`, `accuracy` | Verify the index's integrity, and measure precision and recall against a compiler index |
+| `doctor`, `accuracy` | Verify the index's integrity, and measure precision and recall against a compiler index. `doctor` exits 2 on a blocking failure and 0 when checks only warn (`--strict` makes a warning exit 1, for CI); `--locks`, `--size` and `--claude` look at lock holders, disk use and Claude Code's setup |
+| `ps`, `logs` | Which servers, watchers, portals and enrichers are running, and what background work wrote |
 
 #### MCP tool profiles
 
@@ -333,7 +343,7 @@ Fresh on your machine, shared across your team and CI.
 
 
 > [!NOTE]
-> `graphlume serve` uses `minimal` unless told otherwise; `init --all` registers agents with `compact` and `setup` with `standard`. Change it with `--profile <name>` or `mcp.profile` in `.graphlume.yml`. With `graphlume serve --estate`, the `estate` tool adds callers and impact across a multi-repository estate. Full reference: [MCP tools](docs/reference/mcp-tools.md) and [CLI reference](docs/CLI.md).
+> `graphlume serve` uses `minimal` unless told otherwise; `init --all` registers agents with `compact` and `setup` with `standard`. Change it with `--profile <name>` or `mcp.profile` in `.graphlume.yml`. With `graphlume serve --profile full --estate <file>`, the `estate` tool adds callers and impact across a multi-repository estate. Full reference: [MCP tools](docs/reference/mcp-tools.md) and [CLI reference](docs/CLI.md).
 
 </details>
 
@@ -349,11 +359,11 @@ Every capability is implemented once and served through each interface with the 
 | Interface | Built for | Start it |
 |---|---|---|
 | **MCP over stdio** | Claude Code, Cursor, Codex, Copilot and 40+ other agents | `graphlume serve` (registered for you by `graphlume init --all`) |
-| **MCP over Streamable HTTP** | One shared index for a team, with named, scoped and expiring tokens and an audit log | `graphlume serve --http 127.0.0.1:7788` |
+| **MCP over Streamable HTTP** | One shared index for a team, with named, scoped and expiring tokens and an audit log; `--stateless` for MCP `2026-07-28` stateless sessions, `graphlume reload` to re-read the tokens file | `graphlume serve --http 127.0.0.1:7788` |
 | **REST API and OpenAPI 3.1** | Scripts and agent frameworks without MCP, such as LangGraph and CrewAI | `POST /api/v1/tools/{name}` with JSON arguments, described at `/api/v1/openapi.json` |
 | **CLI** | People and shell-first agents; every command accepts `--json` | `graphlume callers <symbol> --json`, or any MCP tool with `graphlume tool call <tool>` |
 | **GitHub Action** | Pull-request blast radius as a sticky comment, plus SARIF for code scanning | `uses: sutrakam/graphlume@v1` ([setup](#github-action)) |
-| **Web portal** | Browsing routes, tables, hotspots and blind spots; read-only and loopback-only | `graphlume ui` |
+| **Web portal** | Browsing routes, tables, events, policy, dependencies, hotspots and blind spots; read-only and loopback-only | `graphlume ui` |
 | **MCP bundle** | One-click install in Claude Desktop | the `.mcpb` file for your platform on each [release](https://github.com/satyendrakumarsingh/graphlume/releases) |
 
 ### Coding agents
@@ -511,9 +521,10 @@ Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VEC
 - **No network.** Indexing and queries make no network requests: no telemetry, no cloud service, no API keys. Prompt grounding is off until you turn it on, and `snapshot pull` reads a local file only.
 - **Downloads only on your yes.** The optional semantic search model is one small pinned file, verified against a SHA-256 compiled into the binary, fetched only after you opt in (a repository cannot opt you in, and no agent tool can). `GRAPHLUME_OFFLINE=1` forbids it. See [the security model](docs/security.md#the-semantic-search-model).
 - **Secrets are redacted** (`.env*` files, keys and credential patterns) before anything is stored or returned.
-- **Safe on untrusted repositories.** A repository's own `.graphlume.yml` can only choose what to index; running a compiler indexer is allowed only by your user configuration. Reads are confined to the repository root, so symlink escapes, `../` paths and FIFOs are refused.
+- **Safe on untrusted repositories.** A repository's own `.graphlume.yml` can only choose what to index; running a compiler indexer is allowed only by your user configuration, and a Java build is asked about once per repository. Reads are confined to the repository root, so symlink escapes, `../` paths and FIFOs are refused.
 - **Agents' arguments are not logged.** The audit log records a salted hash and the shape of each call's arguments (names, types and sizes), never the arguments. Tools that take a path refuse anything outside the repository, and `.graphlume/` and `.git/` are never served.
 - **Snapshots are untrusted input.** `snapshot pull` checks the file's checksum, contents, schema version and integrity before it touches the live index, and a corrupt or oversized file leaves it unchanged.
+- **Machine policy wins.** An administrator's `/etc/graphlume/policy.json` (`%ProgramData%\GraphLume\policy.json` on Windows) sets network downloads, allowed model hashes and hosts, audit redaction and repository builds; user and repository settings can only tighten it.
 - **Verifiable releases.** Every release ships SHA-256 checksums signed with Sigstore, build-provenance attestations and CycloneDX SBOMs. See [verifying a release](docs/operations/verifying-a-release.md).
 
 Report a vulnerability privately as described in [SECURITY.md](.github/SECURITY.md). Details: [security model](docs/security.md).
