@@ -3,7 +3,7 @@
 /* The rail scrolls when it is taller than the window; its rows never squash (mock: 960 px fits exactly). */
 .rail > * { flex-shrink: 0; }
 .rb { display: flex; align-items: center; gap: var(--s2); height: 40px; padding: 0 var(--s1); }
-.rb .lg { width: 28px; height: 28px; border-radius: var(--rad-md); background: linear-gradient(140deg, var(--logo-1), var(--logo-2)); display: flex; align-items: center; justify-content: center; flex: none; color: var(--white); }
+.rb .lg { width: 28px; height: 28px; border-radius: var(--rad-md); background: none; display: flex; align-items: center; justify-content: center; flex: none; color: var(--rail-ink); }
 .rb .nm { font-weight: 650; font-size: var(--fs-15); color: var(--white); letter-spacing: -.01em; flex: 1; }
 .rbtn { width: 28px; height: 28px; border-radius: var(--rad-sm); border: 0; background: transparent; color: var(--rail-ink-3); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; text-decoration: none; padding: 0; }
 .rbtn:hover { background: var(--rail-2); color: var(--white); }

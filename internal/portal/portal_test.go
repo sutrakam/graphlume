@@ -414,7 +414,12 @@ func TestThemesMeetContrast(t *testing.T) {
 		{"accent", "ground", 4.5, "a link on the page"},
 		{"accent", "accent-soft", 4.5, "the current section's label"},
 		{"on-accent", "accent", 4.5, "a primary button's label"},
-		{"on-accent", "accent-hi", 4.5, "a hovered primary button's label"},
+		{"on-accent", "accent-hi", 4.5, "a hovered accent label"},
+		// The kit's mark: ink nodes and a teal hub, each a graphic that must
+		// stand out from the page (3:1, WCAG 1.4.11).
+		{"brand-ink", "sheet", 7, "the logo's nodes and wordmark"},
+		{"brand", "sheet", 3, "the logo's teal hub on a sheet"},
+		{"brand", "ground", 3, "the logo's teal hub on the page"},
 		{"caution", "sheet", 4.5, "a caution on a sheet"},
 		{"good", "sheet", 4.5, "a healthy state on a sheet"},
 		{"bad", "ground", 4.5, "an error heading"},

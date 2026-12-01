@@ -11,9 +11,11 @@ const C = (cx, cy, r) => ['circle', { cx, cy, r }];
 const R = (x, y, width, height, rx) => ['rect', rx ? { x, y, width, height, rx } : { x, y, width, height }];
 
 const SHAPES = {
-  // the portal's mark (internal/portal/assets/favicon.svg) at 24/32 scale: three filled nodes on spokes to a ringed core
-  logo: [P('M7.1 7.9 12 12l4.9-4.1M12 12v5.2'), ['circle', { cx: 7.1, cy: 7.9, r: 1.95, class: 'ic-fill' }],
-    ['circle', { cx: 16.9, cy: 7.9, r: 1.95, class: 'ic-fill' }], ['circle', { cx: 12, cy: 17.2, r: 1.95, class: 'ic-fill' }], ['circle', { cx: 12, cy: 12, r: 2.55, class: 'ic-core' }]],
+  // the Sutrakam kit's mark (internal/portal/assets/favicon.svg) at 24/32 scale: four nodes in an X through a teal hub with a halo
+  logo: [P('M12 12 4.25 4.25M12 12l8.6-5.8M12 12 8.15 20.7M12 12l8.7 6.7'), ['circle', { cx: 12, cy: 12, r: 7.05, class: 'ic-halo' }],
+    ['circle', { cx: 4.25, cy: 4.25, r: 2.95, class: 'ic-fill' }], ['circle', { cx: 20.6, cy: 6.2, r: 2.52, class: 'ic-fill' }],
+    ['circle', { cx: 8.15, cy: 20.7, r: 2.52, class: 'ic-fill' }], ['circle', { cx: 20.7, cy: 18.7, r: 2.95, class: 'ic-fill' }],
+    ['circle', { cx: 12, cy: 12, r: 3.95, class: 'ic-hub' }]],
   collapse: [R(3, 4, 18, 16, 2), P('M9 4v16M15 10l-2 2 2 2')],
   folder: [P('M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z')],
   chevronsUpDown: [P('m8 9 4-4 4 4M8 15l4 4 4-4')],

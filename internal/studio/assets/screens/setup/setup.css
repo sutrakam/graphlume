@@ -2,7 +2,7 @@
 html.studio-setup .rail, html.studio-setup .top { visibility: hidden; }
 .su-root { position: fixed; inset: 0; z-index: 90; display: flex; background: var(--bg); color: var(--ink); overflow: auto; }
 .su-aside { width: 340px; flex: none; display: flex; flex-direction: column; gap: var(--s5); padding: var(--s6); background: var(--rail); color: var(--rail-ink); }
-.su-logo { width: 28px; height: 28px; border-radius: var(--rad-md); background: linear-gradient(140deg, var(--logo-1), var(--logo-2)); display: flex; align-items: center; justify-content: center; color: var(--white); }
+.su-logo { width: 28px; height: 28px; border-radius: var(--rad-md); background: none; display: flex; align-items: center; justify-content: center; color: var(--ink); }
 .su-brand { font-size: var(--fs-17); font-weight: 650; color: var(--white); }
 .su-lead { font-size: var(--fs-22); line-height: var(--lh-28); font-weight: 650; color: var(--white); }
 .su-lead-sub { color: var(--rail-ink-2); }

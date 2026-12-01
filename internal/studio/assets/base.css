@@ -75,9 +75,11 @@ table { border-spacing: 0; }
 .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .ic.s { width: 14px; height: 14px; } .ic.l { width: 20px; height: 20px; }
 .ic .ic-fill { fill: currentColor; stroke: none; }
-.ic .ic-core { fill: #e8f0fe; stroke-width: 1.1; } /* the logo's core: --brand-soft in the portal */
-/* the logo tile: the mark fills it the way the portal's header logo and favicon.svg do */
-.lg > .ic, .su-logo > .ic { width: 26px; height: 26px; stroke-width: 1.5; }
+.ic .ic-hub { fill: var(--logo-hub, var(--logo-2)); stroke: none; }
+.ic .ic-halo { fill: none; stroke: var(--logo-hub, var(--logo-2)); stroke-opacity: .35; stroke-width: 1.6; }
+/* the logo has no tile (Sutrakam kit): ink nodes, a teal hub; on the dark rail the hub takes the kit's dark teal */
+.lg > .ic, .su-logo > .ic { width: 26px; height: 26px; stroke-width: 1.9; }
+.rb .lg, .rail.slim .rbtn.expand .lg { --logo-hub: var(--logo-1); }
 
 /* Keyboard hint, dot */
 .kbd { display: inline-flex; align-items: center; height: 20px; font: 500 var(--fs-11)/var(--lh-16) var(--mono); padding: 0 var(--s1); border-radius: var(--rad-xs); border: 1px solid var(--line-2); border-bottom-width: 2px; color: var(--ink-2); background: var(--surface); }

@@ -1,25 +1,28 @@
 /*
   GraphLume portal. Documentation: docs/guides/portal-guide.md.
 
-  TWO THEMES IN GOOGLE'S PALETTE, EACH SOLVED ON ITS OWN.
-    Light: white sheets on #f8f9fa, ink #202124, Google blue #1967d2 for
-           links and actions; green, yellow and red for state.
-    Dark:  #202124 ground with #292a2d sheets, ink #e8eaed, the lighter
-           blue #8ab4f8 so it holds contrast on dark surfaces.
-  No font is downloaded: Google Sans and Roboto are used when installed,
-  the system face otherwise. Contrast is checked by TestThemesMeetContrast.
+  THE SUTRAKAM KIT, EACH THEME SOLVED ON ITS OWN (github.com/sutrakam/.github).
+    The mark: four ink nodes in an X through a teal hub with a halo, no tile.
+    Light: white sheets, ink #12142a, the kit's teal #0e9f8e for the hub and
+           the darker #0a7468 for links and actions (the kit's teal is
+           3.3:1 on white: enough for a mark, too little for text).
+    Dark:  the kit's navy #0c0e1a ground with #141728 sheets, ink #eceef6,
+           teal #2dd4bf for the hub, links and actions.
+  Green, yellow and red stay for state. No font is downloaded: Google Sans
+  and Roboto are used when installed, the system face otherwise. Contrast is
+  checked by TestThemesMeetContrast, the kit by TestTheBrandIsTheSutrakamKit.
 
   Tokens are named for their role. Every rule below the token blocks uses a
   token and never a literal colour.
 */
 :root {
-  --ground: #f8f9fa; --sheet: #ffffff; --well: #f1f3f4;
-  --ink: #202124; --ink-2: #3c4043; --ink-3: #5f6368;
-  --line: #dadce0; --line-strong: #80868b;
-  --accent: #1967d2; --accent-hi: #174ea6; --accent-soft: #e8f0fe; --on-accent: #ffffff;
-  /* The logo keeps one colour in both themes: the dark blocks below repeat these values unchanged.
+  --ground: #f6f7f9; --sheet: #ffffff; --well: #eef0f4;
+  --ink: #12142a; --ink-2: #3a3f55; --ink-3: #5b6177;
+  --line: #dfe2ea; --line-strong: #7d8399;
+  --accent: #0a7468; --accent-hi: #075c53; --accent-soft: #e0f3f0; --on-accent: #ffffff;
+  /* The kit's mark: --brand is the hub, --brand-ink the nodes and wordmark.
      favicon.svg and Studio's --logo-* tokens use the same values. */
-  --brand: #1967d2; --brand-on: #ffffff; --brand-soft: #e8f0fe;
+  --brand: #0e9f8e; --brand-ink: #12142a;
   --caution: #b06000; --caution-soft: #fef7e0; --good: #137333; --good-soft: #e6f4ea; --bad: #c5221f;
   --t-exact: #202124; --t-high: #3c4043; --t-medium: #80868b; --t-low: #bdc1c6;
   --c-exact: #1a73e8; --c-high: #188038; --c-medium: #e37400; --c-low: #d93025; --c-dir: #9334e6; --c-file: #5f6368; --c-sym: #1967d2; --c-table: #a142f4;
@@ -30,11 +33,11 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --ground: #202124; --sheet: #292a2d; --well: #303134;
-    --ink: #e8eaed; --ink-2: #bdc1c6; --ink-3: #9aa0a6;
-    --line: #3c4043; --line-strong: #80868b;
-    --accent: #8ab4f8; --accent-hi: #aecbfa; --accent-soft: #263a5c; --on-accent: #202124;
-    --brand: #1967d2; --brand-on: #ffffff; --brand-soft: #e8f0fe;
+    --ground: #0c0e1a; --sheet: #141728; --well: #1c2034;
+    --ink: #eceef6; --ink-2: #b9bed0; --ink-3: #8e94ab;
+    --line: #262b42; --line-strong: #6e7590;
+    --accent: #2dd4bf; --accent-hi: #5eead4; --accent-soft: #123437; --on-accent: #0c0e1a;
+    --brand: #2dd4bf; --brand-ink: #eceef6;
     --caution: #fdd663; --caution-soft: #3c3419; --good: #81c995; --good-soft: #1e3a2b; --bad: #f28b82;
     --t-exact: #e8eaed; --t-high: #bdc1c6; --t-medium: #80868b; --t-low: #5f6368;
     --c-exact: #8ab4f8; --c-high: #81c995; --c-medium: #fdd663; --c-low: #f28b82; --c-dir: #c58af9; --c-file: #9aa0a6; --c-sym: #8ab4f8; --c-table: #d7aefb;
@@ -42,11 +45,11 @@
   }
 }
 :root[data-theme="dark"] {
-  --ground: #202124; --sheet: #292a2d; --well: #303134;
-  --ink: #e8eaed; --ink-2: #bdc1c6; --ink-3: #9aa0a6;
-  --line: #3c4043; --line-strong: #80868b;
-  --accent: #8ab4f8; --accent-hi: #aecbfa; --accent-soft: #263a5c; --on-accent: #202124;
-  --brand: #1967d2; --brand-on: #ffffff; --brand-soft: #e8f0fe;
+  --ground: #0c0e1a; --sheet: #141728; --well: #1c2034;
+  --ink: #eceef6; --ink-2: #b9bed0; --ink-3: #8e94ab;
+  --line: #262b42; --line-strong: #6e7590;
+  --accent: #2dd4bf; --accent-hi: #5eead4; --accent-soft: #123437; --on-accent: #0c0e1a;
+  --brand: #2dd4bf; --brand-ink: #eceef6;
   --caution: #fdd663; --caution-soft: #3c3419; --good: #81c995; --good-soft: #1e3a2b; --bad: #f28b82;
   --t-exact: #e8eaed; --t-high: #bdc1c6; --t-medium: #80868b; --t-low: #5f6368;
   --c-exact: #8ab4f8; --c-high: #81c995; --c-medium: #fdd663; --c-low: #f28b82; --c-dir: #c58af9; --c-file: #9aa0a6; --c-sym: #8ab4f8; --c-table: #d7aefb;
@@ -79,23 +82,24 @@ button { font: inherit; color: inherit; }
 .top {
   position: sticky; top: 0; z-index: 30; height: 56px;
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  padding: 0 16px; background: var(--sheet); border-bottom: 1px solid var(--line);
+  /* 18px puts the 28px logo's centre at 32px, over the nav icons' centre (8 + 14 + 10) and the 64px rail's. */
+  padding: 0 16px 0 18px; background: var(--sheet); border-bottom: 1px solid var(--line);
 }
 .top-brand { display: flex; align-items: center; gap: 8px; }
 .crumb-sep { color: var(--ink-3); margin: 0 2px; }
 .top-crumb { font-size: 13px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
 .brand { display: flex; align-items: center; gap: 10px; height: 100%; min-width: 0; text-decoration: none; color: var(--ink); }
 .logo { width: 28px; height: 28px; flex: none; }
-.logo-bg { fill: var(--brand); }
-.logo-line { fill: none; stroke: var(--brand-on); stroke-width: 2; stroke-linecap: round; opacity: .85; }
-.logo-node { fill: var(--brand-on); }
-.logo-core { fill: var(--brand-soft); stroke: var(--brand-on); stroke-width: 1.4; }
-.brand-name { font: 500 20px var(--display); letter-spacing: .2px; white-space: nowrap; }
-.project-chip { font: 600 12.5px var(--mono); color: var(--ink-2); border: 1px solid var(--line-strong); border-radius: 999px; padding: 3px 11px; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.logo-edge { fill: none; stroke: var(--brand-ink); stroke-width: 2.7; stroke-linecap: round; }
+.logo-halo { fill: none; stroke: var(--brand); stroke-width: 2.1; stroke-opacity: .32; }
+.logo-node { fill: var(--brand-ink); }
+.logo-hub { fill: var(--brand); }
+.brand-name { font: 600 21px var(--display); letter-spacing: -.2px; color: var(--brand-ink); white-space: nowrap; }
+.project-chip { display: inline-flex; align-items: center; height: 32px; box-sizing: border-box; font: 600 12.5px var(--mono); color: var(--ink-2); border: 1px solid var(--line-strong); border-radius: 999px; padding: 0 12px; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search { position: relative; max-width: 680px; min-width: 280px; width: 100%; flex: 1; }
 .search-ic { position: absolute; left: 15px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); fill: none; stroke: var(--ink-3); stroke-width: 2; pointer-events: none; }
 .search input {
-  width: 100%; font: inherit; font-size: 14px; color: var(--ink); height: 38px; padding: 0 56px 0 40px;
+  width: 100%; font: inherit; font-size: 14px; color: var(--ink); height: 32px; padding: 0 56px 0 40px;
   background: var(--well); border: 1px solid var(--well); border-radius: 999px;
 }
 .search input:hover { border-color: var(--line-strong); }
@@ -112,10 +116,15 @@ button { font: inherit; color: inherit; }
 .jump-item .w { font: 12px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; }
 .jump-note { padding: 8px 10px; font-size: 12.5px; color: var(--ink-2); }
 .top-right { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.top-right > * { height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; }
-.top-action-btn { background: var(--well); border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+.top-right > * { height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+/* Every header button is one shape: a 32px pill with an SVG icon and its name. */
+.top-action-btn, .dock-toggle-btn, .quiet-btn { border-radius: 999px; font: 500 13px var(--body); }
+.b-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.b-ic .b-fill { fill: currentColor; stroke: none; }
+.chip-t { min-width: 0; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-action-btn { background: var(--well); border: 1px solid var(--line); color: var(--ink); padding: 0 12px; cursor: pointer; }
 .top-action-btn:hover { background: var(--sheet); border-color: var(--line-strong); }
-.dock-toggle-btn { background: var(--well); border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 6px; cursor: pointer; font-family: var(--mono); }
+.dock-toggle-btn { background: var(--well); border: 1px solid var(--line); color: var(--ink); padding: 0 12px; cursor: pointer; }
 .dock-toggle-btn:hover { background: var(--sheet); border-color: var(--line-strong); }
 .index-chip { display: inline-flex; align-items: center; gap: 7px; font: 600 12px var(--mono); color: var(--good); border: 1px solid var(--line-strong); border-radius: 999px; padding: 4px 11px; text-decoration: none; }
 .index-chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -134,11 +143,8 @@ button { font: inherit; color: inherit; }
    text is still the accessible name; only its size is zero), and the index
    chip keeps its coloured dot. The chip's title still gives the revision. */
 @media (max-width: 1439px) {
-  #reindex-btn, #doctor-btn, #theme, #dock-btn { font-size: 0; width: 32px; padding: 0; justify-content: center; }
-  #reindex-btn::before { content: "↻"; font: 600 16px var(--body); }
-  #doctor-btn::before { content: "✚"; font: 600 13px var(--body); }
-  #theme::before { content: "◐"; font: 600 15px var(--body); }
-  #dock-btn::before { content: "$_"; font: 700 12px var(--mono); }
+  #reindex-btn, #doctor-btn, #theme, #dock-btn { width: 32px; padding: 0; }
+  .top-right .b-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .index-chip { font-size: 0; gap: 0; width: 32px; padding: 0; justify-content: center; }
   .top-crumb { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
 }
@@ -151,7 +157,8 @@ button { font: inherit; color: inherit; }
 .side a { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 8px 14px; border-radius: 999px; text-decoration: none; }
 .side .ic { width: 20px; height: 20px; grid-row: 1 / span 2; fill: none; stroke: var(--ink-2); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .side a .n { font: 500 15px var(--display); color: var(--ink); line-height: 1.25; }
-.side a .d { font-size: 12px; color: var(--ink-3); line-height: 1.35; }
+.side a .d { font-size: 12px; color: var(--ink-3); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side a .s { display: none; }
 .side a:hover { background: var(--well); }
 .side a[aria-current="page"] { background: var(--accent-soft); }
 .side a[aria-current="page"] .n { color: var(--accent); }
@@ -160,9 +167,14 @@ button { font: inherit; color: inherit; }
 /* On the map the rail gives the canvas its width and keeps only the icons. */
 body.is-map .shell { grid-template-columns: 64px minmax(0, 1fr); }
 body.is-map .side { padding: 10px 6px; align-items: stretch; }
-body.is-map .side a { grid-template-columns: 1fr; justify-items: center; padding: 9px 0 7px; row-gap: 3px; }
+body.is-map .side a { grid-template-columns: 1fr; justify-items: center; padding: 7px 0 6px; row-gap: 3px; border-radius: 10px; }
 body.is-map .side .ic { grid-row: auto; }
-body.is-map .side a .n { font: 600 10.5px var(--body); }
+/* The rail shows a one-word label; the full name stays the link's name for a screen reader and is its tooltip. */
+body.is-map .side a .n { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+body.is-map .side a .s { display: block; max-width: 100%; font: 600 10.5px/1.3 var(--body); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.is-map .side a[aria-current="page"] .s { color: var(--accent); }
+body.is-map .side-group { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+body.is-map .side-group:last-of-type { border-bottom: 0; }
 /* The 64px icon rail has no room for a heading; each link's own short name .n stays. */
 body.is-map .side a .d, body.is-map .side-foot, body.is-map .side-heading { display: none; }
 main { padding: 24px 32px 64px; min-width: 0; max-width: min(100%, 1800px); }
@@ -232,6 +244,8 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
    does below 1440, and its title says the rest. */
 @media (min-width: 1440px) and (max-width: 1599px) {
   .proof-chip { font-size: 0; gap: 0; width: 32px; padding: 0; justify-content: center; }
+  /* The index chip's words ("rev 12 · 57a9560 · HEAD moved") would take the search's room. */
+  .index-chip { font-size: 0; gap: 0; width: 32px; padding: 0; justify-content: center; }
   .top-crumb { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
 }
 .card-val.val-bad { color: var(--bad); }
@@ -738,7 +752,7 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 .mp-nomark { display: inline-block; width: 10px; }
 
 /* ---------------------------------------------------------------- hub */
-.hub-select { font: 600 12.5px var(--mono); color: var(--ink-2); background: var(--sheet); border: 1px solid var(--line-strong); border-radius: 999px; padding: 3px 10px; max-width: 30ch; cursor: pointer; }
+.hub-select { height: 32px; box-sizing: border-box; font: 600 12.5px var(--mono); color: var(--ink-2); background: var(--sheet); border: 1px solid var(--line-strong); border-radius: 999px; padding: 0 10px; max-width: 30ch; cursor: pointer; }
 .hub-select:hover { border-color: var(--accent); }
 .hub-select[hidden], .project-chip[hidden] { display: none; }
 .indexes-table { width: 100%; border-collapse: collapse; }

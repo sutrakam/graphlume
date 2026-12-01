@@ -2987,6 +2987,8 @@ function render() {
   if (head !== 'map') onThisPage(main);
   for (const a of document.querySelectorAll('.side a')) {
     if (a.dataset.section === section) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    // The map's rail shows a short label; the full name is the tooltip there.
+    if (head === 'map') a.title = a.querySelector('.n').textContent; else a.removeAttribute('title');
   }
   const topCrumb = $('#top-crumb');
   if (topCrumb) topCrumb.textContent = section ? title.charAt(0).toUpperCase() + title.slice(1) : title;
@@ -3117,7 +3119,7 @@ function refreshIndexState() {
     const p = a.provenance || {};
     const sha = String(p.built_at_sha || '').slice(0, 7);
     const status = p.head_matches_build === false ? 'HEAD moved' : (a.index_status || 'status unknown');
-    chip.textContent = `rev ${a.index_revision ?? '?'}${sha ? ' · ' + sha : ''} · ${status}`;
+    chip.replaceChildren(h('span', { class: 'chip-t', text: `rev ${a.index_revision ?? '?'}${sha ? ' · ' + sha : ''} · ${status}` }));
     chip.className = `index-chip${p.head_matches_build === false ? ' stale' : ''}`;
     chip.title = p.caveat || `Index revision ${a.index_revision ?? 'unknown'}; ${p.exact_share == null ? 'the share proven by a compiler is unknown' : `${Math.round(p.exact_share * 100)}% of bound references proven by a compiler`}.`;
     if (indexState.rev != null && indexState.rev !== a.index_revision) {
@@ -3160,7 +3162,7 @@ function applyTheme(theme) {
   const root = document.documentElement;
   if (theme) root.dataset.theme = theme; else delete root.dataset.theme;
   const dark = theme ? theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-  $('#theme').textContent = dark ? 'Light theme' : 'Dark theme';
+  $('#theme .b-t').textContent = dark ? 'Light theme' : 'Dark theme';
 }
 $('#theme').addEventListener('click', () => {
   const dark = document.documentElement.dataset.theme
