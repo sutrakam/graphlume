@@ -1,0 +1,6 @@
+{
+  "source": "https://github.com/sutrakam/.github (assets/card-graphlume-light.png, card-graphlume-dark.png)",
+  "light": { "hub": "#0e9f8e", "ink": "#12142a", "text": "#0a7468", "ground": "#ffffff", "sheet": "#ffffff" },
+  "dark": { "hub": "#2dd4bf", "ink": "#eceef6", "text": "#2dd4bf", "ground": "#0c0e1a", "sheet": "#141728" },
+  "parent": { "sutrakam": "#f5a524" }
+}

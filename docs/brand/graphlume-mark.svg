@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .e { stroke: #12142a; } .i { fill: #12142a; } .h { fill: #0e9f8e; } .r { stroke: #0e9f8e; }
+    @media (prefers-color-scheme: dark) { .e { stroke: #eceef6; } .i { fill: #eceef6; } .h { fill: #2dd4bf; } .r { stroke: #2dd4bf; } }
+  </style>
+  <path class="e" d="M16 16 5.67 5.67M16 16 27.46 8.26M16 16 10.86 27.62M16 16 27.62 24.91" fill="none" stroke-width="2.7" stroke-linecap="round"/>
+  <circle class="r" cx="16" cy="16" r="9.4" fill="none" stroke-width="2.1" stroke-opacity=".32"/>
+  <circle class="i" cx="5.67" cy="5.67" r="3.93"/>
+  <circle class="i" cx="27.46" cy="8.26" r="3.36"/>
+  <circle class="i" cx="10.86" cy="27.62" r="3.36"/>
+  <circle class="i" cx="27.62" cy="24.91" r="3.93"/>
+  <circle class="h" cx="16" cy="16" r="5.27"/>
+</svg>
