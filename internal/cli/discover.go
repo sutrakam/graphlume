@@ -68,7 +68,7 @@ stored or sent.
 				return err
 			}
 			ctx := cmd.Context()
-			o := discover.Options{Root: root, Since: from, Dirs: discover.Dirs(claudeConfigDir(home), root)}
+			o := discover.Options{Root: root, Since: from, Dirs: discover.Dirs(claudeConfigDir(home), root), HookRegistered: hookRegistered(home, root)}
 			if o.Config, err = hookrouter.LoadConfig(root); err != nil {
 				g.Log().Warn("pipeline.toml could not be read; its defaults are used", "error", err)
 			}
@@ -115,11 +115,14 @@ func renderDiscover(out io.Writer, rep *discover.Report, found bool) error {
 
 	a := rep.Already
 	_, _ = fmt.Fprintf(out, "\n1. Already Optimized via GraphLume Hooks\n")
-	if a.Commands+a.Reads+a.Greps == 0 {
-		_, _ = fmt.Fprintln(out, "   none (register the hook with: graphlume init --claude)")
-	} else {
+	switch {
+	case a.Commands+a.Reads+a.Greps > 0:
 		_, _ = fmt.Fprintf(out, "   %s verified: %s commands, %s reads, %s greps; %s tokens saved\n",
 			humanCount(a.Commands+a.Reads+a.Greps), humanCount(a.Commands), humanCount(a.Reads), humanCount(a.Greps), humanCount(a.Saved))
+	case rep.HookRegistered:
+		_, _ = fmt.Fprintln(out, "   none yet: the hook is registered; restart Claude Code in this project if it has not been since")
+	default:
+		_, _ = fmt.Fprintln(out, "   none (register the hook with: graphlume init --claude)")
 	}
 
 	_, _ = fmt.Fprintf(out, "\n2. Missed Shell Compression Opportunities\n")

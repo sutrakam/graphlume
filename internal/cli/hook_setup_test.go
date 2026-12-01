@@ -344,3 +344,35 @@ func TestDoctorNamesNoSecretOfAHook(t *testing.T) {
 		}
 	}
 }
+
+// TestDiscoverKnowsWhetherTheHookIsRegistered: with nothing recorded yet,
+// discover tells a project that registered the hook to restart Claude Code,
+// not to register it again.
+func TestDiscoverKnowsWhetherTheHookIsRegistered(t *testing.T) {
+	home := isolateHome(t)
+	root := hookProject(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	use, _ := json.Marshal(map[string]any{"sessionId": "s", "timestamp": time.Now(), "message": map[string]any{"content": []any{
+		map[string]any{"type": "tool_use", "id": "1", "name": "Bash", "input": map[string]any{"command": "git diff"}}}}})
+	res, _ := json.Marshal(map[string]any{"sessionId": "s", "timestamp": time.Now(), "message": map[string]any{"content": []any{
+		map[string]any{"type": "tool_result", "tool_use_id": "1", "content": strings.Repeat("+ a changed line of code\n", 400)}}}})
+	writeFiles(t, home, map[string]string{".claude/projects/" + discover.Encode(root) + "/s.jsonl": string(use) + "\n" + string(res) + "\n"})
+
+	out, err := run(t, root, "discover")
+	if err != nil || !strings.Contains(out, "none (register the hook with: graphlume init --claude)") ||
+		!strings.Contains(out, "register the hook (graphlume init --claude)") {
+		t.Errorf("unregistered: %v\n%s", err, out)
+	}
+	if out, err := run(t, root, "init", "--claude"); err != nil {
+		t.Fatal(err, out)
+	}
+	out, err = run(t, root, "discover")
+	if err != nil || strings.Contains(out, "register the hook") || !strings.Contains(out, "restart Claude Code") {
+		t.Errorf("registered: %v\n%s", err, out)
+	}
+	out, err = run(t, root, "--json", "discover")
+	var rep discover.Report
+	if err != nil || json.Unmarshal([]byte(out), &rep) != nil || !rep.HookRegistered {
+		t.Errorf("json: %v %s", err, out)
+	}
+}

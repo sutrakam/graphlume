@@ -62,6 +62,9 @@ type Options struct {
 	Ledger []hookledger.Row
 	// Index is the project's index, or nil.
 	Index Index
+	// HookRegistered says a Claude Code settings file names the hook, so a
+	// command left unwrapped is not for want of registering it.
+	HookRegistered bool
 }
 
 // Optimized is what the hook did, as the transcripts and the ledger agree.
@@ -97,15 +100,17 @@ type Navigation struct {
 
 // Report is what a scan found.
 type Report struct {
-	Repo         string       `json:"repo"`
-	Since        string       `json:"since,omitempty"`
-	Files        int          `json:"transcripts"`
-	Calls        int64        `json:"tool_calls"`
-	SkippedLines int64        `json:"skipped_lines"`
-	Indexed      bool         `json:"indexed"`
-	Already      Optimized    `json:"already_optimized"`
-	Shell        []Family     `json:"missed_shell"`
-	Navigation   []Navigation `json:"missed_navigation"`
+	Repo         string `json:"repo"`
+	Since        string `json:"since,omitempty"`
+	Files        int    `json:"transcripts"`
+	Calls        int64  `json:"tool_calls"`
+	SkippedLines int64  `json:"skipped_lines"`
+	Indexed      bool   `json:"indexed"`
+	// HookRegistered is Options.HookRegistered.
+	HookRegistered bool         `json:"hook_registered"`
+	Already        Optimized    `json:"already_optimized"`
+	Shell          []Family     `json:"missed_shell"`
+	Navigation     []Navigation `json:"missed_navigation"`
 	// Missed is the sum of every estimated saving, listed or not.
 	Missed int64  `json:"estimated_tokens_missed"`
 	Basis  string `json:"basis"`
@@ -186,7 +191,7 @@ type scan struct {
 // Scan reads the transcripts and reports.
 func Scan(ctx context.Context, o Options) (*Report, error) {
 	s := &scan{
-		o: o, rep: &Report{Repo: o.Root, Indexed: o.Index != nil, Basis: basis, Shell: []Family{}, Navigation: []Navigation{}},
+		o: o, rep: &Report{Repo: o.Root, Indexed: o.Index != nil, HookRegistered: o.HookRegistered, Basis: basis, Shell: []Family{}, Navigation: []Navigation{}},
 		router:  &hookrouter.Router{Root: o.Root, Config: o.Config, Binary: "graphlume"},
 		rewrote: map[[2]string]string{}, seen: map[string]bool{}, pending: map[string]call{},
 		shell: map[string]*Family{}, reads: map[string]*Navigation{}, greps: map[[2]string]*Navigation{}, files: map[string]*hookindex.File{},
@@ -500,8 +505,10 @@ func (s *scan) finish() {
 		f.Tokens, f.Saving = f.Tokens/4, f.Saving/4
 		if !f.Configured {
 			f.Suggestion = "add \"" + f.Command + "\" to wrap_commands in " + hookrouter.ConfigFile
+		} else if rep.HookRegistered {
+			f.Suggestion = "already in wrap_commands and the hook is registered: restart Claude Code if it has not been since, or see why a permission rule or mode (auto, plan) kept it out (graphlume doctor)"
 		} else {
-			f.Suggestion = "already in wrap_commands: register the hook (graphlume init --claude), or see why a rule or mode kept it out (graphlume doctor)"
+			f.Suggestion = "already in wrap_commands: register the hook (graphlume init --claude)"
 		}
 		rep.Shell = append(rep.Shell, *f)
 	}

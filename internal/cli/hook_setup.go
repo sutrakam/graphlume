@@ -165,6 +165,27 @@ func printClaudeHookSetup(out io.Writer, did []string) {
 	_, _ = fmt.Fprintln(out, "  Restart Claude Code in this project to start using it.")
 }
 
+// hookRegistered says whether a Claude Code settings file doctor reads
+// names the GraphLume hook. A file that cannot be read counts as not naming it.
+func hookRegistered(home, root string) bool {
+	for _, path := range claudeSettings(home, root) {
+		data, err := claudeconfig.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		hooks, err := claudeconfig.PreToolHooks(data)
+		if err != nil {
+			continue
+		}
+		for _, h := range hooks {
+			if h.Ours() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // hookChecks is what doctor says about the Claude Code hook. A project that
 // does not use it is told so without a warning: it is optional.
 func hookChecks(ctx context.Context, home, root string, lookPath func(string) (string, error)) []check {
