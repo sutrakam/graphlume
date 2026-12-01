@@ -1,0 +1,125 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"time"
+)
+
+// HooksSchemaVersion is the hooks.db schema this build writes.
+//
+// hooks.db is a file of its own, as deps.db is. It is not a table of index.db
+// because an index is rebuilt, replaced by `init --force`, and packed and
+// shared (snapshot, index artifacts), and a machine's command ledger must not
+// be lost with the first two or travel with the last; and because the hook
+// writes while an index run holds index.db's write lock for seconds.
+const HooksSchemaVersion = 1
+
+// HooksSchemaDDL defines the v1 schema of .graphlume/hooks.db.
+//
+// There is nowhere to put a command, a prompt or file contents: a command is
+// its SHA-256, and the rest are labels, counters, an exit code and the path of
+// a local log. exit_code is NULL on a routing decision and set on a wrapped
+// command that ran, which is how the two are told apart.
+const HooksSchemaDDL = `
+CREATE TABLE IF NOT EXISTS hook_rewrites (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id       TEXT    NOT NULL DEFAULT '',
+    ts               INTEGER NOT NULL,
+    tool_name        TEXT    NOT NULL,
+    orig_cmd_hash    TEXT    NOT NULL CHECK (length(orig_cmd_hash) = 64),
+    route_target     TEXT    NOT NULL CHECK (route_target IN
+                     ('wrap_compress','semantic_diff','read_guard','grep_guard','passthrough')),
+    raw_bytes        INTEGER NOT NULL DEFAULT 0 CHECK (raw_bytes >= 0),
+    compressed_bytes INTEGER NOT NULL DEFAULT 0 CHECK (compressed_bytes >= 0),
+    exit_code        INTEGER,
+    tee_path         TEXT    NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_hook_rewrites_cmd ON hook_rewrites(session_id, orig_cmd_hash);
+CREATE INDEX IF NOT EXISTS idx_hook_rewrites_ts ON hook_rewrites(ts);
+
+CREATE TABLE IF NOT EXISTS schema_version (
+    id      INTEGER PRIMARY KEY CHECK (id = 1),
+    version INTEGER NOT NULL
+);
+`
+
+// OpenHooksDB opens or creates hooks.db. The schema is written only when the
+// file does not have it, so an ordinary open takes no write lock. A file from
+// a newer build is refused before anything is changed.
+//
+// busy bounds how long a write waits for another process's: the hook passes a
+// few milliseconds, and drops its row rather than make a tool call wait.
+func OpenHooksDB(ctx context.Context, path string, busy time.Duration) (*DB, error) {
+	db, err := Open(ctx, Options{Path: path, BusyTimeout: busy, SingleConn: true})
+	if err != nil {
+		return nil, fmt.Errorf("open hooks db %s: %w", path, err)
+	}
+	if err := migrateHooks(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("apply hooks schema %s: %w", path, err)
+	}
+	return db, nil
+}
+
+func checkHooksVersion(v int) error {
+	if v > HooksSchemaVersion {
+		return fmt.Errorf("hooks.db schema is v%d but this build only understands up to v%d; upgrade graphlume", v, HooksSchemaVersion)
+	}
+	return nil
+}
+
+func migrateHooks(ctx context.Context, db *DB) error {
+	v, err := depsVersion(ctx, db)
+	if err != nil {
+		return err
+	}
+	if v == HooksSchemaVersion {
+		return nil
+	}
+	if err := checkHooksVersion(v); err != nil {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Every statement is IF NOT EXISTS or an upsert, so two processes that
+	// both found no schema both succeed.
+	if _, err := tx.ExecContext(ctx, HooksSchemaDDL); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (id, version) VALUES (1, ?)
+		ON CONFLICT(id) DO UPDATE SET version = excluded.version`, HooksSchemaVersion); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// OpenHooksDBReadOnly opens an existing hooks.db. It never creates one: a
+// missing file is an error that wraps fs.ErrNotExist.
+func OpenHooksDBReadOnly(ctx context.Context, path string) (*DB, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("open hooks db: %w", err)
+	}
+	db, err := Open(ctx, Options{Path: path, ReadOnly: true, SingleConn: true})
+	if err != nil {
+		return nil, fmt.Errorf("open hooks db %s: %w", path, err)
+	}
+	v, err := depsVersion(ctx, db)
+	if err == nil {
+		err = checkHooksVersion(v)
+	}
+	if err == nil && v < HooksSchemaVersion {
+		err = fmt.Errorf("hooks.db has no readable schema (v%d)", v)
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}

@@ -112,6 +112,14 @@ languages need, offers the optional semantic search model, indexes files,
 resolves symbols, auto-registers agents, and injects code intelligence
 guidance).
 
+`--claude` sets up the Claude Code hook for this project: it adds
+`graphlume hook pre-tool` to `.claude/settings.json` (every other byte of the file
+is kept, and the previous file as `settings.json.graphlume.bak`), writes a default
+`.graphlume/pipeline.toml` when there is none, and lists `.graphlume/tee/` in
+`.gitignore` and `.claudeignore`. It changes how Claude Code's tool calls run, so
+`--all` does not imply it. See [`hook pre-tool`](#hook-pre-tool); `clean --agents`
+takes it out.
+
 `--indexers` (and so `--all`) runs a guided setup before indexing, and `--index`
 offers it too when a person is at the terminal. Compiler indexers prove most
 relationships in a language; without one, its answers are graded, not proven.
@@ -521,6 +529,103 @@ need Claude Code 2.1.251 or later (miss causes 2.1.260), cover the main
 conversation and not its subagents, and appear once the folder is trusted.
 `graphlume doctor --claude` checks the set-up.
 
+### `hook pre-tool`
+
+What Claude Code's PreToolUse hook runs, for `Bash`, `Read` and `Grep`. It reads
+the event as JSON on standard input, and prints nothing (a passthrough) or one
+JSON object. It always exits 0: an error, a timeout or a file it cannot read lets
+the call through.
+
+| Call | Answer |
+|---|---|
+| `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …) |
+| `Read` of a whole indexed file over `read_guard_min_lines` (250) | denied, with the file's outline: each definition's kind, signature and line range. A `Read` with `offset` or `limit` always goes through |
+| `Grep` of the whole project for one exact indexed identifier | denied, with its definitions and callers as `file:line` and confidence. The pattern `\bName\b` searches the text instead |
+
+It decides no permission for a command it rewrites. Claude Code matches your
+permission rules against the *rewritten* command, so the hook reads the same
+rules and leaves a command alone whenever wrapping it would change what they
+say: a deny or ask rule names it, an allow rule covers one form and not the
+other, the sandbox would treat it differently, a settings file or managed policy
+exists that the hook cannot read, or the session is in `auto` or `plan` mode. It
+cannot see rules given on the command line (`--disallowedTools`). To have a command you allow
+wrapped, allow both forms, for example `Bash(go test *)` and
+`Bash(graphlume hook wrap -- go test *)`.
+
+It also leaves alone a command that is compound (`a; b`, `a | b`, `$(a)`; only a
+leading `cd DIR &&` and a `2>&1` are understood), runs in the background, waits for a person
+or for changes (`--watch`, `npm run dev`), or prints for a program (`-json`,
+`--porcelain`). A file that has changed since it was indexed, or that holds
+credentials, is never answered for; a Grep answer also needs every calling file it
+names to be unchanged.
+
+Whatever `pipeline.toml` says, which a checkout can bring, the hook never wraps a
+program that runs another (`timeout`, `env`, `xargs`, shells, `sudo`), removes or
+changes files, fetches, or shows a file: Claude Code checks those by name. Nor a
+`git` command after a `cd`, after an assignment, in a bare repository or with
+`--no-index` or `--output`, nor a command after an assignment a shell reads
+(`PATH`, `HOME`, `LD_*`, …).
+
+Each decision adds a row to `.graphlume/hooks.db`: a SHA-256, a label and byte
+counts, never the command, the prompt or file contents. A row that cannot be
+written in a few milliseconds is dropped. Nothing is sent anywhere.
+
+### `hook wrap`
+
+`graphlume hook wrap [--always-tee] [--max-tokens N] -- <command> [args...]` runs
+a command with `sh`, prints its output shortened, and exits with its code
+(128 and the signal, when one ended it). One quoted argument is a whole command
+line: `graphlume hook wrap -- 'make check | tee log'`.
+
+1. **Filter**: colour, spinners, progress bars, download lines, passing and skipped tests, runs of blank lines. What is dropped is counted at the end: `[not shown: 80 passing tests, 121 status lines]`.
+2. **Group**: neighbouring diagnostics under their file, each with the definition the index says it is in; an index of failing places first when there are several. Nothing else is moved.
+3. **Deduplicate**: identical neighbours, and identical log, warning and stack lines anywhere, become one `<line> [repeated Nx]`.
+4. **Budget**: `max_output_tokens` (bytes / 4), keeping the beginning, the lines that name an error and the end; each gap is counted: `[... N lines omitted ...]`.
+
+Credentials become `[REDACTED_SECRET]` (a token of 20 characters or more with at
+least 4.75 bits of entropy that a key prefix, a JWT's shape or the text before it
+marks as one) or the index's own `[REDACTED:kind]`. Unbroken runs over 2 KB become
+`[COLLAPSED_BLOB: NKB]`. A `git diff`, `show` or `log` keeps every line up to the
+budget.
+
+When the command fails, or with `--always-tee`, every byte it printed is saved to
+`.graphlume/tee/<YYYYMMDD-HHMMSS>-<hash>.log` (mode 0600, **not** redacted), the
+code of the first failing definitions follows (3 at most, 35 lines together), and
+the last line names the log (by its full path when the command did not run in the
+project's root). Logs are kept 7 days, 50 at most. Output that cannot be saved is
+shown whole, as is a failure's outside a project, where nothing is created. A
+command that succeeds leaves no file; when lines were left out, the last line says
+how to keep all of them.
+
+`sh` reads no startup file, so a `.zshenv` cannot change what runs; shell functions
+and aliases are not seen. If the wrapper itself is killed, what was printed until
+then is left in `.graphlume/tee` (`*.partial`, for a day) once that directory
+exists, and before that in the system's temporary files.
+
+### `discover`
+
+`graphlume discover [--since 7d] [--repo .] [--json]` reads Claude Code's
+transcripts of the project on this machine (`~/.claude/projects/<path>/*.jsonl`,
+and those of the agents each session started), line by line, and reports:
+
+1. **Already Optimized via GraphLume Hooks**: calls the hook wrapped or answered, matched to `.graphlume/hooks.db` by session and the command's SHA-256, so a command that was rewritten is not reported as missed.
+2. **Missed Shell Compression Opportunities**: noisy commands that ran unwrapped, by program and subcommand, with the `wrap_commands` entry to add. A command already listed there ran without the hook, or a permission rule or mode kept it from being wrapped.
+3. **Missed AST Navigation Opportunities**: whole-file Reads of long indexed files, and one indexed name searched for more than once in a session. Needs an index.
+
+A missed saving is an estimate: the hook's own code, run on the result the
+transcript holds. A line that is not JSON, or is over 16 MB, is skipped and
+counted. The report names programs, files and identifiers, never arguments,
+prompts or contents. Nothing is stored or sent.
+
+### `gain`
+
+`graphlume gain [--days 7] [--json]` adds up `.graphlume/hooks.db`. Wrapped
+commands are measured (what they printed, what was shown). The Read guard is an
+upper bound (the parts read afterwards are not subtracted), the Grep guard an
+estimate; each line carries its basis. A source can be negative: a short failure
+shown with its code is longer than it was. Rows are kept 90 days. GraphLume's MCP
+answers are listed, from `.graphlume/audit.jsonl`, and not added.
+
 ### `snapshot pack`, `snapshot pull`
 
 **Answers:** how do I hand a built index to CI or another workstation without
@@ -886,7 +991,7 @@ version re-parses every file and rewrites them.
 
 | Flag | Effect |
 |---|---|
-| `--claude` | check only how Claude Code is set up to use GraphLume: the status line, the MCP registration, the tool list's digest, and enabled plugins that keep the prompt cache warm. It reads files and sends nothing |
+| `--claude` | check only how Claude Code is set up to use GraphLume: the status line, the MCP registration, the tool list's digest, enabled plugins that keep the prompt cache warm, and the PreToolUse hook: its registration, its ledger's health (SQLite quick check, WAL), the ignore rules for raw logs, an allow rule that covers the wrapper for any command, and another hook on Bash that could rewrite the same call. Plain `doctor` checks the hook too. It reads files and sends nothing |
 | `--verify-index` | run the graph invariant gate: dangling edges, orphaned symbols, edges claiming compiler certainty without compiler evidence |
 | `--resolution-precision` | adjudicate the heuristic resolver against compiler facts already imported into this index |
 | `--vacuum` | reclaim freelist pages and defragment index database. Not needed for an index this build creates, which reclaims its own free space after each write |

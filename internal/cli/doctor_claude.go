@@ -88,7 +88,7 @@ func claudeSettings(home, root string) []string {
 func claudeStatusLineCheck(home, root string, lookPath func(string) (string, error)) check {
 	c := check{Name: "status line", Status: "warn", Detail: "not set up", Remedy: "run 'graphlume statusline install'"}
 	for _, path := range claudeSettings(home, root) {
-		data, err := os.ReadFile(filepath.Clean(path))
+		data, err := claudeconfig.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}

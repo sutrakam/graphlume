@@ -1,0 +1,100 @@
+// Package hookrouter decides what Claude Code's PreToolUse hook does with a
+// Bash, Read or Grep call: let it through, run it under `graphlume hook wrap`,
+// or answer it from the index.
+//
+// It never allows anything. A rewritten command carries no permission
+// decision, so Claude Code asks whatever it would have asked; and because
+// Claude Code matches the user's rules against the REWRITTEN command, a
+// rewrite that would change what those rules say is not made (permissions.go).
+// Every doubt, error and timeout is a passthrough.
+package hookrouter
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+)
+
+// Event is the one hook event this package answers.
+const Event = "PreToolUse"
+
+// MaxInput bounds the hook's input. A Write's contents can be large, but no
+// tool this package looks at has an input near it.
+const MaxInput = 4 << 20
+
+// Input is what Claude Code sends a PreToolUse hook.
+type Input struct {
+	SessionID      string         `json:"session_id"`
+	CWD            string         `json:"cwd"`
+	PermissionMode string         `json:"permission_mode"`
+	ToolName       string         `json:"tool_name"`
+	ToolInput      map[string]any `json:"tool_input"`
+}
+
+// Output is what the hook answers; nothing is written for a passthrough.
+type Output struct {
+	Hook Specific `json:"hookSpecificOutput"`
+}
+
+// Specific is the PreToolUse part of an Output.
+type Specific struct {
+	Event    string         `json:"hookEventName"`
+	Decision string         `json:"permissionDecision,omitempty"`
+	Reason   string         `json:"permissionDecisionReason,omitempty"`
+	Input    map[string]any `json:"updatedInput,omitempty"`
+	Context  string         `json:"additionalContext,omitempty"`
+}
+
+// ReadInput reads one Input. Numbers keep the form they were written in, so
+// an input handed back is the input that came.
+func ReadInput(r io.Reader) (Input, error) {
+	var in Input
+	dec := json.NewDecoder(io.LimitReader(r, MaxInput))
+	dec.UseNumber()
+	err := dec.Decode(&in)
+	return in, err
+}
+
+// Encode is o as one line of JSON.
+func (o Output) Encode() ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false) // && and > are ordinary in a command
+	err := enc.Encode(o)
+	return b.Bytes(), err
+}
+
+// cloneToolInput copies a tool input, deeply, so changing one key leaves the
+// input that came as it was. Claude Code replaces the whole input with the one
+// returned, so every key must be in it.
+func cloneToolInput(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = cloneValue(v)
+	}
+	return out
+}
+
+func cloneValue(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		return cloneToolInput(v)
+	case []any:
+		c := make([]any, len(v))
+		for i := range v {
+			c[i] = cloneValue(v[i])
+		}
+		return c
+	}
+	return v
+}
+
+func rewrite(in map[string]any, command string) *Output {
+	updated := cloneToolInput(in)
+	updated["command"] = command
+	return &Output{Specific{Event: Event, Input: updated}}
+}
+
+func deny(reason string) *Output {
+	return &Output{Specific{Event: Event, Decision: "deny", Reason: reason}}
+}

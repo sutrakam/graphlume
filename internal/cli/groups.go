@@ -52,7 +52,7 @@ func commandGroupOf() map[string]string {
 		"init": groupSetup, "setup": groupSetup, "index": groupSetup, "resolve": groupSetup, "migrate": groupSetup,
 		"scip": groupSetup, "indexers": groupSetup, "semantic": groupSetup, "enrich": groupSetup, "logs": groupSetup, "install": groupSetup,
 		"agent": groupSetup, "brief": groupSetup, "hooks": groupSetup, "watch": groupSetup, "clean": groupSetup, "uninstall": groupSetup,
-		"snapshot": groupSetup, "statusline": groupSetup,
+		"snapshot": groupSetup, "statusline": groupSetup, "hook": groupSetup,
 
 		// Ask the graph.
 		"context": groupAsk, "search": groupAsk, "symbol": groupAsk, "explore": groupAsk,
@@ -79,7 +79,7 @@ func commandGroupOf() map[string]string {
 		"serve": groupServe, "tool": groupServe, "stats": groupServe, "ui": groupServe,
 		"system": groupServe, "trace": groupServe, "export": groupServe, "pack": groupServe,
 		"docs": groupServe, "report": groupServe, "sbom": groupServe, "ci": groupServe,
-		"workspace": groupServe,
+		"workspace": groupServe, "discover": groupServe, "gain": groupServe,
 	}
 }
 
