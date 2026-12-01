@@ -120,28 +120,72 @@ func (u *UI) Error(format string, args ...any) {
 	}
 }
 
-// BrandWordmark prints the GraphLume CLI ASCII wordmark and tagline on interactive terminals.
+// The wordmark is the kit's lowercase "graphlume" in half blocks: "graph" in
+// the kit's teal (it reads on dark and light themes alike), "lume" in the
+// terminal's own text colour, as the kit sets it in ink. Each row is the
+// "graph" half then the "lume" half; both halves have a fixed width.
+var brandWordmarkRows = [...][2]string{
+	{"                   █   ", " █                 "},
+	{"▄▀▀█ █▀▀ ▄▀▀▄ █▀▀▄ █▀▀▄", " █  █  █ █▀▄▀▄ ▄▀▀▄"},
+	{"█  █ █   ▄▀▀█ █  █ █  █", " █  █  █ █ █ █ █▀▀▀"},
+	{"▀▄▄█ █   ▀▄▄█ █▀▀  █  █", " ▀▄ ▀▄▄█ █ █ █ ▀▄▄▄"},
+	{"▄▄▄▀          █        ", "                   "},
+}
+
+const (
+	brandTeal    = "\033[38;2;22;155;136m" // kit hub teal #169b88
+	brandTagline = "The local code knowledge graph for AI coding agents"
+	// brandMinWidth is the narrowest terminal that fits the tagline line;
+	// narrower ones get the one-line name instead of the wordmark.
+	brandMinWidth = 2 + len(brandTagline) + 2
+)
+
+// brandVersion prefixes a numeric version with "v"; "dev" and the like stay as they are.
+func brandVersion(version string) string {
+	if version != "" && version[0] >= '0' && version[0] <= '9' {
+		return "v" + version
+	}
+	return version
+}
+
+// BrandWordmark prints the GraphLume wordmark and tagline on interactive
+// terminals, and nothing elsewhere (pipes, logs, NO_COLOR, TERM=dumb).
 func (u *UI) BrandWordmark(version string) {
 	if !u.color {
 		return
 	}
-	_, _ = fmt.Fprintf(u.w, "%s%s   ____                 _     _\n", ansiBold, ansiCyan)
-	_, _ = fmt.Fprintf(u.w, "  / ___|_ __ __ _ _ __ | |__ | |   _   _ _ __ ___   ___\n")
-	_, _ = fmt.Fprintf(u.w, " | |  _| '__/ _` | '_ \\| '_ \\| |  | | | | '_ ` _ \\ / _ \\\n")
-	_, _ = fmt.Fprintf(u.w, " | |_| | | | (_| | |_) | | | | |__| |_| | | | | | |  __/\n")
-	_, _ = fmt.Fprintf(u.w, "  \\____|_|  \\__,_| .__/|_| |_|_____\\__,_|_| |_| |_|\\___|%s  %s%s%s\n", ansiReset, ansiDim, version, ansiReset)
-	_, _ = fmt.Fprintf(u.w, "%s                 |_|  Deterministic code-graph intelligence · Zero-CGO%s\n\n", ansiDim, ansiReset)
+	v := brandVersion(version)
+	if w := terminalWidth(u.w); w > 0 && w < brandMinWidth {
+		_, _ = fmt.Fprintf(u.w, "\n  %s%sgraph%s%slume%s %s%s%s\n\n", ansiBold, brandTeal, ansiReset, ansiBold, ansiReset, ansiDim, v, ansiReset)
+		return
+	}
+	_, _ = fmt.Fprintln(u.w)
+	last := len(brandWordmarkRows) - 1
+	for i, row := range brandWordmarkRows {
+		lume := row[1]
+		if i == last && v != "" {
+			// The version sits right-aligned in the empty row under "lume".
+			pad := len([]rune(lume)) - len([]rune(v))
+			if pad < 1 {
+				pad = 1
+			}
+			lume = strings.Repeat(" ", pad) + ansiDim + v + ansiReset
+		}
+		line := "  " + brandTeal + row[0] + ansiReset + lume
+		_, _ = fmt.Fprintln(u.w, strings.TrimRight(line, " "))
+	}
+	_, _ = fmt.Fprintf(u.w, "  %s%s%s\n\n", ansiDim, brandTagline, ansiReset)
 }
 
 // BrandHeader prints the GraphLume ASCII wordmark followed by a compact stage/wizard banner.
 func (u *UI) BrandHeader(title, subtitle string) {
 	if u.color {
 		u.BrandWordmark(Version)
-		_, _ = fmt.Fprintf(u.w, "%s%s▸%s %s%s%s", ansiBold, ansiCyan, ansiReset, ansiBold, title, ansiReset)
+		_, _ = fmt.Fprintf(u.w, "  %s▸%s %s%s%s", brandTeal, ansiReset, ansiBold, title, ansiReset)
 		if subtitle != "" {
 			_, _ = fmt.Fprintf(u.w, " %s· %s%s", ansiDim, subtitle, ansiReset)
 		}
-		_, _ = fmt.Fprintf(u.w, "\n%s  ────────────────────────────────────────────────────────%s\n", ansiDim, ansiReset)
+		_, _ = fmt.Fprintf(u.w, "\n  %s%s%s\n", ansiDim, strings.Repeat("─", len(brandTagline)), ansiReset)
 		return
 	}
 	_, _ = fmt.Fprintf(u.w, "◆ GRAPHLUME · %s\n", title)

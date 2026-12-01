@@ -163,7 +163,7 @@ func TestUXPrimitivesAndPositionalUIPort(t *testing.T) {
 	u.BoxCard("Summary", []string{u.StateDot("ready") + " Ready", u.CheckBox("ok") + " Checks", u.Sparkline([]int64{1, 4, 2, 8})})
 
 	out := buf.String()
-	for _, want := range []string{"Deterministic code-graph intelligence", "Setup Wizard", "[1/3]", "Indexing", "blocked", "├──", "└──", "↳", "╭─", "╰", "●", "☑", "▁▄▂█"} {
+	for _, want := range []string{brandTagline, "v1.1.0", "Setup Wizard", "[1/3]", "Indexing", "blocked", "├──", "└──", "↳", "╭─", "╰", "●", "☑", "▁▄▂█"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in UX output:\n%s", want, out)
 		}
@@ -201,5 +201,26 @@ func TestUXPrimitivesAndPositionalUIPort(t *testing.T) {
 	}
 	if !strings.Contains(uiOut, "http://127.0.0.1:8888") {
 		t.Errorf("expected http://127.0.0.1:8888, got:\n%s", uiOut)
+	}
+}
+
+func TestBrandWordmarkShape(t *testing.T) {
+	for i, row := range brandWordmarkRows {
+		if g, l := len([]rune(row[0])), len([]rune(row[1])); g != 23 || l != 19 {
+			t.Errorf("row %d: halves are %d and %d runes, want 23 and 19", i, g, l)
+		}
+	}
+	var buf bytes.Buffer
+	(&UI{w: &buf, color: true}).BrandWordmark("1.1.0")
+	out := buf.String()
+	if strings.Contains(out, ansiWhite) || strings.Contains(out, "\033[38;2;51;65;85m") {
+		t.Errorf("wordmark must not hard-code white or navy (unreadable on light/dark themes):\n%q", out)
+	}
+	lines := strings.Split(out, "\n")
+	if !strings.Contains(lines[len(brandWordmarkRows)], "v1.1.0") {
+		t.Errorf("version should sit on the last wordmark row, got:\n%s", out)
+	}
+	if brandVersion("dev") != "dev" || brandVersion("1.1.0") != "v1.1.0" || brandVersion("") != "" {
+		t.Errorf("brandVersion prefixes only numeric versions")
 	}
 }
