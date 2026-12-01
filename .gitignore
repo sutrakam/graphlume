@@ -72,3 +72,4 @@ editors/vscode/*.vsix
 docs/internal/
 docs/archive/
 /scripts/compat/out/
+.graphlume/tee/
