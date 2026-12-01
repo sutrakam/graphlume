@@ -150,7 +150,7 @@ Scoop downloads the release archive, checks it against the SHA-256 in the manife
 
 ### winget
 
-> **Not available yet.** The manifests are in `packaging/winget/` and are submitted to the community repository ([microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)) after the next release. The command below works once that submission is accepted, which is a review this project does not control.
+> **Not available yet.** The manifests are in `packaging/winget/` and are submitted to the community repository ([microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)) once a release is published. The command below works once that submission is accepted, which is a review this project does not control.
 
 ```powershell
 winget install Sutrakam.GraphLume
@@ -160,7 +160,7 @@ winget install Sutrakam.GraphLume
 
 ## 7. Linux Packages (.deb and .rpm)
 
-> **From the next release.** Each release attaches `.deb` and `.rpm` packages for x86-64 and ARM64, holding the release binary byte for byte, with shell completions and `LINUX_PACKAGES_SHA256SUMS` beside them.
+> **From v1.1.0.** Each release attaches `.deb` and `.rpm` packages for x86-64 and ARM64, holding the release binary byte for byte, with shell completions and `LINUX_PACKAGES_SHA256SUMS` beside them.
 
 ```bash
 # Debian, Ubuntu
@@ -176,7 +176,7 @@ sudo rpm -i https://github.com/satyendrakumarsingh/graphlume/releases/latest/dow
 
 ### Arch Linux (AUR)
 
-> **Not available yet.** `graphlume-bin` is published to the AUR with the next release.
+> **From v1.1.0.** `graphlume-bin` is published to the AUR with each release; its `PKGBUILD` is also attached to the release as `graphlume-bin-<tag>.PKGBUILD`.
 
 ```bash
 yay -S graphlume-bin     # or: paru -S graphlume-bin
@@ -186,7 +186,7 @@ yay -S graphlume-bin     # or: paru -S graphlume-bin
 
 ## 8. Python Tooling (pipx, uv)
 
-> **From the next release.** The `graphlume` package on PyPI holds the release binary for your platform and no Python code, so nothing runs at install time.
+> **From v1.1.0.** The `graphlume` package on PyPI holds the release binary for your platform and no Python code, so nothing runs at install time.
 
 ```bash
 pipx install graphlume
@@ -216,7 +216,7 @@ aqua g -i satyendrakumarsingh/graphlume
 
 ## 10. Editor Extension (VS Code, Cursor, Windsurf)
 
-> **From the next release.** The extension is published to the VS Code Marketplace and to Open VSX, which Cursor, Windsurf and VSCodium install from. Each release also attaches `graphlume-vscode-<tag>.vsix`, which any of them installs with **Extensions: Install from VSIX**.
+> **From v1.1.0.** The extension is published to the VS Code Marketplace and to Open VSX, which Cursor, Windsurf and VSCodium install from. Each release also attaches `graphlume-vscode-<tag>.vsix`, which any of them installs with **Extensions: Install from VSIX**.
 
 ---
 
