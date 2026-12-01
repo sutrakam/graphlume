@@ -39,7 +39,7 @@ need nothing but this binary.`,
 		// opens the request ledger: this runs before every tool call.
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 	}
-	cmd.AddCommand(newHookPreToolCmd(g))
+	cmd.AddCommand(newHookPreToolCmd(g), newHookWrapCmd(g))
 	return cmd
 }
 

@@ -552,6 +552,30 @@ Each decision adds a row to `.graphlume/hooks.db`: a SHA-256, a label and byte
 counts, never the command, the prompt or file contents. A row that cannot be
 written in a few milliseconds is dropped. Nothing is sent anywhere.
 
+### `hook wrap`
+
+`graphlume hook wrap [--always-tee] [--max-tokens N] -- <command> [args...]` runs
+a command in your shell, prints its output shortened, and exits with its code
+(128 and the signal, when one ended it). One quoted argument is a whole command
+line: `graphlume hook wrap -- 'make check | tee log'`.
+
+1. **Filter**: colour, spinners, progress bars, download lines, passing tests (counted), runs of blank lines.
+2. **Group**: neighbouring diagnostics under their file, each with the definition the index says it is in; an index of failing places first when there are several. Nothing else is moved.
+3. **Deduplicate**: identical neighbours, and identical log, warning and stack lines anywhere, become one `<line> [repeated Nx]`.
+4. **Budget**: `max_output_tokens` (bytes / 4), keeping the beginning, the lines that name an error and the end; each gap is counted: `[... N lines omitted ...]`.
+
+Credentials become `[REDACTED_SECRET]` (a token of 20 characters or more with at
+least 4.75 bits of entropy that a key prefix, a JWT's shape or the text before it
+marks as one) or the index's own `[REDACTED:kind]`. Unbroken runs over 2 KB become
+`[COLLAPSED_BLOB: NKB]`. A `git diff`, `show` or `log` keeps every line up to the
+budget.
+
+When the command fails, or with `--always-tee`, every byte it printed is saved to
+`.graphlume/tee/<YYYYMMDD-HHMMSS>-<hash>.log` (mode 0600, **not** redacted), the
+code of the first failing definitions follows (3 at most, 35 lines together), and
+the last line names the log. Logs are kept 7 days, 50 at most. Output that cannot
+be saved is shown whole. A command that succeeds leaves no file.
+
 ### `snapshot pack`, `snapshot pull`
 
 **Answers:** how do I hand a built index to CI or another workstation without
