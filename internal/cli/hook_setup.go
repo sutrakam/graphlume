@@ -40,6 +40,18 @@ func setupClaudeHook(root string) ([]string, error) {
 			return nil, err
 		}
 	}
+	// Tried before anything is written: a settings file that cannot be edited
+	// leaves the project as it was.
+	if data, err := claudeconfig.ReadFile(settings); err == nil || errors.Is(err, fs.ErrNotExist) {
+		if _, err := claudeconfig.SetHook(data); err != nil {
+			return nil, fmt.Errorf("register the hook: %s: %w", settings, err)
+		}
+	} else {
+		return nil, fmt.Errorf("register the hook: %w", err)
+	}
+	if fi, err := os.Lstat(filepath.Join(root, IndexDir)); err == nil && !fi.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory; nothing was written", filepath.Join(root, IndexDir))
+	}
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return did, err
@@ -119,7 +131,7 @@ func listed(data []byte, line string) bool {
 // addLine appends a line to a file that does not have it, creating the file,
 // in the file's own line ending.
 func addLine(path, line string) (bool, error) {
-	data, err := os.ReadFile(filepath.Clean(path))
+	data, err := claudeconfig.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
@@ -160,7 +172,7 @@ func hookChecks(ctx context.Context, home, root string, lookPath func(string) (s
 	var unreadable string
 	onPath := true
 	for _, path := range claudeSettings(home, root) {
-		data, err := os.ReadFile(filepath.Clean(path))
+		data, err := claudeconfig.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -225,7 +237,7 @@ func hookChecks(ctx context.Context, home, root string, lookPath func(string) (s
 
 	var missing []string
 	for _, name := range ignoreFiles {
-		data, err := os.ReadFile(filepath.Join(root, name)) //nolint:gosec // G304: a fixed name under the project
+		data, err := claudeconfig.ReadFile(filepath.Join(root, name))
 		if err != nil || !listed(data, teeIgnore) {
 			missing = append(missing, name)
 		}
@@ -238,13 +250,25 @@ func hookChecks(ctx context.Context, home, root string, lookPath func(string) (s
 	return append(out, ign)
 }
 
-// hookProgram is the program a hook command runs.
+// hookProgram is the program a hook command runs, or "a command" when that
+// cannot be told from what might be a secret: an assignment, an argument.
 func hookProgram(command string) string {
-	f := strings.Fields(command)
-	if len(f) == 0 {
-		return "a command"
+	for _, f := range strings.Fields(command) {
+		if strings.Contains(f, "=") {
+			continue
+		}
+		name := filepath.Base(filepath.ToSlash(strings.Trim(f, `"'`)))
+		for _, r := range name {
+			if r != '-' && r != '_' && r != '.' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+				return "a command"
+			}
+		}
+		if len(name) > 40 {
+			return "a command"
+		}
+		return name
 	}
-	return filepath.Base(strings.Trim(f[0], `"'`))
+	return "a command"
 }
 
 func ledgerCheck(ctx context.Context, root string) check {
@@ -281,7 +305,7 @@ func ledgerCheck(ctx context.Context, root string) check {
 func cleanClaudeHooks(home, root string, dryRun bool) []string {
 	var actions []string
 	for _, path := range claudeSettings(home, root) {
-		data, err := os.ReadFile(filepath.Clean(path))
+		data, err := claudeconfig.ReadFile(path)
 		if err != nil {
 			continue
 		}

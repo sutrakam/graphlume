@@ -406,7 +406,7 @@ func cleanAgentConfigs(home, root string, dryRun bool) ([]string, error) {
 func cleanStatusLines(home, root string, dryRun bool) []string {
 	var actions []string
 	for _, path := range claudeSettings(home, root) {
-		data, err := os.ReadFile(filepath.Clean(path))
+		data, err := claudeconfig.ReadFile(path)
 		if err != nil {
 			continue
 		}

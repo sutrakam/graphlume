@@ -180,7 +180,8 @@ func hookRoot(g *Global, cwd string) string {
 		if refuseBroadRoot(d) != nil {
 			return ""
 		}
-		if fi, err := os.Stat(filepath.Join(d, IndexDir)); err == nil && fi.IsDir() {
+		// Not a link: a checkout can hold one, and state is written there.
+		if fi, err := os.Lstat(filepath.Join(d, IndexDir)); err == nil && fi.IsDir() {
 			return d
 		}
 		if filepath.Dir(d) == d {
@@ -223,7 +224,7 @@ func openHookIndex(ctx context.Context, root string) (*hookindex.Index, func()) 
 
 // hookRules are the permission rules in force for a tool call made in cwd.
 func hookRules(home, root, cwd string) hookrouter.Rules {
-	return hookrouter.LoadRules(hookrouter.SettingsFiles(
+	return hookrouter.SystemRules(hookrouter.SettingsFiles(
 		[]string{filepath.Join(home, ".claude"), os.Getenv("CLAUDE_CONFIG_DIR")},
 		[]string{root, os.Getenv("CLAUDE_PROJECT_DIR"), cwd}))
 }

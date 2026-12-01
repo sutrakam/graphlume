@@ -150,3 +150,74 @@ func BenchmarkRecord(b *testing.B) {
 		Record(ctx, root, Row{Time: time.Now(), Tool: "Bash", Hash: Hash("c"), Route: RouteWrap})
 	}
 }
+
+// A checkout can hold a link where the ledger goes. Following one would write
+// this package's tables into someone else's database.
+func TestTheLedgerIsNotWrittenThroughLinks(t *testing.T) {
+	ctx := context.Background()
+	row := Row{Time: time.Now(), Tool: "Bash", Hash: Hash("c"), Route: RoutePassthrough}
+	outside := t.TempDir()
+	for _, name := range []string{".graphlume", ".graphlume/hooks.db", ".graphlume/hooks.db-wal", ".graphlume/hooks.db-shm"} {
+		root := t.TempDir()
+		link := root + "/" + name
+		if name != ".graphlume" {
+			if err := os.Mkdir(root+"/.graphlume", 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		target := outside + "/" + strings.ReplaceAll(name, "/", "_")
+		if name == ".graphlume" {
+			if err := os.Mkdir(target, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Skip("no symbolic links")
+		}
+		Record(ctx, root, row)
+		if _, err := Open(ctx, root); err == nil {
+			t.Errorf("%s: opened through a link", name)
+		}
+		if fi, err := os.Stat(target); err == nil && !fi.IsDir() {
+			t.Errorf("%s: wrote %s", name, target)
+		}
+		if e, _ := os.ReadDir(target); len(e) != 0 {
+			t.Errorf("%s: wrote into the linked directory", name)
+		}
+	}
+}
+
+// SQLite reads these in a file name as something else, and would put the
+// ledger beside the project instead of in it.
+func TestAPathSQLiteWouldMisreadIsRefused(t *testing.T) {
+	for _, c := range []string{"q?x", "a#b", "p%20q"} {
+		parent := t.TempDir()
+		root := parent + "/" + c
+		if err := os.Mkdir(root, 0o700); err != nil {
+			t.Skip()
+		}
+		Record(context.Background(), root, Row{Time: time.Now(), Tool: "Bash", Hash: Hash("c"), Route: RoutePassthrough})
+		if e, _ := os.ReadDir(parent); len(e) != 1 {
+			t.Errorf("%s: %d entries beside the project", c, len(e))
+		}
+	}
+}
+
+func TestAnEmptyLedgerFileIsReplaced(t *testing.T) {
+	ctx, root := context.Background(), t.TempDir()
+	if err := os.Mkdir(root+"/.graphlume", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(Path(root), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(Path(root), old, old); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+}

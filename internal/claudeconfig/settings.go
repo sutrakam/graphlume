@@ -201,7 +201,7 @@ func Edit(path string, change func([]byte) ([]byte, error)) (changed bool, err e
 	} else if _, lerr := os.Lstat(path); lerr == nil {
 		return false, fmt.Errorf("%s is a link to a file that does not exist", path)
 	}
-	before, err := os.ReadFile(filepath.Clean(path))
+	before, err := ReadFile(path)
 	exists := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
@@ -229,7 +229,7 @@ func Edit(path string, change func([]byte) ([]byte, error)) (changed bool, err e
 	} else if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return false, err
 	}
-	if cur, err := os.ReadFile(filepath.Clean(path)); (err == nil) != exists || (exists && !bytes.Equal(cur, before)) {
+	if cur, err := ReadFile(path); (err == nil) != exists || (exists && !bytes.Equal(cur, before)) {
 		return false, ErrChanged
 	}
 	return true, replaceFile(path, after, mode)

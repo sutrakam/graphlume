@@ -31,7 +31,7 @@ func hasNot(t *testing.T, got string, bad ...string) {
 
 func TestEscapesAndOverwritesGo(t *testing.T) {
 	got := run("\x1b[31mred\x1b[0m\x1b]0;title\x07 \x1b[2K\x1b[1Aok\x1b(B\rfinal line\r\nnext\x1b[?25l\n10%\r50%\r100% done\n")
-	if got != "final line\nnext\n100% done" {
+	if got != "final line\nnext\n100% done\n[not shown: 3 status lines]" {
 		t.Errorf("%q", got)
 	}
 }
@@ -40,7 +40,7 @@ func TestProgressGoesAndResultsStay(t *testing.T) {
 	got := run("⠋ building...\n⠙ building…\n[=====>      ] 45%\n█████████░░░ 80% | 12/15\n 35% [######      ] eta 2s\n" +
 		"go: downloading golang.org/x/net v0.1.0\nDownloading foo-1.2.whl (1.5 MB)\nReceiving objects:  45% (45/100)\n" +
 		"Coverage: 85% of statements\n- a list item\n100% of tests passed\nDownloading is disabled\n")
-	if got != "Coverage: 85% of statements\n- a list item\n100% of tests passed\nDownloading is disabled" {
+	if got != "Coverage: 85% of statements\n- a list item\n100% of tests passed\nDownloading is disabled\n[not shown: 8 status lines]" {
 		t.Errorf("%q", got)
 	}
 }
@@ -51,11 +51,11 @@ func TestPassingTestsAreCounted(t *testing.T) {
 		fmt.Fprintf(&b, "=== RUN   TestA%d\n=== PAUSE TestA%d\n=== CONT  TestA%d\n--- PASS: TestA%d (0.00s)\n    --- PASS: TestA%d/sub (0.00s)\n", i, i, i, i, i)
 	}
 	got := run(b.String() + "PASS\nok  \texample.com/m\t0.2s\n?   \texample.com/n\t[no test files]\n")
-	if got != "PASS\nok  \texample.com/m\t0.2s\n[80 passing tests not shown]" {
+	if got != "PASS\nok  \texample.com/m\t0.2s\n[not shown: 80 passing tests, 121 status lines]" {
 		t.Errorf("%q", got)
 	}
 	got = run("tests/test_a.py ....s..x. [ 50%]\n........ [100%]\ntests/test_b.py ..F. [ 75%]\n\n\n\n12 passed in 0.3s\n")
-	if got != "tests/test_b.py ..F. [ 75%]\n\n12 passed in 0.3s" {
+	if got != "tests/test_b.py ..F. [ 75%]\n\n12 passed in 0.3s\n[not shown: 2 status lines]" {
 		t.Errorf("%q", got)
 	}
 	hasNot(t, run(" ✓ src/a.test.ts (3 tests) 4ms\n × src/b.test.ts\n"), "✓")

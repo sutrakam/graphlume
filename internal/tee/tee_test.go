@@ -48,7 +48,7 @@ func logs(t *testing.T, root string) []string {
 func TestSuccessKeepsNothing(t *testing.T) {
 	root := t.TempDir()
 	r := tryRun(t, root, "echo '--- PASS: TestA (0.00s)'; echo PASS")
-	if r.ExitCode != 0 || r.Log != "" || r.Shown != "PASS\n[1 passing tests not shown]" || r.RawBytes == 0 {
+	if r.ExitCode != 0 || r.Log != "" || r.Shown != "PASS\n[not shown: 1 passing tests]" || r.RawBytes == 0 {
 		t.Errorf("%+v", r)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".graphlume")); err == nil {
@@ -176,7 +176,7 @@ func TestLargeFailureIsKeptWhole(t *testing.T) {
 	root := t.TempDir()
 	const lines = 120000
 	r := tryRun(t, root, fmt.Sprintf(`i=0; while [ $i -lt %d ]; do echo "row $i of a long output, padded to be longer"; i=$((i+1)); done; echo "FAIL: the end"; exit 4`, lines))
-	if r.ExitCode != 4 || r.RawBytes <= memLimit || len(r.Shown) > 1200 {
+	if r.ExitCode != 4 || r.RawBytes <= readLimit || len(r.Shown) > 1200 {
 		t.Fatalf("exit %d, %d raw, %d shown", r.ExitCode, r.RawBytes, len(r.Shown))
 	}
 	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(r.Log)))

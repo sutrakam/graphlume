@@ -7,6 +7,7 @@
 package tee
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,7 +20,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -31,16 +31,14 @@ import (
 const Dir = ".graphlume/tee"
 
 const (
-	// memLimit is how much output is held in memory; past it the output goes
-	// to a file as it arrives.
-	memLimit = 4 << 20
-	// showHead and showTail are what is read back of one that did.
-	showHead = 256 << 10
-	showTail = 768 << 10
+	// readLimit is how much of an output is read back to be shown; of a longer
+	// one its beginning and its end are.
+	readLimit = 4 << 20
+	showHead  = 256 << 10
+	showTail  = 768 << 10
 
-	// waitDelay is how long output is waited for after the command exits: a
-	// process it left running holds the pipe open for as long as it lives.
-	waitDelay = 2 * time.Second
+	// stopDelay is how long a command asked to stop has to do it.
+	stopDelay = 2 * time.Second
 )
 
 // Options says what to run and how to show it.
@@ -74,60 +72,68 @@ type Result struct {
 	Log string
 }
 
-// capture collects output: in memory, then in a file.
-type capture struct {
-	mu    sync.Mutex
-	n     int64
-	lines int
-	mem   []byte
-	spill *os.File
-	open  func() (*os.File, error)
-	err   error
+// output is the file a command prints to. A file and not a pipe: what the
+// command leaves running keeps a working standard output after this program
+// is gone, nothing is held in memory, and if this program is killed what was
+// printed until then is still there.
+type output struct {
+	f      *os.File
+	remove func()
+	size   int64
 }
 
-func (c *capture) Write(p []byte) (int, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.n += int64(len(p))
-	c.lines += strings.Count(string(p), "\n")
-	if c.spill == nil && c.err == nil && c.open != nil && len(c.mem)+len(p) > memLimit {
-		if c.spill, c.err = c.open(); c.err == nil {
-			_, c.err = c.spill.Write(c.mem)
-			c.mem = nil
+// read is the output, or its beginning and end when it is long.
+func (o *output) read() (string, error) {
+	if o.size <= readLimit {
+		b := make([]byte, o.size)
+		_, err := o.f.ReadAt(b, 0)
+		if errors.Is(err, io.EOF) {
+			err = nil
 		}
-	}
-	if c.spill != nil {
-		if c.err == nil {
-			_, c.err = c.spill.Write(p)
-		}
-	} else {
-		c.mem = append(c.mem, p...)
-	}
-	// Never an error: that would end the command for this program's trouble.
-	return len(p), nil
-}
-
-// text is the output, or its beginning and end when it was spilled.
-func (c *capture) text() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.spill == nil {
-		return string(c.mem)
+		return string(b), err
 	}
 	head, tail := make([]byte, showHead), make([]byte, showTail)
-	n, _ := c.spill.ReadAt(head, 0)
-	m, _ := c.spill.ReadAt(tail, max(c.n-showTail, int64(n)))
-	h, t := string(head[:n]), string(tail[:m])
-	h = h[:strings.LastIndexByte(h, '\n')+1]
+	if _, err := o.f.ReadAt(head, 0); err != nil {
+		return "", err
+	}
+	if _, err := o.f.ReadAt(tail, o.size-showTail); err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	total, err := countLines(io.NewSectionReader(o.f, 0, o.size))
+	if err != nil {
+		return "", err
+	}
+	h, t := string(head), string(tail)
+	if i := strings.LastIndexByte(h, '\n'); i >= 0 {
+		h = h[:i+1]
+	} else {
+		h += "\n"
+		total++
+	}
 	if i := strings.IndexByte(t, '\n'); i >= 0 {
 		t = t[i+1:]
 	}
-	hidden := c.lines - strings.Count(h, "\n") - strings.Count(t, "\n")
-	return h + fmt.Sprintf("[... %d lines omitted ...]\n", hidden) + t
+	hidden := max(0, total-strings.Count(h, "\n")-strings.Count(t, "\n"))
+	return h + compress.Gap(hidden, int(o.size)-len(h)-len(t)) + "\n" + t, nil
+}
+
+func countLines(r io.Reader) (int, error) {
+	buf := make([]byte, 256<<10)
+	n := 0
+	for {
+		k, err := r.Read(buf)
+		n += bytes.Count(buf[:k], []byte{'\n'})
+		if errors.Is(err, io.EOF) {
+			return n, nil
+		}
+		if err != nil {
+			return n, err
+		}
+	}
 }
 
 // Run runs the command and shortens what it printed. An error is returned
-// only when the command could not be started.
+// only when the command could not be run or its output not be read.
 func Run(ctx context.Context, o Options) (Result, error) {
 	now := time.Now
 	if o.Now != nil {
@@ -135,10 +141,12 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	}
 	dir := openDir(o.Root)
 	defer dir.close()
-	out := &capture{}
-	if o.Root != "" {
-		out.open = dir.partial
+	out, err := dir.output()
+	if err != nil {
+		return Result{ExitCode: 127}, fmt.Errorf("a file for the command's output: %w", err)
 	}
+	defer out.remove()
+	defer func() { _ = out.f.Close() }()
 
 	flag := "-c"
 	if runtime.GOOS == "windows" && strings.EqualFold(strings.TrimSuffix(filepath.Base(o.Shell), ".exe"), "cmd") {
@@ -146,8 +154,8 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	}
 	cmd := exec.CommandContext(ctx, o.Shell, flag, o.Command)
 	cmd.Dir, cmd.Stdin = o.Cwd, o.Stdin
-	cmd.Stdout, cmd.Stderr = out, out // one writer: the order it was printed in
-	cmd.WaitDelay = waitDelay
+	cmd.Stdout, cmd.Stderr = out.f, out.f // one file: the order it was printed in
+	cmd.WaitDelay = stopDelay
 	if runtime.GOOS != "windows" {
 		// Ended, not killed: a test runner prints its results when asked to stop.
 		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
@@ -156,13 +164,26 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		return Result{ExitCode: 127}, fmt.Errorf("start %s: %w", o.Shell, err)
 	}
 	waitErr := cmd.Wait()
-	res := Result{ExitCode: exitCode(cmd.ProcessState, waitErr), RawBytes: out.n}
+	res := Result{ExitCode: exitCode(cmd.ProcessState, waitErr)}
+	fi, err := out.f.Stat()
+	if err != nil {
+		return res, err
+	}
+	// What a process left running prints from here on is not the command's.
+	out.size = fi.Size()
+	res.RawBytes = out.size
+	raw, err := out.read()
+	if err != nil {
+		return res, fmt.Errorf("read the command's output: %w", err)
+	}
 
-	raw := out.text()
 	code := codeIndex{index: o.Index, root: o.Root, cwd: o.Cwd}
 	res.Shown = compress.Run(raw, compress.Options{MaxTokens: o.MaxTokens, Args: o.Args, Symbol: code.symbol})
-	if (res.ExitCode == 0 && !o.AlwaysTee) || out.n == 0 {
-		dir.discard(out)
+	if (res.ExitCode == 0 && !o.AlwaysTee) || out.size == 0 {
+		if strings.Contains(res.Shown, " omitted ...]") {
+			res.Shown = join(res.Shown, "[graphlume] shortened; to keep all of it: graphlume hook wrap --always-tee -- <command>")
+		}
+		dir.prune(now())
 		return res, nil
 	}
 	slice := ""
@@ -173,7 +194,6 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	if err != nil {
 		// Nothing kept the rest, so all of it is shown.
 		res.Shown = join(compress.ScrubSecrets(strings.TrimRight(raw, "\n")), slice, "[graphlume tee] raw output could not be saved: "+err.Error())
-		dir.discard(out)
 		return res, nil
 	}
 	res.Log = log
@@ -262,31 +282,34 @@ func (s *store) ready() error {
 
 const partialSuffix = ".partial"
 
-// partial is the file output goes to when it is too long for memory.
-func (s *store) partial() (*os.File, error) {
-	if err := s.ready(); err != nil {
+// output opens the file a command prints to: beside the logs when there is a
+// directory for them, where a run that was killed leaves it to be found, and
+// else among the system's temporary files, so that a command that succeeds
+// creates nothing in the project.
+func (s *store) output() (*output, error) {
+	if s.err == nil {
+		fi, err := s.root.Lstat(filepath.FromSlash(".graphlume"))
+		if err == nil && fi.IsDir() {
+			fi, err = s.root.Lstat(filepath.FromSlash(Dir))
+		}
+		if err == nil && fi.IsDir() {
+			rel := filepath.FromSlash(Dir + "/" + strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 36) + partialSuffix)
+			if f, err := s.root.OpenFile(rel, os.O_RDWR|os.O_CREATE|os.O_EXCL|os.O_APPEND, 0o600); err == nil {
+				return &output{f: f, remove: func() { _ = s.root.Remove(rel) }}, nil
+			}
+		}
+	}
+	// 0600, under a name that cannot be guessed.
+	f, err := os.CreateTemp("", "graphlume-wrap-*")
+	if err != nil {
 		return nil, err
 	}
-	name := strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 36) + partialSuffix
-	return s.root.OpenFile(filepath.FromSlash(Dir+"/"+name), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-}
-
-func (s *store) discard(c *capture) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.spill != nil {
-		_ = c.spill.Close()
-		_ = s.root.Remove(filepath.FromSlash(Dir + "/" + filepath.Base(c.spill.Name())))
-	}
+	name := f.Name()
+	return &output{f: f, remove: func() { _ = os.Remove(name) }}, nil
 }
 
 // save writes the log and returns its path.
-func (s *store) save(c *capture, command string, now time.Time) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.err != nil {
-		return "", c.err
-	}
+func (s *store) save(o *output, command string, now time.Time) (string, error) {
 	if err := s.ready(); err != nil {
 		return "", err
 	}
@@ -301,19 +324,13 @@ func (s *store) save(c *capture, command string, now time.Time) (string, error) 
 		if err != nil {
 			return "", err
 		}
-		if c.spill == nil {
-			_, err = f.Write(c.mem)
-		} else if _, err = c.spill.Seek(0, io.SeekStart); err == nil {
-			_, err = io.Copy(f, c.spill)
+		n, err := io.Copy(f, io.NewSectionReader(o.f, 0, o.size))
+		if err == nil && n != o.size {
+			err = io.ErrUnexpectedEOF
 		}
 		if err = errors.Join(err, f.Close()); err != nil {
 			_ = s.root.Remove(filepath.FromSlash(rel))
 			return "", err
-		}
-		if c.spill != nil {
-			_ = c.spill.Close()
-			_ = s.root.Remove(filepath.FromSlash(Dir + "/" + filepath.Base(c.spill.Name())))
-			c.spill = nil
 		}
 		return rel, nil
 	}

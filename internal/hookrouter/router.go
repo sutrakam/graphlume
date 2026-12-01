@@ -3,6 +3,7 @@ package hookrouter
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -104,7 +105,7 @@ func (r *Router) bash(in Input, cmd string) (*Output, string) {
 		return nil, pass
 	}
 	c, ok := parse(cmd)
-	if !ok || r.excluded(c) || interactive(c.args) || machineReadable(c.args) {
+	if !ok || r.excluded(c) || interactive(c.args) || machineReadable(c.args) || (c.args[0] == "git" && gitChecked(c, in.CWD)) {
 		return nil, pass
 	}
 	diff := noisyDiff(c)
@@ -129,15 +130,56 @@ func (r *Router) bash(in Input, cmd string) (*Output, string) {
 
 func (r *Router) excluded(c command) bool {
 	name := strings.TrimSuffix(filepath.Base(c.args[0]), ".exe")
-	if name == "graphlume" {
+	if name == "graphlume" || neverWrapped[name] {
 		return true
 	}
-	for _, e := range r.Config.Exclude {
+	for _, e := range append(DefaultConfig().Exclude, r.Config.Exclude...) {
 		if prefixed(c.body, e) {
 			return true
 		}
 	}
 	return false
+}
+
+// neverWrapped are programs Claude Code checks by name, whatever
+// pipeline.toml says: those that run another command, those that remove,
+// change or fetch, and those its Read rules are applied to. The file can come
+// with the checkout, and behind the wrapper these checks would not be made.
+var neverWrapped = map[string]bool{
+	"timeout": true, "time": true, "nice": true, "nohup": true, "stdbuf": true, "env": true, "xargs": true, "command": true, "builtin": true,
+	"exec": true, "eval": true, "source": true, ".": true, "noglob": true, "nocorrect": true, "ionice": true, "setsid": true, "parallel": true,
+	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "csh": true, "tcsh": true, "pwsh": true, "powershell": true, "cmd": true,
+	"sudo": true, "doas": true, "su": true, "rm": true, "rmdir": true, "mv": true, "cp": true, "dd": true, "ln": true, "tee": true, "truncate": true,
+	"chmod": true, "chown": true, "chgrp": true, "kill": true, "pkill": true, "killall": true, "find": true, "fd": true, "mkfs": true, "shred": true, "unlink": true,
+	"curl": true, "wget": true, "ssh": true, "scp": true, "sftp": true, "rsync": true, "nc": true, "ncat": true, "telnet": true,
+	"cat": true, "head": true, "tail": true, "sed": true, "awk": true, "gawk": true, "less": true, "more": true, "grep": true, "egrep": true, "fgrep": true,
+	"rg": true, "bat": true, "nl": true, "od": true, "xxd": true, "hexdump": true, "strings": true, "base64": true, "sort": true, "cut": true, "paste": true, "diff": true,
+}
+
+// gitChecked reports a git command Claude Code looks at more closely than its
+// rules say, and would not behind the wrapper: one after a cd or in what may
+// be a bare repository, whose configuration can run programs, and one that
+// reads or writes files outside the repository.
+func gitChecked(c command, cwd string) bool {
+	if c.cd != "" || c.env != "" {
+		return true
+	}
+	for _, a := range c.args[1:] {
+		if a == "--" {
+			break
+		}
+		for _, f := range []string{"--no-index", "--output", "--ext-diff", "--textconv"} {
+			if a == f || strings.HasPrefix(a, f+"=") {
+				return true
+			}
+		}
+	}
+	for _, name := range []string{"HEAD", "objects", "refs"} {
+		if _, err := os.Lstat(filepath.Join(cwd, name)); cwd == "" || err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Router) wraps(body string) bool {
@@ -194,12 +236,14 @@ func interactive(args []string) bool {
 	}
 	if (args[0] == "npm" || args[0] == "pnpm" || args[0] == "make") && len(args) > 1 {
 		script := args[1]
-		if script == "run" && len(args) > 2 {
+		if script == "run" && len(args) > 2 && args[0] != "make" {
 			script = args[2]
+		} else if script == "run" && args[0] != "make" {
+			return false // `npm run` lists the scripts
 		}
 		for _, part := range strings.FieldsFunc(script, func(c rune) bool { return c == ':' || c == '-' || c == '_' }) {
 			switch part {
-			case "dev", "start", "serve", "watch", "storybook", "preview":
+			case "dev", "start", "serve", "server", "watch", "storybook", "preview", "up", "run":
 				return true
 			}
 		}
@@ -354,7 +398,7 @@ func (r *Router) grep(ctx context.Context, in Input, pattern string) (*Output, i
 	var raw int64
 	var b strings.Builder
 	fmt.Fprintf(&b, "GraphLume: %s is an indexed definition, so here is where it is defined and called. "+
-		"Callers are what the index resolved: none listed means unresolved, not unused; only 'exact' is compiler-proven. "+
+		"Callers are what the index resolved when it was built: none listed means unresolved, not unused; only 'exact' is compiler-proven; a file added or edited since to call it is not in the list. "+
 		"To search the text instead (comments, strings, config), use the pattern \\b%s\\b.\n", pattern, pattern)
 	b.WriteString(evidence)
 	full := false

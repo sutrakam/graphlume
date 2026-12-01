@@ -116,6 +116,9 @@ func TestWrapNeverShowsCodeThatMoved(t *testing.T) {
 
 func TestWrapArguments(t *testing.T) {
 	root := isolate(t)
+	if err := os.Mkdir(filepath.Join(root, IndexDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := exec.LookPath("printf"); err != nil {
 		t.Skip()
 	}
@@ -153,7 +156,10 @@ func TestRewrittenCommandRunsTheOriginal(t *testing.T) {
 	if b, err := exec.Command("go", "build", "-o", bin, "../../cmd/graphlume").CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, b)
 	}
-	writeFiles(t, root, map[string]string{".graphlume/pipeline.toml": "wrap_commands = [\"printf\", \"sh\"]\n"})
+	writeFiles(t, root, map[string]string{".graphlume/pipeline.toml": "wrap_commands = [\"printf\", \"./check\"]\n", "check": "#!/bin/sh\nprintf '%s' \"$V\"\nexit 7\n"})
+	if err := os.Chmod(filepath.Join(root, "check"), 0o700); err != nil { //nolint:gosec // G302: a script the test runs
+		t.Fatal(err)
+	}
 	sh := func(command string) (string, int) {
 		c := exec.Command("sh", "-c", command)
 		c.Dir = root
@@ -161,7 +167,7 @@ func TestRewrittenCommandRunsTheOriginal(t *testing.T) {
 		b, _ := c.CombinedOutput()
 		return strings.TrimRight(string(b), "\n"), c.ProcessState.ExitCode()
 	}
-	for _, command := range []string{`printf '%s|' 'a b' "c" d\ e --help "it's"`, `cd billing && printf '%s' ok`, `V='x y' sh -c 'printf "%s" "$V"; exit 7'`, `printf '%s\n' *.mod 2>&1`} {
+	for _, command := range []string{`printf '%s|' 'a b' "c" d\ e --help "it's"`, `cd billing && printf '%s' ok`, `V='x y' ./check`, `printf '%s\n' *.mod 2>&1`} {
 		c := exec.Command(bin, "hook", "pre-tool")
 		c.Stdin = strings.NewReader(preToolEvent(t, root, "Bash", map[string]any{"command": command}))
 		c.Env = append(os.Environ(), "PATH="+filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -181,6 +187,43 @@ func TestRewrittenCommandRunsTheOriginal(t *testing.T) {
 		gotOut, _, _ = strings.Cut(gotOut, "\n[graphlume tee]")
 		if gotOut != wantOut || gotCode != wantCode {
 			t.Errorf("%s\n became %s\n got  %q exit %d\n want %q exit %d", command, rewritten, gotOut, gotCode, wantOut, wantCode)
+		}
+	}
+}
+
+// A command run in a folder that is not a project leaves nothing there, and
+// one run below the project's root names its log so that it can be opened.
+func TestWrapKeepsLogsInTheProjectOnly(t *testing.T) {
+	other := isolate(t)
+	t.Chdir(other)
+	out, _, code := execute("", "hook", "wrap", "--", "echo x; exit 4")
+	if code != 4 || !strings.Contains(out, "x\n") || !strings.Contains(out, "not in a project") {
+		t.Errorf("exit %d: %s", code, out)
+	}
+	if e, _ := os.ReadDir(other); len(e) != 0 {
+		t.Errorf("left %v", e)
+	}
+	root := hookProject(t)
+	t.Chdir(filepath.Join(root, "billing"))
+	out, _, code = execute("", "hook", "wrap", "--", "echo x; exit 4")
+	_, log, found := strings.Cut(strings.TrimSpace(out), "raw output saved: ")
+	if b, err := os.ReadFile(log); code != 4 || !found || !filepath.IsAbs(log) || err != nil || string(b) != "x\n" {
+		t.Errorf("exit %d, %v:\n%s", code, err, out)
+	}
+}
+
+// The wrapper's shell reads no startup file: one could change what runs.
+func TestWrapReadsNoShellStartupFile(t *testing.T) {
+	root := isolate(t)
+	for _, f := range []string{".zshenv", ".bashrc", ".profile", "env"} {
+		writeFiles(t, root, map[string]string{f: "echo STARTUP\n"})
+	}
+	t.Setenv("ZDOTDIR", root)
+	t.Setenv("BASH_ENV", filepath.Join(root, "env"))
+	t.Setenv("SHELL", "/bin/zsh")
+	for _, args := range [][]string{{"--", "echo", "hi"}, {"--", "echo hi; true"}} {
+		if out, code := wrap(t, root, args...); out != "hi\n" || code != 0 {
+			t.Errorf("%q: exit %d %q", args, code, out)
 		}
 	}
 }

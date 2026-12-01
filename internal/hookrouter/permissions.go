@@ -4,10 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
 )
 
 // Rules are the permission rules Claude Code has for Bash, from every settings
@@ -38,6 +39,7 @@ func SettingsFiles(configs, roots []string) []string {
 	for _, c := range configs {
 		if c != "" {
 			add(filepath.Join(c, "settings.json"))
+			add(filepath.Join(c, "remote-settings.json")) // server-managed
 		}
 	}
 	for _, r := range roots {
@@ -58,11 +60,34 @@ func SettingsFiles(configs, roots []string) []string {
 	return append(out, extra...)
 }
 
+// managedElsewhere reports a source of managed settings this package does not
+// read: preferences an administrator's MDM or registry policy installs. What
+// it denies is unknown, so no command is wrapped where there is one.
+func managedElsewhere() bool {
+	if runtime.GOOS == "darwin" {
+		m, _ := filepath.Glob("/Library/Managed Preferences/com.anthropic.claudecode.plist")
+		u, _ := filepath.Glob("/Library/Managed Preferences/*/com.anthropic.claudecode.plist")
+		if len(m)+len(u) > 0 {
+			return true
+		}
+	}
+	return registryPolicy()
+}
+
+// SystemRules is LoadRules, and knows of the sources that are not files.
+func SystemRules(files []string) Rules {
+	r := LoadRules(files)
+	if managedElsewhere() {
+		r.Unreadable = true
+	}
+	return r
+}
+
 // LoadRules reads the Bash rules in files. A missing file has none.
 func LoadRules(files []string) Rules {
 	var out Rules
 	for _, path := range files {
-		data, err := os.ReadFile(filepath.Clean(path))
+		data, err := claudeconfig.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -183,7 +208,7 @@ func (r Rules) permits(mode string, c command, wrapped string) bool {
 	if anyMatch(r.Deny, plain) || anyMatch(r.Ask, plain) {
 		return false
 	}
-	if anyMatch(r.Unsandboxed, wrapped) && !anyMatch(r.Unsandboxed, c.body, full) {
+	if anyMatch(r.Unsandboxed, wrapped) != anyMatch(r.Unsandboxed, c.body, full) {
 		return false
 	}
 	// Claude Code matches a command without its redirections.

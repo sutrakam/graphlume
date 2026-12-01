@@ -14,6 +14,10 @@ type command struct {
 	args []string // its words, unquoted as far as that needs no expansion
 }
 
+// steers are variables that decide what a shell or this program does.
+var steers = map[string]bool{"PATH": true, "SHELL": true, "ZDOTDIR": true, "BASH_ENV": true, "ENV": true, "HOME": true,
+	"IFS": true, "TMPDIR": true, "PWD": true, "SHELLOPTS": true, "BASHOPTS": true, "PS4": true, "CDPATH": true}
+
 type word struct {
 	text       string // quotes removed
 	start, end int
@@ -35,9 +39,11 @@ func parse(s string) (command, bool) {
 	}
 	first := 0
 	for first < len(ws) && assignment(s[ws[first].start:ws[first].end]) {
-		// Assignments stay in front of the wrapper, so one to PATH would
-		// decide which graphlume runs.
-		if strings.HasPrefix(ws[first].text, "PATH=") {
+		// Assignments stay in front of the wrapper, so one it or its shell
+		// reads would change what runs.
+		name, _, _ := strings.Cut(ws[first].text, "=")
+		if steers[name] || strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_") ||
+			strings.HasPrefix(name, "GRAPHLUME_") || strings.HasPrefix(name, "CLAUDE") {
 			return c, false
 		}
 		first++

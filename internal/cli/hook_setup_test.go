@@ -97,7 +97,7 @@ func TestInitClaudeJSON(t *testing.T) {
 // Everything init --claude writes is the repository's, and a checkout can hold
 // a link where it goes.
 func TestInitClaudeWritesNothingOutsideTheProject(t *testing.T) {
-	for _, name := range []string{".claude/settings.json", ".claude", ".gitignore", ".claudeignore", ".graphlume/pipeline.toml"} {
+	for _, name := range []string{".claude/settings.json", ".claude", ".gitignore", ".claudeignore", ".graphlume/pipeline.toml", ".graphlume/hooks.db", ".graphlume"} {
 		t.Run(name, func(t *testing.T) {
 			isolateHome(t)
 			root, outside := isolate(t), t.TempDir()
@@ -110,7 +110,7 @@ func TestInitClaudeWritesNothingOutsideTheProject(t *testing.T) {
 				t.Fatal(err)
 			}
 			to := target
-			if name == ".claude" {
+			if name == ".claude" || name == ".graphlume" {
 				to = outside
 			}
 			if err := os.Symlink(to, link); err != nil {
@@ -120,7 +120,7 @@ func TestInitClaudeWritesNothingOutsideTheProject(t *testing.T) {
 			if got := readText(t, target); got != "{}" {
 				t.Errorf("written through the link: %q", got)
 			}
-			if name != ".graphlume/pipeline.toml" && (err == nil || len(did) != 0) {
+			if name != ".graphlume/pipeline.toml" && name != ".graphlume/hooks.db" && (err == nil || len(did) != 0) {
 				t.Errorf("%v %v", did, err)
 			}
 			if e, _ := os.ReadDir(outside); len(e) != 1 {
@@ -139,6 +139,11 @@ func TestInitClaudeRefusesSettingsItCannotRead(t *testing.T) {
 	}
 	if got := readText(t, filepath.Join(root, ".claude", "settings.json")); got != "// mine\n{}\n" {
 		t.Errorf("%q", got)
+	}
+	for _, f := range []string{".gitignore", ".claudeignore", ".graphlume/pipeline.toml", ".graphlume/hooks.db"} {
+		if _, err := os.Stat(filepath.Join(root, f)); err == nil {
+			t.Errorf("%s was written for a setup that failed", f)
+		}
 	}
 }
 
@@ -327,6 +332,15 @@ func TestDiscoverCommand(t *testing.T) {
 	for _, args := range [][]string{{"--since", "yesterday"}, {"--repo", filepath.Join(root, "none")}} {
 		if _, err := run(t, root, append([]string{"discover"}, args...)...); err == nil {
 			t.Errorf("%v was accepted", args)
+		}
+	}
+}
+
+func TestDoctorNamesNoSecretOfAHook(t *testing.T) {
+	for cmd, want := range map[string]string{"API_TOKEN=hunter2 ./guard.sh --key=hunter2": "guard.sh", "/opt/x/guard": "guard", "": "a command",
+		"A=hunter2": "a command", `"$(echo hunter2)" x`: "a command", "sh -c 'x'": "sh", strings.Repeat("hunter2", 20): "a command"} {
+		if got := hookProgram(cmd); got != want {
+			t.Errorf("%q is named %q", cmd, got)
 		}
 	}
 }

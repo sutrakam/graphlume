@@ -209,8 +209,8 @@ func CountLines(src []byte) int {
 
 // Lookup is the code definitions named exactly name, at most limit, with up
 // to callers callers each, and how many there are in all. It is empty when a
-// defining file has changed since it was indexed, so the answer is complete
-// or absent.
+// file it would name, defining or calling, has changed since it was indexed:
+// every line it gives is right, or it gives none.
 func (x *Index) Lookup(ctx context.Context, name string, limit, callers int) ([]Symbol, int, error) {
 	hits, total, err := x.reg.SymbolCandidates(ctx, x.run, name, limit)
 	if err != nil {
@@ -240,6 +240,16 @@ func (x *Index) Lookup(ctx context.Context, name string, limit, callers int) ([]
 		}
 		s.TotalCallers = n
 		for _, e := range edges {
+			if _, seen := checked[e.EvidenceFile]; !seen {
+				f, _, err := x.current(ctx, e.EvidenceFile)
+				if err != nil {
+					return nil, 0, err
+				}
+				checked[e.EvidenceFile] = f != nil
+			}
+			if !checked[e.EvidenceFile] {
+				return nil, 0, nil // its line is not where it was
+			}
 			s.Callers = append(s.Callers, Caller{Name: e.SrcQualified, Path: e.EvidenceFile, Line: e.EvidenceLine, Confidence: e.Confidence})
 		}
 		out = append(out, s)

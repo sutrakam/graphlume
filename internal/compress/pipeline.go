@@ -76,7 +76,22 @@ func excerpt(s string) string {
 	if i := strings.IndexByte(s[b:], '\n'); i >= 0 && i < tailBytes/2 {
 		b += i + 1
 	}
-	return s[:a] + fmt.Sprintf("[... %d lines omitted ...]\n", strings.Count(s[a:b], "\n")) + strings.ToValidUTF8(s[b:], "")
+	head, tail := s[:a], strings.ToValidUTF8(s[b:], "")
+	if a == 0 {
+		// One line longer than the head: its beginning is still shown.
+		head = strings.ToValidUTF8(s[:headBytes], "") + "\n"
+		a = headBytes
+	}
+	return head + Gap(strings.Count(s[a:b], "\n"), b-a) + "\n" + tail
+}
+
+// Gap is the line that stands for what is left out: how many lines, or how
+// many bytes of one.
+func Gap(lines, bytes int) string {
+	if lines == 0 {
+		return fmt.Sprintf("[... %d bytes omitted ...]", bytes)
+	}
+	return fmt.Sprintf("[... %d lines omitted ...]", lines)
 }
 
 func isDiff(args []string) bool {
@@ -91,56 +106,71 @@ func isDiff(args []string) bool {
 var (
 	// ansi is every escape sequence a terminal program prints: CSI, OSC, and
 	// the two-character forms.
-	ansi = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\\\)?|\x1b[ -/]*[0-~]")
+	ansi = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b\n]*(?:\x07|\x1b\\\\)?|\x1b[PX^_][^\x1b\n]*(?:\x1b\\\\)?|\x1b[ -/]*[0-~]")
 
-	passing = regexp.MustCompile(`^\s*(?:--- (?:PASS|SKIP): |✓ |✔ |√ )|^\S+::\S+ PASSED\b|^test \S.* \.\.\. ok$`)
+	passing = regexp.MustCompile(`^\s*(?:--- PASS: |✓ |✔ |√ )|^\S+::\S+ PASSED\b|^test \S.* \.\.\. ok$`)
 	chatter = regexp.MustCompile(`^\s*=== (?:RUN|PAUSE|CONT|NAME)\b|^go: (?:downloading|finding|extracting) |^\?\s+\S+\s+\[no test files\]|` +
 		`^\s*(?:Downloading|Downloaded|Fetching|Resolving|Receiving objects|Counting objects|Compressing objects|Unpacking objects|Resolving deltas)\b.*(?:\d+%|\d+ ?[kMG]i?B)|^npm (?:http|timing|sill|verb) `)
-	// progress is a line that is only a bar, a spinner or a percentage.
-	progress = regexp.MustCompile(`^\s*(?:[\x{2800}-\x{28FF}◐◓◑◒|/\\-]\s.*(?:\.\.\.|…)|[\[|(]?[█▓▒░▏▎▍▌▋▊▉━╸╺─#=>. -]{8,}[\])|]?\s*\d{1,3}(?:\.\d+)?\s?%.*|\d{1,3}(?:\.\d+)?\s?%\s*[\[|(]?[█▓▒░━#=>. -]{6,}.*)\s*$`)
+	skipped = regexp.MustCompile(`^\s*--- SKIP: |^\S+::\S+ SKIPPED\b`)
+	// progress is a line that is only a spinner, or only a bar with how far it
+	// is. A line with words beside the figure says something and is kept.
+	progress = regexp.MustCompile(`^\s*[\x{2800}-\x{28FF}◐◓◑◒]\s.*$|` +
+		`^\s*(?:\d{1,3}(?:\.\d+)?\s?%\s*)?[\[|(]?[ ]*[█▓▒░━#=>][█▓▒░▏▎▍▌▋▊▉━╸╺─#=>. ]{4,}[\])|]?\s*(?:\d{1,3}(?:\.\d+)?\s?%)?(?:\s*\|?\s*\d+/\d+)?(?:\s+(?i:eta)\s*[\d:hms]*)?\s*$`)
+	percent = regexp.MustCompile(`\d\s?%`)
 	// dots is pytest's progress; one with an F or E in it is kept.
-	dots  = regexp.MustCompile(`^(?:\S+\.py )?[.sSxX]+\s*(?:\[\s*\d+%\])?$`)
-	goOK  = regexp.MustCompile(`^ok\s+(\S+)\s+(?:(\d+(?:\.\d+)?)s|\(cached\))`)
+	dots  = regexp.MustCompile(`^\S+\.py [.sSxX]+\s*(?:\[\s*\d+%\])?$|^[.sSxX]+\s+\[\s*\d+%\]$`)
+	goOK  = regexp.MustCompile(`^ok\s+(\S+)\s+(?:(\d+(?:\.\d+)?)s|\(cached\))$`)
 	blank = regexp.MustCompile(`^\s*$`)
 )
 
 // clean removes escape sequences and what carriage returns overwrote.
 func clean(s string) string {
+	s, _ = overwrite(s)
+	return s
+}
+
+// overwrite is clean, and says how many overwritten states of a line it drops.
+func overwrite(s string) (string, int) {
 	if strings.IndexByte(s, 0x1b) >= 0 {
 		s = ansi.ReplaceAllString(s, "")
 	}
 	if strings.IndexByte(s, '\r') < 0 {
-		return s
+		return s, 0
 	}
+	n := 0
 	lines := strings.Split(s, "\n")
 	for i, l := range lines {
 		l = strings.TrimRight(l, "\r")
 		if j := strings.LastIndexByte(l, '\r'); j >= 0 {
+			n += strings.Count(l, "\r")
 			l = l[j+1:]
 		}
 		lines[i] = l
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n"), n
 }
 
 // foldOK is how many "ok" package lines are listed before they are counted.
 const foldOK = 8
 
-// Filter drops what carries nothing, and says how many passing tests it hid.
+// Filter drops what carries nothing, and says how much of what it dropped.
 func Filter(s string) []string {
 	var out []string
-	passed, oks, lastOK := 0, 0, -1
+	s, status := overwrite(s)
+	passed, skips, oks, lastOK := 0, 0, 0, -1
 	var slowest string
 	var slow float64
-	for _, l := range strings.Split(clean(s), "\n") {
+	for _, l := range strings.Split(s, "\n") {
 		l = strings.TrimRight(l, " \t")
 		switch {
 		case passing.MatchString(l):
 			passed++
 			continue
-		case chatter.MatchString(l), progress.MatchString(l):
+		case skipped.MatchString(l):
+			skips++
 			continue
-		case dots.MatchString(l) && strings.ContainsAny(l, ".sSxX") && len(l) > 1:
+		case chatter.MatchString(l), dots.MatchString(l), isProgress(l):
+			status++
 			continue
 		case blank.MatchString(l):
 			if len(out) == 0 || out[len(out)-1] == "" {
@@ -175,10 +205,28 @@ func Filter(s string) []string {
 	for len(out) > 0 && out[len(out)-1] == "" {
 		out = out[:len(out)-1]
 	}
-	if passed > 0 {
-		out = append(out, fmt.Sprintf("[%d passing tests not shown]", passed))
+	var hid []string
+	for _, h := range []struct {
+		n    int
+		what string
+	}{{passed, "passing tests"}, {skips, "skipped tests"}, {status, "status lines"}} {
+		if h.n > 0 {
+			hid = append(hid, fmt.Sprintf("%d %s", h.n, h.what))
+		}
+	}
+	if len(hid) > 0 {
+		out = append(out, "[not shown: "+strings.Join(hid, ", ")+"]")
 	}
 	return out
+}
+
+// isProgress reports a spinner, or a bar with how far it is: a bar without a
+// figure is a rule somebody drew.
+func isProgress(l string) bool {
+	if !progress.MatchString(l) {
+		return false
+	}
+	return percent.MatchString(l) || strings.ContainsFunc(l, func(r rune) bool { return r >= 0x2800 && r <= 0x28FF || strings.ContainsRune("◐◓◑◒", r) })
 }
 
 // ----------------------------------------------------------------- 2. group

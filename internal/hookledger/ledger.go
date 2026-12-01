@@ -12,6 +12,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -80,8 +82,37 @@ func SessionKey(s string) string { return session(s) }
 // Ledger is an open hooks.db.
 type Ledger struct{ db *store.DB }
 
+// safe refuses a ledger that is not a file of the project's own. A checkout
+// can hold a link in place of the directory, the file or either of the files
+// SQLite keeps beside it, and opening one would create or change a database
+// somewhere else. It also refuses a path with characters SQLite reads as
+// something other than a file name.
+func safe(root string) error {
+	if strings.ContainsAny(root, "?#%") {
+		return fmt.Errorf("%s: SQLite would misread this path", root)
+	}
+	if fi, err := os.Lstat(filepath.Dir(Path(root))); err == nil && !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", filepath.Dir(Path(root)))
+	}
+	for _, ext := range []string{"", "-wal", "-shm", "-journal"} {
+		if fi, err := os.Lstat(Path(root) + ext); err == nil && !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", Path(root)+ext)
+		}
+	}
+	return nil
+}
+
 // Open opens the ledger of the project at root, creating it if needed.
 func Open(ctx context.Context, root string) (*Ledger, error) {
+	if err := safe(root); err != nil {
+		return nil, err
+	}
+	// A process that died between creating the file and its first page leaves
+	// an empty one, which SQLite's caller refuses. One a moment old is another
+	// process's, being created now.
+	if fi, err := os.Lstat(Path(root)); err == nil && fi.Size() == 0 && time.Since(fi.ModTime()) > time.Minute {
+		_ = os.Remove(Path(root))
+	}
 	db, err := store.OpenHooksDB(ctx, Path(root), busy)
 	if err != nil {
 		return nil, err
@@ -91,6 +122,9 @@ func Open(ctx context.Context, root string) (*Ledger, error) {
 
 // OpenReadOnly opens an existing ledger; a missing one is fs.ErrNotExist.
 func OpenReadOnly(ctx context.Context, root string) (*Ledger, error) {
+	if err := safe(root); err != nil {
+		return nil, err
+	}
 	db, err := store.OpenHooksDBReadOnly(ctx, Path(root))
 	if err != nil {
 		return nil, err

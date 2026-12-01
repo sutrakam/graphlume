@@ -153,6 +153,15 @@ func TestPreToolDoesNotAnswerForAFileThatChanged(t *testing.T) {
 	}
 }
 
+// A caller whose line has moved is as wrong as a definition that has.
+func TestGrepIsNotAnsweredWhenACallerChanged(t *testing.T) {
+	root := hookProject(t)
+	writeFiles(t, root, map[string]string{"billing/refund.go": "package billing\n\n// moved\n\n\nfunc RefundCard(amount int) error { return ChargeCard(-amount) }\n"})
+	if a, ok := preToolUse(t, root, "Grep", map[string]any{"pattern": "ChargeCard"}); ok {
+		t.Errorf("%+v", a)
+	}
+}
+
 func TestPreToolHonoursTheProjectsDenyRules(t *testing.T) {
 	root := hookProject(t)
 	writeFiles(t, root, map[string]string{".claude/settings.json": `{"permissions":{"deny":["Bash(go test:*)"]}}`})

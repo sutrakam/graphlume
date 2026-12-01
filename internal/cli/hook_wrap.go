@@ -63,9 +63,6 @@ func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee bool, m
 		line, args = args[0], strings.Fields(args[0])
 	}
 	root := hookRoot(g, cwd)
-	if root == "" && refuseBroadRoot(cwd) == nil {
-		root = cwd
-	}
 	cfg := hookrouter.DefaultConfig()
 	if root != "" {
 		if c, err := hookrouter.LoadConfig(root); err == nil {
@@ -94,6 +91,10 @@ func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee bool, m
 		return &ExitCodeError{Code: res.ExitCode, Err: err}
 	}
 	shown := res.Shown
+	if res.Log != "" && !sameDir(root, cwd) {
+		// Relative to the project it would name another file from here.
+		shown = strings.TrimSuffix(shown, res.Log) + filepath.Join(root, filepath.FromSlash(res.Log))
+	}
 	if shown != "" {
 		shown += "\n"
 		_, _ = fmt.Fprint(cmd.OutOrStdout(), shown)
@@ -103,6 +104,13 @@ func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee bool, m
 		return &ExitCodeError{Code: res.ExitCode, Silent: true}
 	}
 	return nil
+}
+
+// sameDir reports two paths to one directory, links followed.
+func sameDir(a, b string) bool {
+	x, errA := os.Stat(a)
+	y, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(x, y)
 }
 
 // recordWrap adds the run to the ledger of a project that has a .graphlume
@@ -124,13 +132,14 @@ func recordWrap(root, line string, res tee.Result, shown int64) {
 	_ = l.Prune(ctx, now)
 }
 
-// hookShell is the shell Claude Code would have used: the user's, when it
-// reads POSIX syntax.
+// hookShell is the shell a command is run by: sh, which reads no startup file
+// when it is given a command. The user's own shell would (zsh reads .zshenv),
+// and a PATH set there again could run another program than the one the
+// command would have run without the wrapper.
 func hookShell() string {
-	if sh := os.Getenv("SHELL"); sh != "" && posixShells[strings.TrimSuffix(filepath.Base(sh), ".exe")] {
-		if _, err := exec.LookPath(sh); err == nil {
-			return sh
-		}
+	const sh = "/bin/sh"
+	if _, err := os.Stat(sh); err == nil && runtime.GOOS != "windows" {
+		return sh
 	}
 	if p, err := exec.LookPath("sh"); err == nil {
 		return p
@@ -138,5 +147,5 @@ func hookShell() string {
 	if runtime.GOOS == "windows" {
 		return "cmd"
 	}
-	return "/bin/sh"
+	return sh
 }
