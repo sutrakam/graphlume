@@ -112,7 +112,7 @@ func preTool(ctx context.Context, g *Global, stdin io.Reader) (answer []byte, do
 	}()
 	r := hookrouter.Router{
 		Root: root, Config: cfg, Binary: hookBinary(),
-		Rules: func() hookrouter.Rules { return hookrouter.LoadRules(hookrouter.SettingsFiles(home, root)) },
+		Rules: func() hookrouter.Rules { return hookRules(home, root, in.CWD) },
 		Index: func(ctx context.Context) hookrouter.Index {
 			ix, stop := openHookIndex(ctx, root)
 			closeIndex = stop
@@ -219,6 +219,13 @@ func openHookIndex(ctx context.Context, root string) (*hookindex.Index, func()) 
 		return nil, nil
 	}
 	return ix, func() { _ = db.Close() }
+}
+
+// hookRules are the permission rules in force for a tool call made in cwd.
+func hookRules(home, root, cwd string) hookrouter.Rules {
+	return hookrouter.LoadRules(hookrouter.SettingsFiles(
+		[]string{filepath.Join(home, ".claude"), os.Getenv("CLAUDE_CONFIG_DIR")},
+		[]string{root, os.Getenv("CLAUDE_PROJECT_DIR"), cwd}))
 }
 
 // semanticDiffAvailable reports whether `graphlume diff` can answer for the

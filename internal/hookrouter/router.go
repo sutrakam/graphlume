@@ -384,3 +384,57 @@ func (r *Router) grep(ctx context.Context, in Input, pattern string) (*Output, i
 	}
 	return deny(b.String()), raw
 }
+
+// Class says how a command would be treated.
+type Class struct {
+	// Family is the command's program and, for a program of many commands,
+	// its subcommand: never an argument.
+	Family string
+	// Wrappable is a command the hook could wrap. Configured is one it would:
+	// it is in wrap_commands, or is `git diff`.
+	Wrappable, Configured bool
+}
+
+// multi are programs whose first word of arguments names what they do.
+var multi = map[string]bool{"go": true, "npm": true, "pnpm": true, "yarn": true, "bun": true, "cargo": true, "git": true, "docker": true,
+	"kubectl": true, "terraform": true, "gradle": true, "gradlew": true, "mvn": true, "mvnw": true, "dotnet": true, "poetry": true, "uv": true,
+	"bundle": true, "rails": true, "mix": true, "swift": true, "flutter": true, "helm": true, "composer": true, "deno": true}
+
+var subcommand = regexp.MustCompile(`^[a-z][a-z0-9:_-]{0,31}$`)
+
+// showsContent are programs run to see a file, a page or their own answer:
+// shortening what they print would take away what was asked for.
+var showsContent = map[string]bool{"cat": true, "sed": true, "awk": true, "head": true, "grep": true, "egrep": true, "rg": true, "ls": true,
+	"find": true, "fd": true, "echo": true, "printf": true, "jq": true, "yq": true, "python": true, "python3": true, "node": true, "ruby": true, "perl": true,
+	"curl": true, "wget": true, "sqlite3": true, "psql": true, "mysql": true, "diff": true, "wc": true, "sort": true, "tree": true, "stat": true, "file": true,
+	"cd": true, "pwd": true, "which": true, "env": true, "ps": true, "date": true, "bash": true, "sh": true, "zsh": true, "gh": true, "bat": true, "xxd": true, "hexdump": true}
+
+// Classify says how cmd would be treated under this configuration, the user's
+// permission rules aside.
+func (r *Router) Classify(cmd string) Class {
+	if len(cmd) > maxCommand {
+		return Class{}
+	}
+	c, ok := parse(cmd)
+	if !ok {
+		return Class{}
+	}
+	name := strings.TrimSuffix(filepath.Base(c.args[0]), ".exe")
+	if !subcommand.MatchString(strings.ToLower(strings.ReplaceAll(name, ".", "-"))) {
+		return Class{}
+	}
+	cl := Class{Family: name}
+	if multi[name] && len(c.args) > 1 && subcommand.MatchString(c.args[1]) {
+		cl.Family += " " + c.args[1]
+	}
+	cl.Configured = noisyDiff(c) || r.wraps(c.body)
+	cl.Wrappable = !r.excluded(c) && !interactive(c.args) && !machineReadable(c.args) && (cl.Configured || !showsContent[name]) &&
+		(cl.Configured || !prefixed(c.body, "git show") && !prefixed(c.body, "git diff"))
+	return cl
+}
+
+// Identifier reports a pattern the Grep guard would look up.
+func Identifier(pattern string) bool { return identifier.MatchString(pattern) }
+
+// OutlineBytes is the size of the answer a Read of f would get.
+func OutlineBytes(f *hookindex.File) int { return len(outline(f)) }

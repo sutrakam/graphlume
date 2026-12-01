@@ -74,6 +74,9 @@ func session(s string) string {
 	return s[:min(len(s), maxSession)]
 }
 
+// SessionKey is a session id as the ledger keeps it.
+func SessionKey(s string) string { return session(s) }
+
 // Ledger is an open hooks.db.
 type Ledger struct{ db *store.DB }
 

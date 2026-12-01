@@ -164,6 +164,23 @@ func TestPreToolHonoursTheProjectsDenyRules(t *testing.T) {
 	}
 }
 
+// Claude Code's project can be another folder than GraphLume's, and its
+// configuration directory another than ~/.claude; a deny rule in either counts.
+func TestPreToolReadsTheRulesWhereverClaudeDoes(t *testing.T) {
+	const deny = `{"permissions":{"deny":["Bash(go test:*)"]}}`
+	root := hookProject(t)
+	for _, env := range []string{"CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR"} {
+		t.Run(env, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{".claude/settings.json": deny, "settings.json": deny})
+			t.Setenv(env, dir)
+			if a, ok := preToolUse(t, root, "Bash", map[string]any{"command": "go test ./..."}); ok {
+				t.Errorf("rewritten past a deny rule: %+v", a)
+			}
+		})
+	}
+}
+
 func TestPreToolPassesWhateverItCannotRead(t *testing.T) {
 	root := hookProject(t)
 	for _, in := range []string{"", "{", "[]", `{"tool_name":"Bash"}`, `{"tool_name":"Read","tool_input":{"file_path":"\u0000"}}`,

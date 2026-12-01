@@ -112,6 +112,14 @@ languages need, offers the optional semantic search model, indexes files,
 resolves symbols, auto-registers agents, and injects code intelligence
 guidance).
 
+`--claude` sets up the Claude Code hook for this project: it adds
+`graphlume hook pre-tool` to `.claude/settings.json` (every other byte of the file
+is kept, and the previous file as `settings.json.graphlume.bak`), writes a default
+`.graphlume/pipeline.toml` when there is none, and lists `.graphlume/tee/` in
+`.gitignore` and `.claudeignore`. It changes how Claude Code's tool calls run, so
+`--all` does not imply it. See [`hook pre-tool`](#hook-pre-tool); `clean --agents`
+takes it out.
+
 `--indexers` (and so `--all`) runs a guided setup before indexing, and `--index`
 offers it too when a person is at the terminal. Compiler indexers prove most
 relationships in a language; without one, its answers are graded, not proven.
@@ -576,6 +584,30 @@ code of the first failing definitions follows (3 at most, 35 lines together), an
 the last line names the log. Logs are kept 7 days, 50 at most. Output that cannot
 be saved is shown whole. A command that succeeds leaves no file.
 
+### `discover`
+
+`graphlume discover [--since 7d] [--repo .] [--json]` reads Claude Code's
+transcripts of the project on this machine (`~/.claude/projects/<path>/*.jsonl`,
+and those of the agents each session started), line by line, and reports:
+
+1. **Already Optimized via GraphLume Hooks**: calls the hook wrapped or answered, matched to `.graphlume/hooks.db` by session and the command's SHA-256, so a command that was rewritten is not reported as missed.
+2. **Missed Shell Compression Opportunities**: noisy commands that ran unwrapped, by program and subcommand, with the `wrap_commands` entry to add. A command already listed there ran without the hook, or a permission rule or mode kept it from being wrapped.
+3. **Missed AST Navigation Opportunities**: whole-file Reads of long indexed files, and one indexed name searched for more than once in a session. Needs an index.
+
+A missed saving is an estimate: the hook's own code, run on the result the
+transcript holds. A line that is not JSON, or is over 16 MB, is skipped and
+counted. The report names programs, files and identifiers, never arguments,
+prompts or contents. Nothing is stored or sent.
+
+### `gain`
+
+`graphlume gain [--days 7] [--json]` adds up `.graphlume/hooks.db`. Wrapped
+commands are measured (what they printed, what was shown). The Read guard is an
+upper bound (the parts read afterwards are not subtracted), the Grep guard an
+estimate; each line carries its basis. A source can be negative: a short failure
+shown with its code is longer than it was. Rows are kept 90 days. GraphLume's MCP
+answers are listed, from `.graphlume/audit.jsonl`, and not added.
+
 ### `snapshot pack`, `snapshot pull`
 
 **Answers:** how do I hand a built index to CI or another workstation without
@@ -941,7 +973,7 @@ version re-parses every file and rewrites them.
 
 | Flag | Effect |
 |---|---|
-| `--claude` | check only how Claude Code is set up to use GraphLume: the status line, the MCP registration, the tool list's digest, and enabled plugins that keep the prompt cache warm. It reads files and sends nothing |
+| `--claude` | check only how Claude Code is set up to use GraphLume: the status line, the MCP registration, the tool list's digest, enabled plugins that keep the prompt cache warm, and the PreToolUse hook: its registration, its ledger's health (SQLite quick check, WAL), the ignore rules for raw logs, an allow rule that covers the wrapper for any command, and another hook on Bash that could rewrite the same call. Plain `doctor` checks the hook too. It reads files and sends nothing |
 | `--verify-index` | run the graph invariant gate: dangling edges, orphaned symbols, edges claiming compiler certainty without compiler evidence |
 | `--resolution-precision` | adjudicate the heuristic resolver against compiler facts already imported into this index |
 | `--vacuum` | reclaim freelist pages and defragment index database. Not needed for an index this build creates, which reclaims its own free space after each write |

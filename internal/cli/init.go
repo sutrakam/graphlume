@@ -31,6 +31,7 @@ func newInitCmd(g *Global) *cobra.Command {
 		withRules    bool
 		withIndexers bool
 		withSemantic bool
+		withClaude   bool
 		noSemantic   bool
 		assumeYes    bool
 		allowBuild   bool
@@ -72,7 +73,10 @@ func newInitCmd(g *Global) *cobra.Command {
    downloads without a question: the flag is the consent. --no-semantic skips it. A model that
    fails its checksum is never kept: --semantic exits non-zero, --all warns and carries on. On an
    existing repository, --semantic is the same as 'graphlume semantic enable'.
-6. Performs initial indexing and reference resolution (when --index or --all is passed).`,
+6. Performs initial indexing and reference resolution (when --index or --all is passed).
+7. Registers the Claude Code hook that wraps noisy commands and answers whole-file reads and
+   symbol searches from the index (when --claude is passed). It changes how Claude Code's tool
+   calls run, so --all does not imply it. 'graphlume clean --agents' takes it out.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if withSemantic && noSemantic {
 				return fmt.Errorf("%w: --semantic and --no-semantic contradict each other", errInvalidArgument)
@@ -124,7 +128,7 @@ func newInitCmd(g *Global) *cobra.Command {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The index at %s was damaged. It was moved to %s, and a new one is built now.\n", primary, moved)
 				} else {
 					existed = true
-					if !withIndex && !withAgents && !withRules && !withIndexers && !withSemantic {
+					if !withIndex && !withAgents && !withRules && !withIndexers && !withSemantic && !withClaude {
 						w := cmd.OutOrStdout()
 						_, _ = fmt.Fprintf(w, "%sGraphLume is already set up for %q (index at %s).\n", donePrefix(w), cfg.ProjectName, primary)
 						nextStepLine(w, "Update the index:", "graphlume index")
@@ -195,6 +199,13 @@ func newInitCmd(g *Global) *cobra.Command {
 				}
 			}
 
+			var hookDid []string
+			if withClaude {
+				if hookDid, err = setupClaudeHook(cfg.RepoRoot); err != nil {
+					return err
+				}
+			}
+
 			if g.JSON {
 				doc := map[string]any{
 					"project":            cfg.ProjectName,
@@ -202,6 +213,9 @@ func newInitCmd(g *Global) *cobra.Command {
 					"schema_version":     version,
 					"migrations_applied": applied,
 					"accuracy_mode":      cfg.Accuracy,
+				}
+				if withClaude {
+					doc["claude_hook"] = hookDid
 				}
 				if withSemantic {
 					// An explicit flag is never silently ignored, JSON or not.
@@ -224,6 +238,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				_, _ = fmt.Fprintf(out, "Using the existing GraphLume index for %q; it is updated below.\n", cfg.ProjectName)
 			} else {
 				_, _ = fmt.Fprintf(out, "Initialized GraphLume for %q\n", cfg.ProjectName)
+			}
+			if withClaude {
+				printClaudeHookSetup(out, hookDid)
 			}
 			if !hasProjectFiles(cfg.RepoRoot) {
 				_, _ = fmt.Fprintf(out, "No source files in %s yet, so the index will be empty. Run graphlume index after you add code.\n", cfg.RepoRoot)
@@ -371,6 +388,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&withAll, "all", false, "run full onboarding wizard (guided compiler indexer setup, index, resolve, register agents, inject rules)")
 	cmd.Flags().BoolVar(&withIndex, "index", false, "run initial indexing and symbol resolution passes")
 	cmd.Flags().BoolVar(&withAgents, "agents", false, "auto-register MCP server with detected coding agents")
+	cmd.Flags().BoolVar(&withClaude, "claude", false, "register GraphLume's PreToolUse hook in this project's .claude/settings.json (other hooks are kept), write a default .graphlume/pipeline.toml, and ignore .graphlume/tee/ in .gitignore and .claudeignore; not part of --all")
 	cmd.Flags().StringVar(&ide, "ide", "", "all: register the MCP server in every supported coding agent and IDE detected on this machine (an alias of --agents)")
 	cmd.Flags().BoolVar(&withRules, "rules", false, "inject agent guidance into AGENTS.md / .cursorrules")
 	cmd.Flags().BoolVar(&withIndexers, "indexers", false, "walk through the compiler indexers detected languages need, before indexing (implied by --all); says what each download is and asks first")
@@ -551,7 +569,7 @@ func hasProjectFiles(root string) bool {
 		return true
 	}
 	own := map[string]bool{".git": true, IndexDir: true, "AGENTS.md": true, "CLAUDE.md": true, ".mcp.json": true,
-		".cursor": true, ".vscode": true, ".graphlume.yml": true, ".gitignore": true}
+		".cursor": true, ".vscode": true, ".graphlume.yml": true, ".gitignore": true, ".claude": true, ".claudeignore": true}
 	for _, e := range entries {
 		if !own[e.Name()] {
 			return true

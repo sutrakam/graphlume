@@ -157,6 +157,47 @@ func (x *Index) File(ctx context.Context, p string) (*File, error) {
 	return out, nil
 }
 
+// Outline is the file at p as it was indexed, changed since or not: for
+// saying what an earlier Read of it could have been answered with, never for
+// answering one. Bytes is the size when indexed.
+func (x *Index) Outline(ctx context.Context, p string) (*File, error) {
+	rel, ok := x.Rel(p)
+	if !ok || security.IsSecretBearingPath(rel) {
+		return nil, nil
+	}
+	f, err := x.reg.FileByPath(ctx, x.run, rel)
+	if errors.Is(err, registry.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defs, err := x.reg.FileDefinitions(ctx, x.run, f.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := &File{Path: rel, Bytes: int(f.SizeBytes)}
+	for _, d := range defs {
+		if code(d.Kind) && d.Range.Start.Line > 0 {
+			out.Symbols = append(out.Symbols, Symbol{Name: d.Name, Kind: string(d.Kind), Signature: d.Signature,
+				Path: rel, Start: d.Range.Start.Line, End: d.Range.End.Line})
+			out.Lines = max(out.Lines, d.Range.End.Line)
+		}
+	}
+	return out, nil
+}
+
+// Known reports whether name is a code definition of the index.
+func (x *Index) Known(ctx context.Context, name string) (bool, error) {
+	hits, _, err := x.reg.SymbolCandidates(ctx, x.run, name, 20)
+	for _, h := range hits {
+		if code(model.EntityKind(h.Kind)) {
+			return true, err
+		}
+	}
+	return false, err
+}
+
 // CountLines is how many lines src has, counting a last one with no newline.
 func CountLines(src []byte) int {
 	n := strings.Count(string(src), "\n")

@@ -79,7 +79,7 @@ func commandGroupOf() map[string]string {
 		"serve": groupServe, "tool": groupServe, "stats": groupServe, "ui": groupServe,
 		"system": groupServe, "trace": groupServe, "export": groupServe, "pack": groupServe,
 		"docs": groupServe, "report": groupServe, "sbom": groupServe, "ci": groupServe,
-		"workspace": groupServe,
+		"workspace": groupServe, "discover": groupServe, "gain": groupServe,
 	}
 }
 

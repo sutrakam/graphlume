@@ -22,12 +22,29 @@ type Rules struct {
 	Unreadable bool
 }
 
-// SettingsFiles are the files Claude Code reads permission rules from.
-func SettingsFiles(home, root string) []string {
-	out := []string{
-		filepath.Join(home, ".claude", "settings.json"),
-		filepath.Join(root, ".claude", "settings.json"),
-		filepath.Join(root, ".claude", "settings.local.json"),
+// SettingsFiles are the files Claude Code can read permission rules from.
+// configs are its configuration directories and roots the folders it may take
+// for its project: a rule found in one it does not read only keeps a command
+// from being wrapped, and one missed could be gone around.
+func SettingsFiles(configs, roots []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, c := range configs {
+		if c != "" {
+			add(filepath.Join(c, "settings.json"))
+		}
+	}
+	for _, r := range roots {
+		if r != "" {
+			add(filepath.Join(r, ".claude", "settings.json"))
+			add(filepath.Join(r, ".claude", "settings.local.json"))
+		}
 	}
 	managed := "/etc/claude-code"
 	switch runtime.GOOS {
@@ -67,6 +84,13 @@ func LoadRules(files []string) Rules {
 		out.Unsandboxed = append(out.Unsandboxed, s.Sandbox.Excluded...)
 	}
 	return out
+}
+
+// CoversWrapper reports an allow rule that covers the wrapper whatever it runs,
+// and is not one that allows every command anyway.
+func (r Rules) CoversWrapper() bool {
+	const some, any = "graphlume hook wrap -- zz-no-such-command", "zz-no-such-command"
+	return anyMatch(r.Allow, some) && !anyMatch(r.Allow, any)
 }
 
 // bashRules keeps the Bash rules, as the pattern inside Bash(...). A bare

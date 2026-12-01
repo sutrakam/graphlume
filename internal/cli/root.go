@@ -182,6 +182,8 @@ QUICK START:
 		newReloadCmd(g),
 		newHooksCmd(g),
 		newHookCmd(g),
+		newDiscoverCmd(g),
+		newGainCmd(g),
 		newAutoIndexCmd(g),
 		newCoverageCmd(g),
 		newTraceCmd(g),

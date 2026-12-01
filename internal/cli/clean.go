@@ -396,7 +396,8 @@ func cleanAgentConfigs(home, root string, dryRun bool) ([]string, error) {
 		}
 		actions = append(actions, fmt.Sprintf("%s (%s)", c.Name, c.Path))
 	}
-	return append(actions, cleanStatusLines(home, root, dryRun)...), nil
+	actions = append(actions, cleanStatusLines(home, root, dryRun)...)
+	return append(actions, cleanClaudeHooks(home, root, dryRun)...), nil
 }
 
 // cleanStatusLines takes GraphLume's status line out of Claude Code's
