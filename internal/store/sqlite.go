@@ -48,10 +48,24 @@ type DB struct {
 	// busyMillis is the busy_timeout every pooled connection runs with, so a
 	// connection that lowered it for one statement can put it back.
 	busyMillis int
+	// obs is the measurement connector's state; nil unless a GRAPHLUME_*
+	// measurement variable is set (observe.go).
+	obs *observer
 }
 
 // Path reports the on-disk location, or "" for in-memory stores.
 func (d *DB) Path() string { return d.path }
+
+// Close closes the pool and, when measurement is on, its output.
+func (d *DB) Close() error {
+	err := d.DB.Close()
+	if d.obs != nil {
+		if cerr := d.obs.close(); err == nil {
+			err = cerr
+		}
+	}
+	return err
+}
 
 // Open opens (creating if needed) a store and applies connection pragmas.
 //
@@ -82,7 +96,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		}
 	}
 
-	db, err := sql.Open("sqlite", dsn)
+	db, obs, err := openSQL(dsn, path)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
@@ -115,7 +129,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			return nil, err
 		}
 	}
-	return &DB{DB: db, path: path, busyMillis: busyMillis(opts)}, nil
+	return &DB{DB: db, path: path, busyMillis: busyMillis(opts), obs: obs}, nil
 }
 
 func maxOpenConns(opts Options) int {
