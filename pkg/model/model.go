@@ -221,9 +221,13 @@ type Symbol struct {
 	Kind EntityKind `json:"kind"`
 	Name string     `json:"name"` // e.g. "updateStatus"
 
-	// FQN is the fully-qualified name, unique within a repository. For SCIP
-	// symbols this is the SCIP symbol string, which makes exact and heuristic
-	// facts about the same entity converge on one node.
+	// FQN is the qualified name the parser derives, DefaultFQN(path, name):
+	// "<path>:<name>". It is NOT unique on its own — two definitions of one
+	// name in one file share it — so a symbol is identified by (index run,
+	// fqn, file, start line). SCIP symbol strings are not stored here:
+	// internal/resolve/scipimport maps each one onto an existing symbol in
+	// memory and inserts no symbols, which is how exact and heuristic facts
+	// about one entity land on one node.
 	FQN string `json:"fqn"`
 
 	FileID    int64  `json:"file_id"`

@@ -47,10 +47,12 @@ func (r *Registry) Analyze(ctx context.Context) error {
 	if _, err := conn.ExecContext(ctx, `ANALYZE`); err != nil {
 		return fmt.Errorf("registry: analyze: %w", err)
 	}
-	// Statistics live in sqlite_stat1, and the planner caches its reading of
-	// them per connection. Without this, connections opened before ANALYZE keep
-	// using the old (or absent) statistics for their lifetime — which on a
-	// pooled connection means most queries never see the improvement.
+	// Statistics live in sqlite_stat1, and a connection reads them when it
+	// loads the schema. ANALYZE reloads them on THIS connection only; other
+	// pooled connections keep the reading they loaded until their schema is
+	// reloaded (`ANALYZE sqlite_schema` on a connection forces that). PRAGMA
+	// optimize below lets SQLite run any further analysis it judges useful;
+	// it does not refresh the other connections.
 	if _, err := conn.ExecContext(ctx, `PRAGMA optimize`); err != nil {
 		return fmt.Errorf("registry: optimize: %w", err)
 	}

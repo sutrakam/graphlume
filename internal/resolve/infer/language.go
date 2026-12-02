@@ -421,10 +421,11 @@ type LanguageSpec struct {
 	// MaxCandidates is the point past which a name is too common to resolve in
 	// this language.
 	//
-	// Bounded above by the package-level MaxCandidates, which is a CROSS-PACKAGE
-	// CONTRACT: internal/pipeline sizes its candidate cache at MaxCandidates+1
-	// rows per name, so a spec asking for more would be served a truncated set
-	// and would silently resolve on partial evidence. TestSpecsRespectCandidateCap
+	// Bounded above by the package-level MaxCandidates. internal/pipeline loads
+	// up to registry.DefaultPerNameLimit (1,000) candidates per name
+	// (pipeline/resolve.go), far more than this cap, because receiver
+	// narrowing and inherited dispatch need the ones past it; the cap bounds
+	// how many the resolver will choose between. TestSpecsRespectCandidateCap
 	// enforces the bound.
 	MaxCandidates int
 

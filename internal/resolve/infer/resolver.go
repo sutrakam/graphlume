@@ -46,10 +46,11 @@ import (
 // Eight is chosen because genuine overload sets and small interface hierarchies
 // stay under it, while genuinely generic names blow past it immediately.
 //
-// This is the CEILING, and it is a cross-package contract: internal/pipeline
-// sizes its candidate cache at MaxCandidates+1 rows per name. A language may
+// This is the CEILING on how many candidates the resolver chooses between.
+// internal/pipeline loads up to registry.DefaultPerNameLimit (1,000) per name,
+// so the rows are there; the cap is a precision decision. A language may
 // lower its own cap through LanguageSpec.MaxCandidates; it may not raise it
-// past this, because the rows would not be there. TestSpecsRespectCandidateCap
+// past this, because past it a choice is a guess. TestSpecsRespectCandidateCap
 // enforces that.
 const MaxCandidates = 8
 

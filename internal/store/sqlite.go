@@ -26,7 +26,7 @@ type Options struct {
 	ReadOnly bool
 
 	// BusyTimeout bounds how long a writer waits on a lock before failing.
-	// Defaults to 5s. The watcher and MCP server can contend, and a hung
+	// Defaults to 10s (busyMillis). The watcher and MCP server can contend, and a hung
 	// query is worse than a clear error.
 	BusyTimeout time.Duration
 

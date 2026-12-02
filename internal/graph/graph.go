@@ -424,8 +424,11 @@ func internConfidence(b []byte) model.Confidence {
 // dominate the query cost. Determinism is restored on the result set, which is
 // bounded, in Traverse.
 //
-// INDEXED BY is not paranoia, it is a measured fix. GraphLume never runs ANALYZE,
-// so SQLite has no sqlite_stat1 and has to guess selectivity. Given the choice
+// INDEXED BY is not paranoia, it is a measured fix. Statistics are not
+// guaranteed: CommitRun runs ANALYZE (registry.go), but an index mid-build, one
+// from an older build, or a pooled connection that loaded its schema before the
+// statistics existed plans without sqlite_stat1, and SQLite then has to guess
+// selectivity. Given the choice
 // between idx_edges_src (the frontier lookup) and idx_edges_conf, it guesses
 // idx_edges_conf and turns each level into a scan of every edge of that
 // confidence — on a 500k-edge fixture that made adding MinConfidence roughly
