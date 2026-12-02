@@ -874,27 +874,50 @@ func printInstallSummary(w io.Writer, results []installResult) {
 	ui.Hint("List config files: graphlume install --list  ·  Add another IDE: graphlume install --client <name>")
 }
 
-// NextSteps prints an enterprise-grade next steps guide.
+// NextSteps prints what to do after setup: the commands worth knowing, grouped
+// by purpose, and where to get help.
 func (u *UI) NextSteps(project string) {
+	type step struct{ cmd, what string }
+	groups := []struct {
+		title string
+		steps []step
+	}{
+		{"Explore", []step{
+			{"graphlume ui", "Open the local web portal (http://127.0.0.1:7777)"},
+			{"graphlume explore <symbol>", "Definition, callers, callees and routes of a symbol in one answer"},
+			{"graphlume search <text>", "Full-text search across indexed files"},
+		}},
+		{"Before you change code", []step{
+			{"graphlume impact", "What a range of commits puts at risk"},
+			{"graphlume callers <symbol>", "Who calls a symbol: its blast radius"},
+			{"graphlume tests <symbol>", "The tests that reach a symbol"},
+		}},
+		{"Keep it healthy", []step{
+			{"graphlume status", "Index health, entity counts, compiler vs heuristic breakdown"},
+			{"graphlume blindspots", "Unindexed files, timeouts and other code intelligence gaps"},
+			{"graphlume hooks install", "Re-index on every commit, merge and checkout"},
+			{"graphlume enrich status", "Progress of the compiler indexers running in the background"},
+		}},
+		{"Help", []step{
+			{"graphlume --help", "Every command, grouped by purpose"},
+			{"graphlume <command> --help", "Usage and examples for one command"},
+			{"graphlume doctor", "Diagnose the environment and verify the index"},
+			{"graphlume bundle", "Export a sanitized diagnostic report for a bug report"},
+			{"graphlume agent", "Print the MCP registration an AI agent needs"},
+		}},
+	}
 	_, _ = fmt.Fprintln(u.w)
 	u.Header("Next Steps & Common Commands")
-	steps := []struct{ name, what string }{
-		{"graphlume ui", "Open interactive local web portal in your browser (http://127.0.0.1:7777)"},
-		{"AI Coding Agent", "Restart Cursor/Claude/VS Code and ask: " + u.Dim("\"What is the blast radius of changing <symbol>?\"")},
-		{"graphlume status", "Inspect index health, entity counts, and compiler vs heuristic breakdown"},
-		{"graphlume blindspots", "Detect unindexed files, budget timeouts, and code intelligence blind spots"},
-		{"graphlume bundle", "Export sanitized diagnostic report (to attach to GitHub issue or email)"},
-	}
+	_, _ = fmt.Fprintf(u.w, "  Restart Cursor, Claude Code or VS Code, then ask: %s\n", u.Dim("\"What is the blast radius of changing <symbol>?\""))
 	// Padded by what shows, not by bytes: a chip's colour codes are not
-	// columns, and %-24s on them left the descriptions ragged.
-	for i, st := range steps {
-		name := u.Bold(st.name)
-		if strings.HasPrefix(st.name, "graphlume ") {
-			name = u.CommandChip(st.name)
+	// columns, and %-Ns on them left the descriptions ragged.
+	for _, g := range groups {
+		_, _ = fmt.Fprintf(u.w, "\n  %s\n", u.Bold(g.title))
+		for _, st := range g.steps {
+			_, _ = fmt.Fprintf(u.w, "    %s%s\n", alignText(u.CommandChip(st.cmd), 34), st.what)
 		}
-		_, _ = fmt.Fprintf(u.w, "  %d. %s%s\n", i+1, alignText(name, 22), st.what)
 	}
-	_, _ = fmt.Fprintln(u.w)
+	_, _ = fmt.Fprintf(u.w, "\n  Issues and questions: %s\n\n", u.Dim("https://github.com/satyendrakumarsingh/graphlume/issues"))
 }
 
 // warnLine prints a warning on w. At a colour terminal it carries the same
