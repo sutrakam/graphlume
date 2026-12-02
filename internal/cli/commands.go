@@ -954,6 +954,7 @@ func newDoctorCmd(g *Global) *cobra.Command {
 	var bundle bool
 	var bundleOut string
 	var strict bool
+	var bf baselineFlags
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Diagnose the environment and verify index integrity",
@@ -994,6 +995,9 @@ Add --json to gate on it in CI; the report lands under "resolution_precision"
 alongside the checks. doctor's exit status is not affected by the measurement —
 see docs/accuracy.md for what the numbers do and do not mean.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if bf.active() {
+				return runDoctorBaseline(cmd, g, &bf)
+			}
 			if bundle {
 				return runGenerateBundle(cmd, g, bundleOut)
 			}
@@ -1199,6 +1203,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	cmd.Flags().BoolVar(&size, "size", false, "report where the space under .graphlume goes: each table with its indexes, the write-ahead log, free pages and compiler indexes")
 	cmd.Flags().BoolVarP(&bundle, "bundle", "b", false, "export a complete, sanitized issue diagnostic bundle (JSON) for reporting bugs")
 	cmd.Flags().StringVar(&bundleOut, "bundle-out", "", "output file path for --bundle")
+	bf.register(cmd)
 	return cmd
 }
 
