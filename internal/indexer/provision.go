@@ -217,6 +217,14 @@ var pins = []Pin{
 		Channel:       ChannelNPM,
 		NPMPackage:    "@sourcegraph/scip-typescript",
 		TarballSHA256: "92a88678bcc021e7ff2afd0ab2684c1094344796840e582578aa4595020cc3f5",
+		// scip-typescript declares typescript ^5.6.2 as a dependency, so the
+		// compiler it analyses with was whatever npm resolved that day.
+		// typescript 5.9.3 (published 2025-09-30, the tarball svelte2tsx
+		// already pins) is installed beside it, and npmInstall removes the
+		// copy npm nests under the package so Node loads this one.
+		Peers: []NPMPeer{
+			{Package: "typescript", Version: "5.9.3", TarballSHA256: "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3"},
+		},
 		Image:         "node",
 		ImageDigest:   "sha256:e13726ca604184d7a91fcacab1fc09eefd642dc28e79ac34e85540dd93b78cfb",
 		DockerEntry:   []string{"npx", "-y", "@sourcegraph/scip-typescript@0.3.14"},
@@ -978,6 +986,9 @@ func (p *Provisioner) npmInstall(ctx context.Context, pin Pin) (Installed, error
 		return Installed{}, errs.Wrap(errs.KindUnsupported, "indexer.Ensure",
 			fmt.Errorf("npm install %s exited %d: %s", pin.Ref(), res.ExitCode, res.Diagnostic()))
 	}
+	if err := dropNestedPeers(pin); err != nil {
+		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.Ensure", err)
+	}
 	return p.locateInstalled(pin)
 }
 
@@ -1117,6 +1128,25 @@ func NPMModuleDir(pkg string) string {
 		return filepath.Join(prefix, "node_modules", filepath.FromSlash(pkg))
 	}
 	return filepath.Join(prefix, "lib", "node_modules", filepath.FromSlash(pkg))
+}
+
+// dropNestedPeers removes each pinned peer's copy that npm nested under the
+// package itself (<module>/node_modules/<peer>). npm installs a package's own
+// dependency range there even when the pinned peer is installed beside it,
+// and Node resolves the nested copy first, so without this the pin would not
+// be the version that runs.
+func dropNestedPeers(pin Pin) error {
+	mod := NPMModuleDir(pin.NPMPackage)
+	if mod == "" {
+		return nil
+	}
+	for _, peer := range pin.Peers {
+		nested := filepath.Join(mod, "node_modules", filepath.FromSlash(peer.Package))
+		if err := os.RemoveAll(nested); err != nil {
+			return fmt.Errorf("remove the unpinned %s under %s: %w", peer.Package, pin.NPMPackage, err)
+		}
+	}
+	return nil
 }
 
 // libraryAvailable finds a Library pin installed under GraphLume's npm
