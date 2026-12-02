@@ -217,6 +217,23 @@ func (s selection) add(ids ...int64) {
 	}
 }
 
+// from adds ids to the selection and, when ctx carries a SelectionTrace,
+// records that rule chose them.
+func (s selection) from(ctx context.Context, rule string, byID map[int64]registry.FileRef, ids ...int64) {
+	s.add(ids...)
+	t := selectionTraceFrom(ctx)
+	if t == nil || len(ids) == 0 {
+		return
+	}
+	paths := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if f, ok := byID[id]; ok {
+			paths = append(paths, f.Path)
+		}
+	}
+	t.note(rule, paths...)
+}
+
 func (s selection) sorted() []int64 {
 	out := make([]int64, 0, len(s))
 	for id := range s {
@@ -259,22 +276,22 @@ func reresolveIncremental(
 	if err != nil {
 		return nil, err
 	}
-	sel.add(pending...)
+	sel.from(ctx, "pending", byID, pending...)
 	// Files an earlier step selected and did not reach come first of all.
 	queued, _ := lim.backlog.load()
 	for _, path := range queued {
 		if f, ok := byPath[path]; ok {
-			sel.add(f.ID)
+			sel.from(ctx, "backlog", byID, f.ID)
 		}
 	}
 	for path := range p.after {
 		if f, ok := byPath[path]; ok {
-			sel.add(f.ID)
+			sel.from(ctx, "changed", byID, f.ID)
 		}
 	}
 	for _, path := range p.touching {
 		if f, ok := byPath[path]; ok {
-			sel.add(f.ID)
+			sel.from(ctx, "touching", byID, f.ID)
 		}
 	}
 
@@ -335,7 +352,7 @@ func reresolveIncremental(
 		}
 		for _, f := range files {
 			if strings.HasPrefix(f.Path, dir+"/") {
-				sel.add(f.ID)
+				sel.from(ctx, "marker-subtree", byID, f.ID)
 			}
 		}
 	}
@@ -346,7 +363,7 @@ func reresolveIncremental(
 	}
 	for _, f := range files {
 		if _, ok := classes[f.Language]; ok {
-			sel.add(f.ID)
+			sel.from(ctx, "language-class", byID, f.ID)
 		}
 	}
 
@@ -354,21 +371,21 @@ func reresolveIncremental(
 	if err != nil {
 		return nil, err
 	}
-	sel.add(byName...)
+	sel.from(ctx, "names", byID, byName...)
 
 	if len(names) > 0 {
 		ids, err := reg.FilesBoundToReturnTypes(ctx, runID, keys(names))
 		if err != nil {
 			return nil, err
 		}
-		sel.add(ids...)
+		sel.from(ctx, "return-types", byID, ids...)
 	}
 
 	importers, err := filesImporting(ctx, reg, runID, byID, names, tokens, deps, importKeys)
 	if err != nil {
 		return nil, err
 	}
-	sel.add(importers...)
+	sel.from(ctx, "importers", byID, importers...)
 
 	// The Go router mounts read only Go files and go.mod; with none of them
 	// changed they would rewrite what is there. See ResolveOptions.
@@ -392,7 +409,7 @@ func reresolveIncremental(
 			// cheap. Real hierarchies do not get here.
 			for _, f := range files {
 				if _, ok := done[f.ID]; !ok {
-					sel.add(f.ID)
+					sel.from(ctx, "converge-all", byID, f.ID)
 				}
 			}
 		}
@@ -453,7 +470,7 @@ func reresolveIncremental(
 		sel = selection{}
 		for _, id := range next {
 			if _, ok := done[id]; !ok {
-				sel.add(id)
+				sel.from(ctx, "ancestry", byID, id)
 			}
 		}
 		inheritanceBefore, extraPaths = nil, nil
