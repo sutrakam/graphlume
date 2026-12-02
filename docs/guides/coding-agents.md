@@ -100,7 +100,7 @@ step with your project path already filled in.
 |---|---|---|---|
 | [Aider](https://aider.chat/docs/usage/conventions.html) | No MCP. Reads a conventions file and runs shell commands. | `graphlume install --rules` writes a `CONVENTIONS.md` block that tells Aider to run `graphlume context`, `graphlume callers` and `graphlume impact`. Load it with `aider --read CONVENTIONS.md`. | Nothing in GraphLume. Aider gains MCP or keeps using the CLI. |
 | [Plandex](https://docs.plandex.ai/) | No MCP. Loads files and command output into context. | Load command output: `graphlume context "<task>" > ctx.md`, then `plandex load ctx.md`. | Nothing in GraphLume. |
-| [ChatGPT (developer mode)](https://platform.openai.com/docs/guides/developer-mode) | Remote MCP over HTTPS only, from OpenAI's servers. | `graphlume serve --http 127.0.0.1:7788 --allowed-host <tunnel host>` behind an HTTPS tunnel you run; the connector URL is `https://<tunnel host>/mcp/<token>`. See [Remote MCP over HTTP](#remote-mcp-over-http). | Nothing in GraphLume. |
+| [ChatGPT (developer mode)](https://platform.openai.com/docs/guides/developer-mode) | Remote MCP over HTTPS only, from OpenAI's servers. | `graphlume serve --http 127.0.0.1:7788 --allowed-host <tunnel host> --allow-path-token-remote` behind an HTTPS tunnel you run; the connector URL is `https://<tunnel host>/mcp/<path token>`, with the path token from `.graphlume/mcp-path-token`. See [Remote MCP over HTTP](#remote-mcp-over-http). | Nothing in GraphLume. |
 | [Android Studio (Gemini)](https://developer.android.com/studio/gemini/add-mcp-server) | Remote MCP over HTTP only. | `graphlume serve --http 127.0.0.1:7788`, then add `http://127.0.0.1:7788/mcp` with an `Authorization: Bearer <token>` header in its `mcp.json`. | Nothing in GraphLume. |
 
 Every agent can also use the CLI directly. `graphlume context`, `graphlume callers`,
@@ -117,12 +117,12 @@ graphlume --project /path/to/repo serve --http 127.0.0.1:7788
 ```console
 MCP over HTTP: http://127.0.0.1:7788/mcp
 Token: from GRAPHLUME_MCP_TOKEN
-Send it as 'Authorization: Bearer <token>', or use http://127.0.0.1:7788/mcp/<token> if the client cannot set headers.
+Send it as 'Authorization: Bearer <token>', or use http://127.0.0.1:7788/mcp/<token> if an MCP client on this machine cannot set headers.
 ```
 
 | Protection | What it does |
 |---|---|
-| Token on every request | `Authorization: Bearer <token>`, or the token as the last path segment for clients that only take a URL. Compared in constant time; a missing or wrong token gets `401`. `GRAPHLUME_MCP_TOKEN` must be at least 24 characters. |
+| Token on every request | `Authorization: Bearer <token>`, or the token as the last path segment for a client on this machine that only takes a URL. A request through a tunnel or proxy may use the path form only with `--allow-path-token-remote`, and then only with the separate path token. Compared in constant time; a missing or wrong token gets `401`. `GRAPHLUME_MCP_TOKEN` must be at least 24 characters. |
 | Loopback by default | `--http` refuses a non-loopback address such as `0.0.0.0:7788` unless `--allow-remote` is given. |
 | Host check | Requests whose `Host` is not this machine or a name in `--allowed-host` get `403`, which blocks DNS rebinding. |
 | Origin check | A request with an `Origin` that is not this machine or an allowed host gets `403`, so a web page open in your browser cannot call the server. |
@@ -132,12 +132,14 @@ Send it as 'Authorization: Bearer <token>', or use http://127.0.0.1:7788/mcp/<to
 headers) connects to `http://127.0.0.1:7788/mcp` with the bearer header.
 
 **A cloud client** (ChatGPT) cannot reach `127.0.0.1`. Run an HTTPS tunnel you
-trust to `127.0.0.1:7788`, start the server with `--allowed-host` set to the
-tunnel's hostname, and give the client `https://<tunnel host>/mcp/<token>`.
-Anyone with that URL can query your index while the server runs, so keep the
-token secret, stop the server when you are done, and use a new token next time.
-The path form puts the token in the URL, which proxies may log; prefer the
-header wherever the client supports it.
+trust to `127.0.0.1:7788` and start the server with `--allowed-host` set to the
+tunnel's hostname and `--allow-path-token-remote`. Give the client
+`https://<tunnel host>/mcp/<path token>`, with the path token from
+`.graphlume/mcp-path-token`. It is separate from the bearer token and new on
+every start, so a URL that ends up in a tunnel's logs stops working when the
+server stops. Without `--allow-path-token-remote`, a `/mcp/<token>` request that
+arrives through a tunnel or proxy gets `401`. Prefer the header wherever the
+client supports it.
 
 
 ## Guidance files

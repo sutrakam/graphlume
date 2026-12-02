@@ -39,6 +39,15 @@ type httpServeOptions struct {
 	AllowedHosts []string // extra Host header values accepted, for a tunnel or proxy
 	Token        string   // bearer token; required unless Team is set
 
+	// PathToken is the only token a request from beyond this machine may put
+	// in the URL (/mcp/<token>). It is generated per run by
+	// --allow-path-token-remote, differs from Token, and is never read from
+	// the environment. Empty: the path form answers only requests from this
+	// machine (requestIsLocal).
+	PathToken string
+	// PathTokenFile is where PathToken was written, for the start-up text.
+	PathTokenFile string
+
 	// Stateless serves without sessions: no Mcp-Session-Id, no initialize
 	// handshake required, each request on its own. It is the only way a
 	// client negotiates MCP 2026-07-28, which removed both (SEP-2567,
@@ -76,6 +85,52 @@ func isLoopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(strings.Trim(host, "[]"))
 	return ip != nil && ip.IsLoopback()
+}
+
+// forwardingHeaders are set by proxies and tunnels. A request carrying any of
+// them came from somewhere else, whatever its Host says.
+var forwardingHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-Ip", "Cf-Connecting-Ip", "True-Client-Ip"}
+
+// requestIsLocal reports whether r was made on this machine directly: a
+// loopback Host, a loopback peer, and no sign of having been forwarded. A
+// tunnel's request fails at least one of the three: its Host is the tunnel's
+// name, or the tunnel adds a forwarding header.
+func requestIsLocal(r *http.Request) bool {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if !isLoopbackHost(strings.ToLower(host)) {
+		return false
+	}
+	peer := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(peer); err == nil {
+		peer = h
+	}
+	if ip := net.ParseIP(strings.Trim(peer, "[]")); ip == nil || !ip.IsLoopback() {
+		return false
+	}
+	for _, h := range forwardingHeaders {
+		if r.Header.Get(h) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// remotePathTokenRefusal is the body of the 401 a forwarded or remote
+// /mcp/<token> request gets.
+const remotePathTokenRefusal = "the /mcp/<token> form is answered only for requests made on this machine, because a URL " +
+	"ends up in proxy and tunnel logs; send 'Authorization: Bearer <token>' to /mcp, or start the server with " +
+	"--allow-path-token-remote and use the separate path token it writes to .graphlume/mcp-path-token"
+
+// newPathToken is a fresh random token for --allow-path-token-remote.
+func newPathToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate path token: %w", err)
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // resolveToken returns the configured token, or a fresh random one. generated
@@ -191,6 +246,10 @@ func newHTTPHandler(srv *sdk.Server, api http.Handler, opts httpServeOptions, lo
 	tokenOK := func(got string) bool {
 		return got != "" && subtle.ConstantTimeCompare([]byte(got), want) == 1
 	}
+	wantPath := []byte(opts.PathToken)
+	pathTokenOK := func(got string) bool {
+		return len(wantPath) > 0 && got != "" && subtle.ConstantTimeCompare([]byte(got), wantPath) == 1
+	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !hostOK(r.Host) {
@@ -250,7 +309,18 @@ func newHTTPHandler(srv *sdk.Server, api http.Handler, opts httpServeOptions, lo
 		case path == mcpPath:
 			next, authorized = mcp, bearerOK()
 		case strings.HasPrefix(path, mcpPath+"/"):
-			next, authorized = mcp, tokenOK(strings.TrimPrefix(path, mcpPath+"/"))
+			seg := strings.TrimPrefix(path, mcpPath+"/")
+			if !requestIsLocal(r) {
+				// Never the bearer token in a URL that crossed a proxy.
+				if !pathTokenOK(seg) {
+					w.Header().Set("WWW-Authenticate", `Bearer realm="graphlume"`)
+					http.Error(w, remotePathTokenRefusal, http.StatusUnauthorized)
+					return
+				}
+				next, authorized = mcp, true
+				break
+			}
+			next, authorized = mcp, tokenOK(seg) || pathTokenOK(seg)
 		case api != nil && (path == restapi.BasePath || strings.HasPrefix(path, restapi.BasePath+"/")):
 			next, authorized = api, bearerOK()
 		default:
@@ -308,7 +378,15 @@ func serveHTTP(ctx context.Context, srv *sdk.Server, api http.Handler, opts http
 		_, _ = fmt.Fprintln(out, "Send a token as 'Authorization: Bearer <token>'. The /mcp/<token> path form is off with --tokens-file.")
 	} else {
 		_, _ = fmt.Fprintf(out, "Token: %s\n", tokenFrom)
-		_, _ = fmt.Fprintf(out, "Send it as 'Authorization: Bearer <token>', or use %s/<token> if an MCP client cannot set headers.\n", endpoint)
+		switch {
+		case opts.PathToken != "":
+			_, _ = fmt.Fprintf(out, "Send it as 'Authorization: Bearer <token>'. A client beyond this machine that cannot set headers uses %s/<path token>, with the path token in %s.\n",
+				endpoint, opts.PathTokenFile)
+		case opts.AllowRemote || len(opts.AllowedHosts) > 0:
+			_, _ = fmt.Fprintln(out, "Send it as 'Authorization: Bearer <token>'. The /mcp/<token> form answers only requests made on this machine; see --allow-path-token-remote.")
+		default:
+			_, _ = fmt.Fprintf(out, "Send it as 'Authorization: Bearer <token>', or use %s/<token> if an MCP client on this machine cannot set headers.\n", endpoint)
+		}
 	}
 
 	errc := make(chan error, 1)

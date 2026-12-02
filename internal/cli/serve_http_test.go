@@ -284,7 +284,7 @@ func TestServeHTTPRefusesARemoteAddressWithoutTheFlag(t *testing.T) {
 }
 
 func TestServeRejectsHTTPOnlyFlagsWithoutHTTP(t *testing.T) {
-	for _, args := range [][]string{{"serve", "--allow-remote"}, {"serve", "--allowed-host", "x.example"}, {"serve", "--reuse-token"}} {
+	for _, args := range [][]string{{"serve", "--allow-remote"}, {"serve", "--allowed-host", "x.example"}, {"serve", "--reuse-token"}, {"serve", "--allow-path-token-remote"}} {
 		root := isolate(t)
 		_, err := run(t, root, args...)
 		if err == nil || !strings.Contains(err.Error(), "--http") {

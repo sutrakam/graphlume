@@ -4166,6 +4166,7 @@ tried, and how to fix it; it never picks a folder for you.
 | `--http host:port` | serve MCP over Streamable HTTP at `/mcp` instead of stdio, for clients that only accept a remote server |
 | `--allow-remote` | with `--http`, allow a non-loopback listen address |
 | `--allowed-host name` | with `--http`, also accept this `Host`/`Origin` hostname, such as a tunnel's (repeatable) |
+| `--allow-path-token-remote` | with `--http`, also answer `/mcp/<path token>` for a request that came through a tunnel or proxy. The path token is new each run, separate from the bearer token, and written to `.graphlume/mcp-path-token`. Without it the `/mcp/<token>` form answers only requests made on this machine. Not valid with `--tokens-file` |
 | `--tokens-file FILE` | with `--http`, accept the named, scoped tokens in this file instead of one token; see [`serve create-token`](#serve-create-token) |
 | `--stateless` | with `--http`, keep no sessions, so clients can negotiate MCP 2026-07-28; the default is stateful (2025-11-25). `serve.stateless: true` in user config sets it too, and the flag wins. See [protocols](guides/protocols.md#stateless-http) |
 | `--audit-log FILE` | append one JSON line per tool call (default: `$GRAPHLUME_AUDIT_LOG`); records the call, never the answer. Rotated at `audit.max_mb` in user config, under a lock every writing process shares; see [rotating it](guides/protocols.md#rotating-it) |

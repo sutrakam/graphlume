@@ -2033,7 +2033,7 @@ and how to send the token instead:
 $ graphlume serve --http 127.0.0.1:7788
 MCP over HTTP: http://127.0.0.1:7788/mcp
 Token: new for this run, in /path/to/repo/.graphlume/mcp-token (set GRAPHLUME_MCP_TOKEN to keep one)
-Send it as 'Authorization: Bearer <token>', or use http://127.0.0.1:7788/mcp/<token> if the client cannot set headers.
+Send it as 'Authorization: Bearer <token>', or use http://127.0.0.1:7788/mcp/<token> if an MCP client on this machine cannot set headers.
 ```
 
 - A request without the token gets `401`; a `Host` or `Origin` that is not this

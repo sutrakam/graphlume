@@ -31,8 +31,9 @@ func newServeCmd(g *Global) *cobra.Command {
 		checkEdits   bool
 		allowEdits   bool
 		estateFile   string
-		stateless    bool
-		reuseToken   bool
+		stateless            bool
+		reuseToken           bool
+		allowPathTokenRemote bool
 	)
 
 	cmd := &cobra.Command{
@@ -143,6 +144,12 @@ someone other than you.`,
 			}
 			if httpAddr == "" && reuseToken {
 				return errors.New("--reuse-token applies only with --http")
+			}
+			if httpAddr == "" && allowPathTokenRemote {
+				return errors.New("--allow-path-token-remote applies only with --http")
+			}
+			if tokensFile != "" && allowPathTokenRemote {
+				return errors.New("--allow-path-token-remote cannot be used with --tokens-file: a shared server reads tokens from the Authorization header only")
 			}
 			// The flag, when given, wins over serve.stateless in user config.
 			if !cmd.Flags().Changed("stateless") {
@@ -279,12 +286,24 @@ someone other than you.`,
 					Version: Version,
 					Profile: string(profile),
 				})
+				var pathToken, pathTokenFile string
+				if allowPathTokenRemote {
+					if pathToken, err = newPathToken(); err != nil {
+						return err
+					}
+					pathTokenFile = filepath.Join(filepath.Dir(dbPath), "mcp-path-token")
+					if err := writeTokenFile(pathTokenFile, pathToken); err != nil {
+						return err
+					}
+				}
 				return serveHTTP(ctx, srv.SDK(), api, httpServeOptions{
-					Addr:         httpAddr,
-					AllowRemote:  allowRemote,
-					AllowedHosts: allowedHosts,
-					Token:        token,
-					Stateless:    stateless,
+					Addr:          httpAddr,
+					AllowRemote:   allowRemote,
+					AllowedHosts:  allowedHosts,
+					Token:         token,
+					PathToken:     pathToken,
+					PathTokenFile: pathTokenFile,
+					Stateless:     stateless,
 				}, g.Log(), cmd.ErrOrStderr(), tokenFrom)
 			}
 
@@ -330,6 +349,8 @@ someone other than you.`,
 	cmd.Flags().StringVar(&httpAddr, "http", "", "serve MCP over Streamable HTTP on host:port instead of stdio (e.g. 127.0.0.1:7788)")
 	cmd.Flags().BoolVar(&allowRemote, "allow-remote", false, "with --http, allow listening on a non-loopback address")
 	cmd.Flags().StringSliceVar(&allowedHosts, "allowed-host", nil, "with --http, also accept this Host/Origin hostname (repeatable), e.g. a tunnel's hostname")
+	cmd.Flags().BoolVar(&allowPathTokenRemote, "allow-path-token-remote", false,
+		"with --http, answer /mcp/<path token> for requests through a tunnel or proxy; the path token is new each run, separate from the bearer token, and written to .graphlume/mcp-path-token")
 	cmd.Flags().StringVar(&auditLog, "audit-log", "", "append one JSON line per tool call to this file (default: $"+auditLogEnv+"); records the call, never the answer")
 	cmd.Flags().BoolVar(&stateless, "stateless", false,
 		"with --http, keep no sessions, so clients can negotiate MCP 2026-07-28 (default: serve.stateless in user config, else stateful)")
