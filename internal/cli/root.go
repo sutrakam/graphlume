@@ -277,6 +277,7 @@ QUICK START:
 		root.AddCommand(mk(g))
 	}
 	applyCommandGroups(root)
+	addActivity(root, g)
 	origHelp := root.HelpFunc()
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
 		if cmd == root && !g.Quiet && !g.JSON {
