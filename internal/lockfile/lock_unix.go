@@ -1,6 +1,6 @@
 //go:build unix
 
-package fs
+package lockfile
 
 import (
 	"errors"
@@ -10,15 +10,15 @@ import (
 	"syscall"
 )
 
-// FileLock represents an exclusive cross-process advisory lock.
-type FileLock struct {
+// Lock represents an exclusive cross-process advisory lock.
+type Lock struct {
 	file *os.File
 	path string
 }
 
 // TryLock attempts to acquire an exclusive, non-blocking lock on path.
 // If another process holds the lock, it returns ErrLocked.
-func TryLock(path string) (*FileLock, error) {
+func TryLock(path string) (*Lock, error) {
 	//nolint:gosec // path is the lockfile path explicitly requested by caller
 	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -32,11 +32,11 @@ func TryLock(path string) (*FileLock, error) {
 		}
 		return nil, fmt.Errorf("flock %s: %w", path, err)
 	}
-	return &FileLock{file: f, path: path}, nil
+	return &Lock{file: f, path: path}, nil
 }
 
 // Unlock releases the lock and closes the lockfile descriptor.
-func (l *FileLock) Unlock() error {
+func (l *Lock) Unlock() error {
 	if l == nil || l.file == nil {
 		return nil
 	}

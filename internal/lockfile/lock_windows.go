@@ -1,6 +1,6 @@
 //go:build windows
 
-package fs
+package lockfile
 
 import (
 	"errors"
@@ -11,8 +11,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// FileLock represents an exclusive cross-process advisory lock.
-type FileLock struct {
+// Lock represents an exclusive cross-process advisory lock.
+type Lock struct {
 	file *os.File
 	path string
 }
@@ -24,7 +24,7 @@ type FileLock struct {
 // compile for Windows at all, which no Unix build can notice. The
 // lock covers one byte at offset 0 and, like flock, is released by the OS when
 // the process exits.
-func TryLock(path string) (*FileLock, error) {
+func TryLock(path string) (*Lock, error) {
 	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open lockfile %s: %w", path, err)
@@ -39,11 +39,11 @@ func TryLock(path string) (*FileLock, error) {
 		}
 		return nil, fmt.Errorf("lock %s: %w", path, err)
 	}
-	return &FileLock{file: f, path: path}, nil
+	return &Lock{file: f, path: path}, nil
 }
 
 // Unlock releases the lock and closes the lockfile descriptor.
-func (l *FileLock) Unlock() error {
+func (l *Lock) Unlock() error {
 	if l == nil || l.file == nil {
 		return nil
 	}
