@@ -388,9 +388,19 @@ type ghArtifact struct {
 	Expired     bool   `json:"expired"`
 	SizeInBytes int64  `json:"size_in_bytes"`
 	CreatedAt   string `json:"created_at"`
-	WorkflowRun struct {
-		HeadSHA string `json:"head_sha"`
-	} `json:"workflow_run"`
+	// Digest is "sha256:<hex>" of the artifact zip, recorded by GitHub at
+	// upload (actions/upload-artifact v4 and later).
+	Digest      string        `json:"digest"`
+	WorkflowRun ghArtifactRun `json:"workflow_run"`
+}
+
+// ghArtifactRun is the run summary the artifact listing carries.
+type ghArtifactRun struct {
+	ID               int64  `json:"id"`
+	RepositoryID     int64  `json:"repository_id"`
+	HeadRepositoryID int64  `json:"head_repository_id"`
+	HeadBranch       string `json:"head_branch"`
+	HeadSHA          string `json:"head_sha"`
 }
 
 var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)

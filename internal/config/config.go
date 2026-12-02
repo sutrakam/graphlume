@@ -375,6 +375,9 @@ type UserConfig struct {
 	// Serve configures `graphlume serve`.
 	Serve ServeUserConfig `yaml:"serve,omitempty"`
 
+	// Pull configures `index pull` and `scip pull`.
+	Pull PullUserConfig `yaml:"pull,omitempty"`
+
 	// Audit bounds the audit log that --audit-log writes.
 	Audit AuditUserConfig `yaml:"audit,omitempty"`
 
@@ -432,6 +435,18 @@ type ServeUserConfig struct {
 	// MCP 2026-07-28 clients negotiate. The --stateless flag, when given,
 	// wins over it. It has no effect on stdio.
 	Stateless bool `yaml:"stateless,omitempty"`
+}
+
+// PullUserConfig is the user-scoped pull: block.
+//
+// USER CONFIG ONLY. Which CI workflow is trusted to have built a pulled index
+// is the operator's decision; a cloned repository naming its own would be
+// vouching for itself, so .graphlume.yml has no such key.
+type PullUserConfig struct {
+	// Workflow pins the workflow file a pulled artifact's run must come
+	// from, such as ".github/workflows/graphlume.yml". Empty accepts any
+	// workflow on the default branch and reports which one ran.
+	Workflow string `yaml:"workflow,omitempty"`
 }
 
 // PromptGroundingMode selects when automatic prompt grounding applies.
@@ -630,6 +645,9 @@ type Config struct {
 	// ServeStateless is serve.stateless from user config: `serve --http`
 	// without sessions unless --stateless says otherwise. User config only.
 	ServeStateless bool
+
+	// PullWorkflow is pull.workflow from user config. User config only.
+	PullWorkflow string
 
 	// AuditMaxMB, AuditMaxBackups and AuditRetentionDays are the audit:
 	// block of user config. User config only.
@@ -1012,6 +1030,7 @@ func applyUser(cfg *Config, uc UserConfig) {
 		cfg.AllowEdits = true
 	}
 	cfg.ServeStateless = uc.Serve.Stateless
+	cfg.PullWorkflow = strings.TrimSpace(uc.Pull.Workflow)
 	// Applied when set at all, so a negative value reaches Validate and is
 	// refused instead of being quietly replaced by the default.
 	if uc.Audit.MaxMB != 0 {

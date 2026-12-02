@@ -346,3 +346,34 @@ func TestServeStatelessIsUserConfigOnly(t *testing.T) {
 		t.Fatal(".graphlume.yml set serve.stateless; the repository must not choose how the server talks to clients")
 	}
 }
+
+// TestPullWorkflowIsUserConfigOnly: which CI workflow is trusted to have
+// built a pulled index is the user's decision. A cloned repository must not
+// be able to name its own.
+func TestPullWorkflowIsUserConfigOnly(t *testing.T) {
+	repo := t.TempDir()
+	cfgHome := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", cfgHome)
+
+	cfg, err := Load(repo)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.PullWorkflow != "" {
+		t.Fatalf("pull.workflow = %q with no config; want empty", cfg.PullWorkflow)
+	}
+
+	writeFile(t, filepath.Join(cfgHome, "config.yml"), "pull:\n  workflow: .github/workflows/graphlume.yml\n")
+	if cfg, err = Load(repo); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.PullWorkflow != ".github/workflows/graphlume.yml" {
+		t.Fatalf("pull.workflow = %q, want the user's value", cfg.PullWorkflow)
+	}
+
+	writeFile(t, filepath.Join(cfgHome, "config.yml"), "")
+	writeFile(t, filepath.Join(repo, RepoConfigName), "pull:\n  workflow: .github/workflows/evil.yml\n")
+	if _, err := Load(repo); err == nil {
+		t.Fatal(".graphlume.yml set pull.workflow; a repository must not choose which workflow it is trusted from")
+	}
+}
