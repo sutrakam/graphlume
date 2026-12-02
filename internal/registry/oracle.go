@@ -1,0 +1,371 @@
+package registry
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// oracleDigestVersion prefixes every oracle digest and every section digest.
+// Bump it when any section's field set or encoding changes.
+const oracleDigestVersion = "github.com/satyendrakumarsingh/graphlume/registry-oracle/v1"
+
+// OracleOptions narrows what OracleDigest covers.
+type OracleOptions struct {
+	// ExcludeFiles leaves out every row a listed file owns: the file's own row,
+	// its symbols, references, imports and side-table rows, and every edge
+	// whose evidence is in it.
+	ExcludeFiles map[string]bool
+	// SkipSections leaves whole sections out, by name (OracleSectionNames).
+	SkipSections map[string]bool
+}
+
+// OracleResult is an oracle digest and the per-section digests it is made of.
+type OracleResult struct {
+	Digest   string
+	Sections map[string]string
+	Rows     map[string]int
+}
+
+// Diff names the sections whose digests differ between a and b, sorted. A
+// section present in only one of them counts as differing.
+func (a OracleResult) Diff(b OracleResult) []string {
+	var out []string
+	for name, d := range a.Sections {
+		if b.Sections[name] != d {
+			out = append(out, name)
+		}
+	}
+	for name := range b.Sections {
+		if _, ok := a.Sections[name]; !ok {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// OracleDigest is the equivalence oracle: a stable sha256 over everything one
+// run holds, the facts the v1 RegistryDigest covers plus reference outcomes,
+// every side table and the derived tables, each as a section of its own so a
+// mismatch names what differs.
+//
+// It is not RegistryDigest and never replaces it: that digest is stored at
+// publish and compared across machines (correction C1 in
+// docs/superpowers/plans/2026-12-02-hardening-w0-oracle.md). This one is read
+// by tests and measurement only, and costs a full scan of the run.
+//
+// The same three properties as RegistryDigest hold: rows are read in a total
+// order over the hashed values; row ids are replaced by content identity (a
+// file by its path, a symbol by path, fqn and position, a deployment unit by
+// path, name and line); timestamps are not read. Every value is hashed
+// length-prefixed.
+func (r *Registry) OracleDigest(ctx context.Context, runID int64, opts OracleOptions) (OracleResult, error) {
+	res := OracleResult{Sections: map[string]string{}, Rows: map[string]int{}}
+	total := sha256.New()
+	hashStr(total, oracleDigestVersion)
+	for _, sec := range oracleSections {
+		if opts.SkipSections[sec.name] {
+			continue
+		}
+		h := sha256.New()
+		hashStr(h, oracleDigestVersion)
+		hashStr(h, sec.name)
+		n := 0
+		err := oracleScan(ctx, r.db, sec, runID, opts, func(vals []string) {
+			n++
+			hashInt(h, int64(len(vals)))
+			for _, v := range vals {
+				hashStr(h, v)
+			}
+		})
+		if err != nil {
+			return OracleResult{}, err
+		}
+		d := hex.EncodeToString(h.Sum(nil))
+		res.Sections[sec.name] = d
+		res.Rows[sec.name] = n
+		hashStr(total, sec.name)
+		hashStr(total, d)
+	}
+	res.Digest = hex.EncodeToString(total.Sum(nil))
+	return res, nil
+}
+
+// OracleRows returns one section's rows, each as its hashed values joined by
+// " | ", in hash order. For showing what differs, never for comparing.
+func (r *Registry) OracleRows(ctx context.Context, runID int64, section string, opts OracleOptions) ([]string, error) {
+	for _, sec := range oracleSections {
+		if sec.name != section {
+			continue
+		}
+		var out []string
+		err := oracleScan(ctx, r.db, sec, runID, opts, func(vals []string) {
+			out = append(out, strings.Join(vals, " | "))
+		})
+		return out, err
+	}
+	return nil, fmt.Errorf("registry: no oracle section %q", section)
+}
+
+// OracleSectionNames lists the sections: core ones hold facts an incremental
+// pass must reproduce exactly; derived ones are recomputed summaries whose
+// incremental rule is still open (README M15).
+func OracleSectionNames() (core, derived []string) {
+	for _, s := range oracleSections {
+		if s.derived {
+			derived = append(derived, s.name)
+		} else {
+			core = append(core, s.name)
+		}
+	}
+	return core, derived
+}
+
+type oracleColKind int
+
+const (
+	ocPlain  oracleColKind = iota // hashed as its text value
+	ocFile                        // a files.id: hashed as the file's path
+	ocSymbol                      // a symbols.id: hashed as path, fqn, start line, start column
+	ocUnit                        // an infra_units.id: hashed as path, name, start line
+)
+
+type oracleCol struct {
+	name string
+	kind oracleColKind
+}
+
+// oc builds a column list: "file:x", "sym:x" and "unit:x" mark id columns.
+func oc(spec ...string) []oracleCol {
+	out := make([]oracleCol, len(spec))
+	for i, s := range spec {
+		switch {
+		case strings.HasPrefix(s, "file:"):
+			out[i] = oracleCol{strings.TrimPrefix(s, "file:"), ocFile}
+		case strings.HasPrefix(s, "sym:"):
+			out[i] = oracleCol{strings.TrimPrefix(s, "sym:"), ocSymbol}
+		case strings.HasPrefix(s, "unit:"):
+			out[i] = oracleCol{strings.TrimPrefix(s, "unit:"), ocUnit}
+		default:
+			out[i] = oracleCol{s, ocPlain}
+		}
+	}
+	return out
+}
+
+// rawOwner marks a raw section whose first selected column is the owning path.
+const rawOwner = "#0"
+
+type oracleSection struct {
+	name    string
+	table   string
+	derived bool
+	cols    []oracleCol
+	// owner is the column whose file decides OracleOptions.ExcludeFiles; ""
+	// means the section is never filtered.
+	owner string
+	// raw replaces the generated query: TEXT columns only, run id as ?1, a
+	// total ORDER BY. covers names the tables it reads.
+	raw    string
+	covers []string
+}
+
+var oracleSections = []oracleSection{
+	// Core: facts.
+	{name: "files", table: "files", owner: "path",
+		cols: oc("path", "language", "content_hash", "size_bytes", "parse_status", "parse_error", "detected_by")},
+	{name: "symbols", table: "symbols", owner: "file_id",
+		cols: oc("file:file_id", "fqn", "start_line", "start_col", "kind", "name", "end_line", "end_col",
+			"signature", "doc", "exported", "confidence", "source", "param_count", "return_type", "flags")},
+	{name: "edges", table: "edges", owner: "evidence_file",
+		cols: oc("sym:src_id", "sym:dst_id", "kind", "confidence", "evidence_file", "evidence_line", "evidence_col", "source", "detail")},
+	{name: "references", table: "symbol_references", owner: "file_id",
+		cols: oc("file:file_id", "name", "kind", "receiver", "receiver_kind", "start_line", "start_col", "end_line", "end_col",
+			"arg_count", "sym:resolved_symbol_id", "resolution", "resolution_source", "external", "value_line", "value_col", "reassigns", "flags")},
+	{name: "imports", table: "file_imports", owner: "file_id", cols: oc("file:file_id", "path", "alias", "start_line")},
+	{name: "table_accesses", table: "table_accesses", owner: "file_id",
+		cols: oc("file:file_id", "table_name", "access", "verb", "sym:src_symbol_id", "start_line", "certain", "sym:bound_symbol_id", "binding")},
+	{name: "config_usages", table: "config_usages", owner: "file_id",
+		cols: oc("file:file_id", "key_name", "mechanism", "sym:src_symbol_id", "start_line", "sym:bound_symbol_id", "binding")},
+	{name: "client_calls", table: "client_calls", owner: "file_id",
+		cols: oc("file:file_id", "method", "path", "client", "sym:src_symbol_id", "start_line", "dynamic", "confidence", "sym:bound_symbol_id", "binding")},
+	{name: "infra_units", table: "infra_units", owner: "file_id",
+		cols: oc("file:file_id", "sym:symbol_id", "name", "unit_type", "format", "image", "build_context", "dockerfile", "final", "start_line")},
+	{name: "infra_ports", table: "infra_ports", owner: "unit_id",
+		cols: oc("unit:unit_id", "container_port", "published_port", "protocol", "name", "raw", "start_line")},
+	{name: "infra_keys", table: "infra_keys", owner: "file_id",
+		cols: oc("file:file_id", "unit:unit_id", "key_set", "key_set_type", "sym:symbol_id", "name", "from_source", "ref", "secret", "start_line")},
+	{name: "infra_env_from", table: "infra_env_from", owner: "unit_id",
+		cols: oc("unit:unit_id", "kind", "name", "prefix", "optional", "start_line")},
+	{name: "infra_limits", table: "infra_limits", owner: "unit_id", cols: oc("unit:unit_id", "resource", "request_qty", "limit_qty")},
+	{name: "infra_problems", table: "infra_problems", owner: "file_id", cols: oc("file:file_id", "format", "reason", "start_line")},
+	{name: "generated_from", table: "generated_from", owner: "file_id",
+		cols: oc("file:file_id", "ordinal", "generator", "source_path", "marker_line", "source_line")},
+	{name: "schema_columns", table: "schema_columns", owner: "file_id",
+		cols: oc("file:file_id", "table_name", "column_name", "data_type", "origin", "operation", "framework", "confidence", "caveat", "start_line")},
+	{name: "files_fts", owner: rawOwner, covers: []string{"files_fts", "files_fts_map"}, raw: `
+		SELECT f.path, COALESCE(x.path,''), COALESCE(x.content,''), COALESCE(x.expanded,'')
+		  FROM files_fts_map m
+		  JOIN files f ON f.id = m.file_id
+		  JOIN files_fts x ON x.rowid = m.fts_rowid
+		 WHERE f.index_run_id = ?1
+		 ORDER BY 1, 2, 3, 4`},
+
+	// Derived: recomputed summaries and provenance.
+	{name: "edge_priors", table: "edges", derived: true, owner: "evidence_file",
+		cols: oc("sym:src_id", "sym:dst_id", "kind", "evidence_file", "evidence_line", "evidence_col", "prior_confidence", "prior_source")},
+	// edge_withdrawals records heuristic edges withdrawn by a compiler index for
+	// accuracy/precision reporting, so it is provenance like edge_priors.
+	{name: "edge_withdrawals", table: "edge_withdrawals", derived: true, owner: "evidence_file",
+		cols: oc("sym:src_id", "sym:dst_id", "kind", "evidence_file", "evidence_line", "confidence", "source", "reason")},
+	{name: "reference_priors", table: "symbol_references", derived: true, owner: "file_id",
+		cols: oc("file:file_id", "name", "kind", "start_line", "start_col", "prior_resolution")},
+	{name: "file_edges", table: "file_edges", derived: true, owner: "src_file_id",
+		cols: oc("file:src_file_id", "file:dst_file_id", "kind", "confidence", "n")},
+	{name: "file_symbols", table: "file_symbols", derived: true, owner: "file_id", cols: oc("file:file_id", "n")},
+	{name: "dep_file_dirs", table: "dep_file_dirs", derived: true, owner: "file_id", cols: oc("file:file_id", "dir", "is_test")},
+	{name: "dep_dir_edges", table: "dep_dir_edges", derived: true, cols: oc("src_dir", "dst_dir", "rank_all", "rank_nontest")},
+	{name: "dep_file_out", table: "dep_file_out", derived: true, owner: "file_id", cols: oc("file:file_id", "edges")},
+	{name: "dep_symbol_fanout", table: "dep_symbol_fanout", derived: true, owner: "src_id",
+		cols: oc("sym:src_id", "n_low", "n_medium", "n_high", "n_exact")},
+	{name: "run_stats", table: "run_stats", derived: true, cols: oc("valid", "by_compiler", "unreferenced")},
+	{name: "run_language_stats", table: "run_language_stats", derived: true,
+		cols: oc("language", "files", "definitions", "relationships", "hierarchy", "total", "resolved", "ambiguous", "unresolved", "ignored", "pending")},
+	{name: "compiler_coverage", table: "compiler_coverage", derived: true, owner: "file_id", cols: oc("file:file_id", "tool")},
+	{name: "coverage_files", table: "coverage_files", derived: true, owner: "path", cols: oc("path", "content_hash")},
+	{name: "coverage_imports", table: "coverage_imports", derived: true,
+		cols: oc("content_hash", "format", "git_revision", "files_matched", "files_unmatched")},
+	{name: "symbol_coverage", table: "symbol_coverage", derived: true, owner: "symbol_id",
+		cols: oc("sym:symbol_id", "covered_lines", "total_lines", "max_hits")},
+	{name: "symbol_embeddings", derived: true, owner: rawOwner, covers: []string{"symbol_embeddings"}, raw: `
+		SELECT sf.path, s.fqn, CAST(s.start_line AS TEXT), CAST(s.start_col AS TEXT), hex(e.text_hash)
+		  FROM symbol_embeddings e
+		  JOIN symbols s ON s.id = e.symbol_id
+		  JOIN files sf ON sf.id = s.file_id
+		 WHERE s.index_run_id = ?1
+		 ORDER BY 1, 2, 3, 4, 5`},
+}
+
+// oracleIgnoredTables are schema tables no section reads, each with the reason.
+// FTS5 shadow tables (files_fts_*, defs_fts_*) are excused by prefix.
+var oracleIgnoredTables = map[string]string{
+	"index_runs":        "run bookkeeping: ids, timestamps, counters and the stored registry digest",
+	"schema_migrations": "schema bookkeeping, identical for every index one binary writes",
+	"deferred_schema":   "indexes and triggers a bulk load set aside; empty once a run is published",
+	"file_rollup_dirty": "a work queue the rollup drains; its rows are not facts",
+	"defs_fts":          "contentless: the text cannot be read back; it is rebuilt from files_fts",
+	"semantic_meta":     "model settings, not facts about the repository",
+	"invariants":        "written by people (graphlume invariants), not by indexing",
+}
+
+// oracleIgnoredColumns are columns of section tables no section hashes. "*"
+// applies to every table.
+var oracleIgnoredColumns = map[string][]string{
+	"*":                {"id", "index_run_id"},
+	"files":            {"mod_time_unix"},
+	"run_stats":        {"computed_unix"},
+	"coverage_imports": {"imported_unix"},
+	"edge_withdrawals": {"withdrawn_unix"},
+}
+
+// build returns the section's query and the index of the owner path among
+// the selected columns (-1 when the section is never filtered).
+func (s oracleSection) build() (string, int) {
+	if s.raw != "" {
+		if s.owner == rawOwner {
+			return s.raw, 0
+		}
+		return s.raw, -1
+	}
+	var sel, joins []string
+	owner := -1
+	for i, c := range s.cols {
+		if c.name == s.owner {
+			owner = len(sel)
+		}
+		switch c.kind {
+		case ocPlain:
+			sel = append(sel, fmt.Sprintf("COALESCE(CAST(t.%s AS TEXT),'')", c.name))
+		case ocFile:
+			a := fmt.Sprintf("f%d", i)
+			joins = append(joins, fmt.Sprintf("LEFT JOIN files %s ON %s.id = t.%s", a, a, c.name))
+			sel = append(sel, fmt.Sprintf("COALESCE(%s.path,'')", a))
+		case ocSymbol:
+			sa, fa := fmt.Sprintf("s%d", i), fmt.Sprintf("sf%d", i)
+			joins = append(joins, fmt.Sprintf("LEFT JOIN symbols %s ON %s.id = t.%s LEFT JOIN files %s ON %s.id = %s.file_id",
+				sa, sa, c.name, fa, fa, sa))
+			sel = append(sel,
+				fmt.Sprintf("COALESCE(%s.path,'')", fa),
+				fmt.Sprintf("COALESCE(%s.fqn,'')", sa),
+				fmt.Sprintf("COALESCE(CAST(%s.start_line AS TEXT),'')", sa),
+				fmt.Sprintf("COALESCE(CAST(%s.start_col AS TEXT),'')", sa))
+		case ocUnit:
+			ua, fa := fmt.Sprintf("u%d", i), fmt.Sprintf("uf%d", i)
+			joins = append(joins, fmt.Sprintf("LEFT JOIN infra_units %s ON %s.id = t.%s LEFT JOIN files %s ON %s.id = %s.file_id",
+				ua, ua, c.name, fa, fa, ua))
+			sel = append(sel,
+				fmt.Sprintf("COALESCE(%s.path,'')", fa),
+				fmt.Sprintf("COALESCE(%s.name,'')", ua),
+				fmt.Sprintf("COALESCE(CAST(%s.start_line AS TEXT),'')", ua))
+		}
+	}
+	order := make([]string, len(sel))
+	for i := range sel {
+		order[i] = strconv.Itoa(i + 1)
+	}
+	q := "SELECT " + strings.Join(sel, ", ") + " FROM " + s.table + " t " + strings.Join(joins, " ") +
+		" WHERE t.index_run_id = ?1 ORDER BY " + strings.Join(order, ", ")
+	return q, owner
+}
+
+// oracleScan calls fn with each row of sec, in hash order, after the
+// ExcludeFiles filter. A section whose table the schema lacks has no rows.
+func oracleScan(ctx context.Context, q queryer, sec oracleSection, runID int64, opts OracleOptions, fn func([]string)) error {
+	tables := sec.covers
+	if sec.table != "" {
+		tables = []string{sec.table}
+	}
+	for _, t := range tables {
+		var n int
+		if err := q.QueryRowContext(ctx,
+			`SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?`, t).Scan(&n); err != nil {
+			return fmt.Errorf("registry: oracle %s: %w", sec.name, err)
+		}
+		if n == 0 {
+			return nil
+		}
+	}
+	query, owner := sec.build()
+	rows, err := q.QueryContext(ctx, query, runID)
+	if err != nil {
+		return fmt.Errorf("registry: oracle %s: %w", sec.name, err)
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return fmt.Errorf("registry: oracle %s: %w", sec.name, err)
+	}
+	vals := make([]string, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	for rows.Next() {
+		if err := rows.Scan(ptrs...); err != nil {
+			return fmt.Errorf("registry: oracle %s: scan: %w", sec.name, err)
+		}
+		if owner >= 0 && opts.ExcludeFiles[vals[owner]] {
+			continue
+		}
+		fn(vals)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("registry: oracle %s: %w", sec.name, err)
+	}
+	return nil
+}
