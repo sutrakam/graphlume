@@ -118,6 +118,23 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 	}
 	indexPath := filepath.Join(outDir, slugFor(p)+".scip")
 
+	// Maven runs `clean`, which must never touch the user's target/: build
+	// in a disposable copy. Paths in the index are relative to the project,
+	// so the copy indexes the same names (javacopy.go).
+	if inst.Indexer == SCIPJava && javaBuildTool(p) == "maven" {
+		copyRoot := filepath.Join(outDir, slugFor(p)+"-src")
+		if err := copyJavaTree(repoRoot, copyRoot); err != nil {
+			_ = os.RemoveAll(copyRoot)
+			return Execution{}, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("%w: %v", errNoJavaCopy, err))
+		}
+		defer func() { _ = os.RemoveAll(copyRoot) }()
+		repoRoot = copyRoot
+		projectDir = repoRoot
+		if rel != "" {
+			projectDir = filepath.Join(repoRoot, filepath.FromSlash(rel))
+		}
+	}
+
 	cmd, err := e.command(inst, p, rel, projectDir, repoRoot, outDir, indexPath)
 	if err != nil {
 		return Execution{}, err
