@@ -423,7 +423,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		}
 		return Command{
 			Path: inst.Path,
-			Args: javaArgs(p, indexPath),
+			Args: javaArgs(p, indexPath, filepath.Join(outDir, slugFor(p)+"-targetroot")),
 			Dir:  projectDir,
 			Env:  env,
 		}, nil
@@ -522,7 +522,7 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 	}
 	args = append(args, inst.Image)
 	args = append(args, inst.DockerEntryOr("scip-java")...)
-	args = append(args, javaArgs(p, outMount+"/"+filepath.Base(indexPath))...)
+	args = append(args, javaArgs(p, outMount+"/"+filepath.Base(indexPath), outMount+"/"+slugFor(p)+"-targetroot")...)
 
 	return Command{Path: docker, Args: args, Env: os.Environ()}, nil
 }

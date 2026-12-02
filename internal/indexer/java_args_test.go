@@ -11,7 +11,7 @@ import (
 // empty array, which macOS's bash 3.2 rejects, and the build fails with a bare
 // "Compilation failure" before javac runs.
 func TestJavaMavenArgsGiveTheCompilerAJVMOption(t *testing.T) {
-	args := javaArgs(Project{Language: LangJava, Markers: []string{"pom.xml"}}, "out.scip")
+	args := javaArgs(Project{Language: LangJava, Markers: []string{"pom.xml"}}, "out.scip", "/tmp/tr")
 	sep := slices.Index(args, "--")
 	if sep < 0 {
 		t.Fatalf("no build arguments: %v", args)
@@ -44,9 +44,25 @@ func TestFailureHintNamesTheJDKMismatch(t *testing.T) {
 // A Gradle build is asked only to compile: excluding a task the project does
 // not have (checkstyleMain) fails the whole build.
 func TestJavaGradleArgsOnlyCompile(t *testing.T) {
-	args := javaArgs(Project{Language: LangJava, Markers: []string{"build.gradle.kts"}}, "out.scip")
+	args := javaArgs(Project{Language: LangJava, Markers: []string{"build.gradle.kts"}}, "out.scip", "/tmp/tr")
 	build := args[slices.Index(args, "--")+1:]
 	if strings.Join(build, " ") != "classes" {
 		t.Errorf("gradle args: %v", build)
+	}
+}
+
+// SemanticDB goes beside the index, in GraphLume's own directory: never into
+// target/ or build/ of the repository being indexed.
+func TestJavaArgsSendSemanticDBToTheTargetRoot(t *testing.T) {
+	for _, marker := range []string{"pom.xml", "build.gradle.kts"} {
+		args := javaArgs(Project{Language: LangJava, Markers: []string{marker}}, "out.scip", "/tmp/tr")
+		i := slices.Index(args, "--targetroot")
+		sep := slices.Index(args, "--")
+		if i < 0 || i+1 >= len(args) || args[i+1] != "/tmp/tr" {
+			t.Fatalf("%s: no --targetroot /tmp/tr in %v", marker, args)
+		}
+		if sep >= 0 && i > sep {
+			t.Fatalf("%s: --targetroot was passed to the build tool, not scip-java: %v", marker, args)
+		}
 	}
 }

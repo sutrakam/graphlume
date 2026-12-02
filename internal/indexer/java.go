@@ -17,8 +17,10 @@ package indexer
 //     hit the javadoc plugin, then checkstyle.
 //
 // The first is not fixable from here. The second and third are.
-func javaArgs(p Project, indexPath string) []string {
-	args := []string{"index", "--output", indexPath}
+func javaArgs(p Project, indexPath, targetroot string) []string {
+	// --targetroot keeps SemanticDB out of the repository's target/ and
+	// build/ (scip-java's default is <build dir>/scip-targetroot).
+	args := []string{"index", "--output", indexPath, "--targetroot", targetroot}
 
 	if tool := javaBuildTool(p); tool != "" {
 		// Chosen from the marker FILES, never from their contents: a build
