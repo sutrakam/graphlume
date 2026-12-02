@@ -68,6 +68,11 @@ type IncrementalStats struct {
 	// ReResolved is how many files had their references resolved again,
 	// changed files included; see reresolve.go for how they are chosen.
 	ReResolved int64
+	// Remaining is how many changed files a pass left for the next one
+	// because its time budget ran out (RefreshOptions.Budget). Zero means the
+	// run is up to date; the files left still differ from the index, so the
+	// next pass finds them again with nothing recorded about this one.
+	Remaining int64
 }
 
 // DiffOptions adjusts how the working tree is compared with the index.
@@ -266,6 +271,18 @@ type IncrementalOptions struct {
 	// a reader never sees the file's new symbols without their vectors. Nil
 	// means semantic search is off for this pass.
 	Vectors registry.VectorWriter
+	// ResolveCap is the most unchanged files one step re-resolves because a
+	// change made their references stale; the rest are written to a backlog
+	// in BacklogDir and taken by the next step. Zero, or no BacklogDir, is no
+	// cap. Without it a single edit to a widely used name selected thousands of
+	// files and held the writer lock for as long as they took.
+	ResolveCap int
+	// BacklogDir is where the backlog is kept, the index's directory.
+	BacklogDir string
+	// Workers is how many files are read and parsed ahead of the one being
+	// written. Writing stays one file at a time, in order; parsing was the
+	// part that kept a large change on one core. Zero is min(4, CPUs).
+	Workers int
 }
 
 // Incremental re-indexes only what changed, in place, on the committed run.
@@ -342,7 +359,9 @@ func Incremental(
 	var touched []registry.FileStat
 	tableTouched := false
 	configTouched := false
-	for _, ch := range changes {
+	ahead := startParseAhead(ctx, walker, parsers, changes, opts.Workers)
+	defer ahead.stop()
+	for i, ch := range changes {
 		if err := ctx.Err(); err != nil {
 			return stats, err
 		}
@@ -371,7 +390,7 @@ func Incremental(
 			continue
 
 		case ChangeAdded, ChangeModified:
-			facts, err := reindexOne(ctx, walker, parsers, ch.Path, ch.SkipReason)
+			facts, err := ahead.facts(ctx, i, walker, parsers, ch)
 			if err != nil {
 				return stats, fmt.Errorf("reindex %s: %w", ch.Path, err)
 			}
@@ -467,7 +486,13 @@ func Incremental(
 	if opts.Resolve && (stats.Added > 0 || stats.Modified > 0 || stats.Deleted > 0) {
 		// Not only the changed files: every file whose references a change
 		// can rebind, so the graph is the one a full index would build.
-		paths, err := reresolveIncremental(ctx, reg, runID, plan, routeTouched)
+		backlog := newResolveBacklog(opts.BacklogDir)
+		_, owesTypes := backlog.load()
+		lim := resolveLimit{backlog: backlog, owesTypes: owesTypes}
+		if backlog != nil {
+			lim.cap = opts.ResolveCap
+		}
+		paths, err := reresolveIncremental(ctx, reg, runID, plan, routeTouched, lim)
 		if err != nil {
 			return stats, fmt.Errorf("incremental resolve: %w", err)
 		}
@@ -493,11 +518,21 @@ func Incremental(
 				break
 			}
 		}
-		if goTouched {
-			if opts.Root != "" {
-				_ = CheckGoTypes(ctx, reg, runID, GoTypesOptions{Root: opts.Root})
+		if goTouched || owesTypes {
+			if left, _ := backlog.load(); len(left) > 0 {
+				// More files still to re-resolve: the type check runs once
+				// they are done, not after every step. It is recorded as
+				// owed, so stopping here does not forget it.
+				if err := backlog.save(left, true); err != nil {
+					return stats, fmt.Errorf("record the type check owed: %w", err)
+				}
+			} else {
+				if opts.Root != "" {
+					_ = CheckGoTypes(ctx, reg, runID, GoTypesOptions{Root: opts.Root})
+				}
+				_, _ = MountGoRouters(ctx, reg, runID)
+				_ = backlog.save(nil, false)
 			}
-			_, _ = MountGoRouters(ctx, reg, runID)
 		}
 		// The other languages' proof comes from SCIP indexes `resolve` cached.
 		// Replacing a file deleted every proven edge into it from files that
@@ -636,6 +671,31 @@ type RefreshOptions struct {
 	Now func() time.Time
 	// Vectors is passed to Incremental; see IncrementalOptions.Vectors.
 	Vectors registry.VectorWriter
+	// Workers is passed to Incremental; see IncrementalOptions.Workers.
+	Workers int
+	// ResolveCap and BacklogDir are passed to Incremental; see
+	// IncrementalOptions.ResolveCap.
+	ResolveCap int
+	BacklogDir string
+	// BulkMin and BulkShare make a change too large for an in-place update
+	// an error (ErrBulkChange), so the caller rebuilds instead. An update
+	// runs at a few files a second and a full build at hundreds, so past a
+	// size the rebuild is the cheaper of the two. The threshold is the larger
+	// of BulkMin files and one in BulkShare of the files in the run. Zero
+	// BulkMin turns it off.
+	BulkMin   int
+	BulkShare int
+	// Batch, when positive, applies a large change in steps of this many
+	// files, each committed (files, then the references they move) before the
+	// next begins. With Budget it makes a pass a slice: progress is kept, and
+	// a change too big for one slice is finished by the next pass instead of
+	// being rolled back and started over. Zero applies everything in one go.
+	Batch int
+	// Budget stops a pass from starting another step once this long has
+	// passed; what is left is reported in IncrementalStats.Remaining. A step
+	// already running is finished, so a pass takes about Budget plus one step.
+	// Zero is no limit. At least one step always runs.
+	Budget time.Duration
 }
 
 // Refresh brings a committed run up to date with the working tree, in place,
@@ -677,12 +737,46 @@ func Refresh(
 	if err != nil {
 		return IncrementalStats{}, fmt.Errorf("diff working tree: %w", err)
 	}
-	stats, err := Incremental(ctx, reg, runID, walker, changes, IncrementalOptions{
-		Parsers: opts.Parsers, Resolve: true, Root: opts.Root, Vectors: opts.Vectors,
-	})
+	if n := opts.bulkThreshold(len(changes)); n > 0 {
+		if work := countWork(changes); work >= n {
+			return IncrementalStats{}, &ErrBulkChange{Changed: work, Files: len(changes), Threshold: n}
+		}
+	}
+	incOpts := IncrementalOptions{
+		Parsers: opts.Parsers, Resolve: true, Root: opts.Root, Vectors: opts.Vectors, Workers: opts.Workers,
+		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir,
+	}
+	began := time.Now()
+	stats, err := incrementalInSlices(ctx, reg, runID, walker, changes, incOpts, opts.Batch, opts.Budget)
 	stats.DefinitionsBackfilled = int64(backfilled)
 	if err != nil {
 		return stats, err
+	}
+	if stats.Remaining == 0 {
+		// Every changed file is in. Files whose references a step left for the
+		// next are resolved now, while the budget lasts.
+		left, err := drainResolveBacklog(ctx, reg, runID, incOpts, opts.Budget, began)
+		if err != nil {
+			return stats, err
+		}
+		stats.Remaining += int64(left)
+	}
+	if stats.Remaining > 0 {
+		// A slice of the work, not all of it. What was done is complete and
+		// committed (each file, and each batch's references), so the run's
+		// figures are brought up to date, but the pass is not stamped as
+		// finished: files it did not reach are still different from the
+		// index, and the anchor next pass trusts file times against must
+		// not move past them. See registry.MarkUpdated.
+		if stats.Added+stats.Modified+stats.Deleted > 0 {
+			if err := reg.RefreshRunHealth(ctx, runID); err != nil {
+				return stats, err
+			}
+			if err := reg.RefreshRunStats(ctx, runID); err != nil {
+				return stats, err
+			}
+		}
+		return stats, nil
 	}
 	// The run's own status was written when it was first published. Files have
 	// just been rewritten in place, so recompute it from what the run holds

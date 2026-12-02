@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
@@ -70,6 +72,24 @@ type Global struct {
 	// backgroundWorkers caps walk/parse concurrency for background runs when
 	// > 0, without triggering the CLI --workers flag warning on incremental.
 	backgroundWorkers int
+	// refreshBatch and refreshBudget make an incremental update a slice: it
+	// applies a large change refreshBatch files at a time and starts no new
+	// step once refreshBudget has passed. Zero is one unbounded step, which is
+	// what a person at a terminal running `graphlume index` gets.
+	refreshBatch  int
+	refreshBudget time.Duration
+	// refreshResolveCap bounds the files one step re-resolves; the rest wait
+	// in a backlog beside the index. Set with refreshBatch for a slice.
+	refreshResolveCap int
+	// refreshBulk is set when `index` found the change too large for an
+	// in-place update and rebuilt instead, so the caller knows references
+	// still need binding.
+	refreshBulk *atomic.Bool
+	// bulkRebuild lets an update that is too large give way to a rebuild.
+	bulkRebuild bool
+	// refreshRemaining receives how many changed files a slice left for the
+	// next one, when set.
+	refreshRemaining *atomic.Int64
 }
 
 // cloneForBackground returns a copy of g for background subcommands without
@@ -90,6 +110,11 @@ func (g *Global) cloneForBackground(workers int, noExternalCompilers bool) *Glob
 		osPolicy:            g.osPolicy,
 		noExternalCompilers: noExternalCompilers,
 		backgroundWorkers:   workers,
+		refreshBatch:        g.refreshBatch,
+		refreshBudget:       g.refreshBudget,
+		refreshResolveCap:   g.refreshResolveCap,
+		refreshBulk:         g.refreshBulk,
+		refreshRemaining:    g.refreshRemaining,
 	}
 }
 

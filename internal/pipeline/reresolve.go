@@ -239,6 +239,7 @@ func reresolveIncremental(
 	runID int64,
 	p *reresolvePlan,
 	routesTouched bool,
+	lim resolveLimit,
 ) ([]string, error) {
 	files, err := reg.RunFiles(ctx, runID)
 	if err != nil {
@@ -259,6 +260,13 @@ func reresolveIncremental(
 		return nil, err
 	}
 	sel.add(pending...)
+	// Files an earlier step selected and did not reach come first of all.
+	queued, _ := lim.backlog.load()
+	for _, path := range queued {
+		if f, ok := byPath[path]; ok {
+			sel.add(f.ID)
+		}
+	}
 	for path := range p.after {
 		if f, ok := byPath[path]; ok {
 			sel.add(f.ID)
@@ -373,6 +381,7 @@ func reresolveIncremental(
 	}
 
 	// Resolve, then follow any ancestry that moved (rule 5).
+	var deferred []string
 	done := selection{}
 	inheritanceBefore := p.inheritance
 	extraPaths := changed
@@ -388,6 +397,20 @@ func reresolveIncremental(
 			}
 		}
 		ids := sel.sorted()
+		if round == 0 && lim.cap > 0 && len(ids) > lim.cap {
+			// More than one step should take. The rest is written down before
+			// anything is reset, together with what is still owed from
+			// before, so that stopping anywhere from here loses no file; the
+			// list shrinks to what is left once this step has resolved.
+			for _, id := range ids[lim.cap:] {
+				deferred = append(deferred, byID[id].Path)
+			}
+			owed := append(append([]string(nil), queued...), deferred...)
+			if err := lim.backlog.save(owed, lim.owesTypes); err != nil {
+				return nil, fmt.Errorf("record the files left for the next step: %w", err)
+			}
+			ids = ids[:lim.cap]
+		}
 		paths := make([]string, 0, len(ids)+len(extraPaths))
 		for _, id := range ids {
 			paths = append(paths, byID[id].Path)
@@ -436,6 +459,13 @@ func reresolveIncremental(
 		inheritanceBefore, extraPaths = nil, nil
 	}
 
+	// What this step left is all that is owed now; with nothing left the
+	// backlog is gone. A deferred Go file is a type check still to run.
+	if lim.backlog != nil {
+		if err := lim.backlog.save(deferred, lim.owesTypes || goPath(deferred)); err != nil {
+			return nil, fmt.Errorf("record the files left for the next step: %w", err)
+		}
+	}
 	out := make([]string, 0, len(done))
 	for id := range done {
 		if f, ok := byID[id]; ok {
@@ -834,4 +864,22 @@ func ancestryMembers(
 		frontier = next
 	}
 	return reg.NamesInFilesDefining(ctx, runID, keys(types))
+}
+
+// resolveLimit bounds one re-resolution step. The zero value is no bound.
+type resolveLimit struct {
+	// cap is the most files one step re-resolves; the rest go to backlog.
+	cap     int
+	backlog *resolveBacklog
+	// owesTypes is whether the Go type check is already owed from before.
+	owesTypes bool
+}
+
+func goPath(paths []string) bool {
+	for _, p := range paths {
+		if strings.HasSuffix(p, ".go") {
+			return true
+		}
+	}
+	return false
 }

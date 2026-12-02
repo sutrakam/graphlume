@@ -96,8 +96,25 @@ revision in place.`,
 			}
 			defer unlock()
 			if !full {
+				g.bulkRebuild = true
 				done, err := tryIncremental(cmd, g, workers, showDig, rehash, limiter)
-				if err != nil {
+				var bulk *pipeline.ErrBulkChange
+				switch {
+				case errors.As(err, &bulk):
+					// Too much changed to update in place: a rebuild reads the
+					// files in parallel and is much faster per file. It is
+					// followed by resolve, which an update does inline.
+					if !g.Quiet && !g.JSON {
+						NewUI(cmd.ErrOrStderr()).Info("%d of %d files changed: rebuilding the index, which is faster than updating it in place.", bulk.Changed, bulk.Files)
+					}
+					if g.refreshBulk != nil {
+						g.refreshBulk.Store(true)
+					}
+					if err := runIndex(cmd, g, workers, showDig, accuracy, limiter); err != nil {
+						return err
+					}
+					return resolveAfterRebuild(cmd, g)
+				case err != nil:
 					return err
 				}
 				if done {
@@ -137,6 +154,9 @@ type incrementalReport struct {
 	Deleted   int64  `json:"files_deleted"`
 	Unchanged int64  `json:"files_unchanged"`
 	Symbols   int64  `json:"symbols_written"`
+	// Remaining is how many changed files this update left for the next one
+	// because it stopped at its time budget; zero when it finished.
+	Remaining int64 `json:"files_remaining,omitempty"`
 	// Reclaimed is the free space this update gave back to the file system
 	// (see store.Compact); zero when there was too little to bother.
 	Reclaimed  int64  `json:"reclaimed_bytes"`
@@ -205,7 +225,7 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 	})
 	defer incSpin.Stop()
 
-	stats, reclaimed, err := refreshIndex(ctx, reg, current, walker, cfg.RepoRoot, rehash, g.compactPolicy(), g.semanticRuntime())
+	stats, reclaimed, err := refreshIndex(ctx, reg, current, walker, cfg.RepoRoot, rehash, g.compactPolicy(), g.semanticRuntime(), g)
 	incSpin.Stop()
 	if err != nil {
 		return false, fmt.Errorf("incremental update failed: %w", err)
@@ -220,6 +240,7 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 		Deleted:    stats.Deleted,
 		Unchanged:  stats.Unchanged,
 		Symbols:    stats.Symbols,
+		Remaining:  stats.Remaining,
 		Reclaimed:  reclaimed,
 		DurationMS: time.Since(start).Milliseconds(),
 	}
@@ -261,6 +282,10 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 		_, _ = fmt.Fprintf(out, "  Deleted:        %d\n", report.Deleted)
 		_, _ = fmt.Fprintf(out, "  Unchanged:      %d\n", report.Unchanged)
 		_, _ = fmt.Fprintf(out, "  Symbols:        %d written\n", report.Symbols)
+		if report.Remaining > 0 {
+			_, _ = fmt.Fprintf(out, "  Remaining:      %d changed %s left for the next update (this one stopped at its time budget)\n",
+				report.Remaining, plural(int(report.Remaining), "file", "files"))
+		}
 		writeParseSummary(out, report.Parse, "  ", indexLabelWidth)
 		if report.Digest != "" {
 			_, _ = fmt.Fprintf(out, "  Digest:         %s\n", report.Digest)
@@ -687,13 +712,32 @@ func refreshIndex(
 	rehash bool,
 	compact compactPolicy,
 	sem *semanticRuntime,
+	g *Global,
 ) (pipeline.IncrementalStats, int64, error) {
-	stats, err := pipeline.Refresh(ctx, reg, current.ID, walker, pipeline.RefreshOptions{
+	if g == nil {
+		g = &Global{}
+	}
+	ropts := pipeline.RefreshOptions{
 		RunningAs: Version,
 		Rehash:    rehash,
 		Root:      repoRoot,
 		Vectors:   sem.vectors(),
-	})
+		Batch:     g.refreshBatch,
+		Budget:    g.refreshBudget,
+	}
+	if g.refreshBatch > 0 && g.refreshResolveCap > 0 {
+		ropts.ResolveCap = g.refreshResolveCap
+		ropts.BacklogDir = filepath.Dir(g.DBPath())
+	}
+	if g.bulkRebuild {
+		// A change this large is applied faster by rebuilding; see
+		// pipeline.ErrBulkChange.
+		ropts.BulkMin, ropts.BulkShare = bulkRebuildMin, bulkRebuildShare
+	}
+	stats, err := pipeline.Refresh(ctx, reg, current.ID, walker, ropts)
+	if g.refreshRemaining != nil {
+		g.refreshRemaining.Store(stats.Remaining)
+	}
 	if err != nil {
 		return stats, 0, err
 	}
@@ -782,4 +826,26 @@ func indexedLanguages(ctx context.Context, reg *registry.Registry, runID int64) 
 		langs = langs[:5]
 	}
 	return langs
+}
+
+const (
+	// bulkRebuildMin and bulkRebuildShare set where `index` rebuilds instead
+	// of updating: the larger of this many changed files and one in this many
+	// of the files in the index. An update runs at a few files a second, a
+	// rebuild at hundreds.
+	bulkRebuildMin   = 300
+	bulkRebuildShare = 50
+)
+
+// resolveAfterRebuild binds the references a rebuild leaves unbound, as an
+// update does inline. It runs under the lock `index` already holds.
+func resolveAfterRebuild(cmd *cobra.Command, g *Global) error {
+	res := newResolveCmd(g)
+	res.SetContext(withIndexLockHeld(cmd.Context()))
+	res.SetOut(cmd.OutOrStdout())
+	res.SetErr(cmd.ErrOrStderr())
+	if err := res.RunE(res, nil); err != nil {
+		return fmt.Errorf("resolve after rebuild: %w", err)
+	}
+	return nil
 }

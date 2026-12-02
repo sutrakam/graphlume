@@ -329,7 +329,7 @@ func lockedRefresh(ctx context.Context, lockPath string, reg *registry.Registry,
 			return pipeline.IncrementalStats{}, fmt.Errorf("read current index revision: %w", err)
 		}
 	}
-	stats, reclaimed, err := refreshIndex(ctx, reg, run, walker, root, false, compact, sem)
+	stats, reclaimed, err := refreshIndex(ctx, reg, run, walker, root, false, compact, sem, nil)
 	if reclaimed > 0 && compact.log != nil {
 		compact.log.Info("reclaimed free space in the index", "size", humanBytes(reclaimed))
 	}

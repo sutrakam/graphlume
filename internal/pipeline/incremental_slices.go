@@ -1,0 +1,270 @@
+package pipeline
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+)
+
+// incrementalInSlices applies changes in steps of batch files, stopping to
+// start no new step once budget has passed. With batch <= 0, or a change that
+// fits one step, it is exactly Incremental.
+//
+// A step is committed before the next begins, and files not reached still
+// differ from the index, so a pass cut short loses nothing: the next one
+// finds them again. This is what a pass that takes minutes needs, where one
+// transaction-sized unit of work thrown away at a time limit would be started
+// over, whole, by every trigger.
+func incrementalInSlices(
+	ctx context.Context,
+	reg *registry.Registry,
+	runID int64,
+	walker *fs.Walker,
+	changes []FileChange,
+	opts IncrementalOptions,
+	batch int,
+	budget time.Duration,
+) (IncrementalStats, error) {
+	var work, touched []FileChange
+	for _, ch := range changes {
+		switch {
+		case ch.Kind != ChangeSame:
+			work = append(work, ch)
+		case ch.Touched:
+			touched = append(touched, ch)
+		}
+	}
+	if batch <= 0 || len(work) <= batch {
+		return Incremental(ctx, reg, runID, walker, changes, opts)
+	}
+
+	began := time.Now()
+	var total IncrementalStats
+	done := 0
+	for done < len(work) {
+		if done > 0 && budget > 0 && time.Since(began) >= budget {
+			break
+		}
+		end := min(done+batch, len(work))
+		step := append([]FileChange(nil), work[done:end]...)
+		if end == len(work) {
+			step = append(step, touched...)
+		}
+		s, err := Incremental(ctx, reg, runID, walker, step, opts)
+		total.add(s)
+		if err != nil {
+			return total, err
+		}
+		done = end
+	}
+	total.Remaining = int64(len(work) - done)
+	return total, nil
+}
+
+// add sums what another step did.
+func (s *IncrementalStats) add(o IncrementalStats) {
+	s.Examined += o.Examined
+	s.Added += o.Added
+	s.Modified += o.Modified
+	s.Deleted += o.Deleted
+	s.Unchanged += o.Unchanged
+	s.Symbols += o.Symbols
+	s.CompilerProofRestored += o.CompilerProofRestored
+	s.ReResolved += o.ReResolved
+}
+
+// parseAhead reads and parses the files of a change while an earlier one is
+// being written, up to a few files ahead: writing a file is one transaction
+// at a time, but extracting its facts is independent work, and doing both in
+// turn kept a large change on one core.
+type parseAhead struct {
+	results []*aheadResult
+	window  chan struct{}
+	quit    chan struct{}
+}
+
+type aheadResult struct {
+	facts FileFacts
+	err   error
+	ready chan struct{}
+}
+
+func startParseAhead(ctx context.Context, walker *fs.Walker, parsers parse.Registry, changes []FileChange, workers int) *parseAhead {
+	if workers <= 0 {
+		workers = min(4, max(1, runtime.NumCPU()))
+	}
+	a := &parseAhead{
+		results: make([]*aheadResult, len(changes)),
+		window:  make(chan struct{}, workers*3),
+		quit:    make(chan struct{}),
+	}
+	var need []int
+	for i, ch := range changes {
+		if ch.Kind == ChangeAdded || ch.Kind == ChangeModified {
+			a.results[i] = &aheadResult{ready: make(chan struct{})}
+			need = append(need, i)
+		}
+	}
+	if len(need) < 2 || workers == 1 {
+		// Nothing to overlap: the loop parses each file itself.
+		for _, i := range need {
+			a.results[i] = nil
+		}
+		return a
+	}
+	running := make(chan struct{}, workers)
+	go func() {
+		for _, i := range need {
+			select {
+			case a.window <- struct{}{}:
+			case <-a.quit:
+				return
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case running <- struct{}{}:
+			case <-a.quit:
+				return
+			case <-ctx.Done():
+				return
+			}
+			go func(i int) {
+				defer func() { <-running }()
+				ch := changes[i]
+				r := a.results[i]
+				r.facts, r.err = reindexOne(ctx, walker, parsers, ch.Path, ch.SkipReason)
+				close(r.ready)
+			}(i)
+		}
+	}()
+	return a
+}
+
+// facts is the file's facts: from the worker that parsed it ahead, or parsed
+// here when it was not (a change too small to overlap, or one the workers
+// were stopped before).
+func (a *parseAhead) facts(ctx context.Context, i int, walker *fs.Walker, parsers parse.Registry, ch FileChange) (FileFacts, error) {
+	r := a.results[i]
+	if r == nil {
+		return reindexOne(ctx, walker, parsers, ch.Path, ch.SkipReason)
+	}
+	select {
+	case <-r.ready:
+	case <-ctx.Done():
+		return FileFacts{}, ctx.Err()
+	}
+	<-a.window
+	return r.facts, r.err
+}
+
+// stop releases the workers still waiting for the consumer.
+func (a *parseAhead) stop() { close(a.quit) }
+
+// ErrBulkChange is returned by Refresh when the change is too large to apply
+// in place. The caller rebuilds the index, which reads every file in parallel
+// and is faster per file than an update by a wide margin.
+type ErrBulkChange struct {
+	Changed   int // files added, modified or deleted
+	Files     int // files in the comparison
+	Threshold int
+}
+
+func (e *ErrBulkChange) Error() string {
+	return fmt.Sprintf("%d of %d files changed (an in-place update is used below %d); a rebuild is faster",
+		e.Changed, e.Files, e.Threshold)
+}
+
+// bulkThreshold is the number of changed files from which a rebuild is the
+// better choice, or 0 when the check is off. files is the size of the
+// comparison, which lists every file of the tree.
+func (o RefreshOptions) bulkThreshold(files int) int {
+	if o.BulkMin <= 0 {
+		return 0
+	}
+	n := o.BulkMin
+	if o.BulkShare > 0 {
+		n = max(n, files/o.BulkShare)
+	}
+	return n
+}
+
+func countWork(changes []FileChange) int {
+	n := 0
+	for _, ch := range changes {
+		if ch.Kind != ChangeSame {
+			n++
+		}
+	}
+	return n
+}
+
+// drainResolveBacklog re-resolves the files earlier steps left, a step at a
+// time, until none are left or the budget (counted from began) has passed. It
+// returns how many are left. At least one step runs when there is a backlog.
+func drainResolveBacklog(
+	ctx context.Context,
+	reg *registry.Registry,
+	runID int64,
+	opts IncrementalOptions,
+	budget time.Duration,
+	began time.Time,
+) (int, error) {
+	backlog := newResolveBacklog(opts.BacklogDir)
+	if backlog == nil {
+		return 0, nil
+	}
+	first := true
+	for {
+		paths, owesTypes := backlog.load()
+		if len(paths) == 0 && !owesTypes {
+			return 0, nil
+		}
+		if !first && budget > 0 && time.Since(began) >= budget {
+			return len(paths), nil
+		}
+		first = false
+		plan, err := planReresolve(ctx, reg, runID, nil)
+		if err != nil {
+			return len(paths), fmt.Errorf("plan re-resolution: %w", err)
+		}
+		lim := resolveLimit{cap: opts.ResolveCap, backlog: backlog, owesTypes: owesTypes}
+		resolved, err := reresolveIncremental(ctx, reg, runID, plan, false, lim)
+		if err != nil {
+			return len(paths), fmt.Errorf("incremental resolve: %w", err)
+		}
+		left, _ := backlog.load()
+		if len(left) > 0 {
+			// The type check waits for the last step; keep it owed.
+			if err := backlog.save(left, true); err != nil {
+				return len(left), err
+			}
+			if len(resolved) == 0 {
+				// Nothing moved: the files named are gone. Do not spin.
+				return len(left), nil
+			}
+			continue
+		}
+		goFiles := owesTypes
+		for _, p := range resolved {
+			if strings.HasSuffix(p, ".go") {
+				goFiles = true
+				break
+			}
+		}
+		if goFiles {
+			if opts.Root != "" {
+				_ = CheckGoTypes(ctx, reg, runID, GoTypesOptions{Root: opts.Root})
+			}
+			_, _ = MountGoRouters(ctx, reg, runID)
+		}
+		_ = backlog.save(nil, false)
+		return 0, nil
+	}
+}

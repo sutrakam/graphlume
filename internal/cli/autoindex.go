@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
@@ -20,9 +21,25 @@ const (
 	// maxAutoIndexPasses caps how many folded reindex.pending passes one
 	// background auto-index invocation will execute before yielding.
 	maxAutoIndexPasses = 3
-	// autoIndexPassTimeout bounds a single background auto-index pass so a
-	// huge or contended repository cannot keep a hook process running for hours.
-	autoIndexPassTimeout = 5 * time.Minute
+	// autoIndexBudget is how long a background update works before it yields:
+	// it starts no new step after this, commits what it has, and lets go of
+	// the lock so a waiting writer (an agent's edit check, enrichment, a hook)
+	// gets in. What it did not reach is picked up by the next slice.
+	autoIndexBudget = 30 * time.Second
+	// autoIndexBatch is how many changed files one step applies and commits.
+	autoIndexBatch = 100
+	// autoIndexResolveCap is how many unchanged files one step re-resolves
+	// because a change made their references stale. The rest wait in a
+	// backlog beside the index and are taken by the next step.
+	autoIndexResolveCap = 400
+	// maxAutoIndexSlices caps how many slices one invocation runs to drain a
+	// large change, about half an hour at the budget above. Past it the rest is
+	// left for the next trigger.
+	maxAutoIndexSlices = 60
+	// autoIndexPassTimeout is the backstop for a single step that never
+	// returns (a hung indexer, a locked disk). The budget, not this, is what
+	// bounds a normal pass; a step is a hundred files, seconds to a minute.
+	autoIndexPassTimeout = 10 * time.Minute
 )
 
 func autoIndexWorkers() int {
@@ -78,12 +95,17 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			}
 
 			autoG := g.cloneForBackground(autoIndexWorkers(), true)
+			var remaining atomic.Int64
+			var rebuilt atomic.Bool
+			autoG.refreshBatch, autoG.refreshBudget, autoG.refreshRemaining = autoIndexBatch, autoIndexBudget, &remaining
+			autoG.refreshResolveCap, autoG.refreshBulk = autoIndexResolveCap, &rebuilt
 
 			// pass runs incremental index (which already re-resolves changed
 			// files, checks Go types if Go changed, and restores cached SCIP
 			// proof), or full index + resolve when no committed run exists yet.
-			pass := func() {
+			pass := func() (yielded bool) {
 				start := time.Now()
+				remaining.Store(0)
 				logMsg("starting background auto-index pass")
 
 				// Execute incremental index. The subcommands are called directly,
@@ -95,9 +117,11 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 					baseCtx = context.Background()
 				}
 				hadRun := hasCommittedIndexRun(baseCtx, autoG)
-				// Only an update is bounded: a first build of a large
-				// repository can need longer than the cap, and cutting it off
+				// Only an update has a backstop: a first build of a large
+				// repository can need longer than any cap, and cutting it off
 				// would fail it on every trigger and never produce an index.
+				// The update's real bound is its budget (autoIndexBudget),
+				// which yields between steps and keeps what was done.
 				var (
 					passCtx context.Context
 					cancel  context.CancelFunc
@@ -132,18 +156,22 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 					}
 				}
 				took := time.Since(start)
-				if failure != nil {
+				switch left := remaining.Load(); {
+				case failure != nil:
 					logMsg("auto-index failed at %v", failure)
-				} else {
+				case left > 0:
+					logMsg("auto-index yielded after %v with %d changed file(s) left; the next slice continues", took, left)
+				default:
 					logMsg("auto-index completed successfully in %v", took)
 				}
 				_ = autorun.Write(metaDir, start, took, failure)
+				return failure == nil && remaining.Load() > 0
 			}
 
 			// A trigger that arrives while a pass runs is folded into the next
 			// pass by the reindex.pending flag. Bound total passes so a busy
 			// working tree cannot keep a background process looping endlessly.
-			passes := 0
+			passes, slices := 0, 0
 			for passes < maxAutoIndexPasses {
 				lock, err := lockWithin(ctx, lockPath, 5*time.Second)
 				if err != nil {
@@ -156,10 +184,17 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 					logMsg("failed to acquire lock: %v", err)
 					return err
 				}
+				yielded := false
 				for passes < maxAutoIndexPasses {
 					_ = os.Remove(pendingPath)
+					if pass() {
+						// Out of budget with changed files left. Not a folded
+						// pass: it is the same one, continued after the lock
+						// has been let go of.
+						yielded = true
+						break
+					}
 					passes++
-					pass()
 					if _, err := os.Stat(pendingPath); os.IsNotExist(err) {
 						break
 					}
@@ -170,6 +205,19 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 					logMsg("pending triggers detected; repeating auto-index pass (%d/%d)", passes+1, maxAutoIndexPasses)
 				}
 				_ = lock.Unlock()
+				if yielded {
+					slices++
+					if slices >= maxAutoIndexSlices {
+						logMsg("reached %d slices with changed files left; the next trigger continues", maxAutoIndexSlices)
+						_ = os.WriteFile(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
+						return nil
+					}
+					// The lock was free for this moment so that a writer that
+					// was waiting (an agent's edit check, enrichment, a hook)
+					// can take it; it is taken again below.
+					time.Sleep(300 * time.Millisecond)
+					continue
+				}
 				if _, err := os.Stat(pendingPath); os.IsNotExist(err) {
 					return nil
 				}
