@@ -13,7 +13,7 @@ import (
 // cleaned up after.
 //
 // To make the indexers read what they need, a run writes files beside the
-// user's code: a pyrightconfig.json naming src/, a .vue.ts mirror next to
+// user's code: a scip-pyrightconfig.json naming src/, a .vue.ts mirror next to
 // every Vue component, and scip-typescript writes the tsconfig.json it infers.
 // They are removed when the run ends, but a run that is killed (a hook's
 // background pass, Ctrl-C at the wrong moment) left them behind: on a

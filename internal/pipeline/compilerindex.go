@@ -36,7 +36,7 @@ const DefaultCompilerIndexTimeout = 10 * time.Minute
 
 // cacheKeyVersion changes when the key's recipe does, so an old sidecar can
 // never be mistaken for a current one.
-const cacheKeyVersion = "3" // 3: Svelte mirrors are mapped back to their components in the kept index
+const cacheKeyVersion = "4" // 4: the staged Python config is scip-pyrightconfig.json and yields to the project's own settings
 
 // CompilerIndexOptions configures RunCompilerIndexers.
 type CompilerIndexOptions struct {
@@ -643,16 +643,49 @@ const pythonExcludeConfig = "{\"exclude\": " + pythonExcludeList + "}\n"
 
 const pythonRootAndExcludeConfig = "{\"extraPaths\": [\"src\"], \"exclude\": " + pythonExcludeList + "}\n"
 
-// stagePythonConfigs writes a temporary pyrightconfig.json for Python projects
-// that lack one, combining src-layout extraPaths (when src/ is a real dir)
-// with exclusions so scip-python never traverses virtualenvs or caches.
+// pythonConfigNames are the files scip-python reads its analysis settings
+// from, in its own order (packages/pyright-scip/src/config.ts, v0.6.8).
+var pythonConfigNames = []string{"scip-pyrightconfig.json", "pyrightconfig.json"}
+
+// pyprojectAnalysisTable finds a [tool.pyright] or [tool.scip] table (or a
+// dotted tool.pyright.* / tool.scip.* key at the top level) in pyproject.toml.
+var pyprojectAnalysisTable = regexp.MustCompile(`(?m)^[ \t]*\[[ \t]*tool\.(pyright|scip)[ \t]*[\].]|^[ \t]*tool\.(pyright|scip)\.`)
+
+// hasPythonAnalysisConfig reports whether scip-python already finds settings
+// for the project in dir. That means one of pythonConfigNames in dir or any
+// directory above it up to root, or a pyproject.toml there with a
+// [tool.pyright] or [tool.scip] table. scip-python stops at the first config
+// FILE and reads pyproject.toml only without one, so a staged file would hide
+// all of these.
+func hasPythonAnalysisConfig(root, dir string) bool {
+	for _, d := range dirsUpToRoot(root, dir) {
+		for _, name := range pythonConfigNames {
+			if _, err := os.Lstat(filepath.Join(d, name)); err == nil {
+				return true
+			}
+		}
+		b, err := os.ReadFile(filepath.Join(d, "pyproject.toml")) //nolint:gosec // a fixed name inside the project being indexed
+		if err == nil && pyprojectAnalysisTable.Match(b) {
+			return true
+		}
+	}
+	return false
+}
+
+// stagePythonConfigs writes a temporary scip-pyrightconfig.json for Python
+// projects that configure neither scip-python nor pyright themselves. It
+// combines src-layout extraPaths (when src/ is a real dir) with exclusions, so
+// scip-python never traverses virtualenvs or caches.
 //
 // extraPaths tells the static analysis where a src-layout project's own
-// modules are. Without it `import click` in click's tests resolved to a copy
+// modules are. Without it, `import click` in click's tests resolved to a copy
 // in the user's site-packages, not the checkout, and no test call joined to a
 // definition of the repository. This is analysis configuration: the
-// repository's code is not run, the content is a fixed literal, and a
-// project's own pyrightconfig.json is never replaced. Putting src on
+// repository's code is not run, and the content is a fixed literal.
+//
+// scip-pyrightconfig.json rather than pyrightconfig.json: scip-python reads
+// it first, and an editor's pyright language server never does, so a run
+// that dies before cleanup does not change the user's editor. Putting src on
 // PYTHONPATH instead was rejected: the indexer starts a Python interpreter,
 // which would import a sitecustomize.py or .pth file from it.
 func stagePythonConfigs(root string, projects []indexer.Project) []string {
@@ -662,10 +695,13 @@ func stagePythonConfigs(root string, projects []indexer.Project) []string {
 			continue
 		}
 		dir := filepath.Join(root, filepath.FromSlash(p.Dir))
-		f := filepath.Join(dir, "pyrightconfig.json")
+		if hasPythonAnalysisConfig(root, dir) {
+			continue // the project's own settings win; see hasPythonAnalysisConfig
+		}
+		f := filepath.Join(dir, "scip-pyrightconfig.json")
 		w, err := os.OpenFile(f, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // a fixed name inside the project being indexed
 		if err != nil {
-			continue // Already exists or already staged
+			continue // already staged
 		}
 		content := pythonExcludeConfig
 		if fi, serr := os.Lstat(filepath.Join(dir, "src")); serr == nil && fi.IsDir() {

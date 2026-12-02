@@ -29,7 +29,7 @@ func TestRecoverStagedRemovesOnlyUnchangedFilesOfADeadRun(t *testing.T) {
 	}
 	ours := write("web/App.vue.ts", "export default {}\n")
 	edited := write("web/Edited.vue.ts", "export default {}\n")
-	pyright := write("svc/pyrightconfig.json", pythonRootAndExcludeConfig)
+	pyright := write("svc/scip-pyrightconfig.json", pythonRootAndExcludeConfig)
 	tsconfig := write("web/tsconfig.json", "{}\n")
 	if err := writeStagingLedger(ledgerDir, []string{ours, edited, pyright}, []string{tsconfig}); err != nil {
 		t.Fatal(err)
@@ -39,7 +39,7 @@ func TestRecoverStagedRemovesOnlyUnchangedFilesOfADeadRun(t *testing.T) {
 
 	removed, leftover := recoverStaged(ledgerDir, root)
 	if removed != 2 {
-		t.Errorf("removed %d files, want 2 (the unchanged mirror and pyrightconfig)", removed)
+		t.Errorf("removed %d files, want 2 (the unchanged mirror and scip-pyrightconfig)", removed)
 	}
 	for _, p := range []string{ours, pyright} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {

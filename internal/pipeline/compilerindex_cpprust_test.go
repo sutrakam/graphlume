@@ -604,7 +604,7 @@ func TestPythonSourceRootsAreConfiguredNotImported(t *testing.T) {
 		"d": pythonExcludeConfig,        // src is a link: not named
 	}
 	for dir, w := range want {
-		got, err := os.ReadFile(filepath.Join(root, dir, "pyrightconfig.json"))
+		got, err := os.ReadFile(filepath.Join(root, dir, "scip-pyrightconfig.json"))
 		if err != nil || string(got) != w {
 			t.Errorf("%s: content = %q, %v; want %q", dir, got, err, w)
 		}
@@ -641,11 +641,11 @@ func TestStagePythonConfigsCombinesSrcRootAndExcludes(t *testing.T) {
 	if len(wrote) != 2 {
 		t.Fatalf("wrote %d files (%v), want 2", len(wrote), wrote)
 	}
-	gotSrc, err := os.ReadFile(filepath.Join(srcLayout, "pyrightconfig.json"))
+	gotSrc, err := os.ReadFile(filepath.Join(srcLayout, "scip-pyrightconfig.json"))
 	if err != nil || string(gotSrc) != pythonRootAndExcludeConfig {
 		t.Errorf("src-layout config = %q, %v; want %q", gotSrc, err, pythonRootAndExcludeConfig)
 	}
-	gotFlat, err := os.ReadFile(filepath.Join(flat, "pyrightconfig.json"))
+	gotFlat, err := os.ReadFile(filepath.Join(flat, "scip-pyrightconfig.json"))
 	if err != nil || string(gotFlat) != pythonExcludeConfig {
 		t.Errorf("flat config = %q, %v; want %q", gotFlat, err, pythonExcludeConfig)
 	}
@@ -673,5 +673,64 @@ func TestOwnPackagesNeverReadsThroughASymlink(t *testing.T) {
 	got := ownPackages(root, []model.File{{Path: "Cargo.toml", Language: "toml"}, {Path: "package.json", Language: "json"}})
 	if len(got) != 0 {
 		t.Errorf("ownPackages = %v from manifests outside the root, want none", got)
+	}
+}
+
+// scip-python reads the first config FILE it finds walking up from the
+// project, and pyproject.toml only when there is none. A staged file would
+// therefore hide a project's own [tool.pyright] or an ancestor's config, so
+// none is staged where either exists.
+func TestStagedPythonConfigNeverShadowsTheProjects(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pyright/pyproject.toml", "[project]\nname = \"x\"\n\n[tool.pyright]\nextraPaths = [\"lib\"]\n")
+	write("scip/pyproject.toml", "[tool.scip.something]\nx = 1\n")
+	write("mono/pyrightconfig.json", "{}")
+	write("mono/svc/main.py", "")
+	write("own/scip-pyrightconfig.json", "{}")
+	write("plain/pyproject.toml", "[project]\nname = \"plain\"\n\n[tool.ruff]\nline-length = 100\n")
+
+	ps := []indexer.Project{
+		{Language: indexer.LangPython, Dir: "pyright"},
+		{Language: indexer.LangPython, Dir: "scip"},
+		{Language: indexer.LangPython, Dir: "mono/svc"},
+		{Language: indexer.LangPython, Dir: "own"},
+		{Language: indexer.LangPython, Dir: "plain"},
+	}
+	wrote := stagePythonConfigs(root, ps)
+	if len(wrote) != 1 || wrote[0] != filepath.Join(root, "plain", "scip-pyrightconfig.json") {
+		t.Fatalf("wrote %v; want only plain/scip-pyrightconfig.json", wrote)
+	}
+	if _, err := os.Stat(filepath.Join(root, "plain", "pyrightconfig.json")); !os.IsNotExist(err) {
+		t.Errorf("a pyrightconfig.json was staged; the staged name is scip-pyrightconfig.json: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "own", "scip-pyrightconfig.json")); string(b) != "{}" {
+		t.Errorf("a project's own scip-pyrightconfig.json was overwritten: %q", b)
+	}
+}
+
+func TestPyprojectAnalysisTableMatches(t *testing.T) {
+	for body, want := range map[string]bool{
+		"[tool.pyright]\n":               true,
+		"[ tool.pyright ]\n":             true,
+		"[tool.pyright.defineConstant]\n": true,
+		"[tool.scip]\n":                  true,
+		"[tool]\npyright.include = []\n": false, // dotted keys under [tool] are rare; not matched
+		"tool.pyright.include = []\n":    true,
+		"[tool.pyrightish]\n":            false,
+		"[tool.ruff]\n":                  false,
+		"# [tool.pyright]\n":             false,
+	} {
+		if got := pyprojectAnalysisTable.MatchString(body); got != want {
+			t.Errorf("%q: match = %v, want %v", body, got, want)
+		}
 	}
 }
