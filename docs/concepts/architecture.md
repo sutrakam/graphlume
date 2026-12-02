@@ -131,7 +131,7 @@ Graph traversals over millions of edges in SQLite suffer from repeated SQL seria
 - Two 32-bit offset arrays (`outOffsets`, `inOffsets`).
 - Two contiguous edge slices (`outEdges`, `inEdges`), where each edge occupies 8 bytes (target node `int32`, kind enum `int8`, confidence enum `int8`).
 - **Two-Pass Streaming Construction**: Pass 1 assigns contiguous node IDs and calculates degree bounds; Pass 2 streams raw SQLite rows directly into pre-sized slices. Zero intermediate heap allocations.
-- Provides sub-millisecond multi-hop BFS and hub pruning across 1,000,000+ edges.
+- Walks callers and callees several hops deep over an in-memory CSR graph, pruning hub nodes.
 
 ### 4.3. Keyset Pagination over Offset Pagination
 In `internal/registry/references.go`, batch processing avoids `LIMIT ... OFFSET ...` because:

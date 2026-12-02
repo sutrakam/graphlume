@@ -135,7 +135,7 @@ We built GraphLume because we were tired of watching agents flounder in vector s
 |        ▼                                                                |
 |   Compressed Sparse Row (CSR) Memory Graph (<250 MB RAM)                |
 |        │                                                                |
-|        ▼ (Sub-millisecond traversals)                                   |
+|        ▼ (in-memory graph walks)                                        |
 |   Model Context Protocol (MCP) Server -> AI Agent (Cursor/Claude/etc.)  |
 +-------------------------------------------------------------------------+
 ```

@@ -584,7 +584,7 @@ Rather than evaluating specific vendor brands, the following analysis benchmarks
   - **Hours-Long Execution**: Full repository scans take 30 minutes to several hours, preventing interactive developer use.
   - **High False-Positive Noise**: Developers frequently suffer from alert fatigue due to uncalibrated heuristic warnings.
   - **Read-Only / Non-Agent Native**: Designed for compliance reporting rather than active pair-programming with AI coding agents.
-* **Where GraphLume Excels**: GraphLume indexes 10,000 files in seconds, provides sub-millisecond query latency via in-memory CSR graphs, and integrates natively into agent workflows via standard MCP tools.
+* **Where GraphLume Excels**: GraphLume indexes 10,000 files in seconds, answers graph queries from an in-memory CSR graph, and integrates natively into agent workflows via standard MCP tools.
 
 #### Category 4: Static LSIF / SCIP Compiler-Only Dumpers
 * **How They Work**: Compile code using full toolchains (`scip-go`, `scip-typescript`) and write large protocol buffer files storing cross-references.
