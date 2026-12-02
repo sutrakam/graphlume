@@ -605,7 +605,7 @@ func resolvePullCommit(ctx context.Context, root, requested string, lookback int
 type artifactMatch struct {
 	Art     ghArtifact
 	Run     pulledRun
-	Behind  int  // 0 for an exact match, else the 1-based position in history
+	Behind  int // 0 for an exact match, else the 1-based position in history
 	Found   bool
 	Expired bool // an artifact for some candidate commit existed but had expired
 	// Refused names each artifact found and refused by the floor check.

@@ -118,15 +118,15 @@ func TestObserveConfigFromEnv(t *testing.T) {
 
 func TestIsWriteSQL(t *testing.T) {
 	for q, want := range map[string]bool{
-		"INSERT INTO t VALUES (1)":                          true,
-		"  update t set x = 1":                              true,
-		"DELETE FROM t":                                     true,
-		"CREATE INDEX i ON t(x)":                            true,
+		"INSERT INTO t VALUES (1)":                           true,
+		"  update t set x = 1":                               true,
+		"DELETE FROM t":                                      true,
+		"CREATE INDEX i ON t(x)":                             true,
 		"WITH a AS (SELECT 1) INSERT INTO t SELECT * FROM a": true,
-		"-- note\nINSERT INTO t VALUES (2)":                 true,
-		"SELECT * FROM t":                                   false,
-		"WITH a AS (SELECT 1) SELECT * FROM a":              false,
-		"PRAGMA busy_timeout = 10":                          false,
+		"-- note\nINSERT INTO t VALUES (2)":                  true,
+		"SELECT * FROM t":                                    false,
+		"WITH a AS (SELECT 1) SELECT * FROM a":               false,
+		"PRAGMA busy_timeout = 10":                           false,
 	} {
 		if got := isWriteSQL(q); got != want {
 			t.Errorf("isWriteSQL(%q) = %v, want %v", q, got, want)

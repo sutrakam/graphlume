@@ -11,7 +11,7 @@ import (
 
 func TestCrashSpecParses(t *testing.T) {
 	for in, want := range map[string]*crashSpec{
-		"list:/tmp/b.txt":                        {list: "/tmp/b.txt"},
+		"list:/tmp/b.txt":                       {list: "/tmp/b.txt"},
 		"registry.(*Writer).Close|pre-commit|3": {site: "registry.(*Writer).Close", when: "pre-commit", n: 3},
 	} {
 		got, err := parseCrashSpec(in)

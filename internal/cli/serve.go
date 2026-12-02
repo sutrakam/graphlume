@@ -20,17 +20,17 @@ import (
 
 func newServeCmd(g *Global) *cobra.Command {
 	var (
-		listTools    bool
-		httpAddr     string
-		allowRemote  bool
-		allowedHosts []string
-		auditLog     string
-		tokensFile   string
-		profileFlag  string
-		watchTree    bool
-		checkEdits   bool
-		allowEdits   bool
-		estateFile   string
+		listTools            bool
+		httpAddr             string
+		allowRemote          bool
+		allowedHosts         []string
+		auditLog             string
+		tokensFile           string
+		profileFlag          string
+		watchTree            bool
+		checkEdits           bool
+		allowEdits           bool
+		estateFile           string
 		stateless            bool
 		reuseToken           bool
 		allowPathTokenRemote bool

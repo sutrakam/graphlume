@@ -216,8 +216,16 @@ var editClasses = map[string]editFn{
 		c.Methods[0].Ret = jRets[(i+1)%len(jRets)]
 		return classPath(*c)
 	},
-	"private": func(m *jModel, id int) string { c := m.class(id); c.Methods[0].Private = !c.Methods[0].Private; return classPath(*c) },
-	"static":  func(m *jModel, id int) string { c := m.class(id); c.Methods[0].Static = !c.Methods[0].Static; return classPath(*c) },
+	"private": func(m *jModel, id int) string {
+		c := m.class(id)
+		c.Methods[0].Private = !c.Methods[0].Private
+		return classPath(*c)
+	},
+	"static": func(m *jModel, id int) string {
+		c := m.class(id)
+		c.Methods[0].Static = !c.Methods[0].Static
+		return classPath(*c)
+	},
 	"supertype": func(m *jModel, id int) string {
 		c := m.class(id)
 		if c.Extends >= 0 {

@@ -719,15 +719,15 @@ func TestStagedPythonConfigNeverShadowsTheProjects(t *testing.T) {
 
 func TestPyprojectAnalysisTableMatches(t *testing.T) {
 	for body, want := range map[string]bool{
-		"[tool.pyright]\n":               true,
-		"[ tool.pyright ]\n":             true,
+		"[tool.pyright]\n":                true,
+		"[ tool.pyright ]\n":              true,
 		"[tool.pyright.defineConstant]\n": true,
-		"[tool.scip]\n":                  true,
-		"[tool]\npyright.include = []\n": false, // dotted keys under [tool] are rare; not matched
-		"tool.pyright.include = []\n":    true,
-		"[tool.pyrightish]\n":            false,
-		"[tool.ruff]\n":                  false,
-		"# [tool.pyright]\n":             false,
+		"[tool.scip]\n":                   true,
+		"[tool]\npyright.include = []\n":  false, // dotted keys under [tool] are rare; not matched
+		"tool.pyright.include = []\n":     true,
+		"[tool.pyrightish]\n":             false,
+		"[tool.ruff]\n":                   false,
+		"# [tool.pyright]\n":              false,
 	} {
 		if got := pyprojectAnalysisTable.MatchString(body); got != want {
 			t.Errorf("%q: match = %v, want %v", body, got, want)

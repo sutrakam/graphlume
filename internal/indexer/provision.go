@@ -225,9 +225,9 @@ var pins = []Pin{
 		Peers: []NPMPeer{
 			{Package: "typescript", Version: "5.9.3", TarballSHA256: "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3"},
 		},
-		Image:         "node",
-		ImageDigest:   "sha256:e13726ca604184d7a91fcacab1fc09eefd642dc28e79ac34e85540dd93b78cfb",
-		DockerEntry:   []string{"npx", "-y", "@sourcegraph/scip-typescript@0.3.14"},
+		Image:       "node",
+		ImageDigest: "sha256:e13726ca604184d7a91fcacab1fc09eefd642dc28e79ac34e85540dd93b78cfb",
+		DockerEntry: []string{"npx", "-y", "@sourcegraph/scip-typescript@0.3.14"},
 	},
 	{
 		Indexer:       SCIPPython,
