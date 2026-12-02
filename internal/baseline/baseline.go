@@ -35,6 +35,7 @@ type Baseline struct {
 	Tx       *TxStats           `json:"tx,omitempty"`
 	Phases   map[string]float64 `json:"phases_ms,omitempty"`
 	Enrich   *EnrichLog         `json:"enrich,omitempty"`
+	Coverage *Coverage          `json:"coverage,omitempty"`
 }
 
 type Host struct {

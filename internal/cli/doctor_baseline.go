@@ -10,6 +10,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/baseline"
+	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 )
 
 // baselineFlags are doctor's measurement flags.
@@ -39,7 +41,7 @@ func (f *baselineFlags) register(cmd *cobra.Command) {
 	fl.StringVar(&f.compareTo, "compare-to", "", "compare with this baseline and exit 1 when a measurement regressed beyond --tolerance")
 	fl.StringSliceVar(&f.current, "current", nil, "a baseline to compare (repeatable; the median is compared); default: the one --baseline takes now")
 	fl.Float64Var(&f.tolerance, "tolerance", 0.10, "the growth --compare-to allows, as a fraction (0.10 is ten per cent)")
-	fl.StringSliceVar(&f.sections, "baseline-sections", []string{"disk", "rows", "tx", "phases", "enrich", "rss"}, "what --baseline measures")
+	fl.StringSliceVar(&f.sections, "baseline-sections", []string{"disk", "rows", "tx", "phases", "enrich", "rss"}, "what --baseline measures (also available: coverage)")
 }
 
 func (f *baselineFlags) active() bool { return f.on || f.compareTo != "" }
@@ -109,6 +111,24 @@ func takeBaseline(cmd *cobra.Command, g *Global, f *baselineFlags) (baseline.Bas
 			return b, err
 		}
 		b.RSSBytes = rss
+	}
+	if f.wants("coverage") {
+		db, err := openReadOnly(ctx, dbPath)
+		if err != nil {
+			return b, err
+		}
+		defer func() { _ = db.Close() }()
+		var runID int64
+		if err := db.QueryRowContext(ctx, `SELECT id FROM index_runs WHERE committed = 1`).Scan(&runID); err != nil {
+			return b, fmt.Errorf("coverage: no committed run: %w", err)
+		}
+		files, err := baseline.FileEdgeCounts(ctx, db.DB, runID)
+		if err != nil {
+			return b, err
+		}
+		st, _ := enrich.Load(filepath.Dir(dbPath))
+		cov := baseline.Decompose(files, st.Steps, pipeline.LanguageFamily, pipeline.CodeToolchainMissing)
+		b.Coverage = &cov
 	}
 	return b, nil
 }
