@@ -327,18 +327,13 @@ func VerifyFTS5(ctx context.Context, db *sql.DB) error {
 
 // readOnlyLocation reports whether a reader of the database at path cannot
 // create the -shm file next to it, and no -wal holds data the main file lacks.
+// It writes nothing: it asks the OS whether the volume is read-only or the
+// directory unwritable.
 func readOnlyLocation(path string) bool {
 	if fi, err := os.Stat(path + "-wal"); err == nil && fi.Size() > 0 {
 		return false
 	}
-	probe, err := os.CreateTemp(filepath.Dir(path), ".rc-write-probe-*")
-	if err == nil {
-		name := probe.Name()
-		_ = probe.Close()
-		_ = os.Remove(name)
-		return false
-	}
-	return true
+	return dirReadOnly(filepath.Dir(path))
 }
 
 // newDatabasePragma makes a database this build creates reclaim free pages
