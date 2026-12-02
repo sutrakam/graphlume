@@ -286,7 +286,7 @@ func reresolveIncremental(
 	for _, rel := range changed {
 		kind := p.kinds[rel]
 		before, after := p.before[rel], p.after[rel]
-		for _, n := range changedNames(before, after) {
+		for _, n := range referenceableNames(before, after) {
 			names[n.Name] = struct{}{}
 			if n.Kind == "dependency" {
 				deps[strings.ToLower(n.Name)] = struct{}{}
@@ -469,6 +469,23 @@ func changedNames(before, after registry.FileSnapshot) []registry.SymbolSignatur
 	for _, s := range after.Symbols {
 		if count[s.Key()] < 0 {
 			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// referenceableNames is changedNames without the configuration keys. No
+// reference in code binds to one, so a changed key cannot rebind any file;
+// the code that reads it is linked by the configuration pass, which an edit
+// to a configuration file already triggers. Selecting by such a name matched
+// every source file that merely contained the word: adding .mcp.json with an
+// "mcpServers" key re-resolved sixty Go files and then type-checked the whole
+// module, fourteen seconds after `graphlume init` had finished.
+func referenceableNames(before, after registry.FileSnapshot) []registry.SymbolSignature {
+	var out []registry.SymbolSignature
+	for _, n := range changedNames(before, after) {
+		if n.Kind != string(model.KindConfiguration) {
+			out = append(out, n)
 		}
 	}
 	return out
