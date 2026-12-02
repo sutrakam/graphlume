@@ -30,12 +30,15 @@ const (
 )
 
 type observeConfig struct {
-	txStats  string
-	crash    *crashSpec
-	watchdog time.Duration
+	txStats    string
+	crash      *crashSpec
+	watchdog   time.Duration
+	sqlCapture string
 }
 
-func (c observeConfig) enabled() bool { return c.txStats != "" || c.crash != nil || c.watchdog > 0 }
+func (c observeConfig) enabled() bool {
+	return c.txStats != "" || c.crash != nil || c.watchdog > 0 || c.sqlCapture != ""
+}
 
 var (
 	observeOnce sync.Once
@@ -68,6 +71,7 @@ func observeConfigFromEnv(get func(string) string) observeConfig {
 			_, _ = fmt.Fprintf(os.Stderr, "graphlume: %s=%q is not a duration; the watchdog is off\n", EnvReaderWatchdog, v)
 		}
 	}
+	c.sqlCapture = get(EnvSQLCapture)
 	return c
 }
 
@@ -92,6 +96,7 @@ type observer struct {
 	cfg     observeConfig
 	path    string
 	readers *readerTable
+	capture *sqlCapture
 
 	mu        sync.Mutex
 	txOut     *os.File
@@ -104,12 +109,18 @@ func newObserver(cfg observeConfig, path string) *observer {
 	if cfg.watchdog > 0 {
 		o.readers = newReaderTable(cfg.watchdog, path)
 	}
+	if cfg.sqlCapture != "" {
+		o.capture = &sqlCapture{dir: cfg.sqlCapture}
+	}
 	return o
 }
 
 func (o *observer) close() error {
 	if o.readers != nil {
 		o.readers.stop()
+	}
+	if o.capture != nil {
+		o.capture.close()
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -255,7 +266,14 @@ func (c *observedConn) Prepare(query string) (driver.Stmt, error) {
 	return c.PrepareContext(context.Background(), query)
 }
 
+func (c *observedConn) captureSQL(query string) {
+	if c.obs.capture != nil && strings.Contains(query, "INDEXED BY") {
+		c.obs.capture.note(callerSite(), query)
+	}
+}
+
 func (c *observedConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	c.captureSQL(query)
 	p, ok := c.conn.(driver.ConnPrepareContext)
 	if !ok {
 		return nil, errNotSupported
@@ -316,6 +334,7 @@ func (c *observedConn) exec(query string, run func() error) error {
 }
 
 func (c *observedConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	c.captureSQL(query)
 	e, ok := c.conn.(driver.ExecerContext)
 	if !ok {
 		return nil, driver.ErrSkip
@@ -330,6 +349,7 @@ func (c *observedConn) ExecContext(ctx context.Context, query string, args []dri
 }
 
 func (c *observedConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	c.captureSQL(query)
 	q, ok := c.conn.(driver.QueryerContext)
 	if !ok {
 		return nil, driver.ErrSkip
