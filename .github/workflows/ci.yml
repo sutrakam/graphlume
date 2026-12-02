@@ -205,8 +205,15 @@ jobs:
             run: go test -tags soak -race -timeout 45m ./tests/soak/... -soak.duration=8m
           - gate: latency
             run: go test -tags perf -timeout 25m -run 'TestP95|TestCatalogueCacheRemoves' ./internal/context/
+          - gate: oracle-fuzz
+            run: go test -run=NONE -fuzz=FuzzOracleEditClasses -fuzztime=10m ./internal/pipeline/
+          - gate: crash
+            run: GRAPHLUME_CRASH_TESTS=1 go test -count=1 -timeout 40m -run TestCrashRecovery ./internal/pipeline/
+          - gate: oracle-replay
+            run: GRAPHLUME_EQUIV_REPOS="$PWD@30" GRAPHLUME_ORACLE_REPORT=oracle-report.jsonl go test -count=1 -timeout 50m -run 'TestOracleGitReplay$' ./internal/pipeline/
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
       - uses: actions/setup-go@v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - run: ${{ matrix.run }}

@@ -335,10 +335,46 @@ looks green forever and protects nothing.
 
 ### The incremental gate
 
-The digest after add / modify / delete / rename must equal the digest of a full
-re-index of the same tree. Without this, incremental updates can drift from
-ground truth arbitrarily far, and the drift is invisible until someone asks a
-question whose answer depends on stale rows.
+The oracle (`registry.OracleDigest`) covers every fact a run holds, section by
+section: files, symbols with every column, edges, reference outcomes, imports,
+the side tables, and the full-text rows. After any add, modify, delete or
+rename, an incremental index must equal a full index of the same tree in every
+core section, with go/types on (`Root` set) and off. Derived tables (the
+rollups, `run_stats`, coverage) are compared and logged, not asserted, until
+their incremental rules are settled.
+
+The selection must also be a superset of what changed: every file whose
+reference outcomes differ between full indexes of the two trees must be one the
+incremental pass re-resolved (`SelectionTrace`). This is checked with go/types
+off, because the type checker re-judges Go files the selection did not choose.
+
+| What | Where | How to run |
+|---|---|---|
+| Histories and the existing equivalence cases | `internal/pipeline/oracle_histories_test.go` | `go test ./internal/pipeline/ -run TestOracle` |
+| Eleven edit classes, fuzzed and shrunk | `internal/pipeline/oracle_mutation_test.go` | `go test ./internal/pipeline/ -run '^$' -fuzz FuzzOracleEditClasses` |
+| A repository's git history | `internal/pipeline/oracle_git_test.go` | `scripts/oracle-replay.sh <repo>@<commits>` |
+| A crash at every write-transaction boundary | `internal/pipeline/crash_test.go` | `GRAPHLUME_CRASH_TESTS=1 go test ./internal/pipeline/ -run TestCrashRecovery` |
+| v7 indexes migrated forward | `internal/pipeline/golden_v7_test.go` | `go test ./internal/pipeline/ -run TestGoldenV7` |
+| Every `INDEXED BY` plan | `internal/store/planaudit_test.go` | `scripts/planaudit-capture.sh` to regenerate |
+
+Gaps the oracle has found and nobody has fixed yet are listed, each with its
+owner, in `knownGaps` (`internal/pipeline/oracle_gaps_test.go`). They log
+instead of failing; `GRAPHLUME_ORACLE_STRICT=1` fails them all, and fails an
+entry that no longer reproduces so it gets removed.
+
+Measurement switches (all off by default, all read once per process):
+
+| Variable | Effect |
+|---|---|
+| `GRAPHLUME_TXSTATS=<file>` | one JSON line per write transaction: site, milliseconds, WAL bytes |
+| `GRAPHLUME_CRASHPOINT=list:<file>` or `<site>\|<when>\|<n>` | list every write-transaction boundary, or exit 86 at one |
+| `GRAPHLUME_READER_WATCHDOG=1` or `<duration>` | log any read held open past 30 s (or the duration) to `.graphlume/logs/reader-watchdog.log`, with its stack |
+| `GRAPHLUME_SQL_CAPTURE=<dir>` | record every `INDEXED BY` statement run |
+| `GRAPHLUME_ENRICH_LOCK_RETRIES=<n>` | how many times enrichment waits for the index lock |
+
+`graphlume doctor --baseline` writes a baseline from these and `--trace-file`;
+`--compare-to` fails a CI job on a regression. `scripts/bench/baseline.sh` and
+`scripts/bench/rc6-measure.sh` drive them on a throwaway clone.
 
 ### Prove your check can fail
 
