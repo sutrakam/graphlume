@@ -61,6 +61,9 @@ type agentServerOptions struct {
 	// Limits overrides the tool limits; the zero value keeps the defaults.
 	// Only the line a CLI command prints above its own table sets it.
 	Limits devmcp.Limits
+	// noReopen is set on the server indexReopener opens for a replaced
+	// index, which must not watch for replacements itself.
+	noReopen bool
 }
 
 // openAgentServer opens the committed index read-only and builds the tool
@@ -86,7 +89,8 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	}
 
 	dbPath := g.DBPath()
-	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
+	openedInfo, statErr := os.Stat(dbPath)
+	if errors.Is(statErr, os.ErrNotExist) {
 		return nil, nil, fmt.Errorf("no index at %s — run 'graphlume init' and 'graphlume index' first", dbPath)
 	}
 
@@ -183,6 +187,11 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	if err != nil {
 		cleanup()
 		return nil, nil, err
+	}
+	if !opts.noReopen {
+		ro := &indexReopener{ctx: ctx, g: g, opts: opts, dbPath: dbPath, opened: openedInfo}
+		srv.SDK().AddReceivingMiddleware(ro.middleware)
+		closers = append(closers, ro.close)
 	}
 	return srv, cleanup, nil
 }
