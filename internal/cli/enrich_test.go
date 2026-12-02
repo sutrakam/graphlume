@@ -150,3 +150,36 @@ func TestABadEndingIsAnnouncedOnce(t *testing.T) {
 		t.Errorf("announced twice: %q", second.String())
 	}
 }
+
+// TestStatusListsEachIndexerUnderTheEnrichmentLine: plain status shows the
+// per-indexer rows, without the indexers' own diagnostic output.
+func TestStatusListsEachIndexerUnderTheEnrichmentLine(t *testing.T) {
+	dir := t.TempDir()
+	seedIndex(t, dir)
+	g := testGlobal(t, dir)
+	idx := filepath.Join(dir, IndexDir)
+	if err := enrich.Save(idx, enrich.State{PID: 999999, Phase: enrich.PhaseDone, Finished: enrich.Now().Unix(),
+		Steps: []enrich.Step{
+			{Project: "svc", Indexer: "scip-python", Status: "failed", Code: "timeout", Diagnostic: []string{"boom line"}},
+			{Project: "web", Indexer: "scip-typescript", Status: "done"},
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newStatusCmd(g)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetContext(context.Background())
+	if err := cmd.RunE(cmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{"Compiler enrichment:", "scip-python on svc", "[timeout]", "scip-typescript on web"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("status lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "boom line") {
+		t.Errorf("status carries indexer diagnostics:\n%s", got)
+	}
+}

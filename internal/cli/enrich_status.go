@@ -90,13 +90,26 @@ func writeEnrichStatus(w io.Writer, s enrich.State, ok bool) {
 		return
 	}
 	_, _ = fmt.Fprintf(w, "Compiler enrichment: %s\n", enrichSummary(s, ok))
-	color := colorSupported(w)
+	writeEnrichSteps(w, s, "  ", -1, colorSupported(w))
+	if s.Changed > 0 {
+		_, _ = fmt.Fprintf(w, "  %d file(s) changed while the indexers ran; their projects ran again.\n", s.Changed)
+	}
+}
+
+// writeEnrichSteps writes one row per indexer run, each starting with prefix.
+// maxDiag caps the indexer's own diagnostic lines under a row: -1 keeps the
+// full view's eight, 0 leaves them out for a compact summary. color is
+// decided by the caller, since w may be a tabwriter over the terminal.
+func writeEnrichSteps(w io.Writer, s enrich.State, prefix string, maxDiag int, color bool) {
+	if maxDiag < 0 {
+		maxDiag = 8
+	}
 	for _, st := range s.Steps {
 		status := fmt.Sprintf("%-9s", st.Status)
 		if color {
 			status = enrichStatusMark(st.Status) + " " + status
 		}
-		line := fmt.Sprintf("  %s %s on %s", status, st.Indexer, st.Project)
+		line := fmt.Sprintf("%s%s %s on %s", prefix, status, st.Indexer, st.Project)
 		if st.Started > 0 && st.Finished == 0 {
 			line += fmt.Sprintf(" (%s)", roundForPeople(time.Duration(enrich.Now().Unix()-st.Started)*time.Second))
 		} else if st.Started > 0 && st.Finished >= st.Started {
@@ -124,15 +137,12 @@ func writeEnrichStatus(w io.Writer, s enrich.State, ok bool) {
 		_, _ = fmt.Fprintln(w, line)
 		// What the indexer itself said, under the line that says it failed.
 		for i, d := range st.Diagnostic {
-			if i == 8 {
-				_, _ = fmt.Fprintf(w, "      %s\n", dimIf(color, fmt.Sprintf("… %d more line(s) in graphlume enrich status --json", len(st.Diagnostic)-8)))
+			if i == maxDiag {
+				_, _ = fmt.Fprintf(w, "%s    %s\n", prefix, dimIf(color, fmt.Sprintf("… %d more line(s) in graphlume enrich status --json", len(st.Diagnostic)-maxDiag)))
 				break
 			}
-			_, _ = fmt.Fprintf(w, "      %s\n", dimIf(color, "│ "+d))
+			_, _ = fmt.Fprintf(w, "%s    %s\n", prefix, dimIf(color, "│ "+d))
 		}
-	}
-	if s.Changed > 0 {
-		_, _ = fmt.Fprintf(w, "  %d file(s) changed while the indexers ran; their projects ran again.\n", s.Changed)
 	}
 }
 

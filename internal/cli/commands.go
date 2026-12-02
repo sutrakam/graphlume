@@ -525,11 +525,17 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 		if st.LastIndexed != "" {
 			_, _ = fmt.Fprintf(w, "Last indexed:\t%s\n", st.LastIndexed)
 		}
-		if line := enrichSummary(enrich.Load(filepath.Dir(g.DBPath()))); line != "" {
-			if strings.Contains(line, "failed") || strings.HasPrefix(line, "interrupted") || strings.HasPrefix(line, "stopped") {
-				line = warnValue(cmd.OutOrStdout(), line)
+		if es, ok := enrich.Load(filepath.Dir(g.DBPath())); ok {
+			if line := enrichSummary(es, ok); line != "" {
+				if strings.Contains(line, "failed") || strings.HasPrefix(line, "interrupted") || strings.HasPrefix(line, "stopped") {
+					line = warnValue(cmd.OutOrStdout(), line)
+				}
+				_, _ = fmt.Fprintf(w, "Compiler enrichment:\t%s (graphlume enrich status)\n", line)
+				// One row per indexer under the value column: the leading
+				// empty cell keeps the tabwriter's columns aligned across
+				// them. Diagnostics stay in graphlume enrich status.
+				writeEnrichSteps(w, es, "\t  ", 0, colorSupported(cmd.OutOrStdout()))
 			}
-			_, _ = fmt.Fprintf(w, "Compiler enrichment:\t%s (graphlume enrich status)\n", line)
 		}
 		if st.Semantic != nil {
 			_, _ = fmt.Fprintf(w, "Semantic search:\t%s\n", st.Semantic.line())
