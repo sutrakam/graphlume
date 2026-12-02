@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
 
 // The incremental equivalence harness.
@@ -442,5 +444,48 @@ func TestIncrementalReResolvesOnlyWhatChanged(t *testing.T) {
 	stats := h.syncResolving()
 	if stats.ReResolved != 2 {
 		t.Errorf("re-resolved %d files after a body edit to b.go, want 2 (b.go and its caller a.go)", stats.ReResolved)
+	}
+}
+
+func TestLayoutTokensIgnoresExistingAncestorDirs(t *testing.T) {
+	oldPaths := []string{"backend/python/app/existing.py"}
+	now := []registry.FileRef{
+		{Path: "backend/python/app/existing.py"},
+		{Path: "backend/python/app/newsub/added.py"},
+	}
+	got := layoutTokens(oldPaths, now, true)
+	for _, want := range []string{"newsub", "added"} {
+		if _, ok := got[want]; !ok {
+			t.Errorf("layoutTokens missing %q in %v", want, got)
+		}
+	}
+	for _, unwanted := range []string{"backend", "python", "app"} {
+		if _, ok := got[unwanted]; ok {
+			t.Errorf("layoutTokens leaked existing ancestor %q in %v", unwanted, got)
+		}
+	}
+}
+
+func TestIncrementalBindsNewTableAccesses(t *testing.T) {
+	tree := map[string]string{
+		"schema.sql": "CREATE TABLE users (id INT PRIMARY KEY);\n",
+		"repo.go":    "package p\n\nfunc List() string { return \"SELECT id FROM users\" }\n",
+	}
+	h := newHarness(t, tree)
+	h.resolveAll()
+	if _, err := h.reg.BindTableAccesses(context.Background(), h.runID); err != nil {
+		t.Fatal(err)
+	}
+
+	h.write("orders.sql", "CREATE TABLE orders (id INT PRIMARY KEY);\n")
+	h.write("orders.go", "package p\n\nfunc Orders() string { return \"SELECT id FROM orders\" }\n")
+	h.syncResolving()
+
+	var edges int
+	if err := h.db.QueryRowContext(context.Background(), `SELECT count(*) FROM edges WHERE index_run_id = ? AND kind IN ('READS','WRITES')`, h.runID).Scan(&edges); err != nil {
+		t.Fatal(err)
+	}
+	if edges < 2 {
+		t.Errorf("expected >=2 table access edges directly from Incremental, got %d", edges)
 	}
 }

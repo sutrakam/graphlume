@@ -62,6 +62,35 @@ type Global struct {
 	// security.PolicyPath(). A test hands newRoot a Global whose osPolicy
 	// returns a policy a test could not install (one root owns).
 	osPolicy func() security.PolicyFile
+
+	// noExternalCompilers skips spawning out-of-process compiler indexers
+	// (such as scip-python and scip-typescript) during background git-hook
+	// runs; built-in go/types and cached SCIP restoration still run.
+	noExternalCompilers bool
+	// backgroundWorkers caps walk/parse concurrency for background runs when
+	// > 0, without triggering the CLI --workers flag warning on incremental.
+	backgroundWorkers int
+}
+
+// cloneForBackground returns a copy of g for background subcommands without
+// copying sync.Once.
+func (g *Global) cloneForBackground(workers int, noExternalCompilers bool) *Global {
+	return &Global{
+		TraceFile:           g.TraceFile,
+		Pprof:               g.Pprof,
+		PprofOut:            g.PprofOut,
+		JSON:                g.JSON,
+		Verbose:             g.Verbose,
+		Quiet:               g.Quiet,
+		Project:             g.Project,
+		Workspace:           g.Workspace,
+		cfg:                 g.cfg,
+		log:                 g.log,
+		configErr:           g.configErr,
+		osPolicy:            g.osPolicy,
+		noExternalCompilers: noExternalCompilers,
+		backgroundWorkers:   workers,
+	}
 }
 
 // loadOSPolicy reads the OS policy file for this command.

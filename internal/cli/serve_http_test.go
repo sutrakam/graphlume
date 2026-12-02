@@ -284,12 +284,28 @@ func TestServeHTTPRefusesARemoteAddressWithoutTheFlag(t *testing.T) {
 }
 
 func TestServeRejectsHTTPOnlyFlagsWithoutHTTP(t *testing.T) {
-	for _, args := range [][]string{{"serve", "--allow-remote"}, {"serve", "--allowed-host", "x.example"}} {
+	for _, args := range [][]string{{"serve", "--allow-remote"}, {"serve", "--allowed-host", "x.example"}, {"serve", "--reuse-token"}} {
 		root := isolate(t)
 		_, err := run(t, root, args...)
 		if err == nil || !strings.Contains(err.Error(), "--http") {
 			t.Errorf("%v: err = %v, want one naming --http", args, err)
 		}
+	}
+}
+
+func TestResolveTokenOrReuse(t *testing.T) {
+	t.Setenv(mcpTokenEnv, "")
+	tokenPath := filepath.Join(t.TempDir(), "mcp-token")
+	tok1, gen1, reused1, err := resolveTokenOrReuse(tokenPath, true)
+	if err != nil || !gen1 || reused1 || len(tok1) < minTokenLen {
+		t.Fatalf("first call: tok=%q gen=%v reused=%v err=%v", tok1, gen1, reused1, err)
+	}
+	if err := writeTokenFile(tokenPath, tok1); err != nil {
+		t.Fatal(err)
+	}
+	tok2, gen2, reused2, err := resolveTokenOrReuse(tokenPath, true)
+	if err != nil || gen2 || !reused2 || tok2 != tok1 {
+		t.Fatalf("second call: tok=%q (want %q) gen=%v reused=%v err=%v", tok2, tok1, gen2, reused2, err)
 	}
 }
 

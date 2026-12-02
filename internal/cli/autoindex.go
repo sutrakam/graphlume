@@ -7,12 +7,41 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/spf13/cobra"
 )
+
+const (
+	// maxAutoIndexPasses caps how many folded reindex.pending passes one
+	// background auto-index invocation will execute before yielding.
+	maxAutoIndexPasses = 3
+	// autoIndexPassTimeout bounds a single background auto-index pass so a
+	// huge or contended repository cannot keep a hook process running for hours.
+	autoIndexPassTimeout = 5 * time.Minute
+)
+
+func autoIndexWorkers() int {
+	return min(4, max(1, runtime.NumCPU()/2))
+}
+
+func hasCommittedIndexRun(ctx context.Context, g *Global) bool {
+	dbPath := g.DBPath()
+	if _, err := os.Stat(dbPath); err != nil {
+		return false
+	}
+	db, err := openReadOnlySingleWithBusy(ctx, dbPath, hookIndexBusy)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = db.Close() }()
+	_, err = registry.New(db).CurrentRun(ctx)
+	return err == nil
+}
 
 func newAutoIndexCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
@@ -48,8 +77,11 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				}
 			}
 
-			// pass runs index and resolve once, under the lock, and records how
-			// it went where `status` and the MCP provenance read it.
+			autoG := g.cloneForBackground(autoIndexWorkers(), true)
+
+			// pass runs incremental index (which already re-resolves changed
+			// files, checks Go types if Go changed, and restores cached SCIP
+			// proof), or full index + resolve when no committed run exists yet.
 			pass := func() {
 				start := time.Now()
 				logMsg("starting background auto-index pass")
@@ -58,22 +90,41 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				// not through cobra, so they inherit nothing: without this
 				// context the store opens its database with a nil context
 				// and panics, and a hook's background run dies silently.
-				ctx := cmd.Context()
-				if ctx == nil {
-					ctx = context.Background()
+				baseCtx := cmd.Context()
+				if baseCtx == nil {
+					baseCtx = context.Background()
 				}
+				hadRun := hasCommittedIndexRun(baseCtx, autoG)
+				// Only an update is bounded: a first build of a large
+				// repository can need longer than the cap, and cutting it off
+				// would fail it on every trigger and never produce an index.
+				var (
+					passCtx context.Context
+					cancel  context.CancelFunc
+				)
+				if hadRun {
+					passCtx, cancel = context.WithTimeout(baseCtx, autoIndexPassTimeout)
+				} else {
+					passCtx, cancel = context.WithCancel(baseCtx)
+				}
+				defer cancel()
 				// This process holds reindex.lock for the whole pass.
-				ctx = withIndexLockHeld(ctx)
-				idxCmd := newIndexCmd(g)
-				idxCmd.SetContext(ctx)
+				passCtx = withIndexLockHeld(passCtx)
+
+				idxCmd := newIndexCmd(autoG)
+				idxCmd.SetContext(passCtx)
 				idxCmd.SetOut(logWriter(logFile))
 				idxCmd.SetErr(logWriter(logFile))
 				var failure error
 				if err := idxCmd.RunE(idxCmd, nil); err != nil {
 					failure = fmt.Errorf("index: %w", err)
-				} else {
-					resCmd := newResolveCmd(g)
-					resCmd.SetContext(ctx)
+				} else if !hadRun {
+					// Initial full build: run resolve once (heuristic + built-in
+					// go/types; external SCIP compilers are left to explicit
+					// `resolve` / `enrich` so git hooks never spawn multi-minute
+					// Node/JVM/Rust subprocesses).
+					resCmd := newResolveCmd(autoG)
+					resCmd.SetContext(passCtx)
 					resCmd.SetOut(logWriter(logFile))
 					resCmd.SetErr(logWriter(logFile))
 					if err := resCmd.RunE(resCmd, nil); err != nil {
@@ -90,12 +141,10 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			}
 
 			// A trigger that arrives while a pass runs is folded into the next
-			// pass by the reindex.pending flag. One that arrives after the last
-			// check of that flag but before the lock is released finds the lock
-			// held, sets the flag and leaves, and nobody would act on it. So
-			// the flag is checked again once the lock is let go, and a pass is
-			// started for it if no other hook has taken the lock meanwhile.
-			for {
+			// pass by the reindex.pending flag. Bound total passes so a busy
+			// working tree cannot keep a background process looping endlessly.
+			passes := 0
+			for passes < maxAutoIndexPasses {
 				lock, err := lockWithin(ctx, lockPath, 5*time.Second)
 				if err != nil {
 					if errors.Is(err, fs.ErrLocked) {
@@ -107,21 +156,29 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 					logMsg("failed to acquire lock: %v", err)
 					return err
 				}
-				// Loop while pending triggers exist to fold all overlapping requests.
-				for {
+				for passes < maxAutoIndexPasses {
 					_ = os.Remove(pendingPath)
+					passes++
 					pass()
 					if _, err := os.Stat(pendingPath); os.IsNotExist(err) {
 						break
 					}
-					logMsg("pending triggers detected; repeating auto-index pass")
+					if passes >= maxAutoIndexPasses {
+						logMsg("pending triggers detected; reached max %d folded passes, leaving remaining trigger for next run", maxAutoIndexPasses)
+						break
+					}
+					logMsg("pending triggers detected; repeating auto-index pass (%d/%d)", passes+1, maxAutoIndexPasses)
 				}
 				_ = lock.Unlock()
 				if _, err := os.Stat(pendingPath); os.IsNotExist(err) {
 					return nil
 				}
+				if passes >= maxAutoIndexPasses {
+					return nil
+				}
 				logMsg("a trigger arrived as the lock was released; taking it")
 			}
+			return nil
 		},
 	}
 	return cmd

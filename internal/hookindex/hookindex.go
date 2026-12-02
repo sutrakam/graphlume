@@ -124,7 +124,7 @@ func (x *Index) current(ctx context.Context, rel string) (*model.File, []byte, e
 	if r, ok := Rel(x.root, resolved); !ok || security.IsSecretBearingPath(rel) || security.IsSecretBearingPath(r) {
 		return nil, nil, nil
 	}
-	if f.ContentHash == "" || fs.HashBytes(src) != f.ContentHash {
+	if f.SizeBytes != int64(len(src)) || f.ContentHash == "" || fs.HashBytes(src) != f.ContentHash {
 		return nil, nil, nil
 	}
 	return f, src, nil
@@ -141,6 +141,30 @@ func (x *Index) File(ctx context.Context, p string) (*File, error) {
 	if err != nil || f == nil {
 		return nil, err
 	}
+	return x.fileFromContent(ctx, rel, f, src)
+}
+
+// FileWithContent answers the same outline as File using bytes already read
+// and security-checked by the caller, avoiding a second read on disk.
+func (x *Index) FileWithContent(ctx context.Context, p string, src []byte) (*File, error) {
+	rel, ok := x.Rel(p)
+	if !ok || security.IsSecretBearingPath(rel) || len(src) > MaxFileBytes {
+		return nil, nil
+	}
+	f, err := x.reg.FileByPath(ctx, x.run, rel)
+	if errors.Is(err, registry.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil || f == nil {
+		return nil, err
+	}
+	if f.SizeBytes != int64(len(src)) || f.ContentHash == "" || fs.HashBytes(src) != f.ContentHash {
+		return nil, nil
+	}
+	return x.fileFromContent(ctx, rel, f, src)
+}
+
+func (x *Index) fileFromContent(ctx context.Context, rel string, f *model.File, src []byte) (*File, error) {
 	defs, err := x.reg.FileDefinitions(ctx, x.run, f.ID)
 	if err != nil {
 		return nil, err
@@ -219,6 +243,9 @@ func (x *Index) Lookup(ctx context.Context, name string, limit, callers int) ([]
 	var out []Symbol
 	checked := map[string]bool{}
 	for _, h := range hits {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
 		if !code(model.EntityKind(h.Kind)) {
 			total--
 			continue
@@ -240,6 +267,9 @@ func (x *Index) Lookup(ctx context.Context, name string, limit, callers int) ([]
 		}
 		s.TotalCallers = n
 		for _, e := range edges {
+			if err := ctx.Err(); err != nil {
+				return nil, 0, err
+			}
 			if _, seen := checked[e.EvidenceFile]; !seen {
 				f, _, err := x.current(ctx, e.EvidenceFile)
 				if err != nil {

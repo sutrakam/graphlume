@@ -94,6 +94,26 @@ func resolveToken() (token string, generated bool, err error) {
 	return hex.EncodeToString(b), true, nil
 }
 
+// resolveTokenOrReuse resolves the MCP token from GRAPHLUME_MCP_TOKEN, or when
+// reuse is true, from an existing tokenPath file before generating a new one.
+func resolveTokenOrReuse(tokenPath string, reuse bool) (token string, generated, reused bool, err error) {
+	if v := strings.TrimSpace(os.Getenv(mcpTokenEnv)); v != "" {
+		if len(v) < minTokenLen {
+			return "", false, false, fmt.Errorf("%s is %d characters; use at least %d", mcpTokenEnv, len(v), minTokenLen)
+		}
+		return v, false, false, nil
+	}
+	if reuse && tokenPath != "" {
+		if b, rerr := os.ReadFile(tokenPath); rerr == nil {
+			if v := strings.TrimSpace(string(b)); len(v) >= minTokenLen {
+				return v, false, true, nil
+			}
+		}
+	}
+	tok, gen, err := resolveToken()
+	return tok, gen, false, err
+}
+
 // newHTTPMCPHandler wraps the SDK's Streamable HTTP handler with the checks a
 // network-facing server needs and the SDK does not do on its own:
 //

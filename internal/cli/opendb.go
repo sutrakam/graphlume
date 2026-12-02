@@ -56,12 +56,22 @@ func openReadOnly(ctx stdctx.Context, path string) (*store.DB, error) {
 // openReadOnlySingle is openReadOnly with one connection, for a process that
 // asks one question and exits. Its caller reads one result at a time.
 func openReadOnlySingle(ctx stdctx.Context, path string) (*store.DB, error) {
-	db, err := store.Open(ctx, store.Options{Path: path, ReadOnly: true, SingleConn: true})
+	return openReadOnlySingleWithBusy(ctx, path, 0)
+}
+
+// openReadOnlySingleWithBusy is openReadOnlySingle with an explicit SQLite
+// busy_timeout. Latency-sensitive callers such as the Claude Code hook pass a
+// short timeout so a checkpoint or lock never stalls a tool call.
+func openReadOnlySingleWithBusy(ctx stdctx.Context, path string, busy time.Duration) (*store.DB, error) {
+	db, err := store.Open(ctx, store.Options{Path: path, ReadOnly: true, SingleConn: true, FastReadOnly: true, BusyTimeout: busy})
 	if err != nil {
 		return nil, err
 	}
 	if err := store.CheckVersion(ctx, db.DB); err != nil {
 		_ = db.Close()
+		if store.IsCorrupt(err) {
+			return nil, &store.ErrCorrupt{Path: path, Cause: err}
+		}
 		return nil, err
 	}
 	return db, nil

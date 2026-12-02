@@ -29,7 +29,7 @@ func TestRecoverStagedRemovesOnlyUnchangedFilesOfADeadRun(t *testing.T) {
 	}
 	ours := write("web/App.vue.ts", "export default {}\n")
 	edited := write("web/Edited.vue.ts", "export default {}\n")
-	pyright := write("svc/pyrightconfig.json", pythonRootConfig)
+	pyright := write("svc/pyrightconfig.json", pythonRootAndExcludeConfig)
 	tsconfig := write("web/tsconfig.json", "{}\n")
 	if err := writeStagingLedger(ledgerDir, []string{ours, edited, pyright}, []string{tsconfig}); err != nil {
 		t.Fatal(err)

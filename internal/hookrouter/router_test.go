@@ -372,6 +372,69 @@ func TestReadGuard(t *testing.T) {
 	}
 }
 
+func TestPrecheckReadSkipsOpeningIndexForShortFiles(t *testing.T) {
+	root := t.TempDir()
+	shortPath := filepath.Join(root, "short.py")
+	if err := os.WriteFile(shortPath, []byte("x = 1\ny = 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opened := false
+	r := &Router{
+		Root: root, Config: DefaultConfig(), PrecheckRead: true,
+		Index: func(context.Context) Index {
+			opened = true
+			return nil
+		},
+	}
+	if out, _, _ := r.Dispatch(context.Background(), Input{ToolName: "Read", ToolInput: map[string]any{"file_path": shortPath}}); out != nil {
+		t.Errorf("short file answered: %+v", out)
+	}
+	if opened {
+		t.Error("PrecheckRead opened index for a short file")
+	}
+}
+
+type spyContentIndex struct {
+	fileCalls        int
+	withContentCalls int
+	file             *hookindex.File
+}
+
+func (s *spyContentIndex) File(context.Context, string) (*hookindex.File, error) {
+	s.fileCalls++
+	return s.file, nil
+}
+
+func (s *spyContentIndex) FileWithContent(context.Context, string, []byte) (*hookindex.File, error) {
+	s.withContentCalls++
+	return s.file, nil
+}
+
+func (s *spyContentIndex) Lookup(context.Context, string, int, int) ([]hookindex.Symbol, int, error) {
+	return nil, 0, nil
+}
+
+func TestPrecheckReadUsesFileWithContentWithoutSecondRead(t *testing.T) {
+	root := t.TempDir()
+	longPath := filepath.Join(root, "big.py")
+	content := strings.Repeat("x = 1\n", 300)
+	if err := os.WriteFile(longPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ix := &spyContentIndex{file: longFile(300)}
+	r := &Router{
+		Root: root, Config: DefaultConfig(), PrecheckRead: true,
+		Index: func(context.Context) Index { return ix },
+	}
+	out, _, _ := r.Dispatch(context.Background(), Input{ToolName: "Read", ToolInput: map[string]any{"file_path": longPath}})
+	if out == nil || out.Hook.Decision != "deny" {
+		t.Fatalf("expected read_guard deny, got %+v", out)
+	}
+	if ix.withContentCalls != 1 || ix.fileCalls != 0 {
+		t.Errorf("withContentCalls=%d fileCalls=%d, want 1 and 0", ix.withContentCalls, ix.fileCalls)
+	}
+}
+
 func TestOutlineIsBoundedAndOneLinePerDefinition(t *testing.T) {
 	f := longFile(5000)
 	f.Bytes = 1 << 20

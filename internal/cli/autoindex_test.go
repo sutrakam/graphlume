@@ -81,3 +81,35 @@ func TestStatusReportsTheLastAutoIndexPass(t *testing.T) {
 		t.Errorf("a failed pass is not reported:\n%s", out)
 	}
 }
+
+func TestAutoIndexIncrementalSkipsRedundantFullResolve(t *testing.T) {
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{
+		"go.mod": "module example.com/ai\n\ngo 1.22\n",
+		"a.go":   "package ai\n\nfunc A() int { return B() }\n\nfunc B() int { return 1 }\n",
+	})
+	for _, args := range [][]string{{"init"}, {"index"}, {"resolve"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	// Modify a file and trigger auto-index: it should update incrementally
+	// without re-running the full resolve command.
+	writeFiles(t, root, map[string]string{
+		"a.go": "package ai\n\nfunc A() int { return B() + 1 }\n\nfunc B() int { return 2 }\n",
+	})
+	if out, err := run(t, root, "auto-index"); err != nil {
+		t.Fatalf("auto-index: %v\n%s", err, out)
+	}
+	logBytes, err := os.ReadFile(filepath.Join(root, IndexDir, "logs", "auto-index.log"))
+	if err != nil {
+		t.Fatalf("read auto-index.log: %v", err)
+	}
+	logText := string(logBytes)
+	if !strings.Contains(logText, "Updated ") {
+		t.Errorf("expected incremental update in auto-index.log, got:\n%s", logText)
+	}
+	if strings.Contains(logText, "Resolved ") {
+		t.Errorf("expected incremental auto-index to skip redundant full resolve, got:\n%s", logText)
+	}
+}

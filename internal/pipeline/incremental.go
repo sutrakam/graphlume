@@ -340,6 +340,8 @@ func Incremental(
 	}
 
 	var touched []registry.FileStat
+	tableTouched := false
+	configTouched := false
 	for _, ch := range changes {
 		if err := ctx.Err(); err != nil {
 			return stats, err
@@ -357,6 +359,8 @@ func Incremental(
 			continue
 
 		case ChangeDeleted:
+			tableTouched = true
+			configTouched = true
 			// Removes the file's symbols, its search rows, and every edge it
 			// evidenced. Stale edges surviving a delete is precisely the
 			// failure spec §44 requires us to prevent.
@@ -370,6 +374,20 @@ func Incremental(
 			facts, err := reindexOne(ctx, walker, parsers, ch.Path, ch.SkipReason)
 			if err != nil {
 				return stats, fmt.Errorf("reindex %s: %w", ch.Path, err)
+			}
+			if len(facts.Analysis.Accesses) > 0 {
+				tableTouched = true
+			}
+			if len(facts.Analysis.ConfigReads) > 0 {
+				configTouched = true
+			}
+			for _, s := range facts.Analysis.Symbols {
+				switch s.Kind {
+				case model.KindTable:
+					tableTouched = true
+				case model.KindConfiguration:
+					configTouched = true
+				}
 			}
 			// Analysis symbols (endpoints, tables, columns, config keys) are
 			// written with the parser's, exactly as the full path does. Leaving
@@ -488,6 +506,16 @@ func Incremental(
 		if opts.Root != "" {
 			r := RestoreCompilerProof(ctx, reg, runID, opts.Root, changes)
 			stats.CompilerProofRestored = int64(r.Restored)
+		}
+		if tableTouched {
+			if _, err := reg.BindTableAccesses(ctx, runID); err != nil {
+				return stats, fmt.Errorf("bind table accesses: %w", err)
+			}
+		}
+		if configTouched {
+			if _, err := reg.BindConfigUsages(ctx, runID); err != nil {
+				return stats, fmt.Errorf("bind config usages: %w", err)
+			}
 		}
 		// Route mount prefixes (FastAPI, Flask, Express) depend on imports and
 		// mounts that may have changed. The resolve above ran the mount

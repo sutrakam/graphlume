@@ -32,6 +32,7 @@ func newServeCmd(g *Global) *cobra.Command {
 		allowEdits   bool
 		estateFile   string
 		stateless    bool
+		reuseToken   bool
 	)
 
 	cmd := &cobra.Command{
@@ -140,6 +141,9 @@ someone other than you.`,
 			if httpAddr == "" && cmd.Flags().Changed("stateless") && stateless {
 				return errors.New("--stateless applies only with --http")
 			}
+			if httpAddr == "" && reuseToken {
+				return errors.New("--reuse-token applies only with --http")
+			}
 			// The flag, when given, wins over serve.stateless in user config.
 			if !cmd.Flags().Changed("stateless") {
 				stateless = cfg.ServeStateless
@@ -244,13 +248,15 @@ someone other than you.`,
 			}
 
 			if httpAddr != "" {
-				token, generated, err := resolveToken()
+				tokenPath := filepath.Join(filepath.Dir(dbPath), "mcp-token")
+				token, generated, reused, err := resolveTokenOrReuse(tokenPath, reuseToken)
 				if err != nil {
 					return err
 				}
 				tokenFrom := "from " + mcpTokenEnv
-				if generated {
-					tokenPath := filepath.Join(filepath.Dir(dbPath), "mcp-token")
+				if reused {
+					tokenFrom = "reused from " + tokenPath
+				} else if generated {
 					if err := writeTokenFile(tokenPath, token); err != nil {
 						return err
 					}
@@ -327,6 +333,8 @@ someone other than you.`,
 	cmd.Flags().StringVar(&auditLog, "audit-log", "", "append one JSON line per tool call to this file (default: $"+auditLogEnv+"); records the call, never the answer")
 	cmd.Flags().BoolVar(&stateless, "stateless", false,
 		"with --http, keep no sessions, so clients can negotiate MCP 2026-07-28 (default: serve.stateless in user config, else stateful)")
+	cmd.Flags().BoolVar(&reuseToken, "reuse-token", false,
+		"with --http, reuse an existing .graphlume/mcp-token across restarts instead of generating a new one")
 	cmd.Flags().StringVar(&tokensFile, "tokens-file", "", "with --http, accept the named, scoped tokens in this file instead of one token (see 'serve create-token')")
 	cmd.Flags().StringVar(&profileFlag, "profile", "", "MCP profile (minimal, standard, full, compact/frontdoor)")
 	cmd.Flags().BoolVar(&allowEdits, "allow-edits", false,

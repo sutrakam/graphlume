@@ -34,6 +34,11 @@ type Options struct {
 	// writes or reads a row and exits: the pool's connections, each with its
 	// own pragmas, are most of what such a process would spend.
 	SingleConn bool
+
+	// FastReadOnly skips connection-pool pragma verification and large mmap
+	// setup for one-shot read-only hook/status lookups that immediately query
+	// the schema themselves.
+	FastReadOnly bool
 }
 
 // DB wraps a *sql.DB with GraphLume's connection policy applied.
@@ -53,6 +58,10 @@ func (d *DB) Path() string { return d.path }
 // It does not migrate; call Migrate explicitly so callers decide when schema
 // changes happen. `graphlume init` migrates, query paths do not.
 func Open(ctx context.Context, opts Options) (*DB, error) {
+	if opts.FastReadOnly {
+		opts.ReadOnly = true
+		opts.SingleConn = true
+	}
 	dsn, path := buildDSN(opts)
 
 	if path != "" {
@@ -80,28 +89,31 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 
 	// modernc's driver serialises access per connection. Indexing is a single
 	// writer with many concurrent readers, which WAL handles well.
-	db.SetMaxOpenConns(maxOpenConns(opts))
-	db.SetMaxIdleConns(4)
+	maxConns := maxOpenConns(opts)
+	db.SetMaxOpenConns(maxConns)
+	db.SetMaxIdleConns(min(4, maxConns))
 	db.SetConnMaxLifetime(0)
 
-	if path != "" {
-		// Reads the first page and the schema, which is where a truncated or
-		// overwritten file is first noticed. Without it the pragma check below
-		// swallows the driver's error and the first query reports a bare
-		// "database disk image is malformed (11)".
-		var n int
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
-			_ = db.Close()
-			if IsCorrupt(err) {
-				return nil, &ErrCorrupt{Path: path, Cause: err}
+	if !opts.FastReadOnly {
+		if path != "" {
+			// Reads the first page and the schema, which is where a truncated or
+			// overwritten file is first noticed. Without it the pragma check below
+			// swallows the driver's error and the first query reports a bare
+			// "database disk image is malformed (11)".
+			var n int
+			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
+				_ = db.Close()
+				if IsCorrupt(err) {
+					return nil, &ErrCorrupt{Path: path, Cause: err}
+				}
+				return nil, err
 			}
+		}
+
+		if err := verifyPragmas(ctx, db, opts); err != nil {
+			_ = db.Close()
 			return nil, err
 		}
-	}
-
-	if err := verifyPragmas(ctx, db, opts); err != nil {
-		_ = db.Close()
-		return nil, err
 	}
 	return &DB{DB: db, path: path, busyMillis: busyMillis(opts)}, nil
 }
@@ -149,6 +161,13 @@ var memCounter atomic.Uint64
 //
 // Anything that must hold for all queries belongs here, never in an Exec.
 func connectionPragmas(opts Options) []string {
+	if opts.FastReadOnly {
+		return []string{
+			"busy_timeout(" + itoa(busyMillis(opts)) + ")",
+			"temp_store(MEMORY)",
+			"cache_size(-8000)",
+		}
+	}
 	return []string{
 		// Referential integrity. The graph invariant gate depends on it.
 		"foreign_keys(1)",

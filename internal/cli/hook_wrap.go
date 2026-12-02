@@ -82,7 +82,9 @@ func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee bool, m
 		Root: root, Cwd: cwd, Shell: hookShell(), Command: line, Args: args, Stdin: os.Stdin,
 		MaxTokens: cfg.MaxOutputTokens, AlwaysTee: alwaysTee,
 		Index: func() *hookindex.Index {
-			ix, stop := openHookIndex(context.Background(), root)
+			ixCtx, cancel := context.WithTimeout(context.Background(), hookDecide)
+			defer cancel()
+			ix, stop := openHookIndex(ixCtx, root)
 			closeIndex = stop
 			return ix
 		},
@@ -119,17 +121,25 @@ func recordWrap(root, line string, res tee.Result, shown int64) {
 	if fi, err := os.Stat(filepath.Join(root, IndexDir)); root == "" || err != nil || !fi.IsDir() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), hookRecord)
-	defer cancel()
-	now := time.Now()
-	l, err := hookledger.Open(ctx, root)
-	if err != nil {
-		return
+	recDone := make(chan struct{})
+	go func() {
+		defer close(recDone)
+		ctx, cancel := context.WithTimeout(context.Background(), hookRecord)
+		defer cancel()
+		now := time.Now()
+		l, err := hookledger.Open(ctx, root)
+		if err != nil {
+			return
+		}
+		defer func() { _ = l.Close() }()
+		_ = l.Add(ctx, hookledger.Row{Session: os.Getenv(hookSessionEnv), Time: now, Tool: "Bash", Hash: hookledger.Hash(line),
+			Route: hookledger.RouteWrap, Raw: res.RawBytes, Compressed: shown, ExitCode: &res.ExitCode, TeePath: res.Log})
+		_ = l.Prune(ctx, now)
+	}()
+	select {
+	case <-recDone:
+	case <-time.After(hookRecord):
 	}
-	defer func() { _ = l.Close() }()
-	_ = l.Add(ctx, hookledger.Row{Session: os.Getenv(hookSessionEnv), Time: now, Tool: "Bash", Hash: hookledger.Hash(line),
-		Route: hookledger.RouteWrap, Raw: res.RawBytes, Compressed: shown, ExitCode: &res.ExitCode, TeePath: res.Log})
-	_ = l.Prune(ctx, now)
 }
 
 // hookShell is the shell a command is run by: sh, which reads no startup file

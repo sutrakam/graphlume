@@ -291,7 +291,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		}
 		env := os.Environ()
 		if e.NodeHeapMB > 0 {
-			env = append(env, fmt.Sprintf("NODE_OPTIONS=--max-old-space-size=%d", e.NodeHeapMB))
+			env = setEnv(env, "NODE_OPTIONS", fmt.Sprintf("--max-old-space-size=%d", e.NodeHeapMB))
 		}
 		return Command{Path: inst.Path, Args: args, Dir: projectDir, Env: env}, nil
 
@@ -333,7 +333,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			args = append(args, "--environment", envFile)
 		}
 		if e.NodeHeapMB > 0 {
-			env = append(env, fmt.Sprintf("NODE_OPTIONS=--max-old-space-size=%d", e.NodeHeapMB))
+			env = setEnv(env, "NODE_OPTIONS", fmt.Sprintf("--max-old-space-size=%d", e.NodeHeapMB))
 		}
 		return Command{
 			Path: inst.Path,

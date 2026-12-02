@@ -564,10 +564,10 @@ func TestNativeLanguagesHaveCacheFamilies(t *testing.T) {
 	}
 }
 
-// A src-layout Python project gets a one-line analysis config naming src, a
-// project with its own pyrightconfig.json is left alone, a project with no src
-// directory (or a link called src) gets nothing, and what was written is
-// reported so it can be removed.
+// A src-layout Python project gets an analysis config naming src, a project
+// with its own pyrightconfig.json is left alone, a project with no src
+// directory (or a link called src) gets only the exclusions, and what was
+// written is reported so it can be removed.
 func TestPythonSourceRootsAreConfiguredNotImported(t *testing.T) {
 	root := t.TempDir()
 	mk := func(rel string) string {
@@ -577,7 +577,6 @@ func TestPythonSourceRootsAreConfiguredNotImported(t *testing.T) {
 		}
 		return d
 	}
-	srcLayout := mk("a")
 	mk("a/src")
 	hasConfig := mk("b")
 	mk("b/src")
@@ -595,16 +594,63 @@ func TestPythonSourceRootsAreConfiguredNotImported(t *testing.T) {
 		{Language: indexer.LangPython, Dir: "c"}, {Language: indexer.LangPython, Dir: "d"},
 		{Language: indexer.LangTypeScript, Dir: "a"},
 	}
-	wrote := writePythonSourceRoots(root, ps)
-	if len(wrote) != 1 || wrote[0] != filepath.Join(srcLayout, "pyrightconfig.json") {
-		t.Fatalf("wrote %v, want only a/pyrightconfig.json", wrote)
+	wrote := stagePythonConfigs(root, ps)
+	if len(wrote) != 3 {
+		t.Fatalf("wrote %v, want a, c and d", wrote)
 	}
-	got, err := os.ReadFile(wrote[0])
-	if err != nil || string(got) != pythonRootConfig {
-		t.Errorf("content = %q, %v", got, err)
+	want := map[string]string{
+		"a": pythonRootAndExcludeConfig, // src layout
+		"c": pythonExcludeConfig,        // flat
+		"d": pythonExcludeConfig,        // src is a link: not named
+	}
+	for dir, w := range want {
+		got, err := os.ReadFile(filepath.Join(root, dir, "pyrightconfig.json"))
+		if err != nil || string(got) != w {
+			t.Errorf("%s: content = %q, %v; want %q", dir, got, err, w)
+		}
 	}
 	if b, _ := os.ReadFile(filepath.Join(hasConfig, "pyrightconfig.json")); string(b) != "{}" {
 		t.Errorf("a project's own config was overwritten: %q", b)
+	}
+}
+
+func TestStagePythonConfigsCombinesSrcRootAndExcludes(t *testing.T) {
+	root := t.TempDir()
+	mk := func(rel string) string {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	srcLayout := mk("a")
+	if err := os.MkdirAll(filepath.Join(srcLayout, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	flat := mk("b")
+	existing := mk("c")
+	if err := os.WriteFile(filepath.Join(existing, "pyrightconfig.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ps := []indexer.Project{
+		{Language: indexer.LangPython, Dir: "a"},
+		{Language: indexer.LangPython, Dir: "b"},
+		{Language: indexer.LangPython, Dir: "c"},
+	}
+	wrote := stagePythonConfigs(root, ps)
+	if len(wrote) != 2 {
+		t.Fatalf("wrote %d files (%v), want 2", len(wrote), wrote)
+	}
+	gotSrc, err := os.ReadFile(filepath.Join(srcLayout, "pyrightconfig.json"))
+	if err != nil || string(gotSrc) != pythonRootAndExcludeConfig {
+		t.Errorf("src-layout config = %q, %v; want %q", gotSrc, err, pythonRootAndExcludeConfig)
+	}
+	gotFlat, err := os.ReadFile(filepath.Join(flat, "pyrightconfig.json"))
+	if err != nil || string(gotFlat) != pythonExcludeConfig {
+		t.Errorf("flat config = %q, %v; want %q", gotFlat, err, pythonExcludeConfig)
+	}
+	if b, _ := os.ReadFile(filepath.Join(existing, "pyrightconfig.json")); string(b) != "{}" {
+		t.Errorf("existing pyrightconfig.json overwritten: %q", b)
 	}
 }
 

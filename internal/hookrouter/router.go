@@ -11,6 +11,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/hookindex"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 const (
@@ -21,8 +22,8 @@ const (
 	// characters and replaces a longer one with a file.
 	maxReason = 8 << 10
 
-	maxDefinitions = 8
-	maxCallers     = 12
+	maxDefinitions = 5
+	maxCallers     = 6
 )
 
 // Index is what the guards ask. Both methods answer nothing (nil, no error)
@@ -44,6 +45,9 @@ type Router struct {
 	// SemanticDiff is set when `graphlume diff --semantic` exists and can
 	// answer for the working tree.
 	SemanticDiff bool
+	// PrecheckRead skips opening the SQLite index when the target file on disk
+	// is short, secret-bearing, missing, or over MaxFileBytes.
+	PrecheckRead bool
 	Now          func() time.Time
 }
 
@@ -274,6 +278,10 @@ func given(in map[string]any, key string) bool {
 	return ok && v != nil
 }
 
+type fileContentIndex interface {
+	FileWithContent(ctx context.Context, path string, src []byte) (*hookindex.File, error)
+}
+
 // read answers a whole-file Read of a long indexed file with its outline. The
 // second value is the size of the file not read.
 func (r *Router) read(ctx context.Context, in Input, p string) (*Output, int64) {
@@ -281,14 +289,44 @@ func (r *Router) read(ctx context.Context, in Input, p string) (*Output, int64) 
 		return nil, 0
 	}
 	p = r.abs(in, p)
-	if _, ok := hookindex.Rel(r.Root, p); !ok {
+	rel, ok := hookindex.Rel(r.Root, p)
+	if !ok {
 		return nil, 0
+	}
+	var preRead []byte
+	if r.PrecheckRead {
+		if security.IsSecretBearingPath(rel) {
+			return nil, 0
+		}
+		src, resolved, err := security.ReadFileContained(r.Root, rel, security.WithMaxBytes(hookindex.MaxFileBytes))
+		if err != nil {
+			return nil, 0
+		}
+		if resRel, ok := hookindex.Rel(r.Root, resolved); !ok || security.IsSecretBearingPath(resRel) {
+			return nil, 0
+		}
+		if hookindex.CountLines(src) <= r.Config.ReadMinLines {
+			return nil, 0
+		}
+		preRead = src
 	}
 	ix := r.index(ctx)
 	if ix == nil {
 		return nil, 0
 	}
-	f, err := ix.File(ctx, p)
+	var (
+		f   *hookindex.File
+		err error
+	)
+	if preRead != nil {
+		if fc, ok := ix.(fileContentIndex); ok {
+			f, err = fc.FileWithContent(ctx, p, preRead)
+		} else {
+			f, err = ix.File(ctx, p)
+		}
+	} else {
+		f, err = ix.File(ctx, p)
+	}
 	if err != nil || f == nil || f.Lines <= r.Config.ReadMinLines || len(f.Symbols) == 0 {
 		return nil, 0
 	}

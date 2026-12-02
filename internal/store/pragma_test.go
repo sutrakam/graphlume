@@ -125,3 +125,31 @@ func TestCascadeFiresUnderConcurrency(t *testing.T) {
 		}
 	}
 }
+
+func TestFastReadOnlyEnforcesReadOnlyAndSingleConn(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "ro.db")
+	wdb, err := Open(ctx, Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Migrate(ctx, wdb.DB, func() int64 { return 0 }); err != nil {
+		_ = wdb.Close()
+		t.Fatal(err)
+	}
+	_ = wdb.Close()
+
+	// Set only FastReadOnly: Open must still enforce ReadOnly and SingleConn.
+	rdb, err := Open(ctx, Options{Path: path, FastReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rdb.Close() }()
+
+	if _, err := rdb.ExecContext(ctx, `INSERT INTO index_runs(id, status, started_unix) VALUES(99, 'indexing', 0)`); err == nil {
+		t.Fatal("FastReadOnly allowed write without ReadOnly explicitly set")
+	}
+	if got := rdb.Stats().MaxOpenConnections; got != 1 {
+		t.Errorf("MaxOpenConnections = %d, want 1", got)
+	}
+}

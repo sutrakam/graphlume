@@ -645,6 +645,15 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 	d.ModTimeUnix = info.ModTime().Unix()
 
 	if d.SizeBytes > w.maxFileSize {
+		if trust != nil {
+			changed, hasChange := changeTimeUnix(info)
+			if known, ok := trust.unchanged(rel, d.SizeBytes, d.ModTimeUnix, changed, hasChange); ok && known.SkipReason == SkipBinary {
+				d.setDetection(w.detector.Detect(rel, nil, nil))
+				d.Unread = true
+				d.Skipped, d.SkipReason = true, SkipBinary
+				return d
+			}
+		}
 		d.setDetection(w.detector.Detect(rel, nil, siblings))
 		d.Skipped, d.SkipReason = true, SkipTooLarge
 		// A spreadsheet or archive over the limit is binary first: raising

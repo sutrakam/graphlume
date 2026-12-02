@@ -561,7 +561,14 @@ func layoutTokens(oldPaths []string, now []registry.FileRef, moved bool) map[str
 			if _, ok := y[k]; ok {
 				continue
 			}
-			_, v, _ := strings.Cut(k, "\x00")
+			kind, v, _ := strings.Cut(k, "\x00")
+			// A directory path key names the full path so unchanged ancestors
+			// match both sides, but only the directory's own base name is new
+			// or gone; splitting ancestor segments would re-resolve every file
+			// whose imports or receivers share a parent folder name.
+			if kind == "dir" {
+				v = path.Base(v)
+			}
 			for _, s := range segments(v) {
 				out[s] = struct{}{}
 			}

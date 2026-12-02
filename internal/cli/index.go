@@ -96,7 +96,7 @@ revision in place.`,
 			}
 			defer unlock()
 			if !full {
-				done, err := tryIncremental(cmd, g, showDig, rehash)
+				done, err := tryIncremental(cmd, g, workers, showDig, rehash, limiter)
 				if err != nil {
 					return err
 				}
@@ -153,10 +153,13 @@ type incrementalReport struct {
 //
 // Returns false when there is nothing to update — no index, or an index that
 // has never been populated — so the caller can fall back to a full build.
-func tryIncremental(cmd *cobra.Command, g *Global, showDigest, rehash bool) (bool, error) {
+func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, rehash bool, limiter *indexMemoryLimit) (bool, error) {
 	// The update is the path `index` takes most, so it is profiled the way
 	// a full build is (GRAPHLUME_PROFILE_DIR).
 	defer startProfiling()()
+	// Apply the default soft heap limit on incremental updates too, where the
+	// live working set is bounded to changed files rather than the whole repo.
+	limiter.Discovered(1, 1<<20)
 	ctx := cmd.Context()
 	cfg := g.Config()
 	start := time.Now()
@@ -182,7 +185,14 @@ func tryIncremental(cmd *cobra.Command, g *Global, showDigest, rehash bool) (boo
 		return false, fmt.Errorf("read current index revision: %w", err)
 	}
 
-	walker, err := fs.NewWalker(cfg.RepoRoot, cfg)
+	if workers == 0 && g.backgroundWorkers > 0 {
+		workers = g.backgroundWorkers
+	}
+	var walkerOpts []fs.Option
+	if workers > 0 {
+		walkerOpts = append(walkerOpts, fs.WithWorkers(workers))
+	}
+	walker, err := fs.NewWalker(cfg.RepoRoot, cfg, walkerOpts...)
 	if err != nil {
 		return false, fmt.Errorf("prepare discovery: %w", err)
 	}
@@ -401,7 +411,14 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		}
 	}
 
-	walker, err := fs.NewWalker(cfg.RepoRoot, cfg)
+	if workers == 0 && g.backgroundWorkers > 0 {
+		workers = g.backgroundWorkers
+	}
+	var walkerOpts []fs.Option
+	if workers > 0 {
+		walkerOpts = append(walkerOpts, fs.WithWorkers(workers))
+	}
+	walker, err := fs.NewWalker(cfg.RepoRoot, cfg, walkerOpts...)
 	if err != nil {
 		return fmt.Errorf("prepare discovery: %w", err)
 	}

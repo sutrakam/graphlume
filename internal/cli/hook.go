@@ -18,11 +18,17 @@ import (
 const (
 	// hookInputWait is how long the hook waits for Claude Code's input, which
 	// is written before the hook starts.
-	hookInputWait = 2 * time.Second
+	hookInputWait = 1500 * time.Millisecond
 	// hookDecide bounds a decision; past it the call goes through.
-	hookDecide = 500 * time.Millisecond
+	hookDecide = 1000 * time.Millisecond
 	// hookRecord bounds the ledger write; past it the row is dropped.
 	hookRecord = 250 * time.Millisecond
+	// hookIndexBusy caps how long the hook's read-only index open waits on a
+	// SQLite lock; failing open immediately beats waiting 10s for a writer.
+	hookIndexBusy = 50 * time.Millisecond
+	// hookWallLimit bounds the entire pre-tool invocation so even stalled disk
+	// I/O or Close() cannot push the process past Claude Code's 5s timeout.
+	hookWallLimit = 2500 * time.Millisecond
 )
 
 // newHookCmd is the parent of what Claude Code runs. It is not `hooks`, which
@@ -80,6 +86,7 @@ label and byte counts.`,
 // it has been written.
 func preTool(ctx context.Context, g *Global, stdin io.Reader) (answer []byte, done func()) {
 	done = func() {}
+	deadline := time.Now().Add(hookWallLimit)
 	// A panic here must not fail the user's call.
 	defer func() {
 		if recover() != nil {
@@ -90,53 +97,98 @@ func preTool(ctx context.Context, g *Global, stdin io.Reader) (answer []byte, do
 	if !ok {
 		return nil, done
 	}
-	root := hookRoot(g, in.CWD)
-	if root == "" {
+	rem := time.Until(deadline)
+	if rem <= 0 {
 		return nil, done
 	}
-	cfg, err := hookrouter.LoadConfig(root)
-	if err != nil {
-		return nil, done // doctor says why
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, done
-	}
-	ctx, cancel := context.WithTimeout(ctx, hookDecide)
+	budget := min(hookDecide, rem)
+	decideCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	var closeIndex func()
-	defer func() {
-		if closeIndex != nil {
-			closeIndex()
-		}
-	}()
-	r := hookrouter.Router{
-		Root: root, Config: cfg, Binary: hookBinary(),
-		Rules: func() hookrouter.Rules { return hookRules(home, root, in.CWD) },
-		Index: func(ctx context.Context) hookrouter.Index {
-			ix, stop := openHookIndex(ctx, root)
-			closeIndex = stop
-			if ix == nil {
-				return nil // not ix: a nil *Index in the interface is not nil
+
+	type decision struct {
+		answer []byte
+		root   string
+		row    hookledger.Row
+		record bool
+	}
+	ch := make(chan decision, 1)
+	go func() {
+		var d decision
+		defer func() {
+			if recover() != nil {
+				d = decision{}
 			}
-			return ix
-		},
-		SemanticDiff: semanticDiffAvailable(g),
-	}
-	out, row, record := r.Dispatch(ctx, in)
-	if out != nil {
-		if answer, err = out.Encode(); err != nil {
-			return nil, done
+			ch <- d
+		}()
+		root := hookRoot(g, in.CWD)
+		if root == "" {
+			return
 		}
+		cfg, err := hookrouter.LoadConfig(root)
+		if err != nil {
+			return // doctor says why
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return
+		}
+		var closeIndex func()
+		defer func() {
+			if closeIndex != nil {
+				closeIndex()
+			}
+		}()
+		r := hookrouter.Router{
+			Root: root, Config: cfg, Binary: hookBinary(),
+			Rules: func() hookrouter.Rules { return hookRules(home, root, in.CWD) },
+			Index: func(ctx context.Context) hookrouter.Index {
+				ix, stop := openHookIndex(ctx, root)
+				closeIndex = stop
+				if ix == nil {
+					return nil // not ix: a nil *Index in the interface is not nil
+				}
+				return ix
+			},
+			SemanticDiff: semanticDiffAvailable(g),
+			PrecheckRead: true,
+		}
+		out, row, record := r.Dispatch(decideCtx, in)
+		if out != nil {
+			encoded, err := out.Encode()
+			if err != nil {
+				return
+			}
+			d.answer = encoded
+		}
+		d.root, d.row, d.record = root, row, record
+	}()
+
+	var res decision
+	select {
+	case res = <-ch:
+	case <-decideCtx.Done():
+		return nil, done
 	}
-	if record {
+	if res.record {
 		done = func() {
-			ctx, cancel := context.WithTimeout(context.Background(), hookRecord)
-			defer cancel()
-			hookledger.Record(ctx, root, row)
+			wait := min(hookRecord, time.Until(deadline))
+			if wait <= 0 {
+				return
+			}
+			recDone := make(chan struct{})
+			go func() {
+				defer close(recDone)
+				rctx, rcancel := context.WithTimeout(context.Background(), wait)
+				defer rcancel()
+				hookledger.Record(rctx, res.root, res.row)
+			}()
+			select {
+			case <-recDone:
+			case <-time.After(wait):
+			}
 		}
 	}
-	return answer, done
+	return res.answer, done
 }
 
 func readPreTool(r io.Reader) (hookrouter.Input, bool) {
@@ -210,7 +262,7 @@ func openHookIndex(ctx context.Context, root string) (*hookindex.Index, func()) 
 	if _, err := os.Stat(path); err != nil {
 		return nil, nil
 	}
-	db, err := openReadOnlySingle(ctx, path)
+	db, err := openReadOnlySingleWithBusy(ctx, path, hookIndexBusy)
 	if err != nil {
 		return nil, nil
 	}

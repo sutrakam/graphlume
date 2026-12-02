@@ -364,8 +364,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 				opts.Logger.Warn("could not record staged files", "dir", dir, "error", err)
 			}
 		}
-		record(writePythonSourceRoots(opts.Root, toRunProjects(toRun)))
-		record(stagePythonExcludes(opts.Root, toRunProjects(toRun)))
+		record(stagePythonConfigs(opts.Root, toRunProjects(toRun)))
 		record(stageVueMirrors(opts.Root, toRunProjects(toRun)))
 		shadows, staged := stageSvelteShadows(opts.Root, prep)
 		record(staged)
@@ -636,68 +635,43 @@ func inferredTsconfigs(root string, projects []indexer.Project) []string {
 	return out
 }
 
-// pythonRootConfig is the whole of the configuration written for a Python
-// project: a fixed literal naming the one directory a project is laid out in.
-const pythonRootConfig = "{\"extraPaths\": [\"src\"]}\n"
+// pythonExcludeList keeps scip-python out of virtualenvs, caches and build
+// output, which it would otherwise traverse.
+const pythonExcludeList = `["**/.venv*", "**/venv*", "**/env*", "**/__pycache__", "**/node_modules", "**/.tox", "**/.mypy_cache", "**/.pytest_cache", "**/.ruff_cache", "**/.hypothesis", "**/.nox", "**/.git", "**/dist", "**/build", "**/.eggs", "**/*.egg-info", "**/site-packages", "**/.graphlume", "**/test-results", "**/htmlcov"]`
 
-// writePythonSourceRoots tells scip-python's static analysis where a src-layout
-// project's own modules are, and returns the files it wrote so they can be
-// removed after the run.
+const pythonExcludeConfig = "{\"exclude\": " + pythonExcludeList + "}\n"
+
+const pythonRootAndExcludeConfig = "{\"extraPaths\": [\"src\"], \"exclude\": " + pythonExcludeList + "}\n"
+
+// stagePythonConfigs writes a temporary pyrightconfig.json for Python projects
+// that lack one, combining src-layout extraPaths (when src/ is a real dir)
+// with exclusions so scip-python never traverses virtualenvs or caches.
 //
-// Without it `import click` in click's tests resolved to a click 8.1.8 in the
-// user's site-packages and not to the checkout, so the compiler spelled the
-// checkout's symbols as another copy's and no call in the tests joined to a
-// definition of the repository (pallets/click: 902 calls proven, and the test
-// call TestType().to_info_dict() was never bound to the checkout's method).
-//
-// This is analysis configuration. The repository's code is not run and its
-// text is not read: the file is written only when the project has a directory
-// named src (not a link) and no pyrightconfig.json of its own, and its content
-// is the literal above. Putting src on PYTHONPATH instead was rejected: the
-// indexer starts a Python interpreter, which would import a sitecustomize.py,
-// a .pth file or a file named like a standard-library module from it.
-func writePythonSourceRoots(root string, projects []indexer.Project) []string {
+// extraPaths tells the static analysis where a src-layout project's own
+// modules are. Without it `import click` in click's tests resolved to a copy
+// in the user's site-packages, not the checkout, and no test call joined to a
+// definition of the repository. This is analysis configuration: the
+// repository's code is not run, the content is a fixed literal, and a
+// project's own pyrightconfig.json is never replaced. Putting src on
+// PYTHONPATH instead was rejected: the indexer starts a Python interpreter,
+// which would import a sitecustomize.py or .pth file from it.
+func stagePythonConfigs(root string, projects []indexer.Project) []string {
 	var out []string
 	for _, p := range projects {
 		if p.Language != indexer.LangPython {
 			continue
 		}
 		dir := filepath.Join(root, filepath.FromSlash(p.Dir))
-		if fi, err := os.Lstat(filepath.Join(dir, "src")); err != nil || !fi.IsDir() {
-			continue
-		}
 		f := filepath.Join(dir, "pyrightconfig.json")
 		w, err := os.OpenFile(f, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // a fixed name inside the project being indexed
 		if err != nil {
-			continue // one already exists: the project's own governs
-		}
-		_, werr := w.WriteString(pythonRootConfig)
-		if cerr := w.Close(); werr != nil || cerr != nil {
-			_ = os.Remove(f)
-			continue
-		}
-		out = append(out, f)
-	}
-	return out
-}
-
-const pythonExcludeConfig = "{\"exclude\": [\"**/.venv*\", \"**/venv*\", \"**/env*\", \"**/__pycache__\", \"**/node_modules\", \"**/.tox\", \"**/.mypy_cache\", \"**/.pytest_cache\"]}\n"
-
-// stagePythonExcludes writes a lightweight exclusion config when a Python project has no pyrightconfig.json,
-// preventing Pyright from traversing large virtual environments or build caches.
-func stagePythonExcludes(root string, projects []indexer.Project) []string {
-	var out []string
-	for _, p := range projects {
-		if p.Language != indexer.LangPython {
-			continue
-		}
-		dir := filepath.Join(root, filepath.FromSlash(p.Dir))
-		f := filepath.Join(dir, "pyrightconfig.json")
-		w, err := os.OpenFile(f, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec
-		if err != nil {
 			continue // Already exists or already staged
 		}
-		_, werr := w.WriteString(pythonExcludeConfig)
+		content := pythonExcludeConfig
+		if fi, serr := os.Lstat(filepath.Join(dir, "src")); serr == nil && fi.IsDir() {
+			content = pythonRootAndExcludeConfig
+		}
+		_, werr := w.WriteString(content)
 		if cerr := w.Close(); werr != nil || cerr != nil {
 			_ = os.Remove(f)
 			continue

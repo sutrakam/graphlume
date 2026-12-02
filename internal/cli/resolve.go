@@ -260,12 +260,12 @@ servers that evaluate project build files).`,
 				// nothing it reads has changed, and import what it left.
 				ciCfg := cfg
 				ciCfg.Accuracy = mode
-				background = backgroundEnrichment(g, foreground)
+				background = !g.noExternalCompilers && backgroundEnrichment(g, foreground)
 				var progress *compilerProgress
 				if !g.Quiet && !g.JSON {
 					progress = newCompilerProgress(ui)
 				}
-				if !background {
+				if !background && !g.noExternalCompilers {
 					traced := newTraceSteps()
 					ciStarted := time.Now()
 					ranFailed := map[string]bool{}

@@ -249,3 +249,37 @@ func BenchmarkHookPreTool(b *testing.B) {
 		})
 	}
 }
+
+func TestPreToolFailsOpenQuicklyUnderWriteLock(t *testing.T) {
+	root := hookProject(t)
+	db, err := openWritable(context.Background(), &Global{}, filepath.Join(root, IndexDir, IndexFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	// Hold an exclusive lock on index.db to simulate a contending writer.
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(context.Background(), `BEGIN EXCLUSIVE`); err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), `ROLLBACK`)
+		_ = conn.Close()
+	}()
+
+	start := time.Now()
+	big := filepath.Join(root, "billing", "settle.go")
+	out, errOut, err := runHook(t, root, strings.NewReader(preToolEvent(t, root, "Read", map[string]any{"file_path": big})), "hook", "pre-tool")
+	elapsed := time.Since(start)
+	if err != nil || errOut != "" {
+		t.Fatalf("unexpected error under lock: err=%v errOut=%q out=%q", err, errOut, out)
+	}
+	if elapsed >= 2*time.Second {
+		t.Fatalf("pre-tool took %s under exclusive lock; must fail open well within Claude's 5s timeout", elapsed)
+	}
+}
