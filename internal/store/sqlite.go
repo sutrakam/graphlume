@@ -214,6 +214,7 @@ func buildDSN(opts Options) (dsn, path string) {
 		// WAL is a database-level setting, but issuing it per connection is
 		// harmless and guarantees it regardless of which connection opens first.
 		params = append(params, "_pragma=journal_mode(WAL)")
+		params = append(params, "_pragma=journal_size_limit("+itoa(JournalSizeLimitBytes)+")")
 	} else {
 		params = append(params, "mode=ro")
 		// A WAL database is read through a shared-memory file (-shm) that a
@@ -346,3 +347,14 @@ func readOnlyLocation(path string) bool {
 // no-op on one that already holds tables: an index created with another mode
 // keeps it, and Compact leaves such an index alone.
 const newDatabasePragma = "auto_vacuum(INCREMENTAL)"
+
+// JournalSizeLimitBytes is PRAGMA journal_size_limit on every writable
+// connection: 64 MiB.
+//
+// It does not cap how large the WAL grows; that is bounded by the largest
+// write transaction and by readers that keep a checkpoint from resetting the
+// log. It truncates the -wal file to this size (or to the size of the commit
+// that follows a reset, if larger) at the first commit after a checkpoint has
+// reset the log, so a WAL that grew during a full index does not stay
+// hundreds of MB on disk (docs/rfc-review/research/storage.md, F1).
+const JournalSizeLimitBytes = 64 << 20

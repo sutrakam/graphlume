@@ -153,3 +153,41 @@ func TestFastReadOnlyEnforcesReadOnlyAndSingleConn(t *testing.T) {
 		t.Errorf("MaxOpenConnections = %d, want 1", got)
 	}
 }
+
+// No connection set journal_size_limit, so a WAL that grew during a large
+// write stayed that size on disk (README M11). It is a per-connection pragma,
+// so it is checked across more borrows than the pool holds.
+func TestJournalSizeLimitOnEveryWritableConnection(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, Options{Path: filepath.Join(t.TempDir(), "j.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	const samples = 32
+	var (
+		wg  sync.WaitGroup
+		mu  sync.Mutex
+		bad []int64
+	)
+	for i := 0; i < samples; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var n int64
+			if err := db.QueryRowContext(ctx, `PRAGMA journal_size_limit`).Scan(&n); err != nil {
+				return
+			}
+			if n != JournalSizeLimitBytes {
+				mu.Lock()
+				bad = append(bad, n)
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if len(bad) > 0 {
+		t.Fatalf("journal_size_limit is %v on %d of %d borrows, want %d", bad, len(bad), samples, JournalSizeLimitBytes)
+	}
+}
