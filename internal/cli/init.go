@@ -361,7 +361,13 @@ func newInitCmd(g *Global) *cobra.Command {
 			// pass; without a second, incremental pass the index is out of
 			// date the moment init returns, by init's own files.
 			if withIndex && (withAgents || withRules) {
+				// This pass prints nothing and can take half a minute on a
+				// large Go repository (it type-checks again), so say so: a
+				// silent pause here reads as a hang.
+				spin := newProgressBar(cmd.ErrOrStderr(), "refresh", g.Quiet || g.JSON)
+				spin.StartSpinTTYOnly("Refreshing the index with the files init just wrote...")
 				refreshAfterOwnFiles(ctx, g)
+				spin.Stop()
 			}
 
 			if !setupRan {
