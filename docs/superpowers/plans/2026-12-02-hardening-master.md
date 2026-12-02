@@ -61,6 +61,8 @@ Phase E     Only if measured targets fail: mmap CSR · generation files · daemo
    - the W6 install, container and stream keys.
 3. W2 Task 1 (modernc v1.63.0) lands alone. Its gates: the full suite, the W0 plan goldens, and `doctor --baseline` compared before and after.
 4. W5 starts only after D3, and its Task 1 lands before its Task 6 (W5 correction 2).
+5. W5 Task 12 (the M9 `pickCapped` fix) is independent and unconditional: it may land as soon as W0 lands, ahead of the rest of W5, because it fixes a live full-index bug.
+6. W5 Tasks 20-21 (read-path measurement and any adjacency cache) run only after W0 timings exist; Task 21 is built only if Task 20 says so.
 
 ## 3. Cross-workstream file sequencing (mandatory)
 
@@ -74,7 +76,7 @@ Phase E     Only if measured targets fail: mmap CSR · generation files · daemo
 | `internal/pipeline/compilerindex.go` | W1 T8 → W3 T6 → W4 T25 → W6 T7 → W6 T12 → W6 T17 → W6 T20 |
 | `internal/config/config.go` | W3 T0 → W2 T2 → W3 T8 → W4 T1 → W5 T3 → W6 T1 → W8 T1 |
 | `internal/registry/replace.go` | W2 T7 → W2 T8 → W4 T4 → W5 T5 → W5 T6 → W5 T10 |
-| `internal/pipeline/incremental.go` | W2 T9 → W4 T11 → W5 T3 → W5 T7 → W5 T8 → W5 T18 |
+| `internal/pipeline/incremental.go` | W2 T9 → W4 T11 → W5 T3 → W5 T7 → W5 T8 → W5 T18 (W5 T8 moves into W2 `ApplyFile`, see W5 plan) |
 | `internal/cli/editrefresh.go` | W4 T14 → W4 T17 → W4 T18 → W4 T20 → W4 T22 → W5 T3 |
 | `internal/indexer/provision.go` | W1 T9 → W6 T1 → W6 T4 → W6 T6 → W6 T22 |
 | `internal/registry/writer.go` | W3 T1 → W2 T19 → W2 T20 → W2 T21 → W5 T5 |
@@ -94,7 +96,7 @@ Phase E     Only if measured targets fail: mmap CSR · generation files · daemo
 | `internal/registry/reresolve.go` | W4 T3 → W5 T1 |
 | `internal/cli/index.go` | W4 T12 → W5 T3 |
 | `internal/claudeconfig/hooks.go` | W4 T36 → W8 T7 |
-| `internal/resolve/infer/{language,resolver}.go` (comment edits) | W1 T13 → W3 T20 → W5 T12 |
+| `internal/resolve/infer/{language,resolver}.go` (comment edits) | W1 T13 → W3 T20 → W5 T12 (M9 fix) |
 
 **Migration numbering:** every migration takes the next free number **at execution time** (`NNNN = max + 1`; `store.LoadMigrations` refuses duplicates, `migrate.go:78-80`). W2's names `0008_storage_indexes.sql` and `0009_file_text.sql` are placeholders for "next" and "next + 1". Two tasks that add migrations never run in parallel.
 
