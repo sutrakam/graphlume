@@ -4028,7 +4028,7 @@ repository.
 
 ```
 graphlume index export --out DIR [--allow-dirty]
-graphlume index pull [--commit SHA] [--repo OWNER/NAME] [--force] [--update] [--lookback N]
+graphlume index pull [--commit SHA] [--repo OWNER/NAME] [--force] [--update] [--lookback N] [--workflow FILE]
 ```
 
 **`index export`** writes `DIR/index.db`, a consistent snapshot of the committed
@@ -4072,6 +4072,15 @@ repository's Actions artifacts (default: the `origin` remote), downloads it with
   is. It then runs nothing: `graphlume index` brings it up to date
   incrementally, or pass `--update` to do that straight away. An expired
   artifact is reported as expired.
+- **Which runs are trusted.** An artifact is used only when GitHub records that
+  the run which uploaded it built exactly that commit, in this repository (not a
+  fork), from a `push`, `schedule` or `workflow_dispatch` event on the default
+  branch, and finished successfully. The downloaded zip must match the digest
+  GitHub recorded at upload (artifacts from `actions/upload-artifact` v4 or
+  later). `--workflow FILE`, or `pull: {workflow: FILE}` in user config (never
+  `.graphlume.yml`), also pins the workflow file. A refused artifact is named
+  with the reason, and an older commit's artifact is tried next. The report's
+  `run` field names the run that was used.
 - Paths in the index are relative to the repository root and no checkout path
   is stored, so an index built in CI works from any directory it is pulled into.
   Every file is re-hashed on the first local `index`, because modification times
@@ -5062,7 +5071,7 @@ of a project's files match and the indexer version is the same, the next
 `resolve` uses CI's index instead of running the indexer.
 
 ```bash
-graphlume scip pull [--commit SHA] [--repo OWNER/NAME] [--lookback N] [--from DIR]
+graphlume scip pull [--commit SHA] [--repo OWNER/NAME] [--lookback N] [--workflow FILE] [--from DIR]
 ```
 
 `--from DIR` imports an artifact already downloaded and unpacked, with no

@@ -31,6 +31,8 @@ type scipPullReport struct {
 	Commit        string                  `json:"commit,omitempty"`
 	CommitsBehind int                     `json:"commits_behind,omitempty"`
 	ArtifactID    int64                   `json:"artifact_id,omitempty"`
+	Run           *pulledRun              `json:"run,omitempty"`
+	Refused       []string                `json:"refused,omitempty"`
 	Indexes       []pipeline.PulledImport `json:"indexes"`
 }
 
@@ -40,6 +42,7 @@ func newSCIPPullCmd(g *Global) *cobra.Command {
 		repo     string
 		from     string
 		lookback int
+		workflow string
 	)
 	cmd := &cobra.Command{
 		Use:   "pull",
@@ -54,7 +57,10 @@ in this index has that hash now; the others are left out, so an edited file is
 never described by CI's positions. An index none of whose files is unchanged is
 not read, and reports stale_artifact. When every source file of a project is
 unchanged and the indexer version is the one this machine would run, the next
-'graphlume resolve' uses CI's index instead of running the indexer.
+'graphlume resolve' uses CI's index instead of running the indexer. The artifact
+is used only when the run that uploaded it clears the same check as 'index pull'
+(a successful push, schedule or workflow_dispatch run of the default branch, for
+that commit, with a matching digest).
 
 It uses your own GitHub CLI login ('gh auth login' once); graphlume never reads
 or prints the token. The default commit is HEAD, then up to --lookback earlier
@@ -109,26 +115,42 @@ unpacked, with no network at all.
 				if err != nil {
 					return err
 				}
-				steps.step("Finding CI's compiler indexes for " + shortSHA(want) + " in " + r)
-				art, behind, found, sawExpired, err := findArtifact(ctx, gh, r, scipArtifactPrefix, want, history)
+				wf := workflow
+				if wf == "" {
+					wf = g.Config().PullWorkflow
+				}
+				floor, err := gh.floorFor(ctx, r, wf)
 				if err != nil {
 					return err
 				}
-				if !found {
+				steps.step("Finding CI's compiler indexes for " + shortSHA(want) + " in " + r)
+				match, err := findArtifact(ctx, gh, r, scipArtifactPrefix, want, history, floor)
+				if err != nil {
+					return err
+				}
+				if !match.Found {
+					if len(match.Refused) > 0 {
+						return fmt.Errorf("refusing every compiler index artifact found in %s: %s; 'graphlume resolve' builds them here",
+							r, strings.Join(match.Refused, "; "))
+					}
 					why := "CI has not uploaded one (see the upload-scip input of the GraphLume action)"
-					if sawExpired {
+					if match.Expired {
 						why = "it has expired"
 					}
 					return fmt.Errorf("no compiler index artifact %s%s in %s, nor for the %d earlier first-parent commits: %s; "+
 						"'graphlume resolve' builds them here", scipArtifactPrefix, shortSHA(want), r, len(history), why)
 				}
-				rep.Commit, rep.CommitsBehind, rep.ArtifactID = want, behind, art.ID
-				if behind > 0 {
-					rep.Commit = history[behind-1]
+				rep.Commit, rep.CommitsBehind, rep.ArtifactID = want, match.Behind, match.Art.ID
+				rep.Run, rep.Refused = &match.Run, match.Refused
+				if match.Behind > 0 {
+					rep.Commit = history[match.Behind-1]
 				}
 				zipPath := filepath.Join(stage, "artifact.zip")
 				steps.step("Downloading the compiler indexes")
-				if err := gh.download(ctx, r, art.ID, zipPath); err != nil {
+				if err := gh.download(ctx, r, match.Art.ID, zipPath); err != nil {
+					return err
+				}
+				if err := checkZipDigest(zipPath, match.Art.Digest); err != nil {
 					return err
 				}
 				if err := extractSCIPArtifact(zipPath, files); err != nil {
@@ -211,6 +233,7 @@ unpacked, with no network at all.
 	cmd.Flags().StringVar(&repo, "repo", "", "GitHub repository as OWNER/NAME (default: the origin remote)")
 	cmd.Flags().StringVar(&from, "from", "", "import an artifact already downloaded and unpacked in this directory, without GitHub")
 	cmd.Flags().IntVar(&lookback, "lookback", defaultPullLookback, "how many earlier first-parent commits to search when the commit has none")
+	cmd.Flags().StringVar(&workflow, "workflow", "", "accept only artifacts uploaded by this workflow file (default: pull.workflow in user config, else any workflow on the default branch)")
 	return cmd
 }
 

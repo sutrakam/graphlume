@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -295,6 +296,10 @@ type pullReport struct {
 	Edges           int64  `json:"edges"`
 	ReplacedExisted bool   `json:"replaced_existing"`
 	Updated         bool   `json:"updated"`
+	// Run is the CI run the artifact came from, as GitHub records it.
+	Run *pulledRun `json:"run,omitempty"`
+	// Refused lists artifacts that were found and refused by the floor check.
+	Refused []string `json:"refused,omitempty"`
 }
 
 func newIndexPullCmd(g *Global) *cobra.Command {
@@ -304,6 +309,7 @@ func newIndexPullCmd(g *Global) *cobra.Command {
 		force    bool
 		update   bool
 		lookback int
+		workflow string
 	)
 	cmd := &cobra.Command{
 		Use:   "pull",
@@ -320,7 +326,11 @@ most 4 GiB, the manifest 1 MiB); (2) match the SHA-256 and size in its manifest;
 (3) name the commit that was asked for; (4) open read-only at exactly this
 build's schema version, with no tables, triggers or views this build does not
 create; (5) pass PRAGMA integrity_check; and (6) pass the graph invariants
-'doctor --verify-index' runs. Only then is it moved into place, atomically.
+'doctor --verify-index' runs. Before any of that, the run that uploaded it must
+be a successful push, schedule or workflow_dispatch run of this repository's
+default branch, for exactly the commit asked about, and the downloaded zip must
+match the digest GitHub recorded; --workflow (or pull.workflow in user config)
+also pins the workflow file. Only then is it moved into place, atomically.
 
 The default commit is HEAD, and the repository is the origin remote. When that
 commit has no artifact (CI has not finished, or the artifact expired), the
@@ -337,7 +347,7 @@ index.db.bak until the new one is in place.`,
 				return fmt.Errorf("%w: --lookback must not be negative", errInvalidArgument)
 			}
 			rep, err := pullIndexArtifact(cmd, g, pullOptions{
-				Commit: commit, Repo: repo, Force: force, Lookback: lookback,
+				Commit: commit, Repo: repo, Force: force, Lookback: lookback, Workflow: workflow,
 			})
 			if err != nil {
 				return err
@@ -354,6 +364,12 @@ index.db.bak until the new one is in place.`,
 			w := cmd.OutOrStdout()
 			_, _ = fmt.Fprintf(w, "%sInstalled the CI-built index for %s at %s (%d files, %d symbols, %d edges)\n",
 				donePrefix(w), shortSHA(rep.Commit), rep.IndexPath, rep.Files, rep.Symbols, rep.Edges)
+			if rep.Run != nil {
+				_, _ = fmt.Fprintf(w, "From run %d of %s (%s on %s).\n", rep.Run.RunID, rep.Run.Workflow, rep.Run.Event, rep.Run.Branch)
+			}
+			for _, r := range rep.Refused {
+				_, _ = fmt.Fprintf(w, "Refused %s\n", r)
+			}
 			if rep.CommitsBehind > 0 && colorSupported(w) {
 				_, _ = fmt.Fprintf(w, "No artifact exists for %s; this one is %d %s behind it.\n",
 					shortSHA(rep.Requested), rep.CommitsBehind, plural(rep.CommitsBehind, "commit", "commits"))
@@ -371,6 +387,7 @@ index.db.bak until the new one is in place.`,
 	cmd.Flags().BoolVar(&force, "force", false, "replace an existing index (kept as index.db.bak until the new one is installed)")
 	cmd.Flags().BoolVar(&update, "update", false, "after installing, run an incremental 'graphlume index' to catch up with the working tree")
 	cmd.Flags().IntVar(&lookback, "lookback", defaultPullLookback, "how many earlier first-parent commits to search when the commit has no artifact")
+	cmd.Flags().StringVar(&workflow, "workflow", "", "accept only artifacts uploaded by this workflow file, e.g. .github/workflows/graphlume.yml (default: pull.workflow in user config, else any workflow on the default branch)")
 	return cmd
 }
 
@@ -379,6 +396,7 @@ type pullOptions struct {
 	Repo     string
 	Force    bool
 	Lookback int
+	Workflow string
 }
 
 // ghArtifact is the part of a GitHub artifact listing entry we use.
@@ -440,13 +458,25 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 		return nil, err
 	}
 
-	steps.step("Finding CI's index for " + shortSHA(want) + " in " + repo)
-	art, behind, found, sawExpired, err := findArtifact(ctx, gh, repo, indexArtifactPrefix, want, history)
+	workflow := opt.Workflow
+	if workflow == "" {
+		workflow = g.Config().PullWorkflow
+	}
+	floor, err := gh.floorFor(ctx, repo, workflow)
 	if err != nil {
 		return nil, err
 	}
-	if !found {
-		if sawExpired {
+	steps.step("Finding CI's index for " + shortSHA(want) + " in " + repo)
+	match, err := findArtifact(ctx, gh, repo, indexArtifactPrefix, want, history, floor)
+	if err != nil {
+		return nil, err
+	}
+	if !match.Found {
+		if len(match.Refused) > 0 {
+			return nil, fmt.Errorf("refusing every index artifact found in %s: %s — run 'graphlume index' to build locally",
+				repo, strings.Join(match.Refused, "; "))
+		}
+		if match.Expired {
 			return nil, fmt.Errorf("the index artifact for %s has expired (GitHub deletes artifacts after their retention period); "+
 				"re-run the CI index job for that commit, or run 'graphlume index' to build locally", shortSHA(want))
 		}
@@ -454,6 +484,7 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 			"CI has not uploaded one (see the upload-index input of the GraphLume action) — run 'graphlume index' to build locally",
 			indexArtifactPrefix, shortSHA(want), repo, len(history))
 	}
+	art, behind := match.Art, match.Behind
 	artCommit := want
 	if behind > 0 {
 		artCommit = history[behind-1]
@@ -477,6 +508,9 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 	zipPath := filepath.Join(stage, "artifact.zip")
 	steps.step("Downloading the index for " + shortSHA(artCommit))
 	if err := gh.download(ctx, repo, art.ID, zipPath); err != nil {
+		return nil, err
+	}
+	if err := checkZipDigest(zipPath, art.Digest); err != nil {
 		return nil, err
 	}
 	extractDir := filepath.Join(stage, "x")
@@ -517,6 +551,7 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 		IndexPath: dbPath, SchemaVersion: m.SchemaVersion,
 		Files: counts.Files, Symbols: counts.Symbols, Edges: counts.Edges,
 		ReplacedExisted: replaced,
+		Run:             &match.Run, Refused: match.Refused,
 	}, nil
 }
 
@@ -566,24 +601,36 @@ func resolvePullCommit(ctx context.Context, root, requested string, lookback int
 	return sha, history, nil
 }
 
-// findArtifact looks for the artifact of want, then of each earlier commit in
-// order. behind is 0 for an exact match and otherwise the 1-based position of
-// the match in history.
-func findArtifact(ctx context.Context, gh *ghClient, repo, prefix, want string, history []string) (art ghArtifact, behind int, found, sawExpired bool, err error) {
+// artifactMatch is the outcome of findArtifact.
+type artifactMatch struct {
+	Art     ghArtifact
+	Run     pulledRun
+	Behind  int  // 0 for an exact match, else the 1-based position in history
+	Found   bool
+	Expired bool // an artifact for some candidate commit existed but had expired
+	// Refused names each artifact found and refused by the floor check.
+	Refused []string
+}
+
+// findArtifact looks for a trusted artifact of want, then of each earlier
+// commit in order. An artifact that fails the floor (pullproof.go) is
+// refused, recorded and skipped.
+func findArtifact(ctx context.Context, gh *ghClient, repo, prefix, want string, history []string, f pullFloor) (artifactMatch, error) {
+	var m artifactMatch
 	candidates := append([]string{want}, history...)
 	for i, sha := range candidates {
-		a, ok, expired, e := gh.lookup(ctx, repo, prefix, sha)
-		if e != nil {
-			return ghArtifact{}, 0, false, sawExpired, e
+		a, run, ok, expired, refused, err := gh.lookup(ctx, repo, prefix, sha, f)
+		if err != nil {
+			return artifactMatch{}, err
 		}
-		if expired {
-			sawExpired = true
-		}
+		m.Expired = m.Expired || expired
+		m.Refused = append(m.Refused, refused...)
 		if ok {
-			return a, i, true, sawExpired, nil
+			m.Art, m.Run, m.Behind, m.Found = a, run, i, true
+			return m, nil
 		}
 	}
-	return ghArtifact{}, 0, false, sawExpired, nil
+	return m, nil
 }
 
 // ------------------------------------------------------------- gh access
@@ -648,44 +695,86 @@ func (c *capWriter) Write(p []byte) (int, error) {
 	return c.w.Write(p)
 }
 
-// lookup finds the newest unexpired artifact for sha. expired reports that
-// artifacts for sha exist but all have expired.
-func (c *ghClient) lookup(ctx context.Context, repo, prefix, sha string) (a ghArtifact, ok, expired bool, err error) {
+// lookup finds the newest unexpired artifact for sha that clears the floor.
+// expired reports that artifacts for sha exist but all have expired; refused
+// names each artifact for sha the floor turned away, and why.
+func (c *ghClient) lookup(ctx context.Context, repo, prefix, sha string, f pullFloor) (a ghArtifact, run pulledRun, ok, expired bool, refused []string, err error) {
 	name := prefix + sha
 	stdout, stderr, err := c.run(ctx, "", "api", fmt.Sprintf("repos/%s/actions/artifacts?name=%s&per_page=100", repo, name))
 	if err != nil {
-		return ghArtifact{}, false, false, ghAPIError(repo, stderr, err)
+		return ghArtifact{}, pulledRun{}, false, false, nil, ghAPIError(repo, stderr, err)
 	}
 	var resp struct {
 		Artifacts []ghArtifact `json:"artifacts"`
 	}
 	if err := json.Unmarshal([]byte(stdout), &resp); err != nil {
-		return ghArtifact{}, false, false, fmt.Errorf("could not read GitHub's artifact listing: %w", err)
+		return ghArtifact{}, pulledRun{}, false, false, nil, fmt.Errorf("could not read GitHub's artifact listing: %w", err)
 	}
-	var best *ghArtifact
-	for i := range resp.Artifacts {
-		x := &resp.Artifacts[i]
+	var cands []ghArtifact
+	for _, x := range resp.Artifacts {
 		if x.Name != name {
 			continue
 		}
-		// An artifact is only as trustworthy as the run that produced it. The
-		// name is chosen by the uploader, so the run's own head commit must
-		// agree with it.
-		if x.WorkflowRun.HeadSHA != "" && !strings.EqualFold(x.WorkflowRun.HeadSHA, sha) {
-			continue
-		}
 		if x.Expired {
-			expired = true
+			if strings.EqualFold(x.WorkflowRun.HeadSHA, sha) {
+				expired = true
+			}
 			continue
 		}
-		if best == nil || x.CreatedAt > best.CreatedAt {
-			best = x
+		// The name is chosen by the uploader; what GitHub records about the
+		// run is what is trusted. See pullproof.go.
+		if why := artifactFloor(x, sha, f); why != "" {
+			refused = append(refused, fmt.Sprintf("artifact %d for %s: %s", x.ID, shortSHA(sha), why))
+			continue
 		}
+		cands = append(cands, x)
 	}
-	if best == nil {
-		return ghArtifact{}, false, expired, nil
+	sort.SliceStable(cands, func(i, j int) bool { return cands[i].CreatedAt > cands[j].CreatedAt })
+	for _, x := range cands {
+		r, err := c.workflowRun(ctx, repo, x.WorkflowRun.ID)
+		if err != nil {
+			return ghArtifact{}, pulledRun{}, false, expired, refused, err
+		}
+		if why := runFloor(r, x, f); why != "" {
+			refused = append(refused, fmt.Sprintf("artifact %d for %s: %s", x.ID, shortSHA(sha), why))
+			continue
+		}
+		return x, describeRun(r, x), true, expired, refused, nil
 	}
-	return *best, true, expired, nil
+	return ghArtifact{}, pulledRun{}, false, expired, refused, nil
+}
+
+// workflowRun reads the run an artifact names.
+func (c *ghClient) workflowRun(ctx context.Context, repo string, id int64) (ghRun, error) {
+	stdout, stderr, err := c.run(ctx, "", "api", fmt.Sprintf("repos/%s/actions/runs/%d", repo, id))
+	if err != nil {
+		return ghRun{}, ghAPIError(repo, stderr, err)
+	}
+	var r ghRun
+	if err := json.Unmarshal([]byte(stdout), &r); err != nil {
+		return ghRun{}, fmt.Errorf("could not read GitHub's record of run %d: %w", id, err)
+	}
+	return r, nil
+}
+
+// floorFor reads the repository's id and default branch, which every
+// artifact's run is checked against, and adds the pinned workflow.
+func (c *ghClient) floorFor(ctx context.Context, repo, workflow string) (pullFloor, error) {
+	stdout, stderr, err := c.run(ctx, "", "api", "repos/"+repo)
+	if err != nil {
+		return pullFloor{}, ghAPIError(repo, stderr, err)
+	}
+	var r struct {
+		ID            int64  `json:"id"`
+		DefaultBranch string `json:"default_branch"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &r); err != nil {
+		return pullFloor{}, fmt.Errorf("could not read GitHub's record of %s: %w", repo, err)
+	}
+	if r.ID == 0 || r.DefaultBranch == "" {
+		return pullFloor{}, fmt.Errorf("GitHub did not state the id and default branch of %s", repo)
+	}
+	return pullFloor{RepoID: r.ID, DefaultBranch: r.DefaultBranch, Workflow: strings.TrimSpace(workflow)}, nil
 }
 
 func (c *ghClient) download(ctx context.Context, repo string, id int64, dst string) error {
