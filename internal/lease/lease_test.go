@@ -1,0 +1,81 @@
+package lease
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestOneLeaderAtATime(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a, b := New(dir, 20*time.Millisecond), New(dir, 20*time.Millisecond)
+	go a.Run(ctx)
+	waitFor(t, a.IsLeader)
+	go b.Run(ctx)
+	time.Sleep(100 * time.Millisecond)
+	if b.IsLeader() {
+		t.Fatal("two leaders")
+	}
+	if pid, ok := Holder(dir); !ok || pid != os.Getpid() {
+		t.Errorf("Holder = %d %v", pid, ok)
+	}
+	a.Release()
+	waitFor(t, b.IsLeader)
+}
+
+// TestADeadLeaderIsReplaced: the leader is another process, killed with
+// SIGKILL; this process takes over within a poll period.
+func TestADeadLeaderIsReplaced(t *testing.T) {
+	if os.Getenv("GRAPHLUME_LEASE_HELPER") != "" {
+		l := New(os.Getenv("GRAPHLUME_LEASE_HELPER"), 10*time.Millisecond)
+		go l.Run(context.Background())
+		for !l.IsLeader() {
+			time.Sleep(5 * time.Millisecond)
+		}
+		_ = os.WriteFile(filepath.Join(os.Getenv("GRAPHLUME_LEASE_HELPER"), "ready"), nil, 0o600)
+		time.Sleep(time.Minute)
+		return
+	}
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=TestADeadLeaderIsReplaced$")
+	cmd.Env = append(os.Environ(), "GRAPHLUME_LEASE_HELPER="+dir)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(dir, "ready")); return err == nil })
+	if pid, ok := Holder(dir); !ok || pid != cmd.Process.Pid {
+		t.Fatalf("Holder = %d %v, want the helper %d", pid, ok, cmd.Process.Pid)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	me := New(dir, 20*time.Millisecond)
+	go me.Run(ctx)
+	time.Sleep(60 * time.Millisecond)
+	if me.IsLeader() {
+		t.Fatal("took the lease from a live leader")
+	}
+	_ = cmd.Process.Kill()
+	_, _ = cmd.Process.Wait()
+	waitFor(t, me.IsLeader)
+	if b, _ := os.ReadFile(filepath.Join(dir, leaseFile+".pid")); strings.TrimSpace(string(b)) != strconv.Itoa(os.Getpid()) {
+		t.Errorf("pid file %q after takeover", b)
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
