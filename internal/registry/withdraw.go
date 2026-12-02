@@ -50,6 +50,23 @@ func (r *Registry) HeuristicCalls(ctx context.Context, runID int64, language str
 	return out, rows.Err()
 }
 
+// Reasons stored in edge_withdrawals.reason.
+const (
+	withdrawnCompilerProvedFalse  = "compiler-proved-false"
+	withdrawnCompilerContradicted = "compiler-contradicted"
+)
+
+// recordWithdrawal copies the resolver's claim of the edges about to be
+// deleted into edge_withdrawals. The caller appends the WHERE predicate over
+// edges e. It is read back by accuracy and precision (accuracy.go).
+const recordWithdrawal = `
+INSERT OR IGNORE INTO edge_withdrawals(index_run_id, evidence_file, evidence_line, src_id, dst_id, kind,
+                                       confidence, source, reason, withdrawn_unix)
+SELECT e.index_run_id, e.evidence_file, e.evidence_line, e.src_id, e.dst_id, e.kind,
+       ` + resolverConfidence + `, ` + resolverSource + `, ?, ?
+  FROM edges e
+ WHERE `
+
 // DeleteEdges removes edges by id in one transaction and returns how many
 // went. It is for edges a compiler has PROVEN false; it is not a general
 // purpose delete.
@@ -64,6 +81,9 @@ func (r *Registry) DeleteEdges(ctx context.Context, ids []int64) (int, error) {
 	defer func() { _ = tx.Rollback() }()
 	n := 0
 	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, recordWithdrawal+`e.id = ?`, withdrawnCompilerProvedFalse, r.now(), id); err != nil {
+			return n, fmt.Errorf("registry: record withdrawn edge %d: %w", id, err)
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE id = ?`, id)
 		if err != nil {
 			return n, fmt.Errorf("registry: delete edge %d: %w", id, err)

@@ -125,6 +125,10 @@ func (r *Registry) WithdrawContradictedCalls(ctx context.Context, runID int64) (
 	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.contradicted_rebind`); err != nil {
 		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, recordWithdrawal+`e.id IN (SELECT id FROM contradicted_edge)`,
+		withdrawnCompilerContradicted, r.now()); err != nil {
+		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: record: %w", err)
+	}
 	res, err = tx.ExecContext(ctx, `DELETE FROM edges WHERE id IN (SELECT id FROM contradicted_edge)`)
 	if err != nil {
 		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: delete: %w", err)

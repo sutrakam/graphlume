@@ -175,9 +175,9 @@ schema. `0002_semantic` adds the two tables of opt-in semantic search
 generated-file headers, `0004_schema_columns` records what each schema
 source says about each table column, `0005_invariants` stores approved
 architectural invariants, `0006_dep_summaries` keeps the per-package dependency
-summaries the policy rules read, and `0007_markdown_headings` gives Markdown
-section titles a kind of their own, so `graphlume status` reports schema v7 and the next migration is
-`0008_`. Their comments say why each table, column and
+summaries the policy rules read, `0007_markdown_headings` gives Markdown
+section titles a kind of their own, and `0008_edge_withdrawals` keeps the resolver's claim of each edge a compiler withdrew, so `graphlume status` reports schema v8 and the next migration is
+`0009_`. Their comments say why each table, column and
 index exists; read the
 relevant one before adding to it. Several tables follow one pattern (extract a
 fact during indexing, stage it, bind it in a second pass), and the comment
