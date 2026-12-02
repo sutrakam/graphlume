@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"runtime"
 	"strings"
@@ -30,9 +31,10 @@ const (
 
 type observeConfig struct {
 	txStats string
+	crash   *crashSpec
 }
 
-func (c observeConfig) enabled() bool { return c.txStats != "" }
+func (c observeConfig) enabled() bool { return c.txStats != "" || c.crash != nil }
 
 var (
 	observeOnce sync.Once
@@ -45,7 +47,16 @@ func loadObserveConfig() observeConfig {
 }
 
 func observeConfigFromEnv(get func(string) string) observeConfig {
-	return observeConfig{txStats: get(EnvTxStats)}
+	c := observeConfig{txStats: get(EnvTxStats)}
+	if s := get(EnvCrashpoint); s != "" {
+		spec, err := parseCrashSpec(s)
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, "graphlume:", err)
+		} else {
+			c.crash = spec
+		}
+	}
+	return c
 }
 
 // openSQL opens the pool: the driver itself, or the measurement connector
@@ -69,8 +80,10 @@ type observer struct {
 	cfg  observeConfig
 	path string
 
-	mu    sync.Mutex
-	txOut *os.File
+	mu        sync.Mutex
+	txOut     *os.File
+	crashList *os.File
+	crashSeen int
 }
 
 func newObserver(cfg observeConfig, path string) *observer {
@@ -80,6 +93,10 @@ func newObserver(cfg observeConfig, path string) *observer {
 func (o *observer) close() error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.crashList != nil {
+		_ = o.crashList.Close()
+		o.crashList = nil
+	}
 	if o.txOut != nil {
 		err := o.txOut.Close()
 		o.txOut = nil
@@ -266,8 +283,12 @@ func (c *observedConn) exec(query string, run func() error) error {
 	}
 	site := callerSite()
 	began := time.Now()
+	c.obs.boundary(site, "pre-stmt")
 	err := run()
 	c.obs.record(site, "stmt", began, err)
+	if err == nil {
+		c.obs.boundary(site, "post-stmt")
+	}
 	return err
 }
 
@@ -328,9 +349,16 @@ type observedTx struct {
 
 func (t *observedTx) Commit() error {
 	t.conn.tx = nil
+	write := t.wrote && !t.readOnly
+	if write {
+		t.conn.obs.boundary(t.site, "pre-commit")
+	}
 	err := t.tx.Commit()
-	if t.wrote && !t.readOnly {
+	if write {
 		t.conn.obs.record(t.site, "tx", t.began, err)
+		if err == nil {
+			t.conn.obs.boundary(t.site, "post-commit")
+		}
 	}
 	return err
 }
