@@ -30,11 +30,12 @@ const (
 )
 
 type observeConfig struct {
-	txStats string
-	crash   *crashSpec
+	txStats  string
+	crash    *crashSpec
+	watchdog time.Duration
 }
 
-func (c observeConfig) enabled() bool { return c.txStats != "" || c.crash != nil }
+func (c observeConfig) enabled() bool { return c.txStats != "" || c.crash != nil || c.watchdog > 0 }
 
 var (
 	observeOnce sync.Once
@@ -54,6 +55,17 @@ func observeConfigFromEnv(get func(string) string) observeConfig {
 			_, _ = fmt.Fprintln(os.Stderr, "graphlume:", err)
 		} else {
 			c.crash = spec
+		}
+	}
+	switch v := get(EnvReaderWatchdog); v {
+	case "":
+	case "1":
+		c.watchdog = DefaultReaderWatchdog
+	default:
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.watchdog = d
+		} else {
+			_, _ = fmt.Fprintf(os.Stderr, "graphlume: %s=%q is not a duration; the watchdog is off\n", EnvReaderWatchdog, v)
 		}
 	}
 	return c
@@ -77,8 +89,9 @@ func openSQL(dsn, path string) (*sql.DB, *observer, error) {
 
 // observer is the per-DB measurement state.
 type observer struct {
-	cfg  observeConfig
-	path string
+	cfg     observeConfig
+	path    string
+	readers *readerTable
 
 	mu        sync.Mutex
 	txOut     *os.File
@@ -87,10 +100,17 @@ type observer struct {
 }
 
 func newObserver(cfg observeConfig, path string) *observer {
-	return &observer{cfg: cfg, path: path}
+	o := &observer{cfg: cfg, path: path}
+	if cfg.watchdog > 0 {
+		o.readers = newReaderTable(cfg.watchdog, path)
+	}
+	return o
 }
 
 func (o *observer) close() error {
+	if o.readers != nil {
+		o.readers.stop()
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.crashList != nil {
@@ -264,6 +284,9 @@ func (c *observedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driv
 		return nil, err
 	}
 	ot := &observedTx{tx: t, conn: c, site: site, began: time.Now(), readOnly: opts.ReadOnly}
+	if c.obs.readers != nil {
+		ot.reader = c.obs.readers.begin(site)
+	}
 	c.tx = ot
 	return ot, nil
 }
@@ -314,7 +337,18 @@ func (c *observedConn) QueryContext(ctx context.Context, query string, args []dr
 	if c.tx != nil && isWriteSQL(query) { // INSERT ... RETURNING
 		c.tx.wrote = true
 	}
-	return q.QueryContext(ctx, query, args)
+	rows, err := q.QueryContext(ctx, query, args)
+	return c.track(rows, err)
+}
+
+// track registers rows read outside a transaction with the watchdog; a
+// transaction's reads are covered by the transaction's own entry.
+func (c *observedConn) track(rows driver.Rows, err error) (driver.Rows, error) {
+	if err != nil || c.obs.readers == nil || c.tx != nil {
+		return rows, err
+	}
+	id := c.obs.readers.begin(callerSite())
+	return &observedRows{Rows: rows, end: func() { c.obs.readers.end(id) }}, nil
 }
 
 func (c *observedConn) Ping(ctx context.Context) error {
@@ -345,10 +379,14 @@ type observedTx struct {
 	began    time.Time
 	readOnly bool
 	wrote    bool
+	reader   int64
 }
 
 func (t *observedTx) Commit() error {
 	t.conn.tx = nil
+	if t.reader != 0 {
+		defer t.conn.obs.readers.end(t.reader)
+	}
 	write := t.wrote && !t.readOnly
 	if write {
 		t.conn.obs.boundary(t.site, "pre-commit")
@@ -365,6 +403,9 @@ func (t *observedTx) Commit() error {
 
 func (t *observedTx) Rollback() error {
 	t.conn.tx = nil
+	if t.reader != 0 {
+		defer t.conn.obs.readers.end(t.reader)
+	}
 	err := t.tx.Rollback()
 	if t.wrote && !t.readOnly {
 		t.conn.obs.record(t.site, "tx", t.began, errors.New("rolled back"))
@@ -419,5 +460,6 @@ func (s *observedStmt) QueryContext(ctx context.Context, args []driver.NamedValu
 	if s.conn.tx != nil && isWriteSQL(s.query) {
 		s.conn.tx.wrote = true
 	}
-	return q.QueryContext(ctx, args)
+	rows, err := q.QueryContext(ctx, args)
+	return s.conn.track(rows, err)
 }
