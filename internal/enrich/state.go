@@ -53,6 +53,15 @@ type Step struct {
 	Documents int64 `json:"documents,omitempty"`
 	PeakRSS   int64 `json:"peak_rss_bytes,omitempty"`
 	ImportMS  int64 `json:"import_ms,omitempty"`
+	// What the import joined, for telling an indexer that saw little from a
+	// join that matched little (root cause 6): the language, the indexer's
+	// symbols matched to definitions and not, its relations left unresolved,
+	// and the edges it wrote (inserted plus upgraded).
+	Language            string `json:"language,omitempty"`
+	SymbolsMatched      int    `json:"symbols_matched,omitempty"`
+	SymbolsUnmatched    int    `json:"symbols_unmatched,omitempty"`
+	RelationsUnresolved int    `json:"relations_unresolved,omitempty"`
+	EdgesWritten        int    `json:"edges_written,omitempty"`
 }
 
 // State is the content of state.json.

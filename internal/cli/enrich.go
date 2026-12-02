@@ -307,6 +307,11 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 					st.Documents = cs.Import.Ingest.DocumentsMatched
 					st.PeakRSS = cs.PeakRSS
 					st.ImportMS = cs.ImportTime.Milliseconds()
+					st.Language = cs.Language
+					st.SymbolsMatched = cs.Import.SymbolsMatched
+					st.SymbolsUnmatched = cs.Import.SymbolsUnmatched
+					st.RelationsUnresolved = cs.Import.RelationsUnresolved
+					st.EdgesWritten = cs.Import.Edges.Inserted + cs.Import.Edges.Upgraded
 				})
 			}
 			if cs.Skipped != "" {
@@ -352,17 +357,27 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 
 // lockIndexRetrying takes the index lock for an import, waiting behind other
 // writers (watch, hooks, an incremental index) a few times before giving up.
+// Every attempt is logged to enrich.log (enrich_lockwait.go).
 func lockIndexRetrying(ctx stdctx.Context, dbPath string) (func(), error) {
 	var lastErr error
-	for i := 0; i < enrichLockRetries; i++ {
+	retries := enrichRetries()
+	for i := 0; i < retries; i++ {
+		began := time.Now()
 		unlock, err := lockIndex(ctx, dbPath)
 		if err == nil {
+			logLockWait(dbPath, i+1, time.Since(began), "acquired")
 			return unlock, nil
 		}
 		lastErr = err
 		if ctx.Err() != nil {
+			logLockWait(dbPath, i+1, time.Since(began), "canceled")
 			return nil, ctx.Err()
 		}
+		outcome := "busy"
+		if i == retries-1 {
+			outcome = "gave-up"
+		}
+		logLockWait(dbPath, i+1, time.Since(began), outcome)
 	}
 	return nil, fmt.Errorf("busy: %w", lastErr)
 }
