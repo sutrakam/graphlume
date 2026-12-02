@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/hashcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -50,10 +51,11 @@ type File struct {
 
 // Index reads one committed run.
 type Index struct {
-	db   *store.DB
-	reg  *registry.Registry
-	run  int64
-	root string
+	db     *store.DB
+	reg    *registry.Registry
+	run    int64
+	root   string
+	Hashes *hashcache.Cache
 }
 
 // New reads db's committed run. root is the repository's real path. It is nil
@@ -124,10 +126,22 @@ func (x *Index) current(ctx context.Context, rel string) (*model.File, []byte, e
 	if r, ok := Rel(x.root, resolved); !ok || security.IsSecretBearingPath(rel) || security.IsSecretBearingPath(r) {
 		return nil, nil, nil
 	}
-	if f.SizeBytes != int64(len(src)) || f.ContentHash == "" || fs.HashBytes(src) != f.ContentHash {
+	if f.SizeBytes != int64(len(src)) || f.ContentHash == "" || x.hashOf(rel, src) != f.ContentHash {
 		return nil, nil, nil
 	}
 	return f, src, nil
+}
+
+func (x *Index) hashOf(rel string, src []byte) string {
+	if x.Hashes == nil {
+		return fs.HashBytes(src)
+	}
+	h, err := x.Hashes.Hash(filepath.Join(x.root, filepath.FromSlash(rel)),
+		func() ([]byte, error) { return src, nil }, fs.HashBytes)
+	if err != nil {
+		return fs.HashBytes(src)
+	}
+	return h
 }
 
 // File is the file at p with its code definitions, or nil when it is not
@@ -158,7 +172,7 @@ func (x *Index) FileWithContent(ctx context.Context, p string, src []byte) (*Fil
 	if err != nil || f == nil {
 		return nil, err
 	}
-	if f.SizeBytes != int64(len(src)) || f.ContentHash == "" || fs.HashBytes(src) != f.ContentHash {
+	if f.SizeBytes != int64(len(src)) || f.ContentHash == "" || x.hashOf(rel, src) != f.ContentHash {
 		return nil, nil
 	}
 	return x.fileFromContent(ctx, rel, f, src)
