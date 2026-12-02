@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -192,7 +193,7 @@ func (r *Registry) ReplaceFile(
 		res, err := st.symbol.ExecContext(ctx,
 			runID, fileID, string(s.Kind), s.Name, s.FQN,
 			s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
-			nullString(s.Signature), nullString(s.Doc), boolToInt(s.Exported),
+			nullString(security.RedactSymbolText(s.Signature)), nullString(security.RedactSymbolText(s.Doc)), boolToInt(s.Exported),
 			string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags())
 		if err != nil {
 			return fmt.Errorf("registry: ReplaceFile %q: insert symbol %q: %w", file.Path, s.FQN, err)

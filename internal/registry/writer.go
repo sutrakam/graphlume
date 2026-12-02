@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -140,7 +141,7 @@ func (w *Writer) AddSymbol(ctx context.Context, s *model.Symbol) (int64, error) 
 	res, err := w.st.symbol.ExecContext(ctx,
 		w.runID, s.FileID, string(s.Kind), s.Name, s.FQN,
 		s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
-		nullString(s.Signature), nullString(s.Doc), boolToInt(s.Exported),
+		nullString(security.RedactSymbolText(s.Signature)), nullString(security.RedactSymbolText(s.Doc)), boolToInt(s.Exported),
 		string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags())
 	if err != nil {
 		return 0, w.fail(fmt.Errorf("registry: insert symbol %q: %w", s.FQN, err))
