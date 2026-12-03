@@ -25,7 +25,7 @@ type Lock struct {
 // lock covers one byte at offset 0 and, like flock, is released by the OS when
 // the process exits.
 func TryLock(path string) (*Lock, error) {
-	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := openShared(filepath.Clean(path))
 	if err != nil {
 		return nil, fmt.Errorf("open lockfile %s: %w", path, err)
 	}
@@ -50,4 +50,23 @@ func (l *Lock) Unlock() error {
 	defer func() { _ = l.file.Close() }()
 	var ol windows.Overlapped
 	return windows.UnlockFileEx(windows.Handle(l.file.Fd()), 0, 1, 0, &ol)
+}
+
+// openShared opens (creating if absent) path for read and write with
+// FILE_SHARE_DELETE, which os.OpenFile does not set: without it Windows
+// refuses to rename or delete a file while any handle is open
+// (ERROR_SHARING_VIOLATION), so a held lockfile could not be renamed into
+// place (internal/ticket) or removed by its holder.
+func openShared(path string) (*os.File, error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(h), path), nil
 }

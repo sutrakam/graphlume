@@ -1,0 +1,58 @@
+# Cross-platform verification runs
+
+Recorded 2026-12-03 on dev (darwin/amd64 host, Go 1.26.11, Docker golang:1.26.11).
+
+## Compile and vet (CGO_ENABLED=0)
+
+`go build ./... && go vet ./...` (vet also compiles every test binary) is clean for
+linux/amd64, linux/arm64, windows/amd64, windows/arm64, darwin/amd64. These are the
+release targets named in .github/workflows/release.yml (the cgo_parser linux builds
+need a C toolchain and are built only in CI).
+
+## Linux (Docker, golang:1.26.11 linux/arm64, read-only source mount, GOCACHE volume)
+
+    docker run --rm -v "$PWD":/src:ro -v gl-gocache:/cache -e GOCACHE=/cache/build \
+      -e GOMODCACHE=/cache/mod -e GOFLAGS=-buildvcs=false -w /src golang:1.26.11 \
+      sh -c 'CGO_ENABLED=1 go test -race -count=1 ./internal/ticket ./internal/lockfile \
+      ./internal/lease ./internal/store ./internal/config ./internal/auditfile \
+      ./internal/governor ./internal/sched ./internal/acquire/fs ./internal/hashcache \
+      ./internal/security'
+
+The store test TestConfigureProcessBeforeFirstOpen asserts the linux branch
+(ofd=true fdatasync=true notes=0) in a child process.
+
+Result: all eleven packages pass under -race (store 69s, others under 4s).
+
+## Windows (needs a Windows runner)
+
+Not runnable on this machine (no Windows, no wine). Reviewed against the Win32 docs:
+
+- internal/lockfile/lock_windows.go: LockFileEx, one byte at offset 0, EXCLUSIVE|FAIL_IMMEDIATELY,
+  ERROR_LOCK_VIOLATION maps to ErrLocked: correct. Defect found and fixed: os.OpenFile opens
+  without FILE_SHARE_DELETE, so internal/ticket's rename of a held lock file (and a holder's
+  own remove) would fail with ERROR_SHARING_VIOLATION. Files are now opened by openShared
+  (CreateFile with FILE_SHARE_READ|WRITE|DELETE). Test: lock_windows_test.go.
+- internal/security/secretfile_windows.go: GetNamedSecurityInfo (owner + DACL), SDDL judged by
+  checkSecretSDDL, which is plain string work and is unit-tested on every OS. The API call
+  itself is untested.
+- internal/acquire/fs/ctime_windows.go: FileIdBothDirectoryRestartInfo then FileIdBothDirectoryInfo,
+  ERROR_NO_MORE_FILES ends the walk; parseDirInfo offsets (ChangeTime 32, FileNameLength 60,
+  FileName 104) match FILE_ID_BOTH_DIR_INFO and are unit-tested everywhere.
+- internal/hashcache has no Windows stat file (stat_other.go applies).
+
+Commands to run on Windows or a windows-latest GitHub Actions job:
+
+    go test -count=1 ./internal/lockfile ./internal/ticket ./internal/lease
+    go test -count=1 -run 'TestDirChangeTimesOnWindows|TestParseDirInfo' ./internal/acquire/fs
+    go test -count=1 ./internal/security ./internal/hashcache ./internal/auditfile ./internal/config
+    go test -count=1 ./internal/store ./internal/sched ./internal/governor
+
+Expected on Windows: TestHeldLockFileCanBeRenamedAndRemoved and the ticket tests pass;
+store's process test expects ofd=false fdatasync=false notes=2 there.
+
+## install.ps1
+
+Parsed with [System.Management.Automation.Language.Parser]::ParseFile in
+mcr.microsoft.com/powershell:lts-ubuntu-22.04 (PowerShell 7.4.7, linux/amd64 under emulation):
+942 tokens, 0 parse errors. This is a syntax check only; install.ps1 has not been executed on Windows.
+
