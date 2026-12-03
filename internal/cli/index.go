@@ -528,6 +528,9 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 			detail: "Nothing was published; the previous revision is left in place."}
 	}
 	bar.Finish(fmt.Sprintf("Parsed %d files in %s", stats.FilesIndexed, roundForPeople(time.Since(start))))
+	if stats.FilesChangedDuringIndex > 0 && !g.Quiet && !g.JSON {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: %d file(s) changed while indexing; the index holds what was read. Run graphlume index again to pick up later edits.\n", stats.FilesChangedDuringIndex)
+	}
 	commitSpin := newProgressBar(cmd.OutOrStdout(), "Publishing", g.Quiet || g.JSON)
 	commitSpin.StartSpinCycle([]string{
 		"Flushing symbol & reference batches...",

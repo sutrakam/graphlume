@@ -1,0 +1,55 @@
+package pipeline
+
+import (
+	"errors"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
+)
+
+// readSource reads a discovered file the way the incremental path does:
+// inside the root by handle (a directory swapped for a link after the walk
+// cannot redirect it), non-blocking (a FIFO swapped in cannot hang a worker),
+// and capped at the walker's size limit (a file that grew cannot be buffered
+// whole).
+//
+// On a refusal it fills facts.File as a skip and reports ok=false; the caller
+// returns outcomeSkipped. Any other error is a read failure.
+func (r *Runner) readSource(facts *FileFacts, rel string) (src []byte, ok bool, err error) {
+	limit := r.walker.MaxFileSize()
+	src, _, err = security.ReadFileContained(r.walker.Root(), rel, security.WithMaxBytes(limit))
+	switch {
+	case err == nil:
+		return src, true, nil
+	case errors.Is(err, security.ErrTooLarge):
+		facts.File.ParseStatus = string(parse.StatusSkipped)
+		facts.File.ParseError = parse.TooLargeError(limit+1, limit)
+		facts.File.ContentHash = ""
+		return nil, false, nil
+	case errors.Is(err, security.ErrOutsideRoot):
+		facts.File.ParseStatus = string(parse.StatusSkipped)
+		facts.File.ParseError = fs.SkipSymlinkEscape
+		facts.File.ContentHash = ""
+		return nil, false, nil
+	case errors.Is(err, security.ErrNotRegular):
+		facts.File.ParseStatus = string(parse.StatusSkipped)
+		facts.File.ParseError = fs.SkipIrregular
+		facts.File.ContentHash = ""
+		return nil, false, nil
+	default:
+		return nil, false, err
+	}
+}
+
+// adoptReadHash makes the row's hash the hash of the bytes that were parsed.
+// The walk hashed the file earlier; if it changed in between, the row would
+// otherwise pair new symbols with an old hash and the next incremental pass
+// would trust it as unchanged. The change is counted so the run can say so.
+func (r *Runner) adoptReadHash(facts *FileFacts, src []byte) {
+	sum := fs.HashBytes(src)
+	if facts.File.ContentHash != "" && facts.File.ContentHash != sum {
+		r.changedDuringIndex.Add(1)
+	}
+	facts.File.ContentHash = sum
+}

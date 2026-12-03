@@ -13,8 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"sort"
@@ -154,6 +152,11 @@ type Stats struct {
 	Symbols       int64
 	References    int64
 	Imports       int64
+	// FilesChangedDuringIndex counts files edited between discovery and
+	// parse. Each row carries the hash of what was parsed, so the next
+	// incremental pass sees a later edit; a non-zero count only says the
+	// build raced the editor.
+	FilesChangedDuringIndex int64
 
 	// Reconciliation proves the run covered everything it discovered, which is
 	// a separate guarantee from the registry's atomic swap proving it was
@@ -352,6 +355,9 @@ type Runner struct {
 	onProg         func(done, total int64)
 	onDiscovered   func(files int, sourceBytes int64)
 	streaming      bool
+	// changedDuringIndex counts files whose bytes at read time hashed
+	// differently from the walk's hash: edited while the build ran.
+	changedDuringIndex atomic.Int64
 }
 
 // NewRunner builds a Runner over an existing walker.
@@ -716,6 +722,7 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	stats.Symbols = symbols.Load()
 	stats.References = refs.Load()
 	stats.Imports = imports.Load()
+	stats.FilesChangedDuringIndex = r.changedDuringIndex.Load()
 
 	// Reconcile once, after wg.Wait, so every counter is final and no worker
 	// can still be mutating one. Arithmetic over settled values: no lock, no
@@ -873,7 +880,8 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		// configuration key out of the index, which is what `graphlume infra`
 		// meant when it printed NOT INDEXED on every run.
 		if analyze.Wants(d.Path) || infra.Candidate(d.Path) {
-			if src, err := os.ReadFile(filepath.Join(r.walker.Root(), filepath.FromSlash(d.Path))); err == nil {
+			if src, ok, err := r.readSource(&facts, d.Path); err == nil && ok {
+				r.adoptReadHash(&facts, src)
 				facts.Content = src
 				if analyze.Wants(d.Path) {
 					facts.Analysis = analyze.File(d.Path, src, nil)
@@ -895,12 +903,16 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	}
 	defer r.budget.release(weight)
 
-	src, err := os.ReadFile(filepath.Join(r.walker.Root(), filepath.FromSlash(d.Path)))
+	src, ok, err := r.readSource(&facts, d.Path)
 	if err != nil {
 		facts.File.ParseStatus = string(parse.StatusFailed)
 		facts.File.ParseError = "read: " + err.Error()
 		return facts, outcomeFailed
 	}
+	if !ok {
+		return facts, outcomeSkipped
+	}
+	r.adoptReadHash(&facts, src)
 	facts.Content = src
 
 	res, err := p.Parse(ctx, d.Path, src)
