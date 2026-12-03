@@ -221,6 +221,7 @@ func (r *Registry) replaceFileTx(
 	}
 	file.ID = fileID
 
+	keys := StableKeys(file.Path, symbols)
 	realID := make(map[int64]int64, len(placeholders))
 	for i := range symbols {
 		s := &symbols[i]
@@ -229,7 +230,8 @@ func (r *Registry) replaceFileTx(
 			runID, fileID, string(s.Kind), s.Name, s.FQN,
 			s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 			nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
-			string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags())
+			string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags(),
+			nullString(keys[i]))
 		if err != nil {
 			return fmt.Errorf("registry: ReplaceFile %q: insert symbol %q: %w", file.Path, s.FQN, err)
 		}

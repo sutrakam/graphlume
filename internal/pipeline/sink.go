@@ -196,11 +196,14 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 	resolveFQNs(f.Path, symbols)
 	symbols, droppedDupes := collapseDuplicateDeclarations(symbols)
 	s.duplicateSymbols += droppedDupes
+	// Each symbol's stable key, from the whole file's list: the owner chain
+	// and the ordinal depend on its neighbours (registry.StableKeys).
+	keys := registry.StableKeys(f.Path, symbols)
 
 	for i := range symbols {
 		sym := symbols[i]
 		sym.FileID = fileID
-		id, err := s.writer.AddSymbol(ctx, &sym)
+		id, err := s.writer.AddSymbolKeyed(ctx, &sym, keys[i])
 		if err != nil {
 			return fmt.Errorf("add symbol %s in %s: %w", sym.Name, f.Path, err)
 		}

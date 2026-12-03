@@ -124,12 +124,20 @@ func (w *Writer) AddFile(ctx context.Context, f *model.File) (int64, error) {
 	return id, w.rotate(ctx)
 }
 
-// AddSymbol inserts a symbol and returns its rowid, written back into s.ID.
+// AddSymbol inserts a symbol with no stable key and returns its rowid, written
+// back into s.ID. See AddSymbolKeyed.
+func (w *Writer) AddSymbol(ctx context.Context, s *model.Symbol) (int64, error) {
+	return w.AddSymbolKeyed(ctx, s, "")
+}
+
+// AddSymbolKeyed inserts a symbol under its stable key (StableKeys over the
+// whole file's symbols; "" stores NULL) and returns its rowid, written back
+// into s.ID.
 //
 // Invariant 2 is applied to symbols as well as edges even though the schema
 // only CHECKs it for edges: "exact" means a compiler proved it, and that is a
 // claim about the fact, not about which table it lives in.
-func (w *Writer) AddSymbol(ctx context.Context, s *model.Symbol) (int64, error) {
+func (w *Writer) AddSymbolKeyed(ctx context.Context, s *model.Symbol, stableKey string) (int64, error) {
 	if w.failed != nil {
 		return 0, w.failed
 	}
@@ -143,7 +151,8 @@ func (w *Writer) AddSymbol(ctx context.Context, s *model.Symbol) (int64, error) 
 		w.runID, s.FileID, string(s.Kind), s.Name, s.FQN,
 		s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 		nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
-		string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags())
+		string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags(),
+		nullString(stableKey))
 	if err != nil {
 		return 0, w.fail(fmt.Errorf("registry: insert symbol %q: %w", s.FQN, err))
 	}
@@ -442,8 +451,9 @@ func prepareWriterStmts(ctx context.Context, tx *sql.Tx) (*writerStmts, error) {
 	if err := prep(&st.symbol, `
 		INSERT INTO symbols (index_run_id, file_id, kind, name, fqn,
 		                     start_line, start_col, end_line, end_col,
-		                     signature, doc, exported, confidence, source, param_count, return_type, flags)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`); err != nil {
+		                     signature, doc, exported, confidence, source, param_count, return_type, flags,
+		                     stable_key)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`); err != nil {
 		return nil, err
 	}
 	if err := prep(&st.edge, `
