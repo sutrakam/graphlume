@@ -146,10 +146,10 @@ GraphLume never lies about how much it knows. Every edge in the graph is tagged 
 
 | Confidence | Source | Typical Precision | What the Agent Does |
 |---|---|---|---|
-| `exact` | Compiler-backed SCIP indexers (`scip-go`, `scip-typescript`, etc.) | **100.0%** | Safe for automated refactoring, renames, and blocking CI gates. |
-| `high` | Tree-Sitter AST with explicit package imports and receiver matching | **86.8% – 99.5%** | Reliable primary guidance for code exploration and planning. |
-| `medium` | Multi-candidate type inference or package-level heuristics | **5.7% – 37.5%** | Treated as investigatory leads; never acted upon without verification. |
-| `low` | Loose identifier matches across unrelated packages | **0.0% – 2.8%** | Filtered by default. Exposed only when explicitly requested. |
+| `exact` | Compiler-backed SCIP indexers (`scip-go`, `scip-typescript`, etc.) | By definition (the compiler is the judge) | Safe for automated refactoring, renames, and blocking CI gates. |
+| `high` | Tree-Sitter AST with explicit package imports and receiver matching | **86.8 – 96.1%** (judge: compiler, n=24,284) | Reliable primary guidance for code exploration and planning. |
+| `medium` | Multi-candidate type inference or package-level heuristics | **5.7 – 37.5%** (judge: compiler, n=6,473) | Treated as investigatory leads; never acted upon without verification. |
+| `low` | Loose identifier matches across unrelated packages | **0.0 – 2.8%** (judge: compiler, n=218) | Filtered by default. Exposed only when explicitly requested. |
 
 When an agent calls `graphlume`, it doesn't get a vague similarity score. It gets:
 > *"Symbol `SubmitOrder` reaches `ChargeCard` at Depth 2 (Confidence: `exact`, proven by compiler)."*
@@ -187,7 +187,7 @@ Once candidates are found, GraphLume immediately projects them onto the determin
 | **Transitive Blast Radius** | Not possible (similarity does not chain) | Recursive walks over call edges, with very common helpers pruned |
 | **What reaches the prompt** | Raw file chunks chosen by similarity | Symbols, signatures and edges chosen by the graph, under a size budget |
 | **Storage & Dependencies** | Python service, vector DB, API keys, GPU | Single self-contained static binary, pure Go, local SQLite |
-| **Privacy & Security** | Source code often sent to third-party embedding APIs | **100% offline**, zero telemetry, runs air-gapped on your laptop |
+| **Privacy & Security** | Source code often sent to third-party embedding APIs | **Fully offline**, zero telemetry, runs air-gapped on your laptop |
 | **Refactoring Safety** | Hallucination hazard; unsafe for edits | Atomic rollback with multi-file AST validation |
 
 We didn't build GraphLume to jump on an AI hype cycle. We built it because software engineering is a discipline of precision. Your tools should be as rigorous as the code you write.

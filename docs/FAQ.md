@@ -31,7 +31,7 @@ heuristic edge as a lead and exits 0 (`advisory`), and grades the same violation
 on a compiler edge as a fact and exits 1. Without SCIP, `verify` can advise but
 cannot fail a build on architecture.
 
-You also lose recall. On this repository's own working tree, `resolve` binds 40.9% of
+You also lose coverage. On this repository's own working tree, `resolve` binds 40.9% of
 references; the rest are calls into dependencies that live outside the tree, or
 names too ambiguous to bind. Adding `scip-go` took the same tree from 11,720
 heuristic edges to 25,736 additional compiler facts.
@@ -40,27 +40,27 @@ heuristic edges to 25,736 additional compiler facts.
 
 Show it. Do not act on it. That is the whole recommendation.
 
-*Updated 13 November 2026.* The 5.7–37.5% below was measured against compiler
+*Updated 13 November 2026.* The 5.7–37.5% (judge: compiler, n=6,473) below was measured against compiler
 ground truth on five repositories before the resolver bound a call by what it
 was made on. On the current build, a hand check of 14 projects found `medium`
-right on 249 of 259 sampled edges (83–100% by project), and `medium` now has a
+right on 249 of 259 sampled edges (judge: human, n=259; 83–100% by project), and `medium` now has a
 floor of 60%; see [accuracy.md](accuracy.md#2026-11-13-the-second-verification-and-what-is-still-wrong).
 The advice stands for a different reason: `medium` is still a lead to check.
 The `low` tier is the poor one now (8 of 30 sampled edges right in Python, 9 of
-30 in Kotlin, 14 of 30 in C#). The text that follows is the earlier measurement,
+30 in Kotlin, 14 of 30 in C#; judge: human, n=30 each). The text that follows is the earlier measurement,
 kept because the accuracy page records the correction rather than editing it.
 
 `medium` is the tier the resolver assigns when the evidence narrowed the
 candidates but did not make one unique — a receiver type matching an overload
 set, or several matches among the imports. Measured against compiler ground
 truth across five repositories it lands between **5.7%** (prometheus) and
-**37.5%** (a Python corpus). At 5.7% it is wrong roughly nineteen times out of
+**37.5%** (a Python corpus) (judge: compiler, n=6,473). At 5.7% it is wrong roughly nineteen times out of
 twenty.
 
 In Python `medium` also holds something the other languages' does not: every
 method call bound on its NAME because the receiver's class is unknown —
 `target.save()` bound to the only `save` in the file. They are `medium` because
-they measure at 26–48%; see "Python: the receiver's class, read
+see "Python: the receiver's class, read
 from the source" in [accuracy.md](accuracy.md).
 
 `medium` does not mean "probable": measurement does not support that reading
@@ -68,7 +68,7 @@ from the source" in [accuracy.md](accuracy.md).
 
 Two consequences worth internalising:
 
-- `medium` is **not rare** — 6,473 of the 30,975 adjudicated edges. That is why
+- `medium` is **not rare** — 6,473 of the 30,975 adjudicated edges (judge: compiler, n=30,975). That is why
   the all-tiers precision figure sits between 65% and 94% while `high` alone
   stays near 90%. An agent consuming every edge equally gets the low number; one
   passing `--min-confidence high` gets the high one.
@@ -189,7 +189,7 @@ build delivers. See [BENCHMARKING.md](BENCHMARKING.md#pitfall-1-check-your-goarc
 
 Indexed and measured, yes. Measured against `scip-java` on
 spring-petclinic/spring-petclinic-rest: `high` is 100.0% precision on 82 of 82
-judged edges, 32.7% recall, F1 49.2%; `medium` and `low` are absent because no
+judged edges (judge: scip, n=82), 32.7% recall, F1 49.2%; `medium` and `low` are absent because no
 edges landed in those tiers; 169 of 251 adjudicated call sites produced no
 edge at all. See [accuracy.md](accuracy.md) "Java: measured" for the method.
 

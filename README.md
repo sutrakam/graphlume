@@ -449,8 +449,8 @@ All inputs and outputs are in [`action.yml`](action.yml).
 
 | | |
 |---|---|
-| `high`-confidence edges that are correct | **405 of 420 (96%)** |
-| Calls in the sampled files that were found | **450 of 529 (85%)** |
+| `high`-confidence edges that are correct | **405 of 420 (96%)** (judge: human, n=420) |
+| Calls in the sampled files that were found | **450 of 529 (85%)** (judge: human, n=529) |
 | Languages, by depth | **206**: 12 typed, 35 resolved, 68 parsed, 91 text only |
 | MCP tools, by profile | `minimal` 8, `standard` 19, `full` 52, `compact` 1 |
 | Network requests made while indexing or answering | **0** |
@@ -468,10 +468,10 @@ Measured by hand on 14 open-source projects the work was not tuned on:
 
 | What was checked | Result |
 |---|---|
-| Edges marked `high` that are correct | **405 / 420 (96%)** |
-| Calls in the sampled files that were found | **450 / 529 (85%)** |
-| Definitions found in 14 languages | **3,081 / 3,106**, with 12 spurious |
-| Definitions in 36 further languages | **97% precision**, 85% recall |
+| Edges marked `high` that are correct | **405 / 420 (96%)** (judge: human, n=420) |
+| Calls in the sampled files that were found | **450 / 529 (85%)** (judge: human, n=529) |
+| Definitions found in 14 languages | **3,081 / 3,106**, with 12 spurious (judge: human, n=3,106) |
+| Definitions in 36 further languages | **97% precision**, 85% recall (judge: human, n=4,103) |
 | Kubernetes (16,486 files, 274,838 symbols), an earlier build | Indexed in 260 s; references resolved in 57 s |
 
 </details>

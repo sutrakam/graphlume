@@ -19,9 +19,9 @@ Every number on this page comes from a result file in this repository or from a 
 
 | | Result | Source |
 |---|---|---|
-| `high`-confidence edges that are correct | **405 / 420 (96%)**, hand-checked on 14 projects the work was not tuned on | hand-checked, 13 Nov 2026 |
-| Calls found in the sampled files | **450 / 529 (85%)** | same |
-| Definitions found, 14 languages | **3,081 / 3,106**, 12 spurious | same |
+| `high`-confidence edges that are correct | **405 / 420 (96%)**, hand-checked on 14 projects the work was not tuned on (judge: human, n=420) | hand-checked, 13 Nov 2026 |
+| Calls found in the sampled files | **450 / 529 (85%)** (judge: human, n=529) | same |
+| Definitions found, 14 languages | **3,081 / 3,106**, 12 spurious (judge: human, n=3,106) | same |
 | Callers of one symbol in a 1.5-million-symbol index | **0.66 s** from a new process (Linux kernel) | large-repository run, 13 Nov 2026 |
 | Re-index after a two-file edit, django (7,090 files) | **0.83–1.06 s** | [performance](docs/performance.md#the-update-path-on-django) |
 | Re-index with nothing changed, django | **0.13–0.21 s** | same |
@@ -38,16 +38,16 @@ Correctness was judged **by hand**, one sampled edge at a time, on 14 open-sourc
 | Confidence tier | What the tier promises | Measured, round 2 |
 |---|---|---|
 | `exact` | A compiler proved it (Go's type checker, or an imported SCIP index) | Not sampled: a compiler's answer is the ground truth the others are judged against |
-| `high` | Stated types and strong inference | **405 / 420 correct (96%)**, from 73% (C++, 22/30) to 100% by project |
-| `medium` | Scope and package boundaries | **249 / 259 correct (96%)** over the 9 projects that have one |
-| `low` | A hint that a name exists | **184 / 280 correct (66%)**. Treat it as a lead, not an answer |
+| `high` | Stated types and strong inference | **405 / 420 correct (96%)**, from 73% (C++, 22/30) to 100% by project (judge: human, n=420) |
+| `medium` | Scope and package boundaries | **249 / 259 correct (96%)** over the 9 projects that have one (judge: human, n=259) |
+| `low` | A hint that a name exists | **184 / 280 correct (66%)** (judge: human, n=280). Treat it as a lead, not an answer |
 
 | Recall and extraction | Measured |
 |---|---|
-| Calls in the sampled files that were found | **450 / 529 (85%)**, from 55% (JavaScript) to 100% (TSX) |
-| Definitions, the five largest files of each of 14 projects | **3,081 of 3,106** found, 12 spurious |
-| Definitions in 36 further languages, three files each | **3,495 of 4,103** found (85% recall), 107 spurious (**97% precision**) |
-| The first line of an answer is true of the code | **40 of 42** answers |
+| Calls in the sampled files that were found | **450 / 529 (85%)**, from 55% (JavaScript) to 100% (TSX) (judge: human, n=529) |
+| Definitions, the five largest files of each of 14 projects | **3,081 of 3,106** found, 12 spurious (judge: human, n=3,106) |
+| Definitions in 36 further languages, three files each | **3,495 of 4,103** found (85% recall), 107 spurious (**97% precision**) (judge: human, n=4,103) |
+| The first line of an answer is true of the code | **40 of 42** answers (judge: human, n=42) |
 
 On your own code, with a compiler index imported, `graphlume accuracy` measures precision, recall and F1 per tier and per language against the compiler.
 
@@ -156,10 +156,10 @@ How to read it:
 
 These come from the same records as the wins above.
 
-- **The Linux kernel is read poorly.** Kernel C is written in macros the grammar cannot see through: 35,894 of 84,603 files have syntax errors, and only 43.8% of the references that name something indexed are bound. Answers there open with `UNRELIABLE` and the percentage, but the counts are not useful.
+- **The Linux kernel is read poorly.** Kernel C is written in macros the grammar cannot see through: 35,894 of 84,603 files have syntax errors, and most references that name something indexed are left unbound. Answers there open with `UNRELIABLE` and the share bound, but the counts are not useful.
 - **Resolving Elasticsearch takes 35 minutes**, seven times as long as the kernel. Java has the most candidates per name, and the cause was not investigated.
 - **Task context is slow from a new process** and grows with the index: 7.5 s, 14 s and 31 s on the three very large repositories. A running server keeps its catalogue in memory.
-- **`low` edges are right two times in three.** That is why they are labelled `low` and never mixed with `exact`.
+- **`low` edges are right two times in three** (judge: human, n=280). That is why they are labelled `low` and never mixed with `exact`.
 - **Blast radius against real commits.** Asked to predict the other files a commit changed, `impact` scores an F1 of 0 to 0.156 on five repositories (nest scores 0). That question understates both precision and recall, because files changed together are not all dependents. With one seed file per commit the tool beats a same-directory guess everywhere it scores at all. With every changed file taken as a seed, it is behind that guess on flask, gson and zod. Method and caveats: [performance, impact-analysis accuracy](docs/performance.md#impact-analysis-accuracy).
 
 ---

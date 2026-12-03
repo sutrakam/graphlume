@@ -23,10 +23,10 @@ GraphLume categorizes all graph relationships into four immutable tiers:
 
 | Tier | Source | Typical Precision | Recommended Usage |
 |---|---|---|---|
-| `exact` | Compiler-backed SCIP indexers (`scip-go`, `scip-typescript`, `scip-python`, `scip-java`) | **100.0%** (Proved by compiler typechecker) | Fully automated refactoring and blocking CI gates. |
-| `high` | Tree-sitter explicit import matching + unambiguous type discriminator | **86.8% – 99.5%** | Primary guidance for AI agents and human reviews. |
-| `medium` | Multi-candidate type inference or package-level heuristic | **5.7% – 37.5%** | Displayed as informative leads; never acted on automatically. |
-| `low` | Loose identifier name match across files | **0.0% – 2.8%** | Filtered out by default; accessible via `--min-confidence low`. |
+| `exact` | Compiler-backed SCIP indexers (`scip-go`, `scip-typescript`, `scip-python`, `scip-java`) | By definition (the compiler is the judge) | Fully automated refactoring and blocking CI gates. |
+| `high` | Tree-sitter explicit import matching + unambiguous type discriminator | **86.8 – 96.1%** (judge: compiler, n=24,284) | Primary guidance for AI agents and human reviews. |
+| `medium` | Multi-candidate type inference or package-level heuristic | **5.7 – 37.5%** (judge: compiler, n=6,473) | Displayed as informative leads; never acted on automatically. |
+| `low` | Loose identifier name match across files | **0.0 – 2.8%** (judge: compiler, n=218) | Filtered out by default; accessible via `--min-confidence low`. |
 
 To inspect your repository's measured precision and recall against your local toolchains:
 ```bash
@@ -591,7 +591,7 @@ Rather than evaluating specific vendor brands, the following analysis benchmarks
 * **Limitations Compared to GraphLume**:
   - **Brittle Setup Requirements**: Require every compiler, SDK, private registry credential, and native dependency to be fully configured on the host. If a build fails, zero index is produced.
   - **Static / Non-Queryable**: Output static dump files that cannot be dynamically traversed, queried for blast radius, or updated incrementally on file save.
-* **Where GraphLume Excels**: GraphLume provides zero-setup Tree-Sitter heuristic indexing out of the box, with optional seamless SCIP compiler enrichment (`graphlume scip import`). If a compiler is missing, GraphLume still delivers an 87%+ accurate graph.
+* **Where GraphLume Excels**: GraphLume provides zero-setup Tree-Sitter heuristic indexing out of the box, with optional seamless SCIP compiler enrichment (`graphlume scip import`). If a compiler is missing, GraphLume still delivers a graph whose `high` edges measured 86.8–96.1% precise against a compiler (judge: compiler, n=24,284).
 
 #### Category 5: Fast Regex / Text Greppers (ripgrep, ag, ctags)
 * **How They Work**: Execute optimized parallel string and regular expression searches across file trees.
