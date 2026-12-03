@@ -64,6 +64,7 @@ func postTool(ctx context.Context, g *Global, stdin io.Reader, now time.Time) {
 		}
 		hookledger.RecordFocus(ctx, root, fs)
 	case in.ToolName == "Read":
+		captureReadResponse(root, in, now)
 		p, ok := in.ToolInput["file_path"].(string)
 		if !ok || p == "" {
 			return
