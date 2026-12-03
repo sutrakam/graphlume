@@ -11,9 +11,17 @@ Report privately through GitHub's advisory flow:
 
 Do not open a public issue for a vulnerability.
 
-Expect an acknowledgement within 3 working days and an assessment within 10.
 If a fix is warranted we will agree a disclosure date with you; we default to
 publishing the advisory once a fixed release is available.
+
+## Response targets
+
+- Acknowledgement within 3 working days, assessment within 10.
+- For a confirmed high or critical issue, a fixed release within 30 days of
+  confirmation; we will tell you if we cannot meet that, and why.
+- We request a CVE through GitHub's security advisory for every confirmed
+  vulnerability in a released version, and credit the reporter unless asked
+  not to.
 
 ## What GraphLume does with your code
 

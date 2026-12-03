@@ -503,6 +503,21 @@ Methods and limits: [BENCHMARKS.md](BENCHMARKS.md) and [docs/accuracy.md](docs/a
 
 Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VECTOR_RAG.md).
 
+## When not to use GraphLume
+
+- **When a cold index must be fast.** GraphLume's first index is 3 to 6 times
+  slower than the fastest tool in our comparison (prometheus: 42.7 s against
+  7.6 s; GraphLume's own source: 19.8 s against 8.1 s), because it resolves
+  references across files before it answers. Incremental updates after that
+  are fast. Method, versions and hardware: [BENCHMARKS.md](BENCHMARKS.md).
+- **When grep answers the question.** On a small single-language project, or
+  for a string search, `rg` is simpler and has no index to keep.
+- **When you need every edge proven.** Without a compiler indexer for a
+  language, edges are heuristic (`high`, `medium`, `low`) and say so; `exact`
+  needs the language's SCIP indexer, and for Java and C# that runs your build.
+- **When you want refactoring.** GraphLume reads code and reports on changes;
+  it does not edit code. Use your IDE's language server for renames.
+
 ## Languages
 
 206 languages in four tiers, so you know what you get for each:
@@ -525,7 +540,7 @@ Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VEC
 - **Agents' arguments are not logged.** The audit log records a salted hash and the shape of each call's arguments (names, types and sizes), never the arguments. Tools that take a path refuse anything outside the repository, and `.graphlume/` and `.git/` are never served.
 - **Snapshots are untrusted input.** `snapshot pull` checks the file's checksum, contents, schema version and integrity before it touches the live index, and a corrupt or oversized file leaves it unchanged.
 - **Machine policy wins.** An administrator's `/etc/graphlume/policy.json` (`%ProgramData%\GraphLume\policy.json` on Windows) sets network downloads, allowed model hashes and hosts, audit redaction and repository builds; user and repository settings can only tighten it.
-- **Verifiable releases.** Every release ships SHA-256 checksums signed with Sigstore, build-provenance attestations and CycloneDX SBOMs. See [verifying a release](docs/operations/verifying-a-release.md).
+- **Verifiable releases.** Every release ships SHA-256 checksums signed with Sigstore, signed build provenance (SLSA Build L2) and CycloneDX SBOMs; the installers verify the signature when cosign or gh is installed. See [verifying a release](docs/operations/verifying-a-release.md).
 
 Report a vulnerability privately as described in [SECURITY.md](.github/SECURITY.md). Details: [security model](docs/security.md).
 
@@ -562,7 +577,7 @@ Yes. GraphLume is open source under the Apache License 2.0.
 
 Bug reports and feature requests go through [GitHub Issues](https://github.com/satyendrakumarsingh/graphlume/issues), and questions through [Discussions](https://github.com/satyendrakumarsingh/graphlume/discussions). Read the [contributing guide](.github/CONTRIBUTING.md) and the [code of conduct](.github/CODE_OF_CONDUCT.md) before opening a pull request. GraphLume follows [Semantic Versioning](https://semver.org), with changes recorded in the [changelog](CHANGELOG.md).
 
-Licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE); third-party components are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+Licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE); third-party components are listed in [THIRD_PARTY.md](THIRD_PARTY.md). The project's authors are listed in [AUTHORS](AUTHORS); the GraphLume name and marks are covered in [TRADEMARKS.md](TRADEMARKS.md).
 
 ---
 

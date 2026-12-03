@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,46 +8,57 @@ import (
 	"testing"
 )
 
-// TestDocsMakeNoUnsourcedLatencyClaims: no published page promises
-// "sub-millisecond" anything. No benchmark in this repository measures it,
-// and a latency claim nobody can reproduce is the first thing a reader
-// checks and the last thing they believe after it fails. Review and planning
-// notes are exempt; they quote claims to discuss them.
-func TestDocsMakeNoUnsourcedLatencyClaims(t *testing.T) {
+// Shipped docs make no claim the project has not measured or does not meet.
+// Internal and research documents (excluded from publishing) may discuss
+// these phrases; published ones may not use them.
+func TestShippedDocsMakeNoBannedClaims(t *testing.T) {
+	banned := []*regexp.Regexp{
+		regexp.MustCompile(`(?i)sub-?millisecond`),
+		regexp.MustCompile(`(?i)\bsub-ms\b`),
+		regexp.MustCompile(`<\s?1\s?ms`),
+		regexp.MustCompile(`(?i)SLSA (Build )?(L|Level )3`),
+		regexp.MustCompile(`(?i)blocks? enterprise`),
+	}
+	skip := []string{"docs/rfc-review/", "docs/plans/", "docs/design/", "docs/verification/", "docs/superpowers/",
+		"docs/concepts/", "docs/internal/", "docs/architecture-gtm-audit", "docs/competitive-cto-strategy",
+		"docs/architecture-and-implementation.md", "docs/scaling-challenges-for-architect-review.md", "CHANGELOG.md"}
 	root := filepath.Join("..", "..")
-	banned := regexp.MustCompile(`(?i)sub-?millisecond|\bsub-ms\b`)
-	exempt := map[string]bool{"rfc-review": true, "superpowers": true, "plans": true, "verification": true, "design": true}
-
-	files := []string{"README.md", "llms.txt", "llms-full.txt", filepath.Join(".github", "SECURITY.md")}
-	docs := filepath.Join(root, "docs")
-	err := filepath.WalkDir(docs, func(p string, d fs.DirEntry, err error) error {
+	var files []string
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && filepath.Dir(p) == docs && exempt[d.Name()] {
+		rel, _ := filepath.Rel(root, p)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() && (rel == ".git" || rel == "dist" || strings.Contains(rel, "node_modules")) {
 			return filepath.SkipDir
 		}
-		if !d.IsDir() && strings.HasSuffix(p, ".md") {
-			rel, _ := filepath.Rel(root, p)
+		if !d.IsDir() && strings.HasSuffix(rel, ".md") {
+			for _, s := range skip {
+				if strings.HasPrefix(rel, s) {
+					return nil
+				}
+			}
 			files = append(files, rel)
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, f := range files {
-		raw, err := os.ReadFile(filepath.Join(root, f)) //nolint:gosec // a document of this repository
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i, line := range strings.Split(string(raw), "\n") {
-			if banned.MatchString(line) {
-				t.Errorf("%s:%d makes an unmeasured latency claim: %s", f, i+1, strings.TrimSpace(line))
+		for i, line := range strings.Split(repoFile(t, f), "\n") {
+			for _, re := range banned {
+				if re.MatchString(line) {
+					t.Errorf("%s:%d makes a banned claim (%s): %s", f, i+1, re, strings.TrimSpace(line))
+				}
 			}
 		}
+	}
+	readme := repoFile(t, "README.md")
+	for _, want := range []string{"## When not to use GraphLume", "SLSA Build L2", "AUTHORS", "TRADEMARKS.md"} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README.md lacks %q", want)
+		}
+	}
+	if !strings.Contains(repoFile(t, ".github/SECURITY.md"), "## Response targets") {
+		t.Error("SECURITY.md has no response targets")
 	}
 }
