@@ -728,7 +728,17 @@ func (r *Registry) ReplaceFileCalls(ctx context.Context, runID, fileID int64, ca
 		return fmt.Errorf("registry: replace file calls: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := replaceFileCallsTx(ctx, tx, runID, fileID, calls); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+// replaceFileCallsTx is ReplaceFileCalls on a caller's transaction.
+func replaceFileCallsTx(ctx context.Context, tx *sql.Tx, runID, fileID int64, calls []ClientCall) error {
+	if len(calls) == 0 {
+		return nil
+	}
 	for _, c := range calls {
 		var src any
 		if c.SrcID > 0 {
@@ -744,7 +754,7 @@ func (r *Registry) ReplaceFileCalls(ctx context.Context, runID, fileID int64, ca
 			return fmt.Errorf("registry: re-add client call %q: %w", c.Path, err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // gatewayClientPrefix marks a staged call that is a gateway route-table entry;

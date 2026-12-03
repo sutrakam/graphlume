@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -82,13 +83,30 @@ func (r *Registry) AddGeneratedFrom(ctx context.Context, runID, fileID int64, ro
 		return fmt.Errorf("registry: add generated_from: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := addGeneratedFromTx(ctx, tx, runID, fileID, rows); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// addGeneratedFromTx is AddGeneratedFrom on a caller's transaction.
+func addGeneratedFromTx(ctx context.Context, tx *sql.Tx, runID, fileID int64, rows []GeneratedFrom) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if fileID == 0 {
+		return errors.New("registry: AddGeneratedFrom: file id must be set")
+	}
+	if err := validateGenerated(rows); err != nil {
+		return err
+	}
 	for i, g := range rows {
 		if _, err := tx.ExecContext(ctx, insertGeneratedSQL,
 			runID, fileID, i, g.Generator, g.SourcePath, g.MarkerLine, g.SourceLine); err != nil {
 			return fmt.Errorf("registry: add generated_from for file %d: %w", fileID, err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // GeneratedFromFor returns the generated_from rows of the given files, keyed

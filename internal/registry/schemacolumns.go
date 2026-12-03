@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -110,10 +111,24 @@ func (r *Registry) AddSchemaColumns(ctx context.Context, runID, fileID int64, ro
 		return fmt.Errorf("registry: add schema_columns: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := insertSchemaColumns(ctx, tx, runID, fileID, rows); err != nil {
+	if err := addSchemaColumnsTx(ctx, tx, runID, fileID, rows); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// addSchemaColumnsTx is AddSchemaColumns on a caller's transaction.
+func addSchemaColumnsTx(ctx context.Context, tx *sql.Tx, runID, fileID int64, rows []SchemaColumn) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if fileID == 0 {
+		return errors.New("registry: AddSchemaColumns: file id must be set")
+	}
+	if err := validateSchemaColumns(rows); err != nil {
+		return err
+	}
+	return insertSchemaColumns(ctx, tx, runID, fileID, rows)
 }
 
 // TableColumns returns every column fact the run holds for one table,

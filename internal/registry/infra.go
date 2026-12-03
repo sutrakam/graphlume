@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path"
@@ -1166,7 +1167,24 @@ func (r *Registry) ReplaceFileInfra(
 		return fmt.Errorf("registry: replace file infra: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := replaceFileInfraTx(ctx, tx, runID, fileID, units, keySets, problems); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+// replaceFileInfraTx is ReplaceFileInfra on a caller's transaction.
+func replaceFileInfraTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	runID, fileID int64,
+	units []InfraUnitRecord,
+	keySets []InfraKeySetRecord,
+	problems []InfraProblem,
+) error {
+	if len(units) == 0 && len(keySets) == 0 && len(problems) == 0 {
+		return nil
+	}
 	for _, u := range units {
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO infra_units
@@ -1242,5 +1260,5 @@ func (r *Registry) ReplaceFileInfra(
 			return fmt.Errorf("registry: re-add infra problem %q: %w", p.Reason, err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }

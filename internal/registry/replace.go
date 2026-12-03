@@ -96,16 +96,14 @@ func (r *Registry) SetFileContentHash(ctx context.Context, runID, fileID int64, 
 // caller-assigned negative placeholder in Symbol.ID, and edges referring to
 // those placeholders are remapped to the real rowids. A positive SrcID/DstID is
 // taken as an existing rowid in this run and used as-is.
-func (r *Registry) ReplaceFile(
-	ctx context.Context,
-	runID int64,
+func prepareReplace(
 	file *model.File,
 	symbols []model.Symbol,
 	edges []model.Edge,
-	opts ...ReplaceOption,
-) error {
+	opts []ReplaceOption,
+) (replaceOpts, map[int64]int, error) {
 	if file == nil || file.Path == "" {
-		return errors.New("registry: ReplaceFile: file path must be set")
+		return replaceOpts{}, nil, errors.New("registry: ReplaceFile: file path must be set")
 	}
 	var o replaceOpts
 	for _, opt := range opts {
@@ -116,14 +114,14 @@ func (r *Registry) ReplaceFile(
 	// leave the previous state of the file intact, not a hole where it was.
 	for i := range symbols {
 		if err := validateReplacementSymbol(&symbols[i]); err != nil {
-			return err
+			return replaceOpts{}, nil, err
 		}
 	}
 	placeholders := map[int64]int{}
 	for i := range symbols {
 		if symbols[i].ID < 0 {
 			if _, dup := placeholders[symbols[i].ID]; dup {
-				return fmt.Errorf("registry: ReplaceFile: duplicate placeholder id %d", symbols[i].ID)
+				return replaceOpts{}, nil, fmt.Errorf("registry: ReplaceFile: duplicate placeholder id %d", symbols[i].ID)
 			}
 			placeholders[symbols[i].ID] = i
 		}
@@ -134,18 +132,33 @@ func (r *Registry) ReplaceFile(
 		// and every other check (kind, confidence, exact-implies-compiler) is
 		// independent of how the endpoints are addressed.
 		if err := edges[i].Validate(); err != nil {
-			return fmt.Errorf("registry: ReplaceFile: %w", err)
+			return replaceOpts{}, nil, fmt.Errorf("registry: ReplaceFile: %w", err)
 		}
 		if edges[i].SrcID < 0 {
 			if _, ok := placeholders[edges[i].SrcID]; !ok {
-				return fmt.Errorf("registry: ReplaceFile: edge src placeholder %d has no symbol", edges[i].SrcID)
+				return replaceOpts{}, nil, fmt.Errorf("registry: ReplaceFile: edge src placeholder %d has no symbol", edges[i].SrcID)
 			}
 		}
 		if edges[i].DstID < 0 {
 			if _, ok := placeholders[edges[i].DstID]; !ok {
-				return fmt.Errorf("registry: ReplaceFile: edge dst placeholder %d has no symbol", edges[i].DstID)
+				return replaceOpts{}, nil, fmt.Errorf("registry: ReplaceFile: edge dst placeholder %d has no symbol", edges[i].DstID)
 			}
 		}
+	}
+	return o, placeholders, nil
+}
+
+func (r *Registry) ReplaceFile(
+	ctx context.Context,
+	runID int64,
+	file *model.File,
+	symbols []model.Symbol,
+	edges []model.Edge,
+	opts ...ReplaceOption,
+) error {
+	o, placeholders, err := prepareReplace(file, symbols, edges, opts)
+	if err != nil {
+		return err
 	}
 
 	tx, err := r.db.BeginWrite(ctx)
@@ -153,6 +166,27 @@ func (r *Registry) ReplaceFile(
 		return fmt.Errorf("registry: ReplaceFile %q: begin: %w", file.Path, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	if err := r.replaceFileTx(ctx, tx, runID, file, symbols, edges, o, placeholders); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: commit: %w", file.Path, err)
+	}
+	return nil
+}
+
+func (r *Registry) replaceFileTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	runID int64,
+	file *model.File,
+	symbols []model.Symbol,
+	edges []model.Edge,
+	o replaceOpts,
+	placeholders map[int64]int,
+) error {
 
 	// The first statement writes, so the transaction holds SQLite's write
 	// lock before it reads anything it relies on. A transaction that reads
@@ -164,7 +198,7 @@ func (r *Registry) ReplaceFile(
 	}
 
 	var committed int
-	err = tx.QueryRowContext(ctx, `SELECT committed FROM index_runs WHERE id = ?`, runID).Scan(&committed)
+	err := tx.QueryRowContext(ctx, `SELECT committed FROM index_runs WHERE id = ?`, runID).Scan(&committed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, ErrRunNotFound)
 	}
@@ -289,9 +323,6 @@ func (r *Registry) ReplaceFile(
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}
 
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("registry: ReplaceFile %q: commit: %w", file.Path, err)
-	}
 	return nil
 }
 

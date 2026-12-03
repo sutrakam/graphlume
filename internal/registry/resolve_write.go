@@ -109,6 +109,29 @@ func (r *Registry) AddResolvedEdges(ctx context.Context, runID int64, edges []mo
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	inserted, err := addResolvedEdgesTx(ctx, tx, runID, edges)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return inserted, nil
+}
+
+// addResolvedEdgesTx is AddResolvedEdges on a caller's transaction.
+func addResolvedEdgesTx(ctx context.Context, tx *sql.Tx, runID int64, edges []model.Edge) (int, error) {
+	if len(edges) == 0 {
+		return 0, nil
+	}
+	for i := range edges {
+		e := edges[i]
+		e.IndexRunID = runID
+		if err := e.Validate(); err != nil {
+			return 0, fmt.Errorf("registry: refusing invalid edge: %w", err)
+		}
+	}
+
 	var inserted int
 	args := make([]any, 0, edgeChunk*edgeCols)
 	insert := func(stmt *sql.Stmt, batch []model.Edge) error {
@@ -162,9 +185,6 @@ func (r *Registry) AddResolvedEdges(ctx context.Context, runID int64, edges []mo
 		if err := insert(stmt, edges[len(edges)-rest:]); err != nil {
 			return 0, err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
 	}
 	return inserted, nil
 }

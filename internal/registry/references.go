@@ -122,7 +122,23 @@ func (r *Registry) ReplaceFileReferences(
 		return fmt.Errorf("registry: replace file references: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := replaceFileReferencesTx(ctx, tx, runID, fileID, refs, imports); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+// replaceFileReferencesTx is ReplaceFileReferences on a caller's transaction.
+func replaceFileReferencesTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	runID, fileID int64,
+	refs []Reference,
+	imports []Import,
+) error {
+	if len(refs) == 0 && len(imports) == 0 {
+		return nil
+	}
 	for _, ref := range refs {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO symbol_references
@@ -144,7 +160,7 @@ func (r *Registry) ReplaceFileReferences(
 			return fmt.Errorf("registry: re-add import %q: %w", imp.Path, err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // AddImport stages one import.

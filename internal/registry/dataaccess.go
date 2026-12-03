@@ -474,7 +474,23 @@ func (r *Registry) ReplaceFileAnalysis(
 		return fmt.Errorf("registry: replace file analysis: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := replaceFileAnalysisTx(ctx, tx, runID, fileID, accesses, usages); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+// replaceFileAnalysisTx is ReplaceFileAnalysis on a caller's transaction.
+func replaceFileAnalysisTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	runID, fileID int64,
+	accesses []TableAccess,
+	usages []ConfigUsage,
+) error {
+	if len(accesses) == 0 && len(usages) == 0 {
+		return nil
+	}
 	for _, a := range accesses {
 		var src any
 		if a.SrcID > 0 {
@@ -503,7 +519,7 @@ func (r *Registry) ReplaceFileAnalysis(
 			return fmt.Errorf("registry: re-add config usage %q: %w", u.Key, err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // ormModelDecl is one class that declares its table (`__tablename__`).
