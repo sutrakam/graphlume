@@ -165,6 +165,18 @@ type RepoConfig struct {
 		AutoCompact *bool `yaml:"auto_compact"`
 	} `yaml:"index"`
 
+	// Engine switches on behaviour that ships off for one release before it
+	// becomes the default (docs/rfc-review/README.md M18).
+	//
+	// SAFE IN UNTRUSTED CONFIG: each switch only makes answers more
+	// conservative (fewer exact claims, fewer test matches, a capped CI
+	// level) or narrows which packages the Go type check re-reads. None
+	// chooses what runs.
+	Engine struct {
+		EdgeCorrectness *bool  `yaml:"edge_correctness"`
+		GoTypesScope    string `yaml:"gotypes_scope"`
+	} `yaml:"engine"`
+
 	Languages []string `yaml:"languages"`
 
 	Capabilities []string `yaml:"capabilities"`
@@ -687,6 +699,12 @@ type Config struct {
 	// line each, for the CLI to print. Never an error: ignoring them is the
 	// safe behaviour.
 	Warnings []string
+
+	// EdgeCorrectness is engine.edge_correctness; see internal/engine.
+	EdgeCorrectness bool
+	// GoTypesScope is engine.gotypes_scope: GoTypesScopeFull or
+	// GoTypesScopeAffected.
+	GoTypesScope string
 }
 
 // DefaultMaxFileBytes is the size limit when a repository sets none: 2 MiB.
@@ -697,6 +715,16 @@ type Config struct {
 // The measurements behind the new figure are beside
 // parse.DefaultMaxSourceBytes.
 const DefaultMaxFileBytes int64 = 2 << 20
+
+// GoTypesScopeFull and GoTypesScopeAffected are the values of
+// engine.gotypes_scope. Full re-checks every Go package after a Go edit;
+// affected re-checks the dirty packages, their reverse importers and the
+// packages a changed method name could make implement an interface
+// (pipeline.GoTypesScope).
+const (
+	GoTypesScopeFull     = "full"
+	GoTypesScopeAffected = "affected"
+)
 
 // MinMaxFileBytes and HardMaxFileBytes bound index.max_file_bytes.
 //
@@ -744,9 +772,10 @@ func Defaults() Config {
 			IncludeDiff: true,
 		},
 		// Semantic search is off until the user consents to its model.
-		Semantic:   SemanticConsent{MaxSymbols: DefaultSemanticMaxSymbols},
-		AuditMaxMB: DefaultAuditMaxMB,
-		DepsMaxMB:  DefaultDepsMaxMB,
+		Semantic:     SemanticConsent{MaxSymbols: DefaultSemanticMaxSymbols},
+		AuditMaxMB:   DefaultAuditMaxMB,
+		DepsMaxMB:    DefaultDepsMaxMB,
+		GoTypesScope: GoTypesScopeFull,
 	}
 }
 
@@ -1122,6 +1151,12 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	if rc.Index.AutoCompact != nil {
 		cfg.AutoCompact = *rc.Index.AutoCompact
 	}
+	if rc.Engine.EdgeCorrectness != nil {
+		cfg.EdgeCorrectness = *rc.Engine.EdgeCorrectness
+	}
+	if s := strings.TrimSpace(rc.Engine.GoTypesScope); s != "" {
+		cfg.GoTypesScope = s
+	}
 	if len(rc.Languages) > 0 {
 		cfg.Languages = rc.Languages
 	}
@@ -1250,6 +1285,11 @@ func (c Config) Validate() error {
 		return fmt.Errorf("index.max_file_bytes %d: want %d..%d (parsing costs memory in proportion to file size, "+
 			"so the limit is bounded; exclude or split a larger file)",
 			c.MaxFileBytes, MinMaxFileBytes, HardMaxFileBytes)
+	}
+	switch c.GoTypesScope {
+	case "", GoTypesScopeFull, GoTypesScopeAffected:
+	default:
+		return fmt.Errorf("engine.gotypes_scope %q: want %s or %s", c.GoTypesScope, GoTypesScopeFull, GoTypesScopeAffected)
 	}
 	return nil
 }
