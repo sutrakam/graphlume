@@ -1106,6 +1106,9 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				Detail: fmt.Sprintf("%s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH),
 			})
 			checks = append(checks, networkTrustCheck())
+			if root := cfg.RepoRoot; root != "" {
+				checks = append(checks, stagedFilesCheck(root))
+			}
 			if g.configErr != nil {
 				checks = append(checks, check{Name: "configuration", Status: "fail", Detail: g.configErr.Error(),
 					Remedy: "fix the file named above; every command but status, doctor and policy explain refuses to run until it reads"})
@@ -2542,4 +2545,21 @@ func networkTrustCheck() check {
 	return check{Name: "network trust", Status: "ok",
 		Detail: fmt.Sprintf("proxy for https://registry.npmjs.org: %s; trusted roots: %s",
 			download.ProxyReport("https://registry.npmjs.org/"), roots)}
+}
+
+// stagedFilesCheck reports files a compiler pass that died left in the
+// repository: Vue and notebook mirrors, pyrightconfig.json files.
+func stagedFilesCheck(root string) check {
+	s, err := pipeline.SweepStaged(root, false)
+	switch {
+	case errors.Is(err, pipeline.ErrPassRunning):
+		return check{Name: "staged files", Status: "ok", Detail: "a compiler pass is running; its files are in use"}
+	case err != nil:
+		return check{Name: "staged files", Status: "warn", Detail: err.Error()}
+	case s.Staged > 0:
+		return check{Name: "staged files", Status: "warn",
+			Detail: fmt.Sprintf("%d file(s) an interrupted compiler pass wrote are still in the repository", s.Staged),
+			Remedy: "run `graphlume indexers fix --safe`, or any resolve, to remove the ones still exactly as GraphLume wrote them"}
+	}
+	return check{Name: "staged files", Status: "ok", Detail: "none left behind"}
 }

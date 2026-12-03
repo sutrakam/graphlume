@@ -1,11 +1,13 @@
 package pipeline
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
+	acqfs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 )
 
@@ -139,5 +141,47 @@ func TestRecoverStagedDoesNotFollowSymlinks(t *testing.T) {
 	}
 	if _, err := os.Stat(victim); err != nil {
 		t.Errorf("a file outside the repository was deleted through a symlink: %v", err)
+	}
+}
+
+func TestSweepStagedReportsWithoutRemovingAndRemovesWhenAsked(t *testing.T) {
+	root := t.TempDir()
+	dir := t.TempDir()
+	t.Setenv(SCIPCacheEnv, dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mirror := filepath.Join(root, "App.vue.ts")
+	_ = os.WriteFile(mirror, []byte("x"), 0o600)
+	if err := writeStagingLedger(dir, []string{mirror}, nil); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := SweepStaged(root, false)
+	if err != nil || pending.Staged != 1 || pending.Removed != 0 {
+		t.Fatalf("dry run = %+v, %v", pending, err)
+	}
+	if _, err := os.Stat(mirror); err != nil {
+		t.Fatal("a dry run removed a file")
+	}
+	done, err := SweepStaged(root, true)
+	if err != nil || done.Removed != 1 {
+		t.Fatalf("sweep = %+v, %v", done, err)
+	}
+	if _, err := os.Stat(mirror); !os.IsNotExist(err) {
+		t.Fatal("staged file survived the sweep")
+	}
+}
+
+func TestSweepStagedLeavesARunningPassAlone(t *testing.T) {
+	root := t.TempDir()
+	dir := t.TempDir()
+	t.Setenv(SCIPCacheEnv, dir)
+	lock, err := acqfs.TryLock(filepath.Join(dir, "pass.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Unlock() }()
+	if _, err := SweepStaged(root, true); !errors.Is(err, ErrPassRunning) {
+		t.Fatalf("err = %v, want ErrPassRunning", err)
 	}
 }
