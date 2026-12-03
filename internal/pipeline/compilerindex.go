@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -73,6 +74,36 @@ type CompilerIndexOptions struct {
 	// whose file is not, byte for byte, what it was when this call began are
 	// then skipped (see CompilerIndexOutcome.Changed).
 	BeforeImport func(ctx context.Context) (runID int64, release func(), err error)
+
+	// ShouldYield, when set with BeforeImport, is asked after each project's
+	// import; true releases the write lock and takes it again through
+	// BeforeImport, so a waiting writer goes first. If anything wrote the run
+	// meanwhile the import starts over (fresh proof and scopes), at most
+	// maxImportRestarts times; after that it keeps the lock to the end.
+	ShouldYield func() bool
+}
+
+// maxImportRestarts bounds how often an import starts over after yielding.
+const maxImportRestarts = 3
+
+type importResume int
+
+const (
+	resumeContinue        importResume = iota // nothing wrote: carry on
+	resumeRestart                             // something wrote: start the imports over
+	resumeContinueHolding                     // restarted enough: carry on, never yield again
+)
+
+// decideAfterYield says how an import goes on once it has the lock back: the
+// proof and scopes it holds describe the run only if nobody wrote meanwhile.
+func decideAfterYield(sameRun bool, seqBefore, seqNow int64, restarts int) importResume {
+	if sameRun && seqBefore == seqNow {
+		return resumeContinue
+	}
+	if restarts >= maxImportRestarts {
+		return resumeContinueHolding
+	}
+	return resumeRestart
 }
 
 // CompilerIndexStep is what happened to one project's compiler indexer.
@@ -494,16 +525,19 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		return out
 	}
 	var skip func(string) bool
+	release := func() {}
 	if opts.BeforeImport != nil {
-		target, release, err := opts.BeforeImport(ctx)
+		target, rel, err := opts.BeforeImport(ctx)
 		if err != nil {
 			out.Err = err
 			return out
 		}
+		release = rel
 		marked = true
 		defer func() {
 			// Inside the lock: a write after release could land between
-			// another writer's read and write.
+			// another writer's read and write. release is read at exit: a
+			// yield swaps in the lock taken again.
 			reg.MarkMutated(ctx, runID)
 			release()
 		}()
@@ -522,14 +556,11 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 	}
 	out.ImportedInto = runID
 
-	proof := scipimport.NewProof()
-	shared := &scipimport.SharedTables{}
-	// One settlement scope for the pass: each import after the first settles
-	// references only in the files written since (scipimport.MarkScope).
-	marks := &scipimport.MarkScope{}
-	for _, own := range ownPackages(opts.Root, files) {
-		proof.AddOwn(own[0], own[1])
-	}
+	var (
+		proof  *scipimport.Proof
+		shared *scipimport.SharedTables
+		marks  *scipimport.MarkScope
+	)
 	// How many indexes there are to import: those landed so far, and those
 	// whose indexer is still running.
 	toImport := func() int {
@@ -549,36 +580,82 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 	// settles references against the edges written so far), so a fixed order
 	// keeps it the graph it was when every import waited for the last
 	// indexer.
+	restarts, mayYield := 0, opts.ShouldYield != nil && opts.BeforeImport != nil
 	imported := 0
-	for i := range out.Steps {
-		stream.await(i)
-		cs := &out.Steps[i]
-		if cs.Skipped != "" || (!cs.Ran && !cs.Reused) {
-			continue
+imports:
+	for {
+		proof = scipimport.NewProof()
+		shared = &scipimport.SharedTables{}
+		// One settlement scope for the pass: each import after the first
+		// settles references only in the files written since
+		// (scipimport.MarkScope).
+		marks = &scipimport.MarkScope{}
+		for _, own := range ownPackages(opts.Root, files) {
+			proof.AddOwn(own[0], own[1])
 		}
-		imported++
-		if opts.OnPhase != nil {
-			opts.OnPhase(fmt.Sprintf("Importing %s's index of %s (%d of %d)", cs.Indexer, dirLabelOf(cs.Dir), imported, toImport()))
+		imported = 0
+		for i := range out.Steps {
+			stream.await(i)
+			cs := &out.Steps[i]
+			if cs.Skipped != "" || (!cs.Ran && !cs.Reused) {
+				continue
+			}
+			imported++
+			if opts.OnPhase != nil {
+				opts.OnPhase(fmt.Sprintf("Importing %s's index of %s (%d of %d)", cs.Indexer, dirLabelOf(cs.Dir), imported, toImport()))
+			}
+			if err := ctx.Err(); err != nil {
+				out.Err = err
+				break
+			}
+			start := time.Now()
+			impOpts := scip.Options{
+				RepoRoot: opts.Root, MaxBytes: scip.DefaultMaxBytes, Skip: skip,
+			}
+			if cs.Dir != "" && cs.Dir != "." {
+				impOpts.PathPrefix = cs.Dir
+			}
+			stream.importing(i)
+			imp := scipimport.NewImporter(reg, runID, impOpts).Collect(proof).ShareTables(shared).ShareMarkScope(marks)
+			res, err := imp.Import(ctx, cs.Output)
+			cs.ImportTime = time.Since(start)
+			cs.Import = res
+			if err != nil {
+				cs.Err = err
+			}
+			if mayYield && opts.ShouldYield() {
+				reg.MarkMutated(ctx, runID)
+				seqBefore, _ := reg.MutationSeq(ctx, runID)
+				release()
+				release = func() {}
+				target, rel, berr := opts.BeforeImport(ctx)
+				if berr != nil {
+					out.Err = berr
+					break imports
+				}
+				release = rel
+				seqNow, _ := reg.MutationSeq(ctx, target)
+				switch decideAfterYield(target == runID, seqBefore, seqNow, restarts) {
+				case resumeRestart:
+					restarts++
+					runID = target
+					out.ImportedInto = target
+					if current, ferr := reg.Files(ctx, target); ferr == nil {
+						changed := changedFiles(files, current)
+						for p := range changed {
+							out.Changed = append(out.Changed, p)
+						}
+						sort.Strings(out.Changed)
+						out.Changed = slices.Compact(out.Changed)
+						skip = func(p string) bool { return changed[p] }
+					}
+					continue imports
+				case resumeContinueHolding:
+					mayYield = false
+				}
+			}
 		}
-		if err := ctx.Err(); err != nil {
-			out.Err = err
-			break
-		}
-		start := time.Now()
-		impOpts := scip.Options{
-			RepoRoot: opts.Root, MaxBytes: scip.DefaultMaxBytes, Skip: skip,
-		}
-		if cs.Dir != "" && cs.Dir != "." {
-			impOpts.PathPrefix = cs.Dir
-		}
-		stream.importing(i)
-		imp := scipimport.NewImporter(reg, runID, impOpts).Collect(proof).ShareTables(shared).ShareMarkScope(marks)
-		res, err := imp.Import(ctx, cs.Output)
-		cs.ImportTime = time.Since(start)
-		cs.Import = res
-		if err != nil {
-			cs.Err = err
-		}
+		break
 	}
 	// Every run has ended and been recorded before the outcome is read. A
 	// pass Execute ended early (Ctrl-C) reports its error for the runs that

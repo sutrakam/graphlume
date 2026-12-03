@@ -291,6 +291,9 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 				}
 				return cur.ID, unlock, nil
 			},
+			ShouldYield: func() bool {
+				return indexLockWaiters(filepath.Join(filepath.Dir(dbPath), "reindex.lock"), g.Config().Freshness.FairLock)
+			},
 			OnPhase: func(what string) {
 				if progress != nil {
 					progress.phaseStarted(what)
