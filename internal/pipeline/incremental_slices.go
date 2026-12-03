@@ -267,6 +267,11 @@ func drainResolveBacklog(
 // settleOwed runs the run-wide passes a queue deferred, once, when it is
 // empty.
 func settleOwed(ctx context.Context, reg *registry.Registry, runID int64, root string, owed registry.ResolveOwed) error {
+	if owed.Binders || owed.GoMounts || owed.RouteMounts {
+		if err := RunWideBinders(ctx, reg, runID, ResolveOptions{SkipGoMounts: !owed.GoMounts, SkipRouteMounts: !owed.RouteMounts}); err != nil {
+			return fmt.Errorf("run-wide binders: %w", err)
+		}
+	}
 	if owed.GoTypes {
 		if root != "" {
 			_ = CheckGoTypes(ctx, reg, runID, GoTypesOptions{Root: root})
@@ -317,6 +322,7 @@ func recoverQueuedChanges(ctx context.Context, reg *registry.Registry, runID int
 	if err := settleOwed(ctx, reg, runID, opts.Root, owedNow); err != nil {
 		return len(resolved), err
 	}
-	owedNow.GoTypes = len(left) > 0 && owedNow.GoTypes
-	return len(resolved), backlog.save(ctx, left, owedNow)
+	// Settled for the files resolved so far; the type check stays owed if a
+	// queue this pass did not take holds more.
+	return len(resolved), backlog.save(ctx, left, registry.ResolveOwed{GoTypes: len(left) > 0 && owedNow.GoTypes})
 }

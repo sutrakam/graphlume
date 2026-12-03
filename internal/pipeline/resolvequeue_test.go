@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -184,5 +186,29 @@ func TestAChangeReplacedButNeverReResolvedIsRecovered(t *testing.T) {
 	diffEdges(t, "recovered pass", h.edgeSet(), full.edgeSet())
 	if ch, _ := h.reg.QueuedChanges(ctx, h.runID); len(ch) != 0 {
 		t.Errorf("changed rows left after recovery: %+v", ch)
+	}
+}
+
+// TestBindersRunOncePerPass: a pass of four capped steps binds client calls
+// once, at the end, not once per step.
+func TestBindersRunOncePerPass(t *testing.T) {
+	ctx := context.Background()
+	tree := map[string]string{"d.go": "package p\n\nfunc D() {}\n"}
+	for _, n := range []string{"a", "b", "c", "e"} {
+		tree[n+".go"] = "package p\n\nfunc " + strings.ToUpper(n) + "() { D() }\n"
+	}
+	h := newHarness(t, tree)
+	h.resolveAll()
+	h.remove("d.go")
+	var runs atomic.Int32
+	runWideHook = func() { runs.Add(1) }
+	t.Cleanup(func() { runWideHook = nil })
+	if _, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{
+		RunningAs: harnessBuild, Batch: 1, ResolveCap: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := runs.Load(); got != 1 {
+		t.Errorf("run-wide binders ran %d times in one pass, want 1", got)
 	}
 }

@@ -530,30 +530,26 @@ func Incremental(
 				break
 			}
 		}
-		if goTouched || owed.GoTypes {
-			left, owedNow, err := backlog.load(ctx)
-			if err != nil {
-				return stats, fmt.Errorf("read the resolve queue: %w", err)
+		left, owedNow, err := backlog.load(ctx)
+		if err != nil {
+			return stats, fmt.Errorf("read the resolve queue: %w", err)
+		}
+		owedNow.GoTypes = owedNow.GoTypes || goTouched
+		if lim.take && len(left) > 0 {
+			// More files still to re-resolve: the run-wide passes and the type
+			// check run once they are done, not after every step. They are
+			// recorded as owed, so stopping here does not forget them.
+			if err := backlog.save(ctx, left, owedNow); err != nil {
+				return stats, fmt.Errorf("record what is owed: %w", err)
 			}
-			if lim.take && len(left) > 0 {
-				// More files still to re-resolve: the type check runs once
-				// they are done, not after every step, and is recorded as
-				// owed so stopping here does not forget it.
-				owedNow.GoTypes = true
-				if err := backlog.save(ctx, left, owedNow); err != nil {
-					return stats, fmt.Errorf("record the type check owed: %w", err)
-				}
-			} else {
-				if opts.Root != "" {
-					_ = CheckGoTypes(ctx, reg, runID, GoTypesOptions{Root: opts.Root})
-				}
-				_, _ = MountGoRouters(ctx, reg, runID)
-				// Settled for the files resolved so far; still owed if a
-				// queue this pass did not take holds more.
-				owedNow.GoTypes = len(left) > 0
-				if err := backlog.save(ctx, left, owedNow); err != nil {
-					return stats, fmt.Errorf("record the type check: %w", err)
-				}
+		} else {
+			if err := settleOwed(ctx, reg, runID, opts.Root, owedNow); err != nil {
+				return stats, err
+			}
+			// Settled for the files resolved so far; the type check is still
+			// owed if a queue this pass did not take holds more.
+			if err := backlog.save(ctx, left, registry.ResolveOwed{GoTypes: len(left) > 0 && owedNow.GoTypes}); err != nil {
+				return stats, fmt.Errorf("record what is owed: %w", err)
 			}
 		}
 		// The other languages' proof comes from SCIP indexes `resolve` cached.

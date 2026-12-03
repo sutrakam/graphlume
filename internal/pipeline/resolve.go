@@ -79,6 +79,13 @@ type ResolveOptions struct {
 	// already there.
 	SkipRouteMounts bool
 
+	// SkipRunWide leaves out the passes that read the whole run (route and
+	// Go mounts, endpoint handlers, client calls, deployment units, the event
+	// merge). An incremental pass sets it on every step and round and runs
+	// RunWideBinders once when its queue is empty: their cost is O(rows in
+	// the run), and a pass of many steps paid it once per step and round.
+	SkipRunWide bool
+
 	// Files, when non-nil, limits the reference loop to these files: only
 	// their pending references are bound. An incremental step that took some
 	// of the selected files sets it, so the files it left (and their pending
@@ -302,6 +309,25 @@ func Resolve(
 		slog.Debug("candidate cache truncated names", "candidate_names_truncated", st.Truncated)
 	}
 
+	if !opts.SkipRunWide {
+		if err := RunWideBinders(ctx, reg, runID, opts); err != nil {
+			return stats, err
+		}
+	}
+	return stats, nil
+}
+
+// runWideHook, when set by a test, is called each time RunWideBinders runs.
+var runWideHook func()
+
+// RunWideBinders is the part of Resolve that reads the whole run: the router
+// mounts (each unless opts skips it), endpoint handlers, client calls,
+// deployment units and the event merge. Resolve runs it unless
+// opts.SkipRunWide; an incremental pass runs it once, after its last step.
+func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, opts ResolveOptions) error {
+	if runWideHook != nil {
+		runWideHook()
+	}
 	// Client calls bind in the same pass, for exactly the reason references and
 	// table accesses do: the endpoint a call targets may be declared by a file
 	// parsed long after the call was, so the earliest honest moment to bind is
@@ -321,11 +347,11 @@ func Resolve(
 	if !opts.SkipRouteMounts {
 		pyMounts, err := MountPythonRouters(ctx, reg, runID)
 		if err != nil {
-			return stats, fmt.Errorf("mount python routers: %w", err)
+			return fmt.Errorf("mount python routers: %w", err)
 		}
 		jsMounts, err := MountExpressRouters(ctx, reg, runID)
 		if err != nil {
-			return stats, fmt.Errorf("mount express routers: %w", err)
+			return fmt.Errorf("mount express routers: %w", err)
 		}
 		mounts = pyMounts
 		mounts.Mounts += jsMounts.Mounts
@@ -335,7 +361,7 @@ func Resolve(
 	if !opts.SkipGoMounts {
 		goMounts, err := MountGoRouters(ctx, reg, runID)
 		if err != nil {
-			return stats, fmt.Errorf("mount go routers: %w", err)
+			return fmt.Errorf("mount go routers: %w", err)
 		}
 		mounts.Mounts += goMounts.Mounts
 		mounts.Renamed += goMounts.Renamed
@@ -347,7 +373,7 @@ func Resolve(
 
 	handlers, err := reg.BindEndpointHandlers(ctx, runID)
 	if err != nil {
-		return stats, fmt.Errorf("bind endpoint handlers: %w", err)
+		return fmt.Errorf("bind endpoint handlers: %w", err)
 	}
 	if opts.OnHandlers != nil {
 		opts.OnHandlers(handlers)
@@ -355,7 +381,7 @@ func Resolve(
 
 	calls, err := reg.BindClientCalls(ctx, runID)
 	if err != nil {
-		return stats, fmt.Errorf("bind client calls: %w", err)
+		return fmt.Errorf("bind client calls: %w", err)
 	}
 	if opts.OnClientCalls != nil {
 		opts.OnClientCalls(calls)
@@ -378,7 +404,7 @@ func Resolve(
 	// question this whole feature exists for.
 	unitsBound, err := bindInfra(ctx, reg, runID)
 	if err != nil {
-		return stats, err
+		return err
 	}
 	if opts.OnInfraUnits != nil {
 		opts.OnInfraUnits(unitsBound)
@@ -386,12 +412,12 @@ func Resolve(
 
 	merged, err := reg.UnifyEventSymbols(ctx, runID)
 	if err != nil {
-		return stats, fmt.Errorf("unify event symbols: %w", err)
+		return fmt.Errorf("unify event symbols: %w", err)
 	}
 	if opts.OnEventsMerged != nil {
 		opts.OnEventsMerged(merged)
 	}
-	return stats, nil
+	return nil
 }
 
 // runAncestry binds the registry's supertype read to one run, which is what

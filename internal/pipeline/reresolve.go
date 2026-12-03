@@ -503,7 +503,7 @@ func reresolveIncremental(
 		} else if _, _, err := reg.ResetFileResolutions(ctx, runID, ids); err != nil {
 			return nil, err
 		}
-		ropts := ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: !routesTouched}
+		ropts := ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: !routesTouched, SkipRunWide: true}
 		if lim.cap > 0 {
 			// Only what this step took. Without it Resolve would bind every
 			// pending reference in the run, including those of the files just
@@ -554,9 +554,14 @@ func reresolveIncremental(
 			// Not this step's queue to settle: keep it as it was.
 			left = append(append([]string(nil), queued...), deferred...)
 		}
-		if err := lim.backlog.save(ctx, left, lim.owed.Or(owedFor(deferred))); err != nil {
+		// The run-wide binders read the whole run, so a pass runs them once,
+		// when its queue is empty (settleOwed): this step only records them.
+		stepOwed := registry.ResolveOwed{Binders: true, GoMounts: goChanged, RouteMounts: routesTouched}
+		if err := lim.backlog.save(ctx, left, lim.owed.Or(owedFor(deferred)).Or(stepOwed)); err != nil {
 			return nil, fmt.Errorf("record the files left for the next step: %w", err)
 		}
+	} else if err := RunWideBinders(ctx, reg, runID, ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: !routesTouched}); err != nil {
+		return nil, err
 	}
 	out := make([]string, 0, len(done))
 	for id := range done {
