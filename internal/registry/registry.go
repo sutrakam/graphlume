@@ -54,8 +54,9 @@ var ErrNotFound = errors.New("registry: not found")
 
 // Registry is the write and read facade over the registry tables.
 //
-// It holds no mutable state of its own; all coordination happens in SQLite, so
-// a Registry value is safe to share between goroutines (subject to the
+// Its only mutable state is the read cache of edges (adjacency.go), which is
+// guarded and keyed to the run's mutation sequence; all other coordination
+// happens in SQLite, so a Registry value is safe to share between goroutines (subject to the
 // single-writer rule above).
 type Registry struct {
 	db *store.DB
@@ -78,6 +79,9 @@ type Registry struct {
 	// in the CLI layer, and an adapter must not depend upward on it
 	// (docs/development.md §1).
 	producerVersion string
+
+	// adj caches the edges EdgesFrom and EdgesInto read; see adjacency.go.
+	adj adjacencyCache
 }
 
 // Option configures a Registry at construction.

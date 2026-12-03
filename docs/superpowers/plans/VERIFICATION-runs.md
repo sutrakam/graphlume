@@ -56,3 +56,27 @@ Parsed with [System.Management.Automation.Language.Parser]::ParseFile in
 mcr.microsoft.com/powershell:lts-ubuntu-22.04 (PowerShell 7.4.7, linux/amd64 under emulation):
 942 tokens, 0 parse errors. This is a syntax check only; install.ps1 has not been executed on Windows.
 
+## W5 T21: adjacency cache, before and after (2026-12-03)
+
+Only the taint walk reads edges through EdgesFrom and EdgesInto, so the measurement replays that
+read pattern: a walk of three levels from a definition, one EdgesInto per frontier with the
+EXPOSES and CALLS kinds, as internal/taint/load.go does. A session is 40 walks seeded from 15 of the
+400 most-called definitions of the run (an agent re-asking about what it is working on), on a
+fresh cache each of 5 repetitions; "before" calls the SQL read directly (the old code path),
+"after" calls the public EdgesInto. Both return the same edges (37,487 and 9,282 rows). In-process
+timings of the registry call, so they exclude the ~100 ms process start-up the CLI adds; the cache
+is per process and gives a one-shot CLI call nothing. Indexes were built with `graphlume init
+--index` on a `git archive` of this repository at HEAD (119,636 edges) and on a copy of
+modelcontextprotocol/go-sdk v1.9.0 (16,379 edges), under a scratch HOME. Throwaway test, not committed.
+
+| Repo | Session p50 before | Session p50 after | Single walk, before | cold | warm | Cache after a session |
+|---|---|---|---|---|---|---|
+| graphlume (119,636 edges) | 240.3 ms | 89.6 ms | 19.4 ms | 18.8 ms | 3.0 ms | 3,228 entries, 2.9 MiB |
+| go-sdk 1.9.0 (16,379 edges) | 61.7 ms | 20.7 ms | 1.85 ms | 1.70 ms | 0.13 ms | 524 entries, 0.5 MiB |
+
+A walk from a definition with one or two callers (random seeds) went from 15.6 to 8.4 ms and 15.0 to
+9.9 ms per 40-walk session: the one-probe sequence check is a large part of what is left. A cold
+read costs what it did (within noise); only a repeated read gains. The walk tools other than taint
+do not read edges through this path, so their latency is unchanged (see
+docs/rfc-review/decisions/read-path.md).
+

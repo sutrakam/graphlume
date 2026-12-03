@@ -27,14 +27,16 @@ type PlacedSymbol struct {
 
 // EdgesFrom returns the run's edges of the given kinds that start at one of
 // ids, ordered as Edges orders them (source, destination, kind, evidence).
+// Definitions read before at the run's current mutation sequence come from
+// the per-process cache in adjacency.go.
 func (r *Registry) EdgesFrom(ctx context.Context, runID int64, ids []int64, kinds ...model.EdgeKind) ([]model.Edge, error) {
-	return r.edgesTouching(ctx, edgesFromSQL, runID, ids, kinds)
+	return r.cachedEdges(ctx, adjFrom, edgesFromSQL, runID, ids, kinds)
 }
 
 // EdgesInto returns the run's edges of the given kinds that end at one of
 // ids, in the same order.
 func (r *Registry) EdgesInto(ctx context.Context, runID int64, ids []int64, kinds ...model.EdgeKind) ([]model.Edge, error) {
-	return r.edgesTouching(ctx, edgesIntoSQL, runID, ids, kinds)
+	return r.cachedEdges(ctx, adjInto, edgesIntoSQL, runID, ids, kinds)
 }
 
 // edgesFromSQL and edgesIntoSQL read the edges at one end of a frontier
