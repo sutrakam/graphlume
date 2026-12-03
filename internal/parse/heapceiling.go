@@ -6,7 +6,7 @@ import "os"
 // MiB; 0 turns the ceiling off. The library reads it once, at the first parse.
 const heapCeilingEnv = "GOT_PARSE_MEMORY_HARD_CEILING_MB"
 
-// The ceiling is off unless the variable is set.
+// graphlume runs with the ceiling off unless the variable is set.
 //
 // gotreesitter stops a parse of 64 KiB or more whose PROCESS heap has grown
 // by 2 GiB since the parse began. To know, it calls runtime.ReadMemStats on
@@ -24,7 +24,11 @@ const heapCeilingEnv = "GOT_PARSE_MEMORY_HARD_CEILING_MB"
 // the whole process, so with parse workers running side by side it charged
 // one file for another's allocations: a stop by it could differ from run to
 // run (stopInfo.describe says so). Set the variable to have it back.
-func init() {
+// DisableHeapCeilingUnlessSet turns the ceiling off unless the user set the
+// variable. cmd/graphlume calls it first thing in main. It is not an init():
+// a library that edits the environment on import changes every program and
+// test that links it, before that program's own main has a say.
+func DisableHeapCeilingUnlessSet() {
 	if _, set := os.LookupEnv(heapCeilingEnv); !set {
 		_ = os.Setenv(heapCeilingEnv, "0")
 	}

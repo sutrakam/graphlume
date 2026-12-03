@@ -23,7 +23,6 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
@@ -121,8 +120,6 @@ All figures are read from the registry. Nothing is estimated.`,
 				return err
 			}
 
-			st.RecoveredParserPanics = parse.RecoveredPanics.Load()
-
 			if free, err := store.ReadFreeSpace(ctx, db); err == nil {
 				st.Storage = &storageStatus{
 					AutoVacuum:  free.AutoVacuum,
@@ -197,9 +194,7 @@ All figures are read from the registry. Nothing is estimated.`,
 				`SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind = 'heading'`, runID).Scan(&st.Headings); err != nil {
 				return err
 			}
-			if persistedPanics > st.RecoveredParserPanics {
-				st.RecoveredParserPanics = persistedPanics
-			}
+			st.RecoveredParserPanics = persistedPanics
 			// The per-file breakdown, read live for the same reason the counts
 			// above are: an incremental update changes it and nothing rewrites
 			// the run row's snapshot.
@@ -1042,20 +1037,6 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 					Remedy: "fix the file named above; every command but status, doctor and policy explain refuses to run until it reads"})
 			}
 
-			if panics := parse.RecoveredPanics.Load(); panics > 0 {
-				checks = append(checks, check{
-					Name:   "parser resilience",
-					Status: "warn",
-					Detail: fmt.Sprintf("%d AST extractor panics safely recovered; some symbol facts may be omitted", panics),
-				})
-			} else {
-				checks = append(checks, check{
-					Name:   "parser resilience",
-					Status: "ok",
-					Detail: "zero extractor panics observed",
-				})
-			}
-
 			// SQLite + FTS5. Search is unusable without FTS5, and modernc does
 			// not document that it ships it, so this is a real check.
 			mem, err := store.Open(ctx, store.Options{})
@@ -1126,6 +1107,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				checks = append(checks, check{Name: "index", Status: "ok", Detail: dbPath})
 				checks = append(checks, deferredSchemaChecks(cmd, dbPath)...)
 				checks = append(checks, parseChecks(cmd, dbPath)...)
+				checks = append(checks, parserPanicCheck(cmd, dbPath))
 				if verifyIndex {
 					stop := busy(cmd.OutOrStdout(), g, "Verifying the graph's invariants")
 					checks = append(checks, verifyGraph(cmd, dbPath)...)
@@ -1282,6 +1264,27 @@ func parseChecks(cmd *cobra.Command, dbPath string) []check {
 	ctx := cmd.Context()
 	db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
 	if err != nil {
+// parserPanicCheck reports the panics recovered while building the current
+// index, read from the committed run: a fresh CLI process has parsed nothing.
+func parserPanicCheck(cmd *cobra.Command, dbPath string) check {
+	ctx := cmd.Context()
+	ok := check{Name: "parser resilience", Status: "ok", Detail: "zero extractor panics recorded for the current index"}
+	db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
+	if err != nil {
+		return ok
+	}
+	defer func() { _ = db.Close() }()
+	run, err := registry.New(db).CurrentRun(ctx)
+	if err != nil || run.RecoveredPanics <= 0 {
+		return ok
+	}
+	return check{
+		Name:   "parser resilience",
+		Status: "warn",
+		Detail: fmt.Sprintf("%d parser panic(s) were recovered while building the current index; some symbol facts may be missing", run.RecoveredPanics),
+	}
+}
+
 		return nil
 	}
 	defer func() { _ = db.Close() }()

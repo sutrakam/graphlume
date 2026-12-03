@@ -481,6 +481,9 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		"Preparing pure-Go tree-sitter AST parsers...",
 	})
 	defer bar.Stop()
+	// Panics recovered in this pass only: in watch and in a long-lived
+	// server the process counter also holds every earlier pass.
+	panicsBefore := parse.RecoveredPanics.Load()
 	runner := pipeline.NewRunner(walker, pipeline.Options{
 		Workers:      workers,
 		MemoryLimit:  limiter.SizingLimit(),
@@ -564,7 +567,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	// a failure is reported once and never stops the publish.
 	g.semanticRuntime().embed(ctx, reg, run.ID)
 
-	if err := reg.CommitRun(ctx, run.ID, registry.WithRecoveredPanics(parse.RecoveredPanics.Load())); err != nil {
+	if err := reg.CommitRun(ctx, run.ID, registry.WithRecoveredPanics(parse.RecoveredPanics.Load()-panicsBefore)); err != nil {
 		commitSpin.Finish("Index publish failed")
 		return fmt.Errorf("publish index revision: %w", err)
 	}
@@ -732,11 +735,11 @@ func refreshIndex(
 	if g.refreshBatch > 0 && g.refreshResolveCap > 0 {
 		ropts.ResolveCap = g.refreshResolveCap
 	}
+	// Read once for a resolve.backlog an earlier build left beside the index.
+	ropts.BacklogDir = filepath.Dir(g.DBPath())
 	if g.bulkRebuild {
 		// A change this large is applied faster by rebuilding; see
 		// pipeline.ErrBulkChange.
-	// Read once for a resolve.backlog an earlier build left beside the index.
-	ropts.BacklogDir = filepath.Dir(g.DBPath())
 		ropts.BulkMin, ropts.BulkShare = bulkRebuildMin, bulkRebuildShare
 	}
 	stats, err := pipeline.Refresh(ctx, reg, current.ID, walker, ropts)

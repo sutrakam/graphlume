@@ -1299,6 +1299,7 @@ func (p *genericParser) parseOnceWithin(ctx context.Context, src []byte, micros 
 			<-fired
 		}
 		if r := recover(); r != nil {
+			RecoveredPanics.Add(1)
 			// The parser's internal state is unknown after a panic, so it is
 			// dropped and not returned to the pool.
 			tree, stop, err = nil, stopInfo{}, fmt.Errorf("parser panicked: %v", r)
@@ -1359,6 +1360,7 @@ func (p *genericParser) parseOnceWithin(ctx context.Context, src []byte, micros 
 func (p *genericParser) tagTree(tree *ts.Tree, src []byte) (tags []ts.Tag, implementers map[uint32]string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
+			RecoveredPanics.Add(1)
 			tags, implementers, err = nil, nil, fmt.Errorf("tags query panicked: %v", r)
 		}
 	}()

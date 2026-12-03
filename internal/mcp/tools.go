@@ -9,7 +9,6 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/diffmini"
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/prune"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
@@ -939,9 +938,13 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 	if counts.Edges == 0 {
 		resp.Notes = append(resp.Notes, "The call graph is empty; relationship queries cannot answer yet.")
 	}
-	if recovered := parse.RecoveredPanics.Load(); recovered > 0 {
+	var recovered int64
+	if run, err := s.deps.Registry.CurrentRun(ctx); err == nil {
+		recovered = run.RecoveredPanics
+	}
+	if recovered > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
-			"Resilience alert: %d tree-sitter parser panic(s) were recovered during this session; parsing continued with partial or skipped trees.",
+			"Resilience alert: %d tree-sitter parser panic(s) were recovered while building the current index; parsing continued with partial or skipped trees.",
 			recovered))
 	}
 	resp.Rules = &RuleDocuments{DenyList: s.denyList(ctx), Policy: s.policyRules()}

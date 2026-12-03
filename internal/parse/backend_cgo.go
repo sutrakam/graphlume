@@ -257,6 +257,7 @@ func (b *cgoBackend) Symbols(ctx context.Context, lang string, src []byte) (syms
 	// the barrier is not optional.
 	defer func() {
 		if r := recover(); r != nil {
+			RecoveredPanics.Add(1)
 			syms, err = nil, fmt.Errorf("cgo parser panicked: %v", r)
 		}
 	}()
