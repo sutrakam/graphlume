@@ -1136,6 +1136,9 @@ func (r *Response) metadataExtras() string {
 			b.WriteString("auto-index: the last background update, at " + a.At + ", FAILED (" + a.Error +
 				"); the index may be behind the code until 'graphlume index' runs\n")
 		}
+		if p.ProofSource != "" {
+			b.WriteString("proof source: " + p.ProofSource + "; exact edges here were proved by that run's compiler, not on this machine\n")
+		}
 	}
 
 	// The label alone ("estimated") says nothing without naming what it

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -19,6 +20,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/compile"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -79,6 +81,7 @@ gating on the day contract generation breaks and nobody notices.`,
 	cmd.Flags().String("changed", "", "comma-separated changed file paths (default: read from git)")
 	cmd.Flags().String("changed-from", "", "file holding one changed path per line ('-' for stdin)")
 	cmd.Flags().String("min-confidence", "", "raise the confidence floor findings rest on (exact|high|medium|low)")
+	cmd.Flags().Bool("local-proof-only", false, "refuse to verify against compiler proof pulled from CI or a snapshot; exact must mean proved on this machine")
 	cmd.Flags().Bool("fail-on-leads", false, "exit non-zero when only leads were found")
 	return cmd
 }
@@ -97,6 +100,14 @@ func runVerify(cmd *cobra.Command, g *Global) error {
 		if err := json.Unmarshal(raw, &contract); err != nil {
 			return fmt.Errorf("verify: parse contract %s (expected the output of 'graphlume compile --json'): %w",
 				contractPath, err)
+		}
+	}
+	if localOnly, _ := cmd.Flags().GetBool("local-proof-only"); localOnly {
+		dir := filepath.Dir(g.DBPath())
+		if rec, ok := proofsource.Load(dir); ok {
+			return fmt.Errorf("%w: --local-proof-only: this index's compiler proof was %s; rebuild it here "+
+				"('graphlume index --full' then 'graphlume resolve') and remove %s",
+				errInvalidArgument, rec.Label(), proofsource.Path(dir))
 		}
 	}
 	explicit, err := explicitChanged(cmd)

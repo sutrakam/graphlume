@@ -46,6 +46,12 @@ type Provenance struct {
 	// did not land.
 	LastAutoIndex *autorun.Run `json:"last_auto_index,omitempty"`
 
+	// ProofSource says where this index's compiler proof came from when it
+	// was not computed on this machine (internal/proofsource): the CI run,
+	// its workflow and whether the artifact was attested. Absent for proof
+	// computed here.
+	ProofSource string `json:"proof_source,omitempty"`
+
 	// EditsCheckedAt is when the working tree was last compared with the
 	// index, RFC3339, when the server checks edits before answering (serve's
 	// default). Absent when it does not, and then Caveat says edits are

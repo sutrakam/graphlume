@@ -45,6 +45,8 @@ type SARIFRun struct {
 	Tool        SARIFTool         `json:"tool"`
 	Invocations []SARIFInvocation `json:"invocations,omitempty"`
 	Results     []SARIFResult     `json:"results"`
+	// Properties is the run's property bag.
+	Properties map[string]string `json:"properties,omitempty"`
 }
 
 // SARIFInvocation carries run-level notifications.
@@ -107,12 +109,19 @@ type SARIFRegion struct {
 // SARIFOption configures BuildSARIF.
 type SARIFOption func(*sarifConfig)
 
-type sarifConfig struct{ pathPrefix string }
+type sarifConfig struct{ pathPrefix, proofSource string }
 
 // WithPathPrefix prepends prefix to every finding path, for repositories
 // analysed from a subdirectory. Joined with forward slashes.
 func WithPathPrefix(prefix string) SARIFOption {
 	return func(c *sarifConfig) { c.pathPrefix = prefix }
+}
+
+// WithProofSource records, as a run property, where the index's compiler
+// proof came from when it was pulled (internal/proofsource), so a reviewer
+// can tell local proof from CI's.
+func WithProofSource(label string) SARIFOption {
+	return func(c *sarifConfig) { c.proofSource = label }
 }
 
 // BuildSARIF returns a single-run SARIF log. Findings are sorted so the same
@@ -186,6 +195,9 @@ func BuildSARIF(toolVersion string, findings []Finding, opts ...SARIFOption) SAR
 	run := SARIFRun{
 		Tool:    SARIFTool{Driver: SARIFDriver{Name: toolName, Version: toolVersion, InformationURI: toolURI, Rules: rules}},
 		Results: results,
+	}
+	if cfg.proofSource != "" {
+		run.Properties = map[string]string{"graphlume.proofSource": cfg.proofSource}
 	}
 	if locationless > 0 {
 		run.Invocations = []SARIFInvocation{{

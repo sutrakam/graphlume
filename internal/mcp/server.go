@@ -21,6 +21,7 @@ import (
 	depsdb "github.com/satyendrakumarsingh/graphlume/internal/deps"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
+	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -947,6 +948,9 @@ func (s *Server) provenanceFor(ctx context.Context, runID int64) *Provenance {
 	p.ExactShare = exactShare
 	if s.deps.MetaDir != "" {
 		p.LastAutoIndex = autorun.Read(s.deps.MetaDir)
+		if rec, ok := proofsource.Load(s.deps.MetaDir); ok {
+			p.ProofSource = rec.Label()
+		}
 	}
 	if o, ok := refreshFrom(ctx); ok {
 		applyRefresh(p, o)

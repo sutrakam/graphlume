@@ -13,6 +13,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/missed"
+	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/report"
 )
 
@@ -148,6 +149,11 @@ func newReportSARIFCmd() *cobra.Command {
 			var opts []report.SARIFOption
 			if pathPrefix != "" {
 				opts = append(opts, report.WithPathPrefix(pathPrefix))
+			}
+			if wd, err := os.Getwd(); err == nil {
+				if rec, ok := proofsource.Load(filepath.Join(wd, IndexDir)); ok {
+					opts = append(opts, report.WithProofSource(rec.Label()))
+				}
 			}
 			data, err := json.MarshalIndent(report.BuildSARIF(Version, findings, opts...), "", "  ")
 			if err != nil {

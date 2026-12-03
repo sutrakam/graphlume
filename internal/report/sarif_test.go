@@ -185,3 +185,13 @@ func TestConvertersEdgeCases(t *testing.T) {
 		t.Errorf("no-file-hop finding = %+v", d[0])
 	}
 }
+
+func TestSARIFCarriesTheProofSource(t *testing.T) {
+	log := BuildSARIF("1.1.0", nil, WithProofSource("pulled from CI: an index from run 9, attested"))
+	if got := log.Runs[0].Properties["graphlume.proofSource"]; got != "pulled from CI: an index from run 9, attested" {
+		t.Fatalf("run properties = %v", log.Runs[0].Properties)
+	}
+	if plain := BuildSARIF("1.1.0", nil); plain.Runs[0].Properties != nil {
+		t.Errorf("a local run has properties: %v", plain.Runs[0].Properties)
+	}
+}
