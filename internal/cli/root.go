@@ -88,6 +88,13 @@ type Global struct {
 	refreshBulk *atomic.Bool
 	// bulkRebuild lets an update that is too large give way to a rebuild.
 	bulkRebuild bool
+	// background is set on the Global a background pass (auto-index) runs
+	// with. It decides whether a large change may become a full rebuild; see
+	// mayBulkRebuild.
+	background bool
+	// bulkCtx, when set, is the context a full rebuild runs under instead of
+	// the pass's own, so a pass timeout cannot cancel a rebuild part way.
+	bulkCtx context.Context
 	// refreshRemaining receives how many changed files a slice left for the
 	// next one, when set.
 	refreshRemaining *atomic.Int64
@@ -116,6 +123,7 @@ func (g *Global) cloneForBackground(workers int, noExternalCompilers bool) *Glob
 		refreshResolveCap:   g.refreshResolveCap,
 		refreshBulk:         g.refreshBulk,
 		refreshRemaining:    g.refreshRemaining,
+		background:          true,
 	}
 }
 

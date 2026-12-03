@@ -146,6 +146,8 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				defer cancel()
 				// This process holds reindex.lock for the whole pass.
 				passCtx = withIndexLockHeld(passCtx)
+				// A rebuild, if one is allowed, is not cut off by the pass cap.
+				autoG.bulkCtx = withIndexLockHeld(baseCtx)
 
 				idxCmd := newIndexCmd(autoG)
 				idxCmd.SetContext(passCtx)

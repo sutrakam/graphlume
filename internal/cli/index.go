@@ -96,7 +96,7 @@ revision in place.`,
 			}
 			defer unlock()
 			if !full {
-				g.bulkRebuild = true
+				g.bulkRebuild = g.mayBulkRebuild(g.Config())
 				done, err := tryIncremental(cmd, g, workers, showDig, rehash, limiter)
 				var bulk *pipeline.ErrBulkChange
 				switch {
@@ -109,6 +109,11 @@ revision in place.`,
 					}
 					if g.refreshBulk != nil {
 						g.refreshBulk.Store(true)
+					}
+					// A rebuild is not cut off by a background pass's cap:
+					// cancelling it part way would lose all of it.
+					if g.bulkCtx != nil {
+						cmd.SetContext(g.bulkCtx)
 					}
 					if err := runIndex(cmd, g, workers, showDig, accuracy, limiter); err != nil {
 						return err
@@ -143,6 +148,14 @@ revision in place.`,
 		"read and hash every file instead of trusting an unchanged size and modification time")
 	addWorkspaceFlag(cmd, g)
 	return cmd
+}
+
+// mayBulkRebuild is whether a change too large to apply in slices may become
+// a full rebuild. A foreground index may; a background pass may only when the
+// user turned on freshness.background_bulk_rebuild, since a rebuild of a
+// large repository is minutes of CPU nobody asked for.
+func (g *Global) mayBulkRebuild(cfg config.Config) bool {
+	return !g.background || cfg.Freshness.BackgroundBulkRebuild
 }
 
 type incrementalReport struct {
