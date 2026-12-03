@@ -206,30 +206,29 @@ func newInitCmd(g *Global) *cobra.Command {
 				}
 			}
 
+			// JSON runs the same onboarding as text and reports it as one
+			// document at the end. Everything below writes its prose to out,
+			// which is discarded here.
+			var doc map[string]any
 			if g.JSON {
-				doc := map[string]any{
+				doc = map[string]any{
 					"project":            cfg.ProjectName,
 					"index_path":         primary,
 					"schema_version":     version,
 					"migrations_applied": applied,
 					"accuracy_mode":      cfg.Accuracy,
+					"indexed":            false,
 				}
 				if withClaude {
 					doc["claude_hook"] = hookDid
 				}
-				if withSemantic {
-					// An explicit flag is never silently ignored, JSON or not.
-					res, err := g.enableSemantic(ctx, fetch.Ask{Explicit: true}, "", true, io.Discard)
-					if err != nil {
-						return enableFailure(res, err)
-					}
-					doc["semantic"] = res.report()
-				}
-				return emitJSON(cmd.OutOrStdout(), doc)
 			}
 
 			initSpin.Stop()
 			out := cmd.OutOrStdout()
+			if g.JSON {
+				out = io.Discard
+			}
 			ui := NewUI(out)
 			if wizard || withIndex {
 				ui.BrandHeader("Setup Wizard", cfg.ProjectName)
@@ -260,6 +259,7 @@ func newInitCmd(g *Global) *cobra.Command {
 			in := bufio.NewReader(cmd.InOrStdin())
 			wantIndexers := (!existed || force || cmd.Flags().Changed("indexers")) &&
 				(withIndexers || (withIndex && setupInteractive()))
+			wantIndexers = wantIndexers && (!g.JSON || assumeYes)
 			if wantIndexers {
 				runGuidedSetup(ctx, g, in, out, assumeYes, allowBuild)
 				setupRan = true
@@ -272,7 +272,14 @@ func newInitCmd(g *Global) *cobra.Command {
 			// index pass embeds the symbols it writes. A failure never stops
 			// the rest of the onboarding; --semantic reports it at the end.
 			var semanticErr error
-			if !noSemantic && (withSemantic || wizard) {
+			if g.JSON && withSemantic {
+				// An explicit flag is never silently ignored, JSON or not.
+				res, err := g.enableSemantic(ctx, fetch.Ask{Explicit: true}, "", true, io.Discard)
+				if err != nil {
+					return enableFailure(res, err)
+				}
+				doc["semantic"] = res.report()
+			} else if !g.JSON && !noSemantic && (withSemantic || wizard) {
 				semanticErr = runInitSemantic(ctx, g, in, out, ui, initSemantic{
 					explicit: withSemantic, assumeYes: assumeYes, embedNow: !withIndex,
 					recheck: !existed || force || cmd.Flags().Changed("indexers"),
@@ -309,6 +316,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				if err := resCmd.RunE(resCmd, nil); err != nil {
 					return fmt.Errorf("initial resolve: %w", err)
 				}
+				if doc != nil {
+					doc["indexed"] = true
+				}
 			}
 
 			// Wire installed coding agents and guidance only after indexing &
@@ -334,6 +344,9 @@ func newInitCmd(g *Global) *cobra.Command {
 						Args:    serverArgs,
 					}
 					results, _ := installClients(home, cfg.RepoRoot, spec, false, false, localOnly, nil)
+					if doc != nil {
+						doc["agents"] = results
+					}
 					_, _ = fmt.Fprintln(out)
 					ui.Header("Coding Agents & IDE Setup")
 					if g.Verbose {
@@ -344,16 +357,30 @@ func newInitCmd(g *Global) *cobra.Command {
 					} else {
 						printInstallSummary(out, results)
 					}
+				} else if doc != nil {
+					doc["agents"] = nil
 				}
+			} else if doc != nil {
+				doc["agents"] = nil
 			}
 
 			if withRules {
 				var said strings.Builder
 				if err := injectAgentGuidanceTo(&said, cfg.RepoRoot, false, false); err != nil {
 					g.Log().Warn("inject agent guidance", "error", err)
-				} else if line := guidanceSummary(said.String()); line != "" {
-					ui.Success("%s", line)
+					if doc != nil {
+						doc["rules"] = "failed: " + err.Error()
+					}
+				} else {
+					if line := guidanceSummary(said.String()); line != "" {
+						ui.Success("%s", line)
+					}
+					if doc != nil {
+						doc["rules"] = guidanceSummary(said.String())
+					}
 				}
+			} else if doc != nil {
+				doc["rules"] = nil
 			}
 
 			// The agent configs and guidance just written (.mcp.json,
@@ -385,6 +412,14 @@ func newInitCmd(g *Global) *cobra.Command {
 				_, _ = fmt.Fprintln(out)
 				ui.Header("GraphLume is ready!")
 				ui.NextSteps(cfg.ProjectName)
+			}
+			if doc != nil {
+				if semanticErr != nil {
+					doc["semantic_error"] = semanticErr.Error()
+				}
+				if err := emitJSON(cmd.OutOrStdout(), doc); err != nil {
+					return err
+				}
 			}
 			return semanticErr
 		},

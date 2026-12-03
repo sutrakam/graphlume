@@ -261,10 +261,10 @@ func createdGuidance(b instrfile.Block) []byte { return []byte(b.Body) }
 
 // installResult is what happened to one client.
 type installResult struct {
-	Client string
-	Path   string
-	Action string // created, updated, unchanged, skipped, manual
-	Note   string
+	Client string `json:"client"`
+	Path   string `json:"path"`
+	Action string `json:"action"` // created, updated, unchanged, skipped, manual
+	Note   string `json:"note,omitempty"`
 }
 
 // matchClient checks if client name matches any of the filter strings in only.
