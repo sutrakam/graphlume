@@ -540,6 +540,8 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 			took := (time.Duration(a.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)
 			if a.OK {
 				_, _ = fmt.Fprintf(w, "Last auto-index:\t%s, ok in %s\n", a.At, took)
+			} else if a.Partial {
+				_, _ = fmt.Fprintf(w, "Last auto-index:\t%s, partial in %s (%d file(s) left; the next pass continues)\n", a.At, took, a.Remaining)
 			} else {
 				_, _ = fmt.Fprintf(w, "Last auto-index:\t%s, FAILED: %s (the index may be behind; see .graphlume/logs/auto-index.log, then run 'graphlume index')\n", a.At, a.Error)
 			}

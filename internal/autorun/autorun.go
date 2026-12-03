@@ -32,17 +32,31 @@ type Run struct {
 	OK bool `json:"ok"`
 	// Error is the failure, empty when OK.
 	Error string `json:"error,omitempty"`
+	// Partial is set when the pass stopped at its time budget with work
+	// left; Remaining is how many changed files it left for the next pass.
+	// A partial pass is not OK: the index is still behind the tree.
+	Partial   bool  `json:"partial,omitempty"`
+	Remaining int64 `json:"remaining,omitempty"`
 }
 
 // Write records a pass. Best effort by design: the pass already happened, and
 // failing to note it must not fail the hook.
 func Write(metaDir string, started time.Time, took time.Duration, failure error) error {
+	return WriteOutcome(metaDir, started, took, failure, 0)
+}
+
+// WriteOutcome records a pass: ok, failed (failure), or partial (no failure,
+// remaining > 0).
+func WriteOutcome(metaDir string, started time.Time, took time.Duration, failure error, remaining int64) error {
 	status := "ok"
-	if failure != nil {
+	switch {
+	case failure != nil:
 		status = strings.ReplaceAll(failure.Error(), "\n", " ")
+	case remaining > 0:
+		status = "partial"
 	}
-	body := fmt.Sprintf("timestamp=%s\nduration_ms=%d\nstatus=%s\n",
-		started.Format(time.RFC3339), took.Milliseconds(), status)
+	body := fmt.Sprintf("timestamp=%s\nduration_ms=%d\nstatus=%s\nremaining=%d\n",
+		started.Format(time.RFC3339), took.Milliseconds(), status, remaining)
 	return os.WriteFile(filepath.Join(metaDir, FileName), []byte(body), 0o600)
 }
 
@@ -67,11 +81,16 @@ func Read(metaDir string) *Run {
 		case "duration_ms":
 			r.DurationMS, _ = strconv.ParseInt(v, 10, 64)
 		case "status":
-			if v == "ok" {
+			switch v {
+			case "ok":
 				r.OK = true
-			} else {
+			case "partial":
+				r.Partial = true
+			default:
 				r.Error = v
 			}
+		case "remaining":
+			r.Remaining, _ = strconv.ParseInt(v, 10, 64)
 		}
 	}
 	if !seen {

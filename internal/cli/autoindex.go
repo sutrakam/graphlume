@@ -176,7 +176,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				default:
 					logMsg("auto-index completed successfully in %v", took)
 				}
-				_ = autorun.Write(metaDir, start, took, failure)
+				_ = autorun.WriteOutcome(metaDir, start, took, failure, remaining.Load())
 				return failure == nil && remaining.Load() > 0
 			}
 

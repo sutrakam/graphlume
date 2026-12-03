@@ -25,3 +25,29 @@ func TestARecordedPassReadsBack(t *testing.T) {
 		t.Fatalf("failed pass read as %+v", r)
 	}
 }
+
+func TestAYieldedPassIsPartial(t *testing.T) {
+	dir := t.TempDir()
+	start := time.Unix(1_700_000_000, 0).UTC()
+	if err := WriteOutcome(dir, start, 2*time.Second, nil, 37); err != nil {
+		t.Fatal(err)
+	}
+	r := Read(dir)
+	if r == nil || r.OK || !r.Partial || r.Remaining != 37 || r.Error != "" {
+		t.Fatalf("Read = %+v, want partial with 37 remaining, not ok, no error", r)
+	}
+
+	if err := WriteOutcome(dir, start, time.Second, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if r := Read(dir); r == nil || !r.OK || r.Partial || r.Remaining != 0 {
+		t.Fatalf("Read = %+v, want ok", r)
+	}
+
+	if err := Write(dir, start, time.Second, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r := Read(dir); r == nil || !r.OK {
+		t.Fatalf("Read of an old-format file = %+v", r)
+	}
+}
