@@ -1,0 +1,50 @@
+package indexer
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+)
+
+func TestRustupWhichFindsTheRealBinaryWithoutAutoInstall(t *testing.T) {
+	real := filepath.Join(t.TempDir(), "rust-analyzer")
+	_ = os.WriteFile(real, []byte("#!/bin/sh\n"), 0o755)
+	r := newFakeRunner("rustup", "rust-analyzer")
+	var env []string
+	r.handlers["rustup"] = func(c Command) (Result, error) {
+		env = c.Env
+		return Result{Stdout: []byte(real + "\n")}, nil
+	}
+	r.handlers["rust-analyzer"] = func(c Command) (Result, error) {
+		if c.Path != real {
+			return Result{ExitCode: 1, Stderr: []byte("error: Unknown binary 'rust-analyzer' in official toolchain")}, nil
+		}
+		return Result{Stdout: []byte("rust-analyzer 1.91.0\n")}, nil
+	}
+	pin := Pin{Indexer: SCIPRustAnalyzer, Language: LangRust, Binary: "rust-analyzer", Channel: ChannelUser, VersionArgs: []string{"--version"}}
+	p := &Provisioner{Runner: r, Policy: config.ProvisionNever, Audit: &MemoryAudit{}}
+	inst, ok := p.Available(context.Background(), pin)
+	if !ok || inst.Path != real {
+		t.Fatalf("Available = %+v, %v", inst, ok)
+	}
+	if !slices.Contains(env, "RUSTUP_AUTO_INSTALL=0") {
+		t.Fatalf("rustup which ran without RUSTUP_AUTO_INSTALL=0: %v", env)
+	}
+}
+
+func TestRustupWhichMissingComponentIsUnavailable(t *testing.T) {
+	r := newFakeRunner("rustup", "rust-analyzer")
+	r.handlers["rustup"] = func(Command) (Result, error) {
+		return Result{ExitCode: 1, Stderr: []byte("error: 'rust-analyzer' is not installed for the toolchain")}, nil
+	}
+	r.handlers["rust-analyzer"] = func(Command) (Result, error) { return Result{ExitCode: 1}, nil }
+	pin := Pin{Indexer: SCIPRustAnalyzer, Language: LangRust, Binary: "rust-analyzer", Channel: ChannelUser, VersionArgs: []string{"--version"}}
+	p := &Provisioner{Runner: r, Policy: config.ProvisionNever, Audit: &MemoryAudit{}}
+	if _, ok := p.Available(context.Background(), pin); ok {
+		t.Fatal("a proxy with no component was reported available")
+	}
+}
