@@ -20,6 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
@@ -300,6 +301,10 @@ type pullReport struct {
 	Run *pulledRun `json:"run,omitempty"`
 	// Refused lists artifacts that were found and refused by the floor check.
 	Refused []string `json:"refused,omitempty"`
+	// Attested reports that the artifact's build-provenance attestation
+	// verified; AttestationNote says why it did not, when it did not.
+	Attested        bool   `json:"attested"`
+	AttestationNote string `json:"attestation_note,omitempty"`
 }
 
 func newIndexPullCmd(g *Global) *cobra.Command {
@@ -310,6 +315,9 @@ func newIndexPullCmd(g *Global) *cobra.Command {
 		update   bool
 		lookback int
 		workflow string
+
+		attestation        string
+		requireAttestation bool
 	)
 	cmd := &cobra.Command{
 		Use:   "pull",
@@ -330,7 +338,10 @@ create; (5) pass PRAGMA integrity_check; and (6) pass the graph invariants
 be a successful push, schedule or workflow_dispatch run of this repository's
 default branch, for exactly the commit asked about, and the downloaded zip must
 match the digest GitHub recorded; --workflow (or pull.workflow in user config)
-also pins the workflow file. Only then is it moved into place, atomically.
+also pins the workflow file. (7) When gh 2.67+ and GitHub can attest (public
+repositories, GitHub Enterprise Cloud), the artifact's attestation must name
+this repository's workflow run (--attestation, default auto; required refuses
+an unattested artifact). Only then is it moved into place, atomically.
 
 The default commit is HEAD, and the repository is the origin remote. When that
 commit has no artifact (CI has not finished, or the artifact expired), the
@@ -346,8 +357,15 @@ index.db.bak until the new one is in place.`,
 			if lookback < 0 {
 				return fmt.Errorf("%w: --lookback must not be negative", errInvalidArgument)
 			}
+			mode, err := parseAttestMode(attestation)
+			if err != nil {
+				return err
+			}
+			if requireAttestation {
+				mode = attestRequired
+			}
 			rep, err := pullIndexArtifact(cmd, g, pullOptions{
-				Commit: commit, Repo: repo, Force: force, Lookback: lookback, Workflow: workflow,
+				Commit: commit, Repo: repo, Force: force, Lookback: lookback, Workflow: workflow, Attestation: mode,
 			})
 			if err != nil {
 				return err
@@ -366,6 +384,11 @@ index.db.bak until the new one is in place.`,
 				donePrefix(w), shortSHA(rep.Commit), rep.IndexPath, rep.Files, rep.Symbols, rep.Edges)
 			if rep.Run != nil {
 				_, _ = fmt.Fprintf(w, "From run %d of %s (%s on %s).\n", rep.Run.RunID, rep.Run.Workflow, rep.Run.Event, rep.Run.Branch)
+			}
+			if rep.Attested && rep.Run != nil {
+				_, _ = fmt.Fprintf(w, "Attested: the artifact's build provenance names this repository's workflow run %d.\n", rep.Run.RunID)
+			} else if rep.AttestationNote != "" {
+				_, _ = fmt.Fprintf(w, "Not attested: %s.\n", rep.AttestationNote)
 			}
 			for _, r := range rep.Refused {
 				_, _ = fmt.Fprintf(w, "Refused %s\n", r)
@@ -387,6 +410,8 @@ index.db.bak until the new one is in place.`,
 	cmd.Flags().BoolVar(&force, "force", false, "replace an existing index (kept as index.db.bak until the new one is installed)")
 	cmd.Flags().BoolVar(&update, "update", false, "after installing, run an incremental 'graphlume index' to catch up with the working tree")
 	cmd.Flags().IntVar(&lookback, "lookback", defaultPullLookback, "how many earlier first-parent commits to search when the commit has no artifact")
+	cmd.Flags().StringVar(&attestation, "attestation", "auto", "check the artifact's build-provenance attestation: auto (when gh 2.67+ and GitHub support it), required, or off")
+	cmd.Flags().BoolVar(&requireAttestation, "require-attestation", false, "same as --attestation required")
 	cmd.Flags().StringVar(&workflow, "workflow", "", "accept only artifacts uploaded by this workflow file, e.g. .github/workflows/graphlume.yml (default: pull.workflow in user config, else any workflow on the default branch)")
 	return cmd
 }
@@ -397,6 +422,8 @@ type pullOptions struct {
 	Force    bool
 	Lookback int
 	Workflow string
+	// Attestation is how strictly the artifact's attestation is checked.
+	Attestation attestMode
 }
 
 // ghArtifact is the part of a GitHub artifact listing entry we use.
@@ -513,6 +540,14 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 	if err := checkZipDigest(zipPath, art.Digest); err != nil {
 		return nil, err
 	}
+	steps.step("Checking the artifact's attestation")
+	att, err := verifyAttestation(ctx, gh.runner(), attestInput{
+		Mode: opt.Attestation, File: zipPath, Repo: repo,
+		WorkflowPath: match.Run.Workflow, Branch: match.Run.Branch, Commit: artCommit,
+	})
+	if err != nil {
+		return nil, err
+	}
 	extractDir := filepath.Join(stage, "x")
 	if err := os.Mkdir(extractDir, 0o700); err != nil {
 		return nil, err
@@ -545,6 +580,17 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 	if err := installIndex(ctx, candidate, dbPath); err != nil {
 		return nil, err
 	}
+	digest := art.Digest
+	if digest == "" {
+		digest = "unavailable"
+	}
+	if err := proofsource.Save(stageParent, proofsource.Record{
+		Origin: proofsource.OriginIndexPull, Repo: repo, Commit: artCommit, ArtifactID: art.ID,
+		RunID: match.Run.RunID, RunPath: match.Run.Workflow, Event: match.Run.Event, Branch: match.Run.Branch,
+		Digest: digest, Attested: att.Attested, AttestNote: att.Note, GHVersion: att.GHVersion, PulledUnix: time.Now().Unix(),
+	}); err != nil {
+		return nil, fmt.Errorf("the index is installed, but where its proof came from could not be recorded: %w", err)
+	}
 	steps.stop()
 	return &pullReport{
 		Commit: artCommit, Requested: want, CommitsBehind: behind, ArtifactID: art.ID,
@@ -552,6 +598,7 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 		Files: counts.Files, Symbols: counts.Symbols, Edges: counts.Edges,
 		ReplacedExisted: replaced,
 		Run:             &match.Run, Refused: match.Refused,
+		Attested: att.Attested, AttestationNote: att.Note,
 	}, nil
 }
 

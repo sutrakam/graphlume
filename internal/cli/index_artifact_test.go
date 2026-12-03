@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -135,6 +136,12 @@ func installFakeGH(t *testing.T) *fakeGH {
 	script := `#!/bin/sh
 echo "$*" >> "$FAKE_GH_DIR/calls.log"
 if [ "$1" = "auth" ]; then exit "${FAKE_GH_AUTH:-0}"; fi
+if [ "$1" = "--version" ]; then echo "gh version ${FAKE_GH_VERSION:-2.97.0} (2026-07-31)"; exit 0; fi
+if [ "$1" = "attestation" ]; then
+  echo "$*" >> "$FAKE_GH_DIR/attest.log"
+  if [ "${FAKE_GH_ATTEST:-none}" = ok ]; then echo '[]'; exit 0; fi
+  echo "${FAKE_GH_ATTEST_ERR:-Error: no attestations found for subject}" >&2; exit 1
+fi
 if [ "$1" = "api" ]; then
   case "$2" in
     */zip)
@@ -894,4 +901,76 @@ func TestPullFloorRefusesUntrustedRuns(t *testing.T) {
 			t.Fatalf("report run = %+v, want run 1007 of graphlume.yml on push", rep.Run)
 		}
 	})
+}
+
+func TestIndexPullRecordsAnAttestedProofSource(t *testing.T) {
+	gh := installFakeGH(t)
+	t.Setenv("FAKE_GH_ATTEST", "ok")
+	root := indexedRepo(t)
+	sha := headOf(t, root)
+	gh.serve(t, sha, 7, zipOfExport(t, exportTo(t, root)), false)
+	other := cloneOf(t, root)
+	out, err := run(t, other, "index", "pull", "--repo", "acme/shop", "--require-attestation")
+	if err != nil {
+		t.Fatalf("pull: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Attested") {
+		t.Errorf("output does not say the artifact was attested:\n%s", out)
+	}
+	rec, ok := proofsource.Load(filepath.Join(other, IndexDir))
+	if !ok || !rec.Attested || rec.RunID != 1007 || rec.RunPath != ".github/workflows/graphlume.yml" || rec.Origin != proofsource.OriginIndexPull || rec.Commit != sha {
+		t.Fatalf("proof-source record = %+v, %v", rec, ok)
+	}
+	calls, _ := os.ReadFile(filepath.Join(gh.dir, "attest.log"))
+	if !strings.Contains(string(calls), "--signer-workflow acme/shop/.github/workflows/graphlume.yml") {
+		t.Errorf("attestation verify args: %s", calls)
+	}
+}
+
+func TestIndexPullRequiredAttestationRefusesAnUnattestedArtifact(t *testing.T) {
+	gh := installFakeGH(t)
+	root := indexedRepo(t)
+	sha := headOf(t, root)
+	gh.serve(t, sha, 7, zipOfExport(t, exportTo(t, root)), false)
+	other := cloneOf(t, root)
+	_, err := run(t, other, "index", "pull", "--repo", "acme/shop", "--attestation", "required")
+	if err == nil || !strings.Contains(err.Error(), "attestation") {
+		t.Fatalf("want a refusal naming the attestation, got %v", err)
+	}
+	if fileExists(filepath.Join(other, IndexDir, IndexFile)) {
+		t.Error("a refused pull installed the index")
+	}
+}
+
+func TestIndexPullAutoAttestationContinuesAndSaysWhy(t *testing.T) {
+	gh := installFakeGH(t)
+	root := indexedRepo(t)
+	sha := headOf(t, root)
+	gh.serve(t, sha, 7, zipOfExport(t, exportTo(t, root)), false)
+	other := cloneOf(t, root)
+	out, err := run(t, other, "--json", "index", "pull", "--repo", "acme/shop")
+	if err != nil {
+		t.Fatalf("pull: %v\n%s", err, out)
+	}
+	var rep pullReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatalf("decode %q: %v", out, err)
+	}
+	if rep.Attested || !strings.Contains(rep.AttestationNote, "no attestation") || rep.Run == nil || rep.Run.RunID != 1007 {
+		t.Errorf("report = %+v", rep)
+	}
+	if rec, ok := proofsource.Load(filepath.Join(other, IndexDir)); !ok || rec.Attested {
+		t.Errorf("record = %+v, %v", rec, ok)
+	}
+}
+
+func TestIndexPullRequiredAttestationNamesTheGHVersionItNeeds(t *testing.T) {
+	gh := installFakeGH(t)
+	t.Setenv("FAKE_GH_VERSION", "2.60.1")
+	root := indexedRepo(t)
+	gh.serve(t, headOf(t, root), 7, zipOfExport(t, exportTo(t, root)), false)
+	_, err := run(t, cloneOf(t, root), "index", "pull", "--repo", "acme/shop", "--require-attestation")
+	if err == nil || !strings.Contains(err.Error(), "2.67") {
+		t.Fatalf("want a refusal naming gh 2.67, got %v", err)
+	}
 }
