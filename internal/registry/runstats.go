@@ -18,6 +18,8 @@ import (
 // question. They are computed once, when the index is written, and read back.
 
 // RefreshRunStats recomputes the run's binding statistics and stores them.
+// The write lock is held while the figures are computed so no other writer can
+// commit between the read and the valid = 1 that vouches for it.
 //
 // Called when a writer has finished with the run: `resolve`, `scip import` and
 // the incremental update. It is safe to call at any time and costs the same as
@@ -29,17 +31,28 @@ import (
 // or edges clears it (the triggers in the migration). Forgetting to call this
 // after a new kind of write makes answers slower, never wrong.
 func (r *Registry) RefreshRunStats(ctx context.Context, runID int64) error {
-	figs, err := r.computeBindingFigures(ctx, runID, true)
-	if err != nil {
-		return err
-	}
-	langs, byCompiler, unreferenced := figs.langs, figs.byCompiler, figs.unreferenced
-
+	// The write lock first, then the figures: no other writer can commit
+	// between the read and the valid = 1 written below, which is what makes
+	// valid = 1 true. With a separate writer pool the five scans still run
+	// in parallel on reader connections, which see exactly the committed
+	// state this transaction writes against; without one (in-memory,
+	// single-connection) they run on the transaction itself.
 	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: run stats: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	var q queryer = tx
+	parallel := false
+	if r.db.SeparateWriter() {
+		q, parallel = r.db, true
+	}
+	figs, err := r.computeBindingFiguresOn(ctx, q, parallel, runID, true)
+	if err != nil {
+		return err
+	}
+	langs, byCompiler, unreferenced := figs.langs, figs.byCompiler, figs.unreferenced
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM run_language_stats WHERE index_run_id = ?`, runID); err != nil {
 		return fmt.Errorf("registry: run stats: %w", err)
@@ -136,13 +149,17 @@ func (r *Registry) storedResolutionStats(ctx context.Context, runID int64) (Reso
 // countUnreferenced is how many definitions UnreferencedSymbols would return for
 // the run: the number a full dead-code scan examines.
 func (r *Registry) countUnreferenced(ctx context.Context, runID int64) (int64, error) {
+	return r.countUnreferencedOn(ctx, r.db, runID)
+}
+
+func (r *Registry) countUnreferencedOn(ctx context.Context, q queryer, runID int64) (int64, error) {
 	args := make([]any, 0, len(unreferencedKinds)+1)
 	args = append(args, runID)
 	for _, k := range unreferencedKinds {
 		args = append(args, k)
 	}
 	var n int64
-	if err := r.db.QueryRowContext(ctx, `
+	if err := q.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM symbols s NOT INDEXED
 		 WHERE s.index_run_id = ?
 		   AND s.kind IN (`+placeholders(len(unreferencedKinds))+`)

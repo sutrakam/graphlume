@@ -132,6 +132,52 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		}
 	}
 
+	if path != "" && !opts.ReadOnly && !opts.SingleConn {
+		// Open the 1-connection writer first so database-level persistent
+		// pragmas (auto_vacuum, journal_mode=WAL) are applied once on it;
+		// the reader pool connections omit those pragmas so opening new
+		// reader connections while the writer holds BEGIN IMMEDIATE never
+		// contends on the write lock.
+		w, err := sql.Open("sqlite", dsn+"&_txlock=immediate")
+		if err != nil {
+			return nil, fmt.Errorf("open sqlite writer: %w", err)
+		}
+		w.SetMaxOpenConns(1)
+		w.SetMaxIdleConns(1)
+		w.SetConnMaxLifetime(0)
+		if err := verifyPragmas(ctx, w, Options{SingleConn: true}); err != nil {
+			_ = w.Close()
+			return nil, err
+		}
+		readerDSN, _ := buildReaderPoolDSN(opts)
+		db, obs, err := openSQL(readerDSN, path)
+		if err != nil {
+			_ = w.Close()
+			return nil, fmt.Errorf("open sqlite: %w", err)
+		}
+		maxConns := maxOpenConns(opts)
+		db.SetMaxOpenConns(maxConns)
+		db.SetMaxIdleConns(min(4, maxConns))
+		db.SetConnMaxLifetime(0)
+		if !opts.FastReadOnly {
+			var n int
+			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
+				_ = db.Close()
+				_ = w.Close()
+				if IsCorrupt(err) {
+					return nil, &ErrCorrupt{Path: path, Cause: err}
+				}
+				return nil, err
+			}
+			if err := verifyPragmas(ctx, db, opts); err != nil {
+				_ = db.Close()
+				_ = w.Close()
+				return nil, err
+			}
+		}
+		return &DB{DB: db, writer: w, path: path, busyMillis: busyMillis(opts), obs: obs}, nil
+	}
+
 	db, obs, err := openSQL(dsn, path)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
@@ -165,24 +211,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			return nil, err
 		}
 	}
-	out := &DB{DB: db, path: path, busyMillis: busyMillis(opts), obs: obs}
-	if path != "" && !opts.ReadOnly && !opts.SingleConn {
-		w, err := sql.Open("sqlite", dsn+"&_txlock=immediate")
-		if err != nil {
-			_ = out.Close()
-			return nil, fmt.Errorf("open sqlite writer: %w", err)
-		}
-		w.SetMaxOpenConns(1)
-		w.SetMaxIdleConns(1)
-		w.SetConnMaxLifetime(0)
-		if err := verifyPragmas(ctx, w, Options{SingleConn: true}); err != nil {
-			_ = w.Close()
-			_ = out.Close()
-			return nil, err
-		}
-		out.writer = w
-	}
-	return out, nil
+	return &DB{DB: db, path: path, busyMillis: busyMillis(opts), obs: obs}, nil
 }
 
 func maxOpenConns(opts Options) int {
@@ -283,6 +312,19 @@ func buildDSN(opts Options) (dsn, path string) {
 		}
 	}
 	return "file:" + path + "?" + strings.Join(params, "&"), path
+}
+
+// buildReaderPoolDSN builds the DSN for the multi-connection reader pool when
+// a separate writer connection handles database-level pragmas (auto_vacuum,
+// journal_mode=WAL). Omitting those two pragmas prevents newly opened reader
+// connections from contending on the write lock while the writer holds BEGIN IMMEDIATE.
+func buildReaderPoolDSN(opts Options) (dsn, path string) {
+	params := make([]string, 0, 8)
+	for _, p := range connectionPragmas(opts) {
+		params = append(params, "_pragma="+p)
+	}
+	params = append(params, "_pragma=journal_size_limit("+itoa(JournalSizeLimitBytes)+")")
+	return "file:" + opts.Path + "?" + strings.Join(params, "&"), opts.Path
 }
 
 func busyMillis(opts Options) int {

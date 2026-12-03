@@ -132,6 +132,18 @@ func (r *Registry) CoveredReferences(ctx context.Context, runID int64, fn func(R
 // It returns how many references were stamped and, of those, how many had been
 // bound.
 func (r *Registry) MarkRuledOut(ctx context.Context, ids []int64) (marked, unbound int, err error) {
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("registry: mark references ruled out: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if marked, unbound, err = markRuledOut(ctx, tx, ids); err != nil {
+		return 0, 0, err
+	}
+	return marked, unbound, tx.Commit()
+}
+
+func markRuledOut(ctx context.Context, x execer, ids []int64) (marked, unbound int, err error) {
 	const chunk = 500
 	for len(ids) > 0 {
 		n := min(chunk, len(ids))
@@ -141,7 +153,7 @@ func (r *Registry) MarkRuledOut(ctx context.Context, ids []int64) (marked, unbou
 		for _, id := range ids[:n] {
 			args = append(args, id)
 		}
-		res, err := r.db.ExecContext(ctx, `
+		res, err := x.ExecContext(ctx, `
 			UPDATE symbol_references
 			   SET prior_resolution   = CASE WHEN prior_resolution = '' THEN resolution
 			                                 ELSE prior_resolution END,
@@ -156,7 +168,7 @@ func (r *Registry) MarkRuledOut(ctx context.Context, ids []int64) (marked, unbou
 			marked += int(c)
 			unbound += int(c)
 		}
-		res, err = r.db.ExecContext(ctx, `
+		res, err = x.ExecContext(ctx, `
 			UPDATE symbol_references
 			   SET prior_resolution   = CASE WHEN prior_resolution = '' THEN resolution
 			                                 ELSE prior_resolution END,
@@ -179,6 +191,19 @@ func (r *Registry) MarkRuledOut(ctx context.Context, ids []int64) (marked, unbou
 // (ResolutionSourceInstalled). A reference that is bound, or that something else
 // already settled, is left alone. It returns how many were stamped.
 func (r *Registry) MarkInstalledCopy(ctx context.Context, ids []int64) (int, error) {
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("registry: mark references seen against an installed copy: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	n, err := markInstalledCopy(ctx, tx, ids)
+	if err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
+}
+
+func markInstalledCopy(ctx context.Context, x execer, ids []int64) (int, error) {
 	const chunk = 500
 	marked := 0
 	for len(ids) > 0 {
@@ -189,7 +214,7 @@ func (r *Registry) MarkInstalledCopy(ctx context.Context, ids []int64) (int, err
 		for _, id := range ids[:n] {
 			args = append(args, id)
 		}
-		res, err := r.db.ExecContext(ctx, `
+		res, err := x.ExecContext(ctx, `
 			UPDATE symbol_references
 			   SET prior_resolution   = CASE WHEN prior_resolution = '' THEN resolution
 			                                 ELSE prior_resolution END,
@@ -205,6 +230,27 @@ func (r *Registry) MarkInstalledCopy(ctx context.Context, ids []int64) (int, err
 		ids = ids[n:]
 	}
 	return marked, nil
+}
+
+// MarkCompilerVerdicts writes both kinds of verdict a compiler import makes
+// about references in one transaction, so a crash between them cannot leave
+// a run with one half of an import's verdicts.
+func (r *Registry) MarkCompilerVerdicts(ctx context.Context, ruledOut, installed []int64) (marked, unbound, installedN int, err error) {
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("registry: compiler verdicts: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if marked, unbound, err = markRuledOut(ctx, tx, ruledOut); err != nil {
+		return 0, 0, 0, err
+	}
+	if installedN, err = markInstalledCopy(ctx, tx, installed); err != nil {
+		return 0, 0, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, 0, fmt.Errorf("registry: compiler verdicts: commit: %w", err)
+	}
+	return marked, unbound, installedN, nil
 }
 
 // CheckedLanguage is how much of one language's code a compiler stands

@@ -442,12 +442,9 @@ func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) 
 	if guardErr != nil {
 		return st, 0, guardErr
 	}
-	n, wasBound, err := reg.MarkRuledOut(ctx, marks)
-	st.RuledOut, st.Unbound = n, wasBound
+	n, wasBound, inst, err := reg.MarkCompilerVerdicts(ctx, marks, installed)
+	st.RuledOut, st.Unbound, st.InstalledCopy = n, wasBound, inst
 	if err != nil {
-		return st, 0, err
-	}
-	if st.InstalledCopy, err = reg.MarkInstalledCopy(ctx, installed); err != nil {
 		return st, 0, err
 	}
 	withdrawn, err := p.withdraw(ctx, reg, runID, ruled)

@@ -425,12 +425,16 @@ type bindingFigures struct {
 // edit check paid on every edit. The compiler-settled count is taken in the
 // reference scan instead of a second pass over the references.
 func (r *Registry) computeBindingFigures(ctx context.Context, runID int64, withRunTotals bool) (bindingFigures, error) {
+	return r.computeBindingFiguresOn(ctx, r.db, true, runID, withRunTotals)
+}
+
+func (r *Registry) computeBindingFiguresOn(ctx context.Context, q queryer, parallel bool, runID int64, withRunTotals bool) (bindingFigures, error) {
 	type row struct {
 		lang, key string
 		n         int64
 	}
 	scanRows := func(query string, args ...any) ([]row, error) {
-		rows, err := r.db.QueryContext(ctx, query, args...)
+		rows, err := q.QueryContext(ctx, query, args...)
 		if err != nil {
 			return nil, fmt.Errorf("registry: language bindings: %w", err)
 		}
@@ -455,6 +459,12 @@ func (r *Registry) computeBindingFigures(ctx context.Context, runID int64, withR
 		firstErr                 error
 	)
 	run := func(f func() error) {
+		if !parallel {
+			if err := f(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+			return
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -491,7 +501,7 @@ func (r *Registry) computeBindingFigures(ctx context.Context, runID int64, withR
 		return err
 	})
 	run(func() error {
-		rows, err := r.db.QueryContext(ctx, languageRefsSQL, runID)
+		rows, err := q.QueryContext(ctx, languageRefsSQL, runID)
 		if err != nil {
 			return fmt.Errorf("registry: language bindings: %w", err)
 		}
@@ -510,7 +520,7 @@ func (r *Registry) computeBindingFigures(ctx context.Context, runID int64, withR
 	})
 	if withRunTotals {
 		run(func() (err error) {
-			unref, err = r.countUnreferenced(ctx, runID)
+			unref, err = r.countUnreferencedOn(ctx, q, runID)
 			return err
 		})
 	}
