@@ -134,6 +134,11 @@ func RecordSemanticConsent(path, modelID, sha256 string) error {
 	if strings.TrimSpace(modelID) == "" || strings.TrimSpace(sha256) == "" {
 		return errors.New("semantic consent needs a model id and its SHA-256")
 	}
+	unlock, err := lockUserConfig(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	doc, err := readUserDoc(path)
 	if err != nil {
 		return err
@@ -160,6 +165,11 @@ func RememberSemanticDeclined(path, sha256 string) error {
 	if strings.TrimSpace(sha256) == "" {
 		return errors.New("a declined semantic model needs its SHA-256")
 	}
+	unlock, err := lockUserConfig(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	doc, err := readUserDoc(path)
 	if err != nil {
 		return err
@@ -176,6 +186,11 @@ func ClearSemanticConsent(path string) error {
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	unlock, err := lockUserConfig(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	doc, err := readUserDoc(path)
 	if err != nil {
 		return err

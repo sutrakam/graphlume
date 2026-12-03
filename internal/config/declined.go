@@ -22,6 +22,11 @@ var declinedPath = []string{"accuracy", "indexers", "declined"}
 // not know survive. Only the user config is ever written: a declined offer is
 // a decision about this machine, and the repository has no say in it.
 func RememberDeclined(path, key string) error {
+	unlock, err := lockUserConfig(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	doc, err := readUserDoc(path)
 	if err != nil {
 		return err
@@ -43,6 +48,11 @@ func ForgetDeclined(path string) (int, error) {
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
+	unlock, err := lockUserConfig(path)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
 	doc, err := readUserDoc(path)
 	if err != nil {
 		return 0, err
@@ -70,6 +80,11 @@ func ForgetDeclinedKey(path, key string) error {
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	unlock, err := lockUserConfig(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	doc, err := readUserDoc(path)
 	if err != nil {
 		return err
@@ -210,6 +225,11 @@ var containersPath = []string{"accuracy", "indexers", "containers"}
 // AddContainerLanguage adds lang to accuracy.indexers.containers in the user
 // config at path, so its indexer runs in a container from now on.
 func AddContainerLanguage(path, lang string) error {
+	unlock, err := lockUserConfig(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	doc, err := readUserDoc(path)
 	if err != nil {
 		return err
@@ -239,6 +259,11 @@ func AllowRepoBuild(path, root, lang string) error {
 // appendRepoLanguage appends {path: root, languages: [lang]} to the sequence
 // at keys in the user config at path.
 func appendRepoLanguage(path string, keys []string, root, lang string) error {
+	unlock, err := lockUserConfig(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	doc, err := readUserDoc(path)
 	if err != nil {
 		return err
