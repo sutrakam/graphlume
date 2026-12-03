@@ -224,6 +224,12 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 		}
 	}
 
+	if err := s.writer.SetFileHashes(ctx, fileID, registry.FileHashes{
+		Summary: SummaryHash(f.Language, symbols, registryImports(facts), facts.References),
+	}); err != nil {
+		return fmt.Errorf("hashes of %s: %w", f.Path, err)
+	}
+
 	if err := s.writeAnalysis(ctx, f.Path, fileID, facts.Analysis, fqnToID); err != nil {
 		return err
 	}

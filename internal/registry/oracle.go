@@ -265,6 +265,7 @@ var oracleIgnoredTables = map[string]string{
 	"proof_staging":     "a compiler import's verdicts while they are computed; empty between imports",
 	"scip_symbol_keys":  "which definition a compiler symbol named when its document was fresh; join bookkeeping that depends on when a document was last read, not a repository fact",
 	"resolve_owed":      "deferred run-wide pass flags for incremental re-resolution; bookkeeping, not repository facts",
+	"file_hashes":       "what the incremental selection compared last pass; the v1 engine does not write it, so it differs between paths that hold the same facts",
 }
 
 // oracleIgnoredColumns are columns of section tables no section hashes. "*"

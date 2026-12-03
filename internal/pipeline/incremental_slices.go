@@ -78,6 +78,7 @@ func (s *IncrementalStats) add(o IncrementalStats) {
 	s.CompilerProofRestored += o.CompilerProofRestored
 	s.ReResolved += o.ReResolved
 	s.IdentityFallbacks += o.IdentityFallbacks
+	s.SummaryCutoffs += o.SummaryCutoffs
 }
 
 // parseAhead reads and parses the files of a change while an earlier one is

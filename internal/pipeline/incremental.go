@@ -78,6 +78,9 @@ type IncrementalStats struct {
 	// IdentityFallbacks counts files the v2 engine could not update in place
 	// (a UNIQUE conflict) and deleted and re-inserted instead. Each is logged.
 	IdentityFallbacks int
+	// SummaryCutoffs counts modified files whose summary hash did not change
+	// (v2): nothing beyond the file itself was selected for them.
+	SummaryCutoffs int
 	// Remaining is how many changed files a pass left for the next one
 	// because its time budget ran out (RefreshOptions.Budget). Zero means the
 	// run is up to date; the files left still differ from the index, so the
@@ -458,6 +461,7 @@ func Incremental(
 			// Incremental updates mutate the live run by design; see
 			// registry/inplace.go for the consistency trade this makes.
 			replaceOpts := []registry.ReplaceOption{registry.AllowCommittedRun()}
+			summary := SummaryHash(f.Language, symbols, registryImports(facts), facts.References)
 			if opts.Vectors != nil {
 				replaceOpts = append(replaceOpts, registry.WithVectors(opts.Vectors))
 			}
@@ -476,6 +480,15 @@ func Incremental(
 			var placed registry.ReplaceReport
 			if opts.Engine.V2() {
 				replaceOpts = append(replaceOpts, registry.WithStableIdentity(), registry.WithReport(&placed))
+				if plan != nil {
+					// Only when the pass resolves: a hash recorded for a file
+					// whose dependants were never re-resolved would cut the
+					// next pass off from changes nothing has acted on.
+					replaceOpts = append(replaceOpts, registry.WithFileHashes(registry.FileHashes{Summary: summary}))
+					if err := plan.noteBefore(ctx, reg, runID, f.Path, summary); err != nil {
+						return stats, fmt.Errorf("summary of %s: %w", f.Path, err)
+					}
+				}
 				if opts.Resolve && opts.Root != "" {
 					replaceOpts = append(replaceOpts, registry.WithKeptGoCompilerEdges())
 				}
@@ -547,6 +560,7 @@ func Incremental(
 			return stats, fmt.Errorf("incremental resolve: %w", err)
 		}
 		stats.ReResolved = int64(len(paths))
+		stats.SummaryCutoffs = len(plan.cutoff)
 		// The type check judges the heuristic calls of every Go file it is
 		// run over, so it runs whenever a Go file's calls were bound again,
 		// changed or not: otherwise a call it had withdrawn would come back.

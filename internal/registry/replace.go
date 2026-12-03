@@ -22,6 +22,8 @@ type replaceOpts struct {
 	stableIdentity bool
 	keepGoCompiler bool
 	report         *ReplaceReport
+	hashes         FileHashes
+	hasHashes      bool
 }
 
 // WithContent supplies the file's text so its full-text rows are rebuilt.
@@ -223,6 +225,11 @@ func (r *Registry) replaceFileTx(
 	}
 	removedVectors, realID := rows.removedVectors, rows.realID
 	fileID := file.ID
+	if o.hasHashes {
+		if err := writeFileHashes(ctx, tx, runID, file.ID, o.hashes); err != nil {
+			return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
+		}
+	}
 
 	for i := range edges {
 		e := &edges[i]

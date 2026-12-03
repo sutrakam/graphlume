@@ -171,3 +171,19 @@ func TestIncrementalReResolvesOnlyWhatChangedV2(t *testing.T) {
 		t.Errorf("%d identity fallbacks, want 0", stats.IdentityFallbacks)
 	}
 }
+
+func TestSummaryCutoffOnBodyEdit(t *testing.T) {
+	h := newHarness(t, map[string]string{
+		"a.py": "from b import Base\n\nclass A(Base):\n    def run(self):\n        return 1\n",
+		"b.py": "class Base:\n    pass\n",
+	})
+	h.resolveAll()
+	h.write("a.py", "from b import Base\n\nclass A(Base):\n    def run(self):\n        return 2\n")
+	if st := h.syncWith(EngineV2); st.SummaryCutoffs != 1 {
+		t.Errorf("body edit: %d cutoffs, want 1", st.SummaryCutoffs)
+	}
+	h.write("a.py", "from b import Base\n\nclass A(Base):\n    def walk(self):\n        return 2\n")
+	if st := h.syncWith(EngineV2); st.SummaryCutoffs != 0 {
+		t.Errorf("declaration edit: %d cutoffs, want 0", st.SummaryCutoffs)
+	}
+}

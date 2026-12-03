@@ -102,6 +102,13 @@ type reresolvePlan struct {
 	// oldPaths is the run's file list before the pass; read only when files
 	// are added or deleted, which is when the layout can move.
 	oldPaths []string
+
+	// cutoff holds the modified files whose summary hash did not change (v2):
+	// rules 3-5 have nothing to learn from them.
+	cutoff map[string]bool
+	// lazy (v2): the old snapshot and inheritance of a modified file are read
+	// just before it is replaced, and only when its summary changed.
+	lazy bool
 }
 
 // planReresolve reads what the committed run holds for the files a pass is
@@ -117,6 +124,8 @@ func planReresolveFor(ctx context.Context, reg *registry.Registry, runID int64, 
 		kinds:  map[string]ChangeKind{},
 		before: map[string]registry.FileSnapshot{},
 		after:  map[string]registry.FileSnapshot{},
+		cutoff: map[string]bool{},
+		lazy:   engine.V2(),
 	}
 	var old []string
 	layoutMoves := false
@@ -131,7 +140,7 @@ func planReresolveFor(ctx context.Context, reg *registry.Registry, runID int64, 
 			continue
 		}
 		p.kinds[ch.Path] = ch.Kind
-		if ch.Kind == ChangeAdded {
+		if ch.Kind == ChangeAdded || (p.lazy && ch.Kind == ChangeModified) {
 			continue
 		}
 		snap, ok, err := reg.SnapshotFile(ctx, runID, ch.Path)
@@ -177,6 +186,37 @@ func planReresolveFor(ctx context.Context, reg *registry.Registry, runID int64, 
 		}
 	}
 	return p, nil
+}
+
+// noteBefore (v2) compares the file's stored summary with the new one. Equal:
+// the file is a cutoff and its old state is not read. Different or unknown:
+// its old snapshot and inheritance are read now, before the replace
+// overwrites them.
+func (p *reresolvePlan) noteBefore(ctx context.Context, reg *registry.Registry, runID int64, path, summary string) error {
+	if !p.lazy || p.kinds[path] != ChangeModified {
+		return nil
+	}
+	stored, ok, err := reg.StoredFileHashes(ctx, runID, path)
+	if err != nil {
+		return err
+	}
+	if ok && stored.Summary != "" && stored.Summary == summary {
+		p.cutoff[path] = true
+		return nil
+	}
+	snap, found, err := reg.SnapshotFile(ctx, runID, path)
+	if err != nil {
+		return err
+	}
+	if found {
+		p.before[path] = snap
+	}
+	inh, err := reg.HeuristicInheritance(ctx, runID, []string{path})
+	if err != nil {
+		return err
+	}
+	p.inheritance = append(p.inheritance, inh...)
+	return nil
 }
 
 // noteWritten records a replaced or added file's new definitions and imports.
@@ -386,6 +426,9 @@ func reresolveIncremental(
 		}
 	}
 	for _, rel := range changed {
+		if p.cutoff[rel] {
+			continue
+		}
 		kind := p.kinds[rel]
 		before, after := p.before[rel], p.after[rel]
 		for _, n := range referenceableNames(before, after) {
@@ -479,7 +522,12 @@ func reresolveIncremental(
 	deferredIDs := map[int64]struct{}{}
 	done := selection{}
 	inheritanceBefore := p.inheritance
-	extraPaths := changed
+	extraPaths := make([]string, 0, len(changed))
+	for _, rel := range changed {
+		if !p.cutoff[rel] {
+			extraPaths = append(extraPaths, rel)
+		}
+	}
 	consumedPaths := append(append([]string(nil), changed...), recovered...)
 	for round := 0; round == 0 || len(sel) > 0; round++ {
 		if round == maxAncestryRounds {
