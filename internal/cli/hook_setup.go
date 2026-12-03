@@ -30,6 +30,21 @@ var ignoreFiles = []string{".gitignore", ".claudeignore"}
 // Every file is the repository's, and a checkout can hold a link in place of
 // any of them, so each is written only when it is inside the project.
 func setupClaudeHook(root string) ([]string, error) {
+	return setupClaudeHookMode(root, hookModeCommand)
+}
+
+// The forms the PreToolUse hook is installed in (init --hook).
+const (
+	hookModeCommand = "command" // a process per tool call
+	hookModeMCP     = "mcp"     // an mcp_tool call to the running server
+)
+
+// setupClaudeHookMode is setupClaudeHook for the form mode names.
+func setupClaudeHookMode(root, mode string) ([]string, error) {
+	set := claudeconfig.SetHooks
+	if mode == hookModeMCP {
+		set = claudeconfig.SetHooksMCP
+	}
 	var did []string
 	settings := filepath.Join(root, ".claude", "settings.json")
 	if err := insideProject(root, settings); err != nil {
@@ -43,7 +58,7 @@ func setupClaudeHook(root string) ([]string, error) {
 	// Tried before anything is written: a settings file that cannot be edited
 	// leaves the project as it was.
 	if data, err := claudeconfig.ReadFile(settings); err == nil || errors.Is(err, fs.ErrNotExist) {
-		if _, err := claudeconfig.SetHooks(data); err != nil {
+		if _, err := set(data); err != nil {
 			return nil, fmt.Errorf("register the hook: %s: %w", settings, err)
 		}
 	} else {
@@ -86,12 +101,16 @@ func setupClaudeHook(root string) ([]string, error) {
 		_ = l.Close()
 	}
 	// Last, so the hook never runs in a project that is half set up.
-	changed, err := claudeconfig.Edit(settings, claudeconfig.SetHooks)
+	changed, err := claudeconfig.Edit(settings, set)
 	if err != nil {
 		return did, fmt.Errorf("register the hook: %w", err)
 	}
 	if changed {
-		did = append(did, "registered '"+claudeconfig.HookCommand+"' and '"+claudeconfig.PostHookCommand+"' in .claude/settings.json")
+		pre := "'" + claudeconfig.HookCommand + "'"
+		if mode == hookModeMCP {
+			pre = "an mcp_tool call to the running server's " + claudeconfig.HookMCPTool
+		}
+		did = append(did, "registered "+pre+" and '"+claudeconfig.PostHookCommand+"' in .claude/settings.json")
 	}
 	return did, nil
 }

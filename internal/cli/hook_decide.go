@@ -1,11 +1,11 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
 	"github.com/satyendrakumarsingh/graphlume/internal/hashcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
@@ -70,12 +70,22 @@ func decidePreToolRecord(ctx context.Context, g *Global, in hookrouter.Input, ha
 	return answer, root, row, record
 }
 
-// residentHookInstalled reports whether the project's Claude settings call
-// the hook_pre_tool tool, which is when serve offers it.
+// residentHookInstalled reports whether the project's Claude settings hold
+// the mcp_tool form of the hook, which is when serve offers hook_pre_tool.
 func residentHookInstalled(root string) bool {
 	for _, name := range []string{"settings.json", "settings.local.json"} {
-		if b, err := os.ReadFile(filepath.Join(root, ".claude", name)); err == nil && bytes.Contains(b, []byte(`"hook_pre_tool"`)) {
-			return true
+		b, err := claudeconfig.ReadFile(filepath.Join(root, ".claude", name))
+		if err != nil {
+			continue
+		}
+		hooks, err := claudeconfig.PreToolHooks(b)
+		if err != nil {
+			continue
+		}
+		for _, h := range hooks {
+			if h.MCP {
+				return true
+			}
 		}
 	}
 	return false

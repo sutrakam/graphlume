@@ -22,6 +22,10 @@ const (
 	// PostHookMatcher is a regular expression, anchored because Claude Code
 	// runs matchers unanchored: "Read" alone would also match mcp__x__ReadFile.
 	PostHookMatcher = "^(Read|mcp__graphlume__.*)$"
+	// HookMCPServer and HookMCPTool are what the mcp_tool form of the hook
+	// calls: the server init registers, and the tool serve adds for it.
+	HookMCPServer = "graphlume"
+	HookMCPTool   = "hook_pre_tool"
 	// HookTimeout is in seconds. The hook answers in milliseconds.
 	HookTimeout = 5
 
@@ -30,15 +34,17 @@ const (
 	postTool = "PostToolUse"
 )
 
-// Hook is one PreToolUse command hook.
+// Hook is one PreToolUse hook: a command, or an mcp_tool call to GraphLume's
+// hook_pre_tool.
 type Hook struct {
 	Matcher string
 	Command string
+	MCP     bool // an mcp_tool hook calling HookMCPServer's HookMCPTool
 }
 
 // Ours reports whether h runs GraphLume's PreToolUse hook: as written here,
 // or by the binary's full path.
-func (h Hook) Ours() bool { return h.runs("pre-tool") }
+func (h Hook) Ours() bool { return h.MCP || h.runs("pre-tool") }
 
 // OursPost reports whether h runs GraphLume's PostToolUse recorder.
 func (h Hook) OursPost() bool { return h.runs("post-tool") }
@@ -73,6 +79,22 @@ func (h Hook) Covers(tool string) bool {
 	return err == nil && re.MatchString(tool)
 }
 
+// hookJSON is the part of a hook entry this package reads.
+type hookJSON struct {
+	Type    string `json:"type"`
+	Command string `json:"command"`
+	Server  string `json:"server"`
+	Tool    string `json:"tool"`
+}
+
+// isMCP reports whether the entry is the mcp_tool form of GraphLume's hook.
+func (h hookJSON) isMCP() bool {
+	return h.Type == "mcp_tool" && h.Server == HookMCPServer && h.Tool == HookMCPTool
+}
+
+// asHook is the entry as the predicates see it.
+func (h hookJSON) asHook() Hook { return Hook{Command: h.Command, MCP: h.isMCP()} }
+
 // hooksOf are the command hooks of one event in a settings file.
 func hooksOf(data []byte, event string) ([]Hook, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
@@ -89,10 +111,8 @@ func hooksOf(data []byte, event string) ([]Hook, error) {
 		return nil, nil
 	}
 	var groups []struct {
-		Matcher string `json:"matcher"`
-		Hooks   []struct {
-			Command string `json:"command"`
-		} `json:"hooks"`
+		Matcher string     `json:"matcher"`
+		Hooks   []hookJSON `json:"hooks"`
 	}
 	if err := json.Unmarshal(raw, &groups); err != nil {
 		return nil, fmt.Errorf("hooks.%s: %w", event, err)
@@ -100,7 +120,10 @@ func hooksOf(data []byte, event string) ([]Hook, error) {
 	var out []Hook
 	for _, g := range groups {
 		for _, h := range g.Hooks {
-			if h.Command != "" {
+			switch {
+			case h.isMCP():
+				out = append(out, Hook{Matcher: g.Matcher, MCP: true})
+			case h.Command != "":
 				out = append(out, Hook{Matcher: g.Matcher, Command: h.Command})
 			}
 		}
@@ -128,6 +151,13 @@ func SetHook(data []byte) ([]byte, error) {
 	}
 	ours, write := false, false
 	for _, h := range have {
+		if h.MCP {
+			// Never both forms: every call would be answered twice.
+			if data, err = removeOurs(data, preTool, PreToolHooks, Hook.Ours); err != nil {
+				return nil, err
+			}
+			return SetHook(data)
+		}
 		if h.Ours() {
 			ours = true
 			write = write || h.Covers("Write")
@@ -140,6 +170,46 @@ func SetHook(data []byte) ([]byte, error) {
 		return addEntry(data, preTool, hookEntry("Write", HookCommand))
 	}
 	return addEntry(data, preTool, hookEntry(HookMatcher, HookCommand))
+}
+
+// hookMCPEntry is the mcp_tool form: each field the router reads, by ${path}
+// substitution from the hook input.
+func hookMCPEntry() string {
+	return fmt.Sprintf(`{"matcher": %q, "hooks": [{"type": "mcp_tool", "server": %q, "tool": %q, "input": {`+
+		`"tool_name": "${tool_name}", "cwd": "${cwd}", "session_id": "${session_id}", `+
+		`"file_path": "${tool_input.file_path}", "pattern": "${tool_input.pattern}", "path": "${tool_input.path}", `+
+		`"command": "${tool_input.command}", "offset": "${tool_input.offset}", "limit": "${tool_input.limit}"}, `+
+		`"timeout": %d}]}`, HookMatcher, HookMCPServer, HookMCPTool, HookTimeout)
+}
+
+// SetHookMCP returns data with GraphLume's PreToolUse hook in its mcp_tool
+// form and without the command form: never both, or every call would be
+// answered twice. The PostToolUse recorder is not touched.
+func SetHookMCP(data []byte) ([]byte, error) {
+	have, err := PreToolHooks(data)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range have {
+		if h.MCP {
+			return data, nil
+		}
+	}
+	data, err = removeOurs(data, preTool, PreToolHooks, Hook.Ours)
+	if err != nil {
+		return nil, err
+	}
+	return addEntry(data, preTool, hookMCPEntry())
+}
+
+// SetHooksMCP is SetHookMCP then SetPostHook: what `init --claude --hook=mcp`
+// writes.
+func SetHooksMCP(data []byte) ([]byte, error) {
+	data, err := SetHookMCP(data)
+	if err != nil {
+		return nil, err
+	}
+	return SetPostHook(data)
 }
 
 // SetPostHook returns data with GraphLume's PostToolUse recorder added after
@@ -204,29 +274,31 @@ func addEntry(data []byte, event, entry string) ([]byte, error) {
 // PostToolUse. A group that held nothing else goes with it, and so do a list
 // and a hooks key left empty.
 func RemoveHook(data []byte) ([]byte, error) {
-	for _, ev := range []struct {
-		name string
-		list func([]byte) ([]Hook, error)
-		ours func(Hook) bool
-	}{{preTool, PreToolHooks, Hook.Ours}, {postTool, PostToolHooks, Hook.OursPost}} {
-		for {
-			have, err := ev.list(data)
-			if err != nil {
-				return nil, err
-			}
-			found := false
-			for _, h := range have {
-				found = found || ev.ours(h)
-			}
-			if !found {
-				break
-			}
-			if data, err = removeOneHook(data, ev.name, ev.ours); err != nil {
-				return nil, err
-			}
+	data, err := removeOurs(data, preTool, PreToolHooks, Hook.Ours)
+	if err != nil {
+		return nil, err
+	}
+	return removeOurs(data, postTool, PostToolHooks, Hook.OursPost)
+}
+
+// removeOurs removes every hook of event for which ours holds.
+func removeOurs(data []byte, event string, list func([]byte) ([]Hook, error), ours func(Hook) bool) ([]byte, error) {
+	for {
+		have, err := list(data)
+		if err != nil {
+			return nil, err
+		}
+		found := false
+		for _, h := range have {
+			found = found || ours(h)
+		}
+		if !found {
+			return data, nil
+		}
+		if data, err = removeOneHook(data, event, ours); err != nil {
+			return nil, err
 		}
 	}
-	return data, nil
 }
 
 func removeOneHook(data []byte, event string, ours func(Hook) bool) ([]byte, error) {
@@ -256,10 +328,8 @@ func removeOneHook(data []byte, event string, ours func(Hook) bool) ([]byte, err
 			return nil, err
 		}
 		for ci, c := range cmds {
-			var h struct {
-				Command string `json:"command"`
-			}
-			if json.Unmarshal(data[inner.value+c.start:inner.value+c.end], &h) != nil || !ours(Hook{Command: h.Command}) {
+			var h hookJSON
+			if json.Unmarshal(data[inner.value+c.start:inner.value+c.end], &h) != nil || !ours(h.asHook()) {
 				continue
 			}
 			switch {

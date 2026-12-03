@@ -31,6 +31,7 @@ func newInitCmd(g *Global) *cobra.Command {
 		withIndexers bool
 		withSemantic bool
 		withClaude   bool
+		hookMode     string
 		noSemantic   bool
 		assumeYes    bool
 		allowBuild   bool
@@ -202,7 +203,10 @@ func newInitCmd(g *Global) *cobra.Command {
 
 			var hookDid []string
 			if withClaude {
-				if hookDid, err = setupClaudeHook(cfg.RepoRoot); err != nil {
+				if hookMode != hookModeCommand && hookMode != hookModeMCP {
+					return fmt.Errorf("--hook %q: use command or mcp", hookMode)
+				}
+				if hookDid, err = setupClaudeHookMode(cfg.RepoRoot, hookMode); err != nil {
 					return err
 				}
 			}
@@ -430,6 +434,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&withAll, "all", false, "run full onboarding wizard (guided compiler indexer setup, index, resolve, register agents, inject rules)")
 	cmd.Flags().BoolVar(&withIndex, "index", false, "run initial indexing and symbol resolution passes")
 	cmd.Flags().BoolVar(&withAgents, "agents", false, "auto-register MCP server with detected coding agents")
+	cmd.Flags().StringVar(&hookMode, "hook", hookModeCommand, "with --claude: how the PreToolUse hook runs; mcp asks the running graphlume server instead of starting a process per tool call (needs a Claude Code that runs mcp_tool PreToolUse hooks; not yet verified against one)")
 	cmd.Flags().BoolVar(&withClaude, "claude", false, "register GraphLume's PreToolUse hook in this project's .claude/settings.json (other hooks are kept), write a default .graphlume/pipeline.toml, and ignore .graphlume/tee/ in .gitignore and .claudeignore; not part of --all")
 	cmd.Flags().StringVar(&ide, "ide", "", "all: register the MCP server in every supported coding agent and IDE detected on this machine (an alias of --agents)")
 	cmd.Flags().BoolVar(&withRules, "rules", false, "inject agent guidance into AGENTS.md / .cursorrules")

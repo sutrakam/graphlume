@@ -1,6 +1,7 @@
 package claudeconfig
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -149,4 +150,49 @@ func FuzzSetHook(f *testing.F) {
 			t.Fatalf("%q: %v %q", got, err, back)
 		}
 	})
+}
+
+func TestSetHookMCPReplacesTheCommandHook(t *testing.T) {
+	withCommand, err := SetHooks([]byte(`{"permissions": {}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := SetHooksMCP(withCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks, err := PreToolHooks(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hooks) != 1 || !hooks[0].MCP || !hooks[0].Ours() || hooks[0].Matcher != HookMatcher {
+		t.Fatalf("hooks = %+v, want only the mcp hook", hooks)
+	}
+	if post, _ := PostToolHooks(out); len(post) != 1 {
+		t.Errorf("the post-tool recorder was lost or doubled: %+v", post)
+	}
+	if !bytes.Contains(out, []byte(`"${tool_input.file_path}"`)) || !bytes.Contains(out, []byte(`"server": "graphlume"`)) {
+		t.Errorf("entry missing fields:\n%s", out)
+	}
+	again, _ := SetHooksMCP(out)
+	if !bytes.Equal(again, out) {
+		t.Error("SetHooksMCP is not idempotent")
+	}
+	back, err := SetHook(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hooks, _ = PreToolHooks(back); len(hooks) != 1 || hooks[0].MCP {
+		t.Errorf("switching back left %+v, want only the command hook", hooks)
+	}
+	none, err := RemoveHook(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hooks, _ = PreToolHooks(none); len(hooks) != 0 {
+		t.Errorf("RemoveHook left %+v", hooks)
+	}
+	if post, _ := PostToolHooks(none); len(post) != 0 {
+		t.Errorf("RemoveHook left %+v", post)
+	}
 }

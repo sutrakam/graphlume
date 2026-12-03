@@ -376,3 +376,33 @@ func TestDiscoverKnowsWhetherTheHookIsRegistered(t *testing.T) {
 		t.Errorf("json: %v %s", err, out)
 	}
 }
+
+func TestInitClaudeHookMCPInstallsTheMCPForm(t *testing.T) {
+	isolateHome(t)
+	root := isolate(t)
+	if out, err := run(t, root, "init", "--claude", "--hook=mcp"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	data, err := claudeconfig.ReadFile(filepath.Join(root, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pre, err := claudeconfig.PreToolHooks(data)
+	if err != nil || len(pre) != 1 || !pre[0].MCP {
+		t.Fatalf("pre-tool hooks %+v %v", pre, err)
+	}
+	if !residentHookInstalled(root) {
+		t.Error("serve would not offer hook_pre_tool for this project")
+	}
+	// Back to the command form: never both.
+	if out, err := run(t, root, "init", "--claude"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	data, _ = claudeconfig.ReadFile(filepath.Join(root, ".claude", "settings.json"))
+	if pre, _ = claudeconfig.PreToolHooks(data); len(pre) != 1 || pre[0].MCP {
+		t.Errorf("after plain --claude: %+v", pre)
+	}
+	if out, err := run(t, root, "init", "--claude", "--hook=bogus"); err == nil {
+		t.Errorf("--hook=bogus accepted:\n%s", out)
+	}
+}
