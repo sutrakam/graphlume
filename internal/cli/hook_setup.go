@@ -43,7 +43,7 @@ func setupClaudeHook(root string) ([]string, error) {
 	// Tried before anything is written: a settings file that cannot be edited
 	// leaves the project as it was.
 	if data, err := claudeconfig.ReadFile(settings); err == nil || errors.Is(err, fs.ErrNotExist) {
-		if _, err := claudeconfig.SetHook(data); err != nil {
+		if _, err := claudeconfig.SetHooks(data); err != nil {
 			return nil, fmt.Errorf("register the hook: %s: %w", settings, err)
 		}
 	} else {
@@ -86,12 +86,12 @@ func setupClaudeHook(root string) ([]string, error) {
 		_ = l.Close()
 	}
 	// Last, so the hook never runs in a project that is half set up.
-	changed, err := claudeconfig.Edit(settings, claudeconfig.SetHook)
+	changed, err := claudeconfig.Edit(settings, claudeconfig.SetHooks)
 	if err != nil {
 		return did, fmt.Errorf("register the hook: %w", err)
 	}
 	if changed {
-		did = append(did, "registered '"+claudeconfig.HookCommand+"' in .claude/settings.json")
+		did = append(did, "registered '"+claudeconfig.HookCommand+"' and '"+claudeconfig.PostHookCommand+"' in .claude/settings.json")
 	}
 	return did, nil
 }
