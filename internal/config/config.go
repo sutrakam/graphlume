@@ -408,6 +408,9 @@ type UserConfig struct {
 
 	// Deps sizes the dependency signature index, .graphlume/deps.db.
 	Deps DepsUserConfig `yaml:"deps,omitempty"`
+
+	// Freshness opts in to the process-model changes; see FreshnessUserConfig.
+	Freshness FreshnessUserConfig `yaml:"freshness,omitempty"`
 }
 
 // AuditUserConfig is the user-scoped audit: block.
@@ -672,6 +675,9 @@ type Config struct {
 	AuditMaxMB         int
 	AuditMaxBackups    int
 	AuditRetentionDays int
+
+	// Freshness is the user's freshness: block, as written.
+	Freshness FreshnessUserConfig
 	// RepoEstate is estate: from .graphlume.yml, relative to RepoRoot and
 	// lexically inside it. Untrusted: resolve it with symlinks before use.
 	RepoEstate string
@@ -1061,6 +1067,7 @@ func checkGlob(g string) error {
 }
 
 func applyUser(cfg *Config, uc UserConfig) {
+	cfg.Freshness = uc.Freshness
 	if uc.AllowEdits {
 		cfg.AllowEdits = true
 	}
@@ -1285,6 +1292,9 @@ func (c Config) Validate() error {
 	}
 	if c.AuditRetentionDays < 0 || c.AuditRetentionDays > MaxAuditRetentionDays {
 		return fmt.Errorf("audit.retention_days %d: want 0..%d (0 keeps rotated files however old)", c.AuditRetentionDays, MaxAuditRetentionDays)
+	}
+	if c.Freshness.GovernorSlots < 0 || c.Freshness.GovernorSlots > MaxGovernorSlots {
+		return fmt.Errorf("freshness.governor_slots %d: want 0..%d", c.Freshness.GovernorSlots, MaxGovernorSlots)
 	}
 	// Zero is "not set" for a Config built by hand (tests, embedders); Load
 	// always fills the default in.
