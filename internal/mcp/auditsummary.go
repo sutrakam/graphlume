@@ -174,10 +174,12 @@ type AuditCall struct {
 }
 
 // latencyBucketBounds are the upper bounds of the latency histogram, in
-// milliseconds; the last bucket holds everything slower than 60 s.
-var latencyBucketBounds = [latencyBuckets]int64{5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000, -1}
+// milliseconds; the last bucket holds everything slower than 60 s. The 1 and
+// 2 ms buckets exist because warm answers land there: with 5 ms as the first
+// bound a 1 ms and a 5 ms answer were the same number.
+var latencyBucketBounds = [latencyBuckets]int64{1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000, -1}
 
-const latencyBuckets = 14
+const latencyBuckets = 16
 
 // LatencyOverflowMS is the percentile reported when it falls in the last
 // bucket: more than 60 s, by how much the histogram cannot say. Text output
