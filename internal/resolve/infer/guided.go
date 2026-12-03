@@ -405,15 +405,7 @@ func mergeByID(a, b []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
 // the definition is the only one of its name in the repository. A guided
 // candidate set cannot support that claim, so such a binding is refused.
 func claimsRepositoryUniqueness(reason string) bool {
-	for _, p := range []string{
-		"unique name in repository",
-		ruleOnlyMember, ruleOnlyType, ruleOnlyFree, ruleExtension,
-	} {
-		if strings.HasPrefix(reason, p) {
-			return true
-		}
-	}
-	return false
+	return ClassifyReason(reason).ClaimsRepositoryUniqueness()
 }
 
 // pickNamedImport binds a reference to the definition an import NAMES, among
