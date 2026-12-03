@@ -22,11 +22,11 @@ func TestLockIndexRetryingLogsEveryAttempt(t *testing.T) {
 	indexLockWait, enrichLockRetries = 50*time.Millisecond, 2
 	t.Cleanup(func() { indexLockWait, enrichLockRetries = oldWait, oldRetries })
 
-	if _, err := lockIndexRetrying(context.Background(), dbPath); err == nil {
+	if _, err := lockIndexRetrying(context.Background(), dbPath, false); err == nil {
 		t.Fatal("took a lock another holder has")
 	}
 	_ = held.Unlock()
-	unlock, err := lockIndexRetrying(context.Background(), dbPath)
+	unlock, err := lockIndexRetrying(context.Background(), dbPath, false)
 	if err != nil {
 		t.Fatal(err)
 	}

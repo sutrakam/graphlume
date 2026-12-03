@@ -133,3 +133,38 @@ func TestBulkThreshold(t *testing.T) {
 		t.Errorf("off: %d, want 0", got)
 	}
 }
+
+// TestShouldYieldStopsBetweenSteps: a waiting writer makes a slicing pass stop
+// after the step it is in, keeping its progress, as a spent budget does.
+func TestShouldYieldStopsBetweenSteps(t *testing.T) {
+	ctx := context.Background()
+	tree := map[string]string{}
+	for _, n := range []string{"a", "b", "c", "d"} {
+		tree[n+".go"] = "package p\n\nfunc " + n + "() {}\n"
+	}
+	h := newHarness(t, tree)
+	h.resolveAll()
+	h.apply([]equivOp{
+		writeOp("a.go", "package p\n\nfunc a() { b() }\n"),
+		writeOp("b.go", "package p\n\nfunc b() { c() }\n"),
+		writeOp("c.go", "package p\n\nfunc c() { d() }\n"),
+		writeOp("d.go", "package p\n\nfunc d() {}\n\nfunc e() {}\n"),
+	})
+	dir := t.TempDir()
+	stats, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{
+		RunningAs: harnessBuild, Batch: 1, ResolveCap: 1, BacklogDir: dir,
+		ShouldYield: func() bool { return true },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Remaining == 0 {
+		t.Fatalf("stats = %+v: a waiter did not stop a four-file pass", stats)
+	}
+	stats, err = Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{
+		RunningAs: harnessBuild, Batch: 1, ResolveCap: 1, BacklogDir: dir,
+	})
+	if err != nil || stats.Remaining != 0 {
+		t.Fatalf("second pass: %+v %v", stats, err)
+	}
+}

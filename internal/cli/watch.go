@@ -141,7 +141,7 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 	// file happened to be touched again.
 	lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
 	stopCatchUp := busy(out, g, "Catching up on changes made while not watching")
-	stats, err := lockedRefresh(ctx, lockPath, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime())
+	stats, err := lockedRefresh(ctx, lockPath, g.Config().Freshness.FairLock, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime())
 	stopCatchUp()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -190,7 +190,7 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 
 		case <-ticker.C:
 			if _, err := os.Stat(pendingPath); err == nil {
-				stats, err := lockedRefresh(ctx, lockPath, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime())
+				stats, err := lockedRefresh(ctx, lockPath, g.Config().Freshness.FairLock, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime())
 				if err == nil {
 					_ = os.Remove(pendingPath)
 					changed := stats.Added + stats.Modified + stats.Deleted
@@ -225,7 +225,7 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 			// no temporary database and no file swap.
 			if len(batch) > watchBulkThreshold {
 				log.Info("bulk filesystem change detected; running full reindex", "events", len(batch))
-				err := bulkReindex(ctx, lockPath, watchLockWait, func() error {
+				err := bulkReindex(ctx, lockPath, watchLockWait, g.Config().Freshness.FairLock, func() error {
 					reCmd := &cobra.Command{}
 					reCmd.SetContext(ctx)
 					reCmd.SetOut(out)
@@ -254,7 +254,7 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 			// was touched, not that its content differs — editors rewrite
 			// files unchanged, and formatters run on save. Hashing keeps the
 			// no-op case cheap and, more importantly, correct.
-			stats, err := lockedRefresh(ctx, lockPath, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime())
+			stats, err := lockedRefresh(ctx, lockPath, g.Config().Freshness.FairLock, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime())
 			if errors.Is(err, fs.ErrLocked) {
 				// A hook's pass held the index for longer than the wait. The
 				// next batch, or the server's own check, picks these edits up:
@@ -296,8 +296,8 @@ const watchBulkThreshold = 200
 // the lock the pass would race a git hook's or the server's writer, and
 // would reclaim "abandoned" runs that may belong to a live writer. It
 // returns fs.ErrLocked when another writer holds the lock past wait.
-func bulkReindex(ctx context.Context, lockPath string, wait time.Duration, run func() error) error {
-	lock, err := lockWithin(ctx, lockPath, wait)
+func bulkReindex(ctx context.Context, lockPath string, wait time.Duration, fair bool, run func() error) error {
+	lock, err := acquireIndexLock(ctx, lockPath, prioBackground, wait, fair)
 	if err != nil {
 		return err
 	}
@@ -311,9 +311,9 @@ const watchLockWait = 2 * time.Minute
 
 // lockedRefresh is refreshIndex under the index's write lock, the one git
 // hooks and the server's edit check take, so the three never write at once.
-func lockedRefresh(ctx context.Context, lockPath string, reg *registry.Registry, current *model.IndexRun,
+func lockedRefresh(ctx context.Context, lockPath string, fair bool, reg *registry.Registry, current *model.IndexRun,
 	walker *fs.Walker, root string, compact compactPolicy, sem *semanticRuntime) (pipeline.IncrementalStats, error) {
-	lock, err := lockWithin(ctx, lockPath, watchLockWait)
+	lock, err := acquireIndexLock(ctx, lockPath, prioBackground, watchLockWait, fair)
 	if err != nil {
 		return pipeline.IncrementalStats{}, err
 	}

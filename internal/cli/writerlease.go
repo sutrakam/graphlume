@@ -67,7 +67,7 @@ func (r *editRefresher) startLease() func() {
 func (r *editRefresher) leaderPass(ctx stdctx.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	lock, err := lockWithin(ctx, r.lockPath, lockWait)
+	lock, err := acquireIndexLock(ctx, r.lockPath, prioBackground, lockWait, r.g.Config().Freshness.FairLock)
 	if err != nil {
 		return // another writer is on it; the hint stays for the next poll
 	}

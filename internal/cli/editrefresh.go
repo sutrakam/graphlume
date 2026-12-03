@@ -260,7 +260,7 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 		return devmcp.RefreshOutcome{LastCheck: r.last}
 	}
 
-	lock, err := lockWithin(ctx, r.lockPath, lockWait)
+	lock, err := acquireIndexLock(ctx, r.lockPath, prioAgent, lockWait, r.g.Config().Freshness.FairLock)
 	if err != nil {
 		if errors.Is(err, fs.ErrLocked) {
 			r.last = time.Now()
@@ -566,7 +566,7 @@ func (r *editRefresher) startEmbedder() {
 				r.embedHook(ctx, runID)
 				continue
 			}
-			lock, err := lockWithin(ctx, r.lockPath, 0)
+			lock, err := acquireIndexLock(ctx, r.lockPath, prioIdle, 0, r.g.Config().Freshness.FairLock)
 			if err != nil {
 				// Busy: whoever holds the lock is writing, and the next
 				// check after it asks again.

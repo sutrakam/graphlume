@@ -45,17 +45,23 @@ func withIndexLockHeld(ctx stdctx.Context) stdctx.Context {
 // The lock is advisory and tied to the process, so a crashed holder never
 // leaves it stuck.
 func lockIndex(ctx stdctx.Context, dbPath string) (func(), error) {
+	return lockIndexFair(ctx, dbPath, false)
+}
+
+// lockIndexFair is lockIndex with freshness.fair_lock's ticket queue when fair
+// is true; commands that have their Global pass g.Config().Freshness.FairLock.
+func lockIndexFair(ctx stdctx.Context, dbPath string, fair bool) (func(), error) {
 	if held, _ := ctx.Value(indexLockHeldKey{}).(bool); held {
 		return func() {}, nil
 	}
 	lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
 	endWait := phasetrace.Begin("lock", "wait for the index lock")
-	lock, err := lockWithin(ctx, lockPath, 0)
+	lock, err := acquireIndexLock(ctx, lockPath, prioImport, 0, fair)
 	if errors.Is(err, fs.ErrLocked) {
 		// Another run holds it: say so while waiting, or the wait reads as
 		// a hang. Only a terminal sees it; nothing is added to piped output.
 		stop := busyOn(os.Stderr, "Waiting for another GraphLume run to finish ("+lockHolder(lockPath)+")")
-		lock, err = lockWithin(ctx, lockPath, indexLockWait)
+		lock, err = acquireIndexLock(ctx, lockPath, prioImport, indexLockWait, fair)
 		stop()
 	}
 	endWait()

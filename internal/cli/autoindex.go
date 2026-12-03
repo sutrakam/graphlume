@@ -188,7 +188,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			// working tree cannot keep a background process looping endlessly.
 			passes, slices := 0, 0
 			for passes < maxAutoIndexPasses {
-				lock, err := lockWithin(ctx, lockPath, 5*time.Second)
+				lock, err := acquireIndexLock(ctx, lockPath, prioBackground, 5*time.Second, g.Config().Freshness.FairLock)
 				if err != nil {
 					if errors.Is(err, fs.ErrLocked) {
 						// Another indexer holds the lock. Set pending flag so it folds our trigger.

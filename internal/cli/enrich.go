@@ -280,7 +280,7 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 			BeforeImport: func(ctx stdctx.Context) (int64, func(), error) {
 				rec.update(func(s *enrich.State) { s.Phase = enrich.PhaseImporting })
 				traced.nextPhase("import what the indexers proved")
-				unlock, err := lockIndexRetrying(ctx, dbPath)
+				unlock, err := lockIndexRetrying(ctx, dbPath, g.Config().Freshness.FairLock)
 				if err != nil {
 					return 0, nil, err
 				}
@@ -358,12 +358,12 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 // lockIndexRetrying takes the index lock for an import, waiting behind other
 // writers (watch, hooks, an incremental index) a few times before giving up.
 // Every attempt is logged to enrich.log (enrich_lockwait.go).
-func lockIndexRetrying(ctx stdctx.Context, dbPath string) (func(), error) {
+func lockIndexRetrying(ctx stdctx.Context, dbPath string, fair bool) (func(), error) {
 	var lastErr error
 	retries := enrichRetries()
 	for i := 0; i < retries; i++ {
 		began := time.Now()
-		unlock, err := lockIndex(ctx, dbPath)
+		unlock, err := lockIndexFair(ctx, dbPath, fair)
 		if err == nil {
 			logLockWait(dbPath, i+1, time.Since(began), "acquired")
 			return unlock, nil
@@ -388,7 +388,7 @@ func refreshFiguresLocked(ctx stdctx.Context, reg *registry.Registry, dbPath str
 	if runID == 0 {
 		return nil
 	}
-	unlock, err := lockIndexRetrying(ctx, dbPath)
+	unlock, err := lockIndexRetrying(ctx, dbPath, false)
 	if err != nil {
 		return err
 	}

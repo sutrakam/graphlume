@@ -48,7 +48,7 @@ func incrementalInSlices(
 	var total IncrementalStats
 	done := 0
 	for done < len(work) {
-		if done > 0 && budget > 0 && time.Since(began) >= budget {
+		if done > 0 && ((budget > 0 && time.Since(began) >= budget) || (opts.ShouldYield != nil && opts.ShouldYield())) {
 			break
 		}
 		end := min(done+batch, len(work))
@@ -227,7 +227,7 @@ func drainResolveBacklog(
 		if len(paths) == 0 && !owed.Any() {
 			return 0, nil
 		}
-		if !first && budget > 0 && time.Since(began) >= budget {
+		if !first && ((budget > 0 && time.Since(began) >= budget) || (opts.ShouldYield != nil && opts.ShouldYield())) {
 			return len(paths), nil
 		}
 		first = false

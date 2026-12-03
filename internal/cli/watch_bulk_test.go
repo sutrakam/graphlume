@@ -22,13 +22,13 @@ func TestWatchBulkReindexHoldsTheIndexLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran := false
-	err = bulkReindex(ctx, lockPath, 50*time.Millisecond, func() error { ran = true; return nil })
+	err = bulkReindex(ctx, lockPath, 50*time.Millisecond, false, func() error { ran = true; return nil })
 	if !errors.Is(err, fs.ErrLocked) || ran {
 		t.Fatalf("with another writer holding the lock: err=%v ran=%v", err, ran)
 	}
 	_ = other.Unlock()
 
-	err = bulkReindex(ctx, lockPath, time.Second, func() error {
+	err = bulkReindex(ctx, lockPath, time.Second, false, func() error {
 		ran = true
 		if l, lerr := fs.TryLock(lockPath); lerr == nil {
 			_ = l.Unlock()

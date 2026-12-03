@@ -90,7 +90,7 @@ revision in place.`,
 			if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
 			}
-			unlock, err := lockIndex(cmd.Context(), dbPath)
+			unlock, err := lockIndexFair(cmd.Context(), dbPath, g.Config().Freshness.FairLock)
 			if err != nil {
 				return err
 			}
@@ -800,6 +800,13 @@ func headRevision(ctx context.Context, root string) string {
 	repo, err := acquiregit.Open(root)
 	if err != nil {
 		return ""
+	if g.refreshBatch > 0 {
+		// A slicing pass steps aside between steps for a writer waiting on
+		// the lock (freshness.fair_lock).
+		lockPath := filepath.Join(filepath.Dir(g.DBPath()), "reindex.lock")
+		fair := g.Config().Freshness.FairLock
+		ropts.ShouldYield = func() bool { return indexLockWaiters(lockPath, fair) }
+	}
 	}
 	sha, err := repo.HeadSHA(ctx)
 	if err != nil {
