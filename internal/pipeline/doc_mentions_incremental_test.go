@@ -31,3 +31,28 @@ func TestIncrementalWritesDocMentionReferences(t *testing.T) {
 		})
 	}
 }
+
+// A doc's mention of a heading binds only while the heading's name is unique.
+// A second heading of that name elsewhere makes the mention ambiguous, and
+// removing it makes it bind again; the DOCUMENTS edge the resolver wrote must
+// follow (found replaying this repository's history: an edge to "## Rule"
+// outlived a second "## Rule" added in another file).
+func TestIncrementalRebindsADocMentionWhenAHeadingNameStopsBeingUnique(t *testing.T) {
+	one := map[string]string{
+		"docs/a.md": "# A\n\n## Rule\n\nWhat a rule is.\n",
+		"docs/x.md": "# X\n\nSee `Rule` for details.\n",
+	}
+	two := map[string]string{
+		"docs/a.md": one["docs/a.md"], "docs/x.md": one["docs/x.md"],
+		"docs/b.md": "# B\n\n## Rule\n\nAnother.\n",
+	}
+	inc := oracleFull(t, one, false)
+	inc.refreshTo(one, two, false, nil)
+	if !compareOracle(t, "doc-heading/second", inc, oracleFull(t, two, false), registry.OracleOptions{}) {
+		t.Fatal("a second heading of the same name left a stale DOCUMENTS edge")
+	}
+	inc.refreshTo(two, one, false, nil)
+	if !compareOracle(t, "doc-heading/removed", inc, oracleFull(t, one, false), registry.OracleOptions{}) {
+		t.Fatal("removing the second heading did not bind the mention again")
+	}
+}

@@ -26,7 +26,7 @@ import (
 // else writes them with source 'source_code' (analysis writes EXPOSES, READS
 // and the rest), which is what lets a reset remove exactly the resolver's
 // output for a file and leave everything else the file produced in place.
-const resolverEdgeKinds = `'CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES'`
+const resolverEdgeKinds = `'CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERENCES','DOCUMENTS'`
 
 // idChunk bounds how many ids or names one statement binds.
 const idChunk = 500

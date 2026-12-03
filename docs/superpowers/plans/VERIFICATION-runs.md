@@ -154,3 +154,80 @@ error wrapping context.Canceled and keeps only committed batches; an already
 cancelled context writes nothing; empty writer flushes and closes; a constraint
 error inside a file savepoint rolls back that file only; without a savepoint it
 dooms the batch and nothing of it is committed.
+
+## Incremental engine verification (2026-12-04)
+
+Closes the "run the whole suite under each engine" and master-plan hard gate 1 (history
+replay on at least three real repositories) gaps. Everything below ran on `dev` with the
+fixes of the commits named at the end. Read-only on the real repositories: each was cloned
+(`git clone --no-hardlinks`) into a scratch directory and replayed from the clone, with
+`HOME` pointed at an empty scratch directory (nothing under `~/.graphlume` was read or
+written). Machine load average was 15 to 20 on 14 cores for most runs, so times are noisy.
+
+### Whole suites under each engine
+
+    GRAPHLUME_TEST_ENGINE=v1 go test -race -timeout 60m ./internal/pipeline    ok 1310 s
+    GRAPHLUME_TEST_ENGINE=v2 go test -race -timeout 60m ./internal/pipeline    ok 1358 s
+    GRAPHLUME_TEST_ENGINE=v2 go test -race ./internal/registry ./internal/store ./internal/resolve/...
+                                                                               ok (7 packages)
+
+The first pass over the same packages, before the fixes below, was also green under both
+engines (v1 pipeline 1116 s, v2 pipeline 839 s): the suite does not exercise any of the three
+divergences that real histories found.
+
+### History replay (scripts/oracle-replay.sh, TestOracleGitReplay: typed and plain tier per step)
+
+First-parent commits, oldest first; "steps" is commits minus one; every step is compared with
+full indexes of that commit and shrunk on divergence.
+
+| Repository (language) | Commits | Steps | Engine | Result |
+|---|---|---|---|---|
+| tcp-server (Java, Maven) | a73fadfb12..4c3412f2e4 | 38 | v1 | PASS, 126 s |
+| tcp-server | same | 38 | v2 | PASS, 138 s |
+| aegisdb (Rust workspace) | eb71c7c0ce..c87ca88b14 | 43 | v1 | PASS, 984 s |
+| aegisdb | same | 43 | v2 | PASS, 966 s |
+| portofolio (Astro, TypeScript, SQL seeds) | 41ee3e7841..c2b41b84c0 | 79 | v1 | PASS, 762 s |
+| portofolio | same | 79 | v2 | PASS, 690 s |
+| graphlume (Go, this repository) | 6a81ac49c4..fee08afaca | 12 | v1 | PASS, 4271 s |
+| graphlume | same | 12 | v2 | PASS, 4219 s |
+| graphlume, wider window | 336f20d8cc..fee08afaca | 29 | v1, v2 | 24 steps read before the 120 m timeout stopped the run; step 4 (typed) is the known gap below, step 18 was fixed |
+
+### Divergences found, and what became of each
+
+All three were found on the first replay of a real history, were present under both engines,
+and were shrunk to a single changed path (the replay's own ddmin), then to a few lines.
+
+1. tcp-server step 8 (and four more): adding or editing a README lost the file's backticked
+   mentions. The incremental path wrote a file's own references and never its doc mentions
+   (`documents` references, which the full path writes in `WriteFile`). Fixed in
+   `writeIncrementalReferences`. Test: `TestIncrementalWritesDocMentionReferences`.
+2. aegisdb step 16 and portofolio steps 47 and 48: a file added through the incremental path
+   was recorded differently from the full walk. A binary file (screenshots) was read, hashed and
+   called "no grammar" instead of "skipped, binary, no hash"; an oversized file (a 6 MB seed)
+   lost its detection method. Fixed in `reindexOne` (`fs.IsBinaryHead` is the walk's own NUL
+   sniff). Tests: `TestIncrementalRecordsABinaryFileAsTheFullWalkDoes`,
+   `TestIncrementalRecordsAnOversizedFileAsTheFullWalkDoes`.
+3. graphlume step 18 (both tiers): a DOCUMENTS edge outlived the mention becoming ambiguous.
+   `resolverEdgeKinds` omitted DOCUMENTS, so resetting a re-resolved file kept the doc's old
+   edge (and its file-level pseudo symbol) when a second heading of the same name appeared in
+   another file. Fixed by adding it. Test:
+   `TestIncrementalRebindsADocMentionWhenAHeadingNameStopsBeingUnique`.
+
+Not fixed, recorded as a known gap (owner W5, `oracle_gaps_test.go`): graphlume step 4, typed
+tier only. That commit left `internal/pipeline/incremental.go` unparseable. The full type check
+skips a package with an unparseable file, so calls into it stay as the resolver bound them;
+the incremental pass keeps the compiler's proof of such a call in an unchanged file of another
+package (about 1,000 rows, all of them upgrades the full index lacks, none a loss). Reproducer:
+the `go-types-syntax-error` history in `TestOracleHistories` (`GRAPHLUME_ORACLE_STRICT=1` fails
+it until the gap is closed). Whether the right answer is to demote those edges or to keep the
+last good proof is a decision, not a one-line fix, and is left to W5.
+
+The regression tests fail without their fix and pass under v1 and v2 (checked by reverting each
+change alone).
+
+### W5 T2 follow-up: the reflection test does fail
+
+`SignatureOf` in `internal/registry/reresolve.go` was changed locally to drop
+`RefImpl: s.RefImpl`; `go test ./internal/registry -run 'TestSignatureOfCopiesEveryFlag|TestSymbolSignature'`
+then reported `FAIL TestSignatureOfCopiesEveryFlag` (SignatureOf and the stored row disagree on
+RefImpl). The change was reverted (`git diff` empty) and the three tests pass again.
