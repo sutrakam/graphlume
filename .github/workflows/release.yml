@@ -111,6 +111,23 @@ jobs:
             echo "title=${TITLE}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Licence Gate (THIRD_PARTY.md)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go mod download
+          go run ./cmd/graphlume licenses --gate
+
+      - name: go-licenses Cross-check
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          go install github.com/google/go-licenses/v2@v2.0.1
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$(go env GOPATH)/bin/go-licenses" check ./cmd/graphlume \
+            --allowed_licenses=Apache-2.0,MIT,BSD-2-Clause,BSD-3-Clause,ISC,MPL-2.0,Unicode-3.0 \
+            || echo "::warning::go-licenses disagrees with graphlume licenses --gate; compare its report with THIRD_PARTY.md before releasing"
+
       - name: Cross-compile Multi-arch Targets and Create Universal Binary
         shell: bash
         env:
@@ -127,14 +144,14 @@ jobs:
           echo "==> Building darwin/amd64"
           mkdir -p dist/darwin_amd64
           CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o dist/darwin_amd64/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/darwin_amd64/
-          tar -czf "dist/graphlume_${VERSION}_darwin_amd64.tar.gz" -C dist/darwin_amd64 graphlume LICENSE NOTICE README.md
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/darwin_amd64/
+          tar -czf "dist/graphlume_${VERSION}_darwin_amd64.tar.gz" -C dist/darwin_amd64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md
 
           echo "==> Building darwin/arm64"
           mkdir -p dist/darwin_arm64
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o dist/darwin_arm64/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/darwin_arm64/
-          tar -czf "dist/graphlume_${VERSION}_darwin_arm64.tar.gz" -C dist/darwin_arm64 graphlume LICENSE NOTICE README.md
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/darwin_arm64/
+          tar -czf "dist/graphlume_${VERSION}_darwin_arm64.tar.gz" -C dist/darwin_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md
 
           echo "==> Creating universal macOS binary (graphlume-mac.zip)"
           sudo apt-get update && sudo apt-get install -y llvm zip
@@ -142,40 +159,47 @@ jobs:
           lipo="$(command -v llvm-lipo || find /usr/bin /usr/lib/llvm-*/bin -name 'llvm-lipo*' -type f -o -name 'llvm-lipo*' -type l 2>/dev/null | sort -V | tail -n1)"
           if [ -z "$lipo" ]; then echo "::error::llvm-lipo not found after installing llvm"; exit 1; fi
           "$lipo" -create -output dist/universal_mac/graphlume dist/darwin_amd64/graphlume dist/darwin_arm64/graphlume
-          cp LICENSE NOTICE README.md dist/universal_mac/
-          (cd dist/universal_mac && zip -qr "../graphlume-mac.zip" graphlume LICENSE NOTICE README.md)
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/universal_mac/
+          (cd dist/universal_mac && zip -qr "../graphlume-mac.zip" graphlume LICENSE NOTICE README.md THIRD_PARTY.md)
 
           echo "==> Building linux/amd64"
           mkdir -p dist/linux_amd64
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o dist/linux_amd64/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/linux_amd64/
-          tar -czf "dist/graphlume_${VERSION}_linux_amd64.tar.gz" -C dist/linux_amd64 graphlume LICENSE NOTICE README.md
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_amd64/
+          tar -czf "dist/graphlume_${VERSION}_linux_amd64.tar.gz" -C dist/linux_amd64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md
 
           echo "==> Building linux/arm64"
           mkdir -p dist/linux_arm64
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o dist/linux_arm64/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/linux_arm64/
-          tar -czf "dist/graphlume_${VERSION}_linux_arm64.tar.gz" -C dist/linux_arm64 graphlume LICENSE NOTICE README.md
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_arm64/
+          tar -czf "dist/graphlume_${VERSION}_linux_arm64.tar.gz" -C dist/linux_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md
 
           echo "==> Building linux/amd64 (cgo parser)"
           sudo apt-get install -y gcc-aarch64-linux-gnu
           mkdir -p dist/linux_amd64_cgo
           CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -tags cgo_parser -trimpath -ldflags "$ldflags" -o dist/linux_amd64_cgo/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/linux_amd64_cgo/
-          tar -czf "dist/graphlume_${VERSION}_linux_amd64_cgo.tar.gz" -C dist/linux_amd64_cgo graphlume LICENSE NOTICE README.md
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_amd64_cgo/
+          tar -czf "dist/graphlume_${VERSION}_linux_amd64_cgo.tar.gz" -C dist/linux_amd64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md
 
           echo "==> Building linux/arm64 (cgo parser)"
           mkdir -p dist/linux_arm64_cgo
           CC=aarch64-linux-gnu-gcc CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -tags cgo_parser -trimpath -ldflags "$ldflags" -o dist/linux_arm64_cgo/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/linux_arm64_cgo/
-          tar -czf "dist/graphlume_${VERSION}_linux_arm64_cgo.tar.gz" -C dist/linux_arm64_cgo graphlume LICENSE NOTICE README.md
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_arm64_cgo/
+          tar -czf "dist/graphlume_${VERSION}_linux_arm64_cgo.tar.gz" -C dist/linux_arm64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md
 
           echo "==> Building windows/amd64"
           mkdir -p dist/windows_amd64
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o dist/windows_amd64/graphlume.exe ./cmd/graphlume
-          cp LICENSE NOTICE README.md dist/windows_amd64/
-          (cd dist/windows_amd64 && zip -qr "../graphlume_${VERSION}_windows_amd64.zip" graphlume.exe LICENSE NOTICE README.md)
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/windows_amd64/
+          (cd dist/windows_amd64 && zip -qr "../graphlume_${VERSION}_windows_amd64.zip" graphlume.exe LICENSE NOTICE README.md THIRD_PARTY.md)
           cp dist/windows_amd64/graphlume.exe dist/graphlume.exe
+
+          echo "==> Checking each binary's linked modules against THIRD_PARTY.md"
+          go run ./cmd/graphlume licenses --gate \
+            --binary dist/darwin_amd64/graphlume --binary dist/darwin_arm64/graphlume \
+            --binary dist/linux_amd64/graphlume --binary dist/linux_arm64/graphlume \
+            --binary dist/linux_amd64_cgo/graphlume --binary dist/linux_arm64_cgo/graphlume \
+            --binary dist/windows_amd64/graphlume.exe
 
           rm -rf dist/darwin_amd64 dist/darwin_arm64 dist/universal_mac dist/linux_amd64 dist/linux_arm64 dist/linux_amd64_cgo dist/linux_arm64_cgo dist/windows_amd64
 

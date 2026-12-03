@@ -1,0 +1,31 @@
+```
+GraphLume container image (ghcr.io/sutrakam/graphlume): notices
+
+The image is built FROM scratch. It contains exactly:
+
+  /usr/local/bin/graphlume                 GraphLume, Apache-2.0. Its linked Go
+                                           modules and their licences are listed
+                                           in /usr/share/doc/graphlume/THIRD_PARTY.md.
+  /etc/ssl/certs/ca-certificates.crt       The CA certificate bundle copied from
+                                           the Alpine "ca-certificates" package of
+                                           the golang:<GO_VERSION>-alpine build
+                                           image. The certificate data is Mozilla's
+                                           CA list, distributed under MPL-2.0; its
+                                           source is at
+                                           https://hg.mozilla.org/projects/nss/ and
+                                           the Alpine package source at
+                                           https://gitlab.alpinelinux.org/alpine/aports
+                                           (main/ca-certificates).
+  /usr/share/doc/graphlume/                LICENSE, NOTICE, THIRD_PARTY.md and this
+                                           file.
+  /etc/passwd, /etc/group                  One unprivileged user (65532).
+
+What is not part of this image:
+
+  Compiler indexers. When you run `graphlume indexers install` or `resolve`
+  with a container runner, GraphLume pulls each indexer's image from its
+  upstream registry by a pinned digest on your machine: for example
+  sourcegraph/scip-java (which contains a JDK under GPL-2.0 with the Classpath
+  Exception) and the official node image. Those images are distributed by
+  their publishers under their own licences; GraphLume does not redistribute
+  them.

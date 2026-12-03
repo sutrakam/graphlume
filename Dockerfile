@@ -81,7 +81,7 @@ LABEL org.opencontainers.image.title="GraphLume" \
 COPY --from=build /rootfs/ /
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/graphlume /usr/local/bin/graphlume
-COPY LICENSE NOTICE THIRD_PARTY.md /usr/share/doc/graphlume/
+COPY LICENSE NOTICE THIRD_PARTY.md IMAGE_NOTICE /usr/share/doc/graphlume/
 
 ENV HOME=/home/graphlume
 USER 65532:65532
