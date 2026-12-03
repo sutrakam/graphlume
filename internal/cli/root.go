@@ -20,6 +20,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/engine"
 	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 
@@ -413,6 +414,7 @@ func (g *Global) setup(cmd *cobra.Command) error {
 	}
 	engine.SetEdgeCorrectness(cfg.EdgeCorrectness)
 	g.cfg = cfg
+	pipeline.SetCalibration(calibratedTiers(cfg))
 	return clampRepoBuildFlag(cmd, cfg.Restrictions)
 }
 

@@ -377,7 +377,13 @@ type UserConfig struct {
 		// Enrichment is where resolve runs the compiler indexers at a
 		// terminal: background (the default) or foreground.
 		Enrichment EnrichmentMode `yaml:"enrichment"`
-		Indexers   struct {
+
+		// CalibratedTiers applies the release's calibration table
+		// (internal/calibration) to the resolver's edges. USER CONFIG ONLY and
+		// off by default for one release: it changes the tier of some edges,
+		// and so what callers/impact report at a min_confidence.
+		CalibratedTiers bool `yaml:"calibrated_tiers"`
+		Indexers        struct {
 			Provision ProvisionPolicy `yaml:"provision"`
 			Runner    string          `yaml:"runner"` // native | docker
 			// Containers names languages indexed in a container whatever
@@ -708,6 +714,9 @@ type Config struct {
 	IndexerCIProved []RepoBuild
 	// Enrichment is accuracy.enrichment.
 	Enrichment EnrichmentMode
+
+	// CalibratedTiers is accuracy.calibrated_tiers. User config only.
+	CalibratedTiers bool
 
 	// IndexerMountLocalArtifacts mirrors
 	// UserConfig.Accuracy.Indexers.MountLocalArtifacts. Only user config can
@@ -1168,6 +1177,9 @@ func applyUser(cfg *Config, uc UserConfig) {
 	}
 	if uc.Accuracy.Indexers.Provision != "" {
 		cfg.ProvisionPolicy = uc.Accuracy.Indexers.Provision
+	}
+	if uc.Accuracy.CalibratedTiers {
+		cfg.CalibratedTiers = true
 	}
 	if uc.Accuracy.Indexers.MountLocalArtifacts {
 		cfg.IndexerMountLocalArtifacts = true

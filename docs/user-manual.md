@@ -2005,6 +2005,7 @@ lines; nothing about your index changes.
 accuracy:
   mode: auto                    # fast | auto | exact
   enrichment: background        # background | foreground: where resolve runs compiler indexers at a terminal
+  calibrated_tiers: false       # bool. Apply this release's measured tier per language and rule
   indexers:
     provision: prompt           # never | prompt | auto
     runner: native              # native | docker
@@ -2034,6 +2035,7 @@ workspaces:                     # sparse workspaces for --workspace <name>
 | `accuracy.indexers.languages` | unset | Restrict which languages get compiler-backed indexing |
 | `accuracy.indexers.timeout` | `10m` | Bounds one indexer subprocess. Applied to the resolved config; an unparseable duration falls back to the default |
 | `accuracy.indexers.mount_local_artifacts` | `false` | Lets a containerised build read and write your `~/.m2`. Off by default: it hands an untrusted repository's build one directory of your machine |
+| `accuracy.calibrated_tiers` | `false` | Gives each resolver edge the tier its rule measured against compiler truth in this release's calibration table instead of the rule's built-in tier. Compiler-proved edges never change. Turning it on can move edges between `high`, `medium` and `low`, so `--min-confidence` answers can change. User config only |
 | `accuracy.indexers.max_parallel` | `1` | How many compiler indexers run at the same time during `resolve`. Above 1, installs still happen one at a time and results keep plan order. Each scip-typescript or scip-python run holds its own Node heap, so raise this only with memory to spare |
 | `accuracy.indexers.node_heap_mb` | unset | Node heap size, in MB, for the Node-based indexers |
 | `deps.max_mb` | `50` | Size cap, in MiB, of the signatures `.graphlume/deps.db` keeps for the dependencies a repository imports and pins directly. Past it the least recently used packages are evicted, in the same transaction that adds a new one. A repository's `.graphlume.yml` can lower it and never raise it; a larger value, 0 or a negative one there is ignored with a warning |

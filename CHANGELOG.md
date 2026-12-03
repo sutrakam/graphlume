@@ -16,6 +16,9 @@ compiler proof (`enrich`) and CI SCIP artifact pull, and security hardening
 across indexing, secret masking, audit logs, instruction files, and advisory
 freshness gates.
 
+- `accuracy.calibrated_tiers` (off by default): resolver tiers measured per language and rule against compiler truth on a pinned public corpus.
+- A CI-built compiler index is imported or adopted only when it was built from the same build configuration (package.json, lock file, tsconfig, pom.xml); otherwise `scip pull` reports `config_mismatch`.
+
 ### Security
 - **Incremental indexing & FIFOs:** Incremental indexing, `watch`, and edit-check refreshes refuse symlinks pointing outside the repository and skip non-regular files (FIFOs, devices) without opening or blocking on them.
 - **Prompt framing isolation:** Repository comments (`markedComments`), docstrings, and string literals are rendered under `SOURCE EVIDENCE` only and never inside `SYSTEM METADATA`.

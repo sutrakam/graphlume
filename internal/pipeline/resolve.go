@@ -323,6 +323,9 @@ func Resolve(
 			return stats, err
 		}
 	}
+	if err := applyCalibration(ctx, reg, runID); err != nil {
+		return stats, err
+	}
 	return stats, nil
 }
 
