@@ -13,6 +13,7 @@ import (
 	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/attrib"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -41,6 +42,8 @@ type BridgeStep struct {
 	SkippedReason string
 	Queried       int
 	Resolved      int
+	// Mapped counts upgrades whose target was found by a heuristic and so stored as high, not exact.
+	Mapped        int
 	EdgesUpgraded int
 	EdgesInserted int
 	Duration      time.Duration
@@ -281,9 +284,14 @@ func (idx *symbolIndex) lookupEnclosing(path string, line, col int) (int64, bool
 
 // lookupTarget finds the target symbol defined at or near targetLine in path.
 func (idx *symbolIndex) lookupTarget(path string, targetLine int, name string) (int64, bool) {
+	id, m := idx.lookupTargetMatch(path, targetLine, name)
+	return id, m != attrib.NoMatch
+}
+
+func (idx *symbolIndex) lookupTargetMatch(path string, targetLine int, name string) (int64, attrib.Match) {
 	syms := idx.byFile[path]
 	if len(syms) == 0 {
-		return 0, false
+		return 0, attrib.NoMatch
 	}
 	// 1. Exact start line match
 	var lineMatches []fileSymbol
@@ -293,12 +301,15 @@ func (idx *symbolIndex) lookupTarget(path string, targetLine int, name string) (
 		}
 	}
 	if len(lineMatches) == 1 {
-		return lineMatches[0].id, true
+		if name != "" && lineMatches[0].name == name {
+			return lineMatches[0].id, attrib.ByLineAndName
+		}
+		return lineMatches[0].id, attrib.ByLine
 	}
 	if len(lineMatches) > 1 && name != "" {
 		for _, s := range lineMatches {
 			if s.name == name {
-				return s.id, true
+				return s.id, attrib.ByLineAndName
 			}
 		}
 	}
@@ -311,18 +322,18 @@ func (idx *symbolIndex) lookupTarget(path string, targetLine int, name string) (
 			}
 		}
 		if len(nameMatches) == 1 {
-			return nameMatches[0].id, true
+			return nameMatches[0].id, attrib.ByName
 		}
 	}
 	// 3. Enclosing line match
 	for _, s := range syms {
 		if s.rng.Start.Line <= targetLine && targetLine <= s.rng.End.Line {
 			if name == "" || s.name == name {
-				return s.id, true
+				return s.id, attrib.ByEnclosing
 			}
 		}
 	}
-	return 0, false
+	return 0, attrib.NoMatch
 }
 
 func byteColToUTF16(lineText string, byteCol int) int {
@@ -490,7 +501,8 @@ func runLanguageSession(
 		relTarget = filepath.ToSlash(relTarget)
 		targetLine := targetLoc.Range.Start.Line + 1
 
-		targetSymID, found := symIdx.lookupTarget(relTarget, targetLine, "")
+		targetSymID, m := symIdx.lookupTargetMatch(relTarget, targetLine, "")
+		found := m != attrib.NoMatch
 		if opts.Logger != nil {
 			opts.Logger.Debug("lsp lookup symbol", "relTarget", relTarget, "targetLine", targetLine, "found", found, "targetSymID", targetSymID)
 		}
@@ -501,6 +513,10 @@ func runLanguageSession(
 		conf := edgeConfidence
 		if len(locs) > 1 && conf == model.ConfidenceExact {
 			conf = model.ConfidenceMedium
+		}
+		conf = attrib.Confidence(conf, m)
+		if conf == model.ConfidenceHigh && edgeConfidence == model.ConfidenceExact {
+			step.Mapped++
 		}
 
 		step.Resolved++
@@ -553,8 +569,8 @@ func runLanguageSession(
 		relTarget = filepath.ToSlash(relTarget)
 		targetLine := targetLoc.Range.Start.Line + 1
 
-		targetSymID, found := symIdx.lookupTarget(relTarget, targetLine, u.Name)
-		if !found {
+		targetSymID, m := symIdx.lookupTargetMatch(relTarget, targetLine, u.Name)
+		if m == attrib.NoMatch {
 			continue
 		}
 
@@ -567,6 +583,10 @@ func runLanguageSession(
 		conf := edgeConfidence
 		if len(locs) > 1 && conf == model.ConfidenceExact {
 			conf = model.ConfidenceMedium
+		}
+		conf = attrib.Confidence(conf, m)
+		if conf == model.ConfidenceHigh && edgeConfidence == model.ConfidenceExact {
+			step.Mapped++
 		}
 
 		step.Resolved++

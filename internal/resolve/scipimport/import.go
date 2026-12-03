@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/attrib"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -75,6 +76,8 @@ type ImportResult struct {
 	// edges from the enclosing indexed definition or from the file's synthetic
 	// caller (registry.FileCallerKind).
 	Reattributed int
+	// Mapped counts reattributed relations stored as high rather than exact (engine.edge_correctness).
+	Mapped int
 
 	// FileAnchored counts relations SCIP attributed to a file rather than to an
 	// enclosing definition. GraphLume's index has no file-scope symbols, so
@@ -816,7 +819,8 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 					rest = append(rest, r)
 					continue
 				}
-				src, ok := tb.enclosingDef(f.Path, r.Evidence.Range.Start.Line)
+				src, encl := tb.enclosingDef(f.Path, r.Evidence.Range.Start.Line)
+				ok := encl
 				if !ok {
 					id, err := imp.fileCaller(ctx, tb, f.Path)
 					if err != nil {
@@ -831,6 +835,17 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 				e, err := r.Edge(src, dst)
 				if err != nil {
 					return err
+				}
+				// The compiler named a source this index does not hold; the
+				// edge is attached to the enclosing definition or the file. The
+				// target is the compiler's, the source is a mapping.
+				how := attrib.ByEnclosing
+				if !encl {
+					how = attrib.ByFileAnchor
+				}
+				if c := attrib.Confidence(e.Confidence, how); c != e.Confidence {
+					e.Confidence = c
+					res.Mapped++
 				}
 				edges = append(edges, e)
 				res.Reattributed++

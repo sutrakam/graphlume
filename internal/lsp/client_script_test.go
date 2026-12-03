@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/attrib"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -222,5 +223,34 @@ func TestLookupTargetPrefersTheDefinitionOnTheLineThenTheName(t *testing.T) {
 	}
 	if _, ok := idx.lookupTarget("missing.go", 1, "Outer"); ok {
 		t.Error("a file with no definitions has a target")
+	}
+}
+
+func TestLookupTargetSaysHowItMatched(t *testing.T) {
+	rng := func(sl, el int) model.Range {
+		return model.Range{Start: model.Position{Line: sl}, End: model.Position{Line: el}}
+	}
+	idx := &symbolIndex{byFile: map[string][]fileSymbol{"a.go": {
+		{id: 1, name: "Outer", rng: rng(1, 40)},
+		{id: 2, name: "x", rng: rng(10, 10)},
+		{id: 4, name: "Solo", rng: rng(50, 60)},
+	}}}
+	cases := []struct {
+		line int
+		name string
+		id   int64
+		m    attrib.Match
+	}{
+		{10, "x", 2, attrib.ByLineAndName},
+		{10, "", 2, attrib.ByLine},
+		{10, "other", 2, attrib.ByLine},
+		{99, "Solo", 4, attrib.ByName},
+		{20, "", 1, attrib.ByEnclosing},
+	}
+	for _, c := range cases {
+		id, m := idx.lookupTargetMatch("a.go", c.line, c.name)
+		if id != c.id || m != c.m {
+			t.Errorf("line %d name %q: id %d by %s, want %d by %s", c.line, c.name, id, m, c.id, c.m)
+		}
 	}
 }

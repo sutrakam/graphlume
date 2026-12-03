@@ -6,8 +6,10 @@ import (
 
 	scippb "github.com/scip-code/scip/bindings/go/scip"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/engine"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 const tsInnerSym = "scip-typescript npm proj 1.0.0 `src/use.ts`/run().inner."
@@ -133,5 +135,30 @@ func TestFileCallerEdgesSettleReferences(t *testing.T) {
 	}
 	if b.WithoutEdge != 0 {
 		t.Errorf("%d bound reference(s) still have no relationship; the file caller should hold them", b.WithoutEdge)
+	}
+}
+
+func TestReattributedRelationsAreHighNotExact(t *testing.T) {
+	defer engine.SwapEdgeCorrectness(true)()
+	ctx := context.Background()
+	reg, runID, _ := proofRepo(t)
+	addParsedReferences(t, reg, runID)
+	path := scipFile(t, topLevelDocs()...)
+	res, err := NewImporter(reg, runID, scip.Options{RepoRoot: "/build/repo"}).Import(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Reattributed != 2 || res.Mapped != 2 {
+		t.Fatalf("Reattributed=%d Mapped=%d, want 2 and 2", res.Reattributed, res.Mapped)
+	}
+	// reg.Edges omits synthetic file-caller edges, so check the stored rows directly.
+	var high int
+	if err := dbOf(reg).QueryRowContext(ctx,
+		`SELECT count(*) FROM edges WHERE source = ? AND confidence = ?`,
+		string(model.SourceCompiler), string(model.ConfidenceHigh)).Scan(&high); err != nil {
+		t.Fatal(err)
+	}
+	if high != 2 {
+		t.Fatalf("%d compiler edges at high, want the 2 reattributed ones", high)
 	}
 }
