@@ -223,6 +223,7 @@ freshness gates.
 - `handoff --json` differed between runs in `provenance.age_seconds`; the field is dropped from the CLI answer (`last_resolve_at` remains).
 
 ### Changed
+- MCP: one default profile, `minimal`, for `serve`, `install`, `init` and `setup` (`init` wrote `compact` and `setup` wrote `standard`); pass `--profile` or set `mcp.profile` to choose another. `stats` now reports `compact` instead of calling it `minimal`.
 - `outline`'s help and the `skeleton` tool no longer promise a 70-95% token reduction. Each answer reports the reduction it measured; formats they cannot prune, such as Markdown and YAML, come back unchanged.
 - Pinned indexers: scip-go v0.2.10, scip-python 0.6.8 (tarball SHA-256 recorded; SHA-512 and SHA-1 checked against the npm registry), scip-java 0.14.1.
 - Dependencies: go-git v5.19.3, the MCP Go SDK v1.8.0 (transport hardening), OpenTelemetry exporters v1.47.0, x/net v0.63.0, ProtonMail/go-crypto v1.5.2, circl v1.6.5; the release workflow's cosign-installer v4.1.4, pinned by commit. govulncheck reports no vulnerabilities.

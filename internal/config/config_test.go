@@ -26,8 +26,8 @@ func TestDefaultsAreSafe(t *testing.T) {
 	if c.ProvisionPolicy != ProvisionPrompt {
 		t.Errorf("default provision = %q, want prompt — provisioning must never be silent", c.ProvisionPolicy)
 	}
-	if c.MCPProfile != MCPMinimal {
-		t.Errorf("default MCP profile = %q, want minimal", c.MCPProfile)
+	if c.MCPProfile != DefaultProfile {
+		t.Errorf("default MCP profile = %q, want DefaultProfile %q", c.MCPProfile, DefaultProfile)
 	}
 	if err := c.Validate(); err != nil {
 		t.Fatalf("defaults must validate: %v", err)

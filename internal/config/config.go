@@ -102,12 +102,23 @@ const (
 	// a number in a comment beside a list in another package drifts the first
 	// time either changes. internal/mcp.profileTools is the definition, and
 	// `graphlume serve --list-tools` prints what a profile actually exposes.
-	MCPMinimal   MCPProfile = "minimal"   // the default: lookup, search and task context
+	MCPMinimal   MCPProfile = "minimal"   // lookup, search and task context
 	MCPStandard  MCPProfile = "standard"  // adds blast radius and test discovery
 	MCPFull      MCPProfile = "full"      // every enabled capability
 	MCPCompact   MCPProfile = "compact"   // single front-door tool: saves prompt tokens
 	MCPFrontdoor MCPProfile = "frontdoor" // alias for compact
 )
+
+// DefaultProfile is the MCP profile used when nothing chooses one: what
+// `serve` exposes without --profile or mcp.profile, and therefore what an
+// entry written by `install` gets, and what `init` and `setup` write into an
+// agent's configuration. One constant, so the commands cannot drift apart
+// again; TestDefaultProfileAgreement (internal/cli) fails if one does.
+//
+// minimal, pending maintainer decision D-W8-1 (whether to move to compact).
+// Which of minimal or compact serves agents better is for the paired agent
+// eval (benchmarks/agent) to decide, not schema size.
+const DefaultProfile = MCPMinimal
 
 func (p MCPProfile) Valid() bool {
 	switch p {
@@ -346,7 +357,7 @@ type UserConfig struct {
 			// Gradle), so the question is asked once per repository rather
 			// than on every resolve. USER CONFIG ONLY: a repository can
 			// never grant itself this.
-			RepoBuilds  []RepoBuild `yaml:"repo_builds"`
+			RepoBuilds []RepoBuild `yaml:"repo_builds"`
 			// CIProved records the repositories and languages whose build the
 			// user answered "CI only": never run here, pulled from CI with
 			// `graphlume scip pull`. USER CONFIG ONLY, like RepoBuilds.
@@ -775,7 +786,7 @@ func Defaults() Config {
 		MaxSymbols:         100,
 		MaxLines:           5000,
 		MaxGraphDepth:      3,
-		MCPProfile:         MCPMinimal,
+		MCPProfile:         DefaultProfile,
 		Accuracy:           AccuracyAuto,
 		ProvisionPolicy:    ProvisionPrompt,
 		IndexerRunner:      "native",

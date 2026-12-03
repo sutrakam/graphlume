@@ -332,10 +332,10 @@ func newInitCmd(g *Global) *cobra.Command {
 						if p.Valid() {
 							serverArgs = append(serverArgs, "--profile", profileFlag)
 						} else {
-							serverArgs = append(serverArgs, "--profile", "compact")
+							serverArgs = append(serverArgs, "--profile", string(config.DefaultProfile))
 						}
 					} else {
-						serverArgs = append(serverArgs, "--profile", "compact")
+						serverArgs = append(serverArgs, "--profile", string(config.DefaultProfile))
 					}
 					serverArgs = append(serverArgs, "--audit-log", filepath.Join(cfg.RepoRoot, IndexDir, "audit.jsonl"))
 					spec := agentServerSpec{
@@ -439,7 +439,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let setup generate compile_commands.json by running the repository's own build, and let resolve run indexers that execute code the repository chooses")
 	cmd.Flags().BoolVar(&localOnly, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")
-	cmd.Flags().StringVar(&profileFlag, "profile", "compact", "MCP profile to configure for agents (compact, minimal, standard, full)")
+	cmd.Flags().StringVar(&profileFlag, "profile", string(config.DefaultProfile), "MCP profile to configure for agents (compact, minimal, standard, full)")
 	addWorkspaceFlag(cmd, g)
 	return cmd
 }

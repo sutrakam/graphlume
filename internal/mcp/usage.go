@@ -955,13 +955,15 @@ func (s *Server) toolDefinitionCost(ctx context.Context) (ToolDefinitionCost, er
 	return cost, nil
 }
 
-// activeProfile names the profile this server was built with. An unset or
-// unknown profile is served as minimal (see profileTools), so it is reported
-// as minimal.
+// activeProfile names the profile this server was built with. frontdoor is
+// compact's alias and is reported as compact; an unset or unknown profile is
+// served as minimal (see profileTools), so it is reported as minimal.
 func (s *Server) activeProfile() config.MCPProfile {
 	switch p := s.deps.Config.MCPProfile; p {
-	case config.MCPStandard, config.MCPFull:
+	case config.MCPStandard, config.MCPFull, config.MCPCompact:
 		return p
+	case config.MCPFrontdoor:
+		return config.MCPCompact
 	default:
 		return config.MCPMinimal
 	}

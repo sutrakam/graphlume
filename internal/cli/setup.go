@@ -24,7 +24,7 @@ type setupOptions struct {
 
 func newSetupCmd(g *Global) *cobra.Command {
 	opts := setupOptions{
-		profile: "standard",
+		profile: string(config.DefaultProfile),
 	}
 	cmd := &cobra.Command{
 		Use:   "setup",
@@ -45,7 +45,7 @@ func newSetupCmd(g *Global) *cobra.Command {
 		"also add a Claude Code SessionStart hook (.claude/settings.json) that puts the GraphLume guidance in front of the agent at every session start and after compaction")
 	cmd.Flags().BoolVar(&opts.local, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&opts.local, "project-scope", false, "alias for --local")
-	cmd.Flags().StringVar(&opts.profile, "profile", "standard", "MCP tool surface profile: minimal, standard, compact, frontdoor, full")
+	cmd.Flags().StringVar(&opts.profile, "profile", string(config.DefaultProfile), "MCP tool surface profile: minimal, standard, compact, frontdoor, full")
 	cmd.Flags().StringSliceVar(&opts.onlyClients, "client", nil, "comma-separated client names to configure (e.g. 'Cursor,Claude Code')")
 	return cmd
 }
@@ -106,7 +106,7 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		if p.Valid() {
 			serverArgs = append(serverArgs, "--profile", opts.profile)
 		} else {
-			serverArgs = append(serverArgs, "--profile", "standard")
+			serverArgs = append(serverArgs, "--profile", string(config.DefaultProfile))
 		}
 		serverArgs = append(serverArgs, "--audit-log", filepath.Join(cfg.RepoRoot, IndexDir, "audit.jsonl"))
 		spec := agentServerSpec{
