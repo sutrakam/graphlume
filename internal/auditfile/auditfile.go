@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -80,6 +81,7 @@ type Writer struct {
 	lockPath string
 	opts     Options
 	dropped  atomic.Uint64
+	recorded uint64 // drops already added to the .dropped file; guarded by mu
 }
 
 // Open returns a writer for the log at path, creating its directory and the
@@ -141,12 +143,64 @@ func (w *Writer) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	defer func() { _ = lock.Unlock() }()
+	w.recordDropped()
 	return w.writeLocked(p)
 }
 
 // Dropped is how many lines this writer did not write because it could not
 // take the lock.
 func (w *Writer) Dropped() uint64 { return w.dropped.Load() }
+
+// DroppedPath is the file that counts lines dropped by every writer of the
+// log at path: <stem>.dropped beside it.
+func DroppedPath(path string) string {
+	stem, _ := splitName(path)
+	return filepath.Join(filepath.Dir(path), stem+".dropped")
+}
+
+// ReadDropped is the count in DroppedPath(path); zero when there is none.
+func ReadDropped(path string) (uint64, error) {
+	b, err := os.ReadFile(DroppedPath(path))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+}
+
+// recordDropped adds this writer's unrecorded drops to the shared count. The
+// caller holds the log's lock.
+func (w *Writer) recordDropped() {
+	n := w.dropped.Load() - w.recorded
+	if n == 0 {
+		return
+	}
+	have, _ := ReadDropped(w.path)
+	tmp := DroppedPath(w.path) + ".tmp"
+	if os.WriteFile(tmp, []byte(strconv.FormatUint(have+n, 10)+"\n"), 0o600) == nil &&
+		os.Rename(tmp, DroppedPath(w.path)) == nil {
+		w.recorded += n
+	}
+}
+
+// Flush records any drops not yet counted, waiting for the lock as Write
+// does. Call it before closing.
+func (w *Writer) Flush() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.dropped.Load() == w.recorded {
+		return nil
+	}
+	lock, err := w.lock()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Unlock() }()
+	w.recordDropped()
+	return nil
+}
 
 // lock takes the lock within LockWait. Another process holding it for the
 // whole time is ErrLockTimeout; anything else is the error that stopped it.

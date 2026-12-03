@@ -167,6 +167,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 			return nil, nil, err
 		}
 		closers = append(closers, func() {
+			_ = w.Flush()
 			if n := w.Dropped(); n > 0 {
 				g.Log().Warn("audit log: lines dropped because another process held the log's lock for longer than the wait",
 					"path", auditPath, "dropped", n, "wait", auditfile.DefaultLockWait)
