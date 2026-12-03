@@ -169,6 +169,34 @@ jobs:
           go-version-input: "${{ env.GO_VERSION }}"
           check-latest: false
 
+  zero-egress:
+    name: zero egress (no network, every connect traced)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: fetch the pinned semantic model asset and check its digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          asset=blink-code-16m-int8.glsm
+          want=$(grep -o "Asset \`${asset}\`, [0-9]* bytes, SHA-256 \`[0-9a-f]*\`" THIRD_PARTY.md | sed 's/.*SHA-256 `\([0-9a-f]*\)`/\1/')
+          curl -fsSL -o "$RUNNER_TEMP/$asset" "https://github.com/sutrakam/graphlume/releases/download/models-v1/$asset"
+          echo "${want}  $RUNNER_TEMP/$asset" | sha256sum -c -
+      - name: the gate must fail on a swallowed connection (negative control)
+        shell: bash
+        run: |
+          set +e
+          scripts/verify-zero-egress.sh --model-asset "$RUNNER_TEMP/blink-code-16m-int8.glsm" --strace --negative-control
+          rc=$?
+          set -e
+          [ "$rc" -eq 1 ] || { echo "::error::the zero-egress gate did not catch the negative control (exit $rc)"; exit 1; }
+      - name: no network used
+        run: scripts/verify-zero-egress.sh --model-asset "$RUNNER_TEMP/blink-code-16m-int8.glsm" --strace
+
   windows:
     name: windows
     needs: build

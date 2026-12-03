@@ -14,7 +14,13 @@
 # container the script refuses to run when any network interface besides
 # loopback is up, so it cannot pass with the network on.
 #
-#   scripts/verify-zero-egress.sh --model-asset FILE [--arch amd64|arm64]
+#   scripts/verify-zero-egress.sh --model-asset FILE [--arch amd64|arm64] [--strace] [--negative-control]
+#
+# --strace runs every step under strace (connect, sendto, sendmsg) and fails
+# on any AF_INET/AF_INET6 address other than loopback, so an attempt the
+# program swallows still fails the check; the image gains strace before the
+# network is cut. --negative-control adds one step that opens a TCP connection
+# and hides the error: with --strace the check must then FAIL. CI runs both.
 #
 # FILE is the pinned model asset (blink-code-16m-int8.glsm; build it with
 # go run ./scripts/release/semanticmodel). The architecture defaults to the
@@ -26,10 +32,14 @@ set -euo pipefail
 
 asset=""
 arch=""
+strace_on=0
+negative=0
 while [ $# -gt 0 ]; do
   case $1 in
   --model-asset) asset=$2; shift 2 ;;
   --arch) arch=$2; shift 2 ;;
+  --strace) strace_on=1; shift ;;
+  --negative-control) negative=1; shift ;;
   --inside) shift; break ;;
   *) echo "verify-zero-egress: unknown argument $1" >&2; exit 2 ;;
   esac
@@ -51,9 +61,16 @@ if [ "${ZERO_EGRESS_INSIDE:-}" = 1 ]; then
   gl=/gl/graphlume
   log=/out/run.log
   : >"$log"
+  n=0
   step() {
+    n=$((n + 1))
     echo "== $*" | tee -a "$log"
-    "$@" >>"$log" 2>&1 || { echo "verify-zero-egress: failed: $*" | tee -a "$log"; tail -20 "$log"; exit 1; }
+    if [ "${ZERO_EGRESS_STRACE:-0}" = 1 ]; then
+      strace -f -qq -e trace=connect,sendto,sendmsg -o "/out/strace.$n" "$@" >>"$log" 2>&1 \
+        || { echo "verify-zero-egress: failed: $*" | tee -a "$log"; tail -20 "$log"; exit 1; }
+    else
+      "$@" >>"$log" 2>&1 || { echo "verify-zero-egress: failed: $*" | tee -a "$log"; tail -20 "$log"; exit 1; }
+    fi
   }
   cp -R /fixtures/payment-platform /tmp/payment
   cd /tmp/payment
@@ -85,6 +102,18 @@ if [ "${ZERO_EGRESS_INSIDE:-}" = 1 ]; then
   step "$gl" deps lookup github.com/google/uuid New
   grep -q 'func New' "$log" || { echo "verify-zero-egress: deps lookup did not return uuid.New" | tee -a "$log"; exit 1; }
 
+  if [ "${ZERO_EGRESS_NEGATIVE:-0}" = 1 ]; then
+    # A connection attempt whose error is thrown away: only the trace sees it.
+    step bash -c '(exec 3<>/dev/tcp/192.0.2.1/443) 2>/dev/null; true'
+  fi
+  if [ "${ZERO_EGRESS_STRACE:-0}" = 1 ]; then
+    if grep -h -E 'sa_family=AF_INET6?' /out/strace.* 2>/dev/null \
+         | grep -v -E 'inet_addr\("127\.|inet_pton\(AF_INET6, "::1"' | tee -a "$log" | grep -q .; then
+      echo "verify-zero-egress: a command tried to connect to a non-loopback address (lines above)" | tee -a "$log"
+      exit 1
+    fi
+  fi
+
   if grep -n -i -E 'dial tcp|dial udp|no such host|network is unreachable|lookup [^ ]+ on|connection refused|i/o timeout' "$log"; then
     echo "verify-zero-egress: a command tried the network (lines above)" | tee -a "$log"
     exit 1
@@ -94,7 +123,7 @@ if [ "${ZERO_EGRESS_INSIDE:-}" = 1 ]; then
 fi
 
 # --- on the host ----------------------------------------------------------
-[ -n "$asset" ] || { echo "usage: $0 --model-asset FILE [--arch amd64|arm64]" >&2; exit 2; }
+[ -n "$asset" ] || { echo "usage: $0 --model-asset FILE [--arch amd64|arm64] [--strace] [--negative-control]" >&2; exit 2; }
 [ -f "$asset" ] || { echo "verify-zero-egress: no model asset at $asset" >&2; exit 2; }
 if ! command -v docker >/dev/null || ! docker info >/dev/null 2>&1; then
   echo "verify-zero-egress: Docker is not running" >&2
@@ -108,6 +137,18 @@ if [ -z "$arch" ]; then
   esac
 fi
 image=golang:1.26.11
+docker_args=()
+if [ "$strace_on" = 1 ]; then
+  # strace is installed while the network is still there, into a local image;
+  # the check itself runs with --network none.
+  docker build -q -t graphlume-zero-egress:strace - >/dev/null <<EOF
+FROM $image
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends strace && rm -rf /var/lib/apt/lists/*
+EOF
+  image=graphlume-zero-egress:strace
+  docker_args+=(--cap-add SYS_PTRACE -e ZERO_EGRESS_STRACE=1)
+fi
+[ "$negative" = 1 ] && docker_args+=(-e ZERO_EGRESS_NEGATIVE=1)
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/zero-egress.XXXXXX")
 trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
@@ -136,7 +177,7 @@ func main() { fmt.Println(uuid.New()) }
 EOF
 (cd "$work/gomod" && GOMODCACHE="$work/modcache" GOFLAGS=-mod=mod go mod download github.com/google/uuid && GOMODCACHE="$work/modcache" go mod tidy) >/dev/null
 
-docker run --rm --network none --platform "linux/$arch" \
+docker run --rm --network none --platform "linux/$arch" "${docker_args[@]}" \
   -e ZERO_EGRESS_INSIDE=1 \
   -v "$root/scripts/verify-zero-egress.sh:/verify.sh:ro" \
   -v "$root/fixtures:/fixtures:ro" \
