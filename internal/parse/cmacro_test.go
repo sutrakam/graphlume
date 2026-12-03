@@ -165,6 +165,10 @@ func TestGuardAcceptsAMaskThatHelps(t *testing.T) {
 	for _, src := range []string{
 		"class LEVELDB_EXPORT Comparator {\n public:\n  virtual int Compare(int a, int b) const = 0;\n};\n",
 		"struct API_EXPORT Foo : Bar {\n  int a;\n};\n",
+		// gotreesitter v0.58.0 (ccore) leaves an ERROR around the unknown
+		// leading token, as C does; the mask removes it and finds the same
+		// definition, so keeping it is right.
+		"EXPORT_TYPE Wrapper Make(int a) { Wrapper w; return w; }\n",
 		"void Foo::Compact() LOCKS_EXCLUDED(mu_) {\n}\nint Foo::Other() { return 1; }\n",
 		"static REDIS_NO_SANITIZE(\"bounds\") int f(int a) { return a; }\n",
 	} {
@@ -180,7 +184,6 @@ func TestGuardAcceptsAMaskThatHelps(t *testing.T) {
 func TestGuardRefusesAMaskThatDoesNotHelp(t *testing.T) {
 	for _, src := range []string{
 		"BOOL WINAPI Foo(void) { return 1; }\n",
-		"EXPORT_TYPE Wrapper Make(int a) { Wrapper w; return w; }\n",
 		"BOOL WINAPI Foo(void) { return 1; }\nint x = ;\n",
 	} {
 		better, had := verdict(t, "cpp", src)

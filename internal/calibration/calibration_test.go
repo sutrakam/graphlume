@@ -133,8 +133,32 @@ func TestDiffAndChangelog(t *testing.T) {
 	}
 }
 
-func TestEmptyTableHasNoOverrides(t *testing.T) {
-	if CorpusHash != "" || len(Table()) != 0 || len(Overrides()) != 0 {
-		t.Fatal("the committed table must start empty until the first corpus run")
+// TestCommittedTableIsWellFormed replaces the "starts empty" check now that a
+// corpus run has produced the table: every row has a known tier and status,
+// no cell appears twice, and the corpus it came from is recorded.
+func TestCommittedTableIsWellFormed(t *testing.T) {
+	if CorpusHash == "" || len(Table()) == 0 {
+		t.Fatal("the committed table is empty; regenerate it with scripts/bench/calibrate")
+	}
+	seen := map[[2]string]bool{}
+	for _, r := range Table() {
+		k := [2]string{r.Language, r.Reason}
+		if seen[k] {
+			t.Errorf("cell %v appears twice", k)
+		}
+		seen[k] = true
+		switch r.Tier {
+		case TierHigh, TierMedium, TierLow:
+		default:
+			t.Errorf("%v: unknown tier %q", k, r.Tier)
+		}
+		switch r.Status {
+		case Calibrated, Held, Uncalibrated:
+		default:
+			t.Errorf("%v: unknown status %q", k, r.Status)
+		}
+		if r.Status == Uncalibrated && r.Tier == TierHigh {
+			t.Errorf("%v: an uncalibrated cell is capped at medium", k)
+		}
 	}
 }

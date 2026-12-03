@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -89,7 +90,9 @@ func TestResolutionCoverageStatesTheRateAndWhatItExcluded(t *testing.T) {
 					t.Errorf("Summary %q does not carry %q", summary, want)
 				}
 			}
-			if rev, _ := sc["index_revision"].(float64); rev == 0 {
+			// go-sdk v1.9 decodes wire numbers as json.Number.
+			rev, _ := sc["index_revision"].(json.Number)
+			if n, err := rev.Int64(); err != nil || n == 0 {
 				t.Error("index_revision unset; every response must be attributable to a run")
 			}
 			if prov, ok := sc["provenance"].(map[string]any); !ok {

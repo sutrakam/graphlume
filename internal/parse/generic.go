@@ -456,9 +456,24 @@ func (p *genericParser) getParser() *ts.Parser {
 	case ps := <-p.pool:
 		return ps
 	default:
-		return ts.NewParser(p.lang)
+		ps := ts.NewParser(p.lang)
+		if keepsPreCoreEngine[p.entry.Name] {
+			ps.SetAdmissionCandidateRoute(false)
+		}
+		return ps
 	}
 }
+
+// keepsPreCoreEngine names the grammars that stay on gotreesitter's pre-v0.58
+// engine. From v0.58.0, 34 grammars parse through ccore, which matches the C
+// runtime tree for tree, including the ERROR nodes C leaves where the grammar
+// cannot read the text. For most languages that is the better answer. For
+// Groovy it is not: the grammar is weak enough that the C-faithful tree
+// loses definitions the older engine's recovery still reached (interface and
+// trait declarations, abstract and interface methods, and functions in
+// build.gradle; see TestLanguageConformance/groovy). Re-measure the Groovy
+// conformance fixtures and remove an entry once the core keeps up.
+var keepsPreCoreEngine = map[string]bool{"groovy": true}
 
 // putParser returns a Parser, unless it has grown too large to be worth keeping.
 func (p *genericParser) putParser(ps *ts.Parser, parsedBytes int) {

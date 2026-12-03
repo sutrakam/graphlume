@@ -19,7 +19,7 @@ import (
 )
 
 // Shared is the version every language's extraction shares.
-const Shared = "2"
+const Shared = "3"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).

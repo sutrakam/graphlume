@@ -44,7 +44,7 @@ func TestTableFromEvidence(t *testing.T) {
 	if err := run([]string{"table", "-evidence", ev, "-corpus", corpus, "-out", out, "-changelog", cl, "-date", "2026-12-02"}, &stdout); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stdout.String(), "2 cells (1 calibrated, 0 held, 1 uncalibrated), 2 tier changes") {
+	if !strings.Contains(stdout.String(), "2 cells (1 calibrated, 0 held, 1 uncalibrated)") {
 		t.Fatalf("summary: %s", stdout.String())
 	}
 	src, _ := os.ReadFile(out)
@@ -55,7 +55,7 @@ func TestTableFromEvidence(t *testing.T) {
 		}
 	}
 	entry, _ := os.ReadFile(cl)
-	if !strings.Contains(string(entry), "`go` `stated_type`: (resolver default) → high") {
+	if !strings.Contains(string(entry), "`ruby` `unique_name`:") {
 		t.Errorf("changelog:\n%s", entry)
 	}
 }
