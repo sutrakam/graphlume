@@ -32,11 +32,14 @@ These reach the network, each only when you run or configure it:
 - `graphlume index pull` and `graphlume scip pull`: GitHub, through your own
   `gh` login.
 - `graphlume semantic enable`: downloads the embedding model, verified by digest.
-- The OpenTelemetry exporter, when you configure an OTLP endpoint.
+- The OpenTelemetry exporter exists only in a `-tags otel` build, and nothing in the binary turns it on.
 - `graphlume serve --http` listens on loopback by default; with `--allow-remote`
   or `--allowed-host` it accepts connections from beyond this machine.
 
-Your source is not uploaded anywhere by GraphLume.
+Your source is not uploaded anywhere by GraphLume. The full list, with what
+starts and what forbids each path (`GRAPHLUME_OFFLINE=1` forbids every download),
+is the [egress inventory](../docs/operations/egress.md); a release gate runs
+GraphLume with no network and fails on any outbound connection attempt.
 
 ## Threat model and hardening
 

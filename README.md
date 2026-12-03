@@ -518,7 +518,7 @@ Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VEC
 
 ## Security and privacy
 
-- **No network.** Indexing and queries make no network requests: no telemetry, no cloud service, no API keys. Prompt grounding is off until you turn it on, and `snapshot pull` reads a local file only.
+- **No network.** Indexing and queries make no network requests: no telemetry, no cloud service, no API keys. Prompt grounding is off until you turn it on, and `snapshot pull` reads a local file only. Every command that can reach the network, and what forbids it, is in the [egress inventory](docs/operations/egress.md).
 - **Downloads only on your yes.** The optional semantic search model is one small pinned file, verified against a SHA-256 compiled into the binary, fetched only after you opt in (a repository cannot opt you in, and no agent tool can). `GRAPHLUME_OFFLINE=1` forbids it. See [the security model](docs/security.md#the-semantic-search-model).
 - **Secrets are redacted** (`.env*` files, keys and credential patterns) before anything is stored or returned.
 - **Safe on untrusted repositories.** A repository's own `.graphlume.yml` can only choose what to index; running a compiler indexer is allowed only by your user configuration, and a Java build is asked about once per repository. Reads are confined to the repository root, so symlink escapes, `../` paths and FIFOs are refused.

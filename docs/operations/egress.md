@@ -1,0 +1,29 @@
+# Network egress inventory
+
+Every way GraphLume reaches the network, what starts it, and what forbids it.
+Indexing, resolving and answering make no request. Everything below happens
+only when you run the command named, and the download restriction
+(`GRAPHLUME_OFFLINE=1`, `allow_network_downloads: false` in a user or
+repository `restrictions:` block, or the machine policy) forbids every row
+marked "yes".
+
+Checked as of 2026-12-02 (v1.1.0). `scripts/verify-zero-egress.sh --strace`
+runs init, index, resolve, semantic search, verify, doctor and deps in a
+container with no network and fails on any connect() to a non-loopback
+address; CI and every release run it.
+
+| Path | Started by | Destination | Forbidden by the restriction | Notes |
+|---|---|---|---|---|
+| Indexer provisioning, standalone downloads | `graphlume indexers install`, or `resolve` when you consent to install an indexer | the pinned release URL of each indexer (GitHub releases, api.nuget.org) | yes | One download client (`internal/download`), pinned by SHA-256, recorded in `~/.graphlume/network.jsonl` before sending |
+| Package managers run for provisioning | the same | npm registry (`npm`), Go module proxy (`go install`), NuGet (`dotnet tool`), container registries (`docker pull`) | yes (GraphLume does not start them) | They make their own requests and honour your `.npmrc`, `GOPROXY` and Docker mirrors; not counted in `network.jsonl` |
+| Builds run by compiler indexers | `resolve` with accuracy `auto`/`exact`, only for a repository you allowed to build | whatever the project's Maven, Gradle, .NET or npm build fetches | yes (the repository-build permission and the download restriction) | The repository's own build runs; Maven and Gradle resolve dependencies as your build always does |
+| Semantic search model | `graphlume semantic enable` (you opt in; a repository cannot) | the pinned asset at the model release URL, or a mirror you configure | yes | Verified against a SHA-256 compiled into the binary |
+| Pulled CI index | `graphlume index pull` | GitHub API through your `gh` login | yes (since v1.1.0) | Checks the run and, where GitHub supports it, the attestation |
+| Pulled compiler indexes | `graphlume scip pull` | the same | yes (since v1.1.0) | `--from DIR` reads a local directory and is allowed |
+| Snapshots | `graphlume snapshot pull --from FILE` | none: a local file | n/a | Moving the file is up to you; see [moving snapshots](../how-to/moving-snapshots.md) |
+| HTTP server (inbound) | `graphlume serve --http ADDR` | listens on ADDR; loopback unless `--allow-remote` or `--allowed-host` | n/a | Token and Host allowlist; see [protocols](../guides/protocols.md) |
+| OpenTelemetry (OTLP) | nothing in a release binary | none | n/a | The exporter is compiled only with `-tags otel`, and nothing in the binary calls `observe.Init`; there is no setting that turns it on |
+| Language servers | `lsp` features you configure | whatever the server does (gopls may download modules) | no | They run with your environment |
+| git | history and status | none: `git` is run read-only, never `fetch` | n/a | |
+| Installers | `install.sh`, `install.ps1` | github.com releases; Sigstore or GitHub when cosign or `gh` verify | n/a | Outside the binary |
+| MCP OAuth (future) | not implemented | the identity provider you configure | n/a | Not implemented; would reach the identity provider you configure |
