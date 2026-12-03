@@ -300,6 +300,60 @@ type ProofStats struct {
 	InstalledCopy int
 }
 
+// ApplyScoped writes the coverage of the files named, and nothing else: no
+// ruled-out marks, no installed-copy marks, no withdrawals. Those verdicts
+// depend on every index of the pass (Proof.own grows with each import, and a
+// reference ruled out after the first index can be owned after the second), so
+// only Apply writes them, once, at the end. Coverage of a file is final once
+// its project is imported: the file was read. Returns the number of files
+// recorded.
+func (p *Proof) ApplyScoped(ctx context.Context, reg *registry.Registry, runID int64, paths []string) (int, error) {
+	if len(paths) == 0 {
+		return 0, nil
+	}
+	if err := reg.ClearCompilerProofIn(ctx, runID, paths); err != nil {
+		return 0, err
+	}
+	byTool := map[string][]string{}
+	for _, path := range paths {
+		if tool, ok := p.covered[path]; ok {
+			byTool[tool] = append(byTool[tool], path)
+		}
+	}
+	tools := make([]string, 0, len(byTool))
+	for t := range byTool {
+		tools = append(tools, t)
+	}
+	sort.Strings(tools)
+	total := 0
+	for _, t := range tools {
+		n, err := reg.RecordCompilerCoverage(ctx, runID, t, byTool[t])
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	return total, nil
+}
+
+// Covered returns a copy of the covered files: repository path to the tool
+// that read it.
+func (p *Proof) Covered() map[string]string {
+	out := make(map[string]string, len(p.covered))
+	for k, v := range p.covered {
+		out[k] = v
+	}
+	return out
+}
+
+// Uncover forgets that paths were read: files changed after their index was
+// imported, whose coverage the final Apply must not record.
+func (p *Proof) Uncover(paths []string) {
+	for _, path := range paths {
+		delete(p.covered, path)
+	}
+}
+
 // Apply writes the proof: the covered files and the ruled-out references. It
 // first clears what an earlier resolve recorded, so the run describes the
 // indexes imported now and no others.
