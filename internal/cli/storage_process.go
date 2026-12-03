@@ -2,6 +2,7 @@ package cli
 
 import (
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -11,6 +12,7 @@ import (
 // skip the root's PersistentPreRunE.
 func configureStorageProcess() store.ProcessSettings {
 	s := config.LoadStorageSettings()
+	registry.SetBatchMaxAge(s.BatchMaxAgeDuration())
 	return store.ConfigureProcess(store.ProcessOptions{
 		OFDLocking:          s.OFDLocking,
 		Fdatasync:           s.Fdatasync,

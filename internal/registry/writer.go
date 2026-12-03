@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync/atomic"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
@@ -41,6 +43,15 @@ type Writer struct {
 	n   int // rows written into the current transaction
 	max int
 
+	// maxAge, when positive, bounds how long one batch transaction stays open:
+	// it commits when it holds max rows or has been open this long, whichever
+	// comes first. A
+	// slow producer then cannot hold the write lock, and let the WAL grow, for
+	// as long as it takes to fill a batch. txStart is when the current
+	// transaction opened.
+	maxAge  time.Duration
+	txStart time.Time
+
 	// failed latches the first error. Once a statement inside a batch fails the
 	// transaction is doomed, and letting the caller keep adding rows would turn
 	// one clear error into a pile of confusing ones.
@@ -71,6 +82,15 @@ type writerStmts struct {
 	imp    *sql.Stmt
 }
 
+// batchMaxAge is the age at which a Writer commits a batch that is not yet
+// full (storage.batch_max_age). 0, the default, keeps today's behaviour: a
+// batch commits only when it holds batchSize rows.
+var batchMaxAge atomic.Int64
+
+// SetBatchMaxAge sets the age bound new Writers use. It is set once, before
+// any command runs; 0 turns the bound off.
+func SetBatchMaxAge(d time.Duration) { batchMaxAge.Store(int64(max(d, 0))) }
+
 // NewWriter opens a Writer against a staging run.
 //
 // The run must exist and still be uncommitted; writing into a committed run
@@ -88,7 +108,7 @@ func (r *Registry) NewWriter(ctx context.Context, runID int64) (*Writer, error) 
 	if committed == 1 {
 		return nil, fmt.Errorf("registry: writer for run %d: run is committed and is not writable", runID)
 	}
-	return &Writer{reg: r, runID: runID, max: r.batchSize}, nil
+	return &Writer{reg: r, runID: runID, max: r.batchSize, maxAge: time.Duration(batchMaxAge.Load())}, nil
 }
 
 // RunID reports the staging run this Writer targets.
@@ -307,12 +327,13 @@ func (w *Writer) ensureTx(ctx context.Context) error {
 		return w.fail(err)
 	}
 	w.tx, w.st, w.n = tx, st, 0
+	w.txStart = time.Now()
 	return nil
 }
 
 func (w *Writer) rotate(ctx context.Context) error {
 	w.n++
-	if w.n < w.max {
+	if w.n < w.max && (w.maxAge <= 0 || time.Since(w.txStart) < w.maxAge) {
 		return nil
 	}
 	if w.inFile {
@@ -435,6 +456,7 @@ func (w *Writer) fail(err error) error {
 func prepareWriterStmts(ctx context.Context, tx *sql.Tx) (*writerStmts, error) {
 	var st writerStmts
 	prep := func(dst **sql.Stmt, q string) error {
+		// Closed by the transaction when it commits or rolls back.
 		s, err := tx.PrepareContext(ctx, q)
 		if err != nil {
 			return fmt.Errorf("registry: prepare: %w", err)

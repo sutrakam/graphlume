@@ -56,3 +56,17 @@ func TestStorageBlockReachesConfig(t *testing.T) {
 		t.Fatalf("cfg.Storage = %+v, want fdatasync from the user config", cfg.Storage)
 	}
 }
+
+func TestStorageBatchMaxAge(t *testing.T) {
+	if d := (StorageUserConfig{}).BatchMaxAgeDuration(); d != 0 {
+		t.Fatalf("unset = %v, want 0", d)
+	}
+	if d := (StorageUserConfig{BatchMaxAge: "250ms"}).BatchMaxAgeDuration(); d.Milliseconds() != 250 {
+		t.Fatalf("250ms = %v", d)
+	}
+	for _, bad := range []string{"fast", "-1s"} {
+		if err := (StorageUserConfig{BatchMaxAge: bad}).Validate(); err == nil {
+			t.Fatalf("storage.batch_max_age %q accepted", bad)
+		}
+	}
+}

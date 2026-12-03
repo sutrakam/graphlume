@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 // StorageUserConfig is the user-scoped storage: block.
@@ -43,6 +44,22 @@ type StorageUserConfig struct {
 	// revision is current, and the old one is deleted afterwards in short
 	// transactions.
 	Publish string `yaml:"publish,omitempty"`
+
+	// BatchMaxAge, a Go duration such as "250ms", makes a write batch commit
+	// when it has been open that long even if it is not full, so a slow
+	// producer cannot hold the write lock (and grow the WAL) for as long as
+	// it takes to fill a batch. Unset or "0" keeps today's behaviour.
+	BatchMaxAge string `yaml:"batch_max_age,omitempty"`
+}
+
+// BatchMaxAgeDuration is BatchMaxAge as a duration; 0 when unset or invalid
+// (Validate reports an invalid one).
+func (s StorageUserConfig) BatchMaxAgeDuration() time.Duration {
+	d, err := time.ParseDuration(s.BatchMaxAge)
+	if err != nil || d < 0 {
+		return 0
+	}
+	return d
 }
 
 // Validate reports a storage: value that is not one of the documented ones.
@@ -56,6 +73,11 @@ func (s StorageUserConfig) Validate() error {
 	case "", "atomic", "flip":
 	default:
 		return fmt.Errorf("storage.publish: %q, want atomic or flip", s.Publish)
+	}
+	if s.BatchMaxAge != "" {
+		if d, err := time.ParseDuration(s.BatchMaxAge); err != nil || d < 0 {
+			return fmt.Errorf("storage.batch_max_age: %q, want a duration such as 250ms", s.BatchMaxAge)
+		}
 	}
 	return nil
 }
