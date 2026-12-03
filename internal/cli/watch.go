@@ -230,7 +230,7 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 					reCmd.SetContext(ctx)
 					reCmd.SetOut(out)
 					reCmd.SetErr(errOut)
-					return runIndex(reCmd, g, 0, false, "", nil)
+					return watchBulkIndex(g, func() error { return runIndex(reCmd, g, 0, false, "", nil) })
 				})
 				switch {
 				case errors.Is(err, fs.ErrLocked):
@@ -286,6 +286,15 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 				"took", time.Since(start).Round(time.Millisecond))
 		}
 	}
+}
+
+// watchBulkIndex runs index for watch's bulk pass. It always binds references
+// before publishing: watch never runs resolve, so a bulk pass that published
+// unbound would leave the live index unbound until someone did.
+func watchBulkIndex(g *Global, index func() error) error {
+	g.resolveBeforePublish = true
+	defer func() { g.resolveBeforePublish = false }()
+	return index()
 }
 
 // watchBulkThreshold is how many changed paths in one debounce window make

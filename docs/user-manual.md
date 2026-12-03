@@ -1831,6 +1831,7 @@ storage:                        # process-wide SQLite settings; all off by defau
   ofd_locking: false            # bool. Linux: OFD locks survive a stray close(2). Env GRAPHLUME_SQLITE_OFD_LOCK wins
   fdatasync: false              # bool. Linux/FreeBSD/illumos/NetBSD: commit with fdatasync. Env GRAPHLUME_SQLITE_FDATASYNC wins
   checkpoint_fullfsync: false   # bool. macOS: F_FULLFSYNC at each WAL checkpoint
+  resolve_before_publish: false # bool. index binds references before publishing (no compiler passes)
 workspaces:                     # sparse workspaces for --workspace <name>
   - name: orders                # string, unique
     roots: [services/orders]    # []string. Repository-relative; may not leave the repository
@@ -2036,6 +2037,7 @@ workspaces:                     # sparse workspaces for --workspace <name>
 | `storage.ofd_locking` | `false` | Linux only. Database-file locks become Open File Description locks, which a `close(2)` of another descriptor of the file elsewhere in the process cannot drop. The `-shm` locks stay POSIX. Elsewhere it is ignored. |
 | `storage.fdatasync` | `false` | Commits sync with `fdatasync(2)` instead of `fsync(2)` on Linux, FreeBSD, illumos and NetBSD: as durable, often faster. A seccomp profile that allows `fsync` but not `fdatasync` would fail every commit. |
 | `storage.checkpoint_fullfsync` | `false` | macOS only. Each WAL checkpoint uses `F_FULLFSYNC`, so a power loss cannot reorder it. Costs a few ms per checkpoint. |
+| `storage.resolve_before_publish` | `false` | `graphlume index` binds references (the passes `graphlume resolve` runs, without SCIP import and go/types) before it publishes the new revision, so no query ever sees it unbound. `index` takes longer by the time `resolve` would have taken. `watch` does this on its bulk pass whatever the key says. |
 | `accuracy.indexers.declined` | unset | The guided setup in `graphlume init` writes here each offer you answered no to (`toolchain:dotnet`, `indexer:scip-python`, `repo-build:<directory>`), so it is offered again only at a terminal, with no as the default (Enter keeps it skipped). `graphlume indexers install --ask-again` empties it |
 
 The defaults are deliberately conservative: heuristics rather than executing

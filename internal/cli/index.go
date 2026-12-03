@@ -320,10 +320,14 @@ type indexReport struct {
 	PartialParses int64  `json:"partial_parses"`
 	Symbols       int64  `json:"symbols"`
 	References    int64  `json:"references"`
-	Imports       int64  `json:"imports"`
-	Digest        string `json:"registry_digest,omitempty"`
-	DurationMS    int64  `json:"duration_ms"`
-	AccuracyMode  string `json:"accuracy_mode"`
+	// ReferencesBound is how many references were bound before publishing
+	// (storage.resolve_before_publish, or watch's bulk pass).
+	ReferencesBound    int64  `json:"references_bound,omitempty"`
+	BoundBeforePublish bool   `json:"-"`
+	Imports            int64  `json:"imports"`
+	Digest             string `json:"registry_digest,omitempty"`
+	DurationMS         int64  `json:"duration_ms"`
+	AccuracyMode       string `json:"accuracy_mode"`
 	// Reclaimed is the free space given back to the file system after the
 	// previous revision was deleted (see store.Compact).
 	Reclaimed int64 `json:"reclaimed_bytes"`
@@ -584,6 +588,21 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		commitSpin.Finish("Index publish failed")
 		return fmt.Errorf("publish index revision: %w", err)
 	}
+
+	// Bind before publishing (storage.resolve_before_publish, or watch's bulk
+	// pass), so the first revision a reader sees has its references bound.
+	bindFirst := cfg.Storage.ResolveBeforePublish || g.resolveBeforePublish
+	var bound stagedBinding
+	if bindFirst {
+		stopBind := busy(cmd.OutOrStdout(), g, "Binding cross-file references")
+		var berr error
+		bound, berr = bindStaging(ctx, reg, run.ID)
+		stopBind()
+		if berr != nil {
+			commitSpin.Finish("Index build failed")
+			return fmt.Errorf("before publishing: %w", berr)
+		}
+	}
 	committed = true
 	_, _ = reg.ReconcileInvariantStaleness(ctx, cfg.RepoRoot)
 	commitSpin.Finish(fmt.Sprintf("Published revision %d", run.ID))
@@ -595,6 +614,13 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	// Symbols and parse outcomes are counted from the rows just published,
 	// not from the pipeline's running tally.
 	//
+	if bindFirst {
+		// The figures every relationship answer opens with, for the bound
+		// revision; resolve writes them the same way.
+		if err := reg.RefreshRunStats(ctx, run.ID); err != nil {
+			return fmt.Errorf("store run figures: %w", err)
+		}
+	}
 	// The two disagreed, and the rows were right. The tally counts what the
 	// parsers returned for files whose parse succeeded. The index also holds
 	// the endpoints, tables, configuration keys and deployment units the
@@ -640,6 +666,10 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		digest, err := reg.RegistryDigest(ctx, run.ID)
 		if err != nil {
 			return fmt.Errorf("compute digest: %w", err)
+	if bindFirst {
+		report.ReferencesBound = bound.Resolved
+		report.BoundBeforePublish = true
+	}
 		}
 		report.Digest = digest
 	}
@@ -675,7 +705,11 @@ func renderIndexReport(cmd *cobra.Command, g *Global, r indexReport) error {
 	}
 	_, _ = fmt.Fprintf(out, "  Files:          %d indexed, %d skipped (%d discovered)\n", r.Indexed, r.Skipped, r.Files)
 	_, _ = fmt.Fprintf(out, "  Symbols:        %d\n", r.Symbols)
-	_, _ = fmt.Fprintf(out, "  References:     %d (bound by `graphlume resolve`)\n", r.References)
+	if r.BoundBeforePublish {
+		_, _ = fmt.Fprintf(out, "  References:     %d (%d bound before publishing)\n", r.References, r.ReferencesBound)
+	} else {
+		_, _ = fmt.Fprintf(out, "  References:     %d (bound by `graphlume resolve`)\n", r.References)
+	}
 	_, _ = fmt.Fprintf(out, "  Imports:        %d\n", r.Imports)
 	// What happened to each file, from the index itself. "Skipped" above is
 	// every file no syntax tree was built for; these rows say which of them
@@ -689,7 +723,7 @@ func renderIndexReport(cmd *cobra.Command, g *Global, r indexReport) error {
 	// A first index records references by name; callers, callees, impact and
 	// the portal's map read them only once resolve has bound them. Said here
 	// because an index that answers nothing looks like a broken tool.
-	if cmd.Name() == "index" && cmd.Annotations["caller"] != "init" && r.References > 0 {
+	if cmd.Name() == "index" && cmd.Annotations["caller"] != "init" && r.References > 0 && !r.BoundBeforePublish {
 		_, _ = fmt.Fprintln(out)
 		if colorSupported(out) {
 			nextStepLine(out, "Bind references:", "graphlume resolve")

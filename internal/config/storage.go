@@ -26,6 +26,11 @@ type StorageUserConfig struct {
 	// CheckpointFullFsync turns on PRAGMA checkpoint_fullfsync on macOS, so
 	// a WAL checkpoint is a real write barrier (F_FULLFSYNC) there.
 	CheckpointFullFsync bool `yaml:"checkpoint_fullfsync,omitempty"`
+
+	// ResolveBeforePublish makes a full index bind references (the passes
+	// `graphlume resolve` runs, without the compiler ones) before it publishes
+	// the new revision, so no reader ever sees it unbound.
+	ResolveBeforePublish bool `yaml:"resolve_before_publish,omitempty"`
 }
 
 // LoadStorageSettings reads the storage: block of the user config, then
