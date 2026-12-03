@@ -50,6 +50,14 @@ type StorageUserConfig struct {
 	// producer cannot hold the write lock (and grow the WAL) for as long as
 	// it takes to fill a batch. Unset or "0" keeps today's behaviour.
 	BatchMaxAge string `yaml:"batch_max_age,omitempty"`
+
+	// FileText is "inline" (default: files_fts stores each file's text next
+	// to its index) or "compressed": the next `graphlume index` rebuilds
+	// files_fts without its text copy and keeps each file's text once,
+	// compressed, in file_text. The index shrinks by about a quarter on source
+	// code. The layout is a property of the index file and stays when this is
+	// switched back; there is no way back short of deleting the index.
+	FileText string `yaml:"file_text,omitempty"`
 }
 
 // BatchMaxAgeDuration is BatchMaxAge as a duration; 0 when unset or invalid
@@ -73,6 +81,11 @@ func (s StorageUserConfig) Validate() error {
 	case "", "atomic", "flip":
 	default:
 		return fmt.Errorf("storage.publish: %q, want atomic or flip", s.Publish)
+	}
+	switch s.FileText {
+	case "", "inline", "compressed":
+	default:
+		return fmt.Errorf("storage.file_text: %q, want inline or compressed", s.FileText)
 	}
 	if s.BatchMaxAge != "" {
 		if d, err := time.ParseDuration(s.BatchMaxAge); err != nil || d < 0 {

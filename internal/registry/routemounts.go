@@ -23,9 +23,10 @@ type FileText struct {
 // merely says the words is filtered out by the caller's own parse.
 func (r *Registry) PythonMountFiles(ctx context.Context, runID int64) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, files_fts.content
+		SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
+		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
 		  JOIN files f         ON f.id = m.file_id
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?
@@ -92,9 +93,10 @@ func (r *Registry) PythonEndpoints(ctx context.Context, runID int64) ([]Endpoint
 // text has been read.
 func (r *Registry) ExpressMountFiles(ctx context.Context, runID int64) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, files_fts.content
+		SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
+		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
 		  JOIN files f         ON f.id = m.file_id
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?
@@ -212,9 +214,10 @@ func (r *Registry) RenameEndpoints(ctx context.Context, names map[int64]string) 
 // importing github.com/gin-gonic/gin holds the token "gin".
 func (r *Registry) GoRouterFiles(ctx context.Context, runID int64) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, files_fts.content
+		SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
+		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
 		  JOIN files f         ON f.id = m.file_id
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?
@@ -264,9 +267,10 @@ func (r *Registry) GoEndpoints(ctx context.Context, runID int64) ([]EndpointRow,
 // with their text.
 func (r *Registry) JSFilesMatching(ctx context.Context, runID int64, query string) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, files_fts.content
+		SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
+		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
 		  JOIN files f         ON f.id = m.file_id
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?
@@ -325,9 +329,10 @@ func (r *Registry) FilesImporting(ctx context.Context, runID int64, importPaths 
 // full-text query, with their text.
 func (r *Registry) PythonFilesMatching(ctx context.Context, runID int64, query string) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, files_fts.content
+		SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
+		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
 		  JOIN files f         ON f.id = m.file_id
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?

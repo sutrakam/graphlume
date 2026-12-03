@@ -70,3 +70,14 @@ func TestStorageBatchMaxAge(t *testing.T) {
 		}
 	}
 }
+
+func TestStorageFileTextValues(t *testing.T) {
+	for _, ok := range []string{"", "inline", "compressed"} {
+		if err := (StorageUserConfig{FileText: ok}).Validate(); err != nil {
+			t.Fatalf("storage.file_text %q: %v", ok, err)
+		}
+	}
+	if err := (StorageUserConfig{FileText: "zstd"}).Validate(); err == nil {
+		t.Fatal("storage.file_text zstd accepted")
+	}
+}

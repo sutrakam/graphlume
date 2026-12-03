@@ -62,6 +62,10 @@ type Writer struct {
 	failed error
 	closed bool
 
+	// compressText: files_fts is contentless, so each file's text is also
+	// written, compressed, to file_text.
+	compressText bool
+
 	// inFile is set between BeginFile and CommitFile. While it is set, rotate
 	// does not commit: a savepoint cannot span a commit, so the batch boundary
 	// has to wait for the file boundary. Files are tens of rows, so the
@@ -72,14 +76,15 @@ type Writer struct {
 }
 
 type writerStmts struct {
-	file   *sql.Stmt
-	symbol *sql.Stmt
-	edge   *sql.Stmt
-	fts    *sql.Stmt
-	ftsMap *sql.Stmt
-	defs   *sql.Stmt
-	ref    *sql.Stmt
-	imp    *sql.Stmt
+	file     *sql.Stmt
+	symbol   *sql.Stmt
+	edge     *sql.Stmt
+	fts      *sql.Stmt
+	ftsMap   *sql.Stmt
+	fileText *sql.Stmt
+	defs     *sql.Stmt
+	ref      *sql.Stmt
+	imp      *sql.Stmt
 }
 
 // batchMaxAge is the age at which a Writer commits a batch that is not yet
@@ -108,7 +113,13 @@ func (r *Registry) NewWriter(ctx context.Context, runID int64) (*Writer, error) 
 	if committed == 1 {
 		return nil, fmt.Errorf("registry: writer for run %d: run is committed and is not writable", runID)
 	}
-	return &Writer{reg: r, runID: runID, max: r.batchSize, maxAge: time.Duration(batchMaxAge.Load())}, nil
+	// A contentless files_fts keeps no text of its own, so the text goes to
+	// file_text; an inline one is read back from files_fts and needs no copy.
+	compress, err := contentlessFileText(ctx, r.db)
+	if err != nil {
+		return nil, fmt.Errorf("registry: writer for run %d: %w", runID, err)
+	}
+	return &Writer{reg: r, runID: runID, max: r.batchSize, maxAge: time.Duration(batchMaxAge.Load()), compressText: compress}, nil
 }
 
 // RunID reports the staging run this Writer targets.
@@ -266,6 +277,15 @@ func (w *Writer) IndexExpandedFileText(ctx context.Context, fileID int64, path, 
 	// an unattributable search hit.
 	if _, err := w.st.ftsMap.ExecContext(ctx, rowid, fileID); err != nil {
 		return w.fail(fmt.Errorf("registry: map fts row for %q: %w", path, err))
+	}
+	if w.compressText {
+		codec, z, err := encodeFileText(content)
+		if err != nil {
+			return w.fail(fmt.Errorf("registry: compress text of %q: %w", path, err))
+		}
+		if _, err := w.st.fileText.ExecContext(ctx, fileID, codec, z); err != nil {
+			return w.fail(fmt.Errorf("registry: store text of %q: %w", path, err))
+		}
 	}
 	return w.rotate(ctx)
 }
@@ -489,6 +509,9 @@ func prepareWriterStmts(ctx context.Context, tx *sql.Tx) (*writerStmts, error) {
 		return nil, err
 	}
 	if err := prep(&st.ftsMap, `INSERT INTO files_fts_map (fts_rowid, file_id) VALUES (?,?)`); err != nil {
+		return nil, err
+	}
+	if err := prep(&st.fileText, `INSERT OR REPLACE INTO file_text (file_id, codec, z) VALUES (?,?,?)`); err != nil {
 		return nil, err
 	}
 	if err := prep(&st.defs, insertDefSQL); err != nil {

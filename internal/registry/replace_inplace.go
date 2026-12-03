@@ -193,6 +193,7 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 	steps := []sqlStep{
 		{"delete fts rows", `DELETE FROM files_fts WHERE rowid IN (SELECT fts_rowid FROM files_fts_map WHERE file_id = ?)`, []any{fileID}},
 		{"delete fts map", `DELETE FROM files_fts_map WHERE file_id = ?`, []any{fileID}},
+		{"delete file text", `DELETE FROM file_text WHERE file_id = ?`, []any{fileID}},
 		{"delete edges evidenced by file", `
 			DELETE FROM edges WHERE index_run_id = ? AND evidence_file = ?
 			   AND id NOT IN (SELECT value FROM json_each(?))`, []any{runID, file.Path, keptJSON}},
@@ -345,7 +346,8 @@ func keepGoCompilerEdges(ctx context.Context, tx *sql.Tx, runID, fileID int64, p
 	affected []int64) ([]int64, error) {
 	var old string
 	err := tx.QueryRowContext(ctx, `
-		SELECT t.content FROM files_fts t JOIN files_fts_map m ON m.fts_rowid = t.rowid
+		SELECT gl_file_text(files_fts.content, ft.codec, ft.z) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
+		 LEFT JOIN file_text ft ON ft.file_id = m.file_id
 		 WHERE m.file_id = ?`, fileID).Scan(&old)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

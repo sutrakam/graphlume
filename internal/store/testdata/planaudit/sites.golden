@@ -41,10 +41,10 @@ internal/registry/structure.go:372 idx_edges_dst
 internal/registry/structure.go:375 idx_edges_dst
 internal/registry/structure.go:475 idx_edges_src
 internal/registry/structure.go:549 idx_edges_dst
-internal/registry/structure.go:902 idx_edges_dst
-internal/registry/structure.go:938 idx_refs_name_binding
+internal/registry/structure.go:903 idx_edges_dst
+internal/registry/structure.go:939 idx_refs_name_binding
 internal/registry/subtypedecl.go:141 idx_refs_name_binding
-internal/registry/valueuse.go:287 idx_edges_dst
+internal/registry/valueuse.go:288 idx_edges_dst
 internal/registry/valueuse.go:99 idx_refs_name_binding
 internal/store/observe.go:270 <dynamic>
 internal/store/sqlcapture.go:35 <dynamic>

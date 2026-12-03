@@ -208,11 +208,12 @@ var oracleSections = []oracleSection{
 		cols: oc("file:file_id", "ordinal", "generator", "source_path", "marker_line", "source_line")},
 	{name: "schema_columns", table: "schema_columns", owner: "file_id",
 		cols: oc("file:file_id", "table_name", "column_name", "data_type", "origin", "operation", "framework", "confidence", "caveat", "start_line")},
-	{name: "files_fts", owner: rawOwner, covers: []string{"files_fts", "files_fts_map"}, raw: `
-		SELECT f.path, COALESCE(x.path,''), COALESCE(x.content,''), COALESCE(x.expanded,'')
+	{name: "files_fts", owner: rawOwner, covers: []string{"files_fts", "files_fts_map", "file_text"}, raw: `
+		SELECT f.path, COALESCE(x.path,''), COALESCE(gl_file_text(x.content, ft.codec, ft.z),''), COALESCE(x.expanded,'')
 		  FROM files_fts_map m
 		  JOIN files f ON f.id = m.file_id
 		  JOIN files_fts x ON x.rowid = m.fts_rowid
+		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
 		 WHERE f.index_run_id = ?1
 		 ORDER BY 1, 2, 3, 4`},
 

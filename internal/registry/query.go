@@ -400,9 +400,10 @@ func (r *Registry) CountFileSymbols(ctx context.Context, runID int64, path strin
 func (r *Registry) FileContent(ctx context.Context, runID int64, path string) (string, error) {
 	var content string
 	err := r.db.QueryRowContext(ctx, `
-		SELECT files_fts.content
+		SELECT gl_file_text(files_fts.content, ft.codec, ft.z)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
+		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
 		  JOIN files f ON f.id = m.file_id
 		 WHERE f.index_run_id = ? AND f.path = ?`, runID, path).Scan(&content)
 	if err != nil {
@@ -423,9 +424,10 @@ func (r *Registry) FileExcerpt(ctx context.Context, runID int64, path string, st
 	}
 	var content string
 	err := r.db.QueryRowContext(ctx, `
-		SELECT files_fts.content
+		SELECT gl_file_text(files_fts.content, ft.codec, ft.z)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
+		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
 		  JOIN files f ON f.id = m.file_id
 		 WHERE f.index_run_id = ? AND f.path = ?`, runID, path).Scan(&content)
 	if err != nil {
