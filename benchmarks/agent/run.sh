@@ -18,11 +18,18 @@
 # Transcripts are kept in OUT/runs/. Nothing in your checkout is touched.
 #
 # Run it inside the graphlume-bench container (bench/Dockerfile), with
-# ANTHROPIC_API_KEY set. It spends real money: tasks x arms x repeats runs.
+# ANTHROPIC_API_KEY set. It refuses to run elsewhere (set
+# GRAPHLUME_BENCH_CONTAINER=1 to override knowingly). The child claude gets a
+# minimal environment (PATH, HOME, TMPDIR, ANTHROPIC_API_KEY, GOPATH, GOCACHE,
+# GOFLAGS, CLAUDE_PROJECT_DIR), so no other secret is inherited, and Bash is
+# scoped to go build/vet/test, git diff/status/log and read-only listing. It spends real money: tasks x arms x repeats runs.
 # Analyse with:  benchmarks/agent/analyze.py OUT/results.jsonl --baseline A --treatment B
 # Requires git, python3, claude, and graphlume on PATH for GraphLume arms.
 # ==============================================================================
 set -euo pipefail
+
+[[ -f /.dockerenv || -n "${GRAPHLUME_BENCH_CONTAINER:-}" ]] || {
+  echo 'run inside the bench container (set GRAPHLUME_BENCH_CONTAINER=1 to override knowingly)' >&2; exit 2; }
 
 BENCH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TASKS="" ARMS="" REPEATS=5 OUT="" MODEL="" MAXTURNS=40 SEED=1 CLAUDE="${CLAUDE:-claude}"
@@ -85,9 +92,11 @@ while read -r TASK ARM REP; do
   # 3. the run
   read -r SETTINGS MCP < <(python3 "$BENCH/settings.py" "$ARMFILE" "$BENCH" "$W" "$RUN")
   START=$(date +%s)
-  (cd "$W" && CLAUDE_PROJECT_DIR="$W" "$CLAUDE" -p "$PROMPT" --output-format stream-json --verbose \
+  (cd "$W" && env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}" \
+      ${GOPATH:+GOPATH="$GOPATH"} ${GOCACHE:+GOCACHE="$GOCACHE"} ${GOFLAGS:+GOFLAGS="$GOFLAGS"} ${STUB_ANSWER:+STUB_ANSWER="$STUB_ANSWER"} \
+      CLAUDE_PROJECT_DIR="$W" "$CLAUDE" -p "$PROMPT" --output-format stream-json --verbose \
       --strict-mcp-config --mcp-config "$MCP" --settings "$SETTINGS" --setting-sources project,local \
-      --permission-mode acceptEdits --allowedTools "Read,Grep,Glob,Edit,Write,Bash,mcp__graphlume__*" \
+      --permission-mode acceptEdits --allowedTools "Read,Grep,Glob,Edit,Write,Bash(go build:*),Bash(go vet:*),Bash(go test:*),Bash(git diff:*),Bash(git status:*),Bash(git log:*),Bash(ls:*),mcp__graphlume__*" \
       --max-turns "$MAXTURNS" --no-session-persistence ${MODEL:+--model "$MODEL"} \
       > "$RUN/transcript.jsonl" 2> "$RUN/stderr.log") || true
   WALL=$(( $(date +%s) - START ))
