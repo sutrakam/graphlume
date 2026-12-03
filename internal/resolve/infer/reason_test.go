@@ -27,9 +27,9 @@ func TestClassifyReasonIgnoresSuffixes(t *testing.T) {
 	cases := map[string]ResolutionReason{
 		ruleOnlyMember: ReasonOnlyMember,
 		ruleOnlyMember + "; this index does not record what the call was made on, re-index to bind it properly": ReasonOnlyMember,
-		"unique name in repository, no import evidence":                                                          ReasonUniqueName,
-		ruleSameFile + " (2 of 3)":                                                                                 ReasonSameFile,
-		"something no rule says":                                                                                   ReasonUnknown,
+		"unique name in repository, no import evidence":                                                         ReasonUniqueName,
+		ruleSameFile + " (2 of 3)": ReasonSameFile,
+		"something no rule says":   ReasonUnknown,
 	}
 	for text, want := range cases {
 		if got := ClassifyReason(text); got != want {

@@ -236,8 +236,8 @@ func TestIsTestSymbolStrict(t *testing.T) {
 		kind, name, path string
 		want             bool
 	}{
-		{"test", "anything", "pkg/a.go", true},         // the parser decided
-		{"function", "TestAdd", "pkg/a_test.go", true}, // test file and test name
+		{"test", "anything", "pkg/a.go", true},          // the parser decided
+		{"function", "TestAdd", "pkg/a_test.go", true},  // test file and test name
 		{"function", "setupDB", "pkg/a_test.go", false}, // helper in a test file
 		{"function", "LoadTest", "pkg/load.go", false},  // test-shaped name in production code
 		{"function", "test_parse", "tests/test_parse.py", true},

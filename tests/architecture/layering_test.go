@@ -149,11 +149,12 @@ func TestCLIOpensTheIndexThroughOneDoor(t *testing.T) {
 
 	// file -> why a raw open is correct there.
 	exempt := map[string]string{
-		"opendb.go":   "defines the sanctioned doors",
-		"commands.go": "init creates the database and migrates it explicitly",
-		"init.go":     "init creates the database and migrates it explicitly",
-		"setup.go":    "setup creates the database and migrates it explicitly",
-		"bundle.go":   "probes a throwaway in-memory database for the SQLite version and FTS5; never opens the index",
+		"opendb.go":        "defines the sanctioned doors",
+		"commands.go":      "init creates the database and migrates it explicitly",
+		"init.go":          "init creates the database and migrates it explicitly",
+		"setup.go":         "setup creates the database and migrates it explicitly",
+		"doctor_engine.go": "opens its own throwaway copies of the index to run each engine on; the source index goes through openReadOnlySingle",
+		"bundle.go":        "probes a throwaway in-memory database for the SQLite version and FTS5; never opens the index",
 	}
 
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {

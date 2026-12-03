@@ -734,6 +734,25 @@ var symbolTextRedactor SymbolTextRedactor
 // run; it is not safe to change while writers are active.
 func SetSymbolTextRedactor(f SymbolTextRedactor) { symbolTextRedactor = f }
 
+// ExtractorVersioner names the extractor version that reads a language. The
+// registry is an adapter and may not import extractver (docs/development.md
+// §1), so the version is injected from the layer above; pipeline installs it.
+type ExtractorVersioner func(language string) string
+
+var extractorVersioner ExtractorVersioner
+
+// SetExtractorVersioner installs the function every write path uses to stamp
+// files.extractor_version. Unset, files are stamped with the empty version,
+// which the next incremental pass treats as stale and re-reads once.
+func SetExtractorVersioner(f ExtractorVersioner) { extractorVersioner = f }
+
+func extractorVersionOf(language string) string {
+	if extractorVersioner == nil {
+		return ""
+	}
+	return extractorVersioner(language)
+}
+
 // redactSymbolText applies the injected redactor. Unwired it FAILS CLOSED: the
 // text is withheld entirely rather than stored unredacted, because an
 // identity default would silently reintroduce credentials into the index.

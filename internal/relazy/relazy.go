@@ -56,20 +56,20 @@ func (r *Regexp) Re() *regexp.Regexp {
 
 func (r *Regexp) compiled() bool { return r.re != nil }
 
-func (r *Regexp) String() string                          { return r.expr }
-func (r *Regexp) Match(b []byte) bool                      { return r.Re().Match(b) }
-func (r *Regexp) MatchString(s string) bool                { return r.Re().MatchString(s) }
-func (r *Regexp) Find(b []byte) []byte                     { return r.Re().Find(b) }
-func (r *Regexp) FindIndex(b []byte) []int                 { return r.Re().FindIndex(b) }
-func (r *Regexp) FindString(s string) string               { return r.Re().FindString(s) }
-func (r *Regexp) FindStringIndex(s string) []int           { return r.Re().FindStringIndex(s) }
-func (r *Regexp) FindSubmatch(b []byte) [][]byte           { return r.Re().FindSubmatch(b) }
-func (r *Regexp) FindSubmatchIndex(b []byte) []int         { return r.Re().FindSubmatchIndex(b) }
-func (r *Regexp) FindStringSubmatch(s string) []string     { return r.Re().FindStringSubmatch(s) }
-func (r *Regexp) FindStringSubmatchIndex(s string) []int   { return r.Re().FindStringSubmatchIndex(s) }
-func (r *Regexp) FindAll(b []byte, n int) [][]byte         { return r.Re().FindAll(b, n) }
-func (r *Regexp) FindAllIndex(b []byte, n int) [][]int     { return r.Re().FindAllIndex(b, n) }
-func (r *Regexp) FindAllString(s string, n int) []string   { return r.Re().FindAllString(s, n) }
+func (r *Regexp) String() string                         { return r.expr }
+func (r *Regexp) Match(b []byte) bool                    { return r.Re().Match(b) }
+func (r *Regexp) MatchString(s string) bool              { return r.Re().MatchString(s) }
+func (r *Regexp) Find(b []byte) []byte                   { return r.Re().Find(b) }
+func (r *Regexp) FindIndex(b []byte) []int               { return r.Re().FindIndex(b) }
+func (r *Regexp) FindString(s string) string             { return r.Re().FindString(s) }
+func (r *Regexp) FindStringIndex(s string) []int         { return r.Re().FindStringIndex(s) }
+func (r *Regexp) FindSubmatch(b []byte) [][]byte         { return r.Re().FindSubmatch(b) }
+func (r *Regexp) FindSubmatchIndex(b []byte) []int       { return r.Re().FindSubmatchIndex(b) }
+func (r *Regexp) FindStringSubmatch(s string) []string   { return r.Re().FindStringSubmatch(s) }
+func (r *Regexp) FindStringSubmatchIndex(s string) []int { return r.Re().FindStringSubmatchIndex(s) }
+func (r *Regexp) FindAll(b []byte, n int) [][]byte       { return r.Re().FindAll(b, n) }
+func (r *Regexp) FindAllIndex(b []byte, n int) [][]int   { return r.Re().FindAllIndex(b, n) }
+func (r *Regexp) FindAllString(s string, n int) []string { return r.Re().FindAllString(s, n) }
 func (r *Regexp) FindAllStringIndex(s string, n int) [][]int {
 	return r.Re().FindAllStringIndex(s, n)
 }

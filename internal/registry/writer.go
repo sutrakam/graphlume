@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -140,7 +139,7 @@ func (w *Writer) AddFile(ctx context.Context, f *model.File) (int64, error) {
 	if err := w.ensureTx(ctx); err != nil {
 		return 0, err
 	}
-	f.ExtractorVersion = extractver.Of(f.Language)
+	f.ExtractorVersion = extractorVersionOf(f.Language)
 	res, err := w.st.file.ExecContext(ctx,
 		w.runID, f.Path, f.Language, f.ContentHash, f.SizeBytes, f.ModTimeUnix,
 		f.ParseStatus, nullString(f.ParseError), f.DetectedBy, f.ExtractorVersion)

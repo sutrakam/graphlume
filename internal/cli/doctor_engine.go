@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -39,7 +39,7 @@ func compareEngines(ctx context.Context, dbPath, root string, cfg config.Config)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 
-	src, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
+	src, err := openReadOnlySingle(ctx, dbPath)
 	if err != nil {
 		return rep, fmt.Errorf("open index: %w", err)
 	}

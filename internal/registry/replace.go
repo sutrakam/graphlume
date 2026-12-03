@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -207,7 +206,7 @@ func (r *Registry) replaceFileTx(
 	if err != nil {
 		return err
 	}
-	file.ExtractorVersion = extractver.Of(file.Language)
+	file.ExtractorVersion = extractorVersionOf(file.Language)
 	var rows replacedRows
 	done := false
 	if o.stableIdentity {
