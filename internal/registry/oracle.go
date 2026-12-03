@@ -261,6 +261,8 @@ var oracleIgnoredTables = map[string]string{
 	"defs_fts":          "contentless: the text cannot be read back; it is rebuilt from files_fts",
 	"semantic_meta":     "model settings, not facts about the repository",
 	"invariants":        "written by people (graphlume invariants), not by indexing",
+	"resolve_queue":     "incremental re-resolution work queue; its rows are not repository facts",
+	"resolve_owed":      "deferred run-wide pass flags for incremental re-resolution; bookkeeping, not repository facts",
 }
 
 // oracleIgnoredColumns are columns of section tables no section hashes. "*"
