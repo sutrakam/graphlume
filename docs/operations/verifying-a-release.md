@@ -114,9 +114,15 @@ who could replace the archive could replace `SHA256SUMS` beside it.
 ```bash
 gh attestation verify "$ARCHIVE" \
   --repo sutrakam/graphlume \
-  --signer-workflow sutrakam/graphlume/.github/workflows/release.yml \
+  --signer-workflow sutrakam/graphlume/.github/workflows/build-release.yml \
   --source-ref "refs/tags/${TAG}"
 ```
+
+The archives are built and attested by `build-release.yml`, a reusable workflow
+the Release workflow calls, so that file is the signer. Releases made before
+it was split out of `release.yml` were attested by `release.yml`: for those,
+use `--signer-workflow sutrakam/graphlume/.github/workflows/release.yml`. The
+installers and `scripts/release/verify-published.sh` try both.
 
 This checks a signed [SLSA provenance](https://slsa.dev/spec/v1.0/provenance)
 statement that GitHub recorded when the archive was built. It ties the exact
@@ -206,7 +212,8 @@ from, so it depends on how the release was made.
 
 | How the run started | `--certificate-identity` ends with | `--source-ref` |
 |---|---|---|
-| The Release workflow, run by hand from a `v*` tag (every release) | `release.yml@refs/tags/<tag>` | `refs/tags/<tag>` |
+| The Release workflow, run by hand from a `v*` tag (every release): `SHA256SUMS`, SBOMs, bundles, the image | `release.yml@refs/tags/<tag>` | `refs/tags/<tag>` |
+| The same run, the release archives (`--signer-workflow`, the reusable build it calls) | `build-release.yml@refs/tags/<tag>` | `refs/tags/<tag>` |
 
 The issuer is `https://token.actions.githubusercontent.com` and
 the identity starts with

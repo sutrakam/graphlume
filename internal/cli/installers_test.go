@@ -40,7 +40,7 @@ type releaseArchive struct {
 //	(cd dist/DIR && zip -qr "../NAME.zip" member member ...)
 func workflowArchives(t *testing.T) []releaseArchive {
 	t.Helper()
-	wf := repoFile(t, ".github/workflows/release.yml")
+	wf := repoFile(t, buildWorkflow)
 	var out []releaseArchive
 	tarRE := regexp.MustCompile(`tar -czf "dist/(graphlume_\$\{VERSION\}_[a-z0-9_]+\.tar\.gz)" -C dist/\S+ (.+)`)
 	for _, m := range tarRE.FindAllStringSubmatch(wf, -1) {
@@ -61,7 +61,7 @@ func workflowArchives(t *testing.T) []releaseArchive {
 		out = append(out, releaseArchive{name: m[1], members: strings.Fields(m[2])})
 	}
 	if len(out) != 5 {
-		t.Fatalf("read %d versioned archives out of release.yml, want the 5 release targets: %+v\n"+
+		t.Fatalf("read %d versioned archives out of build-release.yml, want the 5 release targets: %+v\n"+
 			"If the workflow now builds archives another way, teach this test the new shape; "+
 			"the installers depend on the layout it is checking.", len(out), out)
 	}
@@ -104,7 +104,7 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 	for _, target := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64"} {
 		name := "graphlume_${VERSION}_" + target + ".tar.gz"
 		if _, ok := byName[name]; !ok {
-			t.Errorf("install.sh can ask for %s, which release.yml does not build", name)
+			t.Errorf("install.sh can ask for %s, which build-release.yml does not build", name)
 		}
 	}
 	if !strings.Contains(sh, `extracted="${tmp}/graphlume"`) {
@@ -116,7 +116,7 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 		t.Fatal("install.ps1 no longer names its archive graphlume_${Version}_windows_amd64.zip; update this test")
 	}
 	if _, ok := byName["graphlume_${VERSION}_windows_amd64.zip"]; !ok {
-		t.Error("install.ps1 asks for graphlume_${VERSION}_windows_amd64.zip, which release.yml does not build")
+		t.Error("install.ps1 asks for graphlume_${VERSION}_windows_amd64.zip, which build-release.yml does not build")
 	}
 	if !strings.Contains(ps, `$src = Join-Path $tmp "graphlume.exe"`) {
 		t.Error(`install.ps1 does not take the binary from (Join-Path $tmp "graphlume.exe"), the archive root`)
@@ -129,9 +129,9 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 
 	// Both verify against SHA256SUMS, which the workflow writes with bare
 	// file names.
-	wf := repoFile(t, ".github/workflows/release.yml")
+	wf := repoFile(t, buildWorkflow)
 	if !strings.Contains(wf, "shasum -a 256 *.tar.gz *.zip *.exe > SHA256SUMS") {
-		t.Error("release.yml no longer writes SHA256SUMS with bare archive names; both installers look names up in it")
+		t.Error("build-release.yml no longer writes SHA256SUMS with bare archive names; both installers look names up in it")
 	}
 }
 
@@ -250,7 +250,7 @@ func installShRelease(t *testing.T, version string) (release, archive, sums, sum
 		}
 	}
 	if len(members) == 0 {
-		t.Fatalf("release.yml builds no %s", archive)
+		t.Fatalf("build-release.yml builds no %s", archive)
 	}
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
@@ -509,7 +509,7 @@ func TestInstallShVerifiesProvenanceWhenItCan(t *testing.T) {
 			ok: false, want: "does not verify"},
 		{name: "gh verifies", stubs: stubs{gh: `case "$1" in --version) echo "gh version 2.97.0 (2026-07-31)";; auth) exit 0;; attestation) echo "$*" >> "$STUB_LOG"; exit 0;; esac`},
 			ok: true, want: "verified with gh attestation verify",
-			wantLog: "--signer-workflow sutrakam/graphlume/.github/workflows/release.yml --source-ref refs/tags/" + version},
+			wantLog: "--signer-workflow sutrakam/graphlume/.github/workflows/build-release.yml --source-ref refs/tags/" + version},
 		{name: "gh refuses", stubs: stubs{gh: `case "$1" in --version) echo "gh version 2.97.0";; auth) exit 0;; attestation) exit 1;; esac`},
 			ok: false, want: "does not verify"},
 		{name: "gh too old", stubs: stubs{gh: `case "$1" in --version) echo "gh version 2.60.1";; *) exit 0;; esac`},
@@ -577,7 +577,8 @@ func TestInstallPS1VerifiesProvenanceLikeInstallSh(t *testing.T) {
 		`$env:GRAPHLUME_REQUIRE_PROVENANCE -eq "1"`,
 		`$identity = "https://github.com/$repo/.github/workflows/release.yml@refs/tags/$Version"`,
 		"verify-blob --bundle $bundle --certificate-identity $identity --certificate-oidc-issuer $issuer",
-		`--signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$Version" --deny-self-hosted-runners`,
+		`--signer-workflow "$repo/.github/workflows/$signer" --source-ref "refs/tags/$Version" --deny-self-hosted-runners`,
+		`foreach ($signer in @("build-release.yml", "release.yml"))`,
 		"provenance not checked",
 		"function Test-GhVersion",
 	} {

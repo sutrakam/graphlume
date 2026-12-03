@@ -15,7 +15,7 @@ func TestVerifyPublishedRunsTheDocumentedCommands(t *testing.T) {
 		`--certificate-identity "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${TAG}"`,
 		"--certificate-oidc-issuer https://token.actions.githubusercontent.com",
 		`gh attestation verify "$ARCHIVE" --repo "$REPO"`,
-		`--signer-workflow "${REPO}/.github/workflows/release.yml"`,
+		`--signer-workflow "${REPO}/.github/workflows/build-release.yml"`,
 		`--source-ref "refs/tags/${TAG}"`,
 		"--deny-self-hosted-runners",
 		"install.sh",

@@ -7,6 +7,10 @@
 # jobs here because a release made with GITHUB_TOKEN starts no `on: release`
 # workflow. A channel whose secret is not set renders its files, says so in a
 # notice and succeeds.
+#
+# The archives are built and attested in build-release.yml, a reusable workflow
+# this one calls, with no build cache; publish releases what it built. The
+# docs say SLSA Build L2 until an external reviewer agrees L3 is met.
 name: Release
 
 on:
@@ -74,28 +78,23 @@ jobs:
       - name: no network used
         run: scripts/verify-zero-egress.sh --model-asset "$RUNNER_TEMP/blink-code-16m-int8.glsm" --strace
 
-  release:
-    name: Build & Publish Release
+  vars:
+    name: Resolve Version and Tag
     needs: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     permissions:
-      contents: write # create the release and upload its assets
+      contents: read
     outputs:
       version: ${{ steps.vars.outputs.version }}
       tag_name: ${{ steps.vars.outputs.tag_name }}
       is_prerelease: ${{ steps.vars.outputs.is_prerelease }}
+      title: ${{ steps.vars.outputs.title }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - name: Setup Go Environment
-        uses: actions/setup-go@v7
-        with:
-          go-version: "${{ env.GO_VERSION }}"
-          cache: true
 
       - name: Resolve Version and Tag
         id: vars
@@ -129,124 +128,47 @@ jobs:
             echo "title=${TITLE}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Licence Gate (THIRD_PARTY.md)
-        shell: bash
-        run: |
-          set -euo pipefail
-          go mod download
-          go run ./cmd/graphlume licenses --gate
+  # Builds, checks and attests the archives in build-release.yml (SLSA Build L3
+  # through a reusable workflow); publish below releases what it built.
+  build:
+    name: Build Release Archives
+    needs: [verify, vars]
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/build-release.yml
+    with:
+      version: ${{ needs.vars.outputs.version }}
 
-      - name: go-licenses Cross-check
-        shell: bash
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          go install github.com/google/go-licenses/v2@v2.0.1
-          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$(go env GOPATH)/bin/go-licenses" check ./cmd/graphlume \
-            --allowed_licenses=Apache-2.0,MIT,BSD-2-Clause,BSD-3-Clause,ISC,MPL-2.0,Unicode-3.0 \
-            || echo "::warning::go-licenses disagrees with graphlume licenses --gate; compare its report with THIRD_PARTY.md before releasing"
+  publish:
+    name: Publish Release
+    needs: [vars, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release and upload its assets
+    outputs:
+      version: ${{ needs.vars.outputs.version }}
+      tag_name: ${{ needs.vars.outputs.tag_name }}
+      is_prerelease: ${{ needs.vars.outputs.is_prerelease }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
 
-      - name: Cross-compile Multi-arch Targets and Create Universal Binary
-        shell: bash
-        env:
-          VERSION: ${{ steps.vars.outputs.version }}
-        run: |
-          set -euo pipefail
-          build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          commit=$(git rev-parse HEAD)
-          pkg="github.com/satyendrakumarsingh/graphlume/internal/cli"
-          ldflags="-s -w -X ${pkg}.Version=${VERSION} -X ${pkg}.Commit=${commit} -X ${pkg}.BuildTime=${build_time}"
-
-          mkdir -p dist
-
-          echo "==> Building darwin/amd64"
-          mkdir -p dist/darwin_amd64
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o dist/darwin_amd64/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/darwin_amd64/
-          tar -czf "dist/graphlume_${VERSION}_darwin_amd64.tar.gz" -C dist/darwin_amd64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md
-
-          echo "==> Building darwin/arm64"
-          mkdir -p dist/darwin_arm64
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o dist/darwin_arm64/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/darwin_arm64/
-          tar -czf "dist/graphlume_${VERSION}_darwin_arm64.tar.gz" -C dist/darwin_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md
-
-          echo "==> Creating universal macOS binary (graphlume-mac.zip)"
-          sudo apt-get update && sudo apt-get install -y llvm zip
-          mkdir -p dist/universal_mac
-          lipo="$(command -v llvm-lipo || find /usr/bin /usr/lib/llvm-*/bin -name 'llvm-lipo*' -type f -o -name 'llvm-lipo*' -type l 2>/dev/null | sort -V | tail -n1)"
-          if [ -z "$lipo" ]; then echo "::error::llvm-lipo not found after installing llvm"; exit 1; fi
-          "$lipo" -create -output dist/universal_mac/graphlume dist/darwin_amd64/graphlume dist/darwin_arm64/graphlume
-          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/universal_mac/
-          (cd dist/universal_mac && zip -qr "../graphlume-mac.zip" graphlume LICENSE NOTICE README.md THIRD_PARTY.md)
-
-          echo "==> Building linux/amd64"
-          mkdir -p dist/linux_amd64
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o dist/linux_amd64/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_amd64/
-          tar -czf "dist/graphlume_${VERSION}_linux_amd64.tar.gz" -C dist/linux_amd64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md
-
-          echo "==> Building linux/arm64"
-          mkdir -p dist/linux_arm64
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o dist/linux_arm64/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_arm64/
-          tar -czf "dist/graphlume_${VERSION}_linux_arm64.tar.gz" -C dist/linux_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md
-
-          echo "==> Building linux/amd64 (cgo parser)"
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-          mkdir -p dist/linux_amd64_cgo
-          CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -tags cgo_parser -trimpath -ldflags "$ldflags" -o dist/linux_amd64_cgo/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_amd64_cgo/
-          tar -czf "dist/graphlume_${VERSION}_linux_amd64_cgo.tar.gz" -C dist/linux_amd64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md
-
-          echo "==> Building linux/arm64 (cgo parser)"
-          mkdir -p dist/linux_arm64_cgo
-          CC=aarch64-linux-gnu-gcc CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -tags cgo_parser -trimpath -ldflags "$ldflags" -o dist/linux_arm64_cgo/graphlume ./cmd/graphlume
-          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_arm64_cgo/
-          tar -czf "dist/graphlume_${VERSION}_linux_arm64_cgo.tar.gz" -C dist/linux_arm64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md
-
-          echo "==> Building windows/amd64"
-          mkdir -p dist/windows_amd64
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o dist/windows_amd64/graphlume.exe ./cmd/graphlume
-          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/windows_amd64/
-          (cd dist/windows_amd64 && zip -qr "../graphlume_${VERSION}_windows_amd64.zip" graphlume.exe LICENSE NOTICE README.md THIRD_PARTY.md)
-          cp dist/windows_amd64/graphlume.exe dist/graphlume.exe
-
-          echo "==> Checking each binary's linked modules against THIRD_PARTY.md"
-          go run ./cmd/graphlume licenses --gate \
-            --binary dist/darwin_amd64/graphlume --binary dist/darwin_arm64/graphlume \
-            --binary dist/linux_amd64/graphlume --binary dist/linux_arm64/graphlume \
-            --binary dist/linux_amd64_cgo/graphlume --binary dist/linux_arm64_cgo/graphlume \
-            --binary dist/windows_amd64/graphlume.exe
-
-          rm -rf dist/darwin_amd64 dist/darwin_arm64 dist/universal_mac dist/linux_amd64 dist/linux_arm64 dist/linux_amd64_cgo dist/linux_arm64_cgo dist/windows_amd64
-
-          echo "==> Generating SHA256 checksums"
-          # shellcheck disable=SC2035
-          (cd dist && shasum -a 256 *.tar.gz *.zip *.exe > SHA256SUMS)
-          cat dist/SHA256SUMS
-
-      - name: Verify Version Stamp
-        shell: bash
-        env:
-          VERSION: ${{ steps.vars.outputs.version }}
-        run: ./scripts/release/verify-stamp.sh "$VERSION"
-
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@v7
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@v8
         with:
-          name: graphlume-release-${{ steps.vars.outputs.version }}
-          path: |
-            dist/*.tar.gz
-            dist/*.zip
-            dist/graphlume.exe
-            dist/SHA256SUMS
-          if-no-files-found: error
+          name: graphlume-release-${{ needs.vars.outputs.version }}
+          path: dist
+
+      - name: Check Artifacts Against SHA256SUMS
+        run: (cd dist && sha256sum -c SHA256SUMS)
 
       - name: Release Notes from the Changelog
         shell: bash
         env:
-          TAG_NAME: ${{ steps.vars.outputs.tag_name }}
+          TAG_NAME: ${{ needs.vars.outputs.tag_name }}
         run: |
           set -euo pipefail
           v="${TAG_NAME#v}"
@@ -256,10 +178,10 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
-          tag_name: ${{ steps.vars.outputs.tag_name }}
-          name: ${{ steps.vars.outputs.title }}
+          tag_name: ${{ needs.vars.outputs.tag_name }}
+          name: ${{ needs.vars.outputs.title }}
           draft: false
-          prerelease: ${{ steps.vars.outputs.is_prerelease == 'true' }}
+          prerelease: ${{ needs.vars.outputs.is_prerelease == 'true' }}
           body_path: dist/RELEASE_NOTES.md
           files: |
             dist/*.tar.gz
@@ -269,9 +191,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+
   provenance:
     name: Sign, Attest & SBOM
-    needs: release
+    needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -279,8 +202,8 @@ jobs:
       id-token: write # the OIDC token Sigstore exchanges for a signing certificate
       attestations: write # store the build-provenance attestations
     env:
-      VERSION: ${{ needs.release.outputs.version }}
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      VERSION: ${{ needs.publish.outputs.version }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -290,7 +213,7 @@ jobs:
       - name: Download Release Artifacts
         uses: actions/download-artifact@v8
         with:
-          name: graphlume-release-${{ needs.release.outputs.version }}
+          name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
 
       - name: Check Artifacts Against SHA256SUMS
@@ -318,7 +241,7 @@ jobs:
           ./scripts/release/sbom.sh "$VERSION" dist sbom
 
       - name: Attach SBOMs to the Release
-        if: ${{ !cancelled() && steps.sbom.outcome == 'success' && needs.release.outputs.is_prerelease == 'false' }}
+        if: ${{ !cancelled() && steps.sbom.outcome == 'success' && needs.publish.outputs.is_prerelease == 'false' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -339,25 +262,16 @@ jobs:
             dist/SHA256SUMS
           gh release upload "$TAG_NAME" dist/SHA256SUMS.sigstore.json --clobber
 
-      - name: Attest Build Provenance (archives)
-        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: |
-            dist/*.tar.gz
-            dist/*.zip
-            dist/graphlume.exe
-
       - name: Attest Build Provenance (SBOMs)
-        if: ${{ !cancelled() && steps.sbom.outcome == 'success' && needs.release.outputs.is_prerelease == 'false' }}
+        if: ${{ !cancelled() && steps.sbom.outcome == 'success' && needs.publish.outputs.is_prerelease == 'false' }}
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: sbom/*.cdx.json
 
   bundle:
     name: MCP Bundles
-    needs: release
-    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -365,8 +279,8 @@ jobs:
       id-token: write # the OIDC token Sigstore exchanges for a signing certificate
       attestations: write # store the build-provenance attestation
     env:
-      VERSION: ${{ needs.release.outputs.version }}
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      VERSION: ${{ needs.publish.outputs.version }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -376,7 +290,7 @@ jobs:
       - name: Download Release Artifacts
         uses: actions/download-artifact@v8
         with:
-          name: graphlume-release-${{ needs.release.outputs.version }}
+          name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
 
       - name: Build MCP Bundles
@@ -401,13 +315,13 @@ jobs:
 
   homebrew:
     name: Homebrew Formula
-    needs: release
-    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
     env:
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       TAP: sutrakam/homebrew-tap
       GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
@@ -417,7 +331,7 @@ jobs:
       - name: Download Release Artifacts
         uses: actions/download-artifact@v8
         with:
-          name: graphlume-release-${{ needs.release.outputs.version }}
+          name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
 
       - name: Render the Formula
@@ -460,13 +374,13 @@ jobs:
 
   scoop:
     name: Scoop Manifest
-    needs: release
-    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
     env:
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       BUCKET: sutrakam/scoop-bucket
       GH_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
     steps:
@@ -476,7 +390,7 @@ jobs:
       - name: Download Release Artifacts
         uses: actions/download-artifact@v8
         with:
-          name: graphlume-release-${{ needs.release.outputs.version }}
+          name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
 
       - name: Render the Manifest
@@ -524,13 +438,13 @@ jobs:
   # checks out and runs nothing from the repository.
   winget:
     name: Winget Manifest
-    needs: release
-    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions: {}
     env:
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       KOMAC_VERSION: "2.17.2"
       KOMAC_SHA256: "b03b020eec98acfb0b53e284a6e21815b884be33de6785b97e7a120f0e748966"
       GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
@@ -573,15 +487,15 @@ jobs:
   # secret is set, and a version already on the registry is left alone.
   npm:
     name: npm Packages
-    needs: release
-    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read # checkout
       id-token: write # the OIDC token npm exchanges for a provenance statement
     env:
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - name: Checkout Repository
@@ -590,7 +504,7 @@ jobs:
       - name: Download Release Artifacts
         uses: actions/download-artifact@v8
         with:
-          name: graphlume-release-${{ needs.release.outputs.version }}
+          name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
 
       - name: Build the Packages
@@ -629,14 +543,14 @@ jobs:
   # uvx. Built and checked always; uploaded when PYPI_TOKEN is set.
   pypi:
     name: PyPI Wheels
-    needs: release
-    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read # checkout
     env:
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       TWINE_USERNAME: __token__
       TWINE_PASSWORD: ${{ secrets.PYPI_TOKEN }}
     steps:
@@ -646,7 +560,7 @@ jobs:
       - name: Download Release Artifacts
         uses: actions/download-artifact@v8
         with:
-          name: graphlume-release-${{ needs.release.outputs.version }}
+          name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
 
       - name: Build and Check the Wheels
@@ -676,14 +590,14 @@ jobs:
   # release either way; each store is published to when its token is set.
   vscode:
     name: VS Code Extension
-    needs: release
-    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write # attach the .vsix to the release
     env:
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       GH_TOKEN: ${{ github.token }}
       VSCE_PAT: ${{ secrets.VSCE_PAT }}
       OVSX_PAT: ${{ secrets.OVSX_PAT }}
@@ -715,14 +629,14 @@ jobs:
   # .deb and .rpm packages of the release binaries, attached to the release.
   linux-packages:
     name: deb and rpm Packages
-    needs: release
-    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write # attach the packages to the release
     env:
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       GH_TOKEN: ${{ github.token }}
       RPM_GPG_PRIVATE_KEY: ${{ secrets.RPM_GPG_PRIVATE_KEY }}
       NFPM_RPM_PASSPHRASE: ${{ secrets.RPM_GPG_PASSPHRASE }}
@@ -738,7 +652,7 @@ jobs:
       - name: Download Release Artifacts
         uses: actions/download-artifact@v8
         with:
-          name: graphlume-release-${{ needs.release.outputs.version }}
+          name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
 
       - name: Build, Check and Attach the Packages
@@ -767,15 +681,15 @@ jobs:
   # sources.json is proposed as a pull request to this repository.
   aur-nix:
     name: AUR and Nix
-    needs: release
-    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    needs: publish
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write # push the sources.json branch and attach the PKGBUILD
       pull-requests: write # open the sources.json pull request
     env:
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       GH_TOKEN: ${{ github.token }}
       AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
     steps:
@@ -785,7 +699,7 @@ jobs:
       - name: Download Release Artifacts
         uses: actions/download-artifact@v8
         with:
-          name: graphlume-release-${{ needs.release.outputs.version }}
+          name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
 
       - name: Render
@@ -835,15 +749,15 @@ jobs:
   # so this waits for both. A published version cannot be changed or deleted.
   mcp-registry:
     name: MCP Registry
-    needs: [release, bundle, image, npm]
-    if: ${{ needs.release.outputs.is_prerelease == 'false' }}
+    needs: [publish, bundle, image, npm]
+    if: ${{ needs.publish.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read # checkout
       id-token: write # the OIDC token that proves ownership of io.github.sutrakam/*
     env:
-      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       MCP_PUBLISHER_VERSION: v1.8.16
     steps:
       - name: Checkout Repository
@@ -913,7 +827,7 @@ jobs:
 
   image:
     name: Container Image
-    needs: release
+    needs: publish
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30

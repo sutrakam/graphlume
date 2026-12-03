@@ -111,8 +111,13 @@ try {
         $signedIn = ($LASTEXITCODE -eq 0)
         if ($signedIn) {
             Write-Host "verifying the build provenance (gh attestation verify)"
-            & $gh.Source attestation verify (Join-Path $tmp $archive) -R $repo --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$Version" --deny-self-hosted-runners
-            $rc = $LASTEXITCODE
+            # Archives are attested by build-release.yml; releases before it was
+            # split out were attested by release.yml.
+            foreach ($signer in @("build-release.yml", "release.yml")) {
+                & $gh.Source attestation verify (Join-Path $tmp $archive) -R $repo --signer-workflow "$repo/.github/workflows/$signer" --source-ref "refs/tags/$Version" --deny-self-hosted-runners
+                $rc = $LASTEXITCODE
+                if ($rc -eq 0) { break }
+            }
         }
         $ErrorActionPreference = "Stop"
         if ($signedIn) {

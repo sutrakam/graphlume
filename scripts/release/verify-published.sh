@@ -21,9 +21,15 @@ cosign verify-blob \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
-gh attestation verify "$ARCHIVE" --repo "$REPO" \
-  --signer-workflow "${REPO}/.github/workflows/release.yml" \
-  --source-ref "refs/tags/${TAG}" --deny-self-hosted-runners
+# The archives are attested by build-release.yml. A release made before it was
+# split out of release.yml was attested by release.yml, so that is tried next.
+if ! gh attestation verify "$ARCHIVE" --repo "$REPO" \
+  --signer-workflow "${REPO}/.github/workflows/build-release.yml" \
+  --source-ref "refs/tags/${TAG}" --deny-self-hosted-runners; then
+  gh attestation verify "$ARCHIVE" --repo "$REPO" \
+    --signer-workflow "${REPO}/.github/workflows/release.yml" \
+    --source-ref "refs/tags/${TAG}" --deny-self-hosted-runners
+fi
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=$(sh "$root/install.sh" --dir "$work/bin" --version "$TAG" --require-provenance 2>&1)

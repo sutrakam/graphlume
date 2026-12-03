@@ -69,7 +69,7 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json \
   SHA256SUMS
 gh attestation verify graphlume_<version>_<os>_<arch>.tar.gz \
   --repo satyendrakumarsingh/graphlume \
-  --signer-workflow satyendrakumarsingh/graphlume/.github/workflows/release.yml \
+  --signer-workflow satyendrakumarsingh/graphlume/.github/workflows/build-release.yml \
   --source-ref refs/tags/v<version> \
   --deny-self-hosted-runners
 ```

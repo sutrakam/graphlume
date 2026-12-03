@@ -160,12 +160,19 @@ if command -v cosign >/dev/null 2>&1; then
 fi
 if [ -z "$provenance" ] && command -v gh >/dev/null 2>&1 && gh_new_enough && gh auth status >/dev/null 2>&1; then
   echo "verifying the build provenance (gh attestation verify)"
-  if gh attestation verify "${tmp}/${archive}" -R "$REPO" \
-       --signer-workflow "${REPO}/.github/workflows/release.yml" \
-       --source-ref "refs/tags/${VERSION}" \
-       --deny-self-hosted-runners >"${tmp}/verify.log" 2>&1; then
-    provenance="build provenance verified with gh attestation verify"
-  else
+  # Archives are attested by build-release.yml; releases before it was split
+  # out were attested by release.yml. Either is this repository's own workflow
+  # at the release tag.
+  for signer in build-release.yml release.yml; do
+    if gh attestation verify "${tmp}/${archive}" -R "$REPO" \
+         --signer-workflow "${REPO}/.github/workflows/${signer}" \
+         --source-ref "refs/tags/${VERSION}" \
+         --deny-self-hosted-runners >"${tmp}/verify.log" 2>&1; then
+      provenance="build provenance verified with gh attestation verify"
+      break
+    fi
+  done
+  if [ -z "$provenance" ]; then
     cat "${tmp}/verify.log" >&2
     echo "error: the build provenance of ${archive} does not verify; do not use this download" >&2
     exit 1

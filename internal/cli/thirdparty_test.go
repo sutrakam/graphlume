@@ -260,10 +260,10 @@ func TestShippedModulesComeFromTheBuildNotTheGraph(t *testing.T) {
 	}
 }
 
-// releaseTargets must be the builds release.yml runs, or the inventory
+// releaseTargets must be the builds build-release.yml runs, or the inventory
 // describes binaries nobody ships.
 func TestReleaseTargetsMatchTheWorkflow(t *testing.T) {
-	wf := repoFile(t, ".github/workflows/release.yml")
+	wf := repoFile(t, buildWorkflow)
 	re := regexp.MustCompile(`CGO_ENABLED=([01]) GOOS=([a-z0-9]+) GOARCH=([a-z0-9]+) go build( -tags cgo_parser)?`)
 	var inWorkflow []string
 	for _, m := range re.FindAllStringSubmatch(wf, -1) {
@@ -276,6 +276,6 @@ func TestReleaseTargetsMatchTheWorkflow(t *testing.T) {
 	sort.Strings(inWorkflow)
 	sort.Strings(ours)
 	if strings.Join(inWorkflow, " ") != strings.Join(ours, " ") {
-		t.Errorf("release.yml builds %v; releaseTargets lists %v", inWorkflow, ours)
+		t.Errorf("build-release.yml builds %v; releaseTargets lists %v", inWorkflow, ours)
 	}
 }

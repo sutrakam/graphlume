@@ -17,17 +17,17 @@ func TestReleaseShipsAndGatesTheLicenceInventory(t *testing.T) {
 			t.Errorf("%s does not pack THIRD_PARTY.md: %v", a.name, a.members)
 		}
 	}
-	wf := repoFile(t, ".github/workflows/release.yml")
+	wf := repoFile(t, buildWorkflow)
 	if !strings.Contains(wf, "go run ./cmd/graphlume licenses --gate\n") {
-		t.Error("release.yml does not run the licence gate before building")
+		t.Error("build-release.yml does not run the licence gate before building")
 	}
 	for _, bin := range []string{"dist/darwin_amd64/graphlume", "dist/linux_arm64_cgo/graphlume", "dist/windows_amd64/graphlume.exe"} {
 		if !strings.Contains(wf, "--binary "+bin) {
-			t.Errorf("release.yml does not check %s against THIRD_PARTY.md", bin)
+			t.Errorf("build-release.yml does not check %s against THIRD_PARTY.md", bin)
 		}
 	}
 	if !strings.Contains(wf, "github.com/google/go-licenses/v2@v2.0.1") {
-		t.Error("release.yml has no go-licenses cross-check")
+		t.Error("build-release.yml has no go-licenses cross-check")
 	}
 }
 
