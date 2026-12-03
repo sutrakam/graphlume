@@ -276,6 +276,14 @@ func connectionPragmas(opts Options) []string {
 	}
 }
 
+// uriPath escapes the characters that end or alter the path part of a SQLite
+// URI: '%' (escape), '?' (starts the query) and '#' (starts the fragment). An
+// unescaped '#' truncated the path, so every index under a directory with a
+// '#' in its name opened the same database file.
+func uriPath(p string) string {
+	return strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(p)
+}
+
 func buildDSN(opts Options) (dsn, path string) {
 	params := make([]string, 0, 8)
 	for _, p := range connectionPragmas(opts) {
@@ -311,7 +319,7 @@ func buildDSN(opts Options) (dsn, path string) {
 			params = append(params, "immutable=1")
 		}
 	}
-	return "file:" + path + "?" + strings.Join(params, "&"), path
+	return "file:" + uriPath(path) + "?" + strings.Join(params, "&"), path
 }
 
 // buildReaderPoolDSN builds the DSN for the multi-connection reader pool when
@@ -324,7 +332,7 @@ func buildReaderPoolDSN(opts Options) (dsn, path string) {
 		params = append(params, "_pragma="+p)
 	}
 	params = append(params, "_pragma=journal_size_limit("+itoa(JournalSizeLimitBytes)+")")
-	return "file:" + opts.Path + "?" + strings.Join(params, "&"), opts.Path
+	return "file:" + uriPath(opts.Path) + "?" + strings.Join(params, "&"), opts.Path
 }
 
 func busyMillis(opts Options) int {
