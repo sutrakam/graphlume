@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -51,6 +52,43 @@ func (r *Registry) ClearCompilerProof(ctx context.Context, runID int64) error {
 		 WHERE index_run_id = ? AND resolution_source IN (?, ?)`, runID,
 		ResolutionSourceRuledOut, ResolutionSourceInstalled); err != nil {
 		return fmt.Errorf("registry: clear ruled-out references: %w", err)
+	}
+	return tx.Commit()
+}
+
+// ClearCompilerProofIn is ClearCompilerProof for the files named by repository
+// path: their coverage rows, and the ruled-out and installed marks on their
+// references (with the same restore of the resolver's verdict). An empty paths
+// is a no-op.
+func (r *Registry) ClearCompilerProofIn(ctx context.Context, runID int64, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	scope, err := json.Marshal(paths)
+	if err != nil {
+		return err
+	}
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return fmt.Errorf("registry: clear compiler proof in: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	const inScope = `file_id IN (SELECT id FROM files WHERE index_run_id = ?1 AND path IN (SELECT value FROM json_each(?2)))`
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM compiler_coverage WHERE index_run_id = ?1 AND `+inScope,
+		runID, string(scope)); err != nil {
+		return fmt.Errorf("registry: clear compiler coverage in: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE symbol_references
+		   SET resolution        = CASE WHEN prior_resolution = 'resolved' THEN 'pending'
+		                                WHEN prior_resolution <> ''        THEN prior_resolution
+		                                ELSE resolution END,
+		       prior_resolution  = '',
+		       resolution_source = ''
+		 WHERE index_run_id = ?1 AND resolution_source IN (?3, ?4) AND `+inScope,
+		runID, string(scope), ResolutionSourceRuledOut, ResolutionSourceInstalled); err != nil {
+		return fmt.Errorf("registry: clear ruled-out references in: %w", err)
 	}
 	return tx.Commit()
 }

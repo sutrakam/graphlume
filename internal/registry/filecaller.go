@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -165,6 +166,29 @@ func (r *Registry) PruneFileCallers(ctx context.Context, runID int64) (int, erro
 		   AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.dst_id = symbols.id)`, runID)
 	if err != nil {
 		return 0, fmt.Errorf("registry: prune file callers: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+// PruneFileCallersIn is PruneFileCallers for the synthetic callers of the files
+// named. An empty paths is a no-op.
+func (r *Registry) PruneFileCallersIn(ctx context.Context, runID int64, paths []string) (int, error) {
+	if len(paths) == 0 {
+		return 0, nil
+	}
+	scope, err := json.Marshal(paths)
+	if err != nil {
+		return 0, err
+	}
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM symbols
+		 WHERE index_run_id = ?1 AND kind = 'file'
+		   AND file_id IN (SELECT id FROM files WHERE index_run_id = ?1 AND path IN (SELECT value FROM json_each(?2)))
+		   AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.src_id = symbols.id)
+		   AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.dst_id = symbols.id)`, runID, string(scope))
+	if err != nil {
+		return 0, fmt.Errorf("registry: prune file callers in: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	return int(n), nil

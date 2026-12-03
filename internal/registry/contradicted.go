@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
@@ -22,7 +23,7 @@ const contradictedSQL = `
 	  JOIN symbols hd ON hd.id = h.dst_id
 	  JOIN files hf ON hf.index_run_id = h.index_run_id AND hf.path = h.evidence_file
 	  JOIN compiler_coverage cc ON cc.index_run_id = h.index_run_id AND cc.file_id = hf.id
-	 WHERE h.index_run_id = ?
+	 WHERE h.index_run_id = ?1
 	   AND h.source <> 'compiler'
 	   AND h.kind IN ('CALLS','INSTANTIATES')
 	   AND NOT EXISTS (
@@ -40,14 +41,40 @@ const contradictedSQL = `
 	   AND EXISTS (SELECT 1 FROM edges x JOIN symbols xd ON xd.id = x.dst_id
 	         WHERE x.index_run_id = h.index_run_id AND x.evidence_file = h.evidence_file
 	           AND x.evidence_line = h.evidence_line AND x.source = 'compiler'
-	           AND x.kind IN ('CALLS','INSTANTIATES') AND xd.name = hd.name)`
+	           AND x.kind IN ('CALLS','INSTANTIATES') AND xd.name = hd.name)
+	   AND (?2 IS NULL OR h.evidence_file IN (SELECT value FROM json_each(?2)))`
 
-// WithdrawContradictedCalls removes the heuristic call edges a compiler
-// proved false (see contradictedSQL) and re-binds each reference that pointed
-// at a removed edge's target, on that line, to the one definition of the name
-// the compiler proved there. It returns how many edges went and how many
-// references were re-bound.
+// WithdrawContradictedCalls removes, run-wide, the heuristic call edges a
+// compiler proved false (see contradictedSQL) and re-binds each reference that
+// pointed at a removed edge's target, on that line, to the one definition of
+// the name the compiler proved there. It returns how many edges went and how
+// many references were re-bound.
 func (r *Registry) WithdrawContradictedCalls(ctx context.Context, runID int64) (withdrawn, rebound int, err error) {
+	return r.withdrawContradicted(ctx, runID, nil)
+}
+
+// WithdrawContradictedCallsIn is WithdrawContradictedCalls for the heuristic
+// edges whose evidence is in one of paths. The verdict on an edge depends only
+// on edges and references of its own line, so withdrawing file by file removes
+// exactly what one run-wide call would, provided no later write adds a
+// compiler edge on a line already judged; the streaming pass defers files that
+// can still get one. An empty paths is a no-op.
+func (r *Registry) WithdrawContradictedCallsIn(ctx context.Context, runID int64, paths []string) (withdrawn, rebound int, err error) {
+	if len(paths) == 0 {
+		return 0, 0, nil
+	}
+	scope, err := json.Marshal(paths)
+	if err != nil {
+		return 0, 0, err
+	}
+	return r.withdrawContradicted(ctx, runID, string(scope))
+}
+
+// withdrawContradicted does the work of both; a nil scope is the whole run,
+// otherwise it is a JSON array of repository paths. The scope is a bound JSON
+// array and not a temp table because the pool hands out connections and a temp
+// table belongs to one.
+func (r *Registry) withdrawContradicted(ctx context.Context, runID int64, scope any) (withdrawn, rebound int, err error) {
 	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: begin: %w", err)
@@ -60,7 +87,7 @@ func (r *Registry) WithdrawContradictedCalls(ctx context.Context, runID int64) (
 	if _, err := tx.ExecContext(ctx, `DELETE FROM contradicted_edge`); err != nil {
 		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO contradicted_edge (id) `+contradictedSQL, runID); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO contradicted_edge (id) `+contradictedSQL, runID, scope); err != nil {
 		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: select: %w", err)
 	}
 
