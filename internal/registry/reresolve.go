@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // Reads and writes for choosing which references an incremental pass must
@@ -30,9 +32,17 @@ const resolverEdgeKinds = `'CALLS','INSTANTIATES','EXTENDS','IMPLEMENTS','REFERE
 const idChunk = 500
 
 // SymbolSignature is what resolution can see of a definition other than its
-// row id: the fields of SymbolIndexEntry that a candidate is judged by. Two
-// versions of a file whose signatures are equal offer every reference the
-// same candidates.
+// row id and position: the fields of SymbolIndexEntry that a candidate is
+// judged by. Two versions of a file whose signatures are equal offer every
+// reference the same candidates.
+//
+// Private, Trait, Singleton, Conditional and RefImpl are the symbols.flags bits
+// the resolver reads: unreachablePrivate and inherited dispatch (Private), trait
+// overrides (Trait), Ruby class-method dispatch (Singleton), and the Rust and C
+// conditional tie-breaks (Conditional, RefImpl). A change to any of them can
+// change which candidate a reference in another file binds to, so it is a
+// signature change. TestSymbolSignatureCoversEveryJudgedField keeps this list
+// whole.
 type SymbolSignature struct {
 	Name       string
 	Kind       string
@@ -40,15 +50,40 @@ type SymbolSignature struct {
 	Exported   bool
 	ParamCount int
 	ReturnType string
+
+	Private, Trait, Singleton, Conditional, RefImpl bool
 }
 
 // Key is the signature as one comparable string.
 func (s SymbolSignature) Key() string {
-	exp := "0"
-	if s.Exported {
-		exp = "1"
+	b := func(v bool) string {
+		if v {
+			return "1"
+		}
+		return "0"
 	}
-	return strings.Join([]string{s.Name, s.Kind, s.FQN, exp, fmt.Sprint(s.ParamCount), s.ReturnType}, "\x00")
+	return strings.Join([]string{
+		s.Name, s.Kind, s.FQN, b(s.Exported), fmt.Sprint(s.ParamCount), s.ReturnType,
+		b(s.Private), b(s.Trait), b(s.Singleton), b(s.Conditional), b(s.RefImpl),
+	}, "\x00")
+}
+
+// SignatureOf is a parsed symbol as resolution judges it.
+func SignatureOf(s model.Symbol) SymbolSignature {
+	return SymbolSignature{
+		Name: s.Name, Kind: string(s.Kind), FQN: s.FQN, Exported: s.Exported,
+		ParamCount: int(s.ParamCount), ReturnType: s.ReturnType,
+		Private: s.Private, Trait: s.Trait, Singleton: s.Singleton,
+		Conditional: s.Conditional, RefImpl: s.RefImpl,
+	}
+}
+
+// setFlags reads the symbols.flags bit set into the signature, as
+// SymbolIndexEntry.setFlags does for a candidate.
+func (s *SymbolSignature) setFlags(flags int) {
+	s.Private, s.Trait = flags&model.SymbolFlagPrivate != 0, flags&model.SymbolFlagTrait != 0
+	s.Singleton, s.Conditional = flags&model.SymbolFlagSingleton != 0, flags&model.SymbolFlagConditional != 0
+	s.RefImpl = flags&model.SymbolFlagRefImpl != 0
 }
 
 // FileSnapshot is a file as the committed run holds it, read before an
@@ -75,19 +110,20 @@ func (r *Registry) SnapshotFile(ctx context.Context, runID int64, path string) (
 		return snap, false, fmt.Errorf("registry: snapshot %s: %w", path, err)
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT name, kind, fqn, exported, param_count, return_type
+		SELECT name, kind, fqn, exported, param_count, return_type, flags
 		  FROM symbols WHERE file_id = ? AND kind <> ?`, fileID, FileCallerKind)
 	if err != nil {
 		return snap, false, fmt.Errorf("registry: snapshot %s: symbols: %w", path, err)
 	}
 	for rows.Next() {
 		var s SymbolSignature
-		var exported int
-		if err := rows.Scan(&s.Name, &s.Kind, &s.FQN, &exported, &s.ParamCount, &s.ReturnType); err != nil {
+		var exported, flags int
+		if err := rows.Scan(&s.Name, &s.Kind, &s.FQN, &exported, &s.ParamCount, &s.ReturnType, &flags); err != nil {
 			_ = rows.Close()
 			return snap, false, err
 		}
 		s.Exported = exported == 1
+		s.setFlags(flags)
 		snap.Symbols = append(snap.Symbols, s)
 	}
 	_ = rows.Close()

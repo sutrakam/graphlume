@@ -166,10 +166,8 @@ func (p *reresolvePlan) noteWritten(f model.File, symbols []model.Symbol, import
 		if string(s.Kind) == registry.FileCallerKind {
 			continue
 		}
-		snap.Symbols = append(snap.Symbols, registry.SymbolSignature{
-			Name: s.Name, Kind: string(s.Kind), FQN: s.FQN, Exported: s.Exported,
-			ParamCount: int(s.ParamCount), ReturnType: s.ReturnType,
-		})
+		snap.Symbols = append(snap.Symbols, registry.SignatureOf(s))
+
 	}
 	p.after[f.Path] = snap
 }
