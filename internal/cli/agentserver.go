@@ -179,14 +179,17 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 			cleanup()
 			return nil, nil, err
 		}
+		// Lines go through one writer goroutine that takes the lock once per
+		// burst; closing it writes what is queued and records the drops.
+		bw := auditfile.NewBatcher(w)
 		closers = append(closers, func() {
-			_ = w.Flush()
+			_ = bw.Close()
 			if n := w.Dropped(); n > 0 {
 				g.Log().Warn("audit log: lines dropped because another process held the log's lock for longer than the wait",
 					"path", auditPath, "dropped", n, "wait", auditfile.DefaultLockWait)
 			}
 		})
-		deps.Audit = devmcp.NewAuditLog(w)
+		deps.Audit = devmcp.NewAuditLog(bw)
 		// The argument hash is salted per user and the salt persists, so a
 		// user's logs compare across restarts. Without it the log still
 		// records no arguments; only the hashes stop matching across runs.

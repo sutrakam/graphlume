@@ -21,6 +21,7 @@
 package auditfile
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -145,6 +146,58 @@ func (w *Writer) Write(p []byte) (int, error) {
 	defer func() { _ = lock.Unlock() }()
 	w.recordDropped()
 	return w.writeLocked(p)
+}
+
+// WriteBatch appends p, which holds one or more whole lines, under one lock
+// acquisition. Rotation is checked once, before the batch, so a batch may take
+// the log past MaxBytes by its own length (the Batcher caps it at 256 KiB). If
+// the log ends in a line that was never finished (a writer died mid-write),
+// a newline is written first so the batch's first line is not glued to it.
+// On a lock that stays busy, or a failed write, nothing of the batch is
+// counted as written: every line in it is added to Dropped.
+func (w *Writer) WriteBatch(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	lines := uint64(bytes.Count(p, []byte("\n")))
+	if p[len(p)-1] != '\n' {
+		lines++
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	lock, err := w.lock()
+	if err != nil {
+		w.dropped.Add(lines)
+		return 0, err
+	}
+	defer func() { _ = lock.Unlock() }()
+	w.recordDropped()
+	if tornTail(w.path) {
+		p = append([]byte{'\n'}, p...)
+	}
+	n, err := w.writeLocked(p)
+	if err != nil {
+		w.dropped.Add(lines)
+	}
+	return n, err
+}
+
+// tornTail reports whether the log is non-empty and does not end in a newline.
+func tornTail(path string) bool {
+	f, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil || fi.Size() == 0 {
+		return false
+	}
+	var b [1]byte
+	if _, err := f.ReadAt(b[:], fi.Size()-1); err != nil {
+		return false
+	}
+	return b[0] != '\n'
 }
 
 // Dropped is how many lines this writer did not write because it could not

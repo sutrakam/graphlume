@@ -560,9 +560,18 @@ func TestTeamAuditLogNamesTheTokenAndNeverHoldsIt(t *testing.T) {
 	}
 	_ = cs.Close()
 
-	raw, err := os.ReadFile(f.audit)
-	if err != nil {
-		t.Fatal(err)
+	// The audit lines are written by a batching goroutine, so they land a
+	// moment after the call returns.
+	var raw []byte
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		var err error
+		if raw, err = os.ReadFile(f.audit); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), "\n") >= 4 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	type event struct {
 		Transport string `json:"transport"`
