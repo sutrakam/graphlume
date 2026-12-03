@@ -2,8 +2,13 @@ package pipeline
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
 
 func (h *harness) filesWithPendingRefs() int {
@@ -61,4 +66,90 @@ func TestCapBoundsWork(t *testing.T) {
 	})
 	full.resolveAll()
 	diffEdges(t, "capped passes", h.edgeSet(), full.edgeSet())
+}
+
+func TestOrderFirst(t *testing.T) {
+	got := orderFirst([]int64{1, 2, 3, 4, 5, 6}, []int64{5, 9}, []int64{3, 5}, []int64{6})
+	if want := []int64{5, 3, 6, 1, 2, 4}; !reflect.DeepEqual(got, want) {
+		t.Errorf("orderFirst = %v, want %v", got, want)
+	}
+}
+
+// TestQueueIsInTheIndex: what a capped step leaves is in the index, not in a
+// file beside it, and the next pass finishes it.
+func TestQueueIsInTheIndex(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, map[string]string{
+		"d.go": "package p\n\nfunc D() {}\n",
+		"a.go": "package p\n\nfunc A() { D() }\n",
+		"b.go": "package p\n\nfunc B() { D() }\n",
+		"c.go": "package p\n\nfunc C() { D() }\n",
+	})
+	h.resolveAll()
+	h.remove("d.go")
+	dir := t.TempDir()
+	if _, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{
+		RunningAs: harnessBuild, Batch: 1, ResolveCap: 1, BacklogDir: dir, Budget: time.Nanosecond,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, backlogFile)); err == nil {
+		t.Error("a resolve.backlog file was written; the queue belongs in the index")
+	}
+	queued, _, err := h.reg.ResolveQueue(ctx, h.runID)
+	if err != nil || len(queued) != 1 {
+		t.Fatalf("queue = %v (%v), want one file", queued, err)
+	}
+	if _, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{
+		RunningAs: harnessBuild, Batch: 1, ResolveCap: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if queued, _, _ = h.reg.ResolveQueue(ctx, h.runID); len(queued) != 0 {
+		t.Errorf("queue after the second pass = %v", queued)
+	}
+}
+
+// TestLegacyBacklogFileIsImported: a resolve.backlog written by the file
+// version is taken into the queue once and removed.
+func TestLegacyBacklogFileIsImported(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, map[string]string{"a.go": "package p\n\nfunc A() {}\n"})
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, backlogFile), []byte("!gotypes\na.go\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := newResolveBacklog(h.reg, h.runID, dir)
+	paths, owed, err := b.load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(paths, []string{"a.go"}) || !owed.GoTypes {
+		t.Errorf("load = %v %+v, want [a.go] with go types owed", paths, owed)
+	}
+	if _, err := os.Stat(filepath.Join(dir, backlogFile)); err == nil {
+		t.Error("the legacy file is still there")
+	}
+}
+
+// TestUncappedPassLeavesTheQueue: a pass with no cap (the edit refresher's
+// synchronous check) does not take a queue another writer left.
+func TestUncappedPassLeavesTheQueue(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, map[string]string{
+		"a.go": "package p\n\nfunc A() {}\n",
+		"b.go": "package p\n\nfunc B() {}\n",
+	})
+	h.resolveAll()
+	if err := h.reg.ReplaceResolveQueue(ctx, h.runID, []string{"b.go"}, registry.ResolveOwed{}); err != nil {
+		t.Fatal(err)
+	}
+	h.write("a.go", "package p\n\nfunc A() { B() }\n")
+	if _, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{RunningAs: harnessBuild}); err != nil {
+		t.Fatal(err)
+	}
+	queued, _, err := h.reg.ResolveQueue(ctx, h.runID)
+	if err != nil || !reflect.DeepEqual(queued, []string{"b.go"}) {
+		t.Errorf("queue = %v (%v), want [b.go] untouched", queued, err)
+	}
 }

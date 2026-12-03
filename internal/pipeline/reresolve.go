@@ -275,13 +275,31 @@ func reresolveIncremental(
 		return nil, err
 	}
 	sel.from(ctx, "pending", byID, pending...)
-	// Files an earlier step selected and did not reach come first of all.
-	queued, _ := lim.backlog.load()
-	for _, path := range queued {
-		if f, ok := byPath[path]; ok {
-			sel.from(ctx, "backlog", byID, f.ID)
+	// Files an earlier step selected and did not reach. Taken first (see
+	// orderFirst below) when this step takes the queue at all.
+	var queued []string
+	var queuedIDs []int64
+	if lim.backlog != nil {
+		var err error
+		if queued, _, err = lim.backlog.load(ctx); err != nil {
+			return nil, fmt.Errorf("read the resolve queue: %w", err)
 		}
 	}
+	if lim.take {
+		for _, path := range queued {
+			if f, ok := byPath[path]; ok {
+				sel.from(ctx, "backlog", byID, f.ID)
+				queuedIDs = append(queuedIDs, f.ID)
+			}
+		}
+	}
+	var changedIDs []int64
+	for path := range p.after {
+		if f, ok := byPath[path]; ok {
+			changedIDs = append(changedIDs, f.ID)
+		}
+	}
+	sort.Slice(changedIDs, func(i, j int) bool { return changedIDs[i] < changedIDs[j] })
 	for path := range p.after {
 		if f, ok := byPath[path]; ok {
 			sel.from(ctx, "changed", byID, f.ID)
@@ -401,6 +419,7 @@ func reresolveIncremental(
 	done := selection{}
 	inheritanceBefore := p.inheritance
 	extraPaths := changed
+	consumedPaths := changed
 	for round := 0; round == 0 || len(sel) > 0; round++ {
 		if round == maxAncestryRounds {
 			// Still moving after the bound: resolve everything not yet
@@ -413,18 +432,13 @@ func reresolveIncremental(
 			}
 		}
 		ids := sel.sorted()
+		if round == 0 {
+			ids = orderFirst(ids, queuedIDs, changedIDs, pending)
+		}
 		if round == 0 && lim.cap > 0 && len(ids) > lim.cap {
-			// More than one step should take. The rest is written down before
-			// anything is reset, together with what is still owed from
-			// before, so that stopping anywhere from here loses no file; the
-			// list shrinks to what is left once this step has resolved.
 			for _, id := range ids[lim.cap:] {
 				deferred = append(deferred, byID[id].Path)
 				deferredIDs[id] = struct{}{}
-			}
-			owed := append(append([]string(nil), queued...), deferred...)
-			if err := lim.backlog.save(owed, lim.owesTypes); err != nil {
-				return nil, fmt.Errorf("record the files left for the next step: %w", err)
 			}
 			ids = ids[:lim.cap]
 		}
@@ -439,7 +453,19 @@ func reresolveIncremental(
 			return nil, err
 		}
 		old = append(old, inheritanceBefore...)
-		if _, _, err := reg.ResetFileResolutions(ctx, runID, ids); err != nil {
+		if round == 0 && lim.backlog != nil {
+			// What this step leaves (and everything still owed from before)
+			// is committed with the resets that start it: stopping anywhere
+			// from here loses no file. The changed rows whose names chose this
+			// selection are consumed by the same commit.
+			owe := append([]string(nil), deferred...)
+			if !lim.take {
+				owe = append(append([]string(nil), queued...), deferred...)
+			}
+			if _, _, err := reg.ResetAndQueue(ctx, runID, ids, owe, lim.owed.Or(owedFor(deferred)), consumedPaths); err != nil {
+				return nil, fmt.Errorf("reset and queue: %w", err)
+			}
+		} else if _, _, err := reg.ResetFileResolutions(ctx, runID, ids); err != nil {
 			return nil, err
 		}
 		ropts := ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: !routesTouched}
@@ -488,7 +514,12 @@ func reresolveIncremental(
 	// What this step left is all that is owed now; with nothing left the
 	// backlog is gone. A deferred Go file is a type check still to run.
 	if lim.backlog != nil {
-		if err := lim.backlog.save(deferred, lim.owesTypes || goPath(deferred)); err != nil {
+		left := deferred
+		if !lim.take {
+			// Not this step's queue to settle: keep it as it was.
+			left = append(append([]string(nil), queued...), deferred...)
+		}
+		if err := lim.backlog.save(ctx, left, lim.owed.Or(owedFor(deferred))); err != nil {
 			return nil, fmt.Errorf("record the files left for the next step: %w", err)
 		}
 	}
@@ -892,13 +923,49 @@ func ancestryMembers(
 	return reg.NamesInFilesDefining(ctx, runID, keys(types))
 }
 
-// resolveLimit bounds one re-resolution step. The zero value is no bound.
+// resolveLimit bounds one re-resolution step. The zero value is no bound and
+// no queue.
 type resolveLimit struct {
-	// cap is the most files one step re-resolves; the rest go to backlog.
-	cap     int
+	// cap is the most files one step re-resolves; the rest are queued.
+	cap int
+	// take is whether the step takes the queue into its selection. A pass
+	// with a cap takes it; an uncapped pass (the edit refresher's check)
+	// leaves it to the writer that drains it.
+	take    bool
 	backlog *resolveBacklog
-	// owesTypes is whether the Go type check is already owed from before.
-	owesTypes bool
+	// owed is what the run already owed before this step.
+	owed registry.ResolveOwed
+}
+
+// orderFirst returns ids (a sorted selection) with the members of each group,
+// in group order, first, and the rest after them in ascending order. A step
+// with a cap takes the head, so this is the order debt is paid in.
+func orderFirst(ids []int64, groups ...[]int64) []int64 {
+	in := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		in[id] = true
+	}
+	out := make([]int64, 0, len(ids))
+	placed := make(map[int64]bool, len(ids))
+	for _, g := range groups {
+		for _, id := range g {
+			if in[id] && !placed[id] {
+				placed[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	for _, id := range ids {
+		if !placed[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// owedFor is what deferring these paths owes.
+func owedFor(paths []string) registry.ResolveOwed {
+	return registry.ResolveOwed{GoTypes: goPath(paths)}
 }
 
 func goPath(paths []string) bool {

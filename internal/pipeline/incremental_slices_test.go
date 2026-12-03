@@ -36,6 +36,9 @@ func TestSlicedIncrementalEquivalence(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dir, backlogFile)); err == nil {
 				t.Error("the backlog is still on disk after the pass finished")
 			}
+			if q, owed, _ := inc.reg.ResolveQueue(context.Background(), inc.runID); len(q) != 0 || owed.Any() {
+				t.Errorf("queue %v owed %+v after the pass finished", q, owed)
+			}
 			diffEdges(t, "sliced incremental index", inc.edgeSet(), want)
 		})
 	}
@@ -115,30 +118,6 @@ func TestLargeChangeIsABulkChange(t *testing.T) {
 		RunningAs: harnessBuild, BulkMin: 4,
 	}); err != nil {
 		t.Fatalf("below the threshold: %v", err)
-	}
-}
-
-func TestBacklogRoundTrip(t *testing.T) {
-	b := newResolveBacklog(t.TempDir())
-	if p, owes := b.load(); len(p) != 0 || owes {
-		t.Fatalf("a new backlog holds %v %v", p, owes)
-	}
-	if err := b.save([]string{"b.go", "a.go", "a.go"}, true); err != nil {
-		t.Fatal(err)
-	}
-	p, owes := b.load()
-	if len(p) != 2 || p[0] != "a.go" || p[1] != "b.go" || !owes {
-		t.Errorf("load = %v %v, want [a.go b.go] true", p, owes)
-	}
-	if err := b.save(nil, false); err != nil {
-		t.Fatal(err)
-	}
-	if p, owes := b.load(); len(p) != 0 || owes {
-		t.Errorf("an emptied backlog holds %v %v", p, owes)
-	}
-	var none *resolveBacklog
-	if err := none.save([]string{"x"}, true); err != nil || none.size() != 0 {
-		t.Error("a nil backlog must be a no-op")
 	}
 }
 

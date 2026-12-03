@@ -277,12 +277,12 @@ type IncrementalOptions struct {
 	// means semantic search is off for this pass.
 	Vectors registry.VectorWriter
 	// ResolveCap is the most unchanged files one step re-resolves because a
-	// change made their references stale; the rest are written to a backlog
-	// in BacklogDir and taken by the next step. Zero, or no BacklogDir, is no
-	// cap. Without it a single edit to a widely used name selected thousands of
+	// change made their references stale; the rest are queued in the index
+	// and taken by the next step. Zero is no cap. Without it a single edit to a widely used name selected thousands of
 	// files and held the writer lock for as long as they took.
 	ResolveCap int
-	// BacklogDir is where the backlog is kept, the index's directory.
+	// BacklogDir is the index's directory, read once for a resolve.backlog
+	// file an earlier build left there.
 	BacklogDir string
 	// Workers is how many files are read and parsed ahead of the one being
 	// written. Writing stays one file at a time, in order; parsing was the
@@ -498,12 +498,12 @@ func Incremental(
 	if opts.Resolve && (stats.Added > 0 || stats.Modified > 0 || stats.Deleted > 0) {
 		// Not only the changed files: every file whose references a change
 		// can rebind, so the graph is the one a full index would build.
-		backlog := newResolveBacklog(opts.BacklogDir)
-		_, owesTypes := backlog.load()
-		lim := resolveLimit{backlog: backlog, owesTypes: owesTypes}
-		if backlog != nil {
-			lim.cap = opts.ResolveCap
+		backlog := newResolveBacklog(reg, runID, opts.BacklogDir)
+		_, owed, err := backlog.load(ctx)
+		if err != nil {
+			return stats, fmt.Errorf("read the resolve queue: %w", err)
 		}
+		lim := resolveLimit{backlog: backlog, owed: owed, cap: opts.ResolveCap, take: opts.ResolveCap > 0}
 		paths, err := reresolveIncremental(ctx, reg, runID, plan, routeTouched, lim)
 		if err != nil {
 			return stats, fmt.Errorf("incremental resolve: %w", err)
@@ -530,12 +530,17 @@ func Incremental(
 				break
 			}
 		}
-		if goTouched || owesTypes {
-			if left, _ := backlog.load(); len(left) > 0 {
+		if goTouched || owed.GoTypes {
+			left, owedNow, err := backlog.load(ctx)
+			if err != nil {
+				return stats, fmt.Errorf("read the resolve queue: %w", err)
+			}
+			if lim.take && len(left) > 0 {
 				// More files still to re-resolve: the type check runs once
-				// they are done, not after every step. It is recorded as
-				// owed, so stopping here does not forget it.
-				if err := backlog.save(left, true); err != nil {
+				// they are done, not after every step, and is recorded as
+				// owed so stopping here does not forget it.
+				owedNow.GoTypes = true
+				if err := backlog.save(ctx, left, owedNow); err != nil {
 					return stats, fmt.Errorf("record the type check owed: %w", err)
 				}
 			} else {
@@ -543,7 +548,12 @@ func Incremental(
 					_ = CheckGoTypes(ctx, reg, runID, GoTypesOptions{Root: opts.Root})
 				}
 				_, _ = MountGoRouters(ctx, reg, runID)
-				_ = backlog.save(nil, false)
+				// Settled for the files resolved so far; still owed if a
+				// queue this pass did not take holds more.
+				owedNow.GoTypes = len(left) > 0
+				if err := backlog.save(ctx, left, owedNow); err != nil {
+					return stats, fmt.Errorf("record the type check: %w", err)
+				}
 			}
 		}
 		// The other languages' proof comes from SCIP indexes `resolve` cached.
@@ -764,9 +774,10 @@ func Refresh(
 	if err != nil {
 		return stats, err
 	}
-	if stats.Remaining == 0 {
+	if stats.Remaining == 0 && opts.ResolveCap > 0 {
 		// Every changed file is in. Files whose references a step left for the
-		// next are resolved now, while the budget lasts.
+		// next are resolved now, while the budget lasts. An uncapped pass
+		// (the edit refresher's check) leaves a queue another writer holds.
 		left, err := drainResolveBacklog(ctx, reg, runID, incOpts, opts.Budget, began)
 		if err != nil {
 			return stats, err

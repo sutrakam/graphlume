@@ -731,11 +731,12 @@ func refreshIndex(
 	}
 	if g.refreshBatch > 0 && g.refreshResolveCap > 0 {
 		ropts.ResolveCap = g.refreshResolveCap
-		ropts.BacklogDir = filepath.Dir(g.DBPath())
 	}
 	if g.bulkRebuild {
 		// A change this large is applied faster by rebuilding; see
 		// pipeline.ErrBulkChange.
+	// Read once for a resolve.backlog an earlier build left beside the index.
+	ropts.BacklogDir = filepath.Dir(g.DBPath())
 		ropts.BulkMin, ropts.BulkShare = bulkRebuildMin, bulkRebuildShare
 	}
 	stats, err := pipeline.Refresh(ctx, reg, current.ID, walker, ropts)

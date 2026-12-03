@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
@@ -207,7 +206,7 @@ func countWork(changes []FileChange) int {
 
 // drainResolveBacklog re-resolves the files earlier steps left, a step at a
 // time, until none are left or the budget (counted from began) has passed. It
-// returns how many are left. At least one step runs when there is a backlog.
+// returns how many are left. At least one step runs when there is a queue.
 func drainResolveBacklog(
 	ctx context.Context,
 	reg *registry.Registry,
@@ -216,55 +215,62 @@ func drainResolveBacklog(
 	budget time.Duration,
 	began time.Time,
 ) (int, error) {
-	backlog := newResolveBacklog(opts.BacklogDir)
-	if backlog == nil {
-		return 0, nil
-	}
+	backlog := newResolveBacklog(reg, runID, opts.BacklogDir)
 	first := true
 	for {
-		paths, owesTypes := backlog.load()
-		if len(paths) == 0 && !owesTypes {
+		paths, owed, err := backlog.load(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("read the resolve queue: %w", err)
+		}
+		if len(paths) == 0 && !owed.Any() {
 			return 0, nil
 		}
 		if !first && budget > 0 && time.Since(began) >= budget {
 			return len(paths), nil
 		}
 		first = false
-		plan, err := planReresolve(ctx, reg, runID, nil)
-		if err != nil {
-			return len(paths), fmt.Errorf("plan re-resolution: %w", err)
-		}
-		lim := resolveLimit{cap: opts.ResolveCap, backlog: backlog, owesTypes: owesTypes}
-		resolved, err := reresolveIncremental(ctx, reg, runID, plan, false, lim)
-		if err != nil {
-			return len(paths), fmt.Errorf("incremental resolve: %w", err)
-		}
-		left, _ := backlog.load()
-		if len(left) > 0 {
-			// The type check waits for the last step; keep it owed.
-			if err := backlog.save(left, true); err != nil {
-				return len(left), err
+		if len(paths) > 0 {
+			plan, err := planReresolve(ctx, reg, runID, nil)
+			if err != nil {
+				return len(paths), fmt.Errorf("plan re-resolution: %w", err)
 			}
-			if len(resolved) == 0 {
-				// Nothing moved: the files named are gone. Do not spin.
-				return len(left), nil
+			lim := resolveLimit{cap: opts.ResolveCap, take: true, backlog: backlog, owed: owed}
+			resolved, err := reresolveIncremental(ctx, reg, runID, plan, false, lim)
+			if err != nil {
+				return len(paths), fmt.Errorf("incremental resolve: %w", err)
 			}
-			continue
-		}
-		goFiles := owesTypes
-		for _, p := range resolved {
-			if strings.HasSuffix(p, ".go") {
-				goFiles = true
-				break
+			left, owedNow, err := backlog.load(ctx)
+			if err != nil {
+				return len(paths), err
 			}
-		}
-		if goFiles {
-			if opts.Root != "" {
-				_ = CheckGoTypes(ctx, reg, runID, GoTypesOptions{Root: opts.Root})
+			if len(left) > 0 {
+				if len(resolved) == 0 {
+					// Nothing moved: the files named are gone. Do not spin.
+					return len(left), nil
+				}
+				// The type check waits for the last step; keep it owed.
+				if err := backlog.save(ctx, left, owedNow.Or(owedFor(resolved))); err != nil {
+					return len(left), err
+				}
+				continue
 			}
-			_, _ = MountGoRouters(ctx, reg, runID)
+			owed = owedNow.Or(owedFor(resolved))
 		}
-		_ = backlog.save(nil, false)
-		return 0, nil
+		if err := settleOwed(ctx, reg, runID, opts.Root, owed); err != nil {
+			return 0, err
+		}
+		return 0, backlog.save(ctx, nil, registry.ResolveOwed{})
 	}
+}
+
+// settleOwed runs the run-wide passes a queue deferred, once, when it is
+// empty.
+func settleOwed(ctx context.Context, reg *registry.Registry, runID int64, root string, owed registry.ResolveOwed) error {
+	if owed.GoTypes {
+		if root != "" {
+			_ = CheckGoTypes(ctx, reg, runID, GoTypesOptions{Root: root})
+		}
+		_, _ = MountGoRouters(ctx, reg, runID)
+	}
+	return nil
 }

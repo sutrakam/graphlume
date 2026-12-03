@@ -2,100 +2,100 @@ package pipeline
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
 
-// backlogFile is where files still owed a re-resolution are recorded, beside
-// the index.
+// backlogFile is the file the backlog was kept in before it moved into the
+// index (migration 0009). A file left by that version is imported once.
 const backlogFile = "resolve.backlog"
 
-// goTypesOwed is the backlog's first line when the Go type check has not run
-// since a Go file was re-resolved. It is deferred with the files so that a
-// pass that stops, or a process that dies, still owes it.
+// goTypesOwed was that file's first line when the Go type check was owed.
 const goTypesOwed = "!gotypes"
 
-// resolveBacklog is the durable list of files whose references a change made
-// stale and that one step did not get to. A step re-resolves at most
-// ResolveCap files; the rest are written here BEFORE the step starts, so a
-// crash loses nothing, and are taken first by the next step. It is a plain
-// file, as reindex.pending is: it needs no schema change and survives a
-// restore of the database.
+// resolveBacklog is the run's re-resolution queue: files a step selected and
+// did not reach, and the run-wide passes deferred until there are none. It is
+// registry.ResolveQueue; this type adds the one-time import of the legacy
+// file and keeps the pipeline's call sites short.
 type resolveBacklog struct {
-	path string
+	reg    *registry.Registry
+	runID  int64
+	legacy string // the legacy file's path, or "" when there is no index directory
 }
 
-func newResolveBacklog(dir string) *resolveBacklog {
-	if dir == "" {
+func newResolveBacklog(reg *registry.Registry, runID int64, dir string) *resolveBacklog {
+	b := &resolveBacklog{reg: reg, runID: runID}
+	if dir != "" {
+		b.legacy = filepath.Join(dir, backlogFile)
+	}
+	return b
+}
+
+// load returns the queued files, oldest first, and what is owed.
+func (b *resolveBacklog) load(ctx context.Context) ([]string, registry.ResolveOwed, error) {
+	if b == nil {
+		return nil, registry.ResolveOwed{}, nil
+	}
+	if err := b.importLegacy(ctx); err != nil {
+		return nil, registry.ResolveOwed{}, err
+	}
+	return b.reg.ResolveQueue(ctx, b.runID)
+}
+
+// save replaces the queue and what is owed.
+func (b *resolveBacklog) save(ctx context.Context, paths []string, owed registry.ResolveOwed) error {
+	if b == nil {
 		return nil
 	}
-	return &resolveBacklog{path: filepath.Join(dir, backlogFile)}
+	return b.reg.ReplaceResolveQueue(ctx, b.runID, paths, owed)
 }
 
-// load returns the files in the backlog and whether a type check is owed.
-func (b *resolveBacklog) load() (paths []string, owesTypes bool) {
-	if b == nil {
-		return nil, false
+// size is how many files the queue holds.
+func (b *resolveBacklog) size(ctx context.Context) int {
+	p, _, _ := b.load(ctx)
+	return len(p)
+}
+
+// importLegacy moves a resolve.backlog file into the queue and removes it.
+func (b *resolveBacklog) importLegacy(ctx context.Context) error {
+	if b.legacy == "" {
+		return nil
 	}
-	f, err := os.Open(b.path)
+	f, err := os.Open(b.legacy)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		return nil, false
+		return err
 	}
-	defer func() { _ = f.Close() }()
+	var paths []string
+	owed := registry.ResolveOwed{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		switch {
+		switch line := strings.TrimSpace(sc.Text()); {
 		case line == "":
 		case line == goTypesOwed:
-			owesTypes = true
+			owed.GoTypes = true
 		default:
 			paths = append(paths, line)
 		}
 	}
-	return paths, owesTypes
-}
-
-// save replaces the backlog. Nothing to record removes the file. The write is
-// to a temporary file and a rename, so a reader never sees half a list.
-func (b *resolveBacklog) save(paths []string, owesTypes bool) error {
-	if b == nil {
-		return nil
-	}
-	if len(paths) == 0 && !owesTypes {
-		if err := os.Remove(b.path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-	uniq := make(map[string]struct{}, len(paths))
-	for _, p := range paths {
-		uniq[p] = struct{}{}
-	}
-	sorted := make([]string, 0, len(uniq))
-	for p := range uniq {
-		sorted = append(sorted, p)
-	}
-	sort.Strings(sorted)
-	var sb strings.Builder
-	if owesTypes {
-		sb.WriteString(goTypesOwed + "\n")
-	}
-	for _, p := range sorted {
-		sb.WriteString(p + "\n")
-	}
-	tmp := b.path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(sb.String()), 0o600); err != nil {
+	_ = f.Close()
+	if err := sc.Err(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, b.path)
-}
-
-// size is how many files the backlog holds.
-func (b *resolveBacklog) size() int {
-	p, _ := b.load()
-	return len(p)
+	have, had, err := b.reg.ResolveQueue(ctx, b.runID)
+	if err != nil {
+		return err
+	}
+	if err := b.reg.ReplaceResolveQueue(ctx, b.runID, append(have, paths...), had.Or(owed)); err != nil {
+		return err
+	}
+	return os.Remove(b.legacy)
 }
