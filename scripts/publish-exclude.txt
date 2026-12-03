@@ -48,4 +48,6 @@ scripts/pre-push.sh
 scripts/sync-cli-reference.sh
 scripts/publish.sh
 scripts/publish-exclude.txt
+scripts/import-pr.sh
+scripts/importpr/
 llms-full.txt
