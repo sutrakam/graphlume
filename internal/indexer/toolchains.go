@@ -96,8 +96,3 @@ func migrateLegacyBinary(pin Pin) (bool, error) {
 	_ = os.Chmod(filepath.Join(dstDir, name), 0o755) //nolint:gosec // G302: an executable toolchain binary
 	return true, nil
 }
-
-// nodePinsForHost is replaced by node.go (Task 8).
-func nodePinsForHost() []nodePin { return nil }
-
-type nodePin struct{ Version string }

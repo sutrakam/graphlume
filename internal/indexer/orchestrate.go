@@ -211,6 +211,9 @@ type Plan struct {
 	ManagedNode       bool
 	ContainerWorkcopy bool
 	JavaOffline       bool
+	// ManagedNodeBin is the bin directory of the managed Node that stands in
+	// for the system one, or "" when none is used.
+	ManagedNodeBin string
 
 	// Sources counts source files per language for the languages whose code
 	// can exist without a project marker (Python, C and C++, C#). It is how
@@ -416,6 +419,22 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 	}
 
 	plan.Toolchain = Probe(ctx, opts.Runner, opts.Audit, toolsFor(projects, plan.RunnerFor)...)
+
+	// A managed Node the user turned on stands in for a missing or too-old
+	// system Node. It is only used when already installed here; Execute
+	// installs it.
+	if cfg.IndexerManagedNode {
+		if bin := ManagedNodeBin(); bin != "" {
+			if !plan.Toolchain.Has(ToolNode) || nodeTooOld(plan.Toolchain.Tools[ToolNode].Version) {
+				if plan.Toolchain.Tools == nil {
+					plan.Toolchain.Tools = map[Tool]ToolStatus{}
+				}
+				plan.Toolchain.Tools[ToolNode] = ToolStatus{Tool: ToolNode, Present: true,
+					Path: filepath.Join(bin, nodeExe()), Version: "v" + ManagedNodeVersion}
+				plan.ManagedNodeBin = bin
+			}
+		}
+	}
 
 	prov := &Provisioner{
 		NPMInstall:   cfg.IndexerNPMInstall,
@@ -833,7 +852,15 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 		prov.InstalledGo = v.String()
 	}
 	prov.Log = log
+	if plan.ManagedNode && plan.ManagedNodeBin == "" && !plan.Toolchain.Has(ToolNode) {
+		if bin, err := prov.EnsureManagedNode(ctx); err == nil {
+			plan.ManagedNodeBin = bin
+		} else if log != nil {
+			log.Warn("managed Node was not installed: " + err.Error())
+		}
+	}
 	exec := &Executor{
+		ManagedNodeBin:      plan.ManagedNodeBin,
 		AllowRepoBuild:      plan.Restrictions.PermitRepoBuild(plan.AllowRepoBuild || opts.AllowRepoBuild),
 		BuildAllowedFor:     func(l Language) bool { return plan.BuildConsent[l] },
 		Runner:              opts.Runner,

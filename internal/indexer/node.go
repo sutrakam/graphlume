@@ -1,9 +1,18 @@
 package indexer
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/archive"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/errs"
 )
 
 // MinNodeMajor is the oldest Node that runs the pinned scip-typescript and
@@ -62,4 +71,139 @@ func applyNodePreflight(plan *Plan, step *Step) {
 	if adv != "" && step.Advisory == "" {
 		step.Advisory = adv
 	}
+}
+
+// ManagedNodeVersion is the Node GraphLume downloads when
+// accuracy.indexers.managed_node is on and no usable Node is installed: the
+// newest 24.x "Krypton" LTS at least 14 days old on 2026-12-02.
+const ManagedNodeVersion = "24.22.3"
+
+type nodePin struct {
+	Version string
+	URL     string
+	SHA256  string
+	Zip     bool
+}
+
+// managedNodePins come from https://nodejs.org/dist/v24.22.3/SHASUMS256.txt.
+var managedNodePins = map[string]nodePin{
+	"darwin/arm64":  {ManagedNodeVersion, "https://nodejs.org/dist/v24.22.3/node-v24.22.3-darwin-arm64.tar.gz", "ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd", false},
+	"darwin/amd64":  {ManagedNodeVersion, "https://nodejs.org/dist/v24.22.3/node-v24.22.3-darwin-x64.tar.gz", "977614af0504c81045e7fd85596dbca0e5f951b96681516dadafedcca8c447f7", false},
+	"linux/arm64":   {ManagedNodeVersion, "https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-arm64.tar.gz", "261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8", false},
+	"linux/amd64":   {ManagedNodeVersion, "https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.gz", "061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2", false},
+	"windows/arm64": {ManagedNodeVersion, "https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-arm64.zip", "b3cc74a295b39d4f273271e96f58c06dd2b35757ca12abec64c7d0598b434f14", true},
+	"windows/amd64": {ManagedNodeVersion, "https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip", "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f", true},
+}
+
+// nodePinsForHost is the managed Node pin for this machine, if there is one.
+func nodePinsForHost() []nodePin {
+	if np, ok := managedNodePins[runtime.GOOS+"/"+runtime.GOARCH]; ok {
+		return []nodePin{np}
+	}
+	return nil
+}
+
+// ManagedNodeBin returns the bin directory of an installed managed Node, or
+// "" when there is none.
+func ManagedNodeBin() string {
+	for _, np := range nodePinsForHost() {
+		bin := filepath.Join(ToolchainDir(Indexer("node"), np.Version), "bin")
+		name := "node"
+		if runtime.GOOS == "windows" {
+			name = "node.exe"
+		}
+		if fi, err := os.Stat(filepath.Join(bin, name)); err == nil && fi.Mode().IsRegular() {
+			return bin
+		}
+	}
+	return ""
+}
+
+// ErrManagedNodeOff means managed Node was wanted and the user has not
+// turned accuracy.indexers.managed_node on.
+var ErrManagedNodeOff = errors.New("managed Node is off: set accuracy.indexers.managed_node: true in your user config to let GraphLume download a pinned Node")
+
+// EnsureManagedNode returns the bin directory of the managed Node,
+// installing it first when it is missing. Policy and consent apply as for
+// any indexer: managed_node: true is the consent to download.
+func (p *Provisioner) EnsureManagedNode(ctx context.Context) (string, error) {
+	if !p.ManagedNode {
+		return "", ErrManagedNodeOff
+	}
+	if bin := ManagedNodeBin(); bin != "" {
+		return bin, nil
+	}
+	pins := nodePinsForHost()
+	if len(pins) == 0 {
+		return "", errs.New(errs.KindUnsupported, "indexer.EnsureManagedNode", "no managed Node for "+runtime.GOOS+"/"+runtime.GOARCH)
+	}
+	if p.Policy == config.ProvisionNever {
+		return "", errs.New(errs.KindUnsupported, "indexer.EnsureManagedNode", "accuracy.indexers.provision is never")
+	}
+	return p.installManagedNode(ctx, pins[0])
+}
+
+// installManagedNode downloads np, checks its SHA-256, and keeps only the
+// node binary and its LICENSE: npm, corepack and the headers are not needed
+// to run an indexer and are not installed.
+func (p *Provisioner) installManagedNode(ctx context.Context, np nodePin) (string, error) {
+	const op = "indexer.installManagedNode"
+	final := ToolchainDir(Indexer("node"), np.Version)
+	if final == "" {
+		return "", errs.New(errs.KindInternal, op, "unable to locate the user cache directory for toolchains")
+	}
+	scratch, cleanup, err := scratchDir("node")
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	archivePath := filepath.Join(scratch, "node-archive")
+	if err := p.fetchVerified(ctx, np.URL, np.SHA256, archivePath, 0o600, "node "+np.Version); err != nil {
+		return "", err
+	}
+	stage := final + ".partial"
+	_ = os.RemoveAll(stage)
+	sel := func(name string) (string, bool) {
+		_, rest, ok := strings.Cut(name, "/")
+		if !ok {
+			return "", false
+		}
+		switch rest {
+		case "bin/node":
+			return "bin/node", true
+		case "node.exe":
+			return "bin/node.exe", true
+		case "LICENSE":
+			return "LICENSE", true
+		}
+		return "", false
+	}
+	if np.Zip {
+		_, err = archive.ExtractZip(archivePath, stage, archive.Options{Select: sel})
+	} else {
+		_, err = archive.ExtractTarGz(archivePath, stage, archive.Options{Select: sel})
+	}
+	if err != nil {
+		_ = os.RemoveAll(stage)
+		return "", errs.Wrap(errs.KindCorrupt, op, err)
+	}
+	_ = os.RemoveAll(final)
+	if err := os.Rename(stage, final); err != nil {
+		_ = os.RemoveAll(stage)
+		return "", errs.Wrap(errs.KindInternal, op, err)
+	}
+	recordErr(p.Audit, ActionProvision, AuditRecord{Indexer: Indexer("node")}, nil)
+	return filepath.Join(final, "bin"), nil
+}
+
+func nodeTooOld(banner string) bool {
+	b, _ := nodePreflight(banner)
+	return b != ""
+}
+
+func nodeExe() string {
+	if runtime.GOOS == "windows" {
+		return "node.exe"
+	}
+	return "node"
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
 )
 
@@ -65,6 +66,9 @@ type Executor struct {
 	ContainerWorkcopy bool
 	// JavaOffline is config accuracy.indexers.java_offline.
 	JavaOffline bool
+	// ManagedNodeBin is the bin directory of a managed Node, put first on
+	// PATH for the native TypeScript and Python indexers.
+	ManagedNodeBin string
 
 	// Timeout bounds one indexer. This is config.Config.IndexerTimeout: a
 	// Gradle build on a cold cache genuinely takes minutes, and the user is the
@@ -323,7 +327,10 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 				args = append(args, "--infer-tsconfig")
 			}
 		}
-		env := os.Environ()
+		env := download.ChildEnv(os.Environ())
+		if e.ManagedNodeBin != "" {
+			env = prependEnv(env, "PATH", e.ManagedNodeBin, filepath.ListSeparator)
+		}
 		if e.NodeHeapMB > 0 {
 			env = setEnv(env, "NODE_OPTIONS", fmt.Sprintf("--max-old-space-size=%d", e.NodeHeapMB))
 		}
@@ -343,7 +350,10 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			"--project-name", "graphlume-repository",
 			"--project-version", "0.0.0",
 		}
-		env := os.Environ()
+		env := download.ChildEnv(os.Environ())
+		if e.ManagedNodeBin != "" {
+			env = prependEnv(env, "PATH", e.ManagedNodeBin, filepath.ListSeparator)
+		}
 		hasVenvPip := false
 		if venv := findPythonVenv(projectDir, repoRoot); venv != "" {
 			env = setEnv(env, "VIRTUAL_ENV", venv)
