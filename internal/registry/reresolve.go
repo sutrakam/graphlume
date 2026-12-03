@@ -423,15 +423,28 @@ func (r *Registry) ResetFileResolutions(ctx context.Context, runID int64, fileID
 	if len(fileIDs) == 0 {
 		return 0, 0, nil
 	}
-	ids := append([]int64(nil), fileIDs...)
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-
 	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, 0, fmt.Errorf("registry: reset file resolutions: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	refs, edges, err = resetFilesTx(ctx, tx, runID, fileIDs)
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("registry: reset file resolutions: commit: %w", err)
+	}
+	return refs, edges, nil
+}
 
+// resetFilesTx is ResetFileResolutions inside the caller's transaction.
+func resetFilesTx(ctx context.Context, tx *sql.Tx, runID int64, fileIDs []int64) (refs, edges int, err error) {
+	if len(fileIDs) == 0 {
+		return 0, 0, nil
+	}
+	ids := append([]int64(nil), fileIDs...)
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	for start := 0; start < len(ids); start += idChunk {
 		n, err := resetResolutions(ctx, tx, runID, ids[start:min(start+idChunk, len(ids))])
 		if err != nil {
@@ -455,9 +468,6 @@ func (r *Registry) ResetFileResolutions(ctx context.Context, runID int64, fileID
 		}
 		m, _ := res.RowsAffected()
 		refs += int(m)
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, fmt.Errorf("registry: reset file resolutions: commit: %w", err)
 	}
 	return refs, edges, nil
 }
