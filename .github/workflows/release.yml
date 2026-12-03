@@ -785,7 +785,7 @@ jobs:
   # so this waits for both. A published version cannot be changed or deleted.
   mcp-registry:
     name: MCP Registry
-    needs: [release, bundle, image]
+    needs: [release, bundle, image, npm]
     if: ${{ needs.release.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -807,6 +807,22 @@ jobs:
           if grep -q '0\{64\}' server.json; then
             echo "::error::server.json still has a placeholder fileSha256; MCPB_SHA256SUMS is missing a bundle."
             exit 1
+          fi
+          v="${TAG_NAME#v}"
+          if [ "$(jq -r .version server.json)" != "$v" ]; then
+            echo "::error::server.json says $(jq -r .version server.json), the tag is ${TAG_NAME}"; exit 1
+          fi
+          if ! jq -e --arg v "$v" --arg t "$TAG_NAME" '[.packages[]
+                | select((.registryType == "oci" and (.identifier | endswith(":" + $v) | not))
+                      or (.registryType == "mcpb" and (.identifier | contains("/" + $t + "/graphlume_" + $t + "_") | not))
+                      or (.registryType == "npm" and .version != $v))] | length == 0' server.json >/dev/null; then
+            echo "::error::a package in server.json does not name ${TAG_NAME}"; exit 1
+          fi
+          # The registry checks that an npm package exists; without NPM_TOKEN
+          # the npm job built the packages and did not publish them.
+          if ! npm view "@sutrakam/graphlume@${v}" version >/dev/null 2>&1; then
+            echo "::notice::@sutrakam/graphlume@${v} is not on npm; listing the registry entry without it."
+            jq 'del(.packages[] | select(.registryType == "npm"))' server.json > server.json.tmp && mv server.json.tmp server.json
           fi
 
       - name: Check Whether This Version Is Listed

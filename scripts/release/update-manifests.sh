@@ -14,7 +14,7 @@
 #   packaging/mcpb/manifest.json              version
 #   packaging/homebrew/graphlume.rb          the whole formula, rendered by
 #                                             render-homebrew-formula.sh
-#   server.json                               version, image tag, bundle URLs
+#   server.json                               version, image tag, npm package version, bundle URLs
 #                                             and fileSha256
 #
 # Usage:
@@ -173,6 +173,8 @@ rewrite "$server" \
          (.identifier | capture("_(?<suffix>[a-z0-9]+_[a-z0-9]+)\\.mcpb$").suffix) as $s
          | .identifier = $base + "/graphlume_" + $tag + "_" + $s + ".mcpb"
          | .fileSha256 = $zero
+       elif .registryType == "npm" then
+         .version = $v
        else . end)' \
   --arg v "$ver" --arg tag "$tag" --arg base "$base" --arg zero "$ZERO_HASH"
 
