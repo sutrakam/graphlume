@@ -236,8 +236,22 @@ func shippedWorkflows(t *testing.T) map[string][]byte {
 		return nil
 	}
 	err := filepath.WalkDir(filepath.Join(repo, "docs"), func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") {
+		if err != nil {
 			return err
+		}
+		if d.IsDir() {
+			// Planning and review notes quote workflows that are not shipped
+			// or recommended to users, so they are not checked.
+			if rel, rerr := filepath.Rel(repo, p); rerr == nil {
+				switch filepath.ToSlash(rel) {
+				case "docs/superpowers", "docs/rfc-review":
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".md") {
+			return nil
 		}
 		return blocks(p)
 	})
