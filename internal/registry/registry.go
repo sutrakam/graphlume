@@ -660,3 +660,31 @@ func (r *Registry) StampGitRevision(ctx context.Context, runID int64, rev string
 	}
 	return nil
 }
+
+// SymbolTextRedactor scrubs credentials from a symbol's signature or doc
+// comment before the row is stored.
+//
+// A PORT, injected rather than imported: internal/security sits above this
+// adapter (docs/development.md §1), exactly as with ImportMatcher. The CLI
+// layer wires security.RedactSymbolText in at start-up.
+type SymbolTextRedactor func(string) string
+
+var symbolTextRedactor SymbolTextRedactor
+
+// SetSymbolTextRedactor installs the redactor every write path applies to
+// symbol signatures and docs. Call it once at process start, before any index
+// run; it is not safe to change while writers are active.
+func SetSymbolTextRedactor(f SymbolTextRedactor) { symbolTextRedactor = f }
+
+// redactSymbolText applies the injected redactor. Unwired it FAILS CLOSED: the
+// text is withheld entirely rather than stored unredacted, because an
+// identity default would silently reintroduce credentials into the index.
+func redactSymbolText(s string) string {
+	if s == "" {
+		return s
+	}
+	if symbolTextRedactor == nil {
+		return ""
+	}
+	return symbolTextRedactor(s)
+}
