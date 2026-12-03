@@ -25,7 +25,7 @@ internal/registry/depcalls.go:37 idx_refs_file_line
 internal/registry/filecaller.go:207 idx_edges_src
 internal/registry/filelinks.go:53 idx_edges_conf
 internal/registry/guided.go:114 idx_symbols_file_name
-internal/registry/hierarchy.go:52 idx_refs_run_name
+internal/registry/hierarchy.go:52 idx_refs_name_binding
 internal/registry/languages.go:104 idx_symbols_name
 internal/registry/references.go:230 idx_refs_bound_sites
 internal/registry/reresolve.go:315 idx_refs_run_receiver
@@ -44,8 +44,8 @@ internal/registry/structure.go:475 idx_edges_src
 internal/registry/structure.go:549 idx_edges_dst
 internal/registry/structure.go:902 idx_edges_dst
 internal/registry/structure.go:938 idx_refs_name_binding
-internal/registry/subtypedecl.go:141 idx_refs_run_name
+internal/registry/subtypedecl.go:141 idx_refs_name_binding
 internal/registry/valueuse.go:287 idx_edges_dst
-internal/registry/valueuse.go:99 idx_refs_run_name
+internal/registry/valueuse.go:99 idx_refs_name_binding
 internal/store/observe.go:270 <dynamic>
 internal/store/sqlcapture.go:35 <dynamic>

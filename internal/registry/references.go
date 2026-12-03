@@ -889,7 +889,7 @@ const maxNameResolutions = 50
 //
 // Reads across the whole run rather than one file because the caller asking
 // "why is there no edge?" knows the name it wants and not the file it is
-// written in. idx_refs_run_name covers exactly (index_run_id, name), so the
+// written in. idx_refs_name_binding starts with (index_run_id, name), so the
 // scan is over the matching rows only.
 //
 // Ordered by file then position: stable across repeated calls, which the

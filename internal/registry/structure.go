@@ -169,7 +169,7 @@ func placeholders(n int) string {
 // not keep a function alive.
 //
 // Every EXISTS probe is an index lookup: idx_edges_dst (index_run_id, dst_id,
-// kind) for the incoming check, idx_refs_run_name (index_run_id, name) for
+// kind) for the incoming check, idx_refs_name_binding (index_run_id, name, resolution, resolved_symbol_id) for
 // the unbound-name check and idx_edges_src (index_run_id, src_id, kind) for
 // the two outgoing checks. None scans.
 func (r *Registry) UnreferencedSymbols(ctx context.Context, runID, afterID int64, limit int) ([]UnreferencedSymbol, error) {

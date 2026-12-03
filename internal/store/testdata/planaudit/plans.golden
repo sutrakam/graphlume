@@ -114,8 +114,8 @@ SELECT sr.resolution, COALESCE(sr.resolved_symbol_id, 0) = ?, COUNT(*) FROM symb
   SEARCH sr USING COVERING INDEX idx_refs_name_binding (index_run_id=? AND name=?)
   USE TEMP B-TREE FOR GROUP BY
 ### registry.(*Registry).SupertypeReferences
-SELECT sr.resolution, COALESCE(sr.resolved_symbol_id, 0) = ?, COUNT(*) FROM symbol_references sr INDEXED BY idx_refs_run_name WHERE sr.index_run_id = ? AND sr.name = ? AND (sr.kind LIKE '%extend%' OR sr.kind LIKE '%inherit%' OR sr.kind LIKE '%implement%') GROUP BY 1, 2
-  SEARCH sr USING INDEX idx_refs_run_name (index_run_id=? AND name=?)
+SELECT sr.resolution, COALESCE(sr.resolved_symbol_id, 0) = ?, COUNT(*) FROM symbol_references sr INDEXED BY idx_refs_name_binding WHERE sr.index_run_id = ? AND sr.name = ? AND (sr.kind LIKE '%extend%' OR sr.kind LIKE '%inherit%' OR sr.kind LIKE '%implement%') GROUP BY 1, 2
+  SEARCH sr USING INDEX idx_refs_name_binding (index_run_id=? AND name=?)
   USE TEMP B-TREE FOR GROUP BY
 ### registry.(*Registry).SymbolsReferencedOnlyFrom
 SELECT s.id, s.kind, s.name, s.fqn, f.path, f.language, s.start_line, s.end_line, s.exported, f.parse_status <> 'ok', EXISTS (SELECT 1 FROM symbol_references sr INDEXED BY idx_refs_name_binding WHERE sr.index_run_id = s.index_run_id AND sr.name = s.name AND sr.resolution IN ('pending','ambiguous','unresolved')), EXISTS (SELECT 1 FROM edges o INDEXED BY idx_edges_src WHERE o.index_run_id = s.index_run_id AND o.src_id = s.id AND o.kind IN ('IMPLEMENTS','EXTENDS')), EXISTS (SELECT 1 FROM edges c INDEXED BY idx_edges_src WHERE c.index_run_id = s.index_run_id AND c.src_id = s.id AND c.kind = 'CONSUMES' AND EXISTS (SELECT 1 FROM symbols t WHERE t.id = c.dst_id AND t.kind = 'event')), (SELECT COUNT(*) FROM edges e INDEXED BY idx_edges_dst WHERE e.index_run_id = s.index_run_id AND e.dst_id = s.id AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS') AND e.src_id <> s.id) FROM symbols s NOT INDEXED CROSS JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ?1 AND s.id > ?2 AND s.id <= ?3 AND s.kind IN (?5,?6,?7,?8) AND s.file_id NOT IN (SELECT value FROM json_each(?4)) AND EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_dst WHERE e.index_run_id = s.index_run_id AND e.dst_id = s.id AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS') AND e.src_id <> s.id) AND NOT EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_dst CROSS JOIN symbols c ON c.id = e.src_id WHERE e.index_run_id = s.index_run_id AND e.dst_id = s.id AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS') AND e.src_id <> s.id AND c.file_id NOT IN (SELECT value FROM json_each(?4))) ORDER BY s.id
@@ -363,8 +363,8 @@ SELECT EXISTS ( SELECT 1 FROM symbols t JOIN files tf ON tf.id = t.file_id WHERE
 SELECT DISTINCT receiver FROM symbol_references INDEXED BY idx_refs_run_receiver WHERE index_run_id = ? AND receiver <> ''
   SEARCH symbol_references USING COVERING INDEX idx_refs_run_receiver (index_run_id=?)
 ### registry.(*Registry).supertypeReferenceLines
-SELECT f.path, sr.start_line FROM symbol_references sr INDEXED BY idx_refs_run_name JOIN files f ON f.id = sr.file_id WHERE sr.index_run_id = ? AND sr.name = ? AND (sr.kind LIKE '%extend%' OR sr.kind LIKE '%inherit%' OR sr.kind LIKE '%implement%') LIMIT ?
-  SEARCH sr USING INDEX idx_refs_run_name (index_run_id=? AND name=?)
+SELECT f.path, sr.start_line FROM symbol_references sr INDEXED BY idx_refs_name_binding JOIN files f ON f.id = sr.file_id WHERE sr.index_run_id = ? AND sr.name = ? AND (sr.kind LIKE '%extend%' OR sr.kind LIKE '%inherit%' OR sr.kind LIKE '%implement%') LIMIT ?
+  SEARCH sr USING INDEX idx_refs_name_binding (index_run_id=? AND name=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 ### registry.(*Registry).unboundCallsBetween
 SELECT f.path, f.language, r.start_line, r.name, r.receiver, r.receiver_kind FROM files f CROSS JOIN symbol_references r INDEXED BY idx_refs_file_line ON r.file_id = f.id WHERE f.index_run_id = ? AND f.path = ? AND r.index_run_id = ? AND r.start_line BETWEEN ? AND ? AND r.kind LIKE 'reference.call%' AND r.resolution <> 'resolved' ORDER BY r.start_line, r.start_col, r.id LIMIT ?
@@ -372,8 +372,8 @@ SELECT f.path, f.language, r.start_line, r.name, r.receiver, r.receiver_kind FRO
   SEARCH r USING INDEX idx_refs_file_line (file_id=? AND start_line>? AND start_line<?)
   USE TEMP B-TREE FOR LAST 2 TERMS OF ORDER BY
 ### registry.(*Registry).unrecordedMentions
-SELECT f.path, sr.start_line FROM symbol_references sr INDEXED BY idx_refs_run_name JOIN files f ON f.id = sr.file_id WHERE sr.index_run_id = ? AND sr.name = ? LIMIT ?
-  SEARCH sr USING INDEX idx_refs_run_name (index_run_id=? AND name=?)
+SELECT f.path, sr.start_line FROM symbol_references sr INDEXED BY idx_refs_name_binding JOIN files f ON f.id = sr.file_id WHERE sr.index_run_id = ? AND sr.name = ? LIMIT ?
+  SEARCH sr USING INDEX idx_refs_name_binding (index_run_id=? AND name=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 ### registry.oldFileCallerPaths
 SELECT f.path FROM files f WHERE f.index_run_id = ? AND EXISTS ( SELECT 1 FROM symbol_references sr WHERE sr.file_id = f.id AND sr.resolution = 'pending' AND sr.start_line > 0 AND NOT EXISTS ( SELECT 1 FROM symbols s INDEXED BY idx_symbols_file WHERE s.file_id = f.id AND s.kind <> 'file' AND s.start_line <= sr.start_line AND MAX(s.end_line, s.start_line) >= sr.start_line)) ORDER BY f.path

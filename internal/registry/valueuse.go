@@ -98,7 +98,7 @@ func (r *Registry) unrecordedMentions(ctx context.Context, runID int64, name str
 
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.path, sr.start_line
-		  FROM symbol_references sr INDEXED BY idx_refs_run_name
+		  FROM symbol_references sr INDEXED BY idx_refs_name_binding
 		  JOIN files f ON f.id = sr.file_id
 		 WHERE sr.index_run_id = ? AND sr.name = ?
 		 LIMIT ?`, runID, name, refLineCap+1)

@@ -68,7 +68,7 @@ type ReferenceSite struct {
 const referenceNameChunk = 400
 
 // ReferencesNamed returns the references of one run whose name is one of
-// names, ordered by file and line. Served by idx_refs_run_name.
+// names, ordered by file and line. Served by idx_refs_name_binding.
 func (r *Registry) ReferencesNamed(ctx context.Context, runID int64, names []string) ([]ReferenceSite, error) {
 	var out []ReferenceSite
 	for start := 0; start < len(names); start += referenceNameChunk {

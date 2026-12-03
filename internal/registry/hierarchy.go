@@ -44,14 +44,14 @@ const hierarchyRefKinds = `(sr.kind LIKE '%extend%' OR sr.kind LIKE '%inherit%' 
 // SupertypeReferences counts the supertype references spelled name, by what
 // became of each, as seen from the definition symbolID.
 //
-// Both statements are index reads (idx_refs_run_name, then the edges into the
+// Both statements are index reads (idx_refs_name_binding, then the edges into the
 // definition); the second is a set difference for the same reason NameBinding's
 // is.
 func (r *Registry) SupertypeReferences(ctx context.Context, runID, symbolID int64, name string) (SupertypeRefs, error) {
 	var out SupertypeRefs
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT sr.resolution, COALESCE(sr.resolved_symbol_id, 0) = ?, COUNT(*)
-		  FROM symbol_references sr INDEXED BY idx_refs_run_name
+		  FROM symbol_references sr INDEXED BY idx_refs_name_binding
 		 WHERE sr.index_run_id = ? AND sr.name = ? AND `+hierarchyRefKinds+`
 		 GROUP BY 1, 2`, symbolID, runID, name)
 	if err != nil {

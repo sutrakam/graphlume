@@ -231,8 +231,8 @@ func (b NameBinding) Unbound() int64 { return b.Ambiguous + b.Unresolved + b.Pen
 // NameBinding reads the binding outcomes for the references spelled name, as
 // seen from the definition symbolID.
 //
-// Both statements are index reads: idx_refs_run_name covers (index_run_id,
-// name), idx_refs_resolved_fk the bound rows and idx_edges_dst the edges they
+// Both statements are index reads: idx_refs_name_binding covers (index_run_id, name, resolution,
+// resolved_symbol_id), idx_refs_resolved_fk the bound rows and idx_edges_dst the edges they
 // are compared with.
 func (r *Registry) NameBinding(ctx context.Context, runID, symbolID int64, name string) (NameBinding, error) {
 	var b NameBinding
@@ -392,7 +392,7 @@ func (r *Registry) LanguageBindings(ctx context.Context, runID int64) (map[strin
 //
 // Counted per FILE first and joined to the language second, over a plain scan
 // of the table. Joined per reference, the planner walked the reference table in
-// name order (idx_refs_run_name) and fetched each row from the table at random:
+// name order (idx_refs_name_binding) and fetched each row from the table at random:
 // 3.8 million random page reads on the Elasticsearch index, 65 s against 8 s
 // for the scan, with the same counts.
 const languageRefsSQL = `SELECT f.language, x.resolution, SUM(x.n), SUM(x.c)
