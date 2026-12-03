@@ -392,10 +392,7 @@ func serveHTTP(ctx context.Context, srv *sdk.Server, api http.Handler, opts http
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", opts.Addr, err)
 	}
-	hs := &http.Server{
-		Handler:           newHTTPHandler(srv, api, opts, logger),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	hs := newHTTPServer(newHTTPHandler(srv, api, opts, logger))
 
 	base := "http://" + ln.Addr().String()
 	endpoint := base + mcpPath
