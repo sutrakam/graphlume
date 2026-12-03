@@ -27,7 +27,7 @@ was found there. Consult each module's own repository to confirm.
 | `github.com/cpuguy83/go-md2man/v2` | v2.0.6 | no | MIT |
 | `github.com/cyphar/filepath-securejoin` | v0.6.1 | no | BSD-3-Clause AND MPL-2.0 |
 | `github.com/davecgh/go-spew` | v1.1.1 | no | ISC |
-| `github.com/dustin/go-humanize` | v1.0.1 | no | MIT |
+| `github.com/dustin/go-humanize` | v1.1.0 | no | MIT |
 | `github.com/elazarl/goproxy` | v1.7.2 | no | BSD-3-Clause |
 | `github.com/emirpasic/gods` | v1.18.1 | no | BSD-2-Clause |
 | `github.com/envoyproxy/go-control-plane` | v0.14.0 | no | Apache-2.0 |
@@ -75,7 +75,7 @@ was found there. Consult each module's own repository to confirm.
 | `github.com/google/go-cmp` | v0.7.0 | no | BSD-3-Clause |
 | `github.com/google/gofuzz` | v1.2.0 | no | Apache-2.0 |
 | `github.com/google/jsonschema-go` | v0.4.3 | yes | MIT |
-| `github.com/google/pprof` | v0.0.0-20260802141513-ef3492d7dac3 | no | Apache-2.0 |
+| `github.com/google/pprof` | v0.0.0-20261016150608-1facf8f91b50 | no | Apache-2.0 |
 | `github.com/google/uuid` | v1.6.0 | no | BSD-3-Clause |
 | `github.com/grpc-ecosystem/grpc-gateway/v2` | v2.30.0 | no | BSD-3-Clause |
 | `github.com/hashicorp/golang-lru/v2` | v2.0.7 | no | MPL-2.0 |
@@ -90,7 +90,7 @@ was found there. Consult each module's own repository to confirm.
 | `github.com/mattn/go-isatty` | v0.0.24 | no | MIT |
 | `github.com/mattn/go-pointer` | v0.0.1 | no | MIT |
 | `github.com/modelcontextprotocol/go-sdk` | v1.8.0 | yes | MIT |
-| `github.com/ncruces/go-strftime` | v1.0.0 | no | MIT |
+| `github.com/ncruces/go-strftime` | v1.1.0 | no | MIT |
 | `github.com/oapi-codegen/runtime` | v1.6.0 | no | unknown |
 | `github.com/odvcencio/gotreesitter` | v0.57.0 | yes | MIT |
 | `github.com/oklog/ulid/v2` | v2.1.1 | no | unknown |
@@ -170,18 +170,18 @@ was found there. Consult each module's own repository to confirm.
 | `gopkg.in/warnings.v0` | v0.1.2 | no | BSD-2-Clause |
 | `gopkg.in/yaml.v2` | v2.4.0 | no | Apache-2.0 AND MIT |
 | `gopkg.in/yaml.v3` | v3.0.1 | yes | MIT |
-| `modernc.org/cc/v4` | v4.29.1 | no | BSD-3-Clause |
-| `modernc.org/ccgo/v4` | v4.34.6 | no | BSD-3-Clause |
+| `modernc.org/cc/v4` | v4.30.6-0.20261101114202-1b9d1a076f6b | no | BSD-3-Clause |
+| `modernc.org/ccgo/v4` | v4.38.1 | no | BSD-3-Clause |
 | `modernc.org/fileutil` | v1.4.0 | no | BSD-3-Clause |
 | `modernc.org/gc/v2` | v2.6.5 | no | BSD-3-Clause |
-| `modernc.org/gc/v3` | v3.1.4 | no | BSD-3-Clause |
+| `modernc.org/gc/v3` | v3.2.0 | no | BSD-3-Clause |
 | `modernc.org/goabi0` | v0.2.0 | no | BSD-3-Clause |
-| `modernc.org/libc` | v1.74.4 | no | BSD-3-Clause |
+| `modernc.org/libc` | v1.80.1 | no | BSD-3-Clause |
 | `modernc.org/mathutil` | v1.7.1 | no | BSD-3-Clause |
-| `modernc.org/memory` | v1.11.0 | no | BSD-3-Clause |
+| `modernc.org/memory` | v1.12.1 | no | BSD-3-Clause |
 | `modernc.org/opt` | v0.2.0 | no | BSD-3-Clause |
 | `modernc.org/sortutil` | v1.2.1 | no | BSD-3-Clause |
-| `modernc.org/sqlite` | v1.56.0 | yes | BSD-3-Clause |
+| `modernc.org/sqlite` | v1.63.0 | yes | BSD-3-Clause AND MIT |
 | `modernc.org/strutil` | v1.2.1 | no | BSD-3-Clause |
 | `modernc.org/token` | v1.1.0 | no | BSD-3-Clause |
 | `pgregory.net/rapid` | v1.3.0 | no | MPL-2.0 |
