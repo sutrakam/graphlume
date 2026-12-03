@@ -789,7 +789,7 @@ func (p *Provisioner) Ensure(ctx context.Context, pin Pin) (Installed, error) {
 	case ChannelGoInstall:
 		return p.goInstall(ctx, pin)
 	case ChannelNPM:
-		return p.npmInstall(ctx, pin)
+		return p.installNPMPin(ctx, pin)
 	case ChannelDocker:
 		return p.dockerPull(ctx, pin)
 	case ChannelStandaloneRelease:

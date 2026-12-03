@@ -1,0 +1,156 @@
+package indexer
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+)
+
+func sri(b []byte) string {
+	h := sha512.Sum512(b)
+	return "sha512-" + base64.StdEncoding.EncodeToString(h[:])
+}
+
+type fakeRegistry struct {
+	srv   *httptest.Server
+	blobs map[string][]byte
+}
+
+func newFakeRegistry(t *testing.T) *fakeRegistry {
+	r := &fakeRegistry{blobs: map[string][]byte{}}
+	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		b, ok := r.blobs[req.URL.Path]
+		if !ok {
+			http.NotFound(w, req)
+			return
+		}
+		_, _ = w.Write(b)
+	}))
+	t.Cleanup(r.srv.Close)
+	return r
+}
+
+func (r *fakeRegistry) url(p NPMPackage) string {
+	return r.srv.URL + "/" + p.Name + "-" + p.Version + ".tgz"
+}
+
+func (r *fakeRegistry) add(p *NPMPackage, files map[string]string) []byte {
+	b := npmTarballBytes(files)
+	p.Integrity = sri(b)
+	r.blobs["/"+p.Name+"-"+p.Version+".tgz"] = b
+	return b
+}
+
+func npmTarballBytes(files map[string]string) []byte {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, body := range files {
+		_ = tw.WriteHeader(&tar.Header{Name: "package/" + name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))})
+		_, _ = tw.Write([]byte(body))
+	}
+	_ = tw.Close()
+	_ = gz.Close()
+	return buf.Bytes()
+}
+
+func TestNativeInstallLaysOutAFlatClosureAndALauncher(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	reg := newFakeRegistry(t)
+	top := NPMPackage{Name: "tool", Version: "1.0.0", License: "MIT"}
+	topBytes := reg.add(&top, map[string]string{"package.json": `{"name":"tool"}`,
+		"main.js": "const d=require('dep');console.log('tool '+d.v)"})
+	dep := NPMPackage{Name: "dep", Version: "2.0.0", License: "MIT"}
+	reg.add(&dep, map[string]string{"package.json": `{"name":"dep"}`, "index.js": "module.exports={v:'2'}"})
+	m := NPMManifest{Top: top, Deps: []NPMPackage{dep}, Entry: "main.js"}
+	sum := sha256.Sum256(topBytes)
+	pin := Pin{Indexer: "tool", Version: "1.0.0", Binary: "tool", Channel: ChannelNPM, NPMPackage: "tool", TarballSHA256: hex.EncodeToString(sum[:])}
+
+	p := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	inst, err := p.nativeInstallManifest(context.Background(), pin, m, reg.url)
+	if err != nil {
+		t.Fatalf("nativeInstallManifest: %v", err)
+	}
+	dir := ToolchainDir("tool", "1.0.0")
+	for _, f := range []string{"node_modules/tool/main.js", "node_modules/dep/index.js", npmInstalledMarker} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(f))); err != nil {
+			t.Errorf("missing %s: %v", f, err)
+		}
+	}
+	wantLauncher := filepath.Join(dir, "bin", "tool")
+	if runtime.GOOS == "windows" {
+		wantLauncher += ".cmd"
+	}
+	if inst.Path != wantLauncher {
+		t.Fatalf("path = %q, want %q", inst.Path, wantLauncher)
+	}
+	if node, err := exec.LookPath("node"); err == nil && runtime.GOOS != "windows" {
+		out, err := exec.Command(inst.Path).CombinedOutput() //nolint:gosec // test launcher
+		if err != nil || strings.TrimSpace(string(out)) != "tool 2" {
+			t.Fatalf("launcher via %s: %q %v", node, out, err)
+		}
+	}
+}
+
+func TestNativeInstallRefusesATamperedDependency(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	reg := newFakeRegistry(t)
+	top := NPMPackage{Name: "tool", Version: "1.0.0", License: "MIT"}
+	topBytes := reg.add(&top, map[string]string{"main.js": "1"})
+	dep := NPMPackage{Name: "dep", Version: "2.0.0", License: "MIT"}
+	reg.add(&dep, map[string]string{"index.js": "2"})
+	dep.Integrity = sri([]byte("something else"))
+	sum := sha256.Sum256(topBytes)
+	pin := Pin{Indexer: "tool", Version: "1.0.0", Binary: "tool", Channel: ChannelNPM, TarballSHA256: hex.EncodeToString(sum[:])}
+	p := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	_, err := p.nativeInstallManifest(context.Background(), pin, NPMManifest{Top: top, Deps: []NPMPackage{dep}, Entry: "main.js"}, reg.url)
+	if !errors.Is(err, ErrChecksumMismatch) {
+		t.Fatalf("err = %v, want ErrChecksumMismatch", err)
+	}
+	if _, err := os.Stat(ToolchainDir("tool", "1.0.0")); !os.IsNotExist(err) {
+		t.Fatal("a failed install left a toolchain directory")
+	}
+}
+
+func TestLauncherQuotesItsPath(t *testing.T) {
+	sh := launcherScript("/a b/it's/main.js", false)
+	if !strings.Contains(sh, `'/a b/it'\''s/main.js'`) || !strings.HasPrefix(sh, "#!/bin/sh\n") {
+		t.Fatalf("sh launcher = %q", sh)
+	}
+	cmd := launcherScript(`C:\a 100%\main.js`, true)
+	if !strings.Contains(cmd, `"C:\a 100%%\main.js" %*`) {
+		t.Fatalf("cmd launcher = %q", cmd)
+	}
+}
+
+func TestNPMCILockfileNamesEveryPackageWithItsIntegrity(t *testing.T) {
+	m, _ := NPMManifestFor(SCIPTypeScript)
+	pkgJSON, lock, err := npmCIFiles(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(pkgJSON), `"@sourcegraph/scip-typescript": "0.3.14"`) {
+		t.Fatalf("package.json = %s", pkgJSON)
+	}
+	for _, pk := range append([]NPMPackage{m.Top}, m.Deps...) {
+		if !strings.Contains(string(lock), `"node_modules/`+pk.Name+`"`) || !strings.Contains(string(lock), pk.Integrity) {
+			t.Errorf("lock lacks %s", pk.Name)
+		}
+	}
+}
