@@ -175,6 +175,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 					logMsg("auto-index yielded after %v with %d changed file(s) left; the next slice continues", took, left)
 				default:
 					logMsg("auto-index completed successfully in %v", took)
+					_ = writeRefreshStamp(metaDir, start)
 				}
 				_ = autorun.WriteOutcome(metaDir, start, took, failure, remaining.Load())
 				return failure == nil && remaining.Load() > 0

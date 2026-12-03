@@ -113,3 +113,21 @@ func TestAutoIndexIncrementalSkipsRedundantFullResolve(t *testing.T) {
 		t.Errorf("expected incremental auto-index to skip redundant full resolve, got:\n%s", logText)
 	}
 }
+
+// A completed pass leaves the refresh stamp a waiting follower reads.
+func TestAutoIndexWritesTheRefreshStamp(t *testing.T) {
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{
+		"go.mod": "module example.com/ai\n\ngo 1.22\n",
+		"a.go":   "package ai\n\nfunc A() int { return 1 }\n",
+	})
+	if out, err := run(t, root, "init"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	if out, err := run(t, root, "auto-index"); err != nil {
+		t.Fatalf("auto-index: %v\n%s", err, out)
+	}
+	if _, err := readRefreshStamp(filepath.Join(root, IndexDir)); err != nil {
+		t.Fatalf("a completed pass left no refresh stamp: %v", err)
+	}
+}
