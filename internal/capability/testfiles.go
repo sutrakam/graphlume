@@ -4,6 +4,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/engine"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -120,14 +121,19 @@ func IsTestName(name string) bool {
 	}
 }
 
-// IsTestSymbol reports whether a symbol is test code, by any available signal.
+// IsTestSymbol reports whether a symbol is test code.
 //
 // The entity kind is checked first because a parser that emitted
-// model.KindTest actually decided this; path and name are fallbacks for the
-// generic extraction path, which emits plain functions.
+// model.KindTest actually decided this. Without it, the path and the name
+// are the evidence. With engine.edge_correctness on, both are required: a
+// helper in a test file is not a test, and a production function named
+// LoadTest is not one either. Off, either is enough (the v1.0 rule).
 func IsTestSymbol(kind, name, filePath string) bool {
 	if kind == "test" {
 		return true
+	}
+	if engine.EdgeCorrectness() {
+		return IsTestPath(filePath) && IsTestName(name)
 	}
 	return IsTestPath(filePath) || IsTestName(name)
 }

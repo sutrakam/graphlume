@@ -56,6 +56,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
+	"github.com/satyendrakumarsingh/graphlume/internal/engine"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -291,6 +292,12 @@ func (o Options) withDefaults() Options {
 	}
 	if o.MaxNodes <= 0 {
 		o.MaxNodes = DefaultMaxNodes
+	}
+	if o.MinConfidence == "" && engine.EdgeCorrectness() {
+		// "These tests cover X" through a low edge is a guess about a guess.
+		// Medium is the weakest edge an answer about coverage rests on unless
+		// the caller asks for less.
+		o.MinConfidence = model.ConfidenceMedium
 	}
 	return o
 }

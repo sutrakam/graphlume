@@ -1,6 +1,10 @@
 package capability
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/engine"
+)
 
 func TestIsTestPath(t *testing.T) {
 	t.Parallel()
@@ -223,5 +227,32 @@ func TestFieldsOfATestClassAreNotRunnable(t *testing.T) {
 	}
 	if !IsRunnableTest("method", "chargesTheCard", file) {
 		t.Fatal("a test method in a test file is runnable")
+	}
+}
+
+func TestIsTestSymbolStrict(t *testing.T) {
+	defer engine.SwapEdgeCorrectness(true)()
+	cases := []struct {
+		kind, name, path string
+		want             bool
+	}{
+		{"test", "anything", "pkg/a.go", true},         // the parser decided
+		{"function", "TestAdd", "pkg/a_test.go", true}, // test file and test name
+		{"function", "setupDB", "pkg/a_test.go", false}, // helper in a test file
+		{"function", "LoadTest", "pkg/load.go", false},  // test-shaped name in production code
+		{"function", "test_parse", "tests/test_parse.py", true},
+		{"method", "buildFixture", "src/test/java/FooTest.java", false},
+	}
+	for _, c := range cases {
+		if got := IsTestSymbol(c.kind, c.name, c.path); got != c.want {
+			t.Errorf("IsTestSymbol(%q, %q, %q) = %v, want %v", c.kind, c.name, c.path, got, c.want)
+		}
+	}
+}
+
+func TestIsTestSymbolLooseWithTheSwitchOff(t *testing.T) {
+	defer engine.SwapEdgeCorrectness(false)()
+	if !IsTestSymbol("function", "setupDB", "pkg/a_test.go") || !IsTestSymbol("function", "LoadTest", "pkg/load.go") {
+		t.Fatal("the old predicate changed with the switch off")
 	}
 }
