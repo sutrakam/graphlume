@@ -1,0 +1,46 @@
+// Package extractver names the version of the code that turns one file into
+// rows, per language.
+//
+// A content hash proves a file's source did not change; it cannot prove that
+// this build extracts the same rows from it. Until this package, any build
+// change re-parsed every file (pipeline.diffAgainst). With it, a file is
+// trusted when the version recorded with it equals Of(its language) now.
+//
+// Bump Shared when a change can alter rows for every language (the walker,
+// the registry's row shape, the analyze core). Bump one entry of perLanguage
+// when the change is confined to that language's extractor or grammar.
+// TestVersionsMoveWithTheExtractors fails until one of them is decided.
+package extractver
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Shared is the version every language's extraction shares.
+const Shared = "1"
+
+// perLanguage is each language's own version; a language not listed is 0.
+// Keys are the language names files are stored with (model.File.Language).
+var perLanguage = map[string]int{}
+
+// Of is the extractor version for a language: Shared, a dot, its own number.
+func Of(language string) string {
+	return fmt.Sprintf("%s.%d", Shared, perLanguage[language])
+}
+
+// Describe lists the versions, one per line, for the guard test's golden.
+func Describe() string {
+	keys := make([]string, 0, len(perLanguage))
+	for k := range perLanguage {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteString("shared " + Shared)
+	for _, k := range keys {
+		fmt.Fprintf(&b, "\n%s %d", k, perLanguage[k])
+	}
+	return b.String()
+}
