@@ -21,6 +21,7 @@ import (
 	depsdb "github.com/satyendrakumarsingh/graphlume/internal/deps"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
+	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
@@ -948,6 +949,15 @@ func (s *Server) provenanceFor(ctx context.Context, runID int64) *Provenance {
 	p.ExactShare = exactShare
 	if s.deps.MetaDir != "" {
 		p.LastAutoIndex = autorun.Read(s.deps.MetaDir)
+		var q indexhealth.Queue
+		if runID != 0 && s.deps.Registry != nil {
+			if sel, _, owed, err := s.deps.Registry.ResolveQueueStats(ctx, runID); err == nil {
+				q = indexhealth.Queue{Files: int64(sel), TypesOwed: owed.GoTypes}
+			}
+		}
+		if h := indexhealth.Read(s.deps.MetaDir, filepath.Join(s.deps.MetaDir, "index.db"), runID != 0, q, time.Now()); h.State != indexhealth.StateReady {
+			p.IndexHealth = &h
+		}
 		if rec, ok := proofsource.Load(s.deps.MetaDir); ok {
 			p.ProofSource = rec.Label()
 		}

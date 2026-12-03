@@ -23,6 +23,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
@@ -147,6 +148,8 @@ All figures are read from the registry. Nothing is estimated.`,
 			switch {
 			case err != nil && strings.Contains(err.Error(), "no rows"):
 				st.IndexStatus = "empty"
+				h := indexhealth.Read(filepath.Dir(dbPath), dbPath, false, indexhealth.Queue{}, time.Now())
+				st.Health = &h
 				return renderStatus(cmd, g, st, "Schema is ready but nothing is indexed yet. Run 'graphlume index'."+deferredHint(st))
 			case err != nil:
 				return err
@@ -252,6 +255,12 @@ All figures are read from the registry. Nothing is estimated.`,
 				st.LastIndexed = time.Unix(finished, 0).Format(time.RFC3339)
 			}
 			st.LastAutoIndex = autorun.Read(filepath.Dir(g.DBPath()))
+			var queue indexhealth.Queue
+			if sel, _, owed, err := registry.New(db).ResolveQueueStats(ctx, runID); err == nil {
+				queue = indexhealth.Queue{Files: int64(sel), TypesOwed: owed.GoTypes}
+			}
+			h := indexhealth.Read(filepath.Dir(dbPath), dbPath, true, queue, time.Now())
+			st.Health = &h
 			sem := g.semanticStatusFor(ctx, false)
 			st.Semantic = &sem
 			st.ChangedSinceIndex = collectChanged()
@@ -331,8 +340,11 @@ type statusReport struct {
 	// LastAutoIndex is the last background pass a git hook started, and how
 	// it ended. A hook's run has no terminal, so a failure is reported here or
 	// nowhere. Absent when no automatic pass has run.
-	LastAutoIndex  *autorun.Run `json:"last_auto_index,omitempty"`
-	IndexSizeBytes int64        `json:"index_size_bytes"`
+	LastAutoIndex *autorun.Run `json:"last_auto_index,omitempty"`
+	// Health is whether the index is ready, catching up, being built or
+	// stuck, and how much work is left.
+	Health         *indexhealth.Health `json:"health,omitempty"`
+	IndexSizeBytes int64               `json:"index_size_bytes"`
 	// Storage is the index file's free space and how it is reclaimed.
 	Storage      *storageStatus `json:"storage,omitempty"`
 	AccuracyMode string         `json:"accuracy_mode"`
@@ -535,6 +547,13 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 		}
 		if st.Semantic != nil {
 			_, _ = fmt.Fprintf(w, "Semantic search:\t%s\n", st.Semantic.line())
+		}
+		if h := st.Health; h != nil {
+			line := h.State
+			if h.State != indexhealth.StateReady && h.Why != "" {
+				line += " (" + h.Why + ")"
+			}
+			_, _ = fmt.Fprintf(w, "Index:\t%s\n", line)
 		}
 		if a := st.LastAutoIndex; a != nil {
 			took := (time.Duration(a.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)

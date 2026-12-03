@@ -16,6 +16,7 @@ import (
 	"fmt"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
+	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
 )
 
 // Provenance describes the index behind an answer.
@@ -45,6 +46,10 @@ type Provenance struct {
 	// code even when HeadMatchesBuild is true: the hook ran and the update
 	// did not land.
 	LastAutoIndex *autorun.Run `json:"last_auto_index,omitempty"`
+
+	// IndexHealth is present only when the index is not ready: catching up
+	// with recent changes, being built, or stuck. It says how much is left.
+	IndexHealth *indexhealth.Health `json:"index_health,omitempty"`
 
 	// ProofSource says where this index's compiler proof came from when it
 	// was not computed on this machine (internal/proofsource): the CI run,
