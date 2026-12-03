@@ -14,6 +14,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 
@@ -39,7 +40,7 @@ installation may happen without prompting, is controlled by your USER config
 (%s) and never by the repository — a cloned repo
 must not be able to decide what runs on your machine.`, cfgPath),
 	}
-	cmd.AddCommand(newIndexersListCmd(g), newIndexersInstallCmd(g), newIndexersPinsCmd(g))
+	cmd.AddCommand(newIndexersListCmd(g), newIndexersInstallCmd(g), newIndexersPinsCmd(g), newIndexersFixCmd(g))
 	return cmd
 }
 
@@ -95,7 +96,7 @@ This is pure inspection: it changes nothing and installs nothing.`,
 
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 			color := colorSupported(out)
-			fmt.Fprintf(w, "LANGUAGE\tINDEXER\t%s\tFILES\tPROOF\tPATH\n", statusCell(color, "STATUS"))
+			fmt.Fprintf(w, "LANGUAGE\tINDEXER\t%s\tFILES\tPROOF\tFIX\tPATH\n", statusCell(color, "STATUS"))
 			// Reasons are collected and printed under the table rather than in
 			// it: they are sentences, and a sentence in a tabwriter column
 			// destroys the alignment of every other row.
@@ -155,7 +156,11 @@ This is pure inspection: it changes nothing and installs nothing.`,
 					files = strconv.FormatInt(r.Files, 10)
 					proof = fmt.Sprintf("%.1f%%", *r.ProofPct)
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Project.Language, name, statusCell(color, status), files, proof, s.Project.Dir)
+				fix := rows[i].Fix
+				if fix == "" {
+					fix = "-"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Project.Language, name, statusCell(color, status), files, proof, fix, s.Project.Dir)
 			}
 			// Languages with source files and no project: listed, with the
 			// file count, rather than left out. Twelve Python scripts with no
@@ -166,7 +171,7 @@ This is pure inspection: it changes nothing and installs nothing.`,
 				if l.Language == indexer.LangCPP {
 					status = fmt.Sprintf("blocked: %d %s, no compile_commands.json", l.Files, plural(l.Files, "file", "files"))
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t-\t-\t%s\n", l.Language, pin.Indexer, statusCell(color, status), l.Dir)
+				fmt.Fprintf(w, "%s\t%s\t%s\t-\t-\t-\t%s\n", l.Language, pin.Indexer, statusCell(color, status), l.Dir)
 				if l.Language != indexer.LangCPP {
 					blocked = append(blocked, string(pin.Indexer)+": "+l.Why)
 				}
@@ -269,6 +274,19 @@ func listRows(plan indexer.Plan, cov []registry.CheckedLanguage) []listRow {
 			r.ProofPct = &pct
 		}
 		rows = append(rows, r)
+	}
+	fixes := indexer.FixesFor(plan)
+	for i, s := range plan.Steps {
+		for _, f := range fixes {
+			if f.Indexer != s.Indexer {
+				continue
+			}
+			if f.Safe {
+				rows[i].Fix = "safe"
+				break
+			}
+			rows[i].Fix = "manual"
+		}
 	}
 	return rows
 }
@@ -621,4 +639,75 @@ func statusCell(color bool, status string) string {
 		code = "\033[31m"
 	}
 	return code + status + ansiReset
+}
+
+func newIndexersFixCmd(g *Global) *cobra.Command {
+	var safe, yes bool
+	cmd := &cobra.Command{
+		Use:   "fix",
+		Short: "List what would make every detected language's indexer ready; --safe applies the safe part",
+		Long: `Lists a remedy for every indexer that is not ready.
+
+--safe applies only remedies on a fixed allowlist: installing a pinned,
+checksum-verified indexer that runs nothing of the repository (scip-typescript,
+scip-python, a standalone release, the managed Node when managed_node is on),
+moving a verified 1.0 install into the toolchains directory, removing
+interrupted installs, and removing files an interrupted compiler pass left in
+the repository. Everything else (a JDK, Docker images, rustup components, a
+repository's own npm install or build) is printed for you to run.`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := cmd.Context()
+			cfg := g.Config()
+			out := cmd.OutOrStdout()
+			plan, err := indexer.NewPlan(ctx, cfg.RepoRoot, cfg)
+			if err != nil {
+				return fmt.Errorf("plan indexers: %w", err)
+			}
+			fixes := indexer.FixesFor(plan)
+			staged, _ := pipeline.SweepStaged(cfg.RepoRoot, false)
+			if !safe {
+				for _, f := range fixes {
+					mark := "print"
+					if f.Safe {
+						mark = "safe "
+					}
+					fmt.Fprintf(out, "%s  %s\n", mark, f.What)
+				}
+				if staged.Staged > 0 {
+					fmt.Fprintf(out, "safe   remove %d file(s) an interrupted compiler pass left\n", staged.Staged)
+				}
+				if len(fixes) == 0 && staged.Staged == 0 {
+					fmt.Fprintln(out, "Nothing to fix.")
+					return nil
+				}
+				fmt.Fprintln(out, "\nRun `graphlume indexers fix --safe` to apply the lines marked safe.")
+				return nil
+			}
+			prov := plan.NewProvisioner(yes, indexer.LogAudit{Logger: g.Log()}, nil)
+			prov.Log = g.Log()
+			failed := 0
+			for _, f := range fixes {
+				if !f.Safe {
+					fmt.Fprintf(out, "skipped (not safe): %s\n", f.What)
+					continue
+				}
+				if err := prov.ApplySafe(ctx, f); err != nil {
+					failed++
+					fmt.Fprintf(out, "failed: %s: %v\n", f.What, err)
+					continue
+				}
+				fmt.Fprintf(out, "done: %s\n", f.What)
+			}
+			if s, err := pipeline.SweepStaged(cfg.RepoRoot, true); err == nil && s.Removed > 0 {
+				fmt.Fprintf(out, "done: removed %d staged file(s)\n", s.Removed)
+			}
+			if failed > 0 {
+				return &ExitCodeError{Code: 1, Silent: true, Err: fmt.Errorf("%d fix(es) failed", failed)}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&safe, "safe", false, "apply the safe fixes")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "consent to the installs --safe makes, as `indexers install --yes`")
+	return cmd
 }
