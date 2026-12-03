@@ -359,27 +359,24 @@ func (p *Proof) Uncover(paths []string) {
 // indexes imported now and no others.
 func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) (ProofStats, int, error) {
 	var st ProofStats
-	if err := reg.ClearCompilerProof(ctx, runID); err != nil {
-		return st, 0, err
-	}
 	byTool := map[string][]string{}
+	paths := make([]string, 0, len(p.covered))
 	for path, tool := range p.covered {
 		byTool[tool] = append(byTool[tool], path)
+		paths = append(paths, path)
 	}
-	tools := make([]string, 0, len(byTool))
-	for t := range byTool {
-		tools = append(tools, t)
+	sort.Strings(paths)
+	// Everything below until the apply reads the index and computes verdicts
+	// with no write lock held; the one write transaction is ApplyStagedProof.
+	langs, err := reg.LanguagesOfPaths(ctx, runID, paths)
+	if err != nil {
+		return st, 0, err
 	}
-	sort.Strings(tools)
-	for _, t := range tools {
-		n, err := reg.RecordCompilerCoverage(ctx, runID, t, byTool[t])
-		if err != nil {
-			return st, 0, err
-		}
-		st.Files += n
-	}
-	if st.Files == 0 {
-		return st, 0, nil
+	if len(paths) == 0 {
+		// Nothing covered: the earlier proof is still cleared.
+		res, err := reg.ApplyStagedProof(ctx, runID, 0, byTool)
+		st.Files = res.Files
+		return st, 0, err
 	}
 
 	var (
@@ -464,7 +461,7 @@ func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) 
 		}
 		markable, unbound, local, refs, have = markable[:0], unbound[:0], local[:0], 0, false
 	}
-	err := reg.CoveredReferences(ctx, runID, func(r registry.RefSite) error {
+	err = reg.ReferencesInPaths(ctx, runID, paths, func(r registry.RefSite) error {
 		k := siteAt{path: r.Path, line: r.Line, name: r.Name}
 		if have && k != cur {
 			flush()
@@ -496,34 +493,40 @@ func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) 
 	if guardErr != nil {
 		return st, 0, guardErr
 	}
-	n, wasBound, inst, err := reg.MarkCompilerVerdicts(ctx, marks, installed)
-	st.RuledOut, st.Unbound, st.InstalledCopy = n, wasBound, inst
+	drop, err := p.withdrawals(ctx, reg, runID, ruled, langs)
 	if err != nil {
 		return st, 0, err
 	}
-	withdrawn, err := p.withdraw(ctx, reg, runID, ruled)
-	return st, withdrawn, err
+	batch, err := reg.StageProof(ctx, registry.ProofBatch{RuledOut: marks, Installed: installed, Withdraw: drop})
+	if err != nil {
+		return st, 0, err
+	}
+	res, err := reg.ApplyStagedProof(ctx, runID, batch, byTool)
+	if err != nil {
+		_ = reg.DiscardStagedProof(context.WithoutCancel(ctx), batch)
+		return st, 0, err
+	}
+	st.Files, st.RuledOut, st.Unbound, st.InstalledCopy = res.Files, res.RuledOut, res.Unbound, res.InstalledCopy
+	return st, res.Withdrawn, nil
 }
 
-// withdraw deletes the heuristic call edges the compilers proved false: an edge
-// whose call site is in a covered file, whose target is declared in a covered
-// file, and where the compiler resolved every call of that name on that line
-// outside the repository. Same rule, same conditions as the Go type check's
-// withdrawal (see Importer.withdrawContradicted), made with the same test that
-// rules a reference out.
-func (p *Proof) withdraw(ctx context.Context, reg *registry.Registry, runID int64, ruled map[siteAt]struct{}) (int, error) {
+// withdrawals lists the heuristic call edges the compilers proved false: an
+// edge whose call site is in a covered file, whose target is declared in a
+// covered file, and where the compiler resolved every call of that name on that
+// line outside the repository. Same rule, same conditions as the Go type
+// check's withdrawal (see Importer.withdrawContradicted), made with the same
+// test that rules a reference out. langs are the languages of the covered
+// files. Nothing is deleted here; Apply stages the ids and applies them with
+// the rest of the proof.
+func (p *Proof) withdrawals(ctx context.Context, reg *registry.Registry, runID int64, ruled map[siteAt]struct{}, langs []string) ([]int64, error) {
 	if len(ruled) == 0 {
-		return 0, nil
-	}
-	langs, err := reg.CoveredLanguages(ctx, runID)
-	if err != nil {
-		return 0, err
+		return nil, nil
 	}
 	var drop []int64
 	for _, lang := range langs {
 		calls, err := reg.HeuristicCalls(ctx, runID, lang)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		for _, h := range calls {
 			if _, ok := p.covered[h.File]; !ok {
@@ -537,7 +540,7 @@ func (p *Proof) withdraw(ctx context.Context, reg *registry.Registry, runID int6
 			}
 		}
 	}
-	return reg.DeleteEdges(ctx, drop)
+	return drop, nil
 }
 
 // declaredBareCall reports whether a reference is a call with no receiver

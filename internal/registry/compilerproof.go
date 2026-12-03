@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -38,11 +39,18 @@ func (r *Registry) ClearCompilerProof(ctx context.Context, runID int64) error {
 		return fmt.Errorf("registry: clear compiler proof: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx,
+	if err := clearCompilerProofTx(ctx, tx, runID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func clearCompilerProofTx(ctx context.Context, x execer, runID int64) error {
+	if _, err := x.ExecContext(ctx,
 		`DELETE FROM compiler_coverage WHERE index_run_id = ?`, runID); err != nil {
 		return fmt.Errorf("registry: clear compiler coverage: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `
+	if _, err := x.ExecContext(ctx, `
 		UPDATE symbol_references
 		   SET resolution        = CASE WHEN prior_resolution = 'resolved' THEN 'pending'
 		                                WHEN prior_resolution <> ''        THEN prior_resolution
@@ -53,7 +61,7 @@ func (r *Registry) ClearCompilerProof(ctx context.Context, runID int64) error {
 		ResolutionSourceRuledOut, ResolutionSourceInstalled); err != nil {
 		return fmt.Errorf("registry: clear ruled-out references: %w", err)
 	}
-	return tx.Commit()
+	return nil
 }
 
 // ClearCompilerProofIn is ClearCompilerProof for the files named by repository
@@ -102,6 +110,14 @@ func (r *Registry) RecordCompilerCoverage(ctx context.Context, runID int64, tool
 		return 0, fmt.Errorf("registry: record compiler coverage: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	n, err := recordCompilerCoverageTx(ctx, tx, runID, tool, paths)
+	if err != nil {
+		return n, err
+	}
+	return n, tx.Commit()
+}
+
+func recordCompilerCoverageTx(ctx context.Context, tx *sql.Tx, runID int64, tool string, paths []string) (int, error) {
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT OR REPLACE INTO compiler_coverage (index_run_id, file_id, tool)
 		SELECT ?, id, ? FROM files WHERE index_run_id = ? AND path = ?`)
@@ -119,7 +135,7 @@ func (r *Registry) RecordCompilerCoverage(ctx context.Context, runID int64, tool
 			n += int(c)
 		}
 	}
-	return n, tx.Commit()
+	return n, nil
 }
 
 // RefSite is one reference row as the proof pass needs it: where it is, what
