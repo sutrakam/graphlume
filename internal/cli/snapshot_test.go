@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/dx"
+	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -336,5 +337,18 @@ func TestSnapshotPullInstallsAVerifiedSnapshot(t *testing.T) {
 	must(t, db.QueryRow(`SELECT count(*) FROM index_runs WHERE started_unix = 7000007`).Scan(&n))
 	if n != 0 {
 		t.Errorf("the old index's -wal was replayed into the pulled one (%d rows)", n)
+	}
+}
+
+func TestSnapshotPullRecordsPulledUnverified(t *testing.T) {
+	skipWithoutGitOrSh(t)
+	root := indexedRepo(t)
+	snap := packTo(t, root)
+	if out, err := run(t, root, "snapshot", "pull", "--force", "--from", snap); err != nil {
+		t.Fatalf("pull: %v\n%s", err, out)
+	}
+	rec, ok := proofsource.Load(filepath.Join(root, IndexDir))
+	if !ok || rec.Origin != proofsource.OriginSnapshot || !strings.Contains(rec.Label(), "pulled, unverified") {
+		t.Fatalf("record = %+v, %v", rec, ok)
 	}
 }

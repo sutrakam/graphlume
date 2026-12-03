@@ -182,7 +182,19 @@ func (f *fakeGH) serve(t *testing.T, sha string, id int, zipData []byte, expired
 func (f *fakeGH) serveWith(t *testing.T, sha string, id int, zipData []byte, expired bool,
 	editArtifact func(map[string]any), editRun func(map[string]any)) {
 	t.Helper()
-	name := indexArtifactPrefix + sha
+	f.servePrefixed(t, indexArtifactPrefix, sha, id, zipData, expired, editArtifact, editRun)
+}
+
+// serveSCIP publishes zipData as the compiler-index artifact of commit sha.
+func (f *fakeGH) serveSCIP(t *testing.T, sha string, id int, zipData []byte) {
+	t.Helper()
+	f.servePrefixed(t, scipArtifactPrefix, sha, id, zipData, false, nil, nil)
+}
+
+func (f *fakeGH) servePrefixed(t *testing.T, prefix, sha string, id int, zipData []byte, expired bool,
+	editArtifact func(map[string]any), editRun func(map[string]any)) {
+	t.Helper()
+	name := prefix + sha
 	sum := sha256.Sum256(zipData)
 	runID := 1000 + id
 	wr := map[string]any{"id": runID, "repository_id": 42, "head_repository_id": 42, "head_branch": "main", "head_sha": sha}

@@ -12,6 +12,7 @@ import (
 	scippb "github.com/scip-code/scip/bindings/go/scip"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -155,5 +156,53 @@ func TestSCIPArtifactZipIsTreatedAsHostile(t *testing.T) {
 	maxSCIPArtifactBytes = old
 	if err := extractSCIPArtifact(mk(map[string]string{"go.scip": "x", "go.key": "{}"}), t.TempDir()); err != nil {
 		t.Errorf("a well-formed artifact was refused: %v", err)
+	}
+}
+
+func TestSCIPPullRequiredAttestationRefusesAndAutoRecords(t *testing.T) {
+	gh := installFakeGH(t)
+	root := isolate(t)
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	writeFiles(t, root, map[string]string{"package.json": `{"name":"proj"}`, "a.ts": "function hello() {\n}\n"})
+	gitRun(t, root, "init", "-q", "-b", "main")
+	gitRun(t, root, "add", "-A")
+	gitRun(t, root, "commit", "-q", "-m", "one")
+	for _, c := range []string{"init", "index"} {
+		if out, err := run(t, root, c); err != nil {
+			t.Fatalf("%s: %v\n%s", c, err, out)
+		}
+	}
+	art := ciArtifact(t, map[string]string{"a.ts": fileHash(t, root, "a.ts")})
+	scip, err := os.ReadFile(filepath.Join(art, "typescript.scip"))
+	must(t, err)
+	key, err := os.ReadFile(filepath.Join(art, "typescript.key"))
+	must(t, err)
+	gh.serveSCIP(t, headOf(t, root), 7, buildZip(t, zipEntry{name: "typescript.scip", data: scip}, zipEntry{name: "typescript.key", data: key}))
+	pulled := filepath.Join(root, ".graphlume", "scip", "pulled")
+
+	// 1. required, and gh finds no attestation: refused, nothing imported.
+	_, err = run(t, root, "scip", "pull", "--repo", "acme/shop", "--require-attestation")
+	if err == nil || !strings.Contains(err.Error(), "attestation") {
+		t.Fatalf("want a refusal naming the attestation, got %v", err)
+	}
+	if _, err := os.Stat(pulled); err == nil {
+		t.Error("a refused pull imported the compiler indexes")
+	}
+
+	// 2. auto: imported, and the record says it was not attested.
+	if out, err := run(t, root, "scip", "pull", "--repo", "acme/shop"); err != nil {
+		t.Fatalf("scip pull: %v\n%s", err, out)
+	}
+	rec, ok := proofsource.Load(filepath.Join(root, IndexDir))
+	if !ok || rec.Origin != proofsource.OriginSCIPPull || rec.RunID != 1007 || rec.Attested {
+		t.Fatalf("record = %+v, %v", rec, ok)
+	}
+
+	// 3. --from has no run to attest.
+	_, err = run(t, root, "scip", "pull", "--from", art, "--require-attestation")
+	if err == nil || !strings.Contains(err.Error(), "--from") {
+		t.Fatalf("want a refusal naming --from, got %v", err)
 	}
 }

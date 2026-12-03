@@ -6,10 +6,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/dx"
+	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 )
 
 // A snapshot is an index artifact (the index.db and manifest.json that
@@ -183,6 +185,11 @@ snapshot; only the files that changed are indexed again.`,
 			rep, err := pullSnapshot(cmd, g, from, sha, force)
 			if err != nil {
 				return err
+			}
+			if err := proofsource.Save(filepath.Dir(g.DBPath()), proofsource.Record{
+				Origin: proofsource.OriginSnapshot, Commit: rep.Commit, PulledUnix: time.Now().Unix(),
+			}); err != nil {
+				return fmt.Errorf("the snapshot is installed, but its provenance could not be recorded: %w", err)
 			}
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), rep)

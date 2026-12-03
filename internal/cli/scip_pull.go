@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/spf13/cobra"
 )
@@ -34,6 +36,10 @@ type scipPullReport struct {
 	Run           *pulledRun              `json:"run,omitempty"`
 	Refused       []string                `json:"refused,omitempty"`
 	Indexes       []pipeline.PulledImport `json:"indexes"`
+	// Attested reports that the artifact's attestation verified;
+	// AttestationNote says why it did not.
+	Attested        bool   `json:"attested"`
+	AttestationNote string `json:"attestation_note,omitempty"`
 }
 
 func newSCIPPullCmd(g *Global) *cobra.Command {
@@ -43,6 +49,9 @@ func newSCIPPullCmd(g *Global) *cobra.Command {
 		from     string
 		lookback int
 		workflow string
+
+		attestation        string
+		requireAttestation bool
 	)
 	cmd := &cobra.Command{
 		Use:   "pull",
@@ -60,7 +69,9 @@ unchanged and the indexer version is the one this machine would run, the next
 'graphlume resolve' uses CI's index instead of running the indexer. The artifact
 is used only when the run that uploaded it clears the same check as 'index pull'
 (a successful push, schedule or workflow_dispatch run of the default branch, for
-that commit, with a matching digest).
+that commit, with a matching digest), and, when gh 2.67+ and GitHub can attest
+(public repositories, GitHub Enterprise Cloud), the artifact's attestation must
+name that run (--attestation, default auto; required refuses an unattested one).
 
 It uses your own GitHub CLI login ('gh auth login' once); graphlume never reads
 or prints the token. The default commit is HEAD, then up to --lookback earlier
@@ -72,12 +83,27 @@ unpacked, with no network at all.
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+			mode, err := parseAttestMode(attestation)
+			if err != nil {
+				return err
+			}
+			if requireAttestation {
+				mode = attestRequired
+			}
+			if from != "" && mode == attestRequired {
+				return fmt.Errorf("%w: --from imports a local directory, which has no attestation to check; drop --require-attestation", errInvalidArgument)
+			}
 			root := g.Config().RepoRoot
 			dbPath := g.DBPath()
 			if !fileExists(dbPath) {
 				return fmt.Errorf("no index at %s — run 'graphlume index' first: a pulled index is matched against it", dbPath)
 			}
 			rep := &scipPullReport{}
+			var (
+				repoName string
+				pr       pulledRun
+				att      attestResult
+			)
 			stage, err := os.MkdirTemp(filepath.Dir(dbPath), ".scip-pull-")
 			if err != nil {
 				return err
@@ -140,6 +166,7 @@ unpacked, with no network at all.
 					return fmt.Errorf("no compiler index artifact %s%s in %s, nor for the %d earlier first-parent commits: %s; "+
 						"'graphlume resolve' builds them here", scipArtifactPrefix, shortSHA(want), r, len(history), why)
 				}
+				repoName = r
 				rep.Commit, rep.CommitsBehind, rep.ArtifactID = want, match.Behind, match.Art.ID
 				rep.Run, rep.Refused = &match.Run, match.Refused
 				if match.Behind > 0 {
@@ -153,6 +180,16 @@ unpacked, with no network at all.
 				if err := checkZipDigest(zipPath, match.Art.Digest); err != nil {
 					return err
 				}
+				steps.step("Checking the artifact's attestation")
+				att, err = verifyAttestation(ctx, gh.runner(), attestInput{
+					Mode: mode, File: zipPath, Repo: r,
+					WorkflowPath: match.Run.Workflow, Branch: match.Run.Branch, Commit: rep.Commit,
+				})
+				if err != nil {
+					return err
+				}
+				pr = match.Run
+				rep.Attested, rep.AttestationNote = att.Attested, att.Note
 				if err := extractSCIPArtifact(zipPath, files); err != nil {
 					return err
 				}
@@ -203,6 +240,15 @@ unpacked, with no network at all.
 			if rep.Indexes == nil {
 				rep.Indexes = []pipeline.PulledImport{}
 			}
+			prec := proofsource.Record{Origin: proofsource.OriginSCIPPull, Repo: repoName, Commit: rep.Commit,
+				ArtifactID: rep.ArtifactID, RunID: pr.RunID, RunPath: pr.Workflow, Event: pr.Event, Branch: pr.Branch,
+				Digest: pr.Digest, Attested: att.Attested, AttestNote: att.Note, GHVersion: att.GHVersion, PulledUnix: time.Now().Unix()}
+			if from != "" {
+				prec.AttestNote = "imported from a local directory (--from); no CI run was checked"
+			}
+			if err := proofsource.Save(filepath.Dir(dbPath), prec); err != nil {
+				return fmt.Errorf("the compiler indexes are imported, but where they came from could not be recorded: %w", err)
+			}
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), rep)
 			}
@@ -213,6 +259,11 @@ unpacked, with no network at all.
 					_, _ = fmt.Fprintf(w, " (%d %s behind HEAD)", rep.CommitsBehind, plural(rep.CommitsBehind, "commit", "commits"))
 				}
 				_, _ = fmt.Fprintln(w, ".")
+			}
+			if rep.Attested {
+				_, _ = fmt.Fprintf(w, "Attested: the artifact's build provenance names this repository's workflow run %d.\n", pr.RunID)
+			} else if rep.AttestationNote != "" {
+				_, _ = fmt.Fprintf(w, "Not attested: %s.\n", rep.AttestationNote)
 			}
 			if len(rep.Indexes) == 0 {
 				_, _ = fmt.Fprintln(w, "The artifact holds no compiler index.")
@@ -233,6 +284,8 @@ unpacked, with no network at all.
 	cmd.Flags().StringVar(&repo, "repo", "", "GitHub repository as OWNER/NAME (default: the origin remote)")
 	cmd.Flags().StringVar(&from, "from", "", "import an artifact already downloaded and unpacked in this directory, without GitHub")
 	cmd.Flags().IntVar(&lookback, "lookback", defaultPullLookback, "how many earlier first-parent commits to search when the commit has none")
+	cmd.Flags().StringVar(&attestation, "attestation", "auto", "check the artifact's build-provenance attestation: auto (when gh 2.67+ and GitHub support it), required, or off")
+	cmd.Flags().BoolVar(&requireAttestation, "require-attestation", false, "same as --attestation required")
 	cmd.Flags().StringVar(&workflow, "workflow", "", "accept only artifacts uploaded by this workflow file (default: pull.workflow in user config, else any workflow on the default branch)")
 	return cmd
 }
