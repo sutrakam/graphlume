@@ -86,6 +86,13 @@ type ResolveOptions struct {
 	// the run), and a pass of many steps paid it once per step and round.
 	SkipRunWide bool
 
+	// ClientCallsScoped binds the client calls of ClientCallFiles only. Set by
+	// an incremental pass under engine v2 in which no endpoint declaration
+	// moved and no router mount ran: the calls of the other files are bound as
+	// they were. Unset binds every call of the run.
+	ClientCallsScoped bool
+	ClientCallFiles   []int64
+
 	// Files, when non-nil, limits the reference loop to these files: only
 	// their pending references are bound. An incremental step that took some
 	// of the selected files sets it, so the files it left (and their pending
@@ -391,7 +398,12 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 		opts.OnHandlers(handlers)
 	}
 
-	calls, err := reg.BindClientCalls(ctx, runID)
+	var calls registry.CallBindStats
+	if opts.ClientCallsScoped {
+		calls, err = reg.BindClientCallsIn(ctx, runID, opts.ClientCallFiles)
+	} else {
+		calls, err = reg.BindClientCalls(ctx, runID)
+	}
 	if err != nil {
 		return fmt.Errorf("bind client calls: %w", err)
 	}

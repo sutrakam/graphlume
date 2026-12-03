@@ -269,7 +269,7 @@ func drainResolveBacklog(
 // settleOwed runs the run-wide passes a queue deferred, once, when it is
 // empty.
 func settleOwed(ctx context.Context, reg *registry.Registry, runID int64, root string, owed registry.ResolveOwed) error {
-	_, err := settleOwedChecked(ctx, reg, runID, root, owed, nil)
+	_, err := settleOwedChecked(ctx, reg, runID, root, owed, nil, ResolveOptions{})
 	return err
 }
 
@@ -280,9 +280,9 @@ func settleOwed(ctx context.Context, reg *registry.Registry, runID int64, root s
 // goFiles, when non-nil, limits the type check to those files (see
 // ScopedGoFiles); a settle of a persisted queue passes nil, because the files
 // an earlier pass changed are not kept.
-func settleOwedChecked(ctx context.Context, reg *registry.Registry, runID int64, root string, owed registry.ResolveOwed, goFiles []string) (typed bool, err error) {
+func settleOwedChecked(ctx context.Context, reg *registry.Registry, runID int64, root string, owed registry.ResolveOwed, goFiles []string, wide ResolveOptions) (typed bool, err error) {
 	if owed.Binders || owed.GoMounts || owed.RouteMounts {
-		if err := RunWideBinders(ctx, reg, runID, ResolveOptions{SkipGoMounts: !owed.GoMounts, SkipRouteMounts: !owed.RouteMounts}); err != nil {
+		if err := RunWideBinders(ctx, reg, runID, withMounts(wide, owed)); err != nil {
 			return false, fmt.Errorf("run-wide binders: %w", err)
 		}
 	}
@@ -340,4 +340,11 @@ func recoverQueuedChanges(ctx context.Context, reg *registry.Registry, runID int
 	// Settled for the files resolved so far; the type check stays owed if a
 	// queue this pass did not take holds more.
 	return len(resolved), backlog.save(ctx, left, registry.ResolveOwed{GoTypes: len(left) > 0 && owedNow.GoTypes})
+}
+
+// withMounts is wide with the router-mount passes owed this settle left in.
+func withMounts(wide ResolveOptions, owed registry.ResolveOwed) ResolveOptions {
+	wide.SkipGoMounts = !owed.GoMounts
+	wide.SkipRouteMounts = !owed.RouteMounts
+	return wide
 }

@@ -18,6 +18,9 @@ func (h *harness) bindState() []string {
 		`SELECT 'config ' || f.path || ' ' || c.key_name || ' ' || c.binding || ' ' || COALESCE(s.fqn, '')
 		   FROM config_usages c JOIN files f ON f.id = c.file_id
 		   LEFT JOIN symbols s ON s.id = c.bound_symbol_id WHERE c.index_run_id = ?`,
+		`SELECT 'call ' || f.path || ' ' || c.method || ' ' || c.path || ' ' || c.binding || ' ' || COALESCE(s.fqn, '')
+		   FROM client_calls c JOIN files f ON f.id = c.file_id
+		   LEFT JOIN symbols s ON s.id = c.bound_symbol_id WHERE c.index_run_id = ?`,
 	} {
 		rows, err := h.db.QueryContext(context.Background(), q, h.runID)
 		if err != nil {
@@ -114,6 +117,49 @@ func TestFamilyEquivalence(t *testing.T) {
 				}
 				if stats.ScopedBinders != want {
 					t.Errorf("%d scoped binders, want %d", stats.ScopedBinders, want)
+				}
+			})
+		}
+	}
+}
+
+var callCases = []struct {
+	name   string
+	ops    []equivOp
+	scoped int // client-call binds v2 runs over the changed files only
+}{
+	{
+		name:   "a new client call in a changed file",
+		ops:    []equivOp{writeOp("web/orders.ts", consumesTree()["web/orders.ts"]+"\nexport async function more() { return fetch(\"/api/payments\"); }\n")},
+		scoped: 1,
+	},
+	{
+		name: "an endpoint is removed",
+		ops:  []equivOp{writeOp("server/orders.go", "package server\n\nimport \"net/http\"\n\nfunc Register(mux *http.ServeMux) {\n\tmux.HandleFunc(\"/api/orders\", ListOrders)\n}\n\nfunc ListOrders(w http.ResponseWriter, r *http.Request) {}\n")},
+	},
+}
+
+// TestScopedClientCallsMatchRunWide: under both engines an edit leaves the
+// client-call bindings a full index leaves; under v2 a use-side edit binds the
+// changed files only, and a moved endpoint binds run-wide.
+func TestScopedClientCallsMatchRunWide(t *testing.T) {
+	for _, engine := range []Engine{EngineV1, EngineV2} {
+		for _, tc := range callCases {
+			t.Run(string(engine)+"/"+tc.name, func(t *testing.T) {
+				full := newHarness(t, applyOps(consumesTree(), tc.ops))
+				full.fullResolve(false)
+				inc := newHarness(t, consumesTree())
+				inc.fullResolve(false)
+				inc.apply(tc.ops)
+				stats := inc.syncWith(engine)
+				diffEdges(t, string(engine)+" edges", inc.edgeSet(), full.edgeSet())
+				diffEdges(t, string(engine)+" bindings", inc.bindState(), full.bindState())
+				want := 0
+				if engine.V2() {
+					want = tc.scoped
+				}
+				if stats.ScopedClientCalls != want {
+					t.Errorf("%d scoped client-call binds, want %d", stats.ScopedClientCalls, want)
 				}
 			})
 		}

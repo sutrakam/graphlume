@@ -83,6 +83,10 @@ type IncrementalStats struct {
 	// the changed files only (engine v2, no declaration of their family
 	// changed).
 	ScopedBinders int
+	// ScopedClientCalls counts passes whose client-call binder ran over the
+	// changed files only (engine v2, no endpoint declaration changed, no
+	// router mount ran, nothing older owed).
+	ScopedClientCalls int
 	// GoTypesFiles is the Go files the scoped type check read (0 when it did
 	// not run or checked every file).
 	GoTypesFiles int
@@ -413,7 +417,7 @@ func Incremental(
 	// DECLARES for a binder family, so that a use anywhere may bind
 	// differently. Without it, only the changed files' own use rows are bound
 	// again (see FamilyHashes).
-	var declTables, declConfig bool
+	var declTables, declConfig, declCalls bool
 	ahead := startParseAhead(ctx, walker, parsers, changes, opts.Workers)
 	defer ahead.stop()
 	for i, ch := range changes {
@@ -442,8 +446,8 @@ func Incremental(
 				if err != nil {
 					return stats, fmt.Errorf("hashes of %s: %w", ch.Path, err)
 				}
-				dt, dc := declMoved(stored, ok, registry.FileHashes{Tables: noneHash, Config: noneHash, ClientCalls: noneHash})
-				declTables, declConfig = declTables || dt, declConfig || dc
+				dt, dc, dk := declMoved(stored, ok, registry.FileHashes{Tables: noneHash, Config: noneHash, ClientCalls: noneHash})
+				declTables, declConfig, declCalls = declTables || dt, declConfig || dc, declCalls || dk
 			}
 			// Removes the file's symbols, its search rows, and every edge it
 			// evidenced. Stale edges surviving a delete is precisely the
@@ -533,8 +537,8 @@ func Incremental(
 						// A new file declared nothing before.
 						stored, have = registry.FileHashes{Tables: noneHash, Config: noneHash, ClientCalls: noneHash}, true
 					}
-					dt, dc := declMoved(stored, have, hashes)
-					declTables, declConfig = declTables || dt, declConfig || dc
+					dt, dc, dk := declMoved(stored, have, hashes)
+					declTables, declConfig, declCalls = declTables || dt, declConfig || dc, declCalls || dk
 					if err := plan.noteBefore(ctx, reg, runID, f.Path, summary); err != nil {
 						return stats, fmt.Errorf("summary of %s: %w", f.Path, err)
 					}
@@ -577,7 +581,7 @@ func Incremental(
 			if placed.Fallback {
 				// Fresh ids: a binding that pointed at one of this file's
 				// declarations is gone, whatever its hash says.
-				declTables, declConfig = true, true
+				declTables, declConfig, declCalls = true, true, true
 				stats.IdentityFallbacks++
 				slog.Warn("incremental: could not keep definition ids; replaced the file whole",
 					"path", f.Path)
@@ -661,7 +665,20 @@ func Incremental(
 			if owedNow.GoTypes && goFiles != nil {
 				stats.GoTypesFiles = len(goFiles)
 			}
-			typed, err := settleOwedChecked(ctx, reg, runID, opts.Root, owedNow, goFiles)
+			// The client-call binder reads the endpoints of the whole run, so it
+			// is scoped only when none of them can have moved: no declaration
+			// changed, no router mount renamed a route, and no earlier pass
+			// left binders owed for files this one does not know.
+			var wide ResolveOptions
+			if opts.Engine.V2() && !declCalls && !owed.Binders && !owedNow.GoMounts && !owedNow.RouteMounts &&
+				len(queuedBefore) == 0 && len(left) == 0 {
+				wide.ClientCallsScoped = true
+				wide.ClientCallFiles = plan.changedFileIDs(ctx, reg, runID)
+				if owedNow.Binders {
+					stats.ScopedClientCalls++
+				}
+			}
+			typed, err := settleOwedChecked(ctx, reg, runID, opts.Root, owedNow, goFiles, wide)
 			if err != nil {
 				return stats, err
 			}

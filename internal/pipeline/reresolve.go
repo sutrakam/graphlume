@@ -1123,12 +1123,12 @@ func goPath(paths []string) bool {
 // declMoved reports, per family, whether the declaration side differs from
 // what the index recorded. A missing row or an empty hash means "not
 // computed", which counts as moved.
-func declMoved(stored registry.FileHashes, ok bool, now registry.FileHashes) (tables, config bool) {
+func declMoved(stored registry.FileHashes, ok bool, now registry.FileHashes) (tables, config, calls bool) {
 	if !ok {
-		return true, true
+		return true, true, true
 	}
 	moved := func(was, is string) bool { return was == "" || was != is }
-	return moved(stored.Tables, now.Tables), moved(stored.Config, now.Config)
+	return moved(stored.Tables, now.Tables), moved(stored.Config, now.Config), moved(stored.ClientCalls, now.ClientCalls)
 }
 
 // changedFileIDs is the ids of the files this pass wrote.
