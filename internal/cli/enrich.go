@@ -244,7 +244,7 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 			progress = newCompilerProgress(NewUI(out))
 		}
 		outcome := pipeline.RunCompilerIndexers(ctx, reg, run.ID, pipeline.CompilerIndexOptions{
-			Root: cfg.RepoRoot, Config: cfg, Logger: g.Log(), AllowRepoBuild: opts.AllowBuild || cfg.RepoBuildAllowed("java"),
+			Root: cfg.RepoRoot, Config: cfg, Logger: g.Log(), AllowRepoBuild: opts.AllowBuild,
 			Timeout: opts.Timeout,
 			OnStepStart: func(step indexer.Step, _, total int) {
 				traced.started(step)

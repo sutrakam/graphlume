@@ -1,0 +1,54 @@
+package indexer
+
+import (
+	"errors"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+)
+
+// ErrRepoBuildNotAllowed is returned by Executor.Run for an indexer that would
+// run the repository's own build when nobody agreed to it.
+var ErrRepoBuildNotAllowed = errors.New("indexer: running this repository's build was not agreed to")
+
+// consentLanguages are the languages whose indexer can execute code the
+// repository chooses: compile_commands.json (C++), MSBuild targets and NuGet
+// restore (C#), Maven or Gradle (Java), and build scripts and proc macros
+// (Rust, which otherwise runs in a safe mode).
+var consentLanguages = []Language{LangCPP, LangCSharp, LangJava, LangRust}
+
+// needsBuildConsent reports whether running lang's indexer under runner
+// executes repository code and so must have consent. Rust is not listed: it
+// runs with build scripts and macros off unless consent is given.
+func needsBuildConsent(lang Language, runner string) bool {
+	switch lang {
+	case LangCPP, LangCSharp:
+		return true
+	case LangJava:
+		return runner != RunnerDocker
+	default:
+		return false
+	}
+}
+
+// buildConsentFrom is the per-language consent the user config records for
+// cfg.RepoRoot (accuracy.indexers.repo_builds). RepoBuildAllowed already
+// applies the restrictions, so a forbidden build is false here.
+func buildConsentFrom(cfg config.Config) map[Language]bool {
+	out := make(map[Language]bool, len(consentLanguages))
+	for _, l := range consentLanguages {
+		if cfg.RepoBuildAllowed(string(l)) {
+			out[l] = true
+		}
+	}
+	return out
+}
+
+// buildAllowed is the effective consent for lang: the blanket
+// --allow-repo-build (already filtered by the restrictions when the Executor
+// was built), or this language's own recorded agreement.
+func (e *Executor) buildAllowed(lang Language) bool {
+	if e.AllowRepoBuild {
+		return true
+	}
+	return e.BuildAllowedFor != nil && e.BuildAllowedFor(lang)
+}

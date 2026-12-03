@@ -254,7 +254,7 @@ func TestCPPStandInIsPlannedRunCachedAndImported(t *testing.T) {
 	// Without the opt-in the installed stand-in is not run: the compilers and
 	// flags in compile_commands.json are the repository's to choose.
 	blocked := RunCompilerIndexers(ctx, f.reg, f.runID, CompilerIndexOptions{Root: f.root, Config: allowAll(), Runner: probes})
-	if len(blocked.Steps) != 1 || !strings.Contains(blocked.Steps[0].Skipped, "indexing C/C++ runs the compilers and flags named in the repository's compile_commands.json, which executes code the repository chooses; re-run with --allow-repo-build") {
+	if len(blocked.Steps) != 1 || !strings.Contains(blocked.Steps[0].Skipped, "indexing C/C++ runs the compilers and flags named in the repository's compile_commands.json, which executes code the repository chooses; `graphlume init` asks once for this repository, or re-run with --allow-repo-build") {
 		t.Fatalf("without the opt-in: steps = %+v, want one blocked with the opt-in reason", blocked.Steps)
 	}
 	if _, err := os.Stat(logFile); err == nil {

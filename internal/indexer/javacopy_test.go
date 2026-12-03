@@ -87,7 +87,7 @@ func TestMavenRunsInADisposableCopy(t *testing.T) {
 		_ = os.RemoveAll(filepath.Join(c.Dir, "target"))
 		return Result{ExitCode: 0}, nil
 	})
-	e := &Executor{Runner: r}
+	e := &Executor{Runner: r, AllowRepoBuild: true}
 	inst := Installed{Indexer: SCIPJava, Path: "/opt/scip-java"}
 	p := Project{Language: LangJava, Markers: []string{"pom.xml"}}
 	_, _ = e.Run(context.Background(), inst, p, repo, out) // no .scip is produced by the fake; only the command matters

@@ -290,7 +290,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			}
 			cs.Output = filepath.ToSlash(filepath.Join(CompilerIndexDir, slugOf(s.Project)+".scip"))
 			mode := plan.Runner
-			if s.Project.Language == indexer.LangRust && !opts.AllowRepoBuild {
+			if s.Project.Language == indexer.LangRust && !opts.AllowRepoBuild && !cfg.RepoBuildAllowed(string(indexer.LangRust)) {
 				// rust-analyzer reads less with build scripts and macros off:
 				// an index from that mode must not satisfy a run that allows them.
 				mode += "+no-build-scripts"

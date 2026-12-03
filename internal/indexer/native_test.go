@@ -69,7 +69,7 @@ func TestCPPIsRunnableWhenInstalledAndNeverInstalledWhenNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(noOptIn.Runnable()) != 0 || !strings.Contains(noOptIn.Steps[0].Reason,
-		"indexing C/C++ runs the compilers and flags named in the repository's compile_commands.json, which executes code the repository chooses; re-run with --allow-repo-build") {
+		"indexing C/C++ runs the compilers and flags named in the repository's compile_commands.json, which executes code the repository chooses; `graphlume init` asks once for this repository, or re-run with --allow-repo-build") {
 		t.Fatalf("an installed scip-clang without the opt-in: %+v, want blocked with that reason", noOptIn.Steps)
 	}
 	have, err := NewPlanWith(context.Background(), root, nativeCfg(),

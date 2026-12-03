@@ -192,6 +192,10 @@ type Plan struct {
 	// build scripts or procedural macros.
 	AllowRepoBuild bool
 
+	// BuildConsent is the per-language consent from the user config, so
+	// Execute honours what the plan was computed under.
+	BuildConsent map[Language]bool
+
 	// MountLocalArtifacts carries the user's opt-in to giving a containerised
 	// build the host's artifact cache (~/.m2). USER config only: a repository
 	// must never be able to ask for its own build to be handed the developer's
@@ -362,6 +366,7 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		NodeHeapMB:          cfg.IndexerNodeHeapMB,
 		MaxParallel:         cfg.IndexerMaxParallel,
 		AllowRepoBuild:      cfg.Restrictions.PermitRepoBuild(opts.AllowRepoBuild),
+		BuildConsent:        buildConsentFrom(cfg),
 	}
 	if plan.Runner == "" {
 		plan.Runner = RunnerNative
@@ -447,6 +452,13 @@ func availableOnce(ctx context.Context, prov *Provisioner, pin Pin, found map[In
 	return inst, ok
 }
 
+// allowedFor is the plan-time consent for lang. It falls back to
+// cfg.RepoBuildAllowed so direct planStep callers without BuildConsent still
+// honour recorded consent.
+func allowedFor(plan Plan, cfg config.Config, opts Options, lang Language) bool {
+	return opts.AllowRepoBuild || plan.BuildConsent[lang] || cfg.RepoBuildAllowed(string(lang))
+}
+
 // planStep decides the fate of one project. It calls Provisioner.Available,
 // which looks the binary up and asks its version — read-only, and the reason
 // "already installed" never turns into a download here.
@@ -513,7 +525,7 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		}
 	}
 
-	if p.Language == LangCPP && !opts.AllowRepoBuild {
+	if p.Language == LangCPP && !allowedFor(plan, cfg, opts, LangCPP) {
 		// scip-clang reads the compiler invocations out of the repository's own
 		// compile_commands.json: which compiler, with which flags. That file is
 		// repository-controlled, so what it names is code the repository
@@ -521,7 +533,8 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		step.Blocked = true
 		step.Reason = "indexing C/C++ runs the compilers and flags named in the repository's " +
 			"compile_commands.json, which executes code the repository chooses; " +
-			"re-run with --allow-repo-build"
+			"`graphlume init` asks once for this repository, or re-run with --allow-repo-build"
+		step.NeedsBuildConsent = true
 		return step
 	}
 
@@ -530,10 +543,10 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		// scripts and procedural macros switched off and cargo kept offline,
 		// which executes nothing the repository wrote. The notes say what that
 		// costs the proof; --allow-repo-build runs them.
-		step.Notes = rustNotes(plan.RepoRoot, p, opts.AllowRepoBuild)
+		step.Notes = rustNotes(plan.RepoRoot, p, allowedFor(plan, cfg, opts, LangRust))
 	}
 
-	if p.Language == LangCSharp && !opts.AllowRepoBuild {
+	if p.Language == LangCSharp && !allowedFor(plan, cfg, opts, LangCSharp) {
 		// scip-dotnet opens the project through MSBuild, which evaluates the
 		// repository's project files and runs the targets and tasks they (and
 		// the props and targets they import) define, and it runs
@@ -543,7 +556,8 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		step.Blocked = true
 		step.Reason = "indexing C# loads the projects through MSBuild and restores their NuGet packages, " +
 			"which runs targets and tasks the repository defines and fetches packages over the network, " +
-			"which executes code the repository chooses; re-run with --allow-repo-build"
+			"which executes code the repository chooses; `graphlume init` asks once for this repository, or re-run with --allow-repo-build"
+		step.NeedsBuildConsent = true
 		// Whether the indexer is installed is still worth knowing: it lets
 		// guided setup offer the pinned install, which runs nothing of the
 		// repository's.
@@ -556,7 +570,7 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 	}
 
 	if p.Language == LangJava {
-		if plan.RunnerFor(LangJava) != RunnerDocker && !opts.AllowRepoBuild && !cfg.RepoBuildAllowed(string(LangJava)) {
+		if plan.RunnerFor(LangJava) != RunnerDocker && !allowedFor(plan, cfg, opts, LangJava) {
 			step.Blocked = true
 			step.Reason = "indexing Java runs the repository's own Maven or Gradle build, which executes " +
 				"arbitrary code from the repository; `graphlume init` asks once for this repository, " +
@@ -789,6 +803,7 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 	prov.Log = log
 	exec := &Executor{
 		AllowRepoBuild:      plan.Restrictions.PermitRepoBuild(plan.AllowRepoBuild || opts.AllowRepoBuild),
+		BuildAllowedFor:     func(l Language) bool { return plan.BuildConsent[l] },
 		Runner:              opts.Runner,
 		Audit:               opts.Audit,
 		Timeout:             plan.Timeout,

@@ -79,6 +79,11 @@ type Executor struct {
 	// are switched off.
 	AllowRepoBuild bool
 
+	// BuildAllowedFor is the per-language consent recorded in the user
+	// config (accuracy.indexers.repo_builds). Consent to Java's build is not
+	// consent to C++'s. Nil means none recorded.
+	BuildAllowedFor func(Language) bool
+
 	// NodeHeapMB configures maximum old space size in MB for Node-based indexers (scip-python, scip-typescript).
 	NodeHeapMB int
 }
@@ -111,6 +116,13 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 	rel, err := sanitizeRel(p.Dir)
 	if err != nil {
 		return Execution{}, errs.Wrap(errs.KindInvalid, "indexer.Run", err)
+	}
+	// The plan already gates these, but Run is what executes, so it checks
+	// again and fails closed: no route to Run can start a build nobody agreed
+	// to.
+	if needsBuildConsent(p.Language, e.kindFor(p.Language)) && !e.buildAllowed(p.Language) {
+		return Execution{}, errs.Wrap(errs.KindInvalid, "indexer.Run",
+			fmt.Errorf("%w: %s", ErrRepoBuildNotAllowed, p.Language))
 	}
 	projectDir := repoRoot
 	if rel != "" {
@@ -380,7 +392,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		// Never let rustup fetch a toolchain a rust-toolchain file names: that
 		// is a download the repository chose.
 		env := setEnv(os.Environ(), "RUSTUP_AUTO_INSTALL", "0")
-		if !e.AllowRepoBuild {
+		if !e.buildAllowed(LangRust) {
 			// Safe by default: build scripts (build.rs) and procedural macros
 			// are repository code that rust-analyzer would otherwise run while
 			// loading the workspace, and cargo would fetch crates over the
