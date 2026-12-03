@@ -279,6 +279,8 @@ type IncrementalOptions struct {
 	// written. Writing stays one file at a time, in order; parsing was the
 	// part that kept a large change on one core. Zero is min(4, CPUs).
 	Workers int
+	// Engine chooses v1 or v2; the zero value is v1. See engine.go.
+	Engine Engine
 }
 
 // Incremental re-indexes only what changed, in place, on the committed run.
@@ -705,6 +707,8 @@ type RefreshOptions struct {
 	// already running is finished, so a pass takes about Budget plus one step.
 	// Zero is no limit. At least one step always runs.
 	Budget time.Duration
+	// Engine is passed to Incremental; see IncrementalOptions.Engine.
+	Engine Engine
 }
 
 // Refresh brings a committed run up to date with the working tree, in place,
@@ -769,7 +773,7 @@ func Refresh(
 	}
 	incOpts := IncrementalOptions{
 		Parsers: opts.Parsers, Resolve: true, Root: opts.Root, Vectors: opts.Vectors, Workers: opts.Workers,
-		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir,
+		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir, Engine: opts.Engine,
 	}
 	began := time.Now()
 	stats, err := incrementalInSlices(ctx, reg, runID, walker, changes, incOpts, opts.Batch, opts.Budget)

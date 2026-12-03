@@ -744,6 +744,7 @@ func refreshIndex(
 	}
 	stats, err := pipeline.Refresh(ctx, reg, current.ID, walker, ropts)
 	if g.refreshRemaining != nil {
+		Engine:    pipeline.EngineFrom(g.Config().IncrementalEngine),
 		g.refreshRemaining.Store(stats.Remaining)
 	}
 	if err != nil {

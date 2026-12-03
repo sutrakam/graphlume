@@ -196,6 +196,16 @@ type RepoConfig struct {
 		// SAFE IN UNTRUSTED CONFIG: it decides only whether a file on the
 		// user's disk shrinks, never what is read, run or answered.
 		AutoCompact *bool `yaml:"auto_compact"`
+
+		// IncrementalEngine is how an incremental pass replaces a changed file
+		// and chooses which other files to resolve again: "v1" (the default)
+		// or "v2" (stable symbol ids and bounded selection; see
+		// internal/pipeline/engine.go). Off by default for one release.
+		//
+		// SAFE IN UNTRUSTED CONFIG: both engines must leave the index a full
+		// build would leave; v2 only does less work to get there. It decides
+		// nothing about what is read, run or answered.
+		IncrementalEngine string `yaml:"incremental_engine"`
 	} `yaml:"index"`
 
 	// Engine switches on behaviour that ships off for one release before it
@@ -662,6 +672,9 @@ type Config struct {
 	// its free pages to the file system. Defaults to true.
 	AutoCompact bool
 
+	// IncrementalEngine is index.incremental_engine: "v1" or "v2".
+	IncrementalEngine string
+
 	MaxFiles      int
 	MaxSymbols    int
 	MaxLines      int
@@ -830,6 +843,7 @@ func Defaults() Config {
 		Capabilities:       []string{"code"},
 		MaxFileBytes:       DefaultMaxFileBytes,
 		AutoCompact:        true,
+		IncrementalEngine:  "v1",
 		MaxFiles:           20,
 		MaxSymbols:         100,
 		MaxLines:           5000,
@@ -1244,6 +1258,9 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	if rc.Index.AutoCompact != nil {
 		cfg.AutoCompact = *rc.Index.AutoCompact
 	}
+	if rc.Index.IncrementalEngine != "" {
+		cfg.IncrementalEngine = rc.Index.IncrementalEngine
+	}
 	if rc.Engine.EdgeCorrectness != nil {
 		cfg.EdgeCorrectness = *rc.Engine.EdgeCorrectness
 	}
@@ -1302,6 +1319,11 @@ func (c Config) Validate() error {
 	}
 	if err := c.validatePolicy(); err != nil {
 		return err
+	}
+	switch c.IncrementalEngine {
+	case "", "v1", "v2":
+	default:
+		return fmt.Errorf("index.incremental_engine %q: want v1 or v2", c.IncrementalEngine)
 	}
 	// semantic.max_symbols is not checked here: a bad value turns semantic
 	// search off with one diagnostic (SemanticConsent.CapProblem) and must

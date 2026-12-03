@@ -1,6 +1,9 @@
 package pipeline
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // signatureFlagCases change only a flag the resolver judges a candidate by:
 // C `static`, Java `private`, Rust #[cfg], a Ruby singleton, a PHP trait. A
@@ -87,5 +90,47 @@ func TestSignatureFlagEquivalence(t *testing.T) {
 			inc.syncResolving()
 			diffEdges(t, "incremental index", inc.edgeSet(), want)
 		})
+	}
+}
+
+// syncWith brings h up to date as `graphlume index` does, under one engine.
+func (h *harness) syncWith(engine Engine) IncrementalStats {
+	h.t.Helper()
+	ctx := context.Background()
+	changes, err := Diff(ctx, h.reg, h.runID, h.walker, harnessBuild)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	stats, err := Incremental(ctx, h.reg, h.runID, h.walker, changes, IncrementalOptions{Resolve: true, Engine: engine})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return stats
+}
+
+// checkEquivalent indexes tree, applies ops incrementally under engine and
+// compares the edges with a full index of the result. It returns the stats of
+// the incremental pass.
+func checkEquivalent(t *testing.T, tree map[string]string, ops []equivOp, engine Engine) IncrementalStats {
+	t.Helper()
+	full := newHarness(t, applyOps(tree, ops))
+	full.resolveAll()
+	want := full.edgeSet()
+
+	inc := newHarness(t, tree)
+	inc.resolveAll()
+	inc.apply(ops)
+	stats := inc.syncWith(engine)
+	diffEdges(t, string(engine)+" incremental index", inc.edgeSet(), want)
+	inc.resolveAll()
+	diffEdges(t, string(engine)+" incremental index then resolve", inc.edgeSet(), want)
+	return stats
+}
+
+func TestEngineFromDefaultsToV1(t *testing.T) {
+	for in, want := range map[string]Engine{"": EngineV1, "v1": EngineV1, "v2": EngineV2, "V2": EngineV1, "x": EngineV1} {
+		if got := EngineFrom(in); got != want {
+			t.Errorf("EngineFrom(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
