@@ -1,0 +1,72 @@
+package graph
+
+import (
+	"context"
+	"sort"
+
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+)
+
+// floorOrder is strongest first.
+var floorOrder = []model.Confidence{
+	model.ConfidenceExact, model.ConfidenceHigh, model.ConfidenceMedium, model.ConfidenceLow,
+}
+
+// floorPasses walks once per confidence floor, from exact down to the
+// caller's own floor, and reports each node at the strongest floor that
+// reaches it, with that pass's depth and final hop. The weakest pass is the
+// walk the caller asked for: it decides which nodes are in the answer and
+// whether the answer is truncated. A node a stronger pass reaches is
+// therefore reported no weaker than its best path, and never stronger.
+//
+// It costs up to four walks. Each is bounded by the caller's MaxDepth and
+// MaxNodes, and the stronger passes cross fewer edges.
+func (g *Graph) floorPasses(ctx context.Context, q Query) (Result, error) {
+	floors := make([]model.Confidence, 0, len(floorOrder))
+	for _, f := range floorOrder {
+		if q.MinConfidence == "" || f.Rank() >= q.MinConfidence.Rank() {
+			floors = append(floors, f)
+		}
+	}
+	base := q
+	base.singleFloor = true
+	weakest, err := g.Traverse(ctx, base)
+	if err != nil || len(floors) <= 1 {
+		return weakest, err
+	}
+
+	at := make(map[int64]int, len(weakest.Nodes))
+	for i, n := range weakest.Nodes {
+		at[n.SymbolID] = i
+	}
+	settled := make(map[int64]bool, len(weakest.Nodes))
+	// Strongest first: the first pass to reach a node gives its confidence.
+	for _, f := range floors[:len(floors)-1] {
+		pass := base
+		pass.MinConfidence = f
+		r, err := g.Traverse(ctx, pass)
+		if err != nil {
+			return Result{}, err
+		}
+		for _, n := range r.Nodes {
+			i, ok := at[n.SymbolID]
+			if !ok || settled[n.SymbolID] {
+				continue
+			}
+			settled[n.SymbolID] = true
+			if n.Confidence.Rank() > weakest.Nodes[i].Confidence.Rank() {
+				kept := weakest.Nodes[i]
+				kept.Confidence, kept.Depth, kept.Via, kept.cost = n.Confidence, n.Depth, n.Via, n.cost
+				weakest.Nodes[i] = kept
+			}
+		}
+	}
+	sort.Slice(weakest.Nodes, func(i, j int) bool {
+		a, b := weakest.Nodes[i], weakest.Nodes[j]
+		if a.Depth != b.Depth {
+			return a.Depth < b.Depth
+		}
+		return a.SymbolID < b.SymbolID
+	})
+	return weakest, nil
+}

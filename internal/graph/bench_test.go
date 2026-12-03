@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"os"
 	"sort"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/engine"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -211,6 +213,9 @@ func benchRoots(n int) []int64 {
 // mean. The 500ms target is a tail requirement — an interactive agent notices
 // the slow call, not the average one — and go test's mean cannot express it.
 func runTraversal(b *testing.B, g *Graph, q Query) {
+	if os.Getenv("GRAPHLUME_BENCH_EDGE") == "1" {
+		defer engine.SwapEdgeCorrectness(true)()
+	}
 	ctx := context.Background()
 
 	// Warm the page cache so the first iteration does not dominate p95.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/engine"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -69,6 +70,10 @@ type Query struct {
 	// than a silent clamp: a caller who wrote 99 meaning 99% has a bug, and
 	// quietly pruning at the maximum degree would hide it.
 	HubPercentile float64
+
+	// singleFloor is set on the passes floorPasses makes, so they run the
+	// plain walk.
+	singleFloor bool
 }
 
 // Node is one reachable symbol.
@@ -161,7 +166,12 @@ type Result struct {
 //     node's reported confidence can be weaker than the best that exists in the
 //     graph. That bias is intentional and one-directional: this package will
 //     under-claim certainty, never over-claim it.
+//     With engine.edge_correctness on, Traverse walks once per confidence floor
+//     and reports each node's strongest path (floors.go).
 func (g *Graph) Traverse(ctx context.Context, q Query) (Result, error) {
+	if engine.EdgeCorrectness() && !q.singleFloor {
+		return g.floorPasses(ctx, q)
+	}
 	scans, err := q.Direction.scans()
 	if err != nil {
 		return Result{}, err
