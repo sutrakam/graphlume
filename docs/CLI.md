@@ -579,6 +579,22 @@ Each decision adds a row to `.graphlume/hooks.db`: a SHA-256, a label and byte
 counts, never the command, the prompt or file contents. A row that cannot be
 written in a few milliseconds is dropped. Nothing is sent anywhere.
 
+### `hook post-tool`
+
+What Claude Code's PostToolUse hook runs, for `mcp__graphlume__*` tools and
+`Read`. It reads the event as JSON on standard input, prints nothing and always
+exits 0.
+
+- For a GraphLume answer it keeps the files and lines the answer named, per
+  session, so the Read guard can point at the part of a file the agent just
+  asked about.
+- For a `Read` it keeps the size of what the Read returned, and whether the Read
+  named a range, so `gain` can subtract the reads that followed an outline.
+
+It keeps path hashes, line numbers, byte counts and the session id in
+`.graphlume/hooks.db`: never a path, a name or file contents. `init --claude`
+registers it.
+
 ### `hook wrap`
 
 `graphlume hook wrap [--always-tee] [--max-tokens N] -- <command> [args...]` runs

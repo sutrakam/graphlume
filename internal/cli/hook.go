@@ -36,7 +36,7 @@ const (
 func newHookCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hook",
-		Short: "Answer Claude Code's PreToolUse hook (for Git hooks, see 'hooks')",
+		Short: "Answer Claude Code's PreToolUse and PostToolUse hooks (for Git hooks, see 'hooks')",
 		Long: `Commands Claude Code runs, registered by 'graphlume init --claude'.
 
 They read the project's .graphlume/pipeline.toml, make no network request and
@@ -45,7 +45,7 @@ need nothing but this binary.`,
 		// opens the request ledger: this runs before every tool call.
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 	}
-	cmd.AddCommand(newHookPreToolCmd(g), newHookWrapCmd(g))
+	cmd.AddCommand(newHookPreToolCmd(g), newHookPostToolCmd(g), newHookWrapCmd(g))
 	return cmd
 }
 
