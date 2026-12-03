@@ -44,6 +44,9 @@ const (
 	// enrichPasses bounds how often one enrichment re-runs projects whose
 	// files kept changing while it ran.
 	enrichPasses = 3
+	// enrichSlotWait is how long a detached enrichment waits for a
+	// machine-wide background slot before it gives up and stops.
+	enrichSlotWait = 30 * time.Minute
 )
 
 // enrichLockRetries is how many times importing waits indexLockWait for the
@@ -213,6 +216,22 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 		rec.update(func(s *enrich.State) {
 			s.Phase, s.Error, s.Finished = phase, msg, enrich.Now().Unix()
 		})
+	}
+
+	// A detached enrichment is background work: it takes one of the machine's
+	// slots, before any reindex.lock (see governor.go). A person's own
+	// `graphlume enrich` is not governed: they are waiting for it.
+	if opts.Detached {
+		slot, err := acquireBackgroundSlot(ctx, enrichSlotWait)
+		if err != nil {
+			if errors.Is(err, fs.ErrLocked) {
+				finish(enrich.PhaseStopped, "all background slots busy")
+				return nil
+			}
+			finish(enrich.PhaseFailed, err.Error())
+			return err
+		}
+		defer slot.Release()
 	}
 
 	db, err := openWritable(ctx, g, dbPath)

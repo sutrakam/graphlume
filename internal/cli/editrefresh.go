@@ -568,8 +568,13 @@ func (r *editRefresher) startEmbedder() {
 				r.embedHook(ctx, runID)
 				continue
 			}
+			slot, err := acquireBackgroundSlot(ctx, 0) // before the lock: see governor.go
+			if err != nil {
+				continue // the machine is busy; the next check asks again
+			}
 			lock, err := acquireIndexLock(ctx, r.lockPath, prioIdle, 0, r.g.Config().Freshness.FairLock)
 			if err != nil {
+				slot.Release()
 				// Busy: whoever holds the lock is writing, and the next
 				// check after it asks again.
 				continue
@@ -578,6 +583,7 @@ func (r *editRefresher) startEmbedder() {
 				r.g.semanticRuntime().embed(ctx, reg, runID)
 			}
 			_ = lock.Unlock()
+			slot.Release()
 		}
 	}()
 }

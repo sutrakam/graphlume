@@ -1419,9 +1419,6 @@ func (c Config) Validate() error {
 	if c.AuditRetentionDays < 0 || c.AuditRetentionDays > MaxAuditRetentionDays {
 		return fmt.Errorf("audit.retention_days %d: want 0..%d (0 keeps rotated files however old)", c.AuditRetentionDays, MaxAuditRetentionDays)
 	}
-	if c.Freshness.GovernorSlots < 0 || c.Freshness.GovernorSlots > MaxGovernorSlots {
-		return fmt.Errorf("freshness.governor_slots %d: want 0..%d", c.Freshness.GovernorSlots, MaxGovernorSlots)
-	}
 	// Zero is "not set" for a Config built by hand (tests, embedders); Load
 	// always fills the default in.
 	if c.MaxFileBytes != 0 && (c.MaxFileBytes < MinMaxFileBytes || c.MaxFileBytes > HardMaxFileBytes) {

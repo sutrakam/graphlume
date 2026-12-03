@@ -19,14 +19,7 @@ type FreshnessUserConfig struct {
 	// FairLock makes writers that wait for reindex.lock take it in priority
 	// order instead of whoever polls first.
 	FairLock bool `yaml:"fair_lock,omitempty"`
-	// GovernorSlots bounds how many background passes run at once on this
-	// machine, across every repository. Zero is no bound.
-	GovernorSlots int `yaml:"governor_slots,omitempty"`
 	// BackgroundBulkRebuild lets a background update rebuild the index when
 	// the change is large, instead of applying it in slices.
 	BackgroundBulkRebuild bool `yaml:"background_bulk_rebuild,omitempty"`
 }
-
-// MaxGovernorSlots bounds freshness.governor_slots: more slots than this is a
-// typo, not a machine.
-const MaxGovernorSlots = 64

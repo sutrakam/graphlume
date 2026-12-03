@@ -306,6 +306,11 @@ const watchBulkThreshold = 200
 // would reclaim "abandoned" runs that may belong to a live writer. It
 // returns fs.ErrLocked when another writer holds the lock past wait.
 func bulkReindex(ctx context.Context, lockPath string, wait time.Duration, fair bool, run func() error) error {
+	slot, err := acquireBackgroundSlot(ctx, wait) // before the lock: see governor.go
+	if err != nil {
+		return err
+	}
+	defer slot.Release()
 	lock, err := acquireIndexLock(ctx, lockPath, prioBackground, wait, fair)
 	if err != nil {
 		return err
@@ -322,6 +327,11 @@ const watchLockWait = 2 * time.Minute
 // hooks and the server's edit check take, so the three never write at once.
 func lockedRefresh(ctx context.Context, lockPath string, fair bool, reg *registry.Registry, current *model.IndexRun,
 	walker *fs.Walker, root string, compact compactPolicy, sem *semanticRuntime) (pipeline.IncrementalStats, error) {
+	slot, err := acquireBackgroundSlot(ctx, watchLockWait) // before the lock: see governor.go
+	if err != nil {
+		return pipeline.IncrementalStats{}, err
+	}
+	defer slot.Release()
 	lock, err := acquireIndexLock(ctx, lockPath, prioBackground, watchLockWait, fair)
 	if err != nil {
 		return pipeline.IncrementalStats{}, err

@@ -44,6 +44,9 @@ const (
 	// returns (a hung indexer, a locked disk). The budget, not this, is what
 	// bounds a normal pass; a step is a hundred files, seconds to a minute.
 	autoIndexPassTimeout = 10 * time.Minute
+	// autoIndexSlotWait is how long a pass waits for a machine-wide background
+	// slot before leaving its trigger for the next pass.
+	autoIndexSlotWait = 10 * time.Minute
 )
 
 func autoIndexWorkers() int {
@@ -187,6 +190,18 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			// pass by the reindex.pending flag. Bound total passes so a busy
 			// working tree cannot keep a background process looping endlessly.
 			passes, slices := 0, 0
+			// One of the machine's background slots, held for the whole run
+			// and taken before reindex.lock (see governor.go).
+			slot, err := acquireBackgroundSlot(ctx, autoIndexSlotWait)
+			if err != nil {
+				if errors.Is(err, fs.ErrLocked) {
+					logMsg("every background slot is busy for %v; set reindex.pending and left it for the next pass", autoIndexSlotWait)
+					_ = os.WriteFile(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
+					return nil
+				}
+				return err
+			}
+			defer slot.Release()
 			for passes < maxAutoIndexPasses {
 				lock, err := acquireIndexLock(ctx, lockPath, prioBackground, 5*time.Second, g.Config().Freshness.FairLock)
 				if err != nil {
