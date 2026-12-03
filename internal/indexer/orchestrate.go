@@ -629,6 +629,22 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		}
 	}
 
+	if p.Language == LangJava && plan.RunnerFor(LangJava) == RunnerDocker && plan.JavaOffline {
+		var adv string
+		switch {
+		case !plan.ContainerWorkcopy:
+			adv = "java_offline needs container_workcopy: true (the offline build uses its persistent cache); running online"
+		case !JVMHomeWarmed():
+			adv = "java_offline: the first run is online, to fill the build cache; later runs have no network"
+		}
+		if adv != "" {
+			if step.Advisory != "" {
+				step.Advisory += "; "
+			}
+			step.Advisory += adv
+		}
+	}
+
 	inst, available := availableOnce(ctx, prov, pin, found)
 	if available {
 		step.Installed = inst

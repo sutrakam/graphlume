@@ -99,3 +99,27 @@ func JVMHomeDir() string {
 }
 
 var errNoJVMHome = errors.New("no user cache directory for the JVM home")
+
+// jvmWarmedMarker, in JVMHomeDir, records that one containerised Java build
+// completed online with this home, so its caches hold a JDK and the
+// dependencies of at least one build.
+const jvmWarmedMarker = ".graphlume-warmed"
+
+// JVMHomeWarmed reports whether the JVM home has been warmed.
+func JVMHomeWarmed() bool {
+	h := JVMHomeDir()
+	if h == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(h, jvmWarmedMarker))
+	return err == nil
+}
+
+// MarkJVMHomeWarmed records a successful online build.
+func MarkJVMHomeWarmed() error {
+	h := JVMHomeDir()
+	if h == "" {
+		return errNoJVMHome
+	}
+	return os.WriteFile(filepath.Join(h, jvmWarmedMarker), nil, 0o600)
+}

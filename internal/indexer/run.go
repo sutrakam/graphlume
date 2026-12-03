@@ -182,6 +182,10 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 		}, runErr)
 	}
 
+	if inst.Indexer == SCIPJava && e.kindFor(p.Language) == RunnerDocker && e.ContainerWorkcopy && runErr == nil && res.ExitCode == 0 && !JVMHomeWarmed() {
+		_ = MarkJVMHomeWarmed()
+	}
+
 	ex := Execution{
 		Project:  p,
 		Indexer:  inst.Indexer,
@@ -548,6 +552,7 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 			}
 		}
 	}
+	offline := e.ContainerWorkcopy && e.JavaOffline && JVMHomeWarmed()
 	args := []string{
 		"run", "--rm",
 		"-v", repoMount,
@@ -559,6 +564,12 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 			"--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=2g")
 		if strings.HasSuffix(repoMount, ":O") {
 			args = append(args, "--userns=keep-id")
+		}
+	}
+	if offline {
+		args = append(args, "--network=none")
+		if javaBuildTool(p) == "maven" {
+			args = append(args, "-e", "MAVEN_ARGS=-o")
 		}
 	}
 	if uid := currentUser(); uid != "" {
@@ -625,7 +636,7 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 	}
 	args = append(args, inst.Image)
 	args = append(args, inst.DockerEntryOr("scip-java")...)
-	args = append(args, javaArgs(p, outMount+"/"+filepath.Base(indexPath), outMount+"/"+slugFor(p)+"-targetroot")...)
+	args = append(args, javaArgsWith(p, outMount+"/"+filepath.Base(indexPath), outMount+"/"+slugFor(p)+"-targetroot", offline)...)
 
 	return Command{Path: docker, Args: args, Env: os.Environ(), cleanup: cleanup}, nil
 }
