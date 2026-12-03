@@ -121,6 +121,7 @@ var cgoTagsQueries = map[string]string{
 (type_alias name: (type_identifier) @name) @definition.type_alias
 (const_spec name: (identifier) @name) @definition.constant
 (var_spec name: (identifier) @name) @definition.variable
+(interface_type (method_elem name: (field_identifier) @name) @definition.method)
 `,
 
 	// Upstream Java tags.scm covers only classes, methods and interfaces.
@@ -166,6 +167,9 @@ var cgoTagsQueries = map[string]string{
 (method_signature name: (property_identifier) @name) @definition.method
 (abstract_method_signature name: (property_identifier) @name) @definition.method
 (public_field_definition name: (property_identifier) @name) @definition.field
+(internal_module name: [(identifier) (nested_identifier)] @name) @definition.module
+(program (export_statement (lexical_declaration kind: "const" (variable_declarator name: (identifier) @name value: [(string) (number) (true) (false) (null) (template_string)])) @definition.constant))
+(program (lexical_declaration kind: "const" (variable_declarator name: (identifier) @name value: [(string) (number) (true) (false) (null) (template_string)])) @definition.constant)
 `,
 }
 
