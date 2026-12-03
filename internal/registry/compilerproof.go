@@ -28,7 +28,7 @@ const ResolutionSourceInstalled = "compiler_installed"
 // An import writes both again, so a second resolve describes the indexes it
 // has now and never the ones it had before.
 func (r *Registry) ClearCompilerProof(ctx context.Context, runID int64) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: clear compiler proof: begin: %w", err)
 	}
@@ -50,7 +50,7 @@ func (r *Registry) ClearCompilerProof(ctx context.Context, runID int64) error {
 // repository path. A path with no indexed file is ignored; the number recorded
 // is returned.
 func (r *Registry) RecordCompilerCoverage(ctx context.Context, runID int64, tool string, paths []string) (int, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: record compiler coverage: begin: %w", err)
 	}

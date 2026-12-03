@@ -48,7 +48,7 @@ const contradictedSQL = `
 // the compiler proved there. It returns how many edges went and how many
 // references were re-bound.
 func (r *Registry) WithdrawContradictedCalls(ctx context.Context, runID int64) (withdrawn, rebound int, err error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, 0, fmt.Errorf("registry: withdraw contradicted calls: begin: %w", err)
 	}

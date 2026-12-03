@@ -13,7 +13,7 @@ import (
 // Any symbol_references that were bound to those impossible targets are reset to 'unresolved'
 // so that the reference table and edge table remain in sync.
 func (r *Registry) PruneImpossibleEdges(ctx context.Context, runID int64) (int, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: prune impossible edges: begin: %w", err)
 	}
@@ -91,7 +91,7 @@ func (r *Registry) PruneImpossibleEdges(ctx context.Context, runID int64) (int, 
 // heuristic edges of references a compiler had confirmed, which the reset
 // itself keeps.
 func (r *Registry) ResetHeuristicResolutions(ctx context.Context, runID int64) (refsReset, edgesDropped int, err error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, 0, fmt.Errorf("registry: reset heuristic: begin: %w", err)
 	}

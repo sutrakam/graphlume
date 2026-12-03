@@ -177,7 +177,7 @@ func (r *Registry) UpgradeEdges(ctx context.Context, runID int64, edges []model.
 		}
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return st, fmt.Errorf("registry: upgrade edges: begin: %w", err)
 	}

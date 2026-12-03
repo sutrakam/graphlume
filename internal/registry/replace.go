@@ -117,7 +117,7 @@ func (r *Registry) ReplaceFile(
 		}
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: ReplaceFile %q: begin: %w", file.Path, err)
 	}

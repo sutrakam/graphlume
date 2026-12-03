@@ -42,9 +42,18 @@ type Options struct {
 }
 
 // DB wraps a *sql.DB with GraphLume's connection policy applied.
+//
+// An on-disk writable store holds two pools on one file: the embedded reader
+// pool (up to 8 connections, deferred transactions) and a writer pool of one
+// connection whose transactions begin IMMEDIATE (_txlock=immediate). Every
+// write transaction goes through BeginWrite. The DSN setting cannot simply be
+// put on the one pool: it applies to every transaction the pool opens, read
+// transactions such as graph.LoadCSR included, which would then take the
+// write lock.
 type DB struct {
 	*sql.DB
-	path string
+	writer *sql.DB
+	path   string
 	// busyMillis is the busy_timeout every pooled connection runs with, so a
 	// connection that lowered it for one statement can put it back.
 	busyMillis int
@@ -56,9 +65,36 @@ type DB struct {
 // Path reports the on-disk location, or "" for in-memory stores.
 func (d *DB) Path() string { return d.path }
 
-// Close closes the pool and, when measurement is on, its output.
+// BeginWrite opens a write transaction. On an on-disk writable store it runs
+// on the one writer connection and begins IMMEDIATE: it waits for the write
+// lock at BEGIN, under busy_timeout, instead of failing later with
+// SQLITE_BUSY_SNAPSHOT. Elsewhere it is BeginTx on the one pool there is.
+//
+// A goroutine that holds a write transaction must not open another: with one
+// writer connection the second call waits for the first forever.
+func (d *DB) BeginWrite(ctx context.Context) (*sql.Tx, error) {
+	return d.Writer().BeginTx(ctx, nil)
+}
+
+// Writer is the pool write transactions use: the separate writer pool when
+// there is one, otherwise the store's only pool.
+func (d *DB) Writer() *sql.DB {
+	if d.writer != nil {
+		return d.writer
+	}
+	return d.DB
+}
+
+// SeparateWriter reports whether writes have their own connection.
+func (d *DB) SeparateWriter() bool { return d.writer != nil }
+
+// Close closes both pools and, when measurement is on, its output.
 func (d *DB) Close() error {
-	err := d.DB.Close()
+	var werr error
+	if d.writer != nil {
+		werr = d.writer.Close()
+	}
+	err := errors.Join(d.DB.Close(), werr)
 	if d.obs != nil {
 		if cerr := d.obs.close(); err == nil {
 			err = cerr
@@ -129,7 +165,24 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			return nil, err
 		}
 	}
-	return &DB{DB: db, path: path, busyMillis: busyMillis(opts), obs: obs}, nil
+	out := &DB{DB: db, path: path, busyMillis: busyMillis(opts), obs: obs}
+	if path != "" && !opts.ReadOnly && !opts.SingleConn {
+		w, err := sql.Open("sqlite", dsn+"&_txlock=immediate")
+		if err != nil {
+			_ = out.Close()
+			return nil, fmt.Errorf("open sqlite writer: %w", err)
+		}
+		w.SetMaxOpenConns(1)
+		w.SetMaxIdleConns(1)
+		w.SetConnMaxLifetime(0)
+		if err := verifyPragmas(ctx, w, Options{SingleConn: true}); err != nil {
+			_ = w.Close()
+			_ = out.Close()
+			return nil, err
+		}
+		out.writer = w
+	}
+	return out, nil
 }
 
 func maxOpenConns(opts Options) int {

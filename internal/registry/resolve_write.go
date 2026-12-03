@@ -103,7 +103,7 @@ func (r *Registry) AddResolvedEdges(ctx context.Context, runID int64, edges []mo
 		}
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: add edges: begin: %w", err)
 	}

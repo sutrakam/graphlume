@@ -56,7 +56,7 @@ type EmbeddingTx struct {
 
 // BeginEmbeddings opens a write to the vectors.
 func (r *Registry) BeginEmbeddings(ctx context.Context) (*EmbeddingTx, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("registry: begin embeddings: %w", err)
 	}
@@ -299,7 +299,7 @@ func (t *EmbeddingTx) closeStmts() {
 // index: a reader sees the vectors or none, never part of them. The caller
 // holds the index lock, as for every write.
 func (r *Registry) DropEmbeddings(ctx context.Context) (int64, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: begin drop embeddings: %w", err)
 	}

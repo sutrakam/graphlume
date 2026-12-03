@@ -31,7 +31,7 @@ type execer interface {
 // symbols, in one transaction. `resolve`, `scip import` and CommitRun call it
 // when they finish writing.
 func (r *Registry) RefreshFileRollup(ctx context.Context, runID int64) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: file rollup: begin: %w", err)
 	}
@@ -63,7 +63,7 @@ func (r *Registry) MarkFileRollupStale(ctx context.Context, runID int64) error {
 // run. The incremental update calls it when it finishes, whether or not it
 // succeeded, so the rollup describes whatever was written.
 func (r *Registry) UpdateFileRollup(ctx context.Context, runID int64) (full bool, err error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return false, fmt.Errorf("registry: file rollup: begin: %w", err)
 	}

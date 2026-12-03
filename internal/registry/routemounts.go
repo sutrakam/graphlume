@@ -173,7 +173,7 @@ func (r *Registry) RenameEndpoints(ctx context.Context, names map[int64]string) 
 	if len(names) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: rename endpoints: begin: %w", err)
 	}
@@ -371,7 +371,7 @@ type DerivedEndpoint struct {
 // derives them idempotent: a call site removed, or a factory changed, takes
 // its endpoints with it.
 func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, marker string, eps []DerivedEndpoint) (int, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: derived endpoints: begin: %w", err)
 	}
@@ -463,7 +463,7 @@ func (r *Registry) SetEndpointDocs(ctx context.Context, docs map[int64]string) e
 	if len(docs) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: endpoint docs: begin: %w", err)
 	}
@@ -497,7 +497,7 @@ func (r *Registry) SetEndpointConfidence(ctx context.Context, conf map[int64]mod
 	if len(conf) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: endpoint confidence: begin: %w", err)
 	}

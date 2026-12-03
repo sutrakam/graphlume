@@ -34,7 +34,7 @@ func (r *Registry) DeleteFile(ctx context.Context, runID int64, path string, opt
 		opt(&o)
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: DeleteFile %q: begin: %w", path, err)
 	}

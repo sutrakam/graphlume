@@ -287,7 +287,7 @@ func (w *Writer) ensureTx(ctx context.Context) error {
 	if w.tx != nil {
 		return nil
 	}
-	tx, err := w.reg.db.BeginTx(ctx, nil)
+	tx, err := w.reg.db.BeginWrite(ctx)
 	if err != nil {
 		return w.fail(fmt.Errorf("registry: begin batch: %w", err))
 	}

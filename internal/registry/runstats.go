@@ -35,7 +35,7 @@ func (r *Registry) RefreshRunStats(ctx context.Context, runID int64) error {
 	}
 	langs, byCompiler, unreferenced := figs.langs, figs.byCompiler, figs.unreferenced
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: run stats: %w", err)
 	}

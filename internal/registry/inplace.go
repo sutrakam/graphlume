@@ -76,7 +76,7 @@ func (r *Registry) RestatFiles(ctx context.Context, runID int64, stats []FileSta
 	if len(stats) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: restat files: begin: %w", err)
 	}

@@ -239,7 +239,7 @@ func (r *Registry) CommitRun(ctx context.Context, runID int64, opts ...CommitOpt
 		opt(&cfg)
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: commit run %d: begin: %w", runID, err)
 	}
@@ -380,7 +380,7 @@ func (r *Registry) CommitRun(ctx context.Context, runID int64, opts ...CommitOpt
 // would be a deletion of live data, which is CommitRun's job and only ever as
 // part of a swap.
 func (r *Registry) AbortRun(ctx context.Context, runID int64) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: abort run %d: begin: %w", runID, err)
 	}
@@ -424,7 +424,7 @@ func (r *Registry) AbortRun(ctx context.Context, runID int64) error {
 // that a live process is still filling. Callers get the same single-writer
 // guarantee SQLite already requires of them, so this is not a new constraint.
 func (r *Registry) ReclaimAbandoned(ctx context.Context) ([]int64, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("registry: reclaim: begin: %w", err)
 	}

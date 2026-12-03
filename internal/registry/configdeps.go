@@ -182,7 +182,7 @@ func (r *Registry) markConfigBindings(ctx context.Context, bindings []accessBind
 	if len(bindings) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: mark config bindings: begin: %w", err)
 	}

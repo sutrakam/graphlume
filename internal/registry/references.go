@@ -117,7 +117,7 @@ func (r *Registry) ReplaceFileReferences(
 	if len(refs) == 0 && len(imports) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: replace file references: begin: %w", err)
 	}
@@ -545,7 +545,7 @@ func (r *Registry) MarkResolutions(ctx context.Context, results []RefOutcome) er
 	copy(ordered, results)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].RefID < ordered[j].RefID })
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: mark resolutions: begin: %w", err)
 	}
@@ -1276,7 +1276,7 @@ func (r *Registry) markCompilerResolutions(ctx context.Context, runID int64, fil
 		return st, nil
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return st, fmt.Errorf("registry: mark compiler resolutions: begin: %w", err)
 	}

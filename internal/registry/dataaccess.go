@@ -299,7 +299,7 @@ func (r *Registry) markBindings(ctx context.Context, bindings []accessBinding) e
 	if len(bindings) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: mark bindings: begin: %w", err)
 	}
@@ -469,7 +469,7 @@ func (r *Registry) ReplaceFileAnalysis(
 	if len(accesses) == 0 && len(usages) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: replace file analysis: begin: %w", err)
 	}

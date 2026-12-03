@@ -87,7 +87,7 @@ func (r *Registry) RetractStaleNoting(ctx context.Context, runID int64, detail s
 		return st, nil
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return st, fmt.Errorf("registry: retract: begin: %w", err)
 	}

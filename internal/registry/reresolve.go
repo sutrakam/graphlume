@@ -426,7 +426,7 @@ func (r *Registry) ResetFileResolutions(ctx context.Context, runID int64, fileID
 	ids := append([]int64(nil), fileIDs...)
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, 0, fmt.Errorf("registry: reset file resolutions: begin: %w", err)
 	}

@@ -1161,7 +1161,7 @@ func (r *Registry) ReplaceFileInfra(
 	if len(units) == 0 && len(keySets) == 0 && len(problems) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: replace file infra: begin: %w", err)
 	}

@@ -268,7 +268,7 @@ func (r *Registry) BackfillDefinitionText(ctx context.Context, runID int64) (int
 	if has, err := r.HasDefinitionIndex(ctx); err != nil || has {
 		return 0, err
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: backfill definitions: begin: %w", err)
 	}

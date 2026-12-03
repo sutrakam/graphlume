@@ -77,7 +77,7 @@ func (r *Registry) AddGeneratedFrom(ctx context.Context, runID, fileID int64, ro
 	if err := validateGenerated(rows); err != nil {
 		return err
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: add generated_from: begin: %w", err)
 	}

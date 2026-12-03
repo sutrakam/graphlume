@@ -83,7 +83,7 @@ func (r *Registry) BulkLoadEligible(ctx context.Context) (bool, error) {
 // Call it only when BulkLoadEligible is true, and pair it with RestoreDeferred
 // before the run is published.
 func (r *Registry) DeferBulkObjects(ctx context.Context) (int, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: defer schema objects: begin: %w", err)
 	}
@@ -219,7 +219,7 @@ func (r *Registry) RestoreDeferred(ctx context.Context) (int, error) {
 }
 
 func (r *Registry) restoreOne(ctx context.Context, o DeferredObject) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: restore %s %s: begin: %w", o.Kind, o.Name, err)
 	}

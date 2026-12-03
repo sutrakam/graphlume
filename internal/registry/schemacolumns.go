@@ -105,7 +105,7 @@ func (r *Registry) AddSchemaColumns(ctx context.Context, runID, fileID int64, ro
 	if err := validateSchemaColumns(rows); err != nil {
 		return err
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: add schema_columns: begin: %w", err)
 	}

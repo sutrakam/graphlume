@@ -628,7 +628,7 @@ func (r *Registry) markCallBindings(ctx context.Context, bindings []accessBindin
 	if len(bindings) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: mark call bindings: begin: %w", err)
 	}
@@ -723,7 +723,7 @@ func (r *Registry) ReplaceFileCalls(ctx context.Context, runID, fileID int64, ca
 	if len(calls) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: replace file calls: begin: %w", err)
 	}
