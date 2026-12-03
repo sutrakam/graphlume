@@ -208,6 +208,11 @@ func applyOne(ctx context.Context, db *sql.DB, m Migration, now func() int64) er
 	if _, err := tx.ExecContext(ctx, m.SQL); err != nil {
 		return fmt.Errorf("apply migration %04d_%s: %w", m.Version, m.Name, err)
 	}
+	if step, ok := dataSteps[m.Name]; ok {
+		if err := step(ctx, tx); err != nil {
+			return fmt.Errorf("apply migration %04d_%s: data step: %w", m.Version, m.Name, err)
+		}
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO schema_migrations(version, name, checksum, applied_unix) VALUES(?,?,?,?)`,
 		m.Version, m.Name, m.Checksum, now(),
