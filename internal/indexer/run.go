@@ -161,6 +161,9 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 		return Execution{}, err
 	}
 	cmd.Timeout = e.timeout()
+	if cmd.cleanup != nil {
+		defer cmd.cleanup()
+	}
 
 	res, runErr := e.Runner.Run(ctx, cmd)
 	recordErr(e.Audit, ActionIndex, AuditRecord{
@@ -518,11 +521,45 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 		workdir = workMount + "/" + rel
 	}
 
+	repoMount := repoRoot + ":" + workMount
+	var cleanup func()
+	if e.ContainerWorkcopy {
+		// A Maven run already built on a copy under outDir (Run); a copy of
+		// that copy would only cost time.
+		if !pathWithin(outDir, repoRoot) {
+			if isPodman(e.Runner, docker) {
+				repoMount = repoRoot + ":" + workMount + ":O"
+			} else {
+				copyDir, done, err := makeWorkCopy(repoRoot)
+				if err != nil {
+					return Command{}, errs.Wrap(errs.KindUnsupported, "indexer.Run", fmt.Errorf("copy the repository for the container build: %w", err))
+				}
+				repoMount, cleanup = copyDir+":"+workMount, done
+			}
+		}
+		// SemanticDB lands in the output directory (javaArgs); it is not
+		// needed once the index is written.
+		hostTR := filepath.Join(outDir, slugFor(p)+"-targetroot")
+		prev := cleanup
+		cleanup = func() {
+			_ = os.RemoveAll(hostTR)
+			if prev != nil {
+				prev()
+			}
+		}
+	}
 	args := []string{
 		"run", "--rm",
-		"-v", repoRoot + ":" + workMount,
+		"-v", repoMount,
 		"-v", outDir + ":" + outMount,
 		"-w", workdir,
+	}
+	if e.ContainerWorkcopy {
+		args = append(args, "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=4096",
+			"--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=2g")
+		if strings.HasSuffix(repoMount, ":O") {
+			args = append(args, "--userns=keep-id")
+		}
 	}
 	if uid := currentUser(); uid != "" {
 		args = append(args, "-u", uid)
@@ -537,7 +574,22 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 		// work. Caches land beside the index and are discarded with it, which
 		// costs a cold dependency download per run and is the right trade for
 		// a container whose whole point is leaving no trace on the host.
-		args = append(args, "-e", "HOME="+outMount)
+		home := outMount
+		if e.ContainerWorkcopy {
+			// A persistent, uid-owned home: Maven, Gradle and coursier
+			// caches survive between runs instead of being discarded with
+			// the output directory (a named volume would be root-owned).
+			jh := JVMHomeDir()
+			if jh == "" || os.MkdirAll(jh, 0o750) != nil {
+				if cleanup != nil {
+					cleanup()
+				}
+				return Command{}, errs.Wrap(errs.KindInternal, "indexer.Run", errNoJVMHome)
+			}
+			args = append(args, "-v", jh+":/jvm-home")
+			home = "/jvm-home"
+		}
+		args = append(args, "-e", "HOME="+home)
 
 		// HOME is not what a JVM reads. Its `user.home` property comes from
 		// the passwd entry for the running uid, and a numeric uid the image
@@ -554,7 +606,7 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 		// launcher reads it, and it does not displace the JAVA_TOOL_OPTIONS
 		// the image sets for container memory limits — which this runner
 		// would otherwise have to know and repeat to keep.
-		args = append(args, "-e", "JDK_JAVA_OPTIONS=-Duser.home="+outMount)
+		args = append(args, "-e", "JDK_JAVA_OPTIONS=-Duser.home="+home)
 
 		// The local artifact cache, when the user has asked for it.
 		//
@@ -564,9 +616,9 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 		// Mounted at the HOME the container was just given, which is where
 		// Maven looks.
 		if e.MountLocalArtifacts {
-			if home, err := os.UserHomeDir(); err == nil {
-				if m2 := filepath.Join(home, ".m2"); dirExists(m2) {
-					args = append(args, "-v", m2+":"+outMount+"/.m2")
+			if userHome, err := os.UserHomeDir(); err == nil {
+				if m2 := filepath.Join(userHome, ".m2"); dirExists(m2) {
+					args = append(args, "-v", m2+":"+home+"/.m2")
 				}
 			}
 		}
@@ -575,7 +627,13 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 	args = append(args, inst.DockerEntryOr("scip-java")...)
 	args = append(args, javaArgs(p, outMount+"/"+filepath.Base(indexPath), outMount+"/"+slugFor(p)+"-targetroot")...)
 
-	return Command{Path: docker, Args: args, Env: os.Environ()}, nil
+	return Command{Path: docker, Args: args, Env: os.Environ(), cleanup: cleanup}, nil
+}
+
+// pathWithin reports whether p is dir or below it.
+func pathWithin(dir, p string) bool {
+	r, err := filepath.Rel(dir, p)
+	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
 }
 
 // DockerEntryOr returns the in-image argv prefix, defaulting to the binary name.

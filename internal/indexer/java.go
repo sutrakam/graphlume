@@ -18,8 +18,17 @@ package indexer
 //
 // The first is not fixable from here. The second and third are.
 func javaArgs(p Project, indexPath, targetroot string) []string {
+	return javaArgsWith(p, indexPath, targetroot, false)
+}
+
+// javaArgsWith is javaArgs with, when offline, the Gradle build told to
+// resolve nothing from the network (`--offline` after `--`; scip-java v0.14.1
+// passes everything after `--` to gradle). A Maven build is made offline by
+// the MAVEN_ARGS environment variable instead (see dockerJavaCommand).
+func javaArgsWith(p Project, indexPath, targetroot string, offline bool) []string {
 	// --targetroot keeps SemanticDB out of the repository's target/ and
-	// build/ (scip-java's default is <build dir>/scip-targetroot).
+	// build/ (scip-java's default is <build dir>/scip-targetroot). Both
+	// scip-java flags come before `--`.
 	args := []string{"index", "--output", indexPath, "--targetroot", targetroot}
 
 	if tool := javaBuildTool(p); tool != "" {
@@ -28,7 +37,11 @@ func javaArgs(p Project, indexPath, targetroot string) []string {
 		args = append(args, "--build-tool="+tool)
 	}
 
-	if extra := javaBuildArgs(p); len(extra) > 0 {
+	extra := javaBuildArgs(p)
+	if offline && javaBuildTool(p) == "gradle" {
+		extra = append(append([]string(nil), extra...), "--offline")
+	}
+	if len(extra) > 0 {
 		// Everything after `--` goes to the build tool rather than to
 		// scip-java.
 		args = append(args, "--")

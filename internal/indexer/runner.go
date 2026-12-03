@@ -96,6 +96,11 @@ type Command struct {
 	// DefaultMaxOutputBytes; negative means unbounded, which nothing in this
 	// package asks for.
 	MaxOutputBytes int64
+
+	// cleanup, when set, is called by Executor.Run once every attempt with
+	// this command has ended: it removes what building the command made (a
+	// work copy of the repository).
+	cleanup func()
 }
 
 // Argv returns the full argument vector, for audit records and error messages.

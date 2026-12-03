@@ -66,3 +66,16 @@ func TestJavaArgsSendSemanticDBToTheTargetRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestJavaArgsWithTargetrootComesBeforeTheBuildArgs(t *testing.T) {
+	p := Project{Language: LangJava, Markers: []string{"pom.xml"}}
+	args := javaArgsWith(p, "/out/x.scip", "/out/x-targetroot", false)
+	dash := slices.Index(args, "--")
+	tr := slices.Index(args, "--targetroot")
+	if tr < 0 || dash < 0 || tr > dash || args[tr+1] != "/out/x-targetroot" {
+		t.Fatalf("args = %v", args)
+	}
+	if !slices.Equal(javaArgs(p, "/o", "/tr"), javaArgsWith(p, "/o", "/tr", false)) {
+		t.Fatal("javaArgs changed")
+	}
+}
