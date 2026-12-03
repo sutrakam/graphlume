@@ -1,4 +1,4 @@
-//go:build !graphlume_nootlp
+//go:build otel && !graphlume_nootlp
 
 package observe
 
@@ -10,11 +10,12 @@ package observe
 //	stdout exporters only .................. 7.06 MB
 //	stdout + OTLP/HTTP exporters ........... 20.45 MB
 //
-// 13.4 MB for a feature that is off by default is worth an escape hatch, so
-// this file and its stub in exporter_otlp_disabled.go are guarded by the
-// `graphlume_nootlp` build tag. Default builds keep full functionality;
-// `go build -tags graphlume_nootlp` gets the small binary and a clear error if
-// someone asks for OTLP anyway.
+// The exporter is compiled in only with `-tags otel`. Nothing in the shipped
+// binary calls observe.Init (only this package's tests do), so in a default
+// build OTLP was ~10 MB of unreachable gRPC and an egress path nobody could
+// turn on. Measured 2026-12-02, darwin/arm64, -s -w: 78.4 MB with it, 68.0 MB
+// without; 67 linked modules against 58. `graphlume_nootlp` still wins over
+// `otel`, so an existing build script that sets it keeps the small binary.
 //
 // HTTP rather than gRPC is chosen for the wire protocol regardless: every OTLP
 // collector accepts it, it traverses proxies a developer machine is likely to

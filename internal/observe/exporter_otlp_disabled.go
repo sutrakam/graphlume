@@ -1,13 +1,11 @@
-//go:build graphlume_nootlp
+//go:build !otel || graphlume_nootlp
 
 package observe
 
-// Built with -tags graphlume_nootlp: OTLP is excluded to keep ~13 MB of gRPC out
-// of the binary. See exporter_otlp.go for the measurement and the reasoning.
-//
-// Asking for OTLP in such a build is a configuration error, not a silent
-// downgrade to "none". Someone who set telemetry.exporter=otlp wants export;
-// quietly giving them nothing would be worse than failing.
+// The default build: OTLP is excluded (see exporter_otlp.go for the
+// measurement). Asking for OTLP in such a build is a configuration error, not
+// a silent downgrade to "none": someone who set the exporter to otlp wants
+// export, and quietly giving them nothing would be worse than failing.
 
 import (
 	"context"
@@ -18,8 +16,8 @@ import (
 )
 
 var errNoOTLP = errors.New(
-	"this graphlume build was compiled without OTLP support (-tags graphlume_nootlp); " +
-		"use the stdout exporter, or rebuild without the tag")
+	"this graphlume build has no OTLP exporter; build with -tags otel to include it, " +
+		"or use the stdout exporter")
 
 func newOTLPSpanExporter(context.Context, TelemetryOptions) (sdktrace.SpanExporter, error) {
 	return nil, errNoOTLP

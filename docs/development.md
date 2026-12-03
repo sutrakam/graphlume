@@ -255,7 +255,7 @@ compiles; the gate itself runs only when the slow gates are requested. See
 
 ### Tagged code rots silently
 
-`soak`, `perf`, `cgo_parser` and `graphlume_nootlp` each hide code from every
+`soak`, `perf`, `cgo_parser`, `otel` and `graphlume_nootlp` each hide code from every
 default `go build` and `go test`. That is what makes the tiers work, and it is
 also how a tagged file stops compiling for weeks without anyone noticing, until
 a slow-gate run fails long after the commit that broke it.
@@ -265,6 +265,7 @@ CI compensates by vetting the tagged builds explicitly:
 ```bash
 go vet -tags soak ./tests/soak/...
 go vet -tags perf ./internal/context/...
+go vet -tags otel ./internal/observe/...
 ```
 
 `cgo_parser` needs a C toolchain; the release workflow builds it for Linux, so

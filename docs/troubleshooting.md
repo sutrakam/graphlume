@@ -835,10 +835,12 @@ description of what was indexed.
 **Cause.** OTLP selected without an endpoint. There is deliberately no default
 collector address, so a misconfiguration cannot send data somewhere by accident.
 
-### `this graphlume build was compiled without OTLP support (-tags graphlume_nootlp); use the stdout exporter, or rebuild without the tag`
+### `this graphlume build has no OTLP exporter; build with -tags otel to include it, or use the stdout exporter`
 
-**Cause.** OTLP requested in a build made with `-tags graphlume_nootlp`, which
-omits the exporter to save about 13 MB of binary.
+**Cause.** OTLP was requested from a build without the `otel` tag. Release
+binaries leave the exporter out: nothing in them can turn telemetry on, and
+the exporter linked about 10 MB of gRPC. Build with
+`go build -tags otel ./cmd/graphlume` to include it.
 
 ### A test panics with `unsafe telemetry attribute "file.path": key contains "path", which names data GraphLume does not export`
 
