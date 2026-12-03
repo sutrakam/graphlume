@@ -443,6 +443,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	if workers > 0 {
 		walkerOpts = append(walkerOpts, fs.WithWorkers(workers))
 	}
+	walkerOpts = append(walkerOpts, fs.WithDeferredHash())
 	walker, err := fs.NewWalker(cfg.RepoRoot, cfg, walkerOpts...)
 	if err != nil {
 		return fmt.Errorf("prepare discovery: %w", err)

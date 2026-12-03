@@ -879,14 +879,16 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		// parser here claims. Skipping them left every service, port and
 		// configuration key out of the index, which is what `graphlume infra`
 		// meant when it printed NOT INDEXED on every run.
-		if analyze.Wants(d.Path) || infra.Candidate(d.Path) {
+		if d.HashDeferred || analyze.Wants(d.Path) || infra.Candidate(d.Path) {
 			if src, ok, err := r.readSource(&facts, d.Path); err == nil && ok {
 				r.adoptReadHash(&facts, src)
-				facts.Content = src
-				if analyze.Wants(d.Path) {
-					facts.Analysis = analyze.File(d.Path, src, nil)
+				if analyze.Wants(d.Path) || infra.Candidate(d.Path) {
+					facts.Content = src
+					if analyze.Wants(d.Path) {
+						facts.Analysis = analyze.File(d.Path, src, nil)
+					}
+					facts.Infra, facts.HasInfra = infra.Parse(d.Path, src)
 				}
-				facts.Infra, facts.HasInfra = infra.Parse(d.Path, src)
 			}
 		}
 		return facts, outcomeSkipped

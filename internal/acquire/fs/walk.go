@@ -103,6 +103,11 @@ type Discovered struct {
 	// skip) is that pass's and not a fresh reading. Only WalkTrusting sets
 	// it; see trust.go for the rule and what it does not cover.
 	Unread bool `json:"-"`
+
+	// HashDeferred is set when the walker ran WithDeferredHash: it read the
+	// head only, and ContentHash is empty until the reader hashes the bytes
+	// it parsed (pipeline.adoptReadHash). Never set on a skipped file.
+	HashDeferred bool `json:"-"`
 }
 
 // Option adjusts a Walker. The knobs here are operational rather than
@@ -110,6 +115,14 @@ type Discovered struct {
 // size ceiling it CAN set (index.max_file_bytes) is validated against a hard
 // maximum in config.Config.Validate before it reaches this package.
 type Option func(*Walker)
+
+// WithDeferredHash makes the walk read only each file's head: enough for the
+// binary sniff and for language detection. The full build hashes the bytes it
+// parses instead (one read per file, not two). Never use it with a Trust: an
+// empty hash is never trusted, so every file would be re-read.
+func WithDeferredHash() Option {
+	return func(w *Walker) { w.deferHash = true }
+}
 
 // WithMaxFileSize overrides DefaultMaxFileSize. A value <= 0 restores the
 // default rather than disabling the limit, because an unbounded limit is a
@@ -138,6 +151,10 @@ func WithWorkers(n int) Option {
 // Walker discovers indexable files beneath a repository root. It is safe for
 // concurrent use and holds no state between calls to Walk.
 type Walker struct {
+	// deferHash makes inspect read only the head of each file; see
+	// WithDeferredHash.
+	deferHash bool
+
 	// root is absolute and fully symlink-resolved. Resolving once, here, is
 	// what makes the containment check in withinRoot meaningful: on macOS
 	// /tmp is itself a symlink to /private/tmp, so an unresolved root would
@@ -704,7 +721,15 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 		defer headPool.Put(head)
 	}
 
-	sum, binary, err := hashFileHead(full, w.maxFileSize, head)
+	var (
+		sum    string
+		binary bool
+	)
+	if w.deferHash {
+		binary, err = sniffFileHead(full, head)
+	} else {
+		sum, binary, err = hashFileHead(full, w.maxFileSize, head)
+	}
 	switch {
 	case errors.Is(err, errTooLarge):
 		d.Skipped, d.SkipReason = true, SkipTooLarge
@@ -714,6 +739,7 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 		d.Skipped, d.SkipReason = true, SkipBinary
 	default:
 		d.ContentHash = sum
+		d.HashDeferred = w.deferHash
 	}
 
 	if head != nil && !d.Skipped {
@@ -816,6 +842,42 @@ func hashFileHead(name string, limit int64, head *[]byte) (sum string, binary bo
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), false, nil
+}
+
+// sniffFileHead is hashFileHead without the hash: it reads at most
+// max(binarySniffLen, langdetect.HeadBytes) bytes, reports a NUL in the first
+// binarySniffLen, and copies the detection head.
+func sniffFileHead(name string, head *[]byte) (binary bool, err error) {
+	f, err := os.Open(name) //nolint:gosec // name comes from a walked directory entry
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	n := binarySniffLen
+	if langdetect.HeadBytes > n {
+		n = langdetect.HeadBytes
+	}
+	buf := make([]byte, n)
+	got, rerr := io.ReadFull(f, buf)
+	if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+		return false, rerr
+	}
+	buf = buf[:got]
+	sniff := buf
+	if len(sniff) > binarySniffLen {
+		sniff = sniff[:binarySniffLen]
+	}
+	if bytes.IndexByte(sniff, 0) >= 0 {
+		return true, nil
+	}
+	if head != nil {
+		take := buf
+		if len(take) > langdetect.HeadBytes {
+			take = take[:langdetect.HeadBytes]
+		}
+		*head = append(*head, take...)
+	}
+	return false, nil
 }
 
 // configExcluded reports whether a config Exclude glob covers the entry. For

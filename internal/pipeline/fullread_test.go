@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
 
 // TestFullBuildHashesTheBytesItParsed: the walk hashed the file, then the
@@ -71,5 +72,30 @@ func TestFullBuildStopsAtTheSizeLimitAtReadTime(t *testing.T) {
 	}
 	if len(facts.Content) != 0 {
 		t.Fatal("an oversized file was buffered")
+	}
+}
+
+func TestDeferredHashRowsAreHashedByTheReader(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{"a.go": "package a\n", "notes.txt": "hello\n"})
+	w, err := fs.NewWalker(root, config.Defaults(), fs.WithDeferredHash())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, err := w.Walk(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(w, Options{})
+	for _, d := range ds {
+		if d.Skipped {
+			continue
+		}
+		facts, _ := r.processFile(context.Background(), d)
+		if facts.File.ParseStatus != "skipped" || facts.File.ParseError != fs.SkipBinary {
+			if facts.File.ContentHash == "" {
+				t.Errorf("%s stored with no hash", d.Path)
+			}
+		}
 	}
 }
