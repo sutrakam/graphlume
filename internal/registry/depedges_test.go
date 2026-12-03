@@ -56,7 +56,8 @@ func TestDependencyEdgeRefsAndTheirNames(t *testing.T) {
 	if _, err := reg.AddResolvedEdges(ctx, run.ID, []model.Edge{
 		{SrcID: a, DstID: b, Kind: model.EdgeCalls, Confidence: model.ConfidenceHigh,
 			Evidence: model.Evidence{FilePath: "a/x.go", Range: model.Range{Start: model.Position{Line: 5}}, Source: model.SourceSourceCode}},
-		{SrcID: b, DstID: a, Kind: model.EdgeReads, Confidence: model.ConfidenceHigh},
+		{SrcID: b, DstID: a, Kind: model.EdgeReads, Confidence: model.ConfidenceHigh,
+			Evidence: model.Evidence{Source: model.SourceSourceCode}},
 	}); err != nil {
 		t.Fatal(err)
 	}

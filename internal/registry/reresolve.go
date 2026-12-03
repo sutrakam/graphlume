@@ -282,7 +282,7 @@ func (r *Registry) FilesWithPendingReferences(ctx context.Context, runID int64) 
 }
 
 // FilesReferencingNames lists the files holding a reference, in any outcome,
-// written with one of the given names. Exact spelling: idx_refs_run_name.
+// written with one of the given names. Exact spelling: idx_refs_name_binding.
 func (r *Registry) FilesReferencingNames(ctx context.Context, runID int64, names []string) ([]int64, error) {
 	return r.chunkedFileIDs(ctx, names, func(n int) string {
 		return `SELECT DISTINCT file_id FROM symbol_references

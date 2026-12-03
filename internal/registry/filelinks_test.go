@@ -143,7 +143,7 @@ func TestEachFileLinkIgnoresOtherRuns(t *testing.T) {
 }
 
 // The fold reads every edge of the run, and must read each exactly once: one
-// range of idx_edges_conf, then a primary-key probe per endpoint. Started from
+// pass over the edge table, then a primary-key probe per endpoint. Started from
 // symbols instead, it probes the edge table once per symbol, twice over, which
 // is the shape that made hotspots take minutes. A plan regresses without any
 // test of the RESULT noticing.
@@ -168,15 +168,15 @@ func TestFileLinksReadsEachEdgeOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(plan, "\n")
-	if len(plan) == 0 || !strings.Contains(plan[0], "idx_edges_conf (index_run_id=?)") {
-		t.Errorf("the plan does not start from one range of idx_edges_conf:\n%s", joined)
+	if len(plan) == 0 || !strings.HasPrefix(plan[0], "SCAN e") {
+		t.Errorf("the plan does not start with one pass over the edges:\n%s", joined)
 	}
 	if n := strings.Count(joined, "USING INTEGER PRIMARY KEY (rowid=?)"); n != 2 {
 		t.Errorf("want each endpoint reached by one primary-key probe (2 in all), got %d:\n%s", n, joined)
 	}
-	for _, step := range plan {
+	for _, step := range plan[1:] {
 		if strings.HasPrefix(step, "SCAN") {
-			t.Errorf("the plan contains a full scan: %q\n%s", step, joined)
+			t.Errorf("the plan contains a second full scan: %q\n%s", step, joined)
 		}
 	}
 }

@@ -1,5 +1,5 @@
-internal/graph/graph.go:445 idx_edges_src
-internal/graph/graph.go:448 idx_edges_dst
+internal/graph/graph.go:446 idx_edges_src
+internal/graph/graph.go:449 idx_edges_dst
 internal/graph/hubprune.go:196 idx_edges_src
 internal/graph/hubprune.go:198 idx_edges_dst
 internal/graph/hubprune.go:334 idx_edges_src
@@ -18,12 +18,11 @@ internal/registry/answers.go:763 idx_edges_evidence
 internal/registry/answers.go:763 idx_refs_name_binding
 internal/registry/answers.go:824 idx_refs_name_binding
 internal/registry/answers.go:831 idx_refs_name_binding
-internal/registry/contradicted.go:105 idx_refs_file_line
-internal/registry/contradicted.go:89 idx_edges_evidence
+internal/registry/contradicted.go:116 idx_edges_evidence
+internal/registry/contradicted.go:132 idx_refs_file_line
 internal/registry/depcalls.go:29 idx_symbols_file
 internal/registry/depcalls.go:37 idx_refs_file_line
-internal/registry/filecaller.go:207 idx_edges_src
-internal/registry/filelinks.go:53 idx_edges_conf
+internal/registry/filecaller.go:231 idx_edges_src
 internal/registry/guided.go:114 idx_symbols_file_name
 internal/registry/hierarchy.go:52 idx_refs_name_binding
 internal/registry/languages.go:104 idx_symbols_name

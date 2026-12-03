@@ -161,7 +161,7 @@ func TestFrontierReadsProbeByIndex(t *testing.T) {
 		"EdgesFrom":         {edgesFromSQL, []any{int64(1), "[1,2]", `["CALLS"]`}, "idx_edges_src"},
 		"EdgesInto":         {edgesIntoSQL, []any{int64(1), "[1,2]", `["CALLS"]`}, "idx_edges_dst"},
 		"PlacedSymbols":     {placedSymbolsByIDSQL, []any{int64(1), "[1,2]"}, "INTEGER PRIMARY KEY"},
-		"ReferencesNamedIn": {referencesNamedInSQL, []any{int64(1), `["a.go"]`, `["exec"]`}, "idx_refs_file"},
+		"ReferencesNamedIn": {referencesNamedInSQL, []any{int64(1), `["a.go"]`, `["exec"]`}, "idx_refs_file_line"},
 	} {
 		plan := strings.Join(queryPlan(t, db, tc.query, tc.args...), "\n")
 		if !strings.Contains(plan, tc.want) || strings.Contains(plan, "SCAN e\n") || strings.Contains(plan, "SCAN s\n") {

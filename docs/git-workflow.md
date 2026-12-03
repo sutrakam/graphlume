@@ -176,8 +176,8 @@ generated-file headers, `0004_schema_columns` records what each schema
 source says about each table column, `0005_invariants` stores approved
 architectural invariants, `0006_dep_summaries` keeps the per-package dependency
 summaries the policy rules read, `0007_markdown_headings` gives Markdown
-section titles a kind of their own, `0008_edge_withdrawals` keeps the resolver's claim of each edge a compiler withdrew, `0009_resolve_queue` keeps an in-place update's re-resolution debt in the index, `0010_redact_symbol_text` redacts credentials in stored symbol signatures and doc comments, and `0011_edges_prior_detail` preserves an edge's pre-upgrade detail alongside `prior_confidence` and `prior_source`, so `graphlume status` reports schema v11 and the next migration is
-`0012_`. Their comments say why each table, column and
+section titles a kind of their own, `0008_edge_withdrawals` keeps the resolver's claim of each edge a compiler withdrew, `0009_resolve_queue` keeps an in-place update's re-resolution debt in the index, `0010_redact_symbol_text` redacts credentials in stored symbol signatures and doc comments, and `0011_edges_prior_detail` preserves an edge's pre-upgrade detail alongside `prior_confidence` and `prior_source`, and `0012_storage_indexes` drops five redundant indexes, makes the edge indexes symbol-first and refuses an edge with an empty source, so the next migration is
+`0015_`. Their comments say why each table, column and
 index exists; read the
 relevant one before adding to it. Several tables follow one pattern (extract a
 fact during indexing, stage it, bind it in a second pass), and the comment

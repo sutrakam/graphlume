@@ -324,7 +324,7 @@ func (g *Graph) degrees(
 // degreeQuery counts a chunk of frontier nodes' edges in one grouped statement.
 //
 // INDEXED BY for the same measured reason hopQuery names it: without ANALYZE
-// statistics SQLite will happily pick idx_edges_conf and scan every edge of a
+// statistics SQLite will happily scan every edge of a
 // confidence instead of seeking the frontier through idx_edges_src. The index
 // also supplies the grouping order, so the GROUP BY costs no sort.
 func degreeQuery(dir edgeDir, nIDs, nKinds, nConfs int) string {

@@ -412,7 +412,7 @@ func seedEntries(tb testing.TB, db *store.DB, runID int64, spec SyntheticSpec, p
 
 func dropEdgeIndexes(tb testing.TB, db *store.DB) {
 	tb.Helper()
-	for _, name := range []string{"idx_edges_src", "idx_edges_dst", "idx_edges_conf"} {
+	for _, name := range []string{"idx_edges_src", "idx_edges_dst"} {
 		if _, err := db.ExecContext(context.Background(), "DROP INDEX "+name); err != nil {
 			tb.Fatalf("drop %s: %v", name, err)
 		}
@@ -421,12 +421,11 @@ func dropEdgeIndexes(tb testing.TB, db *store.DB) {
 
 func createEdgeIndexes(tb testing.TB, db *store.DB) {
 	tb.Helper()
-	// Byte-identical to migration 0001. If that ever diverges, the benchmark is
+	// Byte-identical to migration 0012. If that ever diverges, the benchmark is
 	// measuring a schema production does not have.
 	for _, s := range []string{
-		`CREATE INDEX idx_edges_src  ON edges (index_run_id, src_id, kind)`,
-		`CREATE INDEX idx_edges_dst  ON edges (index_run_id, dst_id, kind)`,
-		`CREATE INDEX idx_edges_conf ON edges (index_run_id, confidence)`,
+		`CREATE INDEX idx_edges_src  ON edges (src_id, kind, index_run_id)`,
+		`CREATE INDEX idx_edges_dst  ON edges (dst_id, kind, index_run_id)`,
 	} {
 		if _, err := db.ExecContext(context.Background(), s); err != nil {
 			tb.Fatalf("create index: %v", err)

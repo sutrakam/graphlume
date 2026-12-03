@@ -166,7 +166,7 @@ func forgetTouchedFiles(ctx context.Context, tx execer, runID int64) error {
 // Each statement starts from the touched files: their definitions, then the
 // edges from or into them by idx_edges_src and idx_edges_dst, and the rows
 // into them by idx_file_edges_dst. Left to choose, SQLite read every edge of
-// the run (through idx_edges_conf) and every file_edges row of the run, about
+// the run (a full scan) and every file_edges row of the run, about
 // a second on a 100,000-symbol index, to update a handful of files. CROSS
 // JOIN fixes the order; the unary + keeps the run term off the primary key.
 func updateTouchedFiles(ctx context.Context, tx execer, runID int64) error {

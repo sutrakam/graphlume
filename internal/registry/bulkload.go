@@ -31,8 +31,7 @@ import (
 // index_runs look rows up through them) stay in place, so a run that has to be
 // aborted or reclaimed never turns a cascade into a table scan per row.
 var deferrableIndexes = []string{
-	"idx_refs_run_name",
-	"idx_refs_status",
+	"idx_refs_pending",
 	"idx_refs_file_line",
 	"idx_refs_name_binding",
 	"idx_refs_bound_sites",

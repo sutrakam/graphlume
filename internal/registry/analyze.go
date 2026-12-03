@@ -12,7 +12,7 @@ import (
 // Without `sqlite_stat1`, SQLite's planner guesses index selectivity, and on
 // this schema it guesses badly. Two cases found while benchmarking traversal:
 //
-//   - Filtering by confidence made the planner choose idx_edges_conf and scan
+//   - Filtering by confidence made the planner choose a scan of
 //     every edge in the run — roughly 400x slower than running the same query
 //     with no filter at all.
 //   - Adding ORDER BY src_id to the incoming-neighbour query made it choose

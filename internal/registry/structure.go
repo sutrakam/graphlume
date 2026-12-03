@@ -168,9 +168,9 @@ func placeholders(n int) string {
 // than use, and excludes a symbol's edges to itself, so plain recursion does
 // not keep a function alive.
 //
-// Every EXISTS probe is an index lookup: idx_edges_dst (index_run_id, dst_id,
-// kind) for the incoming check, idx_refs_name_binding (index_run_id, name, resolution, resolved_symbol_id) for
-// the unbound-name check and idx_edges_src (index_run_id, src_id, kind) for
+// Every EXISTS probe is an index lookup: idx_edges_dst (dst_id, kind,
+// index_run_id) for the incoming check, idx_refs_name_binding (index_run_id, name, resolution, resolved_symbol_id) for
+// the unbound-name check and idx_edges_src (src_id, kind, index_run_id) for
 // the two outgoing checks. None scans.
 func (r *Registry) UnreferencedSymbols(ctx context.Context, runID, afterID int64, limit int) ([]UnreferencedSymbol, error) {
 	return r.UnreferencedSymbolsUnder(ctx, runID, afterID, limit, "")

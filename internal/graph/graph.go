@@ -429,8 +429,9 @@ func internConfidence(b []byte) model.Confidence {
 // from an older build, or a pooled connection that loaded its schema before the
 // statistics existed plans without sqlite_stat1, and SQLite then has to guess
 // selectivity. Given the choice
-// between idx_edges_src (the frontier lookup) and idx_edges_conf, it guesses
-// idx_edges_conf and turns each level into a scan of every edge of that
+// between idx_edges_src (the frontier lookup) and a scan of the run's edges
+// (idx_edges_conf, before 0012), it guessed the scan and turned each level
+// into a scan of every edge of that
 // confidence — on a 500k-edge fixture that made adding MinConfidence roughly
 // 400x SLOWER than omitting it. Naming the index removes the guess. If a future
 // migration renames these indexes this query fails loudly, which is the right
