@@ -337,6 +337,28 @@ func deleteFileRows(ctx context.Context, tx *sql.Tx, runID int64, path string) (
 	// 'pending' has no resolution left to have a source for, and leaving
 	// resolution_source = 'compiler' behind would let a later read report that
 	// a typechecker bound a reference that is currently bound to nothing.
+	// The change, with the names the file defined until now, recorded in
+	// this transaction: re-resolution decides which other files a change can
+	// rebind from these names, and once the rows below are gone nothing else
+	// remembers them. Consumed by the pass that re-resolves (ResetAndQueue);
+	// left behind only when that pass never ran. See migration 0008.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO resolve_queue (index_run_id, path, reason, names, enqueued_unix)
+		SELECT ?, ?, 'changed',
+		       COALESCE((SELECT group_concat(name, char(10)) FROM (
+		                   SELECT DISTINCT s.name AS name FROM symbols s JOIN files f ON f.id = s.file_id
+		                    WHERE f.index_run_id = ? AND f.path = ?
+		                      AND s.kind NOT IN ('file', 'configuration')
+		                    ORDER BY s.name)), ''),
+		       CAST(strftime('%s', 'now') AS INTEGER)
+		ON CONFLICT (index_run_id, reason, path) DO UPDATE SET
+		       names = CASE
+		                 WHEN excluded.names = '' THEN resolve_queue.names
+		                 WHEN resolve_queue.names = '' THEN excluded.names
+		                 ELSE resolve_queue.names || char(10) || excluded.names
+		               END`, runID, path, runID, path); err != nil {
+		return 0, fmt.Errorf("queue the change: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE symbol_references
 		   SET resolution = 'pending', resolved_symbol_id = NULL,

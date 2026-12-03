@@ -4,6 +4,8 @@ import (
 	"context"
 	"reflect"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 func seedRun(t *testing.T, r *Registry) int64 {
@@ -87,5 +89,50 @@ func TestQueuedChangesSplitNames(t *testing.T) {
 	}
 	if len(ch) != 1 || ch[0].Path != "a.go" || !reflect.DeepEqual(ch[0].NamesBefore, []string{"A", "B"}) {
 		t.Errorf("changes = %+v", ch)
+	}
+}
+
+// TestReplaceFileQueuesTheChangeWithItsOldNames: the names a file defined
+// before it was replaced are kept with the change, in the replacing
+// transaction, so a pass that dies before re-resolving still knows which
+// callers the change can rebind.
+func TestReplaceFileQueuesTheChangeWithItsOldNames(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	ctx := context.Background()
+	run := seedRun(t, r)
+	sym := func(name string) []model.Symbol {
+		return []model.Symbol{{Kind: model.KindFunction, Name: name, FQN: "p." + name,
+			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode}}
+	}
+	// First write of a.go: a change with no earlier names.
+	if err := r.ReplaceFile(ctx, run, &model.File{Path: "a.go", Language: "go", ContentHash: "h1"}, sym("Old"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if ch, _ := r.QueuedChanges(ctx, run); len(ch) != 1 || len(ch[0].NamesBefore) != 0 {
+		t.Fatalf("after the first write: %+v, want a.go with no names", ch)
+	}
+	if err := r.ReplaceFile(ctx, run, &model.File{Path: "a.go", Language: "go", ContentHash: "h2"}, sym("New"), nil); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := r.QueuedChanges(ctx, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch) != 1 || ch[0].Path != "a.go" || !reflect.DeepEqual(ch[0].NamesBefore, []string{"Old"}) {
+		t.Fatalf("changes = %+v, want a.go with [Old]", ch)
+	}
+	// Replaced again before any re-resolution: the names accumulate.
+	if err := r.ReplaceFile(ctx, run, &model.File{Path: "a.go", Language: "go", ContentHash: "h3"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	ch, _ = r.QueuedChanges(ctx, run)
+	if len(ch) != 1 || !reflect.DeepEqual(ch[0].NamesBefore, []string{"Old", "New"}) {
+		t.Fatalf("after a second replace: %+v, want [Old New]", ch)
+	}
+	if err := r.DeleteFile(ctx, run, "a.go"); err != nil {
+		t.Fatal(err)
+	}
+	if ch, _ = r.QueuedChanges(ctx, run); len(ch) != 1 {
+		t.Fatalf("after delete: %+v, want one row for a.go", ch)
 	}
 }
