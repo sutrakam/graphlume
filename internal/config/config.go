@@ -409,6 +409,9 @@ type UserConfig struct {
 	// Deps sizes the dependency signature index, .graphlume/deps.db.
 	Deps DepsUserConfig `yaml:"deps,omitempty"`
 
+	// Storage is the storage: block. USER CONFIG ONLY; see StorageUserConfig.
+	Storage StorageUserConfig `yaml:"storage,omitempty"`
+
 	// Freshness opts in to the process-model changes; see FreshnessUserConfig.
 	Freshness FreshnessUserConfig `yaml:"freshness,omitempty"`
 }
@@ -706,6 +709,10 @@ type Config struct {
 	// DepsMaxMB is deps.max_mb: the deps.db cap in MiB. The user config
 	// sets it; .graphlume.yml can only lower it.
 	DepsMaxMB int
+
+	// Storage is the user config's storage: block. Nothing in the
+	// repository config can change it.
+	Storage StorageUserConfig
 
 	// Warnings are settings that were read and deliberately ignored, one
 	// line each, for the CLI to print. Never an error: ignoring them is the
@@ -1067,6 +1074,7 @@ func checkGlob(g string) error {
 }
 
 func applyUser(cfg *Config, uc UserConfig) {
+	cfg.Storage = uc.Storage
 	cfg.Freshness = uc.Freshness
 	if uc.AllowEdits {
 		cfg.AllowEdits = true

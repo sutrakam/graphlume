@@ -1,0 +1,63 @@
+package config
+
+import (
+	"os"
+	"strings"
+)
+
+// StorageUserConfig is the user-scoped storage: block.
+//
+// USER CONFIG ONLY. How this machine's SQLite locks and syncs, and how an
+// index is written and published, are properties of the machine and of the
+// operator, never of a cloned repository: .graphlume.yml has no such key.
+//
+// Every field is off by default for one release (docs/rfc-review/README.md
+// M18). A later task in the W2 plan adds the publish and checkpoint fields.
+type StorageUserConfig struct {
+	// OFDLocking switches SQLite's database-file locks to Linux Open File
+	// Description locks, which a stray close(2) elsewhere in the process
+	// cannot drop. Linux only; elsewhere it is reported and ignored.
+	OFDLocking bool `yaml:"ofd_locking,omitempty"`
+
+	// Fdatasync makes commits sync with fdatasync(2) instead of fsync(2).
+	// Linux, FreeBSD, illumos and NetBSD; elsewhere reported and ignored.
+	Fdatasync bool `yaml:"fdatasync,omitempty"`
+
+	// CheckpointFullFsync turns on PRAGMA checkpoint_fullfsync on macOS, so
+	// a WAL checkpoint is a real write barrier (F_FULLFSYNC) there.
+	CheckpointFullFsync bool `yaml:"checkpoint_fullfsync,omitempty"`
+}
+
+// LoadStorageSettings reads the storage: block of the user config, then
+// GRAPHLUME_SQLITE_OFD_LOCK and GRAPHLUME_SQLITE_FDATASYNC, which win.
+//
+// It never fails. It runs before any command and before the config is
+// validated, so a user config that cannot be read gives the defaults here
+// and is reported, as before, by the command's own config load.
+func LoadStorageSettings() StorageUserConfig {
+	var s StorageUserConfig
+	if p, err := UserConfigPath(); err == nil {
+		if uc, ok, err := loadUserConfig(p); err == nil && ok {
+			s = uc.Storage
+		}
+	}
+	if on, ok := envBool("GRAPHLUME_SQLITE_OFD_LOCK"); ok {
+		s.OFDLocking = on
+	}
+	if on, ok := envBool("GRAPHLUME_SQLITE_FDATASYNC"); ok {
+		s.Fdatasync = on
+	}
+	return s
+}
+
+// envBool reads a boolean environment variable. ok is false when it is unset,
+// empty or not a recognised spelling.
+func envBool(name string) (on, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true, true
+	case "0", "false", "no", "off":
+		return false, true
+	}
+	return false, false
+}

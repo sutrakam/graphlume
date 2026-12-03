@@ -1827,6 +1827,10 @@ context:                        # bounds every pack `query` and `compile` assemb
 mcp:
   profile: minimal              # minimal | standard | full
 
+storage:                        # process-wide SQLite settings; all off by default
+  ofd_locking: false            # bool. Linux: OFD locks survive a stray close(2). Env GRAPHLUME_SQLITE_OFD_LOCK wins
+  fdatasync: false              # bool. Linux/FreeBSD/illumos/NetBSD: commit with fdatasync. Env GRAPHLUME_SQLITE_FDATASYNC wins
+  checkpoint_fullfsync: false   # bool. macOS: F_FULLFSYNC at each WAL checkpoint
 workspaces:                     # sparse workspaces for --workspace <name>
   - name: orders                # string, unique
     roots: [services/orders]    # []string. Repository-relative; may not leave the repository
@@ -2029,6 +2033,9 @@ workspaces:                     # sparse workspaces for --workspace <name>
 | `accuracy.indexers.max_parallel` | `1` | How many compiler indexers run at the same time during `resolve`. Above 1, installs still happen one at a time and results keep plan order. Each scip-typescript or scip-python run holds its own Node heap, so raise this only with memory to spare |
 | `accuracy.indexers.node_heap_mb` | unset | Node heap size, in MB, for the Node-based indexers |
 | `deps.max_mb` | `50` | Size cap, in MiB, of the signatures `.graphlume/deps.db` keeps for the dependencies a repository imports and pins directly. Past it the least recently used packages are evicted, in the same transaction that adds a new one. A repository's `.graphlume.yml` can lower it and never raise it; a larger value, 0 or a negative one there is ignored with a warning |
+| `storage.ofd_locking` | `false` | Linux only. Database-file locks become Open File Description locks, which a `close(2)` of another descriptor of the file elsewhere in the process cannot drop. The `-shm` locks stay POSIX. Elsewhere it is ignored. |
+| `storage.fdatasync` | `false` | Commits sync with `fdatasync(2)` instead of `fsync(2)` on Linux, FreeBSD, illumos and NetBSD: as durable, often faster. A seccomp profile that allows `fsync` but not `fdatasync` would fail every commit. |
+| `storage.checkpoint_fullfsync` | `false` | macOS only. Each WAL checkpoint uses `F_FULLFSYNC`, so a power loss cannot reorder it. Costs a few ms per checkpoint. |
 | `accuracy.indexers.declined` | unset | The guided setup in `graphlume init` writes here each offer you answered no to (`toolchain:dotnet`, `indexer:scip-python`, `repo-build:<directory>`), so it is offered again only at a terminal, with no as the default (Enter keeps it skipped). `graphlume indexers install --ask-again` empties it |
 
 The defaults are deliberately conservative: heuristics rather than executing

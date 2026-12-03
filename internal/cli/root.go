@@ -523,6 +523,7 @@ func usageHint(w io.Writer, ran *cobra.Command, err error) {
 
 // Execute runs the CLI, returning a process exit code.
 func Execute(ctx context.Context) int {
+	configureStorageProcess()
 	root := NewRoot()
 	stdout, stderr := terminalOut(os.Stdout), terminalOut(os.Stderr)
 	root.SetOut(stdout)
