@@ -19,6 +19,15 @@ func WithStableIdentity() ReplaceOption {
 	return func(o *replaceOpts) { o.stableIdentity = true }
 }
 
+// WithKeptGoCompilerEdges keeps, for a Go file updated in place, the
+// compiler-proven edges it evidences on lines the edit did not touch, moved to
+// their new line numbers. The caller promises the Go type check re-judges them
+// in the same pass, or calls RevertKeptCompilerEdges (keptedges.go). It needs
+// WithContent: the lines are compared as text.
+func WithKeptGoCompilerEdges() ReplaceOption {
+	return func(o *replaceOpts) { o.keepGoCompiler = true }
+}
+
 // WithReport receives what the replacement did.
 func WithReport(r *ReplaceReport) ReplaceOption {
 	return func(o *replaceOpts) { o.report = r }
@@ -40,6 +49,8 @@ type ReplaceReport struct {
 	// Fallback: the in-place write failed a UNIQUE constraint and the file
 	// was deleted and re-inserted instead. The caller logs and counts it.
 	Fallback bool
+	// KeptCompilerEdges are the edge ids kept by WithKeptGoCompilerEdges.
+	KeptCompilerEdges []int64
 }
 
 // perFileTables hold rows that belong to one file and that the incremental
@@ -62,7 +73,8 @@ var inPlaceFault func() error
 // a UNIQUE constraint (then rep.Fallback is set); the caller then deletes and
 // inserts. Sets file.ID and every symbol's ID and FileID when it reports true.
 func replaceInPlace(ctx context.Context, tx *sql.Tx, st *writerStmts, runID int64,
-	file *model.File, symbols []model.Symbol, rep *ReplaceReport, out *replacedRows) (bool, error) {
+	file *model.File, symbols []model.Symbol, rep *ReplaceReport, out *replacedRows,
+	keepGo bool, content string, hasContent bool) (bool, error) {
 	var fileID int64
 	err := tx.QueryRowContext(ctx, `SELECT id FROM files WHERE index_run_id = ? AND path = ?`,
 		runID, file.Path).Scan(&fileID)
@@ -80,7 +92,7 @@ func replaceInPlace(ctx context.Context, tx *sql.Tx, st *writerStmts, runID int6
 		return false, fmt.Errorf("savepoint: %w", err)
 	}
 	var local ReplaceReport
-	err = inPlaceRows(ctx, tx, st, runID, fileID, file, symbols, &local, out)
+	err = inPlaceRows(ctx, tx, st, runID, fileID, file, symbols, &local, out, keepGo, content, hasContent)
 	if err == nil {
 		if _, err := tx.ExecContext(ctx, `RELEASE replace_inplace`); err != nil {
 			return false, fmt.Errorf("release savepoint: %w", err)
@@ -122,7 +134,8 @@ type sqlStep struct {
 }
 
 func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID int64,
-	file *model.File, symbols []model.Symbol, rep *ReplaceReport, out *replacedRows) error {
+	file *model.File, symbols []model.Symbol, rep *ReplaceReport, out *replacedRows,
+	keepGo bool, content string, hasContent bool) error {
 	stored, err := loadFileSymbols(ctx, tx, fileID)
 	if err != nil {
 		return err
@@ -168,11 +181,20 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 	if err := deleteDefinitionRows(ctx, tx, runID, file.Path); err != nil {
 		return err
 	}
+	var kept []int64
+	if keepGo && hasContent && file.Language == "go" {
+		if kept, err = keepGoCompilerEdges(ctx, tx, runID, fileID, file.Path, content, affected); err != nil {
+			return err
+		}
+	}
+	keptJSON := jsonIDs(kept)
 	affectedJSON, changedJSON, goneJSON := jsonIDs(affected), jsonIDs(changed), jsonIDs(gone)
 	steps := []sqlStep{
 		{"delete fts rows", `DELETE FROM files_fts WHERE rowid IN (SELECT fts_rowid FROM files_fts_map WHERE file_id = ?)`, []any{fileID}},
 		{"delete fts map", `DELETE FROM files_fts_map WHERE file_id = ?`, []any{fileID}},
-		{"delete edges evidenced by file", `DELETE FROM edges WHERE index_run_id = ? AND evidence_file = ?`, []any{runID, file.Path}},
+		{"delete edges evidenced by file", `
+			DELETE FROM edges WHERE index_run_id = ? AND evidence_file = ?
+			   AND id NOT IN (SELECT value FROM json_each(?))`, []any{runID, file.Path, keptJSON}},
 		{"delete edges of changed signatures", `
 			DELETE FROM edges WHERE index_run_id = ?
 			   AND (src_id IN (SELECT value FROM json_each(?)) OR dst_id IN (SELECT value FROM json_each(?)))`,
@@ -280,7 +302,7 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 		runID, fileID, runID); err != nil {
 		return fmt.Errorf("mark rollup dirty: %w", err)
 	}
-	*rep = ReplaceReport{Kept: len(m.Pairs), Removed: len(m.Removed), Added: len(m.Added), Touching: touching}
+	*rep = ReplaceReport{Kept: len(m.Pairs), Removed: len(m.Removed), Added: len(m.Added), Touching: touching, KeptCompilerEdges: kept}
 	out.removedVectors, out.realID = removedVectors, realID
 	return nil
 }
@@ -311,4 +333,67 @@ func evidenceFilesInto(ctx context.Context, tx *sql.Tx, runID int64, path string
 	}
 	slices.Sort(out)
 	return out, rows.Err()
+}
+
+// keepGoCompilerEdges keeps the file's compiler edges whose line survived the
+// edit and whose endpoints are kept with an unchanged signature, moves them
+// to their new lines (in two phases, past the UNIQUE key), and clears their
+// prior claim so the heuristic pass that follows records its own (see
+// insertEdgesSQL). Returns the kept edge ids.
+func keepGoCompilerEdges(ctx context.Context, tx *sql.Tx, runID, fileID int64, path, content string,
+	affected []int64) ([]int64, error) {
+	var old string
+	err := tx.QueryRowContext(ctx, `
+		SELECT t.content FROM files_fts t JOIN files_fts_map m ON m.fts_rowid = t.rowid
+		 WHERE m.file_id = ?`, fileID).Scan(&old)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the file's previous text: %w", err)
+	}
+	lm := NewLineMap(old, content)
+	aff := jsonIDs(affected)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, evidence_line FROM edges
+		 WHERE index_run_id = ? AND evidence_file = ? AND source = 'compiler'
+		   AND src_id NOT IN (SELECT value FROM json_each(?))
+		   AND dst_id NOT IN (SELECT value FROM json_each(?))`, runID, path, aff, aff)
+	if err != nil {
+		return nil, fmt.Errorf("read the file's compiler edges: %w", err)
+	}
+	type move struct {
+		id   int64
+		line int
+	}
+	var moves []move
+	for rows.Next() {
+		var id int64
+		var line int
+		if err := rows.Scan(&id, &line); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		if nl := lm.Map(line); nl > 0 {
+			moves = append(moves, move{id, nl})
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	var kept []int64
+	for _, mv := range moves {
+		if _, err := tx.ExecContext(ctx, `UPDATE edges SET evidence_line = -id WHERE id = ?`, mv.id); err != nil {
+			return nil, fmt.Errorf("park edge %d: %w", mv.id, err)
+		}
+	}
+	for _, mv := range moves {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE edges SET evidence_line = ?, prior_confidence = '', prior_source = '' WHERE id = ?`,
+			mv.line, mv.id); err != nil {
+			return nil, fmt.Errorf("move edge %d: %w", mv.id, err)
+		}
+		kept = append(kept, mv.id)
+	}
+	return kept, nil
 }

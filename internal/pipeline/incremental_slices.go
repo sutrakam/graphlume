@@ -268,18 +268,27 @@ func drainResolveBacklog(
 // settleOwed runs the run-wide passes a queue deferred, once, when it is
 // empty.
 func settleOwed(ctx context.Context, reg *registry.Registry, runID int64, root string, owed registry.ResolveOwed) error {
+	_, err := settleOwedChecked(ctx, reg, runID, root, owed)
+	return err
+}
+
+// settleOwedChecked is settleOwed that also says whether the Go type check ran
+// to completion: the compiler's edges kept across an edit stand only if it did
+// (see registry.WithKeptGoCompilerEdges).
+func settleOwedChecked(ctx context.Context, reg *registry.Registry, runID int64, root string, owed registry.ResolveOwed) (typed bool, err error) {
 	if owed.Binders || owed.GoMounts || owed.RouteMounts {
 		if err := RunWideBinders(ctx, reg, runID, ResolveOptions{SkipGoMounts: !owed.GoMounts, SkipRouteMounts: !owed.RouteMounts}); err != nil {
-			return fmt.Errorf("run-wide binders: %w", err)
+			return false, fmt.Errorf("run-wide binders: %w", err)
 		}
 	}
 	if owed.GoTypes {
 		if root != "" {
-			_ = CheckGoTypes(ctx, reg, runID, GoTypesOptions{Root: root})
+			out := CheckGoTypes(ctx, reg, runID, GoTypesOptions{Root: root})
+			typed = out.Ran && out.Err == nil
 		}
 		_, _ = MountGoRouters(ctx, reg, runID)
 	}
-	return nil
+	return typed, nil
 }
 
 // recoverQueuedChanges re-resolves the callers of files an earlier pass

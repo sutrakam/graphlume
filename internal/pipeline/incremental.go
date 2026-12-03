@@ -367,6 +367,20 @@ func Incremental(
 		}
 	}
 
+	// Compiler edges a Go file kept across an edit (engine v2). They stand only
+	// if the type check re-judges them in this pass; whatever path leaves
+	// before that, they are turned back into what a full index without the
+	// check holds.
+	var keptCompiler []int64
+	defer func() {
+		if len(keptCompiler) == 0 {
+			return
+		}
+		if _, err := reg.RevertKeptCompilerEdges(context.WithoutCancel(ctx), runID, keptCompiler); err != nil && retErr == nil {
+			retErr = fmt.Errorf("revert kept compiler edges: %w", err)
+		}
+	}()
+
 	var touched []registry.FileStat
 	tableTouched := false
 	configTouched := false
@@ -458,6 +472,9 @@ func Incremental(
 			var placed registry.ReplaceReport
 			if opts.Engine.V2() {
 				replaceOpts = append(replaceOpts, registry.WithStableIdentity(), registry.WithReport(&placed))
+				if opts.Resolve && opts.Root != "" {
+					replaceOpts = append(replaceOpts, registry.WithKeptGoCompilerEdges())
+				}
 			}
 			if err := reg.ApplyFile(ctx, runID, &f, symbols, nil, func(w *registry.FileTx) error {
 				if afterReplaceFileForTest != nil {
@@ -489,6 +506,7 @@ func Incremental(
 			}, replaceOpts...); err != nil {
 				return stats, fmt.Errorf("replace %s: %w", ch.Path, err)
 			}
+			keptCompiler = append(keptCompiler, placed.KeptCompilerEdges...)
 			if placed.Fallback {
 				stats.IdentityFallbacks++
 				slog.Warn("incremental: could not keep definition ids; replaced the file whole",
@@ -559,8 +577,12 @@ func Incremental(
 				return stats, fmt.Errorf("record what is owed: %w", err)
 			}
 		} else {
-			if err := settleOwed(ctx, reg, runID, opts.Root, owedNow); err != nil {
+			typed, err := settleOwedChecked(ctx, reg, runID, opts.Root, owedNow)
+			if err != nil {
 				return stats, err
+			}
+			if typed {
+				keptCompiler = nil // re-judged by the type check just run
 			}
 			// Settled for the files resolved so far; the type check is still
 			// owed if a queue this pass did not take holds more.

@@ -20,6 +20,7 @@ type replaceOpts struct {
 	allowCommitted bool
 	vectors        VectorWriter
 	stableIdentity bool
+	keepGoCompiler bool
 	report         *ReplaceReport
 }
 
@@ -208,7 +209,7 @@ func (r *Registry) replaceFileTx(
 	var rows replacedRows
 	done := false
 	if o.stableIdentity {
-		if done, err = replaceInPlace(ctx, tx, st, runID, file, symbols, o.report, &rows); err != nil {
+		if done, err = replaceInPlace(ctx, tx, st, runID, file, symbols, o.report, &rows, o.keepGoCompiler, o.content, o.hasContent); err != nil {
 			return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 		}
 	}

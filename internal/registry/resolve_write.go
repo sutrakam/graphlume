@@ -211,5 +211,13 @@ func insertEdgesSQL(n int) string {
 		}
 		b.WriteString("(?,?,?,?,?,?,?,?,?,?)")
 	}
+	// A compiler row already at this key was kept across an edit
+	// (WithKeptGoCompilerEdges) with its prior claim cleared: record the
+	// resolver's claim there, exactly as UpgradeEdges records it when a
+	// compiler upgrades a heuristic row. Any other conflict is ignored, as
+	// before.
+	b.WriteString(` ON CONFLICT (index_run_id, src_id, dst_id, kind, evidence_file, evidence_line)
+		DO UPDATE SET prior_confidence = excluded.confidence, prior_source = excluded.source
+		 WHERE edges.source = 'compiler' AND edges.prior_confidence = '' AND excluded.source <> 'compiler'`)
 	return b.String()
 }

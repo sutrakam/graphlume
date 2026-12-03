@@ -219,3 +219,84 @@ func TestEveryFileChildTableIsClassified(t *testing.T) {
 		}
 	}
 }
+
+func TestReplaceFileInPlaceKeepsNoGoCompilerEdgeBetweenEdits(t *testing.T) {
+	ctx := context.Background()
+	r, _ := newTestRegistry(t)
+	run, _ := r.BeginRun(ctx, "auto", "rev")
+	oldText := "package p\n\nfunc F() {\n\tG()\n\tH()\n}\n\nfunc G() {}\n\nfunc H() {}\n"
+	syms := []model.Symbol{
+		inplaceSym(-1, model.KindFunction, "F", 3, 6, 0),
+		inplaceSym(-2, model.KindFunction, "G", 8, 8, 0),
+		inplaceSym(-3, model.KindFunction, "H", 10, 10, 0),
+	}
+	exact := func(dst int64, line int) model.Edge {
+		return model.Edge{SrcID: -1, DstID: dst, Kind: model.EdgeCalls, Confidence: model.ConfidenceExact,
+			Evidence: model.Evidence{FilePath: "a.go", Range: model.Range{Start: model.Position{Line: line}},
+				Source: model.SourceCompiler, Detail: "go/types"}}
+	}
+	if err := r.ReplaceFile(ctx, run.ID, &model.File{Path: "a.go", Language: "go", ContentHash: "1"}, syms,
+		[]model.Edge{exact(-2, 4), exact(-3, 5)}, WithContent(oldText)); err != nil {
+		t.Fatal(err)
+	}
+	// A comment above F: every line moves down one; the G() line is unchanged
+	// text, the H() line is edited.
+	newText := "package p\n\n// F calls.\nfunc F() {\n\tG()\n\tH(1)\n}\n\nfunc G() {}\n\nfunc H() {}\n"
+	cur := []model.Symbol{
+		inplaceSym(-1, model.KindFunction, "F", 4, 7, 0),
+		inplaceSym(-2, model.KindFunction, "G", 9, 9, 0),
+		inplaceSym(-3, model.KindFunction, "H", 11, 11, 0),
+	}
+	var rep ReplaceReport
+	if err := r.ReplaceFile(ctx, run.ID, &model.File{Path: "a.go", Language: "go", ContentHash: "2"}, cur, nil,
+		WithContent(newText), WithStableIdentity(), WithKeptGoCompilerEdges(), WithReport(&rep)); err != nil {
+		t.Fatal(err)
+	}
+	// The call lines sit between two edits (the comment added above F and
+	// the H() line), so the prefix/suffix map keeps neither.
+	if len(rep.KeptCompilerEdges) != 0 {
+		t.Fatalf("kept %v; the call lines sit between two edits and must not be kept", rep.KeptCompilerEdges)
+	}
+}
+
+func TestReplaceFileInPlaceKeepsGoCompilerEdgesInTheSuffix(t *testing.T) {
+	ctx := context.Background()
+	r, _ := newTestRegistry(t)
+	run, _ := r.BeginRun(ctx, "auto", "rev")
+	oldText := "package p\n\nfunc F() {\n\tG()\n}\n\nfunc G() {}\n"
+	syms := []model.Symbol{
+		inplaceSym(-1, model.KindFunction, "F", 3, 5, 0),
+		inplaceSym(-2, model.KindFunction, "G", 7, 7, 0),
+	}
+	edge := model.Edge{SrcID: -1, DstID: -2, Kind: model.EdgeCalls, Confidence: model.ConfidenceExact,
+		Evidence: model.Evidence{FilePath: "a.go", Range: model.Range{Start: model.Position{Line: 4}},
+			Source: model.SourceCompiler, Detail: "go/types"}}
+	if err := r.ReplaceFile(ctx, run.ID, &model.File{Path: "a.go", Language: "go", ContentHash: "1"}, syms,
+		[]model.Edge{edge}, WithContent(oldText)); err != nil {
+		t.Fatal(err)
+	}
+	// Only the package clause changes, so everything after line 1 is suffix,
+	// shifted by one (a blank line was added).
+	newText := "package p // edited\n\n\nfunc F() {\n\tG()\n}\n\nfunc G() {}\n"
+	cur := []model.Symbol{
+		inplaceSym(-1, model.KindFunction, "F", 4, 6, 0),
+		inplaceSym(-2, model.KindFunction, "G", 8, 8, 0),
+	}
+	var rep ReplaceReport
+	if err := r.ReplaceFile(ctx, run.ID, &model.File{Path: "a.go", Language: "go", ContentHash: "2"}, cur, nil,
+		WithContent(newText), WithStableIdentity(), WithKeptGoCompilerEdges(), WithReport(&rep)); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.KeptCompilerEdges) != 1 {
+		t.Fatalf("kept %v, want the one call edge", rep.KeptCompilerEdges)
+	}
+	var line int
+	var prior string
+	if err := r.db.QueryRowContext(ctx, `SELECT evidence_line, prior_confidence FROM edges WHERE id = ?`,
+		rep.KeptCompilerEdges[0]).Scan(&line, &prior); err != nil {
+		t.Fatal(err)
+	}
+	if line != 5 || prior != "" {
+		t.Errorf("kept edge at line %d prior %q, want line 5 and no prior", line, prior)
+	}
+}
