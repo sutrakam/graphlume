@@ -120,3 +120,16 @@ jobs:
           cd "$RUNNER_TEMP/proj"
           "$gl" snapshot pull --from "$RUNNER_TEMP/in/graphlume-snapshot.tar.gz" --force
           "$gl" status | grep -qE "Index: +(READY|DEGRADED)"
+
+  published-release:
+    name: verify the latest release as documented
+    if: github.event_name == 'schedule' || github.triggering_actor == 'satyendrakumarsingh'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: run the documented commands
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release/verify-published.sh
