@@ -14,6 +14,10 @@ on:
         description: "Also run the large-index perf smoke (300k symbols)"
         type: boolean
         default: true
+      windows-indexers:
+        description: "Also run the Windows indexer job (TypeScript, Python, Rust)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -133,3 +137,72 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/release/verify-published.sh
+
+  windows-indexers:
+    name: windows indexers (ts, python, rust)
+    if: (github.event_name == 'schedule' || github.triggering_actor == 'satyendrakumarsingh') && (github.event_name == 'schedule' || inputs.windows-indexers)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24" }
+      - name: rust-analyzer component
+        run: rustup component add rust-analyzer
+      - name: build
+        run: go build -o "$RUNNER_TEMP/graphlume.exe" ./cmd/graphlume
+      - name: fixture repository
+        run: |
+          set -euo pipefail
+          R="$RUNNER_TEMP/fixture"; mkdir -p "$R/web" "$R/py/pkg" "$R/rs/src"
+          printf '{"name":"web","private":true}\n' > "$R/web/package.json"
+          printf 'export function hello(): string { return "hi" }\nexport const x = hello()\n' > "$R/web/a.ts"
+          printf '[project]\nname = "py"\nversion = "0.0.0"\n' > "$R/py/pyproject.toml"
+          printf 'def hello():\n    return 1\n\nx = hello()\n' > "$R/py/pkg/__init__.py"
+          printf '[package]\nname = "rs"\nversion = "0.1.0"\nedition = "2021"\n' > "$R/rs/Cargo.toml"
+          printf 'fn hello() -> u8 { 1 }\nfn main() { let _ = hello(); }\n' > "$R/rs/src/main.rs"
+          git -C "$R" init -q && git -C "$R" add -A && git -C "$R" -c user.name=ci -c user.email=ci@example.invalid commit -qm fixture
+      - name: user config (auto provisioning, native npm install)
+        run: |
+          set -euo pipefail
+          export GRAPHLUME_CONFIG_HOME="$RUNNER_TEMP/cfg"; mkdir -p "$GRAPHLUME_CONFIG_HOME"
+          printf 'accuracy:\n  indexers:\n    provision: auto\n    npm_install: native\n' > "$GRAPHLUME_CONFIG_HOME/config.yml"
+          echo "GRAPHLUME_CONFIG_HOME=$GRAPHLUME_CONFIG_HOME" >> "$GITHUB_ENV"
+          echo "GRAPHLUME_TOOLCHAIN_DIR=$RUNNER_TEMP/toolchains" >> "$GITHUB_ENV"
+      - name: indexers list
+        working-directory: ${{ runner.temp }}/fixture
+        run: '"$RUNNER_TEMP/graphlume.exe" indexers list --json > "$RUNNER_TEMP/list-before.json"; cat "$RUNNER_TEMP/list-before.json"'
+      - name: indexers install
+        working-directory: ${{ runner.temp }}/fixture
+        run: '"$RUNNER_TEMP/graphlume.exe" indexers install --yes --allow-repo-build'
+      - name: index and enrich
+        working-directory: ${{ runner.temp }}/fixture
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/graphlume.exe" index
+          "$RUNNER_TEMP/graphlume.exe" enrich --allow-repo-build
+      - name: every language proven
+        working-directory: ${{ runner.temp }}/fixture
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/graphlume.exe" indexers list --json > "$RUNNER_TEMP/list-after.json"
+          python - "$RUNNER_TEMP/list-after.json" <<'PY'
+          import json, sys
+          rows = json.load(open(sys.argv[1]))["rows"]
+          bad = [r for r in rows if r["language"] in ("typescript", "python", "rust") and not (r.get("proof_pct") or 0) > 0]
+          for r in rows: print(r)
+          sys.exit(1 if bad else 0)
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-indexers
+          path: |
+            ${{ runner.temp }}/list-before.json
+            ${{ runner.temp }}/list-after.json
+          retention-days: 14
