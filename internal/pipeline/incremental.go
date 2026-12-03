@@ -286,13 +286,13 @@ type IncrementalOptions struct {
 	// written. Writing stays one file at a time, in order; parsing was the
 	// part that kept a large change on one core. Zero is min(4, CPUs).
 	Workers int
-	// Engine chooses v1 or v2; the zero value is v1. See engine.go.
-	Engine Engine
-}
 	// ShouldYield, when set, is asked between steps of a sliced pass; true
 	// stops the pass after the current step, as a spent budget does: another
 	// writer is waiting for the lock.
 	ShouldYield func() bool
+	// Engine chooses v1 or v2; the zero value is v1. See engine.go.
+	Engine Engine
+}
 
 // Incremental re-indexes only what changed, in place, on the committed run.
 //
@@ -770,6 +770,8 @@ type RefreshOptions struct {
 	// already running is finished, so a pass takes about Budget plus one step.
 	// Zero is no limit. At least one step always runs.
 	Budget time.Duration
+	// ShouldYield is passed to the steps; see IncrementalOptions.ShouldYield.
+	ShouldYield func() bool
 	// Engine is passed to Incremental; see IncrementalOptions.Engine.
 	Engine Engine
 }
@@ -784,8 +786,6 @@ type RefreshOptions struct {
 // build stamp would make every batch of events after an upgrade re-parse
 // the whole repository, and skipping the time would make an index updated a
 // minute ago report the age of its first full build.
-	// ShouldYield is passed to the steps; see IncrementalOptions.ShouldYield.
-	ShouldYield func() bool
 //
 // The time the pass BEGAN is taken before discovery starts and is what the
 // next pass trusts file times against. Nothing is stamped when the pass fails.
@@ -839,6 +839,7 @@ func Refresh(
 	incOpts := IncrementalOptions{
 		Parsers: opts.Parsers, Resolve: true, Root: opts.Root, Vectors: opts.Vectors, Workers: opts.Workers,
 		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir, Engine: opts.Engine,
+		ShouldYield: opts.ShouldYield,
 	}
 	began := time.Now()
 	stats, err := incrementalInSlices(ctx, reg, runID, walker, changes, incOpts, opts.Batch, opts.Budget)
@@ -853,7 +854,6 @@ func Refresh(
 			return stats, err
 		}
 		stats.ReResolved += int64(n)
-		ShouldYield: opts.ShouldYield,
 	}
 	if stats.Remaining == 0 && restamped && opts.ResolveCap == 0 {
 		// A foreground pass with no slicing owns the debt it just created.
