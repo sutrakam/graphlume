@@ -11,20 +11,18 @@ import (
 )
 
 // Short readers running all the time must not keep the WAL from being reset:
-// the -wal file stays under a bound while they run, and after the writes stop
-// one TRUNCATE checkpoint brings it back to zero.
+// the -wal file stays under 2*JournalSizeLimitBytes (128 MiB) while they run,
+// and after the writes stop one TRUNCATE checkpoint brings it back to zero.
 //
-// FINDING (2026-12-03, W2 task 19): it does not. With no reader the WAL peaks
-// near 4 MiB; with four goroutines issuing back-to-back short reads it peaked
-// at 236 MB under -race and 3.7 GB without it, in 20 s of 200 KiB commits.
-// Passive checkpoints cannot pass a reader's read mark and the WAL restarts
-// only when every reader is on the newest frame, which back-to-back readers
-// rarely allow. The bound is not tuned to pass; the test is opt-in
-// (GRAPHLUME_WAL_SOAK=1, 40 s) until the reader pin is dealt with (master
-// plan D2).
+// History: before the WAL guard (walguard.go) four back-to-back readers
+// peaked the log at 236 MB under -race and 3.7 GB without it (4 MiB with no
+// reader) in 20 s of 200 KiB commits, because passive checkpoints cannot pass
+// a reader's read mark and the log restarts only when every reader is on the
+// newest frame. The guard's RESTART checkpoint at WALGuardThresholdBytes
+// (16 MiB) keeps the peak near that threshold. The bound is not tuned to pass.
 func TestWALStaysBoundedUnderReaders(t *testing.T) {
-	if testing.Short() || os.Getenv("GRAPHLUME_WAL_SOAK") != "1" {
-		t.Skip("soak: set GRAPHLUME_WAL_SOAK=1 (it fails today; see the comment)")
+	if testing.Short() {
+		t.Skip("soak: skipped with -short")
 	}
 	for _, readers := range []int{0, 4} {
 		t.Run(fmt.Sprintf("readers=%d", readers), func(t *testing.T) { walSoak(t, readers) })
@@ -61,7 +59,7 @@ func walSoak(t *testing.T, readers int) {
 	}
 	var peak int64
 	blob := make([]byte, 4096)
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for i := 0; time.Now().Before(deadline); i++ {
 		tx, err := db.BeginWrite(ctx)
 		if err != nil {

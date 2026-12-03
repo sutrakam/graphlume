@@ -26,6 +26,5 @@ Every task below is implemented and committed except the ones listed under "Not 
 ## Known limits
 
 - `GRAPHLUME_OFFLINE` now allows loopback fetches (needed by `indexers bundle` and `install --from`).
-- WAL soak test (`GRAPHLUME_WAL_SOAK=1`) fails today: back-to-back readers pin the WAL (3.7 GB without `-race`). The bound is not tuned.
 - Four known crash-recovery gaps are registered for the `reindex-flip` scenario (crash after publish, before resolve).
 - Schema is v18. The next migration is `0019_`.

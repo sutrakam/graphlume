@@ -62,6 +62,12 @@ type DB struct {
 	// obs is the measurement connector's state; nil unless a GRAPHLUME_*
 	// measurement variable is set (observe.go).
 	obs *observer
+	// guard is the WAL guard (walguard.go); nil without a separate writer.
+	guard *walGuard
+	// autocheckpointOff is set while SetWriterAutocheckpoint(0) is in force:
+	// a deliberately deferred checkpoint (a bulk build) which the guard
+	// respects.
+	autocheckpointOff atomic.Bool
 }
 
 // Path reports the on-disk location, or "" for in-memory stores.
@@ -95,6 +101,9 @@ const DefaultAutocheckpointPages = 1000
 // setting stays with it until set again). 0 turns automatic checkpoints off.
 func (d *DB) SetWriterAutocheckpoint(ctx context.Context, pages int) error {
 	_, err := d.Writer().ExecContext(ctx, "PRAGMA wal_autocheckpoint = "+itoa(pages))
+	if err == nil {
+		d.autocheckpointOff.Store(pages == 0)
+	}
 	return err
 }
 
@@ -121,6 +130,7 @@ func (d *DB) Close() error {
 	if d.writer != nil {
 		werr = d.writer.Close()
 	}
+	d.guard.stop()
 	err := errors.Join(d.DB.Close(), werr)
 	if d.obs != nil {
 		if cerr := d.obs.close(); err == nil {
@@ -205,7 +215,9 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 				return nil, err
 			}
 		}
-		return &DB{DB: db, writer: w, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs}, nil
+		d := &DB{DB: db, writer: w, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs}
+		d.guard = startWALGuard(d)
+		return d, nil
 	}
 
 	db, obs, err := openSQL(dsn, path)

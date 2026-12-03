@@ -1835,6 +1835,7 @@ storage:                        # process-wide SQLite settings; all off by defau
   bulk_checkpoint: auto         # auto | deferred. First build: checkpoint once at the end
   publish: atomic               # atomic | flip. flip: old revision removed after publishing, in short steps
   batch_max_age: ""             # duration, e.g. 250ms. A write batch commits when this old even if not full; unset = off
+  file_text: inline             # inline | compressed. compressed: files_fts keeps no text copy; one-way
 workspaces:                     # sparse workspaces for --workspace <name>
   - name: orders                # string, unique
     roots: [services/orders]    # []string. Repository-relative; may not leave the repository
@@ -2046,7 +2047,23 @@ workspaces:                     # sparse workspaces for --workspace <name>
 | `storage.bulk_checkpoint` | `auto` | `deferred`: a first build does not checkpoint the WAL while it writes, and checkpoints once (truncating the WAL) when its indexes are built. Faster on large repositories; the WAL grows to about the size of the index during the build. |
 | `storage.publish` | `atomic` | `flip`: publishing a new revision only switches which one is current; the previous revision is removed afterwards in transactions of about 200 ms, so readers and other writers never wait seconds on a publish. Until removal finishes the index holds both revisions on disk. |
 | `storage.batch_max_age` | unset | A duration such as `250ms`. An index write batch (1,000 rows) also commits once it has been open that long, so a slow parse cannot hold the write lock, or let the WAL grow, for as long as it takes to fill a batch. Unset keeps commits at 1,000 rows only. |
+| `storage.file_text` | `inline` | `compressed`: the next `graphlume index` rebuilds `files_fts` without its text copy and keeps each file's text once, deflate-compressed, in `file_text`; the index shrinks by about a quarter on source code, and `search` reads the same text back. **The conversion is one-way:** the layout is a property of the index file, it stays when the key is set back to `inline`, and the only way back is to delete the index and rebuild it. |
 | `accuracy.indexers.declined` | unset | The guided setup in `graphlume init` writes here each offer you answered no to (`toolchain:dotnet`, `indexer:scip-python`, `repo-build:<directory>`), so it is offered again only at a terminal, with no as the default (Enter keeps it skipped). `graphlume indexers install --ask-again` empties it |
+
+Every `storage.*` key is read from the user config's `storage:` block only; a
+`.graphlume.yml` has no `storage:` key. Only `GRAPHLUME_SQLITE_OFD_LOCK` and
+`GRAPHLUME_SQLITE_FDATASYNC` (`1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`)
+override the file; no other `storage.*` key has an environment variable.
+
+**The WAL stays bounded.** Whatever these keys say, the write-ahead log
+(`index.db-wal`) is watched while the index is open for writing: once it passes
+16 MiB, with automatic checkpoints on, a `RESTART` checkpoint resets it, which
+waits briefly for the readers (MCP server, portal, queries) that were active to
+finish and never lets overlapping short reads keep the log growing. With four
+readers issuing back-to-back queries against a writer committing 200 KiB at a
+time the log peaks near 17 MiB (it grew to 3.7 GB before). The bound the test
+suite asserts is 128 MiB. `bulk_checkpoint: deferred` suspends the watch for the
+duration of the first build, by design.
 
 The defaults are deliberately conservative: heuristics rather than executing
 builds, prompting rather than downloading.

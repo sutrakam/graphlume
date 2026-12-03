@@ -189,6 +189,7 @@ func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64) (
 // reports busy at once, and a PASSIVE checkpoint copies what it can instead.
 // The log is then reused from the start by later writes rather than growing.
 func checkpointWAL(ctx context.Context, db *DB) (string, error) {
+	defer db.guard.exclusive()()
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return "", err
