@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -238,7 +239,7 @@ func (r *editRefresher) background() (pending int, done []string) {
 // fails part way loses nothing: the next check finds them again.
 func (r *editRefresher) refreshInBackground(
 	ctx stdctx.Context, run *model.IndexRun, changes []pipeline.FileChange, paths []string,
-	began time.Time, lock *fs.FileLock,
+	began time.Time, lock *heldLock,
 ) (devmcp.RefreshOutcome, error) {
 	var work, touched []pipeline.FileChange
 	for _, ch := range changes {
@@ -323,7 +324,7 @@ func (r *editRefresher) step(ctx stdctx.Context, run *model.IndexRun, batch []pi
 // work), and releases the lock. It is the lock's owner from the hand-over.
 func (r *editRefresher) drain(
 	ctx stdctx.Context, run *model.IndexRun, rest []pipeline.FileChange, pending int,
-	listed []pipeline.FileChange, began time.Time, lock *fs.FileLock, finished chan struct{},
+	listed []pipeline.FileChange, began time.Time, lock *heldLock, finished chan struct{},
 ) {
 	defer close(finished)
 	defer func() { _ = lock.Unlock() }()
@@ -411,23 +412,14 @@ func (r *editRefresher) Close() {
 }
 
 // lockWithin takes the index's write lock, waiting up to d for whoever holds
-// it. It returns fs.ErrLocked when d passes first.
-func lockWithin(ctx stdctx.Context, path string, d time.Duration) (*fs.FileLock, error) {
-	deadline := time.Now().Add(d)
-	for {
-		lock, err := fs.TryLock(path)
-		if err == nil || !errors.Is(err, fs.ErrLocked) {
-			return lock, err
-		}
-		if time.Now().After(deadline) {
-			return nil, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(25 * time.Millisecond):
-		}
+// it, and names this process in the sidecar. It returns fs.ErrLocked when d
+// passes first.
+func lockWithin(ctx stdctx.Context, path string, d time.Duration) (*heldLock, error) {
+	l, err := lockfile.Within(ctx, path, d)
+	if err != nil {
+		return nil, err
 	}
+	return &heldLock{FileLock: l, pidPath: nameHolder(path)}, nil
 }
 
 // Invalidate implements mcp.Invalidator: the next Refresh checks the working

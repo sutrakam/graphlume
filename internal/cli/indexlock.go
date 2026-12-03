@@ -68,16 +68,31 @@ func lockIndex(ctx stdctx.Context, dbPath string) (func(), error) {
 		}
 		return nil, fmt.Errorf("take the index lock: %w", err)
 	}
-	// Best effort: names this process for whoever has to wait on it via .pid sidecar.
+	return func() { _ = lock.Unlock() }, nil
+}
+
+// heldLock is reindex.lock held by this process, with the sidecar that names
+// the holder. Unlock removes the sidecar first, then releases the lock.
+type heldLock struct {
+	*fs.FileLock
+	pidPath string
+}
+
+func (h *heldLock) Unlock() error {
+	if h == nil {
+		return nil
+	}
+	_ = os.Remove(h.pidPath)
+	return h.FileLock.Unlock()
+}
+
+// nameHolder writes the sidecar a waiting command reads: pid, the command as
+// typed, then when it started, so a person can tell a rebuild from a stray hook.
+func nameHolder(lockPath string) string {
 	pidPath := lockPath + ".pid"
-	// pid, then the command, then when it started: what a waiting command
-	// prints, so a person (or an agent) can tell a rebuild from a stray hook.
 	_ = os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())+"\n"+lockCommand()+"\n"+
 		strconv.FormatInt(time.Now().Unix(), 10)+"\n"), 0o600)
-	return func() {
-		_ = os.Remove(pidPath)
-		_ = lock.Unlock()
-	}, nil
+	return pidPath
 }
 
 // lockHolder names the process that wrote its pid into the lock file.
