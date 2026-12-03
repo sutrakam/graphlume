@@ -19,6 +19,8 @@ type replaceOpts struct {
 	hasContent     bool
 	allowCommitted bool
 	vectors        VectorWriter
+	stableIdentity bool
+	report         *ReplaceReport
 }
 
 // WithContent supplies the file's text so its full-text rows are rebuilt.
@@ -198,53 +200,28 @@ func (r *Registry) replaceFileTx(
 	if err != nil {
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}
-	removedVectors, err := deleteFileRows(ctx, tx, runID, file.Path)
-	if err != nil {
-		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
-	}
-
 	st, err := prepareWriterStmts(ctx, tx)
 	if err != nil {
 		return err
 	}
-
 	file.ExtractorVersion = extractver.Of(file.Language)
-	res, err := st.file.ExecContext(ctx, runID, file.Path, file.Language, file.ContentHash,
-		file.SizeBytes, file.ModTimeUnix, defaultParseStatus(file.ParseStatus), nullString(file.ParseError),
-		file.DetectedBy, file.ExtractorVersion)
-	if err != nil {
-		return fmt.Errorf("registry: ReplaceFile %q: insert file: %w", file.Path, err)
-	}
-	fileID, err := res.LastInsertId()
-	if err != nil {
-		return fmt.Errorf("registry: ReplaceFile %q: read file id: %w", file.Path, err)
-	}
-	file.ID = fileID
-
-	keys := StableKeys(file.Path, symbols)
-	realID := make(map[int64]int64, len(placeholders))
-	for i := range symbols {
-		s := &symbols[i]
-		placeholder := s.ID
-		res, err := st.symbol.ExecContext(ctx,
-			runID, fileID, string(s.Kind), s.Name, s.FQN,
-			s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
-			nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
-			string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags(),
-			nullString(keys[i]))
-		if err != nil {
-			return fmt.Errorf("registry: ReplaceFile %q: insert symbol %q: %w", file.Path, s.FQN, err)
-		}
-		id, err := res.LastInsertId()
-		if err != nil {
-			return fmt.Errorf("registry: ReplaceFile %q: read symbol id: %w", file.Path, err)
-		}
-		s.ID = id
-		s.FileID = fileID
-		if placeholder < 0 {
-			realID[placeholder] = id
+	var rows replacedRows
+	done := false
+	if o.stableIdentity {
+		if done, err = replaceInPlace(ctx, tx, st, runID, file, symbols, o.report, &rows); err != nil {
+			return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 		}
 	}
+	if !done {
+		if err := replaceByDelete(ctx, tx, st, runID, file, symbols, &rows); err != nil {
+			return err
+		}
+		if o.report != nil {
+			o.report.Added = len(symbols)
+		}
+	}
+	removedVectors, realID := rows.removedVectors, rows.realID
+	fileID := file.ID
 
 	for i := range edges {
 		e := &edges[i]
@@ -291,6 +268,60 @@ func (r *Registry) replaceFileTx(
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}
 
+	return nil
+}
+
+// replacedRows is what both ways of replacing a file's rows hand the shared
+// tail of replaceFileTx: the vectors that went, and each placeholder's row id.
+type replacedRows struct {
+	removedVectors int64
+	realID         map[int64]int64
+}
+
+// replaceByDelete is the original replacement: delete the file row (its
+// cascade takes every symbol, incident edge and per-file row) and insert it
+// and its symbols afresh. Sets file.ID and every symbol's ID and FileID.
+func replaceByDelete(ctx context.Context, tx *sql.Tx, st *writerStmts, runID int64,
+	file *model.File, symbols []model.Symbol, out *replacedRows) error {
+	removedVectors, err := deleteFileRows(ctx, tx, runID, file.Path)
+	if err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
+	}
+	res, err := st.file.ExecContext(ctx, runID, file.Path, file.Language, file.ContentHash,
+		file.SizeBytes, file.ModTimeUnix, defaultParseStatus(file.ParseStatus), nullString(file.ParseError),
+		file.DetectedBy, file.ExtractorVersion)
+	if err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: insert file: %w", file.Path, err)
+	}
+	fileID, err := res.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: read file id: %w", file.Path, err)
+	}
+	file.ID = fileID
+	keys := StableKeys(file.Path, symbols)
+	realID := map[int64]int64{}
+	for i := range symbols {
+		s := &symbols[i]
+		placeholder := s.ID
+		res, err := st.symbol.ExecContext(ctx,
+			runID, fileID, string(s.Kind), s.Name, s.FQN,
+			s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
+			nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
+			string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags(),
+			nullString(keys[i]))
+		if err != nil {
+			return fmt.Errorf("registry: ReplaceFile %q: insert symbol %q: %w", file.Path, s.FQN, err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return fmt.Errorf("registry: ReplaceFile %q: read symbol id: %w", file.Path, err)
+		}
+		s.ID, s.FileID = id, fileID
+		if placeholder < 0 {
+			realID[placeholder] = id
+		}
+	}
+	out.removedVectors, out.realID = removedVectors, realID
 	return nil
 }
 
@@ -345,22 +376,8 @@ func deleteFileRows(ctx context.Context, tx *sql.Tx, runID int64, path string) (
 	// rebind from these names, and once the rows below are gone nothing else
 	// remembers them. Consumed by the pass that re-resolves (ResetAndQueue);
 	// left behind only when that pass never ran. See migration 0008.
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO resolve_queue (index_run_id, path, reason, names, enqueued_unix)
-		SELECT ?, ?, 'changed',
-		       COALESCE((SELECT group_concat(name, char(10)) FROM (
-		                   SELECT DISTINCT s.name AS name FROM symbols s JOIN files f ON f.id = s.file_id
-		                    WHERE f.index_run_id = ? AND f.path = ?
-		                      AND s.kind NOT IN ('file', 'configuration')
-		                    ORDER BY s.name)), ''),
-		       CAST(strftime('%s', 'now') AS INTEGER)
-		ON CONFLICT (index_run_id, reason, path) DO UPDATE SET
-		       names = CASE
-		                 WHEN excluded.names = '' THEN resolve_queue.names
-		                 WHEN resolve_queue.names = '' THEN excluded.names
-		                 ELSE resolve_queue.names || char(10) || excluded.names
-		               END`, runID, path, runID, path); err != nil {
-		return 0, fmt.Errorf("queue the change: %w", err)
+	if err := queueFileChange(ctx, tx, runID, path); err != nil {
+		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE symbol_references
@@ -395,4 +412,28 @@ func defaultParseStatus(s string) string {
 		return "ok"
 	}
 	return s
+}
+
+// queueFileChange records, in the caller's transaction, that path changed and
+// the names it defined until now (see deleteFileRows). Shared by the delete
+// and the in-place replacement.
+func queueFileChange(ctx context.Context, tx *sql.Tx, runID int64, path string) error {
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO resolve_queue (index_run_id, path, reason, names, enqueued_unix)
+		SELECT ?, ?, 'changed',
+		       COALESCE((SELECT group_concat(name, char(10)) FROM (
+		                   SELECT DISTINCT s.name AS name FROM symbols s JOIN files f ON f.id = s.file_id
+		                    WHERE f.index_run_id = ? AND f.path = ?
+		                      AND s.kind NOT IN ('file', 'configuration')
+		                    ORDER BY s.name)), ''),
+		       CAST(strftime('%s', 'now') AS INTEGER)
+		ON CONFLICT (index_run_id, reason, path) DO UPDATE SET
+		       names = CASE
+		                 WHEN excluded.names = '' THEN resolve_queue.names
+		                 WHEN resolve_queue.names = '' THEN excluded.names
+		                 ELSE resolve_queue.names || char(10) || excluded.names
+		               END`, runID, path, runID, path); err != nil {
+		return fmt.Errorf("queue the change: %w", err)
+	}
+	return nil
 }
