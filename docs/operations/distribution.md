@@ -10,7 +10,8 @@ Run the workflow in the public repository: GitHub-hosted runners cost nothing th
 | `go install` | `go install …/cmd/graphlume@latest` | none | none | none: the Go module proxy serves every tag |
 | Homebrew tap | `brew install sutrakam/tap/graphlume` | `homebrew` | `HOMEBREW_TAP_TOKEN` | the `sutrakam/homebrew-tap` repository |
 | npm | `npm i -g @sutrakam/graphlume` | `npm` | `NPM_TOKEN` | the `@sutrakam` npm scope |
-| Scoop, winget | `scoop install`, `winget install` | `scoop` | see the job | manifests in `packaging/` |
+| Scoop | `scoop install` | `scoop` | `SCOOP_BUCKET_TOKEN` | the `sutrakam/scoop-bucket` repository |
+| winget | `winget install Sutrakam.GraphLume` | `winget` | `WINGET_TOKEN` | the first version by hand, see [Winget](#winget) |
 | PyPI | `pipx install graphlume`, `uvx graphlume` | `pypi` | `PYPI_TOKEN` | a PyPI account; the `graphlume` name was free on 2026-11-29 |
 | VS Code Marketplace | Extensions view | `vscode` | `VSCE_PAT` | a Marketplace publisher matching `publisher` in `editors/vscode/package.json` |
 | Open VSX (Cursor, Windsurf, VSCodium) | Extensions view | `vscode` | `OVSX_PAT` | an Open VSX account and the namespace (`npx ovsx create-namespace <publisher>`) |
@@ -41,3 +42,31 @@ scripts/release/build-npm.sh v1.1.0 dist npm                         # then: npm
 ## What was checked
 
 On 2026-11-29, against the published v1.0.0 archives: the PyPI wheel for macOS ARM installed with `pip` and ran the arm64 binary; the `.deb` installed and ran on Debian (ARM64), with completions; the `.rpm` installed on Fedora unsigned with `--nosignature`, and signed (with a throwaway key) after `rpm --import`; the AUR and Nix files carry the archives' checksums. Not run here: `makepkg` on Arch, `nix run` (no Nix on the machine), mise and aqua, and publishing to any store.
+
+## Winget
+
+`Sutrakam.GraphLume` enters `microsoft/winget-pkgs` once, by a pull request the
+winget moderators review. Komac's `update` only updates a package that is
+already there, so until that first version merges the release's `winget` job
+checks the repository, prints a notice and succeeds. After it merges, the job
+submits each non-prerelease version with a pinned, checksum-verified Komac.
+
+**First submission (maintainer, once, after the release is published):**
+
+1. `scripts/release/update-manifests.sh <tag> dist/SHA256SUMS` fills
+   `packaging/winget/` from the release checksums.
+2. From a Windows machine run `winget validate --manifest packaging/winget`,
+   then `wingetcreate submit packaging/winget`; or, from any machine,
+   `komac new Sutrakam.GraphLume` with the release's Windows zip URL.
+3. Wait for the pull request to merge.
+
+**Secret (maintainer, after the pull request merges):** add `WINGET_TOKEN` to
+the repository's Actions secrets: a *classic* personal access token with the
+`public_repo` scope, from the account that owns the fork of `microsoft/winget-pkgs`
+Komac pushes to. Komac cannot open the pull request with a fine-grained token.
+With no secret the job renders the exact `komac update ... --submit` command in
+a notice.
+
+**Updating Komac:** change `KOMAC_VERSION` and `KOMAC_SHA256` together in the
+job; the checksum is the `digest` of the release's
+`komac-<version>-x86_64-unknown-linux-gnu.tar.gz` asset.

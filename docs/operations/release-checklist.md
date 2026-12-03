@@ -129,7 +129,7 @@ These journeys download the model from a local server through `GRAPHLUME_MODEL_M
 | Scoop (`sutrakam/scoop-bucket`) | `scoop` opens a pull request; merge it | The public bucket repository, and secret `SCOOP_BUCKET_TOKEN` with the same permissions on it |
 | npm (`@sutrakam/graphlume` and five `@sutrakam/graphlume-<os>-<cpu>` packages) | `npm` builds the packages with `scripts/release/build-npm.sh`, installs them offline with `scripts/release/smoke-npm.sh`, then publishes each version not already on the registry, with provenance | The `@sutrakam` organization on npm, and secret `NPM_TOKEN`: a granular access token with read and write on its packages |
 | MCP Registry | `mcp-registry` publishes `io.github.sutrakam/graphlume` | Nothing: it authenticates with the workflow's OIDC token. A published version cannot be changed or deleted |
-| winget | None | Submit `packaging/winget/Sutrakam.GraphLume*` to `microsoft/winget-pkgs` by pull request |
+| winget | the `winget` job runs Komac and opens the pull request on `microsoft/winget-pkgs` | The first version by hand (see Winget in `docs/operations/distribution.md`), then secret `WINGET_TOKEN`: a classic personal access token with `public_repo`. Until both exist the job only prints a notice |
 
 A job whose secret is not set renders its file, says so in a notice and succeeds.
 
