@@ -48,6 +48,12 @@ func (h *harness) fullResolve(withTypes bool) {
 	}
 }
 
+// oracleEngine is the incremental engine the oracle's refreshes run under.
+// GRAPHLUME_TEST_ENGINE=v2 runs the whole oracle (histories, edit classes, the
+// equivalence cases, the git replay) under engine v2; unset is v1. CI runs it
+// both ways: both engines must leave what a full index leaves.
+func oracleEngine() Engine { return EngineFrom(os.Getenv("GRAPHLUME_TEST_ENGINE")) }
+
 // refreshTo turns the harness's tree from `from` into `to` on disk and runs
 // Refresh, the path `graphlume index` and `watch` take. tr, when not nil,
 // records the selection.
@@ -71,7 +77,7 @@ func (h *harness) refreshTo(from, to map[string]string, withTypes bool, tr *Sele
 	if withTypes {
 		root = h.root
 	}
-	stats, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{RunningAs: harnessBuild, Root: root, Rehash: true})
+	stats, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{RunningAs: harnessBuild, Root: root, Rehash: true, Engine: oracleEngine()})
 	if err != nil {
 		h.t.Fatal(err)
 	}

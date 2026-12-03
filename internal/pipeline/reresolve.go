@@ -107,6 +107,12 @@ type reresolvePlan struct {
 // planReresolve reads what the committed run holds for the files a pass is
 // about to replace or delete.
 func planReresolve(ctx context.Context, reg *registry.Registry, runID int64, changes []FileChange) (*reresolvePlan, error) {
+	return planReresolveFor(ctx, reg, runID, changes, EngineV1)
+}
+
+// planReresolveFor is planReresolve under an engine. A pass with no changes
+// (a backlog step) plans the same under both.
+func planReresolveFor(ctx context.Context, reg *registry.Registry, runID int64, changes []FileChange, engine Engine) (*reresolvePlan, error) {
 	p := &reresolvePlan{
 		kinds:  map[string]ChangeKind{},
 		before: map[string]registry.FileSnapshot{},
@@ -141,7 +147,21 @@ func planReresolve(ctx context.Context, reg *registry.Registry, runID int64, cha
 		return p, nil
 	}
 	var err error
-	if p.touching, err = reg.EdgeEvidenceTouching(ctx, runID, old); err != nil {
+	// v1 reads, before the cascade, every file with an edge into a changed or
+	// deleted file. v2 keeps the ids of surviving definitions, so for a changed
+	// file ReplaceFile reports exactly the files that lost an edge
+	// (ReplaceReport.Touching, added by notePlaced); only deleted files are
+	// read here.
+	pre := old
+	if engine.V2() {
+		pre = nil
+		for _, path := range old {
+			if p.kinds[path] == ChangeDeleted {
+				pre = append(pre, path)
+			}
+		}
+	}
+	if p.touching, err = reg.EdgeEvidenceTouching(ctx, runID, pre); err != nil {
 		return nil, err
 	}
 	if p.inheritance, err = reg.HeuristicInheritance(ctx, runID, old); err != nil {
@@ -170,6 +190,12 @@ func (p *reresolvePlan) noteWritten(f model.File, symbols []model.Symbol, import
 
 	}
 	p.after[f.Path] = snap
+}
+
+// notePlaced adds the files a v2 in-place replacement reported as having lost
+// an edge, to be resolved again with the rest.
+func (p *reresolvePlan) notePlaced(rep registry.ReplaceReport) {
+	p.touching = append(p.touching, rep.Touching...)
 }
 
 // foldedLanguages are the languages whose names resolution compares without

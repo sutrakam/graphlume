@@ -77,6 +77,7 @@ func (s *IncrementalStats) add(o IncrementalStats) {
 	s.Symbols += o.Symbols
 	s.CompilerProofRestored += o.CompilerProofRestored
 	s.ReResolved += o.ReResolved
+	s.IdentityFallbacks += o.IdentityFallbacks
 }
 
 // parseAhead reads and parses the files of a change while an earlier one is

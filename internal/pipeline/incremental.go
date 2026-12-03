@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	iofs "io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -74,6 +75,9 @@ type IncrementalStats struct {
 	// ReResolved is how many files had their references resolved again,
 	// changed files included; see reresolve.go for how they are chosen.
 	ReResolved int64
+	// IdentityFallbacks counts files the v2 engine could not update in place
+	// (a UNIQUE conflict) and deleted and re-inserted instead. Each is logged.
+	IdentityFallbacks int
 	// Remaining is how many changed files a pass left for the next one
 	// because its time budget ran out (RefreshOptions.Budget). Zero means the
 	// run is up to date; the files left still differ from the index, so the
@@ -346,12 +350,21 @@ func Incremental(
 	routeTouched := false
 	if opts.Resolve {
 		var err error
-		if plan, err = planReresolve(ctx, reg, runID, changes); err != nil {
+		if plan, err = planReresolveFor(ctx, reg, runID, changes, opts.Engine); err != nil {
 			return stats, fmt.Errorf("plan re-resolution: %w", err)
 		}
 		// Read before the files are replaced: the old text is part of the
 		// answer (a removed include_router moves routes too).
 		routeTouched = routeMountTouched(ctx, reg, runID, walker.Root(), changes)
+	}
+
+	if opts.Engine.V2() {
+		// Before any ReplaceFile: a file written before stable keys has only
+		// NULL keys, which the in-place path treats as derived rows and
+		// deletes, keeping no ids.
+		if _, err := reg.BackfillStableKeys(ctx, runID); err != nil {
+			return stats, fmt.Errorf("stable keys: %w", err)
+		}
 	}
 
 	var touched []registry.FileStat
@@ -442,6 +455,10 @@ func Incremental(
 				text, _ := security.RedactFile(f.Path, string(facts.Content))
 				replaceOpts = append(replaceOpts, registry.WithContent(text))
 			}
+			var placed registry.ReplaceReport
+			if opts.Engine.V2() {
+				replaceOpts = append(replaceOpts, registry.WithStableIdentity(), registry.WithReport(&placed))
+			}
 			if err := reg.ApplyFile(ctx, runID, &f, symbols, nil, func(w *registry.FileTx) error {
 				if afterReplaceFileForTest != nil {
 					if err := afterReplaceFileForTest(ch.Path); err != nil {
@@ -472,7 +489,13 @@ func Incremental(
 			}, replaceOpts...); err != nil {
 				return stats, fmt.Errorf("replace %s: %w", ch.Path, err)
 			}
+			if placed.Fallback {
+				stats.IdentityFallbacks++
+				slog.Warn("incremental: could not keep definition ids; replaced the file whole",
+					"path", f.Path)
+			}
 			if plan != nil {
+				plan.notePlaced(placed)
 				plan.noteWritten(f, symbols, registryImports(facts))
 			}
 			stats.Symbols += int64(len(symbols))

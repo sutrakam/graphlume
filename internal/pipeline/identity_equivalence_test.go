@@ -134,3 +134,40 @@ func TestEngineFromDefaultsToV1(t *testing.T) {
 		}
 	}
 }
+
+// TestIncrementalEquivalenceV2: every case the v1 engine is held to, under v2.
+func TestIncrementalEquivalenceV2(t *testing.T) {
+	for _, tc := range equivalenceCases {
+		t.Run(tc.name, func(t *testing.T) {
+			checkEquivalent(t, tc.tree, tc.ops, EngineV2)
+		})
+	}
+	for _, tc := range signatureFlagCases {
+		t.Run("flag/"+tc.name, func(t *testing.T) {
+			checkEquivalent(t, tc.tree, tc.ops, EngineV2)
+		})
+	}
+}
+
+// TestIncrementalReResolvesOnlyWhatChangedV2 is the v2 twin of the pinned v1
+// test: a body-only edit keeps B's id, so a.go's edge into B survives and only
+// b.go is resolved again.
+func TestIncrementalReResolvesOnlyWhatChangedV2(t *testing.T) {
+	tree := map[string]string{
+		"a.go": "package p\n\nfunc A() { B() }\n",
+		"b.go": "package p\n\nfunc B() {}\n",
+	}
+	for i := 0; i < 20; i++ {
+		tree["u"+string(rune('a'+i))+".go"] = "package p\n\nfunc U" + string(rune('A'+i)) + "() {}\n"
+	}
+	h := newHarness(t, tree)
+	h.resolveAll()
+	h.write("b.go", "package p\n\nfunc B() { _ = 1 }\n")
+	stats := h.syncWith(EngineV2)
+	if stats.ReResolved != 1 {
+		t.Errorf("re-resolved %d files after a body edit to b.go under v2, want 1 (b.go)", stats.ReResolved)
+	}
+	if stats.IdentityFallbacks != 0 {
+		t.Errorf("%d identity fallbacks, want 0", stats.IdentityFallbacks)
+	}
+}
