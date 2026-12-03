@@ -13,9 +13,13 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
+	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/spf13/cobra"
 )
+
+// autoIndexRegistered, when set by a test, sees the entry auto-index records.
+var autoIndexRegistered func(procreg.Entry)
 
 const (
 	// maxAutoIndexPasses caps how many folded reindex.pending passes one
@@ -82,6 +86,14 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			logPath := filepath.Join(logDir, "auto-index.log")
 
 			rotateLogIfNeeded(logPath)
+
+			// Listed in `graphlume ps` while it runs: it holds reindex.lock
+			// for minutes on a large change, and a person looking for what
+			// holds the index must be able to see it.
+			if autoIndexRegistered != nil {
+				autoIndexRegistered(procreg.Entry{Command: "auto-index", Project: root})
+			}
+			defer registerProcess(g, "auto-index", "", "")()
 
 			logFile, err := os.OpenFile(filepath.Clean(logPath), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 			if err == nil {
