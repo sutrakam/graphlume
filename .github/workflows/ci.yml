@@ -169,6 +169,19 @@ jobs:
           go-version-input: "${{ env.GO_VERSION }}"
           check-latest: false
 
+  cgo-differential:
+    name: CGO parser differential
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: Pure-Go and CGO parsers agree
+        env: { CGO_ENABLED: "1" }
+        run: go test -count=1 -tags cgo_parser -run 'Differential|TestBothBackendsLoadAndParse' ./internal/parse/
+
   zero-egress:
     name: zero egress (no network, every connect traced)
     needs: build
