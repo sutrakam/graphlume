@@ -263,6 +263,7 @@ var oracleIgnoredTables = map[string]string{
 	"invariants":        "written by people (graphlume invariants), not by indexing",
 	"resolve_queue":     "incremental re-resolution work queue; its rows are not repository facts",
 	"proof_staging":     "a compiler import's verdicts while they are computed; empty between imports",
+	"scip_symbol_keys":  "which definition a compiler symbol named when its document was fresh; join bookkeeping that depends on when a document was last read, not a repository fact",
 	"resolve_owed":      "deferred run-wide pass flags for incremental re-resolution; bookkeeping, not repository facts",
 }
 

@@ -208,3 +208,27 @@ func TestRefreshDoesNotTrustAChangedFilesOwnDocument(t *testing.T) {
 		t.Errorf("%d exact edges from caller once its file is as indexed again, want 1", n)
 	}
 }
+
+// TestRefreshRestoresSCIPProofByStableKey: the target's file gains a second
+// definition of the same name below it, so neither the line (shifted) nor the
+// name (no longer unique in the file) identifies the target in the stale
+// document. The stable key recorded when the document was fresh still does.
+func TestRefreshRestoresSCIPProofByStableKey(t *testing.T) {
+	h, _ := restoreRepo(t)
+	ctx := context.Background()
+	h.write("src/other.rs", "// edited\npub fn target() {\n}\nmod inner {\n    pub fn target() {\n    }\n}\n")
+	changes := h.replaceWithoutRestore()
+	r := RestoreCompilerProof(ctx, h.reg, h.runID, h.root, changes)
+	if r.Err != nil || r.Restored != 1 {
+		t.Fatalf("restore = %+v, want the one edge put back", r)
+	}
+	var line int
+	if err := h.db.QueryRowContext(ctx, `
+		SELECT d.start_line FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
+		 WHERE e.index_run_id = ? AND s.name = 'caller' AND e.confidence = 'exact'`, h.runID).Scan(&line); err != nil {
+		t.Fatal(err)
+	}
+	if line != 2 {
+		t.Errorf("the proof landed on the target at line %d, want the top-level one at line 2", line)
+	}
+}

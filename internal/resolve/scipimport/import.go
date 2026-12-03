@@ -636,6 +636,15 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	definedAll := map[string]definition{}
 	// The packages the index's occurrences name, and those its documents define.
 	seenPkgs, definedPkgs := map[string]struct{}{}, map[string]struct{}{}
+	// A stale document's lines have moved: join its definitions through the
+	// stable keys recorded when a document for the file was last fresh.
+	var keyed map[string]int64
+	if mode.restore != nil {
+		if keyed, err = imp.reg.SCIPKeyLookup(ctx, imp.runID); err != nil {
+			return res, err
+		}
+	}
+	var record []registry.SCIPKey
 	st, err := mode.ingest(ctx, known, func(_ context.Context, f *scip.FileFacts) error {
 		checked[f.Path] = true
 		if mode.proof != nil {
@@ -668,7 +677,15 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			// would give `const match = ...` inside a function the identity of the
 			// function `match` beside it, so that a call of the local became an exact
 			// edge to the function.
-			id, ok := table.lookupMode(f.Path, s.Name, s.Range.Start.Line, mode.strict || isLocalFQN(s.FQN))
+			stale := mode.restore != nil && !mode.restore.Fresh(f.Path)
+			var id int64
+			var ok bool
+			if stale {
+				id, ok = keyed[s.FQN]
+			}
+			if !ok {
+				id, ok = table.lookupMode(f.Path, s.Name, s.Range.Start.Line, mode.strict || isLocalFQN(s.FQN))
+			}
 			if !ok {
 				res.SymbolsUnmatched++
 				if len(res.UnmatchedSymbols) < maxUnmatchedSymbolSamples {
@@ -679,6 +696,13 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			}
 			res.SymbolsMatched++
 			fqnToID[s.FQN] = id
+			// Only an exact line join of a fresh document is a fact worth
+			// keeping; the by-name fallback is a guess.
+			if !stale && !isLocalFQN(s.FQN) {
+				if exact, hit := table.byKey[symbolKey{path: f.Path, name: s.Name, line: s.Range.Start.Line}]; hit && exact == id {
+					record = append(record, registry.SCIPKey{Symbol: s.FQN, SymbolID: id})
+				}
+			}
 			if restoreDst != nil && !mode.restore.Fresh(f.Path) {
 				restoreDst[id] = struct{}{}
 			}
@@ -693,6 +717,9 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	}
 	res.Ingest = st
 	res.FileAnchored = st.FileAnchored
+	if err := imp.reg.RecordSCIPKeys(ctx, imp.runID, record); err != nil {
+		return res, err
+	}
 
 	// A package the repository provides, which an occurrence names although no
 	// document of the index defines it, is an installed copy of the repository's
