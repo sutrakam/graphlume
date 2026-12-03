@@ -1,0 +1,39 @@
+name: DCO
+
+# Every commit in a pull request carries a Signed-off-by line matching its
+# author: the Developer Certificate of Origin (https://developercertificate.org).
+# It reads the pull request's commits through the API and checks out nothing,
+# so no code from the pull request runs here.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  dco:
+    name: Signed-off-by on every commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check each commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          bad=0
+          while IFS= read -r c; do
+            sha="$(jq -r .sha <<<"$c")"
+            name="$(jq -r .commit.author.name <<<"$c")"
+            email="$(jq -r .commit.author.email <<<"$c")"
+            msg="$(jq -r .commit.message <<<"$c")"
+            if ! grep -qiF "Signed-off-by: $name <$email>" <<<"$msg"; then
+              echo "::error::commit ${sha:0:12} by $name <$email> has no matching Signed-off-by line. Sign it with git commit -s (or git rebase --signoff for the whole branch) and push again."
+              bad=1
+            fi
+          done < <(gh api "repos/$REPO/pulls/$PR/commits" --paginate --jq '.[] | @json')
+          exit "$bad"

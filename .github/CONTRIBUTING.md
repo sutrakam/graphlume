@@ -7,7 +7,7 @@ Thanks for considering it. This document covers what you need to be productive.
 Requires **Go 1.26+**. Nothing else — no C compiler, no CGO.
 
 ```bash
-git clone https://github.com/satyendrakumarsingh/graphlume && cd graphlume
+git clone https://github.com/sutrakam/graphlume && cd graphlume
 go build ./... && go test -race ./...
 ```
 
@@ -30,6 +30,27 @@ the licence inventory, the race-detector tests, an end-to-end run on this
 repository, the fixture benchmark, a `CGO_ENABLED=0` build of all five release
 targets and govulncheck. `--quick` stops after the tests. CI itself is started
 by a maintainer from the Actions tab.
+
+## Sign your work (DCO)
+
+Every commit in a pull request must be signed off under the
+[Developer Certificate of Origin](https://developercertificate.org): by adding
+the line, you certify you wrote the change or have the right to submit it
+under the project's licence (Apache-2.0). There is no CLA.
+
+    git commit -s -m "area: what changed"
+
+`-s` adds `Signed-off-by: Your Name <you@example.com>`, which must match the
+commit's author. A check on every pull request refuses a commit without it;
+`git rebase --signoff main` fixes a whole branch.
+
+### How a merged pull request reaches the source
+
+This repository is published from a private tree that differs only in its Go
+module path. A maintainer imports each accepted pull request into that tree
+with your authorship and your `Signed-off-by` kept, adds their own
+`Signed-off-by` (the Linux kernel's chain of custody), and the next
+publication carries your commit. The pull request here is closed as merged.
 
 ## Architecture in one minute
 
