@@ -301,11 +301,11 @@ func TestActionNeverUsesPullRequestTargetWithPRCheckout(t *testing.T) {
 	// The checker itself: it must reject what it is here to reject.
 	bad := map[string]string{
 		"attest grants on a pull request": "on: pull_request\npermissions:\n  contents: read\n  id-token: write\n  attestations: write\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
-		"target with head checkout": "on: pull_request_target\njobs:\n  j:\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n",
-		"graphlume on target":       "on:\n  pull_request_target:\npermissions:\n  contents: read\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
-		"write-all":                 "on: [pull_request]\npermissions: write-all\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
-		"contents write":            "on: pull_request\njobs:\n  j:\n    permissions:\n      contents: write\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
-		"default token":             "on: pull_request\njobs:\n  j:\n    steps:\n      - run: gh api -F body=@c.md # graphlume:pr-report\n",
+		"target with head checkout":       "on: pull_request_target\njobs:\n  j:\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n",
+		"graphlume on target":             "on:\n  pull_request_target:\npermissions:\n  contents: read\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
+		"write-all":                       "on: [pull_request]\npermissions: write-all\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
+		"contents write":                  "on: pull_request\njobs:\n  j:\n    permissions:\n      contents: write\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
+		"default token":                   "on: pull_request\njobs:\n  j:\n    steps:\n      - run: gh api -F body=@c.md # graphlume:pr-report\n",
 	}
 	for name, wf := range bad {
 		if len(workflowProblems(name, []byte(wf))) == 0 {
