@@ -14,7 +14,6 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
@@ -191,22 +190,15 @@ func newInitCmd(g *Global) *cobra.Command {
 			_ = db.Close()
 			unlockInit()
 
-			if home, err := os.UserHomeDir(); err == nil {
-				lockPath := filepath.Join(dir, "reindex.lock")
-				if err := multirepo.RegisterProject(ctx, home, multirepo.ProjectEntry{
-					Name:          cfg.ProjectName,
-					RootPath:      cfg.RepoRoot,
-					DBPath:        primary,
-					LockPath:      lockPath,
-					Mode:          "single_repo",
-					SchemaVersion: version,
-					WatchPolicy:   "auto_lru",
-				}); err != nil {
-					// The index is usable without it; only cross-project
-					// discovery loses this project, and the user should know.
-					g.Log().Warn("could not add the project to ~/.graphlume/registry.json", "error", err)
+			if cmd.Flags().Changed("workspace") {
+				if err := persistWorkspace(cfg.RepoRoot, g.Workspace); err != nil {
+					return err
+				}
+				if g.Workspace != "" && !g.JSON && !g.Quiet {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Scoped to workspace %q; later commands use it too (graphlume init --workspace \"\" to undo).\n", g.Workspace)
 				}
 			}
+			registerThisProject(ctx, g, cfg, dir, primary, version)
 
 			var hookDid []string
 			if withClaude {

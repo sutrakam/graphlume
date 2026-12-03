@@ -104,6 +104,7 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		}
 		_ = db.Close()
 		unlockSetup()
+		registerThisProject(ctx, g, cfg, dir, primary, version)
 	}
 
 	var installSummary []installResult

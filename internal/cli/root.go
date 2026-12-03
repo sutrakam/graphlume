@@ -389,6 +389,12 @@ func (g *Global) setup(cmd *cobra.Command) error {
 	if cfg.ProjectName == "" {
 		cfg.ProjectName = filepath.Base(abs)
 	}
+	// A workspace init chose is kept for every command that walks the
+	// repository; an explicit --workspace wins, and --workspace "" on init
+	// forgets it.
+	if f := cmd.Flags().Lookup("workspace"); f != nil && !f.Changed && g.Workspace == "" {
+		g.Workspace = persistedWorkspace(abs)
+	}
 	if g.Workspace != "" {
 		if err := applyWorkspace(cmd, g, &cfg); err != nil {
 			return err
