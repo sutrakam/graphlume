@@ -327,3 +327,46 @@ func TestWriteTokenFileIsPrivate(t *testing.T) {
 		}
 	}
 }
+
+func TestReusedTokenFileMustBePrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits; the Windows rule is TestCheckSecretSDDL")
+	}
+	t.Setenv(mcpTokenEnv, "")
+	tokenPath := filepath.Join(t.TempDir(), "mcp.token")
+	if err := os.WriteFile(tokenPath, []byte(strings.Repeat("a", minTokenLen)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(tokenPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err := resolveTokenOrReuse(tokenPath, true)
+	if err == nil || !strings.Contains(err.Error(), tokenPath) {
+		t.Fatalf("a world-readable token file was reused: err = %v", err)
+	}
+}
+
+func TestWriteTokenFileReplacesALinkInsteadOfFollowingIt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tokenPath := filepath.Join(dir, "mcp.token")
+	if err := os.Symlink(victim, tokenPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTokenFile(tokenPath, strings.Repeat("b", minTokenLen)); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "keep" {
+		t.Fatalf("the token was written through the link into %s: %q", victim, b)
+	}
+	fi, err := os.Lstat(tokenPath)
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("token file is %v (%v), want a regular 0600 file", fi.Mode(), err)
+	}
+}

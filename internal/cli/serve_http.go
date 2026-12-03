@@ -12,10 +12,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -159,7 +161,16 @@ func resolveTokenOrReuse(tokenPath string, reuse bool) (token string, generated,
 		return v, false, false, nil
 	}
 	if reuse && tokenPath != "" {
-		if b, rerr := os.ReadFile(tokenPath); rerr == nil {
+		if _, lerr := os.Lstat(tokenPath); lerr == nil {
+			// A token another user can read is a token another user holds;
+			// one behind a link is a token someone else chose. Refuse rather
+			// than regenerate: regenerating would silently replace a file the
+			// user may be sharing on purpose.
+			if cerr := security.CheckSecretFile(tokenPath); cerr != nil {
+				return "", false, false, fmt.Errorf("token file %s: %w; remove it to generate a new one", tokenPath, cerr)
+			}
+		}
+		if b, rerr := os.ReadFile(tokenPath); rerr == nil { //nolint:gosec // G304: checked by CheckSecretFile above
 			if v := strings.TrimSpace(string(b)); len(v) >= minTokenLen {
 				return v, false, true, nil
 			}
@@ -339,13 +350,36 @@ func newHTTPHandler(srv *sdk.Server, api http.Handler, opts httpServeOptions, lo
 // writeTokenFile stores a generated token where only the user can read it,
 // rather than printing it: a token on stderr ends up in terminal scrollback,
 // CI logs and log collectors. The .graphlume directory is git-ignored.
+//
+// It writes a new 0600 file beside path and renames it over path, so a link
+// planted at path is replaced, never followed, and a reader never sees half a
+// token.
 func writeTokenFile(path, token string) error {
-	if err := os.WriteFile(path, []byte(token+"\n"), 0o600); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".mcp-token-*")
+	if err != nil {
 		return fmt.Errorf("write token file: %w", err)
 	}
-	// WriteFile keeps the mode of an existing file; tighten it in case an
-	// older copy was more open.
-	return os.Chmod(path, 0o600)
+	name := tmp.Name()
+	defer func() { _ = os.Remove(name) }()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write token file: %w", err)
+	}
+	if _, err := tmp.WriteString(token + "\n"); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write token file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write token file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("write token file: %w", err)
+	}
+	if err := os.Rename(name, path); err != nil {
+		return fmt.Errorf("write token file: %w", err)
+	}
+	return nil
 }
 
 // serveHTTP runs the MCP server over Streamable HTTP until ctx ends. tokenFrom
