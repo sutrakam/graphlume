@@ -1,0 +1,103 @@
+package indexer
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
+)
+
+// ToolchainDirEnv overrides where toolchains are installed. Tests set it; a
+// user may, to keep toolchains on another disk.
+const ToolchainDirEnv = "GRAPHLUME_TOOLCHAIN_DIR"
+
+// ToolchainsDir is where GraphLume installs the toolchains it provisions:
+// os.UserCacheDir()/graphlume/toolchains, one directory per <tool>@<version>.
+// A cache directory, because every file in it can be fetched again and
+// checked against a pin; ~/.graphlume holds state that cannot.
+func ToolchainsDir() string {
+	if v := strings.TrimSpace(os.Getenv(ToolchainDirEnv)); v != "" {
+		return v
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil || cache == "" {
+		return ""
+	}
+	return filepath.Join(cache, "graphlume", "toolchains")
+}
+
+// ToolchainDir is the directory of one pinned toolchain.
+func ToolchainDir(ix Indexer, version string) string {
+	base := ToolchainsDir()
+	if base == "" {
+		return ""
+	}
+	return filepath.Join(base, string(ix)+"@"+version)
+}
+
+// toolchainBinDirs lists the bin directory of every pinned toolchain, in pin
+// order. Only pinned versions: a directory left by an older GraphLume is
+// never searched, so an unpinned binary cannot be picked up by name.
+func toolchainBinDirs() []string {
+	var out []string
+	for _, pin := range Pins() {
+		if d := ToolchainDir(pin.Indexer, pin.Version); d != "" {
+			out = append(out, filepath.Join(d, "bin"))
+		}
+	}
+	for _, np := range nodePinsForHost() {
+		if d := ToolchainDir(Indexer("node"), np.Version); d != "" {
+			out = append(out, filepath.Join(d, "bin"))
+		}
+	}
+	return out
+}
+
+// migrateLegacyBinary moves a standalone pin's binary from ~/.graphlume/bin
+// (where GraphLume 1.0 put it) into its toolchain directory, when and only
+// when the file there is the pinned release byte for byte. It reports
+// whether it moved one. A file whose digest differs is left where it is.
+func migrateLegacyBinary(pin Pin) (bool, error) {
+	if pin.Channel != ChannelStandaloneRelease || pin.ReleaseSHA256 == "" {
+		return false, nil
+	}
+	legacy := GraphlumeBinDir()
+	if legacy == "" {
+		return false, nil
+	}
+	name := pin.Binary
+	if runtime.GOOS == "windows" && !strings.HasSuffix(name, ".exe") {
+		if _, err := os.Stat(filepath.Join(legacy, name+".exe")); err == nil {
+			name += ".exe"
+		}
+	}
+	src := filepath.Join(legacy, name)
+	fi, err := os.Lstat(src)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || !fi.Mode().IsRegular() {
+		return false, err
+	}
+	got, err := download.SHA256File(src)
+	if err != nil || !download.EqualHex(got, pin.ReleaseSHA256) {
+		return false, err
+	}
+	dstDir := filepath.Join(ToolchainDir(pin.Indexer, pin.Version), "bin")
+	if err := os.MkdirAll(dstDir, 0o750); err != nil {
+		return false, err
+	}
+	if err := moveOrCopy(src, filepath.Join(dstDir, name)); err != nil {
+		return false, err
+	}
+	_ = os.Chmod(filepath.Join(dstDir, name), 0o755) //nolint:gosec // G302: an executable toolchain binary
+	return true, nil
+}
+
+// nodePinsForHost is replaced by node.go (Task 8).
+func nodePinsForHost() []nodePin { return nil }
+
+type nodePin struct{ Version string }

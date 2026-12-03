@@ -277,7 +277,11 @@ func (r ExecRunner) LookPath(file string) (string, error) {
 	}
 	// Only after PATH: npmBinDir also holds peer commands (tsc, tsserver)
 	// that must not shadow the user's own. See npmBinDir.
-	for _, binDir := range []string{GraphlumeBinDir(), npmBinDir(), DotnetToolDir()} {
+	// Pinned toolchains first, then the 1.0 locations, which stay searched for
+	// this one release so an existing install keeps working until it is
+	// migrated (indexers fix --safe, or the next standalone install).
+	dirs := append(toolchainBinDirs(), GraphlumeBinDir(), npmBinDir(), DotnetToolDir())
+	for _, binDir := range dirs {
 		if binDir == "" {
 			continue
 		}

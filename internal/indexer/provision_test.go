@@ -452,6 +452,8 @@ func TestProvisionStandaloneRelease(t *testing.T) {
 	// Overwrite HOME for the duration of the test so ~/.graphlume/bin goes to temp dir
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)
+	tc := filepath.Join(t.TempDir(), "tc")
+	t.Setenv(ToolchainDirEnv, tc)
 
 	const goodPayload = "#!/bin/sh\necho \"scip-clang 0.5.0\"\n"
 	goodSHA := sha256Of(goodPayload)
@@ -481,7 +483,7 @@ func TestProvisionStandaloneRelease(t *testing.T) {
 	if inst.Version != "0.5.0" {
 		t.Errorf("version = %q, want 0.5.0", inst.Version)
 	}
-	expectedPath := filepath.Join(tmpHome, ".graphlume", "bin", "scip-clang")
+	expectedPath := filepath.Join(tc, "scip-clang@0.5.0", "bin", "scip-clang")
 	if inst.Path != expectedPath {
 		t.Errorf("path = %q, want %q", inst.Path, expectedPath)
 	}

@@ -1227,31 +1227,28 @@ func npmBinDir() string {
 }
 
 func (p *Provisioner) standaloneInstall(ctx context.Context, pin Pin) (Installed, error) {
-	binDir := GraphlumeBinDir()
-	if binDir == "" {
-		return Installed{}, errs.New(errs.KindInternal, "indexer.standaloneInstall", "unable to locate user home directory for ~/.graphlume/bin")
+	dir := ToolchainDir(pin.Indexer, pin.Version)
+	if dir == "" {
+		return Installed{}, errs.New(errs.KindInternal, "indexer.standaloneInstall", "unable to locate the user cache directory for toolchains")
+	}
+	binDir := filepath.Join(dir, "bin")
+	target := filepath.Join(binDir, pin.Binary)
+	// A 1.0 install of exactly this release is moved, not downloaded again.
+	if moved, err := migrateLegacyBinary(pin); err == nil && moved {
+		return Installed{Indexer: pin.Indexer, Path: target, Version: pin.Version}, nil
 	}
 	if err := os.MkdirAll(binDir, 0o750); err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.standaloneInstall", err)
 	}
-
-	target := filepath.Join(binDir, pin.Binary)
-
 	tmpFile := filepath.Join(binDir, fmt.Sprintf(".%s.%d.download", pin.Binary, os.Getpid()))
 	defer func() { _ = os.Remove(tmpFile) }()
 	if err := p.fetchVerified(ctx, pin.ReleaseURL, pin.ReleaseSHA256, tmpFile, 0o700, pin.Binary); err != nil {
 		return Installed{}, err
 	}
-
 	if err := os.Rename(tmpFile, target); err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.standaloneInstall", err)
 	}
-
-	return Installed{
-		Indexer: pin.Indexer,
-		Path:    target,
-		Version: pin.Version,
-	}, nil
+	return Installed{Indexer: pin.Indexer, Path: target, Version: pin.Version}, nil
 }
 
 // fetchVerified downloads url to dest through the shared download path
