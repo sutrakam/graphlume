@@ -1,0 +1,17 @@
+{
+  "id": "cobra-control-01",
+  "category": "control",
+  "kind": "read",
+  "repo": "https://github.com/spf13/cobra",
+  "sha": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+  "prompt": "In this Go repository, in which file is `AppendActiveHelp` defined? Answer as `path/file.go:AppendActiveHelp`.",
+  "truth": {
+    "source": "agenttruth -dir <clone> pairs: unique callee name, defined within the first 100 lines of active_help.go",
+    "expect_all": [
+      "active_help.go:AppendActiveHelp"
+    ],
+    "expect_none": []
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

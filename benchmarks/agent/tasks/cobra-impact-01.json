@@ -1,0 +1,19 @@
+{
+  "id": "cobra-impact-01",
+  "category": "impact",
+  "kind": "read",
+  "repo": "https://github.com/spf13/cobra",
+  "sha": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+  "prompt": "In this Go repository, if the function `nonCompletableFlag` gained a new parameter, which functions would have to change to pass it? List only its direct callers. Answer with one `path/file.go:FuncName` per function (the method name only, no receiver type).",
+  "truth": {
+    "source": "agenttruth -dir <clone> pairs, rows of kind CALLS whose callee is nonCompletableFlag",
+    "expect_all": [
+      "bash_completions.go:writeFlags",
+      "bash_completions.go:writeRequiredFlag",
+      "completions.go:getFlagNameCompletions"
+    ],
+    "expect_none": []
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

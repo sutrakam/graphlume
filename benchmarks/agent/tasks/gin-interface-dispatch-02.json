@@ -1,0 +1,21 @@
+{
+  "id": "gin-interface-dispatch-02",
+  "category": "interface-dispatch",
+  "kind": "read",
+  "repo": "https://github.com/gin-gonic/gin",
+  "sha": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
+  "prompt": "In this Go repository, which non-test named types implement the interface `setter` (declared at binding/form_mapping.go:66)? Answer with the type names, one per line.",
+  "truth": {
+    "source": "agenttruth -dir <clone> impls, filtered to interface setter, test files excluded",
+    "expect_all": [
+      "formSource",
+      "headerSource",
+      "multipartRequest"
+    ],
+    "expect_none": [
+      "bsonBinding"
+    ]
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

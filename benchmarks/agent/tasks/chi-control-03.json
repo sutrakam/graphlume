@@ -1,0 +1,17 @@
+{
+  "id": "chi-control-03",
+  "category": "control",
+  "kind": "read",
+  "repo": "https://github.com/go-chi/chi",
+  "sha": "c64ed7d6635f33a8b2feaff7dcfa55677023ac7d",
+  "prompt": "In this Go repository, in which file is `URLParamFromCtx` defined? Answer as `path/file.go:URLParamFromCtx`.",
+  "truth": {
+    "source": "agenttruth -dir <clone> pairs: unique callee name, defined within the first 100 lines of context.go",
+    "expect_all": [
+      "context.go:URLParamFromCtx"
+    ],
+    "expect_none": []
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

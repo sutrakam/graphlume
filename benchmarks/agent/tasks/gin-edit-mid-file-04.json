@@ -1,0 +1,15 @@
+{
+  "id": "gin-edit-mid-file-04",
+  "category": "edit-mid-file",
+  "kind": "edit",
+  "repo": "https://github.com/gin-gonic/gin",
+  "sha": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
+  "prompt": "In `gin.go`, add a `ctx context.Context` parameter as the FIRST parameter of `serveError` and update every caller (pass the context through from the caller if it has one, otherwise `context.Background()`). Do not rewrite the file; edit only what the change needs. The module must still build, vet and pass its tests.",
+  "truth": {
+    "source": "`serveError` is defined after line 150 of gin.go (agenttruth pairs: callee position); callers from agenttruth callers serveError",
+    "expect_all": [],
+    "expect_none": []
+  },
+  "check": "go build ./... && go vet ./... && grep -Eq 'func (\\([^)]*\\) )?serveError\\(ctx context\\.Context' gin.go && go test .",
+  "allowed_rewrites": []
+}

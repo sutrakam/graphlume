@@ -1,0 +1,15 @@
+{
+  "id": "cobra-edit-mid-file-01",
+  "category": "edit-mid-file",
+  "kind": "edit",
+  "repo": "https://github.com/spf13/cobra",
+  "sha": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+  "prompt": "In `completions.go`, add a `ctx context.Context` parameter as the FIRST parameter of `completeRequireFlags` and update every caller (pass the context through from the caller if it has one, otherwise `context.Background()`). Do not rewrite the file; edit only what the change needs. The module must still build, vet and pass its tests.",
+  "truth": {
+    "source": "`completeRequireFlags` is defined after line 150 of completions.go (agenttruth pairs: callee position); callers from agenttruth callers completeRequireFlags",
+    "expect_all": [],
+    "expect_none": []
+  },
+  "check": "go build ./... && go vet ./... && grep -Eq 'func (\\([^)]*\\) )?completeRequireFlags\\(ctx context\\.Context' completions.go && go test .",
+  "allowed_rewrites": []
+}

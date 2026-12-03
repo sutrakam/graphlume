@@ -1,0 +1,15 @@
+{
+  "id": "bbolt-edit-mid-file-03",
+  "category": "edit-mid-file",
+  "kind": "edit",
+  "repo": "https://github.com/etcd-io/bbolt",
+  "sha": "74c0f46a3014dbb9f73af1f66bbb3bf2f206d968",
+  "prompt": "In `tx.go`, add a `ctx context.Context` parameter as the FIRST parameter of `sameFile` and update every caller (pass the context through from the caller if it has one, otherwise `context.Background()`). Do not rewrite the file; edit only what the change needs. The module must still build, vet and pass its tests.",
+  "truth": {
+    "source": "`sameFile` is defined after line 150 of tx.go (agenttruth pairs: callee position); callers from agenttruth callers sameFile",
+    "expect_all": [],
+    "expect_none": []
+  },
+  "check": "go build ./... && go vet ./... && grep -Eq 'func (\\([^)]*\\) )?sameFile\\(ctx context\\.Context' tx.go && go test -run '^$' .",
+  "allowed_rewrites": []
+}

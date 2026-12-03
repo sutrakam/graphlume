@@ -1,0 +1,20 @@
+{
+  "id": "chi-tests-one-hop-01",
+  "category": "tests-one-hop",
+  "kind": "read",
+  "repo": "https://github.com/go-chi/chi",
+  "sha": "c64ed7d6635f33a8b2feaff7dcfa55677023ac7d",
+  "prompt": "In this Go repository, which Test functions exercise `(Mux).Find`, either by calling it directly or through exactly one intermediate function? Answer with the test function names, one per line.",
+  "truth": {
+    "source": "agenttruth -dir <clone> tests Mux.Find",
+    "expect_all": [
+      "TestMuxFind",
+      "TestMuxMatch",
+      "TestMuxMatch_DoesNotHaveBasePath",
+      "TestMuxMatch_HasBasePath"
+    ],
+    "expect_none": []
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

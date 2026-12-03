@@ -1,0 +1,15 @@
+{
+  "id": "chi-edit-mid-file-02",
+  "category": "edit-mid-file",
+  "kind": "edit",
+  "repo": "https://github.com/go-chi/chi",
+  "sha": "c64ed7d6635f33a8b2feaff7dcfa55677023ac7d",
+  "prompt": "In `mux.go`, add a `ctx context.Context` parameter as the FIRST parameter of `methodNotAllowedHandler` and update every caller (pass the context through from the caller if it has one, otherwise `context.Background()`). Do not rewrite the file; edit only what the change needs. The module must still build, vet and pass its tests.",
+  "truth": {
+    "source": "`methodNotAllowedHandler` is defined after line 150 of mux.go (agenttruth pairs: callee position); callers from agenttruth callers methodNotAllowedHandler",
+    "expect_all": [],
+    "expect_none": []
+  },
+  "check": "go build ./... && go vet ./... && grep -Eq 'func (\\([^)]*\\) )?methodNotAllowedHandler\\(ctx context\\.Context' mux.go && go test .",
+  "allowed_rewrites": []
+}

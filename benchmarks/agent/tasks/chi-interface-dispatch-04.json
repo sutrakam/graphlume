@@ -1,0 +1,20 @@
+{
+  "id": "chi-interface-dispatch-04",
+  "category": "interface-dispatch",
+  "kind": "read",
+  "repo": "https://github.com/go-chi/chi",
+  "sha": "c64ed7d6635f33a8b2feaff7dcfa55677023ac7d",
+  "prompt": "In this Go repository, which non-test named types implement the interface `LogFormatter` (declared at middleware/logger.go:63)? Answer with the type names, one per line.",
+  "truth": {
+    "source": "agenttruth -dir <clone> impls, filtered to interface LogFormatter, test files excluded",
+    "expect_all": [
+      "DefaultLogFormatter",
+      "defaultLogEntry"
+    ],
+    "expect_none": [
+      "basicWriter"
+    ]
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

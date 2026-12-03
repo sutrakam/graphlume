@@ -1,0 +1,26 @@
+{
+  "id": "gin-interface-dispatch-01",
+  "category": "interface-dispatch",
+  "kind": "read",
+  "repo": "https://github.com/gin-gonic/gin",
+  "sha": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
+  "prompt": "In this Go repository, which non-test named types implement the interface `BindingBody` (declared at binding/binding.go:39)? Answer with the type names, one per line.",
+  "truth": {
+    "source": "agenttruth -dir <clone> impls, filtered to interface BindingBody, test files excluded",
+    "expect_all": [
+      "bsonBinding",
+      "jsonBinding",
+      "msgpackBinding",
+      "plainBinding",
+      "protobufBinding",
+      "tomlBinding",
+      "xmlBinding",
+      "yamlBinding"
+    ],
+    "expect_none": [
+      "formBinding"
+    ]
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

@@ -1,0 +1,24 @@
+{
+  "id": "cobra-tests-one-hop-04",
+  "category": "tests-one-hop",
+  "kind": "read",
+  "repo": "https://github.com/spf13/cobra",
+  "sha": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+  "prompt": "In this Go repository, which Test functions exercise `(Command).ExecuteC`, either by calling it directly or through exactly one intermediate function? Answer with the test function names, one per line.",
+  "truth": {
+    "source": "agenttruth -dir <clone> tests Command.ExecuteC",
+    "expect_all": [
+      "TestCommandPrintRedirection",
+      "TestCompletionDoesNotMutateOsArgs",
+      "TestDefaultCompletionCmd",
+      "TestSetContext",
+      "TestSetContextPersistentPreRun",
+      "TestSetContextPreRun",
+      "TestSubcommandExecuteC",
+      "TestValidateFlagGroups"
+    ],
+    "expect_none": []
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

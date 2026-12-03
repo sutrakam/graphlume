@@ -1,0 +1,17 @@
+{
+  "id": "chi-control-05",
+  "category": "control",
+  "kind": "read",
+  "repo": "https://github.com/go-chi/chi",
+  "sha": "c64ed7d6635f33a8b2feaff7dcfa55677023ac7d",
+  "prompt": "In this Go repository, in which file is `NewRouter` defined? Answer as `path/file.go:NewRouter`.",
+  "truth": {
+    "source": "agenttruth -dir <clone> pairs: unique callee name, defined within the first 100 lines of chi.go",
+    "expect_all": [
+      "chi.go:NewRouter"
+    ],
+    "expect_none": []
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

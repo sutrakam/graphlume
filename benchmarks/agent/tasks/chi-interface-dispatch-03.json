@@ -1,0 +1,24 @@
+{
+  "id": "chi-interface-dispatch-03",
+  "category": "interface-dispatch",
+  "kind": "read",
+  "repo": "https://github.com/go-chi/chi",
+  "sha": "c64ed7d6635f33a8b2feaff7dcfa55677023ac7d",
+  "prompt": "In this Go repository, which non-test named types implement the interface `WrapResponseWriter` (declared at middleware/wrap_writer.go:48)? Answer with the type names, one per line.",
+  "truth": {
+    "source": "agenttruth -dir <clone> impls, filtered to interface WrapResponseWriter, test files excluded",
+    "expect_all": [
+      "basicWriter",
+      "flushHijackWriter",
+      "flushWriter",
+      "hijackWriter",
+      "http2FancyWriter",
+      "httpFancyWriter"
+    ],
+    "expect_none": [
+      "DefaultLogFormatter"
+    ]
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

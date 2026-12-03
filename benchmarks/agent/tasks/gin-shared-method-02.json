@@ -1,0 +1,22 @@
+{
+  "id": "gin-shared-method-02",
+  "category": "shared-method",
+  "kind": "read",
+  "repo": "https://github.com/gin-gonic/gin",
+  "sha": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
+  "prompt": "In this Go repository, which non-test functions call the method `(Context).Error` (the one defined on `Context`, not the methods of the same name on other types)? Answer with one `path/file.go:FuncName` per function (the method name only, no receiver type).",
+  "truth": {
+    "source": "agenttruth -dir <clone> callers Context.Error, non-test callers only",
+    "expect_all": [
+      "context.go:AbortWithError",
+      "context.go:Render",
+      "recovery.go:CustomRecoveryWithWriter",
+      "recovery.go:defaultHandleRecovery"
+    ],
+    "expect_none": [
+      "errors.go:JSON"
+    ]
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

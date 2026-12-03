@@ -1,0 +1,17 @@
+{
+  "id": "gin-control-04",
+  "category": "control",
+  "kind": "read",
+  "repo": "https://github.com/gin-gonic/gin",
+  "sha": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
+  "prompt": "In this Go repository, in which file is `IsDebugging` defined? Answer as `path/file.go:IsDebugging`.",
+  "truth": {
+    "source": "agenttruth -dir <clone> pairs: unique callee name, defined within the first 100 lines of debug.go",
+    "expect_all": [
+      "debug.go:IsDebugging"
+    ],
+    "expect_none": []
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

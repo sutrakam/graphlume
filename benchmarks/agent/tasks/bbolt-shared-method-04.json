@@ -1,0 +1,21 @@
+{
+  "id": "bbolt-shared-method-04",
+  "category": "shared-method",
+  "kind": "read",
+  "repo": "https://github.com/etcd-io/bbolt",
+  "sha": "74c0f46a3014dbb9f73af1f66bbb3bf2f206d968",
+  "prompt": "In this Go repository, which non-test functions call the method `(Inode).Flags` (the one defined on `Inode`, not the methods of the same name on other types)? Answer with one `path/file.go:FuncName` per function (the method name only, no receiver type).",
+  "truth": {
+    "source": "agenttruth -dir <clone> callers Inode.Flags, non-test callers only",
+    "expect_all": [
+      "bucket.go:inlineable",
+      "cursor.go:keyValue",
+      "internal/common/inode.go:WriteInodeToPage"
+    ],
+    "expect_none": [
+      "cursor.go:search"
+    ]
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

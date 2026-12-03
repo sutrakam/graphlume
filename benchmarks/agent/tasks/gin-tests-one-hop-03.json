@@ -1,0 +1,21 @@
+{
+  "id": "gin-tests-one-hop-03",
+  "category": "tests-one-hop",
+  "kind": "read",
+  "repo": "https://github.com/gin-gonic/gin",
+  "sha": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
+  "prompt": "In this Go repository, which Test functions exercise `(Engine).SetTrustedProxies`, either by calling it directly or through exactly one intermediate function? Answer with the test function names, one per line.",
+  "truth": {
+    "source": "agenttruth -dir <clone> tests Engine.SetTrustedProxies",
+    "expect_all": [
+      "TestBadTrustedCIDRs",
+      "TestContextClientIP",
+      "TestContextClientIPWithMultipleHeaders",
+      "TestContextClientIPWithSingleHeader",
+      "TestPrepareTrustedCIRDsWith"
+    ],
+    "expect_none": []
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

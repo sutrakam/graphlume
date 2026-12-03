@@ -1,0 +1,23 @@
+{
+  "id": "bbolt-shared-method-03",
+  "category": "shared-method",
+  "kind": "read",
+  "repo": "https://github.com/etcd-io/bbolt",
+  "sha": "74c0f46a3014dbb9f73af1f66bbb3bf2f206d968",
+  "prompt": "In this Go repository, which non-test functions call the method `(surgeryBaseOptions).AddFlags` (the one defined on `surgeryBaseOptions`, not the methods of the same name on other types)? Answer with one `path/file.go:FuncName` per function (the method name only, no receiver type).",
+  "truth": {
+    "source": "agenttruth -dir <clone> callers surgeryBaseOptions.AddFlags, non-test callers only",
+    "expect_all": [
+      "cmd/bbolt/command/command_surgery.go:AddFlags",
+      "cmd/bbolt/command/command_surgery.go:newSurgeryRevertMetaPageCommand",
+      "cmd/bbolt/command/command_surgery_freelist.go:newSurgeryFreelistAbandonCommand",
+      "cmd/bbolt/command/command_surgery_freelist.go:newSurgeryFreelistRebuildCommand",
+      "cmd/bbolt/command/command_surgery_meta.go:AddFlags"
+    ],
+    "expect_none": [
+      "cmd/bbolt/command/command_bench.go:newBenchCommand"
+    ]
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

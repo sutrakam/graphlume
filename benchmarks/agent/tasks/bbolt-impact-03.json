@@ -1,0 +1,19 @@
+{
+  "id": "bbolt-impact-03",
+  "category": "impact",
+  "kind": "read",
+  "repo": "https://github.com/etcd-io/bbolt",
+  "sha": "74c0f46a3014dbb9f73af1f66bbb3bf2f206d968",
+  "prompt": "In this Go repository, if the function `atomicAddDuration` gained a new parameter, which functions would have to change to pass it? List only its direct callers. Answer with one `path/file.go:FuncName` per function (the method name only, no receiver type).",
+  "truth": {
+    "source": "agenttruth -dir <clone> pairs, rows of kind CALLS whose callee is atomicAddDuration",
+    "expect_all": [
+      "tx.go:IncRebalanceTime",
+      "tx.go:IncSpillTime",
+      "tx.go:IncWriteTime"
+    ],
+    "expect_none": []
+  },
+  "check": "",
+  "allowed_rewrites": []
+}

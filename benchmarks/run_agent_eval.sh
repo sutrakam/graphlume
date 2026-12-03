@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# GraphLume vs grep: what an agent reads to answer "who calls X?"
+# GraphLume vs grep: what an agent would READ to answer "who calls X?" (bytes; no model runs)
+#
+# This is not an agent eval: it runs no model and measures no turns, success or
+# truncating writes. The paired agent eval is benchmarks/agent/run.sh.
 #
 # Usage:  benchmarks/run_agent_eval.sh [REPO] [SAMPLES]
 #   REPO     a git repository to measure (default: this repository)

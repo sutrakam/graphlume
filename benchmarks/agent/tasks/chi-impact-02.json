@@ -1,0 +1,19 @@
+{
+  "id": "chi-impact-02",
+  "category": "impact",
+  "kind": "read",
+  "repo": "https://github.com/go-chi/chi",
+  "sha": "c64ed7d6635f33a8b2feaff7dcfa55677023ac7d",
+  "prompt": "In this Go repository, if the function `parseHeaderAddr` gained a new parameter, which functions would have to change to pass it? List only its direct callers. Answer with one `path/file.go:FuncName` per function (the method name only, no receiver type).",
+  "truth": {
+    "source": "agenttruth -dir <clone> pairs, rows of kind CALLS whose callee is parseHeaderAddr",
+    "expect_all": [
+      "middleware/client_ip.go:ClientIPFromHeader",
+      "middleware/client_ip.go:ClientIPFromXFF",
+      "middleware/client_ip.go:ClientIPFromXFFTrustedProxies"
+    ],
+    "expect_none": []
+  },
+  "check": "",
+  "allowed_rewrites": []
+}
