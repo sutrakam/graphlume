@@ -53,7 +53,18 @@ type editRefresher struct {
 	// progress holds mu for seconds, and the edit's answer must not wait.
 	dirty    atomic.Bool
 	interval time.Duration
-	disabled error // set once when checking cannot work (schema, open)
+	disabled error // set once when checking cannot work for good
+
+	// openFailures counts consecutive failures to open the writable handle;
+	// openRetryAt is when the next attempt may run. A failure is retried
+	// with a delay that doubles from openRetryFloor up to openRetryCeiling.
+	openFailures int
+	openRetryAt  time.Time
+	openErr      error
+	// now and openHook are test seams. openHook, when set, runs in place of
+	// opening the handle; errStopAfterOpen from it ends the check cleanly.
+	now      func() time.Time
+	openHook func() error
 
 	db     *store.DB
 	reg    *registry.Registry
@@ -80,6 +91,9 @@ const (
 	checkFactor  = 10
 	lockWait     = 2 * time.Second
 
+	openRetryFloor   = 2 * time.Second
+	openRetryCeiling = 5 * time.Minute
+
 	// refreshMaxFiles bounds the files one call re-indexes before it answers.
 	// Measured on a C repository: about 0.45 s fixed (resolving the changed
 	// files' references) plus about 0.1 s a file, so 20 files is about 2.5 s,
@@ -98,6 +112,9 @@ const (
 	refreshChunk = 100
 )
 
+// errStopAfterOpen lets a test end a check cleanly right after the open step.
+var errStopAfterOpen = errors.New("stop after open (test)")
+
 func newEditRefresher(g *Global, dbPath string) *editRefresher {
 	return &editRefresher{
 		g:          g,
@@ -107,6 +124,7 @@ func newEditRefresher(g *Global, dbPath string) *editRefresher {
 		maxFiles:   refreshMaxFiles,
 		syncBudget: refreshSyncBudget,
 		chunk:      refreshChunk,
+		now:        time.Now,
 	}
 }
 
@@ -118,6 +136,9 @@ func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
 	defer r.mu.Unlock()
 	if r.disabled != nil {
 		return devmcp.RefreshOutcome{LastCheck: r.last, Err: r.disabled}
+	}
+	if r.openFailures > 0 && r.now().Before(r.openRetryAt) {
+		return devmcp.RefreshOutcome{LastCheck: r.last, Err: r.openErr}
 	}
 	// A background pass is finishing an earlier call's work and holds the
 	// lock: report its progress, and the files it re-indexed once it is done.
@@ -151,7 +172,10 @@ func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
 		}
 		return devmcp.RefreshOutcome{LastCheck: r.last, Err: err}
 	}
-	_ = os.Remove(pendingPath)
+	var pendingSeen time.Time
+	if fi, err := os.Stat(pendingPath); err == nil {
+		pendingSeen = fi.ModTime()
+	}
 	handedOver := false
 	defer func() {
 		if !handedOver {
@@ -159,11 +183,27 @@ func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
 		}
 	}()
 
-	if err := r.open(ctx); err != nil {
-		r.disabled = err
-		r.g.Log().Warn("not checking edits before answering", "error", err)
-		return devmcp.RefreshOutcome{Err: err}
+	var openErr error
+	if r.openHook != nil {
+		openErr = r.openHook()
+	} else {
+		openErr = r.open(ctx)
 	}
+	if errors.Is(openErr, errStopAfterOpen) {
+		r.openFailures, r.openErr = 0, nil
+		return devmcp.RefreshOutcome{LastCheck: r.last}
+	}
+	if openErr != nil {
+		r.openFailures++
+		delay := openRetryFloor << min(r.openFailures-1, 20)
+		if delay > openRetryCeiling || delay <= 0 {
+			delay = openRetryCeiling
+		}
+		r.openRetryAt, r.openErr = r.now().Add(delay), openErr
+		r.g.Log().Warn("not checking edits before answering; will retry", "error", openErr, "retry_in", delay)
+		return devmcp.RefreshOutcome{LastCheck: r.last, Err: openErr}
+	}
+	r.openFailures, r.openErr = 0, nil
 	run, err := r.reg.CurrentRun(ctx)
 	if err != nil {
 		// No committed index: the tools answer with guidance, and there is
@@ -196,11 +236,12 @@ func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
 	if len(paths) == 0 && !touched {
 		// Nothing to write. Writing anyway would re-stamp the run, which
 		// makes every cache in the server reload for no change at all.
+		r.settled(pendingPath, pendingSeen, began)
 		return devmcp.RefreshOutcome{LastCheck: began}
 	}
 
 	if r.maxFiles > 0 && len(paths) > r.maxFiles {
-		out, err := r.refreshInBackground(ctx, run, changes, paths, began, lock)
+		out, err := r.refreshInBackground(ctx, run, changes, paths, began, lock, pendingSeen)
 		handedOver = err == nil
 		if err != nil {
 			return devmcp.RefreshOutcome{LastCheck: began, Err: fmt.Errorf("re-index changed files: %w", err)}
@@ -216,8 +257,20 @@ func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
 		return devmcp.RefreshOutcome{LastCheck: began, Err: fmt.Errorf("re-index changed files: %w", err)}
 	}
 	r.g.semanticRuntime().embed(ctx, r.reg, run.ID)
+	r.settled(pendingPath, pendingSeen, began)
 	r.g.Log().Info("re-indexed files changed since the last answer", "files", len(paths), "took", time.Since(began).Round(time.Millisecond))
 	return devmcp.RefreshOutcome{LastCheck: began, Refreshed: paths}
+}
+
+// settled records a successful check: the stamp for followers, and the
+// pending trigger removed if no newer one arrived while the check ran.
+func (r *editRefresher) settled(pendingPath string, seen, began time.Time) {
+	if !seen.IsZero() {
+		if fi, err := os.Stat(pendingPath); err == nil && !fi.ModTime().After(seen) {
+			_ = os.Remove(pendingPath)
+		}
+	}
+	_ = writeRefreshStamp(filepath.Dir(r.lockPath), began)
 }
 
 // background reports the files a background pass has left, or, once it has
@@ -239,7 +292,7 @@ func (r *editRefresher) background() (pending int, done []string) {
 // fails part way loses nothing: the next check finds them again.
 func (r *editRefresher) refreshInBackground(
 	ctx stdctx.Context, run *model.IndexRun, changes []pipeline.FileChange, paths []string,
-	began time.Time, lock *heldLock,
+	began time.Time, lock *heldLock, pendingSeen time.Time,
 ) (devmcp.RefreshOutcome, error) {
 	var work, touched []pipeline.FileChange
 	for _, ch := range changes {
@@ -292,7 +345,7 @@ func (r *editRefresher) refreshInBackground(
 	r.bgMu.Lock()
 	r.bgPending, r.bgCancel, r.bgFinished = remaining, cancel, finished
 	r.bgMu.Unlock()
-	go r.drain(bgCtx, run, rest, remaining, later, began, lock, finished)
+	go r.drain(bgCtx, run, rest, remaining, later, began, lock, finished, pendingSeen)
 
 	refreshed := make([]string, 0, len(first))
 	for _, ch := range first {
@@ -324,7 +377,7 @@ func (r *editRefresher) step(ctx stdctx.Context, run *model.IndexRun, batch []pi
 // work), and releases the lock. It is the lock's owner from the hand-over.
 func (r *editRefresher) drain(
 	ctx stdctx.Context, run *model.IndexRun, rest []pipeline.FileChange, pending int,
-	listed []pipeline.FileChange, began time.Time, lock *heldLock, finished chan struct{},
+	listed []pipeline.FileChange, began time.Time, lock *heldLock, finished chan struct{}, pendingSeen time.Time,
 ) {
 	defer close(finished)
 	defer func() { _ = lock.Unlock() }()
@@ -359,6 +412,7 @@ func (r *editRefresher) drain(
 			failure = err
 		} else {
 			r.g.semanticRuntime().embed(ctx, r.reg, run.ID)
+			r.settled(filepath.Join(filepath.Dir(r.lockPath), "reindex.pending"), pendingSeen, began)
 		}
 	}
 	r.bgMu.Lock()

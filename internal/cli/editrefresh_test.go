@@ -170,3 +170,11 @@ func TestWithoutCheckEditsNothingIsChecked(t *testing.T) {
 		t.Errorf("the caveat does not say edits are not reflected: %q", p.Provenance.Caveat)
 	}
 }
+
+func TestACheckWritesTheRefreshStamp(t *testing.T) {
+	root, inv := editSession(t, true)
+	ask(t, inv, "symbol", `{"name":"Alpha"}`)
+	if _, err := readRefreshStamp(filepath.Join(root, IndexDir)); err != nil {
+		t.Fatalf("no refresh stamp after a check: %v", err)
+	}
+}
