@@ -253,3 +253,15 @@ func TestNotebookMirrorMapsToTheNotebook(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanDocumentPathMapsTheVueShadowBack(t *testing.T) {
+	for in, want := range map[string]string{
+		".graphlume/shadow/src/App.vue.ts":     "src/App.vue",
+		"web/.graphlume/shadow/src/App.vue.ts": "web/src/App.vue",
+		"src/.graphlume/shadowy/x.ts":          "src/.graphlume/shadowy/x.ts",
+	} {
+		if got, ok := cleanDocumentPath(in); !ok || got != want {
+			t.Errorf("cleanDocumentPath(%q) = %q,%v want %q", in, got, ok, want)
+		}
+	}
+}

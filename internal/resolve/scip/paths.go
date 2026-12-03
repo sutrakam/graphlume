@@ -287,6 +287,18 @@ func cleanDocumentPath(p string) (string, bool) {
 	if c == "." || c == ".." || strings.HasPrefix(c, "../") {
 		return "", false
 	}
+	// A Vue mirror in the shadow directory (vue_mirrors: shadow) stands for
+	// the component at the same path without the shadow segment. Only .vue.ts
+	// names: Svelte shadows live under .graphlume/shadow/svelte/ and are
+	// mapped by pathMapper.resolve.
+	const shadow = ".graphlume/shadow/"
+	if strings.HasSuffix(c, ".vue.ts") {
+		if strings.HasPrefix(c, shadow) {
+			c = strings.TrimPrefix(c, shadow)
+		} else if i := strings.Index(c, "/"+shadow); i >= 0 {
+			c = c[:i+1] + c[i+1+len(shadow):]
+		}
+	}
 	if strings.HasSuffix(c, ".vue.ts") {
 		c = strings.TrimSuffix(c, ".ts")
 	}

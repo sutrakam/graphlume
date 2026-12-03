@@ -304,6 +304,9 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 				// cannot: an index from one must not stand for the other.
 				mode += "+svelte2tsx@" + conv.version
 			}
+			if cfg.IndexerVueMirrors == config.VueMirrorsShadow && s.Project.Language == indexer.LangTypeScript {
+				mode += "+vue-shadow"
+			}
 			key := cacheKey(opts.Root, s, cs.Version, mode, files)
 			adopted := !cachedIndexValid(dir, s.Project, key) &&
 				adoptPulled(opts.Root, dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed))
@@ -355,6 +358,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			for _, f := range append(tsInferred, written...) {
 				_ = os.Remove(f)
 			}
+			pruneVueShadows(opts.Root, toRunProjects(toRun))
 			clearStagingLedger(dir)
 		}()
 		// Recorded after each stager, before the indexers run, so a run
@@ -369,7 +373,11 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			}
 		}
 		record(stagePythonConfigs(opts.Root, toRunProjects(toRun)))
-		record(stageVueMirrors(opts.Root, toRunProjects(toRun)))
+		if cfg.IndexerVueMirrors == config.VueMirrorsShadow {
+			record(stageVueShadow(opts.Root, toRunProjects(toRun)))
+		} else {
+			record(stageVueMirrors(opts.Root, toRunProjects(toRun)))
+		}
 		shadows, staged := stageSvelteShadows(opts.Root, prep)
 		record(staged)
 		record(stageIpynbMirrors(opts.Root, toRunProjects(toRun), files))

@@ -312,7 +312,9 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			return e.dockerNodeCommand(inst, p, rel, repoRoot, outDir, indexPath)
 		}
 		args := []string{"index", "--output", indexPath}
-		if !p.hasMarker("tsconfig.json") {
+		if dir, ok := vueShadowStandIn(projectDir, filepath.Join(outDir, slugFor(p)+vueShadowDirSuffix)); ok {
+			args = []string{"index", "--cwd", projectDir, "--output", indexPath, dir}
+		} else if !p.hasMarker("tsconfig.json") {
 			standIn := filepath.Join(outDir, slugFor(p)+workspaceDirSuffix)
 			if dir, ok := workspaceStandIn(projectDir, repoRoot, standIn); ok {
 				// A workspace root that was never installed: one program
