@@ -22,6 +22,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
@@ -1104,6 +1105,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				Name: "go runtime", Status: "ok",
 				Detail: fmt.Sprintf("%s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH),
 			})
+			checks = append(checks, networkTrustCheck())
 			if g.configErr != nil {
 				checks = append(checks, check{Name: "configuration", Status: "fail", Detail: g.configErr.Error(),
 					Remedy: "fix the file named above; every command but status, doctor and policy explain refuses to run until it reads"})
@@ -2526,4 +2528,18 @@ func changedSinceIndex(ctx context.Context, g *Global, db *store.DB, runID int64
 		}
 	}
 	return n
+}
+
+// networkTrustCheck reports how GraphLume's own downloads reach the network:
+// the proxy a registry request goes through (credentials removed) and the
+// certificate roots it trusts. It makes no request.
+func networkTrustCheck() check {
+	_, roots, err := download.RootCAs()
+	if err != nil {
+		return check{Name: "network trust", Status: "fail", Detail: err.Error(),
+			Remedy: "point " + download.CAFileEnv + " at a readable PEM file of CA certificates, or unset it"}
+	}
+	return check{Name: "network trust", Status: "ok",
+		Detail: fmt.Sprintf("proxy for https://registry.npmjs.org: %s; trusted roots: %s",
+			download.ProxyReport("https://registry.npmjs.org/"), roots)}
 }
