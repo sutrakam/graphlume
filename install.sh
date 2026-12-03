@@ -10,13 +10,17 @@ set -eu
 REPO="${REPO:-sutrakam/graphlume}"
 INSTALL_DIR="${HOME}/.local/bin"
 VERSION="latest"
+REQUIRE_PROVENANCE="${GRAPHLUME_REQUIRE_PROVENANCE:-0}"
 
 usage() {
   cat <<'USAGE'
-Usage: install.sh [--dir <path>] [--version <tag>]
+Usage: install.sh [--dir <path>] [--version <tag>] [--require-provenance]
 
-  --dir      install location (default: ~/.local/bin)
-  --version  release tag such as v1.0.0 (default: latest)
+  --dir                 install location (default: ~/.local/bin)
+  --version             release tag such as v1.1.0 (default: latest)
+  --require-provenance  fail unless the signature (cosign) or the build
+                        provenance (gh 2.67+, signed in) was verified;
+                        GRAPHLUME_REQUIRE_PROVENANCE=1 does the same
 USAGE
 }
 
@@ -26,6 +30,7 @@ while [ $# -gt 0 ]; do
     --dir=*) INSTALL_DIR="${1#--dir=}"; shift ;;
     --version) VERSION="$2"; shift 2 ;;
     --version=*) VERSION="${1#--version=}"; shift ;;
+    --require-provenance) REQUIRE_PROVENANCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage; exit 2 ;;
   esac
@@ -118,6 +123,62 @@ expected="$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1; exi
   echo "  actual   ${actual}" >&2
   exit 1
 }
+
+# Provenance: verify what this machine can, and say what it could not.
+# SHA256SUMS above binds the archive to the checksum file; the cosign
+# signature binds the checksum file to the release workflow run for this tag.
+# gh verifies the archive's build-provenance attestation directly. A
+# verification that FAILS always aborts; one that cannot run is reported.
+cert_identity="https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${VERSION}"
+oidc_issuer="https://token.actions.githubusercontent.com"
+provenance=""
+
+# gh_new_enough: gh 2.67 or later (CVE-2025-25204 affects attestation
+# verification in 2.49.0 up to 2.67.0).
+gh_new_enough() {
+  v="$(gh --version 2>/dev/null | sed -n 's/^gh version \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p' | head -n1)"
+  [ -n "$v" ] || return 1
+  # shellcheck disable=SC2086
+  set -- $v
+  [ "$1" -gt 2 ] || { [ "$1" -eq 2 ] && [ "$2" -ge 67 ]; }
+}
+
+if command -v cosign >/dev/null 2>&1; then
+  if fetch "${base}/SHA256SUMS.sigstore.json" "${tmp}/SHA256SUMS.sigstore.json"; then
+    echo "verifying the signature on SHA256SUMS (cosign)"
+    if cosign verify-blob --bundle "${tmp}/SHA256SUMS.sigstore.json" \
+         --certificate-identity "$cert_identity" \
+         --certificate-oidc-issuer "$oidc_issuer" \
+         "${tmp}/SHA256SUMS" >"${tmp}/verify.log" 2>&1; then
+      provenance="signature on SHA256SUMS verified with cosign (${cert_identity})"
+    else
+      cat "${tmp}/verify.log" >&2
+      echo "error: the signature on SHA256SUMS does not verify; do not use this download" >&2
+      exit 1
+    fi
+  fi
+fi
+if [ -z "$provenance" ] && command -v gh >/dev/null 2>&1 && gh_new_enough && gh auth status >/dev/null 2>&1; then
+  echo "verifying the build provenance (gh attestation verify)"
+  if gh attestation verify "${tmp}/${archive}" -R "$REPO" \
+       --signer-workflow "${REPO}/.github/workflows/release.yml" \
+       --source-ref "refs/tags/${VERSION}" \
+       --deny-self-hosted-runners >"${tmp}/verify.log" 2>&1; then
+    provenance="build provenance verified with gh attestation verify"
+  else
+    cat "${tmp}/verify.log" >&2
+    echo "error: the build provenance of ${archive} does not verify; do not use this download" >&2
+    exit 1
+  fi
+fi
+if [ -n "$provenance" ]; then
+  echo "$provenance"
+elif [ "$REQUIRE_PROVENANCE" = 1 ]; then
+  echo "error: provenance not checked: install cosign, or gh 2.67 or later signed in (gh auth login), or drop --require-provenance" >&2
+  exit 1
+else
+  echo "warning: provenance not checked (install cosign, or gh 2.67 or later signed in, to check it); checksum OK" >&2
+fi
 
 # The release workflow packs graphlume, LICENSE, NOTICE and README.md at the
 # ROOT of the archive (.github/workflows/release.yml), so the binary is

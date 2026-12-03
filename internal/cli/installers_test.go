@@ -319,7 +319,7 @@ func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
 	}
 	dest := filepath.Join(t.TempDir(), "bin")
 	cmd := exec.Command("sh", script, "--dir", dest, "--version", version) //nolint:gosec // the repository's own installer
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+t.TempDir())
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+hostTools(t), "HOME="+t.TempDir())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("install.sh failed: %v\n%s", err, out)
@@ -347,7 +347,7 @@ func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd = exec.Command("sh", script, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version) //nolint:gosec // the repository's own installer
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+t.TempDir())
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+hostTools(t), "HOME="+t.TempDir())
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "checksum mismatch") {
 		t.Errorf("install.sh accepted an archive with the wrong checksum: %v\n%s", err, out)
 	}
@@ -413,7 +413,7 @@ fi
 		log := filepath.Join(state, "calls")
 		cmd := exec.Command("sh", script, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version) //nolint:gosec // the repository's own installer
 		cmd.Env = append(os.Environ(),
-			"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+t.TempDir(),
+			"PATH="+bin+string(os.PathListSeparator)+hostTools(t), "HOME="+t.TempDir(),
 			"FAKE_LOG="+log, "FAKE_RELEASE="+release, "FAKE_STATE="+filepath.Join(state, "dropped"),
 			"FAKE_MODE="+mode, fmt.Sprintf("FAKE_HALF=%d", info.Size()/2))
 		out, err := cmd.CombinedOutput()
@@ -438,5 +438,131 @@ fi
 	}
 	if n := strings.Count(calls, archive); n != 1 {
 		t.Errorf("install.sh asked for %s %d times after an HTTP error, want once:\n%s", archive, n, calls)
+	}
+}
+
+// hostTools returns a directory of symbolic links to the system tools
+// install.sh and its test stand-ins use, so a test's PATH holds those and
+// the stand-ins it adds, and nothing else installed on this machine (a real
+// cosign or gh would change the result).
+func hostTools(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, tool := range []string{"sh", "tar", "gzip", "awk", "uname", "sed", "head", "tail", "wc", "tr", "cut",
+		"mktemp", "rm", "cp", "install", "chmod", "mkdir", "cat", "sleep", "sysctl", "xattr", "sha256sum",
+		"shasum", "env", "ls", "dirname", "basename", "grep", "printf", "perl"} {
+		p, err := exec.LookPath(tool)
+		if err != nil {
+			continue
+		}
+		if err := os.Symlink(p, filepath.Join(dir, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// writeStub writes an executable shell script into dir.
+func writeStub(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil { //nolint:gosec // a test double that must be executable
+		t.Fatal(err)
+	}
+}
+
+// The installer verifies what this machine can: the cosign signature on
+// SHA256SUMS (bound to the release workflow and the tag), else the build
+// provenance with gh, else one line saying provenance was not checked. A
+// verification that fails always aborts; --require-provenance (or
+// GRAPHLUME_REQUIRE_PROVENANCE=1) turns "not checked" into an error.
+func TestInstallShVerifiesProvenanceWhenItCan(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	const version = "v9.9.7"
+	release, _, _, _ := installShRelease(t, version)
+	if err := os.WriteFile(filepath.Join(release, "SHA256SUMS.sigstore.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script, err := filepath.Abs(filepath.Join("..", "..", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := hostTools(t)
+	curl := "url=\"\"; out=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o) out=\"$2\"; shift 2 ;;\n    -C) shift 2 ;;\n" +
+		"    -*) shift ;;\n    *) url=\"$1\"; shift ;;\n  esac\ndone\ncp \"" + release + "/${url##*/}\" \"$out\"\n"
+
+	type stubs struct{ cosign, gh string } // empty = absent
+	cases := []struct {
+		name    string
+		stubs   stubs
+		args    []string
+		env     []string
+		ok      bool
+		want    string
+		wantLog string
+	}{
+		{name: "cosign verifies", stubs: stubs{cosign: `echo "$*" >> "$STUB_LOG"; exit 0`},
+			ok: true, want: "verified with cosign",
+			wantLog: "verify-blob --bundle"},
+		{name: "cosign refuses", stubs: stubs{cosign: `echo "no matching signatures" >&2; exit 1`},
+			ok: false, want: "does not verify"},
+		{name: "gh verifies", stubs: stubs{gh: `case "$1" in --version) echo "gh version 2.97.0 (2026-07-31)";; auth) exit 0;; attestation) echo "$*" >> "$STUB_LOG"; exit 0;; esac`},
+			ok: true, want: "verified with gh attestation verify",
+			wantLog: "--signer-workflow sutrakam/graphlume/.github/workflows/release.yml --source-ref refs/tags/" + version},
+		{name: "gh refuses", stubs: stubs{gh: `case "$1" in --version) echo "gh version 2.97.0";; auth) exit 0;; attestation) exit 1;; esac`},
+			ok: false, want: "does not verify"},
+		{name: "gh too old", stubs: stubs{gh: `case "$1" in --version) echo "gh version 2.60.1";; *) exit 0;; esac`},
+			ok: true, want: "provenance not checked"},
+		{name: "gh signed out", stubs: stubs{gh: `case "$1" in --version) echo "gh version 2.97.0";; auth) exit 1;; esac`},
+			ok: true, want: "provenance not checked"},
+		{name: "nothing to verify with", ok: true, want: "provenance not checked"},
+		{name: "required by flag", args: []string{"--require-provenance"}, ok: false, want: "provenance not checked"},
+		{name: "required by env", env: []string{"GRAPHLUME_REQUIRE_PROVENANCE=1"}, ok: false, want: "provenance not checked"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			writeStub(t, bin, "curl", curl)
+			if tc.stubs.cosign != "" {
+				writeStub(t, bin, "cosign", tc.stubs.cosign)
+			}
+			if tc.stubs.gh != "" {
+				writeStub(t, bin, "gh", tc.stubs.gh)
+			}
+			log := filepath.Join(t.TempDir(), "stub.log")
+			dest := filepath.Join(t.TempDir(), "bin")
+			args := append([]string{script, "--dir", dest, "--version", version}, tc.args...)
+			cmd := exec.Command(filepath.Join(tools, "sh"), args...) //nolint:gosec // the repository's own installer
+			cmd.Env = append([]string{"PATH=" + bin + string(os.PathListSeparator) + tools, "HOME=" + t.TempDir(), "STUB_LOG=" + log}, tc.env...)
+			out, err := cmd.CombinedOutput()
+			if tc.ok != (err == nil) {
+				t.Fatalf("install.sh ok=%v, want %v: %v\n%s", err == nil, tc.ok, err, out)
+			}
+			if !strings.Contains(string(out), tc.want) {
+				t.Errorf("output lacks %q:\n%s", tc.want, out)
+			}
+			if !tc.ok && fileExists(filepath.Join(dest, "graphlume")) {
+				t.Errorf("a refused install still installed the binary")
+			}
+			if tc.wantLog != "" {
+				got, _ := os.ReadFile(log) //nolint:gosec // the stub's own log
+				if !strings.Contains(string(got), tc.wantLog) {
+					t.Errorf("verifier was called with %q, want it to contain %q", got, tc.wantLog)
+				}
+			}
+		})
+	}
+	// The cosign identity is the release workflow at this exact tag.
+	sh := repoFile(t, "install.sh")
+	for _, want := range []string{
+		`--certificate-identity "$cert_identity"`,
+		`cert_identity="https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${VERSION}"`,
+		`--certificate-oidc-issuer "$oidc_issuer"`,
+		"--deny-self-hosted-runners",
+	} {
+		if !strings.Contains(sh, want) {
+			t.Errorf("install.sh lacks %s", want)
+		}
 	}
 }
