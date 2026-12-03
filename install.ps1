@@ -6,7 +6,8 @@
 [CmdletBinding()]
 param(
     [string]$Dir = "$env:LOCALAPPDATA\Programs\graphlume",
-    [string]$Version = "latest"
+    [string]$Version = "latest",
+    [switch]$RequireProvenance
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,6 +38,18 @@ function Get-Release([string]$Url, [string]$OutFile) {
             Start-Sleep -Seconds ($attempt + 1)
         }
     }
+}
+
+# Test-GhVersion <gh path>: gh 2.67 or later. CVE-2025-25204 affects
+# attestation verification in 2.49.0 up to 2.67.0.
+function Test-GhVersion([string]$Gh) {
+    $ErrorActionPreference = "Continue"
+    $line = (& $Gh --version 2>$null | Select-Object -First 1)
+    if ($line -match '^gh version (\d+)\.(\d+)') {
+        $maj = [int]$Matches[1]; $min = [int]$Matches[2]
+        return ($maj -gt 2) -or ($maj -eq 2 -and $min -ge 67)
+    }
+    return $false
 }
 
 if ($Version -eq "latest") {
@@ -71,6 +84,48 @@ try {
     if (-not $expected) { throw "$archive is absent from SHA256SUMS" }
     if ($actual -ne $expected) {
         throw "checksum mismatch for ${archive}: expected $expected, actual $actual"
+    }
+
+    # Provenance: verify what this machine can, and say what it could not.
+    # A verification that FAILS always stops the install.
+    if ($env:GRAPHLUME_REQUIRE_PROVENANCE -eq "1") { $RequireProvenance = $true }
+    $identity = "https://github.com/$repo/.github/workflows/release.yml@refs/tags/$Version"
+    $issuer = "https://token.actions.githubusercontent.com"
+    $provenance = $null
+    $cosign = Get-Command cosign -ErrorAction SilentlyContinue
+    $gh = Get-Command gh -ErrorAction SilentlyContinue
+    if ($cosign) {
+        $bundle = Join-Path $tmp "SHA256SUMS.sigstore.json"
+        Get-Release "$base/SHA256SUMS.sigstore.json" $bundle
+        Write-Host "verifying the signature on SHA256SUMS (cosign)"
+        $ErrorActionPreference = "Continue"
+        & $cosign.Source verify-blob --bundle $bundle --certificate-identity $identity --certificate-oidc-issuer $issuer (Join-Path $tmp "SHA256SUMS")
+        $rc = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        if ($rc -ne 0) { throw "the signature on SHA256SUMS does not verify; do not use this download" }
+        $provenance = "signature on SHA256SUMS verified with cosign ($identity)"
+    }
+    if (-not $provenance -and $gh -and (Test-GhVersion $gh.Source)) {
+        $ErrorActionPreference = "Continue"
+        & $gh.Source auth status *> $null
+        $signedIn = ($LASTEXITCODE -eq 0)
+        if ($signedIn) {
+            Write-Host "verifying the build provenance (gh attestation verify)"
+            & $gh.Source attestation verify (Join-Path $tmp $archive) -R $repo --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$Version" --deny-self-hosted-runners
+            $rc = $LASTEXITCODE
+        }
+        $ErrorActionPreference = "Stop"
+        if ($signedIn) {
+            if ($rc -ne 0) { throw "the build provenance of $archive does not verify; do not use this download" }
+            $provenance = "build provenance verified with gh attestation verify"
+        }
+    }
+    if ($provenance) {
+        Write-Host $provenance
+    } elseif ($RequireProvenance) {
+        throw "provenance not checked: install cosign, or gh 2.67 or later signed in (gh auth login), or drop -RequireProvenance"
+    } else {
+        Write-Warning "provenance not checked (install cosign, or gh 2.67 or later signed in, to check it); checksum OK"
     }
 
     Unblock-File -Path (Join-Path $tmp $archive)

@@ -566,3 +566,31 @@ func TestInstallShVerifiesProvenanceWhenItCan(t *testing.T) {
 		}
 	}
 }
+
+// install.ps1 verifies provenance the way install.sh does: cosign first,
+// then gh 2.67+, else a warning, and -RequireProvenance or
+// GRAPHLUME_REQUIRE_PROVENANCE=1 makes "not checked" an error.
+func TestInstallPS1VerifiesProvenanceLikeInstallSh(t *testing.T) {
+	ps := repoFile(t, "install.ps1")
+	for _, want := range []string{
+		"[switch]$RequireProvenance",
+		`$env:GRAPHLUME_REQUIRE_PROVENANCE -eq "1"`,
+		`$identity = "https://github.com/$repo/.github/workflows/release.yml@refs/tags/$Version"`,
+		"verify-blob --bundle $bundle --certificate-identity $identity --certificate-oidc-issuer $issuer",
+		`--signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$Version" --deny-self-hosted-runners`,
+		"provenance not checked",
+		"function Test-GhVersion",
+	} {
+		if !strings.Contains(ps, want) {
+			t.Errorf("install.ps1 lacks %s", want)
+		}
+	}
+	// The verification runs after the checksum and before the archive is
+	// unblocked and expanded.
+	iSum := strings.Index(ps, "checksum mismatch")
+	iVer := strings.Index(ps, "provenance not checked")
+	iExp := strings.Index(ps, "Expand-Archive")
+	if iSum >= iVer || iVer >= iExp {
+		t.Error("install.ps1 must verify provenance after the checksum and before Expand-Archive")
+	}
+}
