@@ -80,3 +80,77 @@ read costs what it did (within noise); only a repeated read gains. The walk tool
 do not read edges through this path, so their latency is unchanged (see
 docs/rfc-review/decisions/read-path.md).
 
+
+## W6 T19: go/types export-data cache (before and after)
+
+Built to the user's instruction despite the T18 measurement (dependency loading 30-31% of the
+check, under the plan's 40% rule). No config flag, no environment switch: the cache is always
+used and falls back to the uncached check when its directory cannot be read or written.
+
+Method: `scripts/bench/gotypestrace` built from HEAD (before) and from the working tree (after),
+one process per run, a fresh HOME so the cache starts empty, CPU time from bash `time`. The
+machine was under load (load average 17-22 from other agents), so wall times are noisy; user
+CPU is the figure to read. "after" run 1 is the cold run (it also writes); runs 2-4 are warm.
+
+| repo | deps | before user CPU | after cold | after warm | warm peak heap (before) |
+|---|---|---|---|---|---|
+| testify v1.12.1 (10 pkgs) | 198 | 1.36-1.42 s | 1.66 s | 0.70-0.73 s (-50%) | 15-18 MB (40-52 MB) |
+| graphlume @ HEAD (142 pkgs) | 625 | 8.95-9.31 s | 9.31 s | 6.61-6.81 s (-27%) | 220 MB (312-379 MB) |
+
+sys CPU is unchanged (3.0 s on graphlume): a key needs every dependency file read and hashed, so
+the directory scan and file reads are the floor the cache cannot remove. Wall time on graphlume
+(11.9-15.3 s before, 12.9-14.8 s warm) did not separate from noise under that load. The gain is
+real in CPU and memory, small in wall time.
+
+Differential proof (`TestExportCacheMatchesTheUncachedCheckOnThisRepository`, a frozen copy of
+this repository's sources, 625 dependencies, 622 cached packages): facts, implementations, type
+errors and every stat except timings and cache counters are DeepEqual between uncached, cold
+and warm. The same comparison runs on the fixture, under an overlay, per GOOS, per build tag,
+with cgo on, after a dependency version change, after an in-place file edit, and after a change
+two packages below.
+
+## W2 T21: per-row inserts without per-call context overhead (2026-12-04)
+
+The earlier measurement ("under the 5% rule, skip") ran the benchmark under
+context.Background(), whose Done() is nil, so database/sql had nothing to arm and
+the change could not show. A real index run passes a context that can be cancelled.
+bench_test.go's writeBenchRun now uses one, and writer_bench_test.go adds
+BenchmarkWriterSink (row inserts only, on-disk WAL store).
+
+Change: Writer keeps rowCtx = context.WithoutCancel(ctx), set when a batch
+transaction opens, and runs every per-row insert (files, symbols, edges, text,
+references, imports) through Writer.exec under it. No flag or setting. A cancelled
+run still stops: the transaction began under the caller's context, so database/sql
+rolls it back on cancel, the next insert fails with an error wrapping the context's
+error, and rotate/Flush still check the context at each batch boundary.
+
+Method: test binaries built from the same tree with and without the change, run
+interleaved on a loaded machine (load average about 18, so wall times are noisy and
+only paired runs are compared). Benchmark shape: 500 files, 50,000 symbols,
+100,000 edges.
+
+    go test -c -o old.test ./internal/registry   # writer.go, references.go stashed
+    go test -c -o new.test ./internal/registry
+    for i in 1..6: old.test then new.test -test.bench IndexRunMemory -test.benchtime 2x -test.benchmem
+
+IndexRunMemory (cancellable context), six interleaved pairs:
+
+| | ns/op (mean) | rows/s (mean) | B/op | allocs/op |
+|---|---|---|---|---|
+| before | 7.37 s | 20,400 | 463.9 MB | 13,071,800 |
+| after | 6.45 s | 23,300 | 426.0 MB | 12,465,300 |
+
+About 12.5% less time, 4.6% fewer allocations, 8% fewer bytes. Every pair favoured
+the new code (7.37/6.53, 7.46/6.63, 7.56/6.08, 7.34/6.34, 7.03/6.47, 7.49/6.65 s).
+
+BenchmarkWriterSink on disk, five interleaved pairs, sink-ms/op old then new:
+6088/5545, 5644/5004, 4471/4224, 7052/4742, 4959/5200. Median 5644 to 5004 (about
+11% less); four of five pairs favour the change, the last is within the noise.
+
+Tests (internal/registry/writer_rowctx_test.go): content digest (OracleDigest) is
+identical for batch sizes 1, 7 and one transaction; replay after an abandoned,
+reclaimed run equals a clean run; cancel mid-batch stops at the next row with an
+error wrapping context.Canceled and keeps only committed batches; an already
+cancelled context writes nothing; empty writer flushes and closes; a constraint
+error inside a file savepoint rolls back that file only; without a savepoint it
+dooms the batch and nothing of it is committed.

@@ -178,6 +178,14 @@ type Stats struct {
 	// counted twice). It is what an export-data cache could save.
 	DepTime time.Duration
 
+	// The export-data cache (see exportcache.go): dependency packages read
+	// from it, written to it, entries found damaged and discarded, and
+	// entries evicted to stay within the size bound.
+	CacheHits     int
+	CacheWrites   int
+	CacheRejected int
+	CacheEvicted  int
+
 	MissingImports []string // sorted import paths replaced by stubs
 	MissingCount   int
 	ErrorSamples   []string

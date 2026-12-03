@@ -56,6 +56,21 @@ type Options struct {
 	// Result.TypeErrors, for a caller that needs to know what does not
 	// compile and where.
 	CollectErrors bool
+
+	// CacheDir is where checked dependency packages are kept between runs.
+	// Empty means the user cache directory. It is a place, not a switch: the
+	// cache is always used, and a directory that cannot be read or written
+	// leaves the run exactly as it would be without one.
+	CacheDir string
+
+	// noCache runs the uncached check, the reference the cache is proved
+	// against. Tests only.
+	noCache bool
+	// cacheLimit overrides the cache's size bound; tests use it.
+	cacheLimit int64
+	// ctxOverride adjusts the build contexts before anything is read. Tests
+	// use it to check another GOOS on this machine.
+	ctxOverride func(*build.Context)
 }
 
 const (
@@ -131,6 +146,19 @@ func Check(ctx context.Context, opts Options) (*Result, error) {
 	l.stats.GOOS, l.stats.GOARCH = l.host.GOOS, l.host.GOARCH
 	l.stats.ModCache = l.modcache
 	l.sizes = types.SizesFor("gc", l.host.GOARCH)
+	if opts.ctxOverride != nil {
+		opts.ctxOverride(&l.host)
+		opts.ctxOverride(&l.pure)
+		l.stats.GOOS, l.stats.GOARCH = l.host.GOOS, l.host.GOARCH
+		l.sizes = types.SizesFor("gc", l.host.GOARCH)
+	}
+	l.cache = newExportCache(l, opts.CacheDir)
+	if opts.noCache {
+		l.cache.dir = ""
+	}
+	if opts.cacheLimit > 0 {
+		l.cache.limit = opts.cacheLimit
+	}
 	if opts.Files != nil {
 		l.only = make(map[string]bool, len(opts.Files))
 		for _, f := range opts.Files {
@@ -154,6 +182,7 @@ func Check(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	l.implementations()
+	l.cache.trim()
 
 	for _, u := range l.units {
 		l.stats.tally(u)
@@ -206,6 +235,7 @@ type loader struct {
 	lastGC     time.Time
 	memStopped bool
 
+	cache *exportCache
 	stats Stats
 	out   *builder
 	impl  []implCandidate
@@ -1084,7 +1114,31 @@ func (l *loader) loadExt(dir, p string, std bool, from *importer) *types.Package
 		}
 		files = append(files, filepath.Join(dir, n))
 	}
-	asts, _ := l.parseAll(files, true, data)
+	// With a cache, the direct imports are loaded first, through the normal
+	// importer, so the key can name them and a hit can be read against them.
+	var deps map[string]*types.Package
+	var key string
+	if l.cache.on() {
+		deps = map[string]*types.Package{}
+		di := &importer{l: l, mod: from.mod, flags: nil, std: std}
+		for _, q := range directImports(files, data) {
+			if pkg, err := di.ImportFrom(q, "", 0); err == nil && pkg != nil {
+				deps[q] = pkg
+			}
+		}
+		key = l.cache.key(p, std, files, data, deps)
+		if key != "" {
+			if pkg := l.cache.read(key, p, deps); pkg != nil {
+				l.extCount++
+				l.stats.Dependencies++
+				l.stats.CacheHits++
+				l.cache.keys[pkg] = key
+				l.ext[dir] = &extEntry{pkg: pkg}
+				return pkg
+			}
+		}
+	}
+	asts, parsed := l.parseAll(files, true, data)
 	asts = majorityPackage(asts)
 	if len(asts) == 0 {
 		l.ext[dir] = &extEntry{err: fmt.Errorf("no Go files")}
@@ -1104,6 +1158,10 @@ func (l *loader) loadExt(dir, p string, std bool, from *importer) *types.Package
 	l.stats.Dependencies++
 	if errs > 0 {
 		l.stats.DependencyErrors++
+	}
+	if l.cache.on() && key != "" && pkg != nil && parsed && errs == 0 && l.ctx.Err() == nil && !l.memStopped && pkg.Complete() && cleanImports(l, pkg, deps) {
+		l.cache.keys[pkg] = key
+		l.cache.write(key, pkg)
 	}
 	l.ext[dir] = &extEntry{pkg: pkg}
 	return pkg
