@@ -18,6 +18,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/infra"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -82,6 +83,9 @@ type IncrementalStats struct {
 	// the changed files only (engine v2, no declaration of their family
 	// changed).
 	ScopedBinders int
+	// GoTypesFiles is the Go files the scoped type check read (0 when it did
+	// not run or checked every file).
+	GoTypesFiles int
 	// DurableFiles counts changed vendored or generated files, which take
 	// the coarse selection under v2.
 	DurableFiles int
@@ -648,14 +652,27 @@ func Incremental(
 		} else {
 			// Only the packages this pass can have changed the proof of, when
 			// engine.gotypes_scope says so and nothing older is owed.
-			goFiles := scopedGoTypesFiles(ctx, reg, runID, opts.Root, opts.GoTypesScope, plan, changes, paths,
+			scope := opts.GoTypesScope
+			if opts.Engine.V2() {
+				scope = config.GoTypesScopeAffected
+			}
+			goFiles := scopedGoTypesFiles(ctx, reg, runID, opts.Root, scope, plan, changes, paths,
 				owed.GoTypes || len(queuedBefore) > 0)
+			if owedNow.GoTypes && goFiles != nil {
+				stats.GoTypesFiles = len(goFiles)
+			}
 			typed, err := settleOwedChecked(ctx, reg, runID, opts.Root, owedNow, goFiles)
 			if err != nil {
 				return stats, err
 			}
 			if typed {
-				keptCompiler = nil // re-judged by the type check just run
+				// Re-judged by the type check just run, except where the check
+				// did not look: a kept edge in a file outside its scope stands
+				// on nothing and is turned back.
+				keptCompiler, err = keptOutside(ctx, reg, runID, keptCompiler, goFiles)
+				if err != nil {
+					return stats, err
+				}
 			}
 			// Settled for the files resolved so far; the type check is still
 			// owed if a queue this pass did not take holds more.

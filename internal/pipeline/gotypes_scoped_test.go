@@ -161,3 +161,44 @@ func TestScopedTypeCheckEndsInTheFullIndexEdges(t *testing.T) {
 		}
 	}
 }
+
+// TestGoTypesScopedUnderV2: under engine v2 an edit to one package type-checks
+// that package and the packages that import it, never an unrelated one, and
+// ends in the edges a full index with the check holds.
+func TestGoTypesScopedUnderV2(t *testing.T) {
+	ctx := context.Background()
+	edited := map[string]string{}
+	for k, v := range scopedModule {
+		edited[k] = v
+	}
+	edited["a/a.go"] = "package a\n\n// A does little.\nfunc A() { helper() }\n\nfunc helper() {}\n"
+
+	full := newHarness(t, edited)
+	if _, err := Resolve(ctx, full.reg, full.runID, ResolveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if out := CheckGoTypes(ctx, full.reg, full.runID, GoTypesOptions{Root: full.root}); out.Err != nil || !out.Ran || out.Check.Goroot == "" {
+		t.Skipf("the type check did not run here: %+v", out)
+	}
+
+	inc := newHarness(t, scopedModule)
+	if _, err := Resolve(ctx, inc.reg, inc.runID, ResolveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	CheckGoTypes(ctx, inc.reg, inc.runID, GoTypesOptions{Root: inc.root})
+	inc.write("a/a.go", edited["a/a.go"])
+	changes, err := Diff(ctx, inc.reg, inc.runID, inc.walker, harnessBuild)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := Incremental(ctx, inc.reg, inc.runID, inc.walker, changes,
+		IncrementalOptions{Resolve: true, Engine: EngineV2, Root: inc.root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.GoTypesFiles != 2 { // a/a.go and its importer b/b.go; never c/c.go
+		t.Errorf("type-checked %d files, want 2", st.GoTypesFiles)
+	}
+	diffEdges(t, "edges", inc.edgeSet(), full.edgeSet())
+	diffEdges(t, "type-checker edges", inc.compilerEdgesIn(), full.compilerEdgesIn())
+}

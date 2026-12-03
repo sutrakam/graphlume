@@ -65,3 +65,27 @@ func scopedGoTypesFiles(ctx context.Context, reg *registry.Registry, runID int64
 	}
 	return ScopedGoFiles(ctx, reg, runID, root, scope, list, plan.changedGoMethods())
 }
+
+// keptOutside is the kept compiler edges the type check did not judge: those
+// evidenced in a file outside goFiles. With goFiles nil the check read every
+// Go file and none is outside.
+func keptOutside(ctx context.Context, reg *registry.Registry, runID int64, kept []int64, goFiles []string) ([]int64, error) {
+	if goFiles == nil || len(kept) == 0 {
+		return nil, nil
+	}
+	judged, err := reg.KeptEdgesIn(ctx, runID, kept, goFiles)
+	if err != nil {
+		return nil, err
+	}
+	in := make(map[int64]bool, len(judged))
+	for _, id := range judged {
+		in[id] = true
+	}
+	var out []int64
+	for _, id := range kept {
+		if !in[id] {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
