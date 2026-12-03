@@ -28,10 +28,6 @@ import (
 // right, which is all the planner needs — the difference between "this index
 // matches 1% of rows" and "99%" is what drives the decision, not precision.
 func (r *Registry) Analyze(ctx context.Context) error {
-	// Optimize FTS5 index segments to merge b-trees and compact storage.
-	_, _ = r.db.ExecContext(ctx, `INSERT INTO files_fts(files_fts) VALUES('optimize')`)
-	_, _ = r.db.ExecContext(ctx, `INSERT INTO defs_fts(defs_fts) VALUES('optimize')`)
-
 	// Run analysis on a dedicated connection so analysis_limit, ANALYZE, and optimize
 	// all execute on the exact same connection without being split across pool connections.
 	conn, err := r.db.Conn(ctx)
@@ -51,10 +47,29 @@ func (r *Registry) Analyze(ctx context.Context) error {
 	// loads the schema. ANALYZE reloads them on THIS connection only; other
 	// pooled connections keep the reading they loaded until their schema is
 	// reloaded (`ANALYZE sqlite_schema` on a connection forces that). PRAGMA
-	// optimize below lets SQLite run any further analysis it judges useful;
-	// it does not refresh the other connections.
+	// optimize below lets SQLite re-analyze tables whose statistics it judges
+	// stale; it does not refresh other connections, so the reader pool's idle
+	// connections are closed afterwards (store.DB.RecycleIdle).
 	if _, err := conn.ExecContext(ctx, `PRAGMA optimize`); err != nil {
 		return fmt.Errorf("registry: optimize: %w", err)
 	}
+	r.db.RecycleIdle()
 	return nil
+}
+
+// OptimizeFTS merges each full-text index into one segment. It rewrites the
+// whole index, so it runs only on request (doctor --vacuum), never on every
+// publish; FTS5's automerge keeps the segment count bounded in between.
+func (r *Registry) OptimizeFTS(ctx context.Context) error {
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return fmt.Errorf("registry: optimize full-text index: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, t := range []string{"files_fts", "defs_fts"} {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO `+t+`(`+t+`) VALUES('optimize')`); err != nil {
+			return fmt.Errorf("registry: optimize %s: %w", t, err)
+		}
+	}
+	return tx.Commit()
 }

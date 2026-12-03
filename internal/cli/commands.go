@@ -1138,6 +1138,9 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 							beforeSize = fi.Size()
 						}
 						stop := busy(cmd.OutOrStdout(), g, "Compacting the index (VACUUM)")
+						if err := registry.New(rw).OptimizeFTS(ctx); err != nil {
+							checks = append(checks, check{Name: "fts optimize", Status: "warn", Detail: err.Error()})
+						}
 						_, vErr := rw.ExecContext(ctx, "VACUUM")
 						stop()
 						_ = rw.Close()

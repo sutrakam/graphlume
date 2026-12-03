@@ -343,6 +343,9 @@ servers that evaluate project build files).`,
 				stopFinishing()
 				return err
 			}
+			// Resolution changed how references split by resolution and
+			// how many edges each symbol has; the planner should know.
+			_ = reg.Analyze(ctx)
 			// The reference figures too are read after every pass: go/types
 			// and the compiler imports add and bind references, and reading
 			// them before those passes made the first resolve of an index

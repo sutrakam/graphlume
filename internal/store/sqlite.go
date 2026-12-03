@@ -54,6 +54,8 @@ type DB struct {
 	*sql.DB
 	writer *sql.DB
 	path   string
+	// maxIdle is the reader pool's idle limit, restored by RecycleIdle.
+	maxIdle int
 	// busyMillis is the busy_timeout every pooled connection runs with, so a
 	// connection that lowered it for one statement can put it back.
 	busyMillis int
@@ -87,6 +89,20 @@ func (d *DB) Writer() *sql.DB {
 
 // SeparateWriter reports whether writes have their own connection.
 func (d *DB) SeparateWriter() bool { return d.writer != nil }
+
+// RecycleIdle closes the reader pool's idle connections. SQLite reads
+// sqlite_stat1 when a connection opens or runs ANALYZE itself, so after an
+// ANALYZE on one connection the others keep planning with the old
+// statistics until they are replaced; a closed idle connection reopens with
+// the new ones. Busy connections are replaced by the connection lifetime.
+func (d *DB) RecycleIdle() {
+	n := d.maxIdle
+	if n <= 0 {
+		return
+	}
+	d.DB.SetMaxIdleConns(0)
+	d.DB.SetMaxIdleConns(n)
+}
 
 // Close closes both pools and, when measurement is on, its output.
 func (d *DB) Close() error {
@@ -158,7 +174,10 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		maxConns := maxOpenConns(opts)
 		db.SetMaxOpenConns(maxConns)
 		db.SetMaxIdleConns(min(4, maxConns))
-		db.SetConnMaxLifetime(0)
+		// A reader connection is replaced after 15 minutes so that it picks
+		// up statistics written by a later ANALYZE (see RecycleIdle). The
+		// writer pool keeps its one connection for good.
+		db.SetConnMaxLifetime(15 * time.Minute)
 		if !opts.FastReadOnly {
 			var n int
 			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
@@ -175,7 +194,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 				return nil, err
 			}
 		}
-		return &DB{DB: db, writer: w, path: path, busyMillis: busyMillis(opts), obs: obs}, nil
+		return &DB{DB: db, writer: w, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs}, nil
 	}
 
 	db, obs, err := openSQL(dsn, path)
@@ -211,7 +230,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			return nil, err
 		}
 	}
-	return &DB{DB: db, path: path, busyMillis: busyMillis(opts), obs: obs}, nil
+	return &DB{DB: db, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs}, nil
 }
 
 func maxOpenConns(opts Options) int {
