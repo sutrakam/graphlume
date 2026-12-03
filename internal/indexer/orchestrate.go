@@ -519,6 +519,11 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		return step
 	}
 
+	applyNodePreflight(&plan, &step)
+	if step.Blocked {
+		return step
+	}
+
 	// Reasons a project cannot be indexed that cost nothing to find out and
 	// that no install fixes. They come before availability: a user told to
 	// install an indexer and then told it cannot run has been sent on an

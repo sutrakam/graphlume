@@ -28,7 +28,7 @@ func TestRecordedToolVersionStandsInForAFailedProbe(t *testing.T) {
 	if err := os.WriteFile(indexPath(dir, p), []byte("index"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeCacheKey(dir, p, "k1", nil, "scip-clang 0.3.2", toolFingerprint(inst)); err != nil {
+	if err := writeCacheKey(dir, p, "k1", nil, "scip-clang 0.3.2", toolFingerprint(inst), sidecarExtra{}); err != nil {
 		t.Fatal(err)
 	}
 

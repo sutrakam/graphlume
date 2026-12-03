@@ -468,3 +468,30 @@ func TestNoSourceFilesIsDecidedFromTheIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeModeSeparatesNodeMajors(t *testing.T) {
+	if nodeMode("native", indexer.LangTypeScript, "v20.1.0") == nodeMode("native", indexer.LangTypeScript, "v22.1.0") {
+		t.Fatal("an index from Node 20 would stand for one from Node 22")
+	}
+	if nodeMode("native", indexer.LangTypeScript, "v22.1.0") != nodeMode("native", indexer.LangTypeScript, "v22.9.9") {
+		t.Fatal("a Node patch release invalidated the cache")
+	}
+	if nodeMode("docker", indexer.LangTypeScript, "v22.1.0") != "docker" || nodeMode("native", indexer.LangGo, "v22.1.0") != "native" {
+		t.Fatal("node recorded where it does not run the indexer")
+	}
+}
+
+func TestSidecarRecordsNodeVersion(t *testing.T) {
+	dir := t.TempDir()
+	p := indexer.Project{Language: indexer.LangTypeScript, Dir: "."}
+	if err := os.WriteFile(indexPath(dir, p), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCacheKey(dir, p, "k", nil, "0.3.14", "fp", sidecarExtra{NodeVersion: "v24.22.3"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(sidecarPath(dir, p))
+	if !strings.Contains(string(raw), `"node_version":"v24.22.3"`) {
+		t.Fatalf("sidecar = %s", raw)
+	}
+}

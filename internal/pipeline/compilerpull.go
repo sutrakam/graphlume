@@ -164,7 +164,7 @@ func adoptPulled(root, dir string, p indexer.Project, key string, files []model.
 		removeCachedIndex(dir, p)
 		return false
 	}
-	if err := writeCacheKey(dir, p, key, files, version, fingerprint); err != nil {
+	if err := writeCacheKey(dir, p, key, files, version, fingerprint, sidecarExtra{}); err != nil {
 		removeCachedIndex(dir, p)
 		return false
 	}

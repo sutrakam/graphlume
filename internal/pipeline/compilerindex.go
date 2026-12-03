@@ -293,6 +293,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			}
 			cs.Output = filepath.Join(dir, slugOf(s.Project)+".scip")
 			mode := plan.Runner
+			mode = nodeMode(mode, s.Project.Language, plan.Toolchain.Tools[indexer.ToolNode].Version)
 			if s.Project.Language == indexer.LangRust && !opts.AllowRepoBuild && !cfg.RepoBuildAllowed(string(indexer.LangRust)) {
 				// rust-analyzer reads less with build scripts and macros off:
 				// an index from that mode must not satisfy a run that allows them.
@@ -316,7 +317,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 				// what the index was built from, so today's hashes are the
 				// index's hashes (see RestoreCompilerProof).
 				if !sidecarHasHashes(dir, s.Project) {
-					if werr := writeCacheKey(dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed)); werr != nil && opts.Logger != nil {
+					if werr := writeCacheKey(dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed), sidecarExtra{NodeVersion: nodeVerFor(plan, s.Project.Language, plan.Toolchain.Tools[indexer.ToolNode].Version)}); werr != nil && opts.Logger != nil {
 						opts.Logger.Warn("could not record file hashes beside the cached index", "dir", dir, "error", werr)
 					}
 				}
@@ -403,7 +404,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 						return
 					}
 				}
-				if werr := writeCacheKey(dir, p.step.Project, p.key, files, cs.Version, toolFingerprint(p.step.Installed)); werr != nil && opts.Logger != nil {
+				if werr := writeCacheKey(dir, p.step.Project, p.key, files, cs.Version, toolFingerprint(p.step.Installed), sidecarExtra{NodeVersion: nodeVerFor(plan, p.step.Project.Language, plan.Toolchain.Tools[indexer.ToolNode].Version)}); werr != nil && opts.Logger != nil {
 					opts.Logger.Warn("could not record the indexer cache key", "dir", dir, "error", werr)
 				}
 				return
@@ -1049,17 +1050,49 @@ func hashFile(path string) string {
 // the file that changed. The list is about 100 bytes a file, 2.5 MB on a
 // 25,000-file project, read only on that path.
 type cacheSidecar struct {
-	Key      string            `json:"key"`
-	Size     int64             `json:"size"`
-	Language string            `json:"language,omitempty"`
-	Dir      string            `json:"dir,omitempty"`
-	Files    map[string]string `json:"files,omitempty"`
+	// NodeVersion is the `node --version` banner of the Node a native
+	// TypeScript or Python index was made with.
+	NodeVersion string            `json:"node_version,omitempty"`
+	Key         string            `json:"key"`
+	Size        int64             `json:"size"`
+	Language    string            `json:"language,omitempty"`
+	Dir         string            `json:"dir,omitempty"`
+	Files       map[string]string `json:"files,omitempty"`
 	// ToolVersion is the version the indexer reported when the index was
 	// written, and ToolBinary the fingerprint of the binary that reported it
 	// (toolFingerprint). Together they let a later run whose version probe
 	// timed out key the index as the same tool did.
 	ToolVersion string `json:"tool_version,omitempty"`
 	ToolBinary  string `json:"tool_binary,omitempty"`
+}
+
+// sidecarExtra is what a sidecar records beyond the key and the files:
+// provenance a later run or a reader of the index wants.
+type sidecarExtra struct {
+	NodeVersion string
+}
+
+// nodeMode adds the Node major to a native TypeScript or Python run's
+// runner mode, so an index made under one Node line is not reused under
+// another (their module resolution differs between lines). A patch
+// release does not change it.
+func nodeMode(mode string, lang indexer.Language, nodeBanner string) string {
+	if mode != indexer.RunnerNative || (lang != indexer.LangTypeScript && lang != indexer.LangPython) {
+		return mode
+	}
+	if major, ok := indexer.ParseNodeMajor(nodeBanner); ok {
+		return fmt.Sprintf("%s+node@%d", mode, major)
+	}
+	return mode
+}
+
+// nodeVerFor is the Node banner a sidecar should record: the plan's Node when
+// it ran the indexer, "" when the indexer ran elsewhere or is not Node.
+func nodeVerFor(plan indexer.Plan, lang indexer.Language, banner string) string {
+	if nodeMode(plan.RunnerFor(lang), lang, banner) == plan.RunnerFor(lang) {
+		return ""
+	}
+	return strings.TrimSpace(banner)
 }
 
 // toolFingerprint identifies an installed indexer without running it: its
@@ -1146,7 +1179,7 @@ func projectFileHashes(p indexer.Project, files []model.File) map[string]string 
 	return out
 }
 
-func writeCacheKey(dir string, p indexer.Project, key string, files []model.File, toolVersion, toolBinary string) error {
+func writeCacheKey(dir string, p indexer.Project, key string, files []model.File, toolVersion, toolBinary string, extra sidecarExtra) error {
 	fi, err := os.Stat(indexPath(dir, p))
 	if err != nil {
 		return err
@@ -1155,6 +1188,7 @@ func writeCacheKey(dir string, p indexer.Project, key string, files []model.File
 		Key: key, Size: fi.Size(), Language: string(p.Language), Dir: p.Dir,
 		Files:       projectFileHashes(p, files),
 		ToolVersion: toolVersion, ToolBinary: toolBinary,
+		NodeVersion: extra.NodeVersion,
 	})
 	if err != nil {
 		return err
