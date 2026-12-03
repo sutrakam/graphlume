@@ -111,6 +111,12 @@ Index first, resolve second, import third:
 				return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
 			}
 
+			unlock, err := lockIndex(ctx, dbPath)
+			if err != nil {
+				return err
+			}
+			defer unlock()
+
 			// Read-write: this mutates the committed run in place, which is the
 			// same posture `graphlume watch` takes for incremental updates.
 			db, err := openWritable(ctx, g, dbPath)

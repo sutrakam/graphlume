@@ -1140,8 +1140,15 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 					}
 				}
 				if vacuum {
-					rw, err := store.Open(ctx, store.Options{Path: dbPath})
+					unlock, lerr := lockIndex(ctx, dbPath)
+					rw, err := (*store.DB)(nil), lerr
+					if lerr == nil {
+						rw, err = store.Open(ctx, store.Options{Path: dbPath})
+					}
 					if err != nil {
+						if lerr == nil {
+							unlock()
+						}
 						checks = append(checks, check{Name: "vacuum", Status: "fail", Detail: err.Error()})
 					} else {
 						var beforeSize int64
@@ -1152,6 +1159,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 						_, vErr := rw.ExecContext(ctx, "VACUUM")
 						stop()
 						_ = rw.Close()
+						unlock()
 						if vErr != nil {
 							checks = append(checks, check{Name: "vacuum", Status: "fail", Detail: vErr.Error()})
 						} else {
@@ -2341,6 +2349,11 @@ Safe and idempotent; does not rebuild or clear existing indexed data.`,
 			if _, err := os.Stat(dbPath); os.IsNotExist(err) {
 				return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
 			}
+			unlock, err := lockIndex(ctx, dbPath)
+			if err != nil {
+				return err
+			}
+			defer unlock()
 			db, err := store.Open(ctx, store.Options{Path: dbPath})
 			if err != nil {
 				return fmt.Errorf("open index: %w", err)

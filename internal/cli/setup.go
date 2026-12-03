@@ -80,22 +80,30 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		}
 		_ = writeIfAbsent(filepath.Join(dir, ".gitignore"), "*\n")
 
+		unlockSetup, err := lockIndex(ctx, primary)
+		if err != nil {
+			return err
+		}
 		db, err := store.Open(ctx, store.Options{Path: primary})
 		if err != nil {
+			unlockSetup()
 			return fmt.Errorf("open index db: %w", err)
 		}
 		_ = store.VerifyFTS5(ctx, db.DB)
 		applied, err = store.Migrate(ctx, db.DB, time.Now().Unix)
 		if err != nil {
 			_ = db.Close()
+			unlockSetup()
 			return fmt.Errorf("apply schema: %w", err)
 		}
 		version, err = store.SchemaVersion(ctx, db.DB)
 		if err != nil {
 			_ = db.Close()
+			unlockSetup()
 			return fmt.Errorf("read schema version: %w", err)
 		}
 		_ = db.Close()
+		unlockSetup()
 	}
 
 	var installSummary []installResult

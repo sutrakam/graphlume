@@ -161,26 +161,35 @@ func newInitCmd(g *Global) *cobra.Command {
 			})
 			defer initSpin.Stop()
 
+			unlockInit, err := lockIndex(ctx, primary)
+			if err != nil {
+				return err
+			}
 			db, err := store.Open(ctx, store.Options{Path: primary})
 			if err != nil {
+				unlockInit()
 				return err
 			}
 
 			if err := store.VerifyFTS5(ctx, db.DB); err != nil {
 				_ = db.Close()
+				unlockInit()
 				return err
 			}
 			applied, err := store.Migrate(ctx, db.DB, time.Now().Unix)
 			if err != nil {
 				_ = db.Close()
+				unlockInit()
 				return fmt.Errorf("apply schema: %w", err)
 			}
 			version, err := store.SchemaVersion(ctx, db.DB)
 			if err != nil {
 				_ = db.Close()
+				unlockInit()
 				return err
 			}
 			_ = db.Close()
+			unlockInit()
 
 			if home, err := os.UserHomeDir(); err == nil {
 				lockPath := filepath.Join(dir, "reindex.lock")
