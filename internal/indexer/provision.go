@@ -596,11 +596,16 @@ type Installed struct {
 
 // Provisioner installs pinned indexers, subject to policy.
 type Provisioner struct {
-	Runner  Runner
-	Policy  config.ProvisionPolicy
-	Prompt  PromptFunc
-	Audit   AuditSink
-	Timeout time.Duration
+	// NPMInstall is config accuracy.indexers.npm_install: "", "npm",
+	// "native" or "npm-ci". Empty means npm.
+	NPMInstall string
+	// ManagedNode is config accuracy.indexers.managed_node.
+	ManagedNode bool
+	Runner      Runner
+	Policy      config.ProvisionPolicy
+	Prompt      PromptFunc
+	Audit       AuditSink
+	Timeout     time.Duration
 
 	// AssumeYes is the caller's explicit opt-in for a non-interactive session.
 	// It is a flag the human typed, never a default and never inferred from a

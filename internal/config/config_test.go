@@ -377,3 +377,61 @@ func TestPullWorkflowIsUserConfigOnly(t *testing.T) {
 		t.Fatal(".graphlume.yml set pull.workflow; a repository must not choose which workflow it is trusted from")
 	}
 }
+
+// The W6 keys default to the pre-1.1 behaviour (README M18) and only user
+// config can change them.
+func TestW6IndexerKeysDefaultOffAndAreUserOnly(t *testing.T) {
+	d := Defaults()
+	if d.IndexerNPMInstall != NPMInstallNPM || d.IndexerManagedNode || d.IndexerContainerWorkcopy ||
+		d.IndexerJavaOffline || d.IndexerVueMirrors != VueMirrorsBeside || d.IndexerStreamingProof {
+		t.Fatalf("defaults changed behaviour: %+v", d)
+	}
+
+	home := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", home)
+	writeFile(t, filepath.Join(home, "config.yml"), `
+accuracy:
+  indexers:
+    npm_install: native
+    managed_node: true
+    container_workcopy: true
+    java_offline: true
+    vue_mirrors: shadow
+    streaming_proof: true
+`)
+	cfg, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IndexerNPMInstall != NPMInstallNative || !cfg.IndexerManagedNode || !cfg.IndexerContainerWorkcopy ||
+		!cfg.IndexerJavaOffline || cfg.IndexerVueMirrors != VueMirrorsShadow || !cfg.IndexerStreamingProof {
+		t.Fatalf("user config not applied: %+v", cfg)
+	}
+
+	repo := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	writeFile(t, filepath.Join(repo, RepoConfigName), `
+accuracy:
+  indexers:
+    npm_install: native
+    managed_node: true
+    container_workcopy: true
+`)
+	cfg, err = Load(repo)
+	if err == nil && (cfg.IndexerNPMInstall != NPMInstallNPM || cfg.IndexerManagedNode || cfg.IndexerContainerWorkcopy) {
+		t.Fatal("SECURITY: repo config changed how indexers are installed or run")
+	}
+}
+
+func TestW6IndexerKeysValidate(t *testing.T) {
+	c := Defaults()
+	c.IndexerNPMInstall = "yarn"
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "npm_install") {
+		t.Fatalf("npm_install: yarn accepted: %v", err)
+	}
+	c = Defaults()
+	c.IndexerVueMirrors = "elsewhere"
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "vue_mirrors") {
+		t.Fatalf("vue_mirrors: elsewhere accepted: %v", err)
+	}
+}

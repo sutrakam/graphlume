@@ -88,6 +88,28 @@ func (p ProvisionPolicy) Valid() bool {
 	return false
 }
 
+// How GraphLume installs its npm-distributed indexers
+// (accuracy.indexers.npm_install).
+const (
+	// NPMInstallNPM runs `npm install --global --prefix ~/.graphlume/npm`
+	// over tarballs GraphLume verified: the 1.0 behaviour and the 1.1
+	// default. npm resolves the dependencies.
+	NPMInstallNPM = "npm"
+	// NPMInstallNative fetches every package of the closure from an
+	// embedded manifest, checks each SHA-512, and unpacks it with no npm.
+	NPMInstallNative = "native"
+	// NPMInstallNPMCI writes the embedded closure as a package-lock.json and
+	// runs `npm ci --ignore-scripts`, so npm installs exactly that closure.
+	NPMInstallNPMCI = "npm-ci"
+)
+
+// Where Vue single-file-component mirrors are written
+// (accuracy.indexers.vue_mirrors).
+const (
+	VueMirrorsBeside = "beside" // <file>.vue.ts next to the component (1.0)
+	VueMirrorsShadow = "shadow" // <project>/.graphlume/shadow/<rel>.vue.ts
+)
+
 // MCPProfile bounds how many tools are exposed to an agent.
 //
 // This is a correctness setting, not cosmetics: every exposed tool's schema is
@@ -383,6 +405,24 @@ type UserConfig struct {
 			// which is the difference between exact confidence and none.
 			MountLocalArtifacts bool `yaml:"mount_local_artifacts"`
 
+			// NPMInstall is how npm-distributed indexers are installed:
+			// npm (default), native or npm-ci. USER CONFIG ONLY.
+			NPMInstall string `yaml:"npm_install"`
+			// ManagedNode lets GraphLume download a pinned, SHA-256-checked
+			// Node for the indexers when none is usable. USER CONFIG ONLY.
+			ManagedNode bool `yaml:"managed_node"`
+			// ContainerWorkcopy runs a containerised build on a disposable
+			// copy of the repository instead of the checkout. USER CONFIG ONLY.
+			ContainerWorkcopy bool `yaml:"container_workcopy"`
+			// JavaOffline runs the containerised Java build with no network,
+			// from a cache a previous online run warmed. USER CONFIG ONLY.
+			JavaOffline bool `yaml:"java_offline"`
+			// VueMirrors is where .vue mirrors are written: beside or shadow.
+			VueMirrors string `yaml:"vue_mirrors"`
+			// StreamingProof applies each project's compiler proof as soon as
+			// that project is imported, instead of after the last one.
+			StreamingProof bool `yaml:"streaming_proof"`
+
 			// Declined lists the setup offers this user answered no to in
 			// `graphlume init`, so they are not asked again. It is written by
 			// RememberDeclined and cleared by ForgetDeclined (`graphlume
@@ -666,6 +706,14 @@ type Config struct {
 	IndexerMaxParallel         int
 	IndexerNodeHeapMB          int
 
+	// W6 keys; see UserConfig.Accuracy.Indexers. User config only.
+	IndexerNPMInstall        string
+	IndexerManagedNode       bool
+	IndexerContainerWorkcopy bool
+	IndexerJavaOffline       bool
+	IndexerVueMirrors        string
+	IndexerStreamingProof    bool
+
 	// IndexerDeclined is accuracy.indexers.declined: the setup offers the
 	// user said no to. User config only.
 	IndexerDeclined   []string
@@ -790,6 +838,8 @@ func Defaults() Config {
 		Accuracy:           AccuracyAuto,
 		ProvisionPolicy:    ProvisionPrompt,
 		IndexerRunner:      "native",
+		IndexerNPMInstall:  NPMInstallNPM,
+		IndexerVueMirrors:  VueMirrorsBeside,
 		IndexerTimeout:     10 * time.Minute,
 		IndexerMaxParallel: defaultIndexerParallel(),
 		// Prompt grounding is opt-in: off until the user config, a flag or
@@ -1134,6 +1184,16 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if uc.Accuracy.Indexers.NodeHeapMB > 0 {
 		cfg.IndexerNodeHeapMB = uc.Accuracy.Indexers.NodeHeapMB
 	}
+	if v := strings.TrimSpace(uc.Accuracy.Indexers.NPMInstall); v != "" {
+		cfg.IndexerNPMInstall = v
+	}
+	if v := strings.TrimSpace(uc.Accuracy.Indexers.VueMirrors); v != "" {
+		cfg.IndexerVueMirrors = v
+	}
+	cfg.IndexerManagedNode = uc.Accuracy.Indexers.ManagedNode
+	cfg.IndexerContainerWorkcopy = uc.Accuracy.Indexers.ContainerWorkcopy
+	cfg.IndexerJavaOffline = uc.Accuracy.Indexers.JavaOffline
+	cfg.IndexerStreamingProof = uc.Accuracy.Indexers.StreamingProof
 	cfg.IndexerDeclined = append([]string(nil), uc.Accuracy.Indexers.Declined...)
 	if uc.PromptGrounding.Enabled != nil {
 		cfg.PromptGrounding.Enabled = *uc.PromptGrounding.Enabled
@@ -1262,6 +1322,16 @@ func (c Config) Validate() error {
 	}
 	if c.IndexerRunner != "native" && c.IndexerRunner != "docker" {
 		return fmt.Errorf("accuracy.indexers.runner %q: want native or docker", c.IndexerRunner)
+	}
+	switch c.IndexerNPMInstall {
+	case "", NPMInstallNPM, NPMInstallNative, NPMInstallNPMCI:
+	default:
+		return fmt.Errorf("accuracy.indexers.npm_install %q: want npm, native or npm-ci", c.IndexerNPMInstall)
+	}
+	switch c.IndexerVueMirrors {
+	case "", VueMirrorsBeside, VueMirrorsShadow:
+	default:
+		return fmt.Errorf("accuracy.indexers.vue_mirrors %q: want beside or shadow", c.IndexerVueMirrors)
 	}
 	switch c.Enrichment {
 	case "", EnrichmentBackground, EnrichmentForeground:

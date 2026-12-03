@@ -206,6 +206,12 @@ type Plan struct {
 	// cache. Off by default.
 	MountLocalArtifacts bool
 
+	// W6 keys copied from config (user config only).
+	NPMInstall        string
+	ManagedNode       bool
+	ContainerWorkcopy bool
+	JavaOffline       bool
+
 	// Sources counts source files per language for the languages whose code
 	// can exist without a project marker (Python, C and C++, C#). It is how
 	// `indexers list` reports twelve Python scripts with no pyproject.toml, or
@@ -367,6 +373,10 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		Containers:          containerLanguages(cfg.IndexerContainers),
 		Timeout:             cfg.IndexerTimeout,
 		MountLocalArtifacts: cfg.IndexerMountLocalArtifacts,
+		NPMInstall:          cfg.IndexerNPMInstall,
+		ManagedNode:         cfg.IndexerManagedNode,
+		ContainerWorkcopy:   cfg.IndexerContainerWorkcopy,
+		JavaOffline:         cfg.IndexerJavaOffline,
 		NodeHeapMB:          cfg.IndexerNodeHeapMB,
 		MaxParallel:         cfg.IndexerMaxParallel,
 		AllowRepoBuild:      cfg.Restrictions.PermitRepoBuild(opts.AllowRepoBuild),
@@ -408,6 +418,8 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 	plan.Toolchain = Probe(ctx, opts.Runner, opts.Audit, toolsFor(projects, plan.RunnerFor)...)
 
 	prov := &Provisioner{
+		NPMInstall:   cfg.IndexerNPMInstall,
+		ManagedNode:  cfg.IndexerManagedNode,
 		Runner:       opts.Runner,
 		Policy:       cfg.ProvisionPolicy,
 		Prompt:       opts.Prompt,
@@ -800,6 +812,8 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 	}
 
 	prov := &Provisioner{
+		NPMInstall:   plan.NPMInstall,
+		ManagedNode:  plan.ManagedNode,
 		Runner:       opts.Runner,
 		Policy:       policyOrDefault(plan),
 		Prompt:       opts.Prompt,
@@ -824,6 +838,8 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 		Containers:          plan.Containers,
 		Toolchain:           plan.Toolchain,
 		MountLocalArtifacts: plan.MountLocalArtifacts,
+		ContainerWorkcopy:   plan.ContainerWorkcopy,
+		JavaOffline:         plan.JavaOffline,
 		NodeHeapMB:          plan.NodeHeapMB,
 	}
 	if v, ok := installedGo(plan.Toolchain); ok {

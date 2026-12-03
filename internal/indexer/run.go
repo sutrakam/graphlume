@@ -61,6 +61,11 @@ type Executor struct {
 	// config.UserConfig for what it costs.
 	MountLocalArtifacts bool
 
+	// ContainerWorkcopy is config accuracy.indexers.container_workcopy.
+	ContainerWorkcopy bool
+	// JavaOffline is config accuracy.indexers.java_offline.
+	JavaOffline bool
+
 	// Timeout bounds one indexer. This is config.Config.IndexerTimeout: a
 	// Gradle build on a cold cache genuinely takes minutes, and the user is the
 	// only one who knows how many they are willing to wait.
