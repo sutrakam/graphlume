@@ -97,6 +97,18 @@ func preTool(ctx context.Context, g *Global, stdin io.Reader) (answer []byte, do
 	if !ok {
 		return nil, done
 	}
+	return preToolFromInput(ctx, g, in, deadline)
+}
+
+// preToolFromInput is preTool for an input already read; deadline bounds the
+// whole call.
+func preToolFromInput(ctx context.Context, g *Global, in hookrouter.Input, deadline time.Time) (answer []byte, done func()) {
+	done = func() {}
+	defer func() {
+		if recover() != nil {
+			answer, done = nil, func() {}
+		}
+	}()
 	rem := time.Until(deadline)
 	if rem <= 0 {
 		return nil, done
@@ -120,48 +132,7 @@ func preTool(ctx context.Context, g *Global, stdin io.Reader) (answer []byte, do
 			}
 			ch <- d
 		}()
-		root := hookRoot(g, in.CWD)
-		if root == "" {
-			return
-		}
-		cfg, err := hookrouter.LoadConfig(root)
-		if err != nil {
-			return // doctor says why
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return
-		}
-		var closeIndex func()
-		defer func() {
-			if closeIndex != nil {
-				closeIndex()
-			}
-		}()
-		r := hookrouter.Router{
-			Root: root, Config: cfg, Binary: hookBinary(),
-			Rules: func() hookrouter.Rules { return hookRules(home, root, in.CWD) },
-			Index: func(ctx context.Context) hookrouter.Index {
-				ix, stop := openHookIndex(ctx, root)
-				closeIndex = stop
-				if ix == nil {
-					return nil // not ix: a nil *Index in the interface is not nil
-				}
-				return ix
-			},
-			SemanticDiff: semanticDiffAvailable(g),
-			PrecheckRead: true,
-			Ledger:       func(context.Context) hookrouter.SessionLedger { return hookSessionLedger{root: root} },
-		}
-		out, row, record := r.Dispatch(decideCtx, in)
-		if out != nil {
-			encoded, err := out.Encode()
-			if err != nil {
-				return
-			}
-			d.answer = encoded
-		}
-		d.root, d.row, d.record = root, row, record
+		d.answer, d.root, d.row, d.record = decidePreToolRecord(decideCtx, g, in, nil)
 	}()
 
 	var res decision

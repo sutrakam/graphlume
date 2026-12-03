@@ -21,6 +21,7 @@ import (
 	depsdb "github.com/satyendrakumarsingh/graphlume/internal/deps"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
+	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -100,6 +101,12 @@ type Deps struct {
 	EditRole string
 
 	Refresher Refresher
+
+	// HookPreTool, when set, answers the hook_pre_tool tool: the PreToolUse
+	// decision computed in this process, so an mcp_tool hook avoids a
+	// process start per tool call. Set by serve when the project's Claude
+	// settings hold the mcp form of the hook (`init --claude --hook=mcp`).
+	HookPreTool func(ctx context.Context, in hookrouter.Input) []byte
 
 	// Estate answers the estate tool: the members of a multi-repository
 	// estate, opened read-only. Nil means no estate is configured, and the
@@ -402,6 +409,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	if err := s.registerTools(); err != nil {
 		return nil, err
 	}
+	s.registerHookTool()
 	s.registerTaskContext(allowed)
 	s.registerPrompt(allowed)
 	s.registerHandoff(allowed)

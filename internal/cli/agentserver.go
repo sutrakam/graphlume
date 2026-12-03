@@ -13,6 +13,8 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
+	"github.com/satyendrakumarsingh/graphlume/internal/hashcache"
+	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -131,6 +133,14 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		}
 		deps.Refresher = r
 		closers = append(closers, r.Close)
+		// Only when the project's Claude settings ask for it (init --claude
+		// --hook=mcp): the tool is not offered to anyone else.
+		if residentHookInstalled(cfg.RepoRoot) {
+			hashes := hashcache.New(4096)
+			deps.HookPreTool = func(ctx context.Context, in hookrouter.Input) []byte {
+				return decidePreTool(ctx, g, in, hashes)
+			}
+		}
 	}
 	estate, err := openServeEstate(cfg, opts.Estate)
 	if err != nil {
