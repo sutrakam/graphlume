@@ -17,6 +17,9 @@ type Line struct {
 	Saved int64 `json:"tokens_saved"`
 	// Basis says what Raw is.
 	Basis string `json:"basis"`
+	// FollowUp is what the same session read of the same file after the
+	// guard answered (Read guard only; 0 when the recorder kept no reads).
+	FollowUp int64 `json:"follow_up_read_bytes,omitempty"`
 }
 
 // Day is one local calendar day.
@@ -112,6 +115,46 @@ func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 		g.ByDay[i].Saved /= 4
 	}
 	// From the bytes, so the total is not short by each line's rounding.
+	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
+	return g
+}
+
+// SumNet is Sum with the Read guard's figure made net: from each file it
+// answered for, it subtracts what the same session then read of that file
+// (the PostToolUse recorder's rows). With no read rows it is Sum.
+func SumNet(rows []hookledger.Row, reads []hookledger.ReadRow, days int, since time.Time) Gain {
+	g := Sum(rows, days, since)
+	if len(reads) == 0 {
+		return g
+	}
+	type key struct{ session, hash string }
+	first := map[key]time.Time{}
+	for _, r := range rows {
+		if r.ExitCode != nil || r.Route != hookledger.RouteRead {
+			continue
+		}
+		k := key{r.Session, r.Hash}
+		if t, ok := first[k]; !ok || r.Time.Before(t) {
+			first[k] = r.Time
+		}
+	}
+	byDay := map[string]int{}
+	for i, d := range g.ByDay {
+		byDay[d.Date] = i
+	}
+	for _, rd := range reads {
+		t, ok := first[key{rd.Session, rd.Hash}]
+		if rd.Rewritten || !ok || rd.Time.Before(t) {
+			continue
+		}
+		g.Read.FollowUp += rd.Bytes
+		if i, ok := byDay[rd.Time.Local().Format("2006-01-02")]; ok {
+			g.ByDay[i].Saved -= rd.Bytes / 4
+		}
+	}
+	g.Read.Saved = (g.Read.Raw - g.Read.Compressed - g.Read.FollowUp) / 4
+	g.Read.Basis = "net: the whole file, less the outline, less what the session read of that file afterwards"
+	g.TotalShown += g.Read.FollowUp
 	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
 	return g
 }

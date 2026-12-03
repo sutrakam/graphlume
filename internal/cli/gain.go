@@ -26,8 +26,10 @@ func newGainCmd(g *Global) *cobra.Command {
 		Long: `Adds up .graphlume/hooks.db: the output of wrapped commands before and after,
 and what the Read and Grep guards answered in place of a file or a search.
 
-The wrapped commands are measured. The Read guard's figure is an upper bound (the
-parts read afterwards are not subtracted) and the Grep guard's an estimate; each
+The wrapped commands are measured. The Read guard's figure is net of what the
+session read of the same file afterwards when the PostToolUse recorder is
+registered ('init --claude'), and an upper bound otherwise; the Grep guard's is
+an estimate; each
 line says which. Tokens are bytes / 4. GraphLume's MCP answers, when an audit log
 records them, are listed but not added: what an agent would otherwise have read is
 not known. The prompt cache is not here either: its figures are Claude Code's, and
@@ -46,7 +48,7 @@ not known. The prompt cache is not here either: its figures are Claude Code's, a
 			if err != nil {
 				return err
 			}
-			sum := discover.Sum(rows, days, since)
+			sum := discover.SumNet(rows, ledgerReads(cmd.Context(), root, since), days, since)
 			sum.MCP = mcpUsage(root, since)
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), sum)
@@ -56,6 +58,17 @@ not known. The prompt cache is not here either: its figures are Claude Code's, a
 	}
 	cmd.Flags().IntVar(&days, "days", 7, "how many days back to count")
 	return cmd
+}
+
+// ledgerReads is what the PostToolUse recorder kept since t; none without it.
+func ledgerReads(ctx context.Context, root string, t time.Time) []hookledger.ReadRow {
+	l, err := hookledger.OpenReadOnly(ctx, root)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = l.Close() }()
+	reads, _ := l.ReadsSince(ctx, t)
+	return reads
 }
 
 // ledgerRows is the project's ledger since t; a project without one has none.
