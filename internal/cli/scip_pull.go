@@ -122,6 +122,9 @@ unpacked, with no network at all.
 				if lookback < 0 {
 					return fmt.Errorf("%w: --lookback must not be negative", errInvalidArgument)
 				}
+				if err := refuseIfDownloadsForbidden(g, "graphlume scip pull"); err != nil {
+					return err
+				}
 				steps := newBusySteps(cmd.OutOrStdout(), g)
 				defer steps.stop()
 				steps.step("Checking the GitHub CLI sign-in")

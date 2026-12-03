@@ -20,6 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -450,6 +451,18 @@ type ghArtifactRun struct {
 
 var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
+// refuseIfDownloadsForbidden stops a command that downloads from GitHub when
+// a restriction forbids downloads (GRAPHLUME_OFFLINE=1, a user or repository
+// restrictions: block, or the machine policy), before gh is run.
+func refuseIfDownloadsForbidden(g *Global, what string) error {
+	if by := indexer.DownloadsForbiddenBy(g.Config().Restrictions); by != "" {
+		return fmt.Errorf("%s downloads from GitHub, and downloads are forbidden by %s; "+
+			"build locally with 'graphlume index', or install a file you already have with 'graphlume snapshot pull --from FILE'",
+			what, by)
+	}
+	return nil
+}
+
 func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullReport, error) {
 	ctx := cmd.Context()
 	root := g.Config().RepoRoot
@@ -460,6 +473,10 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 	if fileExists(dbPath) && !opt.Force {
 		return nil, fmt.Errorf("an index already exists at %s; pass --force to replace it "+
 			"(the current one is kept as %s until the new one is installed)", dbPath, filepath.Base(dbPath)+".bak")
+	}
+
+	if err := refuseIfDownloadsForbidden(g, "graphlume index pull"); err != nil {
+		return nil, err
 	}
 
 	steps := newBusySteps(cmd.OutOrStdout(), g)

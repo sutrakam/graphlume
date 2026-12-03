@@ -986,3 +986,29 @@ func TestIndexPullRequiredAttestationNamesTheGHVersionItNeeds(t *testing.T) {
 		t.Fatalf("want a refusal naming gh 2.67, got %v", err)
 	}
 }
+
+// GRAPHLUME_OFFLINE=1 forbids every download (internal/security), and the
+// pull commands download from GitHub. They refused nothing.
+func TestPullObeysTheDownloadRestriction(t *testing.T) {
+	gh := installFakeGH(t)
+	root := indexedRepo(t)
+	gh.serve(t, headOf(t, root), 7, zipOfExport(t, exportTo(t, root)), false)
+	other := cloneOf(t, root)
+	t.Setenv("GRAPHLUME_OFFLINE", "1")
+	for _, args := range [][]string{{"index", "pull", "--repo", "acme/shop"}, {"scip", "pull", "--repo", "acme/shop"}} {
+		if args[0] == "scip" {
+			for _, c := range []string{"init", "index"} {
+				if out, err := run(t, other, c); err != nil {
+					t.Fatalf("%s: %v\n%s", c, err, out)
+				}
+			}
+		}
+		_, err := run(t, other, args...)
+		if err == nil || !strings.Contains(err.Error(), "GRAPHLUME_OFFLINE") {
+			t.Errorf("%v: want a refusal naming GRAPHLUME_OFFLINE, got %v", args, err)
+		}
+	}
+	if calls, _ := os.ReadFile(filepath.Join(gh.dir, "calls.log")); len(calls) != 0 {
+		t.Errorf("gh was run despite the restriction:\n%s", calls)
+	}
+}
