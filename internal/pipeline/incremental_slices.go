@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
@@ -273,4 +274,49 @@ func settleOwed(ctx context.Context, reg *registry.Registry, runID int64, root s
 		_, _ = MountGoRouters(ctx, reg, runID)
 	}
 	return nil
+}
+
+// recoverQueuedChanges re-resolves the callers of files an earlier pass
+// replaced and never re-resolved (a changed row is still queued). It returns
+// how many files it re-resolved. With nothing queued it does nothing.
+func recoverQueuedChanges(ctx context.Context, reg *registry.Registry, runID int64, opts IncrementalOptions) (int, error) {
+	changes, err := reg.QueuedChanges(ctx, runID)
+	if err != nil {
+		return 0, fmt.Errorf("read queued changes: %w", err)
+	}
+	if len(changes) == 0 {
+		return 0, nil
+	}
+	backlog := newResolveBacklog(reg, runID, opts.BacklogDir)
+	_, owed, err := backlog.load(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("read the resolve queue: %w", err)
+	}
+	plan, err := planReresolve(ctx, reg, runID, nil)
+	if err != nil {
+		return 0, fmt.Errorf("plan re-resolution: %w", err)
+	}
+	lim := resolveLimit{cap: opts.ResolveCap, take: opts.ResolveCap > 0, backlog: backlog, owed: owed}
+	resolved, err := reresolveIncremental(ctx, reg, runID, plan, true, lim)
+	if err != nil {
+		return 0, fmt.Errorf("incremental resolve: %w", err)
+	}
+	left, owedNow, err := backlog.load(ctx)
+	if err != nil {
+		return len(resolved), err
+	}
+	owedNow = owedNow.Or(owedFor(resolved))
+	for _, c := range changes {
+		if strings.HasSuffix(c.Path, ".go") {
+			owedNow.GoTypes = true
+		}
+	}
+	if lim.take && len(left) > 0 {
+		return len(resolved), backlog.save(ctx, left, owedNow)
+	}
+	if err := settleOwed(ctx, reg, runID, opts.Root, owedNow); err != nil {
+		return len(resolved), err
+	}
+	owedNow.GoTypes = len(left) > 0 && owedNow.GoTypes
+	return len(resolved), backlog.save(ctx, left, owedNow)
 }

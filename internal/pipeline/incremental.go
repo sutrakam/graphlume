@@ -774,6 +774,14 @@ func Refresh(
 	if err != nil {
 		return stats, err
 	}
+	if stats.Remaining == 0 {
+		// Files an earlier pass replaced and died before re-resolving.
+		n, err := recoverQueuedChanges(ctx, reg, runID, incOpts)
+		if err != nil {
+			return stats, err
+		}
+		stats.ReResolved += int64(n)
+	}
 	if stats.Remaining == 0 && opts.ResolveCap > 0 {
 		// Every changed file is in. Files whose references a step left for the
 		// next are resolved now, while the budget lasts. An uncapped pass

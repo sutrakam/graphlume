@@ -324,6 +324,41 @@ func reresolveIncremental(
 		changed = append(changed, path)
 	}
 	sort.Strings(changed)
+
+	// Changes replaced by a pass that never re-resolved them (it died, or ran
+	// without resolving): their rows are still queued. Their callers are
+	// chosen as rule 3 chooses them, from the names the file defined before
+	// (kept with the row) and the names it defines now; the import rule is
+	// applied as for an added file, since what changed is not known.
+	leftovers, err := reg.QueuedChanges(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("read queued changes: %w", err)
+	}
+	var recovered []string
+	for _, c := range leftovers {
+		if _, inPlan := p.kinds[c.Path]; inPlan {
+			continue
+		}
+		recovered = append(recovered, c.Path)
+		for _, n := range c.NamesBefore {
+			names[n] = struct{}{}
+		}
+		for _, k := range importKeysOf(c.Path) {
+			importKeys[k] = struct{}{}
+		}
+		if f, ok := byPath[c.Path]; ok {
+			sel.from(ctx, "recovered", byID, f.ID)
+			syms, err := reg.FileSymbols(ctx, f.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, s := range syms {
+				if s.Kind != registry.FileCallerKind && s.Kind != string(model.KindConfiguration) {
+					names[s.Name] = struct{}{}
+				}
+			}
+		}
+	}
 	for _, rel := range changed {
 		kind := p.kinds[rel]
 		before, after := p.before[rel], p.after[rel]
@@ -406,7 +441,7 @@ func reresolveIncremental(
 	// The Go router mounts read only Go files and go.mod; with none of them
 	// changed they would rewrite what is there. See ResolveOptions.
 	goChanged := false
-	for _, rel := range changed {
+	for _, rel := range append(append([]string(nil), changed...), recovered...) {
 		if strings.HasSuffix(rel, ".go") || path.Base(rel) == "go.mod" || path.Base(rel) == "go.work" {
 			goChanged = true
 			break
@@ -419,7 +454,7 @@ func reresolveIncremental(
 	done := selection{}
 	inheritanceBefore := p.inheritance
 	extraPaths := changed
-	consumedPaths := changed
+	consumedPaths := append(append([]string(nil), changed...), recovered...)
 	for round := 0; round == 0 || len(sel) > 0; round++ {
 		if round == maxAncestryRounds {
 			// Still moving after the bound: resolve everything not yet

@@ -153,3 +153,36 @@ func TestUncappedPassLeavesTheQueue(t *testing.T) {
 		t.Errorf("queue = %v (%v), want [b.go] untouched", queued, err)
 	}
 }
+
+// TestAChangeReplacedButNeverReResolvedIsRecovered: b.go calls C, which no
+// file defines. a.go gains C. The pass that replaced a.go dies before
+// re-resolving (Resolve: false stands in for the crash). The next pass sees no
+// changed file on disk, so only the recorded change can select b.go.
+func TestAChangeReplacedButNeverReResolvedIsRecovered(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, map[string]string{
+		"a.go": "package p\n\nfunc A() {}\n",
+		"b.go": "package p\n\nfunc B() { C() }\n",
+	})
+	h.resolveAll()
+	h.write("a.go", "package p\n\nfunc A() {}\n\nfunc C() {}\n")
+	changes, err := Diff(ctx, h.reg, h.runID, h.walker, harnessBuild)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Incremental(ctx, h.reg, h.runID, h.walker, changes, IncrementalOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{RunningAs: harnessBuild}); err != nil {
+		t.Fatal(err)
+	}
+	full := newHarness(t, map[string]string{
+		"a.go": "package p\n\nfunc A() {}\n\nfunc C() {}\n",
+		"b.go": "package p\n\nfunc B() { C() }\n",
+	})
+	full.resolveAll()
+	diffEdges(t, "recovered pass", h.edgeSet(), full.edgeSet())
+	if ch, _ := h.reg.QueuedChanges(ctx, h.runID); len(ch) != 0 {
+		t.Errorf("changed rows left after recovery: %+v", ch)
+	}
+}

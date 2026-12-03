@@ -12,7 +12,7 @@ import (
 // does exactly what it did before.
 //
 // Rule names: "pending", "backlog", "changed", "touching", "marker-subtree",
-// "language-class", "names", "return-types", "importers", "ancestry",
+// "language-class", "names", "return-types", "importers", "recovered", "ancestry",
 // "converge-all".
 type SelectionTrace struct {
 	mu     sync.Mutex
