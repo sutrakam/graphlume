@@ -884,6 +884,27 @@ scripts/bench/cold-index.sh /tmp/bench/graphlume /tmp/bench/linux
 machine if you can: the figures in performance.md were taken on a shared one and
 say so.
 
+## Token claims
+
+A sentence anywhere in the docs that puts a number on tokens saved links here
+or states its `n` (the docs test enforces it). Three kinds of figure are
+allowed, each with its own label:
+
+1. **Paired agent result**: the mean paired difference in total tokens
+   between an arm and control, from `benchmarks/agent/analyze.py`, with its
+   95% interval from a bootstrap over tasks and `n` = tasks. Only this kind
+   may be called "saves tokens in agent sessions".
+2. **Net read savings**: `graphlume gain`'s figure net of the reads that
+   followed an outline (the PostToolUse recorder, `hook post-tool`), labelled
+   "upper bound, n=<reads>". It counts bytes not read, not tokens the model
+   would have spent.
+3. **Schema size**: `graphlume tool list --profile <p>`. A standing cost per
+   request, not a saving, and an upper bound when the client defers schemas.
+
+Not allowed: a saving computed from one task, a figure from a run whose arms
+were chosen after the results, or a byte count presented as tokens without
+saying how it was converted.
+
 ## Pitfalls
 
 ### Pitfall 1: check your `GOARCH` before you benchmark anything

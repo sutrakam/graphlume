@@ -40,7 +40,7 @@ Correctness was judged **by hand**, one sampled edge at a time, on 14 open-sourc
 | `exact` | A compiler proved it (Go's type checker, or an imported SCIP index) | Not sampled: a compiler's answer is the ground truth the others are judged against |
 | `high` | Stated types and strong inference | **405 / 420 correct (96%)**, from 73% (C++, 22/30) to 100% by project (judge: human, n=420) |
 | `medium` | Scope and package boundaries | **249 / 259 correct (96%)** over the 9 projects that have one (judge: human, n=259) |
-| `low` | A hint that a name exists | **184 / 280 correct (66%)** (judge: human, n=280). Treat it as a lead, not an answer |
+| `low` | A hint that a name exists | **184 / 280 (66%)** by hand (judge: human, n=280); **0.0 – 2.8%** against a compiler on Go, TypeScript and Python (judge: compiler, n=218). Not a precision claim: the two judges disagree, see [§Method](docs/accuracy.md#method). Treat it as a lead, not an answer |
 
 | Recall and extraction | Measured |
 |---|---|
@@ -120,6 +120,8 @@ Every MCP tool's schema is sent to the model on every request, so the profile yo
 | `minimal` (default for `serve`) | 8 | ~2,650 tokens |
 | `standard` | 19 | ~6,600 tokens |
 | `full` | 50 | ~14,780 tokens |
+
+These are the schema sizes with every tool's schema loaded. A client that defers tool schemas until a tool is searched for (Claude Code's tool search) pays the full schema only for the tools it finds, so this table is the upper bound of the standing cost, not what every session pays. Measured with `graphlume tool list --profile <p>` on one build (judge: none, a byte count; n=1 build).
 
 
 Answers are bounded and paged: a list carries at most a page of rows and says how many it left out, so a function with thousands of callers does not flood the context.

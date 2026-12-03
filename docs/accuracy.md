@@ -21,7 +21,7 @@ sections run in order, and "Reproducing" is last.
 ## Result
 
 Heuristic `CALLS` edges adjudicated against a compiler-backed index, across
-three languages and five repositories — **30,975 adjudicated edges**:
+three languages and five repositories — **30,975 adjudicated edges** (judge: compiler, n=30,975):
 
 | Confidence | Go | TypeScript | Python | judged |
 |---|---|---|---|---|
@@ -29,8 +29,10 @@ three languages and five repositories — **30,975 adjudicated edges**:
 | `medium` | **5.7 – 18.5%** | **14.6%** | **37.5%** | 6,473 |
 | `low` | **2.0 – 2.8%** | **0.0%** | **0.0%** | 218 |
 
+judge: compiler (go/types, scip-typescript, scip-python); n = the "judged" column, in edges; unit: heuristic `CALLS` edge.
+
 Java was measured later, separately, on a smaller pool: 100.0% `high` on 82 of
-82 judged edges, 32.7% recall — see "Java: measured" below.
+82 judged edges (judge: scip, n=82), 32.7% recall — see "Java: measured" below.
 
 *Superseded in part, 13 November 2026.* These figures were adjudicated against a
 compiler index on five repositories in three languages and stand for them. The
@@ -482,6 +484,62 @@ declared dependency, and nothing per reference. `tests/scale` passes unchanged.
 
 ## Method
 
+Every figure on this page, in BENCHMARKS.md and in the README says how it was
+judged and on how many items: `(judge: <who>, n=<denominator>)`. A test
+(`internal/cli/docs_precision_claims_test.go`) fails on a figure without both.
+
+| Judge | What decided "correct" | May back a precision claim |
+|---|---|---|
+| `compiler` | Go's type checker, or a compiler-backed SCIP indexer, binding the same call site to one definition | yes |
+| `scip` | an imported SCIP index (same as `compiler`, named when only SCIP ran) | yes |
+| `human` | a person reading the source, on a random sample drawn before looking | yes, with the sample size and the projects named |
+| `heuristic` | a script's rule (for example a name match, or a count of bound references) | **no**: it is a count, not a judgment |
+| `llm` | a language model | **no** |
+
+**The unit.** `n` is the denominator of the figure: adjudicated edges for
+precision, call sites for recall. A figure given as a range by project says
+how many projects. Edges a compiler could not adjudicate are not in `n`;
+their share is the coverage, stated beside it.
+
+**Compiler adjudication.** The resolver's claim is read before any compiler
+upgrade (the edge's `prior_confidence`, or a separate run with
+`--accuracy fast --no-scip`), and joined to the compiler's single callee at
+the same file and line. Same name, same definition (FQN and file): correct.
+Same name, another definition: wrong. No compiler fact for that name there:
+not adjudicated.
+
+**Intervals.** Precision is pooled over a cell's adjudicated edges. Its
+uncertainty is a one-sided 95% lower bound from 10,000 bootstrap resamples of
+**repositories** (seed 20261202), because edges of one repository are not
+independent. A Wilson bound is printed beside it as a cross-check only.
+
+**Calibrated tiers** (`accuracy.calibrated_tiers`, off by default; the table
+is `internal/calibration/table_gen.go`, measured by
+`scripts/bench/calibrate/run.sh` on a pinned corpus of 20 public
+repositories). For each language and resolution rule:
+- `high` when the lower bound is at least 0.90, `medium` at least 0.50,
+  otherwise `low`;
+- a tier moves up only when the bound clears the new floor by 0.02, and down
+  only when it falls 0.02 below the current floor;
+- a cell with fewer than 5 repositories, fewer than 200 adjudicated edges or
+  under 30% coverage keeps its tier ("held");
+- a language with no compiler in the corpus is capped at `medium` and marked
+  "uncalibrated"; it never borrows another language's figure.
+
+Every tier change is listed in CHANGELOG with its bound and `n`.
+
+**The `low` tier.** A `low` figure is a precision claim only when judged by a
+compiler with `n` ≥ 200 over at least 5 repositories. A hand-checked `low`
+sample is reported, tagged `judge: human`, and labelled "not a precision
+claim": a reader checking a plausible target accepts more than a compiler
+binding one does, and the two disagree by an order of magnitude (66% by hand,
+0–2.8% by compiler).
+
+**Agent results** follow `benchmarks/agent/PREREG.md`, fixed before the first
+run: paired by task, a bootstrap over tasks, every task reported.
+
+### Reproducing the compiler adjudication
+
 ```bash
 graphlume index && graphlume resolve
 scip-go --output index.scip          # compiler ground truth
@@ -680,7 +738,7 @@ entirely. The measurement behind both is under "What the old tiers were worth".
 `fixtures/pycalls` is a small package in which every interesting call site
 states, in a comment, the definition it reaches, or that it is dynamic and
 nothing may claim it at `high`: 57 call sites with a known target and 13
-dynamic ones. It covers the shapes a compiler index cannot adjudicate — the
+dynamic ones (judge: human, n=70; the targets are written in the fixture's comments). It covers the shapes a compiler index cannot adjudicate — the
 target of a call through a parameter is a local value, which SCIP does not
 record — and it is a regression gate (`TestPythonCallGroundTruth`).
 
