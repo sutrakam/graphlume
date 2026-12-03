@@ -449,38 +449,35 @@ func Incremental(
 				text, _ := security.RedactFile(f.Path, string(facts.Content))
 				replaceOpts = append(replaceOpts, registry.WithContent(text))
 			}
-			replaceOpts = append(replaceOpts, registry.WithHashPending())
-			if err := reg.ReplaceFile(ctx, runID, &f, symbols, nil, replaceOpts...); err != nil {
-				return stats, fmt.Errorf("replace %s: %w", ch.Path, err)
-			}
-			if afterReplaceFileForTest != nil {
-				if err := afterReplaceFileForTest(ch.Path); err != nil {
-					return stats, fmt.Errorf("replace %s: %w", ch.Path, err)
+			if err := reg.ApplyFile(ctx, runID, &f, symbols, nil, func(w *registry.FileTx) error {
+				if afterReplaceFileForTest != nil {
+					if err := afterReplaceFileForTest(ch.Path); err != nil {
+						return err
+					}
 				}
-			}
-			// ReplaceFile has written real row ids back into symbols and f, so
-			// the staged analysis rows can be attributed now.
-			if err := writeIncrementalAnalysis(ctx, reg, runID, f.ID, facts, symbols); err != nil {
-				return stats, fmt.Errorf("analysis for %s: %w", ch.Path, err)
-			}
-			// The generated-code header, which went with the old file row.
-			if err := reg.AddGeneratedFrom(ctx, runID, f.ID, generatedRows(facts.Analysis.Generated)); err != nil {
-				return stats, fmt.Errorf("generated header of %s: %w", ch.Path, err)
-			}
-			// The column facts, likewise.
-			if err := reg.AddSchemaColumns(ctx, runID, f.ID, schemaColumnRows(facts.Analysis.Columns)); err != nil {
-				return stats, fmt.Errorf("schema columns of %s: %w", ch.Path, err)
-			}
-			// References and imports are extracted above and, before this,
-			// were never written on the incremental path. A re-indexed file
-			// was left with no references at all, so nothing in it could
-			// resolve and its call edges never came back.
-			if err := writeIncrementalReferences(ctx, reg, runID, f.ID, facts); err != nil {
-				return stats, fmt.Errorf("references for %s: %w", ch.Path, err)
-			}
-			// Last: the hash that lets the next Diff trust this file.
-			if err := reg.SetFileContentHash(ctx, runID, f.ID, f.ContentHash); err != nil {
-				return stats, fmt.Errorf("content hash of %s: %w", ch.Path, err)
+				// ApplyFile has written real row ids back into symbols and f, so
+				// the staged analysis rows can be attributed now.
+				if err := writeIncrementalAnalysis(ctx, w, runID, f.ID, facts, symbols); err != nil {
+					return fmt.Errorf("analysis for %s: %w", ch.Path, err)
+				}
+				// The generated-code header, which went with the old file row.
+				if err := w.AddGeneratedFrom(ctx, runID, f.ID, generatedRows(facts.Analysis.Generated)); err != nil {
+					return fmt.Errorf("generated header of %s: %w", ch.Path, err)
+				}
+				// The column facts, likewise.
+				if err := w.AddSchemaColumns(ctx, runID, f.ID, schemaColumnRows(facts.Analysis.Columns)); err != nil {
+					return fmt.Errorf("schema columns of %s: %w", ch.Path, err)
+				}
+				// References and imports are extracted above and, before this,
+				// were never written on the incremental path. A re-indexed file
+				// was left with no references at all, so nothing in it could
+				// resolve and its call edges never came back.
+				if err := writeIncrementalReferences(ctx, w, runID, f.ID, facts); err != nil {
+					return fmt.Errorf("references for %s: %w", ch.Path, err)
+				}
+				return nil
+			}, replaceOpts...); err != nil {
+				return stats, fmt.Errorf("replace %s: %w", ch.Path, err)
 			}
 			if plan != nil {
 				plan.noteWritten(f, symbols, registryImports(facts))
@@ -958,6 +955,18 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	return facts, nil
 }
 
+// fileRowWriter is what writeIncrementalAnalysis and writeIncrementalReferences
+// write through: a *registry.FileTx inside ApplyFile.
+type fileRowWriter interface {
+	AddResolvedEdges(ctx context.Context, runID int64, edges []model.Edge) (int, error)
+	ReplaceFileAnalysis(ctx context.Context, runID, fileID int64, accesses []registry.TableAccess, usages []registry.ConfigUsage) error
+	ReplaceFileCalls(ctx context.Context, runID, fileID int64, calls []registry.ClientCall) error
+	ReplaceFileInfra(ctx context.Context, runID, fileID int64, units []registry.InfraUnitRecord, keySets []registry.InfraKeySetRecord, problems []registry.InfraProblem) error
+	ReplaceFileReferences(ctx context.Context, runID, fileID int64, refs []registry.Reference, imports []registry.Import) error
+	AddGeneratedFrom(ctx context.Context, runID, fileID int64, rows []registry.GeneratedFrom) error
+	AddSchemaColumns(ctx context.Context, runID, fileID int64, rows []registry.SchemaColumn) error
+}
+
 // writeIncrementalAnalysis re-attaches one file's analysis facts after an
 // in-place replace.
 //
@@ -966,7 +975,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 // analysis layer landed and the other was not, and the failure was silent.
 func writeIncrementalAnalysis(
 	ctx context.Context,
-	reg *registry.Registry,
+	reg fileRowWriter,
 	runID, fileID int64,
 	facts FileFacts,
 	written []model.Symbol,
@@ -1135,7 +1144,7 @@ func registryImports(facts FileFacts) []registry.Import {
 // registry.ReplaceFileReferences for what that cost.
 func writeIncrementalReferences(
 	ctx context.Context,
-	reg *registry.Registry,
+	reg fileRowWriter,
 	runID, fileID int64,
 	facts FileFacts,
 ) error {

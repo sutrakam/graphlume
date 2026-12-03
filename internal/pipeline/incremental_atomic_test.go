@@ -34,6 +34,18 @@ func TestFailedFileWriteIsRetriedNextSync(t *testing.T) {
 	}
 	afterReplaceFileForTest = nil
 
+	var hash string
+	if err := h.db.QueryRowContext(ctx,
+		`SELECT content_hash FROM files WHERE index_run_id = ? AND path = 'a.go'`, h.runID).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	if hash == "" {
+		t.Fatal("a failed write left a file row with no hash: ApplyFile must roll the whole file back")
+	}
+	if names := h.symbolNames(); names["Old"] == "" {
+		t.Fatalf("after a failed write the old symbols are gone: %v", names)
+	}
+
 	changes, err = Diff(ctx, h.reg, h.runID, h.walker, harnessBuild)
 	if err != nil {
 		t.Fatal(err)

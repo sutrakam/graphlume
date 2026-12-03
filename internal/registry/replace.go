@@ -18,7 +18,6 @@ type replaceOpts struct {
 	content        string
 	hasContent     bool
 	allowCommitted bool
-	hashPending    bool
 	vectors        VectorWriter
 }
 
@@ -30,36 +29,6 @@ type replaceOpts struct {
 // index. Watchers that have the bytes in hand should always pass this.
 func WithContent(text string) ReplaceOption {
 	return func(o *replaceOpts) { o.content, o.hasContent = text, true }
-}
-
-// WithHashPending writes the file row with an empty content hash. The caller
-// writes the real one with SetFileContentHash once every other row of the
-// file has been written. Diff never trusts an empty hash, so a file whose
-// rows were written only in part is parsed again by the next sync.
-func WithHashPending() ReplaceOption {
-	return func(o *replaceOpts) { o.hashPending = true }
-}
-
-// SetFileContentHash records a file's content hash once all of its rows are
-// written (see WithHashPending).
-func (r *Registry) SetFileContentHash(ctx context.Context, runID, fileID int64, hash string) error {
-	tx, err := r.db.BeginWrite(ctx)
-	if err != nil {
-		return fmt.Errorf("registry: set content hash: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx,
-		`UPDATE files SET content_hash = ? WHERE id = ? AND index_run_id = ?`, hash, fileID, runID)
-	if err != nil {
-		return fmt.Errorf("registry: set content hash: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return fmt.Errorf("registry: set content hash: file %d is not in run %d", fileID, runID)
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE index_runs SET mutation_seq = mutation_seq + 1 WHERE id = ?`, runID); err != nil {
-		return fmt.Errorf("registry: set content hash: bump mutation_seq: %w", err)
-	}
-	return tx.Commit()
 }
 
 // ReplaceFile atomically swaps one file's contribution to a staging run.
@@ -239,11 +208,7 @@ func (r *Registry) replaceFileTx(
 		return err
 	}
 
-	hash := file.ContentHash
-	if o.hashPending {
-		hash = ""
-	}
-	res, err := st.file.ExecContext(ctx, runID, file.Path, file.Language, hash,
+	res, err := st.file.ExecContext(ctx, runID, file.Path, file.Language, file.ContentHash,
 		file.SizeBytes, file.ModTimeUnix, defaultParseStatus(file.ParseStatus), nullString(file.ParseError),
 		file.DetectedBy)
 	if err != nil {
