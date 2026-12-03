@@ -186,7 +186,12 @@ type CommitOption func(*commitConfig)
 type commitConfig struct {
 	completeness    *Completeness
 	recoveredPanics int64
+	flip            bool
 }
+
+// WithPublishFlip publishes the run without deleting the one it replaces in
+// the same transaction; ReclaimRetired deletes that later in short chunks.
+func WithPublishFlip() CommitOption { return func(c *commitConfig) { c.flip = true } }
 
 // WithCompleteness stamps the run with the caller's coverage proof.
 //
@@ -243,6 +248,27 @@ func (r *Registry) CommitRun(ctx context.Context, runID int64, opts ...CommitOpt
 		opt(&cfg)
 	}
 
+	// Under a flip publish the validation, counts, digest and rollups are
+	// computed in a write transaction of their own over the still-invisible
+	// run, so the publishing transaction is short. If anything writes to the
+	// run between the two, the flip recomputes them itself.
+	var pre *prepared
+	if cfg.flip {
+		ptx, err := r.db.BeginWrite(ctx)
+		if err != nil {
+			return fmt.Errorf("registry: commit run %d: begin prepare: %w", runID, err)
+		}
+		p, err := prepareCommit(ctx, ptx, runID)
+		if err != nil {
+			_ = ptx.Rollback()
+			return err
+		}
+		if err := ptx.Commit(); err != nil {
+			return fmt.Errorf("registry: commit run %d: prepare: %w", runID, err)
+		}
+		pre = &p
+	}
+
 	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: commit run %d: begin: %w", runID, err)
@@ -282,28 +308,23 @@ func (r *Registry) CommitRun(ctx context.Context, runID int64, opts ...CommitOpt
 		return fmt.Errorf("registry: commit run %d: status is %q, want %q", runID, status, model.StatusIndexing)
 	}
 
-	if err := validateRun(ctx, tx, runID); err != nil {
-		return err
+	var p prepared
+	if pre != nil {
+		var seq int64
+		if err := tx.QueryRowContext(ctx, `SELECT mutation_seq FROM index_runs WHERE id = ?`, runID).Scan(&seq); err != nil {
+			return fmt.Errorf("registry: commit run %d: read mutation_seq: %w", runID, err)
+		}
+		if seq == pre.seq {
+			p = *pre
+			p.ok = true
+		}
 	}
-
-	counts, err := countRun(ctx, tx, runID)
-	if err != nil {
-		return err
+	if !p.ok {
+		if p, err = prepareCommit(ctx, tx, runID); err != nil {
+			return err
+		}
 	}
-
-	// The digest is computed over the rows about to become visible and stored
-	// with them, so a later determinism check compares like with like without
-	// having to re-derive it from a tree that may have moved on.
-	dg, err := digest(ctx, tx, runID)
-	if err != nil {
-		return err
-	}
-
-	// The file rollups are summed before the run becomes visible, so a reader
-	// of a published run always finds them.
-	if err := rebuildFileRollup(ctx, tx, runID); err != nil {
-		return fmt.Errorf("registry: commit run %d: %w", runID, err)
-	}
+	counts, dg := p.counts, p.digest
 
 	var prevID sql.NullInt64
 	if err := tx.QueryRowContext(ctx,
@@ -369,7 +390,7 @@ func (r *Registry) CommitRun(ctx context.Context, runID int64, opts ...CommitOpt
 		return fmt.Errorf("registry: commit run %d: publish: %w", runID, err)
 	}
 
-	if prevID.Valid {
+	if prevID.Valid && !cfg.flip {
 		if err := deleteRunRows(ctx, tx, prevID.Int64); err != nil {
 			return fmt.Errorf("registry: commit run %d: retire run %d: %w", runID, prevID.Int64, err)
 		}
@@ -383,6 +404,41 @@ func (r *Registry) CommitRun(ctx context.Context, runID int64, opts ...CommitOpt
 	_ = r.Analyze(ctx)
 
 	return nil
+}
+
+// prepared is what publishing a run needs computed over its rows.
+type prepared struct {
+	counts Counts
+	digest string
+	seq    int64
+	ok     bool
+}
+
+func prepareCommit(ctx context.Context, tx *sql.Tx, runID int64) (prepared, error) {
+	var p prepared
+	if err := validateRun(ctx, tx, runID); err != nil {
+		return p, err
+	}
+	var err error
+	if p.counts, err = countRun(ctx, tx, runID); err != nil {
+		return p, err
+	}
+	// The digest is computed over the rows about to become visible and stored
+	// with them, so a later determinism check compares like with like without
+	// having to re-derive it from a tree that may have moved on.
+	if p.digest, err = digest(ctx, tx, runID); err != nil {
+		return p, err
+	}
+	// The file rollups are summed before the run becomes visible, so a reader
+	// of a published run always finds them.
+	if err := rebuildFileRollup(ctx, tx, runID); err != nil {
+		return p, fmt.Errorf("registry: commit run %d: %w", runID, err)
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT mutation_seq FROM index_runs WHERE id = ?`, runID).Scan(&p.seq); err != nil {
+		return p, fmt.Errorf("registry: commit run %d: read mutation_seq: %w", runID, err)
+	}
+	p.ok = true
+	return p, nil
 }
 
 // AbortRun discards a staging run and everything written against it.
@@ -436,13 +492,7 @@ func (r *Registry) AbortRun(ctx context.Context, runID int64) error {
 // that a live process is still filling. Callers get the same single-writer
 // guarantee SQLite already requires of them, so this is not a new constraint.
 func (r *Registry) ReclaimAbandoned(ctx context.Context) ([]int64, error) {
-	tx, err := r.db.BeginWrite(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("registry: reclaim: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM index_runs WHERE committed = 0 ORDER BY id`)
+	rows, err := r.db.QueryContext(ctx, `SELECT id FROM index_runs WHERE committed = 0 ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("registry: reclaim: list runs: %w", err)
 	}
@@ -461,13 +511,21 @@ func (r *Registry) ReclaimAbandoned(ctx context.Context) ([]int64, error) {
 	}
 	_ = rows.Close()
 
+	// A chunk of files per transaction, so reclaiming a large carcass never
+	// holds the write lock for long. It runs only under the index's write lock,
+	// before a new run begins, so every uncommitted run here is abandoned or
+	// retired; that is why it may reclaim runs still marked indexing, which
+	// ReclaimRetired may not.
 	for _, id := range ids {
-		if err := deleteRunRows(ctx, tx, id); err != nil {
-			return nil, fmt.Errorf("registry: reclaim run %d: %w", id, err)
+		for {
+			finished, err := r.reclaimChunk(ctx, id, 512)
+			if err != nil {
+				return nil, fmt.Errorf("registry: reclaim run %d: %w", id, err)
+			}
+			if finished {
+				break
+			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("registry: reclaim: commit: %w", err)
 	}
 	// A run that died during a bulk load left schema objects set aside
 	// (RestoreDeferred). Its rows are gone now, so they come back for free.

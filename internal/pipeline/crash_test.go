@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -49,6 +50,15 @@ func openAt(t testing.TB, dbPath, root string) *harness {
 // fullIndexAt is `graphlume index` from nothing, then `graphlume resolve`.
 func fullIndexAt(t testing.TB, dbPath, root string) *harness {
 	t.Helper()
+	return fullIndexWith(t, dbPath, root, false)
+}
+
+// fullIndexWith is fullIndexAt; with flip it publishes under storage.publish:
+// flip (the previous revision is removed by ReclaimRetired afterwards, as
+// `graphlume index` does), so a crash can land between the flip and the
+// reclaim.
+func fullIndexWith(t testing.TB, dbPath, root string, flip bool) *harness {
+	t.Helper()
 	ctx := context.Background()
 	h := openAt(t, dbPath, root)
 	if _, err := h.reg.ReclaimAbandoned(ctx); err != nil {
@@ -72,8 +82,20 @@ func fullIndexAt(t testing.TB, dbPath, root string) *harness {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.reg.CommitRun(ctx, run.ID); err != nil {
+	var commitOpts []registry.CommitOption
+	if flip {
+		commitOpts = append(commitOpts, registry.WithPublishFlip())
+	}
+	if err := h.reg.CommitRun(ctx, run.ID, commitOpts...); err != nil {
 		t.Fatal(err)
+	}
+	if flip {
+		for done := false; !done; {
+			var err error
+			if done, err = h.reg.ReclaimRetired(ctx, time.Second); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	h.runID = run.ID
 	h.fullResolve(false)
@@ -122,6 +144,8 @@ func TestCrashChild(t *testing.T) {
 	switch scenario {
 	case "full-index":
 		fullIndexAt(t, dbPath, root)
+	case "reindex-flip":
+		fullIndexWith(t, dbPath, root, true)
 	case "refresh":
 		refreshAt(t, dbPath, root)
 	case "recover":
@@ -164,6 +188,16 @@ var crashScenarios = []crashScenario{
 		root := t.TempDir()
 		writeTree(t, root, crashTree)
 		return filepath.Join(t.TempDir(), "index.db"), root
+	}},
+	// A second full index published by flip over an existing revision: the
+	// crash points include the one between the flip and the reclaim.
+	{"reindex-flip", func(t *testing.T) (string, string) {
+		root := t.TempDir()
+		writeTree(t, root, crashTree)
+		dbPath := filepath.Join(t.TempDir(), "index.db")
+		h := fullIndexAt(t, dbPath, root)
+		_ = h.db.Close()
+		return dbPath, root
 	}},
 	{"refresh", func(t *testing.T) (string, string) {
 		root := t.TempDir()

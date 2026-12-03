@@ -616,7 +616,11 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	// a failure is reported once and never stops the publish.
 	g.semanticRuntime().embed(ctx, reg, run.ID)
 
-	if err := reg.CommitRun(ctx, run.ID, registry.WithRecoveredPanics(parse.RecoveredPanics.Load()-panicsBefore)); err != nil {
+	commitOpts := []registry.CommitOption{registry.WithRecoveredPanics(parse.RecoveredPanics.Load() - panicsBefore)}
+	if cfg.Storage.Publish == "flip" {
+		commitOpts = append(commitOpts, registry.WithPublishFlip())
+	}
+	if err := reg.CommitRun(ctx, run.ID, commitOpts...); err != nil {
 		commitSpin.Finish("Index publish failed")
 		return fmt.Errorf("publish index revision: %w", err)
 	}
@@ -630,6 +634,23 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	}
 	_, _ = reg.ReconcileInvariantStaleness(ctx, cfg.RepoRoot)
 	commitSpin.Finish(fmt.Sprintf("Published revision %d", run.ID))
+
+	if cfg.Storage.Publish == "flip" {
+		// The flip left the previous revision's rows; they go in short
+		// transactions of their own.
+		stopReclaim := busy(cmd.OutOrStdout(), g, "Removing the previous revision")
+		for {
+			done, err := reg.ReclaimRetired(ctx, time.Second)
+			if err != nil {
+				stopReclaim()
+				return fmt.Errorf("remove the previous revision: %w", err)
+			}
+			if done {
+				break
+			}
+		}
+		stopReclaim()
+	}
 
 	// Publishing deleted the previous revision's rows, which is where most of
 	// an index's free pages come from.
@@ -837,6 +858,9 @@ func refreshIndex(
 		sem.embed(ctx, reg, current.ID)
 	}
 	var reclaimed int64
+	// What an interrupted flip publish left behind drains here, a little at a
+	// time, so an update never waits on it.
+	_, _ = reg.ReclaimRetired(ctx, 2*time.Second)
 	if stats.Added+stats.Modified+stats.Deleted > 0 {
 		reclaimed = compact.after(ctx, reg)
 	}

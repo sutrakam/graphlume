@@ -37,6 +37,12 @@ type StorageUserConfig struct {
 	// pages) or "deferred": a first build turns automatic checkpoints off
 	// and checkpoints once, truncating the WAL, after its indexes are built.
 	BulkCheckpoint string `yaml:"bulk_checkpoint,omitempty"`
+
+	// Publish is "atomic" (default: the old revision is deleted in the
+	// publishing transaction) or "flip": publishing only flips which
+	// revision is current, and the old one is deleted afterwards in short
+	// transactions.
+	Publish string `yaml:"publish,omitempty"`
 }
 
 // Validate reports a storage: value that is not one of the documented ones.
@@ -45,6 +51,11 @@ func (s StorageUserConfig) Validate() error {
 	case "", "auto", "deferred":
 	default:
 		return fmt.Errorf("storage.bulk_checkpoint: %q, want auto or deferred", s.BulkCheckpoint)
+	}
+	switch s.Publish {
+	case "", "atomic", "flip":
+	default:
+		return fmt.Errorf("storage.publish: %q, want atomic or flip", s.Publish)
 	}
 	return nil
 }
