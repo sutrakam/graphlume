@@ -1,17 +1,21 @@
 package cli
 
 import (
+	stdctx "context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 
 	"github.com/spf13/cobra"
 )
@@ -40,7 +44,8 @@ must not be able to decide what runs on your machine.`, cfgPath),
 }
 
 func newIndexersListCmd(g *Global) *cobra.Command {
-	return &cobra.Command{
+	var strict bool
+	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "Show what would run, and what is missing",
 		Long: `Reports the languages detected in this project, whether the toolchain
@@ -58,8 +63,15 @@ This is pure inspection: it changes nothing and installs nothing.`,
 				return fmt.Errorf("plan indexers: %w", err)
 			}
 
+			rows := listRows(plan, indexCoverage(ctx, g))
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), plan)
+				if err := emitJSON(cmd.OutOrStdout(), struct {
+					indexer.Plan
+					Rows []listRow `json:"rows"`
+				}{plan, rows}); err != nil {
+					return err
+				}
+				return strictExit(strict, rows)
 			}
 
 			out := cmd.OutOrStdout()
@@ -83,25 +95,20 @@ This is pure inspection: it changes nothing and installs nothing.`,
 
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 			color := colorSupported(out)
-			fmt.Fprintf(w, "LANGUAGE\tINDEXER\t%s\tPATH\n", statusCell(color, "STATUS"))
+			fmt.Fprintf(w, "LANGUAGE\tINDEXER\t%s\tFILES\tPROOF\tPATH\n", statusCell(color, "STATUS"))
 			// Reasons are collected and printed under the table rather than in
 			// it: they are sentences, and a sentence in a tabwriter column
 			// destroys the alignment of every other row.
 			var blocked []string
 			seenReason := map[string]bool{}
-			for _, s := range plan.Steps {
-				status := "ready"
+			for i, s := range plan.Steps {
+				status := stepStatus(plan, s)
 				switch {
 				case len(s.MissingTools) > 0:
 					// A missing toolchain is not something provisioning can
 					// fix: GraphLume installs scip-java, not a JDK. Saying so
 					// here is the difference between an actionable message and
 					// a user running `indexers install` in a loop.
-					var names []string
-					for _, t := range s.MissingTools {
-						names = append(names, string(t))
-					}
-					status = "blocked: needs " + strings.Join(names, ", ")
 					if s.Reason != "" && !seenReason[s.Reason] {
 						seenReason[s.Reason] = true
 						blocked = append(blocked, string(s.Indexer)+": "+s.Reason)
@@ -114,15 +121,10 @@ This is pure inspection: it changes nothing and installs nothing.`,
 					// announced the indexer as ready to use. A safety gate the
 					// interface does not show is a safety gate the user works
 					// around by accident.
-					status = "blocked"
 					if s.Reason != "" && !seenReason[s.Reason] {
 						seenReason[s.Reason] = true
 						blocked = append(blocked, string(s.Indexer)+": "+s.Reason)
 					}
-				case s.NeedsProvision:
-					status = "not installed"
-				case s.Installed.Preexisting:
-					status = "ready (found on PATH)"
 				}
 				// An advisory attaches to a step that WILL run, so it cannot be
 				// folded into the blocked list. It is printed with the blocked
@@ -132,9 +134,6 @@ This is pure inspection: it changes nothing and installs nothing.`,
 				if s.Advisory != "" && !seenReason[s.Advisory] {
 					seenReason[s.Advisory] = true
 					blocked = append(blocked, string(s.Indexer)+" (will run, degraded): "+s.Advisory)
-					if status == "ready (found on PATH)" || status == "not installed" {
-						status += ", degraded"
-					}
 				}
 				if !s.Blocked && len(s.MissingTools) == 0 {
 					for _, n := range s.Notes {
@@ -149,12 +148,14 @@ This is pure inspection: it changes nothing and installs nothing.`,
 					// resolve never runs scip-go: the type checker built into
 					// this binary proves Go (see pipeline.RunCompilerIndexers),
 					// so naming scip-go here described a tool that does not run.
-					name, status = "go/types", "built in"
-					if plan.Accuracy == config.AccuracyFast {
-						status = "skipped (accuracy fast)"
-					}
+					name = "go/types"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.Project.Language, name, statusCell(color, status), s.Project.Dir)
+				files, proof := "-", "-"
+				if r := rows[i]; r.ProofPct != nil {
+					files = strconv.FormatInt(r.Files, 10)
+					proof = fmt.Sprintf("%.1f%%", *r.ProofPct)
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Project.Language, name, statusCell(color, status), files, proof, s.Project.Dir)
 			}
 			// Languages with source files and no project: listed, with the
 			// file count, rather than left out. Twelve Python scripts with no
@@ -165,7 +166,7 @@ This is pure inspection: it changes nothing and installs nothing.`,
 				if l.Language == indexer.LangCPP {
 					status = fmt.Sprintf("blocked: %d %s, no compile_commands.json", l.Files, plural(l.Files, "file", "files"))
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", l.Language, pin.Indexer, statusCell(color, status), l.Dir)
+				fmt.Fprintf(w, "%s\t%s\t%s\t-\t-\t%s\n", l.Language, pin.Indexer, statusCell(color, status), l.Dir)
 				if l.Language != indexer.LangCPP {
 					blocked = append(blocked, string(pin.Indexer)+": "+l.Why)
 				}
@@ -200,9 +201,113 @@ This is pure inspection: it changes nothing and installs nothing.`,
 						strings.Join(cfg.IndexerDeclined, ", "))
 				}
 			}
-			return nil
+			return strictExit(strict, rows)
 		},
 	}
+	cmd.Flags().BoolVar(&strict, "strict", false, "exit 1 when any detected language's indexer is not ready")
+	return cmd
+}
+
+// stepStatus is the STATUS cell of a step, without colour.
+func stepStatus(plan indexer.Plan, s indexer.Step) string {
+	status := "ready"
+	switch {
+	case len(s.MissingTools) > 0:
+		var names []string
+		for _, t := range s.MissingTools {
+			names = append(names, string(t))
+		}
+		status = "blocked: needs " + strings.Join(names, ", ")
+	case s.Blocked:
+		status = "blocked"
+	case s.NeedsProvision:
+		status = "not installed"
+	case s.Installed.Preexisting:
+		status = "ready (found on PATH)"
+	}
+	if s.Advisory != "" && (status == "ready (found on PATH)" || status == "not installed") {
+		status += ", degraded"
+	}
+	if s.Project.Language == indexer.LangGo {
+		status = "built in"
+		if plan.Accuracy == config.AccuracyFast {
+			status = "skipped (accuracy fast)"
+		}
+	}
+	return status
+}
+
+// listRow is one row of `indexers list`, for --json and the table.
+type listRow struct {
+	Language string   `json:"language"`
+	Indexer  string   `json:"indexer"`
+	Status   string   `json:"status"`
+	Dir      string   `json:"dir"`
+	Files    int64    `json:"files"`
+	Checked  int64    `json:"checked_files"`
+	ProofPct *float64 `json:"proof_pct,omitempty"` // nil when there is no index to read
+	Fix      string   `json:"fix,omitempty"`       // set by `indexers fix`
+}
+
+// listRows joins the plan's steps with the index's compiler coverage, per
+// language (coverage is recorded per language, not per project).
+func listRows(plan indexer.Plan, cov []registry.CheckedLanguage) []listRow {
+	byLang := map[string]registry.CheckedLanguage{}
+	for _, c := range cov {
+		byLang[c.Language] = c
+	}
+	rows := make([]listRow, 0, len(plan.Steps))
+	for _, s := range plan.Steps {
+		name := string(s.Indexer)
+		if s.Project.Language == indexer.LangGo {
+			name = "go/types"
+		}
+		r := listRow{Language: string(s.Project.Language), Indexer: name, Status: stepStatus(plan, s), Dir: s.Project.Dir}
+		if c, ok := byLang[string(s.Project.Language)]; ok && c.Files > 0 {
+			r.Files, r.Checked = c.Files, c.Checked
+			pct := float64(int(float64(c.Checked)*1000/float64(c.Files))) / 10
+			r.ProofPct = &pct
+		}
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+// indexCoverage reads the committed run's compiler coverage, or nil when
+// there is no index or it cannot be read. Never fatal: list works before the
+// first index.
+func indexCoverage(ctx stdctx.Context, g *Global) []registry.CheckedLanguage {
+	if _, err := os.Stat(g.DBPath()); err != nil {
+		return nil
+	}
+	db, err := openReadOnly(ctx, g.DBPath())
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = db.Close() }()
+	var runID int64
+	if db.QueryRowContext(ctx, `SELECT id FROM index_runs WHERE committed = 1`).Scan(&runID) != nil {
+		return nil
+	}
+	cov, err := registry.New(db).CompilerCoverage(ctx, runID, gotypes.Detail)
+	if err != nil {
+		return nil
+	}
+	return cov
+}
+
+// strictExit is --strict: exit status 1, after the report, when any row is
+// not ready to run.
+func strictExit(strict bool, rows []listRow) error {
+	if !strict {
+		return nil
+	}
+	for _, r := range rows {
+		if !strings.HasPrefix(r.Status, "ready") && r.Status != "built in" {
+			return &ExitCodeError{Code: 1, Silent: true, Err: fmt.Errorf("%s (%s) is %s", r.Indexer, r.Language, r.Status)}
+		}
+	}
+	return nil
 }
 
 // cppNote explains, once, what a compiler pass over C or C++ needs: a
