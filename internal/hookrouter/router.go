@@ -48,7 +48,10 @@ type Router struct {
 	// PrecheckRead skips opening the SQLite index when the target file on disk
 	// is short, secret-bearing, missing, or over MaxFileBytes.
 	PrecheckRead bool
-	Now          func() time.Time
+	// Ledger answers what this session did before. Nil, or a nil result,
+	// means nothing is known.
+	Ledger func(context.Context) SessionLedger
+	Now    func() time.Time
 }
 
 // Dispatch decides one call. A nil Output is a passthrough. The row is what
@@ -288,6 +291,13 @@ func (r *Router) read(ctx context.Context, in Input, p string) (*Output, int64) 
 	if !r.Config.ReadGuard || given(in.ToolInput, "offset") || given(in.ToolInput, "limit") || given(in.ToolInput, "pages") {
 		return nil, 0
 	}
+	// Asked again for the whole file after an outline: the agent means it,
+	// and denying again costs a turn for nothing.
+	if in.SessionID != "" {
+		if l := r.ledger(ctx); l != nil && l.DeniedRead(ctx, in.SessionID, hookledger.Hash(p)) {
+			return nil, 0
+		}
+	}
 	p = r.abs(in, p)
 	rel, ok := hookindex.Rel(r.Root, p)
 	if !ok {
@@ -331,6 +341,9 @@ func (r *Router) read(ctx context.Context, in Input, p string) (*Output, int64) 
 		return nil, 0
 	}
 	reason := outline(f)
+	if s, ok := r.focus(ctx, in, rel, f); ok {
+		reason = targetLine(s) + reason
+	}
 	if len(reason) >= f.Bytes {
 		return nil, 0
 	}
@@ -520,3 +533,44 @@ func Identifier(pattern string) bool { return identifier.MatchString(pattern) }
 
 // OutlineBytes is the size of the answer a Read of f would get.
 func OutlineBytes(f *hookindex.File) int { return len(outline(f)) }
+
+func (r *Router) ledger(ctx context.Context) SessionLedger {
+	if r.Ledger == nil {
+		return nil
+	}
+	return r.Ledger(ctx)
+}
+
+// enclosing is the narrowest definition of f whose lines hold line.
+func enclosing(f *hookindex.File, line int) (hookindex.Symbol, bool) {
+	var best hookindex.Symbol
+	found := false
+	for _, s := range f.Symbols {
+		if s.Start <= line && line <= s.End && (!found || s.End-s.Start < best.End-best.Start) {
+			best, found = s, true
+		}
+	}
+	return best, found
+}
+
+// focus is the definition the session's last GraphLume answer named in this
+// file, if any.
+func (r *Router) focus(ctx context.Context, in Input, rel string, f *hookindex.File) (hookindex.Symbol, bool) {
+	if in.SessionID == "" {
+		return hookindex.Symbol{}, false
+	}
+	l := r.ledger(ctx)
+	if l == nil {
+		return hookindex.Symbol{}, false
+	}
+	line, ok := l.Focus(ctx, in.SessionID, hookledger.PathKey(rel))
+	if !ok {
+		return hookindex.Symbol{}, false
+	}
+	return enclosing(f, line)
+}
+
+func targetLine(s hookindex.Symbol) string {
+	return fmt.Sprintf("GraphLume: your last GraphLume answer named %s %s, at lines %d-%d of this file; to read it, pass offset=%d limit=%d.\n",
+		s.Kind, oneLine(s.Name, 160), s.Start, s.End, s.Start, s.End-s.Start+1)
+}

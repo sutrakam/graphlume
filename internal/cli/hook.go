@@ -151,6 +151,7 @@ func preTool(ctx context.Context, g *Global, stdin io.Reader) (answer []byte, do
 			},
 			SemanticDiff: semanticDiffAvailable(g),
 			PrecheckRead: true,
+			Ledger:       func(context.Context) hookrouter.SessionLedger { return hookSessionLedger{root: root} },
 		}
 		out, row, record := r.Dispatch(decideCtx, in)
 		if out != nil {

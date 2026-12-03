@@ -1,0 +1,78 @@
+package hookrouter
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/hookindex"
+	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
+)
+
+type fakeLedger struct {
+	denied   map[string]bool // hash
+	focus    map[string]int  // path key -> line
+	narrowed map[string]bool // hash
+}
+
+func (f *fakeLedger) DeniedRead(_ context.Context, _, hash string) bool { return f.denied[hash] }
+func (f *fakeLedger) Focus(_ context.Context, _, key string) (int, bool) {
+	l, ok := f.focus[key]
+	return l, ok
+}
+func (f *fakeLedger) NarrowedUnread(_ context.Context, _, hash string) bool { return f.narrowed[hash] }
+
+func sessionRouter(t *testing.T, l *fakeLedger) *Router {
+	r := router(t, &fakeIndex{files: map[string]*hookindex.File{"big.go": longFile(900)}}, Rules{})
+	r.Ledger = func(context.Context) SessionLedger { return l }
+	return r
+}
+
+func sessionRead() Input {
+	in := read()
+	in.SessionID = "s1"
+	return in
+}
+
+// Line 85 of big.go is inside Refund (82-90): the deny opens with that range.
+func TestReadDenyNamesTheTarget(t *testing.T) {
+	r := sessionRouter(t, &fakeLedger{focus: map[string]int{hookledger.PathKey("big.go"): 85}})
+	out, _, _ := r.Dispatch(context.Background(), sessionRead())
+	if out == nil || out.Hook.Decision != "deny" {
+		t.Fatalf("not denied: %+v", out)
+	}
+	first := strings.SplitN(out.Hook.Reason, "\n", 2)[0]
+	for _, want := range []string{"Refund", "lines 82-90", "offset=82 limit=9"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("first line lacks %q: %s", want, first)
+		}
+	}
+	if !strings.Contains(out.Hook.Reason, "12-80  function") {
+		t.Error("the outline is gone")
+	}
+}
+
+func TestReadDenyWithoutFocusIsTheOutline(t *testing.T) {
+	r := sessionRouter(t, &fakeLedger{})
+	out, _, _ := r.Dispatch(context.Background(), sessionRead())
+	if out == nil || !strings.HasPrefix(out.Hook.Reason, "GraphLume: big.go has 900 lines") {
+		t.Fatalf("%+v", out)
+	}
+}
+
+// The agent asked again for the whole file after an outline: let it through.
+func TestSecondWholeFileReadPasses(t *testing.T) {
+	r := sessionRouter(t, &fakeLedger{denied: map[string]bool{hookledger.Hash("big.go"): true}})
+	out, row, record := r.Dispatch(context.Background(), sessionRead())
+	if out != nil || !record || row.Route != hookledger.RoutePassthrough {
+		t.Fatalf("out=%+v row=%+v", out, row)
+	}
+}
+
+// With no session id nothing is known of earlier calls.
+func TestNoSessionNoLedger(t *testing.T) {
+	r := sessionRouter(t, &fakeLedger{denied: map[string]bool{hookledger.Hash("big.go"): true}})
+	if out, _, _ := r.Dispatch(context.Background(), read()); out == nil {
+		t.Fatal("a sessionless Read was let through on another session's deny")
+	}
+}

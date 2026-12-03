@@ -11,6 +11,7 @@ package hookrouter
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 )
@@ -97,4 +98,18 @@ func rewrite(in map[string]any, command string) *Output {
 
 func deny(reason string) *Output {
 	return &Output{Specific{Event: Event, Decision: "deny", Reason: reason}}
+}
+
+// SessionLedger is what the hook knows of the session from its own ledger
+// (.graphlume/hooks.db). Each method answers false when it does not know.
+type SessionLedger interface {
+	// DeniedRead: the Read guard already answered a whole-file Read of this
+	// path (Hash of file_path) in this session.
+	DeniedRead(ctx context.Context, session, hash string) bool
+	// Focus: the line the session's latest GraphLume answer named in the
+	// file whose repository-relative path has this PathKey.
+	Focus(ctx context.Context, session, pathKey string) (line int, ok bool)
+	// NarrowedUnread: the hook narrowed a Read of this path and the session
+	// has not read it whole since.
+	NarrowedUnread(ctx context.Context, session, hash string) bool
 }
