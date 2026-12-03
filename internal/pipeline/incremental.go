@@ -1061,9 +1061,13 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	// in order to be told it is too large.
 	limit := walker.MaxFileSize()
 	tooLarge := func(size int64) FileFacts {
+		// Identified by name alone, as the full walk identifies a file it did
+		// not read: that includes how it was identified.
+		det := walker.Detect(relPath, nil)
 		return FileFacts{File: model.File{
 			Path:        relPath,
-			Language:    languageForPath(parsers, relPath),
+			Language:    det.Language,
+			DetectedBy:  string(det.Method),
 			SizeBytes:   size,
 			ModTimeUnix: info.ModTime().Unix(),
 			ParseStatus: string(parse.StatusSkipped),
@@ -1089,6 +1093,14 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 		return unopened(walker, relPath, fs.SkipIrregular, info.ModTime().Unix()), nil
 	case err != nil:
 		return FileFacts{}, err
+	}
+
+	// A binary file is recorded as the full walk records it: skipped, no hash,
+	// its size kept. Read and hashed here it would differ from a full index.
+	if fs.IsBinaryHead(src) {
+		facts := unopened(walker, relPath, fs.SkipBinary, info.ModTime().Unix())
+		facts.File.SizeBytes = info.Size()
+		return facts, nil
 	}
 
 	facts := FileFacts{
@@ -1377,6 +1389,12 @@ func writeIncrementalReferences(
 			Block:        ref.Block,
 		})
 	}
+	// The full path writes a doc file's backticked mentions as "documents"
+	// references after the file's own (WriteFile); leaving them out made an
+	// edited README lose them.
+	for _, doc := range facts.Analysis.DocMentions {
+		refs = append(refs, registry.Reference{Name: doc.SymbolName, Kind: "documents", Line: doc.Line})
+	}
 	return reg.ReplaceFileReferences(ctx, runID, fileID, refs, registryImports(facts))
 }
 
@@ -1400,15 +1418,6 @@ func unopened(walker *fs.Walker, relPath, reason string, modTime int64) FileFact
 		facts.HasInfra = true
 	}
 	return facts
-}
-
-// languageForPath names the language a path would be parsed as, or "" when no
-// grammar claims it. Used for a file that is recorded without being read.
-func languageForPath(parsers parse.Registry, relPath string) string {
-	if p := parsers.ForFile(relPath); p != nil {
-		return p.Language()
-	}
-	return ""
 }
 
 // clientLabel is what a staged call stores as its client: the convention that

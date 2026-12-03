@@ -764,6 +764,17 @@ func headIsBinary(name string) bool {
 	return bytes.IndexByte(buf[:n], 0) >= 0
 }
 
+// IsBinaryHead reports whether head, the leading bytes of a file, mark it
+// binary: a NUL within the first binarySniffLen bytes, the test the walk
+// applies. A caller that already holds a file's bytes uses it to agree with
+// the walk about a file the walk would have refused.
+func IsBinaryHead(head []byte) bool {
+	if len(head) > binarySniffLen {
+		head = head[:binarySniffLen]
+	}
+	return bytes.IndexByte(head, 0) >= 0
+}
+
 // errTooLarge signals that a file outgrew the limit between stat and read.
 var errTooLarge = errors.New("file exceeds size limit")
 

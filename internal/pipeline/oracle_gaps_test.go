@@ -12,6 +12,12 @@ import (
 // turns every entry back into a failure, and fails an entry whose check passes.
 var knownGaps = map[string]string{
 	"histories/go-types/1/typed": "W5: adding p/w2.go with W.Run does not re-typecheck p/call.go (w.Run() stays bound to Deeper.Run)",
+	// Found replaying this repository's own history (W0 gate 1, 2026-12-04): a
+	// commit left internal/pipeline/incremental.go unparseable. The full type
+	// check skips a package with an unparseable file and leaves every call into
+	// it as the resolver bound it; the incremental pass leaves the compiler's
+	// proof of a call in an unchanged file of another package standing.
+	"histories/go-types-syntax-error/1/typed": "W5: a package that stops parsing keeps the compiler's proof of calls into it from unchanged files; a full index has none",
 
 	// Task 11 crash recovery gaps: crashing after CommitRun (full-index) or after
 	// ReplaceFile/ReplaceFileReferences (refresh) leaves the file hash matching disk

@@ -77,6 +77,16 @@ func TestOracleHistories(t *testing.T) {
 		{"go-types", history(goTypesFiles,
 			[]equivOp{writeOp("p/w2.go", "package p\n\nfunc (W) Run() string { return \"w\" }\n")},
 			[]equivOp{removeOp("p/w2.go")})},
+		// A file of a package stops parsing, then parses again: what a watch
+		// session sees on every edit that is mid-keystroke.
+		{"go-types-syntax-error", history(map[string]string{
+			"go.mod": "module example.com/inc\n\ngo 1.22\n",
+			"p/p.go": "package p\n\nfunc F() int { return 1 }\n",
+			"p/o.go": "package p\n\nfunc Other() int { return 2 }\n",
+			"q/q.go": "package q\n\nimport \"example.com/inc/p\"\n\nfunc G() int { return p.F() }\n",
+		},
+			[]equivOp{writeOp("p/o.go", "package p\n\nfunc Other() int { return 2 \n")},
+			[]equivOp{writeOp("p/o.go", "package p\n\nfunc Other() int { return 2 }\n")})},
 	} {
 		t.Run(hc.name, func(t *testing.T) {
 			replay(t, "histories/"+hc.name, len(hc.trees), func(i int) map[string]string { return hc.trees[i] })
