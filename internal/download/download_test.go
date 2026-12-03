@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -224,5 +226,48 @@ func TestACancelledDownloadLeavesNoPartial(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Errorf("left %d files behind after a cancel", len(entries))
+	}
+}
+
+func sri512(b []byte) string {
+	h := sha512.Sum512(b)
+	return "sha512-" + base64.StdEncoding.EncodeToString(h[:])
+}
+
+func TestVerifiedAcceptsSHA512Alone(t *testing.T) {
+	body := []byte("tarball bytes")
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	defer ts.Close()
+	dest := filepath.Join(t.TempDir(), "f")
+	if err := Verified(context.Background(), Request{URL: ts.URL, SHA512: sri512(body), Dest: dest, What: "f"}); err != nil {
+		t.Fatalf("Verified: %v", err)
+	}
+	bad := filepath.Join(t.TempDir(), "g")
+	err := Verified(context.Background(), Request{URL: ts.URL, SHA512: sri512([]byte("other")), Dest: bad, What: "g"})
+	if !errors.Is(err, ErrChecksumMismatch) {
+		t.Fatalf("err = %v, want ErrChecksumMismatch", err)
+	}
+	if _, statErr := os.Stat(bad); !os.IsNotExist(statErr) {
+		t.Fatal("mismatched file left on disk")
+	}
+}
+
+func TestVerifiedRefusesWithNoDigest(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("x")) }))
+	defer ts.Close()
+	err := Verified(context.Background(), Request{URL: ts.URL, Dest: filepath.Join(t.TempDir(), "f"), What: "f"})
+	if !errors.Is(err, ErrChecksumMismatch) {
+		t.Fatalf("err = %v, want ErrChecksumMismatch for an unpinned download", err)
+	}
+}
+
+func TestVerifiedChecksBothDigestsWhenBothPinned(t *testing.T) {
+	body := []byte("both")
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	defer ts.Close()
+	err := Verified(context.Background(), Request{URL: ts.URL, SHA256: digest(body), SHA512: sri512([]byte("not it")),
+		Dest: filepath.Join(t.TempDir(), "f"), What: "f"})
+	if !errors.Is(err, ErrChecksumMismatch) {
+		t.Fatalf("a wrong SHA-512 was ignored because the SHA-256 matched: %v", err)
 	}
 }

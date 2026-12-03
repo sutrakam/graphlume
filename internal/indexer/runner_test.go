@@ -261,3 +261,26 @@ func TestGoEnvDisarmsChecksumOptOuts(t *testing.T) {
 		}
 	}
 }
+
+// The checksum database must stay on for every go command GraphLume runs,
+// whatever the user's environment says. See goEnv (runner.go). goEnv sets the
+// variables to empty rather than dropping them, so the check is on the value.
+func TestGoEnvRefusesChecksumDisablingVariables(t *testing.T) {
+	for _, kv := range []string{"GOFLAGS=-insecure", "GOPRIVATE=*", "GONOSUMDB=*", "GONOSUMCHECK=1", "GOINSECURE=*", "GOSUMDB=off"} {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+	last := map[string]string{}
+	for _, kv := range goEnv() {
+		k, v, _ := strings.Cut(kv, "=")
+		last[k] = v
+	}
+	for _, k := range []string{"GOFLAGS", "GOPRIVATE", "GONOSUMDB", "GONOSUMCHECK", "GOINSECURE"} {
+		if last[k] != "" {
+			t.Errorf("%s survived goEnv: %q", k, last[k])
+		}
+	}
+	if last["GOSUMDB"] != "sum.golang.org" {
+		t.Errorf("GOSUMDB = %q", last["GOSUMDB"])
+	}
+}

@@ -8,6 +8,8 @@ package download
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -60,6 +62,10 @@ const attempts = 4
 type Request struct {
 	URL    string
 	SHA256 string
+	// SHA512 is an npm-style Subresource Integrity string, "sha512-<base64>".
+	// At least one of SHA256 and SHA512 must be set; when both are, both
+	// must match.
+	SHA512 string
 	// Dest is where the bytes are written: a temporary name the caller
 	// renames into place once Verified returns nil. It is removed on every
 	// failure.
@@ -117,8 +123,14 @@ func Verified(ctx context.Context, r Request) error {
 		return errs.Wrap(errs.KindUnsupported, op, fmt.Errorf("%w: %s sets %s: false; not downloading %s from %s",
 			security.ErrRestricted, by, security.KeyAllowNetworkDownloads, r.What, redact(r.URL)))
 	}
+	if strings.TrimSpace(r.SHA256) == "" && strings.TrimSpace(r.SHA512) == "" {
+		return errs.Wrap(errs.KindInvalid, op, fmt.Errorf("%w: %s has no pinned digest", ErrChecksumMismatch, r.What))
+	}
 	if !AllowedURL(r.URL) {
 		return errs.Wrap(errs.KindInvalid, op, fmt.Errorf("%w: %s", ErrInsecureURL, redact(r.URL)))
+	}
+	if _, _, caErr := RootCAs(); caErr != nil {
+		return errs.Wrap(errs.KindInvalid, op, caErr)
 	}
 	limit := int64(MaxBytes)
 	if r.Size > 0 {
@@ -136,6 +148,7 @@ func Verified(ctx context.Context, r Request) error {
 			DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   30 * time.Second,
 			ResponseHeaderTimeout: 60 * time.Second,
+			TLSClientConfig:       tlsConfig(),
 		}, r.What),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
@@ -204,14 +217,27 @@ func Verified(ctx context.Context, r Request) error {
 		_ = os.Remove(r.Dest)
 		return errs.Wrap(errs.KindCorrupt, op, fmt.Errorf("%w: %s is %d bytes, pinned %d", ErrChecksumMismatch, r.What, have, r.Size))
 	}
-	observed, err := SHA256File(r.Dest)
-	if err != nil {
-		_ = os.Remove(r.Dest)
-		return errs.Wrap(errs.KindInternal, op, err)
+	if strings.TrimSpace(r.SHA256) != "" {
+		observed, err := SHA256File(r.Dest)
+		if err != nil {
+			_ = os.Remove(r.Dest)
+			return errs.Wrap(errs.KindInternal, op, err)
+		}
+		if !EqualHex(observed, r.SHA256) {
+			_ = os.Remove(r.Dest)
+			return errs.Wrap(errs.KindCorrupt, op, fmt.Errorf("%w: %s has sha256 %s, pinned %s", ErrChecksumMismatch, r.What, observed, r.SHA256))
+		}
 	}
-	if !EqualHex(observed, r.SHA256) {
-		_ = os.Remove(r.Dest)
-		return errs.Wrap(errs.KindCorrupt, op, fmt.Errorf("%w: %s has sha256 %s, pinned %s", ErrChecksumMismatch, r.What, observed, r.SHA256))
+	if strings.TrimSpace(r.SHA512) != "" {
+		observed, err := SRI512File(r.Dest)
+		if err != nil {
+			_ = os.Remove(r.Dest)
+			return errs.Wrap(errs.KindInternal, op, err)
+		}
+		if observed != strings.TrimSpace(r.SHA512) {
+			_ = os.Remove(r.Dest)
+			return errs.Wrap(errs.KindCorrupt, op, fmt.Errorf("%w: %s has %s, pinned %s", ErrChecksumMismatch, r.What, observed, r.SHA512))
+		}
 	}
 	return nil
 }
@@ -327,4 +353,19 @@ func redact(u string) string {
 		return "(unparseable URL)"
 	}
 	return p.Redacted()
+}
+
+// SRI512File returns the npm Subresource Integrity string of the file at path:
+// "sha512-" followed by the standard base64 of its SHA-512.
+func SRI512File(path string) (string, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: callers pass files GraphLume wrote
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha512.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return "sha512-" + base64.StdEncoding.EncodeToString(h.Sum(nil)), nil
 }
