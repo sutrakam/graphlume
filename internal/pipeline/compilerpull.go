@@ -35,6 +35,10 @@ import (
 // match the working tree in any file.
 const CodeStaleArtifact = "stale_artifact"
 
+// CodeConfigMismatch: a pulled index was built from another build
+// configuration (package.json, lock file, tsconfig, pom.xml ...) than this checkout has.
+const CodeConfigMismatch = "config_mismatch"
+
 // PulledImport is what ImportPulled did with one pulled index.
 type PulledImport struct {
 	File      string                  `json:"file"`
@@ -112,6 +116,11 @@ func ImportPulled(ctx context.Context, reg *registry.Registry, runID int64, root
 			out = append(out, pi)
 			continue
 		}
+		if sc.BuildInputs != "" && sc.BuildInputs != buildInputsDigest(root, filepath.Join(root, filepath.FromSlash(p.Dir))) {
+			pi.Code, pi.Detail = CodeConfigMismatch, "CI built this index from another build configuration (package.json, lock file, tsconfig, pom.xml ...) than this checkout has"
+			out = append(out, pi)
+			continue
+		}
 		matched, _ := matchPulled(sc, projectFileHashes(p, files))
 		pi.Matched = len(matched)
 		if pi.Matched == 0 {
@@ -136,7 +145,7 @@ func ImportPulled(ctx context.Context, reg *registry.Registry, runID int64, root
 // adoptPulled makes a pulled index the cached index of p when it describes
 // exactly p's sources today and was written by the indexer version this run
 // would use, so the indexer need not run. It reports whether it did.
-func adoptPulled(root, dir string, p indexer.Project, key string, files []model.File, version, fingerprint string) bool {
+func adoptPulled(root, dir string, p indexer.Project, key string, files []model.File, version, fingerprint, buildConfig string) bool {
 	pulledDir, err := PulledCacheDir(root)
 	if err != nil {
 		return false
@@ -147,6 +156,9 @@ func adoptPulled(root, dir string, p indexer.Project, key string, files []model.
 		return false
 	}
 	if version == "" || sc.ToolVersion != version {
+		return false
+	}
+	if sc.BuildConfig != "" && sc.BuildConfig != buildConfig {
 		return false
 	}
 	if _, full := matchPulled(sc, projectFileHashes(p, files)); !full {
@@ -164,7 +176,7 @@ func adoptPulled(root, dir string, p indexer.Project, key string, files []model.
 		removeCachedIndex(dir, p)
 		return false
 	}
-	if err := writeCacheKey(dir, p, key, files, version, fingerprint, sidecarExtra{}); err != nil {
+	if err := writeCacheKey(dir, p, key, files, version, fingerprint, sidecarExtra{BuildInputs: sc.BuildInputs, BuildConfig: buildConfig}); err != nil {
 		removeCachedIndex(dir, p)
 		return false
 	}

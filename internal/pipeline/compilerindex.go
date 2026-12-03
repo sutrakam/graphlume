@@ -339,8 +339,10 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 				mode += "+vue-shadow"
 			}
 			key := cacheKey(opts.Root, s, cs.Version, mode, files)
+			buildInputs := buildInputsDigest(opts.Root, filepath.Join(opts.Root, filepath.FromSlash(s.Project.Dir)))
+			buildCfg := buildConfigDigest(s, cs.Version, mode, buildInputs)
 			adopted := !cachedIndexValid(dir, s.Project, key) &&
-				adoptPulled(opts.Root, dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed))
+				adoptPulled(opts.Root, dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed), buildCfg)
 			if adopted || cachedIndexValid(dir, s.Project, key) {
 				cs.Reused = true
 				if opts.OnStepDone != nil {
@@ -351,12 +353,12 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 				// what the index was built from, so today's hashes are the
 				// index's hashes (see RestoreCompilerProof).
 				if !sidecarHasHashes(dir, s.Project) {
-					if werr := writeCacheKey(dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed), sidecarExtra{NodeVersion: nodeVerFor(plan, s.Project.Language, plan.Toolchain.Tools[indexer.ToolNode].Version)}); werr != nil && opts.Logger != nil {
+					if werr := writeCacheKey(dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed), sidecarExtra{NodeVersion: nodeVerFor(plan, s.Project.Language, plan.Toolchain.Tools[indexer.ToolNode].Version), BuildInputs: buildInputs, BuildConfig: buildCfg}); werr != nil && opts.Logger != nil {
 						opts.Logger.Warn("could not record file hashes beside the cached index", "dir", dir, "error", werr)
 					}
 				}
 			} else {
-				toRun = append(toRun, pending{step: s, key: key, idx: len(out.Steps)})
+				toRun = append(toRun, pending{step: s, key: key, idx: len(out.Steps), inputs: buildInputs, buildCfg: buildCfg})
 			}
 		}
 		out.Steps = append(out.Steps, cs)
@@ -446,7 +448,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 						return
 					}
 				}
-				if werr := writeCacheKey(dir, p.step.Project, p.key, files, cs.Version, toolFingerprint(p.step.Installed), sidecarExtra{NodeVersion: nodeVerFor(plan, p.step.Project.Language, plan.Toolchain.Tools[indexer.ToolNode].Version)}); werr != nil && opts.Logger != nil {
+				if werr := writeCacheKey(dir, p.step.Project, p.key, files, cs.Version, toolFingerprint(p.step.Installed), sidecarExtra{NodeVersion: nodeVerFor(plan, p.step.Project.Language, plan.Toolchain.Tools[indexer.ToolNode].Version), BuildInputs: p.inputs, BuildConfig: p.buildCfg}); werr != nil && opts.Logger != nil {
 					opts.Logger.Warn("could not record the indexer cache key", "dir", dir, "error", werr)
 				}
 				return
@@ -696,6 +698,8 @@ type pending struct {
 	step indexer.Step
 	key  string
 	idx  int
+	// inputs and buildCfg are the sidecar's BuildInputs and BuildConfig.
+	inputs, buildCfg string
 }
 
 func toRunProjects(ps []pending) []indexer.Project {
@@ -1024,7 +1028,17 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 	// The project directory and every directory above it up to the
 	// repository root: in a workspace the lock file, the hoisted
 	// node_modules and the multi-project build settings live at the root.
-	var inputs []string
+	configs, depStamps := buildInputLines(root, projectDir)
+	inputs := append(configs, depStamps...)
+	sort.Strings(inputs)
+	put(inputs...)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// buildInputLines lists, for the project at projectDir, the build
+// configuration files the indexer reads (with their content hashes) and,
+// separately, the dependency directories' modification stamps.
+func buildInputLines(root, projectDir string) (configs, depStamps []string) {
 	for _, dir := range dirsUpToRoot(root, projectDir) {
 		rel, _ := filepath.Rel(root, dir)
 		rel = filepath.ToSlash(rel)
@@ -1037,16 +1051,16 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 				if e.IsDir() || !isInput {
 					continue
 				}
-				inputs = append(inputs, rel+"/"+name+"\x00"+hashFile(filepath.Join(dir, name)))
+				configs = append(configs, rel+"/"+name+"\x00"+hashFile(filepath.Join(dir, name)))
 			}
 		}
 		// Gradle's version catalog sits in gradle/ beside settings.gradle.
 		if catalog := filepath.Join(dir, "gradle", "libs.versions.toml"); fileIsRegular(catalog) {
-			inputs = append(inputs, rel+"/gradle/libs.versions.toml\x00"+hashFile(catalog))
+			configs = append(configs, rel+"/gradle/libs.versions.toml\x00"+hashFile(catalog))
 		}
 		for _, dep := range []string{"node_modules", ".venv", "venv"} {
 			if fi, err := os.Stat(filepath.Join(dir, dep)); err == nil && fi.IsDir() {
-				inputs = append(inputs, rel+"/"+dep+"\x00"+fmt.Sprint(fi.ModTime().UnixNano()))
+				depStamps = append(depStamps, rel+"/"+dep+"\x00"+fmt.Sprint(fi.ModTime().UnixNano()))
 			}
 		}
 	}
@@ -1054,10 +1068,33 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 	// which the walk above reaches only when it sits in an ancestor directory.
 	for _, ext := range tsconfigExtendsChain(filepath.Join(projectDir, "tsconfig.json")) {
 		rel, _ := filepath.Rel(root, ext)
-		inputs = append(inputs, "extends:"+filepath.ToSlash(rel)+"\x00"+hashFile(ext))
+		configs = append(configs, "extends:"+filepath.ToSlash(rel)+"\x00"+hashFile(ext))
 	}
-	sort.Strings(inputs)
-	put(inputs...)
+	return configs, depStamps
+}
+
+// buildInputsDigest is the digest of the build configuration alone: what a CI
+// machine and this one must agree on for a pulled index to stand for the local
+// tree. Dependency-directory times are left out; they never agree.
+func buildInputsDigest(root, projectDir string) string {
+	configs, _ := buildInputLines(root, projectDir)
+	sort.Strings(configs)
+	h := sha256.New()
+	for _, c := range configs {
+		_, _ = io.WriteString(h, c)
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// buildConfigDigest adds to buildInputsDigest what else decides an index: the
+// indexer, its version, the runner mode, the language and the project.
+func buildConfigDigest(s indexer.Step, version, mode, inputs string) string {
+	h := sha256.New()
+	for _, p := range []string{"graphlume-build-config", string(s.Indexer), version, mode, string(s.Project.Language), s.Project.Dir, inputs} {
+		_, _ = io.WriteString(h, p)
+		_, _ = h.Write([]byte{0})
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -1157,12 +1194,18 @@ type cacheSidecar struct {
 	// timed out key the index as the same tool did.
 	ToolVersion string `json:"tool_version,omitempty"`
 	ToolBinary  string `json:"tool_binary,omitempty"`
+	// BuildInputs digests the build-configuration files; BuildConfig adds the
+	// indexer, version, runner mode, language and project (Task 20).
+	BuildInputs string `json:"build_inputs,omitempty"`
+	BuildConfig string `json:"build_config,omitempty"`
 }
 
 // sidecarExtra is what a sidecar records beyond the key and the files:
 // provenance a later run or a reader of the index wants.
 type sidecarExtra struct {
 	NodeVersion string
+	BuildInputs string
+	BuildConfig string
 }
 
 // nodeMode adds the Node major to a native TypeScript or Python run's
@@ -1282,6 +1325,7 @@ func writeCacheKey(dir string, p indexer.Project, key string, files []model.File
 		Files:       projectFileHashes(p, files),
 		ToolVersion: toolVersion, ToolBinary: toolBinary,
 		NodeVersion: extra.NodeVersion,
+		BuildInputs: extra.BuildInputs, BuildConfig: extra.BuildConfig,
 	})
 	if err != nil {
 		return err

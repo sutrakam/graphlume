@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	scippb "github.com/scip-code/scip/bindings/go/scip"
 	"google.golang.org/protobuf/proto"
@@ -138,5 +139,80 @@ func TestPartialMatchImportsOnlyMatchingDocuments(t *testing.T) {
 	out := RunCompilerIndexers(ctx, reg, runID, CompilerIndexOptions{Root: root, Config: autoConfig(), Runner: fake})
 	if !out.Steps[0].Ran {
 		t.Errorf("steps %+v: a partly matching pulled index stood in for the indexer", out.Steps)
+	}
+}
+
+func writeSidecarFile(t *testing.T, path string, sc cacheSidecar) {
+	t.Helper()
+	raw, err := json.Marshal(sc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestImportPulledRefusesAnotherBuildConfiguration(t *testing.T) {
+	ctx := context.Background()
+	root, reg, runID, _ := repoWith(t, map[string]string{"package.json": `{"name":"proj"}`, "a.ts": "function hello() {\n}\n"})
+	fake := &fakeIndexers{present: map[string]bool{"node": true, "scip-typescript": true}}
+	opts := CompilerIndexOptions{Root: root, Config: autoConfig(), Runner: fake}
+	if out := RunCompilerIndexers(ctx, reg, runID, opts); out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	pullFromCI(t, root)
+	pulled, err := PulledCacheDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(pulled, "typescript.key")
+	sc, ok := readSidecar(keyPath)
+	if !ok {
+		t.Fatal("no sidecar")
+	}
+	if sc.BuildInputs == "" || sc.BuildConfig == "" {
+		t.Fatalf("sidecar records no build digests: %+v", sc)
+	}
+
+	sc.BuildInputs = "0000000000000000000000000000000000000000000000000000000000000000"
+	writeSidecarFile(t, keyPath, sc)
+	got, err := ImportPulled(ctx, reg, runID, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Code != CodeConfigMismatch {
+		t.Fatalf("got %+v, want one config_mismatch", got)
+	}
+
+	sc.BuildInputs = buildInputsDigest(root, root)
+	writeSidecarFile(t, keyPath, sc)
+	got, _ = ImportPulled(ctx, reg, runID, root)
+	if len(got) != 1 || got[0].Code == CodeConfigMismatch {
+		t.Fatalf("a matching build configuration was refused: %+v", got)
+	}
+
+	// adoptPulled: another BuildConfig is not adopted; the indexer runs.
+	sc.BuildConfig = "other"
+	writeSidecarFile(t, keyPath, sc)
+	out := RunCompilerIndexers(ctx, reg, runID, opts)
+	if out.Err != nil || !out.Steps[0].Ran {
+		t.Fatalf("steps %+v: a pulled index of another build config must not be adopted", out.Steps)
+	}
+}
+
+func TestBuildInputsIgnoresDependencyDirectoryTimes(t *testing.T) {
+	root := t.TempDir()
+	_ = os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"name":"x"}`), 0o600)
+	_ = os.MkdirAll(filepath.Join(root, "node_modules"), 0o750)
+	a := buildInputsDigest(root, root)
+	now := time.Now().Add(time.Hour)
+	_ = os.Chtimes(filepath.Join(root, "node_modules"), now, now)
+	if b := buildInputsDigest(root, root); a != b {
+		t.Fatal("node_modules mtime moved the build-inputs digest")
+	}
+	_ = os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"name":"y"}`), 0o600)
+	if c := buildInputsDigest(root, root); c == a {
+		t.Fatal("a package.json change did not move the digest")
 	}
 }
