@@ -117,6 +117,10 @@ func ownerOfFQN(fqn string) string {
 func scopedSelection(ctx context.Context, reg *registry.Registry, runID int64, layout *infer.Layout,
 	byID map[int64]registry.FileRef, scoped []scopedName) ([]int64, error) {
 	var out []int64
+	byPath := make(map[string]int64, len(byID))
+	for id, f := range byID {
+		byPath[f.Path] = id
+	}
 	for _, sn := range scoped {
 		refs, err := reg.FilesReferencingNames(ctx, runID, []string{sn.name})
 		if err != nil {
@@ -130,13 +134,38 @@ func scopedSelection(ctx context.Context, reg *registry.Registry, runID int64, l
 			}
 			receivers = append(receivers, strings.ToLower(strings.TrimSuffix(path.Base(o), path.Ext(o))))
 		}
-		importers, err := filesImporting(ctx, reg, runID, byID, nil, nil, nil, importKeys)
+		// Exact importers: the files the resolver itself recorded as importing
+		// an origin (file_import_targets). The stem heuristic is the fallback
+		// wherever the record cannot be trusted to be complete: some file's
+		// targets are unknown or too broad, or an origin is one of the files
+		// that pass their imports on (C/C++ headers, Dart), whose importers
+		// are reached through other files.
+		var originIDs []int64
+		heuristic := false
+		for _, o := range sn.origin {
+			if id, ok := byPath[o]; ok {
+				originIDs = append(originIDs, id)
+			}
+			if passThroughExts[strings.ToLower(path.Ext(o))] || strings.HasSuffix(o, ".dart") {
+				heuristic = true
+			}
+		}
+		exact, wide, err := reg.FilesImportingFiles(ctx, runID, originIDs)
 		if err != nil {
 			return nil, err
 		}
 		imp := map[int64]bool{}
-		for _, id := range importers {
+		for _, id := range exact {
 			imp[id] = true
+		}
+		if wide || heuristic {
+			heur, err := filesImporting(ctx, reg, runID, byID, nil, nil, nil, importKeys)
+			if err != nil {
+				return nil, err
+			}
+			for _, id := range heur {
+				imp[id] = true
+			}
 		}
 		recv, err := receiverFiles(ctx, reg, runID, receivers)
 		if err != nil {
