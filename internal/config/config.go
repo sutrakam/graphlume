@@ -1310,6 +1310,9 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 
 // Validate rejects incoherent configuration.
 func (c Config) Validate() error {
+	if err := c.Storage.Validate(); err != nil {
+		return err
+	}
 	// Architecture rules are validated here rather than where they are used,
 	// so a typo in a component name is reported when the file is read — with
 	// every problem at once — instead of surfacing later as a rule that

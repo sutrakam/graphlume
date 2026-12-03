@@ -215,6 +215,13 @@ func checkpointWAL(ctx context.Context, db *DB) (string, error) {
 	return "passive", nil
 }
 
+// CheckpointWAL checkpoints the WAL into the database and truncates it when
+// no reader is in the way, falling back to a passive checkpoint. It returns
+// the mode that ran.
+func CheckpointWAL(ctx context.Context, db *DB) (string, error) {
+	return checkpointWAL(ctx, db)
+}
+
 func isBusy(err error) bool {
 	var coded interface{ Code() int }
 	if errors.As(err, &coded) {

@@ -19,6 +19,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
 	"github.com/spf13/cobra"
@@ -452,6 +453,15 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 			bulk = n > 0
 		}
 	}
+	// storage.bulk_checkpoint: deferred: a first build writes with automatic
+	// WAL checkpoints off and checkpoints once, after its indexes are built.
+	deferredCheckpoint := bulk && cfg.Storage.BulkCheckpoint == "deferred"
+	if deferredCheckpoint {
+		if err := db.SetWriterAutocheckpoint(ctx, 0); err != nil {
+			return fmt.Errorf("defer WAL checkpoints: %w", err)
+		}
+		defer func() { _ = db.SetWriterAutocheckpoint(context.WithoutCancel(ctx), store.DefaultAutocheckpointPages) }()
+	}
 
 	if workers == 0 && g.backgroundWorkers > 0 {
 		workers = g.backgroundWorkers
@@ -576,6 +586,13 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		if _, err := reg.RestoreDeferred(ctx); err != nil {
 			commitSpin.Finish("Index build failed")
 			return fmt.Errorf("build the indexes: %w", err)
+		}
+		if deferredCheckpoint {
+			_ = db.SetWriterAutocheckpoint(ctx, store.DefaultAutocheckpointPages)
+			if _, err := store.CheckpointWAL(ctx, db); err != nil {
+				commitSpin.Finish("Index build failed")
+				return fmt.Errorf("checkpoint the build: %w", err)
+			}
 		}
 	}
 

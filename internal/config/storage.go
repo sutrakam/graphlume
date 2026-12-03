@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"strings"
 )
@@ -31,6 +32,21 @@ type StorageUserConfig struct {
 	// `graphlume resolve` runs, without the compiler ones) before it publishes
 	// the new revision, so no reader ever sees it unbound.
 	ResolveBeforePublish bool `yaml:"resolve_before_publish,omitempty"`
+
+	// BulkCheckpoint is "auto" (default: SQLite checkpoints every 1000 WAL
+	// pages) or "deferred": a first build turns automatic checkpoints off
+	// and checkpoints once, truncating the WAL, after its indexes are built.
+	BulkCheckpoint string `yaml:"bulk_checkpoint,omitempty"`
+}
+
+// Validate reports a storage: value that is not one of the documented ones.
+func (s StorageUserConfig) Validate() error {
+	switch s.BulkCheckpoint {
+	case "", "auto", "deferred":
+	default:
+		return fmt.Errorf("storage.bulk_checkpoint: %q, want auto or deferred", s.BulkCheckpoint)
+	}
+	return nil
 }
 
 // LoadStorageSettings reads the storage: block of the user config, then

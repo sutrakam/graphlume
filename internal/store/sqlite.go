@@ -87,6 +87,17 @@ func (d *DB) Writer() *sql.DB {
 	return d.DB
 }
 
+// DefaultAutocheckpointPages is SQLite's own wal_autocheckpoint default.
+const DefaultAutocheckpointPages = 1000
+
+// SetWriterAutocheckpoint sets wal_autocheckpoint on the writer connection
+// (the one connection of the writer pool, which is never recycled, so the
+// setting stays with it until set again). 0 turns automatic checkpoints off.
+func (d *DB) SetWriterAutocheckpoint(ctx context.Context, pages int) error {
+	_, err := d.Writer().ExecContext(ctx, "PRAGMA wal_autocheckpoint = "+itoa(pages))
+	return err
+}
+
 // SeparateWriter reports whether writes have their own connection.
 func (d *DB) SeparateWriter() bool { return d.writer != nil }
 
