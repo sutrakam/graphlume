@@ -15,6 +15,7 @@ import (
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/sched"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -77,6 +78,14 @@ type editRefresher struct {
 	embedHook func(ctx stdctx.Context, runID int64)
 	embedReg  atomic.Pointer[registry.Registry]
 
+	// async is freshness.async_refresh: checks run on queue, off the call.
+	async     bool
+	queue     *sched.Queue
+	asyncMu   sync.Mutex
+	asyncOut  devmcp.RefreshOutcome                      // the last finished check, Refreshed not yet handed out
+	asyncBusy bool                                       // a check is queued or running
+	checkHook func(stdctx.Context) devmcp.RefreshOutcome // test seam replacing checkNow
+
 	db     *store.DB
 	reg    *registry.Registry
 	walker *fs.Walker
@@ -105,6 +114,10 @@ const (
 	openRetryFloor   = 2 * time.Second
 	openRetryCeiling = 5 * time.Minute
 
+	// asyncEditWait is how long, after the agent's own edit, a call waits for
+	// the check so its answer includes that edit when the check is quick.
+	asyncEditWait = 1500 * time.Millisecond
+
 	// refreshMaxFiles bounds the files one call re-indexes before it answers.
 	// Measured on a C repository: about 0.45 s fixed (resolving the changed
 	// files' references) plus about 0.1 s a file, so 20 files is about 2.5 s,
@@ -127,7 +140,7 @@ const (
 var errStopAfterOpen = errors.New("stop after open (test)")
 
 func newEditRefresher(g *Global, dbPath string) *editRefresher {
-	return &editRefresher{
+	r := &editRefresher{
 		g:          g,
 		dbPath:     dbPath,
 		lockPath:   filepath.Join(filepath.Dir(dbPath), "reindex.lock"),
@@ -136,13 +149,68 @@ func newEditRefresher(g *Global, dbPath string) *editRefresher {
 		syncBudget: refreshSyncBudget,
 		chunk:      refreshChunk,
 		now:        time.Now,
+		async:      g.Config().Freshness.AsyncRefresh,
 	}
+	if r.async {
+		r.queue = sched.New(priorityAging)
+	}
+	return r
 }
 
-// Refresh implements mcp.Refresher. Calls are serialised: one that arrives
-// while a check runs waits for it, which is what makes its answer include the
-// edits that check found.
+// Refresh implements mcp.Refresher. Without freshness.async_refresh it checks
+// before answering (checkNow). With it, the check runs on the refresher's
+// queue and the call answers from the last finished check, waiting up to
+// asyncEditWait only after the agent's own edit.
 func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
+	if !r.async {
+		return r.run(ctx)
+	}
+	ownEdit := r.dirty.Load()
+	r.asyncMu.Lock()
+	if r.queue == nil {
+		r.queue = sched.New(priorityAging)
+	}
+	queue := r.queue
+	r.asyncBusy = true
+	r.asyncMu.Unlock()
+	done := queue.Submit("check", prioAgent, func(jctx stdctx.Context) {
+		out := r.run(jctx)
+		r.asyncMu.Lock()
+		defer r.asyncMu.Unlock()
+		r.asyncBusy = false
+		out.Refreshed = append(r.asyncOut.Refreshed, out.Refreshed...)
+		r.asyncOut = out
+	})
+	if ownEdit {
+		select {
+		case <-done:
+		case <-time.After(asyncEditWait):
+		case <-ctx.Done():
+		}
+	}
+	r.asyncMu.Lock()
+	defer r.asyncMu.Unlock()
+	out := r.asyncOut
+	r.asyncOut.Refreshed = nil
+	if r.asyncBusy && out.Pending == 0 {
+		// Unknown how many yet: one says "a check is under way".
+		out.Pending = 1
+	}
+	return out
+}
+
+// run is one check: checkNow, or the test seam.
+func (r *editRefresher) run(ctx stdctx.Context) devmcp.RefreshOutcome {
+	if r.checkHook != nil {
+		return r.checkHook(ctx)
+	}
+	return r.checkNow(ctx)
+}
+
+// checkNow is one check, run to the point of answering. Calls are serialised:
+// one that arrives while a check runs waits for it, which is what makes its
+// answer include the edits that check found.
+func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.disabled != nil {
@@ -510,6 +578,9 @@ func (r *editRefresher) open(ctx stdctx.Context) error {
 
 // Close releases the writable handle.
 func (r *editRefresher) Close() {
+	if r.queue != nil {
+		r.queue.Close()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.bgMu.Lock()
