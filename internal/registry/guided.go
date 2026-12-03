@@ -141,3 +141,35 @@ func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileI
 	}
 	return rows.Err()
 }
+
+// InPathPrefix returns the definitions of each name in files whose path
+// starts with prefix + "/", past the per-name window, in CandidateBefore
+// order.
+func (c *CandidateCache) InPathPrefix(ctx context.Context, names []string, prefix string) (map[string][]SymbolIndexEntry, error) {
+	out := make(map[string][]SymbolIndexEntry, len(names))
+	if len(names) == 0 || prefix == "" {
+		return out, nil
+	}
+	lo, hi := prefix+"/", prefix+"0" // '0' is the byte after '/'
+	for start := 0; start < len(names); start += candidateChunk {
+		chunk := names[start:min(start+candidateChunk, len(names))]
+		args := []any{c.runID, lo, hi}
+		for _, n := range chunk {
+			args = append(args, n)
+		}
+		rows, err := c.reg.db.QueryContext(ctx, `
+			SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count,
+			       f.language, s.return_type, s.flags, s.start_line, s.start_col
+			  FROM files f JOIN symbols s ON s.file_id = f.id
+			 WHERE f.index_run_id = ? AND f.path >= ? AND f.path < ?
+			   AND s.name IN (`+placeholders(len(chunk))+`)
+			 ORDER BY s.name, f.path, s.start_line, s.start_col, s.id`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("registry: candidates under %s: %w", prefix, err)
+		}
+		if err := c.scanCandidates(rows, out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

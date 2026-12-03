@@ -509,6 +509,9 @@ func (r *Resolver) ResolveFile(
 	if err != nil {
 		return nil, nil, fmt.Errorf("candidates for %s: %w", fr.Path, err)
 	}
+	if err := r.widenTruncated(ctx, fr, symbols); err != nil {
+		return nil, nil, fmt.Errorf("widen candidates for %s: %w", fr.Path, err)
+	}
 
 	if spec.FoldNames {
 		if err := r.foldCandidates(ctx, spec, fr, symbols); err != nil {

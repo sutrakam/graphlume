@@ -3,6 +3,7 @@ package registry
 import (
 	"container/list"
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -266,6 +267,36 @@ func CandidateBefore(a, b SymbolIndexEntry) bool {
 	return a.ID < b.ID
 }
 
+// scanCandidates appends each row (the column list fetch selects) to out by
+// name, interning as fetch does, and closes rows.
+func (c *CandidateCache) scanCandidates(rows *sql.Rows, out map[string][]SymbolIndexEntry) error {
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var e SymbolIndexEntry
+		var exported, paramCount, flags int
+		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
+			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col); err != nil {
+			return err
+		}
+		e.Exported = exported == 1
+		e.setFlags(flags)
+		e.ParamCount = model.Arity(paramCount)
+		e.FilePath = c.internPath(e.FilePath)
+		e.Kind = c.internKind(e.Kind)
+		e.Language = c.internKind(e.Language)
+		e.ReturnType = c.internKind(e.ReturnType)
+		// The name is this bucket's key; reuse that copy rather than
+		// keeping one more per candidate.
+		if bucket, ok := out[e.Name]; ok {
+			e.Name = bucket[0].Name
+			out[e.Name] = append(bucket, e)
+			continue
+		}
+		out[e.Name] = []SymbolIndexEntry{e}
+	}
+	return rows.Err()
+}
+
 // fetch reads candidates for names straight from the run.
 func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string][]SymbolIndexEntry, error) {
 	out := make(map[string][]SymbolIndexEntry, len(names))
@@ -311,42 +342,16 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 		if err != nil {
 			return nil, fmt.Errorf("registry: load candidates: %w", err)
 		}
-		perNameSeen := map[string]int{}
-		for rows.Next() {
-			var e SymbolIndexEntry
-			var exported, paramCount, flags int
-			if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
-				&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			perNameSeen[e.Name]++
-			e.Exported = exported == 1
-			e.setFlags(flags)
-			e.ParamCount = model.Arity(paramCount)
-			e.FilePath = c.internPath(e.FilePath)
-			e.Kind = c.internKind(e.Kind)
-			e.Language = c.internKind(e.Language)
-			e.ReturnType = c.internKind(e.ReturnType)
-			// The name is this bucket's key; reuse that copy rather than
-			// keeping one more per candidate.
-			if bucket, ok := out[e.Name]; ok {
-				e.Name = bucket[0].Name
-				out[e.Name] = append(bucket, e)
-				continue
-			}
-			out[e.Name] = []SymbolIndexEntry{e}
+		if err := c.scanCandidates(rows, out); err != nil {
+			return nil, err
 		}
-		for _, n := range perNameSeen {
-			if n >= c.perName {
+		cut := map[string]bool{}
+		for _, n := range chunk {
+			if !cut[n] && len(out[n]) >= c.perName {
+				cut[n] = true
 				c.truncated++
 			}
 		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		_ = rows.Close()
 	}
 	return out, nil
 }
