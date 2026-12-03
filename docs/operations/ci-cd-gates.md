@@ -147,6 +147,42 @@ On `push` runs, set `upload-index: true`. The action uploads the verified index
 as the artifact `graphlume-index-<commit sha>`, and developers and agents fetch
 it with `graphlume index pull` instead of indexing locally.
 
+A workflow that uploads should also attest, so `graphlume index pull` can
+verify where the download came from (`gh attestation verify`, on public
+repositories and GitHub Enterprise Cloud). Run it on `push` only, never on a
+pull request, and grant the two attestation permissions:
+
+```yaml
+name: GraphLume index
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: sutrakam/graphlume@v1
+        with:
+          fail-on: none
+          upload-index: true
+          upload-scip: true
+```
+
+On a private repository without GitHub Enterprise Cloud the attest steps warn
+and the upload still works; `index pull` then checks the run instead (event,
+branch, workflow, digest) and records the index as "not attested".
+
 Set `upload-scip: true` as well to share the compiler indexes: the action uploads
 `.graphlume/scip` as `graphlume-scip-<commit sha>`, and `graphlume scip pull`
 imports them on a laptop for every file that is unchanged since CI built them,

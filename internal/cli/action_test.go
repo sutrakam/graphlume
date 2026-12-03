@@ -97,6 +97,11 @@ var gateGrants = map[string]string{
 	"contents": "read", "pull-requests": "write", "security-events": "write", "actions": "read",
 }
 
+// attestGrants are what a workflow that uploads and attests the index adds.
+// Only a workflow that never runs on a pull request may grant them: an
+// attestation from a pull request's code would vouch for that code.
+var attestGrants = map[string]string{"id-token": "write", "attestations": "write"}
+
 // workflowTriggers lists the events a workflow's on: names, in any of its
 // three spellings.
 func workflowTriggers(on *yaml.Node) []string {
@@ -135,14 +140,14 @@ func mapValue(m *yaml.Node, key string) *yaml.Node {
 }
 
 // permissionProblems checks one permissions: block against gateGrants.
-func permissionProblems(where string, p *yaml.Node) []string {
+func permissionProblems(where string, p *yaml.Node, allowAttest bool) []string {
 	if p.Kind != yaml.MappingNode {
 		return []string{fmt.Sprintf("%s grants %q; grant each permission by name", where, p.Value)}
 	}
 	var out []string
 	for i := 0; i+1 < len(p.Content); i += 2 {
 		k, v := p.Content[i].Value, p.Content[i+1].Value
-		if v != "none" && gateGrants[k] != v {
+		if v != "none" && gateGrants[k] != v && !(allowAttest && attestGrants[k] == v) {
 			out = append(out, fmt.Sprintf("%s grants %s: %s, beyond what the gate needs", where, k, v))
 		}
 	}
@@ -177,6 +182,10 @@ func workflowProblems(src string, text []byte) []string {
 	for _, tr := range triggers {
 		target = target || tr == "pull_request_target"
 	}
+	onPR := target
+	for _, tr := range triggers {
+		onPR = onPR || tr == "pull_request"
+	}
 	if target && prHeadRef.Match(text) {
 		out = append(out, src+": runs on pull_request_target and checks out the pull request's head")
 	}
@@ -188,14 +197,14 @@ func workflowProblems(src string, text []byte) []string {
 	}
 	top := mapValue(root, "permissions")
 	if top != nil {
-		out = append(out, permissionProblems(src+" (workflow)", top)...)
+		out = append(out, permissionProblems(src+" (workflow)", top, !onPR)...)
 	}
 	for i := 0; i+1 < len(jobs.Content); i += 2 {
 		name, job := jobs.Content[i].Value, jobs.Content[i+1]
 		p := mapValue(job, "permissions")
 		switch {
 		case p != nil:
-			out = append(out, permissionProblems(fmt.Sprintf("%s (job %s)", src, name), p)...)
+			out = append(out, permissionProblems(fmt.Sprintf("%s (job %s)", src, name), p, !onPR)...)
 		case top == nil:
 			out = append(out, fmt.Sprintf("%s: job %s runs with the default token permissions; declare permissions:", src, name))
 		}
@@ -291,6 +300,7 @@ func stripYAMLComments(s string) string {
 func TestActionNeverUsesPullRequestTargetWithPRCheckout(t *testing.T) {
 	// The checker itself: it must reject what it is here to reject.
 	bad := map[string]string{
+		"attest grants on a pull request": "on: pull_request\npermissions:\n  contents: read\n  id-token: write\n  attestations: write\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
 		"target with head checkout": "on: pull_request_target\njobs:\n  j:\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n",
 		"graphlume on target":       "on:\n  pull_request_target:\npermissions:\n  contents: read\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
 		"write-all":                 "on: [pull_request]\npermissions: write-all\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
@@ -370,5 +380,41 @@ func TestImpactJSONForPRCommentIsUncapped(t *testing.T) {
 		if src == "action.yml" && !found {
 			t.Error("action.yml no longer writes impact.json; update this test")
 		}
+	}
+}
+
+// The Action attests each artifact it uploads: actions/attest over the
+// digest upload-artifact reports, so `graphlume index pull` can check the
+// download with `gh attestation verify`. It is best-effort (continue-on-error):
+// private repositories without GitHub Enterprise Cloud cannot attest, and the
+// upload must still work there.
+func TestActionAttestsWhatItUploads(t *testing.T) {
+	raw := repoFile(t, "action.yml")
+	for _, want := range []string{
+		"id: upload-index",
+		"id: upload-scip",
+		"subject-name: graphlume-index-${{ github.sha }}.zip",
+		"subject-digest: sha256:${{ steps.upload-index.outputs.artifact-digest }}",
+		"subject-name: graphlume-scip-${{ github.sha }}.zip",
+		"subject-digest: sha256:${{ steps.upload-scip.outputs.artifact-digest }}",
+		"GRAPHLUME_REQUIRE_PROVENANCE:",
+	} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("action.yml lacks %q", want)
+		}
+	}
+	for _, name := range []string{"Attest Index Artifact", "Attest Compiler Index Artifact"} {
+		body := stepBody(t, raw[strings.Index(raw, "\nruns:"):], name)
+		for _, want := range []string{"uses: actions/attest@v4", "continue-on-error: true", "inputs.attest != 'off'"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("step %q lacks %q", name, want)
+			}
+		}
+	}
+	// A pull_request workflow may not grant the attestation permissions; a
+	// push workflow that uploads may.
+	push := "on:\n  push:\n    branches: [main]\npermissions:\n  contents: read\n  id-token: write\n  attestations: write\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n"
+	if p := workflowProblems("push", []byte(push)); len(p) != 0 {
+		t.Errorf("a push workflow that attests was refused: %v", p)
 	}
 }

@@ -59,6 +59,14 @@ inputs:
     description: 'Days GitHub keeps the uploaded index artifact (1-90; 0 uses the repository default)'
     required: false
     default: '30'
+  attest:
+    description: 'auto (default): attest each uploaded artifact with actions/attest, so "graphlume index pull" and "scip pull" can verify it with gh attestation verify. The caller grants id-token: write and attestations: write; it works on public repositories and on GitHub Enterprise Cloud, and elsewhere the step warns and the upload still succeeds. off: do not attest.'
+    required: false
+    default: 'auto'
+  verify-provenance:
+    description: 'auto (default): the installer verifies the GraphLume release signature when cosign or a signed-in gh is available, and warns when neither is. require: install cosign first and fail unless the signature verifies.'
+    required: false
+    default: 'auto'
 
 outputs:
   sarif-path:
@@ -71,9 +79,14 @@ outputs:
 runs:
   using: 'composite'
   steps:
+    - name: Install cosign (release signature check)
+      if: inputs.verify-provenance == 'require'
+      uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
     - name: Ensure GraphLume Binary
       shell: bash
       env:
+        GRAPHLUME_REQUIRE_PROVENANCE: ${{ inputs.verify-provenance == 'require' && '1' || '0' }}
         VERSION: ${{ inputs.version }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
@@ -132,6 +145,7 @@ runs:
       run: graphlume index export --out "${RUNNER_TEMP}/graphlume-index-artifact"
 
     - name: Upload Index Artifact
+      id: upload-index
       if: inputs.upload-index == 'true'
       uses: actions/upload-artifact@v7
       with:
@@ -141,7 +155,16 @@ runs:
         if-no-files-found: error
         compression-level: 6
 
+    - name: Attest Index Artifact
+      if: inputs.upload-index == 'true' && inputs.attest != 'off' && steps.upload-index.outputs.artifact-digest != ''
+      continue-on-error: true
+      uses: actions/attest@v4
+      with:
+        subject-name: graphlume-index-${{ github.sha }}.zip
+        subject-digest: sha256:${{ steps.upload-index.outputs.artifact-digest }}
+
     - name: Upload Compiler Index Artifact
+      id: upload-scip
       if: inputs.upload-scip == 'true' && hashFiles('.graphlume/scip/*.key') != ''
       uses: actions/upload-artifact@v7
       with:
@@ -153,6 +176,14 @@ runs:
         retention-days: ${{ inputs.index-retention-days }}
         if-no-files-found: warn
         compression-level: 6
+
+    - name: Attest Compiler Index Artifact
+      if: inputs.upload-scip == 'true' && inputs.attest != 'off' && steps.upload-scip.outputs.artifact-digest != ''
+      continue-on-error: true
+      uses: actions/attest@v4
+      with:
+        subject-name: graphlume-scip-${{ github.sha }}.zip
+        subject-digest: sha256:${{ steps.upload-scip.outputs.artifact-digest }}
 
     - name: Collect Architectural and Blindspot Findings
       shell: bash
