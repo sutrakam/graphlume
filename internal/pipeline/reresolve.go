@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/infer"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -487,7 +488,31 @@ func reresolveIncremental(
 		}
 	}
 
-	byName, err := filesNaming(ctx, reg, runID, files, keys(names), keys(tokens))
+	// v2: a name with more definitions than the candidate cap, before and
+	// after the pass, binds only inside the scopes pickCapped narrows to, so
+	// only the files in those scopes need it (crossing.go). Not when files
+	// came or went, a marker moved a subtree, or a queued change contributed
+	// names: the origins of those names are not all known here.
+	wideNames := names
+	if p.lazy && len(p.oldPaths) == 0 && len(recovered) == 0 && len(subtrees) == 0 && len(names) > 0 {
+		wide, scoped, err := splitCrossing(ctx, reg, runID, p, changed, names)
+		if err != nil {
+			return nil, err
+		}
+		if len(scoped) > 0 {
+			paths, depNames, err := reg.RunLayout(ctx, runID)
+			if err != nil {
+				return nil, err
+			}
+			ids, err := scopedSelection(ctx, reg, runID, infer.NewLayout(paths, depNames), byID, scoped)
+			if err != nil {
+				return nil, err
+			}
+			sel.from(ctx, "crossing", byID, ids...)
+		}
+		wideNames = wide
+	}
+	byName, err := filesNaming(ctx, reg, runID, files, keys(wideNames), keys(tokens))
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +526,7 @@ func reresolveIncremental(
 		sel.from(ctx, "return-types", byID, ids...)
 	}
 
-	importers, err := filesImporting(ctx, reg, runID, byID, names, tokens, deps, importKeys)
+	importers, err := filesImporting(ctx, reg, runID, byID, wideNames, tokens, deps, importKeys)
 	if err != nil {
 		return nil, err
 	}

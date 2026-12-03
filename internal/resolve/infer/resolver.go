@@ -1187,10 +1187,8 @@ func (r *Resolver) pickCapped(
 // subprojectOf returns the subproject root for a file path, consulting the
 // repository Layout first and falling back to static path patterns.
 func (r *Resolver) subprojectOf(p string) string {
-	if r != nil && r.layout != nil {
-		if proj := r.layout.ProjectOf(p); proj != "" {
-			return proj
-		}
+	if r != nil {
+		return ProjectScope(r.layout, p)
 	}
 	return subprojectOf(p)
 }

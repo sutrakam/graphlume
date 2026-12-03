@@ -1,0 +1,202 @@
+package pipeline
+
+import (
+	"context"
+	"path"
+	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/infer"
+)
+
+// scopedName is a changed name whose definitions number more than any
+// language's candidate cap both before and after the pass, with the files
+// whose definitions of it changed.
+type scopedName struct {
+	name   string
+	origin []string // changed files defining it, before or after
+}
+
+// splitCrossing divides the changed names into wide ones (every file naming
+// them is selected, as before) and scoped ones (only files in a narrowing
+// scope of an origin). Called under v2 only, and only when no file was added
+// or deleted: the layout the scopes read has not moved.
+func splitCrossing(ctx context.Context, reg *registry.Registry, runID int64, p *reresolvePlan,
+	changed []string, names map[string]struct{}) (wide map[string]struct{}, scoped []scopedName, err error) {
+	wide = map[string]struct{}{}
+	origin := map[string]map[string]struct{}{} // name -> origin files
+	lang := map[string]string{}                // name -> the one language defining it in the changed files
+	delta := map[string]int{}                  // after - before, over the changed files
+	specs := infer.NewSpecs()
+	for _, rel := range changed {
+		if p.cutoff[rel] {
+			continue
+		}
+		before, after := p.before[rel], p.after[rel]
+		for _, s := range before.Symbols {
+			noteOrigin(origin, lang, s.Name, rel, before.Language)
+			delta[s.Name]--
+			if owner := ownerOfFQN(s.FQN); owner != "" {
+				wide[owner] = struct{}{}
+			}
+		}
+		for _, s := range after.Symbols {
+			noteOrigin(origin, lang, s.Name, rel, after.Language)
+			delta[s.Name]++
+			if owner := ownerOfFQN(s.FQN); owner != "" {
+				wide[owner] = struct{}{}
+			}
+		}
+	}
+	byLang := map[string][]string{}
+	for n := range names {
+		l, ok := lang[n]
+		if !ok || l == "" {
+			wide[n] = struct{}{}
+			continue
+		}
+		spec := specs.For(l)
+		if spec.FoldNames || spec.QualifiedMembers {
+			wide[n] = struct{}{}
+			continue
+		}
+		byLang[l] = append(byLang[l], n)
+	}
+	for l, ns := range byLang {
+		counts, err := reg.DefinitionCounts(ctx, runID, l, ns)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, n := range ns {
+			after := counts[n]
+			before := after - delta[n]
+			if after <= infer.MaxCandidates || before <= infer.MaxCandidates {
+				wide[n] = struct{}{}
+				continue
+			}
+			sn := scopedName{name: n}
+			for o := range origin[n] {
+				sn.origin = append(sn.origin, o)
+			}
+			scoped = append(scoped, sn)
+		}
+	}
+	return wide, scoped, nil
+}
+
+// noteOrigin records that rel defines name in language l; a name defined in
+// two languages among the changed files gets language "" (wide).
+func noteOrigin(origin map[string]map[string]struct{}, lang map[string]string, name, rel, l string) {
+	if origin[name] == nil {
+		origin[name] = map[string]struct{}{}
+	}
+	origin[name][rel] = struct{}{}
+	if prev, ok := lang[name]; ok && prev != l {
+		lang[name] = ""
+		return
+	}
+	lang[name] = l
+}
+
+// ownerOfFQN is the name of the definition that contains this one, read from
+// the qualified name ("a.py:A.run" is owned by A), or "". Reading a wrong
+// owner only widens the selection.
+func ownerOfFQN(fqn string) string {
+	if i := strings.LastIndexByte(fqn, ':'); i >= 0 {
+		fqn = fqn[i+1:]
+	}
+	parts := strings.FieldsFunc(fqn, func(r rune) bool { return r == '.' || r == '#' || r == ':' })
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[len(parts)-2]
+}
+
+// scopedSelection is the files that reference a scoped name and sit in a
+// narrowing scope of one of its origins.
+func scopedSelection(ctx context.Context, reg *registry.Registry, runID int64, layout *infer.Layout,
+	byID map[int64]registry.FileRef, scoped []scopedName) ([]int64, error) {
+	var out []int64
+	for _, sn := range scoped {
+		refs, err := reg.FilesReferencingNames(ctx, runID, []string{sn.name})
+		if err != nil {
+			return nil, err
+		}
+		importKeys := map[string]struct{}{}
+		var receivers []string
+		for _, o := range sn.origin {
+			for _, k := range importKeysOf(o) {
+				importKeys[k] = struct{}{}
+			}
+			receivers = append(receivers, strings.ToLower(strings.TrimSuffix(path.Base(o), path.Ext(o))))
+		}
+		importers, err := filesImporting(ctx, reg, runID, byID, nil, nil, nil, importKeys)
+		if err != nil {
+			return nil, err
+		}
+		imp := map[int64]bool{}
+		for _, id := range importers {
+			imp[id] = true
+		}
+		recv, err := receiverFiles(ctx, reg, runID, receivers)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range refs {
+			f := byID[id]
+			if imp[id] || recv[id] || inScopeOfAny(layout, f.Path, sn.origin) {
+				out = append(out, id)
+			}
+		}
+	}
+	return out, nil
+}
+
+func inScopeOfAny(layout *infer.Layout, p string, origins []string) bool {
+	for _, o := range origins {
+		if p == o || path.Dir(p) == path.Dir(o) {
+			return true
+		}
+		if ps := infer.ProjectScope(layout, p); ps != "" && ps == infer.ProjectScope(layout, o) {
+			return true
+		}
+		if path.Base(o) == "conftest.py" {
+			d := path.Dir(o)
+			if d == "." || strings.HasPrefix(p, d+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// receiverFiles is the files with a receiver one of whose segments is one of
+// the given lower-case stems, the receiver half of filesNaming.
+func receiverFiles(ctx context.Context, reg *registry.Registry, runID int64, stems []string) (map[int64]bool, error) {
+	want := map[string]struct{}{}
+	for _, s := range stems {
+		want[s] = struct{}{}
+	}
+	all, err := reg.DistinctReceivers(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	var hit []string
+	for _, r := range all {
+		for _, s := range segments(r) {
+			if _, ok := want[s]; ok {
+				hit = append(hit, r)
+				break
+			}
+		}
+	}
+	ids, err := reg.FilesWithReceivers(ctx, runID, hit)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]bool{}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
