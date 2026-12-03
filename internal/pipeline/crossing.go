@@ -32,6 +32,21 @@ func splitCrossing(ctx context.Context, reg *registry.Registry, runID int64, p *
 		if p.cutoff[rel] {
 			continue
 		}
+		if p.durable[rel] {
+			// The v1 rule for this file: every changed name it defines is
+			// wide, whatever the counts say.
+			for _, s := range p.before[rel].Symbols {
+				if _, ok := names[s.Name]; ok {
+					wide[s.Name] = struct{}{}
+				}
+			}
+			for _, s := range p.after[rel].Symbols {
+				if _, ok := names[s.Name]; ok {
+					wide[s.Name] = struct{}{}
+				}
+			}
+			continue
+		}
 		before, after := p.before[rel], p.after[rel]
 		for _, s := range before.Symbols {
 			noteOrigin(origin, lang, s.Name, rel, before.Language)
@@ -81,7 +96,14 @@ func splitCrossing(ctx context.Context, reg *registry.Registry, runID int64, p *
 			scoped = append(scoped, sn)
 		}
 	}
-	return wide, scoped, nil
+	// A name defined in a durable file and elsewhere is wide.
+	kept := scoped[:0]
+	for _, sn := range scoped {
+		if _, ok := wide[sn.name]; !ok {
+			kept = append(kept, sn)
+		}
+	}
+	return wide, kept, nil
 }
 
 // noteOrigin records that rel defines name in language l; a name defined in

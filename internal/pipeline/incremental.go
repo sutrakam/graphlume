@@ -82,6 +82,9 @@ type IncrementalStats struct {
 	// the changed files only (engine v2, no declaration of their family
 	// changed).
 	ScopedBinders int
+	// DurableFiles counts changed vendored or generated files, which take
+	// the coarse selection under v2.
+	DurableFiles int
 	// SummaryCutoffs counts modified files whose summary hash did not change
 	// (v2): nothing beyond the file itself was selected for them.
 	SummaryCutoffs int
@@ -499,6 +502,9 @@ func Incremental(
 			var placed registry.ReplaceReport
 			if opts.Engine.V2() {
 				replaceOpts = append(replaceOpts, registry.WithStableIdentity(), registry.WithReport(&placed))
+				if plan != nil && durable(facts) {
+					plan.durable[f.Path] = true
+				}
 				if plan != nil {
 					// Only when the pass resolves: a hash recorded for a file
 					// whose dependants were never re-resolved would cut the
@@ -597,6 +603,7 @@ func Incremental(
 		}
 		stats.ReResolved = int64(len(paths))
 		stats.SummaryCutoffs = len(plan.cutoff)
+		stats.DurableFiles = len(plan.durable)
 		// The type check judges the heuristic calls of every Go file it is
 		// run over, so it runs whenever a Go file's calls were bound again,
 		// changed or not: otherwise a call it had withdrawn would come back.

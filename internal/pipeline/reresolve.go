@@ -107,6 +107,9 @@ type reresolvePlan struct {
 	// cutoff holds the modified files whose summary hash did not change (v2):
 	// rules 3-5 have nothing to learn from them.
 	cutoff map[string]bool
+	// durable holds the changed files that take the coarse path under v2:
+	// vendored and generated files (durable.go).
+	durable map[string]bool
 	// lazy (v2): the old snapshot and inheritance of a modified file are read
 	// just before it is replaced, and only when its summary changed.
 	lazy bool
@@ -122,11 +125,12 @@ func planReresolve(ctx context.Context, reg *registry.Registry, runID int64, cha
 // (a backlog step) plans the same under both.
 func planReresolveFor(ctx context.Context, reg *registry.Registry, runID int64, changes []FileChange, engine Engine) (*reresolvePlan, error) {
 	p := &reresolvePlan{
-		kinds:  map[string]ChangeKind{},
-		before: map[string]registry.FileSnapshot{},
-		after:  map[string]registry.FileSnapshot{},
-		cutoff: map[string]bool{},
-		lazy:   engine.V2(),
+		kinds:   map[string]ChangeKind{},
+		before:  map[string]registry.FileSnapshot{},
+		after:   map[string]registry.FileSnapshot{},
+		cutoff:  map[string]bool{},
+		durable: map[string]bool{},
+		lazy:    engine.V2(),
 	}
 	var old []string
 	layoutMoves := false
@@ -201,7 +205,7 @@ func (p *reresolvePlan) noteBefore(ctx context.Context, reg *registry.Registry, 
 	if err != nil {
 		return err
 	}
-	if ok && stored.Summary != "" && stored.Summary == summary {
+	if ok && stored.Summary != "" && stored.Summary == summary && !p.durable[path] {
 		p.cutoff[path] = true
 		return nil
 	}
