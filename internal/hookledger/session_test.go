@@ -88,3 +88,14 @@ func TestSessionQueriesOnALedgerWithoutTheTables(t *testing.T) {
 	}
 	_ = l.Close()
 }
+
+func TestRecordOfARewrittenReadWritesAReadRow(t *testing.T) {
+	ctx, root := context.Background(), t.TempDir()
+	h := Hash("/r/big.go")
+	Record(ctx, root, Row{Session: "s", Time: time.Unix(5, 0), Tool: "Read", Hash: h, Route: RouteRead, Raw: 100, Rewritten: true})
+	l, _ := OpenReadOnly(ctx, root)
+	defer l.Close()
+	if ok, _ := l.NarrowedUnread(ctx, "s", h); !ok {
+		t.Fatal("a rewritten Read did not arm the interlock")
+	}
+}

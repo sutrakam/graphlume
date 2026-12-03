@@ -28,6 +28,7 @@ freshness gates.
 
 ### Claude Code hook
 - The Read guard's outline opens with the range of the definition GraphLume last named in that file, and a second whole-file Read of the same file goes through.
+- Claude Code hook, experimental and off by default: `read_rewrite = "targeted"` in `.graphlume/pipeline.toml` narrows a long Read to the definition GraphLume just named, and refuses a whole-file Write of that file until it has been read in full.
 
 ### Semantic search (opt-in)
 - `graphlume semantic enable|disable|status` turn on, turn off and inspect local by-meaning search. It is off until you say yes: a terminal answer, `--yes`, `init --semantic`, or `semantic enable`. The one network access is a download of a small pinned model, verified against a SHA-256 compiled into the binary; `GRAPHLUME_OFFLINE=1` forbids it, `--model-dir` installs a copy, `GRAPHLUME_MODEL_MIRROR` points at your own server.

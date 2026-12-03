@@ -113,3 +113,14 @@ type SessionLedger interface {
 	// has not read it whole since.
 	NarrowedUnread(ctx context.Context, session, hash string) bool
 }
+
+// narrow is a Read rewritten to lines start..end. Like rewrite it decides no
+// permission, so Claude Code asks what it would have asked. In auto mode it
+// may deny the changed call; the agent's next whole-file Read then passes
+// (SessionLedger.DeniedRead).
+func narrow(in map[string]any, start, end int, note string) *Output {
+	updated := cloneToolInput(in)
+	updated["offset"] = start
+	updated["limit"] = end - start + 1
+	return &Output{Specific{Event: Event, Input: updated, Context: note}}
+}

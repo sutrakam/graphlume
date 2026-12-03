@@ -540,7 +540,7 @@ conversation and not its subagents, and appear once the folder is trusted.
 
 ### `hook pre-tool`
 
-What Claude Code's PreToolUse hook runs, for `Bash`, `Read` and `Grep`. It reads
+What Claude Code's PreToolUse hook runs, for `Bash`, `Read`, `Grep` and `Write`. It reads
 the event as JSON on standard input, and prints nothing (a passthrough) or one
 JSON object. It always exits 0: an error, a timeout or a file it cannot read lets
 the call through.
@@ -550,6 +550,16 @@ the call through.
 | `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …) |
 | `Read` of a whole indexed file over `read_guard_min_lines` (250) | denied, with the file's outline: each definition's kind, signature and line range. When the session's last GraphLume answer named a place in that file, the answer opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset` or `limit` always goes through |
 | `Grep` of the whole project for one exact indexed identifier | denied, with its definitions and callers as `file:line` and confidence. The pattern `\bName\b` searches the text instead |
+
+With `read_rewrite = "targeted"` in `.graphlume/pipeline.toml` (experimental, off by
+default), a whole-file `Read` of a long file in which the session's last
+GraphLume answer named a definition is narrowed to that definition plus 10 lines
+either side, instead of being denied with the outline. The hook decides no
+permission for the narrowed Read, so Claude Code asks what it would have asked.
+In `auto` mode Claude Code may deny the changed call; the agent's next
+whole-file `Read` then goes through. Until the file has been read in full, a
+whole-file `Write` of it is refused, so a file seen only in part is not
+overwritten.
 
 It decides no permission for a command it rewrites. Claude Code matches your
 permission rules against the *rewritten* command, so the hook reads the same
@@ -737,7 +747,7 @@ Go is left to the type check, which is why a `scip-go` index is never produced
 here, and if you put one in `index.scip` and the type check disagrees about a
 call, the type check's answer is kept and the other edge is withdrawn. A Python
 project nested in another is read by the run of the one above it. Each tool's
-output is kept under `.graphlume/scip/` (one `.scip` file per project) and every
+output is kept in the user cache directory (`<cache>/graphlume/scip/<repository key>/`, or `GRAPHLUME_SCIP_CACHE_DIR` when set; `graphlume clean` removes it; one `.scip` file per project) and every
 file there is imported through the same importer `scip import` uses. A step that
 fails or runs past its limit (the smaller of `accuracy.indexers.timeout` and five
 minutes) is reported on one line with the tool's own first lines and does not
@@ -766,7 +776,7 @@ with `--quiet` or `--accuracy fast`, and the same entries are under
 `suggested_indexers` in `--json` output of both commands.
 
 An index is reused, and the tool not run again, while nothing it reads has
-changed. The key beside each file (`.graphlume/scip/<project>.key`) is a digest of
+changed. The key beside each file (`<project>.key` in that directory) is a digest of
 the indexer's name, version and runner; the content hash of every indexed source
 file of its languages under the project; the content of the project's
 configuration and lock files (`package.json`, `tsconfig*.json`, `pyproject.toml`,

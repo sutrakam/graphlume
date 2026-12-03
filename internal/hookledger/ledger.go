@@ -54,6 +54,9 @@ type Row struct {
 	Compressed int64
 	ExitCode   *int
 	TeePath    string
+	// Rewritten marks a Read the hook narrowed; Record then also arms the
+	// Write interlock with a hook_reads row. Not a column of hook_rewrites.
+	Rewritten bool
 }
 
 // Hash is the SHA-256 of a command, the only form in which one is kept.
@@ -169,6 +172,9 @@ func Record(ctx context.Context, root string, r Row) {
 	}
 	defer func() { _ = l.Close() }()
 	_ = l.Add(ctx, r)
+	if r.Tool == "Read" && r.Rewritten {
+		_ = l.AddRead(ctx, ReadRow{Session: r.Session, Time: r.Time, Hash: r.Hash, Ranged: true, Rewritten: true})
+	}
 }
 
 // Since returns the rows written at or after t, oldest first.

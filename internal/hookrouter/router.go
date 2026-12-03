@@ -22,6 +22,9 @@ const (
 	// characters and replaces a longer one with a file.
 	maxReason = 8 << 10
 
+	// rewriteMargin is the lines kept around a definition a Read is narrowed to.
+	rewriteMargin = 10
+
 	maxDefinitions = 5
 	maxCallers     = 6
 )
@@ -73,7 +76,7 @@ func (r *Router) Dispatch(ctx context.Context, in Input) (out *Output, row hookl
 			return nil, row, false
 		}
 		row.Hash = hookledger.Hash(p)
-		if out, row.Raw = r.read(ctx, in, p); out != nil {
+		if out, row.Raw, row.Rewritten = r.read(ctx, in, p); out != nil {
 			row.Route = hookledger.RouteRead
 		}
 	case "Grep":
@@ -85,6 +88,19 @@ func (r *Router) Dispatch(ctx context.Context, in Input) (out *Output, row hookl
 		if out, row.Raw = r.grep(ctx, in, p); out != nil {
 			row.Route = hookledger.RouteGrep
 		}
+	case "Write":
+		// The interlock: a whole-file Write of a file this session saw only
+		// through a Read the hook narrowed would drop what it did not see.
+		// Not recorded: it is a guard, not a saving.
+		p, ok := in.ToolInput["file_path"].(string)
+		if !ok || r.Config.ReadRewrite != RewriteTargeted || in.SessionID == "" {
+			return nil, row, false
+		}
+		if l := r.ledger(ctx); l != nil && l.NarrowedUnread(ctx, in.SessionID, hookledger.Hash(p)) {
+			return deny(fmt.Sprintf("GraphLume: this session has read %s only through a Read narrowed to a range, so writing the whole file now would drop the lines not read. "+
+				"Read it in full first (offset=1 and a limit of its line count), or change it with Edit.", oneLine(p, 300))), row, false
+		}
+		return nil, row, false
 	default:
 		return nil, row, false
 	}
@@ -287,42 +303,42 @@ type fileContentIndex interface {
 
 // read answers a whole-file Read of a long indexed file with its outline. The
 // second value is the size of the file not read.
-func (r *Router) read(ctx context.Context, in Input, p string) (*Output, int64) {
+func (r *Router) read(ctx context.Context, in Input, p string) (*Output, int64, bool) {
 	if !r.Config.ReadGuard || given(in.ToolInput, "offset") || given(in.ToolInput, "limit") || given(in.ToolInput, "pages") {
-		return nil, 0
+		return nil, 0, false
 	}
 	// Asked again for the whole file after an outline: the agent means it,
 	// and denying again costs a turn for nothing.
 	if in.SessionID != "" {
 		if l := r.ledger(ctx); l != nil && l.DeniedRead(ctx, in.SessionID, hookledger.Hash(p)) {
-			return nil, 0
+			return nil, 0, false
 		}
 	}
 	p = r.abs(in, p)
 	rel, ok := hookindex.Rel(r.Root, p)
 	if !ok {
-		return nil, 0
+		return nil, 0, false
 	}
 	var preRead []byte
 	if r.PrecheckRead {
 		if security.IsSecretBearingPath(rel) {
-			return nil, 0
+			return nil, 0, false
 		}
 		src, resolved, err := security.ReadFileContained(r.Root, rel, security.WithMaxBytes(hookindex.MaxFileBytes))
 		if err != nil {
-			return nil, 0
+			return nil, 0, false
 		}
 		if resRel, ok := hookindex.Rel(r.Root, resolved); !ok || security.IsSecretBearingPath(resRel) {
-			return nil, 0
+			return nil, 0, false
 		}
 		if hookindex.CountLines(src) <= r.Config.ReadMinLines {
-			return nil, 0
+			return nil, 0, false
 		}
 		preRead = src
 	}
 	ix := r.index(ctx)
 	if ix == nil {
-		return nil, 0
+		return nil, 0, false
 	}
 	var (
 		f   *hookindex.File
@@ -338,16 +354,23 @@ func (r *Router) read(ctx context.Context, in Input, p string) (*Output, int64) 
 		f, err = ix.File(ctx, p)
 	}
 	if err != nil || f == nil || f.Lines <= r.Config.ReadMinLines || len(f.Symbols) == 0 {
-		return nil, 0
+		return nil, 0, false
 	}
 	reason := outline(f)
 	if s, ok := r.focus(ctx, in, rel, f); ok {
+		if r.Config.ReadRewrite == RewriteTargeted {
+			start, end := max(1, s.Start-rewriteMargin), min(f.Lines, s.End+rewriteMargin)
+			note := fmt.Sprintf("GraphLume narrowed this Read to lines %d-%d of %d of %s, around %s %s, which the session's last GraphLume answer named. The file was not read in full.",
+				start, end, f.Lines, oneLine(f.Path, 300), s.Kind, oneLine(s.Name, 160))
+			skipped := int64(f.Bytes) * int64(f.Lines-(end-start+1)) / int64(f.Lines)
+			return narrow(in.ToolInput, start, end, note), skipped, true
+		}
 		reason = targetLine(s) + reason
 	}
 	if len(reason) >= f.Bytes {
-		return nil, 0
+		return nil, 0, false
 	}
-	return deny(reason), int64(f.Bytes)
+	return deny(reason), int64(f.Bytes), false
 }
 
 func (r *Router) index(ctx context.Context) Index {

@@ -26,15 +26,27 @@ type Config struct {
 	MaxOutputTokens int
 	ReadMinLines    int
 	ReadGuard       bool
+	ReadRewrite     string
 	GrepGuard       bool
 	Wrap            []string
 	Exclude         []string
 }
 
+// Read rewrite modes (pipeline.toml read_rewrite).
+const (
+	// RewriteOff: a long whole-file Read is denied with the outline.
+	RewriteOff = "off"
+	// RewriteTargeted: when the session's last GraphLume answer named a
+	// definition in the file, the Read is narrowed to it instead. Experimental:
+	// promoted to default only on the agent eval's decision rule
+	// (benchmarks/agent/PREREG.md).
+	RewriteTargeted = "targeted"
+)
+
 // DefaultConfig is the configuration of a project that has no file.
 func DefaultConfig() Config {
 	return Config{
-		MaxOutputTokens: 1200, ReadMinLines: 250, ReadGuard: true, GrepGuard: true,
+		MaxOutputTokens: 1200, ReadMinLines: 250, ReadGuard: true, ReadRewrite: RewriteOff, GrepGuard: true,
 		Wrap: []string{"go test", "go build", "go vet", "pytest", "ruff", "vitest", "npm test", "npm run",
 			"pnpm test", "tsc", "eslint", "git status", "git log", "make"},
 		Exclude: []string{"graphlume", "rm ", "sudo ", "chmod ", "chown "},
@@ -62,6 +74,12 @@ max_output_tokens = %d
 read_guard_enabled = %t
 read_guard_min_lines = %d
 
+# Experimental. "targeted": when GraphLume just named a definition in the
+# file, narrow the Read to it (no permission is decided) instead of answering
+# with the outline; a whole-file Write of that file is then refused until it
+# has been read in full. "off" (the default) keeps the outline.
+read_rewrite = "%s"
+
 # A Grep for one exact indexed identifier is answered from the index.
 grep_guard_enabled = %t
 
@@ -70,7 +88,7 @@ wrap_commands = %s
 
 # Commands never touched. An entry ending in a space matches that program only.
 exclude_commands = %s
-`, c.MaxOutputTokens, c.ReadGuard, c.ReadMinLines, c.GrepGuard, list(c.Wrap), list(c.Exclude))
+`, c.MaxOutputTokens, c.ReadGuard, c.ReadMinLines, c.ReadRewrite, c.GrepGuard, list(c.Wrap), list(c.Exclude))
 }
 
 // LoadConfig reads the project's configuration; a missing file is the
@@ -147,6 +165,13 @@ func (c *Config) set(key string, val any) error {
 		return num(&c.ReadMinLines, 1)
 	case "read_guard_enabled":
 		return boolean(&c.ReadGuard)
+	case "read_rewrite":
+		s, ok := val.(string)
+		if !ok || (s != RewriteOff && s != RewriteTargeted) {
+			return fmt.Errorf("%s: want %q or %q", key, RewriteOff, RewriteTargeted)
+		}
+		c.ReadRewrite = s
+		return nil
 	case "grep_guard_enabled":
 		return boolean(&c.GrepGuard)
 	case "wrap_commands":
