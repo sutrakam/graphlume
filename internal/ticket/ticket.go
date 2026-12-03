@@ -59,8 +59,18 @@ func (q Queue) Enter(prio int) (*Ticket, error) {
 	}
 	name := fmt.Sprintf("%d-%d-%d-%d.ticket", prio, time.Now().UnixNano(), os.Getpid(), seq.Add(1))
 	p := filepath.Join(q.dir(), name)
-	hold, err := lockfile.TryLock(p)
+	// Lock the file under a name live() ignores, then rename it into place:
+	// the lock follows the inode, so a ticket is never visible unlocked, where
+	// another waiter's liveness probe would take it for dead (and delete it,
+	// or make this TryLock fail with ErrLocked).
+	tmp := p + ".new"
+	hold, err := lockfile.TryLock(tmp)
 	if err != nil {
+		return nil, fmt.Errorf("ticket: %w", err)
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		_ = os.Remove(tmp)
+		_ = hold.Unlock()
 		return nil, fmt.Errorf("ticket: %w", err)
 	}
 	return &Ticket{path: p, hold: hold}, nil
