@@ -227,3 +227,33 @@ func readOwed(ctx context.Context, q queryRower, runID int64) (ResolveOwed, erro
 	}
 	return ResolveOwed{GoTypes: g == 1, Binders: b == 1, GoMounts: gm == 1, RouteMounts: rm == 1}, nil
 }
+
+// RestampAndQueueAll records that version now produces the run and queues
+// every file for re-resolution under it, in one transaction: the stamp says
+// which resolver the run answers to, and the queue says it has not finished
+// binding under that resolver yet. Run-wide passes are owed too.
+func (r *Registry) RestampAndQueueAll(ctx context.Context, runID int64, version string) error {
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return fmt.Errorf("registry: restamp: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE index_runs SET producer_version = ?, mutation_seq = mutation_seq + 1 WHERE id = ?`, version, runID); err != nil {
+		return fmt.Errorf("registry: restamp: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO resolve_queue(index_run_id, path, reason, names, enqueued_unix)
+		SELECT ?, path, 'selected', '', ? FROM files WHERE index_run_id = ?`, runID, r.now(), runID); err != nil {
+		return fmt.Errorf("registry: restamp: queue: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO resolve_owed(index_run_id, go_types, binders, go_mounts, route_mounts) VALUES (?, 1, 1, 1, 1)
+		ON CONFLICT(index_run_id) DO UPDATE SET go_types = 1, binders = 1, go_mounts = 1, route_mounts = 1`, runID); err != nil {
+		return fmt.Errorf("registry: restamp: owed: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("registry: restamp: commit: %w", err)
+	}
+	return nil
+}

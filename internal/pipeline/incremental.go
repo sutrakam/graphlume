@@ -17,6 +17,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/infra"
+	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
@@ -145,26 +146,18 @@ func DiffWith(
 // diffAgainst is Diff with the two producer identities supplied, so the
 // version-crossing rule is testable without a second binary.
 //
-// THE RULE: if the committed run was written by a different build, every
-// discovered file is dirty, regardless of its content hash.
+// THE RULE: a file is reused when its content hash matches AND the extractor
+// version recorded on it equals extractver.Of(its language) for this build.
 //
-// This is not theoretical. Suppose a fix to the SQL
-// extractor makes it recognise `SELECT token FROM card_tokens`, which the
-// previous build rejected as prose. Re-indexing with the new binary would change
-// nothing: the file's content hash is identical, so incremental indexing
-// would skip it and serve the old build's analysis. The read edge would stay missing,
-// and the compliance check that depends on it would keep reporting "no endpoint
-// reaches classified data" — a wrong answer, produced confidently, by a build
-// that has already been fixed.
+// The hash answers "did the source change". The recorded version answers
+// "would this build extract the same rows from it". A file indexed before the
+// version was recorded has an empty one, so it is re-parsed once. A different
+// build with unchanged extractors reuses every file.
 //
-// Content hashing is exactly right for what it was designed for and simply does
-// not cover this: it compares the INPUT while the thing that changed was the
-// FUNCTION. An empty stamp is treated as a mismatch because a run that cannot
-// say what wrote it cannot be shown to match.
-//
-// The cost is one full re-index the first time a user runs a new build, which is
-// what they would have had to do by hand anyway once they noticed — and the
-// point is that they would not have noticed.
+// What a content hash and an extractor version still cannot show is that the
+// RESOLVER binds the same way; Refresh covers that by queueing every file for
+// re-resolution (registry.RestampAndQueueAll) when the producer changes, so
+// the new resolver runs in slices instead of re-parsing the whole tree.
 func diffAgainst(
 	ctx context.Context,
 	reg *registry.Registry,
@@ -173,26 +166,24 @@ func diffAgainst(
 	indexedBy, runningAs string,
 	verifiedUnix int64,
 ) ([]FileChange, error) {
-	sameProducer := indexedBy != "" && indexedBy == runningAs
+	_, _ = indexedBy, runningAs // a build change no longer decides dirtiness; see above
 
 	indexed, err := reg.Files(ctx, runID)
 	if err != nil {
 		return nil, fmt.Errorf("read indexed files: %w", err)
 	}
 	prior := make(map[string]string, len(indexed))
-	// What the walk may leave unread. Built only when this build wrote the
-	// run: across builds every file is re-parsed whatever its hash, so there
-	// is nothing a recorded hash could save. verifiedUnix is when the pass
-	// that last looked at every file began; zero trusts nothing.
+	// What the walk may leave unread. verifiedUnix is when the pass that last
+	// looked at every file began; zero trusts nothing.
 	var trust *fs.Trust
-	if sameProducer && verifiedUnix > 0 {
+	if verifiedUnix > 0 {
 		trust = &fs.Trust{Files: make(map[string]fs.Known, len(indexed)), VerifiedUnix: verifiedUnix}
 	}
 	stat := make(map[string]registry.FileStat, len(indexed))
 	for _, f := range indexed {
-		if !sameProducer {
-			// Present, so it is not "added" and not "deleted" — but never equal,
-			// so every file re-parses under the current build's rules.
+		if f.Language != "" && f.ExtractorVersion != extractver.Of(f.Language) {
+			// Present, so neither added nor deleted, but never equal: this
+			// build's extractor for the language may read it differently.
 			prior[f.Path] = ""
 			continue
 		}
@@ -751,6 +742,22 @@ func Refresh(
 		return IncrementalStats{}, err
 	}
 
+	run, err := reg.Run(ctx, runID)
+	if err != nil {
+		return IncrementalStats{}, fmt.Errorf("read run %d: %w", runID, err)
+	}
+	restamped := false
+	if opts.RunningAs != "" && run.ProducerVersion != opts.RunningAs {
+		// The resolver may bind differently under this build; no hash shows
+		// that. Queue every file for re-resolution and stamp now, in one
+		// commit, so the queue (drained in slices below and by later passes)
+		// is the record of what the new build has not bound yet.
+		if err := reg.RestampAndQueueAll(ctx, runID, opts.RunningAs); err != nil {
+			return IncrementalStats{}, err
+		}
+		restamped = true
+	}
+
 	changes, err := DiffWith(ctx, reg, runID, walker, opts.RunningAs, DiffOptions{Rehash: opts.Rehash})
 	if err != nil {
 		return IncrementalStats{}, fmt.Errorf("diff working tree: %w", err)
@@ -777,6 +784,12 @@ func Refresh(
 			return stats, err
 		}
 		stats.ReResolved += int64(n)
+	}
+	if stats.Remaining == 0 && restamped && opts.ResolveCap == 0 {
+		// A foreground pass with no slicing owns the debt it just created.
+		if _, err := drainResolveBacklog(ctx, reg, runID, incOpts, 0, began); err != nil {
+			return stats, err
+		}
 	}
 	if stats.Remaining == 0 && opts.ResolveCap > 0 {
 		// Every changed file is in. Files whose references a step left for the

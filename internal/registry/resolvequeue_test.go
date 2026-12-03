@@ -136,3 +136,25 @@ func TestReplaceFileQueuesTheChangeWithItsOldNames(t *testing.T) {
 		t.Fatalf("after delete: %+v, want one row for a.go", ch)
 	}
 }
+
+func TestRestampQueuesEveryFile(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	ctx := context.Background()
+	run := seedRun(t, r)
+	for _, p := range []string{"a.go", "b.go"} {
+		if err := r.ReplaceFile(ctx, run, &model.File{Path: p, Language: "go", ContentHash: p}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.RestampAndQueueAll(ctx, run, "2.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	q, owed, err := r.ResolveQueue(ctx, run)
+	if err != nil || !reflect.DeepEqual(q, []string{"a.go", "b.go"}) || !owed.GoTypes || !owed.Binders {
+		t.Errorf("queue %v owed %+v (%v)", q, owed, err)
+	}
+	got, _ := r.Run(ctx, run)
+	if got.ProducerVersion != "2.0.0" {
+		t.Errorf("producer %q", got.ProducerVersion)
+	}
+}

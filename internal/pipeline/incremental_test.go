@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -418,71 +420,89 @@ func TestDiffIgnoresMtimeOnlyChanges(t *testing.T) {
 	}
 }
 
-// TestADifferentBuildMakesEveryFileDirty pins a correctness rule.
-//
-// Suppose a fix to the SQL extractor makes it recognise a query the previous build
-// rejected. Re-indexing with the fixed binary would change nothing: the source file's
-// content hash is identical, so the incremental differ would mark it unchanged and
-// the stale analysis would survive. The missing edge would stay missing and the check
-// that depends on it would keep answering confidently and wrongly.
-//
-// Content hashing compares the INPUT. What changed was the FUNCTION. So a run
-// written by a different build invalidates everything, and an unstamped run
-// counts as different because it cannot be shown to match.
-func TestADifferentBuildMakesEveryFileDirty(t *testing.T) {
+// TestABuildChangeReparsesOnlyStaleExtractors pins the rule that replaced
+// "a different build makes every file dirty": a content hash proves the source
+// is unchanged, and the recorded extractor version proves this build reads it
+// the same way. A file missing either is re-parsed.
+func TestABuildChangeReparsesOnlyStaleExtractors(t *testing.T) {
 	ctx := context.Background()
-
 	cases := []struct {
 		name             string
 		indexedBy, using string
-		wantAllDirty     bool
+		stale            string // a file whose recorded extractor version is made stale
+		wantDirty        []string
 	}{
-		{"same build reuses unchanged files", "1.4.2", "1.4.2", false},
-		{"newer build re-parses everything", "1.4.2", "1.5.0", true},
-		{"older build re-parses everything", "1.5.0", "1.4.2", true},
-		{"unstamped run cannot be shown to match", "", "1.4.2", true},
-		{"unknown running build cannot be shown to match", "1.4.2", "", true},
+		{"same build reuses unchanged files", "1.4.2", "1.4.2", "", nil},
+		{"new build, same extractors, reuses files", "1.4.2", "1.5.0", "", nil},
+		{"unstamped run, same extractors, reuses files", "", "1.4.2", "", nil},
+		{"a stale extractor re-parses its file only", "1.4.2", "1.5.0", "a.go", []string{"a.go"}},
 	}
-
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, map[string]string{
 				"a.go": "package p\n\ntype A struct{}\n",
 				"b.go": "package p\n\ntype B struct{}\n",
 			})
-			// Nothing in the tree changes. The ONLY difference is the build.
-
-			changes, err := diffAgainst(ctx, h.reg, h.runID, h.walker, tc.indexedBy, tc.using, 0)
-			if err != nil {
-				t.Fatalf("diffAgainst: %v", err)
-			}
-			if len(changes) == 0 {
-				t.Fatal("no files discovered; the fixture is wrong, not the code")
-			}
-
-			var same, dirty int
-			for _, c := range changes {
-				switch c.Kind {
-				case ChangeSame:
-					same++
-				case ChangeModified:
-					dirty++
-				case ChangeAdded, ChangeDeleted:
-					t.Fatalf("%s was reported %s; the tree did not change, only the build did",
-						c.Path, c.Kind)
+			if tc.stale != "" {
+				if _, err := h.db.ExecContext(ctx, `UPDATE files SET extractor_version = '0.0' WHERE path = ?`, tc.stale); err != nil {
+					t.Fatal(err)
 				}
 			}
-
-			if tc.wantAllDirty && same > 0 {
-				t.Errorf("%d file(s) were reused across a build change; a content hash "+
-					"proves the source is unchanged, not that this build extracts the same facts",
-					same)
+			changes, err := diffAgainst(ctx, h.reg, h.runID, h.walker, tc.indexedBy, tc.using, 0)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if !tc.wantAllDirty && dirty > 0 {
-				t.Errorf("%d file(s) re-parsed on the same build; that is a full re-index "+
-					"every run, which defeats incremental indexing", dirty)
+			var dirty []string
+			for _, c := range changes {
+				switch c.Kind {
+				case ChangeModified:
+					dirty = append(dirty, c.Path)
+				case ChangeAdded, ChangeDeleted:
+					t.Fatalf("%s reported %s; only the build changed", c.Path, c.Kind)
+				}
+			}
+			if !reflect.DeepEqual(dirty, tc.wantDirty) {
+				t.Errorf("dirty = %v, want %v", dirty, tc.wantDirty)
 			}
 		})
+	}
+}
+
+// TestABuildChangeQueuesReResolution: what a new resolver would bind
+// differently is not visible in any file's hash, so a build change queues
+// every file for re-resolution and stamps the build in the same commit.
+func TestABuildChangeQueuesReResolution(t *testing.T) {
+	ctx := context.Background()
+	files := map[string]string{
+		"a.go": "package p\n\nfunc A() { B() }\n",
+		"b.go": "package p\n\nfunc B() {}\n",
+	}
+	h := newHarness(t, files)
+	if _, err := Resolve(ctx, h.reg, h.runID, ResolveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{RunningAs: "next-build", Batch: 1, ResolveCap: 1, Budget: time.Nanosecond}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := h.reg.Run(ctx, h.runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.ProducerVersion != "next-build" {
+		t.Errorf("producer = %q, want next-build", run.ProducerVersion)
+	}
+	if _, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{RunningAs: "next-build", Batch: 1, ResolveCap: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if q, _, _ := h.reg.ResolveQueue(ctx, h.runID); len(q) != 0 {
+		t.Errorf("queue %v after the pass finished", q)
+	}
+	full := newHarness(t, files)
+	if _, err := Resolve(ctx, full.reg, full.runID, ResolveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := h.edgeCount(), full.edgeCount(); a != b {
+		t.Errorf("edges after a build change = %d, fresh index = %d", a, b)
 	}
 }
 

@@ -117,10 +117,10 @@ func TestSettledFilesAreNotReadAndRehashReadsThem(t *testing.T) {
 	}
 }
 
-// A different build re-parses everything whatever the times say. Trusting a
-// recorded hash there would bring back the stale-analysis bug the
-// build-crossing rule exists for.
-func TestADifferentBuildIsNeverTrustedByTimes(t *testing.T) {
+// A different build trusts recorded times and hashes for files whose extractor
+// is unchanged, and re-parses a file whose recorded extractor version is stale.
+// A resolver change is covered by the re-resolution queue, not by re-parsing.
+func TestADifferentBuildTrustsOnlyCurrentExtractors(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t, map[string]string{"a.go": "package p\n\nfunc One() {}\n"})
 	if err := h.reg.MarkUpdated(ctx, h.runID, time.Now().Unix()+10); err != nil {
@@ -130,8 +130,18 @@ func TestADifferentBuildIsNeverTrustedByTimes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if c := kind(t, changes, "a.go"); c.Kind != ChangeSame {
+		t.Fatalf("a.go classified %q under a different build with the same extractor, want unchanged", c.Kind)
+	}
+	if _, err := h.db.ExecContext(ctx, `UPDATE files SET extractor_version = '0.0' WHERE path = 'a.go'`); err != nil {
+		t.Fatal(err)
+	}
+	changes, err = Diff(ctx, h.reg, h.runID, h.walker, "another-build")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if c := kind(t, changes, "a.go"); c.Kind != ChangeModified {
-		t.Fatalf("a.go classified %q under a different build, want modified", c.Kind)
+		t.Fatalf("a.go classified %q with a stale extractor version, want modified", c.Kind)
 	}
 }
 

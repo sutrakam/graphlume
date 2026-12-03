@@ -173,9 +173,23 @@ func TestGoldenV7MigratesForward(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// A v7 index recorded no extractor version, so every parsed file is
+			// re-parsed once (Modified); nothing may read as added or deleted.
+			for _, ch := range changes {
+				if ch.Kind == ChangeAdded || ch.Kind == ChangeDeleted {
+					t.Errorf("after migrating, the unchanged tree reads as %v: %s", ch.Kind, ch.Path)
+				}
+			}
+			if _, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{RunningAs: harnessBuild, Root: root, Rehash: true}); err != nil {
+				t.Fatalf("refresh after migrating: %v", err)
+			}
+			changes, err = DiffWith(ctx, h.reg, h.runID, h.walker, harnessBuild, DiffOptions{Rehash: true})
+			if err != nil {
+				t.Fatal(err)
+			}
 			for _, ch := range changes {
 				if ch.Kind != ChangeSame {
-					t.Errorf("after migrating, the unchanged tree reads as changed: %s (%v)", ch.Path, ch.Kind)
+					t.Errorf("after one refresh, the unchanged tree reads as changed: %s (%v)", ch.Path, ch.Kind)
 				}
 			}
 		})
