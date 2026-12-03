@@ -11,6 +11,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/engine"
 )
 
 const (
@@ -172,7 +174,7 @@ func BuildSARIF(toolVersion string, findings []Finding, opts ...SARIFOption) SAR
 			loc.PhysicalLocation.Region = &SARIFRegion{StartLine: f.Line}
 		}
 		res := SARIFResult{
-			RuleID: f.RuleID, Level: sarifLevel(f.Severity), Message: SARIFText{Text: f.Message},
+			RuleID: f.RuleID, Level: cappedLevel(sarifLevel(f.Severity), f.Confidence), Message: SARIFText{Text: f.Message},
 			Locations: []SARIFLocation{loc},
 		}
 		if f.Confidence != "" {
@@ -209,4 +211,24 @@ func sarifLevel(severity string) string {
 	default:
 		return "note"
 	}
+}
+
+// cappedLevel lowers a SARIF level an edge of conf cannot carry: a finding
+// that rests on a low-confidence guess is a note, a medium one at most a
+// warning. A code scanning gate set to fail on error then fails only on
+// findings the index would act on itself. Unchanged with
+// engine.edge_correctness off.
+func cappedLevel(level, conf string) string {
+	if !engine.EdgeCorrectness() {
+		return level
+	}
+	switch conf {
+	case "low":
+		return "note"
+	case "medium":
+		if level == "error" {
+			return "warning"
+		}
+	}
+	return level
 }

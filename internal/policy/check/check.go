@@ -23,6 +23,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
+	"github.com/satyendrakumarsingh/graphlume/internal/engine"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/policy"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -261,6 +262,7 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 // much the rule's author cared.
 func archViolations(r policy.ArchRule, rep architecture.Report) []Violation {
 	sev := r.Severity.Or()
+	floor := model.Confidence(r.Floor())
 	id := policy.RuleID(policy.RuleArchitecture)
 	var out []Violation
 	for _, v := range rep.Violations {
@@ -268,10 +270,15 @@ func archViolations(r policy.ArchRule, rep architecture.Report) []Violation {
 		if rule == "" {
 			rule = "(unnamed rule)"
 		}
+		vsev, note := sev, ""
+		if engine.EdgeCorrectness() && floor != "" && v.Confidence != "" && !model.Confidence(v.Confidence).AtLeast(floor) {
+			vsev = policy.SeverityWarning
+			note = fmt.Sprintf(" (below min_confidence %s: reported, does not fail)", floor)
+		}
 		out = append(out, Violation{
-			Rule: policy.RuleArchitecture, RuleID: id, Severity: sev,
+			Rule: policy.RuleArchitecture, RuleID: id, Severity: vsev,
 			Message: fmt.Sprintf("architecture rule %s (%s, %s): %s -> %s, %s %s %s",
-				rule, v.Severity, v.Verdict, v.From, v.To, v.FromName, v.Kind, v.ToName),
+				rule, v.Severity, v.Verdict, v.From, v.To, v.FromName, v.Kind, v.ToName) + note,
 			Path: v.FilePath, Line: v.Line, Confidence: v.Confidence,
 			Evidence: []Evidence{{Path: v.FilePath, Line: v.Line, Detail: orDefault(v.Detail, v.Kind+" edge")}},
 		})

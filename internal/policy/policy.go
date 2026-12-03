@@ -162,6 +162,22 @@ type NoNewCycles struct {
 // violations at one severity.
 type ArchRule struct {
 	Severity Severity `yaml:"severity" json:"severity,omitempty"`
+	// MinConfidence is the weakest edge a violation may rest on and still
+	// carry Severity. Weaker ones are reported as warnings. Empty means high
+	// when Severity is error, and no floor otherwise. Applies when
+	// engine.edge_correctness is on.
+	MinConfidence string `yaml:"min_confidence" json:"min_confidence,omitempty"`
+}
+
+// Floor is the effective MinConfidence.
+func (r ArchRule) Floor() string {
+	if r.MinConfidence != "" {
+		return r.MinConfidence
+	}
+	if r.Severity.Or() == SeverityError {
+		return "high"
+	}
+	return ""
 }
 
 // Contracts runs the cross-repository contract comparison.
@@ -265,6 +281,7 @@ func (p Policy) Validate() error {
 
 	if r := p.Architecture; r != nil {
 		sev(RuleArchitecture, r.Severity)
+		problems = confidenceProblem(problems, "policy.architecture", r.MinConfidence)
 	}
 
 	if r := p.Contracts; r != nil {

@@ -12,6 +12,7 @@ import (
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
+	"github.com/satyendrakumarsingh/graphlume/internal/engine"
 	"github.com/satyendrakumarsingh/graphlume/internal/policy"
 	policycheck "github.com/satyendrakumarsingh/graphlume/internal/policy/check"
 	"github.com/satyendrakumarsingh/graphlume/internal/report"
@@ -162,11 +163,11 @@ output.`,
 			// whether architecture violations fail the build, so the older
 			// unconditional gate below stands down: otherwise a rule set to
 			// severity: warning would still exit 2.
-			if failOnViolations && archRep != nil && len(archRep.Violations) > 0 &&
+			if failOnViolations && gatingArchViolations(archRep) > 0 &&
 				(policyRes == nil || cfg.Policy.Architecture == nil) {
 				return &ExitCodeError{
 					Code: 2,
-					Err:  fmt.Errorf("architectural policy violation: %d boundary violation(s) detected", len(archRep.Violations)),
+					Err:  fmt.Errorf("architectural policy violation: %d boundary violation(s) detected", gatingArchViolations(archRep)),
 				}
 			}
 			if failOnViolations && policyRes != nil && policyRes.Failed() {
@@ -187,4 +188,23 @@ output.`,
 	cmd.Flags().BoolVar(&failOnViolations, "fail-on-violations", false, "fail with exit code 2 if architectural or error-severity policy violations are found")
 
 	return cmd
+}
+
+// gatingArchViolations is how many architecture violations the legacy gate
+// (no policy.architecture rule) fails on: all of them, or with
+// engine.edge_correctness on, those resting on a high or exact edge.
+func gatingArchViolations(rep *architecture.Report) int {
+	if rep == nil {
+		return 0
+	}
+	if !engine.EdgeCorrectness() {
+		return len(rep.Violations)
+	}
+	n := 0
+	for _, v := range rep.Violations {
+		if model.Confidence(v.Confidence).AtLeast(model.ConfidenceHigh) {
+			n++
+		}
+	}
+	return n
 }

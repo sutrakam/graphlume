@@ -818,6 +818,7 @@ architecture:
 policy:
   architecture:
     severity: error
+    # min_confidence: high  # optional (exact, high, medium, low); requires engine.edge_correctness: true in v1.1.0
   no_new_cycles:
     level: package
 ```
