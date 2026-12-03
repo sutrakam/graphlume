@@ -180,6 +180,10 @@ type File struct {
 	// the default for an extension several languages share and no content rule
 	// confirmed it, so it is a guess rather than a finding.
 	DetectedBy string `json:"detected_by,omitempty"`
+
+	// ExtractorVersion is extractver.Of(Language) for the build that read
+	// the file; empty when unknown.
+	ExtractorVersion string `json:"extractor_version,omitempty"`
 }
 
 // Arity is a parameter or argument count that MAY BE UNKNOWN.

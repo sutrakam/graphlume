@@ -262,6 +262,7 @@ var oracleIgnoredTables = map[string]string{
 	"semantic_meta":     "model settings, not facts about the repository",
 	"invariants":        "written by people (graphlume invariants), not by indexing",
 	"resolve_queue":     "incremental re-resolution work queue; its rows are not repository facts",
+	"proof_staging":     "a compiler import's verdicts while they are computed; empty between imports",
 	"resolve_owed":      "deferred run-wide pass flags for incremental re-resolution; bookkeeping, not repository facts",
 }
 
@@ -269,7 +270,7 @@ var oracleIgnoredTables = map[string]string{
 // applies to every table.
 var oracleIgnoredColumns = map[string][]string{
 	"*":                {"id", "index_run_id"},
-	"files":            {"mod_time_unix"},
+	"files":            {"mod_time_unix", "extractor_version"}, // which build read the file, not what it holds
 	"run_stats":        {"computed_unix"},
 	"coverage_imports": {"imported_unix"},
 	"edge_withdrawals": {"withdrawn_unix"},

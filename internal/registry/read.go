@@ -111,7 +111,7 @@ func scanRun(row *sql.Row) (*model.IndexRun, error) {
 func (r *Registry) Files(ctx context.Context, runID int64) ([]model.File, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, path, language, content_hash, size_bytes, mod_time_unix,
-		       parse_status, COALESCE(parse_error,''), detected_by
+		       parse_status, COALESCE(parse_error,''), detected_by, extractor_version
 		  FROM files WHERE index_run_id = ? ORDER BY path`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: list files: %w", err)
@@ -122,7 +122,7 @@ func (r *Registry) Files(ctx context.Context, runID int64) ([]model.File, error)
 	for rows.Next() {
 		var f model.File
 		if err := rows.Scan(&f.ID, &f.Path, &f.Language, &f.ContentHash, &f.SizeBytes,
-			&f.ModTimeUnix, &f.ParseStatus, &f.ParseError, &f.DetectedBy); err != nil {
+			&f.ModTimeUnix, &f.ParseStatus, &f.ParseError, &f.DetectedBy, &f.ExtractorVersion); err != nil {
 			return nil, fmt.Errorf("registry: list files: scan: %w", err)
 		}
 		out = append(out, f)
@@ -134,11 +134,11 @@ func (r *Registry) Files(ctx context.Context, runID int64) ([]model.File, error)
 func (r *Registry) FileByPath(ctx context.Context, runID int64, path string) (*model.File, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT id, path, language, content_hash, size_bytes, mod_time_unix,
-		       parse_status, COALESCE(parse_error,''), detected_by
+		       parse_status, COALESCE(parse_error,''), detected_by, extractor_version
 		  FROM files WHERE index_run_id = ? AND path = ?`, runID, path)
 	var f model.File
 	if err := row.Scan(&f.ID, &f.Path, &f.Language, &f.ContentHash, &f.SizeBytes,
-		&f.ModTimeUnix, &f.ParseStatus, &f.ParseError, &f.DetectedBy); err != nil {
+		&f.ModTimeUnix, &f.ParseStatus, &f.ParseError, &f.DetectedBy, &f.ExtractorVersion); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}

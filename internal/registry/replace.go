@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -207,9 +208,10 @@ func (r *Registry) replaceFileTx(
 		return err
 	}
 
+	file.ExtractorVersion = extractver.Of(file.Language)
 	res, err := st.file.ExecContext(ctx, runID, file.Path, file.Language, file.ContentHash,
 		file.SizeBytes, file.ModTimeUnix, defaultParseStatus(file.ParseStatus), nullString(file.ParseError),
-		file.DetectedBy)
+		file.DetectedBy, file.ExtractorVersion)
 	if err != nil {
 		return fmt.Errorf("registry: ReplaceFile %q: insert file: %w", file.Path, err)
 	}
