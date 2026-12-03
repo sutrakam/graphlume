@@ -399,6 +399,7 @@ func reresolveIncremental(
 
 	// Resolve, then follow any ancestry that moved (rule 5).
 	var deferred []string
+	deferredIDs := map[int64]struct{}{}
 	done := selection{}
 	inheritanceBefore := p.inheritance
 	extraPaths := changed
@@ -421,6 +422,7 @@ func reresolveIncremental(
 			// list shrinks to what is left once this step has resolved.
 			for _, id := range ids[lim.cap:] {
 				deferred = append(deferred, byID[id].Path)
+				deferredIDs[id] = struct{}{}
 			}
 			owed := append(append([]string(nil), queued...), deferred...)
 			if err := lim.backlog.save(owed, lim.owesTypes); err != nil {
@@ -442,7 +444,14 @@ func reresolveIncremental(
 		if _, _, err := reg.ResetFileResolutions(ctx, runID, ids); err != nil {
 			return nil, err
 		}
-		if _, err := Resolve(ctx, reg, runID, ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: !routesTouched}); err != nil {
+		ropts := ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: !routesTouched}
+		if lim.cap > 0 {
+			// Only what this step took. Without it Resolve would bind every
+			// pending reference in the run, including those of the files just
+			// left for the next step, and the cap would bound the resets only.
+			ropts.Files = append([]int64(nil), ids...)
+		}
+		if _, err := Resolve(ctx, reg, runID, ropts); err != nil {
 			return nil, err
 		}
 		for _, id := range ids {
@@ -470,7 +479,9 @@ func reresolveIncremental(
 		sel = selection{}
 		for _, id := range next {
 			if _, ok := done[id]; !ok {
-				sel.from(ctx, "ancestry", byID, id)
+				if _, def := deferredIDs[id]; !def {
+					sel.from(ctx, "ancestry", byID, id)
+				}
 			}
 		}
 		inheritanceBefore, extraPaths = nil, nil

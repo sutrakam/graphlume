@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/infer"
@@ -77,6 +78,13 @@ type ResolveOptions struct {
 	// route of the repository, 5 s on a 17,700-file index, to write what is
 	// already there.
 	SkipRouteMounts bool
+
+	// Files, when non-nil, limits the reference loop to these files: only
+	// their pending references are bound. An incremental step that took some
+	// of the selected files sets it, so the files it left (and their pending
+	// references) wait for the step that takes them. Nil is every file
+	// holding a pending reference, which is what a full resolve does.
+	Files []int64
 }
 
 // DefaultResolveBatch is how many edges accumulate before a write.
@@ -200,7 +208,14 @@ func Resolve(
 		return nil
 	}
 
-	err = reg.EachFilePageWithRefs(ctx, runID, func(page []registry.FileRefs) error {
+	each := reg.EachFilePageWithRefs
+	if opts.Files != nil {
+		only := opts.Files
+		each = func(ctx context.Context, runID int64, fn func([]registry.FileRefs) error) error {
+			return reg.EachFilePageWithRefsAmong(ctx, runID, only, fn)
+		}
+	}
+	err = each(ctx, runID, func(page []registry.FileRefs) error {
 		// Warm the cache for the whole page before resolving any of it.
 		//
 		// Resolution asks for candidates per file, which on its own costs one
@@ -283,6 +298,9 @@ func Resolve(
 	// The resolver counted edges it BUILT; report edges that landed. Set after
 	// the deferred drain so the total covers both passes.
 	stats.Edges = int64(written)
+	if st := cands.Stats(); st.Truncated > 0 {
+		slog.Debug("candidate cache truncated names", "candidate_names_truncated", st.Truncated)
+	}
 
 	// Client calls bind in the same pass, for exactly the reason references and
 	// table accesses do: the endpoint a call targets may be declared by a file

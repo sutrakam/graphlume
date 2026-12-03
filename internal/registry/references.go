@@ -298,6 +298,72 @@ func (r *Registry) EachFilePageWithRefs(ctx context.Context, runID int64, fn fun
 	}
 }
 
+// EachFilePageWithRefsAmong is EachFilePageWithRefs over the given files
+// only. It is how an incremental step re-resolves the files it took and no
+// others: the pending references of a file a step left for later stay
+// pending, so the step's cost is bounded by the files it took. It does not
+// run EachFilePageWithRefs's repair of orphaned references; the full pass
+// does.
+func (r *Registry) EachFilePageWithRefsAmong(ctx context.Context, runID int64, ids []int64, fn func([]FileRefs) error) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	sorted := append([]int64(nil), ids...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	uniq := sorted[:0]
+	for i, id := range sorted {
+		if i == 0 || id != sorted[i-1] {
+			uniq = append(uniq, id)
+		}
+	}
+	for start := 0; start < len(uniq); start += filePageSize {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		chunk := uniq[start:min(start+filePageSize, len(uniq))]
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, runID)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		rows, err := r.db.QueryContext(ctx, `
+			SELECT f.id, f.path, f.language
+			  FROM files f
+			 WHERE f.index_run_id = ?
+			   AND f.id IN (`+placeholders(len(chunk))+`)
+			   AND EXISTS (SELECT 1 FROM symbol_references sr
+			                WHERE sr.file_id = f.id AND sr.resolution = 'pending')
+			 ORDER BY f.path`, args...)
+		if err != nil {
+			return fmt.Errorf("registry: list files with references: %w", err)
+		}
+		files := make([]fileRow, 0, len(chunk))
+		for rows.Next() {
+			var fr fileRow
+			if err := rows.Scan(&fr.id, &fr.path, &fr.language); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			files = append(files, fr)
+		}
+		_ = rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(files) == 0 {
+			continue
+		}
+		page, err := r.loadFilePage(ctx, files)
+		if err != nil {
+			return err
+		}
+		if err := fn(page); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // fileRow is one row of the paged file list.
 type fileRow struct {
 	id             int64
