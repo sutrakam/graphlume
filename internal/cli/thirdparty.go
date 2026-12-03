@@ -262,6 +262,12 @@ func renderThirdParty(mods []moduleInfo) string {
 			row(m)
 		}
 	}
+	if offers := mplSourceOffers(sorted); len(offers) > 0 {
+		b.WriteString("\n## Source offers (MPL-2.0)\n\n")
+		b.WriteString("MPL-2.0 §3.2: the source of each module below is available at the Go\n")
+		b.WriteString("module proxy, at the exact version linked.\n\n")
+		b.WriteString(strings.Join(offers, "\n") + "\n")
+	}
 	b.WriteString(modelWeightsSection())
 	return b.String()
 }
@@ -328,7 +334,8 @@ func inventoryRows(doc string) []string {
 }
 
 func newLicensesCmd(g *Global) *cobra.Command {
-	var check bool
+	var check, gate bool
+	var binaries []string
 	cmd := &cobra.Command{
 		Use:   "licenses",
 		Short: "Report dependency licences, or regenerate the third-party inventory",
@@ -371,6 +378,29 @@ downloaded and no package manager is run. A licence not found locally is
 				return err
 			}
 			path := filepath.Join(root, thirdPartyFile)
+			if gate {
+				detectModuleLicenses(cmd.Context(), root, mods)
+				have, err := os.ReadFile(path) // #nosec G304 -- path is repo-root relative and constant
+				if err != nil {
+					return fmt.Errorf("read %s: %w", thirdPartyFile, err)
+				}
+				var problems []string
+				if !slices.Equal(inventoryRows(string(have)), inventoryRows(renderThirdParty(mods))) {
+					problems = append(problems, thirdPartyFile+" is stale; run: graphlume licenses")
+				}
+				problems = append(problems, gateProblems(mods)...)
+				drift, err := binaryDrift(binaries, mods)
+				if err != nil {
+					return err
+				}
+				problems = append(problems, drift...)
+				if len(problems) > 0 {
+					return fmt.Errorf("licence gate failed:\n  %s", strings.Join(problems, "\n  "))
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "%s%s passes the licence gate (%d modules, %d binaries checked, %d MPL-2.0 source offers)\n",
+					donePrefix(cmd.OutOrStdout()), thirdPartyFile, len(mods), len(binaries), len(mplSourceOffers(mods)))
+				return nil
+			}
 
 			if check {
 				want := renderThirdParty(mods)
@@ -400,5 +430,7 @@ downloaded and no package manager is run. A licence not found locally is
 		},
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "verify the committed file is current instead of writing it")
+	cmd.Flags().BoolVar(&gate, "gate", false, "fail on an unknown licence or one outside the allowlist (run 'go mod download' first); implies --check")
+	cmd.Flags().StringArrayVar(&binaries, "binary", nil, "with --gate: also check this built binary's linked modules against the file (repeatable)")
 	return cmd
 }

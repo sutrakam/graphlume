@@ -87,6 +87,13 @@ The `graphlume_<tag>_linux_<arch>_cgo.tar.gz` archives add these.
 | `github.com/tree-sitter/tree-sitter-python` | v0.25.0 | yes | MIT | linux/amd64+cgo, linux/arm64+cgo |
 | `github.com/tree-sitter/tree-sitter-typescript` | v0.23.2 | yes | MIT | linux/amd64+cgo, linux/arm64+cgo |
 
+## Source offers (MPL-2.0)
+
+MPL-2.0 §3.2: the source of each module below is available at the Go
+module proxy, at the exact version linked.
+
+- `github.com/cyphar/filepath-securejoin` v0.6.1 (BSD-3-Clause AND MPL-2.0): source at https://proxy.golang.org/github.com/cyphar/filepath-securejoin/@v/v0.6.1.zip
+
 ## Model weights downloaded on request
 
 Not compiled into the binary. `graphlume semantic enable` downloads this
