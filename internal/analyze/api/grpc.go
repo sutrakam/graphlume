@@ -1,7 +1,7 @@
 package api
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 	"unicode"
 
@@ -26,8 +26,8 @@ const (
 )
 
 var (
-	protoService = regexp.MustCompile(`^\s*service\s+(\w+)\s*\{`)
-	protoRPC     = regexp.MustCompile(`^\s*rpc\s+(\w+)\s*\(`)
+	protoService = relazy.New(`^\s*service\s+(\w+)\s*\{`)
+	protoRPC     = relazy.New(`^\s*rpc\s+(\w+)\s*\(`)
 )
 
 func extractProto(lines []string) []Route {
@@ -61,15 +61,15 @@ func extractProto(lines []string) []Route {
 
 var (
 	// stub := pb.NewUserServiceClient(conn) / s.users = ... / &Svc{users: userpb.NewUserServiceClient(cc)}
-	grpcGoStub = regexp.MustCompile(`([A-Za-z_][\w.]*)\s*(?::?=|:)\s*(?:\w+\.)?New(\w+)Client\s*\(`)
+	grpcGoStub = relazy.New(`([A-Za-z_][\w.]*)\s*(?::?=|:)\s*(?:\w+\.)?New(\w+)Client\s*\(`)
 	// stub = user_pb2_grpc.UserServiceStub(channel)
-	grpcPyStub = regexp.MustCompile(`([A-Za-z_][\w.]*)\s*(?::\s*[\w.\[\]]+\s*)?=\s*(?:\w+\.)*(\w+)Stub\s*\(`)
+	grpcPyStub = relazy.New(`([A-Za-z_][\w.]*)\s*(?::\s*[\w.\[\]]+\s*)?=\s*(?:\w+\.)*(\w+)Stub\s*\(`)
 	// stub = UserServiceGrpc.newBlockingStub(channel)
-	grpcJavaStub = regexp.MustCompile(`(\w+)\s*=\s*(\w+)Grpc\s*\.\s*new(?:Blocking|Future)?Stub\s*\(`)
+	grpcJavaStub = relazy.New(`(\w+)\s*=\s*(\w+)Grpc\s*\.\s*new(?:Blocking|Future)?Stub\s*\(`)
 	// var client = new UserService.UserServiceClient(channel)
-	grpcCSStub = regexp.MustCompile(`(\w+)\s*=\s*new\s+(?:[\w.]+\.)?(\w+)Client\s*\(`)
+	grpcCSStub = relazy.New(`(\w+)\s*=\s*new\s+(?:[\w.]+\.)?(\w+)Client\s*\(`)
 	// recv.Method(
-	grpcCall = regexp.MustCompile(`([A-Za-z_][\w.]*)\s*\.\s*(\w+)\s*\(`)
+	grpcCall = relazy.New(`([A-Za-z_][\w.]*)\s*\.\s*(\w+)\s*\(`)
 )
 
 // notGRPCClient are the service names a stub pattern reads off client types
@@ -94,7 +94,7 @@ func mentionsGRPC(lines []string) bool {
 // extractGRPCCalls reads stub calls in one file: the stubs it creates, then
 // each call of a method on one of them.
 func extractGRPCCalls(lang string, lines []string) []Call {
-	var stubRe *regexp.Regexp
+	var stubRe *relazy.Regexp
 	switch lang {
 	case "go":
 		stubRe = grpcGoStub

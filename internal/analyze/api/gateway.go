@@ -1,7 +1,7 @@
 package api
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 	"unicode"
 
@@ -32,13 +32,13 @@ import (
 const ClientGateway Client = "gateway"
 
 var (
-	goBraceBlock    = regexp.MustCompile(`\{[^{}]*\}`)
-	goGatewayPrefix = regexp.MustCompile(`\b(?:Prefix|PathPrefix|Path|Route|Match)\s*:\s*"(/[^"\s]*)"`)
+	goBraceBlock    = relazy.New(`\{[^{}]*\}`)
+	goGatewayPrefix = relazy.New(`\b(?:Prefix|PathPrefix|Path|Route|Match)\s*:\s*"(/[^"\s]*)"`)
 	// A key that can only mean the upstream, and a key that may: `Name:` is
 	// taken only when its value reads like a deployable (user-service).
-	goGatewayService = regexp.MustCompile(`\b(?:ServiceName|Service|Upstream|Backend)\s*:\s*"([A-Za-z][A-Za-z0-9._-]*)"`)
-	goGatewayName    = regexp.MustCompile(`\b(?:Name|Target)\s*:\s*"([A-Za-z][A-Za-z0-9._-]*(?:-service|-svc|-api|_service))"`)
-	goGatewayURL     = regexp.MustCompile(`\b(?:BaseURL|BaseUrl|URL|Url|Target|Upstream|Addr|Host)\s*:\s*(?:[A-Za-z_]\w*\.)*([A-Z][A-Za-z0-9]*?)(?:URL|Url|Addr|Host)\b`)
+	goGatewayService = relazy.New(`\b(?:ServiceName|Service|Upstream|Backend)\s*:\s*"([A-Za-z][A-Za-z0-9._-]*)"`)
+	goGatewayName    = relazy.New(`\b(?:Name|Target)\s*:\s*"([A-Za-z][A-Za-z0-9._-]*(?:-service|-svc|-api|_service))"`)
+	goGatewayURL     = relazy.New(`\b(?:BaseURL|BaseUrl|URL|Url|Target|Upstream|Addr|Host)\s*:\s*(?:[A-Za-z_]\w*\.)*([A-Z][A-Za-z0-9]*?)(?:URL|Url|Addr|Host)\b`)
 )
 
 func extractGoGatewayRoutes(src string) []Call {

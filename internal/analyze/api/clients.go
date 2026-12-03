@@ -50,7 +50,7 @@ package api
 
 import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -200,12 +200,12 @@ var (
 	// The leading group is what stops `refetch(` and `client.fetch(` matching:
 	// Go's regexp has no lookbehind, so the preceding character is captured and
 	// required to be a non-identifier.
-	jsFetchCall = regexp.MustCompile(`(^|[^\w$.])(?:(?:window|globalThis|self)\.)?fetch\s*\(`)
+	jsFetchCall = relazy.New(`(^|[^\w$.])(?:(?:window|globalThis|self)\.)?fetch\s*\(`)
 	// axios.get("/api/users"). The receiver must be spelled `axios`; an instance
 	// from axios.create() assigned to `api` is not matched, deliberately.
-	jsAxiosCall = regexp.MustCompile(`(^|[^\w$.])axios\s*\.\s*(get|post|put|patch|delete)\s*\(`)
+	jsAxiosCall = relazy.New(`(^|[^\w$.])axios\s*\.\s*(get|post|put|patch|delete)\s*\(`)
 	// method: "POST" inside a fetch options object.
-	jsMethodOption = regexp.MustCompile("(?i)\\bmethod\\s*:\\s*['\"`]([A-Za-z]+)['\"`]")
+	jsMethodOption = relazy.New("(?i)\\bmethod\\s*:\\s*['\"`]([A-Za-z]+)['\"`]")
 )
 
 func extractJSClient(lines []string) []Call {
@@ -350,16 +350,16 @@ func verbOrEmpty(v string) string {
 
 var (
 	// http.NewRequest("POST", url, body) / http.NewRequestWithContext(ctx, ...)
-	goNewRequest = regexp.MustCompile(`\bhttp\s*\.\s*NewRequest(WithContext)?\s*\(`)
+	goNewRequest = relazy.New(`\bhttp\s*\.\s*NewRequest(WithContext)?\s*\(`)
 	// http.Get(url), client.Post(url, ...), s.httpClient.Get(url).
 	//
 	// The receiver is captured and gated: a bare `.Get(` matches every cache,
 	// map and repository in a Go codebase, so the receiver must name itself an
 	// http thing or a client. That misses `c.Get(url)` on a client called `c`,
 	// and missing it is the right trade — see the package comment.
-	goClientVerb = regexp.MustCompile(`\b([\w.]+)\s*\.\s*(Get|Post|PostForm)\s*\(`)
+	goClientVerb = relazy.New(`\b([\w.]+)\s*\.\s*(Get|Post|PostForm)\s*\(`)
 	// http.MethodPost as the method argument.
-	goMethodConst = regexp.MustCompile(`\bhttp\s*\.\s*Method(Get|Post|Put|Patch|Delete)\b`)
+	goMethodConst = relazy.New(`\bhttp\s*\.\s*Method(Get|Post|Put|Patch|Delete)\b`)
 )
 
 func extractGoClient(lines []string) []Call {
@@ -508,13 +508,13 @@ func enclosingNames(lang string, lines []string) []string {
 }
 
 var (
-	goFuncDecl = regexp.MustCompile(`^\s*func\s+(?:\(\s*\w+\s+[\*\w.\[\]]+\s*\)\s*)?(\w+)\s*[\(\[]`)
+	goFuncDecl = relazy.New(`^\s*func\s+(?:\(\s*\w+\s+[\*\w.\[\]]+\s*\)\s*)?(\w+)\s*[\(\[]`)
 	// function load() / export default async function Page()
-	jsFunctionDecl = regexp.MustCompile(`^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(\w+)\s*\(`)
+	jsFunctionDecl = relazy.New(`^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(\w+)\s*\(`)
 	// const load = async () => / let f = function () / export const C: FC = () =>
-	jsAssignedFunc = regexp.MustCompile(`^\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*(?::[^=]*)?=\s*(?:async\s+)?(?:function\b|\(|\w+\s*=>)`)
+	jsAssignedFunc = relazy.New(`^\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*(?::[^=]*)?=\s*(?:async\s+)?(?:function\b|\(|\w+\s*=>)`)
 	// A class or object method: `async load(id: string) {`.
-	jsMethodDecl = regexp.MustCompile(`^\s*(?:(?:public|private|protected|static|readonly|async)\s+)*(\w+)\s*\([^()]*\)\s*(?::[^{;]*)?\{`)
+	jsMethodDecl = relazy.New(`^\s*(?:(?:public|private|protected|static|readonly|async)\s+)*(\w+)\s*\([^()]*\)\s*(?::[^{;]*)?\{`)
 )
 
 // jsNotADecl are the keywords jsMethodDecl would otherwise read as method

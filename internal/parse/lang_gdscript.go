@@ -1,8 +1,8 @@
 package parse
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -150,9 +150,9 @@ func gdscriptImport(filePath string, imp Import) []Import {
 }
 
 var (
-	gdExtendsPath  = regexp.MustCompile(`^extends\s+"([^"]+)"`)
-	gdExtendsClass = regexp.MustCompile(`^extends\s+([A-Z][A-Za-z0-9_]*)\s*$`)
-	gdPreload      = regexp.MustCompile(`^(?:@\w+(?:\([^)]*\))?\s+)*(?:const|var)\s+([A-Za-z_]\w*)\s*(?::\s*\w+\s*)?(?::=|=)\s*(?:preload|load)\(\s*"([^"]+)"\s*\)`)
+	gdExtendsPath  = relazy.New(`^extends\s+"([^"]+)"`)
+	gdExtendsClass = relazy.New(`^extends\s+([A-Z][A-Za-z0-9_]*)\s*$`)
+	gdPreload      = relazy.New(`^(?:@\w+(?:\([^)]*\))?\s+)*(?:const|var)\s+([A-Za-z_]\w*)\s*(?::\s*\w+\s*)?(?::=|=)\s*(?:preload|load)\(\s*"([^"]+)"\s*\)`)
 )
 
 // gdScriptPath is the name an import row stores for a script: for `res://a/b.gd` the

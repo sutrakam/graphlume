@@ -1,8 +1,8 @@
 package api
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -58,19 +58,19 @@ type JSRouters struct {
 }
 
 var (
-	jsRequireImport = regexp.MustCompile(`^(?:export\s+)?(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)\s*(?:\.\s*([a-zA-Z_$][\w$]*))?`)
-	jsRequireDestr  = regexp.MustCompile(`^(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
-	jsImportFrom    = regexp.MustCompile(`^import\s+(?:type\s+)?(.+?)\s+from\s+['"]([^'"]+)['"]`)
-	jsUseStart      = regexp.MustCompile(`\b([a-zA-Z_$][\w$]*)\s*\.\s*use\s*\(`)
-	jsInlineRequire = regexp.MustCompile(`^require\s*\(\s*['"]([^'"]+)['"]\s*\)$`)
-	jsIdentPath     = regexp.MustCompile(`^[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*$`)
-	jsQuoted        = regexp.MustCompile(`^['"` + "`" + `]([^'"` + "`" + `$]*)['"` + "`" + `]$`)
-	jsModuleExports = regexp.MustCompile(`^(?:module\.)?exports\s*=\s*([a-zA-Z_$][\w$]*)\s*;?$`)
-	jsNamedExport   = regexp.MustCompile(`^(?:module\.)?exports\.([a-zA-Z_$][\w$]*)\s*=\s*([a-zA-Z_$][\w$]*)\s*;?$`)
-	jsExportDefault = regexp.MustCompile(`^export\s+default\s+([a-zA-Z_$][\w$]*)\s*;?$`)
-	jsExportDecl    = regexp.MustCompile(`^export\s+(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\b`)
-	jsExportList    = regexp.MustCompile(`^export\s*\{([^}]*)\}\s*;?$`)
-	jsObjectExports = regexp.MustCompile(`^module\.exports\s*=\s*\{([^}]*)\}\s*;?$`)
+	jsRequireImport = relazy.New(`^(?:export\s+)?(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)\s*(?:\.\s*([a-zA-Z_$][\w$]*))?`)
+	jsRequireDestr  = relazy.New(`^(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)`)
+	jsImportFrom    = relazy.New(`^import\s+(?:type\s+)?(.+?)\s+from\s+['"]([^'"]+)['"]`)
+	jsUseStart      = relazy.New(`\b([a-zA-Z_$][\w$]*)\s*\.\s*use\s*\(`)
+	jsInlineRequire = relazy.New(`^require\s*\(\s*['"]([^'"]+)['"]\s*\)$`)
+	jsIdentPath     = relazy.New(`^[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*$`)
+	jsQuoted        = relazy.New(`^['"` + "`" + `]([^'"` + "`" + `$]*)['"` + "`" + `]$`)
+	jsModuleExports = relazy.New(`^(?:module\.)?exports\s*=\s*([a-zA-Z_$][\w$]*)\s*;?$`)
+	jsNamedExport   = relazy.New(`^(?:module\.)?exports\.([a-zA-Z_$][\w$]*)\s*=\s*([a-zA-Z_$][\w$]*)\s*;?$`)
+	jsExportDefault = relazy.New(`^export\s+default\s+([a-zA-Z_$][\w$]*)\s*;?$`)
+	jsExportDecl    = relazy.New(`^export\s+(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\b`)
+	jsExportList    = relazy.New(`^export\s*\{([^}]*)\}\s*;?$`)
+	jsObjectExports = relazy.New(`^module\.exports\s*=\s*\{([^}]*)\}\s*;?$`)
 )
 
 // ExpressRouters reads one JS/TS file's imports, exports, route receivers and

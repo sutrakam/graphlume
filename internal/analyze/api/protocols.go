@@ -1,7 +1,7 @@
 package api
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -28,37 +28,37 @@ func mcpPath(tool string) string { return "/mcp/tools/" + tool }
 
 var (
 	// FastAPI / Starlette: @app.websocket("/ws/x"), @router.websocket_route("/x")
-	wsPyRoute = regexp.MustCompile(`^\s*@\w+\.websocket(?:_route)?\s*\(\s*["']([^"']+)["']`)
+	wsPyRoute = relazy.New(`^\s*@\w+\.websocket(?:_route)?\s*\(\s*["']([^"']+)["']`)
 	// Spring: @ServerEndpoint("/ws/x"); registry.addHandler(handler, "/ws/x")
-	wsJavaEndpoint = regexp.MustCompile(`@ServerEndpoint\s*\(\s*(?:value\s*=\s*)?"([^"]+)"`)
-	wsJavaHandler  = regexp.MustCompile(`\.addHandler\s*\(\s*(\w+)[^,]*,\s*"([^"]+)"`)
+	wsJavaEndpoint = relazy.New(`@ServerEndpoint\s*\(\s*(?:value\s*=\s*)?"([^"]+)"`)
+	wsJavaHandler  = relazy.New(`\.addHandler\s*\(\s*(\w+)[^,]*,\s*"([^"]+)"`)
 	// NestJS: @WebSocketGateway({ path: '/ws' }) or @WebSocketGateway(81, { namespace: 'chat' })
-	wsNestGateway = regexp.MustCompile(`@WebSocketGateway\s*\([^)]*\b(?:path|namespace)\s*:\s*['"]([^'"]+)['"]`)
+	wsNestGateway = relazy.New(`@WebSocketGateway\s*\([^)]*\b(?:path|namespace)\s*:\s*['"]([^'"]+)['"]`)
 	// ws: new WebSocketServer({ path: "/ws" }) / new WebSocket.Server({ ..., path: '/x' })
-	wsNodeServer = regexp.MustCompile(`new\s+(?:WebSocketServer|WebSocket\.Server|WSServer)\s*\(\s*\{[^}]*\bpath\s*:\s*['"]([^'"]+)['"]`)
+	wsNodeServer = relazy.New(`new\s+(?:WebSocketServer|WebSocket\.Server|WSServer)\s*\(\s*\{[^}]*\bpath\s*:\s*['"]([^'"]+)['"]`)
 	// Go: a handler that upgrades: mux.HandleFunc("/ws", serveWS) where serveWS calls Upgrade —
 	// read as the route the HTTP extractor already reports, so nothing extra here.
 
 	// Connections.
-	wsJSClient   = regexp.MustCompile(`new\s+WebSocket\s*\(\s*`)
-	wsPyClient   = regexp.MustCompile(`\b(?:websockets|websocket|aiohttp_ws|ws)\s*\.\s*(?:connect|create_connection|ws_connect)\s*\(\s*`)
-	wsPyClient2  = regexp.MustCompile(`\.ws_connect\s*\(\s*`)
-	wsGoClient   = regexp.MustCompile(`\b(?:websocket\.(?:DefaultDialer|Dialer\{[^}]*\})|\w*[Dd]ialer)\s*\.\s*Dial(?:Context)?\s*\(\s*(?:ctx\s*,\s*)?`)
-	wsJavaClient = regexp.MustCompile(`\.(?:execute|doHandshake|connectToServer)\s*\([^,]*,\s*`)
-	wsCSClient   = regexp.MustCompile(`\.ConnectAsync\s*\(\s*new\s+Uri\s*\(\s*`)
+	wsJSClient   = relazy.New(`new\s+WebSocket\s*\(\s*`)
+	wsPyClient   = relazy.New(`\b(?:websockets|websocket|aiohttp_ws|ws)\s*\.\s*(?:connect|create_connection|ws_connect)\s*\(\s*`)
+	wsPyClient2  = relazy.New(`\.ws_connect\s*\(\s*`)
+	wsGoClient   = relazy.New(`\b(?:websocket\.(?:DefaultDialer|Dialer\{[^}]*\})|\w*[Dd]ialer)\s*\.\s*Dial(?:Context)?\s*\(\s*(?:ctx\s*,\s*)?`)
+	wsJavaClient = relazy.New(`\.(?:execute|doHandshake|connectToServer)\s*\([^,]*,\s*`)
+	wsCSClient   = relazy.New(`\.ConnectAsync\s*\(\s*new\s+Uri\s*\(\s*`)
 
 	// MCP servers.
 	// Python FastMCP / mcp SDK: @mcp.tool() / @server.tool(name="x") then def
-	mcpPyTool = regexp.MustCompile(`^\s*@\w+\.tool\s*\((?:[^)]*\bname\s*=\s*["']([^"']+)["'])?`)
+	mcpPyTool = relazy.New(`^\s*@\w+\.tool\s*\((?:[^)]*\bname\s*=\s*["']([^"']+)["'])?`)
 	// TypeScript SDK: server.tool("name", ...) / server.registerTool("name", ...)
-	mcpJSTool = regexp.MustCompile(`\b\w+\s*\.\s*(?:tool|registerTool)\s*\(\s*['"]([^'"]+)['"]\s*,`)
+	mcpJSTool = relazy.New(`\b\w+\s*\.\s*(?:tool|registerTool)\s*\(\s*['"]([^'"]+)['"]\s*,`)
 	// Go SDKs: mcp.AddTool(server, &mcp.Tool{Name: "x"}, handler) / s.AddTool(mcp.NewTool("x", ...), handler)
-	mcpGoTool = regexp.MustCompile(`AddTool\s*\(.*?(?:Name\s*:\s*"([^"]+)"|NewTool\s*\(\s*"([^"]+)")[^)]*\)?[^,]*,\s*(\w+)`)
+	mcpGoTool = relazy.New(`AddTool\s*\(.*?(?:Name\s*:\s*"([^"]+)"|NewTool\s*\(\s*"([^"]+)")[^)]*\)?[^,]*,\s*(\w+)`)
 	// Java SDK: new McpServerFeatures.SyncToolSpecification(new Tool("x", ...), handler)
-	mcpJavaTool = regexp.MustCompile(`new\s+(?:McpSchema\.)?Tool\s*\(\s*"([^"]+)"`)
+	mcpJavaTool = relazy.New(`new\s+(?:McpSchema\.)?Tool\s*\(\s*"([^"]+)"`)
 
 	// MCP clients: session.call_tool("x") / client.callTool({ name: "x" }) / session.CallTool(ctx, &mcp.CallToolParams{Name: "x"})
-	mcpCall = regexp.MustCompile(`\.\s*(?:call_tool|callTool|CallTool)\s*\(\s*(?:ctx\s*,\s*)?(?:&?\w+\.CallToolParams\s*\{[^}]*?Name\s*:\s*|\{[^}]*?\bname\s*:\s*|(?:name\s*=\s*)?)["'` + "`" + `]([^"'` + "`" + `]+)["'` + "`" + `]`)
+	mcpCall = relazy.New(`\.\s*(?:call_tool|callTool|CallTool)\s*\(\s*(?:ctx\s*,\s*)?(?:&?\w+\.CallToolParams\s*\{[^}]*?Name\s*:\s*|\{[^}]*?\bname\s*:\s*|(?:name\s*=\s*)?)["'` + "`" + `]([^"'` + "`" + `]+)["'` + "`" + `]`)
 )
 
 func extractWebSocketRoutes(lang string, lines []string) []Route {
@@ -147,18 +147,18 @@ func extractMCPTools(lang string, lines []string) []Route {
 // tool calls in one file.
 func extractProtocolCalls(lang, src string, lines []string) []Call {
 	out := extractGraphQLOperations(lang, src)
-	var wsRe []*regexp.Regexp
+	var wsRe []*relazy.Regexp
 	switch lang {
 	case "js":
-		wsRe = []*regexp.Regexp{wsJSClient}
+		wsRe = []*relazy.Regexp{wsJSClient}
 	case "python":
-		wsRe = []*regexp.Regexp{wsPyClient, wsPyClient2}
+		wsRe = []*relazy.Regexp{wsPyClient, wsPyClient2}
 	case "go":
-		wsRe = []*regexp.Regexp{wsGoClient}
+		wsRe = []*relazy.Regexp{wsGoClient}
 	case "java":
-		wsRe = []*regexp.Regexp{wsJavaClient}
+		wsRe = []*relazy.Regexp{wsJavaClient}
 	case "csharp":
-		wsRe = []*regexp.Regexp{wsCSClient}
+		wsRe = []*relazy.Regexp{wsCSClient}
 	}
 	for i, line := range lines {
 		if isComment(line) || isHashComment(lang, line) {

@@ -1,8 +1,8 @@
 package parse
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -244,10 +244,10 @@ func dartCallShape(src []byte, at int) callShape {
 
 // dartNoise matches what is not code in a directive: comments and string
 // literals (the URIs, which may hold a "show" or "hide" of their own).
-var dartNoise = regexp.MustCompile(`//[^\n]*|/\*[\s\S]*?\*/|'[^']*'|"[^"]*"`)
+var dartNoise = relazy.New(`//[^\n]*|/\*[\s\S]*?\*/|'[^']*'|"[^"]*"`)
 
 // dartCombinator is one `show a, b` or `hide a, b` clause.
-var dartCombinator = regexp.MustCompile(`\b(show|hide)\s+([\w$]+(?:\s*,\s*[\w$]+)*)`)
+var dartCombinator = relazy.New(`\b(show|hide)\s+([\w$]+(?:\s*,\s*[\w$]+)*)`)
 
 // dartCombinators reads the `show` and `hide` clauses of an import or export
 // statement as directives: `show:f,g` and `hiding:h`. A statement with none

@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -53,8 +53,8 @@ func erlangImport(_ string, imp Import) []Import {
 }
 
 var (
-	erlangImportAttr = regexp.MustCompile(`(?s)^-\s*import\s*\(\s*([a-z][A-Za-z0-9_@]*|'[^']*')\s*,\s*\[(.*)\]\s*\)`)
-	erlangFunArity   = regexp.MustCompile(`([a-z][A-Za-z0-9_@]*|'[^']*')\s*/\s*(\d+)`)
+	erlangImportAttr = relazy.New(`(?s)^-\s*import\s*\(\s*([a-z][A-Za-z0-9_@]*|'[^']*')\s*,\s*\[(.*)\]\s*\)`)
+	erlangFunArity   = relazy.New(`([a-z][A-Za-z0-9_@]*|'[^']*')\s*/\s*(\d+)`)
 )
 
 // erlangShape reads what a call was made on from the text before its name. The

@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -219,10 +219,10 @@ func fortranUnitName(unit *ts.Node, lang *ts.Language, src []byte, typ string) *
 // `use` of a name by another name binds nothing: a call is looked up by what the
 // source calls it.
 var (
-	fortranUse    = regexp.MustCompile(`(?is)^use\s*(,\s*((?:non_)?intrinsic)\s*)?(?:::)?\s*([a-z_][a-z0-9_]*)\s*(?:,\s*(.*))?$`)
-	fortranOnly   = regexp.MustCompile(`(?is)^only\s*:(.*)$`)
-	fortranIdent  = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
-	fortranRemark = regexp.MustCompile(`![^\n]*`)
+	fortranUse    = relazy.New(`(?is)^use\s*(,\s*((?:non_)?intrinsic)\s*)?(?:::)?\s*([a-z_][a-z0-9_]*)\s*(?:,\s*(.*))?$`)
+	fortranOnly   = relazy.New(`(?is)^only\s*:(.*)$`)
+	fortranIdent  = relazy.New(`^[a-z_][a-z0-9_]*$`)
+	fortranRemark = relazy.New(`![^\n]*`)
 )
 
 func fortranImport(_ string, imp Import) []Import {

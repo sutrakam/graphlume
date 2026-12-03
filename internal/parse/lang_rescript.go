@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -144,6 +144,6 @@ func rescriptImport(_ string, imp Import) []Import {
 }
 
 var (
-	rescriptOpenStmt  = regexp.MustCompile(`^(?:open|include)!?\s+([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*;?$`)
-	rescriptAliasStmt = regexp.MustCompile(`^module\s+([A-Z][A-Za-z0-9_']*)\s*=\s*([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*;?$`)
+	rescriptOpenStmt  = relazy.New(`^(?:open|include)!?\s+([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*;?$`)
+	rescriptAliasStmt = relazy.New(`^module\s+([A-Z][A-Za-z0-9_']*)\s*=\s*([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*;?$`)
 )

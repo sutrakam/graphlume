@@ -1,7 +1,7 @@
 package api
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 )
 
@@ -152,7 +152,7 @@ func pyDictPair(s string) (key, val string, ok bool) {
 }
 
 // NAME = <literal> or NAME: ann = <literal>, at module level.
-var pyTableAssign = regexp.MustCompile(`^([A-Za-z_]\w*)\s*(?::\s*[^=]+)?=\s*([\(\[\{].*)$`)
+var pyTableAssign = relazy.New(`^([A-Za-z_]\w*)\s*(?::\s*[^=]+)?=\s*([\(\[\{].*)$`)
 
 // pyLiteralTables maps each module-level name bound to a literal table. A
 // name bound twice is dropped: which binding a loop sees depends on order.
@@ -259,7 +259,7 @@ type pyFor struct {
 	start, end int
 }
 
-var pyForHeader = regexp.MustCompile(`^for\s+(.+?)\s+in\s+(.*)$`)
+var pyForHeader = relazy.New(`^for\s+(.+?)\s+in\s+(.*)$`)
 
 // pyModuleFors finds the file's module-level for loops.
 func pyModuleFors(code []string) []pyFor {

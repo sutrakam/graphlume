@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strconv"
 	"strings"
 
@@ -145,7 +145,7 @@ func elixirModuleCall(call *ts.Node, lang *ts.Language, src []byte) (name string
 	return first.Text(src), true
 }
 
-var elixirImplFor = regexp.MustCompile(`for:\s*([A-Z][A-Za-z0-9_.]*)`)
+var elixirImplFor = relazy.New(`for:\s*([A-Z][A-Za-z0-9_.]*)`)
 
 // elixirOwners says which module every definition is in. A function's name does
 // not state it (`def total(c)` in `defmodule Shop.Cart`), and a call from
@@ -260,10 +260,10 @@ const (
 )
 
 var (
-	elixirDirective = regexp.MustCompile(`^(alias|import|use|require)\s*\(?\s*([A-Z][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*)*)(?:\.\{([^}]*)\})?`)
-	elixirAs        = regexp.MustCompile(`\bas:\s*([A-Z][A-Za-z0-9_]*)`)
-	elixirOnly      = regexp.MustCompile(`\bonly:\s*\[([^\]]*)\]`)
-	elixirOnlyName  = regexp.MustCompile(`([a-z_][A-Za-z0-9_?!]*)\s*:`)
+	elixirDirective = relazy.New(`^(alias|import|use|require)\s*\(?\s*([A-Z][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*)*)(?:\.\{([^}]*)\})?`)
+	elixirAs        = relazy.New(`\bas:\s*([A-Z][A-Za-z0-9_]*)`)
+	elixirOnly      = relazy.New(`\bonly:\s*\[([^\]]*)\]`)
+	elixirOnlyName  = relazy.New(`([a-z_][A-Za-z0-9_?!]*)\s*:`)
 )
 
 func elixirImport(_ string, imp Import) []Import {

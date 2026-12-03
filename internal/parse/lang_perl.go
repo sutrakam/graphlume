@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -195,12 +195,12 @@ func perlImport(_ string, imp Import) []Import {
 }
 
 var (
-	perlUseStmt     = regexp.MustCompile(`(?s)^use\s+([A-Za-z][A-Za-z0-9_]*(?:::[A-Za-z0-9_]+)*)\s*(.*)$`)
-	perlRequireStmt = regexp.MustCompile(`^require\s+([A-Z][A-Za-z0-9_]*(?:::[A-Za-z0-9_]+)*)\s*;?$`)
-	perlQw          = regexp.MustCompile(`(?s)qw\s*[(\[{/]([^)\]}/]*)[)\]}/]`)
-	perlQuoted      = regexp.MustCompile(`'([^']*)'|"([^"]*)"|qw\s*[(\[{/]([^)\]}/]*)[)\]}/]`)
-	perlVersion     = regexp.MustCompile(`^v?[0-9][0-9._]*$`)
-	perlWords       = regexp.MustCompile(`['"]([A-Za-z_][A-Za-z0-9_]*)['"]`)
+	perlUseStmt     = relazy.New(`(?s)^use\s+([A-Za-z][A-Za-z0-9_]*(?:::[A-Za-z0-9_]+)*)\s*(.*)$`)
+	perlRequireStmt = relazy.New(`^require\s+([A-Z][A-Za-z0-9_]*(?:::[A-Za-z0-9_]+)*)\s*;?$`)
+	perlQw          = relazy.New(`(?s)qw\s*[(\[{/]([^)\]}/]*)[)\]}/]`)
+	perlQuoted      = relazy.New(`'([^']*)'|"([^"]*)"|qw\s*[(\[{/]([^)\]}/]*)[)\]}/]`)
+	perlVersion     = relazy.New(`^v?[0-9][0-9._]*$`)
+	perlWords       = relazy.New(`['"]([A-Za-z_][A-Za-z0-9_]*)['"]`)
 )
 
 const perlDefinitions = `
@@ -311,4 +311,4 @@ func perlShape(pre string) callShape {
 	return opaque
 }
 
-var perlPackageName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z0-9_]+)*$`)
+var perlPackageName = relazy.New(`^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z0-9_]+)*$`)

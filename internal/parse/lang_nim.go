@@ -1,8 +1,8 @@
 package parse
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 )
 
@@ -125,8 +125,8 @@ func nimImport(filePath string, imp Import) []Import {
 }
 
 var (
-	nimFromStmt = regexp.MustCompile(`^from\s+(\S+)\s+import\s+(.*)$`)
-	nimIdent    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	nimFromStmt = relazy.New(`^from\s+(\S+)\s+import\s+(.*)$`)
+	nimIdent    = relazy.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
 // nimStatement is a statement's text with comments dropped and its white space

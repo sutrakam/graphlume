@@ -1,7 +1,7 @@
 package api
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 )
 
@@ -38,7 +38,7 @@ const (
 // names the HTTP method; its `recv` group, when present, must pass the
 // receiver gate.
 type clientRule struct {
-	re     *regexp.Regexp
+	re     *relazy.Regexp
 	client Client
 	// verbs maps the method name the API uses to the HTTP verb.
 	verbs map[string]string
@@ -62,72 +62,72 @@ var plainVerbs = map[string]string{"get": "GET", "post": "POST", "put": "PUT", "
 var (
 	pyRules = []clientRule{
 		// urllib.request.urlopen("...") / urlopen(Request("...", method="POST"))
-		{re: regexp.MustCompile(`\burlopen\s*\(`), client: ClientPythonHTTP, ahead: true, defaultVerb: "GET"},
-		{re: regexp.MustCompile(`\b(?:urllib\.request\.)?Request\s*\(`), client: ClientPythonHTTP, ahead: true, defaultVerb: "GET"},
+		{re: relazy.New(`\burlopen\s*\(`), client: ClientPythonHTTP, ahead: true, defaultVerb: "GET"},
+		{re: relazy.New(`\b(?:urllib\.request\.)?Request\s*\(`), client: ClientPythonHTTP, ahead: true, defaultVerb: "GET"},
 		// requests.get(url) / httpx.post(url) / aiohttp-style session.get(url)
 		// / client.get(url) / self._client.delete(url)
-		{re: regexp.MustCompile(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientPythonHTTP, verbs: plainVerbs},
+		{re: relazy.New(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientPythonHTTP, verbs: plainVerbs},
 		// client.request("POST", url) / requests.request(method, url)
-		{re: regexp.MustCompile(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*request\s*\(`), client: ClientPythonHTTP, methodArg: true},
+		{re: relazy.New(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*request\s*\(`), client: ClientPythonHTTP, methodArg: true},
 	}
 	javaRules = []clientRule{
 		// java.net.http: HttpRequest.newBuilder(URI.create("...")) / .uri(URI.create("...")) ... .POST(...)
-		{re: regexp.MustCompile(`URI\s*\.\s*create\s*\(`), client: ClientJavaHTTP, ahead: true},
+		{re: relazy.New(`URI\s*\.\s*create\s*\(`), client: ClientJavaHTTP, ahead: true},
 		// HttpURLConnection: new URL("...").openConnection(), setRequestMethod("POST")
-		{re: regexp.MustCompile(`new\s+URL\s*\(`), client: ClientJavaHTTP, ahead: true, defaultVerb: "GET"},
+		{re: relazy.New(`new\s+URL\s*\(`), client: ClientJavaHTTP, ahead: true, defaultVerb: "GET"},
 		// RestTemplate.
-		{re: regexp.MustCompile(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*(?P<verb>getForObject|getForEntity|postForObject|postForEntity|postForLocation|patchForObject|put|delete)\s*\(`), client: ClientJavaHTTP,
+		{re: relazy.New(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*(?P<verb>getForObject|getForEntity|postForObject|postForEntity|postForLocation|patchForObject|put|delete)\s*\(`), client: ClientJavaHTTP,
 			verbs: map[string]string{"getForObject": "GET", "getForEntity": "GET", "postForObject": "POST", "postForEntity": "POST", "postForLocation": "POST", "patchForObject": "PATCH", "put": "PUT", "delete": "DELETE"}},
 		// restTemplate.exchange(url, HttpMethod.POST, ...)
-		{re: regexp.MustCompile(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*exchange\s*\(`), client: ClientJavaHTTP},
+		{re: relazy.New(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*exchange\s*\(`), client: ClientJavaHTTP},
 		// WebClient: webClient.get().uri("/x") — and the uri( on the next line.
-		{re: regexp.MustCompile(`\.\s*(?P<verb>get|post|put|patch|delete)\s*\(\s*\)\s*\.\s*uri\s*\(`), client: ClientJavaHTTP, verbs: plainVerbs},
+		{re: relazy.New(`\.\s*(?P<verb>get|post|put|patch|delete)\s*\(\s*\)\s*\.\s*uri\s*\(`), client: ClientJavaHTTP, verbs: plainVerbs},
 		// Ktor / OkHttp-style client.get("...") in Kotlin and Java.
-		{re: regexp.MustCompile(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientJavaHTTP, verbs: plainVerbs},
+		{re: relazy.New(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientJavaHTTP, verbs: plainVerbs},
 	}
 	dotnetRules = []clientRule{
 		// WebClient: client.DownloadString("..."), UploadString(url, "POST", data)
-		{re: regexp.MustCompile(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*(?P<verb>DownloadString|DownloadData|DownloadFile|UploadString|UploadData|UploadValues)(?:TaskAsync|Async)?\s*\(`), client: ClientDotnetHTTP,
+		{re: relazy.New(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*(?P<verb>DownloadString|DownloadData|DownloadFile|UploadString|UploadData|UploadValues)(?:TaskAsync|Async)?\s*\(`), client: ClientDotnetHTTP,
 			verbs: map[string]string{"DownloadString": "GET", "DownloadData": "GET", "DownloadFile": "GET", "UploadString": "POST", "UploadData": "POST", "UploadValues": "POST"}},
 		// WebRequest.Create("...") / HttpWebRequest.Create(...), .Method = "POST"
-		{re: regexp.MustCompile(`\b(?:Http)?WebRequest\s*\.\s*Create(?:Http)?\s*\(`), client: ClientDotnetHTTP, ahead: true, defaultVerb: "GET"},
-		{re: regexp.MustCompile(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*(?P<verb>GetAsync|GetStringAsync|GetStreamAsync|GetByteArrayAsync|GetFromJsonAsync|PostAsync|PostAsJsonAsync|PutAsync|PutAsJsonAsync|PatchAsync|PatchAsJsonAsync|DeleteAsync|DeleteFromJsonAsync)\s*(?:<[^>()]*>)?\s*\(`), client: ClientDotnetHTTP,
+		{re: relazy.New(`\b(?:Http)?WebRequest\s*\.\s*Create(?:Http)?\s*\(`), client: ClientDotnetHTTP, ahead: true, defaultVerb: "GET"},
+		{re: relazy.New(`(?P<recv>[A-Za-z_][\w.]*)\s*\.\s*(?P<verb>GetAsync|GetStringAsync|GetStreamAsync|GetByteArrayAsync|GetFromJsonAsync|PostAsync|PostAsJsonAsync|PutAsync|PutAsJsonAsync|PatchAsync|PatchAsJsonAsync|DeleteAsync|DeleteFromJsonAsync)\s*(?:<[^>()]*>)?\s*\(`), client: ClientDotnetHTTP,
 			verbs: map[string]string{"GetAsync": "GET", "GetStringAsync": "GET", "GetStreamAsync": "GET", "GetByteArrayAsync": "GET", "GetFromJsonAsync": "GET", "PostAsync": "POST", "PostAsJsonAsync": "POST", "PutAsync": "PUT", "PutAsJsonAsync": "PUT", "PatchAsync": "PATCH", "PatchAsJsonAsync": "PATCH", "DeleteAsync": "DELETE", "DeleteFromJsonAsync": "DELETE"}},
 		// new HttpRequestMessage(HttpMethod.Post, "/x")
-		{re: regexp.MustCompile(`new\s+HttpRequestMessage\s*\(`), client: ClientDotnetHTTP, methodArg: true},
+		{re: relazy.New(`new\s+HttpRequestMessage\s*\(`), client: ClientDotnetHTTP, methodArg: true},
 	}
 	rubyRules = []clientRule{
 		// Net::HTTP::Post.new("/path") / Net::HTTP::Get.new(uri)
-		{re: regexp.MustCompile(`Net::HTTP::(?P<verb>Get|Post|Put|Patch|Delete)\s*\.\s*new\s*\(`), client: ClientRubyHTTP,
+		{re: relazy.New(`Net::HTTP::(?P<verb>Get|Post|Put|Patch|Delete)\s*\.\s*new\s*\(`), client: ClientRubyHTTP,
 			verbs: map[string]string{"Get": "GET", "Post": "POST", "Put": "PUT", "Patch": "PATCH", "Delete": "DELETE"}},
 		// HTTParty.get / Faraday.post / RestClient.put / conn.get / client.delete
-		{re: regexp.MustCompile(`(?P<recv>[A-Za-z_][\w:.]*)\s*\.\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientRubyHTTP, verbs: plainVerbs},
+		{re: relazy.New(`(?P<recv>[A-Za-z_][\w:.]*)\s*\.\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientRubyHTTP, verbs: plainVerbs},
 	}
 	phpRules = []clientRule{
 		// curl_init("..."); curl_setopt($ch, CURLOPT_CUSTOMREQUEST, "PUT") / CURLOPT_POST
-		{re: regexp.MustCompile(`\bcurl_init\s*\(`), client: ClientPHPHTTP, ahead: true, defaultVerb: "GET"},
-		{re: regexp.MustCompile(`\bfile_get_contents\s*\(`), client: ClientPHPHTTP, defaultVerb: "GET", absoluteOnly: true},
+		{re: relazy.New(`\bcurl_init\s*\(`), client: ClientPHPHTTP, ahead: true, defaultVerb: "GET"},
+		{re: relazy.New(`\bfile_get_contents\s*\(`), client: ClientPHPHTTP, defaultVerb: "GET", absoluteOnly: true},
 		// Laravel: Http::get('...'), Http::withToken(..)->post('...')
-		{re: regexp.MustCompile(`(?P<recv>Http(?:::\w+\([^()]*\)(?:->\w+\([^()]*\))*)?)(?:::|->)(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientPHPHTTP, verbs: plainVerbs},
+		{re: relazy.New(`(?P<recv>Http(?:::\w+\([^()]*\)(?:->\w+\([^()]*\))*)?)(?:::|->)(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientPHPHTTP, verbs: plainVerbs},
 		// Guzzle: $client->get('/x'), $this->http->request('POST', '/x')
-		{re: regexp.MustCompile(`(?P<recv>\$[\w]+(?:->\w+)*)\s*->\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientPHPHTTP, verbs: plainVerbs},
-		{re: regexp.MustCompile(`(?P<recv>\$[\w]+(?:->\w+)*)\s*->\s*request\s*\(`), client: ClientPHPHTTP, methodArg: true},
+		{re: relazy.New(`(?P<recv>\$[\w]+(?:->\w+)*)\s*->\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientPHPHTTP, verbs: plainVerbs},
+		{re: relazy.New(`(?P<recv>\$[\w]+(?:->\w+)*)\s*->\s*request\s*\(`), client: ClientPHPHTTP, methodArg: true},
 	}
 	rustRules = []clientRule{
 		// ureq::post(url) and the http crate's Request::get(url)
-		{re: regexp.MustCompile(`\b(?:ureq|Request)\s*::\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientRustHTTP, verbs: plainVerbs},
+		{re: relazy.New(`\b(?:ureq|Request)\s*::\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientRustHTTP, verbs: plainVerbs},
 		// reqwest::get(url) / client.post(url)
-		{re: regexp.MustCompile(`(?P<recv>reqwest|[A-Za-z_][\w.]*)\s*(?:::|\.)\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientRustHTTP, verbs: plainVerbs},
+		{re: relazy.New(`(?P<recv>reqwest|[A-Za-z_][\w.]*)\s*(?:::|\.)\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientRustHTTP, verbs: plainVerbs},
 		// reqwest::Client::new().post(url), the client built and used at once.
-		{re: regexp.MustCompile(`\bClient\s*::\s*new\s*\(\s*\)\s*\.\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientRustHTTP, verbs: plainVerbs},
+		{re: relazy.New(`\bClient\s*::\s*new\s*\(\s*\)\s*\.\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientRustHTTP, verbs: plainVerbs},
 	}
 )
 
 // jsCoreRules are Node's own http/https modules and the common small clients
 // (got, ky, superagent, needle, undici). fetch and axios are read above.
 var jsCoreRules = []clientRule{
-	{re: regexp.MustCompile(`(?:^|[^\w$.])(?P<recv>https?|got|ky|superagent|needle|undici)\s*\.\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientNodeHTTP, verbs: plainVerbs},
-	{re: regexp.MustCompile(`(?:^|[^\w$.])(?P<recv>https?|undici)\s*\.\s*request\s*\(`), client: ClientNodeHTTP, ahead: true},
+	{re: relazy.New(`(?:^|[^\w$.])(?P<recv>https?|got|ky|superagent|needle|undici)\s*\.\s*(?P<verb>get|post|put|patch|delete)\s*\(`), client: ClientNodeHTTP, verbs: plainVerbs},
+	{re: relazy.New(`(?:^|[^\w$.])(?P<recv>https?|undici)\s*\.\s*request\s*\(`), client: ClientNodeHTTP, ahead: true},
 }
 
 // callLanguage is languageOf extended with the languages that have clients
@@ -208,22 +208,22 @@ func httpReceiver(recv string) bool {
 // `async with aiohttp.ClientSession() as s`, `let c = reqwest::Client::new()`,
 // `$g = new \GuzzleHttp\Client()`. Recognising the receiver by its name
 // alone missed every client held in a short variable.
-var clientBindings = map[string][]*regexp.Regexp{
+var clientBindings = map[string][]*relazy.Regexp{
 	"python": {
-		regexp.MustCompile(`\b(\w+)\s*=\s*(?:requests\.Session|requests\.session|httpx\.(?:Async)?Client|aiohttp\.ClientSession|ClientSession|AsyncClient)\s*\(`),
-		regexp.MustCompile(`\bwith\s+(?:requests\.Session|httpx\.(?:Async)?Client|aiohttp\.ClientSession|ClientSession|AsyncClient)\s*\([^)]*\)\s+as\s+(\w+)`),
+		relazy.New(`\b(\w+)\s*=\s*(?:requests\.Session|requests\.session|httpx\.(?:Async)?Client|aiohttp\.ClientSession|ClientSession|AsyncClient)\s*\(`),
+		relazy.New(`\bwith\s+(?:requests\.Session|httpx\.(?:Async)?Client|aiohttp\.ClientSession|ClientSession|AsyncClient)\s*\([^)]*\)\s+as\s+(\w+)`),
 	},
 	"rust": {
-		regexp.MustCompile(`\blet\s+(?:mut\s+)?(\w+)\s*(?::\s*[\w:]+\s*)?=\s*reqwest::(?:blocking::)?Client(?:Builder)?::(?:new|builder)\b`),
+		relazy.New(`\blet\s+(?:mut\s+)?(\w+)\s*(?::\s*[\w:]+\s*)?=\s*reqwest::(?:blocking::)?Client(?:Builder)?::(?:new|builder)\b`),
 	},
 	"php": {
-		regexp.MustCompile(`(\$\w+)\s*=\s*new\s+\\?(?:GuzzleHttp\\)?Client\s*\(`),
+		relazy.New(`(\$\w+)\s*=\s*new\s+\\?(?:GuzzleHttp\\)?Client\s*\(`),
 	},
 	"java": {
-		regexp.MustCompile(`\b(\w+)\s*=\s*(?:new\s+RestTemplate\s*\(|WebClient\s*\.\s*(?:create|builder)\s*\(|HttpClient\s*\(|new\s+OkHttpClient\s*\()`),
+		relazy.New(`\b(\w+)\s*=\s*(?:new\s+RestTemplate\s*\(|WebClient\s*\.\s*(?:create|builder)\s*\(|HttpClient\s*\(|new\s+OkHttpClient\s*\()`),
 	},
 	"ruby": {
-		regexp.MustCompile(`\b(\w+)\s*=\s*(?:Faraday\.new|Net::HTTP\.new|HTTPClient\.new)\b`),
+		relazy.New(`\b(\w+)\s*=\s*(?:Faraday\.new|Net::HTTP\.new|HTTPClient\.new)\b`),
 	},
 }
 
@@ -331,9 +331,9 @@ func extractRuleClients(lang string, lines []string) []Call {
 // in an interface annotated @FeignClient, a mapping annotation is an outbound
 // call, not a route this service serves.
 var (
-	feignClientAnno = regexp.MustCompile(`@FeignClient\b`)
-	feignMapping    = regexp.MustCompile(`@(Get|Post|Put|Patch|Delete|Request)Mapping\s*\(\s*(?:(?:value|path)\s*=\s*)?"([^"]*)"`)
-	feignTypePath   = regexp.MustCompile(`@FeignClient\s*\([^)]*\bpath\s*=\s*"([^"]*)"`)
+	feignClientAnno = relazy.New(`@FeignClient\b`)
+	feignMapping    = relazy.New(`@(Get|Post|Put|Patch|Delete|Request)Mapping\s*\(\s*(?:(?:value|path)\s*=\s*)?"([^"]*)"`)
+	feignTypePath   = relazy.New(`@FeignClient\s*\([^)]*\bpath\s*=\s*"([^"]*)"`)
 )
 
 func extractFeign(src string, lines []string) []Call {
@@ -383,9 +383,9 @@ func isHashComment(lang, line string) bool {
 
 var (
 	// {expr}, ${expr}, #{expr} inside a template.
-	tmplPlaceholder = regexp.MustCompile(`\$?#?\{[^{}]*\}`)
+	tmplPlaceholder = relazy.New(`\$?#?\{[^{}]*\}`)
 	// PHP's "$var" and "{$var}" interpolation.
-	phpVar = regexp.MustCompile(`\$[A-Za-z_]\w*(?:->\w+)*`)
+	phpVar = relazy.New(`\$[A-Za-z_]\w*(?:->\w+)*`)
 )
 
 // concatPath reads a URL built by concatenation — "/api/users/" + id,
@@ -609,7 +609,7 @@ func isURLish(expr string) bool {
 // java.net.http's .POST(...)/.method("PUT", ...), HttpURLConnection's
 // setRequestMethod, .NET's .Method = "POST", urllib's method="POST", curl's
 // CURLOPT_CUSTOMREQUEST/CURLOPT_POST, Node's method: 'POST'.
-var verbAheadRe = regexp.MustCompile(`\.(GET|POST|PUT|DELETE|PATCH)\s*\(|\.method\s*\(\s*"(\w+)"|setRequestMethod\s*\(\s*"(\w+)"|\.Method\s*=\s*(?:"(\w+)"|HttpMethod\.(\w+)|WebRequestMethods\.Http\.(\w+))|\bmethod\s*[=:]\s*["'](\w+)["']|CURLOPT_CUSTOMREQUEST\s*,\s*["'](\w+)["']|(CURLOPT_POST)\b`)
+var verbAheadRe = relazy.New(`\.(GET|POST|PUT|DELETE|PATCH)\s*\(|\.method\s*\(\s*"(\w+)"|setRequestMethod\s*\(\s*"(\w+)"|\.Method\s*=\s*(?:"(\w+)"|HttpMethod\.(\w+)|WebRequestMethods\.Http\.(\w+))|\bmethod\s*[=:]\s*["'](\w+)["']|CURLOPT_CUSTOMREQUEST\s*,\s*["'](\w+)["']|(CURLOPT_POST)\b`)
 
 const verbAheadLines = 6
 
@@ -640,7 +640,7 @@ func verbAhead(lines []string, at int, fallback string) string {
 	return fallback
 }
 
-var nextDefinition = regexp.MustCompile(`^\s*(?:async\s+def|def|class|function|func|fn|sub|public|private|protected|internal|static|export)\b`)
+var nextDefinition = relazy.New(`^\s*(?:async\s+def|def|class|function|func|fn|sub|public|private|protected|internal|static|export)\b`)
 
 func endsLookahead(line string) bool {
 	return strings.TrimSpace(line) == "" || nextDefinition.MatchString(line)

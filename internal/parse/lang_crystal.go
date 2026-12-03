@@ -1,8 +1,8 @@
 package parse
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 )
 
@@ -106,4 +106,4 @@ func crystalImport(filePath string, imp Import) []Import {
 	return []Import{imp}
 }
 
-var crystalRequire = regexp.MustCompile(`^require\s+"([^"]+)"`)
+var crystalRequire = relazy.New(`^require\s+"([^"]+)"`)

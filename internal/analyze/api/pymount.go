@@ -1,7 +1,7 @@
 package api
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 )
 
@@ -63,12 +63,12 @@ type PyImport struct {
 }
 
 var (
-	pyMountStart  = regexp.MustCompile(`\b(\w+)\.(?:include_router|register_blueprint)\s*\(`)
-	pyMountChild  = regexp.MustCompile(`(?:include_router|register_blueprint)\s*\(\s*(?:router\s*=\s*|blueprint\s*=\s*)?([A-Za-z_][\w.]*)`)
-	pyMountPrefix = regexp.MustCompile(`\b(?:url_)?prefix\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-	pyFromImport  = regexp.MustCompile(`^from\s+(\.*[\w.]*)\s+import\s+(.+)$`)
-	pyPlainImport = regexp.MustCompile(`^import\s+(.+)$`)
-	pyImportItem  = regexp.MustCompile(`^([\w.]+)(?:\s+as\s+(\w+))?$`)
+	pyMountStart  = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\s*\(`)
+	pyMountChild  = relazy.New(`(?:include_router|register_blueprint)\s*\(\s*(?:router\s*=\s*|blueprint\s*=\s*)?([A-Za-z_][\w.]*)`)
+	pyMountPrefix = relazy.New(`\b(?:url_)?prefix\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	pyFromImport  = relazy.New(`^from\s+(\.*[\w.]*)\s+import\s+(.+)$`)
+	pyPlainImport = relazy.New(`^import\s+(.+)$`)
+	pyImportItem  = relazy.New(`^([\w.]+)(?:\s+as\s+(\w+))?$`)
 )
 
 // PythonRouters reads one Python file's routers, mounts and imports.
@@ -138,7 +138,7 @@ func pythonRoutersOf(lines []string) (out PyRouters) {
 	return out
 }
 
-var pyForStart = regexp.MustCompile(`^for\s+(\w+)\s+in\s*([\(\[])`)
+var pyForStart = relazy.New(`^for\s+(\w+)\s+in\s*([\(\[])`)
 
 // pyLoop is a for loop over a literal tuple or list of names.
 type pyLoop struct {
@@ -252,7 +252,7 @@ func pyJoinedIterable(lines []string, i, j, k int, open byte) string {
 	return b.String()
 }
 
-var pyDottedName = regexp.MustCompile(`^[A-Za-z_][\w]*(?:\.[A-Za-z_]\w*)*$`)
+var pyDottedName = relazy.New(`^[A-Za-z_][\w]*(?:\.[A-Za-z_]\w*)*$`)
 
 // pythonImports maps every name a file's top-level imports bind.
 func pythonImports(lines []string) map[string]PyImport {

@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 )
 
@@ -27,10 +27,10 @@ const markdownDefinitions = `
 `
 
 var (
-	markdownClosingHashes = regexp.MustCompile(`\s+#+\s*$`)
-	markdownLink          = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
-	markdownEmphasis      = regexp.MustCompile("[*`]+|(^|\\s)_+|_+(\\s|$)")
-	markdownSpaces        = regexp.MustCompile(`\s+`)
+	markdownClosingHashes = relazy.New(`\s+#+\s*$`)
+	markdownLink          = relazy.New(`!?\[([^\]]*)\]\([^)]*\)`)
+	markdownEmphasis      = relazy.New("[*`]+|(^|\\s)_+|_+(\\s|$)")
+	markdownSpaces        = relazy.New(`\s+`)
 )
 
 // markdownHeadingName turns the inline text of a heading into its name: the

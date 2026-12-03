@@ -14,11 +14,11 @@ package parse
 
 import (
 	"bytes"
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"sort"
 )
 
-var bashForWithoutIn = regexp.MustCompile(`(?m)^[ \t]*(for[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+do)\b`)
+var bashForWithoutIn = relazy.New(`(?m)^[ \t]*(for[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+do)\b`)
 
 // findBashForWithoutIn returns one span for each such loop head.
 func findBashForWithoutIn(src []byte) []maskSpan {

@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -129,8 +129,8 @@ func ocamlImport(_ string, imp Import) []Import {
 }
 
 var (
-	ocamlOpenStmt  = regexp.MustCompile(`^(?:open|include)!?\s+([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*$`)
-	ocamlAliasStmt = regexp.MustCompile(`^module\s+([A-Z][A-Za-z0-9_']*)\s*=\s*([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*$`)
+	ocamlOpenStmt  = relazy.New(`^(?:open|include)!?\s+([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*$`)
+	ocamlAliasStmt = relazy.New(`^module\s+([A-Z][A-Za-z0-9_']*)\s*=\s*([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*$`)
 )
 
 // ocamlItems are the patterns for one declaration. Each is one pattern, not an
@@ -235,4 +235,4 @@ func ocamlDefinitions() string {
 	return strings.Join(out, "\n")
 }
 
-var ocamlKindCapture = regexp.MustCompile(`@definition\.[a-z_]+`)
+var ocamlKindCapture = relazy.New(`@definition\.[a-z_]+`)

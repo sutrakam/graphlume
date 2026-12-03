@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"path"
 	"regexp"
 	"strings"
@@ -52,7 +53,7 @@ var (
 		"CMAKE_CURRENT_LIST_DIR": true, "CMAKE_CURRENT_SOURCE_DIR": true,
 		"CMAKE_CURRENT_FUNCTION_LIST_DIR": true,
 	}
-	cmakeVarPrefix = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+	cmakeVarPrefix = relazy.New(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 )
 
 func cmakeImport(filePath string, imp Import) []Import {

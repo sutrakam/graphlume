@@ -1,8 +1,9 @@
 package licenses
 
 import (
-	"regexp"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 )
 
 // The classifier identifies licence TEXT. It is deliberately small and
@@ -51,7 +52,7 @@ type Match struct {
 // 40 KB; a longer file is a bundle of many, and its head is what matters.
 const maxClassifyBytes = 256 << 10
 
-var spdxLine = regexp.MustCompile(`(?mi)SPDX-License-Identifier:\s*(.+?)\s*(?:\*/|-->|#\})?\s*$`)
+var spdxLine = relazy.New(`(?mi)SPDX-License-Identifier:\s*(.+?)\s*(?:\*/|-->|#\})?\s*$`)
 
 // Classify identifies the licence in text.
 func Classify(text []byte) Match {
@@ -89,13 +90,13 @@ func Classify(text []byte) Match {
 }
 
 var (
-	listMarker = regexp.MustCompile(`^\s*(?:\(?[0-9]{1,2}[.)]|\(?[a-z][.)]|[*\-•])\s+`)
+	listMarker = relazy.New(`^\s*(?:\(?[0-9]{1,2}[.)]|\(?[a-z][.)]|[*\-•])\s+`)
 	// copyrightLine is a notice line ("Copyright (c) 2020 Ada", "Copyright The
 	// Go Authors"), not a sentence of the licence that wraps onto a line
 	// starting with "copyright notice" or "COPYRIGHT HOLDERS".
-	copyrightLine = regexp.MustCompile(`^\s*(?:(?i:copyright)\s*(?:\([cC]\)|©|[0-9]|:)|[Cc]opyright\s+[A-Z][a-z]|\([cC]\)\s|©|(?i:all rights reserved))`)
-	hyphenJoin    = regexp.MustCompile(`([a-z])[-‐–]\s*\n?\s*([a-z])`)
-	nonAlnum      = regexp.MustCompile(`[^a-z0-9]+`)
+	copyrightLine = relazy.New(`^\s*(?:(?i:copyright)\s*(?:\([cC]\)|©|[0-9]|:)|[Cc]opyright\s+[A-Z][a-z]|\([cC]\)\s|©|(?i:all rights reserved))`)
+	hyphenJoin    = relazy.New(`([a-z])[-‐–]\s*\n?\s*([a-z])`)
+	nonAlnum      = relazy.New(`[^a-z0-9]+`)
 )
 
 // spellings folds the variants licence copies differ by.

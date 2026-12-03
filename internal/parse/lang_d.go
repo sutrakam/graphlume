@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -149,9 +149,9 @@ func dImport(_ string, imp Import) []Import {
 }
 
 var (
-	dImportStmt = regexp.MustCompile(`^(?:(public|private|package|export)\s+)?(?:(static)\s+)?import\s+(.*?)\s*;?$`)
-	dModule     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$`)
-	dIdent      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	dImportStmt = relazy.New(`^(?:(public|private|package|export)\s+)?(?:(static)\s+)?import\s+(.*?)\s*;?$`)
+	dModule     = relazy.New(`^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$`)
+	dIdent      = relazy.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
 // dPrivate reports whether a definition is private to its module: it carries the

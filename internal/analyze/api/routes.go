@@ -39,7 +39,7 @@
 package api
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -183,12 +183,12 @@ func Extract(path string, src []byte) []Route {
 var (
 	// nextVerbFunc and nextVerbConst read the App Router's exports: one
 	// function per HTTP verb, named exactly as the verb.
-	nextVerbFunc  = regexp.MustCompile(`^export\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b`)
-	nextVerbConst = regexp.MustCompile(`^export\s+(?:const|let)\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*=`)
+	nextVerbFunc  = relazy.New(`^export\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b`)
+	nextVerbConst = relazy.New(`^export\s+(?:const|let)\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*=`)
 	// nextDefault is the Pages Router's handler: a default export, named or not.
-	nextDefault   = regexp.MustCompile(`^export\s+default\s+(?:async\s+)?(?:function\s*(\w*)|(\w+))`)
-	nextRouteFile = regexp.MustCompile(`^route\.(?:ts|tsx|js|jsx|mjs)$`)
-	nextPagesFile = regexp.MustCompile(`\.(?:ts|tsx|js|jsx|mjs)$`)
+	nextDefault   = relazy.New(`^export\s+default\s+(?:async\s+)?(?:function\s*(\w*)|(\w+))`)
+	nextRouteFile = relazy.New(`^route\.(?:ts|tsx|js|jsx|mjs)$`)
+	nextPagesFile = relazy.New(`\.(?:ts|tsx|js|jsx|mjs)$`)
 )
 
 // extractNext reads routes Next.js declares by file location rather than by a
@@ -363,16 +363,16 @@ func languageOf(path string) string {
 // ---------------------------------------------------------------- Spring
 
 var (
-	springClassStart = regexp.MustCompile(`@RequestMapping\b`)
+	springClassStart = relazy.New(`@RequestMapping\b`)
 	// @RequestMapping("/payment") or @RequestMapping(value = "/payment", method = RequestMethod.POST)
-	springClassMapping = regexp.MustCompile(`@RequestMapping\s*\(([^)]*)\)`)
-	springVerbStart    = regexp.MustCompile(`@(Get|Post|Put|Patch|Delete|Request)Mapping\b`)
+	springClassMapping = relazy.New(`@RequestMapping\s*\(([^)]*)\)`)
+	springVerbStart    = relazy.New(`@(Get|Post|Put|Patch|Delete|Request)Mapping\b`)
 	// @GetMapping("/callback"), @PostMapping(value = "/callback")
-	springVerbMapping = regexp.MustCompile(`@(Get|Post|Put|Patch|Delete|Request)Mapping\s*(?:\(([^)]*)\))?`)
+	springVerbMapping = relazy.New(`@(Get|Post|Put|Patch|Delete|Request)Mapping\s*(?:\(([^)]*)\))?`)
 	// The method declaration following an annotation.
-	javaMethodDecl = regexp.MustCompile(`(?:public|protected|private)\s+[\w<>\[\],.\s]+\s+(\w+)\s*\(`)
-	quotedString   = regexp.MustCompile(`"([^"]*)"`)
-	springMethodIn = regexp.MustCompile(`RequestMethod\.(\w+)`)
+	javaMethodDecl = relazy.New(`(?:public|protected|private)\s+[\w<>\[\],.\s]+\s+(\w+)\s*\(`)
+	quotedString   = relazy.New(`"([^"]*)"`)
+	springMethodIn = relazy.New(`RequestMethod\.(\w+)`)
 )
 
 // extractSpring reads Spring MVC annotations.
@@ -474,17 +474,17 @@ func declaresClassSoon(lines []string, from int) bool {
 
 var (
 	// http.HandleFunc("/path", handler) / mux.HandleFunc("/path", handler)
-	goHandleFunc = regexp.MustCompile(`\.\s*(HandleFunc|Handle)\s*\(\s*"([^"]*)"\s*,\s*([\w.]+)?`)
+	goHandleFunc = relazy.New(`\.\s*(HandleFunc|Handle)\s*\(\s*"([^"]*)"\s*,\s*([\w.]+)?`)
 	// Go 1.22 ServeMux patterns carry the method in the pattern itself:
 	// mux.HandleFunc("GET /api/health", h). The optional host and the path
 	// follow the method, separated by a space.
-	goPatternMethod = regexp.MustCompile(`^([A-Z]+)\s+(\S*)$`)
+	goPatternMethod = relazy.New(`^([A-Z]+)\s+(\S*)$`)
 	// r.Get("/path", handler) — chi, gin, echo, fiber all share this shape.
-	goRouterVerb = regexp.MustCompile(`(?:^|[^\w.])(\w+)\s*\.\s*(Get|Post|Put|Patch|Delete|GET|POST|PUT|PATCH|DELETE)\s*\(\s*"([^"]*)"\s*,\s*([\w.]+)?`)
+	goRouterVerb = relazy.New(`(?:^|[^\w.])(\w+)\s*\.\s*(Get|Post|Put|Patch|Delete|GET|POST|PUT|PATCH|DELETE)\s*\(\s*"([^"]*)"\s*,\s*([\w.]+)?`)
 	// mux.Handle("/path", ...).Methods("POST") — gorilla/mux.
-	goMuxMethods = regexp.MustCompile(`\.Methods\s*\(\s*("[A-Za-z]+"(?:\s*,\s*"[A-Za-z]+")*)\s*\)`)
+	goMuxMethods = relazy.New(`\.Methods\s*\(\s*("[A-Za-z]+"(?:\s*,\s*"[A-Za-z]+")*)\s*\)`)
 	// r.Use(middleware1, middleware2)
-	goRouterUse = regexp.MustCompile(`(?:^|[^\w.])(\w+)\s*\.\s*Use\s*\(\s*([^)]+)\)`)
+	goRouterUse = relazy.New(`(?:^|[^\w.])(\w+)\s*\.\s*Use\s*\(\s*([^)]+)\)`)
 )
 
 // goClientReceivers are receivers whose Get/Post/... are outbound HTTP calls:
@@ -623,17 +623,17 @@ func extractGo(lines []string) []Route {
 
 var (
 	// @app.get("/path"), @router.post("/path"), @app.route("/path", methods=["POST"])
-	pyDecoratorStart  = regexp.MustCompile(`^@\s*([\w.]+)\.\s*(get|post|put|patch|delete|route|api_route)\s*\(`)
-	pyRouterDecl      = regexp.MustCompile(`\b(\w+)\s*=\s*(?:fastapi\.)?APIRouter\([^)]*\bprefix\s*=\s*['"]([^'"]*)['"]`)
-	pyBlueprintDecl   = regexp.MustCompile(`\b(\w+)\s*=\s*(?:flask\.)?Blueprint\([^)]*\burl_prefix\s*=\s*['"]([^'"]*)['"]`)
-	pyRouterCallStart = regexp.MustCompile(`\b(?:APIRouter|Blueprint|include_router|register_blueprint)\s*\(`)
-	pyIncludeRouter   = regexp.MustCompile(`\b(\w+)\.(?:include_router|register_blueprint)\(\s*(\w+)[^)]*\b(?:url_)?prefix\s*=\s*['"]([^'"]*)['"]`)
-	pyMethodsArg      = regexp.MustCompile(`methods\s*=\s*\[([^\]]*)\]`)
-	pyFuncDecl        = regexp.MustCompile(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
-	pyDepends         = regexp.MustCompile(`Depends\(\s*([\w.]+)\s*\)`)
+	pyDecoratorStart  = relazy.New(`^@\s*([\w.]+)\.\s*(get|post|put|patch|delete|route|api_route)\s*\(`)
+	pyRouterDecl      = relazy.New(`\b(\w+)\s*=\s*(?:fastapi\.)?APIRouter\([^)]*\bprefix\s*=\s*['"]([^'"]*)['"]`)
+	pyBlueprintDecl   = relazy.New(`\b(\w+)\s*=\s*(?:flask\.)?Blueprint\([^)]*\burl_prefix\s*=\s*['"]([^'"]*)['"]`)
+	pyRouterCallStart = relazy.New(`\b(?:APIRouter|Blueprint|include_router|register_blueprint)\s*\(`)
+	pyIncludeRouter   = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\(\s*(\w+)[^)]*\b(?:url_)?prefix\s*=\s*['"]([^'"]*)['"]`)
+	pyMethodsArg      = relazy.New(`methods\s*=\s*\[([^\]]*)\]`)
+	pyFuncDecl        = relazy.New(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
+	pyDepends         = relazy.New(`Depends\(\s*([\w.]+)\s*\)`)
 	// Python spells a string with either quote, and Flask code commonly uses
 	// single ones: @app.route('/x') was read as having no path at all.
-	pyQuoted = regexp.MustCompile(`"([^"]*)"|'([^']*)'`)
+	pyQuoted = relazy.New(`"([^"]*)"|'([^']*)'`)
 )
 
 // pyFirstQuoted returns the first string literal in s, in either quote.
@@ -973,11 +973,11 @@ var (
 	// urlconf itself (csrf_exempt, login_required, cache_page(60)(...)), so the
 	// second group must capture through any nesting of call-wrappers rather
 	// than stopping at the first identifier.
-	djangoPath = regexp.MustCompile(`^(?:re_)?path\s*\(\s*r?["']([^"']*)["']\s*,\s*((?:\w+(?:\([^()]*\))?\s*\(\s*)*[\w.]+)`)
+	djangoPath = relazy.New(`^(?:re_)?path\s*\(\s*r?["']([^"']*)["']\s*,\s*((?:\w+(?:\([^()]*\))?\s*\(\s*)*[\w.]+)`)
 	// djangoInner picks out the innermost dotted name at the end of a
 	// (possibly decorator-wrapped) second argument, e.g. "views.f" out of
 	// "csrf_exempt(views.f" or "cache_page(60)(views.f".
-	djangoInner = regexp.MustCompile(`([\w.]+)\s*$`)
+	djangoInner = relazy.New(`([\w.]+)\s*$`)
 )
 
 // isDjangoURLConf: Django registers routes in a module conventionally named
@@ -1041,10 +1041,10 @@ func extractDjango(lines []string) []Route {
 // ---------------------------------------------------------------- Express
 
 var (
-	expressRouteStart = regexp.MustCompile(`\b([a-zA-Z_$][\w$]*)\s*\.\s*(get|post|put|patch|delete|all)\s*\(`)
-	expressPath       = regexp.MustCompile(`\b[a-zA-Z_$][\w$]*\s*\.\s*(?:get|post|put|patch|delete|all)\s*\(\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]\s*,`)
-	expressIdent      = regexp.MustCompile(`^[a-zA-Z_$][\w.$]*$`)
-	expressUse        = regexp.MustCompile(`\b([a-zA-Z_$][\w$]*)\s*\.\s*use\s*\(\s*(?:['"` + "`" + `][^'"` + "`" + `]*['"` + "`" + `]\s*,\s*)?([a-zA-Z_$][\w$]*)\s*\)`)
+	expressRouteStart = relazy.New(`\b([a-zA-Z_$][\w$]*)\s*\.\s*(get|post|put|patch|delete|all)\s*\(`)
+	expressPath       = relazy.New(`\b[a-zA-Z_$][\w$]*\s*\.\s*(?:get|post|put|patch|delete|all)\s*\(\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]\s*,`)
+	expressIdent      = relazy.New(`^[a-zA-Z_$][\w.$]*$`)
+	expressUse        = relazy.New(`\b([a-zA-Z_$][\w$]*)\s*\.\s*use\s*\(\s*(?:['"` + "`" + `][^'"` + "`" + `]*['"` + "`" + `]\s*,\s*)?([a-zA-Z_$][\w$]*)\s*\)`)
 )
 
 var expressNoiseReceivers = map[string]bool{
@@ -1064,7 +1064,7 @@ var expressClientReceivers = map[string]bool{
 
 // expressClientDecl finds a variable bound to an HTTP client instance:
 // `const api = axios.create(...)`, `const c = got.extend(...)`.
-var expressClientDecl = regexp.MustCompile(`\b([a-zA-Z_$][\w$]*)\s*=\s*(?:await\s+)?(?:axios|got|ky|superagent)\s*\.\s*(?:create|extend|agent)\s*\(`)
+var expressClientDecl = relazy.New(`\b([a-zA-Z_$][\w$]*)\s*=\s*(?:await\s+)?(?:axios|got|ky|superagent)\s*\.\s*(?:create|extend|agent)\s*\(`)
 
 func extractExpress(lines []string) []Route {
 	var out []Route
@@ -1160,21 +1160,21 @@ var (
 	// @Controller({ version: '1' }). The argument is mandatory: an
 	// @Controller(...) whose shape is not one of these is left to
 	// nestControllerAny below rather than matched here with an empty capture.
-	nestController = regexp.MustCompile(`^@Controller\s*\(\s*(?:['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\{[^}]*path\s*:\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\{[^}]*\}|\))`)
+	nestController = relazy.New(`^@Controller\s*\(\s*(?:['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\{[^}]*path\s*:\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\{[^}]*\}|\))`)
 	// nestControllerAny matches any @Controller( call, including the shapes
 	// nestController does not read (an array of prefixes, an object wrapped
 	// across lines). It exists only to detect that miss.
-	nestControllerAny = regexp.MustCompile(`^@Controller\s*\(`)
-	nestVerbStart     = regexp.MustCompile(`^@(Get|Post|Put|Patch|Delete|All)\b`)
+	nestControllerAny = relazy.New(`^@Controller\s*\(`)
+	nestVerbStart     = relazy.New(`^@(Get|Post|Put|Patch|Delete|All)\b`)
 	// @Get(':id') / @Post() / @Delete('x') / @All(). The argument is
 	// mandatory, same reasoning as nestController: a shape this does not
 	// read (an array, a template expression) simply does not match, and the
 	// decorator is skipped rather than reported at a guessed path.
-	nestVerb = regexp.MustCompile(`^@(Get|Post|Put|Patch|Delete|All)\s*\(\s*(?:['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\))`)
+	nestVerb = relazy.New(`^@(Get|Post|Put|Patch|Delete|All)\s*\(\s*(?:['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]|\))`)
 	// The method declared under the decorator: `async findOne(`, `remove(`.
-	tsMethodDecl = regexp.MustCompile(`^\s*(?:public\s+|private\s+|protected\s+)?(?:async\s+)?(\w+)\s*\(`)
+	tsMethodDecl = relazy.New(`^\s*(?:public\s+|private\s+|protected\s+)?(?:async\s+)?(\w+)\s*\(`)
 	// A class declaration, which is what a pending @Controller attaches to.
-	tsClassDecl = regexp.MustCompile(`^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\b`)
+	tsClassDecl = relazy.New(`^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\b`)
 )
 
 // nestHandlerAfter finds the method a verb decorator applies to, stepping over
@@ -1338,7 +1338,7 @@ func extractNest(lines []string) []Route {
 
 // handlerAfter finds the function or method declared just below an annotation
 // or decorator, which is the handler it applies to.
-func handlerAfter(lines []string, from int, decl *regexp.Regexp) string {
+func handlerAfter(lines []string, from int, decl *relazy.Regexp) string {
 	for i := from + 1; i < len(lines) && i < from+8; i++ {
 		t := strings.TrimSpace(lines[i])
 		if t == "" || strings.HasPrefix(t, "@") || strings.HasPrefix(t, "//") ||
@@ -1441,8 +1441,8 @@ func readBalancedParen(lines []string, from int, maxLookahead int) (string, int)
 // ---------------------------------------------------------------- C# Minimal APIs
 
 var (
-	csharpGroupDecl = regexp.MustCompile(`\b(?:var|RouteGroupBuilder)\s+(\w+)\s*=\s*(\w+)\.MapGroup\s*\(\s*"([^"]*)"\s*\)`)
-	csharpMapVerb   = regexp.MustCompile(`\b(\w+)\s*\.\s*Map(Get|Post|Put|Patch|Delete)\s*\(\s*"([^"]*)"\s*(?:,\s*([\w.]+))?`)
+	csharpGroupDecl = relazy.New(`\b(?:var|RouteGroupBuilder)\s+(\w+)\s*=\s*(\w+)\.MapGroup\s*\(\s*"([^"]*)"\s*\)`)
+	csharpMapVerb   = relazy.New(`\b(\w+)\s*\.\s*Map(Get|Post|Put|Patch|Delete)\s*\(\s*"([^"]*)"\s*(?:,\s*([\w.]+))?`)
 )
 
 func extractCSharpMinimal(lines []string) []Route {
@@ -1486,10 +1486,10 @@ func extractCSharpMinimal(lines []string) []Route {
 // ---------------------------------------------------------------- Rust (Actix & Axum)
 
 var (
-	rustActixAttr = regexp.MustCompile(`^#\[\s*(get|post|put|patch|delete)\s*\(\s*"([^"]*)"`)
-	rustAxumRoute = regexp.MustCompile(`\.route\s*\(\s*"([^"]*)"\s*,\s*`)
-	rustAxumVerb  = regexp.MustCompile(`(get|post|put|patch|delete)\s*\(\s*(\w+)`)
-	rustFnDecl    = regexp.MustCompile(`(?:pub\s+)?(?:async\s+)?fn\s+(\w+)\s*\(`)
+	rustActixAttr = relazy.New(`^#\[\s*(get|post|put|patch|delete)\s*\(\s*"([^"]*)"`)
+	rustAxumRoute = relazy.New(`\.route\s*\(\s*"([^"]*)"\s*,\s*`)
+	rustAxumVerb  = relazy.New(`(get|post|put|patch|delete)\s*\(\s*(\w+)`)
+	rustFnDecl    = relazy.New(`(?:pub\s+)?(?:async\s+)?fn\s+(\w+)\s*\(`)
 )
 
 func extractRust(lines []string) []Route {

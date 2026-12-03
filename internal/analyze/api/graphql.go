@@ -1,7 +1,7 @@
 package api
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 	"unicode"
 
@@ -33,33 +33,33 @@ func gqlPath(field string) string { return "/graphql/" + field }
 
 var (
 	// NestJS: @Query(() => User) / @Mutation('createUser') then the method.
-	gqlNameOption    = regexp.MustCompile(`\bname\s*:\s*['"](\w+)['"]`)
-	gqlNestDecorator = regexp.MustCompile(`^\s*@(Query|Mutation|Subscription)\s*\(\s*(?:['"](\w+)['"]|[^)]*\bname\s*:\s*['"](\w+)['"])?`)
+	gqlNameOption    = relazy.New(`\bname\s*:\s*['"](\w+)['"]`)
+	gqlNestDecorator = relazy.New(`^\s*@(Query|Mutation|Subscription)\s*\(\s*(?:['"](\w+)['"]|[^)]*\bname\s*:\s*['"](\w+)['"])?`)
 	// Spring for GraphQL: @QueryMapping / @MutationMapping("name") / @SubscriptionMapping.
-	gqlSpringDecorator = regexp.MustCompile(`^\s*@(Query|Mutation|Subscription)Mapping\b(?:\s*\(\s*(?:(?:name|value)\s*=\s*)?"(\w+)")?`)
+	gqlSpringDecorator = relazy.New(`^\s*@(Query|Mutation|Subscription)Mapping\b(?:\s*\(\s*(?:(?:name|value)\s*=\s*)?"(\w+)")?`)
 	// Ariadne: @query.field("getUser") / @mutation.field("x")
-	gqlAriadne = regexp.MustCompile(`^\s*@(query|mutation|subscription)\.field\s*\(\s*["'](\w+)["']`)
+	gqlAriadne = relazy.New(`^\s*@(query|mutation|subscription)\.field\s*\(\s*["'](\w+)["']`)
 	// gqlgen: func (r *queryResolver) GetUser(ctx ...
-	gqlGen = regexp.MustCompile(`^\s*func\s*\(\s*\w+\s+\*?(query|mutation|subscription)Resolver\s*\)\s*(\w+)\s*\(`)
+	gqlGen = relazy.New(`^\s*func\s*\(\s*\w+\s+\*?(query|mutation|subscription)Resolver\s*\)\s*(\w+)\s*\(`)
 	// Strawberry / Graphene: class Query / class Mutation(graphene.ObjectType)
 	// The root types, and the mixins they are built from (ReportsMutation, AuditDocsQuery).
-	gqlPyRootClass  = regexp.MustCompile(`^class\s+\w*?(Query|Mutation|Subscription)\b`)
-	gqlPyStrawberry = regexp.MustCompile(`^\s*@strawberry\.(field|mutation|subscription)\b`)
-	gqlPyResolve    = regexp.MustCompile(`^\s*(?:async\s+)?def\s+resolve_(\w+)\s*\(`)
+	gqlPyRootClass  = relazy.New(`^class\s+\w*?(Query|Mutation|Subscription)\b`)
+	gqlPyStrawberry = relazy.New(`^\s*@strawberry\.(field|mutation|subscription)\b`)
+	gqlPyResolve    = relazy.New(`^\s*(?:async\s+)?def\s+resolve_(\w+)\s*\(`)
 	// Apollo-style resolver maps: Query: { getUser: ..., createUser(parent, args) {...} }
-	gqlJSRootMap = regexp.MustCompile(`\b(Query|Mutation|Subscription)\s*:\s*\{`)
+	gqlJSRootMap = relazy.New(`\b(Query|Mutation|Subscription)\s*:\s*\{`)
 
-	jsMethodName = regexp.MustCompile(`^\s*(?:(?:public|private|protected|static|async)\s+)*(\w+)\s*\(`)
-	javaMethod   = regexp.MustCompile(`^\s*(?:(?:public|private|protected|static|final|suspend|fun)\s+)*(?:[\w<>\[\],.?]+\s+)?(\w+)\s*\(`)
-	pyDefLine    = regexp.MustCompile(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
+	jsMethodName = relazy.New(`^\s*(?:(?:public|private|protected|static|async)\s+)*(\w+)\s*\(`)
+	javaMethod   = relazy.New(`^\s*(?:(?:public|private|protected|static|final|suspend|fun)\s+)*(?:[\w<>\[\],.?]+\s+)?(\w+)\s*\(`)
+	pyDefLine    = relazy.New(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
 )
 
 func opVerb(kind string) string { return strings.ToUpper(kind) }
 
 // gqlJSIdent is an entry's key or a handler named by reference.
 var (
-	gqlJSIdent      = regexp.MustCompile(`^(?:async\s+)?([A-Za-z_$][\w$]*)\s*`)
-	gqlJSHandlerRef = regexp.MustCompile(`^[A-Za-z_$][\w$.]*$`)
+	gqlJSIdent      = relazy.New(`^(?:async\s+)?([A-Za-z_$][\w$]*)\s*`)
+	gqlJSHandlerRef = relazy.New(`^[A-Za-z_$][\w$.]*$`)
 )
 
 type jsResolverEntry struct {
@@ -163,7 +163,7 @@ func extractGraphQLResolvers(lang string, lines []string) []Route {
 			Framework: FrameworkGraphQL, Line: line, Confidence: model.ConfidenceHigh,
 		})
 	}
-	nextName := func(re *regexp.Regexp, from int) (string, int) {
+	nextName := func(re *relazy.Regexp, from int) (string, int) {
 		// A decorator's arguments can run over many lines.
 		for j := from; j < len(lines) && j <= from+20; j++ {
 			if strings.HasPrefix(strings.TrimSpace(lines[j]), "@") {
@@ -259,8 +259,8 @@ func extractGraphQLResolvers(lang string, lines []string) []Route {
 var (
 	// gql`...`, graphql(`...`), gql(""" ... """), and plain strings holding
 	// an operation: the keyword, an optional name and variables, then `{`.
-	gqlOperation = regexp.MustCompile(`(?s)\b(query|mutation|subscription)\b\s*(\w+)?\s*(\([^)]*\))?\s*\{`)
-	gqlFieldName = regexp.MustCompile(`^\s*(?:\w+\s*:\s*)?([A-Za-z_]\w*)`)
+	gqlOperation = relazy.New(`(?s)\b(query|mutation|subscription)\b\s*(\w+)?\s*(\([^)]*\))?\s*\{`)
+	gqlFieldName = relazy.New(`^\s*(?:\w+\s*:\s*)?([A-Za-z_]\w*)`)
 )
 
 // extractGraphQLOperations reads the root fields each client operation

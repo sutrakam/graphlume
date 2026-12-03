@@ -1,8 +1,8 @@
 package parse
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -188,7 +188,7 @@ func zigImport(filePath string, imp Import) []Import {
 	return []Import{imp}
 }
 
-var zigImportStmt = regexp.MustCompile(`^(?:pub\s+)?(?:const\s+(\w+)\s*=\s*|usingnamespace\s+|_\s*=\s*)@import\(\s*"([^"]+)"\s*\)(\.\w+)?\s*;?`)
+var zigImportStmt = relazy.New(`^(?:pub\s+)?(?:const\s+(\w+)\s*=\s*|usingnamespace\s+|_\s*=\s*)@import\(\s*"([^"]+)"\s*\)(\.\w+)?\s*;?`)
 
 // zigName reduces a captured test block (`test "title" { ... }`) to
 // `test "title"`. Every other captured name is an identifier.

@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"regexp"
 	"strings"
 
@@ -65,7 +66,7 @@ var statedTypes = map[string]statedTypeRule{
 	},
 }
 
-var plainIdentifier = regexp.MustCompile(`^[a-z_][A-Za-z0-9_]*$`)
+var plainIdentifier = relazy.New(`^[a-z_][A-Za-z0-9_]*$`)
 
 // applyStatedTypes rewrites the shape of each call made on a local whose type the
 // source states into a call on that type. It runs for the languages above and

@@ -1,8 +1,8 @@
 package api
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 )
 
@@ -86,20 +86,20 @@ type GoRouterCall struct {
 }
 
 var (
-	goPackage        = regexp.MustCompile(`^package\s+(\w+)`)
-	goImportOne      = regexp.MustCompile(`^import\s+(?:(\w+|\.|_)\s+)?"([^"]+)"`)
-	goImportLine     = regexp.MustCompile(`^(?:(\w+|\.|_)\s+)?"([^"]+)"`)
-	goRouterFuncDecl = regexp.MustCompile(`^func\s*(?:\(\s*\w*\s*\*?\s*(\w+)(?:\[[^\]]*\])?\s*\)\s*)?(\w+)\s*\(([^)]*)\)`)
-	goRouterType     = regexp.MustCompile(`^\*?(?:gin\.(?:RouterGroup|Engine|IRouter|IRoutes)|chi\.(?:Router|Mux)|echo\.(?:Group|Echo)|fiber\.(?:Router|App)|mux\.Router)\b`)
-	goNewRouter      = regexp.MustCompile(`\b(\w+)\s*:?=\s*(?:gin\.(?:Default|New)|chi\.NewRouter|chi\.NewMux|echo\.New|fiber\.New|mux\.NewRouter)\s*\(`)
-	goGroupVar       = regexp.MustCompile(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*Group\s*\(\s*"([^"]*)"`)
-	goSubrouter      = regexp.MustCompile(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*PathPrefix\s*\(\s*"([^"]*)"\s*\)\s*\.\s*Subrouter\s*\(`)
-	goClosure        = regexp.MustCompile(`\b(\w+)\s*\.\s*(?:Route|Group)\s*\(\s*(?:"([^"]*)"\s*,\s*)?func\s*\(\s*(\w+)\s`)
-	goMountCall      = regexp.MustCompile(`\b(\w+)\s*\.\s*Mount\s*\(\s*"([^"]*)"\s*,\s*(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\(\s*\)\s*\)`)
-	goRouteFunc      = regexp.MustCompile(`\b(\w+)\s*\.\s*Route\s*\(\s*"([^"]*)"\s*,\s*(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\)`)
-	goPassRouter     = regexp.MustCompile(`(?:^|[^\w.])(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\(\s*(\w+)(?:\s*\.\s*Group\s*\(\s*"([^"]*)"\s*\))?\s*\)`)
-	goReturnIdent    = regexp.MustCompile(`^return\s+(\w+)\s*$`)
-	goStringLit      = regexp.MustCompile("\"(?:[^\"\\\\]|\\\\.)*\"|`[^`]*`|'(?:[^'\\\\]|\\\\.)*'")
+	goPackage        = relazy.New(`^package\s+(\w+)`)
+	goImportOne      = relazy.New(`^import\s+(?:(\w+|\.|_)\s+)?"([^"]+)"`)
+	goImportLine     = relazy.New(`^(?:(\w+|\.|_)\s+)?"([^"]+)"`)
+	goRouterFuncDecl = relazy.New(`^func\s*(?:\(\s*\w*\s*\*?\s*(\w+)(?:\[[^\]]*\])?\s*\)\s*)?(\w+)\s*\(([^)]*)\)`)
+	goRouterType     = relazy.New(`^\*?(?:gin\.(?:RouterGroup|Engine|IRouter|IRoutes)|chi\.(?:Router|Mux)|echo\.(?:Group|Echo)|fiber\.(?:Router|App)|mux\.Router)\b`)
+	goNewRouter      = relazy.New(`\b(\w+)\s*:?=\s*(?:gin\.(?:Default|New)|chi\.NewRouter|chi\.NewMux|echo\.New|fiber\.New|mux\.NewRouter)\s*\(`)
+	goGroupVar       = relazy.New(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*Group\s*\(\s*"([^"]*)"`)
+	goSubrouter      = relazy.New(`\b(\w+)\s*:?=\s*(\w+)\s*\.\s*PathPrefix\s*\(\s*"([^"]*)"\s*\)\s*\.\s*Subrouter\s*\(`)
+	goClosure        = relazy.New(`\b(\w+)\s*\.\s*(?:Route|Group)\s*\(\s*(?:"([^"]*)"\s*,\s*)?func\s*\(\s*(\w+)\s`)
+	goMountCall      = relazy.New(`\b(\w+)\s*\.\s*Mount\s*\(\s*"([^"]*)"\s*,\s*(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\(\s*\)\s*\)`)
+	goRouteFunc      = relazy.New(`\b(\w+)\s*\.\s*Route\s*\(\s*"([^"]*)"\s*,\s*(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\)`)
+	goPassRouter     = relazy.New(`(?:^|[^\w.])(?:(?:\w+\s*\.\s*)*(\w+)\s*\.\s*)?(\w+)\s*\(\s*(\w+)(?:\s*\.\s*Group\s*\(\s*"([^"]*)"\s*\))?\s*\)`)
+	goReturnIdent    = relazy.New(`^return\s+(\w+)\s*$`)
+	goStringLit      = relazy.New("\"(?:[^\"\\\\]|\\\\.)*\"|`[^`]*`|'(?:[^'\\\\]|\\\\.)*'")
 )
 
 // GoRouters reads one Go file's router functions, route sites and calls.
@@ -324,7 +324,7 @@ func GoModulePath(gomod string) string {
 
 // findIf is re.FindStringSubmatch when ok, the cheap test of a literal the
 // pattern cannot match without, and nil otherwise.
-func findIf(ok bool, re *regexp.Regexp, line string) []string {
+func findIf(ok bool, re *relazy.Regexp, line string) []string {
 	if !ok {
 		return nil
 	}

@@ -1,8 +1,8 @@
 package parse
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -192,7 +192,7 @@ func juliaDefinitionHead(after []byte) bool {
 	return juliaHeadTail.Match(after[:n])
 }
 
-var juliaHeadTail = regexp.MustCompile(`^[ \t]*(::[^=\n]*)?([ \t]+where[ \t][^=\n]*)?[ \t]*=([^=>]|$)`)
+var juliaHeadTail = relazy.New(`^[ \t]*(::[^=\n]*)?([ \t]+where[ \t][^=\n]*)?[ \t]*=([^=>]|$)`)
 
 // juliaOwners says which modules every definition is in: the names of the
 // `module` blocks around it, outermost first, joined with dots. A module is
@@ -252,10 +252,10 @@ func juliaOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []
 // A name imported under another name (`import Money: add as plus`) is dropped:
 // the row does not carry which name it stood for.
 var (
-	juliaStatement = regexp.MustCompile(`(?s)^(using|import)\s+(.*)$`)
-	juliaInclude   = regexp.MustCompile(`^include\(\s*(?:joinpath\(\s*(?:@__DIR__\s*,\s*)?)?((?:"[^"]*"\s*,?\s*)+)\)?`)
-	juliaQuoted    = regexp.MustCompile(`"([^"]*)"`)
-	juliaModuleRef = regexp.MustCompile(`^\.*([A-Za-z_][A-Za-z0-9_!]*(?:\.[A-Za-z_][A-Za-z0-9_!]*)*)`)
+	juliaStatement = relazy.New(`(?s)^(using|import)\s+(.*)$`)
+	juliaInclude   = relazy.New(`^include\(\s*(?:joinpath\(\s*(?:@__DIR__\s*,\s*)?)?((?:"[^"]*"\s*,?\s*)+)\)?`)
+	juliaQuoted    = relazy.New(`"([^"]*)"`)
+	juliaModuleRef = relazy.New(`^\.*([A-Za-z_][A-Za-z0-9_!]*(?:\.[A-Za-z_][A-Za-z0-9_!]*)*)`)
 )
 
 func juliaImport(filePath string, imp Import) []Import {

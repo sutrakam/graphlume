@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -244,8 +244,8 @@ func fsharpImport(_ string, imp Import) []Import {
 }
 
 var (
-	fsharpOpenStmt  = regexp.MustCompile(`^open\s+(?:type\s+)?([A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*)\s*$`)
-	fsharpAliasStmt = regexp.MustCompile(`^module\s+(?:internal\s+|private\s+|public\s+)?([A-Za-z_][A-Za-z0-9_']*)\s*=\s*([A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*)\s*$`)
+	fsharpOpenStmt  = relazy.New(`^open\s+(?:type\s+)?([A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*)\s*$`)
+	fsharpAliasStmt = relazy.New(`^module\s+(?:internal\s+|private\s+|public\s+)?([A-Za-z_][A-Za-z0-9_']*)\s*=\s*([A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*)\s*$`)
 )
 
 // refineFSharpDefinitions repairs the name of a definition written with

@@ -5,8 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -47,10 +47,10 @@ type sfcParser struct {
 // Array<string>">` is a Vue 3.3 generic component, and `[^>]*` ended the tag at
 // the `>` inside the value, so the body began in the middle of the attribute
 // and the script parsed as garbage. Quoted values are matched as a unit.
-var scriptBlock = regexp.MustCompile(`(?is)<script((?:"[^"]*"|'[^']*'|[^>"'])*)>(.*?)</script>`)
+var scriptBlock = relazy.New(`(?is)<script((?:"[^"]*"|'[^']*'|[^>"'])*)>(.*?)</script>`)
 
 // styleBlock matches a <style> element; template analysis must not read it.
-var styleBlock = regexp.MustCompile(`(?is)<style(?:"[^"]*"|'[^']*'|[^>"'])*>.*?</style>`)
+var styleBlock = relazy.New(`(?is)<style(?:"[^"]*"|'[^']*'|[^>"'])*>.*?</style>`)
 
 // scriptBlocks returns the submatch indexes of every <script> element that is
 // markup, in order. An element inside an HTML comment (a commented-out script,
@@ -84,7 +84,7 @@ func scriptBlocks(src []byte) [][]int {
 }
 
 // langAttr pulls `lang="ts"` out of a script tag's attributes.
-var langAttr = regexp.MustCompile(`(?i)\blang\s*=\s*["']([a-z]+)["']`)
+var langAttr = relazy.New(`(?i)\blang\s*=\s*["']([a-z]+)["']`)
 
 func (p *sfcParser) Language() string { return p.language }
 
@@ -362,7 +362,7 @@ func mergeShifted(res, sub *Result, offset int) {
 // componentName is a file stem that names a component. `+page.svelte`,
 // `[id].vue`, `404.vue` and `Foo.stories.svelte` are routes or companions, and
 // naming a symbol after them would be wrong.
-var componentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
+var componentName = relazy.New(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
 // componentSymbol is the symbol for the component a file defines.
 func componentSymbol(path string, src []byte) (model.Symbol, bool) {
@@ -390,8 +390,8 @@ func componentSymbol(path string, src []byte) (model.Symbol, bool) {
 
 // snippetToken finds the ends of a Svelte 5 `{#snippet name(...)}` block.
 var (
-	snippetOpen  = regexp.MustCompile(`\{#snippet\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*[(<]`)
-	snippetToken = regexp.MustCompile(`\{#snippet\b|\{/snippet\}`)
+	snippetOpen  = relazy.New(`\{#snippet\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*[(<]`)
+	snippetToken = relazy.New(`\{#snippet\b|\{/snippet\}`)
 )
 
 // svelteSnippets are the `{#snippet name(...)}` blocks of a Svelte 5 template.
@@ -471,7 +471,7 @@ func markupOnly(src []byte, blocks [][]int) []byte {
 
 // componentTag matches the opening of an element whose name is a component's:
 // `<Badge`, `<Badge/>`, `<my-badge`, and Vue's `<component is=...>` is not one.
-var componentTag = regexp.MustCompile(`<([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)[\s/>]`)
+var componentTag = relazy.New(`<([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)[\s/>]`)
 
 // templateComponents are the components a template renders that the script
 // imported: `<Badge />` where the script has `import Badge from './Badge.vue'`,
@@ -676,7 +676,7 @@ func (r *registry) sfcDelegate(ext string) *genericParser {
 // or re-labelled every symbol the component patterns exist to add.
 const hostedTagSuffix = ".hosted"
 
-var definitionCapture = regexp.MustCompile(`@definition\.[a-z_]+`)
+var definitionCapture = relazy.New(`@definition\.[a-z_]+`)
 
 // unmarkHostedTags removes the mark from every tag that carries it and reports
 // which tags did, by position. It runs before anything else reads a tag's

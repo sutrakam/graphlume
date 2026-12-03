@@ -19,14 +19,14 @@ package parse
 
 import (
 	"bytes"
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"sort"
 )
 
 // kotlinAbstractAfterComment finds a block comment that ends its line and is
 // followed by a line starting `abstract`. The comment is matched on its own, so
 // the match cannot reach across code.
-var kotlinAbstractAfterComment = regexp.MustCompile(`(/\*(?:[^*]|\*+[^*/])*\*+/)[ \t]*\r?\n[ \t\r\n]*abstract\b`)
+var kotlinAbstractAfterComment = relazy.New(`(/\*(?:[^*]|\*+[^*/])*\*+/)[ \t]*\r?\n[ \t\r\n]*abstract\b`)
 
 // findKotlinMasks returns the spans, in source order.
 func findKotlinMasks(src []byte) []maskSpan {

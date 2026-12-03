@@ -1,7 +1,7 @@
 package api
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 )
 
@@ -32,13 +32,13 @@ import (
 
 var (
 	// NAME = "literal" or NAME: str = "literal", at module level.
-	pyStringConst = regexp.MustCompile(`^([A-Za-z_]\w*)\s*(?::\s*[\w\[\]., ]+)?=\s*([rRuU]?(?:"[^"\\]*"|'[^'\\]*'))\s*$`)
+	pyStringConst = relazy.New(`^([A-Za-z_]\w*)\s*(?::\s*[\w\[\]., ]+)?=\s*([rRuU]?(?:"[^"\\]*"|'[^'\\]*'))\s*$`)
 	// router.add_api_route(...), app.add_api_route(...)
-	pyAddAPIRoute = regexp.MustCompile(`^([\w.]+)\.\s*add_api_route\s*\(`)
-	pyModuleDef   = regexp.MustCompile(`^(?:async\s+)?def\s+(\w+)\s*\(`)
-	pyHelperCall  = regexp.MustCompile(`^(\w+)\s*\(`)
-	pyIdent       = regexp.MustCompile(`^[A-Za-z_]\w*$`)
-	pyFStringRef  = regexp.MustCompile(`^[A-Za-z_]\w*$`)
+	pyAddAPIRoute = relazy.New(`^([\w.]+)\.\s*add_api_route\s*\(`)
+	pyModuleDef   = relazy.New(`^(?:async\s+)?def\s+(\w+)\s*\(`)
+	pyHelperCall  = relazy.New(`^(\w+)\s*\(`)
+	pyIdent       = relazy.New(`^[A-Za-z_]\w*$`)
+	pyFStringRef  = relazy.New(`^[A-Za-z_]\w*$`)
 )
 
 // pyCodeLines returns the file's lines with each trailing # comment removed,

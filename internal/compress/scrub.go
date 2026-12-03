@@ -3,10 +3,10 @@ package compress
 import (
 	"fmt"
 	"math"
-	"regexp"
 	"strings"
 	"unicode"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
@@ -22,14 +22,14 @@ const (
 )
 
 // token is a run of the characters a credential is written in.
-var token = regexp.MustCompile(`[A-Za-z0-9_\-+/=.~]{20,}`)
+var token = relazy.New(`[A-Za-z0-9_\-+/=.~]{20,}`)
 
 // keyShape is a token that says itself what it is: a vendor's key prefix, or
 // the three parts of a JWT.
-var keyShape = regexp.MustCompile(`^(?:sk-|pk-|rk_|sk_|pk_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|xapp-|AKIA|ASIA|AIza|ya29\.|npm_|pypi-|hf_|dop_v1_|SG\.)|^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
+var keyShape = relazy.New(`^(?:sk-|pk-|rk_|sk_|pk_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|xapp-|AKIA|ASIA|AIza|ya29\.|npm_|pypi-|hf_|dop_v1_|SG\.)|^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
 
 // keyContext is the text before a token that says it is a credential.
-var keyContext = regexp.MustCompile(`(?i)(?:bearer\s+|basic\s+|(?:api[_-]?key|access[_-]?key|secret|token|passwd|password|credential|authorization|auth)["']?\s*[:=]\s*["']?)$`)
+var keyContext = relazy.New(`(?i)(?:bearer\s+|basic\s+|(?:api[_-]?key|access[_-]?key|secret|token|passwd|password|credential|authorization|auth)["']?\s*[:=]\s*["']?)$`)
 
 // Entropy is s's Shannon entropy in bits per character.
 func Entropy(s string) float64 {

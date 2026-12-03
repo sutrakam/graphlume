@@ -10,10 +10,11 @@ package compress
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 )
 
 // Options says how to shorten one output.
@@ -106,21 +107,21 @@ func isDiff(args []string) bool {
 var (
 	// ansi is every escape sequence a terminal program prints: CSI, OSC, and
 	// the two-character forms.
-	ansi = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b\n]*(?:\x07|\x1b\\\\)?|\x1b[PX^_][^\x1b\n]*(?:\x1b\\\\)?|\x1b[ -/]*[0-~]")
+	ansi = relazy.New("\x1b\\[[0-?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b\n]*(?:\x07|\x1b\\\\)?|\x1b[PX^_][^\x1b\n]*(?:\x1b\\\\)?|\x1b[ -/]*[0-~]")
 
-	passing = regexp.MustCompile(`^\s*(?:--- PASS: |✓ |✔ |√ )|^\S+::\S+ PASSED\b|^test \S.* \.\.\. ok$`)
-	chatter = regexp.MustCompile(`^\s*=== (?:RUN|PAUSE|CONT|NAME)\b|^go: (?:downloading|finding|extracting) |^\?\s+\S+\s+\[no test files\]|` +
+	passing = relazy.New(`^\s*(?:--- PASS: |✓ |✔ |√ )|^\S+::\S+ PASSED\b|^test \S.* \.\.\. ok$`)
+	chatter = relazy.New(`^\s*=== (?:RUN|PAUSE|CONT|NAME)\b|^go: (?:downloading|finding|extracting) |^\?\s+\S+\s+\[no test files\]|` +
 		`^\s*(?:Downloading|Downloaded|Fetching|Resolving|Receiving objects|Counting objects|Compressing objects|Unpacking objects|Resolving deltas)\b.*(?:\d+%|\d+ ?[kMG]i?B)|^npm (?:http|timing|sill|verb) `)
-	skipped = regexp.MustCompile(`^\s*--- SKIP: |^\S+::\S+ SKIPPED\b`)
+	skipped = relazy.New(`^\s*--- SKIP: |^\S+::\S+ SKIPPED\b`)
 	// progress is a line that is only a spinner, or only a bar with how far it
 	// is. A line with words beside the figure says something and is kept.
-	progress = regexp.MustCompile(`^\s*[\x{2800}-\x{28FF}◐◓◑◒]\s.*$|` +
+	progress = relazy.New(`^\s*[\x{2800}-\x{28FF}◐◓◑◒]\s.*$|` +
 		`^\s*(?:\d{1,3}(?:\.\d+)?\s?%\s*)?[\[|(]?[ ]*[█▓▒░━#=>][█▓▒░▏▎▍▌▋▊▉━╸╺─#=>. ]{4,}[\])|]?\s*(?:\d{1,3}(?:\.\d+)?\s?%)?(?:\s*\|?\s*\d+/\d+)?(?:\s+(?i:eta)\s*[\d:hms]*)?\s*$`)
-	percent = regexp.MustCompile(`\d\s?%`)
+	percent = relazy.New(`\d\s?%`)
 	// dots is pytest's progress; one with an F or E in it is kept.
-	dots  = regexp.MustCompile(`^\S+\.py [.sSxX]+\s*(?:\[\s*\d+%\])?$|^[.sSxX]+\s+\[\s*\d+%\]$`)
-	goOK  = regexp.MustCompile(`^ok\s+(\S+)\s+(?:(\d+(?:\.\d+)?)s|\(cached\))$`)
-	blank = regexp.MustCompile(`^\s*$`)
+	dots  = relazy.New(`^\S+\.py [.sSxX]+\s*(?:\[\s*\d+%\])?$|^[.sSxX]+\s+\[\s*\d+%\]$`)
+	goOK  = relazy.New(`^ok\s+(\S+)\s+(?:(\d+(?:\.\d+)?)s|\(cached\))$`)
+	blank = relazy.New(`^\s*$`)
 )
 
 // clean removes escape sequences and what carriage returns overwrote.
@@ -244,15 +245,15 @@ type Ref struct {
 const pathRe = `((?:[A-Za-z]:[\\/])?[^\s:()"'<>|]*[^\s:()"'<>|/\\]\.[A-Za-z][A-Za-z0-9]{0,7})`
 
 var (
-	colonRef  = regexp.MustCompile(`^\s*(?:❯ |× |✗ |→ |> |--> )?` + pathRe + `:(\d+)(?::(\d+))?:?(?:\s+(.*))?$`)
-	tscRef    = regexp.MustCompile(`^\s*` + pathRe + `\((\d+),(\d+)\):\s+(.*)$`)
-	pythonRef = regexp.MustCompile(`^\s*File "([^"]+)", line (\d+)(?:, in (.*))?$`)
-	stackRef  = regexp.MustCompile(`^\s+at (?:(.*) \()?(?:file://)?` + pathRe + `:(\d+):(\d+)\)?$`)
-	eslintRow = regexp.MustCompile(`^\s+(\d+):(\d+)\s+((?:error|warning)\s+.*)$`)
-	eslintHdr = regexp.MustCompile(`^` + pathRe + `$`)
-	goResult  = regexp.MustCompile(`^(?:FAIL|ok)\s+(\S+)\s+(?:\d|\(cached\)|\[)`)
-	goBuild   = regexp.MustCompile(`^# (\S+)`)
-	timestamp = regexp.MustCompile(`^\d{1,2}\.\d{1,2}$`)
+	colonRef  = relazy.New(`^\s*(?:❯ |× |✗ |→ |> |--> )?` + pathRe + `:(\d+)(?::(\d+))?:?(?:\s+(.*))?$`)
+	tscRef    = relazy.New(`^\s*` + pathRe + `\((\d+),(\d+)\):\s+(.*)$`)
+	pythonRef = relazy.New(`^\s*File "([^"]+)", line (\d+)(?:, in (.*))?$`)
+	stackRef  = relazy.New(`^\s+at (?:(.*) \()?(?:file://)?` + pathRe + `:(\d+):(\d+)\)?$`)
+	eslintRow = relazy.New(`^\s+(\d+):(\d+)\s+((?:error|warning)\s+.*)$`)
+	eslintHdr = relazy.New(`^` + pathRe + `$`)
+	goResult  = relazy.New(`^(?:FAIL|ok)\s+(\S+)\s+(?:\d|\(cached\)|\[)`)
+	goBuild   = relazy.New(`^# (\S+)`)
+	timestamp = relazy.New(`^\d{1,2}\.\d{1,2}$`)
 )
 
 // What a line that names a place is. A message is whole on its line and may
@@ -268,7 +269,7 @@ const (
 )
 
 // goFrame is a Go stack's file line.
-var goFrame = regexp.MustCompile(`^\t\S+:\d+(?: \+0x[0-9a-f]+)?$`)
+var goFrame = relazy.New(`^\t\S+:\d+(?: \+0x[0-9a-f]+)?$`)
 
 // parseRef reads a place from one line.
 func parseRef(l string) (r Ref, kind refKind) {
@@ -486,7 +487,7 @@ func failureIndex(at []*Ref, kinds []refKind, where func(*Ref) (string, string))
 
 // repeatable is a line whose later copies say nothing the first does not,
 // wherever they are: a log record, a warning, a stack frame.
-var repeatable = regexp.MustCompile(`(?i)\b(?:warn(?:ing)?|deprecat\w*|info|debug|notice|trace)\b|^\s+at \S|^\t\S+:\d+|^\d{4}[-/]\d\d[-/]\d\d[T ]`)
+var repeatable = relazy.New(`(?i)\b(?:warn(?:ing)?|deprecat\w*|info|debug|notice|trace)\b|^\s+at \S|^\t\S+:\d+|^\d{4}[-/]\d\d[-/]\d\d[T ]`)
 
 // Deduplicate folds identical lines: neighbours always, and log, warning and
 // stack lines wherever they are.
@@ -538,9 +539,9 @@ func Deduplicate(lines []string) []string {
 // ---------------------------------------------------------------- 4. budget
 
 // telling is a line worth keeping from the middle of a long output.
-var telling = regexp.MustCompile(`(?i)\b(?:error|fail(?:ed|ure)?|panic|fatal|exception|undefined|cannot|assert\w*|expected|traceback)\b|^\s*--- FAIL|^E\s`)
+var telling = relazy.New(`(?i)\b(?:error|fail(?:ed|ure)?|panic|fatal|exception|undefined|cannot|assert\w*|expected|traceback)\b|^\s*--- FAIL|^E\s`)
 
-var omitted = regexp.MustCompile(`^\[\.\.\. (\d{1,9}) lines omitted \.\.\.\]$`)
+var omitted = relazy.New(`^\[\.\.\. (\d{1,9}) lines omitted \.\.\.\]$`)
 
 const (
 	// maxPicks is how many telling lines are kept from the middle.

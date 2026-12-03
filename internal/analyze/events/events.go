@@ -22,9 +22,9 @@ package events
 
 import (
 	"path/filepath"
-	"regexp"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -121,118 +121,118 @@ func SupportedBrokers() []Broker {
 
 var (
 	// Kafka patterns
-	reSpringKafkaListener = regexp.MustCompile(`@KafkaListener\s*\(\s*topics\s*=\s*["']([^"']+)["']`)
-	reSpringKafkaSend     = regexp.MustCompile(`kafkaTemplate\.send\s*\(\s*["']([^"']+)["']`)
+	reSpringKafkaListener = relazy.New(`@KafkaListener\s*\(\s*topics\s*=\s*["']([^"']+)["']`)
+	reSpringKafkaSend     = relazy.New(`kafkaTemplate\.send\s*\(\s*["']([^"']+)["']`)
 	// A KafkaTemplate held in a field or variable of any name: `t.send("x", v)`.
-	reKafkaTemplateVar = regexp.MustCompile(`\bKafkaTemplate\s*(?:<[^>]*>)?\s+(\w+)\s*[;=)]`)
-	reTemplateSend     = regexp.MustCompile(`\b(\w+)\.send\s*\(\s*["']([^"']+)["']`)
+	reKafkaTemplateVar = relazy.New(`\bKafkaTemplate\s*(?:<[^>]*>)?\s+(\w+)\s*[;=)]`)
+	reTemplateSend     = relazy.New(`\b(\w+)\.send\s*\(\s*["']([^"']+)["']`)
 	// kafka-python / confluent: KafkaConsumer("topic", ...), at any scope.
-	rePyKafkaConsumer  = regexp.MustCompile(`\bKafkaConsumer\s*\(\s*["']([^"']+)["']`)
-	reSaramaProducer   = regexp.MustCompile(`(?:ProducerMessage\s*\{[^}]*Topic:|Producer[^{]*\{[^}]*Topic:)\s*["']([^"']+)["']`)
-	reKafkaGoWriter    = regexp.MustCompile(`(?:kafka\.Writer\s*\{[^}]*Topic:|kafka\.WriterConfig\s*\{[^}]*Topic:)\s*["']([^"']+)["']`)
-	reKafkaGoReader    = regexp.MustCompile(`(?:kafka\.ReaderConfig\s*\{[^}]*Topic:|kafka\.NewReader\s*\([^)]*Topic:|Consumer[^{]*\{[^}]*Topic:)\s*["']([^"']+)["']`)
-	reKafkaJSSend      = regexp.MustCompile(`(?:producer|producer\(\))\.send\s*\(\s*\{[^}]*topic:\s*["']([^"']+)["']`)
-	reKafkaJSSubscribe = regexp.MustCompile(`consumer\.subscribe\s*\(\s*\{[^}]*topic:\s*["']([^"']+)["']`)
-	rePythonKafkaSend  = regexp.MustCompile(`(?:producer|client)\.send\s*\(\s*["']([^"']+)["']`)
-	reProducerCtx      = regexp.MustCompile(`(?i)(?:ProducerMessage|kafka\.Writer|Producer)`)
-	reConsumerCtx      = regexp.MustCompile(`(?i)(?:Consumer|ReaderConfig|kafka\.Reader)`)
-	reTopicField       = regexp.MustCompile(`(?i)\b(?:Topic)\s*:\s*["']([^"']+)["']`)
+	rePyKafkaConsumer  = relazy.New(`\bKafkaConsumer\s*\(\s*["']([^"']+)["']`)
+	reSaramaProducer   = relazy.New(`(?:ProducerMessage\s*\{[^}]*Topic:|Producer[^{]*\{[^}]*Topic:)\s*["']([^"']+)["']`)
+	reKafkaGoWriter    = relazy.New(`(?:kafka\.Writer\s*\{[^}]*Topic:|kafka\.WriterConfig\s*\{[^}]*Topic:)\s*["']([^"']+)["']`)
+	reKafkaGoReader    = relazy.New(`(?:kafka\.ReaderConfig\s*\{[^}]*Topic:|kafka\.NewReader\s*\([^)]*Topic:|Consumer[^{]*\{[^}]*Topic:)\s*["']([^"']+)["']`)
+	reKafkaJSSend      = relazy.New(`(?:producer|producer\(\))\.send\s*\(\s*\{[^}]*topic:\s*["']([^"']+)["']`)
+	reKafkaJSSubscribe = relazy.New(`consumer\.subscribe\s*\(\s*\{[^}]*topic:\s*["']([^"']+)["']`)
+	rePythonKafkaSend  = relazy.New(`(?:producer|client)\.send\s*\(\s*["']([^"']+)["']`)
+	reProducerCtx      = relazy.New(`(?i)(?:ProducerMessage|kafka\.Writer|Producer)`)
+	reConsumerCtx      = relazy.New(`(?i)(?:Consumer|ReaderConfig|kafka\.Reader)`)
+	reTopicField       = relazy.New(`(?i)\b(?:Topic)\s*:\s*["']([^"']+)["']`)
 
 	// RabbitMQ / AMQP patterns
-	reSpringRabbitListener = regexp.MustCompile(`@RabbitListener\s*\(\s*queues\s*=\s*["']([^"']+)["']`)
-	reRabbitTemplateSend   = regexp.MustCompile(`rabbitTemplate\.convertAndSend\s*\(\s*["']([^"']+)["']`)
-	reAmqpPublish          = regexp.MustCompile(`(?:\.Publish|\.PublishWithContext)\s*\(\s*["']([^"']*)["']\s*,\s*["']([^"']+)["']`)
-	reAmqpConsume          = regexp.MustCompile(`\.Consume\s*\(\s*["']([^"']+)["']`)
-	rePikaPublish          = regexp.MustCompile(`basic_publish\s*\([^)]*exchange\s*=\s*["']([^"']*)["']`)
+	reSpringRabbitListener = relazy.New(`@RabbitListener\s*\(\s*queues\s*=\s*["']([^"']+)["']`)
+	reRabbitTemplateSend   = relazy.New(`rabbitTemplate\.convertAndSend\s*\(\s*["']([^"']+)["']`)
+	reAmqpPublish          = relazy.New(`(?:\.Publish|\.PublishWithContext)\s*\(\s*["']([^"']*)["']\s*,\s*["']([^"']+)["']`)
+	reAmqpConsume          = relazy.New(`\.Consume\s*\(\s*["']([^"']+)["']`)
+	rePikaPublish          = relazy.New(`basic_publish\s*\([^)]*exchange\s*=\s*["']([^"']*)["']`)
 	// The default exchange ("") delivers to the queue the routing key names.
-	rePikaRoutingKey = regexp.MustCompile(`routing_key\s*=\s*["']([^"']+)["']`)
-	rePikaConsume    = regexp.MustCompile(`basic_consume\s*\([^)]*queue\s*=\s*["']([^"']+)["']`)
+	rePikaRoutingKey = relazy.New(`routing_key\s*=\s*["']([^"']+)["']`)
+	rePikaConsume    = relazy.New(`basic_consume\s*\([^)]*queue\s*=\s*["']([^"']+)["']`)
 
 	// AWS SQS / SNS patterns
-	reSpringSqsListener = regexp.MustCompile(`@SqsListener\s*\(\s*["']([^"']+)["']`)
-	reSnsPublish        = regexp.MustCompile(`(?:snsClient\.publish|sns\.publish)\s*\([^)]*TopicArn\s*[:=]\s*["']([^"']+)["']`)
+	reSpringSqsListener = relazy.New(`@SqsListener\s*\(\s*["']([^"']+)["']`)
+	reSnsPublish        = relazy.New(`(?:snsClient\.publish|sns\.publish)\s*\([^)]*TopicArn\s*[:=]\s*["']([^"']+)["']`)
 	// AWS SDK for JavaScript v3: client.send(new SendMessageCommand({ QueueUrl: "..." })).
-	reSqsV3Send    = regexp.MustCompile(`new\s+(?:SendMessage|SendMessageBatch)Command\s*\(\s*\{[^}]*QueueUrl\s*:\s*["'\x60]([^"'\x60]+)["'\x60]`)
-	reSqsV3Receive = regexp.MustCompile(`new\s+ReceiveMessageCommand\s*\(\s*\{[^}]*QueueUrl\s*:\s*["'\x60]([^"'\x60]+)["'\x60]`)
-	reSnsV3Publish = regexp.MustCompile(`new\s+PublishCommand\s*\(\s*\{[^}]*TopicArn\s*:\s*["'\x60]([^"'\x60]+)["'\x60]`)
-	reSqsSend      = regexp.MustCompile(`(?:sqsClient\.sendMessage|sqs\.send_message|sqs\.SendMessage)\s*\([^)]*(?:QueueUrl|QueueName)\s*[:=]\s*["']([^"']+)["']`)
+	reSqsV3Send    = relazy.New(`new\s+(?:SendMessage|SendMessageBatch)Command\s*\(\s*\{[^}]*QueueUrl\s*:\s*["'\x60]([^"'\x60]+)["'\x60]`)
+	reSqsV3Receive = relazy.New(`new\s+ReceiveMessageCommand\s*\(\s*\{[^}]*QueueUrl\s*:\s*["'\x60]([^"'\x60]+)["'\x60]`)
+	reSnsV3Publish = relazy.New(`new\s+PublishCommand\s*\(\s*\{[^}]*TopicArn\s*:\s*["'\x60]([^"'\x60]+)["'\x60]`)
+	reSqsSend      = relazy.New(`(?:sqsClient\.sendMessage|sqs\.send_message|sqs\.SendMessage)\s*\([^)]*(?:QueueUrl|QueueName)\s*[:=]\s*["']([^"']+)["']`)
 
 	// Google Cloud Pub/Sub patterns
-	rePubSubPublish = regexp.MustCompile(`(?:\.Topic\s*\(\s*["']([^"']+)["']\s*\)\.Publish|publisher\.publish\s*\(\s*["']([^"']+)["'])`)
-	rePubSubConsume = regexp.MustCompile(`(?:\.Subscription\s*\(\s*["']([^"']+)["']\s*\)\.Receive|subscriber\.subscribe\s*\(\s*["']([^"']+)["'])`)
+	rePubSubPublish = relazy.New(`(?:\.Topic\s*\(\s*["']([^"']+)["']\s*\)\.Publish|publisher\.publish\s*\(\s*["']([^"']+)["'])`)
+	rePubSubConsume = relazy.New(`(?:\.Subscription\s*\(\s*["']([^"']+)["']\s*\)\.Receive|subscriber\.subscribe\s*\(\s*["']([^"']+)["'])`)
 
 	// Enclosing function helper
 	// ActiveMQ over STOMP (go-stomp, stomp.py, stompjs) and JMS (Spring).
 	// STOMP call sites are recognised only with a literal /queue/ or /topic/
 	// destination, or a destination= keyword: Send and Subscribe are names too
 	// common to claim on their own.
-	reStompGoSend      = regexp.MustCompile(`\.Send\s*\(\s*"(/(?:queue|topic)/[^"]+)"`)
-	reStompGoSubscribe = regexp.MustCompile(`\.Subscribe\s*\(\s*"(/(?:queue|topic)/[^"]+)"`)
-	reStompPySend      = regexp.MustCompile(`\.send\s*\([^)]*destination\s*=\s*["']([^"']+)["']`)
-	reStompPySubscribe = regexp.MustCompile(`\.subscribe\s*\([^)]*destination\s*=\s*["']([^"']+)["']`)
-	reStompJSPublish   = regexp.MustCompile(`\.publish\s*\(\s*\{[^}]*destination\s*:\s*["']([^"']+)["']`)
-	reStompSubscribe   = regexp.MustCompile(`\.subscribe\s*\(\s*["'](/(?:queue|topic)/[^"']+)["']`)
-	reJmsListener      = regexp.MustCompile(`@JmsListener\s*\(\s*destination\s*=\s*"([^"]+)"`)
-	reJmsTemplateSend  = regexp.MustCompile(`jmsTemplate\.(?:convertAndSend|send)\s*\(\s*"([^"]+)"`)
+	reStompGoSend      = relazy.New(`\.Send\s*\(\s*"(/(?:queue|topic)/[^"]+)"`)
+	reStompGoSubscribe = relazy.New(`\.Subscribe\s*\(\s*"(/(?:queue|topic)/[^"]+)"`)
+	reStompPySend      = relazy.New(`\.send\s*\([^)]*destination\s*=\s*["']([^"']+)["']`)
+	reStompPySubscribe = relazy.New(`\.subscribe\s*\([^)]*destination\s*=\s*["']([^"']+)["']`)
+	reStompJSPublish   = relazy.New(`\.publish\s*\(\s*\{[^}]*destination\s*:\s*["']([^"']+)["']`)
+	reStompSubscribe   = relazy.New(`\.subscribe\s*\(\s*["'](/(?:queue|topic)/[^"']+)["']`)
+	reJmsListener      = relazy.New(`@JmsListener\s*\(\s*destination\s*=\s*"([^"]+)"`)
+	reJmsTemplateSend  = relazy.New(`jmsTemplate\.(?:convertAndSend|send)\s*\(\s*"([^"]+)"`)
 
 	// Celery patterns (Python async task queue)
 	// @shared_task, and @<app>.task on any Celery app variable: app,
 	// celery, celery_app.
-	reCeleryTaskDec  = regexp.MustCompile(`^@((?:[A-Za-z_]\w*\.)+task|shared_task)\b(?:\((.*)\))?`)
-	reCeleryTaskName = regexp.MustCompile(`\bname\s*=\s*["']([^"']+)["']`)
-	reCeleryDelay    = regexp.MustCompile(`\b([A-Za-z0-9_]+)\.(?:delay|apply_async)\s*\(`)
-	reCelerySendTask = regexp.MustCompile(`\b(?:app|celery)\.send_task\s*\(\s*["']([^"']+)["']`)
+	reCeleryTaskDec  = relazy.New(`^@((?:[A-Za-z_]\w*\.)+task|shared_task)\b(?:\((.*)\))?`)
+	reCeleryTaskName = relazy.New(`\bname\s*=\s*["']([^"']+)["']`)
+	reCeleryDelay    = relazy.New(`\b([A-Za-z0-9_]+)\.(?:delay|apply_async)\s*\(`)
+	reCelerySendTask = relazy.New(`\b(?:app|celery)\.send_task\s*\(\s*["']([^"']+)["']`)
 
 	// BullMQ patterns (Node / TS redis task queue)
-	reBullWorker  = regexp.MustCompile(`new\s+Worker\s*(?:<[^>]+>)?\s*\(\s*['"]([^'"]+)['"]`)
-	reBullProcess = regexp.MustCompile(`\b([a-zA-Z_$][\w$]*)\.process\s*\(\s*['"]([^'"]+)['"]`)
+	reBullWorker  = relazy.New(`new\s+Worker\s*(?:<[^>]+>)?\s*\(\s*['"]([^'"]+)['"]`)
+	reBullProcess = relazy.New(`\b([a-zA-Z_$][\w$]*)\.process\s*\(\s*['"]([^'"]+)['"]`)
 	// A file uses Bull when it imports it; the word "bull" alone is in
 	// "bullet" and "bulletin".
-	reBullImport = regexp.MustCompile(`(?:from\s+|require\s*\(\s*)['"](?:bullmq|bull|@nestjs/bull|@nestjs/bullmq)['"]`)
+	reBullImport = relazy.New(`(?:from\s+|require\s*\(\s*)['"](?:bullmq|bull|@nestjs/bull|@nestjs/bullmq)['"]`)
 	// The variables a file holds queues in: `const emails = new Queue(...)`,
 	// `this.emails = new Queue(...)`, `@InjectQueue('x') private emails`.
-	reBullQueueVar    = regexp.MustCompile(`\b([a-zA-Z_$][\w$]*)\s*(?::\s*[\w$<>, ]+)?=\s*new\s+Queue\b`)
-	reBullInjectQueue = regexp.MustCompile(`@InjectQueue\s*\([^)]*\)\s*(?:(?:private|public|protected|readonly)\s+)*([a-zA-Z_$][\w$]*)`)
-	reBullAdd         = regexp.MustCompile(`\b([a-zA-Z_$][\w$]*)\.add(?:Bulk)?\s*\(\s*['"]([^'"]+)['"]`)
+	reBullQueueVar    = relazy.New(`\b([a-zA-Z_$][\w$]*)\s*(?::\s*[\w$<>, ]+)?=\s*new\s+Queue\b`)
+	reBullInjectQueue = relazy.New(`@InjectQueue\s*\([^)]*\)\s*(?:(?:private|public|protected|readonly)\s+)*([a-zA-Z_$][\w$]*)`)
+	reBullAdd         = relazy.New(`\b([a-zA-Z_$][\w$]*)\.add(?:Bulk)?\s*\(\s*['"]([^'"]+)['"]`)
 
 	// Temporal patterns (Go / TS / Python workflow engine)
-	reTemporalGoRegister = regexp.MustCompile(`\b(?:w|worker)\.Register(?:Workflow|Activity)(?:WithOptions)?\s*\(\s*([A-Za-z0-9_]+)`)
-	reTemporalGoExecute  = regexp.MustCompile(`\bworkflow\.(?:ExecuteActivity|ExecuteChildWorkflow)\s*\([^,]+,\s*([A-Za-z0-9_]+)`)
-	reTemporalPyDefn     = regexp.MustCompile(`^@(workflow|activity)\.defn\b(?:\((.*)\))?`)
-	reTemporalPyName     = regexp.MustCompile(`\bname\s*=\s*["']([^"']+)["']`)
-	rePyClass            = regexp.MustCompile(`^class\s+([A-Za-z_]\w*)`)
+	reTemporalGoRegister = relazy.New(`\b(?:w|worker)\.Register(?:Workflow|Activity)(?:WithOptions)?\s*\(\s*([A-Za-z0-9_]+)`)
+	reTemporalGoExecute  = relazy.New(`\bworkflow\.(?:ExecuteActivity|ExecuteChildWorkflow)\s*\([^,]+,\s*([A-Za-z0-9_]+)`)
+	reTemporalPyDefn     = relazy.New(`^@(workflow|activity)\.defn\b(?:\((.*)\))?`)
+	reTemporalPyName     = relazy.New(`\bname\s*=\s*["']([^"']+)["']`)
+	rePyClass            = relazy.New(`^class\s+([A-Za-z_]\w*)`)
 	// client.execute_workflow(GreetingWorkflow.run, ...) and start_workflow,
 	// by the class or by its registered name.
 	// Redis pub/sub and streams, and NATS. The method names are generic
 	// (publish, subscribe), so these are tried only in a file that names the
 	// client library, and only with a literal channel.
-	reChanPublish   = regexp.MustCompile(`\.(?:publish|Publish)\s*\(\s*(?:ctx\s*,\s*)?["']([^"'\s/]+)["']`)
-	reChanSubscribe = regexp.MustCompile(`\.(?:p?subscribe|P?Subscribe|QueueSubscribe|queue_subscribe)\s*\(\s*(?:ctx\s*,\s*)?["']([^"'\s/]+)["']`)
-	reRedisConvert  = regexp.MustCompile(`[Rr]edisTemplate\s*\.\s*convertAndSend\s*\(\s*"([^"]+)"`)
-	reRedisTopicObj = regexp.MustCompile(`new\s+(?:ChannelTopic|PatternTopic)\s*\(\s*"([^"]+)"`)
-	reRedisXAdd     = regexp.MustCompile(`\.(?:xadd|XAdd)\s*\(\s*(?:ctx\s*,\s*)?(?:&redis\.XAddArgs\s*\{[^}]*?Stream\s*:\s*)?["']([^"']+)["']`)
-	reRedisXRead    = regexp.MustCompile(`\.(?:xreadgroup|xread|XReadGroup|XRead)\s*\(.*?(?:Streams\s*:\s*\[\]string\s*\{\s*|streams\s*=\s*\{\s*|\{\s*)["']([^"']+)["']`)
+	reChanPublish   = relazy.New(`\.(?:publish|Publish)\s*\(\s*(?:ctx\s*,\s*)?["']([^"'\s/]+)["']`)
+	reChanSubscribe = relazy.New(`\.(?:p?subscribe|P?Subscribe|QueueSubscribe|queue_subscribe)\s*\(\s*(?:ctx\s*,\s*)?["']([^"'\s/]+)["']`)
+	reRedisConvert  = relazy.New(`[Rr]edisTemplate\s*\.\s*convertAndSend\s*\(\s*"([^"]+)"`)
+	reRedisTopicObj = relazy.New(`new\s+(?:ChannelTopic|PatternTopic)\s*\(\s*"([^"]+)"`)
+	reRedisXAdd     = relazy.New(`\.(?:xadd|XAdd)\s*\(\s*(?:ctx\s*,\s*)?(?:&redis\.XAddArgs\s*\{[^}]*?Stream\s*:\s*)?["']([^"']+)["']`)
+	reRedisXRead    = relazy.New(`\.(?:xreadgroup|xread|XReadGroup|XRead)\s*\(.*?(?:Streams\s*:\s*\[\]string\s*\{\s*|streams\s*=\s*\{\s*|\{\s*)["']([^"']+)["']`)
 
 	// MQTT (paho in Go/Python/Java, mqtt.js): topics keep their / and the
 	// + and # wildcards.
-	reMQTTPublish   = regexp.MustCompile(`\.(?:publish|Publish)\s*\(\s*["']([^"'\s]+)["']`)
-	reMQTTSubscribe = regexp.MustCompile(`\.(?:subscribe|Subscribe|message_callback_add)\s*\(\s*["']([^"'\s]+)["']`)
+	reMQTTPublish   = relazy.New(`\.(?:publish|Publish)\s*\(\s*["']([^"'\s]+)["']`)
+	reMQTTSubscribe = relazy.New(`\.(?:subscribe|Subscribe|message_callback_add)\s*\(\s*["']([^"'\s]+)["']`)
 	// socket.io / python-socketio / NestJS gateways.
-	reSIOEmit    = regexp.MustCompile(`\.(?:emit|to\s*\([^)]*\)\s*\.emit)\s*\(\s*['"]([^'"]+)['"]`)
-	reSIOOn      = regexp.MustCompile(`(?:\.on|@\w+\.on)\s*\(\s*['"]([^'"]+)['"]`)
-	reNestSubMsg = regexp.MustCompile(`@SubscribeMessage\s*\(\s*['"]([^'"]+)['"]`)
+	reSIOEmit    = relazy.New(`\.(?:emit|to\s*\([^)]*\)\s*\.emit)\s*\(\s*['"]([^'"]+)['"]`)
+	reSIOOn      = relazy.New(`(?:\.on|@\w+\.on)\s*\(\s*['"]([^'"]+)['"]`)
+	reNestSubMsg = relazy.New(`@SubscribeMessage\s*\(\s*['"]([^'"]+)['"]`)
 
-	reTemporalPyClient  = regexp.MustCompile(`\.(?:execute|start)_workflow\s*\(\s*(?:["']([^"']+)["']|([A-Za-z0-9_]+))`)
-	reTemporalPyExecute = regexp.MustCompile(`\bworkflow\.execute_(?:activity|child_workflow)\s*\(\s*([A-Za-z0-9_]+)`)
-	reTemporalTSExecute = regexp.MustCompile(`(?:workflowClient\.start|client\.workflow\.start)\s*\(\s*([A-Za-z0-9_]+)`)
+	reTemporalPyClient  = relazy.New(`\.(?:execute|start)_workflow\s*\(\s*(?:["']([^"']+)["']|([A-Za-z0-9_]+))`)
+	reTemporalPyExecute = relazy.New(`\bworkflow\.execute_(?:activity|child_workflow)\s*\(\s*([A-Za-z0-9_]+)`)
+	reTemporalTSExecute = relazy.New(`(?:workflowClient\.start|client\.workflow\.start)\s*\(\s*([A-Za-z0-9_]+)`)
 
-	reEnclosingFunc = regexp.MustCompile(`(?:func\s+(?:\([^)]+\)\s+)?([A-Za-z0-9_]+)|def\s+([A-Za-z0-9_]+)|public\s+[^\(]+\s+([A-Za-z0-9_]+)\s*\()`)
+	reEnclosingFunc = relazy.New(`(?:func\s+(?:\([^)]+\)\s+)?([A-Za-z0-9_]+)|def\s+([A-Za-z0-9_]+)|public\s+[^\(]+\s+([A-Za-z0-9_]+)\s*\()`)
 )
 
 // bullQueueVars is every variable the file holds a Bull queue in.
 func bullQueueVars(src string) map[string]bool {
 	out := map[string]bool{}
-	for _, re := range []*regexp.Regexp{reBullQueueVar, reBullInjectQueue} {
+	for _, re := range []*relazy.Regexp{reBullQueueVar, reBullInjectQueue} {
 		for _, m := range re.FindAllStringSubmatch(src, -1) {
 			out[m[1]] = true
 		}
@@ -642,7 +642,7 @@ func Extract(filePath string, src []byte) []EventBinding {
 		}
 
 		// 5. ActiveMQ: STOMP and JMS
-		amq := func(re *regexp.Regexp, dir Direction, kind model.EdgeKind) {
+		amq := func(re *relazy.Regexp, dir Direction, kind model.EdgeKind) {
 			if m := re.FindStringSubmatch(trimmed); len(m) > 1 {
 				bindings = append(bindings, EventBinding{
 					Broker: BrokerActiveMQ, Direction: dir, Topic: m[1], Function: currentFunc,
@@ -664,7 +664,7 @@ func Extract(filePath string, src []byte) []EventBinding {
 		// 6a. MQTT topics, and socket.io / gateway messages.
 		if quoted && usesMQTT && !usesRedis && !usesNATS {
 			for _, x := range []struct {
-				re   *regexp.Regexp
+				re   *relazy.Regexp
 				dir  Direction
 				kind model.EdgeKind
 			}{{reMQTTPublish, DirectionPublish, model.EdgePublishes}, {reMQTTSubscribe, DirectionConsume, model.EdgeConsumes}} {
@@ -679,7 +679,7 @@ func Extract(filePath string, src []byte) []EventBinding {
 				bindings = append(bindings, EventBinding{Broker: BrokerSocketIO, Direction: DirectionPublish, Topic: m[1], Function: currentFunc,
 					Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: model.EdgePublishes})
 			}
-			for _, re := range []*regexp.Regexp{reSIOOn, reNestSubMsg} {
+			for _, re := range []*relazy.Regexp{reSIOOn, reNestSubMsg} {
 				if m := re.FindStringSubmatch(trimmed); len(m) > 1 && !sioReserved[m[1]] {
 					bindings = append(bindings, EventBinding{Broker: BrokerSocketIO, Direction: DirectionConsume, Topic: m[1], Function: currentFunc,
 						Line: lineNum, Confidence: model.ConfidenceHigh, EdgeKind: model.EdgeConsumes})
@@ -693,7 +693,7 @@ func Extract(filePath string, src []byte) []EventBinding {
 			if usesNATS && (!usesRedis || strings.Contains(lowerTrimmed, "nats") || strings.Contains(lowerTrimmed, "nc.") || strings.Contains(lowerTrimmed, "js.")) {
 				broker = BrokerNATS
 			}
-			ch := func(re *regexp.Regexp, b Broker, dir Direction, kind model.EdgeKind) {
+			ch := func(re *relazy.Regexp, b Broker, dir Direction, kind model.EdgeKind) {
 				if m := re.FindStringSubmatch(trimmed); len(m) > 1 {
 					bindings = append(bindings, EventBinding{
 						Broker: b, Direction: dir, Topic: m[1], Function: currentFunc,
@@ -929,7 +929,7 @@ func temporalConsume(name, fn string, line int) EventBinding {
 
 // quotedFind is re.FindStringSubmatch for a pattern that cannot match a line
 // without a quote character: quoted says whether the line has one.
-func quotedFind(re *regexp.Regexp, line string, quoted bool) []string {
+func quotedFind(re *relazy.Regexp, line string, quoted bool) []string {
 	if !quoted {
 		return nil
 	}

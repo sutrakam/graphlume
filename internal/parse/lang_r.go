@@ -1,8 +1,8 @@
 package parse
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 )
 
@@ -67,9 +67,9 @@ var rBasePackages = map[string]bool{
 }
 
 var (
-	rPackageName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9.]*$`)
-	rPathCall    = regexp.MustCompile(`^(?:file\.path|here(?:::here)?)\s*\((.*)\)$`)
-	rStringArg   = regexp.MustCompile(`^\s*(?:"([^"]*)"|'([^']*)')\s*(?:,|$)`)
+	rPackageName = relazy.New(`^[A-Za-z][A-Za-z0-9.]*$`)
+	rPathCall    = relazy.New(`^(?:file\.path|here(?:::here)?)\s*\((.*)\)$`)
+	rStringArg   = relazy.New(`^\s*(?:"([^"]*)"|'([^']*)')\s*(?:,|$)`)
 )
 
 // rImport turns the first argument of source() and of library() into what the

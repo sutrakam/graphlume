@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"regexp"
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"strings"
 )
 
@@ -99,7 +99,7 @@ func haskellImport(_ string, imp Import) []Import {
 	return []Import{imp}
 }
 
-var haskellImportStmt = regexp.MustCompile(`(?s)^import\s+(?:\{-#.*?#-\}\s+)?(?:safe\s+)?(qualified\s+)?(?:"[^"]*"\s+)?([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*(qualified\s+)?(?:as\s+([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*)?(hiding\s*)?(\(.*\))?`)
+var haskellImportStmt = relazy.New(`(?s)^import\s+(?:\{-#.*?#-\}\s+)?(?:safe\s+)?(qualified\s+)?(?:"[^"]*"\s+)?([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*(qualified\s+)?(?:as\s+([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*)?(hiding\s*)?(\(.*\))?`)
 
 // haskellNames is the functions an import list names: its lower-case entries,
 // and the lower-case names inside a type's own list.
