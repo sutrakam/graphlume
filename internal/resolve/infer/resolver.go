@@ -70,6 +70,12 @@ type Options struct {
 	// so a caller that has not been wired up resolves exactly as before. See
 	// inherited.go.
 	Ancestry Ancestry
+
+	// OnImportTargets, when set, receives for each resolved file the files
+	// its imports resolve to (importFiles), and wide = true when an import
+	// matched more than maxGuidedPerImport files. Requires a GuidedCandidates
+	// source; without one it is never called.
+	OnImportTargets func(fileID int64, targets []int64, wide bool)
 }
 
 // Stats reports what a resolution pass achieved. Every field is counted.
@@ -493,6 +499,9 @@ func (r *Resolver) ResolveFile(
 		r.loadReach(ctx, spec.Name)
 	}
 	imports := buildImportSet(spec, fileImports)
+	if err := r.reportImportTargets(ctx, spec, fr, imports); err != nil {
+		return nil, nil, fmt.Errorf("import targets of %s: %w", fr.Path, err)
+	}
 	if spec.TransitiveImports {
 		imports.reached = r.reachedFiles(ctx, spec, fr, fileImports)
 	}

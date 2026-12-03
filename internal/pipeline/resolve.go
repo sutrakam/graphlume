@@ -173,9 +173,15 @@ func Resolve(
 	layout.SetOwnPackages(own)
 
 	cands := registry.NewCandidateCache(reg, runID, opts.CandidateBudget, registry.DefaultPerNameLimit)
+	// The files each resolved file's imports point at, as the resolver itself
+	// computed them; written once the loop ends (registry.FileImportTargets).
+	var targetRows []registry.FileImportTargets
 	resolver := infer.NewStreaming(cands, infer.Options{
 		MinConfidence: opts.MinConfidence,
 		Layout:        layout,
+		OnImportTargets: func(fileID int64, targets []int64, wide bool) {
+			targetRows = append(targetRows, registry.FileImportTargets{FileID: fileID, Targets: targets, Wide: wide})
+		},
 		// A21 — supply the Ancestry port and the deferred inherited-dispatch
 		// pass switches on. Without it the resolver parks nothing and
 		// ResolveDeferred is a no-op, which is how this pass sat inert.
@@ -246,6 +252,9 @@ func Resolve(
 		return stats, err
 	}
 	if err := flush(); err != nil {
+		return stats, err
+	}
+	if err := reg.SetImportTargets(ctx, runID, targetRows); err != nil {
 		return stats, err
 	}
 

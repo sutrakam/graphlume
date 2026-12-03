@@ -254,18 +254,19 @@ var oracleSections = []oracleSection{
 // oracleIgnoredTables are schema tables no section reads, each with the reason.
 // FTS5 shadow tables (files_fts_*, defs_fts_*) are excused by prefix.
 var oracleIgnoredTables = map[string]string{
-	"index_runs":        "run bookkeeping: ids, timestamps, counters and the stored registry digest",
-	"schema_migrations": "schema bookkeeping, identical for every index one binary writes",
-	"deferred_schema":   "indexes and triggers a bulk load set aside; empty once a run is published",
-	"file_rollup_dirty": "a work queue the rollup drains; its rows are not facts",
-	"defs_fts":          "contentless: the text cannot be read back; it is rebuilt from files_fts",
-	"semantic_meta":     "model settings, not facts about the repository",
-	"invariants":        "written by people (graphlume invariants), not by indexing",
-	"resolve_queue":     "incremental re-resolution work queue; its rows are not repository facts",
-	"proof_staging":     "a compiler import's verdicts while they are computed; empty between imports",
-	"scip_symbol_keys":  "which definition a compiler symbol named when its document was fresh; join bookkeeping that depends on when a document was last read, not a repository fact",
-	"resolve_owed":      "deferred run-wide pass flags for incremental re-resolution; bookkeeping, not repository facts",
-	"file_hashes":       "what the incremental selection compared last pass; the v1 engine does not write it, so it differs between paths that hold the same facts",
+	"index_runs":          "run bookkeeping: ids, timestamps, counters and the stored registry digest",
+	"schema_migrations":   "schema bookkeeping, identical for every index one binary writes",
+	"deferred_schema":     "indexes and triggers a bulk load set aside; empty once a run is published",
+	"file_rollup_dirty":   "a work queue the rollup drains; its rows are not facts",
+	"defs_fts":            "contentless: the text cannot be read back; it is rebuilt from files_fts",
+	"semantic_meta":       "model settings, not facts about the repository",
+	"invariants":          "written by people (graphlume invariants), not by indexing",
+	"resolve_queue":       "incremental re-resolution work queue; its rows are not repository facts",
+	"proof_staging":       "a compiler import's verdicts while they are computed; empty between imports",
+	"scip_symbol_keys":    "which definition a compiler symbol named when its document was fresh; join bookkeeping that depends on when a document was last read, not a repository fact",
+	"resolve_owed":        "deferred run-wide pass flags for incremental re-resolution; bookkeeping, not repository facts",
+	"file_import_targets": "which files each file's imports resolved to at its last resolve, kept for the v2 selection; a function of what was last resolved, not a repository fact",
+	"file_hashes":         "what the incremental selection compared last pass; the v1 engine does not write it, so it differs between paths that hold the same facts",
 }
 
 // oracleIgnoredColumns are columns of section tables no section hashes. "*"
