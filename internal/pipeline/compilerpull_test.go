@@ -17,7 +17,10 @@ import (
 func pullFromCI(t *testing.T, root string) {
 	t.Helper()
 	cache := filepath.Join(root, ".graphlume", "scip")
-	pulled := filepath.Join(root, filepath.FromSlash(PulledIndexDir))
+	pulled, err := PulledCacheDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(pulled, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +86,10 @@ func TestPartialMatchImportsOnlyMatchingDocuments(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO files (index_run_id, path, language, content_hash) VALUES (?, 'b.ts', 'typescript', 'edited')`, runID); err != nil {
 		t.Fatal(err)
 	}
-	pulled := filepath.Join(root, filepath.FromSlash(PulledIndexDir))
+	pulled, err := PulledCacheDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(pulled, 0o700); err != nil {
 		t.Fatal(err)
 	}

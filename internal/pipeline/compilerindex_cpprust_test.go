@@ -109,6 +109,7 @@ type nativeFixture struct {
 func nativeRepo(t *testing.T, srcPath, lang string, onDisk map[string]string, extraFiles ...model.File) nativeFixture {
 	t.Helper()
 	root := t.TempDir()
+	t.Setenv(SCIPCacheEnv, filepath.Join(root, ".graphlume", "scip"))
 	for p, content := range onDisk {
 		full := filepath.Join(root, filepath.FromSlash(p))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {

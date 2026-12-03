@@ -26,6 +26,7 @@ import (
 func repoWithComponent(t *testing.T, component string) (string, *registry.Registry, int64) {
 	t.Helper()
 	root := t.TempDir()
+	t.Setenv(SCIPCacheEnv, filepath.Join(root, ".graphlume", "scip"))
 	for p, content := range map[string]string{"package.json": `{"name":"proj"}`, "a.ts": "function hello() {\n}\n", "src/C.svelte": component} {
 		full := filepath.Join(root, filepath.FromSlash(p))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {

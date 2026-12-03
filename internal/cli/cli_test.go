@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -285,7 +286,10 @@ func TestStatusReportsStubbedImports(t *testing.T) {
 	if _, err := run(t, root, "init", "--index"); err != nil {
 		t.Fatal(err)
 	}
-	scipDir := filepath.Join(root, ".graphlume", "scip")
+	scipDir, err := pipeline.CompilerCacheDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(scipDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

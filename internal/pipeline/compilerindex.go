@@ -25,11 +25,6 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
-// CompilerIndexDir is where the compiler indexers' output is kept, under the
-// repository root. It is the cache as well as the product: an index that is
-// still valid is imported again without running the tool that wrote it.
-const CompilerIndexDir = ".graphlume/scip"
-
 // DefaultCompilerIndexTimeout bounds one indexer when the user has not chosen
 // a limit of their own (accuracy.indexers.timeout).
 const DefaultCompilerIndexTimeout = 10 * time.Minute
@@ -150,7 +145,7 @@ func (o CompilerIndexOutcome) Imported() int {
 }
 
 // RunCompilerIndexers runs the compiler-backed indexers that are already
-// installed, imports every index they leave under CompilerIndexDir, and records
+// installed, imports every index they leave in the compiler cache (CompilerCacheDir), and records
 // which files they read.
 //
 // The trust rules are the planner's, unchanged. The plan comes from the user's
@@ -199,7 +194,15 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		return out
 	}
 
-	dir := filepath.Join(opts.Root, filepath.FromSlash(CompilerIndexDir))
+	// The compiler indexers' output is kept in the user cache directory (see
+	// CompilerCacheDir). It is the cache as well as the product: an index
+	// that is still valid is imported again without running the tool that
+	// wrote it.
+	dir, err := CompilerCacheDir(opts.Root)
+	if err != nil {
+		out.Err = err
+		return out
+	}
 	timeout := opts.Timeout
 	if cfg.IndexerTimeout > 0 {
 		timeout = cfg.IndexerTimeout
@@ -288,7 +291,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 					cs.Version = s.Pin.Version
 				}
 			}
-			cs.Output = filepath.ToSlash(filepath.Join(CompilerIndexDir, slugOf(s.Project)+".scip"))
+			cs.Output = filepath.Join(dir, slugOf(s.Project)+".scip")
 			mode := plan.Runner
 			if s.Project.Language == indexer.LangRust && !opts.AllowRepoBuild && !cfg.RepoBuildAllowed(string(indexer.LangRust)) {
 				// rust-analyzer reads less with build scripts and macros off:
@@ -553,7 +556,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		}
 		stream.importing(i)
 		imp := scipimport.NewImporter(reg, runID, impOpts).Collect(proof).ShareTables(shared).ShareMarkScope(marks)
-		res, err := imp.Import(ctx, filepath.Join(opts.Root, filepath.FromSlash(cs.Output)))
+		res, err := imp.Import(ctx, cs.Output)
 		cs.ImportTime = time.Since(start)
 		cs.Import = res
 		if err != nil {

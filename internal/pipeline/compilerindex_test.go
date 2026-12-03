@@ -132,6 +132,8 @@ func (f *fakeIndexers) indexRuns(tool string) int {
 func repoWith(t *testing.T, files map[string]string) (string, *registry.Registry, int64, *store.DB) {
 	t.Helper()
 	root := t.TempDir()
+	// These tests keep their fixtures where the cache used to be.
+	t.Setenv(SCIPCacheEnv, filepath.Join(root, ".graphlume", "scip"))
 	for p, content := range files {
 		full := filepath.Join(root, filepath.FromSlash(p))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -413,7 +415,10 @@ func TestCompilerPassRunsOneAtATime(t *testing.T) {
 	fake := &fakeIndexers{present: map[string]bool{"node": true, "scip-typescript": true}, leaveTsconfig: true}
 	opts := CompilerIndexOptions{Root: root, Config: autoConfig(), Runner: fake}
 
-	dir := filepath.Join(root, filepath.FromSlash(CompilerIndexDir))
+	dir, err := CompilerCacheDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

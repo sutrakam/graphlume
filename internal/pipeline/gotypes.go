@@ -78,8 +78,8 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 		return out
 	}
 	out.Ran = true
-	dir := filepath.Join(opts.Root, filepath.FromSlash(CompilerIndexDir))
-	if err := os.MkdirAll(dir, 0o750); err == nil {
+	dir, derr := CompilerCacheDir(opts.Root)
+	if derr == nil && os.MkdirAll(dir, 0o700) == nil {
 		data, _ := json.Marshal(map[string]any{
 			"stubbed_imports":     res.Stats.MissingCount,
 			"packages_with_stubs": res.Stats.WithStubs,

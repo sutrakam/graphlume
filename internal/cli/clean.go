@@ -23,6 +23,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/instrfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 )
 
@@ -438,6 +439,16 @@ func cleanCurrentProject(root, home string, doHooks, dryRun bool) ([]string, err
 			actions = append(actions, fmt.Sprintf("Removed %s directory", dir))
 		}
 	}
+	if dir, err := pipeline.CompilerCacheDir(root); err == nil {
+		if _, err := os.Stat(dir); err == nil {
+			if !dryRun {
+				if err := os.RemoveAll(dir); err != nil {
+					return actions, fmt.Errorf("remove %s: %w", dir, err)
+				}
+			}
+			actions = append(actions, "Removed the compiler index cache "+dir)
+		}
+	}
 	// 2. Remove git hooks. A dry run only looks: removing them here was the
 	// one change a preview made.
 	if doHooks {
@@ -620,6 +631,16 @@ func cleanGlobalState(home string, dryRun bool) ([]string, error) {
 				}
 			}
 			actions = append(actions, fmt.Sprintf("Removed ~/%s", dir))
+		}
+	}
+	if dir, err := pipeline.CompilerCacheBase(); err == nil {
+		if _, err := os.Stat(dir); err == nil {
+			if !dryRun {
+				if err := os.RemoveAll(dir); err != nil {
+					return actions, fmt.Errorf("remove %s: %w", dir, err)
+				}
+			}
+			actions = append(actions, "Removed every compiler index cache "+dir)
 		}
 	}
 	if uc, err := config.UserConfigPath(); err == nil {

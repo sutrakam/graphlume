@@ -204,7 +204,10 @@ unpacked, with no network at all.
 				return err
 			}
 			defer unlock()
-			pulled := filepath.Join(root, filepath.FromSlash(pipeline.PulledIndexDir))
+			pulled, err := pipeline.PulledCacheDir(root)
+			if err != nil {
+				return err
+			}
 			if err := os.MkdirAll(filepath.Dir(pulled), 0o700); err != nil {
 				return err
 			}

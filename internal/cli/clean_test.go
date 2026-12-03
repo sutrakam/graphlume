@@ -10,6 +10,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 )
 
 func TestCleanCommandDefault(t *testing.T) {
@@ -323,5 +324,26 @@ func TestCleanDryRunKeepsHooksAndRegistry(t *testing.T) {
 	reg, _ = multirepo.LoadGlobalRegistry(home)
 	if projectRegistered(reg, root) {
 		t.Error("clean left the registry entry")
+	}
+}
+
+func TestCleanRemovesTheCompilerCache(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("GRAPHLUME_SCIP_CACHE_DIR", "")
+	root := t.TempDir()
+	dir, err := pipeline.CompilerCacheDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cleanCurrentProject(root, home, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("the compiler cache %s survived clean (stat err %v)", dir, err)
 	}
 }

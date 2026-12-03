@@ -212,7 +212,8 @@ All figures are read from the registry. Nothing is estimated.`,
 			}
 			if goFiles > 0 {
 				st.GoTypes = &goTypesStatus{GoFiles: goFiles, FilesWithProof: checked, ExactEdges: edges}
-				gtPath := filepath.Join(filepath.Dir(g.DBPath()), "scip", "gotypes.json")
+				cacheDir, _ := pipeline.CompilerCacheDir(cfg.RepoRoot)
+				gtPath := filepath.Join(cacheDir, "gotypes.json")
 				if data, err := os.ReadFile(gtPath); err == nil { //nolint:gosec // G304: the index's own sidecar file
 					var raw struct {
 						StubbedImports    int64 `json:"stubbed_imports"`
@@ -1106,8 +1107,8 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				}
 				checks = append(checks, check{Name: "index", Status: "ok", Detail: dbPath})
 				checks = append(checks, deferredSchemaChecks(cmd, dbPath)...)
-				checks = append(checks, parseChecks(cmd, dbPath)...)
 				checks = append(checks, parserPanicCheck(cmd, dbPath))
+				checks = append(checks, parseChecks(cmd, dbPath)...)
 				if verifyIndex {
 					stop := busy(cmd.OutOrStdout(), g, "Verifying the graph's invariants")
 					checks = append(checks, verifyGraph(cmd, dbPath)...)
@@ -1263,10 +1264,6 @@ func deferredSchemaChecks(cmd *cobra.Command, dbPath string) []check {
 // A check that is "ok" is still printed with its numbers. An index nobody has
 // looked at is the usual one, and "syntax errors: 121 files" beside an ok is
 // the line that sends a reader to look.
-func parseChecks(cmd *cobra.Command, dbPath string) []check {
-	ctx := cmd.Context()
-	db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
-	if err != nil {
 // parserPanicCheck reports the panics recovered while building the current
 // index, read from the committed run: a fresh CLI process has parsed nothing.
 func parserPanicCheck(cmd *cobra.Command, dbPath string) check {
@@ -1288,6 +1285,10 @@ func parserPanicCheck(cmd *cobra.Command, dbPath string) check {
 	}
 }
 
+func parseChecks(cmd *cobra.Command, dbPath string) []check {
+	ctx := cmd.Context()
+	db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
+	if err != nil {
 		return nil
 	}
 	defer func() { _ = db.Close() }()

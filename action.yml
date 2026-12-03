@@ -103,6 +103,11 @@ runs:
 
     - name: Index and Resolve Code Graph
       shell: bash
+      env:
+        # The upload step reads the compiler indexes from the workspace;
+        # graphlume keeps them in the user cache directory unless told
+        # otherwise.
+        GRAPHLUME_SCIP_CACHE_DIR: ${{ github.workspace }}/.graphlume/scip
       run: |
         mkdir -p graphlume-out
         # The report directory is untracked in the workspace; hiding it here
@@ -117,6 +122,11 @@ runs:
     - name: Import Compiler Facts (SCIP)
       if: inputs.accuracy == 'auto'
       shell: bash
+      env:
+        # The upload step reads the compiler indexes from the workspace;
+        # graphlume keeps them in the user cache directory unless told
+        # otherwise.
+        GRAPHLUME_SCIP_CACHE_DIR: ${{ github.workspace }}/.graphlume/scip
       run: |
         mkdir -p graphlume-out/scip
         { graphlume indexers install --yes --out-dir graphlume-out/scip 2>&1 \

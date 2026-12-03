@@ -12,6 +12,7 @@ import (
 	scippb "github.com/scip-code/scip/bindings/go/scip"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
@@ -98,7 +99,11 @@ func TestSCIPPullImportsOnlyUnchangedFiles(t *testing.T) {
 	if len(rep.Indexes) != 1 || rep.Indexes[0].Matched != 1 || rep.Indexes[0].Documents != 2 || rep.Indexes[0].Code != "" {
 		t.Fatalf("pulled %+v: want 1 of 2 files imported", rep.Indexes)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".graphlume", "scip", "pulled", "typescript.key")); err != nil {
+	pulledDir, perr := pipeline.PulledCacheDir(root)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if _, err := os.Stat(filepath.Join(pulledDir, "typescript.key")); err != nil {
 		t.Errorf("the pulled index is not kept for resolve to adopt: %v", err)
 	}
 
@@ -180,7 +185,8 @@ func TestSCIPPullRequiredAttestationRefusesAndAutoRecords(t *testing.T) {
 	key, err := os.ReadFile(filepath.Join(art, "typescript.key"))
 	must(t, err)
 	gh.serveSCIP(t, headOf(t, root), 7, buildZip(t, zipEntry{name: "typescript.scip", data: scip}, zipEntry{name: "typescript.key", data: key}))
-	pulled := filepath.Join(root, ".graphlume", "scip", "pulled")
+	pulled, perr := pipeline.PulledCacheDir(root)
+	must(t, perr)
 
 	// 1. required, and gh finds no attestation: refused, nothing imported.
 	_, err = run(t, root, "scip", "pull", "--repo", "acme/shop", "--require-attestation")

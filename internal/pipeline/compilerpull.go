@@ -20,7 +20,7 @@ import (
 //
 // The GraphLume Action uploads .graphlume/scip (each project's .scip and its
 // .key sidecar) as an artifact; `graphlume scip pull` downloads one into
-// PulledIndexDir. A pulled index is never trusted for a file it was not built
+// PulledCacheDir. A pulled index is never trusted for a file it was not built
 // from: its sidecar records the content hash of every source file the indexer
 // read, and a document is imported only when the working tree's file has that
 // hash today. The cache key is not compared, because it also covers what only
@@ -30,9 +30,6 @@ import (
 // When every source file of a project matches, and the indexer version is the
 // one this machine would run, the pulled index becomes the project's cached
 // index and resolve does not run the indexer for it at all.
-
-// PulledIndexDir is where `graphlume scip pull` puts downloaded indexes.
-const PulledIndexDir = CompilerIndexDir + "/pulled"
 
 // CodeStaleArtifact: a pulled index was built from sources that no longer
 // match the working tree in any file.
@@ -66,7 +63,10 @@ func matchPulled(sc cacheSidecar, current map[string]string) (matched map[string
 // pulledSidecars lists the pulled sidecars that sit beside a pulled index of
 // the size they record, by file name.
 func pulledSidecars(root string) []string {
-	dir := filepath.Join(root, filepath.FromSlash(PulledIndexDir))
+	dir, err := PulledCacheDir(root)
+	if err != nil {
+		return nil
+	}
 	keys, _ := filepath.Glob(filepath.Join(dir, "*.key"))
 	sort.Strings(keys)
 	return keys
@@ -137,7 +137,11 @@ func ImportPulled(ctx context.Context, reg *registry.Registry, runID int64, root
 // exactly p's sources today and was written by the indexer version this run
 // would use, so the indexer need not run. It reports whether it did.
 func adoptPulled(root, dir string, p indexer.Project, key string, files []model.File, version, fingerprint string) bool {
-	pulledKey := filepath.Join(root, filepath.FromSlash(PulledIndexDir), slugOf(p)+".key")
+	pulledDir, err := PulledCacheDir(root)
+	if err != nil {
+		return false
+	}
+	pulledKey := filepath.Join(pulledDir, slugOf(p)+".key")
 	sc, ok := readSidecar(pulledKey)
 	if !ok || sc.Files == nil || sc.Language != string(p.Language) || pulledProject(sc).Dir != p.Dir {
 		return false

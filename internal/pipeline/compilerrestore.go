@@ -84,7 +84,10 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 	if len(modified) == 0 || root == "" {
 		return out
 	}
-	dir := filepath.Join(root, filepath.FromSlash(CompilerIndexDir))
+	dir, err := CompilerCacheDir(root)
+	if err != nil {
+		return out
+	}
 	sidecars, err := filepath.Glob(filepath.Join(dir, "*.key"))
 	if err != nil || len(sidecars) == 0 {
 		return out
