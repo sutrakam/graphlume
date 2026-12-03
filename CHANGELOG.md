@@ -16,7 +16,7 @@ compiler proof (`enrich`) and CI SCIP artifact pull, and security hardening
 across indexing, secret masking, audit logs, instruction files, and advisory
 freshness gates.
 
-- `accuracy.calibrated_tiers` (off by default): resolver tiers measured per language and rule against compiler truth on a pinned public corpus.
+- `accuracy.calibrated_tiers` (off by default): resolver tiers measured per language and rule against compiler truth on a pinned public corpus. The first table (corpus `233f331fd796`, 2026-12-03) is measured on 15 repositories (Go, TypeScript, Python): 66 cells, 10 calibrated (for example Go `stated_type` and `same_file` stay high with a cluster lower bound of 0.96 or more; Python `imported_by_name` drops to low at 0.40), 36 held, 20 uncalibrated (capped at medium). Java is held: its compiler indexer runs the repository's build, which the run did not allow.
 - A CI-built compiler index is imported or adopted only when it was built from the same build configuration (package.json, lock file, tsconfig, pom.xml); otherwise `scip pull` reports `config_mismatch`.
 
 ### Storage

@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -35,5 +36,34 @@ func TestApplyCalibrationTouchesOnlyTheCellsResolverEdges(t *testing.T) {
 	}
 	if _, err := reg.ApplyCalibration(ctx, 1, []TierOverride{{Language: "go", Reason: "x", Tier: "exact"}}); err == nil {
 		t.Fatal("an exact override must be refused")
+	}
+}
+
+func TestApplyCalibrationByMatchesEveryDetailOfTheRule(t *testing.T) {
+	reg := seedAdjudication(t, false)
+	ctx := context.Background()
+	if _, err := reg.db.ExecContext(ctx, `UPDATE edges SET detail='rule X (Foo)' WHERE source='source_code' AND evidence_line=101`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.db.ExecContext(ctx, `UPDATE edges SET detail='rule X (Bar)' WHERE source='source_code' AND evidence_line=103`); err != nil {
+		t.Fatal(err)
+	}
+	classify := func(d string) string {
+		if strings.HasPrefix(d, "rule X") {
+			return "x"
+		}
+		return "other"
+	}
+	n, err := reg.ApplyCalibrationBy(ctx, 1, []TierOverride{{Language: "go", Reason: "x", Tier: "low"}}, classify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 1 {
+		t.Fatalf("changed %d edges, want the edges of both details", n)
+	}
+	var low int
+	_ = reg.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges WHERE source='source_code' AND confidence='low' AND evidence_line IN (101,103)`).Scan(&low)
+	if low == 0 {
+		t.Fatal("no edge of rule x was set to low")
 	}
 }

@@ -117,6 +117,11 @@ func ClassifyReason(text string) ResolutionReason {
 	return best
 }
 
+// ReasonKey is the calibration key of a stored reason text: the stable name of
+// its rule, so a qualifier a rule appends (a type or symbol name) never makes a
+// cell of its own. Text that matches no rule is "unknown".
+func ReasonKey(text string) string { return ClassifyReason(text).String() }
+
 // String is the reason's stable name, for calibration tables and JSON.
 func (r ResolutionReason) String() string {
 	for _, e := range reasonTable {

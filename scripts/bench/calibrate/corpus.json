@@ -1,25 +1,132 @@
 {
- "oracle": ["go", "typescript", "python", "java"],
+ "oracle": [
+  "go",
+  "typescript",
+  "python",
+  "java"
+ ],
+ "verified": "2026-12-03: every sha was checked to exist upstream (git fetch of the sha); bbolt, zustand, spring-petclinic and commons-lang are no longer HEAD but the pinned commits are intact, so the pins were kept for reproducibility.",
+ "notes": "Java has no compiler truth in the 2026-12-03 run: scip-java runs the repository's own Maven/Gradle build, which graphlume blocks without --allow-repo-build, and run.sh does not pass it. All Java cells are therefore held (no override). Re-run with that consent granted to calibrate Java.",
  "repos": [
-  {"name": "cobra", "url": "https://github.com/spf13/cobra.git", "sha": "adbc8813901bba65827259daa8e22ff94ec1f30e", "language": "go"},
-  {"name": "gin", "url": "https://github.com/gin-gonic/gin.git", "sha": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8", "language": "go"},
-  {"name": "chi", "url": "https://github.com/go-chi/chi.git", "sha": "c64ed7d6635f33a8b2feaff7dcfa55677023ac7d", "language": "go"},
-  {"name": "bbolt", "url": "https://github.com/etcd-io/bbolt.git", "sha": "74c0f46a3014dbb9f73af1f66bbb3bf2f206d968", "language": "go"},
-  {"name": "logrus", "url": "https://github.com/sirupsen/logrus.git", "sha": "954b418844d9dd2b6321f3fa09f8aad97e3015de", "language": "go"},
-  {"name": "ky", "url": "https://github.com/sindresorhus/ky.git", "sha": "3541888878c4d303a8bc2ad61815f4e048f55a5d", "language": "typescript"},
-  {"name": "zustand", "url": "https://github.com/pmndrs/zustand.git", "sha": "5d66d53be80363b94491868b41325ea058fd16bb", "language": "typescript"},
-  {"name": "zod", "url": "https://github.com/colinhacks/zod.git", "sha": "9758cb66f47e82328f80ca59974dad0707f9ed48", "language": "typescript"},
-  {"name": "hono", "url": "https://github.com/honojs/hono.git", "sha": "717dc17cb80bff270ddc557614fe3c3e1b916a1f", "language": "typescript"},
-  {"name": "immer", "url": "https://github.com/immerjs/immer.git", "sha": "b80ac34777bbab332d0aa3ded8dc81dc246c1eb9", "language": "typescript"},
-  {"name": "requests", "url": "https://github.com/psf/requests.git", "sha": "3c7baaa05ab4aa49cc819ce3a819d260de19c157", "language": "python"},
-  {"name": "click", "url": "https://github.com/pallets/click.git", "sha": "08b803cf32ceb2ae6a772c62d5da42757a897d44", "language": "python"},
-  {"name": "flask", "url": "https://github.com/pallets/flask.git", "sha": "49943b5a94413a530761350f04e896f76e8d620e", "language": "python"},
-  {"name": "httpx", "url": "https://github.com/encode/httpx.git", "sha": "e347fb5e93b91f7cf63a575f595f33db8d90fe20", "language": "python"},
-  {"name": "typer", "url": "https://github.com/fastapi/typer.git", "sha": "ee53314c1a832640a440b857f74d3f886ca521d5", "language": "python"},
-  {"name": "spring-petclinic", "url": "https://github.com/spring-projects/spring-petclinic.git", "sha": "89f56936c2e0449de24d7656a6072c04277314de", "language": "java"},
-  {"name": "gson", "url": "https://github.com/google/gson.git", "sha": "ed271aa1fd9948f24e0b68f0db2cf9ed7fa52400", "language": "java"},
-  {"name": "javapoet", "url": "https://github.com/square/javapoet.git", "sha": "b9017a9503b76e11b4ad4c1a9f050e2d29112cb0", "language": "java"},
-  {"name": "junit4", "url": "https://github.com/junit-team/junit4.git", "sha": "890f3c972647de378f25e7271d8fbbd9d3456b79", "language": "java"},
-  {"name": "commons-lang", "url": "https://github.com/apache/commons-lang.git", "sha": "0478176af2bb9a278bba5705aef16156d4dafd22", "language": "java"}
+  {
+   "name": "cobra",
+   "url": "https://github.com/spf13/cobra.git",
+   "sha": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+   "language": "go"
+  },
+  {
+   "name": "gin",
+   "url": "https://github.com/gin-gonic/gin.git",
+   "sha": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
+   "language": "go"
+  },
+  {
+   "name": "chi",
+   "url": "https://github.com/go-chi/chi.git",
+   "sha": "c64ed7d6635f33a8b2feaff7dcfa55677023ac7d",
+   "language": "go"
+  },
+  {
+   "name": "bbolt",
+   "url": "https://github.com/etcd-io/bbolt.git",
+   "sha": "74c0f46a3014dbb9f73af1f66bbb3bf2f206d968",
+   "language": "go"
+  },
+  {
+   "name": "logrus",
+   "url": "https://github.com/sirupsen/logrus.git",
+   "sha": "954b418844d9dd2b6321f3fa09f8aad97e3015de",
+   "language": "go"
+  },
+  {
+   "name": "ky",
+   "url": "https://github.com/sindresorhus/ky.git",
+   "sha": "3541888878c4d303a8bc2ad61815f4e048f55a5d",
+   "language": "typescript"
+  },
+  {
+   "name": "zustand",
+   "url": "https://github.com/pmndrs/zustand.git",
+   "sha": "5d66d53be80363b94491868b41325ea058fd16bb",
+   "language": "typescript"
+  },
+  {
+   "name": "zod",
+   "url": "https://github.com/colinhacks/zod.git",
+   "sha": "9758cb66f47e82328f80ca59974dad0707f9ed48",
+   "language": "typescript"
+  },
+  {
+   "name": "hono",
+   "url": "https://github.com/honojs/hono.git",
+   "sha": "717dc17cb80bff270ddc557614fe3c3e1b916a1f",
+   "language": "typescript"
+  },
+  {
+   "name": "immer",
+   "url": "https://github.com/immerjs/immer.git",
+   "sha": "b80ac34777bbab332d0aa3ded8dc81dc246c1eb9",
+   "language": "typescript"
+  },
+  {
+   "name": "requests",
+   "url": "https://github.com/psf/requests.git",
+   "sha": "3c7baaa05ab4aa49cc819ce3a819d260de19c157",
+   "language": "python"
+  },
+  {
+   "name": "click",
+   "url": "https://github.com/pallets/click.git",
+   "sha": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+   "language": "python"
+  },
+  {
+   "name": "flask",
+   "url": "https://github.com/pallets/flask.git",
+   "sha": "49943b5a94413a530761350f04e896f76e8d620e",
+   "language": "python"
+  },
+  {
+   "name": "httpx",
+   "url": "https://github.com/encode/httpx.git",
+   "sha": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+   "language": "python"
+  },
+  {
+   "name": "typer",
+   "url": "https://github.com/fastapi/typer.git",
+   "sha": "ee53314c1a832640a440b857f74d3f886ca521d5",
+   "language": "python"
+  },
+  {
+   "name": "spring-petclinic",
+   "url": "https://github.com/spring-projects/spring-petclinic.git",
+   "sha": "89f56936c2e0449de24d7656a6072c04277314de",
+   "language": "java"
+  },
+  {
+   "name": "gson",
+   "url": "https://github.com/google/gson.git",
+   "sha": "ed271aa1fd9948f24e0b68f0db2cf9ed7fa52400",
+   "language": "java"
+  },
+  {
+   "name": "javapoet",
+   "url": "https://github.com/square/javapoet.git",
+   "sha": "b9017a9503b76e11b4ad4c1a9f050e2d29112cb0",
+   "language": "java"
+  },
+  {
+   "name": "junit4",
+   "url": "https://github.com/junit-team/junit4.git",
+   "sha": "890f3c972647de378f25e7271d8fbbd9d3456b79",
+   "language": "java"
+  },
+  {
+   "name": "commons-lang",
+   "url": "https://github.com/apache/commons-lang.git",
+   "sha": "0478176af2bb9a278bba5705aef16156d4dafd22",
+   "language": "java"
+  }
  ]
 }

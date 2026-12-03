@@ -25,6 +25,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/calibration"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/infer"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -156,6 +157,11 @@ func tableCmd(args []string, stdout io.Writer) error {
 		}
 		if len(ev.Edges) != len(ev.Verdicts) {
 			return fmt.Errorf("%s: %d edges but %d verdicts", f, len(ev.Edges), len(ev.Verdicts))
+		}
+		// edges.detail carries the rule plus qualifiers (type and symbol names);
+		// a cell is a rule, so key on the rule's stable name.
+		for i := range ev.Edges {
+			ev.Edges[i].Reason = infer.ReasonKey(ev.Edges[i].Reason)
 		}
 		evidence = append(evidence, ev)
 	}

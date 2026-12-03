@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/infer"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -79,7 +80,7 @@ func TestResolveAppliesTheCalibratedTier(t *testing.T) {
 		want = "medium"
 	}
 
-	SetCalibration([]registry.TierOverride{{Language: "typescript", Reason: detail, Tier: want}})
+	SetCalibration([]registry.TierOverride{{Language: "typescript", Reason: infer.ReasonKey(detail), Tier: want}})
 	if _, err := Resolve(ctx, reg, run.ID, ResolveOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestResolveAppliesTheCalibratedTier(t *testing.T) {
 		t.Fatalf("calibrated tier = %q, want %q (resolver said %q, rule %q)", got, want, own, detail)
 	}
 
-	SetCalibration([]registry.TierOverride{{Language: "go", Reason: detail, Tier: "high"}})
+	SetCalibration([]registry.TierOverride{{Language: "go", Reason: infer.ReasonKey(detail), Tier: "high"}})
 	if _, err := Resolve(ctx, reg, run.ID, ResolveOptions{}); err != nil {
 		t.Fatal(err)
 	}

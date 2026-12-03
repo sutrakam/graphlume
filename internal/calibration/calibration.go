@@ -69,6 +69,11 @@ func Table() []Row { return append([]Row(nil), table...) }
 func Overrides() []Override {
 	var out []Override
 	for _, r := range table {
+		// "unknown" lumps every reason text no rule recognises; a tier measured
+		// on that mixture says nothing about any one of them.
+		if r.Reason == "unknown" {
+			continue
+		}
 		if r.Status == Calibrated || r.Status == Uncalibrated {
 			out = append(out, Override{Language: r.Language, Reason: r.Reason, Tier: r.Tier})
 		}

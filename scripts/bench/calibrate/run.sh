@@ -31,6 +31,8 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/../../.." && pwd)
 corpus=$here/corpus.json
 
+# Keep Go's caches where they are: HOME moves, and go run must not refetch modules.
+export GOCACHE=${GOCACHE:-$(go env GOCACHE)} GOMODCACHE=${GOMODCACHE:-$(go env GOMODCACHE)}
 export HOME=$work/home GRAPHLUME_CONFIG_HOME=$work/config
 mkdir -p "$HOME" "$GRAPHLUME_CONFIG_HOME" "$work/evidence" "$work/h" "$work/c"
 cat >"$GRAPHLUME_CONFIG_HOME/config.yml" <<'YAML'

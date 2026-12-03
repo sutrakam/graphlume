@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/infer"
 )
 
 var (
@@ -36,7 +37,7 @@ func applyCalibration(ctx context.Context, reg *registry.Registry, runID int64) 
 	if len(o) == 0 {
 		return nil
 	}
-	if _, err := reg.ApplyCalibration(ctx, runID, o); err != nil {
+	if _, err := reg.ApplyCalibrationBy(ctx, runID, o, infer.ReasonKey); err != nil {
 		return fmt.Errorf("apply calibrated tiers: %w", err)
 	}
 	return nil

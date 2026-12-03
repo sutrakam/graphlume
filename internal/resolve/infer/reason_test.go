@@ -52,3 +52,14 @@ func TestUniquenessIsUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func TestReasonKeyDropsQualifiers(t *testing.T) {
+	a := ReasonKey("declared on the receiver's stated type (Foo)")
+	b := ReasonKey("declared on the receiver's stated type (Bar)")
+	if a != b || a == "unknown" {
+		t.Fatalf("keys %q and %q must be one known rule", a, b)
+	}
+	if ReasonKey("no such rule at all") != "unknown" {
+		t.Fatal("unmatched text must be unknown")
+	}
+}

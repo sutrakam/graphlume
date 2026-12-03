@@ -24,7 +24,7 @@ func TestTableFromEvidence(t *testing.T) {
 		var e RepoEvidence
 		e.Repo = fmt.Sprintf("go%d", i)
 		for j := 0; j < 60; j++ {
-			e.Edges = append(e.Edges, registry.HeuristicEdge{Language: "go", Reason: "import + receiver type", Confidence: "medium"})
+			e.Edges = append(e.Edges, registry.HeuristicEdge{Language: "go", Reason: "declared on the receiver's stated type (T)", Confidence: "medium"})
 			v := Correct
 			if j == 0 {
 				v = Wrong
@@ -35,7 +35,7 @@ func TestTableFromEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rb := RepoEvidence{Repo: "rb", Edges: []registry.HeuristicEdge{{Language: "ruby", Reason: "name match", Confidence: "high"}}, Verdicts: []Verdict{Unadjudicable}}
+	rb := RepoEvidence{Repo: "rb", Edges: []registry.HeuristicEdge{{Language: "ruby", Reason: "unique name in repository", Confidence: "high"}}, Verdicts: []Verdict{Unadjudicable}}
 	if err := writeJSON(filepath.Join(ev, "rb.json"), rb); err != nil {
 		t.Fatal(err)
 	}
@@ -48,14 +48,14 @@ func TestTableFromEvidence(t *testing.T) {
 		t.Fatalf("summary: %s", stdout.String())
 	}
 	src, _ := os.ReadFile(out)
-	for _, want := range []string{`Language: "go", Reason: "import + receiver type", Tier: "high", Status: "calibrated", N: 360, Repos: 6`,
-		`Language: "ruby", Reason: "name match", Tier: "medium", Status: "uncalibrated"`, `const Generated = "2026-12-02"`} {
+	for _, want := range []string{`Language: "go", Reason: "stated_type", Tier: "high", Status: "calibrated", N: 360, Repos: 6`,
+		`Language: "ruby", Reason: "unique_name", Tier: "medium", Status: "uncalibrated"`, `const Generated = "2026-12-02"`} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("table lacks %s:\n%s", want, src)
 		}
 	}
 	entry, _ := os.ReadFile(cl)
-	if !strings.Contains(string(entry), "`go` `import + receiver type`: (resolver default) → high") {
+	if !strings.Contains(string(entry), "`go` `stated_type`: (resolver default) → high") {
 		t.Errorf("changelog:\n%s", entry)
 	}
 }
