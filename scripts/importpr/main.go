@@ -197,6 +197,44 @@ func excluded(pats []string, p string) bool {
 	return false
 }
 
+// cleanRel refuses a path that is absolute, empty or leaves the root.
+func cleanRel(p string) error {
+	c := filepath.Clean(filepath.FromSlash(p))
+	if p == "" || filepath.IsAbs(c) || c == ".." || strings.HasPrefix(c, ".."+string(filepath.Separator)) || c != filepath.FromSlash(p) {
+		return fmt.Errorf("%q is not a plain path inside the repository; refusing", p)
+	}
+	return nil
+}
+
+// checkRegular requires every component of root/p to exist, every directory
+// on the way to be a real directory and the file itself to be a regular
+// file. A symlink, a gitlink (extracted as an empty directory), a device or
+// a FIFO in the untrusted export is an error, never skipped.
+func checkRegular(root, p string) error {
+	if err := cleanRel(p); err != nil {
+		return err
+	}
+	parts := strings.Split(filepath.FromSlash(p), string(filepath.Separator))
+	cur := root
+	for i, part := range parts {
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur) //nolint:gosec // checked component by component
+		if err != nil {
+			return err
+		}
+		last := i == len(parts)-1
+		switch {
+		case fi.Mode()&os.ModeSymlink != 0:
+			return fmt.Errorf("%s is a symbolic link in the pull request; refusing", p)
+		case last && !fi.Mode().IsRegular():
+			return fmt.Errorf("%s is not a regular file (symlink, submodule, device or directory); refusing", p)
+		case !last && !fi.IsDir():
+			return fmt.Errorf("%s has a non-directory parent; refusing", p)
+		}
+	}
+	return nil
+}
+
 func run(privateDir, exportNew, changes, excludeFile string) error {
 	var pats []string
 	if excludeFile != "" {
@@ -220,6 +258,9 @@ func run(privateDir, exportNew, changes, excludeFile string) error {
 		if excluded(pats, path) {
 			return fmt.Errorf("%s is a path the public tree leaves out (scripts/publish-exclude.txt); this pull request cannot be imported", path)
 		}
+		if err := cleanRel(path); err != nil {
+			return err
+		}
 		dst := filepath.Join(privateDir, filepath.FromSlash(path))
 		if status == "D" {
 			if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) { //nolint:gosec // paths come from import-pr.sh
@@ -227,7 +268,10 @@ func run(privateDir, exportNew, changes, excludeFile string) error {
 			}
 			continue
 		}
-		newData, err := os.ReadFile(filepath.Join(exportNew, filepath.FromSlash(path))) //nolint:gosec // the export
+		if err := checkRegular(exportNew, path); err != nil {
+			return err
+		}
+		newData, err := os.ReadFile(filepath.Join(exportNew, filepath.FromSlash(path))) //nolint:gosec // the export, checked above
 		if err != nil {
 			return err
 		}
@@ -244,7 +288,7 @@ func run(privateDir, exportNew, changes, excludeFile string) error {
 			return err
 		}
 		mode := os.FileMode(0o644)
-		if fi, err := os.Stat(filepath.Join(exportNew, filepath.FromSlash(path))); err == nil { //nolint:gosec // as above
+		if fi, err := os.Lstat(filepath.Join(exportNew, filepath.FromSlash(path))); err == nil { //nolint:gosec // as above
 			mode = fi.Mode().Perm()
 		}
 		if err := os.WriteFile(dst, out, mode); err != nil { //nolint:gosec // keeps the file's own mode

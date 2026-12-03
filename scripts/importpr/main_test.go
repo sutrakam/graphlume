@@ -115,3 +115,38 @@ func TestAlignIsAnLCS(t *testing.T) {
 		}
 	}
 }
+
+func TestRunRefusesSymlinksAndEscapes(t *testing.T) {
+	dir := t.TempDir()
+	exp, priv := filepath.Join(dir, "export"), filepath.Join(dir, "private")
+	for _, d := range []string{exp, priv} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secret := filepath.Join(dir, "secret")
+	if err := os.WriteFile(secret, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(exp, "leak.txt")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if err := os.Symlink(dir, filepath.Join(exp, "linkdir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{"A\tleak.txt\n", "A\tlinkdir/f.txt\n", "A\t../secret\n", "A\t/etc/passwd\n", "A\tmissing.txt\n"} {
+		ch := filepath.Join(dir, "changes")
+		if err := os.WriteFile(ch, []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(priv, exp, ch, ""); err == nil {
+			t.Errorf("run accepted %q", c)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(priv, "leak.txt")); err == nil {
+		t.Error("the symlink target was copied into the private tree")
+	}
+}

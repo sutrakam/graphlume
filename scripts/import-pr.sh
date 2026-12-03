@@ -67,6 +67,9 @@ for c in $(git -C "$work/export" rev-list --reverse "$base"..HEAD); do
     -changes "$work/changes" -exclude scripts/publish-exclude.txt
   git -C "$work/export" log -1 --format=%B "$c" > "$work/msg"
   git -C "$work/private" add -A
+  echo "import-pr: ---- full diff of $(git -C "$work/export" log -1 --format='%h %s' "$c") as it will be committed ----"
+  git -C "$work/private" --no-pager diff --cached --no-color
+  echo "import-pr: ---- end of diff ----"
   git -C "$work/private" -c user.name="$me_name" -c user.email="$me_email" commit -q \
     --author="$(git -C "$work/export" log -1 --format='%an <%ae>' "$c")" \
     --date="$(git -C "$work/export" log -1 --format=%aI "$c")" -F "$work/msg"
