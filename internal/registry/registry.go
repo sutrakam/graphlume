@@ -45,6 +45,10 @@ var ErrNoCommittedRun = errors.New("registry: no committed index run")
 // ErrRunNotFound means the requested index_runs row does not exist.
 var ErrRunNotFound = errors.New("registry: index run not found")
 
+// ErrDeferredSchema: a run cannot be published while indexes or triggers
+// dropped for a bulk load (DeferBulkObjects) have not been restored.
+var ErrDeferredSchema = errors.New("registry: bulk-load indexes or triggers are not restored")
+
 // ErrNotFound means the requested record does not exist.
 var ErrNotFound = errors.New("registry: not found")
 
@@ -244,6 +248,14 @@ func (r *Registry) CommitRun(ctx context.Context, runID int64, opts ...CommitOpt
 		return fmt.Errorf("registry: commit run %d: begin: %w", runID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	var deferred int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deferred_schema`).Scan(&deferred); err != nil {
+		return fmt.Errorf("registry: commit run %d: read deferred schema: %w", runID, err)
+	}
+	if deferred > 0 {
+		return fmt.Errorf("registry: commit run %d: %d object(s): %w", runID, deferred, ErrDeferredSchema)
+	}
 
 	var status string
 	var committed int
