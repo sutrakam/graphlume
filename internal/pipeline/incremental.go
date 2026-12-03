@@ -302,6 +302,10 @@ type IncrementalOptions struct {
 	ShouldYield func() bool
 	// Engine chooses v1 or v2; the zero value is v1. See engine.go.
 	Engine Engine
+	// GoTypesScope is engine.gotypes_scope: config.GoTypesScopeAffected
+	// limits the type check after a Go edit to the packages it can change;
+	// anything else checks every Go package.
+	GoTypesScope string
 }
 
 // Incremental re-indexes only what changed, in place, on the committed run.
@@ -595,7 +599,7 @@ func Incremental(
 		// Not only the changed files: every file whose references a change
 		// can rebind, so the graph is the one a full index would build.
 		backlog := newResolveBacklog(reg, runID, opts.BacklogDir)
-		_, owed, err := backlog.load(ctx)
+		queuedBefore, owed, err := backlog.load(ctx)
 		if err != nil {
 			return stats, fmt.Errorf("read the resolve queue: %w", err)
 		}
@@ -642,7 +646,11 @@ func Incremental(
 				return stats, fmt.Errorf("record what is owed: %w", err)
 			}
 		} else {
-			typed, err := settleOwedChecked(ctx, reg, runID, opts.Root, owedNow)
+			// Only the packages this pass can have changed the proof of, when
+			// engine.gotypes_scope says so and nothing older is owed.
+			goFiles := scopedGoTypesFiles(ctx, reg, runID, opts.Root, opts.GoTypesScope, plan, changes, paths,
+				owed.GoTypes || len(queuedBefore) > 0)
+			typed, err := settleOwedChecked(ctx, reg, runID, opts.Root, owedNow, goFiles)
 			if err != nil {
 				return stats, err
 			}
@@ -845,6 +853,8 @@ type RefreshOptions struct {
 	ShouldYield func() bool
 	// Engine is passed to Incremental; see IncrementalOptions.Engine.
 	Engine Engine
+	// GoTypesScope is passed to Incremental; see IncrementalOptions.GoTypesScope.
+	GoTypesScope string
 }
 
 // Refresh brings a committed run up to date with the working tree, in place,
@@ -909,7 +919,7 @@ func Refresh(
 	}
 	incOpts := IncrementalOptions{
 		Parsers: opts.Parsers, Resolve: true, Root: opts.Root, Vectors: opts.Vectors, Workers: opts.Workers,
-		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir, Engine: opts.Engine,
+		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir, Engine: opts.Engine, GoTypesScope: opts.GoTypesScope,
 		ShouldYield: opts.ShouldYield,
 	}
 	began := time.Now()

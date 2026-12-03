@@ -257,6 +257,24 @@ type Importer struct {
 	shared  *SharedTables
 	callers map[string]int64
 	scope   *MarkScope
+
+	// retractIn limits the retraction of stale edges to these evidence files;
+	// nil retracts across the run. See LimitRetraction.
+	retractIn map[string]struct{}
+}
+
+// LimitRetraction makes the import retract stale edges only in files: a
+// compiler pass over some files cannot speak for the others. Nil (the
+// default) retracts across the run.
+func (imp *Importer) LimitRetraction(files []string) {
+	if files == nil {
+		imp.retractIn = nil
+		return
+	}
+	imp.retractIn = make(map[string]struct{}, len(files))
+	for _, f := range files {
+		imp.retractIn[f] = struct{}{}
+	}
 }
 
 // MarkScope is shared by the imports of one pass (ShareMarkScope) so that each
@@ -950,7 +968,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 		if imp.scope != nil {
 			touched = imp.scope.touch
 		}
-		rs, err := imp.reg.RetractStaleNoting(ctx, imp.runID, mode.detail, written, touched)
+		rs, err := imp.reg.RetractStaleIn(ctx, imp.runID, mode.detail, written, imp.retractIn, touched)
 		if err != nil {
 			return res, err
 		}

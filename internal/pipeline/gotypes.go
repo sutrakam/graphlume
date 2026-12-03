@@ -4,10 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
@@ -24,6 +30,10 @@ type GoTypesOptions struct {
 	// Timeout and MemoryLimit override the package defaults when non-zero.
 	Timeout     time.Duration
 	MemoryLimit uint64
+	// Files limits the check to these Go files (see ScopedGoFiles); nil
+	// checks every indexed Go file. With a limit, stale proof is retracted
+	// only in these files: a pass over some files cannot speak for the rest.
+	Files []string
 }
 
 // GoTypesOutcome is what CheckGoTypes did, for resolve to print.
@@ -60,6 +70,19 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 			goFiles = append(goFiles, f.Path)
 		}
 	}
+	if opts.Files != nil {
+		want := make(map[string]bool, len(opts.Files))
+		for _, f := range opts.Files {
+			want[f] = true
+		}
+		kept := goFiles[:0]
+		for _, f := range goFiles {
+			if want[f] {
+				kept = append(kept, f)
+			}
+		}
+		goFiles = kept
+	}
 	if len(goFiles) == 0 {
 		out.Reason = "no Go files indexed"
 		return out
@@ -90,11 +113,117 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 		_ = os.WriteFile(filepath.Join(dir, "gotypes.json"), data, 0o600)
 	}
 	imp := scipimport.NewImporter(reg, runID, scip.Options{RepoRoot: opts.Root})
+	if opts.Files != nil {
+		imp.LimitRetraction(goFiles)
+	}
 	facts := res.CallSites()
 	sites := make([]scipimport.CallSite, len(facts))
 	for i, f := range facts {
 		sites[i] = scipimport.CallSite{Path: f.Path, Line: f.Line, Name: f.Name, Known: f.Known, DstFQN: f.DstFQN}
 	}
 	out.Import, out.Err = imp.ImportFacts(ctx, res.FileFacts(), sites, gotypes.Tool, gotypes.Detail)
+	return out
+}
+
+// ScopedGoFiles is the Files limit for a type check after dirty changed, or
+// nil to check everything: when the scope is full, when the scope cannot be
+// worked out, or when it covers every package anyway. changedMethods are the
+// method names added or removed in the dirty files.
+func ScopedGoFiles(ctx context.Context, reg *registry.Registry, runID int64, root, scope string, dirty []string, changedMethods map[string]bool) []string {
+	if scope != config.GoTypesScopeAffected || len(dirty) == 0 || root == "" {
+		return nil
+	}
+	facts, err := reg.GoPackages(ctx, runID, goModules(root))
+	if err != nil {
+		return nil
+	}
+	pkgs := make([]GoPackage, len(facts))
+	total := 0
+	for i, f := range facts {
+		pkgs[i] = GoPackage{Dir: f.Dir, ImportPath: f.ImportPath, Files: f.Files, Imports: f.Imports, InterfaceMethods: f.InterfaceMethods}
+		total += len(f.Files)
+	}
+	files := GoTypesScope(pkgs, dirty, changedMethods)
+	if files == nil {
+		return nil
+	}
+	files = withDependencies(pkgs, files)
+	if len(files) >= total {
+		return nil
+	}
+	return files
+}
+
+// withDependencies adds to files the files of every package the files' packages
+// import, transitively. The checker loads only the directories it is given, so
+// a package left out is stubbed and the proof of every call into it is lost;
+// what it re-proves in a dependency is what a full check proves there too.
+func withDependencies(pkgs []GoPackage, files []string) []string {
+	byDir := make(map[string]int, len(pkgs))
+	byImport := make(map[string]int, len(pkgs))
+	for i, p := range pkgs {
+		byDir[p.Dir] = i
+		if p.ImportPath != "" {
+			byImport[p.ImportPath] = i
+		}
+	}
+	in := map[int]bool{}
+	var queue []int
+	add := func(i int) {
+		if !in[i] {
+			in[i] = true
+			queue = append(queue, i)
+		}
+	}
+	for _, f := range files {
+		if i, ok := byDir[path.Dir(f)]; ok {
+			add(i)
+		}
+	}
+	for len(queue) > 0 {
+		i := queue[0]
+		queue = queue[1:]
+		for _, imp := range pkgs[i].Imports {
+			if j, ok := byImport[imp]; ok {
+				add(j)
+			}
+		}
+	}
+	var out []string
+	for i := range in {
+		out = append(out, pkgs[i].Files...)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// goModules finds every go.mod under root (skipping vendor and dot
+// directories) and returns module directory -> module path.
+func goModules(root string) map[string]string {
+	out := map[string]string{}
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && p != root && (d.Name() == "vendor" || strings.HasPrefix(d.Name(), ".")) {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || d.Name() != "go.mod" {
+			return nil
+		}
+		b, err := os.ReadFile(p) //nolint:gosec // G304: a go.mod inside the repository being indexed
+		if err != nil {
+			return nil
+		}
+		if mp := api.GoModulePath(string(b)); mp != "" {
+			rel, _ := filepath.Rel(root, filepath.Dir(p))
+			rel = filepath.ToSlash(rel)
+			if rel == "." {
+				rel = ""
+			}
+			out[rel] = mp
+		}
+		return nil
+	})
 	return out
 }

@@ -46,6 +46,17 @@ func (r *Registry) RetractStale(ctx context.Context, runID int64, detail string,
 // of every edge it deletes or restores (once per edge, so a file may come more
 // than once). An import that settles references only where it wrote uses it.
 func (r *Registry) RetractStaleNoting(ctx context.Context, runID int64, detail string, keep map[EdgeKey]struct{}, touched func(file string)) (RetractStats, error) {
+	return r.retractStale(ctx, runID, detail, keep, nil, touched)
+}
+
+// RetractStaleIn is RetractStaleNoting limited to edges whose evidence is in
+// one of files: what a compiler pass over those files alone can speak for.
+// A nil files means every file.
+func (r *Registry) RetractStaleIn(ctx context.Context, runID int64, detail string, keep map[EdgeKey]struct{}, files map[string]struct{}, touched func(file string)) (RetractStats, error) {
+	return r.retractStale(ctx, runID, detail, keep, files, touched)
+}
+
+func (r *Registry) retractStale(ctx context.Context, runID int64, detail string, keep map[EdgeKey]struct{}, files map[string]struct{}, touched func(file string)) (RetractStats, error) {
 	var st RetractStats
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, src_id, dst_id, kind, evidence_file, evidence_line, prior_confidence
@@ -72,6 +83,11 @@ func (r *Registry) RetractStaleNoting(ctx context.Context, runID int64, detail s
 		}
 		if _, ok := keep[EdgeKey{Src: src, Dst: dst, Kind: kind, File: file, Line: line}]; ok {
 			continue
+		}
+		if files != nil {
+			if _, ok := files[file]; !ok {
+				continue
+			}
 		}
 		drop = append(drop, stale{id: id, upgraded: prior != ""})
 		if touched != nil {

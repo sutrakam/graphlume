@@ -810,13 +810,14 @@ func refreshIndex(
 		g = &Global{}
 	}
 	ropts := pipeline.RefreshOptions{
-		RunningAs: Version,
-		Rehash:    rehash,
-		Root:      repoRoot,
-		Vectors:   sem.vectors(),
-		Batch:     g.refreshBatch,
-		Budget:    g.refreshBudget,
-		Engine:    pipeline.EngineFrom(g.Config().IncrementalEngine),
+		RunningAs:    Version,
+		Rehash:       rehash,
+		Root:         repoRoot,
+		Vectors:      sem.vectors(),
+		Batch:        g.refreshBatch,
+		Budget:       g.refreshBudget,
+		Engine:       pipeline.EngineFrom(g.Config().IncrementalEngine),
+		GoTypesScope: g.Config().GoTypesScope,
 	}
 	if g.refreshBatch > 0 && g.refreshResolveCap > 0 {
 		ropts.ResolveCap = g.refreshResolveCap
