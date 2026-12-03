@@ -488,6 +488,23 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		return neighbours
 	}
 
+	// Change times, when the FileInfo has none (Windows): read for the whole
+	// directory at once, only if a file in it is checked against trust.
+	var (
+		dirTimes     map[string]int64
+		haveDirTimes bool
+	)
+	ctimeOf := func(info iofs.FileInfo) (int64, bool) {
+		if t, ok := changeTimeUnix(info); ok {
+			return t, true
+		}
+		if !haveDirTimes {
+			dirTimes, haveDirTimes = dirChangeTimes(dir), true
+		}
+		t, ok := dirTimes[info.Name()]
+		return t, ok
+	}
+
 	for _, entry := range entries {
 		if st.cancelled() {
 			st.fail(st.ctx.Err())
@@ -541,7 +558,7 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		case entry.Type()&iofs.ModeSymlink != 0:
 			st.emit(st.symlink(childPath, childRel))
 		case entry.Type().IsRegular():
-			st.emit(st.w.inspect(childPath, childRel, entry, siblings, st.trust))
+			st.emit(st.w.inspect(childPath, childRel, entry, siblings, st.trust, ctimeOf))
 		default:
 			// Sockets, devices and FIFOs. Opening a FIFO blocks until a writer
 			// appears, which would hang the indexer indefinitely on a
@@ -632,7 +649,7 @@ var headPool = sync.Pool{New: func() any {
 // detection never opens a file a second time. A file that is skipped before or
 // during the read is identified by name alone. With a trust it stops after the
 // stat when the file provably has not changed.
-func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() langdetect.Neighbours, trust *Trust) Discovered {
+func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() langdetect.Neighbours, trust *Trust, ctimeOf func(iofs.FileInfo) (int64, bool)) Discovered {
 	d := Discovered{Path: rel}
 
 	info, err := entry.Info()
@@ -646,7 +663,7 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 
 	if d.SizeBytes > w.maxFileSize {
 		if trust != nil {
-			changed, hasChange := changeTimeUnix(info)
+			changed, hasChange := ctimeOf(info)
 			if known, ok := trust.unchanged(rel, d.SizeBytes, d.ModTimeUnix, changed, hasChange); ok && known.SkipReason == SkipBinary {
 				d.setDetection(w.detector.Detect(rel, nil, nil))
 				d.Unread = true
@@ -666,7 +683,7 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 	}
 
 	if trust != nil {
-		changed, hasChange := changeTimeUnix(info)
+		changed, hasChange := ctimeOf(info)
 		if known, ok := trust.unchanged(rel, d.SizeBytes, d.ModTimeUnix, changed, hasChange); ok {
 			// Not opened, so identified by name alone. Nothing re-parses an
 			// unchanged file, and the language the index holds for it stands.
