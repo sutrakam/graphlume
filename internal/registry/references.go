@@ -85,7 +85,7 @@ func (w *Writer) AddReference(ctx context.Context, fileID int64, r Reference) er
 	if err := w.ensureTx(ctx); err != nil {
 		return err
 	}
-	if _, err := w.st.ref.ExecContext(ctx,
+	if _, err := w.exec(ctx, w.st.ref,
 		w.runID, fileID, r.Name, r.Kind, r.Receiver, r.ReceiverKind, r.Line, r.Col, int(r.ArgCount),
 		r.ValueLine, r.ValueCol, boolToInt(r.Reassigns), r.flags(),
 	); err != nil {
@@ -173,7 +173,7 @@ func (w *Writer) AddImport(ctx context.Context, fileID int64, imp Import) error 
 	}
 	// A file may legitimately repeat an import across overlapping tag patterns;
 	// the unique constraint makes that harmless rather than fatal.
-	if _, err := w.st.imp.ExecContext(ctx,
+	if _, err := w.exec(ctx, w.st.imp,
 		w.runID, fileID, imp.Path, imp.Alias, imp.Line,
 	); err != nil {
 		return w.fail(fmt.Errorf("registry: add import %q: %w", imp.Path, err))

@@ -31,7 +31,10 @@ type phases struct {
 // writeBenchRun performs one complete indexing pass, ending with CommitRun.
 func writeBenchRun(tb testing.TB, r *Registry) phases {
 	tb.Helper()
-	ctx := context.Background()
+	// Cancellable, as the context of a real index run is (it is cancelled by
+	// Ctrl-C): database/sql treats a context that can never be cancelled as free.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	start := time.Now()
 	run, err := r.BeginRun(ctx, "auto", "bench")

@@ -42,6 +42,15 @@ type Writer struct {
 	n   int // rows written into the current transaction
 	max int
 
+	// rowCtx is the context every per-row insert of the current transaction
+	// runs under: the context the transaction began with, minus its
+	// cancellation. database/sql arms a cancellation watcher for each statement
+	// that runs under a cancellable context, and an index run writes hundreds of
+	// thousands of rows. Cancellation is not lost: the transaction itself still
+	// rolls back when the context it began with is cancelled, and rotate and
+	// Flush check the caller's context at every batch boundary.
+	rowCtx context.Context
+
 	// maxAge, when positive, bounds how long one batch transaction stays open:
 	// it commits when it holds max rows or has been open this long, whichever
 	// comes first. A
@@ -140,7 +149,7 @@ func (w *Writer) AddFile(ctx context.Context, f *model.File) (int64, error) {
 		return 0, err
 	}
 	f.ExtractorVersion = extractorVersionOf(f.Language)
-	res, err := w.st.file.ExecContext(ctx,
+	res, err := w.exec(ctx, w.st.file,
 		w.runID, f.Path, f.Language, f.ContentHash, f.SizeBytes, f.ModTimeUnix,
 		f.ParseStatus, nullString(f.ParseError), f.DetectedBy, f.ExtractorVersion)
 	if err != nil {
@@ -177,7 +186,7 @@ func (w *Writer) AddSymbolKeyed(ctx context.Context, s *model.Symbol, stableKey 
 	if err := w.ensureTx(ctx); err != nil {
 		return 0, err
 	}
-	res, err := w.st.symbol.ExecContext(ctx,
+	res, err := w.exec(ctx, w.st.symbol,
 		w.runID, s.FileID, string(s.Kind), s.Name, s.FQN,
 		s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 		nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
@@ -213,7 +222,7 @@ func (w *Writer) AddEdge(ctx context.Context, e *model.Edge) (int64, error) {
 	if err := w.ensureTx(ctx); err != nil {
 		return 0, err
 	}
-	res, err := w.st.edge.ExecContext(ctx,
+	res, err := w.exec(ctx, w.st.edge,
 		w.runID, e.SrcID, e.DstID, string(e.Kind), string(e.Confidence),
 		e.Evidence.FilePath, e.Evidence.Range.Start.Line, e.Evidence.Range.Start.Col,
 		string(e.Evidence.Source), nullString(e.Evidence.Detail))
@@ -262,7 +271,7 @@ func (w *Writer) IndexExpandedFileText(ctx context.Context, fileID int64, path, 
 	if err := w.ensureTx(ctx); err != nil {
 		return err
 	}
-	res, err := w.st.fts.ExecContext(ctx, path, content, expanded)
+	res, err := w.exec(ctx, w.st.fts, path, content, expanded)
 	if err != nil {
 		return w.fail(fmt.Errorf("registry: index text for %q: %w", path, err))
 	}
@@ -274,7 +283,7 @@ func (w *Writer) IndexExpandedFileText(ctx context.Context, fileID int64, path, 
 	// its rowid back to a real file. That is what files_fts_map is for, and it
 	// must be written in the same transaction or a crash between the two leaves
 	// an unattributable search hit.
-	if _, err := w.st.ftsMap.ExecContext(ctx, rowid, fileID); err != nil {
+	if _, err := w.exec(ctx, w.st.ftsMap, rowid, fileID); err != nil {
 		return w.fail(fmt.Errorf("registry: map fts row for %q: %w", path, err))
 	}
 	if w.compressText {
@@ -282,7 +291,7 @@ func (w *Writer) IndexExpandedFileText(ctx context.Context, fileID int64, path, 
 		if err != nil {
 			return w.fail(fmt.Errorf("registry: compress text of %q: %w", path, err))
 		}
-		if _, err := w.st.fileText.ExecContext(ctx, fileID, codec, z); err != nil {
+		if _, err := w.exec(ctx, w.st.fileText, fileID, codec, z); err != nil {
 			return w.fail(fmt.Errorf("registry: store text of %q: %w", path, err))
 		}
 	}
@@ -317,7 +326,7 @@ func (w *Writer) Close() error {
 	w.closed = true
 	if w.tx != nil {
 		err := w.tx.Rollback()
-		w.tx, w.st, w.n = nil, nil, 0
+		w.tx, w.st, w.n, w.rowCtx = nil, nil, 0, nil
 		if err != nil && !errors.Is(err, sql.ErrTxDone) {
 			return err
 		}
@@ -346,8 +355,24 @@ func (w *Writer) ensureTx(ctx context.Context) error {
 		return w.fail(err)
 	}
 	w.tx, w.st, w.n = tx, st, 0
+	w.rowCtx = context.WithoutCancel(ctx)
 	w.txStart = time.Now()
 	return nil
+}
+
+// exec runs one prepared per-row insert under rowCtx, so database/sql arms no
+// cancellation watcher for it. ctx is the caller's: when the insert fails
+// because the caller cancelled (the transaction has been rolled back under
+// it), the error says so rather than reporting a finished transaction.
+func (w *Writer) exec(ctx context.Context, st *sql.Stmt, args ...any) (sql.Result, error) {
+	res, err := st.ExecContext(w.rowCtx, args...)
+	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, fmt.Errorf("%w: %w", cerr, err)
+		}
+		return nil, err
+	}
+	return res, nil
 }
 
 func (w *Writer) rotate(ctx context.Context) error {
@@ -376,7 +401,7 @@ func (w *Writer) commitTx() error {
 		return nil
 	}
 	tx := w.tx
-	w.tx, w.st, w.n = nil, nil, 0
+	w.tx, w.st, w.n, w.rowCtx = nil, nil, 0, nil
 	if err := tx.Commit(); err != nil {
 		return w.fail(fmt.Errorf("registry: commit batch: %w", err))
 	}
