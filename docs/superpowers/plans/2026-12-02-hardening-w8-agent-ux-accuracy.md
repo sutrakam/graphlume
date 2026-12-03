@@ -6504,3 +6504,11 @@ git commit -m "bench: graphlume-bench image with a deterministic track on public
 ```
 
 - [ ] **MAINTAINER ACTION (not for the subagent):** `docker build -f bench/Dockerfile -t graphlume-bench .`, then the two `docker run` lines in `bench/README.md`. Publish `deterministic.jsonl`, the `latency-*.json` files, `results.jsonl` (through `anonymise.py` if any competitor arm ran) and the `analysis-*.txt` files, all rows.
+
+## Spike result (Task 10)
+
+Run 2026-12-03: **not run live.** `claude` 2.1.89 on the maintainer's machine reports `loggedIn: false` (`claude auth status`), so `claude -p` cannot make a model call, and an agent must not log in for the maintainer. Nothing was captured; the capture code (`internal/cli/hook_capture.go`) stays in place and the decision stays open.
+
+From the hooks documentation (code.claude.com/docs/en/hooks, read 2026-12-03, not observed): the PostToolUse example is for `Write` (`tool_response: {"filePath", "type"}`) and says the exact schema depends on the tool; no Read example exists. `updatedToolOutput` "must match the tool's output shape", applies to built-in and MCP tools, and "only changes what Claude sees". The PostToolBatch section shows a Read result as line-number-prefixed text (a string), and says it differs from PostToolUse's structured object. So the PostToolUse Read shape is still unknown.
+
+**MAINTAINER ACTION:** after `claude /login`, in a scratch project with `graphlume init --claude`, run `GRAPHLUME_HOOK_CAPTURE=1 claude -p "read the file big.go fully and tell me its line count" --model haiku --max-turns 4` (big.go over 300 lines) and record the keys of `.graphlume/tee/read-response-*.json` here, then choose prototype or drop.

@@ -539,3 +539,8 @@ The plan adopts a ticketed hand-off (README §5.9; skeptic P5 conditions: livene
 | 7 | Daemon | flock writer lease only; followers write hints; gopls build-id naming if a daemon is ever built | S-M | Low | No |
 | 8 | Root cause 6 | Instrument, decompose the ceiling, run A/B/C plus a churn check, with a stated decision rule | S-M | None | Pending data |
 | 9 | Fairness | Fairness inside the lease holder first; ticket files with **flock-held liveness** and a no-barging grant | M | Med | Refines P5.1 (no pid check needed) |
+
+### Item 5 spike result (W4 Task 33), 2026-12-03
+
+**Not run live:** `claude` 2.1.89 is not logged in on this machine (`claude auth status`: `loggedIn: false`), so no session could be started. The four questions are unanswered by observation.
+From the hooks documentation (read 2026-12-03, not observed): `PreToolUse` is a documented place for `mcp_tool` hooks (an unreadable MCP result there refuses the tool call; `SessionStart` at launch and `Setup` skip them). The documentation does not say what an unresolved `${...}` becomes, so Task 35's input filter (drop values starting `${`) stays required. Visibility of the tool in the model's context (question 4) is unknown, so Task 35 must register it under the hidden profile only. Tasks 35-36 therefore stay gated on a run by someone logged in.
