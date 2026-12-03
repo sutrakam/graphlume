@@ -579,16 +579,6 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		}
 	}
 
-	// Semantic vectors for the new revision, while it is still invisible, so
-	// a reader never sees it without them. Off unless the user consented;
-	// a failure is reported once and never stops the publish.
-	g.semanticRuntime().embed(ctx, reg, run.ID)
-
-	if err := reg.CommitRun(ctx, run.ID, registry.WithRecoveredPanics(parse.RecoveredPanics.Load()-panicsBefore)); err != nil {
-		commitSpin.Finish("Index publish failed")
-		return fmt.Errorf("publish index revision: %w", err)
-	}
-
 	// Bind before publishing (storage.resolve_before_publish, or watch's bulk
 	// pass), so the first revision a reader sees has its references bound.
 	bindFirst := cfg.Storage.ResolveBeforePublish || g.resolveBeforePublish
@@ -603,7 +593,24 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 			return fmt.Errorf("before publishing: %w", berr)
 		}
 	}
+
+	// Semantic vectors for the new revision, while it is still invisible, so
+	// a reader never sees it without them. Off unless the user consented;
+	// a failure is reported once and never stops the publish.
+	g.semanticRuntime().embed(ctx, reg, run.ID)
+
+	if err := reg.CommitRun(ctx, run.ID, registry.WithRecoveredPanics(parse.RecoveredPanics.Load()-panicsBefore)); err != nil {
+		commitSpin.Finish("Index publish failed")
+		return fmt.Errorf("publish index revision: %w", err)
+	}
 	committed = true
+	if bindFirst {
+		// The figures every relationship answer opens with, for the bound
+		// revision; resolve writes them the same way.
+		if err := reg.RefreshRunStats(ctx, run.ID); err != nil {
+			return fmt.Errorf("store run figures: %w", err)
+		}
+	}
 	_, _ = reg.ReconcileInvariantStaleness(ctx, cfg.RepoRoot)
 	commitSpin.Finish(fmt.Sprintf("Published revision %d", run.ID))
 
@@ -614,13 +621,6 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	// Symbols and parse outcomes are counted from the rows just published,
 	// not from the pipeline's running tally.
 	//
-	if bindFirst {
-		// The figures every relationship answer opens with, for the bound
-		// revision; resolve writes them the same way.
-		if err := reg.RefreshRunStats(ctx, run.ID); err != nil {
-			return fmt.Errorf("store run figures: %w", err)
-		}
-	}
 	// The two disagreed, and the rows were right. The tally counts what the
 	// parsers returned for files whose parse succeeded. The index also holds
 	// the endpoints, tables, configuration keys and deployment units the
@@ -656,6 +656,10 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		Reclaimed:    reclaimed,
 		MaxFileBytes: walker.MaxFileSize(),
 	}
+	if bindFirst {
+		report.ReferencesBound = bound.Resolved
+		report.BoundBeforePublish = true
+	}
 	if report.Parse, err = reg.ParseSummary(ctx, run.ID); err != nil {
 		return fmt.Errorf("summarise index run: %w", err)
 	}
@@ -666,10 +670,6 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		digest, err := reg.RegistryDigest(ctx, run.ID)
 		if err != nil {
 			return fmt.Errorf("compute digest: %w", err)
-	if bindFirst {
-		report.ReferencesBound = bound.Resolved
-		report.BoundBeforePublish = true
-	}
 		}
 		report.Digest = digest
 	}
@@ -778,9 +778,17 @@ func refreshIndex(
 		Vectors:   sem.vectors(),
 		Batch:     g.refreshBatch,
 		Budget:    g.refreshBudget,
+		Engine:    pipeline.EngineFrom(g.Config().IncrementalEngine),
 	}
 	if g.refreshBatch > 0 && g.refreshResolveCap > 0 {
 		ropts.ResolveCap = g.refreshResolveCap
+	}
+	if g.refreshBatch > 0 {
+		// A slicing pass steps aside between steps for a writer waiting on
+		// the lock (freshness.fair_lock).
+		lockPath := filepath.Join(filepath.Dir(g.DBPath()), "reindex.lock")
+		fair := g.Config().Freshness.FairLock
+		ropts.ShouldYield = func() bool { return indexLockWaiters(lockPath, fair) }
 	}
 	// Read once for a resolve.backlog an earlier build left beside the index.
 	ropts.BacklogDir = filepath.Dir(g.DBPath())
@@ -791,7 +799,6 @@ func refreshIndex(
 	}
 	stats, err := pipeline.Refresh(ctx, reg, current.ID, walker, ropts)
 	if g.refreshRemaining != nil {
-		Engine:    pipeline.EngineFrom(g.Config().IncrementalEngine),
 		g.refreshRemaining.Store(stats.Remaining)
 	}
 	if err != nil {
@@ -834,13 +841,6 @@ func headRevision(ctx context.Context, root string) string {
 	repo, err := acquiregit.Open(root)
 	if err != nil {
 		return ""
-	if g.refreshBatch > 0 {
-		// A slicing pass steps aside between steps for a writer waiting on
-		// the lock (freshness.fair_lock).
-		lockPath := filepath.Join(filepath.Dir(g.DBPath()), "reindex.lock")
-		fair := g.Config().Freshness.FairLock
-		ropts.ShouldYield = func() bool { return indexLockWaiters(lockPath, fair) }
-	}
 	}
 	sha, err := repo.HeadSHA(ctx)
 	if err != nil {
