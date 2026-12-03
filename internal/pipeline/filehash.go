@@ -3,8 +3,12 @@ package pipeline
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"sort"
 	"strconv"
+	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/analyze"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/infer"
@@ -60,4 +64,93 @@ func ownerName(defs []model.Symbol, line int) string {
 		}
 	}
 	return best
+}
+
+// ormTablenameVerb marks an access that is really a declaration: a SQLAlchemy
+// model naming its table (registry.ormModels reads exactly these).
+const ormTablenameVerb = "sqlalchemy.__tablename__"
+
+// noneHash is the hash of an empty declaration side. It differs from "" (not
+// computed), so a file with no declarations compares equal to itself.
+const noneHash = "none"
+
+// FamilyHashes is the declaration side of each run-wide fact family for one
+// file: what a binder joins the use rows of OTHER files to. Positions are left
+// out, as in SummaryHash; the order of declarations is kept where a binder
+// picks the first (tables), so reordering two declarations of one name moves
+// the hash.
+//
+//	tables:       table symbols, columns, and the model classes that name a table
+//	config:       configuration key symbols
+//	client calls: endpoint symbols and the exposures that route to handlers
+func FamilyHashes(facts FileFacts, symbols []model.Symbol) registry.FileHashes {
+	hash := func(parts []string, ordered bool) string {
+		if len(parts) == 0 {
+			return noneHash
+		}
+		if !ordered {
+			sort.Strings(parts)
+		}
+		h := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+		return hex.EncodeToString(h[:])
+	}
+	ordered := append([]model.Symbol(nil), symbols...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Range.Start.Line < ordered[j].Range.Start.Line })
+	var tables, config, endpoints []string
+	for _, s := range ordered {
+		switch s.Kind {
+		case model.KindTable:
+			tables = append(tables, "table\x1f"+s.Name+"\x1f"+s.FQN)
+		case model.KindConfiguration:
+			config = append(config, s.Name+"\x1f"+s.FQN)
+		case model.KindEndpoint:
+			endpoints = append(endpoints, s.Name+"\x1f"+s.FQN+"\x1f"+s.Signature)
+		}
+	}
+	for _, a := range facts.Analysis.Accesses {
+		if a.Verb != ormTablenameVerb {
+			continue
+		}
+		// The class whose lines contain the statement, as ormModels joins it.
+		class, span := "", -1
+		for _, s := range ordered {
+			if s.Kind != model.KindClass || s.Range.Start.Line > a.Line || a.Line > s.Range.End.Line {
+				continue
+			}
+			if n := s.Range.End.Line - s.Range.Start.Line; span < 0 || n < span {
+				class, span = s.Name, n
+			}
+		}
+		tables = append(tables, "model\x1f"+class+"\x1f"+strings.ToLower(a.Table))
+	}
+	for _, c := range facts.Analysis.Columns {
+		tables = append(tables, "col\x1f"+fmt.Sprintf("%+v", columnKey(c)))
+	}
+	for _, e := range facts.Analysis.Exposures {
+		endpoints = append(endpoints, "exp\x1f"+fmt.Sprintf("%+v", exposureKey(e)))
+	}
+	return registry.FileHashes{
+		Tables:      hash(tables, true),
+		Config:      hash(config, false),
+		ClientCalls: hash(endpoints, true),
+	}
+}
+
+// columnKey is a column fact without its position.
+func columnKey(c analyze.ColumnFact) analyze.ColumnFact {
+	c.Line = 0
+	return c
+}
+
+// exposureKey is an exposure without its position.
+func exposureKey(e analyze.Exposure) analyze.Exposure {
+	e.Line = 0
+	return e
+}
+
+// withFamilies is h with the declaration hashes of the families merged in.
+func withFamilies(h registry.FileHashes, facts FileFacts, symbols []model.Symbol) registry.FileHashes {
+	f := FamilyHashes(facts, symbols)
+	h.Tables, h.Config, h.ClientCalls = f.Tables, f.Config, f.ClientCalls
+	return h
 }

@@ -78,6 +78,10 @@ type IncrementalStats struct {
 	// IdentityFallbacks counts files the v2 engine could not update in place
 	// (a UNIQUE conflict) and deleted and re-inserted instead. Each is logged.
 	IdentityFallbacks int
+	// ScopedBinders counts the table and configuration binders that ran over
+	// the changed files only (engine v2, no declaration of their family
+	// changed).
+	ScopedBinders int
 	// SummaryCutoffs counts modified files whose summary hash did not change
 	// (v2): nothing beyond the file itself was selected for them.
 	SummaryCutoffs int
@@ -391,6 +395,11 @@ func Incremental(
 	var touched []registry.FileStat
 	tableTouched := false
 	configTouched := false
+	// Under v2: whether a changed, added or deleted file changed what it
+	// DECLARES for a binder family, so that a use anywhere may bind
+	// differently. Without it, only the changed files' own use rows are bound
+	// again (see FamilyHashes).
+	var declTables, declConfig bool
 	ahead := startParseAhead(ctx, walker, parsers, changes, opts.Workers)
 	defer ahead.stop()
 	for i, ch := range changes {
@@ -412,6 +421,16 @@ func Incremental(
 		case ChangeDeleted:
 			tableTouched = true
 			configTouched = true
+			if opts.Engine.V2() && plan != nil {
+				// Read before the delete takes the row with it. A family not
+				// recorded as empty may have declared something.
+				stored, ok, err := reg.StoredFileHashes(ctx, runID, ch.Path)
+				if err != nil {
+					return stats, fmt.Errorf("hashes of %s: %w", ch.Path, err)
+				}
+				dt, dc := declMoved(stored, ok, registry.FileHashes{Tables: noneHash, Config: noneHash, ClientCalls: noneHash})
+				declTables, declConfig = declTables || dt, declConfig || dc
+			}
 			// Removes the file's symbols, its search rows, and every edge it
 			// evidenced. Stale edges surviving a delete is precisely the
 			// failure spec §44 requires us to prevent.
@@ -484,7 +503,21 @@ func Incremental(
 					// Only when the pass resolves: a hash recorded for a file
 					// whose dependants were never re-resolved would cut the
 					// next pass off from changes nothing has acted on.
-					replaceOpts = append(replaceOpts, registry.WithFileHashes(registry.FileHashes{Summary: summary}))
+					hashes := withFamilies(registry.FileHashes{Summary: summary}, facts, symbols)
+					replaceOpts = append(replaceOpts, registry.WithFileHashes(hashes))
+					var stored registry.FileHashes
+					var have bool
+					if ch.Kind == ChangeModified {
+						var err error
+						if stored, have, err = reg.StoredFileHashes(ctx, runID, f.Path); err != nil {
+							return stats, fmt.Errorf("hashes of %s: %w", f.Path, err)
+						}
+					} else {
+						// A new file declared nothing before.
+						stored, have = registry.FileHashes{Tables: noneHash, Config: noneHash, ClientCalls: noneHash}, true
+					}
+					dt, dc := declMoved(stored, have, hashes)
+					declTables, declConfig = declTables || dt, declConfig || dc
 					if err := plan.noteBefore(ctx, reg, runID, f.Path, summary); err != nil {
 						return stats, fmt.Errorf("summary of %s: %w", f.Path, err)
 					}
@@ -525,6 +558,9 @@ func Incremental(
 			}
 			keptCompiler = append(keptCompiler, placed.KeptCompilerEdges...)
 			if placed.Fallback {
+				// Fresh ids: a binding that pointed at one of this file's
+				// declarations is gone, whatever its hash says.
+				declTables, declConfig = true, true
 				stats.IdentityFallbacks++
 				slog.Warn("incremental: could not keep definition ids; replaced the file whole",
 					"path", f.Path)
@@ -616,12 +652,36 @@ func Incremental(
 			r := RestoreCompilerProof(ctx, reg, runID, opts.Root, changes)
 			stats.CompilerProofRestored = int64(r.Restored)
 		}
-		if tableTouched {
+		var changedIDs []int64
+		if opts.Engine.V2() && (!declTables || !declConfig) {
+			changedIDs = plan.changedFileIDs(ctx, reg, runID)
+		}
+		switch {
+		case opts.Engine.V2() && !declTables && tableTouched:
+			// Nothing to bind when only files were deleted: their rows went
+			// with them.
+			if len(changedIDs) > 0 {
+				stats.ScopedBinders++
+				if _, err := reg.BindTableAccessesIn(ctx, runID, changedIDs); err != nil {
+					return stats, fmt.Errorf("bind table accesses: %w", err)
+				}
+			}
+		case tableTouched || (opts.Engine.V2() && declTables):
 			if _, err := reg.BindTableAccesses(ctx, runID); err != nil {
 				return stats, fmt.Errorf("bind table accesses: %w", err)
 			}
 		}
-		if configTouched {
+		switch {
+		case opts.Engine.V2() && !declConfig && configTouched:
+			// Nothing to bind when only files were deleted: their rows went
+			// with them.
+			if len(changedIDs) > 0 {
+				stats.ScopedBinders++
+				if _, err := reg.BindConfigUsagesIn(ctx, runID, changedIDs); err != nil {
+					return stats, fmt.Errorf("bind config usages: %w", err)
+				}
+			}
+		case configTouched || (opts.Engine.V2() && declConfig):
 			if _, err := reg.BindConfigUsages(ctx, runID); err != nil {
 				return stats, fmt.Errorf("bind config usages: %w", err)
 			}

@@ -33,6 +33,17 @@ type ConfigBindStats struct {
 
 // BindConfigUsages links configuration reads to the keys that declare them.
 func (r *Registry) BindConfigUsages(ctx context.Context, runID int64) (ConfigBindStats, error) {
+	return r.bindConfigUsages(ctx, runID, nil, false)
+}
+
+// BindConfigUsagesIn binds the configuration reads of the given files only,
+// for an incremental pass in which no configuration key was declared or
+// removed.
+func (r *Registry) BindConfigUsagesIn(ctx context.Context, runID int64, fileIDs []int64) (ConfigBindStats, error) {
+	return r.bindConfigUsages(ctx, runID, fileIDs, true)
+}
+
+func (r *Registry) bindConfigUsages(ctx context.Context, runID int64, fileIDs []int64, scoped bool) (ConfigBindStats, error) {
 	var st ConfigBindStats
 
 	keys, err := r.symbolsByName(ctx, runID, model.KindConfiguration)
@@ -44,9 +55,15 @@ func (r *Registry) BindConfigUsages(ctx context.Context, runID int64) (ConfigBin
 		return st, err
 	}
 
-	rows, err := r.db.QueryContext(ctx, `
+	q := `
 		SELECT id, key_name, mechanism, COALESCE(src_symbol_id, 0), start_line, file_id
-		  FROM config_usages WHERE index_run_id = ?`, runID)
+		  FROM config_usages WHERE index_run_id = ?`
+	args := []any{runID}
+	if scoped {
+		q += ` AND file_id IN (SELECT value FROM json_each(?))`
+		args = append(args, jsonIDs(fileIDs))
+	}
+	rows, err := r.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return st, fmt.Errorf("registry: read config usages: %w", err)
 	}

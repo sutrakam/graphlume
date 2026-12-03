@@ -224,9 +224,9 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 		}
 	}
 
-	if err := s.writer.SetFileHashes(ctx, fileID, registry.FileHashes{
+	if err := s.writer.SetFileHashes(ctx, fileID, withFamilies(registry.FileHashes{
 		Summary: SummaryHash(f.Language, symbols, registryImports(facts), facts.References),
-	}); err != nil {
+	}, facts, symbols)); err != nil {
 		return fmt.Errorf("hashes of %s: %w", f.Path, err)
 	}
 

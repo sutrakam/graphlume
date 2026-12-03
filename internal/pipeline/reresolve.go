@@ -1115,3 +1115,29 @@ func goPath(paths []string) bool {
 	}
 	return false
 }
+
+// declMoved reports, per family, whether the declaration side differs from
+// what the index recorded. A missing row or an empty hash means "not
+// computed", which counts as moved.
+func declMoved(stored registry.FileHashes, ok bool, now registry.FileHashes) (tables, config bool) {
+	if !ok {
+		return true, true
+	}
+	moved := func(was, is string) bool { return was == "" || was != is }
+	return moved(stored.Tables, now.Tables), moved(stored.Config, now.Config)
+}
+
+// changedFileIDs is the ids of the files this pass wrote.
+func (p *reresolvePlan) changedFileIDs(ctx context.Context, reg *registry.Registry, runID int64) []int64 {
+	files, err := reg.RunFiles(ctx, runID)
+	if err != nil {
+		return nil
+	}
+	var ids []int64
+	for _, f := range files {
+		if _, ok := p.after[f.Path]; ok {
+			ids = append(ids, f.ID)
+		}
+	}
+	return ids
+}

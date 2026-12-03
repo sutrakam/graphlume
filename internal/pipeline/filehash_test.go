@@ -125,3 +125,20 @@ func mutateSymbolFor(t *testing.T, s *model.Symbol, sigField string) {
 		t.Fatalf("SymbolSignature.%s is new: add it to mutateSymbolFor", sigField)
 	}
 }
+
+func TestFamilyHashes(t *testing.T) {
+	facts := FileFacts{File: model.File{Path: "db.sql", Language: "sql"}}
+	syms := []model.Symbol{{Kind: model.KindTable, Name: "users", FQN: "db.sql:users"}}
+	a := FamilyHashes(facts, syms)
+	syms[0].Range.Start.Line = 40
+	if b := FamilyHashes(facts, syms); b != a {
+		t.Error("moving a table declaration changed the tables hash")
+	}
+	syms[0].FQN = "db.sql:accounts"
+	if b := FamilyHashes(facts, syms); b.Tables == a.Tables {
+		t.Error("renaming a table did not change the tables hash")
+	}
+	if a.Config != "none" || a.ClientCalls != "none" {
+		t.Errorf("empty families hash %q %q, want none", a.Config, a.ClientCalls)
+	}
+}

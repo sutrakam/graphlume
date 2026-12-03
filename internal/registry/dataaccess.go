@@ -82,6 +82,16 @@ func accessEdgeKinds(access string) []model.EdgeKind {
 // writes only edges that are missing, so it is safe to call from both a full
 // index and an incremental update.
 func (r *Registry) BindTableAccesses(ctx context.Context, runID int64) (AccessBindStats, error) {
+	return r.bindTableAccesses(ctx, runID, nil, false)
+}
+
+// BindTableAccessesIn binds the table accesses of the given files only, for an
+// incremental pass in which no table declaration changed.
+func (r *Registry) BindTableAccessesIn(ctx context.Context, runID int64, fileIDs []int64) (AccessBindStats, error) {
+	return r.bindTableAccesses(ctx, runID, fileIDs, true)
+}
+
+func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs []int64, scoped bool) (AccessBindStats, error) {
 	var st AccessBindStats
 
 	tables, err := r.tableSymbols(ctx, runID)
@@ -89,11 +99,17 @@ func (r *Registry) BindTableAccesses(ctx context.Context, runID int64) (AccessBi
 		return st, err
 	}
 
-	rows, err := r.db.QueryContext(ctx, `
+	q := `
 		SELECT id, table_name, access, verb, COALESCE(src_symbol_id, 0),
 		       start_line, certain, file_id
 		  FROM table_accesses
-		 WHERE index_run_id = ?`, runID)
+		 WHERE index_run_id = ?`
+	args := []any{runID}
+	if scoped {
+		q += ` AND file_id IN (SELECT value FROM json_each(?))`
+		args = append(args, jsonIDs(fileIDs))
+	}
+	rows, err := r.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return st, fmt.Errorf("registry: read table accesses: %w", err)
 	}

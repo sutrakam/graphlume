@@ -135,6 +135,16 @@ type CallBindStats struct {
 // writes only the edges that are missing, so it is safe to call from both a
 // full index and an incremental update — exactly as BindTableAccesses is.
 func (r *Registry) BindClientCalls(ctx context.Context, runID int64) (CallBindStats, error) {
+	return r.bindClientCalls(ctx, runID, nil, false)
+}
+
+// BindClientCallsIn binds the client calls of the given files only, for an
+// incremental pass in which no endpoint was declared, changed or removed.
+func (r *Registry) BindClientCallsIn(ctx context.Context, runID int64, fileIDs []int64) (CallBindStats, error) {
+	return r.bindClientCalls(ctx, runID, fileIDs, true)
+}
+
+func (r *Registry) bindClientCalls(ctx context.Context, runID int64, fileIDs []int64, scoped bool) (CallBindStats, error) {
 	var st CallBindStats
 
 	routes, err := r.endpointRoutes(ctx, runID)
@@ -150,12 +160,18 @@ func (r *Registry) BindClientCalls(ctx context.Context, runID int64) (CallBindSt
 	// order — an ambiguity is refused rather than resolved by whoever came
 	// first — but the edge batch and the unbound sample do, and determinism is
 	// load-bearing here (see digest.go).
-	rows, err := r.db.QueryContext(ctx, `
+	q := `
 		SELECT id, file_id, method, path, COALESCE(src_symbol_id, 0),
 		       start_line, dynamic, confidence, client
 		  FROM client_calls
-		 WHERE index_run_id = ?
-		 ORDER BY file_id, start_line, path, id`, runID)
+		 WHERE index_run_id = ?`
+	args := []any{runID}
+	if scoped {
+		q += ` AND file_id IN (SELECT value FROM json_each(?))`
+		args = append(args, jsonIDs(fileIDs))
+	}
+	rows, err := r.db.QueryContext(ctx, q+`
+		 ORDER BY file_id, start_line, path, id`, args...)
 	if err != nil {
 		return st, fmt.Errorf("registry: read client calls: %w", err)
 	}
