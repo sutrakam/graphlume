@@ -1,21 +1,31 @@
-# Hardening plan status (audited 2026-12-03 against `dev` @ acb804f)
+# Hardening plan status (updated 2026-12-03 against `dev`)
 
-Derived from commit subjects since `974940f`, plus a check of which new packages have importers. A task is "done" only if a commit implements it; "unwired" means the package exists but nothing imports it.
+Every task below is implemented and committed except the ones listed under "Not done". Nothing is pushed.
 
-| WS | Done | Pending |
-|---|---|---|
-| W0 | T1-T19 (all) | none |
-| W1 | T1-T13 (all) | none |
-| W2 | T3, T4, T6, T7, T8, T9, T10, T11 | T1 (modernc still v1.56.0), T2, T5, T12-T21 |
-| W3 | T0, T1, T2, T5, T7-T10, T13-T21, T23 | T3, T4, T6, T11, T12, T22, T24, T25, T26 |
-| W4 | T1-T5, T9, T13, T15, T16, T19, T21, T23, T26, T27, T28, T31, T32, T34 | T6, T7, T8, T10, T11, T12, T14, T17, T18, T20, T22, T24, T25, T29, T30, T33, T35, T36 |
-| W5 | none | T1-T21 |
-| W6 | none | T1-T25 |
-| W7 | T4, T8 | T1-T3, T5-T7, T9-T24 |
-| W8 | T2 | T1, T3-T21 |
+| WS | State |
+|---|---|
+| W0 oracle | complete (T1-T19) |
+| W1 live defects | complete (T1-T13) |
+| W2 storage | complete (T1-T20); T21 skipped (measured: context handling is under the 5% rule) |
+| W3 security and CI | complete (T0-T26) |
+| W4 freshness and process | complete except T30 (condition did not fire: 0 dropped lines at the default lock wait) and T33 (needs a live Claude Code session) |
+| W5 identity and invalidation | complete except T21 (decision record says do not build: edge reads are 0% of tool time, `docs/rfc-review/decisions/read-path.md`) |
+| W6 indexers | complete except T19 (measured: dependency loading is 30-31% of the type-check, below the 40% rule) |
+| W7 supply chain and launch | complete except T19 (Winget needs a manual first submission) and T24 (SLSA L3, deferred until after v1.1.0) |
+| W8 agent UX and accuracy | complete; T10 needs a maintainer capture, T18 does nothing until the calibration table is generated |
 
-Unwired packages (built, no importer): `sched`, `lease`, `governor`, `ticket`, `extractver`, `proofsource`. Their consumer tasks are W4 T11/T18/T20/T22/T24/T25, W7 T10-T12.
+## Maintainer steps (not code)
 
-Notes
-- W4 migration landed as `0009_resolve_queue.sql` (plan said 0008); numbering is next-free, as the master plan allows.
-- Baseline at audit: `go build ./...` and `go vet ./...` pass.
+- W4 T33 and W8 T10: run a live Claude Code session. W4 T35/T36 (`hook_pre_tool`, `init --claude --hook=mcp`) are unverified until T33 runs. W8 T10: `GRAPHLUME_HOOK_CAPTURE=1 claude` in a scratch project, read a file over 300 lines, record the Read `tool_response` shape in the W8 plan, then remove `internal/cli/hook_capture.go`.
+- W8 T17: `go build -o /tmp/graphlume-cal ./cmd/graphlume`, then `scripts/bench/calibrate/run.sh /tmp/graphlume-cal /tmp/graphlume-calibration` (needs network; rewrites `internal/calibration/table_gen.go`). Until then `accuracy.calibrated_tiers` has no effect. The SHAs in `corpus.json` were copied from the plan and not re-checked.
+- W7: real mcpb hashes in `server.json`; make the DCO check required in branch protection after the next publish; the Docker/strace egress run (T14 step 5), the `publish.sh` round trip (T17 step 6), the stamper (T18).
+- Decisions: D9 (fix-time number in SECURITY.md, now 30 days); D-W8-1 (default MCP profile; kept `MCPMinimal`, so `init` writes minimal where it wrote compact and `setup` writes minimal where it wrote standard).
+- Platform checks: `install.ps1` under PowerShell; the ticket file rename on Windows (`internal/ticket`).
+- The W6 Node pin was checked against nodejs.org SHASUMS256 but the `.asc` signature was not GPG-verified.
+
+## Known limits
+
+- `GRAPHLUME_OFFLINE` now allows loopback fetches (needed by `indexers bundle` and `install --from`).
+- WAL soak test (`GRAPHLUME_WAL_SOAK=1`) fails today: back-to-back readers pin the WAL (3.7 GB without `-race`). The bound is not tuned.
+- Four known crash-recovery gaps are registered for the `reindex-flip` scenario (crash after publish, before resolve).
+- Schema is v18. The next migration is `0019_`.
