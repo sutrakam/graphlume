@@ -85,6 +85,9 @@ type IncrementalStats struct {
 	// DurableFiles counts changed vendored or generated files, which take
 	// the coarse selection under v2.
 	DurableFiles int
+	// ReResolvedPaths is the files this pass resolved again, sorted; `graphlume
+	// doctor --engine` compares them between engines.
+	ReResolvedPaths []string
 	// SummaryCutoffs counts modified files whose summary hash did not change
 	// (v2): nothing beyond the file itself was selected for them.
 	SummaryCutoffs int
@@ -602,6 +605,7 @@ func Incremental(
 			return stats, fmt.Errorf("incremental resolve: %w", err)
 		}
 		stats.ReResolved = int64(len(paths))
+		stats.ReResolvedPaths = paths
 		stats.SummaryCutoffs = len(plan.cutoff)
 		stats.DurableFiles = len(plan.durable)
 		// The type check judges the heuristic calls of every Go file it is

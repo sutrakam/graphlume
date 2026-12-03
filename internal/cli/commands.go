@@ -1017,6 +1017,7 @@ func newDoctorCmd(g *Global) *cobra.Command {
 	var precision bool
 	var vacuum bool
 	var size bool
+	var engine bool
 	var locks bool
 	var claude bool
 	var bundle bool
@@ -1040,6 +1041,12 @@ Exit status: 0 when every check is ok or only warns, 1 when one warns and
 --strict is given, 2 when one is blocking (a failure).
 
 --bundle exports a sanitized issue diagnostic bundle (JSON) for reporting bugs.
+
+--engine copies the index twice, brings each copy up to date with one of the
+incremental engines (index.incremental_engine v1 and v2), and compares the
+files each re-resolved and the graph it left. It exits non-zero when the
+graphs differ. The live index is only read; run it after editing files and
+before the next index to check a repository against the v2 engine.
 
 --verify-index runs the graph invariant gate: dangling edges, orphaned
 symbols, and edges claiming compiler certainty without compiler evidence.
@@ -1084,6 +1091,24 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 					return emitJSON(cmd.OutOrStdout(), r)
 				}
 				writeLocks(cmd.OutOrStdout(), r)
+				return nil
+			}
+			if engine {
+				cfg := g.Config()
+				rep, err := compareEngines(cmd.Context(), g.DBPath(), cfg.RepoRoot, cfg)
+				if err != nil {
+					return err
+				}
+				if g.JSON {
+					if err := emitJSON(cmd.OutOrStdout(), rep); err != nil {
+						return err
+					}
+				} else {
+					writeEngineReport(cmd.OutOrStdout(), rep)
+				}
+				if !rep.DigestsEqual {
+					return fmt.Errorf("the v2 engine left a different graph than v1 (%s vs %s)", rep.DigestV2, rep.DigestV1)
+				}
 				return nil
 			}
 			if size {
@@ -1270,6 +1295,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	cmd.Flags().BoolVar(&vacuum, "vacuum", false, "reclaim freelist pages and defragment index database")
 	cmd.Flags().BoolVar(&locks, "locks", false, "report who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck")
 	cmd.Flags().BoolVar(&claude, "claude", false, "check only how Claude Code is set up to use GraphLume: status line, MCP registration, tool list, cache plugins and the PreToolUse hook; reads files, sends nothing")
+	cmd.Flags().BoolVar(&engine, "engine", false, "run the v1 and v2 incremental engines on copies of the index and compare them")
 	cmd.Flags().BoolVar(&size, "size", false, "report where the space under .graphlume goes: each table with its indexes, the write-ahead log, free pages and compiler indexes")
 	cmd.Flags().BoolVarP(&bundle, "bundle", "b", false, "export a complete, sanitized issue diagnostic bundle (JSON) for reporting bugs")
 	cmd.Flags().StringVar(&bundleOut, "bundle-out", "", "output file path for --bundle")
