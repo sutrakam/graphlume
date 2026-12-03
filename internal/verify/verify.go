@@ -73,6 +73,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
 	"github.com/satyendrakumarsingh/graphlume/internal/compile"
+	"github.com/satyendrakumarsingh/graphlume/internal/engine"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -548,19 +549,26 @@ func (v *Verifier) checkScope(c compile.Contract, changed map[string]struct{}, r
 			continue
 		}
 		reason := strings.TrimSpace(ex.Why)
+		standing, severity := StandingFact, "high"
+		summary := fmt.Sprintf("%s was edited, and the contract listed it as out of scope.", p)
+		if ex.Origin == compile.OriginRanking && engine.EdgeCorrectness() {
+			// The context pack dropped this file when ranking; nobody said
+			// not to touch it. Worth a look, not a failed contract.
+			standing, severity = StandingLead, "low"
+			summary = fmt.Sprintf("%s was edited; the context pack had left it out when ranking (%s), which is not an instruction.", p, orReason(ex.Why))
+		}
 		out = append(out, Finding{
-			Kind:   KindOutOfScopeEdit,
-			Symbol: ex.Symbol,
-			Path:   p,
-			Summary: fmt.Sprintf(
-				"%s was edited, and the contract listed it as out of scope.", p),
+			Kind:    KindOutOfScopeEdit,
+			Symbol:  ex.Symbol,
+			Path:    p,
+			Summary: summary,
 			// Directly observed: the file is in the change set and in the
 			// contract's exclusion list. Nothing was inferred, so this is a
 			// fact whatever the index believes about anything.
 			Evidence:   fmt.Sprintf("contract out-of-scope entry for %s", excludedRef(ex, p)),
 			Confidence: model.ConfidenceExact,
-			Standing:   StandingFact,
-			Severity:   "high",
+			Standing:   standing,
+			Severity:   severity,
 			// The contract's own words, verbatim. Rewriting the reason would
 			// replace a claim the context engine can defend with one this
 			// package cannot.
@@ -631,6 +639,13 @@ func excludedRef(ex compile.ScopeItem, p string) string {
 		return ex.Symbol + " (" + p + ")"
 	}
 	return p
+}
+
+func orReason(s string) string {
+	if s = strings.TrimSpace(s); s != "" {
+		return s
+	}
+	return "no reason given"
 }
 
 // ----------------------------------------------------------- architecture
