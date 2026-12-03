@@ -23,6 +23,11 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
+// afterReplaceFileForTest, when set, runs after a changed file's row is
+// written and before the rest of its rows. Tests use it to fail a write
+// half way. Nil outside tests.
+var afterReplaceFileForTest func(path string) error
+
 // ChangeKind classifies what happened to a file since the last index.
 type ChangeKind string
 
@@ -444,8 +449,14 @@ func Incremental(
 				text, _ := security.RedactFile(f.Path, string(facts.Content))
 				replaceOpts = append(replaceOpts, registry.WithContent(text))
 			}
+			replaceOpts = append(replaceOpts, registry.WithHashPending())
 			if err := reg.ReplaceFile(ctx, runID, &f, symbols, nil, replaceOpts...); err != nil {
 				return stats, fmt.Errorf("replace %s: %w", ch.Path, err)
+			}
+			if afterReplaceFileForTest != nil {
+				if err := afterReplaceFileForTest(ch.Path); err != nil {
+					return stats, fmt.Errorf("replace %s: %w", ch.Path, err)
+				}
 			}
 			// ReplaceFile has written real row ids back into symbols and f, so
 			// the staged analysis rows can be attributed now.
@@ -466,6 +477,10 @@ func Incremental(
 			// resolve and its call edges never came back.
 			if err := writeIncrementalReferences(ctx, reg, runID, f.ID, facts); err != nil {
 				return stats, fmt.Errorf("references for %s: %w", ch.Path, err)
+			}
+			// Last: the hash that lets the next Diff trust this file.
+			if err := reg.SetFileContentHash(ctx, runID, f.ID, f.ContentHash); err != nil {
+				return stats, fmt.Errorf("content hash of %s: %w", ch.Path, err)
 			}
 			if plan != nil {
 				plan.noteWritten(f, symbols, registryImports(facts))
