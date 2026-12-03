@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 
@@ -190,5 +191,91 @@ func TestModelNoticeHasNoInventedCopyright(t *testing.T) {
 				t.Errorf("%s: the licence beside the asset lacks the MIT text %q", p.ModelID, want)
 			}
 		}
+	}
+}
+
+// fakeGoDeps puts a go on PATH that answers `go list -m -json all` with the
+// module graph and `go list -deps` with what a target links: example.com/a
+// everywhere, example.com/b only on windows, example.com/ts only in the cgo
+// build, and example.com/testonly in the graph but linked nowhere.
+func fakeGoDeps(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake go is a shell script")
+	}
+	dir := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+  "list -m -json all")
+    printf '{"Path":"example.com/a","Version":"v1.0.0"}{"Path":"example.com/b","Version":"v2.0.0","Indirect":true}{"Path":"example.com/testonly","Version":"v0.1.0"}{"Path":"example.com/ts","Version":"v0.3.0"}' ;;
+  *cgo_parser*)
+    printf 'example.com/a v1.0.0\nexample.com/ts v0.3.0\n' ;;
+  list\ -deps*)
+    if [ "$GOOS" = windows ]; then printf 'example.com/a v1.0.0\nexample.com/b v2.0.0\n'; else printf 'example.com/a v1.0.0\n'; fi ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755); err != nil { //nolint:gosec // test stand-in must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+}
+
+// THIRD_PARTY.md once listed the whole module graph (176 modules, 31 with an
+// unknown licence) while the binary linked 67, so it claimed test-only
+// modules were "compiled into the released binary". It now lists what each
+// release target links, which is exactly what `go version -m` prints.
+func TestShippedModulesComeFromTheBuildNotTheGraph(t *testing.T) {
+	fakeGoDeps(t)
+	mods, err := listShippedModules(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]moduleInfo{}
+	for _, m := range mods {
+		got[m.Path] = m
+	}
+	if _, ok := got["example.com/testonly"]; ok {
+		t.Error("a module no target links is listed")
+	}
+	if a := got["example.com/a"]; targetsCell(a) != "all" || a.Indirect || a.CgoOnly {
+		t.Errorf("example.com/a = %+v (targets %q), want linked everywhere, direct", a, targetsCell(a))
+	}
+	if b := got["example.com/b"]; targetsCell(b) != "windows/amd64" || !b.Indirect {
+		t.Errorf("example.com/b = %+v (targets %q), want windows/amd64 only, indirect", b, targetsCell(b))
+	}
+	if ts := got["example.com/ts"]; !ts.CgoOnly {
+		t.Errorf("example.com/ts = %+v, want cgo-only", ts)
+	}
+	doc := renderThirdParty(mods)
+	if !strings.Contains(doc, "| `example.com/b` | v2.0.0 | no | unknown | windows/amd64 |") {
+		t.Errorf("windows-only row missing:\n%s", doc)
+	}
+	cgo := doc[strings.Index(doc, "## Linked only into the cgo builds"):]
+	if !strings.Contains(cgo, "`example.com/ts`") {
+		t.Errorf("cgo-only module not in its own section:\n%s", doc)
+	}
+	if strings.Contains(doc, "Every module below is compiled into the released binary") {
+		t.Error("the old, false header is still written")
+	}
+}
+
+// releaseTargets must be the builds release.yml runs, or the inventory
+// describes binaries nobody ships.
+func TestReleaseTargetsMatchTheWorkflow(t *testing.T) {
+	wf := repoFile(t, ".github/workflows/release.yml")
+	re := regexp.MustCompile(`CGO_ENABLED=([01]) GOOS=([a-z0-9]+) GOARCH=([a-z0-9]+) go build( -tags cgo_parser)?`)
+	var inWorkflow []string
+	for _, m := range re.FindAllStringSubmatch(wf, -1) {
+		inWorkflow = append(inWorkflow, releaseTarget{GOOS: m[2], GOARCH: m[3], Cgo: m[1] == "1"}.String())
+	}
+	var ours []string
+	for _, rt := range releaseTargets {
+		ours = append(ours, rt.String())
+	}
+	sort.Strings(inWorkflow)
+	sort.Strings(ours)
+	if strings.Join(inWorkflow, " ") != strings.Join(ours, " ") {
+		t.Errorf("release.yml builds %v; releaseTargets lists %v", inWorkflow, ours)
 	}
 }

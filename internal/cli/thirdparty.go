@@ -35,6 +35,11 @@ type moduleInfo struct {
 	// License is the SPDX expression found in the local module cache, or
 	// empty. Not part of `go list` output.
 	License string `json:"-"`
+	// Targets are the release builds that link the module, as
+	// releaseTarget.String() spells them. Not part of `go list` output.
+	Targets []string `json:"-"`
+	// CgoOnly is a module linked only into the cgo builds.
+	CgoOnly bool `json:"-"`
 }
 
 // listModules returns every module in the build graph except the main module.
@@ -75,6 +80,140 @@ func listModules(root string) ([]moduleInfo, error) {
 	return mods, nil
 }
 
+// releaseTarget is one binary .github/workflows/release.yml builds.
+type releaseTarget struct {
+	GOOS, GOARCH string
+	Cgo          bool // CGO_ENABLED=1 -tags cgo_parser: the *_cgo archives
+}
+
+func (t releaseTarget) String() string {
+	s := t.GOOS + "/" + t.GOARCH
+	if t.Cgo {
+		s += "+cgo"
+	}
+	return s
+}
+
+// releaseTargets mirrors the go build lines of release.yml;
+// TestReleaseTargetsMatchTheWorkflow keeps the two in step.
+var releaseTargets = []releaseTarget{
+	{GOOS: "darwin", GOARCH: "amd64"}, {GOOS: "darwin", GOARCH: "arm64"},
+	{GOOS: "linux", GOARCH: "amd64"}, {GOOS: "linux", GOARCH: "arm64"},
+	{GOOS: "windows", GOARCH: "amd64"},
+	{GOOS: "linux", GOARCH: "amd64", Cgo: true}, {GOOS: "linux", GOARCH: "arm64", Cgo: true},
+}
+
+// goCommandEnv is the environment go is run with: the installed Go answers
+// unless the user chose otherwise (see listModules).
+func goCommandEnv() []string {
+	env := os.Environ()
+	if strings.TrimSpace(os.Getenv("GOTOOLCHAIN")) == "" {
+		env = append(env, "GOTOOLCHAIN=local")
+	}
+	return env
+}
+
+// linkedModules lists the modules whose packages ./cmd/graphlume links for
+// one target: exactly the `dep` lines `go version -m` prints for that
+// binary, computed without building it.
+func linkedModules(ctx context.Context, root string, t releaseTarget) (map[string]string, error) {
+	args := []string{"list", "-deps"}
+	cgo := "0"
+	if t.Cgo {
+		args = append(args, "-tags", "cgo_parser")
+		cgo = "1"
+	}
+	args = append(args, "-f", "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}", "./cmd/graphlume")
+	cmd := exec.CommandContext(ctx, "go", args...)
+	cmd.Dir = root
+	cmd.Env = append(goCommandEnv(), "GOOS="+t.GOOS, "GOARCH="+t.GOARCH, "CGO_ENABLED="+cgo)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go list -deps for %s: %w: %s", t, err, strings.TrimSpace(stderr.String()))
+	}
+	mods := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		path, ver, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if ok && path != "" {
+			mods[path] = ver
+		}
+	}
+	return mods, nil
+}
+
+// listShippedModules returns every module linked into at least one release
+// binary, with the targets that link it. Direct or indirect comes from the
+// module graph.
+func listShippedModules(root string) ([]moduleInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	graph, err := listModules(root)
+	if err != nil {
+		return nil, err
+	}
+	indirect := map[string]bool{}
+	for _, m := range graph {
+		indirect[m.Path] = m.Indirect
+	}
+	byPath := map[string]*moduleInfo{}
+	pure := map[string]bool{}
+	for _, t := range releaseTargets {
+		mods, err := linkedModules(ctx, root, t)
+		if err != nil {
+			return nil, err
+		}
+		for p, v := range mods {
+			m := byPath[p]
+			if m == nil {
+				m = &moduleInfo{Path: p, Version: v, Indirect: indirect[p]}
+				byPath[p] = m
+			}
+			if m.Version != v {
+				return nil, fmt.Errorf("the release targets link %s at two versions, %s and %s", p, m.Version, v)
+			}
+			m.Targets = append(m.Targets, t.String())
+			if !t.Cgo {
+				pure[p] = true
+			}
+		}
+	}
+	out := make([]moduleInfo, 0, len(byPath))
+	for p, m := range byPath {
+		m.CgoOnly = !pure[p]
+		out = append(out, *m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
+// targetsCell is the Targets column: "all" for a module every CGO_ENABLED=0
+// target links, else the targets by name.
+func targetsCell(m moduleInfo) string {
+	var plain []string
+	for _, t := range m.Targets {
+		if !strings.HasSuffix(t, "+cgo") {
+			plain = append(plain, t)
+		}
+	}
+	n := 0
+	for _, t := range releaseTargets {
+		if !t.Cgo {
+			n++
+		}
+	}
+	if len(plain) == n {
+		return "all"
+	}
+	if len(plain) == 0 {
+		plain = m.Targets
+	}
+	s := append([]string(nil), plain...)
+	sort.Strings(s)
+	return strings.Join(s, ", ")
+}
+
 // renderThirdParty produces the inventory. Sorted by module path so the output
 // is byte-identical across runs and a diff means a real dependency change.
 func renderThirdParty(mods []moduleInfo) string {
@@ -85,13 +224,15 @@ func renderThirdParty(mods []moduleInfo) string {
 	var b strings.Builder
 	b.WriteString("# Third-party dependencies\n\n")
 	b.WriteString("Generated by `graphlume licenses`. Do not edit by hand —\n")
-	b.WriteString("CI asserts this file matches the module graph.\n\n")
-	b.WriteString("Every module below is compiled into the released binary.\n")
-	b.WriteString("Licences are read from the local module cache; \"unknown\" means none\n")
-	b.WriteString("was found there. Consult each module's own repository to confirm.\n\n")
-	b.WriteString("| Module | Version | Direct | Licence |\n")
-	b.WriteString("|---|---|---|---|\n")
-	for _, m := range sorted {
+	b.WriteString("CI asserts this file matches what the release binaries link.\n\n")
+	b.WriteString("Each module below is linked into at least one released binary: the\n")
+	b.WriteString("five `CGO_ENABLED=0` targets in the first table, and the two Linux `_cgo`\n")
+	b.WriteString("builds in the second. Test-only and unbuilt modules are not listed.\n")
+	b.WriteString("\"Targets\" names the binaries that link a module; \"all\" is every\n")
+	b.WriteString("`CGO_ENABLED=0` target. Licences are read from the Go module cache; the\n")
+	b.WriteString("release job runs `go mod download` and then `graphlume licenses --gate`,\n")
+	b.WriteString("which fails on an unknown licence or one outside the allowlist.\n\n")
+	row := func(m moduleInfo) {
 		direct := "yes"
 		if m.Indirect {
 			direct = "no"
@@ -100,7 +241,26 @@ func renderThirdParty(mods []moduleInfo) string {
 		if lic == "" {
 			lic = "unknown"
 		}
-		fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", m.Path, m.Version, direct, lic)
+		fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s |\n", m.Path, m.Version, direct, lic, targetsCell(m))
+	}
+	b.WriteString("| Module | Version | Direct | Licence | Targets |\n")
+	b.WriteString("|---|---|---|---|---|\n")
+	var cgoOnly []moduleInfo
+	for _, m := range sorted {
+		if m.CgoOnly {
+			cgoOnly = append(cgoOnly, m)
+			continue
+		}
+		row(m)
+	}
+	if len(cgoOnly) > 0 {
+		b.WriteString("\n## Linked only into the cgo builds\n\n")
+		b.WriteString("The `graphlume_<tag>_linux_<arch>_cgo.tar.gz` archives add these.\n\n")
+		b.WriteString("| Module | Version | Direct | Licence | Targets |\n")
+		b.WriteString("|---|---|---|---|---|\n")
+		for _, m := range cgoOnly {
+			row(m)
+		}
 	}
 	b.WriteString(modelWeightsSection())
 	return b.String()
@@ -143,10 +303,9 @@ func detectModuleLicenses(ctx context.Context, root string, mods []moduleInfo) {
 	}
 }
 
-// inventoryRows reduces an inventory to its module, version and direct
-// columns. The licence column depends on what the local module cache holds,
-// which differs between a laptop and CI, so --check compares the module graph
-// only; a file written before the licence column existed still checks.
+// inventoryRows reduces an inventory to its module, version, direct and
+// targets columns. The licence column depends on what the local module cache
+// holds, which differs between a laptop and CI, so --check never compares it.
 func inventoryRows(doc string) []string {
 	var rows []string
 	for _, line := range strings.Split(doc, "\n") {
@@ -157,7 +316,13 @@ func inventoryRows(doc string) []string {
 		if len(cells) < 5 {
 			continue
 		}
-		rows = append(rows, strings.TrimSpace(cells[1])+"|"+strings.TrimSpace(cells[2])+"|"+strings.TrimSpace(cells[3]))
+		r := strings.TrimSpace(cells[1]) + "|" + strings.TrimSpace(cells[2]) + "|" + strings.TrimSpace(cells[3])
+		if len(cells) >= 7 {
+			if tg := strings.TrimSpace(cells[5]); tg != "" {
+				r += "|" + tg
+			}
+		}
+		rows = append(rows, r)
 	}
 	return rows
 }
@@ -167,10 +332,12 @@ func newLicensesCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "licenses",
 		Short: "Report dependency licences, or regenerate the third-party inventory",
-		Long: `Writes THIRD_PARTY.md from the module graph, with the licence of each
-module as found in the local Go module cache.
+		Long: `Writes THIRD_PARTY.md: every module the release binaries link (computed with
+'go list -deps' for each release target, which is what 'go version -m' prints
+for the built binary), with the licence of each as found in the local Go
+module cache.
 
-With --check, verifies the committed file lists the current module graph and
+With --check, verifies the committed file lists what the release targets link and
 exits non-zero if it does not. That is the form CI runs. The licence column is
 not compared: it depends on what this machine's module cache holds.
 
@@ -199,7 +366,7 @@ downloaded and no package manager is run. A licence not found locally is
 					"for the licences of this project's dependencies in any ecosystem, run: graphlume licenses --json",
 					errInvalidArgument, thirdPartyFile, root)
 			}
-			mods, err := listModules(root)
+			mods, err := listShippedModules(root)
 			if err != nil {
 				return err
 			}
