@@ -334,6 +334,9 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 	// Set when indexes are imported as their indexers exit (see
 	// startIndexStream); nil when every run has ended before the first import.
 	var stream *indexStream
+	// streaming_proof: background enrichment imports each project, and writes
+	// its proof, under a lock of its own as its indexer ends (importStreamed).
+	streaming := opts.BeforeImport != nil && cfg.IndexerStreamingProof
 	if len(toRun) > 0 {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			out.Err = fmt.Errorf("create %s: %w", dir, err)
@@ -442,7 +445,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 				}
 			},
 		}
-		if opts.BeforeImport != nil {
+		if opts.BeforeImport != nil && !streaming {
 			// Background enrichment takes the index's write lock at
 			// BeforeImport, after the last indexer: taking it at the first
 			// import instead would hold it, and stop every other writer, for
@@ -485,6 +488,11 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		}
 	}
 
+	if streaming {
+		marked = true // importStreamed marks the run under each of its locks
+		importStreamed(ctx, reg, runID, opts, &out, stream, files)
+		return out
+	}
 	var skip func(string) bool
 	if opts.BeforeImport != nil {
 		target, release, err := opts.BeforeImport(ctx)
