@@ -66,6 +66,17 @@ type editRefresher struct {
 	now      func() time.Time
 	openHook func() error
 
+	// Embedding is queued after a check, never run inside a call. embedWant
+	// holds the run to embed (0 none); embedKick wakes the worker; embedStop
+	// ends it on Close. embedHook is a test seam.
+	embedOnce sync.Once
+	embedWant atomic.Int64
+	embedKick chan struct{}
+	embedStop chan struct{}
+	embedDone chan struct{}
+	embedHook func(ctx stdctx.Context, runID int64)
+	embedReg  atomic.Pointer[registry.Registry]
+
 	db     *store.DB
 	reg    *registry.Registry
 	walker *fs.Walker
@@ -256,7 +267,7 @@ func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
 	}); err != nil {
 		return devmcp.RefreshOutcome{LastCheck: began, Err: fmt.Errorf("re-index changed files: %w", err)}
 	}
-	r.g.semanticRuntime().embed(ctx, r.reg, run.ID)
+	r.requestEmbed(run.ID)
 	r.settled(pendingPath, pendingSeen, began)
 	r.g.Log().Info("re-indexed files changed since the last answer", "files", len(paths), "took", time.Since(began).Round(time.Millisecond))
 	return devmcp.RefreshOutcome{LastCheck: began, Refreshed: paths}
@@ -380,7 +391,7 @@ func (r *editRefresher) drain(
 	listed []pipeline.FileChange, began time.Time, lock *heldLock, finished chan struct{}, pendingSeen time.Time,
 ) {
 	defer close(finished)
-	defer func() { _ = lock.Unlock() }()
+	defer func() { _ = lock.Unlock(); r.requestEmbed(run.ID) }()
 	var failure error
 	remaining := pending
 	for len(rest) > 0 && failure == nil {
@@ -411,7 +422,6 @@ func (r *editRefresher) drain(
 		} else if err := r.reg.MarkUpdated(ctx, run.ID, began.Unix()); err != nil {
 			failure = err
 		} else {
-			r.g.semanticRuntime().embed(ctx, r.reg, run.ID)
 			r.settled(filepath.Join(filepath.Dir(r.lockPath), "reindex.pending"), pendingSeen, began)
 		}
 	}
@@ -430,6 +440,55 @@ func (r *editRefresher) drain(
 	r.g.Log().Info("background re-index finished", "files", len(listed), "took", time.Since(began).Round(time.Millisecond))
 }
 
+// requestEmbed asks for the run's new definitions to be embedded soon. It
+// never blocks: requests made while one is pending fold into it.
+func (r *editRefresher) requestEmbed(runID int64) {
+	r.embedOnce.Do(r.startEmbedder)
+	r.embedWant.Store(runID)
+	select {
+	case r.embedKick <- struct{}{}:
+	default:
+	}
+}
+
+func (r *editRefresher) startEmbedder() {
+	r.embedKick = make(chan struct{}, 1)
+	r.embedStop = make(chan struct{})
+	r.embedDone = make(chan struct{})
+	stop, kick, done := r.embedStop, r.embedKick, r.embedDone
+	go func() {
+		defer close(done)
+		ctx, cancel := stdctx.WithCancel(stdctx.Background())
+		defer cancel()
+		go func() { <-stop; cancel() }()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-kick:
+			}
+			runID := r.embedWant.Swap(0)
+			if runID == 0 {
+				continue
+			}
+			if r.embedHook != nil {
+				r.embedHook(ctx, runID)
+				continue
+			}
+			lock, err := lockWithin(ctx, r.lockPath, 0)
+			if err != nil {
+				// Busy: whoever holds the lock is writing, and the next
+				// check after it asks again.
+				continue
+			}
+			if reg := r.embedReg.Load(); reg != nil {
+				r.g.semanticRuntime().embed(ctx, reg, runID)
+			}
+			_ = lock.Unlock()
+		}
+	}()
+}
+
 // open prepares the writable handle and the walker on first use.
 func (r *editRefresher) open(ctx stdctx.Context) error {
 	if r.reg != nil {
@@ -445,6 +504,7 @@ func (r *editRefresher) open(ctx stdctx.Context) error {
 		return fmt.Errorf("prepare discovery: %w", err)
 	}
 	r.db, r.reg, r.walker = db, registry.New(db), walker
+	r.embedReg.Store(r.reg)
 	return nil
 }
 
@@ -459,9 +519,15 @@ func (r *editRefresher) Close() {
 		cancel()
 		<-finished
 	}
+	if r.embedStop != nil {
+		close(r.embedStop)
+		<-r.embedDone
+		r.embedStop = nil
+	}
 	if r.db != nil {
 		_ = r.db.Close()
 		r.db, r.reg = nil, nil
+		r.embedReg.Store(nil)
 	}
 }
 
