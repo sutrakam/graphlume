@@ -126,6 +126,9 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	closers = append(closers, deps.Dependencies.Close)
 	if opts.CheckEdits {
 		r := newEditRefresher(g, dbPath)
+		if useWriterLease(filepath.Dir(dbPath), cfg.Freshness.WriterLease) {
+			r.stopLease = r.startLease()
+		}
 		deps.Refresher = r
 		closers = append(closers, r.Close)
 	}

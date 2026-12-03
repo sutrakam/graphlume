@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/lease"
 	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
@@ -85,6 +86,10 @@ type editRefresher struct {
 	asyncOut  devmcp.RefreshOutcome                      // the last finished check, Refreshed not yet handed out
 	asyncBusy bool                                       // a check is queued or running
 	checkHook func(stdctx.Context) devmcp.RefreshOutcome // test seam replacing checkNow
+
+	// lease is freshness.writer_lease: only the process holding it writes.
+	lease     *lease.Lease
+	stopLease func()
 
 	db     *store.DB
 	reg    *registry.Registry
@@ -167,12 +172,9 @@ func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
 	}
 	ownEdit := r.dirty.Load()
 	r.asyncMu.Lock()
-	if r.queue == nil {
-		r.queue = sched.New(priorityAging)
-	}
-	queue := r.queue
 	r.asyncBusy = true
 	r.asyncMu.Unlock()
+	queue := r.ensureQueue()
 	done := queue.Submit("check", prioAgent, func(jctx stdctx.Context) {
 		out := r.run(jctx)
 		r.asyncMu.Lock()
@@ -199,8 +201,27 @@ func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
 	return out
 }
 
+// ensureQueue returns the refresher's queue, creating it on first use.
+func (r *editRefresher) ensureQueue() *sched.Queue {
+	r.asyncMu.Lock()
+	defer r.asyncMu.Unlock()
+	if r.queue == nil {
+		r.queue = sched.New(priorityAging)
+	}
+	return r.queue
+}
+
 // run is one check: checkNow, or the test seam.
 func (r *editRefresher) run(ctx stdctx.Context) devmcp.RefreshOutcome {
+	if r.lease != nil && !r.lease.IsLeader() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if !r.dirty.Swap(false) && !r.last.IsZero() && time.Since(r.last) < r.interval {
+			return devmcp.RefreshOutcome{LastCheck: r.last}
+		}
+		r.last = time.Now()
+		return r.followerCheck(ctx)
+	}
 	if r.checkHook != nil {
 		return r.checkHook(ctx)
 	}
@@ -578,6 +599,9 @@ func (r *editRefresher) open(ctx stdctx.Context) error {
 
 // Close releases the writable handle.
 func (r *editRefresher) Close() {
+	if r.stopLease != nil {
+		r.stopLease()
+	}
 	if r.queue != nil {
 		r.queue.Close()
 	}
