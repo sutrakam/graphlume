@@ -98,6 +98,14 @@ func AllowedURL(u string) bool {
 	return false
 }
 
+// AllowedLoopback reports whether u is plain http to a loopback address:
+// a file served from this machine (an offline bundle), not the network, so
+// GRAPHLUME_OFFLINE does not forbid it.
+func AllowedLoopback(u string) bool {
+	p, err := url.Parse(u)
+	return err == nil && p.Scheme == "http" && loopback(p.Hostname())
+}
+
 func loopback(host string) bool {
 	if host == "localhost" {
 		return true
@@ -116,7 +124,7 @@ func loopback(host string) bool {
 // downgrade the fetch.
 func Verified(ctx context.Context, r Request) error {
 	const op = "download.Verified"
-	if Offline() {
+	if Offline() && !AllowedLoopback(r.URL) {
 		return errs.Wrap(errs.KindUnsupported, op, fmt.Errorf("%w: not downloading %s from %s", ErrOffline, r.What, redact(r.URL)))
 	}
 	if by := r.Restrictions.DownloadsForbiddenBy; by != "" {

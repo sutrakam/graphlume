@@ -1,0 +1,251 @@
+package indexer
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/archive"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
+)
+
+// bundleEntry is one file of an air-gap bundle, as this binary's pins
+// describe it.
+type bundleEntry struct {
+	Path    string `json:"path"`
+	Kind    string `json:"kind"` // npm | release | node
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	SHA256  string `json:"sha256,omitempty"`
+	SHA512  string `json:"sha512,omitempty"`
+	License string `json:"license,omitempty"`
+	Source  string `json:"source"`
+}
+
+func npmBundlePath(pk NPMPackage) string {
+	return "npm/" + strings.ReplaceAll(pk.Name, "/", "__") + "-" + pk.Version + ".tgz"
+}
+
+// bundleEntries lists every file a bundle for this platform holds, from the
+// pins compiled into this binary.
+func bundleEntries() []bundleEntry {
+	var out []bundleEntry
+	for _, ix := range []Indexer{SCIPTypeScript, SCIPPython} {
+		m, ok := NPMManifestFor(ix)
+		if !ok {
+			continue
+		}
+		for _, pk := range append([]NPMPackage{m.Top}, m.Deps...) {
+			out = append(out, bundleEntry{Path: npmBundlePath(pk), Kind: "npm", Name: pk.Name, Version: pk.Version,
+				SHA512: pk.Integrity, License: pk.License, Source: pk.URL()})
+		}
+	}
+	for _, pin := range Pins() {
+		if pin.Channel == ChannelStandaloneRelease && pin.ReleaseSHA256 != "" {
+			out = append(out, bundleEntry{Path: "release/" + pin.Binary + "-" + pin.Version, Kind: "release", Name: pin.Binary,
+				Version: pin.Version, SHA256: pin.ReleaseSHA256, Source: pin.ReleaseURL})
+		}
+	}
+	for _, np := range nodePinsForHost() {
+		out = append(out, bundleEntry{Path: "node/" + path.Base(np.URL), Kind: "node", Name: "node", Version: np.Version,
+			SHA256: np.SHA256, License: "MIT", Source: np.URL})
+	}
+	// Two npm closures can share a package (none do today); keep one entry.
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	uniq := out[:0]
+	for i, e := range out {
+		if i == 0 || e.Path != out[i-1].Path {
+			uniq = append(uniq, e)
+		}
+	}
+	return uniq
+}
+
+// WriteBundle downloads every pinned file for this platform, verified, and
+// writes them with a manifest and a licence notice to out (a .tar.gz).
+func (p *Provisioner) WriteBundle(ctx context.Context, out string) error {
+	scratch, cleanup, err := scratchDir("bundle")
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	entries := bundleEntries()
+	for _, e := range entries {
+		dest := filepath.Join(scratch, filepath.FromSlash(e.Path))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
+			return err
+		}
+		if err := download.Verified(ctx, download.Request{URL: e.Source, SHA256: e.SHA256, SHA512: e.SHA512, Dest: dest,
+			Mode: 0o600, What: e.Name + "@" + e.Version, Restrictions: p.Restrictions}); err != nil {
+			return err
+		}
+	}
+	var notice strings.Builder
+	notice.WriteString("Third-party software in this GraphLume indexer bundle.\nEach archive carries its own licence text.\nDocker images are not included; use `docker save` for those.\n\n")
+	for _, e := range entries {
+		fmt.Fprintf(&notice, "%s %s\t%s\t%s\n", e.Name, e.Version, e.License, e.Source)
+	}
+	manifest, _ := json.MarshalIndent(map[string]any{"goos": runtime.GOOS, "goarch": runtime.GOARCH, "entries": entries}, "", "  ")
+	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: the path the user gave
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	add := func(name string, r io.Reader, size int64) error {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: size}); err != nil {
+			return err
+		}
+		_, err := io.Copy(tw, r)
+		return err
+	}
+	werr := add("manifest.json", strings.NewReader(string(manifest)), int64(len(manifest)))
+	if werr == nil {
+		werr = add("licenses/NOTICE.txt", strings.NewReader(notice.String()), int64(notice.Len()))
+	}
+	for _, e := range entries {
+		if werr != nil {
+			break
+		}
+		src := filepath.Join(scratch, filepath.FromSlash(e.Path))
+		fi, err := os.Stat(src)
+		if err != nil {
+			werr = err
+			break
+		}
+		in, err := os.Open(src) //nolint:gosec // our scratch file
+		if err != nil {
+			werr = err
+			break
+		}
+		werr = add(e.Path, in, fi.Size())
+		_ = in.Close()
+	}
+	if err := tw.Close(); werr == nil {
+		werr = err
+	}
+	if err := gz.Close(); werr == nil {
+		werr = err
+	}
+	if err := f.Close(); werr == nil {
+		werr = err
+	}
+	if werr != nil {
+		_ = os.Remove(out)
+	}
+	return werr
+}
+
+// InstallFromBundle installs what bundle holds for the pins compiled into
+// this binary, and returns what it installed. Entries the pins do not name
+// are never extracted; each file is checked against the pin's digest by the
+// same code an online install uses.
+func (p *Provisioner) InstallFromBundle(ctx context.Context, bundle string) ([]string, error) {
+	if by := p.Restrictions.DownloadsForbiddenBy; by != "" {
+		return nil, fmt.Errorf("%s forbids installing indexers on this machine; ask whoever manages it", by)
+	}
+	entries := bundleEntries()
+	allowed := map[string]bool{}
+	for _, e := range entries {
+		allowed[e.Path] = true
+	}
+	dir, err := os.MkdirTemp("", "graphlume-bundle-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if _, err := archive.ExtractTarGz(bundle, dir, archive.Options{Select: func(n string) (string, bool) { return n, allowed[n] }}); err != nil {
+		return nil, err
+	}
+	base, stop, err := serveDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer stop()
+	present := func(e bundleEntry) bool {
+		_, err := os.Stat(filepath.Join(dir, filepath.FromSlash(e.Path)))
+		return err == nil
+	}
+	local := func(pk NPMPackage) string { return base + "/" + npmBundlePath(pk) }
+	var installed []string
+	var errs []error
+	for _, ix := range []Indexer{SCIPTypeScript, SCIPPython} {
+		m, ok := NPMManifestFor(ix)
+		if !ok {
+			continue
+		}
+		all := true
+		for _, pk := range append([]NPMPackage{m.Top}, m.Deps...) {
+			all = all && present(bundleEntry{Path: npmBundlePath(pk)})
+		}
+		if !all {
+			continue
+		}
+		var pin Pin
+		for _, pp := range Pins() {
+			if pp.Indexer == ix {
+				pin = pp
+			}
+		}
+		if _, err := p.nativeInstallManifest(ctx, pin, m, local); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		installed = append(installed, string(ix)+"@"+pin.Version)
+	}
+	for _, pin := range Pins() {
+		e := bundleEntry{Path: "release/" + pin.Binary + "-" + pin.Version}
+		if pin.Channel != ChannelStandaloneRelease || !present(e) {
+			continue
+		}
+		local := pin
+		local.ReleaseURL = base + "/" + e.Path
+		if _, err := p.standaloneInstall(ctx, local); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		installed = append(installed, string(pin.Indexer)+"@"+pin.Version)
+	}
+	for _, np := range nodePinsForHost() {
+		e := bundleEntry{Path: "node/" + path.Base(np.URL)}
+		if !present(e) {
+			continue
+		}
+		local := np
+		local.URL = base + "/" + e.Path
+		if _, err := p.installManagedNode(ctx, local); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		installed = append(installed, "node@"+np.Version)
+	}
+	return installed, errors.Join(errs...)
+}
+
+// serveDir serves dir on a loopback port until stop is called.
+func serveDir(dir string) (base string, stop func(), err error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		_ = ln.Close()
+		return "", nil, err
+	}
+	srv := &http.Server{Handler: http.FileServerFS(root.FS())} //nolint:gosec // loopback only, for the life of one install
+	go func() { _ = srv.Serve(ln) }()
+	return "http://" + ln.Addr().String(), func() { _ = srv.Close(); _ = root.Close() }, nil
+}

@@ -135,7 +135,10 @@ func TestOfflineNeverDials(t *testing.T) {
 			t.Setenv(OfflineEnv, v)
 			ts, calls := countingServer(t, []byte("x"))
 			dest := filepath.Join(t.TempDir(), "x")
-			err := Verified(context.Background(), Request{URL: ts.URL, SHA256: digest([]byte("x")), Dest: dest, What: "x"})
+			// A non-loopback URL: loopback is not the network, so an offline
+			// bundle may be served from it (TestOfflinePermitsLoopback).
+			_ = ts
+			err := Verified(context.Background(), Request{URL: "https://example.invalid/x", SHA256: digest([]byte("x")), Dest: dest, What: "x"})
 			if !errors.Is(err, ErrOffline) || !strings.Contains(err.Error(), OfflineEnv) {
 				t.Fatalf("err = %v, want ErrOffline naming %s", err, OfflineEnv)
 			}
@@ -269,5 +272,19 @@ func TestVerifiedChecksBothDigestsWhenBothPinned(t *testing.T) {
 		Dest: filepath.Join(t.TempDir(), "f"), What: "f"})
 	if !errors.Is(err, ErrChecksumMismatch) {
 		t.Fatalf("a wrong SHA-512 was ignored because the SHA-256 matched: %v", err)
+	}
+}
+
+func TestOfflinePermitsLoopback(t *testing.T) {
+	body := []byte("local")
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	defer ts.Close()
+	t.Setenv(OfflineEnv, "1")
+	if err := Verified(context.Background(), Request{URL: ts.URL, SHA256: digest(body), Dest: filepath.Join(t.TempDir(), "f"), What: "f"}); err != nil {
+		t.Fatalf("a loopback fetch was refused offline: %v", err)
+	}
+	err := Verified(context.Background(), Request{URL: "https://example.invalid/x", SHA256: digest(body), Dest: filepath.Join(t.TempDir(), "g"), What: "g"})
+	if !errors.Is(err, ErrOffline) {
+		t.Fatalf("a network fetch was allowed offline: %v", err)
 	}
 }

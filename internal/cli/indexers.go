@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -40,7 +41,7 @@ installation may happen without prompting, is controlled by your USER config
 (%s) and never by the repository — a cloned repo
 must not be able to decide what runs on your machine.`, cfgPath),
 	}
-	cmd.AddCommand(newIndexersListCmd(g), newIndexersInstallCmd(g), newIndexersPinsCmd(g), newIndexersFixCmd(g))
+	cmd.AddCommand(newIndexersListCmd(g), newIndexersInstallCmd(g), newIndexersPinsCmd(g), newIndexersFixCmd(g), newIndexersBundleCmd(g))
 	return cmd
 }
 
@@ -488,6 +489,7 @@ func newIndexersInstallCmd(g *Global) *cobra.Command {
 	var allowBuild bool
 	var askAgain bool
 	var outDir string
+	var from string
 
 	cmd := &cobra.Command{
 		Use:   "install",
@@ -530,6 +532,20 @@ them again. It installs nothing.`,
 				fmt.Fprintf(cmd.OutOrStdout(), donePrefix(cmd.OutOrStdout())+"Forgot %d declined setup %s in %s; graphlume init --index asks about them again.\n",
 					n, plural(n, "answer", "answers"), path)
 				return nil
+			}
+
+			if from != "" {
+				plan, err := indexer.NewPlan(ctx, cfg.RepoRoot, cfg)
+				if err != nil {
+					return fmt.Errorf("plan indexers: %w", err)
+				}
+				prov := plan.NewProvisioner(yes, indexer.LogAudit{Logger: g.Log()}, nil)
+				prov.Log = g.Log()
+				done, err := prov.InstallFromBundle(ctx, from)
+				for _, d := range done {
+					fmt.Fprintf(cmd.OutOrStdout(), "  installed %s\n", d)
+				}
+				return err
 			}
 
 			// The opt-in has to reach NewPlanWith, not just Execute: the Java
@@ -616,6 +632,8 @@ them again. It installs nothing.`,
 		"permit indexers that execute code the repository chooses (Java build, C/C++ compile_commands.json, Rust cargo); it executes code from the repo")
 	cmd.Flags().BoolVar(&askAgain, "ask-again", false,
 		"forget the setup offers you declined during init, so init asks again; installs nothing")
+	cmd.Flags().StringVar(&from, "from", "",
+		"install from a bundle written by `indexers bundle`, for a machine with no network; every file is still checked against this binary's pins")
 	cmd.Flags().StringVar(&outDir, "out-dir", "",
 		"write .scip files here (created if absent, must be empty) instead of a temporary directory")
 	return cmd
@@ -709,5 +727,40 @@ repository's own npm install or build) is printed for you to run.`,
 	}
 	cmd.Flags().BoolVar(&safe, "safe", false, "apply the safe fixes")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "consent to the installs --safe makes, as `indexers install --yes`")
+	return cmd
+}
+
+func newIndexersBundleCmd(g *Global) *cobra.Command {
+	var out string
+	cmd := &cobra.Command{
+		Use:   "bundle",
+		Short: "Write the pinned indexers for this platform into one file for an offline machine",
+		Long: `Downloads every pinned, checksum-verified indexer file for this platform
+(the npm closures of scip-typescript and scip-python, standalone releases, and
+the managed Node) into one .tar.gz with a manifest and a licence notice. Copy it
+to the offline machine and run: graphlume indexers install --from <file>
+
+Docker images are not bundled; use docker save for those.`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if out == "" {
+				return errors.New("--out is required")
+			}
+			ctx := cmd.Context()
+			cfg := g.Config()
+			plan, err := indexer.NewPlan(ctx, cfg.RepoRoot, cfg)
+			if err != nil {
+				return fmt.Errorf("plan indexers: %w", err)
+			}
+			prov := plan.NewProvisioner(false, indexer.LogAudit{Logger: g.Log()}, nil)
+			prov.Log = g.Log()
+			if err := prov.WriteBundle(ctx, out); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Wrote %s for %s/%s. Copy it to the offline machine and run: graphlume indexers install --from %s\n",
+				out, runtime.GOOS, runtime.GOARCH, out)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&out, "out", "", "the .tar.gz to write (required; must not exist)")
 	return cmd
 }
