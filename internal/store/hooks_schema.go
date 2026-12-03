@@ -15,9 +15,10 @@ import (
 // shared (snapshot, index artifacts), and a machine's command ledger must not
 // be lost with the first two or travel with the last; and because the hook
 // writes while an index run holds index.db's write lock for seconds.
-const HooksSchemaVersion = 1
+// v2 adds hook_focus and hook_reads (the PostToolUse recorder).
+const HooksSchemaVersion = 2
 
-// HooksSchemaDDL defines the v1 schema of .graphlume/hooks.db.
+// HooksSchemaDDL defines the schema of .graphlume/hooks.db.
 //
 // There is nowhere to put a command, a prompt or file contents: a command is
 // its SHA-256, and the rest are labels, counters, an exit code and the path of
@@ -45,6 +46,34 @@ CREATE TABLE IF NOT EXISTS schema_version (
     id      INTEGER PRIMARY KEY CHECK (id = 1),
     version INTEGER NOT NULL
 );
+
+-- v2. What a GraphLume MCP answer named, per session: a file (the SHA-256 of
+-- its repository-relative path, hookledger.PathKey) and a line. Never a name
+-- or a line of code.
+CREATE TABLE IF NOT EXISTS hook_focus (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT    NOT NULL DEFAULT '',
+    ts         INTEGER NOT NULL,
+    path_hash  TEXT    NOT NULL CHECK (length(path_hash) = 64),
+    line       INTEGER NOT NULL CHECK (line > 0)
+);
+CREATE INDEX IF NOT EXISTS idx_hook_focus ON hook_focus(session_id, path_hash, ts);
+
+-- v2. Each Read the session made (bytes it returned, as the PostToolUse
+-- recorder saw them) and each Read the hook narrowed (rewritten = 1).
+-- path_hash is hookledger.Hash of file_path as the tool input gave it, the
+-- same value hook_rewrites.orig_cmd_hash holds for a Read.
+CREATE TABLE IF NOT EXISTS hook_reads (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT    NOT NULL DEFAULT '',
+    ts         INTEGER NOT NULL,
+    path_hash  TEXT    NOT NULL CHECK (length(path_hash) = 64),
+    bytes      INTEGER NOT NULL DEFAULT 0 CHECK (bytes >= 0),
+    ranged     INTEGER NOT NULL DEFAULT 0 CHECK (ranged IN (0, 1)),
+    rewritten  INTEGER NOT NULL DEFAULT 0 CHECK (rewritten IN (0, 1))
+);
+CREATE INDEX IF NOT EXISTS idx_hook_reads ON hook_reads(session_id, path_hash, id);
+CREATE INDEX IF NOT EXISTS idx_hook_reads_ts ON hook_reads(ts);
 `
 
 // OpenHooksDB opens or creates hooks.db. The schema is written only when the
@@ -114,7 +143,9 @@ func OpenHooksDBReadOnly(ctx context.Context, path string) (*DB, error) {
 	if err == nil {
 		err = checkHooksVersion(v)
 	}
-	if err == nil && v < HooksSchemaVersion {
+	// v1 has hook_rewrites, which is all a reader needs; the v2 tables are
+	// read through queries that treat a missing table as "nothing recorded".
+	if err == nil && v < 1 {
 		err = fmt.Errorf("hooks.db has no readable schema (v%d)", v)
 	}
 	if err != nil {

@@ -150,8 +150,13 @@ func (l *Ledger) Add(ctx context.Context, r Row) error {
 
 // Prune deletes rows older than KeepDays.
 func (l *Ledger) Prune(ctx context.Context, now time.Time) error {
-	_, err := l.db.ExecContext(ctx, `DELETE FROM hook_rewrites WHERE ts < ?`, now.AddDate(0, 0, -KeepDays).Unix())
-	return err
+	cut := now.AddDate(0, 0, -KeepDays).Unix()
+	for _, q := range []string{`DELETE FROM hook_rewrites WHERE ts < ?`, `DELETE FROM hook_focus WHERE ts < ?`, `DELETE FROM hook_reads WHERE ts < ?`} {
+		if _, err := l.db.ExecContext(ctx, q, cut); err != nil && !missingTable(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 // Record opens the ledger, writes one row and closes it. It is dropped

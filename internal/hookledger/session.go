@@ -1,0 +1,174 @@
+package hookledger
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	// FocusMaxAge is how long what an answer named stays a target for the Read
+	// guard. Past it the agent has likely moved on.
+	FocusMaxAge = 30 * time.Minute
+	// SessionWindow bounds "earlier in this session" for the second-Read and
+	// interlock questions.
+	SessionWindow = 12 * time.Hour
+	// maxFocus bounds the rows one answer writes.
+	maxFocus = 20
+)
+
+// Focus is a place a GraphLume answer named in one session.
+type Focus struct {
+	Session string
+	Time    time.Time
+	PathKey string // PathKey of the repository-relative path
+	Line    int
+}
+
+// ReadRow is one Read the session made, or one the hook narrowed.
+type ReadRow struct {
+	Session   string
+	Time      time.Time
+	Hash      string // Hash(file_path as the tool input gave it), as Row.Hash for a Read
+	Bytes     int64  // what the Read returned (approximate: the size of tool_response)
+	Ranged    bool   // offset, limit or pages was given
+	Rewritten bool   // the hook narrowed a whole-file Read to a range
+}
+
+// PathKey is how a repository-relative path is kept: its SHA-256.
+func PathKey(rel string) string {
+	return Hash("path\x00" + filepath.ToSlash(filepath.Clean(rel)))
+}
+
+// missingTable reports the error of a query on a ledger written by v1, which
+// has no session tables. It means "nothing recorded", not a failure.
+func missingTable(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "no such table")
+}
+
+func bit(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// AddFocus writes the places one answer named, at most maxFocus.
+func (l *Ledger) AddFocus(ctx context.Context, fs []Focus) error {
+	for i, f := range fs {
+		if i == maxFocus {
+			break
+		}
+		if f.Line <= 0 || len(f.PathKey) != 64 {
+			continue
+		}
+		if _, err := l.db.ExecContext(ctx, `INSERT INTO hook_focus (session_id, ts, path_hash, line) VALUES (?, ?, ?, ?)`,
+			session(f.Session), f.Time.Unix(), f.PathKey, f.Line); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AddRead writes one read row.
+func (l *Ledger) AddRead(ctx context.Context, r ReadRow) error {
+	_, err := l.db.ExecContext(ctx, `INSERT INTO hook_reads (session_id, ts, path_hash, bytes, ranged, rewritten) VALUES (?, ?, ?, ?, ?, ?)`,
+		session(r.Session), r.Time.Unix(), r.Hash, max(r.Bytes, 0), bit(r.Ranged), bit(r.Rewritten))
+	return err
+}
+
+// LastFocus is the first place the session's newest answer named in the file,
+// if that answer was at or after since.
+func (l *Ledger) LastFocus(ctx context.Context, sess, pathKey string, since time.Time) (Focus, bool, error) {
+	var f Focus
+	var ts int64
+	err := l.db.QueryRowContext(ctx, `SELECT ts, line FROM hook_focus
+		WHERE session_id = ? AND path_hash = ? AND ts >= ?
+		ORDER BY ts DESC, id ASC LIMIT 1`, session(sess), pathKey, since.Unix()).Scan(&ts, &f.Line)
+	if err != nil {
+		if missingTable(err) || errors.Is(err, sql.ErrNoRows) {
+			return Focus{}, false, nil
+		}
+		return Focus{}, false, err
+	}
+	f.Session, f.Time, f.PathKey = session(sess), time.Unix(ts, 0), pathKey
+	return f, true, nil
+}
+
+// DeniedRead reports a whole-file Read of this path that the Read guard
+// answered (denied or narrowed) in this session at or after since.
+func (l *Ledger) DeniedRead(ctx context.Context, sess, hash string, since time.Time) (bool, error) {
+	var n int
+	err := l.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hook_rewrites
+		WHERE session_id = ? AND orig_cmd_hash = ? AND tool_name = 'Read' AND route_target = ? AND ts >= ?)`,
+		session(sess), hash, RouteRead, since.Unix()).Scan(&n)
+	return n == 1, err
+}
+
+// NarrowedUnread reports a Read of this path that the hook narrowed, with no
+// whole-file Read of it by the session afterwards.
+func (l *Ledger) NarrowedUnread(ctx context.Context, sess, hash string) (bool, error) {
+	var n int
+	err := l.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hook_reads w
+		WHERE w.session_id = ? AND w.path_hash = ? AND w.rewritten = 1
+		  AND NOT EXISTS (SELECT 1 FROM hook_reads f
+		                   WHERE f.session_id = w.session_id AND f.path_hash = w.path_hash
+		                     AND f.ranged = 0 AND f.rewritten = 0 AND f.id > w.id))`,
+		session(sess), hash).Scan(&n)
+	if missingTable(err) {
+		return false, nil
+	}
+	return n == 1, err
+}
+
+// ReadsSince are the read rows at or after t, oldest first.
+func (l *Ledger) ReadsSince(ctx context.Context, t time.Time) ([]ReadRow, error) {
+	rows, err := l.db.QueryContext(ctx, `SELECT session_id, ts, path_hash, bytes, ranged, rewritten
+		FROM hook_reads WHERE ts >= ? ORDER BY ts, id`, t.Unix())
+	if missingTable(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ReadRow
+	for rows.Next() {
+		var r ReadRow
+		var ts int64
+		var ranged, rewritten int
+		if err := rows.Scan(&r.Session, &ts, &r.Hash, &r.Bytes, &ranged, &rewritten); err != nil {
+			return nil, err
+		}
+		r.Time, r.Ranged, r.Rewritten = time.Unix(ts, 0), ranged == 1, rewritten == 1
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// RecordFocus opens the ledger, writes fs and closes it; dropped silently on
+// any failure, as Record is.
+func RecordFocus(ctx context.Context, root string, fs []Focus) {
+	if len(fs) == 0 {
+		return
+	}
+	l, err := Open(ctx, root)
+	if err != nil {
+		return
+	}
+	defer func() { _ = l.Close() }()
+	_ = l.AddFocus(ctx, fs)
+}
+
+// RecordRead opens the ledger, writes r and closes it, best effort.
+func RecordRead(ctx context.Context, root string, r ReadRow) {
+	l, err := Open(ctx, root)
+	if err != nil {
+		return
+	}
+	defer func() { _ = l.Close() }()
+	_ = l.AddRead(ctx, r)
+}
