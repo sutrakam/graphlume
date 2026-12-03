@@ -200,6 +200,7 @@ type loader struct {
 	report    map[string]bool   // repo-relative files that may carry facts
 
 	extCount   int
+	extDepth   int // nesting of loadExt, so DepTime counts outermost loads only
 	heapTick   int
 	heapPeak   uint64
 	lastGC     time.Time
@@ -1042,6 +1043,12 @@ func (l *loader) loadExt(dir, p string, std bool, from *importer) *types.Package
 	if l.memoryExceeded() {
 		return nil
 	}
+	if l.extDepth == 0 {
+		t0 := time.Now()
+		defer func() { l.stats.DepTime += time.Since(t0) }()
+	}
+	l.extDepth++
+	defer func() { l.extDepth-- }()
 	l.inprog[dir] = true
 	defer delete(l.inprog, dir)
 

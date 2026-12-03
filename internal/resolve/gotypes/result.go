@@ -173,6 +173,10 @@ type Stats struct {
 
 	Dependencies     int // dependency and standard-library packages loaded from source
 	DependencyErrors int
+	// DepTime is the wall time spent loading dependency and standard-library
+	// packages from source (outermost loads only, so nested loads are not
+	// counted twice). It is what an export-data cache could save.
+	DepTime time.Duration
 
 	MissingImports []string // sorted import paths replaced by stubs
 	MissingCount   int
