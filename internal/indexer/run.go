@@ -322,8 +322,13 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			} else if dir, ok := svelteStandIn(projectDir, repoRoot, standIn); ok {
 				// A Svelte project: SvelteKit's $lib mapped (svelteStandIn).
 				args = []string{"index", "--cwd", projectDir, "--output", indexPath, dir}
+			} else if dir := filepath.Join(outDir, slugFor(p)+inferredDirSuffix); writeInferredTsconfig(dir, projectDir, projectDir) == nil {
+				// What --infer-tsconfig decides, written beside the index
+				// instead of into the user's project.
+				args = []string{"index", "--cwd", projectDir, "--output", indexPath, dir}
 			} else {
-				// Decided by a file NAME, never by its contents.
+				// The output directory could not be written: the flag, as
+				// before, whose tsconfig.json the staging ledger covers.
 				args = append(args, "--infer-tsconfig")
 			}
 		}
@@ -646,10 +651,17 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 	outIndex := outMount + "/" + filepath.Base(indexPath)
 	switch p.Language {
 	case LangTypeScript:
-		args = append(args, "index", "--output", outIndex)
 		if !p.hasMarker("tsconfig.json") {
-			args = append(args, "--infer-tsconfig")
+			name := slugFor(p) + inferredDirSuffix
+			hostProject := filepath.Join(repoRoot, filepath.FromSlash(rel))
+			if writeInferredTsconfig(filepath.Join(outDir, name), workdir, hostProject) == nil {
+				args = append(args, "index", "--cwd", workdir, "--output", outIndex, outMount+"/"+name)
+				break
+			}
+			args = append(args, "index", "--output", outIndex, "--infer-tsconfig")
+			break
 		}
+		args = append(args, "index", "--output", outIndex)
 	case LangPython:
 		args = append(args, "index", "--output", outIndex,
 			"--project-name", "graphlume-repository",
@@ -896,10 +908,14 @@ func fallbackCommand(inst Installed, kind string, cmd Command, res Result, runEr
 		// The workspace stand-in failed for a reason of its own. The inferred
 		// tsconfig is what ran before it existed, so it is the one retry.
 		retry := cmd
-		retry.Args = []string{"index", "--output", argAfter(cmd.Args, "--output"), "--infer-tsconfig"}
+		if dir := work + inferredDirSuffix; writeInferredTsconfig(dir, cmd.Dir, cmd.Dir) == nil {
+			retry.Args = []string{"index", "--cwd", cmd.Dir, "--output", argAfter(cmd.Args, "--output"), dir}
+		} else {
+			retry.Args = []string{"index", "--output", argAfter(cmd.Args, "--output"), "--infer-tsconfig"}
+		}
 		return retry, true
 	}
-	if inst.Indexer == SCIPTypeScript && !hasArg(cmd.Args, "--cwd") && tsconfigUnusable(res) {
+	if inst.Indexer == SCIPTypeScript && (!hasArg(cmd.Args, "--cwd") || isInferredStandIn(cmd.Args)) && tsconfigUnusable(res) {
 		dir := work + "-tsconfig"
 		if err := writeStandInTsconfig(dir, cmd.Dir, repoRoot); err != nil {
 			return Command{}, false

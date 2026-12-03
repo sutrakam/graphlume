@@ -394,7 +394,7 @@ func TestCommandUsesTheWorkspaceStandInForARootWithoutATsconfig(t *testing.T) {
 	solo := writeFiles(t, t.TempDir(), map[string]string{"package.json": `{}`})
 	p = Project{Language: LangTypeScript, Dir: ".", Markers: []string{"package.json"}}
 	cmd, _ = e.command(Installed{Indexer: SCIPTypeScript, Path: "/bin/scip-typescript"}, p, "", solo, solo, out, filepath.Join(out, "typescript.scip"))
-	if !hasArg(cmd.Args, "--infer-tsconfig") {
+	if !isInferredStandIn(cmd.Args) {
 		t.Fatalf("a plain project is inferred: %v", cmd.Args)
 	}
 }
@@ -408,7 +408,7 @@ func TestWorkspaceStandInFallsBackToTheInferredTsconfigOnce(t *testing.T) {
 	}
 	cmd := Command{Dir: root, Args: []string{"index", "--cwd", root, "--output", "/o/ts.scip", dir}}
 	retry, ok := fallbackCommand(Installed{Indexer: SCIPTypeScript}, RunnerNative, cmd, Result{ExitCode: 1, Stderr: []byte("error: no files got indexed")}, nil, filepath.Join(out, "typescript"), root)
-	if !ok || !hasArg(retry.Args, "--infer-tsconfig") || hasArg(retry.Args, "--cwd") || argAfter(retry.Args, "--output") != "/o/ts.scip" {
+	if !ok || !isInferredStandIn(retry.Args) || argAfter(retry.Args, "--cwd") != root || argAfter(retry.Args, "--output") != "/o/ts.scip" {
 		t.Fatalf("retry: %v %v", ok, retry.Args)
 	}
 	if _, ok := fallbackCommand(Installed{Indexer: SCIPTypeScript}, RunnerNative, retry, Result{ExitCode: 1, Stderr: []byte("error: no files got indexed")}, nil, filepath.Join(out, "typescript"), root); ok {

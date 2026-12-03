@@ -86,7 +86,7 @@ func TestFallbackCoversAnUninstalledWorkspaceTsconfigAndADanglingLink(t *testing
 	} {
 		project := t.TempDir()
 		work := t.TempDir() + "/web"
-		cmd := Command{Dir: project, Args: []string{"index", "--output", "/out/web.scip", "--infer-tsconfig"}}
+		cmd := Command{Dir: project, Args: []string{"index", "--cwd", project, "--output", "/out/web.scip", t.TempDir() + "/web" + inferredDirSuffix}}
 		retry, ok := fallbackCommand(Installed{Indexer: SCIPTypeScript}, RunnerNative, cmd, Result{ExitCode: 1, Stderr: []byte(stderr)}, nil, work, "")
 		if !ok || argAfter(retry.Args, "--cwd") != project || hasArg(retry.Args, "--infer-tsconfig") {
 			t.Errorf("%s: no stand-in retry: %v %v", name, ok, retry.Args)
