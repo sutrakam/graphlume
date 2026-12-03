@@ -27,6 +27,10 @@ const ResolutionSourceInstalled = "compiler_installed"
 // recorded for the run: the files it covered and the references it ruled out.
 // An import writes both again, so a second resolve describes the indexes it
 // has now and never the ones it had before.
+//
+// A reference a ruling unbound goes back to pending, so the resolve that
+// follows binds it again unless the new indexes rule it out again; any other
+// ruled-out reference gets back the verdict it had.
 func (r *Registry) ClearCompilerProof(ctx context.Context, runID int64) error {
 	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
@@ -38,7 +42,12 @@ func (r *Registry) ClearCompilerProof(ctx context.Context, runID int64) error {
 		return fmt.Errorf("registry: clear compiler coverage: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE symbol_references SET resolution_source = ''
+		UPDATE symbol_references
+		   SET resolution        = CASE WHEN prior_resolution = 'resolved' THEN 'pending'
+		                                WHEN prior_resolution <> ''        THEN prior_resolution
+		                                ELSE resolution END,
+		       prior_resolution  = '',
+		       resolution_source = ''
 		 WHERE index_run_id = ? AND resolution_source IN (?, ?)`, runID,
 		ResolutionSourceRuledOut, ResolutionSourceInstalled); err != nil {
 		return fmt.Errorf("registry: clear ruled-out references: %w", err)

@@ -102,6 +102,8 @@ const upgradeBatchSQL = `
 	                               ELSE prior_confidence END,
 	       prior_source     = CASE WHEN prior_confidence = '' THEN source
 	                               ELSE prior_source END,
+	       prior_detail     = CASE WHEN prior_confidence = '' THEN COALESCE(detail, '')
+	                               ELSE prior_detail END,
 	       confidence   = b_confidence,
 	       source       = b_source,
 	       detail       = b_detail,

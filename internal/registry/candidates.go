@@ -102,7 +102,7 @@ type CandidateCache struct {
 	// first use. See ImportGraph.
 	importGraphs map[string]map[string][]string
 
-	hits, misses, evictions int
+	hits, misses, evictions, truncated int
 }
 
 // cacheEntry is one name's candidates, held so the LRU list can find its map
@@ -311,6 +311,7 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 		if err != nil {
 			return nil, fmt.Errorf("registry: load candidates: %w", err)
 		}
+		perNameSeen := map[string]int{}
 		for rows.Next() {
 			var e SymbolIndexEntry
 			var exported, paramCount, flags int
@@ -319,6 +320,7 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 				_ = rows.Close()
 				return nil, err
 			}
+			perNameSeen[e.Name]++
 			e.Exported = exported == 1
 			e.setFlags(flags)
 			e.ParamCount = model.Arity(paramCount)
@@ -334,6 +336,11 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 				continue
 			}
 			out[e.Name] = []SymbolIndexEntry{e}
+		}
+		for _, n := range perNameSeen {
+			if n >= c.perName {
+				c.truncated++
+			}
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
@@ -393,6 +400,8 @@ func (c *CandidateCache) Spellings(ctx context.Context, language string) (map[st
 type CandidateStats struct {
 	Hits, Misses, Evictions, Rows int
 	Paths, Kinds                  int
+	// Truncated counts names whose rows stopped at the per-name cap: their candidate lists may be incomplete.
+	Truncated int
 }
 
 // Stats returns a snapshot of cache behaviour.
@@ -404,5 +413,6 @@ func (c *CandidateCache) Stats() CandidateStats {
 		Rows:      c.rows,
 		Paths:     len(c.paths),
 		Kinds:     len(c.kinds),
+		Truncated: c.truncated,
 	}
 }

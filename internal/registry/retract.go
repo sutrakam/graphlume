@@ -96,8 +96,9 @@ func (r *Registry) RetractStaleNoting(ctx context.Context, runID int64, detail s
 		if d.upgraded {
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE edges SET confidence = prior_confidence, source = prior_source,
-				       detail = 'restored: the compiler pass no longer proves this edge',
-				       prior_confidence = '', prior_source = ''
+				       detail = CASE WHEN prior_detail <> '' THEN prior_detail
+				                     ELSE 'restored: the compiler pass no longer proves this edge' END,
+				       prior_confidence = '', prior_source = '', prior_detail = ''
 				 WHERE id = ?`, d.id); err != nil {
 				return st, fmt.Errorf("registry: restore edge %d: %w", d.id, err)
 			}

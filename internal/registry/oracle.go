@@ -218,7 +218,7 @@ var oracleSections = []oracleSection{
 
 	// Derived: recomputed summaries and provenance.
 	{name: "edge_priors", table: "edges", derived: true, owner: "evidence_file",
-		cols: oc("sym:src_id", "sym:dst_id", "kind", "evidence_file", "evidence_line", "evidence_col", "prior_confidence", "prior_source")},
+		cols: oc("sym:src_id", "sym:dst_id", "kind", "evidence_file", "evidence_line", "evidence_col", "prior_confidence", "prior_source", "prior_detail")},
 	// edge_withdrawals records heuristic edges withdrawn by a compiler index for
 	// accuracy/precision reporting, so it is provenance like edge_priors.
 	{name: "edge_withdrawals", table: "edge_withdrawals", derived: true, owner: "evidence_file",
