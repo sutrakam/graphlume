@@ -75,3 +75,48 @@ jobs:
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: context under 10 s, status under 2 s
         run: go test ./tests/scale/ -run TestContextAndStatusStayWithinBudgetOnALargeIndex -count=1 -v -timeout 50m
+
+  snapshot-transport:
+    name: snapshot transport recipe (ORAS, local registry)
+    if: github.event_name == 'schedule' || github.triggering_actor == 'satyendrakumarsingh'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      registry:
+        image: registry:2
+        ports: ["5000:5000"]
+    env:
+      ORAS_VERSION: "1.4.0"
+      ORAS_SHA256: "d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: install oras (pinned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          a="oras_${ORAS_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$a" "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/$a"
+          echo "${ORAS_SHA256}  $RUNNER_TEMP/$a" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$a" -C "$RUNNER_TEMP" oras
+      - name: pack, push, pull, install
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/graphlume" ./cmd/graphlume
+          cp -R fixtures/payment-platform "$RUNNER_TEMP/proj" && cd "$RUNNER_TEMP/proj"
+          mkdir -p "$RUNNER_TEMP/out"
+          gl="$RUNNER_TEMP/graphlume"; oras="$RUNNER_TEMP/oras"
+          git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm fixture
+          "$gl" init && "$gl" index && "$gl" resolve
+          "$gl" snapshot pack --out "$RUNNER_TEMP/out/graphlume-snapshot.tar.gz"
+          cd "$RUNNER_TEMP/out"
+          "$oras" push --plain-http localhost:5000/graphlume-index:weekly \
+            graphlume-snapshot.tar.gz:application/vnd.graphlume.snapshot.v1.tar+gzip \
+            graphlume-snapshot.tar.gz.sha256:text/plain
+          mkdir -p "$RUNNER_TEMP/in" && cd "$RUNNER_TEMP/in"
+          "$oras" pull --plain-http localhost:5000/graphlume-index:weekly -o .
+          cd "$RUNNER_TEMP/proj"
+          "$gl" snapshot pull --from "$RUNNER_TEMP/in/graphlume-snapshot.tar.gz" --force
+          "$gl" status | grep -qE "Index: +(READY|DEGRADED)"

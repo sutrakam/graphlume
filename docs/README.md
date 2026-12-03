@@ -45,6 +45,7 @@ lists every document, grouped by what you are trying to do.
 | [Accuracy](accuracy.md) | How resolution is measured against compiler indexes, and the results |
 | [Benchmarking](BENCHMARKING.md) | How to reproduce every published number |
 | [Benchmarks](../BENCHMARKS.md) | The published numbers, each with its source |
+| [Moving snapshots](how-to/moving-snapshots.md) | Carry an index between machines with S3, ORAS or GitLab artifacts |
 | [Comparing tools](how-to/compare-tools.md) | A fair, repeatable comparison against another code-intelligence tool |
 | [Design and architecture](DESIGN_AND_ARCHITECTURE.md) | Principles, package layers and design patterns |
 | [Architecture internals](architecture.md) | The layers, their boundaries, the invariants and the atomic swap |
