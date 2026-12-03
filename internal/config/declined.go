@@ -233,11 +233,17 @@ func AllowRepoBuild(path, root, lang string) error {
 			return nil
 		}
 	}
+	return appendRepoLanguage(path, []string{"accuracy", "indexers", "repo_builds"}, root, lang)
+}
+
+// appendRepoLanguage appends {path: root, languages: [lang]} to the sequence
+// at keys in the user config at path.
+func appendRepoLanguage(path string, keys []string, root, lang string) error {
 	doc, err := readUserDoc(path)
 	if err != nil {
 		return err
 	}
-	seq := ensureSeq(doc, []string{"accuracy", "indexers", "repo_builds"})
+	seq := ensureSeq(doc, keys)
 	entry := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
 		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "path"},
 		{Kind: yaml.ScalarNode, Tag: "!!str", Value: root},

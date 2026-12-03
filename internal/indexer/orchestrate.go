@@ -196,6 +196,10 @@ type Plan struct {
 	// Execute honours what the plan was computed under.
 	BuildConsent map[Language]bool
 
+	// CIProved is the set of languages the user answered "CI only" for in
+	// RepoRoot.
+	CIProved map[Language]bool
+
 	// MountLocalArtifacts carries the user's opt-in to giving a containerised
 	// build the host's artifact cache (~/.m2). USER config only: a repository
 	// must never be able to ask for its own build to be handed the developer's
@@ -367,6 +371,7 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		MaxParallel:         cfg.IndexerMaxParallel,
 		AllowRepoBuild:      cfg.Restrictions.PermitRepoBuild(opts.AllowRepoBuild),
 		BuildConsent:        buildConsentFrom(cfg),
+		CIProved:            ciProvedFrom(cfg),
 	}
 	if plan.Runner == "" {
 		plan.Runner = RunnerNative
@@ -523,6 +528,14 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 			step.Reason = why
 			return step
 		}
+	}
+
+	if plan.CIProved[p.Language] && needsBuildConsent(p.Language, plan.RunnerFor(p.Language)) && !allowedFor(plan, cfg, opts, p.Language) {
+		// The user chose to build this only in CI. Not a question to ask
+		// again: say where the proof comes from.
+		step.Blocked = true
+		step.Reason = "proved in CI: run `graphlume scip pull` after CI has run to import the compiler index"
+		return step
 	}
 
 	if p.Language == LangCPP && !allowedFor(plan, cfg, opts, LangCPP) {

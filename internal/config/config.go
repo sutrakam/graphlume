@@ -347,6 +347,10 @@ type UserConfig struct {
 			// than on every resolve. USER CONFIG ONLY: a repository can
 			// never grant itself this.
 			RepoBuilds  []RepoBuild `yaml:"repo_builds"`
+			// CIProved records the repositories and languages whose build the
+			// user answered "CI only": never run here, pulled from CI with
+			// `graphlume scip pull`. USER CONFIG ONLY, like RepoBuilds.
+			CIProved    []RepoBuild `yaml:"ci_proved"`
 			Languages   []string    `yaml:"languages"`
 			Timeout     string      `yaml:"timeout"`
 			MaxParallel int         `yaml:"max_parallel"`
@@ -630,6 +634,8 @@ type Config struct {
 	IndexerContainers []string
 	// IndexerRepoBuilds is accuracy.indexers.repo_builds.
 	IndexerRepoBuilds []RepoBuild
+	// IndexerCIProved is accuracy.indexers.ci_proved.
+	IndexerCIProved []RepoBuild
 	// Enrichment is accuracy.enrichment.
 	Enrichment EnrichmentMode
 
@@ -1081,6 +1087,7 @@ func applyUser(cfg *Config, uc UserConfig) {
 	}
 	cfg.IndexerContainers = append([]string(nil), uc.Accuracy.Indexers.Containers...)
 	cfg.IndexerRepoBuilds = append([]RepoBuild(nil), uc.Accuracy.Indexers.RepoBuilds...)
+	cfg.IndexerCIProved = append([]RepoBuild(nil), uc.Accuracy.Indexers.CIProved...)
 	if uc.Accuracy.Enrichment != "" {
 		cfg.Enrichment = uc.Accuracy.Enrichment
 	}

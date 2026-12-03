@@ -43,6 +43,18 @@ func buildConsentFrom(cfg config.Config) map[Language]bool {
 	return out
 }
 
+// ciProvedFrom is the set of languages the user answered "CI only" for in
+// cfg.RepoRoot.
+func ciProvedFrom(cfg config.Config) map[Language]bool {
+	out := map[Language]bool{}
+	for _, l := range consentLanguages {
+		if cfg.CIProved(string(l)) {
+			out[l] = true
+		}
+	}
+	return out
+}
+
 // buildAllowed is the effective consent for lang: the blanket
 // --allow-repo-build (already filtered by the restrictions when the Executor
 // was built), or this language's own recorded agreement.

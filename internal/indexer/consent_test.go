@@ -59,3 +59,13 @@ func TestPlanUsesEachLanguagesOwnConsent(t *testing.T) {
 		t.Fatalf("buildConsentFrom = %v, want java only", got)
 	}
 }
+
+func TestCIProvedLanguageIsNotAskedAgain(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.RepoRoot = t.TempDir()
+	cfg.IndexerCIProved = []config.RepoBuild{{Path: cfg.RepoRoot, Languages: []string{"cpp"}}}
+	got := ciProvedFrom(cfg)
+	if !got[LangCPP] || got[LangJava] {
+		t.Fatalf("ciProvedFrom = %v, want cpp only", got)
+	}
+}

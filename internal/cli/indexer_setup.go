@@ -279,6 +279,17 @@ func (s *guidedSetup) decide(it indexer.SetupItem) bool {
 		return true
 	}
 	if s.interactive {
+		if it.Kind == indexer.SetupBuildConsent {
+			ans, answered := s.askConsent(it.Question)
+			switch {
+			case ans == consentCI:
+				s.recordCIOnly(it)
+				return false
+			case ans == consentNo && answered:
+				s.remember(it.Key)
+			}
+			return ans == consentYes
+		}
 		ok, answered := s.ask(it.Question, it.DefaultYes)
 		if !ok && answered {
 			s.remember(it.Key)
@@ -337,6 +348,65 @@ func (s *guidedSetup) ask(q string, def bool) (yes bool, answered bool) {
 		}
 		s.printf("  Please answer y or n.\n")
 	}
+}
+
+type consentAnswer int
+
+const (
+	consentNo consentAnswer = iota
+	consentYes
+	consentCI
+)
+
+// askConsent is ask with a third answer: c, build this only in CI.
+func (s *guidedSetup) askConsent(q string) (consentAnswer, bool) {
+	for {
+		s.printf("  ? %s [y/N/c] ", q)
+		line, err := s.readLine()
+		if s.ctx.Err() != nil {
+			s.printf("\n  Stopped. Nothing else was installed.\n")
+			s.interactive = false
+			return consentNo, false
+		}
+		ans := strings.ToLower(strings.TrimSpace(line))
+		if err != nil && ans == "" {
+			s.printf("\n")
+			s.interactive = false
+			return consentNo, false
+		}
+		switch ans {
+		case "", "n", "no":
+			return consentNo, true
+		case "y", "yes":
+			return consentYes, true
+		case "c", "ci":
+			return consentCI, true
+		}
+		s.printf("  Please answer y, n or c (build it in CI only).\n")
+	}
+}
+
+// ciSnippet is the workflow that builds and uploads the compiler index.
+const ciSnippet = `    - uses: sutrakam/graphlume@v1
+      with:
+        upload-scip: true`
+
+// recordCIOnly remembers a "CI only" answer and says how to get the proof.
+func (s *guidedSetup) recordCIOnly(it indexer.SetupItem) {
+	if it.Install == nil {
+		return
+	}
+	lang := string(it.Install.Language)
+	if s.configPath != "" {
+		if err := config.RecordCIProved(s.configPath, s.cfg.RepoRoot, lang); err != nil {
+			s.printf("    Could not record the answer in %s: %v\n", s.configPath, err)
+		}
+	}
+	rb := config.RepoBuild{Path: s.cfg.RepoRoot, Languages: []string{lang}}
+	s.cfg.IndexerCIProved = append(s.cfg.IndexerCIProved, rb)
+	s.g.cfg.IndexerCIProved = append(s.g.cfg.IndexerCIProved, rb)
+	s.printf("    %s is never built on this machine. Add this to a workflow that runs on push:\n\n%s\n\n", it.Language, ciSnippet)
+	s.printf("    Then run graphlume scip pull to import the compiler index CI built.\n")
 }
 
 // readLine reads one answer, or gives up when the context is cancelled: the
