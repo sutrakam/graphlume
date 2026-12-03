@@ -18,12 +18,14 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
+	"github.com/satyendrakumarsingh/graphlume/internal/lease"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
@@ -255,6 +257,8 @@ All figures are read from the registry. Nothing is estimated.`,
 				st.LastIndexed = time.Unix(finished, 0).Format(time.RFC3339)
 			}
 			st.LastAutoIndex = autorun.Read(filepath.Dir(g.DBPath()))
+			st.Backlog = readBacklog(ctx, registry.New(db), runID, filepath.Dir(g.DBPath()),
+				filepath.Join(filepath.Dir(g.DBPath()), "audit.jsonl"))
 			var queue indexhealth.Queue
 			if sel, _, owed, err := registry.New(db).ResolveQueueStats(ctx, runID); err == nil {
 				queue = indexhealth.Queue{Files: int64(sel), TypesOwed: owed.GoTypes}
@@ -270,6 +274,45 @@ All figures are read from the registry. Nothing is estimated.`,
 			return renderStatus(cmd, g, st, strings.TrimPrefix(deferredHint(st), "\n"))
 		},
 	}
+}
+
+// backlogStatus is the update work still owed: what an interrupted or sliced
+// pass left, read from the index and the metadata directory. Zero values are
+// omitted; a nil backlog owes nothing.
+type backlogStatus struct {
+	QueuedFiles       int    `json:"queued_files,omitempty"`        // selected, not yet re-resolved
+	ChangedUnplanned  int    `json:"changed_unplanned,omitempty"`   // replaced, re-resolution never ran
+	OwesGoTypes       bool   `json:"owes_go_types,omitempty"`       // the Go type check is owed
+	OwesBinders       bool   `json:"owes_binders,omitempty"`        // run-wide binders are owed
+	HintPending       bool   `json:"hint_pending,omitempty"`        // reindex.pending exists
+	WriterLeaseHolder int    `json:"writer_lease_holder,omitempty"` // pid of the serve that writes
+	AuditDropped      uint64 `json:"audit_dropped,omitempty"`       // audit lines dropped on lock timeout
+}
+
+func (b *backlogStatus) empty() bool { return b == nil || *b == (backlogStatus{}) }
+
+// readBacklog fills backlogStatus; any part that cannot be read is left zero.
+func readBacklog(ctx context.Context, reg *registry.Registry, runID int64, metaDir, auditPath string) *backlogStatus {
+	b := &backlogStatus{}
+	if sel, ch, owed, err := reg.ResolveQueueStats(ctx, runID); err == nil {
+		b.QueuedFiles, b.ChangedUnplanned = sel, ch
+		b.OwesGoTypes, b.OwesBinders = owed.GoTypes, owed.Binders || owed.GoMounts || owed.RouteMounts
+	}
+	if _, err := os.Stat(filepath.Join(metaDir, "reindex.pending")); err == nil {
+		b.HintPending = true
+	}
+	if pid, ok := lease.Holder(metaDir); ok {
+		b.WriterLeaseHolder = pid
+	}
+	if auditPath != "" {
+		if n, err := auditfile.ReadDropped(auditPath); err == nil {
+			b.AuditDropped = n
+		}
+	}
+	if b.empty() {
+		return nil
+	}
+	return b
 }
 
 // deferredHint explains a status report's DeferredSchema, or returns "".
@@ -341,6 +384,9 @@ type statusReport struct {
 	// it ended. A hook's run has no terminal, so a failure is reported here or
 	// nowhere. Absent when no automatic pass has run.
 	LastAutoIndex *autorun.Run `json:"last_auto_index,omitempty"`
+	// Backlog is the update work an interrupted or sliced pass left. Absent
+	// when nothing is owed.
+	Backlog *backlogStatus `json:"backlog,omitempty"`
 	// Health is whether the index is ready, catching up, being built or
 	// stuck, and how much work is left.
 	Health         *indexhealth.Health `json:"health,omitempty"`
@@ -554,6 +600,10 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 				line += " (" + h.Why + ")"
 			}
 			_, _ = fmt.Fprintf(w, "Index:\t%s\n", line)
+		}
+		if b := st.Backlog; b != nil && (b.QueuedFiles > 0 || b.ChangedUnplanned > 0) {
+			n := b.QueuedFiles + b.ChangedUnplanned
+			_, _ = fmt.Fprintf(w, "Update:\t%d %s still to re-resolve; the next update continues\n", n, plural(n, "file", "files"))
 		}
 		if a := st.LastAutoIndex; a != nil {
 			took := (time.Duration(a.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)
