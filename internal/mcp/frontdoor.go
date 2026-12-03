@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -64,9 +65,22 @@ func (s *Server) registerFrontdoor(allowed map[string]bool) {
 	}
 	descs := toolDescriptions()
 	addTool(s, allowed, &sdk.Tool{
+		Meta:        frontDoorMeta(),
 		Name:        "graphlume",
 		Description: descs["graphlume"],
 	}, s.graphlumeFrontdoor)
+}
+
+// frontDoorMeta is the front door's _meta. Empty unless
+// GRAPHLUME_MCP_ALWAYS_LOAD=1: then Claude Code (v2.1.285 or later) loads
+// the tool's schema at session start instead of deferring it behind tool
+// search. It exists for the profile arm of the agent eval
+// (benchmarks/agent); the default is chosen from that eval's result.
+func frontDoorMeta() sdk.Meta {
+	if os.Getenv("GRAPHLUME_MCP_ALWAYS_LOAD") != "1" {
+		return nil
+	}
+	return sdk.Meta{"anthropic/alwaysLoad": true}
 }
 
 func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolRequest, args frontdoorArgs) (*sdk.CallToolResult, *Response, error) {
