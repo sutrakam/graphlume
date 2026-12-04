@@ -27,11 +27,14 @@ type siteKey struct {
 //   - A CALLS edge is adjudicable when the compiler resolved a call of the same
 //     name on that line; it is correct when the definition is the same (FQN and
 //     file).
-//   - An INSTANTIATES edge points at a class; the compiler points at its
-//     constructor, whose name differs (<init>, __init__, constructor). It is
-//     adjudicable when the compiler resolved any call on that line to a member
-//     of a class in the edge's file, and correct when that member's FQN is the
-//     edge's FQN plus "." and the member name.
+//   - An INSTANTIATES edge points at a class. The compiler import also records
+//     a constructor site against the class symbol itself, so the edge is
+//     correct when a truth callee in the edge's file has the class's name and
+//     is the class (CalleeFQN == DstFQN) or its same-named constructor symbol
+//     (DstFQN plus "." plus the name). It is wrong when a callee of the same
+//     name points at a different FQN (another class). Every other callee on the
+//     line (a method of the class, an unrelated call) says nothing about this
+//     construction and leaves the edge unadjudicable.
 //   - Anything else is unadjudicable, and counts against coverage, not
 //     precision.
 func Adjudicate(edges []registry.HeuristicEdge, truth []registry.TruthCallSite) []Verdict {
@@ -46,10 +49,10 @@ func Adjudicate(edges []registry.HeuristicEdge, truth []registry.TruthCallSite) 
 		switch e.Kind {
 		case "INSTANTIATES":
 			for _, t := range sites {
-				if t.CalleeFile != e.DstFile {
+				if t.CalleeName != e.DstName {
 					continue
 				}
-				if t.CalleeFQN == e.DstFQN+"."+t.CalleeName {
+				if t.CalleeFQN == e.DstFQN || t.CalleeFQN == e.DstFQN+"."+t.CalleeName {
 					out[i] = Correct
 					break
 				}
