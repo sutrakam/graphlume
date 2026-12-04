@@ -26,12 +26,12 @@ func TestFreshnessIsUserConfigOnly(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("GRAPHLUME_CONFIG_HOME", home)
 	writeFile(t, filepath.Join(home, "config.yml"), "freshness:\n  async_refresh: true\n  writer_lease: true\n"+
-		"  fair_lock: true\n  background_bulk_rebuild: true\n")
+		"  fair_lock: true\n")
 	cfg, err := Load(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := FreshnessUserConfig{AsyncRefresh: true, WriterLease: true, FairLock: true, BackgroundBulkRebuild: true}
+	want := FreshnessUserConfig{AsyncRefresh: true, WriterLease: true, FairLock: true}
 	if cfg.Freshness != want {
 		t.Errorf("freshness = %+v, want %+v", cfg.Freshness, want)
 	}

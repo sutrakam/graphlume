@@ -97,7 +97,7 @@ revision in place.`,
 			}
 			defer unlock()
 			if !full {
-				g.bulkRebuild = g.mayBulkRebuild(g.Config())
+				g.bulkRebuild = g.mayBulkRebuild()
 				done, err := tryIncremental(cmd, g, workers, showDig, rehash, limiter)
 				var bulk *pipeline.ErrBulkChange
 				switch {
@@ -152,11 +152,11 @@ revision in place.`,
 }
 
 // mayBulkRebuild is whether a change too large to apply in slices may become
-// a full rebuild. A foreground index may; a background pass may only when the
-// user turned on freshness.background_bulk_rebuild, since a rebuild of a
-// large repository is minutes of CPU nobody asked for.
-func (g *Global) mayBulkRebuild(cfg config.Config) bool {
-	return !g.background || cfg.Freshness.BackgroundBulkRebuild
+// a full rebuild. A foreground index may; a background pass never does: a
+// rebuild of a large repository is minutes of CPU nobody asked for, and the
+// slices it applies instead are proven equal to one (TestSlicedIncrementalEquivalence).
+func (g *Global) mayBulkRebuild() bool {
+	return !g.background
 }
 
 type incrementalReport struct {

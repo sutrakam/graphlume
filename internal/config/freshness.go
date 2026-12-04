@@ -19,7 +19,4 @@ type FreshnessUserConfig struct {
 	// FairLock makes writers that wait for reindex.lock take it in priority
 	// order instead of whoever polls first.
 	FairLock bool `yaml:"fair_lock,omitempty"`
-	// BackgroundBulkRebuild lets a background update rebuild the index when
-	// the change is large, instead of applying it in slices.
-	BackgroundBulkRebuild bool `yaml:"background_bulk_rebuild,omitempty"`
 }
