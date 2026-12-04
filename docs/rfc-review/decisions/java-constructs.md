@@ -1,6 +1,6 @@
 # Decision: the Java `constructs` rule agrees with the compiler on 5% (calibration finding)
 
-**Status: INVESTIGATED, no code changed.** Verdict: **measurement artefact (primary), not a resolver bug.** A small
+**Status: RESOLVED.** The adjudicator was fixed as recommended in section 4 (see Resolution at the end). Original verdict follows. **INVESTIGATED, no code changed at the time.** Verdict: **measurement artefact (primary), not a resolver bug.** A small
 secondary comparison flaw adds noise in both directions. The same artefact deflates the committed table for Python,
 TypeScript and Go.
 
@@ -146,3 +146,20 @@ dropping the edges (loses "what constructs this class" for no benefit); changing
 symbols (the compiler import itself targets the class, and the INSTANTIATES-at-class convention is what `callers`
 relies on). A second, separate gain is possible: raising coverage by letting truth see lines with a constructor plus
 other calls; that is a calibration-design change, not required here.
+
+## Resolution (2026-12-04)
+
+Changed: `scripts/bench/calibrate/adjudicate.go` INSTANTIATES branch (and `adjudicate_test.go`). A truth callee with the edge's class
+name that is the class itself (`CalleeFQN == DstFQN`) or its same-named constructor symbol scores Correct; a same-named callee at a
+different FQN scores Wrong; everything else (a method of the class on the line, an unrelated call, a `<init>`-named callee) is
+unadjudicable. The members-of-the-class case is decided as unadjudicable, as section 2 analysed. The rule stays language-blind: the record
+showed Python, TypeScript and Go with the same artefact and no language needing otherwise.
+
+Re-run offline for all 20 repositories, then `calibrate table`. Verdict moves: Java 266 Wrong to Correct, 5 Wrong and 15 Correct to
+unadjudicable; Python 1,551, TypeScript 192 and Go 66 Wrong to Correct; TypeScript 12 Wrong to unadjudicable.
+
+New numbers: java `constructs` n=266, 5 repos, precision 1.000, LB 1.000, coverage 0.048, high, held (coverage floor only). Python
+`imported_by_name` 0.476 to 1.000 (low to high, calibrated), `same_file` 0.706 to 0.985 (LB 0.981, medium to high, calibrated),
+`qualified_package` 0.437 to 1.000 and `re_exported` 0.369 to 1.000 (both still held, under the 5-repository floor), TypeScript `same_file`
+0.964 to 1.000, Go `same_file` 0.985 to 1.000. Full table: `docs/superpowers/plans/VERIFICATION-runs.md`, "Corrected".
+

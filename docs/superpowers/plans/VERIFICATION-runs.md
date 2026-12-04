@@ -341,3 +341,36 @@ Final Java corpus: spring-petclinic, gson, junit4, jsoup, slf4j. Table result (c
 held only because coverage (0.05) is under the 30% floor, not because the evidence is thin on precision; it is the rule to demote or fix
 in the resolver. The remaining holds are coverage (compiler truth adjudicates only part of the resolver's edges) and repository counts for rules rare in Java.
 `scripts/bench/calibrate/run.sh` now passes `--allow-repo-build` for corpus repositories whose language is java, and says so in its header.
+
+### Corrected: INSTANTIATES adjudication (2026-12-04)
+
+The Java `constructs` finding above (0.052 precision) and the low Python tiers were a measurement artefact in
+`scripts/bench/calibrate/adjudicate.go`, not resolver faults (decision record `docs/rfc-review/decisions/java-constructs.md`). The
+INSTANTIATES branch demanded the compiler's callee be `<class>.<name>`, but the compiler import records the class symbol itself, so
+identical answers were scored Wrong. The rule is now: Correct when a truth callee on the line has the edge's class name and is the class
+or its same-named constructor symbol; Wrong when a same-named callee has a different FQN; otherwise unadjudicable (a method of the class,
+or an unrelated call, on the same line says nothing about the construction). Language-blind.
+
+Method: `adjudicate` re-run offline for all 20 corpus repositories from the existing `h/` and `c/` indexes (no builds, no network), then
+`calibrate table`. The pre-fix evidence reproduced the committed table byte for byte, and the edge lists are identical before and after;
+only INSTANTIATES verdicts moved: Wrong to Correct for Python 1,551, Go 66, TypeScript 192 and Java 266; Wrong to unadjudicable for
+TypeScript 12 and Java 5; Correct to unadjudicable for Java 15.
+
+Table result: 66 cells, 11 calibrated, 35 held, 20 uncalibrated, 2 tier changes.
+
+| Cell | Before (n, repos, precision, LB, tier, status) | After |
+|---|---|---|
+| python imported_by_name | 866, 5, 0.476, 0.404, low, calibrated | 866, 5, 1.000, 1.000, high, calibrated |
+| python same_file | 1,110, 5, 0.706, 0.604, medium, calibrated | 1,110, 5, 0.985, 0.981, high, calibrated |
+| python qualified_package | 1,310, 3, 0.437, 0.282, high, held | 1,310, 3, 1.000, 1.000, high, held (repo floor) |
+| python re_exported | 65, 2, 0.369, 0.317, high, held | 65, 2, 1.000, 1.000, high, held (repo floor) |
+| python unknown | 1,359, 5, 0.994, 0.988, high, calibrated | 1,359, 5, 0.999, 0.998, high, calibrated |
+| typescript same_file | 3,037, 5, 0.964, 0.956, high, calibrated | 3,025, 5, 1.000, 1.000, high, calibrated |
+| typescript imported_by_name | 3,028, 5, 0.971, 0.956, high, calibrated | 3,028, 5, 1.000, 1.000, high, calibrated |
+| go same_file | 1,532, 5, 0.985, 0.964, high, calibrated | 1,532, 5, 1.000, 1.000, high, calibrated |
+| go same_package | 1,302, 5, 0.985, 0.954, high, calibrated | 1,302, 5, 0.992, 0.972, high, calibrated |
+| java constructs | 286, 5, 0.052, 0.007, high, held | 266, 5, 1.000, 1.000, high, held (coverage 0.048 under the 30% floor) |
+
+Other rows changed only marginally or not at all (see `git diff` of `internal/calibration/table_gen.go`). No resolver, edge or extractver
+change; users' indexes are unaffected.
+
