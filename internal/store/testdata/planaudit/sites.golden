@@ -29,7 +29,7 @@ internal/registry/languages.go:104 idx_symbols_name
 internal/registry/references.go:230 idx_refs_bound_sites
 internal/registry/reresolve.go:315 idx_refs_run_receiver
 internal/registry/reresolve.go:324 idx_refs_run_receiver
-internal/registry/runstats.go:165 idx_edges_dst
+internal/registry/runstats.go:159 idx_edges_dst
 internal/registry/structure.go:114 idx_edges_dst
 internal/registry/structure.go:134 idx_refs_name_binding
 internal/registry/structure.go:139 idx_edges_src
