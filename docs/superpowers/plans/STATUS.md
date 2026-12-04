@@ -28,10 +28,10 @@ Every task is implemented and committed. Nothing is pushed. What is left is veri
 - **Release:** a real run on a pre-release tag then `verify-published.sh`; real mcpb hashes in `server.json`; Winget first submission and `WINGET_TOKEN`; the DCO check as a required check; the Docker/strace egress run (W7 T14), the `publish.sh` round trip (T17), the stamper (T18). Docs say SLSA L2; do not claim L3 without an external review.
 - **Decisions:** D9 (fix-time number in SECURITY.md, now 30 days); D-W8-1 (default MCP profile; kept `MCPMinimal`).
 - **Unverified details:** the W6 Node pin was checked against nodejs.org SHASUMS256 but the `.asc` signature was not GPG-verified. The C alternate-retry parser may now be idle (gotreesitter 0.58 reads the construct to its end); measure on real C before deleting it. Groovy can leave the old engine once the core keeps up.
-- **Switch collapse** (`FLAG-AUDIT.md`): not started; the replay gate and the v2 suite now pass, so it is unblocked.
+- **Switch collapse** (`FLAG-AUDIT.md`): rows #7, #8, #11, #12, #13, #29 done (one commit each); the rest still open.
 
 ## Known limits
 
 - `GRAPHLUME_OFFLINE` allows loopback fetches (needed by `indexers bundle` and `install --from`).
-- Four known crash-recovery gaps are registered for the `reindex-flip` scenario (crash after publish, before resolve).
+- The `reindex-flip` crash gaps are closed (`index` binds before publishing); the remaining registered gaps are crashes inside the separate `resolve` and in `refresh`.
 - Schema is v18. The next migration is `0019_`.
