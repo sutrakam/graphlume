@@ -16,11 +16,22 @@
 # to your own ~/.graphlume or user config. Needs network (clones, indexers).
 # A repository whose exact resolve fails is skipped and named; its language
 # then has fewer repositories, and its cells may be held.
+#
+# --allow-repo-build: scip-java runs the repository's own Maven or Gradle build,
+# which executes code from the repository (plugins, wrapper scripts). This script
+# passes the flag ONLY for corpus repositories whose language is java, on the
+# disposable clones it makes under <work-dir>, never for any other repository or
+# language, and it installs scip-java under <work-dir>/home. Do not copy that flag
+# into anything that resolves code you have not pinned and reviewed. Java builds
+# need Maven and a JDK 17 on PATH or in JAVA_HOME (JDK 25 breaks several of the
+# pinned builds); export JAVA_HOME before running. A Java repository that scip-java cannot
+# build yields no truth (the resolve still exits 0), so its evidence is empty and
+# its language's cells may be held; check the Compiler line of the resolve output.
 
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
-  sed -n '3,18p' "${BASH_SOURCE[0]}" | sed 's|^# \{0,1\}||' >&2
+  sed -n '3,29p' "${BASH_SOURCE[0]}" | sed 's|^# \{0,1\}||' >&2
   exit 2
 fi
 
@@ -43,7 +54,9 @@ YAML
 
 echo "binary: $("$bin" version)"
 skipped=()
-while IFS=$'\t' read -r name url sha; do
+while IFS=$'\t' read -r name url sha lang; do
+  allow=()
+  if [ "$lang" = java ]; then allow=(--allow-repo-build); fi
   for side in h c; do
     dir=$work/$side/$name
     if [ ! -d "$dir/.git" ]; then
@@ -54,7 +67,7 @@ while IFS=$'\t' read -r name url sha; do
   (cd "$work/h/$name" && "$bin" init -q >/dev/null && "$bin" index --accuracy fast >/dev/null &&
     "$bin" resolve --accuracy fast --no-scip >/dev/null)
   if ! (cd "$work/c/$name" && "$bin" init -q >/dev/null && "$bin" index >/dev/null &&
-    "$bin" resolve --accuracy exact >/dev/null); then
+    "$bin" resolve --accuracy exact ${allow[@]+"${allow[@]}"} >/dev/null); then
     echo "skip $name: the exact resolve failed" >&2
     skipped+=("$name")
     continue
@@ -64,7 +77,7 @@ while IFS=$'\t' read -r name url sha; do
     -out "$work/evidence/$name.json")
 done < <(python3 -c 'import json,sys
 for r in json.load(open(sys.argv[1]))["repos"]:
-    print(r["name"], r["url"], r["sha"], sep="\t")' "$corpus")
+    print(r["name"], r["url"], r["sha"], r["language"], sep="\t")' "$corpus")
 
 (cd "$root" && go run ./scripts/bench/calibrate table -evidence "$work/evidence" -corpus "$corpus" \
   -out internal/calibration/table_gen.go -changelog "$work/CHANGELOG.fragment" -date "$(date -u +%F)")

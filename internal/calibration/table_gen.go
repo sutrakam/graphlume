@@ -3,7 +3,7 @@
 package calibration
 
 // CorpusHash names the corpus the table was measured on; empty means it was never generated.
-const CorpusHash = "b087bd2c6b04"
+const CorpusHash = "a2f7b9dd718a"
 
 // Generated is the date of the run that produced the table.
 const Generated = "2026-12-04"
@@ -20,16 +20,16 @@ var table = []Row{
 	{Language: "go", Reason: "single_imported_package", Tier: "high", Status: "held", N: 0, Repos: 0, Coverage: 0.0000, Precision: 0.0000, LB: 0.0000, WilsonLB: 0.0000},
 	{Language: "go", Reason: "stated_type", Tier: "high", Status: "calibrated", N: 2267, Repos: 5, Coverage: 0.6905, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.9988},
 	{Language: "go", Reason: "unknown", Tier: "high", Status: "held", N: 26, Repos: 3, Coverage: 0.4815, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.9057},
-	{Language: "java", Reason: "constructs", Tier: "high", Status: "held", N: 178, Repos: 3, Coverage: 0.0218, Precision: 0.0674, LB: 0.0087, WilsonLB: 0.0425},
-	{Language: "java", Reason: "enclosing_scope", Tier: "high", Status: "held", N: 0, Repos: 0, Coverage: 0.0000, Precision: 0.0000, LB: 0.0000, WilsonLB: 0.0000},
-	{Language: "java", Reason: "enclosing_type", Tier: "high", Status: "held", N: 1097, Repos: 3, Coverage: 0.1158, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.9975},
-	{Language: "java", Reason: "named_after_type", Tier: "high", Status: "held", N: 5, Repos: 2, Coverage: 0.0877, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.6489},
-	{Language: "java", Reason: "named_type", Tier: "high", Status: "held", N: 41, Repos: 2, Coverage: 0.0018, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.9381},
-	{Language: "java", Reason: "only_member", Tier: "low", Status: "held", N: 16, Repos: 3, Coverage: 0.0110, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.8554},
-	{Language: "java", Reason: "only_type", Tier: "low", Status: "held", N: 0, Repos: 0, Coverage: 0.0000, Precision: 0.0000, LB: 0.0000, WilsonLB: 0.0000},
-	{Language: "java", Reason: "stated_type", Tier: "high", Status: "held", N: 728, Repos: 3, Coverage: 0.0428, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.9963},
-	{Language: "java", Reason: "static_import", Tier: "high", Status: "held", N: 4, Repos: 1, Coverage: 0.0015, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.5965},
-	{Language: "java", Reason: "unknown", Tier: "high", Status: "held", N: 48, Repos: 3, Coverage: 0.0354, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.9466},
+	{Language: "java", Reason: "constructs", Tier: "high", Status: "held", N: 286, Repos: 5, Coverage: 0.0520, Precision: 0.0524, LB: 0.0073, WilsonLB: 0.0347},
+	{Language: "java", Reason: "enclosing_scope", Tier: "high", Status: "held", N: 2, Repos: 1, Coverage: 0.2000, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.4250},
+	{Language: "java", Reason: "enclosing_type", Tier: "high", Status: "calibrated", N: 2070, Repos: 5, Coverage: 0.3475, Precision: 0.9812, LB: 0.9376, WilsonLB: 0.9756},
+	{Language: "java", Reason: "named_after_type", Tier: "high", Status: "held", N: 33, Repos: 3, Coverage: 0.1803, Precision: 0.9394, LB: 0.9310, WilsonLB: 0.8325},
+	{Language: "java", Reason: "named_type", Tier: "high", Status: "held", N: 56, Repos: 4, Coverage: 0.0104, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.9539},
+	{Language: "java", Reason: "only_member", Tier: "low", Status: "held", N: 28, Repos: 5, Coverage: 0.0261, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.9119},
+	{Language: "java", Reason: "only_type", Tier: "low", Status: "held", N: 11, Repos: 1, Coverage: 0.0259, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.8026},
+	{Language: "java", Reason: "stated_type", Tier: "high", Status: "held", N: 2171, Repos: 5, Coverage: 0.1328, Precision: 0.9986, LB: 0.9979, WilsonLB: 0.9965},
+	{Language: "java", Reason: "static_import", Tier: "high", Status: "held", N: 43, Repos: 2, Coverage: 0.0254, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.9408},
+	{Language: "java", Reason: "unknown", Tier: "high", Status: "held", N: 207, Repos: 5, Coverage: 0.1199, Precision: 0.9903, LB: 0.8974, WilsonLB: 0.9712},
 	{Language: "javascript", Reason: "enclosing_scope", Tier: "medium", Status: "uncalibrated", N: 0, Repos: 0, Coverage: 0.0000, Precision: 0.0000, LB: 0.0000, WilsonLB: 0.0000},
 	{Language: "javascript", Reason: "enclosing_type", Tier: "medium", Status: "uncalibrated", N: 0, Repos: 0, Coverage: 0.0000, Precision: 0.0000, LB: 0.0000, WilsonLB: 0.0000},
 	{Language: "javascript", Reason: "imported_by_name", Tier: "medium", Status: "uncalibrated", N: 8, Repos: 1, Coverage: 0.0297, Precision: 1.0000, LB: 1.0000, WilsonLB: 0.7473},

@@ -298,3 +298,46 @@ Only the Java rows changed; every non-Java cell is identical. Java stays held in
 (`constructs` is the one Java rule whose high claim the compiler contradicts.)
 To calibrate Java the two non-building repositories need to build under scip-java (a working container image or a different pinned
 repository), or the repository floor has to change.
+
+### Java part, second pass: javapoet and commons-lang replaced (2026-12-04)
+
+The 5-repository floor was kept. javapoet and commons-lang never produced compiler truth, so they were replaced with public Java
+repositories that do build under scip-java here. Method: shallow clone at a release tag, record the full SHA from `git rev-parse HEAD`,
+`resolve --accuracy exact --allow-repo-build` on that disposable copy (the flag for these Java repositories only; the heuristic side is a
+second untouched copy resolved with `--accuracy fast --no-scip`), JDK 17 as `JAVA_HOME`, same scratch HOME and scip-java 0.14.1.
+Budget was 8 candidates; the search stopped when two built.
+
+| Candidate | Pin | Outcome |
+|---|---|---|
+| apache/commons-collections | `rel/commons-collections-4.5.0` (7f7fb024) | no truth: scip-java "No SCIP shards found", same as commons-lang (the Apache commons build is not indexable by scip-java here) |
+| jhy/jsoup | `jsoup-1.24.1` (5e3c2843106967cba8ac1b12e6f821518fb2f5d2, MIT) | KEPT: compiler truth, 105 files, 5,716 calls proven, 184 s |
+| qos-ch/slf4j | `v_2.0.20` (58d80a4fe8f2e811707fcfba4d292b5d62fc2fe9, MIT) | KEPT, partial: 12 modules indexed (154 files, 975 calls proven); the `integration` module fails in an Ant step and is skipped |
+| mybatis/mybatis-3 | `mybatis-3.5.19` (ee0d4f48) | started, then stopped (still running after the other two had built); no result |
+
+commons-io, commons-codec and jackson-core were considered and not run once two candidates had built (4 of the 8-candidate budget was used).
+
+| Repository | Heuristic edges | Correct | Wrong | Unadjudicable |
+|---|---|---|---|---|
+| jsoup | 17,934 | 2,362 | 75 | 15,497 |
+| slf4j | 2,404 | 277 | 76 | 2,051 |
+
+Final Java corpus: spring-petclinic, gson, junit4, jsoup, slf4j. Table result (corpus hash `a2f7b9dd718a`): 66 cells, 11 calibrated,
+35 held, 20 uncalibrated, 0 tier changes. Only Java rows changed:
+
+| Java rule | Claimed tier | Status | n | Repos | Coverage | Precision | Cluster LB |
+|---|---|---|---|---|---|---|---|
+| enclosing_type | high | calibrated (was held) | 2,070 | 5 | 0.348 | 0.981 | 0.938 |
+| stated_type | high | held (coverage) | 2,171 | 5 | 0.133 | 0.999 | 0.998 |
+| unknown | high | held (coverage) | 207 | 5 | 0.120 | 0.990 | 0.897 |
+| named_after_type | high | held | 33 | 3 | 0.180 | 0.939 | 0.931 |
+| named_type | high | held | 56 | 4 | 0.010 | 1.000 | 1.000 |
+| static_import | high | held | 43 | 2 | 0.025 | 1.000 | 1.000 |
+| enclosing_scope | high | held | 2 | 1 | 0.200 | 1.000 | 1.000 |
+| only_member | low | held | 28 | 5 | 0.026 | 1.000 | 1.000 |
+| only_type | low | held | 11 | 1 | 0.026 | 1.000 | 0.803 (Wilson) |
+| constructs | high | held | 286 | 5 | 0.052 | 0.052 | 0.007 |
+
+`constructs` is a real finding: the resolver tags it high and the compiler agrees on about 5% (15 of 286), over 5 repositories. It is
+held only because coverage (0.05) is under the 30% floor, not because the evidence is thin on precision; it is the rule to demote or fix
+in the resolver. The remaining holds are coverage (compiler truth adjudicates only part of the resolver's edges) and repository counts for rules rare in Java.
+`scripts/bench/calibrate/run.sh` now passes `--allow-repo-build` for corpus repositories whose language is java, and says so in its header.
