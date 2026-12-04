@@ -54,7 +54,7 @@ func makeWorkCopy(src string) (string, func(), error) {
 			}
 			resolved := filepath.Join(filepath.Dir(p), link)
 			if r, e := filepath.Rel(src, resolved); e != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-				return nil
+				return nil //nolint:nilerr // a link that escapes the checkout (or cannot be related to it) is left out, not fatal
 			}
 			return os.Symlink(link, target)
 		case d.Type().IsRegular():

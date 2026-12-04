@@ -203,7 +203,7 @@ func goModules(root string) map[string]string {
 	out := map[string]string{}
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // an unreadable entry is skipped; module discovery is best-effort
 		}
 		if d.IsDir() && p != root && (d.Name() == "vendor" || strings.HasPrefix(d.Name(), ".")) {
 			return filepath.SkipDir
@@ -213,7 +213,7 @@ func goModules(root string) map[string]string {
 		}
 		b, err := os.ReadFile(p) //nolint:gosec // G304: a go.mod inside the repository being indexed
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // an unreadable go.mod is skipped like an absent one
 		}
 		if mp := api.GoModulePath(string(b)); mp != "" {
 			rel, _ := filepath.Rel(root, filepath.Dir(p))

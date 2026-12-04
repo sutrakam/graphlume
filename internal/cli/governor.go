@@ -43,7 +43,7 @@ func backgroundSlots() int {
 func acquireBackgroundSlot(ctx stdctx.Context, wait time.Duration) (*governor.Slot, error) {
 	dir, err := governorDir()
 	if err != nil {
-		return nil, nil
+		return nil, nil //nolint:nilerr // fail-open by design: no cache directory means no bound, documented above
 	}
 	slot, err := governor.Acquire(ctx, dir, backgroundSlots(), wait)
 	if errors.Is(err, governor.ErrNoSlot) {
