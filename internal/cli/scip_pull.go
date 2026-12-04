@@ -50,8 +50,7 @@ func newSCIPPullCmd(g *Global) *cobra.Command {
 		lookback int
 		workflow string
 
-		attestation        string
-		requireAttestation bool
+		attestation string
 	)
 	cmd := &cobra.Command{
 		Use:   "pull",
@@ -87,11 +86,8 @@ unpacked, with no network at all.
 			if err != nil {
 				return err
 			}
-			if requireAttestation {
-				mode = attestRequired
-			}
 			if from != "" && mode == attestRequired {
-				return fmt.Errorf("%w: --from imports a local directory, which has no attestation to check; drop --require-attestation", errInvalidArgument)
+				return fmt.Errorf("%w: --from imports a local directory, which has no attestation to check; use --attestation auto or off", errInvalidArgument)
 			}
 			root := g.Config().RepoRoot
 			dbPath := g.DBPath()
@@ -291,7 +287,6 @@ unpacked, with no network at all.
 	cmd.Flags().StringVar(&from, "from", "", "import an artifact already downloaded and unpacked in this directory, without GitHub")
 	cmd.Flags().IntVar(&lookback, "lookback", defaultPullLookback, "how many earlier first-parent commits to search when the commit has none")
 	cmd.Flags().StringVar(&attestation, "attestation", "auto", "check the artifact's build-provenance attestation: auto (when gh 2.67+ and GitHub support it), required, or off")
-	cmd.Flags().BoolVar(&requireAttestation, "require-attestation", false, "same as --attestation required")
 	cmd.Flags().StringVar(&workflow, "workflow", "", "accept only artifacts uploaded by this workflow file (default: pull.workflow in user config, else any workflow on the default branch)")
 	return cmd
 }

@@ -317,8 +317,7 @@ func newIndexPullCmd(g *Global) *cobra.Command {
 		lookback int
 		workflow string
 
-		attestation        string
-		requireAttestation bool
+		attestation string
 	)
 	cmd := &cobra.Command{
 		Use:   "pull",
@@ -361,9 +360,6 @@ index.db.bak until the new one is in place.`,
 			mode, err := parseAttestMode(attestation)
 			if err != nil {
 				return err
-			}
-			if requireAttestation {
-				mode = attestRequired
 			}
 			rep, err := pullIndexArtifact(cmd, g, pullOptions{
 				Commit: commit, Repo: repo, Force: force, Lookback: lookback, Workflow: workflow, Attestation: mode,
@@ -412,7 +408,6 @@ index.db.bak until the new one is in place.`,
 	cmd.Flags().BoolVar(&update, "update", false, "after installing, run an incremental 'graphlume index' to catch up with the working tree")
 	cmd.Flags().IntVar(&lookback, "lookback", defaultPullLookback, "how many earlier first-parent commits to search when the commit has no artifact")
 	cmd.Flags().StringVar(&attestation, "attestation", "auto", "check the artifact's build-provenance attestation: auto (when gh 2.67+ and GitHub support it), required, or off")
-	cmd.Flags().BoolVar(&requireAttestation, "require-attestation", false, "same as --attestation required")
 	cmd.Flags().StringVar(&workflow, "workflow", "", "accept only artifacts uploaded by this workflow file, e.g. .github/workflows/graphlume.yml (default: pull.workflow in user config, else any workflow on the default branch)")
 	return cmd
 }

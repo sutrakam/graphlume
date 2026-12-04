@@ -189,7 +189,7 @@ func TestSCIPPullRequiredAttestationRefusesAndAutoRecords(t *testing.T) {
 	must(t, perr)
 
 	// 1. required, and gh finds no attestation: refused, nothing imported.
-	_, err = run(t, root, "scip", "pull", "--repo", "acme/shop", "--require-attestation")
+	_, err = run(t, root, "scip", "pull", "--repo", "acme/shop", "--attestation", "required")
 	if err == nil || !strings.Contains(err.Error(), "attestation") {
 		t.Fatalf("want a refusal naming the attestation, got %v", err)
 	}
@@ -207,7 +207,7 @@ func TestSCIPPullRequiredAttestationRefusesAndAutoRecords(t *testing.T) {
 	}
 
 	// 3. --from has no run to attest.
-	_, err = run(t, root, "scip", "pull", "--from", art, "--require-attestation")
+	_, err = run(t, root, "scip", "pull", "--from", art, "--attestation", "required")
 	if err == nil || !strings.Contains(err.Error(), "--from") {
 		t.Fatalf("want a refusal naming --from, got %v", err)
 	}

@@ -922,7 +922,7 @@ func TestIndexPullRecordsAnAttestedProofSource(t *testing.T) {
 	sha := headOf(t, root)
 	gh.serve(t, sha, 7, zipOfExport(t, exportTo(t, root)), false)
 	other := cloneOf(t, root)
-	out, err := run(t, other, "index", "pull", "--repo", "acme/shop", "--require-attestation")
+	out, err := run(t, other, "index", "pull", "--repo", "acme/shop", "--attestation", "required")
 	if err != nil {
 		t.Fatalf("pull: %v\n%s", err, out)
 	}
@@ -981,7 +981,7 @@ func TestIndexPullRequiredAttestationNamesTheGHVersionItNeeds(t *testing.T) {
 	t.Setenv("FAKE_GH_VERSION", "2.60.1")
 	root := indexedRepo(t)
 	gh.serve(t, headOf(t, root), 7, zipOfExport(t, exportTo(t, root)), false)
-	_, err := run(t, cloneOf(t, root), "index", "pull", "--repo", "acme/shop", "--require-attestation")
+	_, err := run(t, cloneOf(t, root), "index", "pull", "--repo", "acme/shop", "--attestation", "required")
 	if err == nil || !strings.Contains(err.Error(), "2.67") {
 		t.Fatalf("want a refusal naming gh 2.67, got %v", err)
 	}
