@@ -259,3 +259,42 @@ inside the before range for graphlume (the before runs varied 4.6 to 7.5 s) and 
 binding passes write in short transactions and the publish transaction is unchanged, so the hold does not grow.
 What changes for a reader is that the unbound window (a published revision that answers `callers` with nothing) is
 gone. Readers see the new revision a little later (end of a longer `index`), never half-bound.
+
+## Calibration, Java part (2026-12-04)
+
+Binary: dev build (`go build -o /tmp/graphlume-cal ./cmd/graphlume`). The Java repositories of `scripts/bench/calibrate/corpus.json` were
+re-resolved with `resolve --accuracy exact --allow-repo-build` (the flag was passed for these five only, on disposable clones in a scratch
+work directory; scip-java copies the tree again before it runs Maven). HOME and GRAPHLUME_CONFIG_HOME pointed into the scratch directory;
+scip-java 0.14.1 was installed there by `graphlume indexers install --yes --allow-repo-build` (pinned digest). The other 15 repositories
+were not re-run: their evidence files from the 2026-12-03 run were reused, and `table` regenerated `table_gen.go` from all 20. The host
+JDK is Temurin 25; gson was run again under the installed JDK 17 (`JAVA_HOME`) because it gave no truth under 25.
+
+| Repository | Outcome | Heuristic edges | Correct | Wrong | Unadjudicable |
+|---|---|---|---|---|---|
+| spring-petclinic | compiler truth (scip-java, 12 s) | 389 | 42 | 2 | 345 |
+| gson | compiler truth under JDK 17 (partial: modules `test-jpms` and `test-shrinker` could not resolve the unbuilt `gson:2.15.1-SNAPSHOT` artifact offline; under JDK 25 no truth at all) | 11,130 | 1,096 | 110 | 9,924 |
+| junit4 | compiler truth (scip-java, 91 s) | 6,538 | 813 | 54 | 5,671 |
+| javapoet | no truth: Maven compile fails with `bad class file: /modules/java.base/java/io/IOException.class` under JDK 25, 21 and 17 (JDK 8 cannot run scip-java: class file 61) | 2,851 | 0 | 0 | 2,851 |
+| commons-lang | no truth: scip-java reports "No SCIP shards found" (JDK 25 and 17) | 42,131 | 0 | 0 | 42,131 |
+
+A Docker run (`accuracy.indexers.containers: [java]`) was tried for the three failing repositories; the pinned `sourcegraph/scip-java`
+image pull had not finished after 38 minutes and was stopped, so no container result exists.
+
+Table result (corpus hash `b087bd2c6b04`, the corpus notes were rewritten): 66 cells, 10 calibrated, 36 held, 20 uncalibrated, 0 tier changes.
+Only the Java rows changed; every non-Java cell is identical. Java stays held in all 9 cells because 3 repositories is below the
+5-repository floor (and most cells are under the 30% coverage floor):
+
+| Java rule | Claimed tier | n | Repositories | Coverage | Precision | Cluster LB |
+|---|---|---|---|---|---|---|
+| enclosing_type | high | 1,097 | 3 | 0.116 | 1.000 | 1.000 |
+| stated_type | high | 728 | 3 | 0.043 | 1.000 | 1.000 |
+| unknown | high | 48 | 3 | 0.035 | 1.000 | 1.000 |
+| named_type | high | 41 | 2 | 0.002 | 1.000 | 1.000 |
+| only_member | low | 16 | 3 | 0.011 | 1.000 | 1.000 |
+| named_after_type | high | 5 | 2 | 0.088 | 1.000 | 1.000 |
+| static_import | high | 4 | 1 | 0.002 | 1.000 | 1.000 |
+| constructs | high | 178 | 3 | 0.022 | 0.067 | 0.009 |
+
+(`constructs` is the one Java rule whose high claim the compiler contradicts.)
+To calibrate Java the two non-building repositories need to build under scip-java (a working container image or a different pinned
+repository), or the repository floor has to change.

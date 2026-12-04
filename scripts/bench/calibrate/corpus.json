@@ -6,7 +6,7 @@
   "java"
  ],
  "verified": "2026-12-03: every sha was checked to exist upstream (git fetch of the sha); bbolt, zustand, spring-petclinic and commons-lang are no longer HEAD but the pinned commits are intact, so the pins were kept for reproducibility.",
- "notes": "Java has no compiler truth in the 2026-12-03 run: scip-java runs the repository's own Maven/Gradle build, which graphlume blocks without --allow-repo-build, and run.sh does not pass it. All Java cells are therefore held (no override). Re-run with that consent granted to calibrate Java.",
+ "notes": "Java ran on 2026-12-04 with --allow-repo-build on disposable copies. scip-java produced compiler truth for spring-petclinic, gson (JDK 17) and junit4; javapoet (javac bad class file java.io.IOException under JDK 17, 21 and 25) and commons-lang (no SCIP shards) did not build under scip-java. 3 repositories is below the 5-repository floor, so every Java cell stays held (no override).",
  "repos": [
   {
    "name": "cobra",
