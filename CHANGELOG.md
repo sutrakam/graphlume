@@ -22,7 +22,6 @@ freshness gates.
 ### Storage
 - User-config `storage:` block, all off by default and never read from a repository's `.graphlume.yml`: `ofd_locking` (Linux Open File Description locks; env `GRAPHLUME_SQLITE_OFD_LOCK` wins), `fdatasync` (commit with `fdatasync(2)` on Linux, FreeBSD, illumos, NetBSD; env `GRAPHLUME_SQLITE_FDATASYNC` wins).
 - `storage.resolve_before_publish` (`false`): `index` binds references before publishing the revision, so no reader sees it unbound; `watch` does so on its bulk pass regardless.
-- `storage.bulk_checkpoint` (`auto` | `deferred`): `deferred` turns automatic WAL checkpoints off during a first build and checkpoints once, truncating the WAL, when its indexes are built.
 - `storage.publish` (`atomic` | `flip`): `flip` only switches the current revision when publishing and removes the previous one afterwards in transactions of about 200 ms.
 - `storage.batch_max_age` (duration, e.g. `250ms`; unset = off): a write batch also commits once it has been open that long.
 - `storage.file_text` (`inline` | `compressed`): `compressed` keeps each file's text once, compressed, with `files_fts` holding no copy (about a quarter smaller on source code). The conversion happens on the next `graphlume index` and is one-way. Schema is v18.

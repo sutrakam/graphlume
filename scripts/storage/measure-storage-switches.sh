@@ -1,18 +1,16 @@
 #!/bin/sh
-# Measures the opt-in storage switches (W2 tasks 16 and 17) on a repository you
+# Measures the opt-in storage switches (W2 tasks 16 and 17; bulk_checkpoint is gone) on a repository you
 # name, with a throwaway user-config home and a throwaway copy of the index
 # directory: nothing under your real GRAPHLUME_CONFIG_HOME or .graphlume is
 # read or written.
 #
-#   scripts/storage/measure-storage-switches.sh <graphlume-binary> <repo-dir> [bulk_checkpoint|publish]
+#   scripts/storage/measure-storage-switches.sh <graphlume-binary> <repo-dir> [publish]
 #
-# bulk_checkpoint: a first build with storage.bulk_checkpoint auto, then deferred;
-#                  prints wall time and the largest -wal size sampled each 100 ms.
 # publish:         a second full index (index --full) with storage.publish atomic, then flip;
 #                  prints wall time and the longest single stall a concurrent
 #                  reader saw while the publish ran.
 set -eu
-bin=$1 repo=$2 what=${3:-bulk_checkpoint}
+bin=$1 repo=$2 what=${3:-publish}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 size() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1" 2>/dev/null || echo 0; }
@@ -54,7 +52,6 @@ run_mode() { # key mode first
 }
 
 case $what in
-  bulk_checkpoint) for m in auto deferred; do run_mode bulk_checkpoint "$m" yes; done ;;
   publish)         for m in atomic flip;    do run_mode publish "$m" no; done ;;
   *) echo "unknown measurement: $what" >&2; exit 2 ;;
 esac

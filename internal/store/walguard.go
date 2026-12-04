@@ -37,7 +37,7 @@ const (
 // lock, so no new frames arrive, and waits (busy handler) for the readers
 // that started earlier to finish; readers starting meanwhile see a fully
 // copied log and do not pin it. It does nothing while the caller has turned
-// automatic checkpoints off on purpose (bulk_checkpoint: deferred).
+// automatic checkpoints off on purpose (SetWriterAutocheckpoint(0)).
 type walGuard struct {
 	db   *DB
 	quit chan struct{}

@@ -30,11 +30,6 @@ type StorageUserConfig struct {
 	// the new revision, so no reader ever sees it unbound.
 	ResolveBeforePublish bool `yaml:"resolve_before_publish,omitempty"`
 
-	// BulkCheckpoint is "auto" (default: SQLite checkpoints every 1000 WAL
-	// pages) or "deferred": a first build turns automatic checkpoints off
-	// and checkpoints once, truncating the WAL, after its indexes are built.
-	BulkCheckpoint string `yaml:"bulk_checkpoint,omitempty"`
-
 	// Publish is "atomic" (default: the old revision is deleted in the
 	// publishing transaction) or "flip": publishing only flips which
 	// revision is current, and the old one is deleted afterwards in short
@@ -68,11 +63,6 @@ func (s StorageUserConfig) BatchMaxAgeDuration() time.Duration {
 
 // Validate reports a storage: value that is not one of the documented ones.
 func (s StorageUserConfig) Validate() error {
-	switch s.BulkCheckpoint {
-	case "", "auto", "deferred":
-	default:
-		return fmt.Errorf("storage.bulk_checkpoint: %q, want auto or deferred", s.BulkCheckpoint)
-	}
 	switch s.Publish {
 	case "", "atomic", "flip":
 	default:

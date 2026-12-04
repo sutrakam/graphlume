@@ -1831,7 +1831,6 @@ storage:                        # process-wide SQLite settings; all off by defau
   ofd_locking: false            # bool. Linux: OFD locks survive a stray close(2). Env GRAPHLUME_SQLITE_OFD_LOCK wins
   fdatasync: false              # bool. Linux/FreeBSD/illumos/NetBSD: commit with fdatasync. Env GRAPHLUME_SQLITE_FDATASYNC wins
   resolve_before_publish: false # bool. index binds references before publishing (no compiler passes)
-  bulk_checkpoint: auto         # auto | deferred. First build: checkpoint once at the end
   publish: atomic               # atomic | flip. flip: old revision removed after publishing, in short steps
   batch_max_age: ""             # duration, e.g. 250ms. A write batch commits when this old even if not full; unset = off
   file_text: inline             # inline | compressed. compressed: files_fts keeps no text copy; one-way
@@ -2042,7 +2041,6 @@ workspaces:                     # sparse workspaces for --workspace <name>
 | `storage.ofd_locking` | `false` | Linux only. Database-file locks become Open File Description locks, which a `close(2)` of another descriptor of the file elsewhere in the process cannot drop. The `-shm` locks stay POSIX. Elsewhere it is ignored. |
 | `storage.fdatasync` | `false` | Commits sync with `fdatasync(2)` instead of `fsync(2)` on Linux, FreeBSD, illumos and NetBSD: as durable, often faster. A seccomp profile that allows `fsync` but not `fdatasync` would fail every commit. |
 | `storage.resolve_before_publish` | `false` | `graphlume index` binds references (the passes `graphlume resolve` runs, without SCIP import and go/types) before it publishes the new revision, so no query ever sees it unbound. `index` takes longer by the time `resolve` would have taken. `watch` does this on its bulk pass whatever the key says. |
-| `storage.bulk_checkpoint` | `auto` | `deferred`: a first build does not checkpoint the WAL while it writes, and checkpoints once (truncating the WAL) when its indexes are built. Faster on large repositories; the WAL grows to about the size of the index during the build. |
 | `storage.publish` | `atomic` | `flip`: publishing a new revision only switches which one is current; the previous revision is removed afterwards in transactions of about 200 ms, so readers and other writers never wait seconds on a publish. Until removal finishes the index holds both revisions on disk. |
 | `storage.batch_max_age` | unset | A duration such as `250ms`. An index write batch (1,000 rows) also commits once it has been open that long, so a slow parse cannot hold the write lock, or let the WAL grow, for as long as it takes to fill a batch. Unset keeps commits at 1,000 rows only. |
 | `storage.file_text` | `inline` | `compressed`: the next `graphlume index` rebuilds `files_fts` without its text copy and keeps each file's text once, deflate-compressed, in `file_text`; the index shrinks by about a quarter on source code, and `search` reads the same text back. **The conversion is one-way:** the layout is a property of the index file, it stays when the key is set back to `inline`, and the only way back is to delete the index and rebuild it. |
@@ -2060,8 +2058,7 @@ waits briefly for the readers (MCP server, portal, queries) that were active to
 finish and never lets overlapping short reads keep the log growing. With four
 readers issuing back-to-back queries against a writer committing 200 KiB at a
 time the log peaks near 17 MiB (it grew to 3.7 GB before). The bound the test
-suite asserts is 128 MiB. `bulk_checkpoint: deferred` suspends the watch for the
-duration of the first build, by design.
+suite asserts is 128 MiB.
 
 The defaults are deliberately conservative: heuristics rather than executing
 builds, prompting rather than downloading.
