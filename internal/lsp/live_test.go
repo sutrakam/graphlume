@@ -215,7 +215,20 @@ func TestLiveRustAnalyzerIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	tmpDir := t.TempDir()
+	// rust-analyzer keeps writing under target/ while it shuts down, so the
+	// directory is removed with retries and a failure there is not the test's.
+	tmpDir, err := os.MkdirTemp("", "rust-live-")
+	if err != nil {
+		t.Fatalf("mkdtemp: %v", err)
+	}
+	t.Cleanup(func() {
+		for i := 0; i < 20; i++ {
+			if os.RemoveAll(tmpDir) == nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
 	srcDir := filepath.Join(tmpDir, "src")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {
 		t.Fatalf("mkdir src: %v", err)
