@@ -20,7 +20,7 @@ freshness gates.
 - A CI-built compiler index is imported or adopted only when it was built from the same build configuration (package.json, lock file, tsconfig, pom.xml); otherwise `scip pull` reports `config_mismatch`.
 
 ### Storage
-- User-config `storage:` block, all off by default and never read from a repository's `.graphlume.yml`: `ofd_locking` (Linux Open File Description locks; env `GRAPHLUME_SQLITE_OFD_LOCK` wins), `fdatasync` (commit with `fdatasync(2)` on Linux, FreeBSD, illumos, NetBSD; env `GRAPHLUME_SQLITE_FDATASYNC` wins), `checkpoint_fullfsync` (macOS `F_FULLFSYNC` at each WAL checkpoint).
+- User-config `storage:` block, all off by default and never read from a repository's `.graphlume.yml`: `ofd_locking` (Linux Open File Description locks; env `GRAPHLUME_SQLITE_OFD_LOCK` wins), `fdatasync` (commit with `fdatasync(2)` on Linux, FreeBSD, illumos, NetBSD; env `GRAPHLUME_SQLITE_FDATASYNC` wins).
 - `storage.resolve_before_publish` (`false`): `index` binds references before publishing the revision, so no reader sees it unbound; `watch` does so on its bulk pass regardless.
 - `storage.bulk_checkpoint` (`auto` | `deferred`): `deferred` turns automatic WAL checkpoints off during a first build and checkpoints once, truncating the WAL, when its indexes are built.
 - `storage.publish` (`atomic` | `flip`): `flip` only switches the current revision when publishing and removes the previous one afterwards in transactions of about 200 ms.

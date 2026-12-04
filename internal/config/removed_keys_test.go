@@ -12,6 +12,7 @@ import (
 func TestRemovedKeysInAUserConfigAreIgnored(t *testing.T) {
 	removed := map[string]string{
 		"freshness.background_bulk_rebuild": "freshness:\n  background_bulk_rebuild: true\n",
+		"storage.checkpoint_fullfsync":      "storage:\n  checkpoint_fullfsync: true\n",
 		"freshness.governor_slots":          "freshness:\n  governor_slots: 4\n",
 	}
 	for name, body := range removed {

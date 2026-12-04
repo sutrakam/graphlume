@@ -1830,7 +1830,6 @@ mcp:
 storage:                        # process-wide SQLite settings; all off by default
   ofd_locking: false            # bool. Linux: OFD locks survive a stray close(2). Env GRAPHLUME_SQLITE_OFD_LOCK wins
   fdatasync: false              # bool. Linux/FreeBSD/illumos/NetBSD: commit with fdatasync. Env GRAPHLUME_SQLITE_FDATASYNC wins
-  checkpoint_fullfsync: false   # bool. macOS: F_FULLFSYNC at each WAL checkpoint
   resolve_before_publish: false # bool. index binds references before publishing (no compiler passes)
   bulk_checkpoint: auto         # auto | deferred. First build: checkpoint once at the end
   publish: atomic               # atomic | flip. flip: old revision removed after publishing, in short steps
@@ -2042,7 +2041,6 @@ workspaces:                     # sparse workspaces for --workspace <name>
 | `deps.max_mb` | `50` | Size cap, in MiB, of the signatures `.graphlume/deps.db` keeps for the dependencies a repository imports and pins directly. Past it the least recently used packages are evicted, in the same transaction that adds a new one. A repository's `.graphlume.yml` can lower it and never raise it; a larger value, 0 or a negative one there is ignored with a warning |
 | `storage.ofd_locking` | `false` | Linux only. Database-file locks become Open File Description locks, which a `close(2)` of another descriptor of the file elsewhere in the process cannot drop. The `-shm` locks stay POSIX. Elsewhere it is ignored. |
 | `storage.fdatasync` | `false` | Commits sync with `fdatasync(2)` instead of `fsync(2)` on Linux, FreeBSD, illumos and NetBSD: as durable, often faster. A seccomp profile that allows `fsync` but not `fdatasync` would fail every commit. |
-| `storage.checkpoint_fullfsync` | `false` | macOS only. Each WAL checkpoint uses `F_FULLFSYNC`, so a power loss cannot reorder it. Costs a few ms per checkpoint. |
 | `storage.resolve_before_publish` | `false` | `graphlume index` binds references (the passes `graphlume resolve` runs, without SCIP import and go/types) before it publishes the new revision, so no query ever sees it unbound. `index` takes longer by the time `resolve` would have taken. `watch` does this on its bulk pass whatever the key says. |
 | `storage.bulk_checkpoint` | `auto` | `deferred`: a first build does not checkpoint the WAL while it writes, and checkpoints once (truncating the WAL) when its indexes are built. Faster on large repositories; the WAL grows to about the size of the index during the build. |
 | `storage.publish` | `atomic` | `flip`: publishing a new revision only switches which one is current; the previous revision is removed afterwards in transactions of about 200 ms, so readers and other writers never wait seconds on a publish. Until removal finishes the index holds both revisions on disk. |

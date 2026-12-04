@@ -45,26 +45,3 @@ func TestConfigureProcessBeforeFirstOpen(t *testing.T) {
 		t.Fatalf("got\n%s\nwant a line %q", out, want)
 	}
 }
-
-func TestCheckpointFullFsyncReachesWritableConnections(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("checkpoint_fullfsync is set on macOS only")
-	}
-	t.Cleanup(func() { checkpointFullFsync.Store(false) })
-	checkpointFullFsync.Store(true)
-	ctx := context.Background()
-	db, err := Open(ctx, Options{Path: filepath.Join(t.TempDir(), "c.db")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	for i := 0; i < 16; i++ {
-		var on int
-		if err := db.QueryRowContext(ctx, `PRAGMA checkpoint_fullfsync`).Scan(&on); err != nil {
-			t.Fatal(err)
-		}
-		if on != 1 {
-			t.Fatalf("checkpoint_fullfsync = %d on a pooled connection, want 1", on)
-		}
-	}
-}

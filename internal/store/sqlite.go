@@ -346,12 +346,6 @@ func buildDSN(opts Options) (dsn, path string) {
 		// WAL is a database-level setting, but issuing it per connection is
 		// harmless and guarantees it regardless of which connection opens first.
 		params = append(params, "_pragma=journal_mode(WAL)")
-		if checkpointFullFsync.Load() {
-			// macOS fsync does not flush the drive cache; F_FULLFSYNC at each
-			// checkpoint makes the checkpoint a write barrier. Off unless the
-			// user config asks (storage.checkpoint_fullfsync).
-			params = append(params, "_pragma=checkpoint_fullfsync(1)")
-		}
 		params = append(params, "_pragma=journal_size_limit("+itoa(JournalSizeLimitBytes)+")")
 	} else {
 		params = append(params, "mode=ro")
@@ -378,10 +372,6 @@ func buildReaderPoolDSN(opts Options) (dsn, path string) {
 	params := make([]string, 0, 8)
 	for _, p := range connectionPragmas(opts) {
 		params = append(params, "_pragma="+p)
-	}
-	if checkpointFullFsync.Load() {
-		// A pooled connection can run the last-close checkpoint too.
-		params = append(params, "_pragma=checkpoint_fullfsync(1)")
 	}
 	params = append(params, "_pragma=journal_size_limit("+itoa(JournalSizeLimitBytes)+")")
 	return "file:" + uriPath(opts.Path) + "?" + strings.Join(params, "&"), opts.Path

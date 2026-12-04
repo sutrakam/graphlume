@@ -14,8 +14,7 @@ func configureStorageProcess() store.ProcessSettings {
 	s := config.LoadStorageSettings()
 	registry.SetBatchMaxAge(s.BatchMaxAgeDuration())
 	return store.ConfigureProcess(store.ProcessOptions{
-		OFDLocking:          s.OFDLocking,
-		Fdatasync:           s.Fdatasync,
-		CheckpointFullFsync: s.CheckpointFullFsync,
+		OFDLocking: s.OFDLocking,
+		Fdatasync:  s.Fdatasync,
 	})
 }

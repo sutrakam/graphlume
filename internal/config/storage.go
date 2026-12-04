@@ -25,10 +25,6 @@ type StorageUserConfig struct {
 	// Linux, FreeBSD, illumos and NetBSD; elsewhere reported and ignored.
 	Fdatasync bool `yaml:"fdatasync,omitempty"`
 
-	// CheckpointFullFsync turns on PRAGMA checkpoint_fullfsync on macOS, so
-	// a WAL checkpoint is a real write barrier (F_FULLFSYNC) there.
-	CheckpointFullFsync bool `yaml:"checkpoint_fullfsync,omitempty"`
-
 	// ResolveBeforePublish makes a full index bind references (the passes
 	// `graphlume resolve` runs, without the compiler ones) before it publishes
 	// the new revision, so no reader ever sees it unbound.

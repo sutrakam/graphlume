@@ -1,7 +1,6 @@
 package store
 
 import (
-	"runtime"
 	"sync/atomic"
 
 	sqlite "modernc.org/sqlite"
@@ -9,26 +8,20 @@ import (
 
 // ProcessOptions are the SQLite settings that hold for a whole process.
 type ProcessOptions struct {
-	OFDLocking          bool
-	Fdatasync           bool
-	CheckpointFullFsync bool
+	OFDLocking bool
+	Fdatasync  bool
 }
 
 // ProcessSettings is what is in effect after ConfigureProcess, and why a
 // requested setting is not.
 type ProcessSettings struct {
-	OFDLocking          bool
-	Fdatasync           bool
-	CheckpointFullFsync bool
+	OFDLocking bool
+	Fdatasync  bool
 	// Notes name each requested setting this platform refused, one line each.
 	Notes []string
 }
 
-var (
-	// checkpointFullFsync is read by buildDSN for every writable open.
-	checkpointFullFsync atomic.Bool
-	processSettings     atomic.Pointer[ProcessSettings]
-)
+var processSettings atomic.Pointer[ProcessSettings]
 
 // ConfigureProcess applies the process-wide SQLite settings. It must run
 // before the first database is opened: OFD locking can no longer be switched
@@ -50,8 +43,6 @@ func ConfigureProcess(o ProcessOptions) ProcessSettings {
 		}
 	}
 	s.Fdatasync = sqlite.FdatasyncEnabled()
-	checkpointFullFsync.Store(o.CheckpointFullFsync && runtime.GOOS == "darwin")
-	s.CheckpointFullFsync = checkpointFullFsync.Load()
 	processSettings.Store(&s)
 	return s
 }

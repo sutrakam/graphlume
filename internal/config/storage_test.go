@@ -12,12 +12,12 @@ func TestLoadStorageSettingsReadsUserConfigAndEnv(t *testing.T) {
 	t.Setenv("GRAPHLUME_SQLITE_OFD_LOCK", "")
 	t.Setenv("GRAPHLUME_SQLITE_FDATASYNC", "")
 	if err := os.WriteFile(filepath.Join(home, "config.yml"),
-		[]byte("storage:\n  ofd_locking: true\n  checkpoint_fullfsync: true\n"), 0o600); err != nil {
+		[]byte("storage:\n  ofd_locking: true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s := LoadStorageSettings()
-	if !s.OFDLocking || s.Fdatasync || !s.CheckpointFullFsync {
-		t.Fatalf("from config.yml: %+v, want ofd_locking and checkpoint_fullfsync only", s)
+	if !s.OFDLocking || s.Fdatasync {
+		t.Fatalf("from config.yml: %+v, want ofd_locking only", s)
 	}
 
 	t.Setenv("GRAPHLUME_SQLITE_OFD_LOCK", "0")
