@@ -43,7 +43,7 @@ func Acquire(ctx context.Context, dir string, slots int, wait time.Duration) (*S
 	if slots <= 0 {
 		return &Slot{}, nil
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Clean(dir), 0o700); err != nil { //nolint:gosec // G703: dir is the per-user governor directory under the user cache, chosen by governorDir, not request input
 		return nil, fmt.Errorf("governor: %w", err)
 	}
 	deadline := time.Now().Add(wait)

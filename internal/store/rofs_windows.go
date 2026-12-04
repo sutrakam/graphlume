@@ -15,7 +15,7 @@ func dirReadOnly(dir string) bool {
 		return false
 	}
 	vol := make([]uint16, windows.MAX_PATH+1)
-	if err := windows.GetVolumePathName(p, &vol[0], uint32(len(vol))); err != nil {
+	if err := windows.GetVolumePathName(p, &vol[0], uint32(len(vol))); err != nil { //nolint:gosec // G115: vol is MAX_PATH+1 (261) elements, made above
 		return false
 	}
 	var flags uint32

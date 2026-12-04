@@ -159,7 +159,7 @@ func (w *Writer) WriteBatch(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	lines := uint64(bytes.Count(p, []byte("\n")))
+	lines := uint64(max(0, bytes.Count(p, []byte("\n"))))
 	if p[len(p)-1] != '\n' {
 		lines++
 	}

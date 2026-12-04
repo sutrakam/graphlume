@@ -25,7 +25,7 @@ func ClusterLB(repos []RepoCount, b int, seed uint64) float64 {
 		return 0
 	}
 	sort.Slice(rs, func(i, j int) bool { return rs[i].Repo < rs[j].Repo })
-	rng := rand.New(rand.NewPCG(seed, 0x9e3779b97f4a7c15))
+	rng := rand.New(rand.NewPCG(seed, 0x9e3779b97f4a7c15)) //nolint:gosec // G404: a seeded PCG on purpose, so the bootstrap interval is reproducible for one corpus; not a security use
 	ps := make([]float64, b)
 	for i := range ps {
 		var c, n int

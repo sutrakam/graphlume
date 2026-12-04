@@ -38,7 +38,7 @@ var client = &http.Client{Timeout: 30 * time.Second}
 func get(name, ver string) (version, error) {
 	var v version
 	u := "https://registry.npmjs.org/" + strings.Replace(url.PathEscape(name), "%40", "@", 1) + "/" + url.PathEscape(ver)
-	resp, err := client.Get(u)
+	resp, err := client.Get(u) //nolint:gosec // G704: the host is the constant npm registry; name and ver are path-escaped into the path of a dev tool
 	if err != nil {
 		return v, err
 	}

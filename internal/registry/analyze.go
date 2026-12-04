@@ -67,7 +67,7 @@ func (r *Registry) OptimizeFTS(ctx context.Context) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, t := range []string{"files_fts", "defs_fts"} {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO `+t+`(`+t+`) VALUES('optimize')`); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO `+t+`(`+t+`) VALUES('optimize')`); err != nil { //nolint:gosec // G202: t ranges over the two constant table names in the literal above, never input
 			return fmt.Errorf("registry: optimize %s: %w", t, err)
 		}
 	}

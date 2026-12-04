@@ -3,6 +3,7 @@
 package fs
 
 import (
+	"errors"
 	iofs "io/fs"
 
 	"golang.org/x/sys/windows"
@@ -35,8 +36,8 @@ func dirChangeTimes(dir string) map[string]int64 {
 	buf := make([]byte, 64*1024)
 	class := uint32(windows.FileIdBothDirectoryRestartInfo)
 	for {
-		err := windows.GetFileInformationByHandleEx(h, class, &buf[0], uint32(len(buf)))
-		if err == windows.ERROR_NO_MORE_FILES {
+		err := windows.GetFileInformationByHandleEx(h, class, &buf[0], uint32(len(buf))) //nolint:gosec // G115: buf is the 64 KiB buffer made above
+		if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
 			return out
 		}
 		if err != nil {

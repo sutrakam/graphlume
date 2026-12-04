@@ -31,6 +31,13 @@ func makeWorkCopy(src string) (string, func(), error) {
 		return "", nil, err
 	}
 	cleanup := func() { _ = os.RemoveAll(dst) }
+	// Links are created through a root on dst, so a name cannot resolve
+	// outside the new directory.
+	dstRoot, err := os.OpenRoot(dst)
+	if err != nil {
+		cleanup()
+		return "", nil, err
+	}
 	var total int64
 	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, werr error) error {
 		if werr != nil {
@@ -56,7 +63,7 @@ func makeWorkCopy(src string) (string, func(), error) {
 			if r, e := filepath.Rel(src, resolved); e != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 				return nil //nolint:nilerr // a link that escapes the checkout (or cannot be related to it) is left out, not fatal
 			}
-			return os.Symlink(link, target)
+			return dstRoot.Symlink(link, rel)
 		case d.Type().IsRegular():
 			fi, ierr := d.Info()
 			if ierr != nil {
@@ -70,6 +77,7 @@ func makeWorkCopy(src string) (string, func(), error) {
 		}
 		return nil
 	})
+	_ = dstRoot.Close()
 	if err != nil {
 		cleanup()
 		return "", nil, err

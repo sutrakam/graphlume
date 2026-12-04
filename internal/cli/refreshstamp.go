@@ -26,7 +26,7 @@ func writeRefreshStamp(metaDir string, at time.Time) error {
 
 // readRefreshStamp is the time the last writer recorded.
 func readRefreshStamp(metaDir string) (time.Time, error) {
-	b, err := os.ReadFile(filepath.Join(metaDir, refreshStampName))
+	b, err := os.ReadFile(filepath.Clean(filepath.Join(metaDir, refreshStampName)))
 	if err != nil {
 		return time.Time{}, err
 	}

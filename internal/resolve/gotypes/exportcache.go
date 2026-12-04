@@ -366,7 +366,14 @@ func (c *exportCache) trim() {
 	}
 	var all []entry
 	var total int64
-	_ = filepath.WalkDir(c.base, func(p string, d fs.DirEntry, err error) error {
+	// The walk and the removals go through a root on the cache directory, so
+	// a symbolic link swapped in mid-walk cannot lead a removal outside it.
+	root, err := os.OpenRoot(c.base)
+	if err != nil {
+		return
+	}
+	defer func() { _ = root.Close() }()
+	_ = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil //nolint:nilerr // an unreadable part of the cache is skipped, not fatal
 		}
@@ -378,7 +385,7 @@ func (c *exportCache) trim() {
 		switch {
 		case strings.HasPrefix(name, ".gtx-"):
 			if time.Since(fi.ModTime()) > tmpMaxAge {
-				_ = os.Remove(p)
+				_ = root.Remove(p)
 			}
 		case strings.HasSuffix(name, ".gtx"):
 			all = append(all, entry{p, fi.Size(), fi.ModTime()})
@@ -400,7 +407,7 @@ func (c *exportCache) trim() {
 		if total <= c.limit*8/10 {
 			break
 		}
-		if os.Remove(e.path) == nil {
+		if root.Remove(e.path) == nil {
 			total -= e.size
 			c.l.stats.CacheEvicted++
 		}

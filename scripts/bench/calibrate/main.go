@@ -147,7 +147,7 @@ func tableCmd(args []string, stdout io.Writer) error {
 	sort.Strings(files)
 	var evidence []RepoEvidence
 	for _, f := range files {
-		b, err := os.ReadFile(f)
+		b, err := os.ReadFile(filepath.Clean(f))
 		if err != nil {
 			return err
 		}
@@ -174,11 +174,11 @@ func tableCmd(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(*out, src, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Clean(*out), src, 0o600); err != nil { //nolint:gosec // G703: -out is an operator-supplied flag of a developer tool that regenerates a committed source file
 		return err
 	}
 	entry := calibration.RenderChangelog(calibration.Diff(calibration.Table(), rows), hash)
-	if err := os.WriteFile(*changelog, []byte(entry), 0o644); err != nil {
+	if err := os.WriteFile(*changelog, []byte(entry), 0o600); err != nil { //nolint:gosec // G703: -changelog is an operator-supplied flag of a developer tool that appends to a committed file
 		return err
 	}
 	byStatus := map[string]int{}
@@ -203,8 +203,8 @@ func writeJSON(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	return os.WriteFile(path, append(b, '\n'), 0o600)
 }

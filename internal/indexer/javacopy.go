@@ -25,6 +25,15 @@ import (
 func copyJavaTree(src, dst string) error {
 	src, dst = filepath.Clean(src), filepath.Clean(dst)
 	skipCreated := firstMissingAncestorUnder(src, dst)
+	// Symbolic links are created through a root on dst, so a name cannot
+	// resolve outside it. The root is opened at the first link, when the
+	// walk has already created dst.
+	var dstRoot *os.Root
+	defer func() {
+		if dstRoot != nil {
+			_ = dstRoot.Close()
+		}
+	}()
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -52,7 +61,12 @@ func copyJavaTree(src, dst string) error {
 			if err != nil {
 				return err
 			}
-			return os.Symlink(link, target)
+			if dstRoot == nil {
+				if dstRoot, err = os.OpenRoot(dst); err != nil {
+					return err
+				}
+			}
+			return dstRoot.Symlink(link, rel)
 		case info.Mode().IsRegular():
 			return copyRegularFile(p, target, info.Mode().Perm())
 		}

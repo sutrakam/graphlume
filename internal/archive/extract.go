@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -207,7 +208,7 @@ func ExtractTarGz(src, dest string, opts Options) (written []string, err error) 
 		}
 		switch h.Typeflag {
 		case tar.TypeReg:
-			if err = w.file(h.Name, fs.FileMode(h.Mode), tr); err != nil {
+			if err = w.file(h.Name, fs.FileMode(uint32(h.Mode&math.MaxUint32)), tr); err != nil {
 				return nil, err
 			}
 		case tar.TypeDir, tar.TypeXGlobalHeader, tar.TypeXHeader:

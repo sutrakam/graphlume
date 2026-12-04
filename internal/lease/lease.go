@@ -73,7 +73,7 @@ func (l *Lease) try() {
 		return
 	}
 	l.held = lk
-	_ = os.WriteFile(filepath.Join(l.dir, leaseFile+".pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
+	_ = os.WriteFile(filepath.Clean(filepath.Join(l.dir, leaseFile+".pid")), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600) //nolint:gosec // G703: l.dir is the lease directory the caller configured (the index directory), not request input
 }
 
 // IsLeader reports whether this process holds the lease.
@@ -101,7 +101,7 @@ func Holder(dir string) (int, bool) {
 		_ = lk.Unlock()
 		return 0, false // nobody holds it
 	}
-	b, err := os.ReadFile(filepath.Join(dir, leaseFile+".pid"))
+	b, err := os.ReadFile(filepath.Clean(filepath.Join(dir, leaseFile+".pid")))
 	if err != nil {
 		return 0, false
 	}
