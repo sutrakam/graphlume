@@ -120,8 +120,8 @@ func (d *DB) RecycleIdle() {
 	if n <= 0 {
 		return
 	}
-	d.DB.SetMaxIdleConns(0)
-	d.DB.SetMaxIdleConns(n)
+	d.SetMaxIdleConns(0)
+	d.SetMaxIdleConns(n)
 }
 
 // Close closes both pools and, when measurement is on, its output.

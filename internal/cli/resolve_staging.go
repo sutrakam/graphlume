@@ -26,7 +26,7 @@ func bindStaging(ctx context.Context, reg *registry.Registry, runID int64) (stag
 	if err != nil {
 		return out, fmt.Errorf("bind references: %w", err)
 	}
-	out.Resolved = int64(stats.Resolved)
+	out.Resolved = stats.Resolved
 	access, err := reg.BindTableAccesses(ctx, runID)
 	if err != nil {
 		return out, fmt.Errorf("link database queries: %w", err)

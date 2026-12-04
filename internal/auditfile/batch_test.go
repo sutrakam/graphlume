@@ -27,7 +27,7 @@ func TestBatcherKeepsEveryLineInOrderPerWriter(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			for j := 0; j < 500; j++ {
-				_, _ = b.Write([]byte(fmt.Sprintf("{\"w\":%d,\"n\":%d}\n", i, j)))
+				_, _ = fmt.Fprintf(b, "{\"w\":%d,\"n\":%d}\n", i, j)
 			}
 		}(i)
 	}
@@ -71,7 +71,7 @@ func TestBatchersConcurrentEveryLineWrittenOrCounted(t *testing.T) {
 		go func(i int, b *Batcher) {
 			defer wg.Done()
 			for j := 0; j < 1000; j++ {
-				_, _ = b.Write([]byte(fmt.Sprintf(`{"w":%d,"n":%d,"pad":"%s"}`+"\n", i, j, strings.Repeat("x", 30))))
+				_, _ = fmt.Fprintf(b, `{"w":%d,"n":%d,"pad":"%s"}`+"\n", i, j, strings.Repeat("x", 30))
 			}
 		}(i, b)
 	}
@@ -103,7 +103,7 @@ func TestWriteBatchAfterCrashedWriterMidBatch(t *testing.T) {
 	}
 	b := NewBatcher(w)
 	for j := 0; j < 3; j++ {
-		_, _ = b.Write([]byte(fmt.Sprintf("{\"n\":%d}\n", j)))
+		_, _ = fmt.Fprintf(b, "{\"n\":%d}\n", j)
 	}
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
@@ -138,7 +138,7 @@ func TestBatcherCountsDroppedLinesAndFlushesOnClose(t *testing.T) {
 	}
 	b := NewBatcher(w)
 	for j := 0; j < 10; j++ {
-		_, _ = b.Write([]byte(fmt.Sprintf("{\"n\":%d}\n", j)))
+		_, _ = fmt.Fprintf(b, "{\"n\":%d}\n", j)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for w.Dropped() < 10 && time.Now().Before(deadline) {

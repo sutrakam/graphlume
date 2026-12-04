@@ -146,12 +146,6 @@ func (r *Registry) storedResolutionStats(ctx context.Context, runID int64) (Reso
 	return s, true, nil
 }
 
-// countUnreferenced is how many definitions UnreferencedSymbols would return for
-// the run: the number a full dead-code scan examines.
-func (r *Registry) countUnreferenced(ctx context.Context, runID int64) (int64, error) {
-	return r.countUnreferencedOn(ctx, r.db, runID)
-}
-
 func (r *Registry) countUnreferencedOn(ctx context.Context, q queryer, runID int64) (int64, error) {
 	args := make([]any, 0, len(unreferencedKinds)+1)
 	args = append(args, runID)

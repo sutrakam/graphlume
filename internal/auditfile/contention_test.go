@@ -53,7 +53,7 @@ func TestEveryLineIsWrittenOrCounted(t *testing.T) {
 		go func(i int, w *Writer) {
 			defer wg.Done()
 			for j := 0; j < 1000; j++ {
-				_, _ = w.Write([]byte(fmt.Sprintf(`{"w":%d,"n":%d,"pad":"%s"}`+"\n", i, j, strings.Repeat("x", 40))))
+				_, _ = fmt.Fprintf(w, `{"w":%d,"n":%d,"pad":"%s"}`+"\n", i, j, strings.Repeat("x", 40))
 			}
 		}(i, w)
 	}

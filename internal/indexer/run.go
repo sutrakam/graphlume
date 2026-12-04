@@ -146,7 +146,7 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 		copyRoot := filepath.Join(outDir, slugFor(p)+"-src")
 		if err := copyJavaTree(repoRoot, copyRoot); err != nil {
 			_ = os.RemoveAll(copyRoot)
-			return Execution{}, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("%w: %v", errNoJavaCopy, err))
+			return Execution{}, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("%w: %w", errNoJavaCopy, err))
 		}
 		defer func() { _ = os.RemoveAll(copyRoot) }()
 		repoRoot = copyRoot

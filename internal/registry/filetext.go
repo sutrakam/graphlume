@@ -16,14 +16,9 @@ import (
 //     (index only, contentless_delete) and file_text holds the text once,
 //     flate-compressed.
 //
-// Every reader selects fileTextSQL with fileTextJoin, which serves both.
-
-// fileTextSQL reads a file's text; fileTextJoin supplies ft. m is the
-// files_fts_map alias of the query.
-const (
-	fileTextSQL  = `gl_file_text(files_fts.content, ft.codec, ft.z)`
-	fileTextJoin = `LEFT JOIN file_text ft ON ft.file_id = m.file_id`
-)
+// Every reader selects gl_file_text(files_fts.content, ft.codec, ft.z) with
+// LEFT JOIN file_text ft ON ft.file_id = m.file_id (m is the files_fts_map
+// alias of the query), which serves both.
 
 func encodeFileText(s string) (int, []byte, error)   { return store.EncodeFileText(s) }
 func decodeFileText(c int, z []byte) (string, error) { return store.DecodeFileText(c, z) }

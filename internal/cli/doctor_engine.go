@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -88,8 +89,11 @@ func bringUpToDate(ctx context.Context, dbPath, root string, cfg config.Config, 
 	defer func() { _ = db.Close() }()
 	probe := registry.New(db)
 	run, err := probe.CurrentRun(ctx)
-	if err != nil || run == nil {
-		return 0, nil, "", fmt.Errorf("no committed run in the index: %v", err)
+	if err != nil {
+		return 0, nil, "", fmt.Errorf("no committed run in the index: %w", err)
+	}
+	if run == nil {
+		return 0, nil, "", errors.New("no committed run in the index: <nil>")
 	}
 	reg := registry.New(db, registry.WithProducerVersion(run.ProducerVersion))
 	walker, err := fs.NewWalker(root, cfg)

@@ -105,7 +105,7 @@ func replaceInPlace(ctx context.Context, tx *sql.Tx, st *writerStmts, runID int6
 		return true, nil
 	}
 	if _, rbErr := tx.ExecContext(ctx, `ROLLBACK TO replace_inplace`); rbErr != nil {
-		return false, fmt.Errorf("%w (and rolling back: %v)", err, rbErr)
+		return false, fmt.Errorf("%w (and rolling back: %w)", err, rbErr)
 	}
 	if _, relErr := tx.ExecContext(ctx, `RELEASE replace_inplace`); relErr != nil {
 		return false, fmt.Errorf("release savepoint: %w", relErr)

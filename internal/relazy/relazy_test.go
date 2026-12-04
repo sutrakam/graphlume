@@ -1,7 +1,6 @@
 package relazy
 
 import (
-	"regexp"
 	"testing"
 )
 
@@ -19,7 +18,7 @@ func TestCompiledOnFirstUseOnly(t *testing.T) {
 	if r.String() != `a(b+)c` {
 		t.Errorf("String = %q", r.String())
 	}
-	var _ *regexp.Regexp = r.Re()
+	var _ = r.Re()
 }
 
 // TestEveryRegisteredPatternCompiles keeps the panic MustCompile gave at init:

@@ -193,11 +193,6 @@ func Enabled() bool { return active.Load() != nil }
 // noopShutdown is returned when there is nothing to tear down.
 func noopShutdown(context.Context) error { return nil }
 
-// errNoEndpoint rejects OTLP without a destination. There is no default
-// collector address on purpose: guessing localhost:4318 would mean a typo in a
-// config file silently starts sending data somewhere.
-var errNoEndpoint = errors.New("telemetry exporter is otlp but no endpoint is configured")
-
 // ErrShutdownTimeout is returned when telemetry could not be flushed within the
 // configured budget. It wraps context.DeadlineExceeded so callers can classify
 // it with errors.Is.

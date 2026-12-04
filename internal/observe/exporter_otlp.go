@@ -23,6 +23,7 @@ package observe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -31,6 +32,11 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
+
+// errNoEndpoint rejects OTLP without a destination. There is no default
+// collector address on purpose: guessing localhost:4318 would mean a typo in a
+// config file silently starts sending data somewhere.
+var errNoEndpoint = errors.New("telemetry exporter is otlp but no endpoint is configured")
 
 func newOTLPSpanExporter(ctx context.Context, opts TelemetryOptions) (sdktrace.SpanExporter, error) {
 	if opts.Endpoint == "" {

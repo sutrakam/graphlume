@@ -147,7 +147,7 @@ func permissionProblems(where string, p *yaml.Node, allowAttest bool) []string {
 	var out []string
 	for i := 0; i+1 < len(p.Content); i += 2 {
 		k, v := p.Content[i].Value, p.Content[i+1].Value
-		if v != "none" && gateGrants[k] != v && !(allowAttest && attestGrants[k] == v) {
+		if v != "none" && gateGrants[k] != v && (!allowAttest || attestGrants[k] != v) {
 			out = append(out, fmt.Sprintf("%s grants %s: %s, beyond what the gate needs", where, k, v))
 		}
 	}

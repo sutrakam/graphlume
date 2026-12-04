@@ -213,7 +213,10 @@ func TestAdjacencyCacheRunSwap(t *testing.T) {
 // than rewinding it.
 func TestAdjacencyCacheDoesNotRewind(t *testing.T) {
 	var c adjacencyCache
-	if !c.admit(1, 5) || !c.admit(1, 5) {
+	if !c.admit(1, 5) {
+		t.Fatal("first sequence refused")
+	}
+	if !c.admit(1, 5) {
 		t.Fatal("same sequence refused")
 	}
 	if c.admit(1, 4) {

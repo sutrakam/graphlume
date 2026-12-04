@@ -55,12 +55,6 @@ func (b *resolveBacklog) save(ctx context.Context, paths []string, owed registry
 	return b.reg.ReplaceResolveQueue(ctx, b.runID, paths, owed)
 }
 
-// size is how many files the queue holds.
-func (b *resolveBacklog) size(ctx context.Context) int {
-	p, _, _ := b.load(ctx)
-	return len(p)
-}
-
 // importLegacy moves a resolve.backlog file into the queue and removes it.
 func (b *resolveBacklog) importLegacy(ctx context.Context) error {
 	if b.legacy == "" {
@@ -78,9 +72,9 @@ func (b *resolveBacklog) importLegacy(ctx context.Context) error {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	for sc.Scan() {
-		switch line := strings.TrimSpace(sc.Text()); {
-		case line == "":
-		case line == goTypesOwed:
+		switch line := strings.TrimSpace(sc.Text()); line {
+		case "":
+		case goTypesOwed:
 			owed.GoTypes = true
 		default:
 			paths = append(paths, line)
