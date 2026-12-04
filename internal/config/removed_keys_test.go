@@ -13,6 +13,7 @@ func TestRemovedKeysInAUserConfigAreIgnored(t *testing.T) {
 	removed := map[string]string{
 		"freshness.background_bulk_rebuild": "freshness:\n  background_bulk_rebuild: true\n",
 		"storage.checkpoint_fullfsync":      "storage:\n  checkpoint_fullfsync: true\n",
+		"storage.resolve_before_publish":    "storage:\n  resolve_before_publish: true\n",
 		"storage.bulk_checkpoint":           "storage:\n  bulk_checkpoint: deferred\n",
 		"freshness.governor_slots":          "freshness:\n  governor_slots: 4\n",
 	}

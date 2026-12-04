@@ -25,11 +25,6 @@ type StorageUserConfig struct {
 	// Linux, FreeBSD, illumos and NetBSD; elsewhere reported and ignored.
 	Fdatasync bool `yaml:"fdatasync,omitempty"`
 
-	// ResolveBeforePublish makes a full index bind references (the passes
-	// `graphlume resolve` runs, without the compiler ones) before it publishes
-	// the new revision, so no reader ever sees it unbound.
-	ResolveBeforePublish bool `yaml:"resolve_before_publish,omitempty"`
-
 	// Publish is "atomic" (default: the old revision is deleted in the
 	// publishing transaction) or "flip": publishing only flips which
 	// revision is current, and the old one is deleted afterwards in short

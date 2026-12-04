@@ -47,7 +47,8 @@ func openAt(t testing.TB, dbPath, root string) *harness {
 	return &harness{t: t, root: root, db: db, reg: registry.New(db, registry.WithProducerVersion(harnessBuild)), walker: walker}
 }
 
-// fullIndexAt is `graphlume index` from nothing, then `graphlume resolve`.
+// fullIndexAt is `graphlume index` from nothing (it binds before publishing),
+// then `graphlume resolve`.
 func fullIndexAt(t testing.TB, dbPath, root string) *harness {
 	t.Helper()
 	return fullIndexWith(t, dbPath, root, false)
@@ -80,6 +81,21 @@ func fullIndexWith(t testing.TB, dbPath, root string, flip bool) *harness {
 		t.Fatal(err)
 	}
 	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// `graphlume index` binds references on the run nobody can read yet, then
+	// publishes it (cli.bindStaging), so a crash while binding leaves the
+	// previous revision, or none, current, never a published unbound one.
+	if err := h.reg.MarkFileRollupStale(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Resolve(ctx, h.reg, run.ID, ResolveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.reg.BindTableAccesses(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.reg.BindConfigUsages(ctx, run.ID); err != nil {
 		t.Fatal(err)
 	}
 	var commitOpts []registry.CommitOption

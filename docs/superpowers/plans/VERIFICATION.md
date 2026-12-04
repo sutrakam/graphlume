@@ -14,7 +14,7 @@ W0 and W1 were written by another tool; I checked that they build, vet and pass 
 | T1-T3 | OracleDigest, per-file reference outcomes, SelectionTrace | Suite | Digest differs per section; trace names the rule | Individual cases not inspected |
 | T4-T6 | Equivalence harness, git-history replay with shrinking, SCIP-tier equivalence | Suite | Divergence shrinks to a minimal change; edited files excluded from SCIP tier | Replay on 3 real repos (gate 1) not run by me |
 | T7-T8 | Generated Java model, mutation tests and fuzzer | Suite after fix | Fuzz seeds now pass; found a real `#`/`?` path bug | Fuzzer run is seed-only, no long fuzz time |
-| T9-T11 | Measurement connector, `GRAPHLUME_CRASHPOINT`, crash at every write boundary | Suite | Crash at each boundary recovers to the same graph | 4 registered gaps for `reindex-flip` (crash after publish, before resolve) |
+| T9-T11 | Measurement connector, `GRAPHLUME_CRASHPOINT`, crash at every write boundary | Suite | Crash at each boundary recovers to the same graph | `reindex-flip` gaps closed once `index` binds before publishing (see below) |
 | T12-T14 | Reader watchdog, EXPLAIN goldens, v7 golden fixtures and migrate-forward | Suite | Goldens updated only after reviewing the diff | |
 | T15-T19 | Baseline package, `doctor --baseline`, enricher lock-wait log, RC6 measurement, CI gates | Suite | | RC6 and baseline not run on the 3 named corpora |
 
@@ -37,11 +37,11 @@ W0 and W1 were written by another tool; I checked that they build, vet and pass 
 | T2 | OFD locks, fdatasync, `checkpoint_fullfsync` opt-in | Task test | Config and env override | Only macOS branch exercised; no Linux/Windows run; lint not run |
 | T3-T4, T6-T11 | journal limit, writer pool, stats/verdicts lock, hash-after-rows, ApplyFile, probe-free read-only check, CommitRun guard | Suite | Per-file transaction atomicity; refusal to publish while objects are dropped | |
 | T5 | `reindex.lock` in migrate, vacuum, scip import, init, setup | Task test | Test covers all but `setup` | `setup` covered by review only |
-| T12 | Bind refs before publish (`storage.resolve_before_publish`) | Task test | Watch always binds | Hunk was first staged wrong, fixed in a follow-up commit |
+| T12 | Bind refs before publish (key `storage.resolve_before_publish`, now deleted: `index` always binds first) | Task test, crash oracle | Index alone equals index then resolve; crash scenarios `full-index` and `reindex-flip` run with the harness binding before `CommitRun` | See "Resolve-before-publish only" below |
 | T13-T14 | No FTS optimize per publish; hints moved off `idx_refs_run_name` | Task test | Plans still index seeks | |
 | T15 | Migration 0012: 5 indexes dropped, empty `edges.source` refused | Task test, Suite | Triggers reject empty source; v7 migrate-forward passes | Benchmarks within ±7%; size measurement not run |
 | T16 | Deferred checkpoint (`storage.bulk_checkpoint`) | Task test | | No speed gain on a 193-file corpus; large-repo numbers not measured |
-| T17 | Publish by flip (`storage.publish`) | Task test | Crash scenario `reindex-flip` passes | 4 known recovery gaps |
+| T17 | Publish by flip (`storage.publish`) | Task test | Crash scenario `reindex-flip` passes | None left for `reindex-flip` |
 | T18 | Proof computed outside the lock, applied in one transaction | Task test | `edge_withdrawals` still recorded | Test written after the code, against the plan |
 | T19 | Time-bounded transactions, soak test | Task test | | WAL guard (`walguard.go`) resets the log past 16 MiB; the soak now passes (peak near 17 MiB); `sqlclosecheck`/`rowserrcheck` not enabled (~140 findings) |
 | T20 | `storage.file_text: compressed` (migration 0018) | Task test, Suite | Every read and search equal before and after conversion; replace on a converted index; CLI end to end | Not documented in manual or CHANGELOG |
@@ -130,7 +130,7 @@ W0 and W1 were written by another tool; I checked that they build, vet and pass 
 | T11 | `gain` nets out reads after an outline | Task test | | |
 | T12-T15 | `claude -p` harness, analysis, pre-registered tasks, `internal/calibration` | Task test, stub dry run | Refuses to run outside the container; Bash scoped; minimal env (security finding fixed) | Real `claude -p` never run; edit-task checks not run against clones |
 | T16-T17 | Adjudication and `calibrate` command | Task test | | **Corpus run not done**; SHAs not re-checked |
-| T18 | `accuracy.calibrated_tiers` | Task test (injected table) | Default off; repository config cannot set it | **No effect until the real table is generated** |
+| T18 | `accuracy.calibrated_tiers` | Task test (injected table) | Default off; repository config cannot set it | Table generated since (66 cells, Java held); the key is still off by default |
 | T19-T21 | Docs precision lint, accuracy method, `bench/` | Task test | Removed 3 claims without a stated denominator | Docker build and both tracks not run |
 
 ## Cross-cutting
@@ -142,3 +142,21 @@ W0 and W1 were written by another tool; I checked that they build, vet and pass 
 | After the fix | Targeted: architecture, registry, extractver, resolve, capability, pipeline (extractor, refresh, oracle, engine), CLI door tests passed. **Full suite not re-run** |
 | `golangci-lint` | Not run over the whole repo; one `unused` warning (`openReadOnlySingle`) is gone now that `doctor --engine` uses it |
 | Windows | Nothing run on Windows (ticket rename, `install.ps1`, weekly job, ACLs) |
+
+## Resolve-before-publish only (2026-12-04)
+
+`storage.resolve_before_publish`, `g.resolveBeforePublish` and the publish-then-bind path of `index` are deleted;
+`index` binds references on the unpublished run (`bindStaging`) and then publishes. `watch` already did.
+
+Crash oracle (`GRAPHLUME_CRASH_TESTS=1 go test ./internal/pipeline -run TestCrashRecovery`), with the harness's
+`fullIndexWith` now binding before `CommitRun` as `index` does:
+
+- `reindex-flip`: the four registered gaps (crash in `Analyze` or `EachFilePageWithRefs`, pre and post statement)
+  no longer reproduce under `GRAPHLUME_ORACLE_STRICT=1`; the crash lands before the publish, so the previous
+  revision stays current and recovery equals the uncrashed run. Entries removed from `knownGaps`. Scenario passes.
+- `full-index`: the same four entries (occurrence 1, the staging bind) also closed and were removed. The remaining
+  `full-index` entries are crashes inside the later, separate `graphlume resolve` (occurrence 2 or 3 of the same
+  boundaries, `AddResolvedEdges`, `MarkResolutions`, the post-`CommitRun` boundary), unchanged. `refresh` unchanged.
+- Whole `TestCrashRecovery` without strict mode: ok (80 s).
+- Scope: the oracle harness models the CLI's order; the CLI path itself is covered by
+  `TestIndexBindsBeforePublishingAndGivesTheSameGraphAsIndexThenResolve`.

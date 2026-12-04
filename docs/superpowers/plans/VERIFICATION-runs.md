@@ -231,3 +231,31 @@ change alone).
 `RefImpl: s.RefImpl`; `go test ./internal/registry -run 'TestSignatureOfCopiesEveryFlag|TestSymbolSignature'`
 then reported `FAIL TestSignatureOfCopiesEveryFlag` (SignatureOf and the stored row disagree on
 RefImpl). The change was reverted (`git diff` empty) and the three tests pass again.
+
+## Resolve-before-publish: write-lock hold and publish latency, before and after (2026-12-04)
+
+Binary before: dev at 1c2be00 (index publishes, then `resolve` binds). Binary after: the same plus the deletion of
+the publish-then-bind path. Each run: `git archive HEAD` of the repository into a scratch directory, scratch
+`GRAPHLUME_CONFIG_HOME`, `GRAPHLUME_OFFLINE=1`; `init`, a first `index`, then the measured `index --full`
+(publishes over an existing revision) followed by `resolve --accuracy fast --no-scip`. A probe thread in
+another process polls every 5 ms: `BEGIN IMMEDIATE` with a zero busy timeout (a failure means another writer holds
+the write lock; the longest unbroken streak is the write-lock hold another writer would wait out), the newest
+committed run id and its count of pending references. Three repetitions each; one machine, not idle-controlled.
+The throwaway script is not committed. (`GRAPHLUME_TXSTATS` was tried first and records only 3-8 transactions per
+run here, too few to say anything.)
+
+| Repository (files) | Variant | `index --full` wall | `resolve` wall | Longest write-lock hold during `index` | Revision visible at | Time a reader could see it unbound |
+|---|---|---|---|---|---|---|
+| portofolio (724) | before | 6.1-6.7 s | 1.75 s | 1.60-1.74 s | at the end of `index` (6.0-6.6 s) | 0.67-0.69 s sampled, until `resolve` finished (about 2 s) |
+| portofolio (724) | after | 7.7-7.9 s | 1.2 s | 1.53-1.57 s | at the end of `index` (7.6-7.8 s) | 0 |
+| graphlume (4,098) | before | 53.3-54.9 s | 8.4-9.0 s | 4.6-7.5 s | at the end of `index` (52.6-54.2 s) | 5.9-6.1 s sampled |
+| graphlume (4,098) | after | 62.5-64.7 s | 2.2-2.3 s | 6.2-6.6 s | at the end of `index` (61.6-63.8 s) | 0 |
+
+Reading: binding moves from after the publish to before it. `index` takes 1.3-1.6 s (portofolio, 20%) and 9-10 s
+(graphlume, 17%) longer; the `resolve` that follows is about 0.55 s and 6.3 s shorter, so index plus resolve
+is 9.0 s against 8.3 s (portofolio, +9%) and 66.4 s against 62.5 s (graphlume, +6%). The cost of the user running
+a redundant `resolve` after `index` is left in the "after" figures. The longest write-lock hold during `index` is
+inside the before range for graphlume (the before runs varied 4.6 to 7.5 s) and 0.1 s lower for portofolio: the
+binding passes write in short transactions and the publish transaction is unchanged, so the hold does not grow.
+What changes for a reader is that the unbound window (a published revision that answers `callers` with nothing) is
+gone. Readers see the new revision a little later (end of a longer `index`), never half-bound.

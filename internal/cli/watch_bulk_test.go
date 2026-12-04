@@ -45,18 +45,3 @@ func TestWatchBulkReindexHoldsTheIndexLock(t *testing.T) {
 	}
 	_ = l.Unlock()
 }
-
-// The bulk pass binds before publishing; the flag does not outlive it.
-func TestWatchBulkIndexBindsBeforePublishing(t *testing.T) {
-	g := &Global{}
-	saw := false
-	if err := watchBulkIndex(g, func() error { saw = g.resolveBeforePublish; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if !saw {
-		t.Fatal("the bulk pass ran index without binding before publishing")
-	}
-	if g.resolveBeforePublish {
-		t.Fatal("bind-before-publish stayed on after the bulk pass")
-	}
-}

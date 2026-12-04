@@ -71,24 +71,19 @@ func buildCrossFile(t *testing.T, userConfig string, resolve bool) (dbPath strin
 	return filepath.Join(root, IndexDir, IndexFile)
 }
 
-func TestResolveBeforePublishGivesTheSameGraphAsIndexThenResolve(t *testing.T) {
+// index binds references before it publishes: the first revision a reader can
+// see has none pending, and the graph is the one index followed by resolve
+// would have given.
+func TestIndexBindsBeforePublishingAndGivesTheSameGraphAsIndexThenResolve(t *testing.T) {
+	pending, resolved, edges := refFigures(t, buildCrossFile(t, "", false))
+	if pending != 0 {
+		t.Fatalf("%d references still pending in the first published revision", pending)
+	}
 	_, wantResolved, wantEdges := refFigures(t, buildCrossFile(t, "", true))
 	if wantResolved == 0 || wantEdges == 0 {
 		t.Fatalf("reference build bound nothing (resolved=%d edges=%d); the test cannot discriminate", wantResolved, wantEdges)
 	}
-
-	dbPath := buildCrossFile(t, "storage:\n  resolve_before_publish: true\n", false)
-	pending, resolved, edges := refFigures(t, dbPath)
-	if pending != 0 {
-		t.Fatalf("%d references still pending in the first published revision", pending)
-	}
 	if resolved != wantResolved || edges != wantEdges {
 		t.Fatalf("resolved=%d edges=%d, want %d %d as from index then resolve", resolved, edges, wantResolved, wantEdges)
-	}
-}
-
-func TestResolveBeforePublishIsOffByDefault(t *testing.T) {
-	if pending, _, _ := refFigures(t, buildCrossFile(t, "", false)); pending == 0 {
-		t.Fatal("with the key unset, index bound references; it must not change for one release")
 	}
 }

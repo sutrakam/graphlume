@@ -321,7 +321,7 @@ func TestDiscoveryToolsOnTheDemoWorkspace(t *testing.T) {
 		}
 		for _, limit := range []int{1, 5, 50, 100000} {
 			oldRefs := ids(`SELECT sr.id FROM symbol_references sr JOIN files f ON f.id = sr.file_id
-				 WHERE sr.index_run_id = ? AND sr.resolution IN ('unresolved', 'ambiguous')
+				 WHERE sr.index_run_id = ? AND sr.resolution IN ('unresolved', 'ambiguous') AND sr.kind <> 'documents'
 				 ORDER BY f.path, sr.start_line, sr.start_col, sr.id LIMIT ?`, runID, limit)
 			refs, err := reg.UnresolvedReferences(ctx, runID, limit)
 			if err != nil {

@@ -59,8 +59,11 @@ func TestResolveSummaryCountsReferencesAndEdgesSeparately(t *testing.T) {
 		t.Fatalf("fixture: %d resolved references and %d edges; the test needs more references than edges",
 			rep.Resolved, rep.EdgesTotal)
 	}
-	if got := sum(rep.ByConfidence); got != rep.Resolved {
-		t.Errorf("by_confidence sums to %d; it counts resolved references, of which there are %d", got, rep.Resolved)
+	// `index` already bound the references before publishing, so this pass
+	// binds none of them: by_confidence counts the references THIS pass bound
+	// per tier (never the edges), which cannot exceed the resolved ones.
+	if got := sum(rep.ByConfidence); got > rep.Resolved {
+		t.Errorf("by_confidence sums to %d; it counts references bound by this pass, and only %d are resolved", got, rep.Resolved)
 	}
 	if got := sum(rep.EdgesByConfid); got != rep.EdgesTotal {
 		t.Errorf("edges_by_confidence sums to %d, edges_total is %d", got, rep.EdgesTotal)

@@ -143,7 +143,7 @@ revision in place.`,
 	cmd.Flags().BoolVar(&showDig, "digest", false, "print the registry digest (determinism gate)")
 	cmd.Flags().StringVar(&accuracy, "accuracy", "", "override accuracy mode: fast|auto|exact")
 	cmd.Flags().BoolVar(&full, "full", false,
-		"rebuild from scratch instead of updating incrementally (discards resolved edges; re-run 'graphlume resolve')")
+		"rebuild from scratch instead of updating incrementally (drops compiler-proved edges; re-run 'graphlume resolve' to prove them again)")
 	cmd.Flags().BoolVar(&rehash, "rehash", false,
 		"read and hash every file instead of trusting an unchanged size and modification time")
 	addWorkspaceFlag(cmd, g)
@@ -320,14 +320,12 @@ type indexReport struct {
 	PartialParses int64  `json:"partial_parses"`
 	Symbols       int64  `json:"symbols"`
 	References    int64  `json:"references"`
-	// ReferencesBound is how many references were bound before publishing
-	// (storage.resolve_before_publish, or watch's bulk pass).
-	ReferencesBound    int64  `json:"references_bound,omitempty"`
-	BoundBeforePublish bool   `json:"-"`
-	Imports            int64  `json:"imports"`
-	Digest             string `json:"registry_digest,omitempty"`
-	DurationMS         int64  `json:"duration_ms"`
-	AccuracyMode       string `json:"accuracy_mode"`
+	// ReferencesBound is how many references were bound before publishing.
+	ReferencesBound int64  `json:"references_bound,omitempty"`
+	Imports         int64  `json:"imports"`
+	Digest          string `json:"registry_digest,omitempty"`
+	DurationMS      int64  `json:"duration_ms"`
+	AccuracyMode    string `json:"accuracy_mode"`
 	// Reclaimed is the free space given back to the file system after the
 	// previous revision was deleted (see store.Compact).
 	Reclaimed int64 `json:"reclaimed_bytes"`
@@ -588,19 +586,15 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		}
 	}
 
-	// Bind before publishing (storage.resolve_before_publish, or watch's bulk
-	// pass), so the first revision a reader sees has its references bound.
-	bindFirst := cfg.Storage.ResolveBeforePublish || g.resolveBeforePublish
-	var bound stagedBinding
-	if bindFirst {
-		stopBind := busy(cmd.OutOrStdout(), g, "Binding cross-file references")
-		var berr error
-		bound, berr = bindStaging(ctx, reg, run.ID)
-		stopBind()
-		if berr != nil {
-			commitSpin.Finish("Index build failed")
-			return fmt.Errorf("before publishing: %w", berr)
-		}
+	// Bind before publishing, so the first revision a reader sees has its
+	// references bound and a crash between publishing and binding cannot
+	// leave a published revision unbound.
+	stopBind := busy(cmd.OutOrStdout(), g, "Binding cross-file references")
+	bound, berr := bindStaging(ctx, reg, run.ID)
+	stopBind()
+	if berr != nil {
+		commitSpin.Finish("Index build failed")
+		return fmt.Errorf("before publishing: %w", berr)
 	}
 
 	// Semantic vectors for the new revision, while it is still invisible, so
@@ -617,12 +611,10 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		return fmt.Errorf("publish index revision: %w", err)
 	}
 	committed = true
-	if bindFirst {
-		// The figures every relationship answer opens with, for the bound
-		// revision; resolve writes them the same way.
-		if err := reg.RefreshRunStats(ctx, run.ID); err != nil {
-			return fmt.Errorf("store run figures: %w", err)
-		}
+	// The figures every relationship answer opens with, for the bound
+	// revision; resolve writes them the same way.
+	if err := reg.RefreshRunStats(ctx, run.ID); err != nil {
+		return fmt.Errorf("store run figures: %w", err)
 	}
 	_, _ = reg.ReconcileInvariantStaleness(ctx, cfg.RepoRoot)
 	commitSpin.Finish(fmt.Sprintf("Published revision %d", run.ID))
@@ -686,10 +678,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		Reclaimed:    reclaimed,
 		MaxFileBytes: walker.MaxFileSize(),
 	}
-	if bindFirst {
-		report.ReferencesBound = bound.Resolved
-		report.BoundBeforePublish = true
-	}
+	report.ReferencesBound = bound.Resolved
 	if report.Parse, err = reg.ParseSummary(ctx, run.ID); err != nil {
 		return fmt.Errorf("summarise index run: %w", err)
 	}
@@ -735,11 +724,7 @@ func renderIndexReport(cmd *cobra.Command, g *Global, r indexReport) error {
 	}
 	_, _ = fmt.Fprintf(out, "  Files:          %d indexed, %d skipped (%d discovered)\n", r.Indexed, r.Skipped, r.Files)
 	_, _ = fmt.Fprintf(out, "  Symbols:        %d\n", r.Symbols)
-	if r.BoundBeforePublish {
-		_, _ = fmt.Fprintf(out, "  References:     %d (%d bound before publishing)\n", r.References, r.ReferencesBound)
-	} else {
-		_, _ = fmt.Fprintf(out, "  References:     %d (bound by `graphlume resolve`)\n", r.References)
-	}
+	_, _ = fmt.Fprintf(out, "  References:     %d (%d bound before publishing)\n", r.References, r.ReferencesBound)
 	_, _ = fmt.Fprintf(out, "  Imports:        %d\n", r.Imports)
 	// What happened to each file, from the index itself. "Skipped" above is
 	// every file no syntax tree was built for; these rows say which of them
@@ -750,17 +735,6 @@ func renderIndexReport(cmd *cobra.Command, g *Global, r indexReport) error {
 	}
 	_, _ = fmt.Fprintf(out, "  Duration:       %s (parsing, then writing the index)\n", roundForPeople(time.Duration(r.DurationMS)*time.Millisecond))
 	writeReclaimed(out, "  ", r.Reclaimed)
-	// A first index records references by name; callers, callees, impact and
-	// the portal's map read them only once resolve has bound them. Said here
-	// because an index that answers nothing looks like a broken tool.
-	if cmd.Name() == "index" && cmd.Annotations["caller"] != "init" && r.References > 0 && !r.BoundBeforePublish {
-		_, _ = fmt.Fprintln(out)
-		if colorSupported(out) {
-			nextStepLine(out, "Bind references:", "graphlume resolve")
-		} else {
-			_, _ = fmt.Fprintf(out, "Next: run `graphlume resolve` to bind these references into callers, callees and impact.\n")
-		}
-	}
 	return nil
 }
 

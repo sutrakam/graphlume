@@ -87,9 +87,6 @@ type Global struct {
 	// in-place update and rebuilt instead, so the caller knows references
 	// still need binding.
 	refreshBulk *atomic.Bool
-	// resolveBeforePublish makes runIndex bind references before publishing
-	// whatever the user config says. watch's bulk pass sets it.
-	resolveBeforePublish bool
 	// bulkRebuild lets an update that is too large give way to a rebuild.
 	bulkRebuild bool
 	// background is set on the Global a background pass (auto-index) runs

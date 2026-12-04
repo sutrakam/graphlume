@@ -122,7 +122,7 @@ Indexed payment-platform
   Revision:      1
   Files:         9 indexed, 1 skipped (10 discovered)
   Symbols:       41
-  References:    55 (bound by `graphlume resolve`)
+  References:    55 (16 bound before publishing)
   Imports:       3
   Duration:      270ms (parsing, then writing the index)
 ```
@@ -176,8 +176,9 @@ error: indexing cancelled; previous revision left in place
 Use `--full` when you have changed exclude patterns, upgraded GraphLume, or want
 to reclaim space from a long-lived incrementally-updated index.
 
-**A full rebuild discards resolved edges.** The new revision starts with
-references extracted but unbound, so re-run `graphlume resolve` afterwards.
+**A full rebuild binds references before it publishes**, so the new revision
+never appears with its references unbound. Compiler-proved edges are not part
+of that: re-run `graphlume resolve` afterwards to bring them back.
 
 ### Flags
 
@@ -459,9 +460,10 @@ two mechanisms and leave it on.
 
 ## Resolving references
 
-Indexing extracts references but cannot bind them: binding requires the complete
-symbol table, which does not exist until every file is parsed. Resolution is
-therefore a second pass, and you run it explicitly.
+Binding references requires the complete symbol table, which does not exist
+until every file is parsed, so it is a second pass. `graphlume index` runs the
+binding passes itself before it publishes a revision; `graphlume resolve`
+repeats them and adds the compiler passes (go/types, SCIP) that prove edges.
 
 ```
 $ graphlume resolve
@@ -1830,7 +1832,6 @@ mcp:
 storage:                        # process-wide SQLite settings; all off by default
   ofd_locking: false            # bool. Linux: OFD locks survive a stray close(2). Env GRAPHLUME_SQLITE_OFD_LOCK wins
   fdatasync: false              # bool. Linux/FreeBSD/illumos/NetBSD: commit with fdatasync. Env GRAPHLUME_SQLITE_FDATASYNC wins
-  resolve_before_publish: false # bool. index binds references before publishing (no compiler passes)
   publish: atomic               # atomic | flip. flip: old revision removed after publishing, in short steps
   batch_max_age: ""             # duration, e.g. 250ms. A write batch commits when this old even if not full; unset = off
   file_text: inline             # inline | compressed. compressed: files_fts keeps no text copy; one-way
@@ -2040,7 +2041,6 @@ workspaces:                     # sparse workspaces for --workspace <name>
 | `deps.max_mb` | `50` | Size cap, in MiB, of the signatures `.graphlume/deps.db` keeps for the dependencies a repository imports and pins directly. Past it the least recently used packages are evicted, in the same transaction that adds a new one. A repository's `.graphlume.yml` can lower it and never raise it; a larger value, 0 or a negative one there is ignored with a warning |
 | `storage.ofd_locking` | `false` | Linux only. Database-file locks become Open File Description locks, which a `close(2)` of another descriptor of the file elsewhere in the process cannot drop. The `-shm` locks stay POSIX. Elsewhere it is ignored. |
 | `storage.fdatasync` | `false` | Commits sync with `fdatasync(2)` instead of `fsync(2)` on Linux, FreeBSD, illumos and NetBSD: as durable, often faster. A seccomp profile that allows `fsync` but not `fdatasync` would fail every commit. |
-| `storage.resolve_before_publish` | `false` | `graphlume index` binds references (the passes `graphlume resolve` runs, without SCIP import and go/types) before it publishes the new revision, so no query ever sees it unbound. `index` takes longer by the time `resolve` would have taken. `watch` does this on its bulk pass whatever the key says. |
 | `storage.publish` | `atomic` | `flip`: publishing a new revision only switches which one is current; the previous revision is removed afterwards in transactions of about 200 ms, so readers and other writers never wait seconds on a publish. Until removal finishes the index holds both revisions on disk. |
 | `storage.batch_max_age` | unset | A duration such as `250ms`. An index write batch (1,000 rows) also commits once it has been open that long, so a slow parse cannot hold the write lock, or let the WAL grow, for as long as it takes to fill a batch. Unset keeps commits at 1,000 rows only. |
 | `storage.file_text` | `inline` | `compressed`: the next `graphlume index` rebuilds `files_fts` without its text copy and keeps each file's text once, deflate-compressed, in `file_text`; the index shrinks by about a quarter on source code, and `search` reads the same text back. **The conversion is one-way:** the layout is a property of the index file, it stays when the key is set back to `inline`, and the only way back is to delete the index and rebuild it. |
