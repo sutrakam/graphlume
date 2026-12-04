@@ -78,10 +78,18 @@ func TestALargeEditIsFinishedInTheBackground(t *testing.T) {
 	if last.Pending != 0 || len(last.Refreshed) != 4 {
 		t.Fatalf("after the pass: pending %d refreshed %v; want 0 and the 4 remaining files", last.Pending, last.Refreshed)
 	}
-	if lock, err := fs.TryLock(filepath.Join(root, IndexDir, "reindex.lock")); err != nil {
-		t.Errorf("the lock was not released: %v", err)
-	} else {
-		_ = lock.Unlock()
+	// Pending reaches zero when the last chunk is applied; the pass releases
+	// the lock a moment later, so wait for that instead of racing it.
+	var lockErr error
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		lock, err := fs.TryLock(filepath.Join(root, IndexDir, "reindex.lock"))
+		if lockErr = err; err == nil {
+			_ = lock.Unlock()
+			break
+		}
+	}
+	if lockErr != nil {
+		t.Errorf("the lock was not released: %v", lockErr)
 	}
 	db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
 	if err != nil {
