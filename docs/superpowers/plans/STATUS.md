@@ -1,30 +1,37 @@
-# Hardening plan status (updated 2026-12-03 against `dev`)
+# Hardening plan status (updated 2026-12-04 against `dev`)
 
-Every task below is implemented and committed except the ones listed under "Not done". Nothing is pushed.
+Every task is implemented and committed. Nothing is pushed. What is left is verification that needs a live Claude Code session, Windows, or a real release run, and the maintainer decisions below.
 
 | WS | State |
 |---|---|
 | W0 oracle | complete (T1-T19) |
 | W1 live defects | complete (T1-T13) |
-| W2 storage | complete (T1-T20); T21 skipped (measured: context handling is under the 5% rule) |
+| W2 storage | complete (T1-T21); T21 built after the user overruled the skip; WAL guard added |
 | W3 security and CI | complete (T0-T26) |
-| W4 freshness and process | complete except T30 (condition did not fire: 0 dropped lines at the default lock wait) and T33 (needs a live Claude Code session) |
-| W5 identity and invalidation | complete except T21 (decision record says do not build: edge reads are 0% of tool time, `docs/rfc-review/decisions/read-path.md`) |
-| W6 indexers | complete except T19 (measured: dependency loading is 30-31% of the type-check, below the 40% rule) |
-| W7 supply chain and launch | complete except T19 (Winget needs a manual first submission) and T24 (SLSA L3, deferred until after v1.1.0) |
-| W8 agent UX and accuracy | complete; T10 needs a maintainer capture, T18 does nothing until the calibration table is generated |
+| W4 freshness and process | complete except T33 (needs a live Claude Code session); T26 governor wired with no key; T30 built |
+| W5 identity and invalidation | complete (T1-T21); T21 adjacency cache built |
+| W6 indexers | complete (T1-T25); T19 export-data cache built |
+| W7 supply chain and launch | complete in code; T19 Winget and T24 SLSA L3 groundwork built, first submission and a real release run are maintainer steps |
+| W8 agent UX and accuracy | complete; T10 needs a maintainer capture; T17 calibration table generated (66 cells, Java held) |
 
-## Maintainer steps (not code)
+## Verified since the last update
 
-- W4 T33 and W8 T10: run a live Claude Code session. W4 T35/T36 (`hook_pre_tool`, `init --claude --hook=mcp`) are unverified until T33 runs. W8 T10: `GRAPHLUME_HOOK_CAPTURE=1 claude` in a scratch project, read a file over 300 lines, record the Read `tool_response` shape in the W8 plan, then remove `internal/cli/hook_capture.go`.
-- W8 T17: `go build -o /tmp/graphlume-cal ./cmd/graphlume`, then `scripts/bench/calibrate/run.sh /tmp/graphlume-cal /tmp/graphlume-calibration` (needs network; rewrites `internal/calibration/table_gen.go`). Until then `accuracy.calibrated_tiers` has no effect. The SHAs in `corpus.json` were copied from the plan and not re-checked.
-- W7: real mcpb hashes in `server.json`; make the DCO check required in branch protection after the next publish; the Docker/strace egress run (T14 step 5), the `publish.sh` round trip (T17 step 6), the stamper (T18).
-- Decisions: D9 (fix-time number in SECURITY.md, now 30 days); D-W8-1 (default MCP profile; kept `MCPMinimal`, so `init` writes minimal where it wrote compact and `setup` writes minimal where it wrote standard).
-- Platform checks: `install.ps1` under PowerShell; the ticket file rename on Windows (`internal/ticket`).
-- The W6 Node pin was checked against nodejs.org SHASUMS256 but the `.asc` signature was not GPG-verified.
+- Pipeline suite under engine v1 and v2 with `-race`; history replay on four real repositories (Java, Rust, Astro/TS, Go) under both engines. Three incremental-versus-full divergences found and fixed.
+- Dependencies: go-sdk 1.9.0, gotreesitter 0.58.0 (Groovy kept on the previous engine, `extractver.Shared` is "3"), scip 0.10.0, modernc sqlite 1.63.0.
+
+## Open
+
+- **Typed tier, a Go package that stops parsing.** The full type check skips it; the incremental pass keeps the compiler's proof of calls into it. Reproducer: `go-types-syntax-error` history; `GRAPHLUME_ORACLE_STRICT=1` fails it. Decision (W5): demote those edges or keep the last good proof.
+- **Live Claude Code session** (`claude /login`): W4 T33 and W8 T10. W4 T35/T36 (`hook_pre_tool`, `init --claude --hook=mcp`) stay unverified until T33 runs. W8 T10: `GRAPHLUME_HOOK_CAPTURE=1 claude` in a scratch project, read a file over 300 lines, record the Read `tool_response` shape, then remove `internal/cli/hook_capture.go`.
+- **Java calibration** needs `--allow-repo-build` (runs the 5 pinned repositories' Maven and Gradle builds on disposable copies). Until then Java is held.
+- **Windows:** ticket rename, lockfile `FILE_SHARE_DELETE`, `install.ps1` under PowerShell, the weekly job. None has run on Windows.
+- **Release:** a real run on a pre-release tag then `verify-published.sh`; real mcpb hashes in `server.json`; Winget first submission and `WINGET_TOKEN`; the DCO check as a required check; the Docker/strace egress run (W7 T14), the `publish.sh` round trip (T17), the stamper (T18). Docs say SLSA L2; do not claim L3 without an external review.
+- **Decisions:** D9 (fix-time number in SECURITY.md, now 30 days); D-W8-1 (default MCP profile; kept `MCPMinimal`).
+- **Unverified details:** the W6 Node pin was checked against nodejs.org SHASUMS256 but the `.asc` signature was not GPG-verified. The C alternate-retry parser may now be idle (gotreesitter 0.58 reads the construct to its end); measure on real C before deleting it. Groovy can leave the old engine once the core keeps up.
+- **Switch collapse** (`FLAG-AUDIT.md`): not started; the replay gate and the v2 suite now pass, so it is unblocked.
 
 ## Known limits
 
-- `GRAPHLUME_OFFLINE` now allows loopback fetches (needed by `indexers bundle` and `install --from`).
+- `GRAPHLUME_OFFLINE` allows loopback fetches (needed by `indexers bundle` and `install --from`).
 - Four known crash-recovery gaps are registered for the `reindex-flip` scenario (crash after publish, before resolve).
 - Schema is v18. The next migration is `0019_`.
