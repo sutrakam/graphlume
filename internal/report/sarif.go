@@ -228,15 +228,17 @@ func sarifLevel(severity string) string {
 // cappedLevel lowers a SARIF level an edge of conf cannot carry: a finding
 // that rests on a low-confidence guess is a note, a medium one at most a
 // warning. A code scanning gate set to fail on error then fails only on
-// findings the index would act on itself. Unchanged with
-// engine.edge_correctness off.
+// findings the index would act on itself. The low cap holds whatever
+// engine.edge_correctness says (SARIF never fails on a `low` edge); the
+// medium cap applies only with the switch on.
 func cappedLevel(level, conf string) string {
+	if conf == "low" {
+		return "note"
+	}
 	if !engine.EdgeCorrectness() {
 		return level
 	}
 	switch conf {
-	case "low":
-		return "note"
 	case "medium":
 		if level == "error" {
 			return "warning"

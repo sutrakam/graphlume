@@ -195,18 +195,26 @@ output.`,
 }
 
 // gatingArchViolations is how many architecture violations the legacy gate
-// (no policy.architecture rule) fails on: all of them, or with
-// engine.edge_correctness on, those resting on a high or exact edge.
+// (no policy.architecture rule) fails on: with engine.edge_correctness on,
+// those resting on a high or exact edge; with it off, every one except those
+// on a `low` edge. The gate never fails on a low edge: such a violation is
+// still in the report, but it is a guess the index itself would not act on.
+// A violation with no recorded confidence is unknown, not low, and counts
+// with the switch off as it always has.
 func gatingArchViolations(rep *architecture.Report) int {
 	if rep == nil {
 		return 0
 	}
-	if !engine.EdgeCorrectness() {
-		return len(rep.Violations)
-	}
 	n := 0
 	for _, v := range rep.Violations {
-		if model.Confidence(v.Confidence).AtLeast(model.ConfidenceHigh) {
+		c := model.Confidence(v.Confidence)
+		if engine.EdgeCorrectness() {
+			if c.AtLeast(model.ConfidenceHigh) {
+				n++
+			}
+			continue
+		}
+		if c != model.ConfidenceLow {
 			n++
 		}
 	}

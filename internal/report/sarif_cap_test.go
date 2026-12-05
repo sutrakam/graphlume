@@ -24,9 +24,12 @@ func TestSARIFLevelIsCappedByConfidence(t *testing.T) {
 	}
 }
 
+// With the switch off, the medium cap does not apply. The low cap does: SARIF
+// never reports a `low` edge at level error, whatever the switch says (see
+// TestSARIFLowEdgeIsANoteWithTheSwitchOff), so this case uses a medium edge.
 func TestSARIFLevelUncappedWithTheSwitchOff(t *testing.T) {
 	defer engine.SwapEdgeCorrectness(false)()
-	log := BuildSARIF("test", []Finding{{RuleID: "r", Severity: "high", Confidence: "low", Path: "a.go", Message: "m"}})
+	log := BuildSARIF("test", []Finding{{RuleID: "r", Severity: "high", Confidence: "medium", Path: "a.go", Message: "m"}})
 	if got := log.Runs[0].Results[0].Level; got != "error" {
 		t.Fatalf("level %s, want error with the switch off", got)
 	}
