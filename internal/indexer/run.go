@@ -66,6 +66,10 @@ type Executor struct {
 	ContainerWorkcopy bool
 	// JavaOffline is config accuracy.indexers.java_offline.
 	JavaOffline bool
+	// NoDownloads is set when GRAPHLUME_OFFLINE or a restriction forbids
+	// network downloads. scip-go then runs the Go command with GOPROXY=off,
+	// so loading packages reads the module cache and never fetches a module.
+	NoDownloads bool
 	// ManagedNodeBin is the bin directory of a managed Node, put first on
 	// PATH for the native TypeScript and Python indexers.
 	ManagedNodeBin string
@@ -287,6 +291,20 @@ func (e *Executor) timeout() time.Duration {
 	return DefaultTimeout
 }
 
+// scipGoEnv is the environment scip-go runs with. Under a download
+// restriction GOPROXY=off keeps go/packages from fetching the modules a
+// go.mod requires: a module not in the cache is reported missing and its
+// package indexed with less, as the built-in type check does. Without it,
+// enrichment under GRAPHLUME_OFFLINE=1 downloaded the fixture's
+// golang.org/x/net through the module proxy.
+func (e *Executor) scipGoEnv(projectDir string) []string {
+	env := goEnv("GOTOOLCHAIN=" + e.goToolchain(projectDir))
+	if e.NoDownloads {
+		env = envWith(env, "GOPROXY=off")
+	}
+	return env
+}
+
 // command builds the argv for one indexer.
 //
 // Read this function as a list of what is NOT here. No --config flag pointing
@@ -311,7 +329,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			// nothing at all until now: see gotoolchain.go for the failure and
 			// for why raising the pin to the project's `go` directive — and to
 			// nothing else — keeps the guarantee.
-			Env: goEnv("GOTOOLCHAIN=" + e.goToolchain(projectDir)),
+			Env: e.scipGoEnv(projectDir),
 		}, nil
 
 	case SCIPTypeScript:

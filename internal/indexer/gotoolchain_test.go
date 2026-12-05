@@ -122,6 +122,29 @@ func TestSCIPGoCommandCarriesAPinnedToolchain(t *testing.T) {
 	}
 }
 
+// TestSCIPGoCommandIsOfflineWhenDownloadsAreForbidden: under
+// GRAPHLUME_OFFLINE=1 background enrichment ran scip-go, whose go list
+// downloaded a module the fixture's go.mod requires. Forbidden downloads
+// now give the Go command GOPROXY=off; otherwise the user's proxy stands.
+func TestSCIPGoCommandIsOfflineWhenDownloadsAreForbidden(t *testing.T) {
+	t.Parallel()
+	repo := writeRepo(t, map[string]string{"go.mod": "module x\n\ngo 1.21\n"})
+	for _, noDownloads := range []bool{true, false} {
+		e := &Executor{Runner: newFakeRunner("go"), NoDownloads: noDownloads}
+		cmd, err := e.command(
+			Installed{Indexer: SCIPGo, Path: fakeBin("scip-go")},
+			Project{Language: LangGo, Dir: "."},
+			"", repo, repo, t.TempDir(), filepath.Join(t.TempDir(), "go.scip"))
+		if err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		off := envValue(cmd.Env, "GOPROXY") == "off"
+		if off != noDownloads {
+			t.Errorf("NoDownloads=%v: GOPROXY=%q", noDownloads, envValue(cmd.Env, "GOPROXY"))
+		}
+	}
+}
+
 // --- empty index detection -------------------------------------------------
 
 // emptyIndexBytes is what scip-go actually wrote for a module go/packages could

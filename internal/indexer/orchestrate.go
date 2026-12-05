@@ -889,6 +889,7 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 		ContainerWorkcopy:   plan.ContainerWorkcopy,
 		JavaOffline:         plan.JavaOffline,
 		NodeHeapMB:          plan.NodeHeapMB,
+		NoDownloads:         plan.DownloadsForbiddenBy() != "",
 	}
 	if v, ok := installedGo(plan.Toolchain); ok {
 		exec.InstalledGo = v.String()
