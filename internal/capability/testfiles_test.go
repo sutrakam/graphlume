@@ -95,8 +95,13 @@ func TestSubjectStemAndSiblingDetection(t *testing.T) {
 		"web/Button.spec.tsx":  "Button",
 		"web/Button.test.ts":   "Button",
 		"src/PaymentTest.java": "Payment",
-		"src/TestPayment.java": "Payment",
-		"svc/status.go":        "", // not a test file at all
+		// The Test-prefix form names a test only inside a test tree; a bare
+		// src/TestPayment.java is as likely a production class as
+		// TestHelperFactory.java is, and the tests capability must not
+		// classify production code as tests.
+		"src/test/java/TestPayment.java": "Payment",
+		"src/TestPayment.java":           "",
+		"svc/status.go":                  "", // not a test file at all
 	}
 	for path, want := range stems {
 		if got := SubjectStem(path); got != want {
@@ -252,7 +257,17 @@ func TestIsTestSymbolStrict(t *testing.T) {
 
 func TestIsTestSymbolLooseWithTheSwitchOff(t *testing.T) {
 	defer engine.SwapEdgeCorrectness(false)()
-	if !IsTestSymbol("function", "setupDB", "pkg/a_test.go") || !IsTestSymbol("function", "LoadTest", "pkg/load.go") {
+	// Off, a test path alone is still enough: a helper in a test file is test
+	// code under the v1.0 rule.
+	if !IsTestSymbol("function", "setupDB", "pkg/a_test.go") {
 		t.Fatal("the old predicate changed with the switch off")
+	}
+	// The v1.0 rule's other half — a test-shaped name alone — is gone in both
+	// switch positions. It classified production code as tests (LoadTest in
+	// load.go, a Go TestConnection in conn.go that go test never runs), which
+	// breaks the invariant that the tests capability never reports production
+	// code as a test. See TestProductionTestPrefixedNamesAreNotTests.
+	if IsTestSymbol("function", "LoadTest", "pkg/load.go") {
+		t.Fatal("a test-shaped name in a production file counted as a test with the switch off")
 	}
 }

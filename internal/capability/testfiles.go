@@ -77,16 +77,60 @@ func IsTestPath(p string) bool {
 	if strings.HasPrefix(base, "test_") {
 		return true
 	}
-	// "Test" as a prefix only counts when what follows starts a new word, so
-	// TestRunner.java matches but Tester.java does not.
-	if rest, ok := strings.CutPrefix(base, "Test"); ok && startsWord(rest) {
-		return true
+	segs := strings.Split(path.Dir(p), "/")
+	for _, seg := range segs {
+		if isTestDirSegment(seg) {
+			return true
+		}
 	}
-	for _, seg := range strings.Split(path.Dir(p), "/") {
-		for _, want := range testDirSegments {
-			if strings.EqualFold(seg, want) {
-				return true
-			}
+	// "Test" as a prefix only counts when what follows starts a new word, so
+	// TestRunner.java matches but Tester.java does not. Even then it is not
+	// enough on its own: TestHelperFactory.java, TestConnection.java and
+	// TestDataBuilder.cs are ordinary production class names, so the prefix
+	// form counts only inside a test source tree that the plain directory rule
+	// above does not already name — a Gradle source set such as
+	// src/androidTest or src/integrationTest, or a .NET or Xcode test project
+	// (Acme.Core.Tests, AcmeTests) — and never under src/main.
+	if rest, ok := strings.CutPrefix(base, "Test"); ok && startsWord(rest) {
+		return inTestSourceTree(segs)
+	}
+	return false
+}
+
+func isTestDirSegment(seg string) bool {
+	for _, want := range testDirSegments {
+		if strings.EqualFold(seg, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// inTestSourceTree reports whether directory segments place a file in a test
+// project or test source set whose name the testDirSegments list cannot hold:
+// one that ends in "Test" or "Tests" as a separate word (androidTest,
+// integrationTest, Acme.Core.Tests, AcmeTests). A path under src/main is
+// production code whatever follows.
+func inTestSourceTree(segs []string) bool {
+	for i, seg := range segs {
+		if seg == "main" && i > 0 && segs[i-1] == "src" {
+			return false
+		}
+	}
+	for _, seg := range segs {
+		stem, ok := strings.CutSuffix(seg, "Tests")
+		if !ok {
+			stem, ok = strings.CutSuffix(seg, "Test")
+		}
+		if !ok || stem == "" {
+			continue
+		}
+		// The capitalised "Test" must begin a new word after a lowercase
+		// letter, digit or separator: AcmeTests, androidTest and
+		// Acme.Core.Tests qualify; Contest and Latest never reach here, as
+		// the suffix match is case-sensitive.
+		if c := stem[len(stem)-1]; c == '.' || c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			return true
 		}
 	}
 	return false
@@ -125,17 +169,23 @@ func IsTestName(name string) bool {
 //
 // The entity kind is checked first because a parser that emitted
 // model.KindTest actually decided this. Without it, the path and the name
-// are the evidence. With engine.edge_correctness on, both are required: a
-// helper in a test file is not a test, and a production function named
-// LoadTest is not one either. Off, either is enough (the v1.0 rule).
+// are the evidence, and the path is required in both switch positions: a
+// production function named LoadTest is not a test, and a Go TestConnection
+// in conn.go is never run (go test runs only a _test.go file's TestXxx). With
+// engine.edge_correctness on, the name is required as well, because a helper
+// in a test file is not a test either. Off, a test path is enough (the v1.0
+// rule, less its name-only half, which classified production code as tests).
 func IsTestSymbol(kind, name, filePath string) bool {
 	if kind == "test" {
 		return true
 	}
-	if engine.EdgeCorrectness() {
-		return IsTestPath(filePath) && IsTestName(name)
+	if !IsTestPath(filePath) {
+		return false
 	}
-	return IsTestPath(filePath) || IsTestName(name)
+	if engine.EdgeCorrectness() {
+		return IsTestName(name)
+	}
+	return true
 }
 
 // ClassifyTestKind infers unit / integration / e2e from path and name.

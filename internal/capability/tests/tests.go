@@ -410,10 +410,10 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 	}
 
 	if !opts.SkipNaming {
-		addNamingHits(acc, idx, tgt)
+		addNamingHits(acc, idx, tgt, opts.MinConfidence)
 	}
 	if !opts.SkipColocation {
-		addColocationHits(acc, idx, tgt)
+		addColocationHits(acc, idx, tgt, opts.MinConfidence)
 	}
 
 	var errPaths []ErrorPath
@@ -500,7 +500,11 @@ func orUnknown(s string) string {
 // search. What may follow the prefix is constrained (see
 // capability.ConventionalTestSuffix) because an unconstrained prefix match
 // would let target `Update` claim `TestUpdateStatus`.
-func addNamingHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability.Target) {
+//
+// minConf is the run's confidence floor. A naming hit below it is dropped like
+// a graph edge below it is: a floor that held for one signal and not the
+// others would let a low-confidence guess through under a medium promise.
+func addNamingHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability.Target, minConf model.Confidence) {
 	for _, cand := range capability.TestNameCandidates(tgt.Name) {
 		hits := idx.WithPrefix(cand, capability.ConventionalTestSuffix)
 		if len(hits) > maxNamingHits {
@@ -510,11 +514,11 @@ func addNamingHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability
 			if sym.ID == tgt.SymbolID {
 				continue
 			}
-			// A conventional name in a non-test file is a coincidence more
-			// often than a test — a production helper called ParserSpec, say.
-			// Requiring the file to look like test code as well costs almost no
-			// recall and removes most of the false positives.
-			if !capability.IsTestPath(sym.FilePath) && !capability.IsTestName(sym.Name) {
+			// A conventional name in a non-test file is not a test — a
+			// production helper called ParserSpec, or a Go TestConnection in
+			// conn.go that go test never runs. The name is the signal; the
+			// file must look like test code for the name to mean anything.
+			if !capability.IsTestPath(sym.FilePath) {
 				continue
 			}
 			conf := model.ConfidenceLow
@@ -526,6 +530,9 @@ func addNamingHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability
 				conf = model.ConfidenceMedium
 				detail = fmt.Sprintf("name %q is exactly the test-naming convention for %q, in test file %s",
 					sym.Name, tgt.Name, sym.FilePath)
+			}
+			if !conf.AtLeast(minConf) {
+				continue
 			}
 			acc.add(sym, SignalMatch{Signal: SignalNaming, Detail: detail, Confidence: conf})
 		}
@@ -539,8 +546,12 @@ func addNamingHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability
 // co-location asserts that all twenty tests beside a file cover that file,
 // which is wrong nineteen times out of twenty and is precisely the "something
 // loosely related" this package must not return.
-func addColocationHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability.Target) {
-	if tgt.FilePath == "" {
+//
+// Every co-location hit is low confidence, so a floor above low (the default
+// with engine.edge_correctness on) turns the signal off rather than letting a
+// filename guess through under it.
+func addColocationHits(acc *accumulator, idx *capability.SymbolIndex, tgt capability.Target, minConf model.Confidence) {
+	if tgt.FilePath == "" || !model.ConfidenceLow.AtLeast(minConf) {
 		return
 	}
 	dir := tgt.FilePath

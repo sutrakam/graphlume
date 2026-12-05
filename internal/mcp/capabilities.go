@@ -985,10 +985,10 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	// reason a symbol can look untested when it is not.
 	//
 	// dropped can't come from a count already in rep: the floor is applied
-	// inside the graph traversal (naming and co-location signals are never
-	// confidence-scoped — see tests.go), so a test the floor removed from the
-	// graph signal can still be present in rep.Tests via one of those, and rep
-	// carries no count of what the floor alone excluded. Re-running the
+	// per signal (inside the graph traversal, and to each naming and
+	// co-location hit — see tests.go), so a test the floor removed from one
+	// signal can still be present in rep.Tests via another that cleared it,
+	// and rep carries no count of what the floor alone excluded. Re-running the
 	// unfiltered discovery and diffing the symbol sets is the only way to
 	// answer "did the floor actually remove anything a caller would have seen"
 	// from within this package — paid only when a floor was actually
@@ -999,7 +999,10 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 		// above in exactly one respect, or a test the HUB CUT removed would be
 		// counted as removed by the floor.
 		unfiltered, uerr := tests.FindTestsForTarget(ctx, deps, runID, tgt,
-			tests.Options{HubDegreeLimit: args.HubDegreeLimit})
+			// MinConfidence low, explicitly: left zero, withDefaults raises
+			// it to medium under engine.edge_correctness, and this walk would
+			// be filtered too, hiding what the gap between low and medium dropped.
+			tests.Options{HubDegreeLimit: args.HubDegreeLimit, MinConfidence: model.ConfidenceLow})
 		if uerr == nil {
 			dropped = testsMissingFrom(unfiltered.Tests, rep.Tests)
 		}
