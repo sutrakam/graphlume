@@ -2218,11 +2218,11 @@ leaves the repository.
 |---|---|
 | `max_blast_radius` | the diff puts more `symbols` or `files` at risk than the bound, counting only dependants reached at or above `min_confidence`. A bound of `0` is strict; an omitted bound is not checked. |
 | `no_new_cycles` | a dependency cycle contains a dependency **written in a changed file**. See below. |
-| `architecture` | the `architecture:` block has violations; they count at this rule's severity instead of their own. Needs an `architecture:` block. |
+| `architecture` | the `architecture:` block has violations; they count at this rule's severity instead of their own. Needs an `architecture:` block. A violation, or a sensitive-data path, that rests on a `low` edge is reported as a warning and never fails the check. |
 | `max_out_degree` | a definition under `scope` depends on more distinct definitions than `limit`, counting dependency edges (calls, imports, references, instantiations, extends, implements) at or above `min_confidence` (default `medium`). A directory scope matches whole path segments: `internal/api` never covers `internal/apikeys`. |
 | `forbid_edge` | a dependency runs from a file matching `from` to a file matching `to`: one violation per dependency, at the `file:line` that writes it, counting `kinds` (default every dependency kind) at or above `min_confidence` (`exact`, `high`, `medium` or `low`; default `medium`). A list of up to 64 entries. Globs: `**` spans directories, `*` and `?` stay inside one. |
 | `acyclic_packages` | the index holds a dependency cycle between packages (directories), wherever it is: unlike `no_new_cycles`, no diff is needed. Tarjan's strongly connected components over edges at or above `min_confidence` (default `medium`); one violation per cycle, naming a shortest cycle through its alphabetically first package, at the `file:line` of its first dependency, with the weakest edge's confidence. The same index always gives the same cycles in the same order. |
-| `contracts` | the estate's HTTP calls and routes disagree in one of the `fail_on` kinds (`method_mismatch`, `path_variable_mismatch`, `no_matching_route`, `base_path_unverified`; default the first two). The estate path must stay inside the repository, symlinks included; the members' index paths come from the estate file, as for `system contracts`. A member that cannot be read is a printed note, not a violation. |
+| `contracts` | the estate's HTTP calls and routes disagree in one of the `fail_on` kinds (`method_mismatch`, `path_variable_mismatch`, `no_matching_route`, `base_path_unverified`; default the first two). The estate path must stay inside the repository, symlinks included; the members' index paths come from the estate file and must also be relative and stay inside the repository, symlinks included, unless `estate:` in your user config names the same file. A member that cannot be read is a printed note, not a violation. A finding below `medium` confidence is reported as a warning and never fails the check. |
 
 **What `no_new_cycles` can and cannot claim.** GraphLume has one index, built
 at the head, so it cannot say whether a cycle also existed at the base, and it
@@ -2289,7 +2289,8 @@ Policy results are added to the Markdown (a `Policy` row and section) and to the
 SARIF run; without a `policy:` block the output is unchanged. When the policy has
 an `architecture:` rule, its severity decides whether architecture violations
 fail the build, so `severity: warning` there stops `--fail-on-violations` from
-failing on them.
+failing on them. A violation that rests on a `low` edge never fails the build
+and is never a SARIF `error`: it is in the report, as a warning or a note.
 
 ---
 
@@ -4294,6 +4295,11 @@ relative to that file), then from `estate:` in `.graphlume.yml`. The
 repository's path is repository content, so it is held to the rule
 `policy.contracts.estate` is held to: relative, inside the repository, and
 still inside it once symlinks are resolved, or the server refuses to start.
+The members listed in that file are held to the same rule: an `index:` that is
+absolute, climbs out of the repository or leads out through a symlink stops
+the server with an error naming the member. To read members beside the
+repository, name the estate yourself with `--estate` or `estate:` in user
+config, which is trusted to name indexes anywhere.
 The tool is not registered when no estate is configured, and a token's
 `tools` list may name it. See the [MCP tools reference](../reference/mcp-tools.md#estate).
 

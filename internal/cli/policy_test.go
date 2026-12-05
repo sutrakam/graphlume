@@ -306,9 +306,18 @@ func TestPolicyArchitectureRuleNeedsAnArchitectureBlock(t *testing.T) {
 
 // estateFor writes an estate file inside the repository naming two seeded
 // member indexes (a client that has drifted from its server, and the server).
+// The indexes are copied into the repository: an estate named by
+// .graphlume.yml may only open member indexes inside the repository.
 func estateFor(t *testing.T, r policyRepo, web, api string) {
 	t.Helper()
-	r.write(t, "ci/estate.yml", "members:\n  - name: web\n    index: "+web+"\n  - name: api\n    index: "+api+"\n")
+	for name, src := range map[string]string{"web": web, "api": api} {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.write(t, "members/"+name+"/.graphlume/index.db", string(b))
+	}
+	r.write(t, "ci/estate.yml", "members:\n  - name: web\n    index: ../members/web/.graphlume/index.db\n  - name: api\n    index: ../members/api/.graphlume/index.db\n")
 }
 
 func TestPolicyContractsFailsOnTheListedKinds(t *testing.T) {

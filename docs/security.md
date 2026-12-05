@@ -97,6 +97,29 @@ cannot be turned off should not be presented as a control.
 Guarded by `TestRepoCannotDisableRedaction`, which CI runs in the same named
 security gate as the execution test.
 
+### A repository's estate stays inside the repository
+
+An estate file lists other repositories' indexes, and the `estate` MCP tool
+reads every one of them: their routes, calls and symbols reach the agent. A
+repository may name its own estate with `estate:` in `.graphlume.yml`, so both
+the file and the members in it are repository content. The file must be a
+relative path that stays inside the repository once symlinks are resolved, and
+so must every member's `index:`. An absolute index path, a `..` path that leaves
+the repository, and a member directory, `.graphlume` or database reached
+through a symlink out of it are refused, and `graphlume serve` does not start;
+the error names the member. Without this, a cloned repository could list
+`index: ../other-repo` or an absolute path and have another repository on the
+machine read out to the agent.
+
+Estates you name yourself are not held to this: `serve --estate FILE`,
+`estate:` in user config and `system --members` read members anywhere. To trust
+a repository's estate whose members sit beside it, name that same file with
+`estate:` in your user config. User config applies to every project you serve,
+so that estate is then the one served everywhere.
+
+Guarded by `TestRepoEstateRefusesMembersOutsideTheRepository` and the
+`TestLoadRepoEstate` tests in `internal/multirepo`.
+
 ## Symlinks are never followed
 
 A repository can commit a symlink named `config.go` pointing at `/etc/passwd`, or

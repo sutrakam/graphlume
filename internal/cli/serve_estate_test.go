@@ -223,15 +223,11 @@ func writeRepoConfig(t *testing.T, root, body string) {
 
 func TestEstateFromRepoConfigMustResolveInsideTheRepository(t *testing.T) {
 	project, estate := estateServeFixture(t)
-	raw, err := os.ReadFile(estate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Member paths in the copy are absolute, so it means the same thing from
-	// inside the repository.
-	ws := filepath.Dir(estate)
-	inside := strings.ReplaceAll(string(raw), "index: lib\n", "index: "+filepath.Join(ws, "lib")+"\n")
-	inside = strings.ReplaceAll(inside, "index: app\n", "index: "+filepath.Join(ws, "app")+"\n")
+	// The copy inside the repository lists only members inside it: a
+	// repository's estate may not read indexes outside the repository either
+	// (serve_estate_repo_test.go), so this file is the repository itself and a
+	// member not indexed yet.
+	inside := "members:\n  - name: app\n    index: .\n  - name: gone\n    index: gone\n"
 	if err := os.WriteFile(filepath.Join(project, "estate.yml"), []byte(inside), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +256,7 @@ func TestEstateFromRepoConfigMustResolveInsideTheRepository(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	writeRepoConfig(t, project, "estate: link.yml\n")
-	_, _, err = openAgentServer(context.Background(), configuredGlobal(t, project), agentServerOptions{Profile: config.MCPFull})
+	_, _, err := openAgentServer(context.Background(), configuredGlobal(t, project), agentServerOptions{Profile: config.MCPFull})
 	if err == nil || !strings.Contains(err.Error(), "resolves outside the repository") {
 		t.Errorf("a symlink out of the repository was not refused: %v", err)
 	}
