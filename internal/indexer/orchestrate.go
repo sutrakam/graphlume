@@ -55,7 +55,10 @@ type Options struct {
 	// safe on an unread repository, so it is off by default and Java projects
 	// are reported as blocked with the reason spelled out. Under the docker
 	// runner the flag is unnecessary — the build runs in a container — which is
-	// the honest recommendation to give a user who hits this.
+	// the honest recommendation to give a user who hits this. A restriction
+	// layer that sets allow_repo_build: false beats this flag, and it
+	// refuses the docker runner's Java build as well; the plan and the
+	// Executor both apply it, whatever the caller passes here.
 	AllowRepoBuild bool
 
 	// OnStepStart is called when an individual indexer begins running.
@@ -490,9 +493,34 @@ func availableOnce(ctx context.Context, prov *Provisioner, pin Pin, found map[In
 
 // allowedFor is the plan-time consent for lang. It falls back to
 // cfg.RepoBuildAllowed so direct planStep callers without BuildConsent still
-// honour recorded consent.
+// honour recorded consent. It applies the restrictions itself: opts carries
+// the raw --allow-repo-build, and a caller that skipped the CLI's clamp must
+// still not get a build a layer forbids.
 func allowedFor(plan Plan, cfg config.Config, opts Options, lang Language) bool {
+	if repoBuildForbiddenBy(plan, cfg) != "" {
+		return false
+	}
 	return opts.AllowRepoBuild || plan.BuildConsent[lang] || cfg.RepoBuildAllowed(string(lang))
+}
+
+// repoBuildForbiddenBy names the restriction layer that forbids repository
+// builds for this plan, or is empty.
+func repoBuildForbiddenBy(plan Plan, cfg config.Config) string {
+	if by := plan.Restrictions.RepoBuildForbiddenBy; by != "" {
+		return by
+	}
+	return cfg.Restrictions.RepoBuildForbiddenBy
+}
+
+// buildBlockReason is why a step that runs the repository's build is
+// blocked: what the build runs, then the way to agree to it, or, when a
+// restriction forbids repository builds, the layer that does, since no
+// consent or flag lifts it.
+func buildBlockReason(plan Plan, cfg config.Config, what, remedy string) string {
+	if by := repoBuildForbiddenBy(plan, cfg); by != "" {
+		return what + "; " + by + " forbids repository builds (allow_repo_build: false), so it is not run"
+	}
+	return what + "; " + remedy
 }
 
 // planStep decides the fate of one project. It calls Provisioner.Available,
@@ -580,9 +608,9 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		// repository-controlled, so what it names is code the repository
 		// chooses, and running it needs the same explicit opt-in as a build.
 		step.Blocked = true
-		step.Reason = "indexing C/C++ runs the compilers and flags named in the repository's " +
-			"compile_commands.json, which executes code the repository chooses; " +
-			"`graphlume init` asks once for this repository, or re-run with --allow-repo-build"
+		step.Reason = buildBlockReason(plan, cfg, "indexing C/C++ runs the compilers and flags named in the repository's "+
+			"compile_commands.json, which executes code the repository chooses",
+			"`graphlume init` asks once for this repository, or re-run with --allow-repo-build")
 		step.NeedsBuildConsent = true
 		return step
 	}
@@ -603,9 +631,10 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		// network. Neither can be switched off to a point where the repository
 		// has no say, so it needs the same explicit opt-in as a Maven build.
 		step.Blocked = true
-		step.Reason = "indexing C# loads the projects through MSBuild and restores their NuGet packages, " +
-			"which runs targets and tasks the repository defines and fetches packages over the network, " +
-			"which executes code the repository chooses; `graphlume init` asks once for this repository, or re-run with --allow-repo-build"
+		step.Reason = buildBlockReason(plan, cfg, "indexing C# loads the projects through MSBuild and restores their NuGet packages, "+
+			"which runs targets and tasks the repository defines and fetches packages over the network, "+
+			"which executes code the repository chooses",
+			"`graphlume init` asks once for this repository, or re-run with --allow-repo-build")
 		step.NeedsBuildConsent = true
 		// Whether the indexer is installed is still worth knowing: it lets
 		// guided setup offer the pinned install, which runs nothing of the
@@ -619,11 +648,24 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 	}
 
 	if p.Language == LangJava {
-		if plan.RunnerFor(LangJava) != RunnerDocker && !allowedFor(plan, cfg, opts, LangJava) {
+		if plan.RunnerFor(LangJava) == RunnerDocker {
+			// The container keeps the build off the host, but Maven or Gradle
+			// still run the repository's build scripts and plugins in it, so a
+			// layer that forbids repository builds forbids this one too. Not a
+			// consent question: no answer lifts it.
+			if by := repoBuildForbiddenBy(plan, cfg); by != "" {
+				step.Blocked = true
+				step.Reason = "indexing Java runs the repository's own Maven or Gradle build, in a container here, " +
+					"which still executes code from the repository; " + by +
+					" forbids repository builds (allow_repo_build: false), so it is not run"
+				return step
+			}
+		} else if !allowedFor(plan, cfg, opts, LangJava) {
 			step.Blocked = true
-			step.Reason = "indexing Java runs the repository's own Maven or Gradle build, which executes " +
-				"arbitrary code from the repository; `graphlume init` asks once for this repository, " +
-				"or resolve with --allow-repo-build, or run Java in a docker container (accuracy.indexers.containers)"
+			step.Reason = buildBlockReason(plan, cfg, "indexing Java runs the repository's own Maven or Gradle build, which executes "+
+				"arbitrary code from the repository",
+				"`graphlume init` asks once for this repository, "+
+					"or resolve with --allow-repo-build, or run Java in a docker container (accuracy.indexers.containers)")
 			step.NeedsBuildConsent = true
 			return step
 		}
@@ -879,6 +921,7 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 		ManagedNodeBin:      plan.ManagedNodeBin,
 		AllowRepoBuild:      plan.Restrictions.PermitRepoBuild(plan.AllowRepoBuild || opts.AllowRepoBuild),
 		BuildAllowedFor:     func(l Language) bool { return plan.BuildConsent[l] },
+		Restrictions:        plan.Restrictions,
 		Runner:              opts.Runner,
 		Audit:               opts.Audit,
 		Timeout:             plan.Timeout,

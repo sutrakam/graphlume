@@ -14,6 +14,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // Execution is the outcome of running one indexer over one project.
@@ -97,6 +98,13 @@ type Executor struct {
 	// consent to C++'s. Nil means none recorded.
 	BuildAllowedFor func(Language) bool
 
+	// Restrictions are the tighten-only limits the plan carried (OS policy,
+	// environment, user config, repository config). A layer that forbids
+	// repository builds beats AllowRepoBuild and BuildAllowedFor, and it
+	// refuses a containerised Java build too: Maven or Gradle in a container
+	// still runs the repository's build scripts and plugins.
+	Restrictions security.Restrictions
+
 	// NodeHeapMB configures maximum old space size in MB for Node-based indexers (scip-python, scip-typescript).
 	NodeHeapMB int
 }
@@ -132,7 +140,10 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 	}
 	// The plan already gates these, but Run is what executes, so it checks
 	// again and fails closed: no route to Run can start a build nobody agreed
-	// to.
+	// to, nor one a restriction forbids (in a container or not).
+	if err := repoBuildForbidden(e.Restrictions, p.Language); err != nil {
+		return Execution{}, errs.Wrap(errs.KindInvalid, "indexer.Run", err)
+	}
 	if needsBuildConsent(p.Language, e.kindFor(p.Language)) && !e.buildAllowed(p.Language) {
 		return Execution{}, errs.Wrap(errs.KindInvalid, "indexer.Run",
 			fmt.Errorf("%w: %s", ErrRepoBuildNotAllowed, p.Language))
