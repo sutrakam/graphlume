@@ -255,7 +255,7 @@ func (s *Server) coverageFor(ctx context.Context, runID int64, language, filePat
 	run, err := s.capDeps.ResolutionStats(ctx, runID)
 	if err != nil {
 		// Not zero stats: zero reads as "this index recorded no references
-		// at all", which on pulse was said of 2,006,336 references.
+		// at all", which on the private corpus was said of 2,006,336 references.
 		c.Unmeasured = unmeasuredReason(err)
 		return c
 	}

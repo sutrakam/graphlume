@@ -159,7 +159,7 @@ All figures are read from the registry. Nothing is estimated.`,
 			}
 
 			// Started before the counts: the walk and the coverage query are
-			// the two slowest reads (1.3 s and 0.9 s on pulse) and depend on
+			// the two slowest reads (1.3 s and 0.9 s on the private corpus) and depend on
 			// nothing below. The pool allows 8 read-only connections.
 			collectChanged := startChangedSinceIndex(ctx, g, db, runID)
 			type coverage struct {
