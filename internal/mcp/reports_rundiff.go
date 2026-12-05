@@ -12,7 +12,7 @@ import (
 // ---------------------------------------------------------------- rundiff
 
 type runDiffArgs struct {
-	From string `json:"from,omitempty" jsonschema:"The older run: its id, or the commit SHA (or a prefix of it) recorded when it was indexed."`
+	From string `json:"from" jsonschema:"Required. The older run: its id, or the commit SHA (or a prefix of it) recorded when it was indexed."`
 	To   string `json:"to,omitempty" jsonschema:"The newer run, named the same way. Default: the committed run."`
 }
 
