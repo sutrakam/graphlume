@@ -44,8 +44,10 @@ otherwise. An empty result is not an error: `symbol nonexist --json` is
 **Commands with text output only** refuse `--json` with `invalid_argument`
 rather than print text a script cannot parse: `migrate`, `clean`,
 `uninstall`, `enrich wait`, `enrich stop`, `hooks status`, `indexers fix`,
-`statusline install`, `statusline remove` and `policy explain`. Run them
-without `--json`.
+`statusline install`, `statusline remove`, `policy explain`, `install`,
+`bundle` (it writes a JSON file of its own) and `hook wrap`. Run them without
+`--json`. `ci check --json` prints the `--format json` report unless
+`--format` names another.
 
 **Limits.** Wherever a command takes `-n` / `--limit`, a given value must be a
 positive number. `0` and negative values are rejected with an error (`0` does

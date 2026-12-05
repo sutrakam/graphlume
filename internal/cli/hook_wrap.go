@@ -25,8 +25,9 @@ func newHookWrapCmd(g *Global) *cobra.Command {
 	var alwaysTee bool
 	var maxTokens int
 	cmd := &cobra.Command{
-		Use:   "wrap [flags] -- <command> [args...]",
-		Short: "Run a command, print its output shortened, and exit with its code",
+		Use:         "wrap [flags] -- <command> [args...]",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Run a command, print its output shortened, and exit with its code",
 		Long: `Runs a command and prints a shortened form of its output: no colour, progress or
 passing tests, diagnostics gathered by file with the definition each is in,
 repeated lines folded, credentials hidden, and the rest held to
@@ -41,6 +42,8 @@ at most. The exit code is the command's own.
   graphlume hook wrap --always-tee -- make check
   graphlume hook wrap -- 'go test ./... | tee out.txt'`,
 		Args: cobra.MinimumNArgs(1),
+		// The hook group skips the root's pre-run; refuse --json here.
+		PreRunE: func(c *cobra.Command, _ []string) error { return checkJSONOutput(c, jsonFlag(c)) },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runHookWrap(cmd, g, args, alwaysTee, maxTokens)
 		},

@@ -130,6 +130,12 @@ func newInitCmd(g *Global) *cobra.Command {
 					existed = true
 					if !withIndex && !withAgents && !withRules && !withIndexers && !withSemantic && !withClaude {
 						w := cmd.OutOrStdout()
+						if g.JSON {
+							return emitJSON(w, map[string]any{
+								"project": cfg.ProjectName, "index": primary, "already_set_up": true,
+								"next": []string{"graphlume index", "graphlume init --all", "graphlume init --force"},
+							})
+						}
 						_, _ = fmt.Fprintf(w, "%sGraphLume is already set up for %q (index at %s).\n", donePrefix(w), cfg.ProjectName, primary)
 						nextStepLine(w, "Update the index:", "graphlume index")
 						nextStepLine(w, "Connect agents:", "graphlume init --all")

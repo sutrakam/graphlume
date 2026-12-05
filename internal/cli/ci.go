@@ -116,6 +116,10 @@ output.`,
 				Policy: policyForPR(policyRes),
 			}
 
+			// The global --json asks for the json format unless --format says otherwise.
+			if g.JSON && !cmd.Flags().Changed("format") {
+				format = "json"
+			}
 			formatLower := strings.ToLower(strings.TrimSpace(format))
 			var outputBytes []byte
 

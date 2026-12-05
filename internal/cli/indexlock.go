@@ -57,9 +57,11 @@ func lockIndexFair(ctx stdctx.Context, dbPath string, fair bool) (func(), error)
 	lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
 	endWait := phasetrace.Begin("lock", "wait for the index lock")
 	lock, err := acquireIndexLock(ctx, lockPath, prioImport, 0, fair)
+	first := ""
 	if errors.Is(err, fs.ErrLocked) {
 		// Another run holds it: say so while waiting, or the wait reads as
 		// a hang. Only a terminal sees it; nothing is added to piped output.
+		first = lockHolderPID(lockPath)
 		stop := busyOn(os.Stderr, "Waiting for another GraphLume run to finish ("+lockHolder(lockPath)+")")
 		lock, err = acquireIndexLock(ctx, lockPath, prioImport, indexLockWait, fair)
 		stop()
@@ -67,14 +69,40 @@ func lockIndexFair(ctx stdctx.Context, dbPath string, fair bool) (func(), error)
 	endWait()
 	if err != nil {
 		if errors.Is(err, fs.ErrLocked) {
-			return nil, fmt.Errorf("another index is running (%s); waited %s. "+
-				"Let it finish: starting a second one would do the same work again. "+
-				"`graphlume status` shows the index once it is done. Lock: %s",
-				lockHolder(lockPath), indexLockWait, lockPath)
+			return nil, lockTimeoutError(lockPath, first, fair)
 		}
 		return nil, fmt.Errorf("take the index lock: %w", err)
 	}
 	return func() { _ = lock.Unlock() }, nil
+}
+
+// lockTimeoutError is the answer when the wait for reindex.lock runs out.
+// first is the pid that held the lock when the wait began. When another
+// process holds it at the end, the lock changed hands during the wait: other
+// writers took it in turn (a busy watcher, a git hook) and this one never got
+// it, which the holder's short "running for" alone would leave unexplained.
+func lockTimeoutError(lockPath, first string, fair bool) error {
+	msg := fmt.Sprintf("another index is running (%s); waited %s. "+
+		"Let it finish: starting a second one would do the same work again. "+
+		"`graphlume status` shows the index once it is done. Lock: %s",
+		lockHolder(lockPath), indexLockWait, lockPath)
+	if now := lockHolderPID(lockPath); first != "" && now != "" && now != first {
+		msg += ". The lock passed between other runs while this one waited"
+		if !fair {
+			msg += "; with freshness.fair_lock: true in the configuration, waiting runs take it in turn"
+		}
+	}
+	return errors.New(msg)
+}
+
+// lockHolderPID is the pid in reindex.lock's sidecar, or "".
+func lockHolderPID(lockPath string) string {
+	b, err := os.ReadFile(filepath.Clean(lockPath + ".pid"))
+	if err != nil {
+		return ""
+	}
+	pid, _, _ := strings.Cut(string(b), "\n")
+	return strings.TrimSpace(pid)
 }
 
 // heldLock is reindex.lock held by this process, with the sidecar that names

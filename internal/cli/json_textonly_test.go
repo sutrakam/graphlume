@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -16,7 +17,8 @@ func TestTextOnlyCommandsRefuseJSON(t *testing.T) {
 	for _, args := range [][]string{
 		{"migrate"}, {"clean"}, {"uninstall"}, {"enrich", "wait"}, {"enrich", "stop"},
 		{"hooks", "status"}, {"indexers", "fix"}, {"statusline", "install"},
-		{"statusline", "remove"}, {"policy", "explain"},
+		{"statusline", "remove"}, {"policy", "explain"}, {"install"}, {"bundle"},
+		{"hook", "wrap", "--", "true"},
 	} {
 		_, err := runRoot(t, append([]string{"--json", "--project", t.TempDir()}, args...)...)
 		if err == nil || !errors.Is(err, errInvalidArgument) || !strings.Contains(err.Error(), "has no --json output") {
@@ -43,7 +45,26 @@ func TestTextOnlyMarkIsOnlyOnRunnableLeaves(t *testing.T) {
 		}
 	}
 	walk(NewRoot())
-	if marked != 10 {
-		t.Errorf("%d commands marked text-only, want 10; update this test with the reason when the set changes", marked)
+	if marked != 13 {
+		t.Errorf("%d commands marked text-only, want 13; update this test with the reason when the set changes", marked)
+	}
+}
+
+// The early answers of init (already set up) and deps prune (no deps.db)
+// are JSON under --json like the rest of each command's output.
+func TestEarlyAnswersAreJSON(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := runRoot(t, "--project", dir, "init"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	for _, args := range [][]string{{"init"}, {"deps", "prune"}} {
+		out, err := runRoot(t, append([]string{"--json", "--project", dir}, args...)...)
+		if err != nil {
+			t.Fatalf("%v --json: %v", args, err)
+		}
+		var v map[string]any
+		if jerr := json.Unmarshal([]byte(out), &v); jerr != nil {
+			t.Errorf("%v --json printed non-JSON: %q", args, out)
+		}
 	}
 }

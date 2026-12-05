@@ -42,8 +42,9 @@ func newBundleCmd(g *Global) *cobra.Command {
 	var outPath string
 
 	cmd := &cobra.Command{
-		Use:   "bundle",
-		Short: "Generate a sanitized diagnostic bundle for bug reports & GitHub issues",
+		Use:         "bundle",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Generate a sanitized diagnostic bundle for bug reports & GitHub issues",
 		Long: `Collects environment diagnostics, index health checks, and parse statistics
 into a sanitized JSON file. The bundle contains NO source code, secrets, or
 tokens, and is ready to attach to a GitHub issue or support email.`,
