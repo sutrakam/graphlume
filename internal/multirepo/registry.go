@@ -230,20 +230,40 @@ func syncDir(dir string) {
 }
 
 // registryLockWait bounds how long a mutation waits for another process's
-// registry update. Updates are a read, a small edit and a write, so anything
-// longer means the holder is stuck and the caller should hear about it.
-const registryLockWait = 5 * time.Second
+// registry update while nothing moves. Updates are a read, a small edit and a
+// write, so a holder that writes nothing for this long is stuck and the
+// caller should hear about it. A queue that is moving is not stuck: each time
+// the guarded file changes, another holder finished, and the wait starts
+// again. Without that, twenty quick updates in a row on a loaded machine
+// failed the last ones although no holder was ever stuck.
+var registryLockWait = 5 * time.Second
 
-// acquireLock takes an exclusive cross-process lock on lockPath, retrying for
-// up to registryLockWait, or until ctx is done.
-func acquireLock(ctx context.Context, lockPath string) (*fs.FileLock, error) {
+// acquireLock takes an exclusive cross-process lock on lockPath, retrying
+// until ctx is done or until guarded (the file the lock protects) has not
+// changed for registryLockWait.
+func acquireLock(ctx context.Context, lockPath, guarded string) (*fs.FileLock, error) {
+	stamp := func() (time.Time, int64) {
+		fi, err := os.Stat(guarded)
+		if err != nil {
+			return time.Time{}, -1
+		}
+		return fi.ModTime(), fi.Size()
+	}
+	lastMod, lastSize := stamp()
 	deadline := time.Now().Add(registryLockWait)
 	for {
 		lock, err := fs.TryLock(lockPath)
 		if err == nil {
 			return lock, nil
 		}
-		if !errors.Is(err, fs.ErrLocked) || time.Now().After(deadline) {
+		if !errors.Is(err, fs.ErrLocked) {
+			return nil, fmt.Errorf("acquire lock %s: %w", lockPath, err)
+		}
+		if mod, size := stamp(); !mod.Equal(lastMod) || size != lastSize {
+			lastMod, lastSize = mod, size
+			deadline = time.Now().Add(registryLockWait)
+		}
+		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("acquire lock %s: %w", lockPath, err)
 		}
 		select {
@@ -263,7 +283,7 @@ func MutateGlobalRegistry(ctx context.Context, home string, fn func(reg *GlobalR
 		return fmt.Errorf("create registry dir %s: %w", dir, err)
 	}
 
-	lock, err := acquireLock(ctx, GlobalRegistryLockPath(home))
+	lock, err := acquireLock(ctx, GlobalRegistryLockPath(home), GlobalRegistryPath(home))
 	if err != nil {
 		return fmt.Errorf("registry: %w", err)
 	}
