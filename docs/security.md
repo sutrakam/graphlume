@@ -446,14 +446,19 @@ downloaded. Before the live index is touched:
    the cap), and no path may leave the staging directory.
 3. `index.db` must match the SHA-256 and size in the manifest, open read-only at
    exactly this build's schema version, and carry no table, trigger or view this
-   build does not create.
+   build does not create (the contentless `files_fts` of
+   `storage.file_text: compressed` is accepted as this build's own).
 4. It must pass `PRAGMA integrity_check` and the graph invariants that
    `doctor --verify-index` runs.
 5. Every `files.path` must be a clean, relative, forward-slash path inside the
    repository (no absolute, drive, UNC or `..` path).
-6. Symbol signatures and doc comments are redacted again with the redactor
-   local indexing uses, so a pulled index never serves a secret a local build
-   would have masked.
+6. Symbol signatures and doc comments, and every file's stored search text (in
+   `files_fts`, or in `file_text` under `storage.file_text: compressed`), are
+   redacted again with the redactor local indexing uses: a secret-bearing file
+   such as `.env` is suppressed whole and credentials elsewhere are masked, with
+   the search index and definition rows rebuilt from the redacted text. A pulled
+   index never serves a secret a local build would have masked. The candidate is
+   opened for writing only when something changes.
 
 `index pull` applies the same checks (5 and 6 included) to an index CI built.
 

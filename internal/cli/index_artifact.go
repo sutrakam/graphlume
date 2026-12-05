@@ -1086,14 +1086,18 @@ func verifyIndexCandidate(cmd *cobra.Command, path string, m *indexManifest) (re
 
 // admitIndexCandidate is the one gate a downloaded or unpacked index passes
 // before installIndex: verifyIndexCandidate (read-only), then the symbol text
-// redacted as every local write redacts it. Nothing is installed when either
-// step fails, and the current index is not touched.
+// and the stored file text redacted as every local write redacts them.
+// Nothing is installed when any step fails, and the current index is not
+// touched.
 func admitIndexCandidate(cmd *cobra.Command, path string, m *indexManifest) (registry.Counts, error) {
 	counts, err := verifyIndexCandidate(cmd, path, m)
 	if err != nil {
 		return counts, err
 	}
 	if err := redactCandidateSymbolText(cmd.Context(), path); err != nil {
+		return registry.Counts{}, fmt.Errorf("the downloaded index could not be redacted, so it was not installed: %w", err)
+	}
+	if err := redactCandidateFileText(cmd.Context(), path); err != nil {
 		return registry.Counts{}, fmt.Errorf("the downloaded index could not be redacted, so it was not installed: %w", err)
 	}
 	return counts, nil
@@ -1239,14 +1243,89 @@ func redactCandidateSymbolText(ctx context.Context, path string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	return checkpointRedactedCandidate(ctx, db)
+}
+
+// checkpointRedactedCandidate folds the candidate's log into its file:
+// installIndex renames the file alone.
+func checkpointRedactedCandidate(ctx context.Context, db *store.DB) error {
 	var busy, logFrames, checkpointed int
-	if err := w.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+	if err := db.Writer().QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
 		return fmt.Errorf("checkpoint the redacted index: %w", err)
 	}
 	if busy != 0 {
 		return errors.New("checkpoint the redacted index: the database was busy")
 	}
 	return nil
+}
+
+// redactCandidateFileText redacts every file's stored searchable text as the
+// local indexer does before it stores it (pipeline newSearchText):
+// security.RedactFile on files.path and the text, which suppresses a
+// secret-bearing file such as .env whole and masks credentials line by line
+// elsewhere, with the expanded identifiers recomputed from the result. Both
+// storage layouts are covered (files_fts with its content; contentless
+// files_fts with file_text), and the definition rows of a rewritten file are
+// rebuilt from its new text. As for symbol text, the scan is read-only and the
+// candidate is opened for writing only when a file's text must change.
+func redactCandidateFileText(ctx context.Context, path string) error {
+	var changes []registry.StoredFileText
+	err := func() error {
+		db, err := openReadOnly(ctx, path)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = db.Close() }()
+		changes, err = registry.New(db).StoredFileTextChanges(ctx, redactStoredFileText)
+		return err
+	}()
+	if err != nil || len(changes) == 0 {
+		return err
+	}
+
+	db, err := openWritableCurrent(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	if err := registry.New(db).RewriteStoredFileText(ctx, changes); err != nil {
+		return err
+	}
+	return checkpointRedactedCandidate(ctx, db)
+}
+
+// redactStoredFileText is the text the local indexer would have stored for a
+// file whose stored text is text. A secret-bearing file is stored as
+// security.SuppressedNotice of its content; that notice is kept as it is,
+// since suppressing it again would describe the notice instead of the file.
+func redactStoredFileText(path, text string) string {
+	if security.IsSensitivePath(path) && isSuppressedNotice(path, text) {
+		return text
+	}
+	out, _ := security.RedactFile(path, text)
+	return out
+}
+
+// isSuppressedNotice reports whether text is exactly security.SuppressedNotice
+// of path for some content: the notice varies only in its line and byte
+// counts, so anything else in it fails the comparison.
+func isSuppressedNotice(path, text string) bool {
+	const counts = "0 lines, 0 bytes"
+	tmpl := security.SuppressedNotice(path, "")
+	i := strings.LastIndex(tmpl, counts)
+	if i < 0 {
+		return false
+	}
+	prefix, suffix := tmpl[:i], tmpl[i+len(counts):]
+	if len(text) < len(prefix)+len(suffix) || !strings.HasPrefix(text, prefix) || !strings.HasSuffix(text, suffix) {
+		return false
+	}
+	mid := text[len(prefix) : len(text)-len(suffix)]
+	var lines, size int
+	if _, err := fmt.Sscanf(mid, "%d lines, %d bytes", &lines, &size); err != nil {
+		return false
+	}
+	return lines >= 0 && size >= 0 && fmt.Sprintf("%d lines, %d bytes", lines, size) == mid
 }
 
 // checkSchemaObjects refuses a database that carries schema objects this build
@@ -1267,18 +1346,30 @@ func checkSchemaObjects(ctx context.Context, db *store.DB) error {
 	if err != nil {
 		return err
 	}
+	// storage.file_text: compressed rebuilds files_fts contentless
+	// (registry.CompressFileText); an index built that way is this build's
+	// too, so its definitions are accepted beside the default ones.
+	if _, err := registry.New(fresh).CompressFileText(ctx); err != nil {
+		return err
+	}
+	compressed, err := schemaObjects(ctx, fresh)
+	if err != nil {
+		return err
+	}
 	have, err := schemaObjects(ctx, db)
 	if err != nil {
 		return err
 	}
 	for key, sqlText := range have {
 		wantSQL, known := want[key]
-		if !known {
+		altSQL, altKnown := compressed[key]
+		if !known && !altKnown {
 			return fmt.Errorf("refusing the artifact: it contains %s, which this build does not create", key)
 		}
 		executable := strings.HasPrefix(key, "trigger ") || strings.HasPrefix(key, "view ") ||
 			strings.Contains(strings.ToUpper(sqlText), "VIRTUAL")
-		if executable && normSQL(sqlText) != normSQL(wantSQL) {
+		matches := (known && normSQL(sqlText) == normSQL(wantSQL)) || (altKnown && normSQL(sqlText) == normSQL(altSQL))
+		if executable && !matches {
 			return fmt.Errorf("refusing the artifact: %s differs from this build's definition", key)
 		}
 	}
