@@ -915,10 +915,14 @@ func indexedLanguages(ctx context.Context, reg *registry.Registry, runID int64) 
 const (
 	// bulkRebuildMin and bulkRebuildShare set where `index` rebuilds instead
 	// of updating: the larger of this many changed files and one in this many
-	// of the files in the index. An update runs at a few files a second, a
-	// rebuild at hundreds.
+	// of the files in the index. Measured on a 36,700-file polyglot
+	// repository with 1,600 files changed (4.4 %): the update took 127 s
+	// (about 13 files a second) and the rebuild 145 s (about 250 files a
+	// second over the whole index), with identical results, so the two break
+	// even near one file in 20. At one in 50 (2 %) a change that size rebuilt
+	// and took longer than updating.
 	bulkRebuildMin   = 300
-	bulkRebuildShare = 50
+	bulkRebuildShare = 20
 )
 
 // resolveAfterRebuild binds the references a rebuild leaves unbound, as an
