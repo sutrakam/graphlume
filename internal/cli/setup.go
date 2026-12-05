@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -131,7 +134,14 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 
 	rulesInjected := false
 	if !opts.noRules {
-		if err := injectAgentGuidance(cmd, cfg.RepoRoot, opts.dryRun, false); err != nil {
+		// Under --json stdout carries one JSON document, so the guidance
+		// step's lines ("guidance already present in AGENTS.md") go to stderr.
+		if g.JSON {
+			cmd.SetOut(errOut)
+		}
+		err := injectAgentGuidance(cmd, cfg.RepoRoot, opts.dryRun, false)
+		cmd.SetOut(out)
+		if err != nil {
 			g.Log().Warn("inject agent guidance", "error", err)
 		} else {
 			rulesInjected = true
@@ -148,10 +158,19 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		hookPath, hookChanged = p, changed
 	}
 
+	// Under --json the index and resolve steps write their own JSON documents;
+	// they are kept and nested in setup's one document instead of printed.
+	var idxJSON, resJSON bytes.Buffer
+	stepOut := func(buf *bytes.Buffer) io.Writer {
+		if g.JSON {
+			return buf
+		}
+		return out
+	}
 	if !opts.noIndex && !opts.dryRun {
 		idxCmd := newIndexCmd(g)
 		idxCmd.SetContext(ctx)
-		idxCmd.SetOut(out)
+		idxCmd.SetOut(stepOut(&idxJSON))
 		idxCmd.SetErr(errOut)
 		if err := idxCmd.RunE(idxCmd, nil); err != nil {
 			return fmt.Errorf("initial index: %w", err)
@@ -159,7 +178,7 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 
 		resCmd := newResolveCmd(g)
 		resCmd.SetContext(ctx)
-		resCmd.SetOut(out)
+		resCmd.SetOut(stepOut(&resJSON))
 		resCmd.SetErr(errOut)
 		if err := resCmd.RunE(resCmd, nil); err != nil {
 			return fmt.Errorf("initial resolve: %w", err)
@@ -177,6 +196,8 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 			"session_hook":       hookPath,
 			"session_hook_added": hookChanged,
 			"dry_run":            opts.dryRun,
+			"index":              nestedJSON(idxJSON.Bytes()),
+			"resolve":            nestedJSON(resJSON.Bytes()),
 		})
 	}
 
@@ -223,4 +244,17 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 	}
 
 	return nil
+}
+
+// nestedJSON is a step's --json output for nesting in another document: the
+// document itself when it is one, its text when it is not, nil when empty.
+func nestedJSON(b []byte) any {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 {
+		return nil
+	}
+	if json.Valid(b) {
+		return json.RawMessage(b)
+	}
+	return string(b)
 }

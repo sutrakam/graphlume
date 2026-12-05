@@ -84,3 +84,32 @@ func TestSetupJSON(t *testing.T) {
 		t.Errorf("expected non-empty index_path in json payload")
 	}
 }
+
+// TestSetupJSONIsOneDocumentWithIndexAndRules: the CLI audit found setup
+// --json printing "guidance already present in AGENTS.md" and the index and
+// resolve steps' own JSON documents on stdout before setup's, so stdout did
+// not parse. Each run, first and repeated, prints exactly one document.
+func TestSetupJSONIsOneDocumentWithIndexAndRules(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "calc.go"), []byte("package calc\n\nfunc Add(a, b int) int { return a + b }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []string{"first", "second"} {
+		g := &Global{Project: dir, JSON: true}
+		cmd := newSetupCmd(g)
+		var out, errOut bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		cmd.SetArgs([]string{})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%s setup: %v\nstderr: %s", run, err, errOut.String())
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+			t.Fatalf("%s run: stdout is not one JSON document: %v\n%s", run, err, out.String())
+		}
+		if _, ok := payload["index"].(map[string]any); !ok {
+			t.Errorf("%s run: the index step's result is not nested: %v", run, payload["index"])
+		}
+	}
+}
