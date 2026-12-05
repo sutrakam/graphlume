@@ -140,6 +140,13 @@ func TestGoldenV7MigratesForward(t *testing.T) {
 			if v, err := store.SchemaVersion(ctx, raw.DB); err != nil || v != 7 {
 				t.Fatalf("fixture schema = %d, %v; want 7", v, err)
 			}
+			// The digest is seeded with the module path, which the public
+			// export renames, so the v7 index's digest is taken here, by this
+			// build, rather than read from the fixture written by another.
+			before, err := registry.New(raw).RegistryDigest(ctx, want.RunID)
+			if err != nil {
+				t.Fatalf("digest of the v7 index: %v", err)
+			}
 			_ = raw.Close()
 
 			h := openAt(t, dbPath, root) // migrates to the current schema
@@ -153,8 +160,8 @@ func TestGoldenV7MigratesForward(t *testing.T) {
 				t.Fatalf("foreign key violations after migrating = %d, %v", fk, err)
 			}
 			rd, err := h.reg.RegistryDigest(ctx, h.runID)
-			if err != nil || rd != want.RegistryDigest {
-				t.Fatalf("registry digest after migrating = %s, %v; the v7 index had %s", rd, err, want.RegistryDigest)
+			if err != nil || rd != before {
+				t.Fatalf("registry digest after migrating = %s, %v; the v7 index had %s", rd, err, before)
 			}
 			got := h.oracle(goldenCoreOpts())
 			latest, _ := store.LatestVersion()
