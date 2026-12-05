@@ -71,6 +71,11 @@ done)
 # so the export's golden is recomputed from the renamed sources.
 (cd "$out" && GRAPHLUME_UPDATE_EXTRACTVER=1 go test -count=1 -run '^TestVersionsMoveWithTheExtractors$' ./internal/extractver/ >/dev/null) \
   || die "could not recompute the extractor-sources golden in the export"
+# The registry and oracle digests are seeded with the module path, so the v7
+# migration manifests (written by the private build) are resealed under the
+# public one. The private tree proved the migration against them first.
+(cd "$out" && GRAPHLUME_UPDATE_GOLDEN=1 go test -count=1 -run '^TestGoldenV7MigratesForward$' ./internal/pipeline/ >/dev/null) \
+  || die "could not reseal the v7 migration manifests in the export"
 
 # 4. Nothing private may remain.
 # The GitHub username is public on purpose (the owner-only CI guard and
