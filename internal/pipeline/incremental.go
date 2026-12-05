@@ -6,9 +6,7 @@ import (
 	"fmt"
 	iofs "io/fs"
 	"log/slog"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -1037,15 +1035,21 @@ func Refresh(
 // forever. skipReason is the walk's verdict on the path; the entry is judged
 // again here because it may have been replaced since the walk.
 func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, relPath, skipReason string) (FileFacts, error) {
-	abs := filepath.Join(walker.Root(), filepath.FromSlash(relPath))
 
 	switch skipReason {
 	case fs.SkipSymlink, fs.SkipSymlinkEscape, fs.SkipIrregular, fs.SkipUnreadable:
 		return unopened(walker, relPath, skipReason, 0), nil
 	}
-	// Lstat, not Stat: the file may have become a link or a FIFO since the walk.
-	info, err := os.Lstat(abs)
+	// Lstat, not Stat: the file may have become a link or a FIFO since the
+	// walk. Through an os.Root, so a directory swapped for a link out of the
+	// repository is refused rather than stat'ed.
+	info, err := security.LstatContained(walker.Root(), relPath)
 	if err != nil {
+		// A parent directory swapped for a link out of the repository: the
+		// full walk records such a path as a link escape and opens nothing.
+		if _, verr := security.ValidatePath(walker.Root(), relPath); verr != nil && !errors.Is(err, iofs.ErrNotExist) {
+			return unopened(walker, relPath, fs.SkipSymlinkEscape, 0), nil
+		}
 		return FileFacts{}, err
 	}
 	switch {

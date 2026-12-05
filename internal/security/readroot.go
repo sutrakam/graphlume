@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -134,4 +135,17 @@ func ReadHeadContained(repoRoot, requested string, n int) (head []byte, size int
 		return nil, 0, fmt.Errorf("read %q within %q: %w", requested, repoRoot, err)
 	}
 	return head[:k], fi.Size(), nil
+}
+
+// LstatContained is os.Lstat of requested (relative to repoRoot) through an
+// os.Root: the final component is not followed, and a path that leaves
+// repoRoot, by .. or through a directory link, is an error rather than a stat
+// of whatever lies outside. A missing file reports fs.ErrNotExist as os.Lstat does.
+func LstatContained(repoRoot, requested string) (fs.FileInfo, error) {
+	root, err := os.OpenRoot(repoRoot)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %q: %w", ErrBadRoot, repoRoot, err)
+	}
+	defer func() { _ = root.Close() }()
+	return root.Lstat(filepath.Clean(filepath.FromSlash(requested)))
 }
