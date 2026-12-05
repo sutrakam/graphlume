@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -568,13 +567,12 @@ func runLanguageSession(
 	var openedBytes int64
 	for _, f := range files {
 		absPath := filepath.Join(opts.Root, filepath.FromSlash(f.Path))
-		info, statErr := os.Stat(absPath)
-		if statErr != nil || !info.Mode().IsRegular() || info.Size() > maxOpenFileBytes ||
-			openedBytes+info.Size() > maxOpenTotalBytes {
-			continue
-		}
-		content, readErr := os.ReadFile(absPath) //nolint:gosec // G304: an indexed file under the repository root
-		if readErr != nil || (f.ContentHash != "" && afs.HashBytes(content) != f.ContentHash) {
+		// The path is index content, and an index can be pulled from CI: it
+		// is read through the root (no absolute path, no "..", no symlink
+		// that leads out, regular files only, never blocking on a FIFO).
+		content, _, readErr := security.ReadFileContained(opts.Root, f.Path, security.WithMaxBytes(maxOpenFileBytes))
+		if readErr != nil || openedBytes+int64(len(content)) > maxOpenTotalBytes ||
+			(f.ContentHash != "" && afs.HashBytes(content) != f.ContentHash) {
 			continue
 		}
 		openedBytes += int64(len(content))

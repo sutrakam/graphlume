@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,37 +13,85 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
-// resolveUserPath reads a relative path the way every other command does: from
-// the project root that --project names, falling back to the current directory
-// when the file is not there (a path typed relative to the shell).
-func resolveUserPath(root, p string) string {
-	if p == "" || filepath.IsAbs(p) || root == "" {
-		return p
-	}
-	if inRoot := filepath.Join(root, filepath.FromSlash(p)); fileExists(inRoot) {
-		return inRoot
-	}
-	return p
-}
-
 func fileExists(p string) bool {
 	info, err := os.Stat(p) //nolint:gosec // G703: a path the local user typed, joined to their own project root
 	return err == nil && !info.IsDir()
 }
 
-// readRegularFile reads p only when it is a regular file (following a
-// symlink). A FIFO would block os.ReadFile in open(2) until a writer appears,
-// and a device can be endless, so anything else is refused before it is
-// opened.
-func readRegularFile(p string) ([]byte, error) {
-	info, err := os.Stat(p) //nolint:gosec // G703: a path the local user typed
+// outlineRelPath turns the file argument of `outline` into a path relative to
+// the project root that --project names. A relative path is read from that
+// root, falling back to the current directory when the file is not there (a
+// path typed relative to the shell); an absolute path is accepted when it
+// lies inside the root. A path that is outside it is refused here, and
+// whatever reaches the read is contained again by security.ReadFileContained,
+// so ".." and a symlink that leads out are refused there.
+func outlineRelPath(root, arg string) (string, error) {
+	p := arg
+	if !filepath.IsAbs(p) {
+		if pathPresent(filepath.Join(root, filepath.FromSlash(p))) {
+			return p, nil
+		}
+		abs, err := filepath.Abs(p)
+		if err != nil || !pathPresent(abs) {
+			// Not here either: the contained read reports the path.
+			return p, nil //nolint:nilerr // the error is the read's to report
+		}
+		p = abs
+	}
+	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", p)
+	candidates := []string{p, filepath.Join(resolvedOr(filepath.Dir(p)), filepath.Base(p))}
+	for _, r := range []string{absRoot, resolvedOr(absRoot)} {
+		for _, c := range candidates {
+			if rel, err := filepath.Rel(r, c); err == nil && rel != ".." &&
+				!strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return filepath.ToSlash(rel), nil
+			}
+		}
 	}
-	return os.ReadFile(p) //nolint:gosec // the file argument is typed by the local user running the CLI
+	return "", outsideRepositoryError(arg, absRoot)
+}
+
+// pathPresent reports whether p names anything, a dangling link included. It
+// only steers which path is read; the read itself is contained.
+func pathPresent(p string) bool {
+	_, err := os.Lstat(p) //nolint:gosec // G703: only probed; the read is contained
+	return err == nil
+}
+
+func outsideRepositoryError(arg, root string) error {
+	return fmt.Errorf("%s is outside the repository %s: outline reads only files inside the project, "+
+		"as the MCP outline tool does — pass a path inside it, or run with --project <the repository that holds the file>", arg, root)
+}
+
+// outlineReadError restates a refused contained read in terms of the fix.
+func outlineReadError(arg, root string, err error) error {
+	switch {
+	case errors.Is(err, security.ErrAbsolutePath), errors.Is(err, security.ErrOutsideRoot):
+		return outsideRepositoryError(arg, root)
+	case errors.Is(err, security.ErrNotRegular):
+		return fmt.Errorf("%s is not a regular file: %w", arg, err)
+	}
+	return fmt.Errorf("read file: %w", err)
+}
+
+// toolStateDirs hold tool state, not repository files (the index and audit
+// log, git's config). The MCP tools never serve a file under them, and
+// neither does outline.
+var toolStateDirs = []string{".graphlume", ".git"}
+
+func inToolStateDir(rel string) bool {
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(strings.ReplaceAll(rel, `\`, "/"))))
+	for _, part := range strings.Split(clean, "/") {
+		for _, d := range toolStateDirs {
+			if strings.EqualFold(part, d) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func newPruneCmd(g *Global) *cobra.Command {
@@ -63,12 +112,32 @@ cannot prune (Markdown, YAML), which come back unchanged.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			filePath := args[0]
-			full := resolveUserPath(g.Config().RepoRoot, filePath)
-			src, err := readRegularFile(full)
-			if err != nil {
-				return fmt.Errorf("read file: %w", err)
+			root := g.Config().RepoRoot
+			if root == "" {
+				root = "."
 			}
-			if secretBearingFile(g.Config().RepoRoot, full) {
+			if abs, err := filepath.Abs(root); err == nil {
+				root = abs
+			}
+			rel, err := outlineRelPath(root, filePath)
+			if err != nil {
+				return err
+			}
+			errStateDir := fmt.Errorf("%s: files under .graphlume/ and .git/ hold tool state, not repository files, and are never outlined", filePath)
+			if inToolStateDir(rel) {
+				return errStateDir
+			}
+			// Contained, regular files only, never blocking on a FIFO:
+			// ".." and a symlink that leads out of the root are refused.
+			src, resolved, err := security.ReadFileContained(root, rel)
+			if err != nil {
+				return outlineReadError(filePath, root, err)
+			}
+			if r, err := filepath.Rel(resolvedOr(root), resolved); err == nil && inToolStateDir(r) {
+				return errStateDir
+			}
+			full := filepath.Join(root, filepath.FromSlash(rel))
+			if secretBearingFile(root, full) {
 				notice := security.SuppressedNotice(filePath, string(src))
 				if g.JSON {
 					return emitJSON(cmd.OutOrStdout(), map[string]any{"path": filePath, "suppressed": true, "content": notice})

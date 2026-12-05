@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,26 +40,19 @@ const maxLockfileBytes = 128 << 20
 // Lockfiles are read from the working tree, not the index: the index skips
 // files it has no use for parsing, and a lockfile is exactly that. The paths
 // asked for are always a fixed filename joined to a manifest's directory.
-// security.ValidatePath resolves symbolic links and rejects anything that
-// lands outside the root, so a repository cannot point "package-lock.json" at
-// a file elsewhere on the machine — the same guard `arch adr` reads through.
+// security.ReadFileContained checks and reads in one step: the name is
+// validated (no absolute path, no "..", no symlink that lands outside the
+// root) and the open itself goes through os.Root, so a directory swapped for
+// a symlink between the check and the read cannot lead out either. A
+// repository cannot point "package-lock.json" at a file elsewhere on the
+// machine. Only a regular file is read, without blocking on a FIFO.
 func repoFileReader(root string) supplychain.FileReader {
 	return func(rel string) ([]byte, error) {
-		full, err := security.ValidatePath(root, rel)
-		if err != nil {
-			return nil, err
+		data, _, err := security.ReadFileContained(root, rel, security.WithMaxBytes(maxLockfileBytes))
+		if errors.Is(err, security.ErrTooLarge) {
+			return nil, fmt.Errorf("%s is larger than %d MB: %w", rel, maxLockfileBytes>>20, err)
 		}
-		info, err := os.Stat(full) //nolint:gosec // G703: contained under the repository root by ValidatePath
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s is not a regular file", rel)
-		}
-		if info.Size() > maxLockfileBytes {
-			return nil, fmt.Errorf("%s is larger than %d MB", rel, maxLockfileBytes>>20)
-		}
-		return os.ReadFile(full) //nolint:gosec // G304: contained under the repository root by ValidatePath
+		return data, err
 	}
 }
 

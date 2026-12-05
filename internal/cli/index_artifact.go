@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -23,6 +25,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -574,7 +577,7 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 			shortSHA(m.Commit), shortSHA(artCommit))
 	}
 	candidate := filepath.Join(extractDir, indexArtifactDB)
-	counts, err := verifyIndexCandidate(cmd, candidate, m)
+	counts, err := admitIndexCandidate(cmd, candidate, m)
 	if err != nil {
 		return nil, err
 	}
@@ -1062,6 +1065,9 @@ func verifyIndexCandidate(cmd *cobra.Command, path string, m *indexManifest) (re
 		return zero, fmt.Errorf("refusing the artifact: the manifest says %d files, %d symbols, %d edges but the database holds %d, %d, %d",
 			m.Files, m.Symbols, m.Edges, counts.Files, counts.Symbols, counts.Edges)
 	}
+	if err := checkStoredPaths(ctx, db); err != nil {
+		return zero, err
+	}
 	_ = db.Close()
 
 	// The same invariant gate as 'doctor --verify-index'.
@@ -1076,6 +1082,171 @@ func verifyIndexCandidate(cmd *cobra.Command, path string, m *indexManifest) (re
 			"run 'graphlume index' to build locally", strings.Join(bad, "; "))
 	}
 	return counts, nil
+}
+
+// admitIndexCandidate is the one gate a downloaded or unpacked index passes
+// before installIndex: verifyIndexCandidate (read-only), then the symbol text
+// redacted as every local write redacts it. Nothing is installed when either
+// step fails, and the current index is not touched.
+func admitIndexCandidate(cmd *cobra.Command, path string, m *indexManifest) (registry.Counts, error) {
+	counts, err := verifyIndexCandidate(cmd, path, m)
+	if err != nil {
+		return counts, err
+	}
+	if err := redactCandidateSymbolText(cmd.Context(), path); err != nil {
+		return registry.Counts{}, fmt.Errorf("the downloaded index could not be redacted, so it was not installed: %w", err)
+	}
+	return counts, nil
+}
+
+// maxStoredPathExamples bounds how many offending paths a refusal quotes.
+const maxStoredPathExamples = 3
+
+// checkStoredPaths refuses a candidate whose files.path is not a clean,
+// relative, slash-separated path inside the repository. Every tool that reads
+// an indexed file joins this value onto the checkout's root, so a pulled
+// index naming "/etc/passwd" or "../../.ssh/id_rsa" would otherwise point
+// those reads outside it. The indexer only ever writes the clean form, so a
+// path in any other form did not come from it.
+func checkStoredPaths(ctx context.Context, db *store.DB) error {
+	rows, err := db.QueryContext(ctx, `SELECT path FROM files`)
+	if err != nil {
+		return fmt.Errorf("the downloaded index's files cannot be read: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var bad []string
+	total := 0
+	for rows.Next() {
+		var p sql.NullString
+		if err := rows.Scan(&p); err != nil {
+			return fmt.Errorf("the downloaded index's files cannot be read: %w", err)
+		}
+		why := "NULL"
+		if p.Valid {
+			why = storedPathProblem(p.String)
+		}
+		if why == "" {
+			continue
+		}
+		total++
+		if len(bad) < maxStoredPathExamples {
+			bad = append(bad, fmt.Sprintf("%q (%s)", p.String, why))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("the downloaded index's files cannot be read: %w", err)
+	}
+	if total == 0 {
+		return nil
+	}
+	return fmt.Errorf("refusing the artifact: %d files.path value(s) are not clean repository-relative paths, e.g. %s; "+
+		"an index stores each file relative to the repository root with forward slashes, so this one was not written by graphlume "+
+		"and was not installed — run 'graphlume index' to build locally", total, strings.Join(bad, ", "))
+}
+
+// storedPathProblem says what is wrong with an index path, or "" when it is a
+// clean relative path inside the repository. Both separators are judged, so a
+// path that is harmless on the machine that built it cannot climb out on the
+// machine that pulls it (a backslash is a separator on Windows).
+func storedPathProblem(p string) string {
+	switch {
+	case p == "" || p == ".":
+		return "empty"
+	case strings.ContainsRune(p, 0):
+		return "NUL byte"
+	case strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || filepath.IsAbs(p) || filepath.VolumeName(p) != "":
+		return "absolute"
+	case len(p) >= 2 && p[1] == ':' && ((p[0]|0x20) >= 'a' && (p[0]|0x20) <= 'z'):
+		return "drive path"
+	}
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return "climbs out with .."
+		}
+	}
+	if path.Clean(p) != p {
+		return "not clean"
+	}
+	return ""
+}
+
+// redactCandidateSymbolText rewrites symbols.signature and symbols.doc
+// through security.RedactSymbolText, as every local write path does
+// (registry write path; migration 0010's data step). A pulled index was
+// written by another process, possibly an older or modified one, and is not
+// trusted to have redacted. The scan is read-only; the candidate is opened
+// for writing only when a row needs to change, and its log is checkpointed
+// into the file before it is closed, since installIndex renames the file
+// alone.
+func redactCandidateSymbolText(ctx context.Context, path string) error {
+	type change struct {
+		id       int64
+		sig, doc string
+	}
+	var changes []change
+	err := func() error {
+		db, err := openReadOnly(ctx, path)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = db.Close() }()
+		rows, err := db.QueryContext(ctx,
+			`SELECT id, COALESCE(signature, ''), COALESCE(doc, '') FROM symbols
+			  WHERE signature IS NOT NULL OR doc IS NOT NULL`)
+		if err != nil {
+			return fmt.Errorf("read symbol text: %w", err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var c change
+			var sig, doc string
+			if err := rows.Scan(&c.id, &sig, &doc); err != nil {
+				return fmt.Errorf("scan symbol text: %w", err)
+			}
+			c.sig, c.doc = security.RedactSymbolText(sig), security.RedactSymbolText(doc)
+			if c.sig != sig || c.doc != doc {
+				changes = append(changes, c)
+			}
+		}
+		return rows.Err()
+	}()
+	if err != nil || len(changes) == 0 {
+		return err
+	}
+
+	db, err := openWritableCurrent(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	w := db.Writer()
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.PrepareContext(ctx,
+		`UPDATE symbols SET signature = NULLIF(?, ''), doc = NULLIF(?, '') WHERE id = ?`)
+	if err != nil {
+		return fmt.Errorf("prepare symbol text rewrite: %w", err)
+	}
+	defer func() { _ = stmt.Close() }()
+	for _, c := range changes {
+		if _, err := stmt.ExecContext(ctx, c.sig, c.doc, c.id); err != nil {
+			return fmt.Errorf("rewrite symbol %d: %w", c.id, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	var busy, logFrames, checkpointed int
+	if err := w.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+		return fmt.Errorf("checkpoint the redacted index: %w", err)
+	}
+	if busy != 0 {
+		return errors.New("checkpoint the redacted index: the database was busy")
+	}
+	return nil
 }
 
 // checkSchemaObjects refuses a database that carries schema objects this build
