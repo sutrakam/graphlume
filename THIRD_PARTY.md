@@ -34,12 +34,12 @@ which fails on an unknown licence or one outside the allowlist.
 | `github.com/jbenet/go-context` | v0.0.0-20150711004518-d14ea06fba99 | no | MIT | all |
 | `github.com/kevinburke/ssh_config` | v1.2.0 | no | MIT | all |
 | `github.com/mattn/go-isatty` | v0.0.24 | no | MIT | darwin/amd64, darwin/arm64, windows/amd64 |
-| `github.com/modelcontextprotocol/go-sdk` | v1.8.0 | yes | MIT | all |
+| `github.com/modelcontextprotocol/go-sdk` | v1.9.0 | yes | MIT | all |
 | `github.com/ncruces/go-strftime` | v1.1.0 | no | MIT | darwin/amd64, darwin/arm64, windows/amd64 |
-| `github.com/odvcencio/gotreesitter` | v0.57.0 | yes | MIT | all |
+| `github.com/odvcencio/gotreesitter` | v0.58.0 | yes | MIT | all |
 | `github.com/pjbgf/sha1cd` | v0.7.0 | no | Apache-2.0 | all |
 | `github.com/remyoudompheng/bigfft` | v0.0.0-20230129092748-24d4a6f8daec | no | BSD-3-Clause | all |
-| `github.com/scip-code/scip/bindings/go/scip` | v0.9.0 | yes | Apache-2.0 | all |
+| `github.com/scip-code/scip/bindings/go/scip` | v0.10.0 | yes | Apache-2.0 | all |
 | `github.com/segmentio/asm` | v1.1.3 | no | MIT | all |
 | `github.com/segmentio/encoding` | v0.5.4 | no | MIT | all |
 | `github.com/sergi/go-diff` | v1.3.2-0.20230802210424-5b0b94c5c0d3 | no | MIT | all |
@@ -66,6 +66,7 @@ which fails on an unknown licence or one outside the allowlist.
 | `golang.org/x/term` | v0.48.0 | yes | BSD-3-Clause | all |
 | `golang.org/x/text` | v0.44.0 | yes | BSD-3-Clause | all |
 | `golang.org/x/time` | v0.15.0 | no | BSD-3-Clause | all |
+| `golang.org/x/tools` | v0.52.0 | yes | BSD-3-Clause | all |
 | `google.golang.org/protobuf` | v1.36.12 | yes | BSD-3-Clause | all |
 | `gopkg.in/warnings.v0` | v0.1.2 | no | BSD-2-Clause | all |
 | `gopkg.in/yaml.v3` | v3.0.1 | yes | MIT | all |
