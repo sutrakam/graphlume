@@ -104,7 +104,22 @@ its indexer ran is left out and its project runs again.
   graphlume enrich stop     stop it; what it already wrote stays`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runEnrich(cmd.Context(), g, cmd.OutOrStdout(), enrichOptions{AllowBuild: allowBuild, Detached: detached, Timeout: timeout})
+			opts := enrichOptions{AllowBuild: allowBuild, Detached: detached, Timeout: timeout}
+			if !g.JSON {
+				return runEnrich(cmd.Context(), g, cmd.OutOrStdout(), opts)
+			}
+			// Under --json the run's text goes nowhere, and one document
+			// says how it went: what `enrich status --json` says, with
+			// whether another enrichment was already running.
+			already, err := enrichRun(cmd.Context(), g, io.Discard, opts)
+			if err != nil {
+				return err
+			}
+			s, ok := enrich.Load(filepath.Dir(g.DBPath()))
+			doc := enrichStatusDoc(s, ok)
+			doc["already_running"] = already
+			doc["summary"] = enrichSummary(s, ok)
+			return emitJSON(cmd.OutOrStdout(), doc)
 		},
 	}
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let indexers that run the repository's own build run (see resolve --allow-repo-build)")
@@ -155,13 +170,20 @@ func (r *enrichRecorder) step(project, ix string, f func(*enrich.Step)) {
 }
 
 func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions) error {
+	_, err := enrichRun(ctx, g, out, opts)
+	return err
+}
+
+// enrichRun is runEnrich, also reporting whether another enricher was
+// already running, in which case this one asked it to run again and left.
+func enrichRun(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions) (alreadyRunning bool, err error) {
 	dbPath := g.DBPath()
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+		return false, fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
 	}
 	indexDir := filepath.Dir(dbPath)
 	if err := os.MkdirAll(enrich.Dir(indexDir), 0o700); err != nil {
-		return err
+		return false, err
 	}
 	lock, err := fs.TryLock(filepath.Join(enrich.Dir(indexDir), enrichLockName))
 	if err != nil {
@@ -174,9 +196,9 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 				pid = fmt.Sprint(s.PID)
 			}
 			_, _ = fmt.Fprintf(out, "Compiler enrichment is already running (pid %s); it runs again for the latest changes before it finishes.\n", pid)
-			return nil
+			return true, nil
 		}
-		return err
+		return false, err
 	}
 	defer func() { _ = lock.Unlock() }()
 	defer registerProcess(g, "enrich", "", "")()
@@ -190,8 +212,14 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 	exe, _ := os.Executable()
 	rec := &enrichRecorder{dir: indexDir, log: func(m string, kv ...any) { g.Log().Warn(m, kv...) }}
 	now := enrich.Now().Unix()
+	// How the enrichment this one replaces ended, before its state is
+	// overwritten: `enrich wait` on that one reads it here (enrich_status.go).
+	var prev *enrich.Previous
+	if p, ok := enrich.Load(indexDir); ok && p.PID > 0 {
+		prev = p.AsPrevious()
+	}
 	rec.update(func(s *enrich.State) {
-		*s = enrich.State{PID: os.Getpid(), Executable: exe, BinaryVersion: Version, Started: now, Phase: enrich.PhaseRunning}
+		*s = enrich.State{PID: os.Getpid(), Executable: exe, BinaryVersion: Version, Started: now, Phase: enrich.PhaseRunning, Previous: prev}
 	})
 
 	// Heartbeat: a live enricher whose indexer runs for minutes still says so.
@@ -226,10 +254,10 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 		if err != nil {
 			if errors.Is(err, fs.ErrLocked) {
 				finish(enrich.PhaseStopped, "all background slots busy")
-				return nil
+				return false, nil
 			}
 			finish(enrich.PhaseFailed, err.Error())
-			return err
+			return false, err
 		}
 		defer slot.Release()
 	}
@@ -237,14 +265,14 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 	db, err := openWritable(ctx, g, dbPath)
 	if err != nil {
 		finish(enrich.PhaseFailed, err.Error())
-		return err
+		return false, err
 	}
 	defer func() { _ = db.Close() }()
 	reg := registry.New(db)
 	cfg := g.Config()
 	if cfg.Accuracy == config.AccuracyFast {
 		finish(enrich.PhaseDone, "")
-		return nil
+		return false, nil
 	}
 
 	for pass := 1; pass <= enrichPasses; pass++ {
@@ -252,7 +280,7 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 		run, err := reg.CurrentRun(ctx)
 		if err != nil {
 			finish(enrich.PhaseFailed, err.Error())
-			return err
+			return false, err
 		}
 		rec.update(func(s *enrich.State) { s.BaseRun = run.ID; s.Phase = enrich.PhaseRunning })
 		traced := newTraceSteps()
@@ -349,11 +377,11 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 		}
 		if ctx.Err() != nil {
 			finish(enrich.PhaseStopped, "stopped")
-			return nil
+			return false, nil
 		}
 		if outcome.Err != nil {
 			finish(enrich.PhaseFailed, outcome.Err.Error())
-			return outcome.Err
+			return false, outcome.Err
 		}
 		if err := refreshFiguresLocked(ctx, reg, dbPath, outcome.ImportedInto); err != nil {
 			g.Log().Warn("could not refresh the stored figures after enrichment", "error", err)
@@ -369,12 +397,12 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 		select {
 		case <-ctx.Done():
 			finish(enrich.PhaseStopped, "stopped")
-			return nil
+			return false, nil
 		case <-time.After(5 * time.Second):
 		}
 	}
 	finish(enrich.PhaseDone, "")
-	return nil
+	return false, nil
 }
 
 // lockIndexRetrying takes the index lock for an import, waiting behind other

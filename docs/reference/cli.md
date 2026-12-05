@@ -718,7 +718,7 @@ which does not exist until every file has been parsed.
 | `--min-confidence high\|medium\|low` | drop bindings weaker than this instead of recording them |
 | `--no-scip` | do not import an `index.scip` found in the project root or `.graphlume/` |
 | `--accuracy fast\|auto\|exact` | override the configured accuracy mode for this run; `fast` skips the Go type check and the compiler indexers below |
-| `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` without Docker (Maven, Gradle; `graphlume init` asks once per repository instead), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does |
+| `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` without Docker (Maven, Gradle; `graphlume init` asks once per repository instead), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does. Java in a container needs no consent, but a policy with `allow_repo_build: false` refuses it too, since Maven or Gradle still runs the repository's build inside the container |
 
 Resolution itself never produces `exact`; that is reserved for compiler-backed
 data and is enforced in Go, in a SQL `CHECK`, and again at commit time.
@@ -796,7 +796,9 @@ dependency changed in place, without touching the directory, is the one change
 the key does not see. A reused index is still imported into the current index
 run, which is what makes `index` followed by `resolve` correct after a change:
 the files whose hash moved re-run their project's indexer, and the rest are
-re-imported from disk.
+re-imported from disk. Every import first checks the `.scip` file's SHA-256
+against the one recorded when it was written; a file that does not match is
+discarded and its indexer runs again.
 
 What an import proves is written beside the edges. The files the indexer read
 are recorded (`compiler_coverage`; a file the indexer skipped is not in it), and
@@ -902,6 +904,15 @@ database and no file swap, which would separate a live database from its
 write-ahead log. If another writer (a git hook, the server's edit check) holds
 the lock for more than two minutes, the pass is skipped and the next one picks
 the changes up.
+
+**Sharing the index lock with commands.** `watch`, the server's edit check, a
+git hook's background pass and embeddings take the index lock in short passes.
+None of them takes it while an explicit command (`index`, `resolve`,
+`migrate`, `enrich`'s import, `doctor --vacuum`, ...) waits for it: they step
+aside until it has run, with `freshness.fair_lock` on or off. Waiting commands
+take it in the order they arrived. A command gives up with "another index is
+running" only when one holder keeps the lock for 30 seconds without letting
+go; while the lock changes hands it keeps waiting, up to ten times that.
 
 **Start-up.** `watch` registers every directory, then reconciles the index with
 the tree, then prints its banner:
@@ -1243,10 +1254,18 @@ again. Agents' answers say, while it runs, which projects are not proven yet.
 
 ```
 graphlume enrich status            # progress, and how each indexer ended (with a code)
-graphlume enrich wait --timeout 10m   # exit 0 finished, 1 failed or stopped, 2 timed out
+graphlume enrich wait --timeout 10m   # exit 0 finished, 1 failed or stopped, 2 timed out, 3 replaced
 graphlume enrich stop              # what it already wrote stays
 graphlume enrich                   # run it now, in this terminal
 ```
+
+`enrich wait` waits for the enrichment running when it starts, not for any
+that replaces it. When a newer one has started by the time the first ends, it
+says how the first ended (exit 0 or 1, as above) and names the newer one's pid;
+exit 3 means it was replaced and how it ended was not recorded. `graphlume
+--json enrich` prints one document when the run ends: what `enrich status
+--json` prints (`present`, `running`, `interrupted`, and `state` with the phase
+and each indexer's outcome), plus `summary` and `already_running`.
 
 It runs in the foreground instead (inside `resolve`, as before) without a
 terminal, in CI (`CI` set), in a container, on a network file system, with
@@ -1347,7 +1366,7 @@ installing, and an indexer with no recorded digest is never fetched at all.
 | `--yes` | install without prompting (still verifies digests) |
 | `--ask-again` | forget the setup offers you declined during `init` (`accuracy.indexers.declined` in your user config), so `init` asks again; installs nothing |
 | `--out-dir DIR` | write the `.scip` files into `DIR` (created if absent, must be empty) instead of a temporary directory, so a script knows where to find them |
-| `--allow-repo-build` | permit running code the repository chooses (Java's Maven or Gradle build, C/C++ via `compile_commands.json`, Rust's cargo build scripts and macros). Refused by default; prefer running Java in a container (`accuracy.indexers.containers: [java]`, which `graphlume init` offers) |
+| `--allow-repo-build` | permit running code the repository chooses (Java's Maven or Gradle build, C/C++ via `compile_commands.json`, Rust's cargo build scripts and macros). Refused by default; prefer running Java in a container (`accuracy.indexers.containers: [java]`, which `graphlume init` offers). A policy with `allow_repo_build: false` refuses the container build as well |
 
 `indexers pins` prints one tab-separated line per indexer this build may
 install, with five fields: name, version, channel, the reference it installs,
@@ -1494,7 +1513,8 @@ graphlume scip pull [--commit SHA] [--repo OWNER/NAME] [--lookback N] [--workflo
 
 `--from DIR` imports an artifact already downloaded and unpacked, with no
 network. The download is checked like `index pull`'s: only flat `.scip` and
-`.key` files, in pairs, within a 4 GiB cap.
+`.key` files, in pairs, within a 4 GiB cap. An index whose SHA-256 is not the one
+its sidecar records is removed, not imported, and reported as `digest_mismatch`.
 
 ---
 
@@ -2752,7 +2772,9 @@ MCP equivalent: none. The MCP server only plans; it never edits.
 ### `outline <file>`
 
 **Answers:** what is this file's interface, without its implementation? Bodies
-are replaced by a placeholder; signatures, types and docstrings stay.
+are replaced by a placeholder; signatures, types and docstrings stay. The file
+must be a regular file inside the project: a path outside it, or a symlink that
+leads out, is refused.
 
 | Flag | Effect |
 |---|---|

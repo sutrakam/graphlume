@@ -486,10 +486,18 @@ func (r *editRefresher) drain(
 	defer close(finished)
 	defer func() { _ = lock.Unlock(); r.requestEmbed(run.ID) }()
 	var failure error
+	yielded := false
 	remaining := pending
 	for len(rest) > 0 && failure == nil {
 		if r.beforeChunk != nil {
 			r.beforeChunk()
+		}
+		// A command (index, resolve, migrate...) waiting for the lock goes
+		// first: stop between steps and let it in. What is left is still
+		// changed on disk, so the next check picks it up, as after a failure.
+		if commandWaiting(r.lockPath) {
+			yielded = true
+			break
 		}
 		n := min(r.chunk, len(rest))
 		if err := r.step(ctx, run, rest[:n]); err != nil {
@@ -508,6 +516,13 @@ func (r *editRefresher) drain(
 		// holds, and find nothing to report.
 		r.bgPending = max(remaining, 1)
 		r.bgMu.Unlock()
+	}
+	if yielded {
+		r.bgMu.Lock()
+		r.bgPending = 0
+		r.bgMu.Unlock()
+		r.g.Log().Info("background re-index stepped aside for a waiting command; the next check picks up the rest", "left", remaining)
+		return
 	}
 	if failure == nil {
 		if err := r.reg.StampProducer(ctx, run.ID, run.ProducerVersion); err != nil {

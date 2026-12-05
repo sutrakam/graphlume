@@ -76,12 +76,18 @@ func newEnrichStatusCmd(g *Global) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			s, ok := enrich.Load(filepath.Dir(g.DBPath()))
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), map[string]any{"present": ok, "running": ok && s.Running(), "interrupted": ok && s.Interrupted(), "state": s})
+				return emitJSON(cmd.OutOrStdout(), enrichStatusDoc(s, ok))
 			}
 			writeEnrichStatus(cmd.OutOrStdout(), s, ok)
 			return nil
 		},
 	}
+}
+
+// enrichStatusDoc is the document `enrich status --json` prints, and the
+// base of the one `--json enrich` prints.
+func enrichStatusDoc(s enrich.State, ok bool) map[string]any {
+	return map[string]any{"present": ok, "running": ok && s.Running(), "interrupted": ok && s.Interrupted(), "state": s}
 }
 
 func writeEnrichStatus(w io.Writer, s enrich.State, ok bool) {
@@ -146,42 +152,118 @@ func writeEnrichSteps(w io.Writer, s enrich.State, prefix string, maxDiag int, c
 	}
 }
 
+// enrichWaitPoll is how often `enrich wait` reads the state; a var for tests.
+var enrichWaitPoll = 250 * time.Millisecond
+
 func newEnrichWaitCmd(g *Global) *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:         "wait",
 		Annotations: map[string]string{textOnlyOutput: "true"},
 		Short:       "Wait for the compiler enrichment to finish",
-		Long: `Waits until the background compiler enrichment ends, then prints how it
-ended. Exits 0 when it finished, 1 when it failed or stopped, 2 when --timeout
-passed first. With no enrichment running it returns at once.`,
+		Long: `Waits until the background compiler enrichment that is running when it
+starts ends, then prints how it ended. It waits for that one only: when a newer
+enrichment has replaced it by then, it says how the one it waited for ended and
+names the newer one's pid, without waiting for it.
+
+Exit codes:
+  0  it finished (some indexers may have failed; the output names them)
+  1  it failed, was stopped, or its process died
+  2  --timeout passed first
+  3  a newer enrichment replaced it, and how it ended was not recorded
+
+With no enrichment running it prints the last one's outcome at once and exits
+by it.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			dir := filepath.Dir(g.DBPath())
-			deadline := time.Now().Add(timeout)
-			for {
-				s, ok := enrich.Load(dir)
-				if !ok || !s.Running() {
-					writeEnrichStatus(cmd.OutOrStdout(), s, ok)
-					if ok && (s.Phase == enrich.PhaseFailed || s.Phase == enrich.PhaseStopped || s.Interrupted()) {
-						return &ExitCodeError{Code: 1, Silent: true}
-					}
-					return nil
-				}
-				if timeout > 0 && time.Now().After(deadline) {
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Still running after %s: %s\n", timeout, enrichSummary(s, ok))
-					return &ExitCodeError{Code: 2, Silent: true}
-				}
-				select {
-				case <-cmd.Context().Done():
-					return cmd.Context().Err()
-				case <-time.After(time.Second):
-				}
-			}
+			return waitEnrichment(cmd, filepath.Dir(g.DBPath()), timeout)
 		},
 	}
 	cmd.Flags().DurationVar(&timeout, "timeout", 0, "give up after this long (0 waits until it ends)")
 	return cmd
+}
+
+// waitEnrichment is `enrich wait`: it follows the enrichment running when it
+// starts, by pid and start time, and ends with it. Under a stream of
+// enrichments it used to wait for every one that replaced it, which is to say
+// for ever.
+func waitEnrichment(cmd *cobra.Command, dir string, timeout time.Duration) error {
+	out := cmd.OutOrStdout()
+	s, ok := enrich.Load(dir)
+	if !ok || !s.Running() {
+		writeEnrichStatus(out, s, ok)
+		return enrichExit(ok && (s.Phase == enrich.PhaseFailed || s.Phase == enrich.PhaseStopped || s.Interrupted()))
+	}
+	pid, started := s.PID, s.Started
+	deadline := time.Now().Add(timeout)
+	for {
+		if timeout > 0 && time.Now().After(deadline) {
+			_, _ = fmt.Fprintf(out, "Still running after %s: %s\n", timeout, enrichSummary(s, true))
+			return &ExitCodeError{Code: 2, Silent: true}
+		}
+		select {
+		case <-cmd.Context().Done():
+			return cmd.Context().Err()
+		case <-time.After(enrichWaitPoll):
+		}
+		cur, ok := enrich.Load(dir)
+		switch {
+		case ok && cur.Is(pid, started):
+			s = cur
+			if !cur.Running() {
+				writeEnrichStatus(out, cur, true)
+				return enrichExit(cur.Phase == enrich.PhaseFailed || cur.Phase == enrich.PhaseStopped || cur.Interrupted())
+			}
+		case ok && cur.Previous != nil && cur.Previous.PID == pid && cur.Previous.Started == started:
+			p := *cur.Previous
+			_, _ = fmt.Fprintf(out, "Compiler enrichment (pid %d) %s.\n", pid, previousSummary(p))
+			_, _ = fmt.Fprintln(out, replacedBy(cur))
+			return enrichExit(p.Phase != enrich.PhaseDone)
+		case ok:
+			_, _ = fmt.Fprintf(out, "Compiler enrichment (pid %d) ended; how it ended was not recorded. %s\n", pid, replacedBy(cur))
+			return &ExitCodeError{Code: 3, Silent: true}
+		case !enrich.Alive(pid):
+			_, _ = fmt.Fprintf(out, "Compiler enrichment (pid %d) ended, and its state is gone; how it ended is not known.\n", pid)
+			return &ExitCodeError{Code: 3, Silent: true}
+		}
+	}
+}
+
+// enrichExit is wait's exit for an enrichment that ended: 1 when it did not
+// finish, else 0.
+func enrichExit(bad bool) error {
+	if bad {
+		return &ExitCodeError{Code: 1, Silent: true}
+	}
+	return nil
+}
+
+// replacedBy names the enrichment that replaced the one waited for.
+func replacedBy(cur enrich.State) string {
+	if cur.Running() {
+		return fmt.Sprintf("It was replaced by pid %d, which is still running (%s); graphlume enrich status follows it.", cur.PID, enrichSummary(cur, true))
+	}
+	return fmt.Sprintf("It was replaced by pid %d, which has ended too: %s.", cur.PID, enrichSummary(cur, true))
+}
+
+// previousSummary says how a replaced enrichment ended.
+func previousSummary(p enrich.Previous) string {
+	switch p.Phase {
+	case enrich.PhaseDone:
+		if p.Indexers == 0 {
+			return "finished; no compiler indexer had anything to run"
+		}
+		line := fmt.Sprintf("finished, %d of %d indexers", p.Indexers-p.Failed, p.Indexers)
+		if p.Failed > 0 {
+			line += fmt.Sprintf(", %d failed", p.Failed)
+		}
+		return line
+	case enrich.PhaseFailed:
+		return "failed: " + p.Error
+	case enrich.PhaseStopped:
+		return "was stopped"
+	}
+	return "was interrupted (its process is gone)"
 }
 
 func newEnrichStopCmd(g *Global) *cobra.Command {
