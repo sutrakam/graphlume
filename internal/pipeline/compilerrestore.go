@@ -3,7 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
-	"os"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
@@ -21,6 +21,9 @@ type CompilerRestoreOutcome struct {
 	Projects int
 	// Restored is the edges put back as exact (new or upgraded from heuristic).
 	Restored int
+	// Discarded is the cached indexes removed unread because their SHA-256
+	// is not the one their sidecar records.
+	Discarded int
 	// Elapsed is the wall time of the whole step.
 	Elapsed time.Duration
 	// Err is the first failure; the step is best effort and never stops a refresh.
@@ -146,10 +149,22 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 		}
 		proj := indexer.Project{Language: indexer.Language(rec.Language), Dir: rec.Dir}
 		path := indexPath(dir, proj)
-		// The index must still be the file the sidecar describes. The key is
-		// not compared: it is expected to differ now, which is why this runs.
-		if fi, err := os.Stat(path); err != nil || fi.Size() == 0 || fi.Size() != rec.Size {
+		// The index must still be the file the sidecar describes: its size
+		// and, when the sidecar records one, its SHA-256. The key is not
+		// compared: it is expected to differ now, which is why this runs.
+		switch state, digest := checkIndexFile(path, rec); state {
+		case indexAbsent:
 			continue
+		case indexTampered:
+			removeCachedIndex(dir, proj)
+			out.Discarded++
+			slog.Warn("discarded a cached compiler index whose SHA-256 is not the one its sidecar records; it was changed after it was written and is not read, and the next 'graphlume resolve' runs the indexer again",
+				"index", path, "recorded", rec.SHA256, "found", digest)
+			continue
+		case indexUnverified:
+			// Written before sidecars recorded digests: read on size as
+			// before, and recorded now (the pass lock is held).
+			_ = stampIndexDigest(sidecarPath(dir, proj), rec, digest)
 		}
 		recorded := rec.Files
 		impOpts := scip.Options{RepoRoot: root, MaxBytes: scip.DefaultMaxBytes}

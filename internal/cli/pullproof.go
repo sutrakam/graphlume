@@ -24,6 +24,12 @@ import (
 //     that workflow file.
 //   - The zip downloaded is the zip GitHub recorded (digest).
 //
+// The zip's digest is checked once, here. What carries it forward is the
+// SHA-256 of each index recorded in its sidecar (inside the checked zip when
+// the Action is current; recorded at import, right after extraction, when it
+// is older): pipeline.ImportPulled and resolve's adoption check the index
+// against it before every import and discard one that does not match.
+//
 // Attestation (W7) builds on this floor; it does not replace it.
 
 // ghRun is the part of GET repos/{repo}/actions/runs/{id} the floor reads.
