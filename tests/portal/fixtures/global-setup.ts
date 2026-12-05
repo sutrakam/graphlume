@@ -1,7 +1,7 @@
 // Builds what the portal suite runs against, once per run:
 //   1. the graphlume binary from this working tree (the portal's assets are embedded in it);
 //   2. the synthetic payments-platform workspace with its git history
-//      (internal/studio/testdata/make-workspace.sh), plus a generated package with
+//      (tests/testdata/payments-platform/make-workspace.sh), plus a generated package with
 //      260 routes and 60 tables so every inventory has more rows than one page (50);
 //   3. its index, under a HOME that belongs to this run, so the developer's
 //      ~/.graphlume (registry, hub.json) is never read or written;
@@ -124,7 +124,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     });
   }
 
-  run('bash', [path.join(REPO_ROOT, 'internal', 'studio', 'testdata', 'make-workspace.sh'), project], REPO_ROOT);
+  run('bash', [path.join(REPO_ROOT, 'tests', 'testdata', 'payments-platform', 'make-workspace.sh'), project], REPO_ROOT);
   fs.mkdirSync(path.join(project, 'services', 'bulk'), { recursive: true });
   fs.writeFileSync(path.join(project, 'services', 'bulk', 'go.mod'), 'module example.com/payments-platform/services/bulk\n\ngo 1.22\n');
   fs.writeFileSync(path.join(project, 'services', 'bulk', 'bulk.go'), bulkGo(BULK_ROUTES, BULK_TABLES));
@@ -134,7 +134,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   // into payments-core's Go module, so the Estate page has links to show.
   // Both are registered in this run's HOME, which gives the hub more than one
   // project (plan 6 switches between them).
-  const workspace = path.join(REPO_ROOT, 'internal', 'studio', 'testdata', 'workspace');
+  const workspace = path.join(REPO_ROOT, 'tests', 'testdata', 'payments-platform', 'workspace');
   const members: Record<string, string> = {
     'checkout-api': path.join(runDir, 'checkout-api'),
     'payments-core': path.join(runDir, 'payments-core'),

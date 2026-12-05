@@ -496,5 +496,5 @@ const newDatabasePragma = "auto_vacuum(INCREMENTAL)"
 // log. It truncates the -wal file to this size (or to the size of the commit
 // that follows a reset, if larger) at the first commit after a checkpoint has
 // reset the log, so a WAL that grew during a full index does not stay
-// hundreds of MB on disk (docs/rfc-review/research/storage.md, F1).
+// hundreds of MB on disk.
 const JournalSizeLimitBytes = 64 << 20

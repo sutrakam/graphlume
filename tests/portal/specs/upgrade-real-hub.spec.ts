@@ -23,7 +23,7 @@ test.describe('upgrade banner on a real hub', () => {
 
     // A project of its own, so no other spec sees an outdated index.
     const dir = path.join(path.dirname(process.env.PORTAL_PROJECT!), `outdated-${Date.now().toString(36)}`);
-    fs.cpSync(path.join(REPO_ROOT, 'internal', 'studio', 'testdata', 'workspace', 'libs', 'payments-core'), dir, { recursive: true });
+    fs.cpSync(path.join(REPO_ROOT, 'tests', 'testdata', 'payments-platform', 'workspace', 'libs', 'payments-core'), dir, { recursive: true });
     const run = (cmd: string, args: string[]) => execFileSync(cmd, args, { cwd: dir, env, encoding: 'utf8', timeout: 120_000 });
     run('git', ['init', '-q', '-b', 'main']);
     run('git', ['add', '-A']);

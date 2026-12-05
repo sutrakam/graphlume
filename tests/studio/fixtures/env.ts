@@ -97,7 +97,7 @@ export function projectDir(): string {
   if (TARGET === 'selftest') return SELFTEST_DIR;
   const fromEnv = process.env.STUDIO_PROJECT;
   const dir = path.resolve(
-    fromEnv || (IS_PRIVATE ? PRIVATE_SANDBOX : path.join(REPO_ROOT, 'internal', 'studio', 'testdata', 'workspace')),
+    fromEnv || (IS_PRIVATE ? PRIVATE_SANDBOX : path.join(REPO_ROOT, 'tests', 'testdata', 'payments-platform', 'workspace')),
   );
   assertNotRealPulse(dir, 'STUDIO_PROJECT');
   if (IS_PRIVATE) {

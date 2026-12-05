@@ -133,8 +133,8 @@ const (
 //
 // bothEngines is false where the edit is in a file the proof is evidenced in
 // or points into: engine v1 replaces that file's symbols and so cannot keep
-// the proof of an edge that file ends (the default engine's limit, recorded in
-// docs/rfc-review/decisions/go-proof-carry.md).
+// the proof of an edge that file ends (the default engine's limit, stated in
+// CHANGELOG.md under 1.1.0).
 func TestOracleCarriedProof(t *testing.T) {
 	// The package keeps a test file, a generated file and a file the build
 	// constraints exclude, to say what is and is not read.

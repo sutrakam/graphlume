@@ -253,7 +253,7 @@ func shippedWorkflows(t *testing.T) map[string][]byte {
 			// or recommended to users, so they are not checked.
 			if rel, rerr := filepath.Rel(repo, p); rerr == nil {
 				switch filepath.ToSlash(rel) {
-				case "docs/superpowers", "docs/rfc-review":
+				case "docs/superpowers", "docs/rfc-review": // publish: private path
 					return filepath.SkipDir
 				}
 			}

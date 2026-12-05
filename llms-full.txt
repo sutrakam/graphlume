@@ -4160,7 +4160,7 @@ conversation and not its subagents, and appear once the folder is trusted.
 
 ### `hook pre-tool`
 
-What Claude Code's PreToolUse hook runs, for `Bash`, `Read` and `Grep`. It reads
+What Claude Code's PreToolUse hook runs, for `Bash`, `Read`, `Grep` and `Write`. It reads
 the event as JSON on standard input, and prints nothing (a passthrough) or one
 JSON object. It always exits 0: an error, a timeout or a file it cannot read lets
 the call through.
@@ -4168,8 +4168,18 @@ the call through.
 | Call | Answer |
 |---|---|
 | `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …) |
-| `Read` of a whole indexed file over `read_guard_min_lines` (250) | denied, with the file's outline: each definition's kind, signature and line range. A `Read` with `offset` or `limit` always goes through |
+| `Read` of a whole indexed file over `read_guard_min_lines` (250) | denied, with the file's outline: each definition's kind, signature and line range. When the session's last GraphLume answer named a place in that file, the answer opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset` or `limit` always goes through |
 | `Grep` of the whole project for one exact indexed identifier | denied, with its definitions and callers as `file:line` and confidence. The pattern `\bName\b` searches the text instead |
+
+With `read_rewrite = "targeted"` in `.graphlume/pipeline.toml` (experimental, off by
+default), a whole-file `Read` of a long file in which the session's last
+GraphLume answer named a definition is narrowed to that definition plus 10 lines
+either side, instead of being denied with the outline. The hook decides no
+permission for the narrowed Read, so Claude Code asks what it would have asked.
+In `auto` mode Claude Code may deny the changed call; the agent's next
+whole-file `Read` then goes through. Until the file has been read in full, a
+whole-file `Write` of it is refused, so a file seen only in part is not
+overwritten.
 
 It decides no permission for a command it rewrites. Claude Code matches your
 permission rules against the *rewritten* command, so the hook reads the same
@@ -4198,6 +4208,22 @@ changes files, fetches, or shows a file: Claude Code checks those by name. Nor a
 Each decision adds a row to `.graphlume/hooks.db`: a SHA-256, a label and byte
 counts, never the command, the prompt or file contents. A row that cannot be
 written in a few milliseconds is dropped. Nothing is sent anywhere.
+
+### `hook post-tool`
+
+What Claude Code's PostToolUse hook runs, for `mcp__graphlume__*` tools and
+`Read`. It reads the event as JSON on standard input, prints nothing and always
+exits 0.
+
+- For a GraphLume answer it keeps the files and lines the answer named, per
+  session, so the Read guard can point at the part of a file the agent just
+  asked about.
+- For a `Read` it keeps the size of what the Read returned, and whether the Read
+  named a range, so `gain` can subtract the reads that followed an outline.
+
+It keeps path hashes, line numbers, byte counts and the session id in
+`.graphlume/hooks.db`: never a path, a name or file contents. `init --claude`
+registers it.
 
 ### `hook wrap`
 
@@ -4328,6 +4354,8 @@ would build keep their heuristic edges. The block is printed as `Go types:`;
 `status` reports whether the Go graph is type-checked. A per-run cost is the
 type check itself: a few seconds for a repository of this size.
 
+**A Go package that stops parsing keeps its last compiler proof.** A syntax error (an edit in progress) makes the type check skip the package, so it can prove nothing about calls into or within it. GraphLume keeps what the last build that could parse the package proved: those edges stay `exact`, and their detail says `go/types (built in); compiler proof carried from the last build that could parse package p`. `index`, `watch` and `index --full` over an existing index all behave this way; a first index of a broken tree has nothing to keep. The proof is dropped when the package, the file or the symbol it points at is gone, when the line of the call was rewritten, and when the package parses again and the check no longer proves it; files the check never reads (other platforms' build constraints, `vendor`, `testdata`) carry nothing. Under the default incremental engine, an edge evidenced in the very file you edit in that pass is not kept (engine v2 keeps it).
+
 **Other languages use the compiler indexer you already have.** In `auto` and
 `exact` mode, after the Go type check, `resolve` builds the plan that
 [`indexers list`](#indexers) shows and runs the compiler indexer of each project
@@ -4341,7 +4369,7 @@ Go is left to the type check, which is why a `scip-go` index is never produced
 here, and if you put one in `index.scip` and the type check disagrees about a
 call, the type check's answer is kept and the other edge is withdrawn. A Python
 project nested in another is read by the run of the one above it. Each tool's
-output is kept under `.graphlume/scip/` (one `.scip` file per project) and every
+output is kept in the user cache directory (`<cache>/graphlume/scip/<repository key>/`, or `GRAPHLUME_SCIP_CACHE_DIR` when set; `graphlume clean` removes it; one `.scip` file per project) and every
 file there is imported through the same importer `scip import` uses. A step that
 fails or runs past its limit (the smaller of `accuracy.indexers.timeout` and five
 minutes) is reported on one line with the tool's own first lines and does not
@@ -4370,7 +4398,7 @@ with `--quiet` or `--accuracy fast`, and the same entries are under
 `suggested_indexers` in `--json` output of both commands.
 
 An index is reused, and the tool not run again, while nothing it reads has
-changed. The key beside each file (`.graphlume/scip/<project>.key`) is a digest of
+changed. The key beside each file (`<project>.key` in that directory) is a digest of
 the indexer's name, version and runner; the content hash of every indexed source
 file of its languages under the project; the content of the project's
 configuration and lock files (`package.json`, `tsconfig*.json`, `pyproject.toml`,
@@ -4625,6 +4653,8 @@ version re-parses every file and rewrites them.
 | `--resolution-precision` | adjudicate the heuristic resolver against compiler facts already imported into this index |
 | `--vacuum` | reclaim freelist pages and defragment index database. Not needed for an index this build creates, which reclaims its own free space after each write |
 | `--size` | where the space under `.graphlume` goes: each table with its indexes and row count, the write-ahead log, free pages, and compiler indexes beside the database. `--json` for scripts |
+| `--baseline` | measure the index into a baseline (JSON): bytes per table and index from dbstat, rows per table, the write-ahead log's size and checkpoint sequence; with `--trace-in`, `--txstats`, `--rss-pid` and the enrichment log, phase times, write-transaction latency (p50, p99, by site), memory and lock waits. Reads only. `--baseline-out` writes it to a file, `--baseline-label` names it, `--baseline-sections` picks what is measured |
+| `--compare-to` | compare a baseline (`--current`, repeatable, compared by median; or the one `--baseline` takes now) with this one, and exit 1 when a measurement grew more than `--tolerance` (default 0.10) and more than its noise floor (1 MiB of disk or WAL, 16 MiB of memory, 5 ms of p99, 50 ms of a phase). For CI |
 
 `--resolution-precision` needs a run holding both heuristic and compiler edges,
 so import a SCIP index first. It reports precision, never recall, and it reports
@@ -8496,7 +8526,7 @@ heuristic edge as a lead and exits 0 (`advisory`), and grades the same violation
 on a compiler edge as a fact and exits 1. Without SCIP, `verify` can advise but
 cannot fail a build on architecture.
 
-You also lose recall. On this repository's own working tree, `resolve` binds 40.9% of
+You also lose coverage. On this repository's own working tree, `resolve` binds 40.9% of
 references; the rest are calls into dependencies that live outside the tree, or
 names too ambiguous to bind. Adding `scip-go` took the same tree from 11,720
 heuristic edges to 25,736 additional compiler facts.
@@ -8505,27 +8535,27 @@ heuristic edges to 25,736 additional compiler facts.
 
 Show it. Do not act on it. That is the whole recommendation.
 
-*Updated 13 November 2026.* The 5.7–37.5% below was measured against compiler
+*Updated 13 November 2026.* The 5.7–37.5% (judge: compiler, n=6,473) below was measured against compiler
 ground truth on five repositories before the resolver bound a call by what it
 was made on. On the current build, a hand check of 14 projects found `medium`
-right on 249 of 259 sampled edges (83–100% by project), and `medium` now has a
+right on 249 of 259 sampled edges (judge: human, n=259; 83–100% by project), and `medium` now has a
 floor of 60%; see [accuracy.md](accuracy.md#2026-11-13-the-second-verification-and-what-is-still-wrong).
 The advice stands for a different reason: `medium` is still a lead to check.
 The `low` tier is the poor one now (8 of 30 sampled edges right in Python, 9 of
-30 in Kotlin, 14 of 30 in C#). The text that follows is the earlier measurement,
+30 in Kotlin, 14 of 30 in C#; judge: human, n=30 each). The text that follows is the earlier measurement,
 kept because the accuracy page records the correction rather than editing it.
 
 `medium` is the tier the resolver assigns when the evidence narrowed the
 candidates but did not make one unique — a receiver type matching an overload
 set, or several matches among the imports. Measured against compiler ground
 truth across five repositories it lands between **5.7%** (prometheus) and
-**37.5%** (a Python corpus). At 5.7% it is wrong roughly nineteen times out of
+**37.5%** (a Python corpus) (judge: compiler, n=6,473). At 5.7% it is wrong roughly nineteen times out of
 twenty.
 
 In Python `medium` also holds something the other languages' does not: every
 method call bound on its NAME because the receiver's class is unknown —
 `target.save()` bound to the only `save` in the file. They are `medium` because
-they measure at 26–48%; see "Python: the receiver's class, read
+see "Python: the receiver's class, read
 from the source" in [accuracy.md](accuracy.md).
 
 `medium` does not mean "probable": measurement does not support that reading
@@ -8533,7 +8563,7 @@ from the source" in [accuracy.md](accuracy.md).
 
 Two consequences worth internalising:
 
-- `medium` is **not rare** — 6,473 of the 30,975 adjudicated edges. That is why
+- `medium` is **not rare** — 6,473 of the 30,975 adjudicated edges (judge: compiler, n=30,975). That is why
   the all-tiers precision figure sits between 65% and 94% while `high` alone
   stays near 90%. An agent consuming every edge equally gets the low number; one
   passing `--min-confidence high` gets the high one.
@@ -8654,7 +8684,7 @@ build delivers. See [BENCHMARKING.md](BENCHMARKING.md#pitfall-1-check-your-goarc
 
 Indexed and measured, yes. Measured against `scip-java` on
 spring-petclinic/spring-petclinic-rest: `high` is 100.0% precision on 82 of 82
-judged edges, 32.7% recall, F1 49.2%; `medium` and `low` are absent because no
+judged edges (judge: scip, n=82), 32.7% recall, F1 49.2%; `medium` and `low` are absent because no
 edges landed in those tiers; 169 of 251 adjudicated call sites produced no
 edge at all. See [accuracy.md](accuracy.md) "Java: measured" for the method.
 
@@ -8959,7 +8989,7 @@ sections run in order, and "Reproducing" is last.
 ## Result
 
 Heuristic `CALLS` edges adjudicated against a compiler-backed index, across
-three languages and five repositories — **30,975 adjudicated edges**:
+three languages and five repositories — **30,975 adjudicated edges** (judge: compiler, n=30,975):
 
 | Confidence | Go | TypeScript | Python | judged |
 |---|---|---|---|---|
@@ -8967,8 +8997,10 @@ three languages and five repositories — **30,975 adjudicated edges**:
 | `medium` | **5.7 – 18.5%** | **14.6%** | **37.5%** | 6,473 |
 | `low` | **2.0 – 2.8%** | **0.0%** | **0.0%** | 218 |
 
+judge: compiler (go/types, scip-typescript, scip-python); n = the "judged" column, in edges; unit: heuristic `CALLS` edge.
+
 Java was measured later, separately, on a smaller pool: 100.0% `high` on 82 of
-82 judged edges, 32.7% recall — see "Java: measured" below.
+82 judged edges (judge: scip, n=82), 32.7% recall — see "Java: measured" below.
 
 *Superseded in part, 13 November 2026.* These figures were adjudicated against a
 compiler index on five repositories in three languages and stand for them. The
@@ -9420,6 +9452,62 @@ declared dependency, and nothing per reference. `tests/scale` passes unchanged.
 
 ## Method
 
+Every figure on this page, in BENCHMARKS.md and in the README says how it was
+judged and on how many items: `(judge: <who>, n=<denominator>)`. A test
+(`internal/cli/docs_precision_claims_test.go`) fails on a figure without both.
+
+| Judge | What decided "correct" | May back a precision claim |
+|---|---|---|
+| `compiler` | Go's type checker, or a compiler-backed SCIP indexer, binding the same call site to one definition | yes |
+| `scip` | an imported SCIP index (same as `compiler`, named when only SCIP ran) | yes |
+| `human` | a person reading the source, on a random sample drawn before looking | yes, with the sample size and the projects named |
+| `heuristic` | a script's rule (for example a name match, or a count of bound references) | **no**: it is a count, not a judgment |
+| `llm` | a language model | **no** |
+
+**The unit.** `n` is the denominator of the figure: adjudicated edges for
+precision, call sites for recall. A figure given as a range by project says
+how many projects. Edges a compiler could not adjudicate are not in `n`;
+their share is the coverage, stated beside it.
+
+**Compiler adjudication.** The resolver's claim is read before any compiler
+upgrade (the edge's `prior_confidence`, or a separate run with
+`--accuracy fast --no-scip`), and joined to the compiler's single callee at
+the same file and line. Same name, same definition (FQN and file): correct.
+Same name, another definition: wrong. No compiler fact for that name there:
+not adjudicated.
+
+**Intervals.** Precision is pooled over a cell's adjudicated edges. Its
+uncertainty is a one-sided 95% lower bound from 10,000 bootstrap resamples of
+**repositories** (seed 20261202), because edges of one repository are not
+independent. A Wilson bound is printed beside it as a cross-check only.
+
+**Calibrated tiers** (`accuracy.calibrated_tiers`, off by default; the table
+is `internal/calibration/table_gen.go`, measured by
+`scripts/bench/calibrate/run.sh` on a pinned corpus of 20 public
+repositories). For each language and resolution rule:
+- `high` when the lower bound is at least 0.90, `medium` at least 0.50,
+  otherwise `low`;
+- a tier moves up only when the bound clears the new floor by 0.02, and down
+  only when it falls 0.02 below the current floor;
+- a cell with fewer than 5 repositories, fewer than 200 adjudicated edges or
+  under 30% coverage keeps its tier ("held");
+- a language with no compiler in the corpus is capped at `medium` and marked
+  "uncalibrated"; it never borrows another language's figure.
+
+Every tier change is listed in CHANGELOG with its bound and `n`.
+
+**The `low` tier.** A `low` figure is a precision claim only when judged by a
+compiler with `n` ≥ 200 over at least 5 repositories. A hand-checked `low`
+sample is reported, tagged `judge: human`, and labelled "not a precision
+claim": a reader checking a plausible target accepts more than a compiler
+binding one does, and the two disagree by an order of magnitude (66% by hand,
+0–2.8% by compiler).
+
+**Agent results** follow `benchmarks/agent/PREREG.md`, fixed before the first
+run: paired by task, a bootstrap over tasks, every task reported.
+
+### Reproducing the compiler adjudication
+
 ```bash
 graphlume index && graphlume resolve
 scip-go --output index.scip          # compiler ground truth
@@ -9618,7 +9706,7 @@ entirely. The measurement behind both is under "What the old tiers were worth".
 `fixtures/pycalls` is a small package in which every interesting call site
 states, in a comment, the definition it reaches, or that it is dynamic and
 nothing may claim it at `high`: 57 call sites with a known target and 13
-dynamic ones. It covers the shapes a compiler index cannot adjudicate — the
+dynamic ones (judge: human, n=70; the targets are written in the fixture's comments). It covers the shapes a compiler index cannot adjudicate — the
 target of a call through a parameter is a local value, which SCIP does not
 record — and it is a regression gate (`TestPythonCallGroundTruth`).
 
@@ -12050,10 +12138,10 @@ GraphLume never lies about how much it knows. Every edge in the graph is tagged 
 
 | Confidence | Source | Typical Precision | What the Agent Does |
 |---|---|---|---|
-| `exact` | Compiler-backed SCIP indexers (`scip-go`, `scip-typescript`, etc.) | **100.0%** | Safe for automated refactoring, renames, and blocking CI gates. |
-| `high` | Tree-Sitter AST with explicit package imports and receiver matching | **86.8% – 99.5%** | Reliable primary guidance for code exploration and planning. |
-| `medium` | Multi-candidate type inference or package-level heuristics | **5.7% – 37.5%** | Treated as investigatory leads; never acted upon without verification. |
-| `low` | Loose identifier matches across unrelated packages | **0.0% – 2.8%** | Filtered by default. Exposed only when explicitly requested. |
+| `exact` | Compiler-backed SCIP indexers (`scip-go`, `scip-typescript`, etc.) | By definition (the compiler is the judge) | Safe for automated refactoring, renames, and blocking CI gates. |
+| `high` | Tree-Sitter AST with explicit package imports and receiver matching | **86.8 – 96.1%** (judge: compiler, n=24,284) | Reliable primary guidance for code exploration and planning. |
+| `medium` | Multi-candidate type inference or package-level heuristics | **5.7 – 37.5%** (judge: compiler, n=6,473) | Treated as investigatory leads; never acted upon without verification. |
+| `low` | Loose identifier matches across unrelated packages | **0.0 – 2.8%** (judge: compiler, n=218) | Filtered by default. Exposed only when explicitly requested. |
 
 When an agent calls `graphlume`, it doesn't get a vague similarity score. It gets:
 > *"Symbol `SubmitOrder` reaches `ChargeCard` at Depth 2 (Confidence: `exact`, proven by compiler)."*
@@ -12091,7 +12179,7 @@ Once candidates are found, GraphLume immediately projects them onto the determin
 | **Transitive Blast Radius** | Not possible (similarity does not chain) | Recursive walks over call edges, with very common helpers pruned |
 | **What reaches the prompt** | Raw file chunks chosen by similarity | Symbols, signatures and edges chosen by the graph, under a size budget |
 | **Storage & Dependencies** | Python service, vector DB, API keys, GPU | Single self-contained static binary, pure Go, local SQLite |
-| **Privacy & Security** | Source code often sent to third-party embedding APIs | **100% offline**, zero telemetry, runs air-gapped on your laptop |
+| **Privacy & Security** | Source code often sent to third-party embedding APIs | **Fully offline**, zero telemetry, runs air-gapped on your laptop |
 | **Refactoring Safety** | Hallucination hazard; unsafe for edits | Atomic rollback with multi-file AST validation |
 
 We didn't build GraphLume to jump on an AI hype cycle. We built it because software engineering is a discipline of precision. Your tools should be as rigorous as the code you write.

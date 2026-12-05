@@ -1,5 +1,5 @@
 // Package engine holds the switches for behaviour that ships off for one
-// release before it becomes the default (docs/rfc-review/README.md M18).
+// release before it becomes the default.
 //
 // The switch is process-wide because the code it gates (graph traversal,
 // the LSP bridge, the SCIP importer, the tests capability) has no

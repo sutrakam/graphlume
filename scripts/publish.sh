@@ -74,9 +74,15 @@ leaks=$(cd "$out" && grep -rnI -i -e 'github.com/satyendrakumarsingh' -e 'satyen
 [ -z "$leaks" ] || { printf '%s\n' "$leaks" | head -20 >&2; die "private names remain in the export (above)"; }
 # Nothing published may point at a path the export leaves out: a link would
 # be dead, and a test or script that reads one would fail in the public CI.
+# A line that names a private path on purpose (a test's list of directories
+# to skip when they exist) carries the marker "publish: private path" and is
+# not counted; it reads nothing and links nowhere.
 dangling=$(cd "$out" && grep -rnI -e 'docs/verification/' -e 'docs/design/' -e 'docs/plans/' -e 'internal/studio' -e 'tests/studio' \
+  -e "'internal', 'studio'" -e 'docs/superpowers' -e 'docs/rfc-review' -e 'architecture-and-implementation.md' \
+  -e 'scaling-challenges-for-architect-review' -e 'scripts/publish' -e 'scripts/pre-push.sh' -e 'scripts/importpr' \
   -e 'llms-full.txt' -e 'docs/reference/cli.md' \
-  --include='*.md' --include='*.go' --include='*.yml' --include='*.yaml' --include='*.txt' --include='*.sh' --include='*.py' . 2>/dev/null || true)
+  --include='*.md' --include='*.go' --include='*.yml' --include='*.yaml' --include='*.txt' --include='*.sh' --include='*.py' \
+  --include='*.ts' --include='*.js' . 2>/dev/null | grep -v 'publish: private path' || true)
 if [ -n "$dangling" ]; then
   printf '%s\n' "$dangling" | head -30 >&2
   die "the export still refers to paths it leaves out (above): reword them in the repository, then publish again"

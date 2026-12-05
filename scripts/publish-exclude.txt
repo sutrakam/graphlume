@@ -14,6 +14,10 @@ docs/design/
 docs/plans/
 docs/architecture-gtm-audit-2026-11-25.md
 docs/competitive-cto-strategy-2026-11-25.md
+docs/superpowers/
+docs/rfc-review/
+docs/architecture-and-implementation.md
+docs/scaling-challenges-for-architect-review.md
 
 # Superseded documents the public tree reorganised (their content lives in
 # docs/CLI.md, docs/USER_GUIDE.md, docs/performance.md, docs/troubleshooting.md,
@@ -33,14 +37,14 @@ docs/assets/demo-light.svg
 docs/assets/hero-dark.svg
 docs/assets/hero-light.svg
 
-# Local tooling and data.
+# Local tooling and data. (benchmarks/ is published: bench/run-agent.sh runs
+# its pre-registered task set, all on public repositories.)
 # .mcp.json is this checkout's own agent configuration: it names the
 # maintainer's absolute paths, so it is never published.
 .mcp.json
 .readme-preview.html
 .guide-preview.html
 .env.example
-benchmarks/
 script/
 scripts/gen-llms-full.sh
 scripts/playwright/

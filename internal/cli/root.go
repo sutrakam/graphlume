@@ -707,6 +707,6 @@ func nearestIndexedRoot(dir string) string {
 
 // optionalCommands are commands a file registers for itself (in an init
 // function), so a build that leaves the file out simply has no such command
-// and nothing else changes. The public export leaves out the Studio this way
-// (scripts/publish.sh).
+// and nothing else changes. The public source tree leaves out the Studio this
+// way.
 var optionalCommands []func(*Global) *cobra.Command
