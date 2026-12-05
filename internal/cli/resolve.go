@@ -236,6 +236,7 @@ servers that evaluate project build files).`,
 						Root:           cfg.RepoRoot,
 						Logger:         g.Log(),
 						AllowRepoBuild: allowBuild,
+						Restrictions:   cfg.Restrictions,
 					})
 				}
 				stopGo := func() {}

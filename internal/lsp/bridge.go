@@ -14,6 +14,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/attrib"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -29,8 +30,14 @@ type BridgeOptions struct {
 	Logger *slog.Logger
 	// MaxQueries limits definitions queried per run to prevent unbounded latency.
 	MaxQueries int
-	// AllowRepoBuild authorises indexers that execute repository build files.
+	// AllowRepoBuild authorises servers that run code the repository chooses
+	// (see serverRunsRepoCode).
 	AllowRepoBuild bool
+	// Restrictions are the configuration's tighten-only limits. A layer
+	// that sets allow_repo_build: false beats AllowRepoBuild here as well as
+	// on the command line, so a caller that skipped that clamp still starts
+	// no such server.
+	Restrictions security.Restrictions
 }
 
 // BridgeStep records what happened for one language's LSP bridge run.
@@ -42,7 +49,8 @@ type BridgeStep struct {
 	SkippedReason string
 	Queried       int
 	Resolved      int
-	// Mapped counts upgrades whose target was found by a heuristic and so stored as high, not exact.
+	// Mapped counts answers that would have been exact but an endpoint was
+	// found by a heuristic mapping onto this index, so they were stored high.
 	Mapped        int
 	EdgesUpgraded int
 	EdgesInserted int
@@ -77,7 +85,9 @@ func (o BridgeOutcome) TotalInserted() int {
 
 // RunLSPBridge runs language server protocol resolution for the indexed files.
 // It queries the compiler daemon (e.g. clangd, rust-analyzer, gopls) directly
-// and upgrades matched heuristic edges to model.ConfidenceExact.
+// and upgrades matched heuristic edges: to model.ConfidenceExact only when a
+// type-checking server answered once and both endpoints are the ones it named
+// (see answerTrust and provenOnlyIfDirect).
 func RunLSPBridge(ctx context.Context, reg *registry.Registry, runID int64, opts BridgeOptions) BridgeOutcome {
 	var out BridgeOutcome
 	if opts.Timeout <= 0 {
@@ -122,6 +132,12 @@ func RunLSPBridge(ctx context.Context, reg *registry.Registry, runID int64, opts
 	}
 	symIndex := buildSymbolIndex(syms, files)
 
+	allowBuild := opts.Restrictions.PermitRepoBuild(opts.AllowRepoBuild)
+	refusal := "requires --allow-repo-build"
+	if opts.AllowRepoBuild && !allowBuild {
+		refusal = fmt.Sprintf("%s sets %s: false", opts.Restrictions.RepoBuildForbiddenBy, security.KeyAllowRepoBuild)
+	}
+
 	// Process each language present in deterministic sorted order
 	var langs []indexer.Language
 	for lang := range filesByLang {
@@ -139,17 +155,21 @@ func RunLSPBridge(ctx context.Context, reg *registry.Registry, runID int64, opts
 			Language: string(lang),
 		}
 
-		// Security gate: compiler daemons that read/execute repository build scripts
-		// require explicit authorization via --allow-repo-build.
-		if !opts.AllowRepoBuild && requiresRepoBuild(lang) {
-			step.SkippedReason = "requires --allow-repo-build"
+		// Security gate: a server that runs code the repository chooses
+		// starts only with --allow-repo-build, and never under a restriction
+		// forbidding repository builds.
+		if !allowBuild && requiresRepoBuild(lang) {
+			step.SkippedReason = refusal
 			out.Steps = append(out.Steps, step)
 			continue
 		}
 
-		spec, binPath, found := ProbeServer(lang)
+		spec, binPath, found, gated := probePermitted(lang, allowBuild)
 		if !found {
 			step.SkippedReason = fmt.Sprintf("no language server found for %s", lang)
+			if gated {
+				step.SkippedReason = refusal
+			}
 			out.Steps = append(out.Steps, step)
 			continue
 		}
@@ -183,13 +203,141 @@ func serverEnv(lang indexer.Language) []string {
 	return nil
 }
 
-func requiresRepoBuild(lang indexer.Language) bool {
-	switch lang {
-	case indexer.LangRust, indexer.LangJava, indexer.LangCSharp, indexer.LangCPP, indexer.LangTypeScript, indexer.LangPython:
-		return true
+// serverRunsRepoCode reports whether starting spec in a repository runs code
+// the repository chooses, so that it needs --allow-repo-build:
+//
+//   - clangd/ccls: compile_commands.json names the compiler driver and flags;
+//   - rust-analyzer: build scripts and proc macros;
+//   - jdtls: Maven or Gradle builds;
+//   - csharp-ls/OmniSharp: MSBuild targets and NuGet restore;
+//   - typescript-language-server: tsserver loads the plugins tsconfig.json
+//     names from node_modules;
+//   - pyright/pylsp/jedi: plugins and the project's environment;
+//   - ruby-lsp: runs Bundler on the project's Gemfile (Ruby code) and
+//     requires add-ons from the bundle; solargraph likewise loads the
+//     Gemfile through Bundler and requires the plugins .solargraph.yml names;
+//   - phpactor: includes the project's Composer autoloader
+//     (vendor/autoload.php, which runs every autoload "files" entry) and
+//     reads a project .phpactor.json that can enable extensions running
+//     configured binaries.
+//
+// Not listed: gopls, which runs with serverEnv's settings so that go.mod can
+// neither choose a toolchain nor fetch modules, and intelephense, which only
+// parses PHP and reads composer.json as data.
+func serverRunsRepoCode(spec ServerSpec) bool {
+	switch spec.Name {
+	case "gopls", "intelephense":
+		return false
 	default:
+		return true
+	}
+}
+
+// requiresRepoBuild reports whether every server the bridge knows for lang
+// runs repository code, so that without consent there is nothing to probe.
+func requiresRepoBuild(lang indexer.Language) bool {
+	specs := candidateServers[lang]
+	if len(specs) == 0 {
 		return false
 	}
+	for _, spec := range specs {
+		if !serverRunsRepoCode(spec) {
+			return false
+		}
+	}
+	return true
+}
+
+// probePermitted is ProbeServer limited to the servers allowBuild permits:
+// the first one installed. gated reports that a server was installed but
+// passed over for want of consent.
+func probePermitted(lang indexer.Language, allowBuild bool) (spec ServerSpec, path string, found, gated bool) {
+	for _, s := range candidateServers[lang] {
+		p, ok := FindBinary(s.Binary)
+		if !ok {
+			continue
+		}
+		if !allowBuild && serverRunsRepoCode(s) {
+			gated = true
+			continue
+		}
+		return s, p, true, gated
+	}
+	return ServerSpec{}, "", false, gated
+}
+
+// answerTrust is how far one answer from spec can be trusted before mapping:
+// exact, from the compiler, only for a server whose answer is a type
+// checker's. Python servers, Ruby and PHP servers, and tsserver on
+// JavaScript (no declared types, so its answer is inference) answer from
+// names and inferred types. js is whether either end of the edge is in a
+// JavaScript file.
+func answerTrust(spec ServerSpec, js bool) (model.Confidence, model.SourceType) {
+	switch spec.Language {
+	case indexer.LangPython:
+		if spec.Name == "pyright" {
+			return model.ConfidenceHigh, model.SourceSourceCode
+		}
+		return model.ConfidenceMedium, model.SourceInferred
+	case indexer.LangRuby, langPHP:
+		return model.ConfidenceHigh, model.SourceInferred
+	case indexer.LangTypeScript:
+		if js {
+			return model.ConfidenceHigh, model.SourceInferred
+		}
+	}
+	return model.ConfidenceExact, model.SourceCompiler
+}
+
+// isJavaScript reports a file tsserver reads as JavaScript rather than
+// checked TypeScript.
+func isJavaScript(path, language string) bool {
+	switch strings.ToLower(language) {
+	case "javascript", "js", "jsx":
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".js", ".jsx", ".mjs", ".cjs":
+		return true
+	}
+	return false
+}
+
+// provenOnlyIfDirect is c for an edge whose least direct endpoint was found
+// by m: an exact answer mapped onto this index by line, name or enclosing
+// span is a guess about which definition the server meant, so it is high.
+// Unlike attrib.Confidence it holds with engine.edge_correctness off: the
+// switch governs how mapped compiler facts are ranked, not whether a guess
+// may be stored as proof.
+func provenOnlyIfDirect(c model.Confidence, m attrib.Match) model.Confidence {
+	if c == model.ConfidenceExact && !m.Direct() {
+		return model.ConfidenceHigh
+	}
+	return attrib.Confidence(c, m)
+}
+
+// weaker is the less direct of two matches (attrib.Match values run from
+// most to least direct).
+func weaker(a, b attrib.Match) attrib.Match {
+	if a == attrib.NoMatch || b == attrib.NoMatch {
+		return attrib.NoMatch
+	}
+	return max(a, b)
+}
+
+// nameAt is the text a server's answer spans when it is one line of an open
+// file (most servers answer with the definition's name), or "" when it is
+// not. r is in UTF-16 columns.
+func nameAt(lines []string, r Range) string {
+	if r.Start.Line != r.End.Line || r.Start.Line < 0 || r.Start.Line >= len(lines) {
+		return ""
+	}
+	line := lines[r.Start.Line]
+	from, to := utf16ColToByte(line, r.Start.Character), utf16ColToByte(line, r.End.Character)
+	if from >= to {
+		return ""
+	}
+	return strings.TrimSpace(line[from:to])
 }
 
 func mapFileLanguage(l string) indexer.Language {
@@ -354,6 +502,23 @@ func byteColToUTF16(lineText string, byteCol int) int {
 	return u
 }
 
+// utf16ColToByte is the byte offset of UTF-16 column u in lineText, clamped
+// to its length.
+func utf16ColToByte(lineText string, u int) int {
+	n := 0
+	for i, r := range lineText {
+		if n >= u {
+			return i
+		}
+		if r <= 0xFFFF {
+			n++
+		} else {
+			n += 2
+		}
+	}
+	return len(lineText)
+}
+
 func runLanguageSession(
 	ctx context.Context,
 	reg *registry.Registry,
@@ -433,16 +598,24 @@ func runLanguageSession(
 		return fmt.Errorf("read edges: %w", err)
 	}
 
-	edgeConfidence := model.ConfidenceExact
-	edgeSource := model.SourceCompiler
-	if spec.Language == indexer.LangPython {
-		if spec.Name == "pyright" {
-			edgeConfidence = model.ConfidenceHigh
-			edgeSource = model.SourceSourceCode
-		} else {
-			edgeConfidence = model.ConfidenceMedium
-			edgeSource = model.SourceInferred
+	languageOf := make(map[string]string, len(files))
+	for _, f := range files {
+		languageOf[f.Path] = f.Language
+	}
+	js := func(path string) bool { return isJavaScript(path, languageOf[path]) }
+	// grade is the confidence and source of an answer of n locations for a
+	// reference in srcPath to a definition in dstPath, whose least direct
+	// endpoint was found by m.
+	grade := func(srcPath, dstPath string, n int, m attrib.Match) (model.Confidence, model.SourceType) {
+		conf, source := answerTrust(spec, js(srcPath) || js(dstPath))
+		if n > 1 && conf == model.ConfidenceExact {
+			conf = model.ConfidenceMedium
 		}
+		if c := provenOnlyIfDirect(conf, m); c != conf {
+			conf = c
+			step.Mapped++
+		}
+		return conf, source
 	}
 
 	var candidateEdges []model.Edge
@@ -501,7 +674,10 @@ func runLanguageSession(
 		relTarget = filepath.ToSlash(relTarget)
 		targetLine := targetLoc.Range.Start.Line + 1
 
-		targetSymID, m := symIdx.lookupTargetMatch(relTarget, targetLine, "")
+		// The name is the text the answer spans in the target file, when it
+		// is open and unchanged: a definition on that line with that name is
+		// the one the server meant, and anything else is a mapping.
+		targetSymID, m := symIdx.lookupTargetMatch(relTarget, targetLine, nameAt(fileLines[relTarget], targetLoc.Range))
 		found := m != attrib.NoMatch
 		if opts.Logger != nil {
 			opts.Logger.Debug("lsp lookup symbol", "relTarget", relTarget, "targetLine", targetLine, "found", found, "targetSymID", targetSymID)
@@ -510,14 +686,7 @@ func runLanguageSession(
 			continue
 		}
 
-		conf := edgeConfidence
-		if len(locs) > 1 && conf == model.ConfidenceExact {
-			conf = model.ConfidenceMedium
-		}
-		conf = attrib.Confidence(conf, m)
-		if conf == model.ConfidenceHigh && edgeConfidence == model.ConfidenceExact {
-			step.Mapped++
-		}
+		conf, edgeSource := grade(e.Evidence.FilePath, relTarget, len(locs), m)
 
 		step.Resolved++
 		ev := e.Evidence
@@ -580,14 +749,10 @@ func runLanguageSession(
 			continue
 		}
 
-		conf := edgeConfidence
-		if len(locs) > 1 && conf == model.ConfidenceExact {
-			conf = model.ConfidenceMedium
-		}
-		conf = attrib.Confidence(conf, m)
-		if conf == model.ConfidenceHigh && edgeConfidence == model.ConfidenceExact {
-			step.Mapped++
-		}
+		// The server named no caller: the source is the definition whose
+		// span holds the reference, a mapping, as the SCIP importer grades a
+		// source it attaches the same way.
+		conf, edgeSource := grade(u.Path, relTarget, len(locs), weaker(attrib.ByEnclosing, m))
 
 		step.Resolved++
 		edgeKind := model.EdgeCalls
