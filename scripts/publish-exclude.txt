@@ -55,3 +55,5 @@ scripts/publish-exclude.txt
 scripts/import-pr.sh
 scripts/importpr/
 llms-full.txt
+# The release-gate audit report is for the maintainer, not the public tree.
+RELEASE_READINESS_REPORT.md
