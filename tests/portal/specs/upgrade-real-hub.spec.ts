@@ -38,12 +38,24 @@ test.describe('upgrade banner on a real hub', () => {
     expect((await request.post(`${hub}/api/v1/hub/projects/${encodeURIComponent(p!.id)}`, auth)).ok()).toBe(true);
 
     try {
-      // One migration behind: drop the newest applied version's row, as an
-      // index built by the previous release would lack it.
+      // One migration behind, as an index built by the previous release is:
+      // undo the newest migration (drop what its CREATE statements made) and
+      // its row. Deleting the row alone leaves its tables behind, which no
+      // older index has, and the migration then fails on "already exists".
       // node:sqlite through getBuiltinModule: Playwright's loader cannot import it statically.
       const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
       const db = new DatabaseSync(path.join(dir, '.graphlume', 'index.db'));
-      const want = (db.prepare('SELECT max(version) AS v FROM schema_migrations').get() as { v: number }).v;
+      const newest = db.prepare('SELECT version AS v, name FROM schema_migrations ORDER BY version DESC LIMIT 1').get() as { v: number; name: string };
+      const want = newest.v;
+      const file = path.join(REPO_ROOT, 'internal', 'store', 'migrations', `${String(want).padStart(4, '0')}_${newest.name}.sql`);
+      const sql = fs.readFileSync(file, 'utf8').replace(/--[^\n]*/g, '');
+      const statements = sql.split(';').map((x) => x.trim()).filter(Boolean);
+      const undo = statements.map((st) => {
+        const m = /^CREATE\s+(?:UNIQUE\s+|VIRTUAL\s+)?(TABLE|INDEX|TRIGGER|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)/i.exec(st);
+        if (!m) throw new Error(`cannot undo migration ${file}: only CREATE statements are understood here, not: ${st.slice(0, 80)}`);
+        return `DROP ${m[1].toUpperCase()} IF EXISTS ${m[2]}`;
+      });
+      for (const st of undo.reverse()) db.exec(st);
       db.prepare('DELETE FROM schema_migrations WHERE version = ?').run(want);
       db.close();
       const have = want - 1;
