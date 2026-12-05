@@ -66,6 +66,11 @@ printf 'publish: left out %d paths\n' "$removed"
   sed -i.bak -e "s#$from#$to#g" -e 's#satyendrakumarsingh/graphlume#sutrakam/graphlume#g' "$f" && rm -f "$f.bak"
 done)
 (cd "$out" && find . -name '*.go' -not -path '*/testdata/*' -exec gofmt -w {} +)
+# The extractor-sources golden hashes source bytes, which the rename and the
+# import re-sort just changed. This tree passed the check before the rename,
+# so the export's golden is recomputed from the renamed sources.
+(cd "$out" && GRAPHLUME_UPDATE_EXTRACTVER=1 go test -count=1 -run '^TestVersionsMoveWithTheExtractors$' ./internal/extractver/ >/dev/null) \
+  || die "could not recompute the extractor-sources golden in the export"
 
 # 4. Nothing private may remain.
 # The GitHub username is public on purpose (the owner-only CI guard and

@@ -120,9 +120,11 @@ func TestHubStateNewerSchemaIsNotOverwritten(t *testing.T) {
 // mutations when the wait was a flat deadline.
 func TestHubStateLongQueueOfQuickHoldersAllLand(t *testing.T) {
 	defer func(w time.Duration) { registryLockWait = w }(registryLockWait)
-	registryLockWait = 150 * time.Millisecond
+	// The wait must outlast one holder even on a saturated machine (the full
+	// suite under -race); the queue is still three waits long.
+	registryLockWait = 600 * time.Millisecond
 	home := t.TempDir()
-	const n = 12 // 12 holders of 40ms each: about 480ms of queue, over 3 waits
+	const n = 36 // 36 holders of 50ms each: about 1.8s of queue, over 3 waits
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Add(1)
@@ -130,7 +132,7 @@ func TestHubStateLongQueueOfQuickHoldersAllLand(t *testing.T) {
 			defer wg.Done()
 			id := fmt.Sprintf("q%02d", i)
 			if err := MutateHubState(context.Background(), home, func(s *HubState) error {
-				time.Sleep(40 * time.Millisecond)
+				time.Sleep(50 * time.Millisecond)
 				s.Attach(id)
 				return nil
 			}); err != nil {
