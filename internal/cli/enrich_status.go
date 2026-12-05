@@ -149,8 +149,9 @@ func writeEnrichSteps(w io.Writer, s enrich.State, prefix string, maxDiag int, c
 func newEnrichWaitCmd(g *Global) *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
-		Use:   "wait",
-		Short: "Wait for the compiler enrichment to finish",
+		Use:         "wait",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Wait for the compiler enrichment to finish",
 		Long: `Waits until the background compiler enrichment ends, then prints how it
 ended. Exits 0 when it finished, 1 when it failed or stopped, 2 when --timeout
 passed first. With no enrichment running it returns at once.`,
@@ -185,9 +186,10 @@ passed first. With no enrichment running it returns at once.`,
 
 func newEnrichStopCmd(g *Global) *cobra.Command {
 	return &cobra.Command{
-		Use:   "stop",
-		Short: "Stop the compiler enrichment; what it already wrote stays",
-		Args:  cobra.NoArgs,
+		Use:         "stop",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Stop the compiler enrichment; what it already wrote stays",
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			dir := filepath.Dir(g.DBPath())
 			s, ok := enrich.Load(dir)

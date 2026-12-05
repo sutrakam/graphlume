@@ -137,9 +137,10 @@ file, because code scanning drops results that have no location.`,
 
 func newPolicyExplainCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "explain",
-		Short: "List the policy rule types, what each means, and an example policy: block",
-		Args:  cobra.NoArgs,
+		Use:         "explain",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "List the policy rule types, what each means, and an example policy: block",
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			w := cmd.OutOrStdout()
 			var example strings.Builder

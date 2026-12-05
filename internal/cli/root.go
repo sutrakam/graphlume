@@ -327,6 +327,9 @@ func (g *Global) setup(cmd *cobra.Command) error {
 	if err := checkLimitFlags(cmd); err != nil {
 		return err
 	}
+	if err := checkJSONOutput(cmd, g.JSON); err != nil {
+		return err
+	}
 	// Diagnostics stay out of what a person reads unless they ask for them:
 	// commands print their own progress and results.
 	level := "warn"
@@ -442,6 +445,21 @@ func configTolerant(cmd *cobra.Command) bool {
 		return true
 	}
 	return false
+}
+
+// textOnlyOutput marks a command whose output is text only. --json is a
+// global flag, so every command accepts it; one that would print text anyway
+// refuses it instead, and the refusal is itself a JSON error document. The CLI
+// audit found these printing text on stdout under --json, which a script
+// cannot parse.
+const textOnlyOutput = "graphlume/text-only-output"
+
+// checkJSONOutput refuses --json for a command that prints text only.
+func checkJSONOutput(cmd *cobra.Command, asJSON bool) error {
+	if asJSON && cmd.Annotations[textOnlyOutput] == "true" {
+		return fmt.Errorf("%w: '%s' prints text only and has no --json output; run it without --json", errInvalidArgument, cmd.CommandPath())
+	}
+	return nil
 }
 
 // errInvalidArgument marks an error as the caller's argument being wrong.

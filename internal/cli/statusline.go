@@ -89,8 +89,11 @@ func newStatuslineInstallCmd() *cobra.Command {
 	var scope string
 	var replace bool
 	cmd := &cobra.Command{
-		Use:   "install",
-		Short: "Make this Claude Code's status line",
+		Use:         "install",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		// statusline replaces the root's pre-run, so the check runs here.
+		PreRunE: func(c *cobra.Command, _ []string) error { return checkJSONOutput(c, jsonFlag(c)) },
+		Short:   "Make this Claude Code's status line",
 		Long: `Adds statusLine to a Claude Code settings file and changes nothing else in it.
 The previous file is kept beside it as <name>.graphlume.bak. A status line
 GraphLume did not write is left alone unless --replace is given.`,
@@ -115,9 +118,12 @@ GraphLume did not write is left alone unless --replace is given.`,
 func newStatuslineRemoveCmd() *cobra.Command {
 	var scope string
 	cmd := &cobra.Command{
-		Use:   "remove",
-		Short: "Take GraphLume's status line out of Claude Code's settings",
-		Args:  cobra.NoArgs,
+		Use:         "remove",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		// statusline replaces the root's pre-run, so the check runs here.
+		PreRunE: func(c *cobra.Command, _ []string) error { return checkJSONOutput(c, jsonFlag(c)) },
+		Short:   "Take GraphLume's status line out of Claude Code's settings",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := statuslineSettings(scope)
 			if err != nil {
@@ -140,4 +146,10 @@ func statuslineSaid(out io.Writer, err error, changed bool, did, didNot string) 
 	}
 	_, err = fmt.Fprintln(out, did)
 	return err
+}
+
+// jsonFlag reads the global --json flag from c's flags.
+func jsonFlag(c *cobra.Command) bool {
+	v, _ := c.Flags().GetBool("json")
+	return v
 }

@@ -167,8 +167,9 @@ func newHooksUninstallCmd(g *Global) *cobra.Command {
 
 func newHooksStatusCmd(g *Global) *cobra.Command {
 	return &cobra.Command{
-		Use:   "status",
-		Short: "Report status of all managed Git hooks",
+		Use:         "status",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Report status of all managed Git hooks",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			rep := AllHooksStatus(g.Config().RepoRoot)
 			out := cmd.OutOrStdout()

@@ -41,6 +41,12 @@ $ graphlume --json callers nonexistent
 otherwise. An empty result is not an error: `symbol nonexist --json` is
 `"symbols": []`.
 
+**Commands with text output only** refuse `--json` with `invalid_argument`
+rather than print text a script cannot parse: `migrate`, `clean`,
+`uninstall`, `enrich wait`, `enrich stop`, `hooks status`, `indexers fix`,
+`statusline install`, `statusline remove` and `policy explain`. Run them
+without `--json`.
+
 **Limits.** Wherever a command takes `-n` / `--limit`, a given value must be a
 positive number. `0` and negative values are rejected with an error (`0` does
 not mean "no limit" or "the default"); leave the flag out for the command's
@@ -540,7 +546,7 @@ conversation and not its subagents, and appear once the folder is trusted.
 
 ### `hook pre-tool`
 
-What Claude Code's PreToolUse hook runs, for `Bash`, `Read` and `Grep`. It reads
+What Claude Code's PreToolUse hook runs, for `Bash`, `Read`, `Grep` and `Write`. It reads
 the event as JSON on standard input, and prints nothing (a passthrough) or one
 JSON object. It always exits 0: an error, a timeout or a file it cannot read lets
 the call through.
@@ -548,8 +554,18 @@ the call through.
 | Call | Answer |
 |---|---|
 | `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …) |
-| `Read` of a whole indexed file over `read_guard_min_lines` (250) | denied, with the file's outline: each definition's kind, signature and line range. A `Read` with `offset` or `limit` always goes through |
+| `Read` of a whole indexed file over `read_guard_min_lines` (250) | denied, with the file's outline: each definition's kind, signature and line range. When the session's last GraphLume answer named a place in that file, the answer opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset` or `limit` always goes through |
 | `Grep` of the whole project for one exact indexed identifier | denied, with its definitions and callers as `file:line` and confidence. The pattern `\bName\b` searches the text instead |
+
+With `read_rewrite = "targeted"` in `.graphlume/pipeline.toml` (experimental, off by
+default), a whole-file `Read` of a long file in which the session's last
+GraphLume answer named a definition is narrowed to that definition plus 10 lines
+either side, instead of being denied with the outline. The hook decides no
+permission for the narrowed Read, so Claude Code asks what it would have asked.
+In `auto` mode Claude Code may deny the changed call; the agent's next
+whole-file `Read` then goes through. Until the file has been read in full, a
+whole-file `Write` of it is refused, so a file seen only in part is not
+overwritten.
 
 It decides no permission for a command it rewrites. Claude Code matches your
 permission rules against the *rewritten* command, so the hook reads the same
@@ -578,6 +594,22 @@ changes files, fetches, or shows a file: Claude Code checks those by name. Nor a
 Each decision adds a row to `.graphlume/hooks.db`: a SHA-256, a label and byte
 counts, never the command, the prompt or file contents. A row that cannot be
 written in a few milliseconds is dropped. Nothing is sent anywhere.
+
+### `hook post-tool`
+
+What Claude Code's PostToolUse hook runs, for `mcp__graphlume__*` tools and
+`Read`. It reads the event as JSON on standard input, prints nothing and always
+exits 0.
+
+- For a GraphLume answer it keeps the files and lines the answer named, per
+  session, so the Read guard can point at the part of a file the agent just
+  asked about.
+- For a `Read` it keeps the size of what the Read returned, and whether the Read
+  named a range, so `gain` can subtract the reads that followed an outline.
+
+It keeps path hashes, line numbers, byte counts and the session id in
+`.graphlume/hooks.db`: never a path, a name or file contents. `init --claude`
+registers it.
 
 ### `hook wrap`
 
@@ -708,6 +740,8 @@ would build keep their heuristic edges. The block is printed as `Go types:`;
 `status` reports whether the Go graph is type-checked. A per-run cost is the
 type check itself: a few seconds for a repository of this size.
 
+**A Go package that stops parsing keeps its last compiler proof.** A syntax error (an edit in progress) makes the type check skip the package, so it can prove nothing about calls into or within it. GraphLume keeps what the last build that could parse the package proved: those edges stay `exact`, and their detail says `go/types (built in); compiler proof carried from the last build that could parse package p`. `index`, `watch` and `index --full` over an existing index all behave this way; a first index of a broken tree has nothing to keep. The proof is dropped when the package, the file or the symbol it points at is gone, when the line of the call was rewritten, and when the package parses again and the check no longer proves it; files the check never reads (other platforms' build constraints, `vendor`, `testdata`) carry nothing. Under the default incremental engine, an edge evidenced in the very file you edit in that pass is not kept (engine v2 keeps it).
+
 **Other languages use the compiler indexer you already have.** In `auto` and
 `exact` mode, after the Go type check, `resolve` builds the plan that
 [`indexers list`](#indexers) shows and runs the compiler indexer of each project
@@ -721,7 +755,7 @@ Go is left to the type check, which is why a `scip-go` index is never produced
 here, and if you put one in `index.scip` and the type check disagrees about a
 call, the type check's answer is kept and the other edge is withdrawn. A Python
 project nested in another is read by the run of the one above it. Each tool's
-output is kept under `.graphlume/scip/` (one `.scip` file per project) and every
+output is kept in the user cache directory (`<cache>/graphlume/scip/<repository key>/`, or `GRAPHLUME_SCIP_CACHE_DIR` when set; `graphlume clean` removes it; one `.scip` file per project) and every
 file there is imported through the same importer `scip import` uses. A step that
 fails or runs past its limit (the smaller of `accuracy.indexers.timeout` and five
 minutes) is reported on one line with the tool's own first lines and does not
@@ -750,7 +784,7 @@ with `--quiet` or `--accuracy fast`, and the same entries are under
 `suggested_indexers` in `--json` output of both commands.
 
 An index is reused, and the tool not run again, while nothing it reads has
-changed. The key beside each file (`.graphlume/scip/<project>.key`) is a digest of
+changed. The key beside each file (`<project>.key` in that directory) is a digest of
 the indexer's name, version and runner; the content hash of every indexed source
 file of its languages under the project; the content of the project's
 configuration and lock files (`package.json`, `tsconfig*.json`, `pyproject.toml`,

@@ -11,8 +11,9 @@ import (
 func newUninstallCmd(g *Global) *cobra.Command {
 	var self, force, dryRun bool
 	cmd := &cobra.Command{
-		Use:   "uninstall",
-		Short: "Remove GraphLume from this machine (same as 'clean --all')",
+		Use:         "uninstall",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Remove GraphLume from this machine (same as 'clean --all')",
 		Long: `Removes GraphLume from this machine:
   - stops running graphlume processes (serve, watch)
   - unregisters the MCP server from every coding agent it was added to

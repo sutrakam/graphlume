@@ -2448,8 +2448,9 @@ func warnValue(w io.Writer, s string) string {
 
 func newMigrateCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "migrate",
-		Short: "Bring an existing index schema up to date with this build",
+		Use:         "migrate",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Bring an existing index schema up to date with this build",
 		Long: `Applies any unapplied schema migrations to the project's index database.
 Safe and idempotent; does not rebuild or clear existing indexed data.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {

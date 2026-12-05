@@ -41,6 +41,12 @@ $ graphlume --json callers nonexistent
 otherwise. An empty result is not an error: `symbol nonexist --json` is
 `"symbols": []`.
 
+**Commands with text output only** refuse `--json` with `invalid_argument`
+rather than print text a script cannot parse: `migrate`, `clean`,
+`uninstall`, `enrich wait`, `enrich stop`, `hooks status`, `indexers fix`,
+`statusline install`, `statusline remove` and `policy explain`. Run them
+without `--json`.
+
 **Limits.** Wherever a command takes `-n` / `--limit`, a given value must be a
 positive number. `0` and negative values are rejected with an error (`0` does
 not mean "no limit" or "the default"); leave the flag out for the command's

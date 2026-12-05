@@ -40,8 +40,9 @@ func newCleanCmd(g *Global) *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:   "clean",
-		Short: "Clean GraphLume indexes, caches, processes, and agent configurations",
+		Use:         "clean",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Clean GraphLume indexes, caches, processes, and agent configurations",
 		Long: `Removes GraphLume artifacts, caches, background daemons, and agent integrations.
 
 DEFAULT BEHAVIOR (no flags):

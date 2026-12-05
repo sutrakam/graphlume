@@ -662,8 +662,9 @@ func statusCell(color bool, status string) string {
 func newIndexersFixCmd(g *Global) *cobra.Command {
 	var safe, yes bool
 	cmd := &cobra.Command{
-		Use:   "fix",
-		Short: "List what would make every detected language's indexer ready; --safe applies the safe part",
+		Use:         "fix",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "List what would make every detected language's indexer ready; --safe applies the safe part",
 		Long: `Lists a remedy for every indexer that is not ready.
 
 --safe applies only remedies on a fixed allowlist: installing a pinned,
