@@ -729,6 +729,17 @@ func (r *Registry) BoundSites(ctx context.Context, runID, symbolID int64, limit 
 	return out, rows.Err()
 }
 
+// checkedArgs are the placeholders of settleByGoTypes' first query: the
+// symbol, then the run and the type check's detail for each of its three tests.
+func checkedArgs(symbolID, runID int64) []any {
+	args := []any{symbolID}
+	for i := 0; i < 3; i++ {
+		args = append(args, runID)
+		args = append(args, detailArgs(GoTypesDetail)...)
+	}
+	return args
+}
+
 // GoTypesDetail is the detail the built-in Go type check writes on every edge
 // it proves (gotypes.Detail; a test there keeps the two equal, since this
 // package cannot import that one).
@@ -746,15 +757,15 @@ func (r *Registry) settleByGoTypes(ctx context.Context, runID, symbolID int64, n
 			 WHERE t.id = ? AND (
 			   EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_evidence
 			            WHERE e.index_run_id = ? AND e.evidence_file = tf.path
-			              AND e.source = 'compiler' AND e.detail = ?)
+			              AND e.source = 'compiler' AND `+detailIs("e.detail")+`)
 			   OR EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_dst
 			               CROSS JOIN symbols d ON d.id = e.dst_id
 			              WHERE e.index_run_id = ? AND e.dst_id = t.id
-			                AND e.source = 'compiler' AND e.detail = ?)
+			                AND e.source = 'compiler' AND `+detailIs("e.detail")+`)
 			   OR EXISTS (SELECT 1 FROM symbols d CROSS JOIN edges e INDEXED BY idx_edges_dst
 			                ON e.index_run_id = ? AND e.dst_id = d.id
-			              WHERE d.file_id = tf.id AND e.source = 'compiler' AND e.detail = ?)))`,
-		symbolID, runID, GoTypesDetail, runID, GoTypesDetail, runID, GoTypesDetail).Scan(&checked); err != nil {
+			              WHERE d.file_id = tf.id AND e.source = 'compiler' AND `+detailIs("e.detail")+`)))`,
+		checkedArgs(symbolID, runID)...).Scan(&checked); err != nil {
 		return fmt.Errorf("registry: was the file of symbol %d type-checked: %w", symbolID, err)
 	}
 	if !checked {
@@ -769,8 +780,8 @@ func (r *Registry) settleByGoTypes(ctx context.Context, runID, symbolID int64, n
 		   AND f.language = 'go'
 		   AND EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_evidence
 		                WHERE e.index_run_id = ? AND e.evidence_file = f.path
-		                  AND e.source = 'compiler' AND e.detail = ?)
-		 GROUP BY 1`, runID, name, runID, GoTypesDetail)
+		                  AND e.source = 'compiler' AND `+detailIs("e.detail")+`)
+		 GROUP BY 1`, append([]any{runID, name, runID}, detailArgs(GoTypesDetail)...)...)
 	if err != nil {
 		return fmt.Errorf("registry: references to %q the type check ruled out: %w", name, err)
 	}

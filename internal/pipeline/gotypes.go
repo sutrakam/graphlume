@@ -116,6 +116,7 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 	if opts.Files != nil {
 		imp.LimitRetraction(goFiles)
 	}
+	imp.Protect(unjudgedProtector(res.Unjudged))
 	facts := res.CallSites()
 	sites := make([]scipimport.CallSite, len(facts))
 	for i, f := range facts {
@@ -227,3 +228,35 @@ func goModules(root string) map[string]string {
 	})
 	return out
 }
+
+// unjudgedProtector says which compiler edges a check that skipped packages
+// for a syntax error could not judge: an edge evidenced in a file of a skipped
+// variant, or into a file of a package whose own files did not parse. Such an
+// edge keeps the compiler's proof from the last build that could parse the
+// package; the answer says so (registry.CarriedDetail).
+func unjudgedProtector(u gotypes.Unjudged) registry.Protector {
+	if len(u.Files) == 0 && len(u.Targets) == 0 {
+		return nil
+	}
+	files := make(map[string]struct{}, len(u.Files))
+	for _, f := range u.Files {
+		files[f] = struct{}{}
+	}
+	targets := make(map[string]struct{}, len(u.Targets))
+	for _, f := range u.Targets {
+		targets[f] = struct{}{}
+	}
+	return func(evidence, dst string) (string, bool) {
+		if _, ok := targets[dst]; ok {
+			return packageOf(dst), true
+		}
+		if _, ok := files[evidence]; ok {
+			return packageOf(evidence), true
+		}
+		return "", false
+	}
+}
+
+// packageOf names the package of a repository file by its directory; the root
+// package is ".".
+func packageOf(file string) string { return path.Dir(file) }

@@ -734,6 +734,8 @@ would build keep their heuristic edges. The block is printed as `Go types:`;
 `status` reports whether the Go graph is type-checked. A per-run cost is the
 type check itself: a few seconds for a repository of this size.
 
+**A Go package that stops parsing keeps its last compiler proof.** A syntax error (an edit in progress) makes the type check skip the package, so it can prove nothing about calls into or within it. GraphLume keeps what the last build that could parse the package proved: those edges stay `exact`, and their detail says `go/types (built in); compiler proof carried from the last build that could parse package p`. `index`, `watch` and `index --full` over an existing index all behave this way; a first index of a broken tree has nothing to keep. The proof is dropped when the package, the file or the symbol it points at is gone, when the line of the call was rewritten, and when the package parses again and the check no longer proves it; files the check never reads (other platforms' build constraints, `vendor`, `testdata`) carry nothing. Under the default incremental engine, an edge evidenced in the very file you edit in that pass is not kept (engine v2 keeps it).
+
 **Other languages use the compiler indexer you already have.** In `auto` and
 `exact` mode, after the Go type check, `resolve` builds the plan that
 [`indexers list`](#indexers) shows and runs the compiler indexer of each project

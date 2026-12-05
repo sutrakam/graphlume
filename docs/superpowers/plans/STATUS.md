@@ -21,7 +21,6 @@ Every task is implemented and committed. Nothing is pushed. What is left is veri
 
 ## Open
 
-- **Typed tier, a Go package that stops parsing.** The full type check skips it; the incremental pass keeps the compiler's proof of calls into it. Reproducer: `go-types-syntax-error` history; `GRAPHLUME_ORACLE_STRICT=1` fails it. Decision (W5): demote those edges or keep the last good proof.
 - **Live Claude Code session** (`claude /login`): W4 T33 and W8 T10. W4 T35/T36 (`hook_pre_tool`, `init --claude --hook=mcp`) stay unverified until T33 runs. W8 T10: `GRAPHLUME_HOOK_CAPTURE=1 claude` in a scratch project, read a file over 300 lines, record the Read `tool_response` shape, then remove `internal/cli/hook_capture.go`.
 - **Java calibration** needs `--allow-repo-build` (runs the 5 pinned repositories' Maven and Gradle builds on disposable copies). Until then Java is held.
 - **Windows:** ticket rename, lockfile `FILE_SHARE_DELETE`, `install.ps1` under PowerShell, the weekly job. None has run on Windows.
@@ -31,6 +30,8 @@ Every task is implemented and committed. Nothing is pushed. What is left is veri
 - **Switch collapse** (`FLAG-AUDIT.md`): rows #7, #8, #11, #12, #13, #29 done (one commit each); the rest still open.
 
 ## Known limits
+
+- **Go package that stops parsing (decided, built).** GraphLume keeps the last good compiler proof (marked in the edge detail), in the incremental pass and in a full index over an existing one; no flag. Decision record: `docs/rfc-review/decisions/go-proof-carry.md`. The `go-types-syntax-error` gap is gone and `GRAPHLUME_ORACLE_STRICT=1` passes it. Limit: engine v1 (still the default) cannot keep an edge evidenced in the very file edited in that pass; engine v2 can.
 
 - `GRAPHLUME_OFFLINE` allows loopback fetches (needed by `indexers bundle` and `install --from`).
 - The `reindex-flip` crash gaps are closed (`index` binds before publishing); the remaining registered gaps are crashes inside the separate `resolve` and in `refresh`.

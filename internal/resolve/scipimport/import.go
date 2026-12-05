@@ -261,7 +261,16 @@ type Importer struct {
 	// retractIn limits the retraction of stale edges to these evidence files;
 	// nil retracts across the run. See LimitRetraction.
 	retractIn map[string]struct{}
+
+	// protect, when set, names the stale edges the pass could not judge; they
+	// stand with a note instead of being retracted. See Protect.
+	protect registry.Protector
 }
+
+// Protect makes the import leave standing an edge it did not write again when
+// p says the pass could not judge it, marking the edge with the reason, and
+// take the mark off an edge it proves again.
+func (imp *Importer) Protect(p registry.Protector) { imp.protect = p }
 
 // LimitRetraction makes the import retract stale edges only in files: a
 // compiler pass over some files cannot speak for the others. Nil (the
@@ -968,7 +977,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 		if imp.scope != nil {
 			touched = imp.scope.touch
 		}
-		rs, err := imp.reg.RetractStaleIn(ctx, imp.runID, mode.detail, written, imp.retractIn, touched)
+		rs, err := imp.reg.RetractStaleProtected(ctx, imp.runID, mode.detail, written, imp.retractIn, touched, imp.protect)
 		if err != nil {
 			return res, err
 		}

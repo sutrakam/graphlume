@@ -108,7 +108,7 @@ func (r *Registry) GoTypesCoverage(ctx context.Context, runID int64, detail stri
 	}
 	if err = r.db.QueryRowContext(ctx, `
 		SELECT count(DISTINCT evidence_file), count(*) FROM edges
-		 WHERE index_run_id = ? AND source = 'compiler' AND detail = ?`, runID, detail).Scan(&checkedFiles, &edges); err != nil {
+		 WHERE index_run_id = ? AND source = 'compiler' AND `+detailIs("detail"), append([]any{runID}, detailArgs(detail)...)...).Scan(&checkedFiles, &edges); err != nil {
 		return 0, 0, 0, fmt.Errorf("registry: count type-checked edges: %w", err)
 	}
 	return goFiles, checkedFiles, edges, nil

@@ -272,8 +272,22 @@ func supersetCheck(t testing.TB, key string, before, after map[string]string, tr
 // in memory.
 func replay(t *testing.T, name string, n int, tree func(i int) map[string]string) []int {
 	t.Helper()
+	return replayWith(t, name, n, false, nil, tree)
+}
+
+// replayWith is replay; over makes the typed full index a full rebuild OVER
+// the previous step's full index, as `graphlume index --full` is over an
+// existing index, instead of an index of the tree from nothing. The two differ
+// only where GraphLume keeps the last good compiler proof for a Go package that
+// stopped parsing (CarryGoProof): a fresh index of a broken tree has none.
+func replayWith(t *testing.T, name string, n int, over bool, onStep func(i int, incremental, full *harness), tree func(i int) map[string]string) []int {
+	t.Helper()
 	prev := tree(0)
 	typed := oracleFull(t, prev, true)
+	var prior *harness
+	if over {
+		prior = oracleFull(t, prev, true)
+	}
 	plain := oracleFull(t, prev, false)
 	before := plain.outcomes()
 	var diverged []int
@@ -283,8 +297,17 @@ func replay(t *testing.T, name string, n int, tree func(i int) map[string]string
 		tr := &SelectionTrace{}
 		typed.refreshTo(prev, cur, true, nil)
 		plain.refreshTo(prev, cur, false, tr)
-		fullTyped := oracleFull(t, cur, true)
+		var fullTyped *harness
+		if over {
+			fullTyped = fullOver(t, prior, cur, true)
+			prior = fullTyped
+		} else {
+			fullTyped = oracleFull(t, cur, true)
+		}
 		fullPlain := oracleFull(t, cur, false)
+		if onStep != nil {
+			onStep(i, typed, fullTyped)
+		}
 		okT := compareOracle(t, key+"/typed", typed, fullTyped, registry.OracleOptions{})
 		okP := compareOracle(t, key+"/plain", plain, fullPlain, registry.OracleOptions{})
 		after := fullPlain.outcomes()
@@ -294,6 +317,9 @@ func replay(t *testing.T, name string, n int, tree func(i int) map[string]string
 		}
 		if !okT {
 			typed = fullTyped
+			if over {
+				typed = oracleFull(t, cur, true) // the prior chain keeps its own index
+			}
 		}
 		if !okP {
 			plain = fullPlain

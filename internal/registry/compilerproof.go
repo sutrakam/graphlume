@@ -369,8 +369,8 @@ func (r *Registry) CompilerCoverage(ctx context.Context, runID int64, goDetail s
 			l.Checked, l.ExactEdges, l.Tool = 0, 0, ""
 			if err := r.db.QueryRowContext(ctx, `
 				SELECT count(DISTINCT evidence_file), count(*) FROM edges
-				 WHERE index_run_id = ? AND source = 'compiler' AND detail = ?`,
-				runID, goDetail).Scan(&l.Checked, &l.ExactEdges); err != nil {
+				 WHERE index_run_id = ? AND source = 'compiler' AND `+detailIs("detail"),
+				append([]any{runID}, detailArgs(goDetail)...)...).Scan(&l.Checked, &l.ExactEdges); err != nil {
 				return nil, fmt.Errorf("registry: count type-checked edges: %w", err)
 			}
 			if l.Checked > 0 {

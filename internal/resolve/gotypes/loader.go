@@ -115,6 +115,48 @@ func Check(ctx context.Context, opts Options) (*Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	l := newLoader(ctx, opts, root, env, limit)
+	l.cache = newExportCache(l, opts.CacheDir)
+	if opts.noCache {
+		l.cache.dir = ""
+	}
+	if opts.cacheLimit > 0 {
+		l.cache.limit = opts.cacheLimit
+	}
+
+	l.work = loadWorkspace(root)
+	l.discover(opts.Files)
+	l.goroot = findGoroot(env, l.modcache, l.requiredGo())
+	l.stats.Goroot = l.goroot
+
+	for _, u := range l.units {
+		if ctx.Err() != nil {
+			break
+		}
+		l.process(u)
+	}
+	if ctx.Err() != nil {
+		l.stats.Aborted = fmt.Sprintf("stopped at the %s time ceiling; packages not yet checked keep their heuristic edges", timeout)
+	}
+
+	l.implementations()
+	l.cache.trim()
+
+	for _, u := range l.units {
+		l.stats.tally(u)
+	}
+	l.stats.finish(l.missing)
+	l.stats.Elapsed = time.Since(start)
+	res := l.out.result()
+	res.Stats = l.stats
+	res.TypeErrors = l.typeErrs
+	res.Unjudged = l.unjudged.sorted()
+	return res, nil
+}
+
+// newLoader is the loader a Check and an Unparsed both start from: the build
+// contexts, the overlay and the file limit, with nothing discovered yet.
+func newLoader(ctx context.Context, opts Options, root string, env func(string) string, limit uint64) *loader {
 	l := &loader{
 		ctx:       ctx,
 		root:      root,
@@ -152,47 +194,13 @@ func Check(ctx context.Context, opts Options) (*Result, error) {
 		l.stats.GOOS, l.stats.GOARCH = l.host.GOOS, l.host.GOARCH
 		l.sizes = types.SizesFor("gc", l.host.GOARCH)
 	}
-	l.cache = newExportCache(l, opts.CacheDir)
-	if opts.noCache {
-		l.cache.dir = ""
-	}
-	if opts.cacheLimit > 0 {
-		l.cache.limit = opts.cacheLimit
-	}
 	if opts.Files != nil {
 		l.only = make(map[string]bool, len(opts.Files))
 		for _, f := range opts.Files {
 			l.only[f] = true
 		}
 	}
-
-	l.work = loadWorkspace(root)
-	l.discover(opts.Files)
-	l.goroot = findGoroot(env, l.modcache, l.requiredGo())
-	l.stats.Goroot = l.goroot
-
-	for _, u := range l.units {
-		if ctx.Err() != nil {
-			break
-		}
-		l.process(u)
-	}
-	if ctx.Err() != nil {
-		l.stats.Aborted = fmt.Sprintf("stopped at the %s time ceiling; packages not yet checked keep their heuristic edges", timeout)
-	}
-
-	l.implementations()
-	l.cache.trim()
-
-	for _, u := range l.units {
-		l.stats.tally(u)
-	}
-	l.stats.finish(l.missing)
-	l.stats.Elapsed = time.Since(start)
-	res := l.out.result()
-	res.Stats = l.stats
-	res.TypeErrors = l.typeErrs
-	return res, nil
+	return l
 }
 
 // loader holds one run's state. Nothing here is shared between runs.
@@ -234,6 +242,8 @@ type loader struct {
 	heapPeak   uint64
 	lastGC     time.Time
 	memStopped bool
+
+	unjudged Unjudged
 
 	cache *exportCache
 	stats Stats
@@ -616,6 +626,7 @@ func (l *loader) checkVariant(u *unit, v variant, ov *override, extract bool) *v
 		if extract {
 			u.parseFailed = true
 			l.stats.SkippedParse++
+			l.noteUnjudged(u, v, reportFiles)
 		}
 		return r
 	}
@@ -1250,4 +1261,78 @@ func (l *loader) memoryExceeded() bool {
 		return true
 	}
 	return false
+}
+
+// noteUnjudged records that variant v of u did not parse. Its report files
+// carry no facts; and when it is the package's own variant, every call into
+// the package is one the run could not prove either.
+func (l *loader) noteUnjudged(u *unit, v variant, report map[string]bool) {
+	for abs := range report {
+		if rel, ok := l.repoFile[abs]; ok {
+			l.unjudged.Files = append(l.unjudged.Files, rel)
+		}
+	}
+	if v != varPkg {
+		return
+	}
+	for _, abs := range u.srcFiles {
+		if rel, ok := l.repoFile[abs]; ok {
+			l.unjudged.Targets = append(l.unjudged.Targets, rel)
+		}
+	}
+}
+
+// Unparsed finds, without type-checking anything, what a Check of the same
+// options could not judge because a package did not parse: the same discovery,
+// the same build constraints and the same parse as Check's, so the two agree
+// on which packages are skipped. It is what a full index asks before it has
+// run a type check, to carry the last build's proof for those packages.
+func Unparsed(ctx context.Context, opts Options) (Unjudged, error) {
+	if opts.Root == "" {
+		return Unjudged{}, fmt.Errorf("gotypes: no repository root")
+	}
+	root, err := filepath.Abs(opts.Root)
+	if err != nil {
+		return Unjudged{}, fmt.Errorf("gotypes: %w", err)
+	}
+	env := opts.Env
+	if env == nil {
+		env = os.Getenv
+	}
+	l := newLoader(ctx, opts, root, env, 0)
+	l.work = loadWorkspace(root)
+	l.discover(opts.Files)
+	for _, u := range l.units {
+		if err := ctx.Err(); err != nil {
+			return Unjudged{}, fmt.Errorf("gotypes: %w", err) // a partial answer would carry too little
+		}
+		l.probe(u)
+	}
+	return l.unjudged.sorted(), nil
+}
+
+// probe parses the variants of u that process would check, and records the
+// ones that do not parse.
+func (l *loader) probe(u *unit) {
+	try := func(v variant) bool {
+		files, report := l.variantFiles(u, v)
+		if len(files) == 0 {
+			return true
+		}
+		if _, ok := l.parseAll(files, false, nil); ok {
+			return true
+		}
+		l.noteUnjudged(u, v, report)
+		return false
+	}
+	if len(u.srcFiles) > 0 && !try(varPkg) {
+		return
+	}
+	inPkg, xtest := l.splitTests(u)
+	if len(inPkg) > 0 {
+		try(varTest)
+	}
+	if len(xtest) > 0 {
+		try(varXTest)
+	}
 }

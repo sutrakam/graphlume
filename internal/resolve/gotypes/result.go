@@ -136,6 +136,42 @@ type Result struct {
 	// TypeErrors are the hard type errors in repository files, when
 	// Options.CollectErrors was set.
 	TypeErrors []TypeError
+	// Unjudged is what the run could not speak for because a package did not
+	// parse.
+	Unjudged Unjudged
+}
+
+// Unjudged is what a type check could not judge because a file of a package
+// did not parse (a syntax error, typically an edit in progress). The checker
+// skips such a package rather than guessing at it, so for these files it
+// neither proves nor disproves anything.
+type Unjudged struct {
+	// Files are the repo-relative files of the variants that did not parse:
+	// the checker produced no fact about any call or definition in them.
+	Files []string
+	// Targets are the non-test files of packages whose own files did not
+	// parse: every call into them from another package is unprovable.
+	Targets []string
+}
+
+func (u Unjudged) sorted() Unjudged {
+	return Unjudged{Files: sortedUnique(u.Files), Targets: sortedUnique(u.Targets)}
+}
+
+func sortedUnique(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := append([]string(nil), in...)
+	sort.Strings(out)
+	w := 1
+	for _, s := range out[1:] {
+		if s != out[w-1] {
+			out[w] = s
+			w++
+		}
+	}
+	return out[:w]
 }
 
 // TypeError is one hard type error in a repository file.

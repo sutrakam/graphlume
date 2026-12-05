@@ -597,6 +597,19 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		return fmt.Errorf("before publishing: %w", berr)
 	}
 
+	// A Go package that does not parse (an edit in progress) cannot be
+	// type-checked, so the new revision would hold none of the compiler's proof
+	// for it. Keep the last good proof, while the revision it came from still
+	// exists. Best effort: a failure here is reported and never stops the
+	// publish, and the calls stay what the resolver bound.
+	if prev, perr := reg.CurrentRun(ctx); perr == nil && prev != nil && prev.ID != run.ID {
+		if out := pipeline.CarryGoProof(ctx, reg, prev.ID, run.ID, cfg.RepoRoot); out.Err != nil {
+			log.Warn("compiler proof for Go packages that do not parse was not carried", "err", out.Err)
+		} else if out.Carried > 0 {
+			log.Info("kept the last compiler proof for Go packages that do not parse", "edges", out.Carried)
+		}
+	}
+
 	// Semantic vectors for the new revision, while it is still invisible, so
 	// a reader never sees it without them. Off unless the user consented;
 	// a failure is reported once and never stops the publish.
