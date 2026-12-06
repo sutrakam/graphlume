@@ -962,6 +962,9 @@ func (s *Server) provenanceFor(ctx context.Context, runID int64) *Provenance {
 			if sel, _, owed, err := s.deps.Registry.ResolveQueueStats(ctx, runID); err == nil {
 				q = indexhealth.Queue{Files: int64(sel), TypesOwed: owed.GoTypes}
 			}
+			if n, err := s.deps.Registry.PendingChangeCount(ctx, runID); err == nil {
+				q.Pending = int64(n)
+			}
 		}
 		if h := indexhealth.Read(s.deps.MetaDir, filepath.Join(s.deps.MetaDir, "index.db"), runID != 0, q, time.Now()); h.State != indexhealth.StateReady {
 			p.IndexHealth = &h

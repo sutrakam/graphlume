@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
@@ -37,6 +38,8 @@ const (
 type Queue struct {
 	Files     int64
 	TypesOwed bool
+	// Pending is how many changed files an incremental pass found and has not applied (registry.PendingChangeCount): non-zero while a pass is part way, even before it records an outcome.
+	Pending int64
 }
 
 // Health is the index's state and the numbers behind it.
@@ -44,6 +47,7 @@ type Health struct {
 	State          string `json:"state"`
 	RemainingFiles int64  `json:"remaining_files,omitempty"`
 	QueueDepth     int64  `json:"queue_depth,omitempty"`
+	PendingFiles   int64  `json:"pending_files,omitempty"`
 	TypesOwed      bool   `json:"types_owed,omitempty"`
 	PendingTrigger bool   `json:"pending_trigger,omitempty"`
 	LockHeld       bool   `json:"lock_held,omitempty"`
@@ -57,7 +61,7 @@ type Health struct {
 // Read reports the health of the index whose files are in metaDir and whose
 // database is dbPath. committed says whether a committed run exists.
 func Read(metaDir, dbPath string, committed bool, q Queue, now time.Time) Health {
-	h := Health{QueueDepth: q.Files, TypesOwed: q.TypesOwed}
+	h := Health{QueueDepth: q.Files, TypesOwed: q.TypesOwed, PendingFiles: q.Pending}
 	_, err := os.Stat(filepath.Join(metaDir, PendingFile))
 	h.PendingTrigger = err == nil
 	h.LockHeld = lockHeld(filepath.Join(metaDir, LockFile))
@@ -77,14 +81,16 @@ func Read(metaDir, dbPath string, committed bool, q Queue, now time.Time) Health
 			h.LastOutcome = "ok"
 		case last.Partial:
 			h.LastOutcome = "partial"
-			h.RemainingFiles += last.Remaining
+			if q.Pending == 0 {
+				h.RemainingFiles += last.Remaining
+			}
 		case last.Error != "":
 			h.LastOutcome = "failed"
 		}
 	}
-	h.RemainingFiles += h.QueueDepth
+	h.RemainingFiles += h.QueueDepth + h.PendingFiles
 
-	work := h.QueueDepth > 0 || h.TypesOwed || h.PendingTrigger || h.LastOutcome == "partial"
+	work := h.QueueDepth > 0 || h.TypesOwed || h.PendingTrigger || h.LastOutcome == "partial" || h.PendingFiles > 0
 	switch {
 	case !committed && h.LockHeld:
 		h.State, h.Why = StateRebuilding, "the first index is being built"
@@ -93,7 +99,12 @@ func Read(metaDir, dbPath string, committed bool, q Queue, now time.Time) Health
 	case work && !h.LockHeld && !lastAt.IsZero() && now.Sub(lastAt) > StuckAfter:
 		h.State, h.Why = StateStuck, "work is left and no index has run for "+now.Sub(lastAt).Round(time.Minute).String()+"; run graphlume index"
 	case work:
-		h.State, h.Why = StateDraining, "a background index is catching up with recent changes"
+		h.State = StateDraining
+		if h.PendingFiles > 0 {
+			h.Why = "an update is part way: " + strconv.FormatInt(h.PendingFiles, 10) + " changed file(s) are not applied yet"
+		} else {
+			h.Why = "a background index is catching up with recent changes"
+		}
 	default:
 		h.State = StateReady
 	}

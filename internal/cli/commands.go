@@ -266,6 +266,9 @@ All figures are read from the registry. Nothing is estimated.`,
 			if sel, _, owed, err := registry.New(db).ResolveQueueStats(ctx, runID); err == nil {
 				queue = indexhealth.Queue{Files: int64(sel), TypesOwed: owed.GoTypes}
 			}
+			if n, err := registry.New(db).PendingChangeCount(ctx, runID); err == nil {
+				queue.Pending = int64(n)
+			}
 			h := indexhealth.Read(filepath.Dir(dbPath), dbPath, true, queue, time.Now())
 			st.Health = &h
 			sem := g.semanticStatusFor(ctx, false)

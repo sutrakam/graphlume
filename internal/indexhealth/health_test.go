@@ -3,6 +3,7 @@ package indexhealth
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,6 +80,24 @@ func TestHealthStates(t *testing.T) {
 		dir := t.TempDir()
 		write(t, dir, "index.db-wal", "0123456789")
 		if h := Read(dir, db(dir), true, Queue{}, now); h.WALBytes != 10 {
+			t.Fatalf("%+v", h)
+		}
+	})
+	t.Run("part way through a pass", func(t *testing.T) {
+		dir := t.TempDir()
+		_ = autorun.WriteOutcome(dir, recent, time.Second, nil, 0)
+		h := Read(dir, db(dir), true, Queue{Pending: 5}, now)
+		if h.State != StateDraining || h.PendingFiles != 5 || h.RemainingFiles != 5 {
+			t.Fatalf("%+v", h)
+		}
+		if !strings.Contains(h.Why, "5 changed file(s) are not applied yet") {
+			t.Fatalf("why = %q", h.Why)
+		}
+	})
+	t.Run("a partial outcome is not counted twice beside the pending set", func(t *testing.T) {
+		dir := t.TempDir()
+		_ = autorun.WriteOutcome(dir, recent, time.Second, nil, 4)
+		if h := Read(dir, db(dir), true, Queue{Pending: 4, Files: 1}, now); h.RemainingFiles != 5 {
 			t.Fatalf("%+v", h)
 		}
 	})
