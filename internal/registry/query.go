@@ -90,6 +90,8 @@ type EdgeHit struct {
 	DstName      string `json:"dst_name"`
 	// DstQualified is the target the way SrcQualified names the source.
 	DstQualified string `json:"dst_qualified"`
+	// DstPath is the file the target is defined in.
+	DstPath      string `json:"dst_path,omitempty"`
 	Kind         string `json:"kind"`
 	Confidence   string `json:"confidence"`
 	Source       string `json:"source"`

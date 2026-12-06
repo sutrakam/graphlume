@@ -677,7 +677,7 @@ func (s *Server) hopItem(ctx context.Context, runID, src, dst int64, pathNo, hop
 		if back, found, berr := s.deps.Registry.EdgeBetween(ctx, runID, dst, src); berr == nil && found && back.Kind == string(model.EdgeImplements) {
 			return Item{
 				Kind:       "implemented_by",
-				Name:       cmp.Or(back.DstQualified, back.DstName) + " -> " + cmp.Or(back.SrcQualified, back.SrcName),
+				Name:       ifaceStepName(back),
 				Path:       back.EvidenceFile,
 				Line:       back.EvidenceLine,
 				Confidence: back.Confidence,
@@ -1050,3 +1050,15 @@ func humanSize(n int64) string {
 var _ interface {
 	Paths(ctx context.Context, from, to int64, maxPaths, maxDepth int) ([][]int64, error)
 } = (*graph.Graph)(nil)
+
+// ifaceStepName names an interface hop "Iface.Method -> Impl.Method". When both
+// sides carry the same qualified name (a Store interface and the Store that
+// implements it), each is followed by its file so the two can be told apart.
+func ifaceStepName(e registry.EdgeHit) string {
+	iface, impl := cmp.Or(e.DstQualified, e.DstName), cmp.Or(e.SrcQualified, e.SrcName)
+	if iface == impl {
+		iface += " (" + e.DstPath + ")"
+		impl += " (" + e.SrcPath + ")"
+	}
+	return iface + " -> " + impl
+}

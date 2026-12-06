@@ -1235,7 +1235,7 @@ async function loadMatrix(from, steps = 0) {
   }
   return {
     kind: 'matrix', nodes, edges: [], units, cs, base, fixed: true,
-    note: `Row uses column. ${units.length} parts${N.rows.length > 24 ? ` (the 24 largest of ${N.rows.length})` : ''} of ${base || 'the repository'}; ${cycles} pair${cycles === 1 ? '' : 's'} use each other. ${E.capped ? 'The answer was cut at 200 rows; the smallest cells may be missing.' : ''}`,
+    note: `Row uses column. ${units.length} parts${N.rows.length > 24 ? ` (the 24 largest of ${N.rows.length}; double-click a row to compare what is inside it)` : ''} of ${base || 'the repository'}; ${cycles} pair${cycles === 1 ? '' : 's'} use each other. ${E.capped ? 'The answer was cut at 200 rows; the smallest cells may be missing.' : ''}`,
   };
 }
 

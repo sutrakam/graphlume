@@ -189,5 +189,5 @@ The real index is on schema v7 and was not migrated without asking; a snapshot o
 - **Table page "Written by 0 / Read by 0" for a table declared in many files** (`tasks`: 35 declarations): the page took the list of definitions sharing the name for a list of uses and stopped looking. It now ignores an ambiguous answer, tries the declarations until the statements are found, and asks for 200 rows. Routes reaching the table (40) are unchanged.
 - **Event topics table**: rows ranged 79–390 px because a busy topic listed every site; the first two sites show and the rest fold under "N more".
 - Clean on Pulse: route, symbol, file pages and their tabs, Map views, Matrix, Path, Impact, Explore, Search, endpoint filter and paging.
-- Not changed: an interface hop in `trace` reads `Store.LookupKey -> Store.LookupKey` when interface and implementation share a qualified name (the row's "Where" names the two files).
-- Not changed: Matrix at Pulse's top level compares the 24 largest of 38 top folders (`backend` is 171k symbols of the total); drilling a row opens its children. Reader/writer lists on a table page show the uses the tool returns in one answer (they say so when it cuts); for `tasks` most are test statements.
+- An interface hop in `trace` whose two sides share a qualified name now names each with its file (`Store.LookupKey (a.go) -> Store.LookupKey (b.go)`).
+- Matrix at Pulse's top level compares the 24 largest of 38 top folders; the note now says to double-click a row to compare what is inside it.
