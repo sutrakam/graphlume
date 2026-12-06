@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"sync"
+	"sync/atomic"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -44,6 +46,18 @@ type CSRGraph struct {
 	// Incoming edges (reverse direction)
 	inOffsets []int32
 	inEdges   []CSREdge
+
+	// sorted holds each direction's node degrees, sorted once on first use
+	// for hub percentiles; indexed by Direction (Outgoing, Incoming, Both).
+	sorted [3]sortedDegrees
+	// degreeSorts counts how many degree arrays were sorted; read by tests.
+	degreeSorts atomic.Int32
+}
+
+// sortedDegrees is one direction's node degrees in ascending order, built once.
+type sortedDegrees struct {
+	once sync.Once
+	deg  []int32
 }
 
 // maxCSRIndex is the largest node or edge count a CSRGraph can hold: node
@@ -454,22 +468,38 @@ func (c *CSRGraph) degreeForQuery(node int32, dir Direction, kinds map[model.Edg
 }
 
 func (c *CSRGraph) calculatePercentileDegree(pct float64, dir Direction) int {
-	if len(c.nodeToID) == 0 {
+	n := len(c.nodeToID)
+	if n == 0 {
 		return minHubDegree
 	}
 
-	degrees := make([]int, len(c.nodeToID))
-	for i := range c.nodeToID {
-		degrees[i] = c.Degree(c.nodeToID[i], dir)
-	}
-	sort.Ints(degrees)
-
-	idx := int(float64(len(degrees)-1) * pct)
-	if idx >= len(degrees) {
-		idx = len(degrees) - 1
+	idx := int(float64(n-1) * pct)
+	if idx >= n {
+		idx = n - 1
 	}
 
-	limit := degrees[idx]
+	var limit int
+	if dir >= 0 && int(dir) < len(c.sorted) {
+		sd := &c.sorted[dir]
+		sd.once.Do(func() {
+			deg := make([]int32, n)
+			for i := range c.nodeToID {
+				deg[i] = int32(c.Degree(c.nodeToID[i], dir))
+			}
+			sort.Slice(deg, func(a, b int) bool { return deg[a] < deg[b] })
+			sd.deg = deg
+			c.degreeSorts.Add(1)
+		})
+		limit = int(sd.deg[idx])
+	} else {
+		degrees := make([]int, n)
+		for i := range c.nodeToID {
+			degrees[i] = c.Degree(c.nodeToID[i], dir)
+		}
+		sort.Ints(degrees)
+		limit = degrees[idx]
+	}
+
 	if limit < minHubDegree {
 		return minHubDegree
 	}
