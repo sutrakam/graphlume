@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 func TestBundleEntriesNameEveryPinnedFile(t *testing.T) {
@@ -267,6 +268,24 @@ func TestInstallFromBundleWorksUnderGraphlumeOffline(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "forbid") || strings.Contains(err.Error(), "not downloading") {
 		t.Fatalf("GRAPHLUME_OFFLINE refused a local pack: %v", err)
+	}
+}
+
+// GRAPHLUME_OFFLINE is the strongest layer named, but a user or repository
+// lock under it still refuses a pack.
+func TestInstallFromBundleRefusedByAConfigLockUnderGraphlumeOffline(t *testing.T) {
+	no := false
+	env := security.Layer{Name: "environment (GRAPHLUME_OFFLINE=1)", Environment: true, AllowNetworkDownloads: &no}
+	for _, lock := range []string{"user config /home/u/.config/graphlume/config.yml", "repo config /r/.graphlume.yml"} {
+		t.Run(lock, func(t *testing.T) {
+			t.Setenv(ToolchainDirEnv, t.TempDir())
+			prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+			prov.Restrictions, _ = security.Merge(env, security.Layer{Name: lock, AllowNetworkDownloads: &no})
+			_, err := prov.InstallFromBundle(context.Background(), packWith(t, hostPlatform(), nil))
+			if err == nil || !strings.Contains(err.Error(), "forbids installing indexers") || !strings.Contains(err.Error(), lock) {
+				t.Fatalf("err = %v, want a refusal naming %s", err, lock)
+			}
+		})
 	}
 }
 

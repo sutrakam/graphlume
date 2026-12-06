@@ -229,3 +229,31 @@ func countContaining(lines []string, sub string) int {
 	}
 	return n
 }
+
+// TestOfflineEnvDoesNotHideAUserOrRepoLock: GRAPHLUME_OFFLINE=1 is the
+// strongest layer that forbids downloads, so it is the one named; a user or
+// repository lock under it is still recorded, so what lets a local pack past
+// the environment cannot let it past them.
+func TestOfflineEnvDoesNotHideAUserOrRepoLock(t *testing.T) {
+	t.Setenv(download.OfflineEnv, "1")
+	none := security.PolicyFile{Path: "/nonexistent"}
+	lock := "restrictions:\n  allow_network_downloads: false\n"
+
+	cfg := loadIn(t, none, lock, "")
+	if !strings.Contains(cfg.Restrictions.DownloadsForbiddenBy, download.OfflineEnv) {
+		t.Errorf("forbidden by %q, want the environment named first", cfg.Restrictions.DownloadsForbiddenBy)
+	}
+	if !strings.HasPrefix(cfg.Restrictions.DownloadsLockedBy, "user config ") {
+		t.Errorf("user lock under GRAPHLUME_OFFLINE=1: locked by %q, want the user config", cfg.Restrictions.DownloadsLockedBy)
+	}
+
+	cfg = loadIn(t, none, "", lock)
+	if !strings.HasPrefix(cfg.Restrictions.DownloadsLockedBy, "repo config ") {
+		t.Errorf("repo lock under GRAPHLUME_OFFLINE=1: locked by %q, want the repo config", cfg.Restrictions.DownloadsLockedBy)
+	}
+
+	cfg = loadIn(t, none, "", "")
+	if cfg.Restrictions.DownloadsLockedBy != "" {
+		t.Errorf("GRAPHLUME_OFFLINE=1 alone: locked by %q, want nothing", cfg.Restrictions.DownloadsLockedBy)
+	}
+}

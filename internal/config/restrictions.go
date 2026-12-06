@@ -74,7 +74,7 @@ func (r *restrictionsYAML) UnmarshalYAML(n *yaml.Node) error {
 // may refuse. Unset or anything else says nothing.
 func envLayer() security.Layer {
 	raw := strings.TrimSpace(os.Getenv(security.OfflineEnv))
-	l := security.Layer{Name: "environment (" + security.OfflineEnv + "=" + raw + ")"}
+	l := security.Layer{Name: "environment (" + security.OfflineEnv + "=" + raw + ")", Environment: true}
 	switch strings.ToLower(raw) {
 	case "1", "true", "yes", "on":
 		f := false

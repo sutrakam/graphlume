@@ -45,6 +45,13 @@ type Restrictions struct {
 	// allowed (each one still needs the user's consent). It covers indexer
 	// provisioning, the semantic model and every other fetch.
 	DownloadsForbiddenBy string `json:"downloads_forbidden_by,omitempty"`
+	// DownloadsLockedBy names the strongest layer other than the
+	// environment that set allow_network_downloads: false. Only the
+	// strongest layer is named above, so when GRAPHLUME_OFFLINE forbids
+	// downloads a user or repository lock under it is recorded here: what
+	// the environment alone lets through (a toolchain pack already on disk)
+	// a policy, user or repository lock still refuses.
+	DownloadsLockedBy string `json:"-"`
 	// RepoBuildForbiddenBy names the layer that set allow_repo_build:
 	// false. It beats --allow-repo-build and any consent in the user config.
 	RepoBuildForbiddenBy string `json:"repo_build_forbidden_by,omitempty"`
@@ -119,6 +126,9 @@ type Layer struct {
 	// Name says where the layer came from, for messages: "policy
 	// /etc/graphlume/policy.json", "user config ~/.config/graphlume/config.yml".
 	Name string `json:"-" yaml:"-"`
+	// Environment marks the GRAPHLUME_OFFLINE layer, which forbids the
+	// network and not files already on disk (see DownloadsLockedBy).
+	Environment bool `json:"-" yaml:"-"`
 
 	AllowNetworkDownloads *bool    `json:"allow_network_downloads,omitempty" yaml:"allow_network_downloads,omitempty"`
 	AllowedModelSHA256    []string `json:"allowed_model_sha256,omitempty" yaml:"allowed_model_sha256,omitempty"`
@@ -210,6 +220,9 @@ func (r *Restrictions) tighten(l Layer) []Override {
 		}
 	}
 	forbid(l.AllowNetworkDownloads, &r.DownloadsForbiddenBy, KeyAllowNetworkDownloads)
+	if a := l.AllowNetworkDownloads; a != nil && !*a && !l.Environment && r.DownloadsLockedBy == "" {
+		r.DownloadsLockedBy = l.Name
+	}
 	list(&r.ModelSHA256, l.AllowedModelSHA256, l.Name, KeyAllowedModelSHA256, reject)
 	list(&r.ModelHosts, l.AllowedModelHosts, l.Name, KeyAllowedModelHosts, reject)
 	switch e := l.EnforceAuditRedaction; {

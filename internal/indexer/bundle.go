@@ -228,8 +228,15 @@ func packPlatformOf(pack string) (string, error) {
 // policy, user or repository lock still does.
 func (p *Provisioner) InstallFromBundle(ctx context.Context, bundle string) ([]string, error) {
 	if by := p.Restrictions.DownloadsForbiddenBy; by != "" {
-		if !strings.HasPrefix(by, "environment ("+security.OfflineEnv+"=") {
-			return nil, fmt.Errorf("%s forbids installing indexers on this machine; ask whoever manages it", by)
+		// Only the strongest layer is named in DownloadsForbiddenBy; a
+		// policy, user or repository lock is kept in DownloadsLockedBy even
+		// when GRAPHLUME_OFFLINE outranks it.
+		lock := p.Restrictions.DownloadsLockedBy
+		if lock == "" && !strings.HasPrefix(by, "environment ("+security.OfflineEnv+"=") {
+			lock = by
+		}
+		if lock != "" {
+			return nil, fmt.Errorf("%s forbids installing indexers on this machine; ask whoever manages it", lock)
 		}
 		cp := *p
 		cp.Restrictions.DownloadsForbiddenBy = ""
