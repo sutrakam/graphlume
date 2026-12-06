@@ -10,15 +10,15 @@
 
 | Priority | Subsystem | Gap | Impact |
 |---|---|---|---|
-| **P1** | `internal/store`, `internal/registry` | Dual-pool write bypasses (`BeginTx` / `db.ExecContext` on reader pool instead of `BeginWrite` / `Writer()`) | Risk of `SQLITE_BUSY` on deferred lock upgrades and reader-connection pragma interference |
+| **P1** | `internal/store`, `internal/registry` | Dual-pool write bypasses on the main index (`BeginTx` / `db.ExecContext` on reader pool instead of `BeginWrite` / `Writer()`) | Risk of `SQLITE_BUSY` on deferred lock upgrades and reader-connection pragma interference (side-DB init migrations are P3) |
 | **P1** | `internal/pipeline` | `IncrementalStats.add` omits 6 stat fields on sliced runs | Silent under-reporting on multi-slice incremental drains |
-| **P1** | `internal/pipeline` | No pass-level snapshot isolation during multi-slice incremental drains | Concurrent MCP/CLI queries can read partially re-resolved edges mid-drain |
 | **P1** | `internal/graph` | `Traverse` runs unweighted BFS and applies confidence costs only after `MaxNodes` cutoff (`KNOWN LIMITATION` in `cost.go`) | Shallow low-confidence guesses can exhaust `MaxNodes = 1000` before deeper `exact`/`high` paths are visited |
-| **P1** | `internal/resolve/scip` | `toModelRange` leaves UTF-16 character offsets unconverted to UTF-8 byte columns | Column misalignment on multi-byte UTF-8 lines in `PromoteCalls` and `Proof.declaredBareCall` |
+| **P2** | `internal/pipeline` | No pass-level snapshot isolation during multi-slice incremental drains (design decision, `scaling-challenges C7`) | Concurrent MCP/CLI queries can see a mix of old and new across file batches (not corrupt data) |
+| **P2** | `internal/resolve/scip` | `toModelRange` leaves UTF-16 offsets unconverted to UTF-8 byte columns (deliberate streaming trade-off) | Affects only TS/Java lines with non-ASCII before the column; fixable via stored `file_text` |
 | **P2** | `internal/registry` | Incremental write amplification (`inPlaceRows` deletes/rewrites FTS, embeddings, coverage unconditionally) & un-prepared per-row SQL loops | High SQLite write cost during incremental & `reresolve` passes |
 | **P2** | `internal/pipeline`, `internal/registry` | Full-run Go scans (`NamesInFilesDefining`, `DistinctReceivers`, `DistinctImportRows`) & wide fallback in `splitCrossing` | `O(repo)` memory/CPU scans when common names or added/deleted files trigger re-resolution |
 | **P2** | `internal/parse` | `cgoBackend` (`-tags cgo_parser`) not wired in production, 4-grammar limit, symbols-only | No production escape hatch if `gotreesitter` stalls or hits arena limits on large monorepos |
-| **P2** | `internal/parse` | `gotreesitter` superlinear GLR arenas, `maxQueryDepth = 10000` bailout, `tree.Release()` leaks, C/C++ `#if` / grammar gaps | ~300 MB/file near 2 MiB limit; zero symbols/refs extracted past depth 10,000; missed defs in C/C++, F#, Swift, TSX |
+| **P2** | `internal/parse` | `gotreesitter` superlinear GLR arenas, `maxQueryDepth = 10000` bailout, missed `tree.Release()` arena returns, C/C++ `#if` / grammar gaps | ~300 MB/file near 2 MiB limit; zero symbols/refs extracted past depth 10,000; missed defs in C/C++, F#, Swift, TSX |
 | **P2** | `internal/resolve/infer` | Same-arity overload ambiguity, `MaxCandidates = 8` cap drops, inactive Go receiver narrowing, zero heuristic Go `IMPLEMENTS` | Limits heuristic precision/recall when SCIP/`gotypes` cannot run |
 | **P2** | `internal/graph` | Double SQL pass in `LoadCSR`, uncached `calculatePercentileDegree` in `CSRGraph.Traverse`, `PathsMatchingVia` bypassing CSR | Unnecessary latency and memory churn on large graph queries |
 | **P3** | `internal/semantic` | `BitMatrix.Shortlist` `O(N * Words)` linear scan, unpublished `models-v1` release asset | Linear scaling in vector shortlist; `semantic enable` needs `models-v1` published |
@@ -50,8 +50,8 @@
   - If `deeper(tree.RootNode(), maxQueryDepth)` exceeds `maxQueryDepth = 10000`, querying aborts (`StatusPartial`, `ParseReasonBudgetExceeded`) with **zero definitions and zero references** extracted.
 - **Unbounded step/query intervals (`generic.go:1266-1270`):**
   - Timeout/cancellation flags are polled ~once per 1,000 parser steps, and query execution has a per-pattern work budget in gotreesitter but no wall-clock timeout.
-- **Minor `tree.Release()` leaks:**
-  - `generic.go:756` clears `tree = nil` without calling `tree.Release()` on the kept tree; `sfc.go:184-187` (`dropForeignMethods`) parses `body` via `inner.parseTree` without calling `tree.Release()`.
+- **Missed `tree.Release()` arena returns (not a memory leak):**
+  - `gotreesitter.Tree.Release()` decrements arena references held by a tree (`generic.go:670-671` releases the replaced tree's arena before re-parsing). Because the tree is pure Go, `generic.go:756` setting `tree = nil` (and `sfc.go:184-187` `dropForeignMethods` omitting `Release()`) still allows GC collection and is not a leak; at most it misses returning the arena to the pool early.
 - **Hard walker caps:**
   - `shapeMaxDepth = 400`, `shapeMaxReceiver = 240` (`shape.go:66, 70`), `pyMaxDepth = 400` (`pyscope.go:129`), `constructorDelegations` depth cap `200` (`delegation.go:47`), `maxSignatureBytes = 240` / `maxSignatureLines = 6` (`signature.go:11-12`), and `maskRetryErrorLimit["swift"] = 100` (`cmacro.go:778`).
 
@@ -105,17 +105,16 @@
      - `reexport.go:79-100`: colliding suffixes in `bySuffix` are marked `\x00ambiguous` and return false.
      - `enclosing` (`resolver.go:2242-2262`): symbols with `EndLine == 0` cover only `StartLine`.
 
-### 2.2 SCIP Ingestion & `gotypes` (`internal/resolve/scip/`, `scipimport/`, `gotypes/`, `attrib/`)
-1. **UTF-16 vs UTF-8 column mismatch (`scip/ingest.go:763-777`):** `toModelRange` explicitly notes `"Columns are passed through unchanged, and that is a known fidelity gap:"`—UTF-16 character offsets emitted by JVM/TypeScript SCIP indexers are not converted to UTF-8 byte columns, risking misses in column-exact joins (`PromoteCalls`, `Proof.declaredBareCall`).
+### 2.2 SCIP Ingestion & `gotypes` (`internal/resolve/scip/`, `scipimport/`, `gotypes/`)
+1. **UTF-16 vs UTF-8 column trade-off (P2, `scip/ingest.go:763-777`):** `toModelRange` intentionally leaves UTF-16 character offsets unconverted to UTF-8 byte columns to keep ingestion streaming. It affects only TypeScript and Java lines containing non-ASCII characters before the column, and a fix in `scipimport` does not need to re-read files from disk—GraphLume already stores `file_text`, so only UTF-16 documents containing non-ASCII text need conversion.
 2. **Dropped SCIP information (`scip/ingest.go:240-247, 483-487`, `scip/kinds.go`):**
    - `Index.external_symbols`, `ForwardDefinition` (as definitions), `is_type_definition`, `is_definition`, `Occurrence.syntax_kind`, and `Occurrence.diagnostics` are ignored; only `IsImplementation` relationships emit edges.
    - `ReadAccess`/`WriteAccess` roles fold into generic `EdgeReferences`; richer SCIP symbol kinds (`Struct`, `Enum`, `Union`, `Macro`, `Constructor`, `Getter`) collapse into GraphLume's smaller kind enum.
    - `exported` (`kinds.go:222`) guesses `!IsLocalSymbol`, treating all global SCIP symbols as exported.
    - `unnamedPackage` (`ingest.go:389-404`): tools emitting empty package fields (e.g., `scip-clang`) cannot separate repo vs external symbols by package.
    - `maxSymbolInfoCache = 1 << 18` (`ingest.go:410, 432-434`): drops and reallocates `infoCache` once exceeded.
-3. **`scipimport` matching & downgrade boundaries (`scipimport/import.go`, `proof.go`, `attrib/attrib.go`):**
-   - `symbolTable.lookup` falls back to `byPathName` only when `len(ids) == 1` in a file; `ImportFacts` enforces `strict: true` (line 446), and `Model.KindFile` symbols are skipped because committed runs refuse symbol inserts.
-   - `attrib.Confidence` (`attrib.go:59-64`) only downgrades non-direct `ConfidenceExact` when `engine.EdgeCorrectness()` is enabled (though `provenOnlyIfDirect` in `scipimport/import.go:1138-1143` and `lsp/bridge.go:311-316` correctly enforces it unconditionally).
+3. **`scipimport` matching boundaries (`scipimport/import.go`, `proof.go`):**
+   - `symbolTable.lookup` falls back to `byPathName` only when `len(ids) == 1` in a file; `ImportFacts` enforces `strict: true` (line 446), and `model.KindFile` symbols are skipped because committed runs refuse symbol inserts.
    - `scip.PromoteCalls` (`scip/calls.go:329-474`) leaves calls as `REFERENCES` whenever `HasCall` is missing, receiver flags match, column counts mismatch, or two distinct `DstID`s sit on the same column.
 4. **`gotypes` scope & degradation boundaries (`internal/resolve/gotypes/`):**
    - Host `GOOS`/`GOARCH` build tags only; `cgo` uses `FakeImportC: true`; generic types/interfaces and promoted methods are skipped from `implements` emission (`implements.go:25-48, 157-163`).
@@ -135,11 +134,12 @@
 ### 3.1 Dual-Pool Write Bypasses (`internal/store/sqlite.go`)
 `sqlite.go:46-52, 76-94` establishes a reader pool (up to 8 deferred-transaction connections) and a single-connection writer pool (`_txlock=immediate`), requiring every write to go through `BeginWrite` / `Writer()`. The following paths bypass that invariant on the reader pool:
 
-- **Write transactions via `r.db.BeginTx` (deferred lock upgrade risks immediate `SQLITE_BUSY`):**
+- **Write transactions via `r.db.BeginTx` on main index (P1 — deferred lock upgrade risks immediate `SQLITE_BUSY`):**
   - `internal/registry/stablekey_store.go:72` (`BackfillStableKeys`)
   - `internal/registry/keptedges.go:17` (`RevertKeptCompilerEdges`)
   - `internal/registry/scipkeys.go:22` (`RecordSCIPKeys`)
-  - `internal/store/deps_schema.go:136` (`migrateDeps`), `hooks_schema.go:115` (`migrateHooks`), `workspace_schema.go:233` (`migrateWorkspace`)
+- **Side-DB init migrations via `db.BeginTx` (P3 — low risk):**
+  - `internal/store/deps_schema.go:136` (`migrateDeps`), `hooks_schema.go:115` (`migrateHooks`), `workspace_schema.go:233` (`migrateWorkspace`) run once right after opening small side databases (`InitDepsDB`, etc.) with nothing else writing.
 - **Direct autocommit writes & maintenance PRAGMAs on `r.db` / `db`:**
   - `internal/registry/references.go:230-238` (`EachFilePageWithRefs` — `UPDATE symbol_references`)
   - `internal/registry/registry.go:140` (`BeginRun`), `:223` (`AddRecoveredPanics`), `:692` (`StampProducer`), `:718` (`StampGitRevision`)
@@ -153,8 +153,8 @@
 ### 3.2 Incremental Correctness, Consistency & Write Amplification
 1. **Sliced stats omission (`internal/pipeline/incremental_slices.go:71-82`):**
    - `IncrementalStats.add` omits `DefinitionsBackfilled`, `ScopedBinders`, `ScopedClientCalls`, `GoTypesFiles`, `DurableFiles`, and `ReResolvedPaths`.
-2. **No pass-level snapshot isolation during sliced drains (`incremental_slices.go:24-68`, `scaling-challenges C7`):**
-   - Multi-slice drains commit each `batch` in place onto the live `runID`, so concurrent readers see partially updated edges until all slices finish.
+2. **No pass-level snapshot isolation during sliced drains (P2, design decision in `scaling-challenges C7`):**
+   - Multi-slice drains commit each `batch` in place onto the live `runID`, so concurrent readers can see a mix of old and new across file batches (not corrupt data) until all slices finish.
 3. **Unconditional churn & un-prepared SQL loops (`internal/registry/replace_inplace.go:193-270`):**
    - `inPlaceRows` unconditionally deletes/re-inserts `files_fts`, `files_fts_map`, `file_text`, `defs_fts`, `symbol_embeddings` (line 219 deletes embeddings even for kept symbols), `symbol_coverage`, `compiler_coverage`, and all `perFileTables`, and runs 2-pass `UPDATE symbols` (`start_line = -id, stable_key = NULL` then full update) per matched symbol.
    - `DeferBulkObjects` (`bulkload.go`) drops/rebuilds secondary indexes and `run_stats_*`/`file_rollup_*` triggers only for full loads, not incremental passes.
@@ -164,7 +164,7 @@
    - `filesNaming` loads all `DistinctReceivers` of the run and splits segments in Go; `filesImporting` loads all `DistinctImportRows` and scans per frontier hop (`pipeline/reresolve.go:875-942`).
    - `splitCrossing` v2 (`pipeline/reresolve.go:501-518`) falls back to wide selection whenever any file was added or deleted (`len(p.oldPaths) > 0`).
 5. **Enrichment vs incremental lock contention & multi-repo isolation (`scaling-challenges C8–C9`):**
-   - Background SCIP/`gotypes` enrichment contends for the single SQLite writer lock and loses proof on file replacement (contributing to `pulse` staying at 6.9% proof).
+   - Background SCIP/`gotypes` enrichment shares the single SQLite writer lock with incremental updates and can be invalidated by file replacement. (Note: `pulse` staying at 6.9% proof was caused by missing Node leaving Python [9,504 files] and TypeScript [7,681 files] unindexed, plus Android Java being unindexable by `scip-java`—not lock contention.)
    - No machine-wide coordinator manages CPU/memory across multiple repositories (6 concurrent `serve` processes observed on one repo in `pulse`).
 
 ---
@@ -205,7 +205,7 @@
    - Skip `DELETE FROM symbol_embeddings` for kept symbols whose semantic text/signature didn't change in `inPlaceRows`.
    - Replace `NamesInFilesDefining` and `DistinctReceivers` full-run Go scans with indexed prefix/materialized lookup tables, and preserve `splitCrossing` v2 across added/deleted files.
 3. **Graph & SCIP Accuracy (P2):**
-   - Convert UTF-16 character columns to UTF-8 byte offsets in `scip/ingest.go` (`toModelRange`) using document line byte offsets.
+   - Convert UTF-16 character columns to UTF-8 byte offsets during `scipimport` using GraphLume's stored `file_text` only for UTF-16 documents that contain non-ASCII text.
    - Cache `calculatePercentileDegree` via `Graph.hubLimits` inside `CSRGraph` and collapse `LoadCSR` from two SQL scans to one pass (or cached edge count).
 4. **Tree-sitter Resilience & Heuristic Recall (P2):**
    - Complete reference/import extraction in `backend_cgo.go` so `-tags cgo_parser` can serve as a true production fallback for `go`/`java`/`python`/`typescript`.
