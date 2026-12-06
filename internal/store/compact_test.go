@@ -260,3 +260,27 @@ func TestCheckpointWaitsForTheWriter(t *testing.T) {
 		t.Fatalf("checkpoint after the writer committed = %q, %v; want truncate", o.mode, o.err)
 	}
 }
+
+// The checkpoint zeroes the writer connection's busy timeout for itself alone.
+// That connection is never recycled, so when the caller's context is cancelled
+// mid-checkpoint the timeout must still be put back; otherwise every later
+// write that meets a lock fails with SQLITE_BUSY at once instead of waiting.
+func TestCheckpointRestoresBusyTimeoutAfterCancel(t *testing.T) {
+	db := openMigrated(t, filepath.Join(t.TempDir(), "idx.db"))
+	if !db.SeparateWriter() {
+		t.Fatal("the disk store has no separate writer; this test would prove nothing")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	checkpointStarted = cancel
+	t.Cleanup(func() { checkpointStarted = nil })
+
+	_, _ = checkpointWAL(ctx, db)
+
+	var ms int
+	if err := db.Writer().QueryRowContext(context.Background(), "PRAGMA busy_timeout").Scan(&ms); err != nil {
+		t.Fatal(err)
+	}
+	if ms != db.busyMillis {
+		t.Fatalf("writer busy_timeout after a cancelled checkpoint = %d, want %d", ms, db.busyMillis)
+	}
+}

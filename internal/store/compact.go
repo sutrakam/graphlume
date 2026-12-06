@@ -200,9 +200,14 @@ func checkpointWAL(ctx context.Context, db *DB) (string, error) {
 	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
 		return "", err
 	}
+	// The writer connection is never recycled, so the timeout goes back even
+	// when ctx is cancelled mid-checkpoint.
 	defer func() {
-		_, _ = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", db.busyMillis))
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA busy_timeout = %d", db.busyMillis))
 	}()
+	if checkpointStarted != nil {
+		checkpointStarted()
+	}
 
 	var busy, logPages, done int
 	err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logPages, &done)
@@ -217,6 +222,10 @@ func checkpointWAL(ctx context.Context, db *DB) (string, error) {
 	}
 	return "passive", nil
 }
+
+// checkpointStarted, when set by a test, runs once the writer connection's busy
+// timeout is zeroed, so a test can cancel the context mid-checkpoint.
+var checkpointStarted func()
 
 // CheckpointWAL checkpoints the WAL into the database and truncates it when
 // no reader is in the way, falling back to a passive checkpoint. It returns
