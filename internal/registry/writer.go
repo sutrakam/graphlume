@@ -60,6 +60,10 @@ type Writer struct {
 	maxAge  time.Duration
 	txStart time.Time
 
+	// segmentsCleared is whether this Writer has cleared its run's segment
+	// index marker (once, on its first transaction).
+	segmentsCleared bool
+
 	// failed latches the first error. Once a statement inside a batch fails the
 	// transaction is doomed, and letting the caller keep adding rows would turn
 	// one clear error into a pile of confusing ones.
@@ -353,6 +357,15 @@ func (w *Writer) ensureTx(ctx context.Context) error {
 	if err != nil {
 		_ = tx.Rollback()
 		return w.fail(err)
+	}
+	if !w.segmentsCleared {
+		// The Writer does not maintain the segment index (segments.go); the
+		// next lookup rebuilds the run's rows from what this Writer wrote.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM segment_index_built WHERE index_run_id = ?`, w.runID); err != nil {
+			_ = tx.Rollback()
+			return w.fail(fmt.Errorf("registry: clear segment index: %w", err))
+		}
+		w.segmentsCleared = true
 	}
 	w.tx, w.st, w.n = tx, st, 0
 	w.rowCtx = context.WithoutCancel(ctx)

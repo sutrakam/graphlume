@@ -161,7 +161,7 @@ func replaceFileReferencesTx(
 			return fmt.Errorf("registry: re-add import %q: %w", imp.Path, err)
 		}
 	}
-	return nil
+	return addSegmentsTx(ctx, st, runID, refs, imports)
 }
 
 // AddImport stages one import.

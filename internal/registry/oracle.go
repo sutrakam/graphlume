@@ -267,6 +267,9 @@ var oracleIgnoredTables = map[string]string{
 	"resolve_owed":        "deferred run-wide pass flags for incremental re-resolution; bookkeeping, not repository facts",
 	"file_import_targets": "which files each file's imports resolved to at its last resolve, kept for the v2 selection; a function of what was last resolved, not a repository fact",
 	"file_hashes":         "what the incremental selection compared last pass; the v1 engine does not write it, so it differs between paths that hold the same facts",
+	"receiver_segments":   "an over-approximating lookup of receivers by name segment; derived from symbol_references, may hold receivers that are gone",
+	"import_segments":     "an over-approximating lookup of imports by name segment; derived from file_imports, may hold imports that are gone",
+	"segment_index_built": "whether the run's segment lookups are built; bookkeeping, not a repository fact",
 }
 
 // oracleIgnoredColumns are columns of section tables no section hashes. "*"

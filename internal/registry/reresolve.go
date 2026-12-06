@@ -312,6 +312,7 @@ func (r *Registry) FilesReferencingNamesFolded(ctx context.Context, runID int64,
 // on. Read from idx_refs_run_receiver (migration 0001), so it costs one pass over that
 // index, not over the table.
 func (r *Registry) DistinctReceivers(ctx context.Context, runID int64) ([]string, error) {
+	runWideNameScans.Add(1)
 	return r.strings(ctx, `
 		SELECT DISTINCT receiver FROM symbol_references INDEXED BY idx_refs_run_receiver
 		 WHERE index_run_id = ? AND receiver <> ''`, runID)
@@ -334,6 +335,7 @@ type ImportRow struct {
 // DistinctImportRows lists every distinct (path, alias) a file of the run
 // imports.
 func (r *Registry) DistinctImportRows(ctx context.Context, runID int64) ([]ImportRow, error) {
+	runWideNameScans.Add(1)
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT DISTINCT path, alias FROM file_imports WHERE index_run_id = ?`, runID)
 	if err != nil {
