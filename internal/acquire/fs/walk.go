@@ -65,6 +65,7 @@ const (
 	SkipSymlinkEscape = "symlink_escapes_root"
 	SkipIrregular     = "irregular"
 	SkipUnreadable    = "unreadable"
+	SkipDataDump      = "data_dump"
 )
 
 // Discovered is one file found by the walk, with everything needed to decide
@@ -176,7 +177,9 @@ type Walker struct {
 	includeHidden []pattern
 
 	maxFileSize int64
-	workers     int
+	// includeDataDumps is index.include_data_dumps; see datadump.go.
+	includeDataDumps bool
+	workers          int
 }
 
 // NewWalker compiles cfg's include/exclude globs and validates root.
@@ -208,6 +211,7 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 	if cfg.MaxFileBytes > 0 {
 		w.maxFileSize = cfg.MaxFileBytes
 	}
+	w.includeDataDumps = cfg.IncludeDataDumps
 
 	include := cfg.Include
 	if len(include) == 0 {
@@ -695,6 +699,8 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 		// advice. The same sniff as a file under the limit, of its head only.
 		if headIsBinary(full) {
 			d.SkipReason = SkipBinary
+		} else if !w.includeDataDumps && isDataExt(rel) {
+			d.SkipReason = SkipDataDump
 		}
 		return d
 	}
@@ -712,6 +718,14 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 			}
 			return d
 		}
+	}
+
+	// A SQL file that is only rows is an export, not schema (datadump.go).
+	// An unchanged file the trust carried forward is not looked at again.
+	if !w.includeDataDumps && sqlHeadIsData(full, rel) {
+		d.setDetection(w.detector.Detect(rel, nil, siblings))
+		d.Skipped, d.SkipReason = true, SkipDataDump
+		return d
 	}
 
 	var head *[]byte

@@ -759,7 +759,8 @@ func TestWalkStreamMatchesWalk(t *testing.T) {
 
 // TestWalkCallsAnOversizedBinaryBinary: an 18 MiB .xlsx was listed as "too
 // large" with the advice to raise the size limit, which would never index a
-// spreadsheet. Its head is sniffed like any file's, and it is binary.
+// spreadsheet. Its head is sniffed like any file's, and it is binary. An
+// oversized SQL export is data (U-11), not "too large".
 func TestWalkCallsAnOversizedBinaryBinary(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -771,7 +772,7 @@ func TestWalkCallsAnOversizedBinaryBinary(t *testing.T) {
 	if x, _ := lookup(got, "export.xlsx"); x.SkipReason != SkipBinary || x.ContentHash != "" {
 		t.Errorf("export.xlsx: reason %q hash %q, want binary and unhashed", x.SkipReason, x.ContentHash)
 	}
-	if d, _ := lookup(got, "dump.sql"); d.SkipReason != SkipTooLarge {
-		t.Errorf("dump.sql: reason %q, want %q", d.SkipReason, SkipTooLarge)
+	if d, _ := lookup(got, "dump.sql"); d.SkipReason != SkipDataDump {
+		t.Errorf("dump.sql: reason %q, want %q", d.SkipReason, SkipDataDump)
 	}
 }

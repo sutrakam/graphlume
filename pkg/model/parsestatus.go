@@ -87,6 +87,8 @@ const (
 	ParseReasonSymlinkEscape ParseReason = "symlink_escapes_root"
 	ParseReasonIrregular     ParseReason = "irregular"
 	ParseReasonUnreadable    ParseReason = "unreadable"
+	// ParseReasonDataDump (status skipped): the walk left the file out as data (index.include_data_dumps).
+	ParseReasonDataDump ParseReason = "data_dump"
 
 	// ParseReasonLegacy marks a row an older build wrote under the old meaning
 	// of partial: "parsed, but no symbol or reference was recorded". It says
@@ -114,6 +116,7 @@ var knownParseReasons = map[ParseReason]bool{
 	ParseReasonSymlinkEscape:      true,
 	ParseReasonIrregular:          true,
 	ParseReasonUnreadable:         true,
+	ParseReasonDataDump:           true,
 }
 
 // FormatParseError builds the text stored in files.parse_error: the reason
