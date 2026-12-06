@@ -22,6 +22,7 @@ import (
 // finds them again. This is what a pass that takes minutes needs, where one
 // transaction-sized unit of work thrown away at a time limit would be started
 // over, whole, by every trigger.
+// The run's pending set (registry.SetPendingChanges) names the files not applied yet, so readers can tell which files are mid-update.
 func incrementalInSlices(
 	ctx context.Context,
 	reg *registry.Registry,
@@ -42,7 +43,14 @@ func incrementalInSlices(
 		}
 	}
 	if batch <= 0 || len(work) <= batch {
-		return Incremental(ctx, reg, runID, walker, changes, opts)
+		s, err := Incremental(ctx, reg, runID, walker, changes, opts)
+		if err != nil {
+			return s, err
+		}
+		return s, reg.SetPendingChanges(ctx, runID, nil)
+	}
+	if err := reg.SetPendingChanges(ctx, runID, pendingOf(work)); err != nil {
+		return IncrementalStats{}, err
 	}
 
 	began := time.Now()
@@ -62,10 +70,27 @@ func incrementalInSlices(
 		if err != nil {
 			return total, err
 		}
+		applied := make([]string, 0, end-done)
+		for _, ch := range work[done:end] {
+			applied = append(applied, ch.Path)
+		}
+		if err := reg.DropPendingChanges(ctx, runID, applied); err != nil {
+			return total, err
+		}
 		done = end
 	}
 	total.Remaining = int64(len(work) - done)
 	return total, nil
+}
+
+// pendingOf is the pending-change rows for work: the files a sliced pass has
+// not applied yet. See docs/design/a10-sliced-drain-consistency.md.
+func pendingOf(work []FileChange) []registry.PendingChange {
+	out := make([]registry.PendingChange, len(work))
+	for i, ch := range work {
+		out[i] = registry.PendingChange{Path: ch.Path, Kind: string(ch.Kind)}
+	}
+	return out
 }
 
 // add sums what another step did.

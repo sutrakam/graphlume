@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 	"time"
 )
@@ -166,5 +167,65 @@ func TestShouldYieldStopsBetweenSteps(t *testing.T) {
 	})
 	if err != nil || stats.Remaining != 0 {
 		t.Fatalf("second pass: %+v %v", stats, err)
+	}
+}
+
+// TestSlicedPassRecordsTheFilesItHasNotApplied: between steps the run's
+// pending set names exactly the changed files not yet applied; a pass that
+// yields leaves the rest recorded; the pass that finishes clears it.
+func TestSlicedPassRecordsTheFilesItHasNotApplied(t *testing.T) {
+	ctx := context.Background()
+	tree := map[string]string{}
+	for _, n := range []string{"a", "b", "c", "d"} {
+		tree[n+".go"] = "package p\n\nfunc " + n + "() {}\n"
+	}
+	h := newHarness(t, tree)
+	h.resolveAll()
+	h.apply([]equivOp{
+		writeOp("a.go", "package p\n\nfunc a() { b() }\n"),
+		writeOp("b.go", "package p\n\nfunc b() { c() }\n"),
+		writeOp("c.go", "package p\n\nfunc c() { d() }\n"),
+		writeOp("d.go", "package p\n\nfunc d() {}\n\nfunc e() {}\n"),
+	})
+	pending := func() []string {
+		got, err := h.reg.PendingChanges(ctx, h.runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var paths []string
+		for _, c := range got {
+			paths = append(paths, c.Path)
+		}
+		sort.Strings(paths)
+		return paths
+	}
+	var seen [][]string
+	dir := t.TempDir()
+	stats, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{
+		RunningAs: harnessBuild, Batch: 1, ResolveCap: 1, BacklogDir: dir,
+		ShouldYield: func() bool {
+			seen = append(seen, pending())
+			return len(seen) == 2 // stop after the second step
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 || len(seen[0]) != 3 || len(seen[1]) != 2 {
+		t.Fatalf("pending between steps = %v, want 3 files then 2", seen)
+	}
+	if stats.Remaining != 2 {
+		t.Fatalf("Remaining = %d, want 2", stats.Remaining)
+	}
+	if left := pending(); len(left) != 2 || left[0] != seen[1][0] || left[1] != seen[1][1] {
+		t.Fatalf("after yielding, pending = %v, want %v", left, seen[1])
+	}
+	if _, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{
+		RunningAs: harnessBuild, Batch: 1, ResolveCap: 1, BacklogDir: dir,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if left := pending(); len(left) != 0 {
+		t.Fatalf("a finished pass left pending %v", left)
 	}
 }
