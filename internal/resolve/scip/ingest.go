@@ -90,6 +90,13 @@ type Options struct {
 	// and the packages its definitions belong to. Off by default: an import
 	// that only writes edges has no use for them and they cost memory.
 	KeepSites bool
+
+	// Text, when set, returns the text GraphLume indexed for a repo-relative
+	// path, and false when it holds none. It is asked only for a document whose
+	// PositionEncoding counts UTF-16 or UTF-32 units, so that its columns can
+	// become the byte columns model.Position.Col promises; lines that are all
+	// ASCII are left as the indexer wrote them. Nothing is read from disk.
+	Text func(repoPath string) (string, bool)
 }
 
 // Stats is the report of one ingest.
@@ -107,6 +114,12 @@ type Stats struct {
 	// toModelRange — so a consumer that needs byte columns can tell when a
 	// conversion is owed.
 	PositionEncoding string
+	// ColumnsConverted counts UTF-16 or UTF-32 documents whose columns were
+	// turned into bytes from the text Options.Text returned (those with a
+	// non-ASCII line). ColumnsUnconverted counts those whose text was not
+	// available: their columns stay in the indexer's units.
+	ColumnsConverted   int64
+	ColumnsUnconverted int64
 
 	BytesRead int64
 
@@ -346,6 +359,30 @@ func (run *ingestRun) visitExternalSymbol(_ context.Context, _ *scippb.SymbolInf
 	return nil
 }
 
+// columnsFor is document d's column map, or nil when its columns are already
+// bytes, its text is all ASCII, or its text is not available.
+func (run *ingestRun) columnsFor(d *scippb.Document, repoPath string) *columnMap {
+	enc := d.GetPositionEncoding()
+	if enc != scippb.PositionEncoding_UTF16CodeUnitOffsetFromLineStart &&
+		enc != scippb.PositionEncoding_UTF32CodeUnitOffsetFromLineStart {
+		return nil
+	}
+	var text string
+	ok := false
+	if run.opts.Text != nil {
+		text, ok = run.opts.Text(repoPath)
+	}
+	if !ok {
+		run.st.ColumnsUnconverted++
+		return nil
+	}
+	m := newColumnMap(enc, text)
+	if m != nil {
+		run.st.ColumnsConverted++
+	}
+	return m
+}
+
 func (run *ingestRun) visitDocument(ctx context.Context, d *scippb.Document) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -374,7 +411,7 @@ func (run *ingestRun) visitDocument(ctx context.Context, d *scippb.Document) err
 		run.st.PositionEncoding = d.GetPositionEncoding().String()
 	}
 
-	facts := run.convert(d, repoPath)
+	facts := run.convert(d, repoPath, run.columnsFor(d, repoPath))
 
 	run.emitting = true
 	err := run.emit(ctx, facts)
@@ -456,7 +493,7 @@ type definition struct {
 
 // convert turns one document into FileFacts. Everything it allocates is scoped
 // to this call, which is what bounds ingest memory by document.
-func (run *ingestRun) convert(d *scippb.Document, repoPath string) *FileFacts {
+func (run *ingestRun) convert(d *scippb.Document, repoPath string, cols *columnMap) *FileFacts {
 	facts := &FileFacts{
 		Path:     repoPath,
 		Language: d.GetLanguage(),
@@ -543,6 +580,7 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string) *FileFacts {
 			run.st.Rangeless++
 			continue
 		}
+		rng = cols.rng(rng)
 		run.st.Definitions++
 
 		fqn := qualifyFQN(repoPath, sym)
@@ -558,7 +596,7 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string) *FileFacts {
 
 		def := &definition{fqn: fqn, placeholder: next, name: rng}
 		if enc, ok := occ.EnclosingSourceRange(); ok {
-			def.enclosing, def.hasBody = enc, true
+			def.enclosing, def.hasBody = cols.rng(enc), true
 		}
 		defs[sym] = def
 		next--
@@ -585,6 +623,7 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string) *FileFacts {
 			run.st.Rangeless++
 			continue
 		}
+		rng = cols.rng(rng)
 		run.st.References++
 		kind := edgeKind(occ.GetSymbolRoles())
 		if kind == model.EdgeImports {
@@ -762,13 +801,10 @@ func displayName(sym string, si *scippb.SymbolInformation) string {
 
 // toModelRange converts SCIP's 0-indexed lines to model's 1-indexed ones.
 //
-// Columns are passed through unchanged, and that is a known fidelity gap:
-// SCIP characters are counted in the document's PositionEncoding (UTF-16 units
-// for JVM and TypeScript indexers, UTF-8 bytes for Go and Rust ones), while
-// model.Position.Col is documented as a byte column. Converting would require
-// reading every source file, which would undo the streaming property this
-// package exists for. The encoding is reported in Stats so a consumer that
-// needs byte columns knows when a conversion is owed.
+// Columns are passed through as given. convert has already turned a UTF-16
+// or UTF-32 document's columns into bytes where its text was available (see
+// Options.Text and columnMap); where it was not, they stay in the indexer's
+// units and the document is counted in Stats.ColumnsUnconverted.
 func toModelRange(r scippb.Range) model.Range {
 	return model.Range{
 		Start: model.Position{Line: int(r.Start.Line) + 1, Col: int(r.Start.Character)},

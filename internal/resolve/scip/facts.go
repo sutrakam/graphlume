@@ -157,9 +157,11 @@ type Site struct {
 	Package string
 	// Local is true for a document-scoped symbol (a variable, a parameter).
 	Local bool
-	// Col is the 0-based column the occurrence starts at, in the document's
-	// position encoding, and Len how many units it spans (0 when it spans
-	// lines). With Line they place the occurrence against a parsed reference.
+	// Col is the 0-based column the occurrence starts at, in bytes when the
+	// document's text was available (Options.Text), else in the document's
+	// position encoding, and Len how many of those units it spans (0 when it
+	// spans lines). With Line they place the occurrence against a parsed
+	// reference.
 	Col, Len int
 	// Declared is true for a local symbol this same document defines (a
 	// variable, a parameter, a function written inside another function), as
