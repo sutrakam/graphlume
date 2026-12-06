@@ -467,8 +467,10 @@ func cleanProjectMCP(root, home string, dryRun bool) ([]string, error) {
 
 func cleanProjectIndex(root, _ string, dryRun bool) ([]string, error) {
 	p := filepath.Join(root, IndexDir)
-	if _, err := os.Stat(p); err != nil {
+	if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("look at %s: %w", p, err)
 	}
 	if !dryRun {
 		if err := os.RemoveAll(p); err != nil {
@@ -481,10 +483,12 @@ func cleanProjectIndex(root, _ string, dryRun bool) ([]string, error) {
 func cleanProjectCache(root, _ string, dryRun bool) ([]string, error) {
 	dir, err := pipeline.CompilerCacheDir(root)
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("find the compiler cache: %w", err)
 	}
-	if _, err := os.Stat(dir); err != nil {
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("look at %s: %w", dir, err)
 	}
 	if !dryRun {
 		if err := os.RemoveAll(dir); err != nil {
@@ -499,7 +503,10 @@ func cleanProjectRegistry(root, home string, dryRun bool) ([]string, error) {
 		return nil, nil
 	}
 	reg, err := multirepo.LoadGlobalRegistry(home)
-	if err != nil || !projectRegistered(reg, root) {
+	if err != nil {
+		return nil, fmt.Errorf("read the project registry: %w", err)
+	}
+	if !projectRegistered(reg, root) {
 		return nil, nil
 	}
 	if !dryRun {
@@ -546,7 +553,7 @@ func dirSize(dir string) int64 {
 	var n int64
 	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
-			return nil
+			return nil //nolint:nilerr // an unreadable entry counts for nothing; the rest is still summed
 		}
 		if fi, err := d.Info(); err == nil {
 			n += fi.Size()
