@@ -206,7 +206,7 @@ type NPMPeer struct {
 // refuses to install through that channel, which is the fail-closed behaviour;
 // see TestProvisionRefusesWithoutRecordedDigest. Users who already have these
 // tools on PATH are unaffected, since a preexisting binary is used as-is.
-var pins = []Pin{
+var fixedPins = []Pin{
 	{
 		Indexer:     SCIPGo,
 		Language:    LangGo,
@@ -313,19 +313,6 @@ var pins = []Pin{
 		MaxLanguageRelease: 25,
 	},
 	{
-		// scip-ruby is a Sorbet-based standalone binary indexer for Ruby.
-		// It reads and type-checks Ruby source code without running repository code.
-		Indexer:       SCIPRuby,
-		Language:      LangRuby,
-		Version:       "0.5.1",
-		Binary:        "scip-ruby",
-		VersionArgs:   []string{"--version"},
-		Channel:       ChannelStandaloneRelease,
-		ReleaseURL:    rubyReleaseURL(),
-		ReleaseSHA256: rubyReleaseSHA256(),
-		InstallHint:   "download the scip-ruby release from https://github.com/sourcegraph/scip-ruby/releases or run `gem install scip-ruby`",
-	},
-	{
 		// svelte2tsx is the Svelte language tools' converter from a .svelte
 		// component to TypeScript, with a source map back to the component.
 		// It is a library with no command: GraphLume runs it with node through
@@ -343,65 +330,6 @@ var pins = []Pin{
 		// it was pinned, so a supply-chain problem has had time to surface:
 		// svelte 5.57.3 was published 2026-10-26, typescript 5.9.3 2025-09-30.
 		InstallHint: "graphlume init --indexers (offered for a TypeScript project with a svelte.config file)",
-	},
-}
-
-func rubyReleaseURL() string {
-	switch runtime.GOOS + "/" + hostArch() {
-	case "darwin/arm64":
-		return "https://github.com/sourcegraph/scip-ruby/releases/download/scip-ruby-v0.5.1/scip-ruby-arm64-darwin"
-	case "linux/amd64":
-		return "https://github.com/sourcegraph/scip-ruby/releases/download/scip-ruby-v0.5.1/scip-ruby-x86_64-linux"
-	default:
-		return ""
-	}
-}
-
-func rubyReleaseSHA256() string {
-	switch runtime.GOOS + "/" + hostArch() {
-	case "darwin/arm64":
-		return "af0c8be10e714b56eb4a9ac64ec0014e7eff15cca86eb77a88eac58be222ddb1"
-	case "linux/amd64":
-		return "3b0eec58c00d2c742e182fc9070a048d933ff6485098bcc3e3c8b28fbcf32c8e"
-	default:
-		return ""
-	}
-}
-
-// userPins are indexers GraphLume runs when they are installed and never
-// installs: no exact version with a digest could be recorded for them without
-// downloading, so there is nothing to verify an install against. They are
-// deliberately absent from Pins(), the table `indexers pins` prints and CI
-// keys a cache on, which lists only what GraphLume may fetch.
-//
-// How each is invoked comes from the tool's own published interface, not from
-// running it (neither is installed on the machine this was written on):
-//
-//	rust-analyzer scip <path> [--output <file>] [--config-path <file>]
-//	    rust-analyzer's crates/rust-analyzer/src/cli/flags.rs: `path` is a
-//	    required positional, --output defaults to index.scip, and
-//	    --config-path names a JSON file of rust-analyzer settings.
-//	scip-clang --compdb-path=<compile_commands.json>   scip-clang's
-//	    docs/Development.md: run from the project root, not the build root.
-//	    --index-output-path is read from the option name in the driver source
-//	    (cliOpts.indexOutputPath) and is NOT confirmed against --help.
-var userPins = []Pin{
-	{
-		Indexer:     SCIPClang,
-		Language:    LangCPP,
-		Binary:      "scip-clang",
-		VersionArgs: []string{"--version"},
-		Channel:     ChannelUser,
-		InstallHint: "download the scip-clang release for your platform from " +
-			"https://github.com/sourcegraph/scip-clang/releases and put it on PATH",
-	},
-	{
-		Indexer:     SCIPRustAnalyzer,
-		Language:    LangRust,
-		Binary:      "rust-analyzer",
-		VersionArgs: []string{"--version"},
-		Channel:     ChannelUser,
-		InstallHint: "rustup component add rust-analyzer",
 	},
 }
 
@@ -435,6 +363,10 @@ func UserInstalled() []Pin { return append([]Pin(nil), userPins...) }
 //	                          and 0.10.5 was never published at all (0.10.4 is
 //	                          the highest 0.10.x). A pin of "v0.10.5"
 //	                          would fail with "manifest unknown".
+//	scip-clang       0.4.1    release SHA-256 per platform (releasepins.go),
+//	scip-ruby        0.5.1    read from the GitHub API digest and confirmed
+//	rust-analyzer    2026-11-16  by one download each; rust-analyzer's digest
+//	                          is the .gz/.zip archive's, checked before unpacking.
 //
 // scip-java was held at 0.12.2 while every newer image still shipped JDK 17:
 // a bump is authorisation for every GraphLume user to execute new third-party

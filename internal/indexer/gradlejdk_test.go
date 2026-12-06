@@ -3,7 +3,7 @@ package indexer
 import (
 	"os"
 	"path/filepath"
-	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -53,13 +53,15 @@ func TestGradleJDKHomePicksTheNewestSupported(t *testing.T) {
 	}
 }
 
-// The Ruby pin has a URL exactly when it has a digest, and on Apple Silicon
-// it has one even for an amd64 build, which runs under Rosetta.
+// Apple Silicon gets the arm64 scip-ruby even when GraphLume itself is an
+// amd64 build under Rosetta: hostPlatform names the CPU the machine has.
 func TestRubyPinFollowsTheHostCPU(t *testing.T) {
-	if (rubyReleaseURL() == "") != (rubyReleaseSHA256() == "") {
-		t.Fatalf("url %q and digest %q disagree", rubyReleaseURL(), rubyReleaseSHA256())
+	t.Parallel()
+	fetch, _ := pinsFor("darwin/arm64")
+	if p, ok := pinIn(fetch, SCIPRuby); !ok || !strings.HasSuffix(p.ReleaseURL, "/scip-ruby-arm64-darwin") {
+		t.Errorf("darwin/arm64 scip-ruby = %+v", p)
 	}
-	if hostArch() == "arm64" && runtime.GOOS == "darwin" && rubyReleaseURL() == "" {
-		t.Error("Apple Silicon has a scip-ruby release but none was chosen")
+	if !strings.HasSuffix(hostPlatform(), "/"+hostArch()) {
+		t.Errorf("hostPlatform %q does not use hostArch %q", hostPlatform(), hostArch())
 	}
 }

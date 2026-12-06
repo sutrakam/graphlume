@@ -8,7 +8,9 @@ import (
 	"testing"
 )
 
-var exactVersion = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+// A semver release, or a dated one (rust-analyzer tags its weekly releases
+// YYYY-MM-DD, and each tag names one immutable build).
+var exactVersion = regexp.MustCompile(`^(v?\d+\.\d+\.\d+|\d{4}-\d{2}-\d{2})$`)
 
 // Every pin and every peer names one release: no range, no tag, no "latest".
 // A range is a decision to run whatever was published last.
