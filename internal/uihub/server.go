@@ -37,6 +37,9 @@ type Options struct {
 	// Cleaner is what the Indexes page cleans a project with; nil leaves the
 	// cleanup routes answering 404.
 	Cleaner Cleaner
+	// Enricher starts compiler enrichment from the page's Raise accuracy
+	// button; nil leaves that route answering 404.
+	Enricher Enricher
 }
 
 type server struct {
@@ -50,7 +53,9 @@ type server struct {
 //
 // The writes are attach and detach, which change hub.json and nothing else,
 // and the cleanup routes (see clean.go), which remove what GraphLume left in a
-// registered project and only with the hub token, after a preview. Every index
+// registered project and only with the hub token, after a preview, and the
+// enrich route (see enrich.go), which starts a project's own `graphlume
+// enrich`, only with the hub token. Every index
 // is opened read-only, and a project is named only by its registry ID, never
 // by a path, so no request can point the hub at a file.
 func Handler(o Options) http.Handler {
@@ -64,6 +69,7 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("GET /api/v1/hub/clean", s.cleanInventory)
 	mux.HandleFunc("POST /api/v1/hub/clean/plan", s.cleanPlan)
 	mux.HandleFunc("POST /api/v1/hub/clean/apply", s.cleanApply)
+	mux.HandleFunc("POST /api/v1/hub/projects/{id}/enrich", s.enrichStart)
 	mux.HandleFunc("/api/v1", s.legacy)
 	mux.HandleFunc("/api/v1/", s.legacy)
 	mux.HandleFunc("/p/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -88,6 +94,7 @@ func (s *server) health(w http.ResponseWriter, _ *http.Request) {
 		"address":      addr,
 		"home_project": s.HomeProject,
 		"token":        s.Token,
+		"enrich":       s.Enricher != nil,
 	})
 }
 
