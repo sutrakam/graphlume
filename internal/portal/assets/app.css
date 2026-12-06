@@ -306,6 +306,7 @@ a.where:hover { color: var(--accent); text-decoration-color: currentColor; }
    one takes two lines. The row keeps 52px either way: two lines of a name, or
    the two of a place, fit inside it with this padding. */
 .table-wrap tbody td { padding-top: 5px; padding-bottom: 5px; }
+.row-52 td .why.clamp { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
 .why { font-size: 13px; color: var(--ink-2); max-width: 56ch; }
 /* The explanation column is prose that can quote a whole path, one long word
    that would set the column's width and push it past the frame. Prose may
@@ -347,6 +348,8 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 
 .note { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 14px; font-size: 13.5px; color: var(--ink-2); overflow-wrap: anywhere; }
 .note + .note { margin-top: 14px; }
+/* In a grid the row gap spaces them; the stacking margin would stagger every card after the first. */
+.cols > .note + .note { margin-top: 0; }
 .note h3 { font-size: 15px; color: var(--ink); margin-bottom: 4px; }
 .note.caution { border-left-color: var(--caution); }
 .note p + p { margin-top: 8px; }
@@ -545,7 +548,9 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 .mp-tree-n { font: 11px var(--mono); color: var(--ink-3); }
 .mp-tree-err { padding: 6px 16px; color: var(--bad); font-size: 12px; }
 .mp-statusbar { position: absolute; left: 0; right: 0; bottom: 0; height: 28px; display: flex; align-items: center; gap: 18px; padding: 0 16px; background: var(--sheet); border-top: 1px solid var(--line); font: 11.5px var(--mono); color: var(--ink-3); white-space: nowrap; overflow: hidden; }
-.mp-statusbar .mp-keys { margin-left: auto; }
+.mp-statusbar .mp-keys { margin-left: auto; flex-shrink: 0; }
+/* When the stage is narrow the figures give way (with an ellipsis), never the shortcut hint half-cut. */
+.mp-statusbar > span:not(.mp-keys) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mp-stage .mp-zoom { bottom: 40px; }
 .mp-stage .mp-mini { bottom: 40px; }
 @media (max-width: 1440px) { .mp-body { grid-template-columns: 220px minmax(0, 1fr) 350px; } .mp-body.no-tree { grid-template-columns: 0 minmax(0, 1fr) 350px; } .mp-lab { display: none; } }

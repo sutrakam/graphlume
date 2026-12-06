@@ -44,6 +44,19 @@ function h(tag, attrs, ...kids) {
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = () => $('#view');
 
+/* A table cell holds one line and ends in an ellipsis when it does not fit.
+   The full text stays reachable: every cut cell gets it as its tooltip, once
+   the page has settled and whenever it changes. */
+function titleCutCells() {
+  for (const el of view().querySelectorAll('td, th, td a, td span, .name')) {
+    if (el.title || el.querySelector('*') && el.tagName === 'TD') continue;
+    if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) el.title = el.textContent.trim();
+  }
+}
+let titleTimer = 0;
+new MutationObserver(() => { clearTimeout(titleTimer); titleTimer = setTimeout(titleCutCells, 200); })
+  .observe(document.querySelector('#view') || document.body, { childList: true, subtree: true });
+
 function toast(message) {
   const t = $('#toast');
   t.textContent = message;
@@ -739,7 +752,8 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     if (!def) verdict.textContent = 'Not found in the index.';
     // A function that answers a route says so, and leads to the route's page.
     if (def) {
-      ask('endpoints').then((eps) => {
+      // The tool lists 50 routes a page; ask for the ones this function's name appears in.
+      ask('endpoints', { query: name, limit: 200 }).then((eps) => {
         const mine = (eps.items || []).map(endpointOf).filter((e) => e.handler === name && (e.handlerPath === def.path));
         serves.replaceChildren(...mine.slice(0, 3).map((e) => h('a', { class: 'tag', href: routeHref(e.signature, e.path) }, `Answers ${e.signature}`)));
       }).catch(() => { /* the tag is an extra; the page stands without it */ });
@@ -1011,6 +1025,9 @@ function endpointOf(item) {
     signature: item.name || '',
     declPath: item.path || '',
     declLine: item.line,
+    // Where the route is declared, under the names the route and file pages read.
+    path: item.path || '',
+    line: item.line,
     handler: m ? m[1] : '', // empty reads as "not recorded", never as a link
     handlerPath: m && m[2] ? m[2] : (item.path || ''),
     confidence: item.confidence || '',
@@ -1252,7 +1269,8 @@ function fileView({ path, ...params }) {
   const partners = changePartners(path);
   const outline = ask('outline', { path });
   const unused = ask('deadcode', { path, min_certainty: 'possible', include_exported: true, limit: 50 });
-  const routes = ask('endpoints');
+  // Routes declared in this file, not the first page of every route in the repository.
+  const routes = ask('endpoints', { within: path, limit: 200 });
   const unusedHere = (a) => (a.items || []).filter((i) => i.path === path);
   const routesHere = (a) => (a.items || []).map(endpointOf).filter((e) => e.path === path || e.handlerPath === path);
 
@@ -1333,7 +1351,8 @@ function routeView({ signature, at = '', ...params }) {
   const body = h('div', null);
   const title = () => h('div', { class: 'entity' }, h('h1', { text: signature }), h('span', { class: 'tag', text: 'route' }));
 
-  ask('endpoints').then((eps) => {
+  // Only this route: the tool lists 50 a page, and a route past the 50th is still a route.
+  ask('endpoints', { query: signature, limit: 200 }).then((eps) => {
     const all = (eps.items || []).map(endpointOf);
     const e = all.find((x) => x.signature === signature && (!at || x.path === at)) || all.find((x) => x.signature === signature);
     if (!e) {
@@ -1752,11 +1771,11 @@ function agentsView() {
         h('thead', null, h('tr', null, h('th', { text: 'Tool' }), h('th', { text: 'Context cost per request' }), h('th', { text: 'What it returns' }))),
         h('tbody', null, tools.map((t) => {
           const bar = h('span', { class: 'bar' });
-          bar.style.width = `${Math.round((t.estimated_tokens / max) * 120)}px`;
+          bar.style.width = `${Math.round((t.estimated_tokens / max) * 64)}px`;
           return h('tr', { class: 'row-52' },
             h('td', null, h('span', { class: 'name', text: t.name })),
-            h('td', null, bar, `about ${t.estimated_tokens} tokens`),
-            h('td', null, h('span', { class: 'why', text: (t.description || '').split('. ')[0] + '.' })));
+            h('td', null, bar, `${t.estimated_tokens} tokens`),
+            h('td', null, h('span', { class: 'why clamp', text: (t.description || '').split('. ')[0] + '.' })));
         })))));
   }).catch((err) => table.replaceChildren(failure('The tool list', err)));
 
@@ -2440,7 +2459,7 @@ function doctorView() {
         }
         box.replaceChildren(h('div', { class: 'table-wrap' },
           h('table', { class: 'locked-table' },
-            h('thead', null, h('tr', null, ['Path', 'Status', 'Size', 'Reason'].map((c) => h('th', { text: c })))),
+            h('thead', null, h('tr', null, ['Path', 'Status', 'Size', 'Reason'].map((c) => h('th', { class: c === 'Size' ? 'num' : '', text: c })))),
             h('tbody', null, rows.map((r) => h('tr', { class: 'row-52' },
               h('td', null, fileLink(r.path)),
               h('td', null, h('span', { class: 'badge', text: r.parse_status })),
@@ -2656,10 +2675,10 @@ function sqlQueryView() {
         h('div', { class: 'table-wrap' },
           h('table', { class: 'locked-table' },
             h('thead', null,
-              h('tr', null, cols.map((c) => h('th', { text: c })))),
+              h('tr', null, cols.map((c) => h('th', { class: rows.every((r) => /^\d+$/.test(r[c])) ? 'num' : '', text: c })))),
             h('tbody', null,
               rows.map((r) => h('tr', { class: 'row-52' },
-                cols.map((c) => h('td', { class: /^\d+$/.test(r[c]) ? 'num' : '' }, h('span', { class: 'name', text: r[c] })))
+                cols.map((c) => h('td', { class: rows.every((x) => /^\d+$/.test(x[c])) ? 'num' : '' }, h('span', { class: 'name', text: r[c] })))
               ))
             )
           )

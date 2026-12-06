@@ -651,11 +651,13 @@ func (r *Registry) EdgePage(ctx context.Context, runID, symbolID int64, incoming
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name,
 		       e.kind, e.confidence, e.source, COALESCE(e.detail,''),
-		       e.evidence_file, e.evidence_line, e.evidence_col
+		       e.evidence_file, e.evidence_line, e.evidence_col,
+		       COALESCE(dst.fqn,''), COALESCE(dstf.path,'')
 		  FROM edges e
 		  JOIN symbols src  ON src.id = e.src_id
 		  JOIN files   srcf ON srcf.id = src.file_id
 		  JOIN symbols dst  ON dst.id = e.dst_id
+		  LEFT JOIN files dstf ON dstf.id = dst.file_id
 		 WHERE `+where+`
 		 ORDER BY `+fmt.Sprintf(confidenceRankCase, "e.confidence")+` DESC,
 		          srcf.path, e.evidence_line, e.id
@@ -668,13 +670,14 @@ func (r *Registry) EdgePage(ctx context.Context, runID, symbolID int64, incoming
 	out := make([]EdgeHit, 0, min(limit, total-offset))
 	for rows.Next() {
 		var e EdgeHit
-		var fqn string
+		var fqn, dstFQN, dstPath string
 		if err := rows.Scan(&e.SrcID, &e.SrcName, &fqn, &e.SrcPath, &e.DstID, &e.DstName,
 			&e.Kind, &e.Confidence, &e.Source, &e.Detail,
-			&e.EvidenceFile, &e.EvidenceLine, &e.EvidenceCol); err != nil {
+			&e.EvidenceFile, &e.EvidenceLine, &e.EvidenceCol, &dstFQN, &dstPath); err != nil {
 			return nil, 0, fmt.Errorf("registry: edges for symbol %d: scan: %w", symbolID, err)
 		}
 		e.SrcQualified = qualifiedName(e.SrcName, fqn, e.SrcPath)
+		e.DstQualified = qualifiedName(e.DstName, dstFQN, dstPath)
 		out = append(out, e)
 	}
 	return out, total, rows.Err()

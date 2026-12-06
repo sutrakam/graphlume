@@ -1306,6 +1306,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	var refund RefundHandler
 	made := new(MadeHandler)
 	other := build()
+	led, err := ledger.NewHandler(db)
 	mux.HandleFunc("POST /capture", capture.Serve)
 	mux.HandleFunc("POST /refund", refund.Serve)
 	mux.HandleFunc("POST /made", made.Serve)
@@ -1313,6 +1314,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /own", s.handleOwn)
 	mux.HandleFunc("GET /other", other.Serve)
 	mux.HandleFunc("GET /plain", plainHandler)
+	mux.HandleFunc("GET /led", led.Entries)
 	mux.HandleFunc("GET /pkg", handlers.Create)
 }
 `
@@ -1327,6 +1329,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 		"GET /own":      {"Server", true},
 		"GET /other":    {"", true},
 		"GET /plain":    {"", false},
+		"GET /led":      {"Handler", true},
 		"GET /pkg":      {"", true},
 	}
 	got := 0

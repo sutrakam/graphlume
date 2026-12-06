@@ -103,8 +103,32 @@ async function sql(why, query) {
   const a = await D.ask('graph', args);
   if (a.failed) throw new Error(failure(a, 'The graph tool refused the query.'));
   const rows = parseTable(a.text);
+  await qualify(rows);
   S.lastMs = Math.round(performance.now() - t0);
   return { rows, capped: rows.length >= 200 };
+}
+
+/* qualify gives each method row its owner, as `qn` ("CaptureHandler.Serve").
+   A bare "Serve()" names every handler type's Serve alike, so a box labelled
+   with the name alone cannot say which handler it is. The owner is the part of
+   the FQN after the file path; it is fetched once per symbol. */
+const FQNS = new Map();
+async function qualify(rows) {
+  const idOf = (r) => String(r.id ?? r.b ?? '');
+  const need = [...new Set(rows.filter((r) => r.kind === 'method' && /^\d+$/.test(idOf(r)) && !FQNS.has(idOf(r))).map(idOf))];
+  for (let i = 0; i < need.length; i += 150) {
+    const ids = need.slice(i, i + 150);
+    try {
+      const a = await D.ask('graph', { query: `SELECT id, fqn FROM symbols WHERE id IN (${ids.join(',')})`, limit: 200 });
+      if (!a.failed) for (const r of parseTable(a.text)) FQNS.set(String(r.id), String(r.fqn || ''));
+    } catch (err) { break; }
+  }
+  for (const r of rows) {
+    const f = FQNS.get(idOf(r));
+    if (r.kind !== 'method' || !f || !r.path || !f.startsWith(r.path + ':')) continue;
+    const q = f.slice(r.path.length + 1);
+    if (q !== r.name && q.endsWith(r.name)) r.qn = q;
+  }
 }
 async function tool(name, args, why) {
   const t0 = performance.now();
@@ -339,11 +363,12 @@ const fileOf = (p) => String(p || '').split('/').pop();
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const isData = (n) => n.kind === 'table';
 const isRoute = (n) => n.kind === 'endpoint';
-const callLabel = (n) => (n.unbound || isData(n) || isRoute(n) || n.kind === 'event' ? n.name : `${n.name}()`);
+const shown = (n) => n.qn || n.name;
+const callLabel = (n) => (n.unbound || isData(n) || isRoute(n) || n.kind === 'event' ? n.name : `${shown(n)}()`);
 const KIND_WORD = { endpoint: 'ROUTE', table: 'TABLE', event: 'EVENT', class: 'CLASS', method: 'METHOD', function: 'FUNCTION', interface: 'INTERFACE' };
 const kindWord = (n) => KIND_WORD[n.kind] || String(n.kind || 'definition').toUpperCase();
 const VERB = { CALLS: 'calls', IMPLEMENTED_BY: 'is implemented by', INSTANTIATES: 'creates', CONSUMES: 'HTTP call to', EXPOSES: 'is served by', READS: 'reads', WRITES: 'writes', PUBLISHES: 'publishes', DELIVERS: 'is consumed by' };
-const asNode = (r, extra) => ({ id: String(r.id), name: r.name, kind: r.kind, path: r.path || '', line: r.line || '', ...extra });
+const asNode = (r, extra) => ({ id: String(r.id), name: r.name, qn: r.qn, kind: r.kind, path: r.path || '', line: r.line || '', ...extra });
 
 /* serviceOf names the deployable a path belongs to, from the path alone:
    - a folder named like a deployable (user-service, ingest-worker,
@@ -398,7 +423,7 @@ function pickVec(n) {
 function nodeAttrs(n, selected, extra) {
   return {
     class: `svg-node${selected ? ' selected' : ''}${n.unbound ? ' unbound' : ''}${isData(n) ? ' data' : ''}`,
-    tabindex: '0', role: 'button', 'aria-label': `${kindWord(n)} ${n.name}${n.path ? ' in ' + n.path : ''}`,
+    tabindex: '0', role: 'button', 'aria-label': `${kindWord(n)} ${shown(n)}${n.path ? ' in ' + n.path : ''}`,
     onclick: () => pickVec(n),
     onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pickVec(n); } },
     ...extra,
@@ -413,7 +438,7 @@ function vecBox(n, x, y, w, h, selected) {
     svgH('text', { x: x + 10, y: y + 16, fill: tone, 'font-size': '9', 'font-weight': '700', 'font-family': 'var(--mono)' }, clip(n.tag || kindWord(n), 36)),
     svgH('text', { x: x + 10, y: y + 33, fill: 'var(--ink)', 'font-size': '11.5', 'font-weight': '700' }, clip(callLabel(n), 30)),
     svgH('text', { x: x + 10, y: y + 47, fill: 'var(--ink-3)', 'font-size': '9', 'font-family': 'var(--mono)' }, clip(sub, 38)),
-    svgH('title', null, `${n.name}${n.path ? `\n${n.path}${n.line ? ':' + n.line : ''}` : ''}`));
+    svgH('title', null, `${shown(n)}${n.path ? `\n${n.path}${n.line ? ':' + n.line : ''}` : ''}`));
 }
 
 function vecEmpty(title, hint) {
@@ -484,7 +509,7 @@ async function walk(start, depth, why) {
       if (seen.has(key) || x.a === x.b) continue;
       seen.add(key);
       if (!nodes.has(x.b)) {
-        nodes.set(x.b, { id: x.b, name: x.name, kind: x.kind, path: x.path || '', line: x.line || '', hop: d });
+        nodes.set(x.b, { id: x.b, name: x.name, qn: x.qn, kind: x.kind, path: x.path || '', line: x.line || '', hop: d });
         if (x.kind !== 'table') next.push(x.b);
       }
       edges.push({ a: x.a, b: x.b, k: x.k, c: x.c, line: +x.el || 0, hop: d });
@@ -542,7 +567,7 @@ async function pathsToData(startIds, maxHops, why) {
     const key = `${x.a}|${x.b}|${x.k}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    if (!nodes.has(x.b)) nodes.set(x.b, { id: x.b, name: x.name, kind: x.kind, path: x.path || '', line: x.line || '', hop: +x.hop });
+    if (!nodes.has(x.b)) nodes.set(x.b, { id: x.b, name: x.name, qn: x.qn, kind: x.kind, path: x.path || '', line: x.line || '', hop: +x.hop });
     edges.push({ a: x.a, b: x.b, k: x.k, c: x.c, line: +x.el || 0, hop: +x.hop });
   }
   return { nodes, edges, capped: r.capped, tables: [...nodes.values()].filter(isData).length };
@@ -740,7 +765,7 @@ async function renderRadial(base, depth) {
     return svgH('g', nodeAttrs(n, n.ring === 0),
       svgH('circle', { cx: n.x, cy: n.y, r }),
       svgH('text', { x: n.x, y: n.y + (n.ring === 0 ? 4 : r + 13), 'text-anchor': 'middle', fill: tone, 'font-size': n.ring === 0 ? '11' : '10', 'font-weight': '700' }, clip(callLabel(n), n.ring === 0 ? 14 : 20)),
-      svgH('title', null, `${kindWord(n)} ${n.name}${n.path ? `\n${n.path}:${n.line}` : ''}`));
+      svgH('title', null, `${kindWord(n)} ${shown(n)}${n.path ? `\n${n.path}:${n.line}` : ''}`));
   });
   const W = cx * 2, H = cy * 2;
   const legend = [
@@ -749,9 +774,9 @@ async function renderRadial(base, depth) {
   ];
   const ins = [...nodes.values()].filter((n) => n.ring === 1 && n.side < 0).length;
   const outs = [...nodes.values()].filter((n) => n.ring === 1 && n.side > 0).length;
-  const note = `Centred on ${focus.name}, ${focus.why}. Ring 1: ${plural(ins, 'direct user')} on the left, ${outs} direct ${outs === 1 ? 'dependency' : 'dependencies'} on the right; outer rings go one hop further each way.` +
+  const note = `Centred on ${shown(focus)}, ${focus.why}. Ring 1: ${plural(ins, 'direct user')} on the left, ${outs} direct ${outs === 1 ? 'dependency' : 'dependencies'} on the right; outer rings go one hop further each way.` +
     (edges.length ? '' : ' It has no edges at this confidence.') + (capped ? ' Rings are capped; the rest are not drawn.' : '');
-  return { el: svgH('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'vec-svg', role: 'group', 'aria-label': `What uses and what is used by ${focus.name}` },
+  return { el: svgH('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'vec-svg', role: 'group', 'aria-label': `What uses and what is used by ${shown(focus)}` },
     arrowDefs('gl-radial-arrow'), ...rings, ...legend, ...rays, ...dots), note };
 }
 
@@ -902,20 +927,20 @@ async function renderSequence(base, depth) {
       svgH('text', { x: (x1 + x2) / 2, y: y - 6, 'text-anchor': 'middle', fill: 'var(--ink-2)', 'font-size': '10', 'font-family': 'var(--mono)' }, clip(label, Math.max(18, Math.abs(x2 - x1) / 6.4))),
       svgH('title', null, edgeTitle(e, node(e.a), target)));
   };
-  const say = (e, t) => (e.k === 'UNBOUND' ? `HTTP ${t.name}` : e.k === 'CONSUMES' && isRoute(t) ? `HTTP ${t.name}` : e.k === 'EXPOSES' ? `${t.name}()` :
+  const say = (e, t) => (e.k === 'UNBOUND' ? `HTTP ${t.name}` : e.k === 'CONSUMES' && isRoute(t) ? `HTTP ${t.name}` : e.k === 'EXPOSES' ? `${shown(t)}()` :
     e.k === 'READS' ? `read ${t.name}` : e.k === 'WRITES' ? `write ${t.name}` : e.k === 'PUBLISHES' ? `publish ${t.name}` : e.k === 'DELIVERS' ? `deliver to ${t.name}()` : callLabel(t));
   let n = 0;
   if (route && gate) {
     g.push(msg(n, lane('client'), lane(laneOf(gate)), { k: 'CONSUMES', c: gate.c, a: gate.id, b: route.id, line: gate.el }, gate, `${route.name}`)); n++;
-    g.push(msg(n, lane(laneOf(gate)), lane(laneOf(entry)), { k: 'CONSUMES', c: gate.c, a: gate.id, b: route.id, line: gate.el }, entry, `forward (${gate.name}) → ${entry.name}()`)); n++;
-  } else if (route) { g.push(msg(n, lane('client'), lane(laneOf(entry)), { k: 'EXPOSES', c: 'exact', a: route.id, b: entry.id }, entry, `${route.name} → ${entry.name}()`)); n++; }
+    g.push(msg(n, lane(laneOf(gate)), lane(laneOf(entry)), { k: 'CONSUMES', c: gate.c, a: gate.id, b: route.id, line: gate.el }, entry, `forward (${gate.name}) → ${shown(entry)}()`)); n++;
+  } else if (route) { g.push(msg(n, lane('client'), lane(laneOf(entry)), { k: 'EXPOSES', c: 'exact', a: route.id, b: entry.id }, entry, `${route.name} → ${shown(entry)}()`)); n++; }
   for (const e of steps) {
     const t = node(e.b, e);
     g.push(msg(n, lane(laneOf(node(e.a))), lane(laneOf(t)), e, t, say(e, t))); n++;
   }
   if (!steps.length) g.push(svgH('text', { x: lx(lanes.indexOf(laneOf(entry))) + 12, y: top + n * rowH, fill: 'var(--ink-3)', 'font-size': '10' }, `${entry.name} makes no call the index could bind at this confidence.`));
   const services = lanes.filter((l) => l !== 'client' && l !== 'data' && !l.startsWith('outside')).length;
-  const note = `${gate ? `Forwarded by ${gate.name} in ${serviceOf(gate.path)} (${gate.path}:${gate.line}). ` : ''}${route ? `${route.name}, served by ` : ''}${entry.name}: ${plural(steps.length, 'step')} in call order (each definition's calls by line), across ${plural(services, 'service')}. ` +
+  const note = `${gate ? `Forwarded by ${gate.name} in ${serviceOf(gate.path)} (${gate.path}:${gate.line}). ` : ''}${route ? `${route.name}, served by ` : ''}${shown(entry)}: ${plural(total, 'step')} in call order (each definition's calls by line), across ${plural(services, 'service')}. ` +
     (toData ? `Only the calls on the shortest route to each of the ${plural(p.tables, 'table')} it reaches first are drawn (up to ${DATA_HOPS} calls deep). `
       : `No table is reached within ${DATA_HOPS} calls at this confidence, so every call ${plural(depth, 'hop')} deep is drawn. `) +
     'Every step is an edge in the index; an HTTP step crosses into another service only where the call matches a route declared there.' +
@@ -1268,7 +1293,7 @@ async function loadFlow() {
     SELECT w.src AS a, w.dst AS b, w.c AS c, w.k AS k, min(w.d) AS d, x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line
     FROM w JOIN symbols x ON x.id = w.dst JOIN files xf ON xf.id = x.file_id GROUP BY w.src, w.dst ORDER BY d, a LIMIT 200`);
   const info = new Map([[String(id), { name: t.name, path: t.path || '', line: ent.rows[0].line, kind: 'entry', d: 0 }]]);
-  for (const x of r.rows) if (!info.has(x.b) || info.get(x.b).d > +x.d) info.set(x.b, { name: x.name, path: x.path, line: x.line, kind: x.kind, d: +x.d });
+  for (const x of r.rows) if (!info.has(x.b) || info.get(x.b).d > +x.d) info.set(x.b, { name: x.name, qn: x.qn, path: x.path, line: x.line, kind: x.kind, d: +x.d });
   const laneOf = (i) => (i.kind === 'table' ? 'data (tables)' : (i.path.split('/').slice(0, 2).join('/') + '/').replace(/^\/$/, '(root)'));
   const lanes = [...new Set([...info.values()].map(laneOf))];
   lanes.sort((a, b) => (a.startsWith('data') ? 1 : 0) - (b.startsWith('data') ? 1 : 0) || Math.min(...[...info.values()].filter((i) => laneOf(i) === a).map((i) => i.d)) - Math.min(...[...info.values()].filter((i) => laneOf(i) === b).map((i) => i.d)));
@@ -1278,7 +1303,7 @@ async function loadFlow() {
   }
   const rowH = 58, colW = 270; let y = 0; const laneTop = new Map(); const laneDeco = [];
   for (const l of lanes) { laneTop.set(l, y); const hgt = laneRows.get(l) * rowH + 30; laneDeco.push({ name: l, y, h: hgt }); y += hgt + 6; }
-  const nodes = [...info.values()].map((i) => node('y:' + i.key, { kind: i.kind === 'table' ? 'table' : 'sym', label: i.name, sub: `${i.path}${i.line ? ':' + i.line : ''}`, tx: 150 + i.d * colW, ty: laneTop.get(laneOf(i)) + 26 + i.slot * rowH + rowH / 2, w: 230, h: 44, target: i.d === 0, sym: { name: i.name, path: i.path, line: i.line, id: i.key }, step: i.d }));
+  const nodes = [...info.values()].map((i) => node('y:' + i.key, { kind: i.kind === 'table' ? 'table' : 'sym', label: i.qn || i.name, sub: `${i.path}${i.line ? ':' + i.line : ''}`, tx: 150 + i.d * colW, ty: laneTop.get(laneOf(i)) + 26 + i.slot * rowH + rowH / 2, w: 230, h: 44, target: i.d === 0, sym: { name: i.name, path: i.path, line: i.line, id: i.key }, step: i.d }));
   const edges = r.rows.map((x) => ({ a: 'y:' + x.a, b: 'y:' + x.b, conf: x.c, count: 1, kinds: [x.k], tiers: { [x.c]: 1 }, step: +x.d }));
   const maxD = Math.max(0, ...[...info.values()].map((i) => i.d));
   return {

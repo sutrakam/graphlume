@@ -415,7 +415,14 @@ type Endpoint struct {
 	Line      int    `json:"line"`
 	// Handler is empty when the framework's syntax did not reveal one. The
 	// endpoint is still real; only its target is unknown.
-	Handler     string `json:"handler"`
+	Handler string `json:"handler"`
+	// HandlerOwner is `Type.Method` for a handler that is a method, the name
+	// alone otherwise: several types share a method name, so the bare Handler
+	// does not say which one serves the route.
+	HandlerOwner string `json:"handler_owner,omitempty"`
+	// Confidence is how sure the index is that the handler serves the route;
+	// empty when no handler is bound.
+	Confidence  string `json:"confidence,omitempty"`
 	HandlerID   int64  `json:"handler_id"`
 	HandlerPath string `json:"handler_path"`
 	Detail      string `json:"detail"`
@@ -426,7 +433,7 @@ func (r *Registry) EndpointReport(ctx context.Context, runID int64) ([]Endpoint,
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT e.id, e.name, ef.path, e.start_line,
 		       COALESCE(h.name, ''), COALESCE(h.id, 0), COALESCE(hf.path, ''),
-		       COALESCE(edge.detail, '')
+		       COALESCE(edge.detail, ''), COALESCE(h.fqn, ''), COALESCE(edge.confidence, '')
 		  FROM symbols e
 		  JOIN files   ef   ON ef.id = e.file_id
 		  LEFT JOIN edges   edge ON edge.src_id = e.id AND edge.kind = ?
@@ -443,9 +450,14 @@ func (r *Registry) EndpointReport(ctx context.Context, runID int64) ([]Endpoint,
 	var out []Endpoint
 	for rows.Next() {
 		var e Endpoint
+		var fqn string
 		if err := rows.Scan(&e.SymbolID, &e.Signature, &e.FilePath, &e.Line,
-			&e.Handler, &e.HandlerID, &e.HandlerPath, &e.Detail); err != nil {
+			&e.Handler, &e.HandlerID, &e.HandlerPath, &e.Detail, &fqn, &e.Confidence); err != nil {
 			return nil, err
+		}
+		e.HandlerOwner = e.Handler
+		if owner, ok := strings.CutPrefix(fqn, e.HandlerPath+":"); ok && e.HandlerPath != "" && strings.HasSuffix(owner, e.Handler) {
+			e.HandlerOwner = owner
 		}
 		out = append(out, e)
 	}

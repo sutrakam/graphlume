@@ -54,4 +54,45 @@ test.describe('hand-QA gaps', () => {
     await expect(page.locator('#terminal-body .term-err').last()).toContainText("Unknown command 'bogusverb'. Type help");
     expect(asked).toHaveLength(0);
   });
+
+  // Five types answer a route with a method called Serve. Each route page and
+  // each row of the endpoint list must name the type's own, and the page must
+  // say where the route is declared.
+  test('a route is answered by the handler it names, and says where it is declared', async ({ page }) => {
+    await open(page, `r/${encodeURIComponent('POST /v1/payments/{id}/capture')}`);
+    await expect(page.locator('#view')).toContainText('Answered by CaptureHandler.Serve');
+    await expect(page.locator('#view')).toContainText('routes.go:22');
+    await expect(page.locator('#view')).not.toContainText('undefined');
+    await open(page, `r/${encodeURIComponent('POST /v1/payments/{id}/refund')}`);
+    await expect(page.locator('#view')).toContainText('Answered by RefundHandler.Serve');
+  });
+
+  test('the route list names each route\'s own handler and grades it', async ({ page }) => {
+    await open(page, 'endpoints');
+    // 270 routes, 50 to a page: find the two by the page's own filter.
+    await page.getByRole('searchbox', { name: /Filter routes/ }).fill('/v1/payments/{id}/');
+    const row = (sig: string) => page.locator('tr', { hasText: sig });
+    await expect(row('/v1/payments/{id}/capture')).toContainText('CaptureHandler.Serve');
+    await expect(row('/v1/payments/{id}/refund')).toContainText('RefundHandler.Serve');
+    await expect(row('/v1/payments/{id}/capture')).not.toContainText('not graded');
+  });
+
+  test('a route reaches the tables its handler writes, as the map draws them', async ({ page }) => {
+    await open(page, `r/${encodeURIComponent('POST /v1/payments/{id}/capture')}?tab=tables`);
+    await expect(page.locator('#view')).toContainText('payments');
+    await expect(page.locator('#view')).not.toContainText('reaches no table');
+  });
+
+  test('cards in a grid start on one line per row, and no tool-cost cell is cut', async ({ page }) => {
+    await open(page, 'agents');
+    await expect(page.locator('#view table tbody tr').first()).toBeVisible();
+    const boxes = await page.locator('#view .cols').first().evaluate((c) => [...c.children].map((k) => {
+      const r = k.getBoundingClientRect();
+      return { left: Math.round(r.left), top: Math.round(r.top) };
+    }));
+    // A card to the right of another is on the same row, so it starts at the same height.
+    for (let i = 1; i < boxes.length; i++) if (boxes[i].left > boxes[i - 1].left) expect(boxes[i].top).toBe(boxes[i - 1].top);
+    const cut = await page.locator('#view table tbody tr td:nth-child(2)').evaluateAll((cells) => cells.filter((c) => c.scrollWidth > c.clientWidth + 1).length);
+    expect(cut).toBe(0);
+  });
 });

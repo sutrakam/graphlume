@@ -121,7 +121,7 @@ endpoints, which is why the supported list is printed alongside the result.`,
 			tw := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
 			fmt.Fprintln(tw, "METHOD & PATH\tHANDLER\tDECLARED AT")
 			for _, e := range rows {
-				handler := e.Handler
+				handler := e.HandlerOwner
 				if handler == "" {
 					handler = "(not determined)"
 				} else if e.HandlerPath != "" && e.HandlerPath != e.FilePath {

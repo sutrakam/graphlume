@@ -101,10 +101,11 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 	if q, w := strings.ToLower(strings.TrimSpace(args.Query)), args.Within; q != "" || strings.TrimSpace(w) != "" {
 		var filtered []registry.Endpoint
 		for _, e := range live {
-			if !pathWithin(e.FilePath, w) {
+			// In a place when it is declared there or answered from there.
+			if w != "" && !pathWithin(e.FilePath, w) && !(e.HandlerPath != "" && pathWithin(e.HandlerPath, w)) {
 				continue
 			}
-			if q != "" && !strings.Contains(strings.ToLower(e.Signature), q) && !strings.Contains(strings.ToLower(e.Handler), q) {
+			if q != "" && !strings.Contains(strings.ToLower(e.Signature), q) && !strings.Contains(strings.ToLower(e.HandlerOwner), q) {
 				continue
 			}
 			filtered = append(filtered, e)
@@ -122,7 +123,7 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 	unhandled := 0
 	items := make([]Item, 0, len(live))
 	for _, e := range live {
-		why := "handler: " + e.Handler
+		why := "handler: " + e.HandlerOwner
 		if e.HandlerPath != "" && e.HandlerPath != e.FilePath {
 			why += " (" + e.HandlerPath + ")"
 		}
@@ -137,6 +138,8 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 			Path: e.FilePath,
 			Line: e.Line,
 			Why:  why,
+			// How sure the index is that this handler serves the route.
+			Confidence: e.Confidence,
 		})
 	}
 	paginate(resp, page, items)

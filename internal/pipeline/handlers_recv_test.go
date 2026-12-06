@@ -132,3 +132,36 @@ func Routes(mux *http.ServeMux) {
 		t.Fatal("editing the receiver a route names differs from the full index")
 	}
 }
+
+// The endpoint report names a method handler by its owner and says how sure
+// the binding is, so a page listing routes can tell the Serves apart.
+func TestEndpointReportNamesTheHandlersOwner(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, recvTree())
+	reg, runID, _ := indexTree(t, root, filepath.Join(t.TempDir(), "index.db"))
+	eps, err := reg.EndpointReport(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"POST /capture": "CaptureHandler.Serve",
+		"POST /refund":  "RefundHandler.Serve",
+		"GET /healthz":  "Health.Serve",
+	}
+	for _, ep := range eps {
+		w, ok := want[ep.Signature]
+		if !ok {
+			continue
+		}
+		delete(want, ep.Signature)
+		if ep.HandlerOwner != w {
+			t.Errorf("%s: handler owner %q, want %q", ep.Signature, ep.HandlerOwner, w)
+		}
+		if ep.Confidence == "" {
+			t.Errorf("%s: no confidence on a bound handler", ep.Signature)
+		}
+	}
+	for sig := range want {
+		t.Errorf("%s: no endpoint in the report", sig)
+	}
+}

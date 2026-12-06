@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path"
@@ -107,7 +108,7 @@ func outgoingItems(edges []registry.EdgeHit) []Item {
 	for _, e := range edges {
 		items = append(items, Item{
 			Kind:       strings.ToLower(e.Kind),
-			Name:       e.DstName,
+			Name:       cmp.Or(e.DstQualified, e.DstName),
 			Path:       e.EvidenceFile,
 			Line:       e.EvidenceLine,
 			Confidence: e.Confidence,
@@ -536,7 +537,10 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 	toQ := symbolQuery{Tool: "trace", Param: "to", PathParam: "to_path", LineParam: "to_line",
 		Name: args.To, Path: args.ToPath, Line: args.ToLine,
 		Prefer: callableKinds, PreferWord: "functions and methods", PreferNoun: "function or method",
-		Rest: " from=" + quoteArg(args.From)}
+		// A route's reach ends at a table, which a call path can end at (a
+		// statement reads or writes it); a table named alone is answered for.
+		Tolerate: []string{"table"},
+		Rest:     " from=" + quoteArg(args.From)}
 	from, sc, scResp := s.selectSymbol(ctx, req, fromQ)
 	if sc != nil {
 		return sc, scResp, nil
@@ -675,7 +679,7 @@ func (s *Server) hopItem(ctx context.Context, runID, src, dst int64, pathNo, hop
 	}
 	return Item{
 		Kind:       strings.ToLower(e.Kind),
-		Name:       e.SrcName + " -> " + e.DstName,
+		Name:       cmp.Or(e.SrcQualified, e.SrcName) + " -> " + cmp.Or(e.DstQualified, e.DstName),
 		Path:       e.EvidenceFile,
 		Line:       e.EvidenceLine,
 		Confidence: e.Confidence,

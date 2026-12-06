@@ -1446,8 +1446,10 @@ func goHandlerReceiver(lines []string, at int, expr string) (recv string, select
 var (
 	goHandlerLiteral  = relazy.New(`^([\w.]+)\{\}\.\w+$`)
 	goHandlerSelector = relazy.New(`^(\w+)\.\w+$`)
-	// `x := &T{`, `x := T{`, `var x T`, `x := new(T)`: the value's type, as the file writes it.
-	goValueDecl = relazy.New(`\b(\w+)\s*:?=\s*&?([A-Za-z_][\w.]*)\s*\{|\bvar\s+(\w+)\s+\*?([A-Za-z_][\w.]*)\b|\b(\w+)\s*:?=\s*new\(\s*([\w.]+)\s*\)`)
+	// `x := &T{`, `x := T{`, `var x T`, `x := new(T)`, `x := pkg.NewT(...)`: the value's type as the
+	// file writes it (the last by the constructor convention; a wrong guess only fails to bind,
+	// because T then has no such method).
+	goValueDecl = relazy.New(`\b(\w+)\s*:?=\s*&?([A-Za-z_][\w.]*)\s*\{|\bvar\s+(\w+)\s+\*?([A-Za-z_][\w.]*)\b|\b(\w+)\s*:?=\s*new\(\s*([\w.]+)\s*\)|\b(\w+)(?:\s*,\s*\w+)*\s*:?=\s*(?:[\w.]+\.)?New([A-Z]\w*)\s*\(`)
 	// A func header's parameter list or receiver: `func (s *Server) ...`, `func(w, r, h *Health)`.
 	goFuncLine   = relazy.New(`^\s*func\b`)
 	goParenGroup = relazy.New(`\(([^()]*)\)`)
