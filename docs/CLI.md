@@ -1390,6 +1390,16 @@ repository, config or network is read. That makes it a sound CI cache key: the
 key changes exactly when a pin changes, which is how the change-safety workflow
 caches `scip-go`.
 
+`indexers bundle --out <file> [--platform os/arch]` writes a **toolchain pack**:
+every pinned indexer file and the managed Node for one platform, each checked
+against its pin as it is downloaded, with a manifest naming the platform and a
+licence notice. `--platform` builds one for another machine (`darwin/amd64`,
+`darwin/arm64`, `linux/amd64`, `linux/arm64`, `linux-musl/amd64`,
+`windows/amd64`); the release publishes one per platform as
+`graphlume-toolchains_<tag>_<os>_<arch>.tar.gz`. On the offline machine
+`indexers install --from <file>` installs it, checking every file against that
+binary's pins again, and refuses a pack built for another platform.
+
 Which indexers may be installed, and whether installation may happen without
 prompting, is controlled by your **user** config (`~/.config/graphlume/config.yml`)
 and never by the repository. A cloned repo must not be able to decide what runs

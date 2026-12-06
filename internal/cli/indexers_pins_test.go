@@ -127,3 +127,12 @@ func TestIndexersInstallRefusesANonEmptyOutDir(t *testing.T) {
 		t.Fatalf("err = %v, want one containing %q\n%s", err, "not empty", got)
 	}
 }
+
+// An unknown platform is refused before anything is planned or downloaded.
+func TestIndexersBundleRefusesAnUnknownPlatform(t *testing.T) {
+	root := isolate(t)
+	_, err := run(t, root, "indexers", "bundle", "--platform", "plan9/386", "--out", filepath.Join(t.TempDir(), "p.tar.gz"))
+	if err == nil || !strings.Contains(err.Error(), "no toolchain pack for \"plan9/386\"") {
+		t.Fatalf("err = %v", err)
+	}
+}

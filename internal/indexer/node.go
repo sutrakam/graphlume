@@ -108,6 +108,13 @@ func nodePinsForHost() []nodePin {
 	return nil
 }
 
+// nodePinFor is the managed Node pin for a pack platform. There is none for
+// linux-musl: Node's official builds need glibc.
+func nodePinFor(platform string) (nodePin, bool) {
+	np, ok := managedNodePins[platform]
+	return np, ok
+}
+
 // muslHost reports a Linux whose C library is musl (Alpine). Node's official
 // Linux builds link glibc and do not run there. A variable for tests.
 var muslHost = func() bool { return runtime.GOOS == "linux" && detectMusl() }

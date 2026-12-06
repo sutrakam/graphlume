@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -822,19 +821,26 @@ repository's own npm install or build) is printed for you to run.`,
 }
 
 func newIndexersBundleCmd(g *Global) *cobra.Command {
-	var out string
+	var out, platform string
 	cmd := &cobra.Command{
 		Use:   "bundle",
-		Short: "Write the pinned indexers for this platform into one file for an offline machine",
-		Long: `Downloads every pinned, checksum-verified indexer file for this platform
-(the npm closures of scip-typescript and scip-python, standalone releases, and
-the managed Node) into one .tar.gz with a manifest and a licence notice. Copy it
+		Short: "Write the pinned indexers for a platform into one file for an offline machine",
+		Long: `Downloads every pinned, checksum-verified indexer file for a
+platform (this one unless --platform names another): the npm closures of
+scip-typescript and scip-python, standalone releases, and the managed Node,
+into one .tar.gz with a manifest and a licence notice. Copy it
 to the offline machine and run: graphlume indexers install --from <file>
 
 Docker images are not bundled; use docker save for those.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if out == "" {
 				return errors.New("--out is required")
+			}
+			if platform == "" {
+				platform = indexer.HostPlatform()
+			}
+			if err := indexer.ValidPackPlatform(platform); err != nil {
+				return err
 			}
 			ctx := cmd.Context()
 			cfg := g.Config()
@@ -844,15 +850,15 @@ Docker images are not bundled; use docker save for those.`,
 			}
 			prov := plan.NewProvisioner(false, indexer.LogAudit{Logger: g.Log()}, nil)
 			prov.Log = g.Log()
-			if err := prov.WriteBundle(ctx, out); err != nil {
+			if err := prov.WriteBundle(ctx, out, platform); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Wrote %s for %s/%s. Copy it to the offline machine and run: graphlume indexers install --from %s\n",
-				out, runtime.GOOS, runtime.GOARCH, out)
+			fmt.Fprintf(cmd.OutOrStdout(), "Wrote %s for %s. Copy it to the offline machine and run: graphlume indexers install --from %s\n", out, platform, out)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&out, "out", "", "the .tar.gz to write (required; must not exist)")
+	cmd.Flags().StringVar(&platform, "platform", "", "the platform to build the pack for, as os/arch: "+strings.Join(indexer.PackPlatforms, ", ")+" (default: this machine)")
 	return cmd
 }
 

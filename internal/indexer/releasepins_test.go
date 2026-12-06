@@ -76,9 +76,8 @@ func TestPinsForPlatform(t *testing.T) {
 }
 
 func TestBundleCarriesThePinnedReleases(t *testing.T) {
-	withPlatformPins(t, "linux/amd64")
 	got := map[string]string{}
-	for _, e := range bundleEntries() {
+	for _, e := range bundleEntriesFor("linux/amd64") {
 		got[e.Path] = e.SHA256
 	}
 	for path, sum := range map[string]string{

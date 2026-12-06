@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,5 +99,98 @@ func TestBundleCarriesTheSvelteClosure(t *testing.T) {
 		if !names[want] {
 			t.Errorf("bundle lacks %s", want)
 		}
+	}
+}
+
+// tarMembers reads a .tar.gz into name -> content.
+func tarMembers(t *testing.T, p string) map[string]string {
+	t.Helper()
+	f, err := os.Open(p) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gz)
+	out := map[string]string{}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(tr)
+		out[h.Name] = string(b)
+	}
+}
+
+func findEntry(es []bundleEntry, kind, name string) (bundleEntry, bool) {
+	for _, e := range es {
+		if e.Kind == kind && e.Name == name {
+			return e, true
+		}
+	}
+	return bundleEntry{}, false
+}
+
+// A pack is built for its target, not for the machine building it.
+func TestBundleEntriesResolvePerPlatform(t *testing.T) {
+	win := bundleEntriesFor("windows/amd64")
+	if n, ok := findEntry(win, "node", "node"); !ok || !strings.HasSuffix(n.Source, "node-v24.22.3-win-x64.zip") {
+		t.Errorf("windows pack node = %+v %v", n, ok)
+	}
+	if ra, ok := findEntry(win, "release", "rust-analyzer"); !ok || !strings.HasSuffix(ra.Source, "rust-analyzer-x86_64-pc-windows-msvc.zip") {
+		t.Errorf("windows pack rust-analyzer = %+v %v", ra, ok)
+	}
+	if _, ok := findEntry(win, "release", "scip-ruby"); ok {
+		t.Error("the windows pack carries scip-ruby, which publishes no windows asset")
+	}
+	musl := bundleEntriesFor("linux-musl/amd64")
+	if _, ok := findEntry(musl, "node", "node"); ok {
+		t.Error("the musl pack carries Node, whose official builds need glibc")
+	}
+	if ra, ok := findEntry(musl, "release", "rust-analyzer"); !ok || !strings.Contains(ra.Source, "unknown-linux-musl") {
+		t.Errorf("musl pack rust-analyzer = %+v %v", ra, ok)
+	}
+	mac := bundleEntriesFor("darwin/arm64")
+	for _, want := range []string{"scip-clang", "scip-ruby", "rust-analyzer"} {
+		if _, ok := findEntry(mac, "release", want); !ok {
+			t.Errorf("darwin/arm64 pack lacks %s", want)
+		}
+	}
+	for _, p := range PackPlatforms {
+		if err := ValidPackPlatform(p); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	if err := ValidPackPlatform("plan9/386"); err == nil || !strings.Contains(err.Error(), "linux-musl/amd64") {
+		t.Errorf("an unknown platform: %v", err)
+	}
+}
+
+func TestWritePackArchiveRecordsItsPlatform(t *testing.T) {
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "release"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "release", "tool-1"), []byte("bin"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := bundleEntry{Path: "release/tool-1", Kind: "release", Name: "tool", Version: "1", SHA256: "ab", License: "MIT", Source: "https://example.invalid/tool"}
+	out := filepath.Join(t.TempDir(), "pack.tar.gz")
+	if err := writePackArchive(out, "linux/arm64", []bundleEntry{e}, src); err != nil {
+		t.Fatal(err)
+	}
+	m := tarMembers(t, out)
+	if !strings.Contains(m["manifest.json"], `"platform": "linux/arm64"`) {
+		t.Errorf("manifest = %s", m["manifest.json"])
+	}
+	if m["release/tool-1"] != "bin" || !strings.Contains(m["licenses/NOTICE.txt"], "tool 1\tMIT") {
+		t.Errorf("members = %v", m)
 	}
 }

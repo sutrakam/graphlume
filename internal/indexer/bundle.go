@@ -13,7 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -41,9 +41,28 @@ func npmBundlePath(pk NPMPackage) string {
 // npmClosures are the npm-installed indexers whose closures a bundle carries.
 var npmClosures = []Indexer{SCIPTypeScript, SCIPPython, Svelte2TSX}
 
-// bundleEntries lists every file a bundle for this platform holds, from the
-// pins compiled into this binary.
-func bundleEntries() []bundleEntry {
+// PackPlatforms are the platforms a toolchain pack is built for: the release
+// targets, and musl Linux, where glibc builds do not run.
+var PackPlatforms = []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "linux-musl/amd64", "windows/amd64"}
+
+// HostPlatform is this machine's pack platform.
+func HostPlatform() string { return hostPlatform() }
+
+// ValidPackPlatform reports whether a pack can be built for platform.
+func ValidPackPlatform(platform string) error {
+	if slices.Contains(PackPlatforms, platform) {
+		return nil
+	}
+	return fmt.Errorf("no toolchain pack for %q; one of: %s", platform, strings.Join(PackPlatforms, ", "))
+}
+
+// bundleEntries lists every file a pack for this machine holds.
+func bundleEntries() []bundleEntry { return bundleEntriesFor(hostPlatform()) }
+
+// bundleEntriesFor lists every file a pack for platform holds, from the pins
+// compiled into this binary as they resolve on that platform.
+func bundleEntriesFor(platform string) []bundleEntry {
+	fetchable, _ := pinsFor(platform)
 	var out []bundleEntry
 	for _, ix := range npmClosures {
 		m, ok := NPMManifestFor(ix)
@@ -55,13 +74,13 @@ func bundleEntries() []bundleEntry {
 				SHA512: pk.Integrity, License: pk.License, Source: pk.URL()})
 		}
 	}
-	for _, pin := range Pins() {
+	for _, pin := range fetchable {
 		if pin.Channel == ChannelStandaloneRelease && pin.ReleaseSHA256 != "" {
 			out = append(out, bundleEntry{Path: "release/" + pin.Binary + "-" + pin.Version, Kind: "release", Name: pin.Binary,
 				Version: pin.Version, SHA256: pin.ReleaseSHA256, Source: pin.ReleaseURL})
 		}
 	}
-	for _, np := range nodePinsForHost() {
+	if np, ok := nodePinFor(platform); ok {
 		out = append(out, bundleEntry{Path: "node/" + path.Base(np.URL), Kind: "node", Name: "node", Version: np.Version,
 			SHA256: np.SHA256, License: "MIT", Source: np.URL})
 	}
@@ -76,15 +95,18 @@ func bundleEntries() []bundleEntry {
 	return uniq
 }
 
-// WriteBundle downloads every pinned file for this platform, verified, and
-// writes them with a manifest and a licence notice to out (a .tar.gz).
-func (p *Provisioner) WriteBundle(ctx context.Context, out string) error {
+// WriteBundle downloads every pinned file for platform, verified, and writes
+// them with a manifest and a licence notice to out (a .tar.gz).
+func (p *Provisioner) WriteBundle(ctx context.Context, out, platform string) error {
+	if err := ValidPackPlatform(platform); err != nil {
+		return err
+	}
 	scratch, cleanup, err := scratchDir("bundle")
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	entries := bundleEntries()
+	entries := bundleEntriesFor(platform)
 	for _, e := range entries {
 		dest := filepath.Join(scratch, filepath.FromSlash(e.Path))
 		if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
@@ -95,12 +117,20 @@ func (p *Provisioner) WriteBundle(ctx context.Context, out string) error {
 			return err
 		}
 	}
+	return writePackArchive(out, platform, entries, scratch)
+}
+
+// writePackArchive writes entries (read from src, at their pack paths) to out
+// with manifest.json, which names platform, and licenses/NOTICE.txt.
+func writePackArchive(out, platform string, entries []bundleEntry, src string) error {
+	goos, goarch, _ := strings.Cut(platform, "/")
 	var notice strings.Builder
 	notice.WriteString("Third-party software in this GraphLume indexer bundle.\nEach archive carries its own licence text.\nDocker images are not included; use `docker save` for those.\n\n")
 	for _, e := range entries {
 		fmt.Fprintf(&notice, "%s %s\t%s\t%s\n", e.Name, e.Version, e.License, e.Source)
 	}
-	manifest, _ := json.MarshalIndent(map[string]any{"goos": runtime.GOOS, "goarch": runtime.GOARCH, "entries": entries}, "", "  ")
+	manifest, _ := json.MarshalIndent(map[string]any{"platform": platform, "goos": strings.TrimSuffix(goos, "-musl"),
+		"goarch": goarch, "entries": entries}, "", "  ")
 	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: the path the user gave
 	if err != nil {
 		return err
@@ -122,13 +152,13 @@ func (p *Provisioner) WriteBundle(ctx context.Context, out string) error {
 		if werr != nil {
 			break
 		}
-		src := filepath.Join(scratch, filepath.FromSlash(e.Path))
-		fi, err := os.Stat(src)
+		file := filepath.Join(src, filepath.FromSlash(e.Path))
+		fi, err := os.Stat(file)
 		if err != nil {
 			werr = err
 			break
 		}
-		in, err := os.Open(src) //nolint:gosec // our scratch file
+		in, err := os.Open(file) //nolint:gosec // our scratch file
 		if err != nil {
 			werr = err
 			break
