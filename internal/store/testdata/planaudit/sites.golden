@@ -1,9 +1,9 @@
-internal/graph/graph.go:446 idx_edges_src
-internal/graph/graph.go:449 idx_edges_dst
+internal/graph/graph.go:448 idx_edges_src
+internal/graph/graph.go:451 idx_edges_dst
 internal/graph/hubprune.go:196 idx_edges_src
 internal/graph/hubprune.go:198 idx_edges_dst
-internal/graph/hubprune.go:334 idx_edges_src
-internal/graph/hubprune.go:337 idx_edges_dst
+internal/graph/hubprune.go:287 idx_edges_src
+internal/graph/hubprune.go:290 idx_edges_dst
 internal/graph/neighbours.go:160 <dynamic>
 internal/registry/accuracy.go:148 idx_symbols_name
 internal/registry/accuracy.go:232 idx_refs_file_line
