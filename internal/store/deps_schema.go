@@ -133,7 +133,7 @@ func InitDepsDB(ctx context.Context, path string) (*DB, error) {
 }
 
 func migrateDeps(ctx context.Context, db *DB) error {
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginWrite(ctx)
 	if err != nil {
 		return err
 	}

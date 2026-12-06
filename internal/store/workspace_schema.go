@@ -230,7 +230,7 @@ func InitWorkspaceDB(ctx context.Context, path string) (*DB, error) {
 }
 
 func migrateWorkspace(ctx context.Context, db *DB) error {
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginWrite(ctx)
 	if err != nil {
 		return err
 	}

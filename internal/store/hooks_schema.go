@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
 	"time"
@@ -112,7 +111,7 @@ func migrateHooks(ctx context.Context, db *DB) error {
 	if err := checkHooksVersion(v); err != nil {
 		return err
 	}
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{})
+	tx, err := db.BeginWrite(ctx)
 	if err != nil {
 		return err
 	}
