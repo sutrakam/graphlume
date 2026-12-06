@@ -63,7 +63,7 @@ func TestProvisionRefusesOnChecksumMismatch(t *testing.T) {
 	r := newFakeRunner("npm")
 	fakeNPM(r, "malicious payload")
 
-	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, NPMInstall: config.NPMInstallNPM, Audit: &MemoryAudit{}}
 	_, err := p.Ensure(context.Background(), npmPin(sha256Of("the expected package")))
 
 	if !errors.Is(err, ErrChecksumMismatch) {
@@ -89,7 +89,7 @@ func TestProvisionInstallsWhenTheDigestMatches(t *testing.T) {
 	r := newFakeRunner("npm")
 	fakeNPM(r, payload)
 
-	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, NPMInstall: config.NPMInstallNPM, Audit: &MemoryAudit{}}
 	pin := npmPin(sha256Of(payload))
 
 	// The binary only appears on PATH once the install command has run.
@@ -228,7 +228,7 @@ func TestProvisionPromptIsNotSilent(t *testing.T) {
 		fakeNPM(r, payload)
 		asked := 0
 		p := &Provisioner{
-			Runner: r, Policy: config.ProvisionPrompt,
+			Runner: r, Policy: config.ProvisionPrompt, NPMInstall: config.NPMInstallNPM,
 			Prompt: func(context.Context, ProvisionRequest) (bool, error) { asked++; return false, nil },
 		}
 		_, err := p.Ensure(context.Background(), pin)
@@ -246,7 +246,7 @@ func TestProvisionPromptIsNotSilent(t *testing.T) {
 	t.Run("explicit opt-in", func(t *testing.T) {
 		r := newFakeRunner("npm")
 		r.handle("npm", withInstallSideEffect(r, payload, pin))
-		p := &Provisioner{Runner: r, Policy: config.ProvisionPrompt, AssumeYes: true}
+		p := &Provisioner{Runner: r, Policy: config.ProvisionPrompt, NPMInstall: config.NPMInstallNPM, AssumeYes: true}
 		if _, err := p.Ensure(context.Background(), pin); err != nil {
 			t.Fatalf("Ensure with AssumeYes: %v", err)
 		}
@@ -263,7 +263,7 @@ func TestProvisionPromptDescribesOnlyPinnedFacts(t *testing.T) {
 	pin := npmPin(sha256Of("pkg"))
 	r.handle("npm", withInstallSideEffect(r, "pkg", pin))
 	p := &Provisioner{
-		Runner: r, Policy: config.ProvisionPrompt,
+		Runner: r, Policy: config.ProvisionPrompt, NPMInstall: config.NPMInstallNPM,
 		Prompt: func(_ context.Context, req ProvisionRequest) (bool, error) { seen = req; return true, nil },
 	}
 	if _, err := p.Ensure(context.Background(), pin); err != nil {

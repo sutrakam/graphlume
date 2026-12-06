@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 )
 
 func sri(b []byte) string {
@@ -208,5 +209,28 @@ func TestNPMCILockfileKeysEachPackageByItsInstallDir(t *testing.T) {
 		if !strings.Contains(string(lock), want) {
 			t.Errorf("lock lacks %s:\n%s", want, lock)
 		}
+	}
+}
+
+// A Provisioner built without an install method installs natively: npm on
+// PATH is never run for a pin with a closure.
+func TestAnUnsetInstallMethodIsNative(t *testing.T) {
+	t.Setenv(download.OfflineEnv, "1")
+	r := newFakeRunner("npm")
+	ran := false
+	r.handle("npm", func(Command) (Result, error) { ran = true; return Result{}, nil })
+	var pin Pin
+	for _, pp := range Pins() {
+		if pp.Indexer == SCIPPython {
+			pin = pp
+		}
+	}
+	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	_, err := p.installNPMPin(context.Background(), pin)
+	if ran {
+		t.Fatal("npm ran for an unset install method")
+	}
+	if !errors.Is(err, download.ErrOffline) {
+		t.Fatalf("err = %v, want the native download refused offline", err)
 	}
 }

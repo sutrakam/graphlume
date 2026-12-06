@@ -20,16 +20,21 @@ import (
 // was installed there. Doctor, bundle and fix read it.
 const npmInstalledMarker = ".graphlume-installed.json"
 
-// installNPMPin is Ensure's ChannelNPM arm: the configured install method,
-// falling back to npm for a pin with no embedded closure. A library pin
+// installNPMPin is Ensure's ChannelNPM arm: the configured install method
+// (unset means native, the default), falling back to npm for a pin with no
+// embedded closure. A library pin
 // (svelte2tsx) under npm installs its closure with npm ci: it has no peer
 // list a bare npm install could install it with.
 func (p *Provisioner) installNPMPin(ctx context.Context, pin Pin) (Installed, error) {
 	m, ok := NPMManifestFor(pin.Indexer)
+	mode := p.NPMInstall
+	if mode == "" {
+		mode = config.NPMInstallNative
+	}
 	switch {
-	case ok && p.NPMInstall == config.NPMInstallNative:
+	case ok && mode == config.NPMInstallNative:
 		return p.nativeInstallManifest(ctx, pin, m, NPMPackage.URL)
-	case ok && p.NPMInstall == config.NPMInstallNPMCI:
+	case ok && mode == config.NPMInstallNPMCI:
 		return p.npmCIInstall(ctx, pin, m)
 	case ok:
 		// No npm here (a machine with GraphLume's managed Node, which keeps

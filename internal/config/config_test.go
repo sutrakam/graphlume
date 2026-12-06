@@ -378,11 +378,11 @@ func TestPullWorkflowIsUserConfigOnly(t *testing.T) {
 	}
 }
 
-// The W6 keys default to the pre-1.1 behaviour (README M18) and only user
-// config can change them.
-func TestW6IndexerKeysDefaultOffAndAreUserOnly(t *testing.T) {
+// npm_install defaults to native (PR 1); the other W6 keys default to the
+// pre-1.1 behaviour (README M18). Only user config can change them.
+func TestW6IndexerKeysDefaultsAndAreUserOnly(t *testing.T) {
 	d := Defaults()
-	if d.IndexerNPMInstall != NPMInstallNPM || d.IndexerManagedNode || d.IndexerContainerWorkcopy ||
+	if d.IndexerNPMInstall != NPMInstallNative || d.IndexerManagedNode || d.IndexerContainerWorkcopy ||
 		d.IndexerJavaOffline || d.IndexerVueMirrors != VueMirrorsBeside || d.IndexerStreamingProof {
 		t.Fatalf("defaults changed behaviour: %+v", d)
 	}
@@ -413,12 +413,12 @@ accuracy:
 	writeFile(t, filepath.Join(repo, RepoConfigName), `
 accuracy:
   indexers:
-    npm_install: native
+    npm_install: npm
     managed_node: true
     container_workcopy: true
 `)
 	cfg, err = Load(repo)
-	if err == nil && (cfg.IndexerNPMInstall != NPMInstallNPM || cfg.IndexerManagedNode || cfg.IndexerContainerWorkcopy) {
+	if err == nil && (cfg.IndexerNPMInstall != NPMInstallNative || cfg.IndexerManagedNode || cfg.IndexerContainerWorkcopy) {
 		t.Fatal("SECURITY: repo config changed how indexers are installed or run")
 	}
 }

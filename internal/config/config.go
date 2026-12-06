@@ -92,11 +92,12 @@ func (p ProvisionPolicy) Valid() bool {
 // (accuracy.indexers.npm_install).
 const (
 	// NPMInstallNPM runs `npm install --global --prefix ~/.graphlume/npm`
-	// over tarballs GraphLume verified: the 1.0 behaviour and the 1.1
-	// default. npm resolves the dependencies.
+	// over tarballs GraphLume verified, for a private registry. npm resolves
+	// the dependencies.
 	NPMInstallNPM = "npm"
 	// NPMInstallNative fetches every package of the closure from an
-	// embedded manifest, checks each SHA-512, and unpacks it with no npm.
+	// embedded manifest, checks each SHA-512, and unpacks it with no npm:
+	// the default.
 	NPMInstallNative = "native"
 	// NPMInstallNPMCI writes the embedded closure as a package-lock.json and
 	// runs `npm ci --ignore-scripts`, so npm installs exactly that closure.
@@ -422,7 +423,7 @@ type UserConfig struct {
 			MountLocalArtifacts bool `yaml:"mount_local_artifacts"`
 
 			// NPMInstall is how npm-distributed indexers are installed:
-			// npm (default), native or npm-ci. USER CONFIG ONLY.
+			// native (default), npm or npm-ci. USER CONFIG ONLY.
 			NPMInstall string `yaml:"npm_install"`
 			// ManagedNode lets GraphLume download a pinned, SHA-256-checked
 			// Node for the indexers when none is usable. USER CONFIG ONLY.
@@ -861,7 +862,7 @@ func Defaults() Config {
 		Accuracy:           AccuracyAuto,
 		ProvisionPolicy:    ProvisionPrompt,
 		IndexerRunner:      "native",
-		IndexerNPMInstall:  NPMInstallNPM,
+		IndexerNPMInstall:  NPMInstallNative,
 		IndexerVueMirrors:  VueMirrorsBeside,
 		IndexerTimeout:     10 * time.Minute,
 		IndexerMaxParallel: defaultIndexerParallel(),

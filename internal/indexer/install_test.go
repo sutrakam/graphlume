@@ -21,7 +21,7 @@ func TestNPMInstallUsesAPrefixGraphLumeOwns(t *testing.T) {
 	fakeNPM(r, payload)
 	pin := npmPin(sha256Of(payload))
 	r.handle("npm", withInstallSideEffect(r, payload, pin))
-	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, NPMInstall: config.NPMInstallNPM, Audit: &MemoryAudit{}}
 	if _, err := p.Ensure(context.Background(), pin); err != nil {
 		t.Fatalf("Ensure: %v", err)
 	}
