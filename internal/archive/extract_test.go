@@ -5,8 +5,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -186,5 +188,76 @@ func TestExtractZipWrites(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dst, "bin", "node.exe")); string(b) != "MZ" {
 		t.Fatalf("node.exe = %q", b)
+	}
+}
+
+func gzFile(t *testing.T, body []byte) string {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	_, _ = gz.Write(body)
+	_ = gz.Close()
+	p := filepath.Join(t.TempDir(), "a.gz")
+	if err := os.WriteFile(p, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestExtractGzWritesOneExecutable(t *testing.T) {
+	const body = "#!/bin/sh\necho ra\n"
+	dest := t.TempDir()
+	got, err := ExtractGz(gzFile(t, []byte(body)), dest, "bin/rust-analyzer", 0o755, Options{})
+	if err != nil || len(got) != 1 || got[0] != "bin/rust-analyzer" {
+		t.Fatalf("ExtractGz = %v, %v", got, err)
+	}
+	b, err := os.ReadFile(filepath.Join(dest, "bin", "rust-analyzer"))
+	if err != nil || string(b) != body {
+		t.Fatalf("content = %q, %v", b, err)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, _ := os.Stat(filepath.Join(dest, "bin", "rust-analyzer")); fi.Mode()&0o111 == 0 {
+			t.Errorf("mode = %v, want executable", fi.Mode())
+		}
+	}
+}
+
+func TestExtractGzRefusesAnUnsafeName(t *testing.T) {
+	for _, name := range []string{"../x", "/etc/x", "a/../../x"} {
+		if _, err := ExtractGz(gzFile(t, []byte("x")), t.TempDir(), name, 0o755, Options{}); !errors.Is(err, ErrUnsafe) {
+			t.Errorf("%q: err = %v, want ErrUnsafe", name, err)
+		}
+	}
+}
+
+func TestExtractGzHonoursTheFileLimit(t *testing.T) {
+	dest := t.TempDir()
+	_, err := ExtractGz(gzFile(t, bytes.Repeat([]byte("a"), 2048)), dest, "bin/x", 0o755, Options{MaxFileBytes: 1024})
+	if !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("err = %v, want ErrUnsafe", err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "bin", "x")); !os.IsNotExist(err) {
+		t.Errorf("an oversize file was left behind: %v", err)
+	}
+}
+
+func TestExtractGzLeavesNothingOnATruncatedStream(t *testing.T) {
+	src := gzFile(t, bytes.Repeat([]byte("abcdefgh"), 4096))
+	raw, _ := os.ReadFile(src)
+	_ = os.WriteFile(src, raw[:len(raw)/2], 0o600)
+	dest := t.TempDir()
+	if _, err := ExtractGz(src, dest, "bin/x", 0o755, Options{}); err == nil {
+		t.Fatal("a truncated stream extracted without error")
+	}
+	if _, err := os.Stat(filepath.Join(dest, "bin", "x")); !os.IsNotExist(err) {
+		t.Errorf("a partial file was left behind: %v", err)
+	}
+}
+
+func TestExtractGzRefusesInputThatIsNotGzip(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "a.gz")
+	_ = os.WriteFile(src, []byte("not gzip"), 0o600)
+	if _, err := ExtractGz(src, t.TempDir(), "bin/x", 0o755, Options{}); err == nil {
+		t.Fatal("non-gzip input extracted without error")
 	}
 }

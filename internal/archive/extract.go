@@ -114,11 +114,14 @@ func (w *writer) file(name string, mode fs.FileMode, r io.Reader) error {
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil {
-		return err
+	if err == nil && n > w.opts.MaxFileBytes {
+		err = fmt.Errorf("%w: %q is larger than %d bytes", ErrUnsafe, name, w.opts.MaxFileBytes)
 	}
-	if n > w.opts.MaxFileBytes {
-		return fmt.Errorf("%w: %q is larger than %d bytes", ErrUnsafe, name, w.opts.MaxFileBytes)
+	if err != nil {
+		// Not yet in w.written, so cleanup would miss it: a truncated or
+		// oversize file is removed here.
+		_ = w.root.Remove(filepath.FromSlash(dst))
+		return err
 	}
 	w.total += n
 	if w.total > w.opts.MaxTotalBytes {
@@ -234,6 +237,41 @@ func ExtractTarGz(src, dest string, opts Options) (written []string, err error) 
 			return nil, fmt.Errorf("%w: %q has type %q", ErrUnsafe, h.Name, string(h.Typeflag))
 		}
 	}
+}
+
+// ExtractGz decompresses the single gzip-compressed file at src to name
+// (slash-separated) under dest: a release that ships one binary as <file>.gz.
+// mode's executable bits decide 0755 or 0644. It returns the destination
+// paths written; on any error nothing it wrote is left behind.
+func ExtractGz(src, dest, name string, mode fs.FileMode, opts Options) (written []string, err error) {
+	f, err := os.Open(src) //nolint:gosec // G304: a verified archive GraphLume downloaded
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = gz.Close() }()
+	w, err := open(dest, opts)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = w.root.Close() }()
+	defer func() {
+		if err != nil {
+			w.cleanup(dest)
+			written = nil
+		}
+	}()
+	if err = w.count(); err != nil {
+		return nil, err
+	}
+	if err = w.file(name, mode, gz); err != nil {
+		return nil, err
+	}
+	return w.written, nil
 }
 
 // ExtractZip unpacks the zip at src into dest, as ExtractTarGz.
