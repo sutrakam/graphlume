@@ -29,7 +29,7 @@ func TestBundleEntriesNameEveryPinnedFile(t *testing.T) {
 			t.Errorf("unsafe path %q", e.Path)
 		}
 	}
-	if npm != 6 { // scip-typescript + 4 deps + scip-python
+	if npm != 28 { // scip-typescript + 4 deps, scip-python, svelte2tsx + 22 deps, typescript 5.9.3 once
 		t.Fatalf("npm entries = %d", npm)
 	}
 	if len(nodePinsForHost()) > 0 && node != 1 {
@@ -86,5 +86,17 @@ func TestInstallFromBundleInstallsAVerifiedNPMClosure(t *testing.T) {
 	got, err := prov.InstallFromBundle(context.Background(), p)
 	if err == nil || len(got) != 0 {
 		t.Fatalf("a tampered bundle entry was installed: %v %v", got, err)
+	}
+}
+
+func TestBundleCarriesTheSvelteClosure(t *testing.T) {
+	names := map[string]bool{}
+	for _, e := range bundleEntries() {
+		names[e.Name+"@"+e.Version] = true
+	}
+	for _, want := range []string{"svelte2tsx@0.7.63", "svelte@5.57.3", "typescript@5.9.3", "acorn@8.19.0"} {
+		if !names[want] {
+			t.Errorf("bundle lacks %s", want)
+		}
 	}
 }

@@ -38,11 +38,14 @@ func npmBundlePath(pk NPMPackage) string {
 	return "npm/" + strings.ReplaceAll(pk.Name, "/", "__") + "-" + pk.Version + ".tgz"
 }
 
+// npmClosures are the npm-installed indexers whose closures a bundle carries.
+var npmClosures = []Indexer{SCIPTypeScript, SCIPPython, Svelte2TSX}
+
 // bundleEntries lists every file a bundle for this platform holds, from the
 // pins compiled into this binary.
 func bundleEntries() []bundleEntry {
 	var out []bundleEntry
-	for _, ix := range []Indexer{SCIPTypeScript, SCIPPython} {
+	for _, ix := range npmClosures {
 		m, ok := NPMManifestFor(ix)
 		if !ok {
 			continue
@@ -62,7 +65,7 @@ func bundleEntries() []bundleEntry {
 		out = append(out, bundleEntry{Path: "node/" + path.Base(np.URL), Kind: "node", Name: "node", Version: np.Version,
 			SHA256: np.SHA256, License: "MIT", Source: np.URL})
 	}
-	// Two npm closures can share a package (none do today); keep one entry.
+	// Closures share packages (typescript 5.9.3); keep one entry.
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	uniq := out[:0]
 	for i, e := range out {
@@ -181,7 +184,7 @@ func (p *Provisioner) InstallFromBundle(ctx context.Context, bundle string) ([]s
 	local := func(pk NPMPackage) string { return base + "/" + npmBundlePath(pk) }
 	var installed []string
 	var errs []error
-	for _, ix := range []Indexer{SCIPTypeScript, SCIPPython} {
+	for _, ix := range npmClosures {
 		m, ok := NPMManifestFor(ix)
 		if !ok {
 			continue
