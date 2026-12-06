@@ -1,8 +1,12 @@
 package fs
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
 
 // TestWalkLeavesDataDumpsOut (U-11): an export of rows, and a data file over
@@ -48,6 +52,68 @@ func TestWalkLeavesDataDumpsOut(t *testing.T) {
 	check(t, walkTree(t, root, cfg, WithMaxFileSize(4096)), map[string]string{
 		"db/export.sql": "",
 		"data/big.csv":  SkipTooLarge,
+	})
+}
+
+// TestTrustedWalkFollowsIncludeDataDumps: index.include_data_dumps decides
+// on every pass, not only when a file changes. An export the index holds with
+// a hash (indexed while the setting was on, or before the rule existed) is
+// skipped as data_dump once the setting is off, though its size and times
+// match the record; and an export recorded as data_dump is read and hashed
+// once the setting is on. A schema file is still left unread.
+func TestTrustedWalkFollowsIncludeDataDumps(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"db/export.sql":         strings.Repeat("INSERT INTO payments VALUES (1, 'a');\n", 40),
+		"db/migrations/001.sql": "CREATE TABLE payments (id bigint PRIMARY KEY);\n",
+	})
+	// The earlier pass is taken to begin after the window, so every time
+	// the tree has now is settled and nothing needs to wait.
+	verified := time.Now().Unix() + RacyWindowSeconds + 1
+	on := minimalCfg()
+	on.IncludeDataDumps = true
+
+	trusting := func(t *testing.T, cfg config.Config, trust *Trust) map[string]Discovered {
+		t.Helper()
+		w, err := NewWalker(root, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := w.WalkTrusting(context.Background(), trust)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return byPath(got)
+	}
+
+	t.Run("turned off", func(t *testing.T) {
+		t.Parallel()
+		trust := trustFrom(walkTree(t, root, on), verified)
+		if k := trust.Files["db/export.sql"]; k.ContentHash == "" {
+			t.Fatalf("db/export.sql with the setting on: %+v, want a hash", k)
+		}
+		got := trusting(t, minimalCfg(), trust)
+		if d := got["db/export.sql"]; !d.Skipped || d.SkipReason != SkipDataDump || d.ContentHash != "" {
+			t.Errorf("db/export.sql: skipped=%v reason=%q hash=%q; an unchanged export the index holds must be skipped as data_dump once the setting is off",
+				d.Skipped, d.SkipReason, d.ContentHash)
+		}
+		if d := got["db/migrations/001.sql"]; !d.Unread || d.Skipped {
+			t.Errorf("db/migrations/001.sql: %+v; an unchanged schema file must stay trusted", d)
+		}
+	})
+
+	t.Run("turned on", func(t *testing.T) {
+		t.Parallel()
+		trust := trustFrom(walkTree(t, root, minimalCfg()), verified)
+		if k := trust.Files["db/export.sql"]; k.SkipReason != SkipDataDump {
+			t.Fatalf("db/export.sql with the setting off: %+v, want data_dump", k)
+		}
+		got := trusting(t, on, trust)
+		if d := got["db/export.sql"]; d.Skipped || d.ContentHash == "" {
+			t.Errorf("db/export.sql: skipped=%v reason=%q hash=%q; an unchanged export recorded as data_dump must be indexed once the setting is on",
+				d.Skipped, d.SkipReason, d.ContentHash)
+		}
 	})
 }
 

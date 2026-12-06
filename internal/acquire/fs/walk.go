@@ -705,6 +705,19 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 		return d
 	}
 
+	// A SQL file that is only rows is an export, not schema (datadump.go).
+	// Decided before the trust, on every pass: the trust carries a hash
+	// forward, and a file indexed while index.include_data_dumps was on, or
+	// before this rule, would otherwise keep that hash after the setting is
+	// off. The cost is one head read per .sql file. The other direction
+	// needs nothing here: a data_dump skip is never trusted (trust.go), so
+	// turning the setting on reads and hashes the file.
+	if !w.includeDataDumps && sqlHeadIsData(full, rel) {
+		d.setDetection(w.detector.Detect(rel, nil, siblings))
+		d.Skipped, d.SkipReason = true, SkipDataDump
+		return d
+	}
+
 	if trust != nil {
 		changed, hasChange := ctimeOf(info)
 		if known, ok := trust.unchanged(rel, d.SizeBytes, d.ModTimeUnix, changed, hasChange); ok {
@@ -718,14 +731,6 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 			}
 			return d
 		}
-	}
-
-	// A SQL file that is only rows is an export, not schema (datadump.go).
-	// An unchanged file the trust carried forward is not looked at again.
-	if !w.includeDataDumps && sqlHeadIsData(full, rel) {
-		d.setDetection(w.detector.Detect(rel, nil, siblings))
-		d.Skipped, d.SkipReason = true, SkipDataDump
-		return d
 	}
 
 	var head *[]byte
