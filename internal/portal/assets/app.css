@@ -737,7 +737,7 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 }
 
 /* One producer or consumer: the function, then its file and line. */
-.site + .site { margin-top: 10px; }
+.site + .site { margin-top: 6px; }
 .site .where { overflow-wrap: anywhere; }
 
 /* Vector views: drawn at their natural size and scrolled, never squeezed. */
@@ -768,3 +768,7 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 .hub-status.s-indexed { border-color: var(--accent); color: var(--accent); }
 .detached-card { border-left: 3px solid var(--accent); padding-left: 16px; }
 .detached-card .top-action-btn { margin: 4px 0 8px; }
+
+/* Event topics: a busy topic lists its first sites and folds the rest. */
+.more-sites > summary { cursor: pointer; color: var(--muted, #6b7280); font-size: 12px; padding: 2px 0; }
+.more-sites[open] > summary { margin-bottom: 4px; }

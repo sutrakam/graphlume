@@ -255,6 +255,13 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 			}
 		}
 	}()
+	// Open the project this hub was started for now, so its first page finds
+	// the answer cache already warming rather than starting it.
+	go func() {
+		if _, release, err := rts.Acquire(hubCtx, proj, g.DBPath()); err == nil {
+			release()
+		}
+	}()
 	handler := uihub.Handler(uihub.Options{
 		Catalog: cat, Live: live, Runtimes: rts,
 		HomeProject: proj.ID, Version: Version, Token: token,

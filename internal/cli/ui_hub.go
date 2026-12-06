@@ -24,6 +24,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+	"github.com/satyendrakumarsingh/graphlume/internal/studio"
 	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
 
 	"github.com/spf13/cobra"
@@ -164,11 +165,27 @@ func portalRuntime(parent *Global) uihub.Builder {
 			Version: Version,
 			Profile: string(config.MCPFull),
 		})
-		return api, func() {
+		// The answer cache Studio uses: on a large index overview, coverage
+		// and blindspots each take seconds, and every page asks for them.
+		life, stop := stdctx.WithCancel(stdctx.WithoutCancel(ctx))
+		cached := studio.Cached(life, api, studioRevision(pg.DBPath(), pg.Config().RepoRoot), func(c stdctx.Context) {
+			srv.PrewarmIndex(c)
+		}, portalOpening)
+		return cached, func() {
+			stop()
 			_ = inv.Close()
 			closeServer()
 		}, nil
 	}
+}
+
+// portalOpening is what the portal's pages ask when they open (see
+// internal/portal/assets/app.js), slowest first: the hub asks them in the
+// background when a project is first opened, so the page does not wait.
+var portalOpening = [][2]string{
+	{"overview", `{}`}, {"coverage", `{}`}, {"blindspots", `{}`}, {"events", `{}`},
+	{"endpoints", `{}`}, {"tables", `{}`}, {"policy", `{}`}, {"arch", `{}`}, {"deps", `{}`},
+	{"tour", `{"depth":2,"limit":6,"width":4}`},
 }
 
 func newHubToken() (string, error) {

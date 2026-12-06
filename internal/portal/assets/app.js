@@ -1015,7 +1015,8 @@ function clientPaged(rows, noun, draw) {
    that answers a route in a sentence, "handler: name (file)". When it names
    none, the route is real and only its function is unknown. */
 function endpointOf(item) {
-  const m = /^handler: (\S+)(?: \((.+)\))?$/.exec(item.why || '');
+  const m = /^handler: (\S+)(?: \(([^)]+)\))?(?: · runs first: (.+))?$/.exec(item.why || '');
+  const unbound = /^no handler recorded: (.+)$/.exec(item.why || '');
   const spaceIdx = (item.name || '').indexOf(' ');
   const method = spaceIdx > 0 ? item.name.slice(0, spaceIdx) : 'ANY'; // no verb stated: never guess one
   const routePath = spaceIdx > 0 ? item.name.slice(spaceIdx + 1) : (item.name || '');
@@ -1031,6 +1032,9 @@ function endpointOf(item) {
     handler: m ? m[1] : '', // empty reads as "not recorded", never as a link
     handlerPath: m && m[2] ? m[2] : (item.path || ''),
     confidence: item.confidence || '',
+    guards: m && m[3] ? m[3] : '',
+    // Why no function is linked: an inline handler, or one handed on to a wrapper.
+    unbound: unbound ? unbound[1].replace(/^(an inline handler), .*/, '$1').replace(/^the route hands (\S+) to the framework.*/, 'wrapped by $1') : '',
   };
 }
 
@@ -1320,7 +1324,7 @@ function routesTable(endpoints) {
     h('thead', null, h('tr', null, h('th', { text: 'Route' }), h('th', { text: 'Answered by' }), h('th', { text: 'Declared at' }))),
     h('tbody', null, endpoints.map((e) => h('tr', null,
       h('td', null, h('a', { class: 'name', href: routeHref(e.signature, e.path), text: e.signature })),
-      h('td', null, e.handler ? symbolLink(e.handler, e.handlerPath) : h('span', { class: 'why', text: 'not recorded' })),
+      h('td', null, e.handler ? symbolLink(e.handler, e.handlerPath) : h('span', { class: 'why', text: e.unbound || 'not recorded' })),
       h('td', null, e.path ? fileLink(e.path, e.line) : ''))))));
 }
 
@@ -1368,7 +1372,11 @@ function routeView({ signature, at = '', ...params }) {
     if (!e.handler) {
       verdict.textContent = 'The index found this route, but not the function that answers it.';
       body.replaceChildren(nothing('Nothing to follow from here',
-        'The route is real. The way it is declared did not name a function the index could tie to it, so what it calls, the tables it reaches and the tests that cover it cannot be worked out.',
+        e.unbound === 'an inline handler'
+          ? 'The route is real. Its handler is a function written in place, with no name of its own, so there is nothing to link and what it calls, the tables it reaches and the tests that cover it cannot be worked out from here.'
+          : /^wrapped by /.test(e.unbound || '')
+            ? `The route is real. It hands ${e.unbound.slice('wrapped by '.length)} to the framework, a wrapper or a mounted handler the index did not follow to a function, so what it calls, the tables it reaches and the tests that cover it cannot be worked out.`
+            : 'The route is real. The way it is declared did not name a function the index could tie to it, so what it calls, the tables it reaches and the tests that cover it cannot be worked out.',
         h('p', null, 'Read the declaration at ', fileLink(e.path, e.line), '.')));
       return;
     }
@@ -1381,7 +1389,7 @@ function routeView({ signature, at = '', ...params }) {
 /* The route's one-sentence answer, said as its parts arrive: who answers it at
    once, then what that function reaches, then whether a test covers it. */
 function routeSentence(e, said) {
-  const parts = ['Answered by ', symbolLink(e.handler, e.handlerPath), '.'];
+  const parts = ['Answered by ', symbolLink(e.handler, e.handlerPath), '.', e.guards && ` It runs ${e.guards} first.`];
   if (said.reach != null) {
     parts.push(' It reaches ', h('b', { text: said.reach ? plural(said.reach, 'table') : 'no table' }), said.reach ? '.' : ' the index can follow it to.');
   }
@@ -1456,7 +1464,10 @@ function drawRoute(e, params, verdict, body) {
 
 // ---------------------------------------------------------------- table page
 
-const touches = (answer) => (answer && !answer.failed ? (answer.items || []) : []);
+/* An answer that only lists the definitions sharing the name (ambiguous_name)
+   has rows, but none of them is a use: counting them stopped the search for the
+   declaration the statements hang on. */
+const touches = (answer) => (answer && !answer.failed && answer.outcome !== 'ambiguous_name' ? (answer.items || []) : []);
 
 /* What reads and writes a table is asked of the table as the index recorded
    it. A name can be declared in several files (a migration, a test fixture)
@@ -1466,10 +1477,10 @@ const touches = (answer) => (answer && !answer.failed ? (answer.items || []) : [
 async function tableUses(name, declared) {
   const places = (await declared).items || [];
   if (!places.length) return { answer: null, path: '' };
-  let best = { answer: await ask('references', { name }), path: '' };
-  for (const p of places.slice(0, 4)) {
+  let best = { answer: await ask('references', { name, limit: 200 }), path: '' };
+  for (const p of places.slice(0, 40)) {
     if (touches(best.answer).length) break;
-    const answer = await ask('references', { name, path: p.path });
+    const answer = await ask('references', { name, path: p.path, ...(p.line ? { line: p.line } : {}), limit: 200 });
     if (touches(answer).length) best = { answer, path: p.path };
   }
   return best;
@@ -1549,7 +1560,10 @@ function tableView({ name, ...params }) {
     const all = (r.items || []).map(endpointOf);
     const withHandler = all.filter((e) => e.handler);
     const pairs = withHandler.slice(0, params.all ? undefined : FOLLOW_LIMIT).map((e) => ({
-      endpoint: e, args: { from: e.handler, from_path: e.handlerPath, to: name, ...(u.path ? { to_path: u.path } : {}) },
+      endpoint: e, /* `to` is the table's name alone: trace reaches every definition that
+         carries it, where a path would pick the one the statements hang on
+         and miss the routes that reach the others. */
+      args: { from: e.handler, from_path: e.handlerPath, to: name },
     }));
     return follow(pairs, meter.tick).then((rows) => ({ rows, total: withHandler.length, blind: all.length - withHandler.length, notes: r.notes || [] }));
   });
@@ -2342,10 +2356,17 @@ function tablesInventoryView() {
 
 function eventsInventoryView() {
   const answer = ask('events');
+  const site = (x) => h('div', { class: 'site' },
+    h('div', null, symbolLink(x.symbol_name || x.symbol_fqn, x.file_path, x.line), ' ', tierMark(x.confidence)),
+    h('div', null, fileLink(x.file_path, x.line)));
+  /* A busy topic has dozens of sites; the first few show and the rest open on
+     demand, so a row stays about as tall as its neighbours. */
+  const SHOWN = 2;
   const sites = (list) => (list && list.length)
-    ? h('div', null, list.map((x) => h('div', { class: 'site' },
-        h('div', null, symbolLink(x.symbol_name || x.symbol_fqn, x.file_path, x.line), ' ', tierMark(x.confidence)),
-        h('div', null, fileLink(x.file_path, x.line)))))
+    ? h('div', null, list.slice(0, SHOWN).map(site),
+        list.length > SHOWN && h('details', { class: 'more-sites' },
+          h('summary', { text: `${list.length - SHOWN} more` }),
+          list.slice(SHOWN).map(site)))
     : h('span', { class: 'why', text: 'none in this index' });
   return [
     h('h1', { class: 'page-title', text: 'Event Bus & Messaging Topology' }),

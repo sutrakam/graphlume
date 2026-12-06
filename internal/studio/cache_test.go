@@ -306,3 +306,41 @@ func TestTheCacheRefusesAPerCallerAPI(t *testing.T) {
 	}()
 	Handler(newCountingAPI(), Options{Revision: func(context.Context) string { return "r1" }, PerCallerAuth: true})
 }
+
+// Cached is the cache without Studio's page: the UI hub wraps each project's
+// API with it. A tool call is remembered, any other path is forwarded, and a
+// nil revision leaves the API as it was.
+func TestCachedWrapsAnAPIWithoutThePage(t *testing.T) {
+	api := newCountingAPI()
+	life, stop := context.WithCancel(context.Background())
+	defer stop()
+	h := Cached(life, api, func(context.Context) string { return "r1" }, nil, [][2]string{{"overview", `{}`}})
+
+	// The warm-up asks the opening questions on its own.
+	deadline := time.Now().Add(5 * time.Second)
+	for api.count("overview") == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := call(t, h, "overview", `{}`).Header().Get(CacheHeader); got != "hit" && got != "miss" {
+		t.Fatalf("overview answered %q, want it from the cache", got)
+	}
+	first := call(t, h, "tables", `{"limit":5}`)
+	second := call(t, h, "tables", `{ "limit": 5 }`)
+	if second.Header().Get(CacheHeader) != "hit" || first.Body.String() != second.Body.String() {
+		t.Fatalf("the calls were %q then %q (%s / %s), want a hit with the same body", first.Header().Get(CacheHeader), second.Header().Get(CacheHeader), first.Body.String(), second.Body.String())
+	}
+	if n := api.count("tables"); n != 1 {
+		t.Fatalf("tables was computed %d times, want 1", n)
+	}
+	// upkeep reads the machine, not the index: kept for seconds, not by revision.
+	call(t, h, "upkeep", `{}`)
+	if got := call(t, h, "upkeep", `{}`).Header().Get(CacheHeader); got != "hit" || api.count("upkeep") != 1 {
+		t.Fatalf("upkeep answered %q after %d computations, want a brief hit after 1", got, api.count("upkeep"))
+	}
+	if got := call(t, h, "upkeep", `{}`, "Cache-Control", "no-cache").Header().Get(CacheHeader); got != "miss" {
+		t.Fatalf("upkeep with no-cache answered %q, want a fresh answer", got)
+	}
+	if plain := Cached(life, api, nil, nil, nil); plain != http.Handler(api) {
+		t.Fatal("a nil revision must return the API unchanged")
+	}
+}

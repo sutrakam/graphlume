@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -426,6 +427,15 @@ type Endpoint struct {
 	HandlerID   int64  `json:"handler_id"`
 	HandlerPath string `json:"handler_path"`
 	Detail      string `json:"detail"`
+	// Written is the handler as the route's own line spelled it: a name, a
+	// call such as sseAware(x), or `func` for a function literal written in
+	// place. It is there to say why a route has no bound handler.
+	Written string `json:"written,omitempty"`
+	// Middleware names the guards and dependencies that run before the
+	// handler (FastAPI Depends, router middleware). They are recorded as
+	// further EXPOSES edges from the route, but they are not what answers it:
+	// EndpointReport folds them in here instead of listing the route again.
+	Middleware []string `json:"middleware,omitempty"`
 }
 
 // EndpointReport lists every endpoint and its handler.
@@ -433,7 +443,8 @@ func (r *Registry) EndpointReport(ctx context.Context, runID int64) ([]Endpoint,
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT e.id, e.name, ef.path, e.start_line,
 		       COALESCE(h.name, ''), COALESCE(h.id, 0), COALESCE(hf.path, ''),
-		       COALESCE(edge.detail, ''), COALESCE(h.fqn, ''), COALESCE(edge.confidence, '')
+		       COALESCE(edge.detail, ''), COALESCE(h.fqn, ''), COALESCE(edge.confidence, ''),
+		       COALESCE(e.signature, '')
 		  FROM symbols e
 		  JOIN files   ef   ON ef.id = e.file_id
 		  LEFT JOIN edges   edge ON edge.src_id = e.id AND edge.kind = ?
@@ -447,21 +458,54 @@ func (r *Registry) EndpointReport(ctx context.Context, runID int64) ([]Endpoint,
 	}
 	defer func() { _ = rows.Close() }()
 
-	var out []Endpoint
+	var out, held []Endpoint
+	primary := map[int64]int{}
+	guards := map[int64][]string{}
 	for rows.Next() {
 		var e Endpoint
 		var fqn string
 		if err := rows.Scan(&e.SymbolID, &e.Signature, &e.FilePath, &e.Line,
-			&e.Handler, &e.HandlerID, &e.HandlerPath, &e.Detail, &fqn, &e.Confidence); err != nil {
+			&e.Handler, &e.HandlerID, &e.HandlerPath, &e.Detail, &fqn, &e.Confidence, &e.Written); err != nil {
 			return nil, err
 		}
 		e.HandlerOwner = e.Handler
 		if owner, ok := strings.CutPrefix(fqn, e.HandlerPath+":"); ok && e.HandlerPath != "" && strings.HasSuffix(owner, e.Handler) {
 			e.HandlerOwner = owner
 		}
+		if e.Detail == "middleware" && e.Handler != "" {
+			guards[e.SymbolID] = append(guards[e.SymbolID], e.Handler)
+			if _, ok := primary[e.SymbolID]; !ok {
+				held = append(held, e)
+			}
+			continue
+		}
+		primary[e.SymbolID] = len(out)
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// A route that only a guard names (the handler was not bound) is still a
+	// route: keep one row for it, without calling the guard its handler.
+	seenHeld := map[int64]bool{}
+	for _, e := range held {
+		if _, ok := primary[e.SymbolID]; ok || seenHeld[e.SymbolID] {
+			continue
+		}
+		seenHeld[e.SymbolID] = true
+		e.Handler, e.HandlerOwner, e.HandlerID, e.HandlerPath, e.Confidence = "", "", 0, "", ""
+		primary[e.SymbolID] = len(out)
+		out = append(out, e)
+	}
+	for id, names := range guards {
+		i := primary[id]
+		for _, n := range names {
+			if !slices.Contains(out[i].Middleware, n) {
+				out[i].Middleware = append(out[i].Middleware, n)
+			}
+		}
+	}
+	return out, nil
 }
 
 func sortStrings(s []string) {

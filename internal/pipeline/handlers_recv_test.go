@@ -165,3 +165,55 @@ func TestEndpointReportNamesTheHandlersOwner(t *testing.T) {
 		t.Errorf("%s: no endpoint in the report", sig)
 	}
 }
+
+// A FastAPI route with a dependency is one route: the dependency is recorded
+// as a second EXPOSES edge, but the report lists the route once, answered by
+// its handler, with the dependency named as the guard that runs first.
+func TestRouteWithADependencyIsListedOnce(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"app/routes.py": `from fastapi import APIRouter, Depends
+
+router = APIRouter()
+
+
+def require_token():
+    pass
+
+
+@router.get("/api/bank/requests", dependencies=[Depends(require_token)])
+def list_requests():
+    return []
+
+
+@router.get("/api/bank/open")
+def open_requests():
+    return []
+`,
+	})
+	reg, runID, _ := indexTree(t, root, filepath.Join(t.TempDir(), "index.db"))
+	eps, err := reg.EndpointReport(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, e := range eps {
+		seen[e.Signature]++
+		if e.Signature == "GET /api/bank/requests" {
+			if e.Handler != "list_requests" {
+				t.Errorf("handler = %q, want list_requests (the guard is not the handler)", e.Handler)
+			}
+			if len(e.Middleware) != 1 || e.Middleware[0] != "require_token" {
+				t.Errorf("middleware = %v, want [require_token]", e.Middleware)
+			}
+		}
+	}
+	for sig, n := range seen {
+		if n != 1 {
+			t.Errorf("%s listed %d times, want once", sig, n)
+		}
+	}
+	if len(seen) != 2 {
+		t.Errorf("routes = %v, want the two declared", seen)
+	}
+}

@@ -88,6 +88,19 @@ var cacheableTools = map[string]bool{
 	"callers": true, "tests": true, "impact": true, "missed": true,
 }
 
+// briefTools are read-only tools whose answer depends on the machine, not the
+// index (hooks, registrations), so no revision says when it changed. The page
+// asks one in every header and on several screens at once; its answer is kept
+// for briefTTL, which is as stale as the page's own header may be.
+var briefTools = map[string]bool{"upkeep": true}
+
+const briefTTL = 20 * time.Second
+
+type briefAnswer struct {
+	ans *cachedAnswer
+	at  time.Time
+}
+
 const (
 	maxCacheEntries = 512
 	maxCacheBytes   = 48 << 20
@@ -117,13 +130,19 @@ type flight struct {
 type answerCache struct {
 	api      http.Handler
 	revision func(context.Context) string
+	// base bounds every answer computed for the cache: when it ends (the
+	// server behind api is closing), no new computation outlives it.
+	base context.Context
+	// seeds are the calls the warm-up asks; Studio's own screens by default.
+	seeds []warmCall
 
 	mu       sync.Mutex
 	rev      string
 	entries  map[string]*cachedAnswer
 	bytes    int
 	flights  map[string]*flight
-	recent   []warmCall // most recent first, distinct
+	brief    map[string]briefAnswer // answers kept for a few seconds, by tool and arguments
+	recent   []warmCall             // most recent first, distinct
 	rewarm   bool
 	warmBusy bool
 }
@@ -136,9 +155,31 @@ type warmCall struct {
 
 func newAnswerCache(api http.Handler, revision func(context.Context) string) *answerCache {
 	return &answerCache{
-		api: api, revision: revision,
+		api: api, revision: revision, base: context.Background(), seeds: seedCalls,
 		entries: map[string]*cachedAnswer{}, flights: map[string]*flight{},
 	}
+}
+
+// Cached wraps a tool API with the answer cache alone, for a server that
+// serves its own page and routes (the UI hub mounts one per project). Tool
+// calls are answered as under Handler; every other path goes to api unchanged.
+// The same rule applies: api must not authorise per caller. life bounds the
+// warm-up, the revision watcher and every answer computed for the cache; end
+// it before closing what api reads. opening is what the server's own page asks
+// when it opens, as {tool, JSON arguments}: the warm-up asks those instead of
+// Studio's. A nil revision returns api as it is.
+func Cached(life context.Context, api http.Handler, revision func(context.Context) string, before func(context.Context), opening [][2]string) http.Handler {
+	if revision == nil {
+		return api
+	}
+	c := newAnswerCache(api, revision)
+	c.base = life
+	c.seeds = make([]warmCall, 0, len(opening))
+	for _, o := range opening {
+		c.seeds = append(c.seeds, warmCall{Tool: o[0], Args: o[1]})
+	}
+	c.startWarm(life, before, nil)
+	return c
 }
 
 // canonicalArgs re-encodes a JSON object with sorted keys, so two calls that
@@ -190,6 +231,10 @@ func (c *answerCache) currentRevision(ctx context.Context) string {
 // ServeHTTP answers a tool call from the cache when it can.
 func (c *answerCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name, isCall := strings.CutPrefix(r.URL.Path, APIPrefix+"/tools/")
+	if isCall && r.Method == http.MethodPost && briefTools[name] && !hasCredential(r) {
+		c.serveBrief(w, r, name)
+		return
+	}
 	if !isCall || r.Method != http.MethodPost || !cacheableTools[name] || hasCredential(r) {
 		w.Header().Set(CacheHeader, "bypass")
 		c.api.ServeHTTP(w, r)
@@ -228,6 +273,45 @@ func (c *answerCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Set(CacheHeader, how)
 	h.Set(RevisionHeader, revisionToken(rev))
+	w.WriteHeader(ans.status)
+	_, _ = w.Write(ans.body)
+}
+
+// serveBrief answers a briefTools call from the last answer when it is
+// younger than briefTTL, and otherwise asks api and keeps what it says. A
+// tool's own error is never kept.
+func (c *answerCache) serveBrief(w http.ResponseWriter, r *http.Request, name string) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
+	args, ok := canonicalArgs(body)
+	if err != nil || len(body) > maxBodyBytes || !ok {
+		w.Header().Set(CacheHeader, "bypass")
+		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
+		c.api.ServeHTTP(w, r)
+		return
+	}
+	key := name + "\x00" + args
+	c.mu.Lock()
+	b, have := c.brief[key]
+	c.mu.Unlock()
+	how := "hit"
+	ans := b.ans
+	if !have || time.Since(b.at) > briefTTL || strings.Contains(strings.ToLower(r.Header.Get("Cache-Control")), "no-cache") {
+		how = "miss"
+		ans = c.compute(r.Context(), warmCall{Tool: name, Args: args}, r.Host)
+		if keepable(ans) {
+			c.mu.Lock()
+			if c.brief == nil {
+				c.brief = map[string]briefAnswer{}
+			}
+			c.brief[key] = briefAnswer{ans: ans, at: time.Now()}
+			c.mu.Unlock()
+		}
+	}
+	h := w.Header()
+	if ans.ctype != "" {
+		h.Set("Content-Type", ans.ctype)
+	}
+	h.Set(CacheHeader, how)
 	w.WriteHeader(ans.status)
 	_, _ = w.Write(ans.body)
 }
@@ -272,7 +356,7 @@ func (c *answerCache) answer(ctx context.Context, rev string, call warmCall, hos
 // fill computes one answer and keeps it when the tool did not report an error
 // and the revision has not moved meanwhile.
 func (c *answerCache) fill(rev, key string, call warmCall, host string, f *flight) {
-	ctx, cancel := context.WithTimeout(context.Background(), computeTimeout)
+	ctx, cancel := context.WithTimeout(c.base, computeTimeout)
 	defer cancel()
 	ans := c.compute(ctx, call, host)
 	f.ans = ans

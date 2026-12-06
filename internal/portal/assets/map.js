@@ -1198,8 +1198,8 @@ async function loadImpact() {
   return { kind: 'impact', nodes, edges, rings, fixed: true, note: a.summary, empty: items.length ? '' : `${a.summary} An empty answer is a lower bound, not proof that a change is safe.` };
 }
 
-async function loadMatrix() {
-  const base = S.at && isDir(S.at) ? S.at : (S.at ? S.at.slice(0, S.at.lastIndexOf('/') + 1) : '');
+async function loadMatrix(from, steps = 0) {
+  const base = from ?? (S.at && isDir(S.at) ? S.at : (S.at ? S.at.slice(0, S.at.lastIndexOf('/') + 1) : ''));
   const [N, E] = await Promise.all([
     sql(`children of ${base || 'the repository'}`, childrenQuery(base, 'ORDER BY syms DESC')),
     sql(`dependencies between the children of ${base || 'the repository'}`, `
@@ -1208,6 +1208,13 @@ async function loadMatrix() {
       GROUP BY 1, 2 ORDER BY n DESC`),
   ]);
   const units = N.rows.slice(0, 24).map((r) => r.k);
+  // One folder holding everything (services/, src/) says nothing about who
+  // depends on whom: open it, and say so, until there are parts to compare.
+  if (units.length === 1 && isDir(units[0]) && steps < 4) {
+    const inner = await loadMatrix(units[0], steps + 1);
+    if (!inner.empty) inner.note = `${base || 'The repository'} holds only ${lastSeg(units[0], base)}, so this opens it. ${inner.note}`;
+    return inner;
+  }
   if (units.length < 2) return { kind: 'matrix', nodes: [], edges: [], empty: 'There is only one part here; open a directory with several children.' };
   const idx = new Map(units.map((u, i) => [u, i]));
   const cell = new Map(); const out = new Map(), inn = new Map();

@@ -127,9 +127,11 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 		if e.HandlerPath != "" && e.HandlerPath != e.FilePath {
 			why += " (" + e.HandlerPath + ")"
 		}
+		if len(e.Middleware) > 0 {
+			why += " · runs first: " + strings.Join(e.Middleware, ", ")
+		}
 		if e.Handler == "" {
-			why = "no handler recorded: the route is real, but the framework's syntax did " +
-				"not name the function"
+			why = unboundWhy(e.Written)
 			unhandled++
 		}
 		items = append(items, Item{
@@ -166,6 +168,19 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 				"standing up a server for a test, not this service's API surface.", testFixtures))
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// unboundWhy says why a route has no handler bound, from what the route's line
+// wrote in the handler's place.
+func unboundWhy(written string) string {
+	switch w := strings.TrimSpace(written); w {
+	case "":
+		return "no handler recorded: the route is real, but the framework's syntax did not name the function"
+	case "func":
+		return "no handler recorded: an inline handler, a function written in place with no name to link to"
+	default:
+		return "no handler recorded: the route hands " + w + " to the framework (a wrapper or a mounted handler) and the index did not follow it to a function"
+	}
 }
 
 // dedupeEndpoints keeps the first of each route listed more than once with

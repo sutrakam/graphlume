@@ -46,7 +46,7 @@ func TestDedupeEndpointsFoldsExactRepeatsOnly(t *testing.T) {
 	a := registry.Endpoint{Signature: "GET /a", FilePath: "x.py", Line: 3, Handler: "a"}
 	b := registry.Endpoint{Signature: "GET /a", FilePath: "x.py", Line: 9, Handler: "a"}
 	got, folded := dedupeEndpoints([]registry.Endpoint{a, b, a, a})
-	if folded != 2 || len(got) != 2 || got[0] != a || got[1] != b {
+	if folded != 2 || len(got) != 2 || got[0].Line != a.Line || got[1].Line != b.Line {
 		t.Errorf("dedupe = %+v (folded %d), want [a b] and 2 folded", got, folded)
 	}
 }

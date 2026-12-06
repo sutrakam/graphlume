@@ -64,8 +64,8 @@ const revisionPoll = 2 * time.Second
 func (c *answerCache) startWarm(ctx context.Context, before func(context.Context), done func(time.Duration, int)) {
 	go func() {
 		start := time.Now()
-		calls := make([]warmCall, 0, len(seedCalls))
-		for _, s := range seedCalls {
+		calls := make([]warmCall, 0, len(c.seeds))
+		for _, s := range c.seeds {
 			// Spelled as the cache keys a person's call, whatever the
 			// spelling above.
 			if args, ok := canonicalArgs([]byte(s.Args)); ok && cacheableTools[s.Tool] {

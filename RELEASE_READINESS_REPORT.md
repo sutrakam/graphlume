@@ -163,10 +163,10 @@ Reported: "an API shows something else on each graph option". Cause found and fi
 
 **Checked and correct** (against SQL and the source): table read/write counts (payments 4/3, ledger_entries 2/2, fraud_flags 1/2, idempotency_keys 1/2 — each counted by hand from the statements), events (payment.captured 1 producer / 2 consumers, payment.refunded 1/0), pipeline routes → handlers → data, radial, impact counts, communities, matrix (rows use columns), hotspots/bus factor figures.
 
-**Known, not changed (said on the pages or documented)**
-- `trace` (route page "Tables it reaches") does not follow a call through an interface to its implementations; the map's pipeline and sequence do. For `capture` the map reaches `idempotency_keys` through `Store.LookupKey`, the route page does not. Making `trace` follow interface dispatch changes a shared graph primitive, so it is left for after the release; the page's caveat already says a missing row is not proof.
-- Route handlers written inline (`func(w, r) {…}`) and `http.StripPrefix(…, x.Mux())` are listed as "no handler recorded" (5 of 12 on the fixture): honest, not wrong.
-- The Matrix at the top level groups by first folder (`services/` is one cell); drill into it for service-to-service use.
+**Known items — now closed (see the Pulse section below)**
+- `trace` follows a call through an interface to the implementation that runs (the route page's "Tables it reaches" agrees with the map's pipeline and sequence; `capture` now reaches `idempotency_keys` through `Store.LookupKey`).
+- Routes with no bound handler say why: an inline `func(w, r) {…}`, or a handler handed to a wrapper / mount (`http.StripPrefix`, `promhttp.HandlerFor`, `sseAware(…)`), instead of a bare "no handler recorded".
+- The Matrix opens a folder that holds a single child (`services/` alone), so the first view compares parts.
 
 **Tests**: `internal/analyze/api` (receiver extraction), `internal/pipeline/handlers_recv_test.go` (binding, an incremental-equals-full case for an edited receiver, the report's owner and confidence), Playwright `qa-gaps.spec.ts` (route page, endpoint list, tables).
 
@@ -181,4 +181,13 @@ Scripted sweep (console errors, HTTP ≥ 400, `undefined`/`NaN`/`[object`, horiz
 - **Map status bar** cut "Press ? for shortcuts" in half at 1280; the figures now give way with an ellipsis.
 - New spec: cards on one row share a top, no cost cell is cut. Full suite at 1280 and 1440: 159 passed, 61 skipped by design (width-specific), 0 failed.
 
-**Pulse** (`~/Documents/ENHANCEMENT/pulse`, 1.6 GB index on **schema v7**): not opened in the portal, because that needs `graphlume migrate` on the real index (in place, user's data) and was not run without asking. A snapshot of its tracked files (≈30k: 9.7k py, 6.9k ts, 1.6k vue) was indexed in the scratch area instead; its index was still resolving cross-file references when this ran, so no Pulse page was swept.
+### Pulse — snapshot index (≈30k files, 2,889 routes, 1,744 tables, 9 event topics), every page and the main click paths, built-in browser + Playwright at 1280 and 1440
+
+The real index is on schema v7 and was not migrated without asking; a snapshot of its tracked files was indexed in the scratch area and served by a second hub. Findings and fixes:
+- **Pages took 7–20 s to settle** (header `upkeep` 7–20 s, `overview` up to 20 s, `graph` 18 s). Each tool alone is fast; the hub served every project's tools *uncached*, so each page open re-ran `overview`, `coverage`, `blindspots`, `events`, `endpoints` … at once and they queued behind one another. The hub now wraps each project's API in the same answer cache `graphlume studio` uses (revision-keyed, one computation shared by every asker, warm-up of the pages' opening questions when the project is first opened and at hub start), and keeps `upkeep` (machine state, not index state) for 20 s. Cold first visit ≈ 10 s of CPU on this index, then **0.04–0.2 s per call** and every page settles in 1.4–2 s (60 page loads, 0 console errors, 0 failed requests).
+- **Route count was 2,903; the index has 2,889 routes.** A FastAPI route with a dependency (`dependencies=[Depends(guard)]`, 14 routes on Pulse) was listed twice, once with the guard shown as its "handler". Routes are listed once; the guard reads "runs first: `_refuse_undeclared_params`" and on the route page "It runs … first". Table counts (1,744 = 882 declared + used-only names; `tasks` 1,067 reads / 671 writes) match `table_accesses` exactly.
+- **Table page "Written by 0 / Read by 0" for a table declared in many files** (`tasks`: 35 declarations): the page took the list of definitions sharing the name for a list of uses and stopped looking. It now ignores an ambiguous answer, tries the declarations until the statements are found, and asks for 200 rows. Routes reaching the table (40) are unchanged.
+- **Event topics table**: rows ranged 79–390 px because a busy topic listed every site; the first two sites show and the rest fold under "N more".
+- Clean on Pulse: route, symbol, file pages and their tabs, Map views, Matrix, Path, Impact, Explore, Search, endpoint filter and paging.
+- Not changed: an interface hop in `trace` reads `Store.LookupKey -> Store.LookupKey` when interface and implementation share a qualified name (the row's "Where" names the two files).
+- Not changed: Matrix at Pulse's top level compares the 24 largest of 38 top folders (`backend` is 171k symbols of the total); drilling a row opens its children. Reader/writer lists on a table page show the uses the tool returns in one answer (they say so when it cuts); for `tasks` most are test statements.
