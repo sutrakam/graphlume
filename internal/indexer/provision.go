@@ -134,8 +134,9 @@ type Pin struct {
 	Peers []NPMPeer `json:",omitempty"`
 
 	// Library marks an npm package that is a library, not a command: it
-	// installs no executable, so it is found by its package directory under
-	// GraphLume's npm prefix (NPMModuleDir) and its version is read from that
+	// installs no executable, so it is found by its package directory, in
+	// its toolchain directory (ToolchainDir), or in GraphLume's npm prefix
+	// (NPMModuleDir) for a 1.0 install, and its version is read from that
 	// directory's package.json. Binary and VersionArgs are empty.
 	Library bool `json:",omitempty"`
 
@@ -1155,12 +1156,20 @@ func dropNestedPeers(pin Pin) error {
 	return nil
 }
 
-// libraryAvailable finds a Library pin installed under GraphLume's npm
-// prefix at exactly the pinned version, with every peer it pins at exactly
-// its pinned version beside it. Another version is not the one pinned, and a
-// copy anywhere else is not one GraphLume verified. A missing or stale peer
-// makes the pin not ready, so a re-pinned peer reaches an existing install.
+// libraryAvailable finds a Library pin at exactly the pinned version: first
+// its whole closure in its toolchain directory (every manifest package at its
+// install directory, with its name and pinned version), else a 1.0 install
+// under GraphLume's npm prefix with every peer it pins at exactly its pinned
+// version beside it. Another version is not the one pinned, and a copy
+// anywhere else is not one GraphLume verified. A missing or stale package
+// makes the pin not ready, so a re-pinned package reaches an existing install.
 func libraryAvailable(pin Pin) (Installed, bool) {
+	if m, ok := NPMManifestFor(pin.Indexer); ok {
+		if dir := ToolchainDir(pin.Indexer, pin.Version); dir != "" && closureInstalledAt(dir, m) {
+			return Installed{Indexer: pin.Indexer, Version: pin.Version,
+				Path: filepath.Join(dir, filepath.FromSlash(m.Top.Dir())), Preexisting: true}, true
+		}
+	}
 	if v, ok := installedVersion(pin.NPMPackage); !ok || v != pin.Version {
 		return Installed{}, false
 	}
@@ -1172,10 +1181,26 @@ func libraryAvailable(pin Pin) (Installed, bool) {
 	return Installed{Indexer: pin.Indexer, Version: pin.Version, Path: NPMModuleDir(pin.NPMPackage), Preexisting: true}, true
 }
 
+// closureInstalledAt reports whether every package of m is under dir at its
+// install directory, at its pinned version.
+func closureInstalledAt(dir string, m NPMManifest) bool {
+	for _, pk := range append([]NPMPackage{m.Top}, m.Deps...) {
+		if v, ok := packageVersionAt(filepath.Join(dir, filepath.FromSlash(pk.Dir())), pk.Name); !ok || v != pk.Version {
+			return false
+		}
+	}
+	return true
+}
+
 // installedVersion reads the version of npm package pkg installed under
 // GraphLume's npm prefix from its package.json, which must name pkg.
 func installedVersion(pkg string) (string, bool) {
-	dir := NPMModuleDir(pkg)
+	return packageVersionAt(NPMModuleDir(pkg), pkg)
+}
+
+// packageVersionAt reads the version of npm package pkg from the
+// package.json in dir, which must name pkg.
+func packageVersionAt(dir, pkg string) (string, bool) {
 	if dir == "" {
 		return "", false
 	}

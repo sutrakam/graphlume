@@ -88,43 +88,6 @@ func TestRefNamesThePeers(t *testing.T) {
 	}
 }
 
-func TestLibraryPinInstallsIntoTheNPMPrefix(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	const payload = "the svelte2tsx tarball"
-	pin := Svelte2TSXPin()
-	pin.TarballSHA256 = sha256Of(payload)
-	// Where the library lands is the point here; its peers' packing and
-	// verification is TestNPMInstallVerifiesAndInstallsPeers.
-	pin.Peers = nil
-	r := newFakeRunner("npm")
-	r.handle("npm", func(c Command) (Result, error) {
-		switch {
-		case contains(c.Args, "pack"):
-			dest := flagValue(c.Args, "--pack-destination")
-			if err := os.WriteFile(filepath.Join(dest, "svelte2tsx-0.7.63.tgz"), []byte(payload), 0o600); err != nil {
-				return Result{ExitCode: 1}, err
-			}
-		case contains(c.Args, "install"):
-			writeLibrary(t, home, "svelte2tsx", pin.Version)
-			// npm installs the peers the closure pins beside it.
-			for _, peer := range pin.peerPackages() {
-				writeLibrary(t, home, peer.Package, peer.Version)
-			}
-		}
-		return Result{}, nil
-	})
-	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
-	inst, err := p.Ensure(context.Background(), pin)
-	if err != nil {
-		t.Fatalf("Ensure: %v", err)
-	}
-	if inst.Preexisting || inst.Path != NPMModuleDir("svelte2tsx") || inst.Version != pin.Version {
-		t.Fatalf("installed %+v; want a fresh install in %s", inst, NPMModuleDir("svelte2tsx"))
-	}
-}
-
 // A pin's peers are packed, checked against their own digests and installed in
 // the same npm call, with npm told not to fetch peers itself.
 func TestNPMInstallVerifiesAndInstallsPeers(t *testing.T) {
@@ -187,5 +150,105 @@ func TestNPMInstallVerifiesAndInstallsPeers(t *testing.T) {
 	}
 	if installArgs != nil {
 		t.Fatalf("npm install ran after a peer failed its digest: %v", installArgs)
+	}
+}
+
+// writeClosure lays out m under dir as an install would, package.json only.
+func writeClosure(t *testing.T, dir string, m NPMManifest) {
+	t.Helper()
+	for _, pk := range append([]NPMPackage{m.Top}, m.Deps...) {
+		d := filepath.Join(dir, filepath.FromSlash(pk.Dir()))
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "package.json"), []byte(`{"name":"`+pk.Name+`","version":"`+pk.Version+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// svelte2tsx, svelte and typescript come from verified tarballs into the
+// toolchain directory, with no npm on the machine and no launcher.
+func TestLibraryPinInstallsNativelyIntoItsToolchainDir(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	reg := newFakeRegistry(t)
+	top := NPMPackage{Name: "svelte2tsx", Version: "0.7.63", License: "MIT"}
+	topBytes := reg.add(&top, map[string]string{"package.json": `{"name":"svelte2tsx","version":"0.7.63"}`})
+	svelte := NPMPackage{Name: "svelte", Version: "5.57.3", License: "MIT"}
+	reg.add(&svelte, map[string]string{"package.json": `{"name":"svelte","version":"5.57.3"}`})
+	m := NPMManifest{Top: top, Deps: []NPMPackage{svelte}, Peers: []string{"svelte"}}
+	pin := Svelte2TSXPin()
+	pin.TarballSHA256 = sha256Of(string(topBytes))
+	p := &Provisioner{Runner: newFakeRunner(), Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	inst, err := p.nativeInstallManifest(context.Background(), pin, m, reg.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := ToolchainDir(Svelte2TSX, pin.Version)
+	if inst.Path != filepath.Join(dir, "node_modules", "svelte2tsx") {
+		t.Fatalf("path = %q", inst.Path)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "bin")); !os.IsNotExist(err) {
+		t.Error("a library got a launcher")
+	}
+}
+
+func TestLibraryPinIsFoundInItsToolchainDir(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	pin := Svelte2TSXPin()
+	m, _ := NPMManifestFor(Svelte2TSX)
+	dir := ToolchainDir(Svelte2TSX, pin.Version)
+	writeClosure(t, dir, NPMManifest{Top: m.Top, Deps: m.Deps[:len(m.Deps)-1]})
+	if _, ok := libraryAvailable(pin); ok {
+		t.Fatal("a closure missing a package was taken as installed")
+	}
+	writeClosure(t, dir, m)
+	inst, ok := libraryAvailable(pin)
+	if !ok || inst.Path != filepath.Join(dir, "node_modules", "svelte2tsx") || inst.Version != pin.Version {
+		t.Fatalf("libraryAvailable = %+v, %v", inst, ok)
+	}
+}
+
+func TestLibraryPinIsStillFoundInTheLegacyNPMPrefix(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	pin := Svelte2TSXPin()
+	writeLibrary(t, home, "svelte2tsx", pin.Version)
+	writeLibrary(t, home, "svelte", "5.57.3")
+	if _, ok := libraryAvailable(pin); ok {
+		t.Fatal("found without typescript beside it")
+	}
+	writeLibrary(t, home, "typescript", "5.9.3")
+	if inst, ok := libraryAvailable(pin); !ok || inst.Path != NPMModuleDir("svelte2tsx") {
+		t.Fatalf("1.0 install not found: %+v %v", inst, ok)
+	}
+}
+
+func TestLibraryPinUnderNPMInstallsTheClosureWithNPMCI(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	pin := Svelte2TSXPin()
+	m, _ := NPMManifestFor(Svelte2TSX)
+	var args []string
+	r := newFakeRunner("npm")
+	r.handle("npm", func(c Command) (Result, error) {
+		args = c.Args
+		writeClosure(t, c.Dir, m)
+		return Result{}, nil
+	})
+	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}, NPMInstall: config.NPMInstallNPM}
+	inst, err := p.installNPMPin(context.Background(), pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(args, "ci") || !contains(args, "--ignore-scripts") {
+		t.Fatalf("npm ran %v, want npm ci --ignore-scripts", args)
+	}
+	if inst.Path != filepath.Join(ToolchainDir(Svelte2TSX, pin.Version), "node_modules", "svelte2tsx") {
+		t.Fatalf("path = %q", inst.Path)
 	}
 }

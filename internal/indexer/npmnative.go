@@ -21,7 +21,9 @@ import (
 const npmInstalledMarker = ".graphlume-installed.json"
 
 // installNPMPin is Ensure's ChannelNPM arm: the configured install method,
-// falling back to npm for a pin with no embedded closure (svelte2tsx).
+// falling back to npm for a pin with no embedded closure. A library pin
+// (svelte2tsx) under npm installs its closure with npm ci: it has no peer
+// list a bare npm install could install it with.
 func (p *Provisioner) installNPMPin(ctx context.Context, pin Pin) (Installed, error) {
 	m, ok := NPMManifestFor(pin.Indexer)
 	switch {
@@ -36,6 +38,9 @@ func (p *Provisioner) installNPMPin(ctx context.Context, pin Pin) (Installed, er
 		if _, err := p.Runner.LookPath(string(ToolNPM)); err != nil {
 			return p.nativeInstallManifest(ctx, pin, m, NPMPackage.URL)
 		}
+		if pin.Library {
+			return p.npmCIInstall(ctx, pin, m)
+		}
 	}
 	return p.npmInstall(ctx, pin)
 }
@@ -44,7 +49,8 @@ func (p *Provisioner) installNPMPin(ctx context.Context, pin Pin) (Installed, er
 // fetched, checked against its SHA-512 (and the top one also against the
 // pin's SHA-256), and unpacked at its install directory (node_modules/<name>
 // unless the manifest nests it), so Node's resolution from the top package
-// finds every dependency. A launcher in <toolchain>/bin runs the entry script with node.
+// finds every dependency. A launcher in <toolchain>/bin runs the entry script
+// with node; a library gets none and is found at its package directory.
 //
 // The tree is built in a sibling ".partial" directory and renamed into place
 // only when complete, so a failed or interrupted install leaves nothing a
@@ -88,8 +94,7 @@ func (p *Provisioner) nativeInstallManifest(ctx context.Context, pin Pin, m NPMM
 			return Installed{}, errs.Wrap(errs.KindCorrupt, op, fmt.Errorf("unpack %s: %w", pk.Name, err))
 		}
 	}
-	entry := filepath.Join(final, "node_modules", filepath.FromSlash(m.Top.Name), filepath.FromSlash(m.Entry))
-	launcher, err := writeLauncher(stage, final, pin.Binary, entry)
+	path, err := installEntry(stage, final, pin, m)
 	if err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
 	}
@@ -102,7 +107,7 @@ func (p *Provisioner) nativeInstallManifest(ctx context.Context, pin Pin, m NPMM
 	}
 	ok = true
 	recordErr(p.Audit, ActionProvision, AuditRecord{Indexer: pin.Indexer, Language: pin.Language}, nil)
-	return Installed{Indexer: pin.Indexer, Version: pin.Version, Path: launcher}, nil
+	return Installed{Indexer: pin.Indexer, Version: pin.Version, Path: path}, nil
 }
 
 // stripFirstComponent drops the top directory every npm tarball wraps its
@@ -110,6 +115,17 @@ func (p *Provisioner) nativeInstallManifest(ctx context.Context, pin Pin, m NPMM
 func stripFirstComponent(name string) (string, bool) {
 	_, rest, ok := strings.Cut(name, "/")
 	return rest, ok && rest != ""
+}
+
+// installEntry is what an install under stage (renamed to final) is found by:
+// a library's top package directory, with no launcher, or else the launcher
+// it writes for the pin's binary.
+func installEntry(stage, final string, pin Pin, m NPMManifest) (string, error) {
+	if pin.Library {
+		return filepath.Join(final, filepath.FromSlash(m.Top.Dir())), nil
+	}
+	entry := filepath.Join(final, "node_modules", filepath.FromSlash(m.Top.Name), filepath.FromSlash(m.Entry))
+	return writeLauncher(stage, final, pin.Binary, entry)
 }
 
 // writeLauncher writes the bin/<binary> launcher under stage that runs entry
@@ -230,8 +246,7 @@ func (p *Provisioner) npmCIInstall(ctx context.Context, pin Pin, m NPMManifest) 
 	if res.ExitCode != 0 {
 		return Installed{}, errs.Wrap(errs.KindUnsupported, op, fmt.Errorf("npm ci %s exited %d: %s", pin.Ref(), res.ExitCode, res.Diagnostic()))
 	}
-	entry := filepath.Join(final, "node_modules", filepath.FromSlash(m.Top.Name), filepath.FromSlash(m.Entry))
-	launcher, err := writeLauncher(stage, final, pin.Binary, entry)
+	path, err := installEntry(stage, final, pin, m)
 	if err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
 	}
@@ -243,5 +258,5 @@ func (p *Provisioner) npmCIInstall(ctx context.Context, pin Pin, m NPMManifest) 
 		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
 	}
 	ok = true
-	return Installed{Indexer: pin.Indexer, Version: pin.Version, Path: launcher}, nil
+	return Installed{Indexer: pin.Indexer, Version: pin.Version, Path: path}, nil
 }

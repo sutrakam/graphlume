@@ -151,24 +151,26 @@ func TestCompilerIndexersKeepNoSvelteMirrorInTheIndex(t *testing.T) {
 }
 
 // withSvelte2TSX gives the pass a converter: what GraphLume takes for the
-// pinned svelte2tsx and its peers (their package.json files) under a
-// temporary HOME, and a Svelte config in the repository.
+// pinned svelte2tsx closure (package.json files) in a temporary toolchain
+// directory, and a Svelte config in the repository.
 func withSvelte2TSX(t *testing.T, root string) {
 	t.Helper()
+	t.Setenv(indexer.ToolchainDirEnv, t.TempDir())
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	pin := indexer.Svelte2TSXPin()
-	pkgs := map[string]string{pin.NPMPackage: pin.Version}
-	for _, p := range pin.Peers {
-		pkgs[p.Package] = p.Version
+	m, ok := indexer.NPMManifestFor(indexer.Svelte2TSX)
+	if !ok {
+		t.Fatal("no svelte2tsx closure")
 	}
-	for pkg, version := range pkgs {
-		dir := indexer.NPMModuleDir(pkg)
+	base := indexer.ToolchainDir(indexer.Svelte2TSX, pin.Version)
+	for _, pk := range append([]indexer.NPMPackage{m.Top}, m.Deps...) {
+		dir := filepath.Join(base, filepath.FromSlash(pk.Dir()))
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"`+pkg+`","version":"`+version+`"}`), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"`+pk.Name+`","version":"`+pk.Version+`"}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
