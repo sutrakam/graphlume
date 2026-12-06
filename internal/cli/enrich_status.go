@@ -68,10 +68,22 @@ func failedList(f []enrich.Step) string {
 	return strings.Join(parts, "; ")
 }
 
+// enrichNeedsSetup reports whether a run skipped or failed an indexer for a
+// reason `graphlume indexers install` can fix: a missing toolchain or indexer.
+func enrichNeedsSetup(s enrich.State) bool {
+	for _, st := range s.Steps {
+		switch st.Code {
+		case "toolchain_missing", "indexer_missing", "not_installed":
+			return true
+		}
+	}
+	return false
+}
+
 func newEnrichStatusCmd(g *Global) *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
-		Short: "Show the compiler enrichment's progress and outcome",
+		Short: "Show the compiler enrichment's progress (the same detail is in graphlume status)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			s, ok := enrich.Load(filepath.Dir(g.DBPath()))
@@ -326,7 +338,7 @@ func announceEnrichment(g *Global, w io.Writer) {
 		nextStepLine(w, "Details:", "graphlume enrich status")
 		_, _ = fmt.Fprintln(w)
 	} else {
-		_, _ = fmt.Fprintf(w, "Compiler enrichment %s. graphlume enrich status has the details.\n\n", enrichSummary(s, ok))
+		_, _ = fmt.Fprintf(w, "Compiler enrichment %s. graphlume status has the details.\n\n", enrichSummary(s, ok))
 	}
 	if !s.Interrupted() {
 		s.Announced = true

@@ -57,7 +57,9 @@ func newStatusCmd(g *Global) *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "Report index state and counts",
-		Long: `Reports the current index revision and entity counts.
+		Long: `Reports the index revision, entity counts, compiler proof per language, the background compiler
+enrichment (every indexer that ran, was skipped or failed, with its own diagnostics), semantic
+search, and how current the index is. This is also what 'graphlume enrich status' shows.
 
 All figures are read from the registry. Nothing is estimated.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -560,7 +562,7 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 				if f.Code != "" {
 					line += " [" + f.Code + "]"
 				}
-				_, _ = fmt.Fprintf(w, "%s graph:\t%s; 'graphlume enrich status' shows why\n",
+				_, _ = fmt.Fprintf(w, "%s graph:\t%s; the enrichment section below says why\n",
 					titleCase(l.Language), warnValue(cmd.OutOrStdout(), line))
 			} else {
 				_, _ = fmt.Fprintf(w, "%s graph:\theuristic only (%d file(s), no compiler index on record)%s\n",
@@ -585,11 +587,17 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 				if strings.Contains(line, "failed") || strings.HasPrefix(line, "interrupted") || strings.HasPrefix(line, "stopped") {
 					line = warnValue(cmd.OutOrStdout(), line)
 				}
-				_, _ = fmt.Fprintf(w, "Compiler enrichment:\t%s (graphlume enrich status)\n", line)
-				// One row per indexer under the value column: the leading
-				// empty cell keeps the tabwriter's columns aligned across
-				// them. Diagnostics stay in graphlume enrich status.
-				writeEnrichSteps(w, es, "\t  ", 0, colorSupported(cmd.OutOrStdout()))
+				_, _ = fmt.Fprintf(w, "Compiler enrichment:\t%s\n", line)
+				// One row per indexer under the value column, each with the
+				// indexer's own words when it failed or was skipped: this is
+				// the whole of what `graphlume enrich status` used to show.
+				writeEnrichSteps(w, es, "\t  ", -1, colorSupported(cmd.OutOrStdout()))
+				if es.Changed > 0 {
+					_, _ = fmt.Fprintf(w, "\t  %d file(s) changed while the indexers ran; their projects ran again.\n", es.Changed)
+				}
+				if enrichNeedsSetup(es) {
+					_, _ = fmt.Fprintf(w, "\t  Fix:\tgraphlume indexers install   (asks before it downloads anything, Node.js included)\n")
+				}
 			}
 		}
 		if st.Semantic != nil {

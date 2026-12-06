@@ -2937,8 +2937,160 @@ function detachedCard(id) {
     copyable(`graphlume ui attach ${id || '<id>'}`));
 }
 
+/* Cleanup of a registered project, from the Indexes page. The hub says what
+   GraphLume holds in each project; a preview lists exactly what a cleanup would
+   do; applying runs that preview and nothing else. Only the project-level parts
+   are offered here: what every project shares (the coding-agent registrations,
+   ~/.graphlume) is left to `graphlume clean --everything`. */
+const clean = { on: false, rows: {}, parts: [], sel: new Set(), preset: 'detach', custom: new Set(), plan: null, result: null, busy: false, error: '' };
+
+const CLEAN_PARTS = {
+  processes: 'The project’s own watch and serve processes',
+  claude: 'GraphLume’s hook and status line in .claude/settings (your own hooks stay)',
+  hooks: 'Git hooks',
+  guidance: 'GraphLume’s blocks in CLAUDE.md, AGENTS.md and .cursorrules',
+  ignore: 'The .graphlume/tee/ line in .gitignore and .claudeignore',
+  mcp: 'Project MCP configs (.mcp.json, .cursor/mcp.json)',
+  index: 'The index (.graphlume/)',
+  cache: 'The compiler index cache',
+  registry: 'The registry entry: the project leaves this list',
+};
+const CLEAN_PRESETS = [
+  { id: 'detach', label: 'Detach from tools, keep the index', parts: ['processes', 'claude', 'hooks', 'guidance', 'ignore', 'mcp'] },
+  { id: 'index', label: 'Delete the index and its cache only', parts: ['index', 'cache'] },
+  { id: 'all', label: 'Everything GraphLume put in the project', parts: Object.keys(CLEAN_PARTS) },
+  { id: 'custom', label: 'Choose the parts' },
+];
+
+function cleanPartsChosen() {
+  const preset = CLEAN_PRESETS.find((x) => x.id === clean.preset);
+  return preset && preset.parts ? preset.parts : [...clean.custom];
+}
+
+async function cleanLoad() {
+  const res = await fetch(`${HUB}/clean`, { headers: { Accept: 'application/json' } });
+  if (!res.ok) { clean.on = false; return; }
+  const body = await res.json();
+  clean.on = true;
+  clean.parts = body.parts || Object.keys(CLEAN_PARTS);
+  clean.rows = Object.fromEntries((body.projects || []).map((r) => [r.id, r]));
+  for (const id of [...clean.sel]) if (!clean.rows[id]) clean.sel.delete(id);
+}
+
+async function cleanPost(path, body) {
+  const res = await fetch(`${HUB}/clean/${path}`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-GraphLume-Hub-Token': hub.token },
+    body: JSON.stringify(body),
+  });
+  let out = {};
+  try { out = await res.json(); } catch { /* the status says enough */ }
+  if (!res.ok) throw new Error(out.error || `The hub answered ${res.status}.`);
+  return out;
+}
+
+const cleanNames = () => [...clean.sel].map((id) => (clean.rows[id] || { name: id }).name);
+
+/* What the person types to confirm a cleanup that deletes an index. */
+function cleanPhrase() {
+  const ids = [...clean.sel];
+  return ids.length === 1 ? cleanNames()[0] : `clean ${ids.length} projects`;
+}
+
+function cleanPanel(redraw, reload) {
+  const reset = () => { clean.plan = null; clean.result = null; clean.error = ''; redraw(); };
+  if (clean.result) return cleanResultView(redraw, reload);
+  if (!clean.sel.size) {
+    return [h('p', { class: 'sub clean-hint', text: 'Tick the projects to clean, or use Clean… on a row. Nothing is removed until you have seen what would be.' })];
+  }
+  const names = cleanNames();
+  const head = h('h2', { text: `Clean ${clean.sel.size} project${clean.sel.size === 1 ? '' : 's'}` });
+  const who = h('p', { class: 'sub', text: names.join(', ') });
+  if (clean.plan) return [h('section', { class: 'section clean-panel', role: 'region', 'aria-label': 'Cleanup preview' }, head, who, cleanPlanView(redraw, reload, reset))];
+  const choice = h('fieldset', { class: 'clean-presets' }, h('legend', { text: 'What to clean' }),
+    CLEAN_PRESETS.map((x) => h('label', { class: 'clean-choice' },
+      h('input', { type: 'radio', name: 'clean-preset', value: x.id, checked: clean.preset === x.id, onchange: () => { clean.preset = x.id; clean.plan = null; redraw(); } }),
+      h('span', { text: x.label }))));
+  const parts = h('ul', { class: 'clean-parts' }, (clean.parts.length ? clean.parts : Object.keys(CLEAN_PARTS)).map((part) => {
+    const chosen = cleanPartsChosen().includes(part);
+    return h('li', null, h('label', null,
+      h('input', { type: 'checkbox', checked: chosen, disabled: clean.preset !== 'custom', 'aria-label': part, onchange: (e) => {
+        if (e.target.checked) clean.custom.add(part); else clean.custom.delete(part);
+        clean.plan = null; redraw();
+      } }),
+      h('code', { text: part }), ' ', h('span', { class: 'muted', text: CLEAN_PARTS[part] || '' })));
+  }));
+  const preview = h('button', { type: 'button', class: 'top-action-btn', disabled: clean.busy || !cleanPartsChosen().length, text: clean.busy ? 'Reading…' : 'Preview what would be removed', onclick: async () => {
+    clean.busy = true; clean.error = ''; redraw();
+    try { clean.plan = await cleanPost('plan', { projects: [...clean.sel], parts: cleanPartsChosen() }); }
+    catch (err) { clean.error = err.message; }
+    clean.busy = false; redraw();
+  } });
+  return [h('section', { class: 'section clean-panel', role: 'region', 'aria-label': 'Cleanup' }, head, who, choice, parts,
+    clean.error && h('p', { class: 'clean-error', role: 'alert', text: clean.error }),
+    h('div', { class: 'clean-actions' }, preview,
+      h('button', { type: 'button', class: 'quiet-btn', text: 'Clear selection', onclick: () => { clean.sel.clear(); reset(); redrawRows(); } })))];
+}
+
+let redrawRows = () => {};
+
+function cleanPlanView(redraw, reload, reset) {
+  const projects = clean.plan.projects || [];
+  const total = projects.reduce((n, p) => n + (p.actions || []).length, 0);
+  const deletes = projects.some((p) => (p.actions || []).some((a) => a.part === 'index'));
+  const list = h('div', { class: 'clean-plan' }, projects.map((p) => h('div', { class: 'clean-plan-project' },
+    h('h3', { text: p.name }), h('p', { class: 'why', text: p.path }),
+    p.skipped ? h('p', { class: 'muted', text: `Skipped: ${p.skipped}.` })
+      : (p.actions || []).length ? h('ul', null, p.actions.map((a) => h('li', null, h('code', { text: a.part }), ' ', a.text)))
+        : h('p', { class: 'muted', text: 'Nothing to clean for these parts: it is already clean.' }))));
+  const back = h('button', { type: 'button', class: 'quiet-btn', text: 'Back', onclick: () => { clean.plan = null; redraw(); } });
+  if (!total) return h('div', null, list, h('div', { class: 'clean-actions' }, back));
+  const phrase = cleanPhrase();
+  const go = h('button', { type: 'button', class: 'top-action-btn clean-go', disabled: deletes || clean.busy, text: `Clean ${projects.length} project${projects.length === 1 ? '' : 's'}`, onclick: async (e) => {
+    // Without an index to delete, a second click within five seconds is the
+    // confirmation, as on Remove.
+    if (!deletes && e.target.dataset.armed !== '1') {
+      e.target.dataset.armed = '1'; e.target.textContent = 'Click again to clean';
+      setTimeout(() => { if (e.target.isConnected) { delete e.target.dataset.armed; e.target.textContent = `Clean ${projects.length} project${projects.length === 1 ? '' : 's'}`; } }, 5000);
+      return;
+    }
+    clean.busy = true; clean.error = ''; redraw();
+    try {
+      clean.result = await cleanPost('apply', { plan_id: clean.plan.plan_id });
+      clean.sel.clear();
+      await Promise.all([hubLoad(), cleanLoad()]);
+    } catch (err) { clean.error = err.message; clean.plan = null; }
+    clean.busy = false; redraw(); reload();
+  } });
+  const confirm = deletes && h('label', { class: 'clean-confirm' },
+    h('span', { text: 'This deletes an index. To confirm, type ' }), h('code', { text: phrase }),
+    h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': `Type ${phrase} to confirm`, oninput: (e) => { go.disabled = clean.busy || e.target.value.trim() !== phrase; } }));
+  return h('div', null, list, clean.error && h('p', { class: 'clean-error', role: 'alert', text: clean.error }),
+    confirm, h('div', { class: 'clean-actions' }, go, back));
+}
+
+function cleanResultView(redraw, reload) {
+  const r = clean.result;
+  const failed = (r.projects || []).filter((p) => p.error);
+  return [h('section', { class: 'section clean-panel', role: 'region', 'aria-label': 'Cleanup result', 'aria-live': 'polite' },
+    h('h2', { text: failed.length ? 'Cleaned, with problems' : 'Cleaned' }),
+    h('ul', { class: 'clean-result' }, (r.projects || []).map((p) => h('li', null,
+      h('strong', { text: p.name }), ' ',
+      p.error ? h('span', { class: 'clean-error', text: `not cleaned completely: ${p.error}` })
+        : p.skipped ? h('span', { class: 'muted', text: `skipped: ${p.skipped}` })
+          : h('span', { class: 'muted', text: `${(p.actions || []).length} thing${(p.actions || []).length === 1 ? '' : 's'} removed` })))),
+    h('p', { class: 'sub', text: 'To set a project up again, run this in it:' }), copyable('graphlume init --index --yes --claude'),
+    hub.current && (r.projects || []).some((p) => p.id === hub.current) && !(clean.rows[hub.current])
+      ? h('p', null, 'The project you were viewing is no longer registered. ', h('a', { href: '/', text: 'Back to the hub' }), '.') : null,
+    h('div', { class: 'clean-actions' }, h('button', { type: 'button', class: 'quiet-btn', text: 'Done', onclick: () => { clean.result = null; redraw(); reload(); } })))];
+}
+
 function indexesView() {
   const box = h('div', null, loading('Reading the registry…'));
+  const panelBox = h('div', { class: 'clean-box' });
+  const reload = () => hubLoad().then(cleanLoad).catch(() => {}).then(() => { draw(); renderPanel(); });
+  const renderPanel = () => { panelBox.replaceChildren(...(clean.on ? cleanPanel(renderPanel, reload) : [])); };
+  redrawRows = () => draw();
   const draw = () => {
     if (!hub.on) {
       box.replaceChildren(nothing('No hub',
@@ -2977,7 +3129,24 @@ function indexesView() {
         } catch (err) { e.target.disabled = false; toast(err.message); }
       } });
     };
+    const holds = (p) => {
+      const r = clean.rows[p.id];
+      if (!r) return h('td', { text: '—' });
+      if (r.refused) return h('td', null, h('span', { class: 'muted', title: r.refused, text: 'not cleanable' }));
+      const n = (r.present || []).length;
+      const size = r.index_bytes ? ` · ${(r.index_bytes / 1048576).toFixed(r.index_bytes > 10485760 ? 0 : 1)} MB` : '';
+      return h('td', null, h('span', { title: (r.present || []).join(', ') || 'nothing', text: n ? `${n} part${n === 1 ? '' : 's'}${size}` : 'nothing' }));
+    };
+    const pick = (p) => h('td', { class: 'pick' }, h('input', { type: 'checkbox', 'data-id': p.id, 'aria-label': `Select ${p.name} for cleanup`, checked: clean.sel.has(p.id), onchange: (e) => {
+      if (e.target.checked) clean.sel.add(p.id); else clean.sel.delete(p.id);
+      clean.plan = null; clean.result = null; renderPanel();
+    } }));
+    const cleanBtn = (p) => clean.on && h('button', { type: 'button', class: 'quiet-btn clean-row-btn', text: 'Clean…', 'aria-label': `Clean ${p.name}`, onclick: () => {
+      clean.sel = new Set([p.id]); clean.plan = null; clean.result = null; draw(); renderPanel();
+      panelBox.scrollIntoView({ block: 'nearest' }); const first = panelBox.querySelector('input,button'); if (first) first.focus();
+    } });
     const row = (p) => h('tr', null,
+      clean.on && pick(p),
       h('td', null, p.attached && p.status === 'indexed'
         ? h('a', { class: 'name', href: projectHref(p.id), text: p.name })
         : h('span', { class: 'name', text: p.name })),
@@ -2985,12 +3154,21 @@ function indexesView() {
       h('td', null, h('span', { class: `hub-status s-${p.status.replace(/\s+/g, '-')}`, text: p.status })),
       h('td', { text: p.last_indexed_at ? new Date(p.last_indexed_at).toLocaleString() : '—' }),
       h('td', { text: (p.languages || []).join(', ') || '—' }),
+      clean.on && holds(p),
       h('td', null, h('span', { class: 'why', text: p.path || '—' })),
-      h('td', null, button(p)));
+      h('td', null, h('div', { class: 'row-actions' }, button(p), cleanBtn(p))));
     const attached = ps.filter((p) => p.attached);
     const available = ps.filter((p) => !p.attached);
     const table = (rows) => h('div', { class: 'table-wrap' }, h('table', { class: 'indexes-table' },
-      h('thead', null, h('tr', null, ['Name', 'ID', 'Status', 'Last indexed', 'Languages', 'Path', ''].map((t) => h('th', { text: t })))),
+      h('thead', null, h('tr', null,
+        clean.on && h('th', { class: 'pick' }, h('input', { type: 'checkbox', 'aria-label': 'Select every project in this table', onchange: (e) => {
+          for (const p of rows) { if (e.target.checked) clean.sel.add(p.id); else clean.sel.delete(p.id); }
+          for (const box of e.target.closest('table').querySelectorAll('tbody input[data-id]')) box.checked = e.target.checked;
+          clean.plan = null; clean.result = null; renderPanel();
+        } })),
+        [['Name', 'c-name'], ['ID', 'c-id'], ['Status', 'c-status'], ['Last indexed', 'c-when'], ['Languages', 'c-lang']].map(([t, c]) => h('th', { class: c, text: t })),
+        clean.on && h('th', { class: 'c-holds', text: 'Holds' }),
+        h('th', { class: 'c-path', text: 'Path' }), h('th', { class: 'c-act' }))),
       h('tbody', null, rows.map(row))));
     box.replaceChildren(
       h('section', { class: 'section' }, h('h2', { text: `Attached (${attached.length})` }),
@@ -3000,11 +3178,15 @@ function indexesView() {
       h('div', { class: 'note' }, h('h3', { text: 'From a terminal' }),
         copyable('graphlume ui projects'), copyable('graphlume ui attach <id>'), copyable('graphlume ui detach <id>')));
   };
-  if (hub.on) hubLoad().then(draw, (err) => box.replaceChildren(failure('The registry', err))); else draw();
+  if (hub.on) {
+    Promise.all([hubLoad(), cleanLoad().catch(() => { clean.on = false; })])
+      .then(() => { draw(); renderPanel(); }, (err) => box.replaceChildren(failure('The registry', err)));
+  } else draw();
   return [
     h('h1', { class: 'page-title', text: 'Indexes' }),
     h('p', { class: 'lede', text: 'Every repository GraphLume has registered on this machine. Attached ones are served by this hub and listed at the top of the page; adding or removing one changes only that list, never an index.' }),
     hub.current && hub.on && !hub.projects.some((p) => p.id === hub.current && p.attached) && detachedCard(hub.current),
+    panelBox,
     box,
   ];
 }

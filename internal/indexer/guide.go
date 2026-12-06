@@ -54,6 +54,11 @@ const (
 	// own build for a language's indexer (accuracy.indexers.repo_builds) and
 	// installs the indexer. Asked once per repository; default no.
 	SetupBuildConsent SetupKind = "build-consent"
+	// SetupManagedNode lets GraphLume download its own pinned, SHA-256-checked
+	// Node.js into its toolchain directory (accuracy.indexers.managed_node),
+	// for a machine with no Node and no package manager to install one. It is
+	// not put on PATH and nothing system-wide changes. Default yes.
+	SetupManagedNode SetupKind = "managed-node"
 )
 
 // SetupItem is one yes/no offer.
@@ -411,7 +416,7 @@ func FindCBuild(repoRoot, dir string) CBuild {
 // dependencies, or a toolchain or helper its installer downloads.
 func (it SetupItem) Downloads() bool {
 	switch it.Kind {
-	case SetupIndexer, SetupFetch, SetupBuildConsent:
+	case SetupIndexer, SetupFetch, SetupBuildConsent, SetupManagedNode:
 		return true
 	case SetupContainer:
 		return it.Question != ""
@@ -602,6 +607,19 @@ func toolchainItem(t Tool, lang Language, env SetupEnv) (SetupItem, bool) {
 		if o.admin {
 			it.Notes = append(it.Notes, "Homebrew runs the system installer for it, which asks for your administrator password.")
 		}
+	} else if pins := nodePinsForHost(); t == ToolNode && len(pins) > 0 {
+		// No package manager to install it with: GraphLume can fetch its own,
+		// checked against a SHA-256 recorded in this build.
+		np := pins[0]
+		it.Kind = SetupManagedNode
+		it.Question = "Let GraphLume download its own Node.js " + np.Version + " for the indexers?"
+		it.Missing = o.name + ", which the " + LanguageLabel(lang) + " compiler indexer needs"
+		it.Download = "Node.js " + np.Version + " (official release, SHA-256 checked); only the node binary is kept"
+		it.Source = np.URL
+		it.Size = "about 30 MB download, about 100 MB installed"
+		it.Manual = "download and install it from " + o.url + ", or set accuracy.indexers.managed_node: true and run graphlume indexers fix --safe"
+		it.DefaultYes = true
+		it.Notes = append(it.Notes, "It lives in GraphLume's toolchain directory, is used only by the indexers, and is not added to your PATH. Sets accuracy.indexers.managed_node: true in your user config.")
 	} else {
 		it.Manual = "download and install it from " + o.url
 		it.Source = o.url

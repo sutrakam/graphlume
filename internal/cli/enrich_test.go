@@ -151,9 +151,9 @@ func TestABadEndingIsAnnouncedOnce(t *testing.T) {
 	}
 }
 
-// TestStatusListsEachIndexerUnderTheEnrichmentLine: plain status shows the
+// TestStatusShowsEachIndexerWithItsDiagnostics: plain status shows the
 // per-indexer rows, without the indexers' own diagnostic output.
-func TestStatusListsEachIndexerUnderTheEnrichmentLine(t *testing.T) {
+func TestStatusShowsEachIndexerWithItsDiagnostics(t *testing.T) {
 	dir := t.TempDir()
 	seedIndex(t, dir)
 	g := testGlobal(t, dir)
@@ -174,12 +174,9 @@ func TestStatusListsEachIndexerUnderTheEnrichmentLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.String()
-	for _, want := range []string{"Compiler enrichment:", "scip-python on svc", "[timeout]", "scip-typescript on web"} {
+	for _, want := range []string{"Compiler enrichment:", "scip-python on svc", "[timeout]", "scip-typescript on web", "boom line"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("status lacks %q:\n%s", want, got)
 		}
-	}
-	if strings.Contains(got, "boom line") {
-		t.Errorf("status carries indexer diagnostics:\n%s", got)
 	}
 }
