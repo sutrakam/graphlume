@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/stacktrace"
 
 	"github.com/spf13/cobra"
@@ -42,7 +42,9 @@ agent tool.`,
 			ctx := cmd.Context()
 			in := cmd.InOrStdin()
 			if len(args) == 1 && args[0] != "-" {
-				f, err := os.Open(args[0])
+				// A regular file only, opened without blocking: a FIFO
+				// with no writer would otherwise hang the command.
+				f, err := security.OpenRegular(args[0])
 				if err != nil {
 					return err
 				}

@@ -24,15 +24,19 @@ type HandlerBindStats struct {
 // variable limit.
 const handlerNameChunk = 500
 
-// BindEndpointHandlers binds endpoints whose handler lives in a different file
-// from the route that registers it.
+// BindEndpointHandlers binds endpoints whose handler parse time could not.
 //
-// Same-file bindings are written during parsing. This is the only pass that can
-// see a handler declared in a file parsed later, so it runs once the whole run
-// has been seen, in the same position as BindClientCalls.
+// Parse time binds a plain function name in the route's own file, and a
+// `Type.Method` the file declares. This is the only pass that can see a handler
+// declared in a file parsed later, so it runs once the whole run has been seen,
+// in the same position as BindClientCalls.
 //
-// The binding rests on a name match, so each edge is medium confidence, and a
-// name shared by more than one candidate is refused. Test code is never a
+// An endpoint's signature is the handler as the route wrote it: `Type.Method`
+// when the route showed the receiver type, else a bare name. A typed handler
+// matches only that type's method (high confidence: type and name agree). A
+// bare name rests on the name alone, so its edge is medium confidence, and a
+// name shared by more than one candidate is refused: with every handler type
+// having a Serve, picking one would be wrong most of the time. Test code is never a
 // candidate: a test helper called the same as a handler would otherwise be
 // reported as the endpoint's implementation.
 func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (HandlerBindStats, error) {
@@ -77,7 +81,8 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 
 	names := map[string]struct{}{}
 	for _, u := range pending {
-		names[u.handler] = struct{}{}
+		_, method := splitHandler(u.handler)
+		names[method] = struct{}{}
 	}
 	candidates, err := r.handlerCandidates(ctx, runID, names)
 	if err != nil {
@@ -86,12 +91,16 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 
 	var edges []model.Edge
 	for _, u := range pending {
+		recv, method := splitHandler(u.handler)
 		var matches []handlerCandidate
-		for _, c := range candidates[u.handler] {
-			if c.path == u.path {
-				// Same file: parse-time binding already handled it, and a name
-				// that did not bind there does not match here either.
-				continue
+		for _, c := range candidates[method] {
+			if recv != "" {
+				// The route names the type: only that type's method is the
+				// handler, wherever it is declared (this file included, when
+				// the parse-time binding could not see it).
+				if !strings.HasSuffix(c.fqn, ":"+recv+"."+method) {
+					continue
+				}
 			}
 			matches = append(matches, c)
 		}
@@ -99,14 +108,18 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 		case 0:
 			st.Unmatched++
 		case 1:
+			conf, detail := model.ConfidenceMedium, "handler bound by name across files"
+			if recv != "" {
+				conf, detail = model.ConfidenceHigh, "handler bound by receiver type"
+			}
 			edges = append(edges, model.Edge{
 				SrcID: u.id, DstID: matches[0].id, Kind: model.EdgeExposes,
-				Confidence: model.ConfidenceMedium,
+				Confidence: conf,
 				Evidence: model.Evidence{
 					FilePath: u.path,
 					Range:    model.Range{Start: model.Position{Line: u.line}},
 					Source:   model.SourceSourceCode,
-					Detail:   "handler bound by name across files",
+					Detail:   detail,
 				},
 			})
 			st.Bound++
@@ -124,6 +137,16 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 type handlerCandidate struct {
 	id   int64
 	path string
+	fqn  string
+}
+
+// splitHandler reads an endpoint's recorded handler: `Type.Method` when the
+// route named the receiver type, else the bare name.
+func splitHandler(h string) (recv, method string) {
+	if i := strings.LastIndex(h, "."); i > 0 {
+		return h[:i], h[i+1:]
+	}
+	return "", h
 }
 
 // handlerCandidates returns the non-test functions and methods in the run, keyed
@@ -144,7 +167,7 @@ func (r *Registry) handlerCandidates(ctx context.Context, runID int64, names map
 			args = append(args, n)
 		}
 		q := `
-			SELECT s.id, s.name, f.path
+			SELECT s.id, s.name, f.path, s.fqn
 			  FROM symbols s
 			  JOIN files f ON f.id = s.file_id
 			 WHERE s.index_run_id = ?
@@ -160,7 +183,7 @@ func (r *Registry) handlerCandidates(ctx context.Context, runID int64, names map
 				c    handlerCandidate
 				name string
 			)
-			if err := rows.Scan(&c.id, &name, &c.path); err != nil {
+			if err := rows.Scan(&c.id, &name, &c.path, &c.fqn); err != nil {
 				_ = rows.Close()
 				return nil, err
 			}

@@ -306,3 +306,7 @@ func TestTheCacheRefusesAPerCallerAPI(t *testing.T) {
 	}()
 	Handler(newCountingAPI(), Options{Revision: func(context.Context) string { return "r1" }, PerCallerAuth: true})
 }
+
+// Cached is the cache without Studio's page: the UI hub wraps each project's
+// API with it. A tool call is remembered, any other path is forwarded, and a
+// nil revision leaves the API as it was.

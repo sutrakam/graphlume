@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
@@ -37,6 +38,23 @@ func Offline() bool {
 		return true
 	}
 	return false
+}
+
+// TestNetworkEnv lets a test that truly needs the network say so. Without
+// it, a download under `go test` may only reach a loopback test server.
+const TestNetworkEnv = "GRAPHLUME_TEST_NETWORK"
+
+// ErrNetworkInTest is a test reaching for the network.
+var ErrNetworkInTest = errors.New("download: a test tried to reach the network; use a loopback test server, GRAPHLUME_OFFLINE=1, or GRAPHLUME_TEST_NETWORK=1")
+
+// networkBlockedInTest reports whether u is a non-loopback download inside a
+// test binary that did not opt in.
+func networkBlockedInTest(u string) bool {
+	if !testing.Testing() || os.Getenv(TestNetworkEnv) == "1" {
+		return false
+	}
+	p, err := url.Parse(u)
+	return err != nil || !loopback(p.Hostname())
 }
 
 var (
@@ -136,6 +154,9 @@ func Verified(ctx context.Context, r Request) error {
 	}
 	if !AllowedURL(r.URL) {
 		return errs.Wrap(errs.KindInvalid, op, fmt.Errorf("%w: %s", ErrInsecureURL, redact(r.URL)))
+	}
+	if networkBlockedInTest(r.URL) {
+		return errs.Wrap(errs.KindUnsupported, op, fmt.Errorf("%w: %s from %s", ErrNetworkInTest, r.What, redact(r.URL)))
 	}
 	if _, _, caErr := RootCAs(); caErr != nil {
 		return errs.Wrap(errs.KindInvalid, op, caErr)

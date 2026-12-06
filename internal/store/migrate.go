@@ -190,39 +190,68 @@ func Migrate(ctx context.Context, db *sql.DB, now func() int64) (applied []int, 
 			continue
 		}
 
-		if err := applyOne(ctx, db, m, now); err != nil {
+		did, err := applyOne(ctx, db, m, now)
+		if err != nil {
 			return applied, err
 		}
-		applied = append(applied, m.Version)
+		if did {
+			applied = append(applied, m.Version)
+		}
 	}
 	return applied, nil
 }
 
-func applyOne(ctx context.Context, db *sql.DB, m Migration, now func() int64) error {
+// applyOne applies m in one transaction and reports whether it did. The
+// versions Migrate read before were read outside any lock, and another
+// process (the hub, a watcher, a second 'graphlume migrate') may have applied
+// m since. So the transaction's first statement claims m's row in
+// schema_migrations: being a write, it takes the write lock (waiting under
+// busy_timeout) before anything is read, and when the row is already there
+// another migrator got there first and m is skipped, instead of failing on
+// "table already exists". A failure later rolls the claim back with the rest.
+func applyOne(ctx context.Context, db *sql.DB, m Migration, now func() int64) (bool, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin migration %04d: %w", m.Version, err)
+		return false, fmt.Errorf("begin migration %04d: %w", m.Version, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO schema_migrations(version, name, checksum, applied_unix) VALUES(?,?,?,?)
+		 ON CONFLICT(version) DO NOTHING`,
+		m.Version, m.Name, m.Checksum, now(),
+	)
+	if err != nil {
+		return false, fmt.Errorf("record migration %04d_%s: %w", m.Version, m.Name, err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return false, fmt.Errorf("record migration %04d_%s: %w", m.Version, m.Name, err)
+	} else if n == 0 {
+		var sum string
+		if err := tx.QueryRowContext(ctx, `SELECT checksum FROM schema_migrations WHERE version = ?`, m.Version).Scan(&sum); err != nil {
+			return false, fmt.Errorf("read migration %04d: %w", m.Version, err)
+		}
+		if sum != m.Checksum {
+			return false, fmt.Errorf(
+				"migration %04d_%s was modified after being applied (recorded %s, embedded %s); "+
+					"shipped migrations are immutable — add a new migration instead",
+				m.Version, m.Name, shortSum(sum), shortSum(m.Checksum))
+		}
+		return false, nil
+	}
+
 	if _, err := tx.ExecContext(ctx, m.SQL); err != nil {
-		return fmt.Errorf("apply migration %04d_%s: %w", m.Version, m.Name, err)
+		return false, fmt.Errorf("apply migration %04d_%s: %w", m.Version, m.Name, err)
 	}
 	if step, ok := dataSteps[m.Name]; ok {
 		if err := step(ctx, tx); err != nil {
-			return fmt.Errorf("apply migration %04d_%s: data step: %w", m.Version, m.Name, err)
+			return false, fmt.Errorf("apply migration %04d_%s: data step: %w", m.Version, m.Name, err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO schema_migrations(version, name, checksum, applied_unix) VALUES(?,?,?,?)`,
-		m.Version, m.Name, m.Checksum, now(),
-	); err != nil {
-		return fmt.Errorf("record migration %04d_%s: %w", m.Version, m.Name, err)
-	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit migration %04d_%s: %w", m.Version, m.Name, err)
+		return false, fmt.Errorf("commit migration %04d_%s: %w", m.Version, m.Name, err)
 	}
-	return nil
+	return true, nil
 }
 
 // SchemaVersion reports the highest applied migration version, or 0 if the

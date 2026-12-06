@@ -608,11 +608,13 @@ func (r *Registry) EdgeBetween(ctx context.Context, runID, srcID, dstID int64) (
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT e.src_id, src.name, srcf.path, e.dst_id, dst.name,
 		       e.kind, e.confidence, e.source, COALESCE(e.detail,''),
-		       e.evidence_file, e.evidence_line, e.evidence_col
+		       e.evidence_file, e.evidence_line, e.evidence_col,
+		       COALESCE(src.fqn,''), COALESCE(dst.fqn,''), COALESCE(dstf.path,'')
 		  FROM edges e
 		  JOIN symbols src  ON src.id = e.src_id
 		  JOIN files   srcf ON srcf.id = src.file_id
 		  JOIN symbols dst  ON dst.id = e.dst_id
+		  LEFT JOIN files dstf ON dstf.id = dst.file_id
 		 WHERE e.index_run_id = ? AND e.src_id = ? AND e.dst_id = ?
 		 ORDER BY `+fmt.Sprintf(confidenceRankCase, "e.confidence")+` DESC, e.kind, e.evidence_line
 		 LIMIT 1`, runID, srcID, dstID)
@@ -625,11 +627,14 @@ func (r *Registry) EdgeBetween(ctx context.Context, runID, srcID, dstID int64) (
 		return EdgeHit{}, false, rows.Err()
 	}
 	var e EdgeHit
+	var srcFQN, dstFQN, dstPath string
 	if err := rows.Scan(&e.SrcID, &e.SrcName, &e.SrcPath, &e.DstID, &e.DstName,
 		&e.Kind, &e.Confidence, &e.Source, &e.Detail,
-		&e.EvidenceFile, &e.EvidenceLine, &e.EvidenceCol); err != nil {
+		&e.EvidenceFile, &e.EvidenceLine, &e.EvidenceCol, &srcFQN, &dstFQN, &dstPath); err != nil {
 		return EdgeHit{}, false, fmt.Errorf("registry: scan edge: %w", err)
 	}
+	e.SrcQualified = qualifiedName(e.SrcName, srcFQN, e.SrcPath)
+	e.DstQualified = qualifiedName(e.DstName, dstFQN, dstPath)
 	return e, true, rows.Err()
 }
 

@@ -2,8 +2,7 @@ package cli
 
 import "time"
 
-// Priorities of the work that writes the index; lower runs first. See the
-// table in docs/superpowers/plans/2026-12-02-hardening-w4-freshness-process.md.
+// Priorities of the work that writes the index; lower runs first.
 const (
 	prioAgent      = 0 // the edit check a tool call waits on
 	prioImport     = 1 // enrichment import, an interactive index

@@ -244,6 +244,40 @@ func AddContainerLanguage(path, lang string) error {
 	return writeUserDoc(path, doc)
 }
 
+// EnableManagedNode records in the user config at path that GraphLume may
+// download its own pinned, checksum-verified Node for the indexers
+// (accuracy.indexers.managed_node: true).
+func EnableManagedNode(path string) error {
+	unlock, err := lockUserConfig(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	doc, err := readUserDoc(path)
+	if err != nil {
+		return err
+	}
+	cur := doc.Content[0]
+	for _, k := range []string{"accuracy", "indexers"} {
+		next := mapValue(cur, k)
+		if next == nil {
+			next = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			cur.Content = append(cur.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}, next)
+		} else if next.Kind != yaml.MappingNode {
+			*next = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		}
+		cur = next
+	}
+	if v := mapValue(cur, "managed_node"); v != nil {
+		*v = yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"}
+	} else {
+		cur.Content = append(cur.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "managed_node"},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+	}
+	return writeUserDoc(path, doc)
+}
+
 // AllowRepoBuild records in the user config at path that the user agreed to
 // run the build of the repository at root for lang's indexer.
 func AllowRepoBuild(path, root, lang string) error {

@@ -34,25 +34,36 @@ type Options struct {
 	Token string
 	// Addr is the address the hub listens on, for the health answer.
 	Addr func() string
+	// Cleaner is what the Indexes page cleans a project with; nil leaves the
+	// cleanup routes answering 404.
+	Cleaner Cleaner
 }
 
-type server struct{ Options }
+type server struct {
+	Options
+	clean cleanState
+}
 
 // Handler is the hub: the page under /p/<id>/, that project's API under
 // /p/<id>/api/v1/, and the hub's own routes under /api/v1/hub. Everything is
 // behind portal.Guard, the single-project portal's protections.
 //
-// The only writes are attach and detach, which change hub.json and nothing
-// else: every index is opened read-only, and a project is named only by its
-// registry ID, never by a path, so no request can point the hub at a file.
+// The writes are attach and detach, which change hub.json and nothing else,
+// and the cleanup routes (see clean.go), which remove what GraphLume left in a
+// registered project and only with the hub token, after a preview. Every index
+// is opened read-only, and a project is named only by its registry ID, never
+// by a path, so no request can point the hub at a file.
 func Handler(o Options) http.Handler {
-	s := &server{o}
+	s := &server{Options: o}
 	assets := portal.Assets()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/hub", s.health)
 	mux.HandleFunc("GET /api/v1/hub/projects", s.list)
 	mux.HandleFunc("POST /api/v1/hub/projects/{id}", s.attach)
 	mux.HandleFunc("DELETE /api/v1/hub/projects/{id}", s.detach)
+	mux.HandleFunc("GET /api/v1/hub/clean", s.cleanInventory)
+	mux.HandleFunc("POST /api/v1/hub/clean/plan", s.cleanPlan)
+	mux.HandleFunc("POST /api/v1/hub/clean/apply", s.cleanApply)
 	mux.HandleFunc("/api/v1", s.legacy)
 	mux.HandleFunc("/api/v1/", s.legacy)
 	mux.HandleFunc("/p/{id}", func(w http.ResponseWriter, r *http.Request) {

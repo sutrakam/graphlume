@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path"
@@ -107,7 +108,7 @@ func outgoingItems(edges []registry.EdgeHit) []Item {
 	for _, e := range edges {
 		items = append(items, Item{
 			Kind:       strings.ToLower(e.Kind),
-			Name:       e.DstName,
+			Name:       cmp.Or(e.DstQualified, e.DstName),
 			Path:       e.EvidenceFile,
 			Line:       e.EvidenceLine,
 			Confidence: e.Confidence,
@@ -536,7 +537,10 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 	toQ := symbolQuery{Tool: "trace", Param: "to", PathParam: "to_path", LineParam: "to_line",
 		Name: args.To, Path: args.ToPath, Line: args.ToLine,
 		Prefer: callableKinds, PreferWord: "functions and methods", PreferNoun: "function or method",
-		Rest: " from=" + quoteArg(args.From)}
+		// A route's reach ends at a table, which a call path can end at (a
+		// statement reads or writes it); a table named alone is answered for.
+		Tolerate: []string{"table"},
+		Rest:     " from=" + quoteArg(args.From)}
 	from, sc, scResp := s.selectSymbol(ctx, req, fromQ)
 	if sc != nil {
 		return sc, scResp, nil
@@ -637,7 +641,7 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 			to.Target.Name, to.Target.FilePath, to.Target.StartLine, depth)
 		resp.Notes = append(resp.Notes,
 			"This is not proof that none exists. A route passes only through relationships the "+
-				"index bound, so one unresolved call, an interface dispatch or a callback anywhere "+
+				"index bound, so one unresolved call or a callback anywhere "+
 				"along the way breaks it. Try callers on the destination and callees on "+
 				"the start to see where the two halves stop.")
 	} else {
@@ -667,6 +671,21 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 func (s *Server) hopItem(ctx context.Context, runID, src, dst int64, pathNo, hopNo, hops int) Item {
 	where := fmt.Sprintf("route %d, hop %d of %d", pathNo, hopNo, hops)
 	e, ok, err := s.deps.Registry.EdgeBetween(ctx, runID, src, dst)
+	if err == nil && !ok {
+		// A step through an interface: the edge is the implementer's own
+		// IMPLEMENTS edge, read from the interface method to the code that runs.
+		if back, found, berr := s.deps.Registry.EdgeBetween(ctx, runID, dst, src); berr == nil && found && back.Kind == string(model.EdgeImplements) {
+			return Item{
+				Kind:       "implemented_by",
+				Name:       ifaceStepName(back),
+				Path:       back.EvidenceFile,
+				Line:       back.EvidenceLine,
+				Confidence: back.Confidence,
+				Source:     back.Source,
+				Why:        where + "; a call to the interface method runs this implementation",
+			}
+		}
+	}
 	if err != nil || !ok {
 		// The traversal found the hop moments ago, so this is a reindex
 		// committing mid-request. Say so rather than inventing a line.
@@ -675,7 +694,7 @@ func (s *Server) hopItem(ctx context.Context, runID, src, dst int64, pathNo, hop
 	}
 	return Item{
 		Kind:       strings.ToLower(e.Kind),
-		Name:       e.SrcName + " -> " + e.DstName,
+		Name:       cmp.Or(e.SrcQualified, e.SrcName) + " -> " + cmp.Or(e.DstQualified, e.DstName),
 		Path:       e.EvidenceFile,
 		Line:       e.EvidenceLine,
 		Confidence: e.Confidence,
@@ -1031,3 +1050,15 @@ func humanSize(n int64) string {
 var _ interface {
 	Paths(ctx context.Context, from, to int64, maxPaths, maxDepth int) ([][]int64, error)
 } = (*graph.Graph)(nil)
+
+// ifaceStepName names an interface hop "Iface.Method -> Impl.Method". When both
+// sides carry the same qualified name (a Store interface and the Store that
+// implements it), each is followed by its file so the two can be told apart.
+func ifaceStepName(e registry.EdgeHit) string {
+	iface, impl := cmp.Or(e.DstQualified, e.DstName), cmp.Or(e.SrcQualified, e.SrcName)
+	if iface == impl {
+		iface += " (" + e.DstPath + ")"
+		impl += " (" + e.SrcPath + ")"
+	}
+	return iface + " -> " + impl
+}

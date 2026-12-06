@@ -33,7 +33,7 @@ func pagedJSON(t *testing.T, root string, args ...string) pagedDoc {
 	return d
 }
 
-// C-4: `db --json` on pulse was 304 KB. A page says how many rows exist and
+// C-4: `db --json` on the private corpus was 304 KB. A page says how many rows exist and
 // where the next page starts, the way the MCP tables tool does.
 func TestDBJSONIsPaged(t *testing.T) {
 	root := apidbFixture(t) // transactions, transaction_events, audit_log

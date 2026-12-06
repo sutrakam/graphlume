@@ -282,7 +282,7 @@ func TestPendingCallsAreBounded(t *testing.T) {
 }
 
 func TestDirs(t *testing.T) {
-	if got := Encode("/Users/a.b/My Repo/x_y"); got != "-Users-a-b-My-Repo-x-y" {
+	if got := Encode("/Users/you/My Repo.v2/x_y"); got != "-Users-you-My-Repo-v2-x-y" {
 		t.Errorf("%s", got)
 	}
 	claude, real := t.TempDir(), t.TempDir()

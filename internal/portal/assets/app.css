@@ -306,6 +306,7 @@ a.where:hover { color: var(--accent); text-decoration-color: currentColor; }
    one takes two lines. The row keeps 52px either way: two lines of a name, or
    the two of a place, fit inside it with this padding. */
 .table-wrap tbody td { padding-top: 5px; padding-bottom: 5px; }
+.row-52 td .why.clamp { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
 .why { font-size: 13px; color: var(--ink-2); max-width: 56ch; }
 /* The explanation column is prose that can quote a whole path, one long word
    that would set the column's width and push it past the frame. Prose may
@@ -347,6 +348,8 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 
 .note { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 14px; font-size: 13.5px; color: var(--ink-2); overflow-wrap: anywhere; }
 .note + .note { margin-top: 14px; }
+/* In a grid the row gap spaces them; the stacking margin would stagger every card after the first. */
+.cols > .note + .note { margin-top: 0; }
 .note h3 { font-size: 15px; color: var(--ink); margin-bottom: 4px; }
 .note.caution { border-left-color: var(--caution); }
 .note p + p { margin-top: 8px; }
@@ -545,7 +548,9 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 .mp-tree-n { font: 11px var(--mono); color: var(--ink-3); }
 .mp-tree-err { padding: 6px 16px; color: var(--bad); font-size: 12px; }
 .mp-statusbar { position: absolute; left: 0; right: 0; bottom: 0; height: 28px; display: flex; align-items: center; gap: 18px; padding: 0 16px; background: var(--sheet); border-top: 1px solid var(--line); font: 11.5px var(--mono); color: var(--ink-3); white-space: nowrap; overflow: hidden; }
-.mp-statusbar .mp-keys { margin-left: auto; }
+.mp-statusbar .mp-keys { margin-left: auto; flex-shrink: 0; }
+/* When the stage is narrow the figures give way (with an ellipsis), never the shortcut hint half-cut. */
+.mp-statusbar > span:not(.mp-keys) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mp-stage .mp-zoom { bottom: 40px; }
 .mp-stage .mp-mini { bottom: 40px; }
 @media (max-width: 1440px) { .mp-body { grid-template-columns: 220px minmax(0, 1fr) 350px; } .mp-body.no-tree { grid-template-columns: 0 minmax(0, 1fr) 350px; } .mp-lab { display: none; } }
@@ -732,7 +737,7 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 }
 
 /* One producer or consumer: the function, then its file and line. */
-.site + .site { margin-top: 10px; }
+.site + .site { margin-top: 6px; }
 .site .where { overflow-wrap: anywhere; }
 
 /* Vector views: drawn at their natural size and scrolled, never squeezed. */
@@ -761,5 +766,37 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 .indexes-table .fix { font-size: 12px; color: var(--ink-2); }
 .hub-status { font: 600 12px var(--mono); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); white-space: nowrap; }
 .hub-status.s-indexed { border-color: var(--accent); color: var(--accent); }
+.indexes-table th.pick, .indexes-table td.pick { width: 28px; padding-right: 0; }
+.indexes-table th.c-id { width: 11%; }
+.indexes-table th.c-status { width: 96px; }
+.indexes-table th.c-when { width: 15%; }
+.indexes-table th.c-lang { width: 10%; }
+.indexes-table th.c-holds { width: 14%; }
+.indexes-table th.c-act { width: 196px; }
+.row-actions { display: inline-flex; gap: 8px; align-items: center; justify-content: flex-end; }
+
+/* Cleanup of a registered project. */
+.clean-box { margin: 0 0 8px; }
+.clean-hint { margin: 0 0 12px; }
+.clean-panel { border-left: 3px solid var(--line-strong); padding-left: 16px; }
+.clean-panel h2 { margin-bottom: 2px; }
+.clean-presets { border: 0; padding: 0; margin: 12px 0 8px; }
+.clean-presets legend { font: 600 13px var(--body); color: var(--ink-2); padding: 0; margin-bottom: 6px; }
+.clean-choice { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
+.clean-parts { list-style: none; margin: 4px 0 12px; padding: 0; display: grid; gap: 4px; }
+.clean-parts label { display: flex; align-items: baseline; gap: 8px; }
+.clean-parts input:disabled + code { color: var(--ink-3); }
+.clean-actions { display: flex; gap: 10px; align-items: center; margin: 12px 0 4px; flex-wrap: wrap; }
+.clean-error { color: var(--bad); margin: 8px 0; }
+.clean-plan { display: grid; gap: 12px; margin: 12px 0; }
+.clean-plan-project h3 { margin: 0; font-size: 14px; }
+.clean-plan-project ul, .clean-result { margin: 4px 0 0; padding-left: 18px; }
+.clean-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 4px; }
+.clean-confirm input[type="text"] { height: 32px; box-sizing: border-box; padding: 0 10px; background: var(--sheet); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 8px; font: 13px var(--mono); min-width: 22ch; }
+.clean-go[disabled] { opacity: 0.5; cursor: not-allowed; }
 .detached-card { border-left: 3px solid var(--accent); padding-left: 16px; }
 .detached-card .top-action-btn { margin: 4px 0 8px; }
+
+/* Event topics: a busy topic lists its first sites and folds the rest. */
+.more-sites > summary { cursor: pointer; color: var(--ink-3); font-size: 12px; padding: 2px 0; }
+.more-sites[open] > summary { margin-bottom: 4px; }

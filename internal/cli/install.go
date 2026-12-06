@@ -434,8 +434,9 @@ func newInstallCmd(g *Global) *cobra.Command {
 		localOnly   bool
 	)
 	cmd := &cobra.Command{
-		Use:   "install",
-		Short: "Register GraphLume as an MCP server with detected coding agents",
+		Use:         "install",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Register GraphLume as an MCP server with detected coding agents",
 		Long: `Writes GraphLume's MCP registration into the config file of every
 detected coding agent, preserving every other server and setting already there.
 

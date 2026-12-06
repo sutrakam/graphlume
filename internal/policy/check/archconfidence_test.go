@@ -42,9 +42,13 @@ func TestArchitectureMinConfidenceIsConfigurable(t *testing.T) {
 	}
 }
 
+// With the switch off, min_confidence does not apply and exact and medium edges
+// keep the rule's severity. A `low` edge does not: a policy never fails on one,
+// whatever the switch says (see TestArchitectureLowEdgeNeverErrorsWithTheSwitchOff),
+// so the low violation is left out here.
 func TestArchitectureUnchangedWithTheSwitchOff(t *testing.T) {
 	defer engine.SwapEdgeCorrectness(false)()
-	for _, v := range archViolations(policy.ArchRule{Severity: policy.SeverityError}, archReport()) {
+	for _, v := range archViolations(policy.ArchRule{Severity: policy.SeverityError}, archReport())[:2] {
 		if v.Severity != policy.SeverityError {
 			t.Fatalf("%s: %s, want error: the switch is off", v.Path, v.Severity)
 		}

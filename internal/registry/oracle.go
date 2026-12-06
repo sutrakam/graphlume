@@ -55,8 +55,7 @@ func (a OracleResult) Diff(b OracleResult) []string {
 // mismatch names what differs.
 //
 // It is not RegistryDigest and never replaces it: that digest is stored at
-// publish and compared across machines (correction C1 in
-// docs/superpowers/plans/2026-12-02-hardening-w0-oracle.md). This one is read
+// publish and compared across machines. This one is read
 // by tests and measurement only, and costs a full scan of the run.
 //
 // The same three properties as RegistryDigest hold: rows are read in a total

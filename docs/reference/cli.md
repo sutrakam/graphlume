@@ -41,6 +41,14 @@ $ graphlume --json callers nonexistent
 otherwise. An empty result is not an error: `symbol nonexist --json` is
 `"symbols": []`.
 
+**Commands with text output only** refuse `--json` with `invalid_argument`
+rather than print text a script cannot parse: `migrate`, `clean`,
+`uninstall`, `enrich wait`, `enrich stop`, `hooks status`, `indexers fix`,
+`statusline install`, `statusline remove`, `policy explain`, `install`,
+`bundle` (it writes a JSON file of its own) and `hook wrap`. Run them without
+`--json`. `ci check --json` prints the `--format json` report unless
+`--format` names another.
+
 **Limits.** Wherever a command takes `-n` / `--limit`, a given value must be a
 positive number. `0` and negative values are rejected with an error (`0` does
 not mean "no limit" or "the default"); leave the flag out for the command's
@@ -540,7 +548,7 @@ conversation and not its subagents, and appear once the folder is trusted.
 
 ### `hook pre-tool`
 
-What Claude Code's PreToolUse hook runs, for `Bash`, `Read` and `Grep`. It reads
+What Claude Code's PreToolUse hook runs, for `Bash`, `Read`, `Grep` and `Write`. It reads
 the event as JSON on standard input, and prints nothing (a passthrough) or one
 JSON object. It always exits 0: an error, a timeout or a file it cannot read lets
 the call through.
@@ -548,8 +556,18 @@ the call through.
 | Call | Answer |
 |---|---|
 | `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …) |
-| `Read` of a whole indexed file over `read_guard_min_lines` (250) | denied, with the file's outline: each definition's kind, signature and line range. A `Read` with `offset` or `limit` always goes through |
+| `Read` of a whole indexed file over `read_guard_min_lines` (250) | denied, with the file's outline: each definition's kind, signature and line range. When the session's last GraphLume answer named a place in that file, the answer opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset` or `limit` always goes through |
 | `Grep` of the whole project for one exact indexed identifier | denied, with its definitions and callers as `file:line` and confidence. The pattern `\bName\b` searches the text instead |
+
+With `read_rewrite = "targeted"` in `.graphlume/pipeline.toml` (experimental, off by
+default), a whole-file `Read` of a long file in which the session's last
+GraphLume answer named a definition is narrowed to that definition plus 10 lines
+either side, instead of being denied with the outline. The hook decides no
+permission for the narrowed Read, so Claude Code asks what it would have asked.
+In `auto` mode Claude Code may deny the changed call; the agent's next
+whole-file `Read` then goes through. Until the file has been read in full, a
+whole-file `Write` of it is refused, so a file seen only in part is not
+overwritten.
 
 It decides no permission for a command it rewrites. Claude Code matches your
 permission rules against the *rewritten* command, so the hook reads the same
@@ -578,6 +596,22 @@ changes files, fetches, or shows a file: Claude Code checks those by name. Nor a
 Each decision adds a row to `.graphlume/hooks.db`: a SHA-256, a label and byte
 counts, never the command, the prompt or file contents. A row that cannot be
 written in a few milliseconds is dropped. Nothing is sent anywhere.
+
+### `hook post-tool`
+
+What Claude Code's PostToolUse hook runs, for `mcp__graphlume__*` tools and
+`Read`. It reads the event as JSON on standard input, prints nothing and always
+exits 0.
+
+- For a GraphLume answer it keeps the files and lines the answer named, per
+  session, so the Read guard can point at the part of a file the agent just
+  asked about.
+- For a `Read` it keeps the size of what the Read returned, and whether the Read
+  named a range, so `gain` can subtract the reads that followed an outline.
+
+It keeps path hashes, line numbers, byte counts and the session id in
+`.graphlume/hooks.db`: never a path, a name or file contents. `init --claude`
+registers it.
 
 ### `hook wrap`
 
@@ -684,7 +718,7 @@ which does not exist until every file has been parsed.
 | `--min-confidence high\|medium\|low` | drop bindings weaker than this instead of recording them |
 | `--no-scip` | do not import an `index.scip` found in the project root or `.graphlume/` |
 | `--accuracy fast\|auto\|exact` | override the configured accuracy mode for this run; `fast` skips the Go type check and the compiler indexers below |
-| `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` without Docker (Maven, Gradle; `graphlume init` asks once per repository instead), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does |
+| `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` without Docker (Maven, Gradle; `graphlume init` asks once per repository instead), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does. Java in a container needs no consent, but a policy with `allow_repo_build: false` refuses it too, since Maven or Gradle still runs the repository's build inside the container |
 
 Resolution itself never produces `exact`; that is reserved for compiler-backed
 data and is enforced in Go, in a SQL `CHECK`, and again at commit time.
@@ -708,6 +742,8 @@ would build keep their heuristic edges. The block is printed as `Go types:`;
 `status` reports whether the Go graph is type-checked. A per-run cost is the
 type check itself: a few seconds for a repository of this size.
 
+**A Go package that stops parsing keeps its last compiler proof.** A syntax error (an edit in progress) makes the type check skip the package, so it can prove nothing about calls into or within it. GraphLume keeps what the last build that could parse the package proved: those edges stay `exact`, and their detail says `go/types (built in); compiler proof carried from the last build that could parse package p`. `index`, `watch` and `index --full` over an existing index all behave this way; a first index of a broken tree has nothing to keep. The proof is dropped when the package, the file or the symbol it points at is gone, when the line of the call was rewritten, and when the package parses again and the check no longer proves it; files the check never reads (other platforms' build constraints, `vendor`, `testdata`) carry nothing. Under the default incremental engine, an edge evidenced in the very file you edit in that pass is not kept (engine v2 keeps it).
+
 **Other languages use the compiler indexer you already have.** In `auto` and
 `exact` mode, after the Go type check, `resolve` builds the plan that
 [`indexers list`](#indexers) shows and runs the compiler indexer of each project
@@ -721,7 +757,7 @@ Go is left to the type check, which is why a `scip-go` index is never produced
 here, and if you put one in `index.scip` and the type check disagrees about a
 call, the type check's answer is kept and the other edge is withdrawn. A Python
 project nested in another is read by the run of the one above it. Each tool's
-output is kept under `.graphlume/scip/` (one `.scip` file per project) and every
+output is kept in the user cache directory (`<cache>/graphlume/scip/<repository key>/`, or `GRAPHLUME_SCIP_CACHE_DIR` when set; `graphlume clean` removes it; one `.scip` file per project) and every
 file there is imported through the same importer `scip import` uses. A step that
 fails or runs past its limit (the smaller of `accuracy.indexers.timeout` and five
 minutes) is reported on one line with the tool's own first lines and does not
@@ -750,7 +786,7 @@ with `--quiet` or `--accuracy fast`, and the same entries are under
 `suggested_indexers` in `--json` output of both commands.
 
 An index is reused, and the tool not run again, while nothing it reads has
-changed. The key beside each file (`.graphlume/scip/<project>.key`) is a digest of
+changed. The key beside each file (`<project>.key` in that directory) is a digest of
 the indexer's name, version and runner; the content hash of every indexed source
 file of its languages under the project; the content of the project's
 configuration and lock files (`package.json`, `tsconfig*.json`, `pyproject.toml`,
@@ -760,7 +796,9 @@ dependency changed in place, without touching the directory, is the one change
 the key does not see. A reused index is still imported into the current index
 run, which is what makes `index` followed by `resolve` correct after a change:
 the files whose hash moved re-run their project's indexer, and the rest are
-re-imported from disk.
+re-imported from disk. Every import first checks the `.scip` file's SHA-256
+against the one recorded when it was written; a file that does not match is
+discarded and its indexer runs again.
 
 What an import proves is written beside the edges. The files the indexer read
 are recorded (`compiler_coverage`; a file the indexer skipped is not in it), and
@@ -866,6 +904,15 @@ database and no file swap, which would separate a live database from its
 write-ahead log. If another writer (a git hook, the server's edit check) holds
 the lock for more than two minutes, the pass is skipped and the next one picks
 the changes up.
+
+**Sharing the index lock with commands.** `watch`, the server's edit check, a
+git hook's background pass and embeddings take the index lock in short passes.
+None of them takes it while an explicit command (`index`, `resolve`,
+`migrate`, `enrich`'s import, `doctor --vacuum`, ...) waits for it: they step
+aside until it has run, with `freshness.fair_lock` on or off. Waiting commands
+take it in the order they arrived. A command gives up with "another index is
+running" only when one holder keeps the lock for 30 seconds without letting
+go; while the lock changes hands it keeps waiting, up to ten times that.
 
 **Start-up.** `watch` registers every directory, then reconciles the index with
 the tree, then prints its banner:
@@ -1207,10 +1254,18 @@ again. Agents' answers say, while it runs, which projects are not proven yet.
 
 ```
 graphlume enrich status            # progress, and how each indexer ended (with a code)
-graphlume enrich wait --timeout 10m   # exit 0 finished, 1 failed or stopped, 2 timed out
+graphlume enrich wait --timeout 10m   # exit 0 finished, 1 failed or stopped, 2 timed out, 3 replaced
 graphlume enrich stop              # what it already wrote stays
 graphlume enrich                   # run it now, in this terminal
 ```
+
+`enrich wait` waits for the enrichment running when it starts, not for any
+that replaces it. When a newer one has started by the time the first ends, it
+says how the first ended (exit 0 or 1, as above) and names the newer one's pid;
+exit 3 means it was replaced and how it ended was not recorded. `graphlume
+--json enrich` prints one document when the run ends: what `enrich status
+--json` prints (`present`, `running`, `interrupted`, and `state` with the phase
+and each indexer's outcome), plus `summary` and `already_running`.
 
 It runs in the foreground instead (inside `resolve`, as before) without a
 terminal, in CI (`CI` set), in a container, on a network file system, with
@@ -1311,7 +1366,7 @@ installing, and an indexer with no recorded digest is never fetched at all.
 | `--yes` | install without prompting (still verifies digests) |
 | `--ask-again` | forget the setup offers you declined during `init` (`accuracy.indexers.declined` in your user config), so `init` asks again; installs nothing |
 | `--out-dir DIR` | write the `.scip` files into `DIR` (created if absent, must be empty) instead of a temporary directory, so a script knows where to find them |
-| `--allow-repo-build` | permit running code the repository chooses (Java's Maven or Gradle build, C/C++ via `compile_commands.json`, Rust's cargo build scripts and macros). Refused by default; prefer running Java in a container (`accuracy.indexers.containers: [java]`, which `graphlume init` offers) |
+| `--allow-repo-build` | permit running code the repository chooses (Java's Maven or Gradle build, C/C++ via `compile_commands.json`, Rust's cargo build scripts and macros). Refused by default; prefer running Java in a container (`accuracy.indexers.containers: [java]`, which `graphlume init` offers). A policy with `allow_repo_build: false` refuses the container build as well |
 
 `indexers pins` prints one tab-separated line per indexer this build may
 install, with five fields: name, version, channel, the reference it installs,
@@ -1458,7 +1513,8 @@ graphlume scip pull [--commit SHA] [--repo OWNER/NAME] [--lookback N] [--workflo
 
 `--from DIR` imports an artifact already downloaded and unpacked, with no
 network. The download is checked like `index pull`'s: only flat `.scip` and
-`.key` files, in pairs, within a 4 GiB cap.
+`.key` files, in pairs, within a 4 GiB cap. An index whose SHA-256 is not the one
+its sidecar records is removed, not imported, and reported as `digest_mismatch`.
 
 ---
 
@@ -2182,11 +2238,11 @@ leaves the repository.
 |---|---|
 | `max_blast_radius` | the diff puts more `symbols` or `files` at risk than the bound, counting only dependants reached at or above `min_confidence`. A bound of `0` is strict; an omitted bound is not checked. |
 | `no_new_cycles` | a dependency cycle contains a dependency **written in a changed file**. See below. |
-| `architecture` | the `architecture:` block has violations; they count at this rule's severity instead of their own. Needs an `architecture:` block. |
+| `architecture` | the `architecture:` block has violations; they count at this rule's severity instead of their own. Needs an `architecture:` block. A violation, or a sensitive-data path, that rests on a `low` edge is reported as a warning and never fails the check. |
 | `max_out_degree` | a definition under `scope` depends on more distinct definitions than `limit`, counting dependency edges (calls, imports, references, instantiations, extends, implements) at or above `min_confidence` (default `medium`). A directory scope matches whole path segments: `internal/api` never covers `internal/apikeys`. |
 | `forbid_edge` | a dependency runs from a file matching `from` to a file matching `to`: one violation per dependency, at the `file:line` that writes it, counting `kinds` (default every dependency kind) at or above `min_confidence` (`exact`, `high`, `medium` or `low`; default `medium`). A list of up to 64 entries. Globs: `**` spans directories, `*` and `?` stay inside one. |
 | `acyclic_packages` | the index holds a dependency cycle between packages (directories), wherever it is: unlike `no_new_cycles`, no diff is needed. Tarjan's strongly connected components over edges at or above `min_confidence` (default `medium`); one violation per cycle, naming a shortest cycle through its alphabetically first package, at the `file:line` of its first dependency, with the weakest edge's confidence. The same index always gives the same cycles in the same order. |
-| `contracts` | the estate's HTTP calls and routes disagree in one of the `fail_on` kinds (`method_mismatch`, `path_variable_mismatch`, `no_matching_route`, `base_path_unverified`; default the first two). The estate path must stay inside the repository, symlinks included; the members' index paths come from the estate file, as for `system contracts`. A member that cannot be read is a printed note, not a violation. |
+| `contracts` | the estate's HTTP calls and routes disagree in one of the `fail_on` kinds (`method_mismatch`, `path_variable_mismatch`, `no_matching_route`, `base_path_unverified`; default the first two). The estate path must stay inside the repository, symlinks included; the members' index paths come from the estate file and must also be relative and stay inside the repository, symlinks included, unless `estate:` in your user config names the same file. A member that cannot be read is a printed note, not a violation. A finding below `medium` confidence is reported as a warning and never fails the check. |
 
 **What `no_new_cycles` can and cannot claim.** GraphLume has one index, built
 at the head, so it cannot say whether a cycle also existed at the base, and it
@@ -2253,7 +2309,8 @@ Policy results are added to the Markdown (a `Policy` row and section) and to the
 SARIF run; without a `policy:` block the output is unchanged. When the policy has
 an `architecture:` rule, its severity decides whether architecture violations
 fail the build, so `severity: warning` there stops `--fail-on-violations` from
-failing on them.
+failing on them. A violation that rests on a `low` edge never fails the build
+and is never a SARIF `error`: it is in the report, as a warning or a note.
 
 ---
 
@@ -2715,7 +2772,9 @@ MCP equivalent: none. The MCP server only plans; it never edits.
 ### `outline <file>`
 
 **Answers:** what is this file's interface, without its implementation? Bodies
-are replaced by a placeholder; signatures, types and docstrings stay.
+are replaced by a placeholder; signatures, types and docstrings stay. The file
+must be a regular file inside the project: a path outside it, or a symlink that
+leads out, is refused.
 
 | Flag | Effect |
 |---|---|
@@ -4258,6 +4317,11 @@ relative to that file), then from `estate:` in `.graphlume.yml`. The
 repository's path is repository content, so it is held to the rule
 `policy.contracts.estate` is held to: relative, inside the repository, and
 still inside it once symlinks are resolved, or the server refuses to start.
+The members listed in that file are held to the same rule: an `index:` that is
+absolute, climbs out of the repository or leads out through a symlink stops
+the server with an error naming the member. To read members beside the
+repository, name the estate yourself with `--estate` or `estate:` in user
+config, which is trusted to name indexes anywhere.
 The tool is not registered when no estate is configured, and a token's
 `tools` list may name it. See the [MCP tools reference](../reference/mcp-tools.md#estate).
 

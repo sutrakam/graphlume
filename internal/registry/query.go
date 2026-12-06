@@ -88,6 +88,10 @@ type EdgeHit struct {
 	SrcPath      string `json:"src_path"`
 	DstID        int64  `json:"dst_id"`
 	DstName      string `json:"dst_name"`
+	// DstQualified is the target the way SrcQualified names the source.
+	DstQualified string `json:"dst_qualified"`
+	// DstPath is the file the target is defined in.
+	DstPath      string `json:"dst_path,omitempty"`
 	Kind         string `json:"kind"`
 	Confidence   string `json:"confidence"`
 	Source       string `json:"source"`
@@ -205,11 +209,13 @@ func (r *Registry) edgesFor(ctx context.Context, runID, symbolID int64, limit in
 	q := `
 		SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name,
 		       e.kind, e.confidence, e.source, COALESCE(e.detail,''),
-		       e.evidence_file, e.evidence_line, e.evidence_col
+		       e.evidence_file, e.evidence_line, e.evidence_col,
+		       COALESCE(dst.fqn,''), COALESCE(dstf.path,'')
 		  FROM edges e
 		  JOIN symbols src  ON src.id = e.src_id
 		  JOIN files   srcf ON srcf.id = src.file_id
 		  JOIN symbols dst  ON dst.id = e.dst_id
+		  LEFT JOIN files dstf ON dstf.id = dst.file_id
 		 WHERE e.index_run_id = ? AND ` + where
 
 	if len(filter.Kinds) > 0 {
@@ -244,13 +250,14 @@ func (r *Registry) edgesFor(ctx context.Context, runID, symbolID int64, limit in
 	var out []EdgeHit
 	for rows.Next() {
 		var e EdgeHit
-		var fqn string
+		var fqn, dstFQN, dstPath string
 		if err := rows.Scan(&e.SrcID, &e.SrcName, &fqn, &e.SrcPath, &e.DstID, &e.DstName,
 			&e.Kind, &e.Confidence, &e.Source, &e.Detail,
-			&e.EvidenceFile, &e.EvidenceLine, &e.EvidenceCol); err != nil {
+			&e.EvidenceFile, &e.EvidenceLine, &e.EvidenceCol, &dstFQN, &dstPath); err != nil {
 			return nil, err
 		}
 		e.SrcQualified = qualifiedName(e.SrcName, fqn, e.SrcPath)
+		e.DstQualified = qualifiedName(e.DstName, dstFQN, dstPath)
 		out = append(out, e)
 	}
 	return out, rows.Err()

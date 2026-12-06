@@ -127,7 +127,7 @@ func TestTheTestsJSONCountsWhatTheToolCounts(t *testing.T) {
 	}
 }
 
-// TestTheCallersCommandCountsTheRowsItPrints: audit W-1. On pulse the first
+// TestTheCallersCommandCountsTheRowsItPrints: audit W-1. On the private corpus the first
 // line said "rows 1-87 of 2385 are shown" above a table of 100 rows: the tool
 // behind the line was held to the agent's 24 KB, and the table is not.
 func TestTheCallersCommandCountsTheRowsItPrints(t *testing.T) {

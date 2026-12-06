@@ -14,7 +14,7 @@ func (r *Registry) RevertKeptCompilerEdges(ctx context.Context, runID int64, ids
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: revert kept edges: begin: %w", err)
 	}

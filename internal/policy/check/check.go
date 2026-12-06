@@ -260,9 +260,12 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 // medium, low) is kept in the message, because the policy severity decides
 // whether the build fails and the rule's severity still tells a reader how
 // much the rule's author cared.
+//
+// A violation resting on an edge (or, for a data rule, a path) below the floor
+// is reported as a warning: see [archFloor].
 func archViolations(r policy.ArchRule, rep architecture.Report) []Violation {
 	sev := r.Severity.Or()
-	floor := model.Confidence(r.Floor())
+	floor := archFloor(r)
 	id := policy.RuleID(policy.RuleArchitecture)
 	var out []Violation
 	for _, v := range rep.Violations {
@@ -270,11 +273,7 @@ func archViolations(r policy.ArchRule, rep architecture.Report) []Violation {
 		if rule == "" {
 			rule = "(unnamed rule)"
 		}
-		vsev, note := sev, ""
-		if engine.EdgeCorrectness() && floor != "" && v.Confidence != "" && !model.Confidence(v.Confidence).AtLeast(floor) {
-			vsev = policy.SeverityWarning
-			note = fmt.Sprintf(" (below min_confidence %s: reported, does not fail)", floor)
-		}
+		vsev, note := belowFloor(sev, floor, v.Confidence)
 		out = append(out, Violation{
 			Rule: policy.RuleArchitecture, RuleID: id, Severity: vsev,
 			Message: fmt.Sprintf("architecture rule %s (%s, %s): %s -> %s, %s %s %s",
@@ -284,9 +283,13 @@ func archViolations(r policy.ArchRule, rep architecture.Report) []Violation {
 		})
 	}
 	for _, v := range rep.DataViolations {
+		// A data path is only as believed as its weakest hop, which is what
+		// Path.Confidence records, so the floor applies to it as to an edge.
+		vsev, note := belowFloor(sev, floor, v.Path.Confidence)
 		out2 := Violation{
-			Rule: policy.RuleArchitecture, RuleID: id, Severity: sev,
-			Message: "architecture data rule " + v.String(),
+			Rule: policy.RuleArchitecture, RuleID: id, Severity: vsev,
+			Message:    "architecture data rule " + v.String() + note,
+			Confidence: v.Path.Confidence,
 		}
 		for _, s := range v.Path.Steps {
 			if s.FilePath != "" {
@@ -297,6 +300,37 @@ func archViolations(r policy.ArchRule, rep architecture.Report) []Violation {
 		out = append(out, out2)
 	}
 	return out
+}
+
+// archFloor is the weakest confidence an architecture violation may rest on
+// and still carry the rule's severity. With engine.edge_correctness on it is
+// the rule's min_confidence (default high for an error rule); with it off it
+// is medium. Either way it is never below medium: a policy never fails on a
+// `low` edge, which is a guess the index itself would not act on.
+// Empty means no floor, which only a warning rule without min_confidence has
+// (with the switch on): nothing it reports can fail the check anyway.
+func archFloor(r policy.ArchRule) model.Confidence {
+	if !engine.EdgeCorrectness() {
+		return model.ConfidenceMedium
+	}
+	f := model.Confidence(r.Floor())
+	if f != "" && f.Rank() < model.ConfidenceMedium.Rank() {
+		f = model.ConfidenceMedium
+	}
+	return f
+}
+
+// belowFloor is the severity a violation at confidence conf carries under a
+// rule of severity sev: sev itself, or a warning with a note saying why when
+// conf is below floor. An empty confidence is unknown, not low, and keeps sev.
+func belowFloor(sev policy.Severity, floor model.Confidence, conf string) (policy.Severity, string) {
+	if floor == "" || conf == "" || model.Confidence(conf).AtLeast(floor) {
+		return sev, ""
+	}
+	if !engine.EdgeCorrectness() {
+		return policy.SeverityWarning, fmt.Sprintf(" (%s confidence, below %s: reported, does not fail)", conf, floor)
+	}
+	return policy.SeverityWarning, fmt.Sprintf(" (below min_confidence %s: reported, does not fail)", floor)
 }
 
 func orDefault(s, d string) string {

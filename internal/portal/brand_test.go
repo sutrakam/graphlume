@@ -82,6 +82,11 @@ func TestTheFaviconsAreTheKitsMarkInBothThemes(t *testing.T) {
 		}
 	}
 
+	// Studio is private and left out of the public tree; there the check has
+	// nothing to compare.
+	if _, err := os.Stat(filepath.Join("..", "studio", "assets")); os.IsNotExist(err) {
+		return
+	}
 	studio := func(name string) []byte {
 		t.Helper()
 		b, err := os.ReadFile(filepath.Join("..", "studio", "assets", name))
@@ -91,15 +96,15 @@ func TestTheFaviconsAreTheKitsMarkInBothThemes(t *testing.T) {
 		return b
 	}
 	if !bytes.Equal([]byte(asset(t, "favicon.svg")), studio("favicon.svg")) {
-		t.Error("internal/studio/assets/favicon.svg differs from the portal's; they are one mark")
+		t.Error("the studio favicon.svg differs from the portal's; they are one mark")
 	}
 	// Studio's rail is dark, so its logo takes the kit's dark hub.
 	tokens := string(studio("tokens.css"))
 	if m := regexp.MustCompile(`--logo-1:\s*(#[0-9a-fA-F]{6})`).FindStringSubmatch(tokens); m == nil || strings.ToLower(m[1]) != kit.dark.hub {
-		t.Errorf("internal/studio/assets/tokens.css --logo-1 = %v; want the kit's hub %s", m, kit.dark.hub)
+		t.Errorf("the studio tokens.css --logo-1 = %v; want the kit's hub %s", m, kit.dark.hub)
 	}
 	if !regexp.MustCompile(`<link rel="icon" href="favicon\.svg"`).Match(studio("index.html")) {
-		t.Error("internal/studio/assets/index.html does not link favicon.svg")
+		t.Error("the studio index.html does not link favicon.svg")
 	}
 }
 
@@ -122,9 +127,11 @@ func TestReadmeBadgeAndDocSVGsUseTheBrand(t *testing.T) {
 		}
 	}
 	svgs, err := filepath.Glob(filepath.Join("..", "..", "docs", "assets", "*.svg"))
-	if err != nil || len(svgs) == 0 {
-		t.Fatalf("no SVGs under docs/assets: %v", err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	// The public tree ships the documentation images as PNG only
+	// and leaves the SVGs out; there is then nothing more to check.
 	for _, p := range svgs {
 		b, err := os.ReadFile(p)
 		if err != nil {

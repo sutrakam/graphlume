@@ -135,7 +135,7 @@ const maxCitedSignatures = 12
 
 // depSignatureBudget bounds the dependency-signature step of a context pack,
 // and depSignatureMinLeft is the least time the call must have left for the
-// step to run. On pulse the step took the whole 60 s tool deadline, and the
+// step to run. On the private corpus the step took the whole 60 s tool deadline, and the
 // coverage read after it failed (audit B-1). Signatures are an extra; the
 // pack and its coverage verdict are the answer.
 const (

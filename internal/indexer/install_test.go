@@ -109,7 +109,9 @@ func mustPin(t *testing.T, l Language) Pin {
 // A failed install is reported and the others still run: an indexer that
 // cannot be fetched never stops the onboarding.
 func TestProvisionReportsFailuresAndContinues(t *testing.T) {
-	r := newFakeRunner() // no npm, no go: every install fails
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	t.Setenv("GRAPHLUME_OFFLINE", "1") // no network: the native npm route fails too
+	r := newFakeRunner()               // no npm, no go: every install fails
 	plan := Plan{ProvisionPolicy: config.ProvisionAuto}
 	installs := []Install{
 		{Indexer: SCIPPython, Language: LangPython, Pin: mustPin(t, LangPython)},
@@ -122,6 +124,30 @@ func TestProvisionReportsFailuresAndContinues(t *testing.T) {
 	for _, f := range failed {
 		if f.Err == nil {
 			t.Errorf("%s failure has no reason", f.Install.Indexer)
+		}
+	}
+}
+
+// With no npm on the machine (GraphLume's managed Node keeps only the node
+// binary), a pin with an embedded closure is installed natively rather than
+// refused for want of npm.
+func TestNPMPinWithoutNPMFallsBackToTheVerifiedClosure(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	t.Setenv("GRAPHLUME_OFFLINE", "1") // the download is refused; the route is what is tested
+	r := newFakeRunner()
+	pin, ok := PinFor(LangPython)
+	if !ok {
+		t.Fatal("no python pin")
+	}
+	p := &Provisioner{Runner: r, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}, NPMInstall: config.NPMInstallNPM}
+	_, err := p.Ensure(context.Background(), pin)
+	if err != nil && strings.Contains(err.Error(), "npm is required") {
+		t.Fatalf("refused for want of npm instead of installing the closure: %v", err)
+	}
+	for _, c := range r.calls() {
+		if strings.HasSuffix(c.Path, "npm") {
+			t.Fatalf("ran npm: %v", c.Argv())
 		}
 	}
 }

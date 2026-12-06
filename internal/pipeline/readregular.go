@@ -3,8 +3,6 @@ package pipeline
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
@@ -23,7 +21,7 @@ import (
 // security.ReadFileContained, which refuses a directory link out of root and
 // opens without blocking, so an entry swapped after the Lstat is caught too.
 func readRegular(root, rel string, maxBytes int64) ([]byte, error) {
-	info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+	info, err := security.LstatContained(root, rel)
 	if err != nil {
 		return nil, err
 	}

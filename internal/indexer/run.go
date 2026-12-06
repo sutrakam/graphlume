@@ -14,6 +14,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // Execution is the outcome of running one indexer over one project.
@@ -66,6 +67,10 @@ type Executor struct {
 	ContainerWorkcopy bool
 	// JavaOffline is config accuracy.indexers.java_offline.
 	JavaOffline bool
+	// NoDownloads is set when GRAPHLUME_OFFLINE or a restriction forbids
+	// network downloads. scip-go then runs the Go command with GOPROXY=off,
+	// so loading packages reads the module cache and never fetches a module.
+	NoDownloads bool
 	// ManagedNodeBin is the bin directory of a managed Node, put first on
 	// PATH for the native TypeScript and Python indexers.
 	ManagedNodeBin string
@@ -92,6 +97,13 @@ type Executor struct {
 	// config (accuracy.indexers.repo_builds). Consent to Java's build is not
 	// consent to C++'s. Nil means none recorded.
 	BuildAllowedFor func(Language) bool
+
+	// Restrictions are the tighten-only limits the plan carried (OS policy,
+	// environment, user config, repository config). A layer that forbids
+	// repository builds beats AllowRepoBuild and BuildAllowedFor, and it
+	// refuses a containerised Java build too: Maven or Gradle in a container
+	// still runs the repository's build scripts and plugins.
+	Restrictions security.Restrictions
 
 	// NodeHeapMB configures maximum old space size in MB for Node-based indexers (scip-python, scip-typescript).
 	NodeHeapMB int
@@ -128,7 +140,10 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 	}
 	// The plan already gates these, but Run is what executes, so it checks
 	// again and fails closed: no route to Run can start a build nobody agreed
-	// to.
+	// to, nor one a restriction forbids (in a container or not).
+	if err := repoBuildForbidden(e.Restrictions, p.Language); err != nil {
+		return Execution{}, errs.Wrap(errs.KindInvalid, "indexer.Run", err)
+	}
 	if needsBuildConsent(p.Language, e.kindFor(p.Language)) && !e.buildAllowed(p.Language) {
 		return Execution{}, errs.Wrap(errs.KindInvalid, "indexer.Run",
 			fmt.Errorf("%w: %s", ErrRepoBuildNotAllowed, p.Language))
@@ -287,6 +302,20 @@ func (e *Executor) timeout() time.Duration {
 	return DefaultTimeout
 }
 
+// scipGoEnv is the environment scip-go runs with. Under a download
+// restriction GOPROXY=off keeps go/packages from fetching the modules a
+// go.mod requires: a module not in the cache is reported missing and its
+// package indexed with less, as the built-in type check does. Without it,
+// enrichment under GRAPHLUME_OFFLINE=1 downloaded the fixture's
+// golang.org/x/net through the module proxy.
+func (e *Executor) scipGoEnv(projectDir string) []string {
+	env := goEnv("GOTOOLCHAIN=" + e.goToolchain(projectDir))
+	if e.NoDownloads {
+		env = envWith(env, "GOPROXY=off")
+	}
+	return env
+}
+
 // command builds the argv for one indexer.
 //
 // Read this function as a list of what is NOT here. No --config flag pointing
@@ -311,7 +340,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			// nothing at all until now: see gotoolchain.go for the failure and
 			// for why raising the pin to the project's `go` directive — and to
 			// nothing else — keeps the guarantee.
-			Env: goEnv("GOTOOLCHAIN=" + e.goToolchain(projectDir)),
+			Env: e.scipGoEnv(projectDir),
 		}, nil
 
 	case SCIPTypeScript:

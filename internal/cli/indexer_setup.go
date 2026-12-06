@@ -192,7 +192,11 @@ func (s *guidedSetup) walk(items []indexer.SetupItem) {
 			s.printf(" Nothing is installed: re-run with --yes to install the pinned indexers, whose default is yes.\n")
 		}
 	}
+	handled := s.bundle(items)
 	for _, it := range items {
+		if handled[it.Key] {
+			continue
+		}
 		if it.After != "" && !s.present[it.After] {
 			continue
 		}
@@ -269,7 +273,7 @@ func (s *guidedSetup) decide(it indexer.SetupItem) bool {
 		}
 		return ok
 	}
-	if s.yes && (it.Kind == indexer.SetupIndexer || it.Kind == indexer.SetupFetch || it.Kind == indexer.SetupContainer) {
+	if s.yes && (it.Kind == indexer.SetupIndexer || it.Kind == indexer.SetupFetch || it.Kind == indexer.SetupContainer || it.Kind == indexer.SetupManagedNode) {
 		return true
 	}
 	if s.allowBuild && it.Kind == indexer.SetupRepoBuild && len(it.Prereq) == 0 {
@@ -297,7 +301,7 @@ func (s *guidedSetup) decide(it indexer.SetupItem) bool {
 		return ok
 	}
 	switch it.Kind {
-	case indexer.SetupIndexer, indexer.SetupFetch, indexer.SetupContainer:
+	case indexer.SetupIndexer, indexer.SetupFetch, indexer.SetupContainer, indexer.SetupManagedNode:
 		if s.yes {
 			return true
 		}
@@ -524,6 +528,28 @@ func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
 		return s.provision(it)
 	case indexer.SetupIndexer:
 		return s.provision(it)
+	case indexer.SetupManagedNode:
+		if s.configPath == "" {
+			return fmt.Errorf("no user config to record this in; %s", it.Manual)
+		}
+		if err := config.EnableManagedNode(s.configPath); err != nil {
+			return fmt.Errorf("record managed_node in %s: %w", s.configPath, err)
+		}
+		s.cfg.IndexerManagedNode = true
+		s.g.cfg.IndexerManagedNode = true
+		ui := NewUI(s.out)
+		stop := whileRunning(ui, "  Downloading Node.js "+indexer.ManagedNodeVersion)
+		prov := indexer.Plan{ManagedNode: true, ProvisionPolicy: config.ProvisionAuto, Restrictions: s.cfg.Restrictions, Timeout: s.cfg.IndexerTimeout}.
+			NewProvisioner(true, indexer.LogAudit{Logger: s.g.Log()}, nil)
+		prov.Log = s.g.Log()
+		_, err := prov.EnsureManagedNode(s.ctx)
+		stop()
+		if err != nil {
+			return err
+		}
+		s.present[it.Key] = true
+		s.printf("    Done. Node.js %s is kept by GraphLume and not added to your PATH.\n", indexer.ManagedNodeVersion)
+		return nil
 	case indexer.SetupBuildConsent:
 		if it.Install == nil {
 			return fmt.Errorf("nothing to install; %s", it.Manual)

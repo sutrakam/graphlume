@@ -9,6 +9,9 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 )
 
 func TestHubStateMissingFileIsEmpty(t *testing.T) {
@@ -109,5 +112,65 @@ func TestHubStateNewerSchemaIsNotOverwritten(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(HubStatePath(home)); string(got) != string(newer) {
 		t.Errorf("newer file was rewritten: %s", got)
+	}
+}
+
+// A queue of quick holders that together take longer than the lock wait is
+// moving, not stuck: every mutation lands. Under load this lost 12 of 20
+// mutations when the wait was a flat deadline.
+func TestHubStateLongQueueOfQuickHoldersAllLand(t *testing.T) {
+	defer func(w time.Duration) { registryLockWait = w }(registryLockWait)
+	// The wait must outlast one holder even on a saturated machine (the full
+	// suite under -race); the queue is still three waits long.
+	registryLockWait = 600 * time.Millisecond
+	home := t.TempDir()
+	const n = 36 // 36 holders of 50ms each: about 1.8s of queue, over 3 waits
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id := fmt.Sprintf("q%02d", i)
+			if err := MutateHubState(context.Background(), home, func(s *HubState) error {
+				time.Sleep(50 * time.Millisecond)
+				s.Attach(id)
+				return nil
+			}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	s, err := LoadHubState(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Attached) != n {
+		t.Fatalf("attached %d, want %d: %v", len(s.Attached), n, s.Attached)
+	}
+}
+
+// A holder that writes nothing is stuck: a waiter gives up after the lock
+// wait instead of hanging.
+func TestHubStateStuckHolderFailsTheWaiter(t *testing.T) {
+	defer func(w time.Duration) { registryLockWait = w }(registryLockWait)
+	registryLockWait = 150 * time.Millisecond
+	home := t.TempDir()
+	dir := filepath.Join(home, GlobalRegistryDir)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	held, err := fs.TryLock(filepath.Join(dir, HubStateLockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Unlock() }()
+	start := time.Now()
+	err = MutateHubState(context.Background(), home, func(s *HubState) error { s.Attach("x"); return nil })
+	if err == nil {
+		t.Fatal("a mutation succeeded while another holder kept the lock")
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the waiter took %s to give up", took)
 	}
 }

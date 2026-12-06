@@ -24,7 +24,7 @@ func statusRepo(t *testing.T) string {
 	return root
 }
 
-// W-10: the walk took 1.3 s of status's 3.4 s on pulse, and status waited for
+// W-10: the walk took 1.3 s of status's 3.4 s on the private corpus, and status waited for
 // it. A walk past its budget is reported as not measured, never waited for.
 func TestStatusDoesNotWaitPastTheWalkBudget(t *testing.T) {
 	root := statusRepo(t)

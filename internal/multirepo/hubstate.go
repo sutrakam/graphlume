@@ -105,7 +105,7 @@ func MutateHubState(ctx context.Context, home string, fn func(*HubState) error) 
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)
 	}
-	lock, err := acquireLock(ctx, filepath.Join(dir, HubStateLockFile))
+	lock, err := acquireLock(ctx, filepath.Join(dir, HubStateLockFile), HubStatePath(home))
 	if err != nil {
 		return fmt.Errorf("hub state: %w", err)
 	}

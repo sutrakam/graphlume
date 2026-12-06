@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	stdctx "context"
 	"errors"
 	"fmt"
@@ -488,6 +489,7 @@ func newIndexersInstallCmd(g *Global) *cobra.Command {
 	var yes bool
 	var allowBuild bool
 	var askAgain bool
+	var managedNode bool
 	var outDir string
 	var from string
 
@@ -561,9 +563,57 @@ them again. It installs nothing.`,
 				return nil
 			}
 
+			// Python and TypeScript indexers need Node.js. When there is none,
+			// GraphLume can fetch its own pinned, checksum-verified copy; that
+			// needs a yes at a terminal or --managed-node, then is remembered.
+			if plan.NeedsNode() && !cfg.IndexerManagedNode && indexer.ManagedNodeAvailable() && !g.JSON {
+				out := cmd.OutOrStdout()
+				ok := managedNode
+				if !ok && isInteractiveTerminal() {
+					fmt.Fprintf(out, "Node.js is not installed, and the Python and TypeScript indexers need it.\n"+
+						"GraphLume can download its own Node.js %s (official release, SHA-256 checked, about 30 MB).\n"+
+						"It stays in GraphLume's toolchain directory, is not added to your PATH, and is remembered as accuracy.indexers.managed_node.\n",
+						indexer.ManagedNodeVersion)
+					ok, err = askYesNo(cmd.InOrStdin(), out, "Download it?", true)
+					if err != nil {
+						return err
+					}
+				}
+				if ok {
+					path, perr := config.UserConfigPath()
+					if perr == nil {
+						perr = config.EnableManagedNode(path)
+					}
+					if perr != nil {
+						return fmt.Errorf("record managed_node: %w", perr)
+					}
+					cfg.IndexerManagedNode = true
+					g.cfg.IndexerManagedNode = true
+					if plan, err = indexer.NewPlanWith(ctx, cfg.RepoRoot, cfg, indexer.Options{AllowRepoBuild: allowBuild}); err != nil {
+						return fmt.Errorf("plan indexers: %w", err)
+					}
+				} else {
+					fmt.Fprintln(out, "Node.js stays missing, so those indexers are skipped. To install it: graphlume indexers install --managed-node, or https://nodejs.org/en/download")
+				}
+			}
+
 			if installs := plan.Installs(false); len(installs) > 0 && !g.JSON {
 				fmt.Fprintln(cmd.OutOrStdout(), "About to install:")
 				fmt.Fprint(cmd.OutOrStdout(), indexer.DescribeInstalls(installs))
+				// A person at a terminal is the consent: ask once instead of
+				// refusing as if no one were there. --yes stays the only way
+				// without a terminal.
+				if !yes && isInteractiveTerminal() {
+					ok, err := askYesNo(cmd.InOrStdin(), cmd.OutOrStdout(), "Install these?", true)
+					if err != nil {
+						return err
+					}
+					if !ok {
+						fmt.Fprintln(cmd.OutOrStdout(), "Nothing installed.")
+						return nil
+					}
+					yes = true
+				}
 			}
 
 			opts := indexer.Options{
@@ -609,8 +659,25 @@ them again. It installs nothing.`,
 				// index that looks successful is worse than an error.
 				fmt.Fprintf(out, "  %-16s %s (%s)\n", e.Indexer, e.IndexPath, humanBytes(e.Bytes))
 			}
+			seenSkip := map[string]bool{}
 			for _, s := range results.Skipped {
-				fmt.Fprintf(out, "  %-16s skipped: %s\n", s.Indexer, s.Reason)
+				// The same reason on many projects is said once.
+				k := string(s.Indexer) + "\x00" + s.Reason
+				if seenSkip[k] {
+					continue
+				}
+				seenSkip[k] = true
+				same := 0
+				for _, o := range results.Skipped {
+					if o.Indexer == s.Indexer && o.Reason == s.Reason {
+						same++
+					}
+				}
+				if same > 1 {
+					fmt.Fprintf(out, "  %-16s skipped on %d projects: %s\n", s.Indexer, same, s.Reason)
+				} else {
+					fmt.Fprintf(out, "  %-16s skipped: %s\n", s.Indexer, s.Reason)
+				}
 				// The indexer's own words. Without them "indexer failed" is a
 				// dead end: the cause is usually a build detail only the tool
 				// saw, and it usually names its own fix.
@@ -630,6 +697,8 @@ them again. It installs nothing.`,
 	// — which is why Java shipped unmeasured.
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false,
 		"permit indexers that execute code the repository chooses (Java build, C/C++ compile_commands.json, Rust cargo); it executes code from the repo")
+	cmd.Flags().BoolVar(&managedNode, "managed-node", false,
+		"let GraphLume download its own pinned, SHA-256-checked Node.js when none is installed (kept off your PATH; remembered in your user config)")
 	cmd.Flags().BoolVar(&askAgain, "ask-again", false,
 		"forget the setup offers you declined during init, so init asks again; installs nothing")
 	cmd.Flags().StringVar(&from, "from", "",
@@ -662,8 +731,9 @@ func statusCell(color bool, status string) string {
 func newIndexersFixCmd(g *Global) *cobra.Command {
 	var safe, yes bool
 	cmd := &cobra.Command{
-		Use:   "fix",
-		Short: "List what would make every detected language's indexer ready; --safe applies the safe part",
+		Use:         "fix",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "List what would make every detected language's indexer ready; --safe applies the safe part",
 		Long: `Lists a remedy for every indexer that is not ready.
 
 --safe applies only remedies on a fixed allowlist: installing a pinned,
@@ -763,4 +833,22 @@ Docker images are not bundled; use docker save for those.`,
 	}
 	cmd.Flags().StringVar(&out, "out", "", "the .tar.gz to write (required; must not exist)")
 	return cmd
+}
+
+// askYesNo asks one yes/no question on out and reads the answer from in.
+// Input that ends before an answer is a no, and Enter takes the default.
+func askYesNo(in io.Reader, out io.Writer, question string, def bool) (bool, error) {
+	NewUI(out).Prompt(question, def)
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && line == "" {
+		fmt.Fprintln(out)
+		return false, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "":
+		return def, nil
+	case "y", "yes":
+		return true, nil
+	}
+	return false, nil
 }

@@ -17,8 +17,11 @@ func TestLegacyArchitectureGateCountsOnlyConfidentViolations(t *testing.T) {
 	if n := gatingArchViolations(rep); n != 1 {
 		t.Fatalf("%d gating violations, want 1", n)
 	}
+	// With the switch off every violation counts except the one on a `low`
+	// edge: the gate never fails on a low edge, whatever the switch says
+	// (see TestLegacyArchitectureGateIgnoresLowEdgesWithTheSwitchOff).
 	engine.SetEdgeCorrectness(false)
-	if n := gatingArchViolations(rep); n != 3 {
-		t.Fatalf("switch off: %d, want every violation (3)", n)
+	if n := gatingArchViolations(rep); n != 2 {
+		t.Fatalf("switch off: %d, want every violation not on a low edge (2)", n)
 	}
 }

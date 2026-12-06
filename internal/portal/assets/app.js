@@ -44,6 +44,19 @@ function h(tag, attrs, ...kids) {
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = () => $('#view');
 
+/* A table cell holds one line and ends in an ellipsis when it does not fit.
+   The full text stays reachable: every cut cell gets it as its tooltip, once
+   the page has settled and whenever it changes. */
+function titleCutCells() {
+  for (const el of view().querySelectorAll('td, th, td a, td span, .name')) {
+    if (el.title || el.querySelector('*') && el.tagName === 'TD') continue;
+    if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) el.title = el.textContent.trim();
+  }
+}
+let titleTimer = 0;
+new MutationObserver(() => { clearTimeout(titleTimer); titleTimer = setTimeout(titleCutCells, 200); })
+  .observe(document.querySelector('#view') || document.body, { childList: true, subtree: true });
+
 function toast(message) {
   const t = $('#toast');
   t.textContent = message;
@@ -612,6 +625,26 @@ function tourBody(a) {
   })), askNote(a));
 }
 
+/* A symbol is found by its exact name, as the symbol tool finds it, so a name
+   typed in the wrong case finds no definition. The names that differ only in
+   case are looked up through the graph tool (read-only, the same as every
+   other page) and offered as such: never presented as the answer. Only a
+   plain identifier is looked up, so nothing typed is ever put in the query. */
+const IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+async function caseVariants(q) {
+  if (!IDENT.test(q) || q.length > 80) return [];
+  const sql = `SELECT DISTINCT name FROM symbols WHERE index_run_id = (SELECT id FROM index_runs WHERE committed = 1) AND lower(name) = lower('${q}') AND name <> '${q}' ORDER BY name LIMIT 3`;
+  try {
+    const ans = await call('graph', { query: sql, limit: 3 });
+    return parseTable(ans.text || '').map((r) => r.name).filter(Boolean);
+  } catch { return []; }
+}
+async function variantDefinitions(q) {
+  const names = await caseVariants(q);
+  const found = await Promise.allSettled(names.map((n) => call('symbol', { name: n })));
+  return names.map((name, i) => ({ name, items: found[i].status === 'fulfilled' ? (found[i].value.items || []) : [] })).filter((v) => v.items.length);
+}
+
 function searchView({ q }) {
   const results = h('div', null, loading(`Searching for ${q}`));
   // A query with a slash or a dot and no space may be a file's path. Asking
@@ -619,7 +652,7 @@ function searchView({ q }) {
   const pathLike = /[/.]/.test(q) && !/\s/.test(q);
   Promise.allSettled([call('symbol', { name: q }), call('search', { query: q, limit: 15 }),
     pathLike ? call('outline', { path: q }) : Promise.reject(new Error('not a path'))])
-    .then(([exact, text, file]) => {
+    .then(async ([exact, text, file]) => {
       const out = [];
       const defs = exact.status === 'fulfilled' ? (exact.value.items || []) : [];
       const hits = text.status === 'fulfilled' ? (text.value.items || []) : [];
@@ -650,6 +683,18 @@ function searchView({ q }) {
             i.path ? fileLink(i.path) : h('span', { class: 'name', text: i.name || '' }),
             i.why && h('span', { class: 'why', text: ' ' + i.why }))))));
       }
+      const variants = defs.length ? [] : await variantDefinitions(q);
+      variants.forEach((v) => {
+        out.push(h('section', { class: 'section' },
+          h('h2', { text: `Defined as ${v.name}` }),
+          h('p', { class: 'sub', text: `Nothing is named ${q} exactly. ${v.name} differs only in capitalisation; names are matched exactly.` }),
+          h('div', { class: 'table-wrap' }, h('table', null,
+            h('thead', null, h('tr', null, h('th', { text: 'Name' }), h('th', { text: 'Kind' }), h('th', { text: 'Where' }))),
+            h('tbody', null, v.items.map((i) => h('tr', null,
+              h('td', null, nameCell({ ...i, name: i.name || v.name }, i.path)),
+              h('td', null, h('span', { class: 'kindtag', text: kindWord(i.kind) })),
+              h('td', null, i.path ? fileLink(i.path, i.line) : ''))))))));
+      });
       if (!out.length) {
         const answer = exact.status === 'fulfilled' ? exact.value : { summary: `Nothing named ${q} was found.`, notes: [] };
         out.push(emptyState(answer));
@@ -707,7 +752,8 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     if (!def) verdict.textContent = 'Not found in the index.';
     // A function that answers a route says so, and leads to the route's page.
     if (def) {
-      ask('endpoints').then((eps) => {
+      // The tool lists 50 routes a page; ask for the ones this function's name appears in.
+      ask('endpoints', { query: name, limit: 200 }).then((eps) => {
         const mine = (eps.items || []).map(endpointOf).filter((e) => e.handler === name && (e.handlerPath === def.path));
         serves.replaceChildren(...mine.slice(0, 3).map((e) => h('a', { class: 'tag', href: routeHref(e.signature, e.path) }, `Answers ${e.signature}`)));
       }).catch(() => { /* the tag is an extra; the page stands without it */ });
@@ -969,7 +1015,8 @@ function clientPaged(rows, noun, draw) {
    that answers a route in a sentence, "handler: name (file)". When it names
    none, the route is real and only its function is unknown. */
 function endpointOf(item) {
-  const m = /^handler: (\S+)(?: \((.+)\))?$/.exec(item.why || '');
+  const m = /^handler: (\S+)(?: \(([^)]+)\))?(?: · runs first: (.+))?$/.exec(item.why || '');
+  const unbound = /^no handler recorded: (.+)$/.exec(item.why || '');
   const spaceIdx = (item.name || '').indexOf(' ');
   const method = spaceIdx > 0 ? item.name.slice(0, spaceIdx) : 'ANY'; // no verb stated: never guess one
   const routePath = spaceIdx > 0 ? item.name.slice(spaceIdx + 1) : (item.name || '');
@@ -979,9 +1026,15 @@ function endpointOf(item) {
     signature: item.name || '',
     declPath: item.path || '',
     declLine: item.line,
+    // Where the route is declared, under the names the route and file pages read.
+    path: item.path || '',
+    line: item.line,
     handler: m ? m[1] : '', // empty reads as "not recorded", never as a link
     handlerPath: m && m[2] ? m[2] : (item.path || ''),
     confidence: item.confidence || '',
+    guards: m && m[3] ? m[3] : '',
+    // Why no function is linked: an inline handler, or one handed on to a wrapper.
+    unbound: unbound ? unbound[1].replace(/^(an inline handler), .*/, '$1').replace(/^the route hands (\S+) to the framework.*/, 'wrapped by $1') : '',
   };
 }
 
@@ -1220,7 +1273,8 @@ function fileView({ path, ...params }) {
   const partners = changePartners(path);
   const outline = ask('outline', { path });
   const unused = ask('deadcode', { path, min_certainty: 'possible', include_exported: true, limit: 50 });
-  const routes = ask('endpoints');
+  // Routes declared in this file, not the first page of every route in the repository.
+  const routes = ask('endpoints', { within: path, limit: 200 });
   const unusedHere = (a) => (a.items || []).filter((i) => i.path === path);
   const routesHere = (a) => (a.items || []).map(endpointOf).filter((e) => e.path === path || e.handlerPath === path);
 
@@ -1270,7 +1324,7 @@ function routesTable(endpoints) {
     h('thead', null, h('tr', null, h('th', { text: 'Route' }), h('th', { text: 'Answered by' }), h('th', { text: 'Declared at' }))),
     h('tbody', null, endpoints.map((e) => h('tr', null,
       h('td', null, h('a', { class: 'name', href: routeHref(e.signature, e.path), text: e.signature })),
-      h('td', null, e.handler ? symbolLink(e.handler, e.handlerPath) : h('span', { class: 'why', text: 'not recorded' })),
+      h('td', null, e.handler ? symbolLink(e.handler, e.handlerPath) : h('span', { class: 'why', text: e.unbound || 'not recorded' })),
       h('td', null, e.path ? fileLink(e.path, e.line) : ''))))));
 }
 
@@ -1301,7 +1355,8 @@ function routeView({ signature, at = '', ...params }) {
   const body = h('div', null);
   const title = () => h('div', { class: 'entity' }, h('h1', { text: signature }), h('span', { class: 'tag', text: 'route' }));
 
-  ask('endpoints').then((eps) => {
+  // Only this route: the tool lists 50 a page, and a route past the 50th is still a route.
+  ask('endpoints', { query: signature, limit: 200 }).then((eps) => {
     const all = (eps.items || []).map(endpointOf);
     const e = all.find((x) => x.signature === signature && (!at || x.path === at)) || all.find((x) => x.signature === signature);
     if (!e) {
@@ -1317,7 +1372,11 @@ function routeView({ signature, at = '', ...params }) {
     if (!e.handler) {
       verdict.textContent = 'The index found this route, but not the function that answers it.';
       body.replaceChildren(nothing('Nothing to follow from here',
-        'The route is real. The way it is declared did not name a function the index could tie to it, so what it calls, the tables it reaches and the tests that cover it cannot be worked out.',
+        e.unbound === 'an inline handler'
+          ? 'The route is real. Its handler is a function written in place, with no name of its own, so there is nothing to link and what it calls, the tables it reaches and the tests that cover it cannot be worked out from here.'
+          : /^wrapped by /.test(e.unbound || '')
+            ? `The route is real. It hands ${e.unbound.slice('wrapped by '.length)} to the framework, a wrapper or a mounted handler the index did not follow to a function, so what it calls, the tables it reaches and the tests that cover it cannot be worked out.`
+            : 'The route is real. The way it is declared did not name a function the index could tie to it, so what it calls, the tables it reaches and the tests that cover it cannot be worked out.',
         h('p', null, 'Read the declaration at ', fileLink(e.path, e.line), '.')));
       return;
     }
@@ -1330,7 +1389,7 @@ function routeView({ signature, at = '', ...params }) {
 /* The route's one-sentence answer, said as its parts arrive: who answers it at
    once, then what that function reaches, then whether a test covers it. */
 function routeSentence(e, said) {
-  const parts = ['Answered by ', symbolLink(e.handler, e.handlerPath), '.'];
+  const parts = ['Answered by ', symbolLink(e.handler, e.handlerPath), '.', e.guards && ` It runs ${e.guards} first.`];
   if (said.reach != null) {
     parts.push(' It reaches ', h('b', { text: said.reach ? plural(said.reach, 'table') : 'no table' }), said.reach ? '.' : ' the index can follow it to.');
   }
@@ -1405,7 +1464,10 @@ function drawRoute(e, params, verdict, body) {
 
 // ---------------------------------------------------------------- table page
 
-const touches = (answer) => (answer && !answer.failed ? (answer.items || []) : []);
+/* An answer that only lists the definitions sharing the name (ambiguous_name)
+   has rows, but none of them is a use: counting them stopped the search for the
+   declaration the statements hang on. */
+const touches = (answer) => (answer && !answer.failed && answer.outcome !== 'ambiguous_name' ? (answer.items || []) : []);
 
 /* What reads and writes a table is asked of the table as the index recorded
    it. A name can be declared in several files (a migration, a test fixture)
@@ -1415,10 +1477,10 @@ const touches = (answer) => (answer && !answer.failed ? (answer.items || []) : [
 async function tableUses(name, declared) {
   const places = (await declared).items || [];
   if (!places.length) return { answer: null, path: '' };
-  let best = { answer: await ask('references', { name }), path: '' };
-  for (const p of places.slice(0, 4)) {
+  let best = { answer: await ask('references', { name, limit: 200 }), path: '' };
+  for (const p of places.slice(0, 40)) {
     if (touches(best.answer).length) break;
-    const answer = await ask('references', { name, path: p.path });
+    const answer = await ask('references', { name, path: p.path, ...(p.line ? { line: p.line } : {}), limit: 200 });
     if (touches(answer).length) best = { answer, path: p.path };
   }
   return best;
@@ -1498,7 +1560,10 @@ function tableView({ name, ...params }) {
     const all = (r.items || []).map(endpointOf);
     const withHandler = all.filter((e) => e.handler);
     const pairs = withHandler.slice(0, params.all ? undefined : FOLLOW_LIMIT).map((e) => ({
-      endpoint: e, args: { from: e.handler, from_path: e.handlerPath, to: name, ...(u.path ? { to_path: u.path } : {}) },
+      endpoint: e, /* `to` is the table's name alone: trace reaches every definition that
+         carries it, where a path would pick the one the statements hang on
+         and miss the routes that reach the others. */
+      args: { from: e.handler, from_path: e.handlerPath, to: name },
     }));
     return follow(pairs, meter.tick).then((rows) => ({ rows, total: withHandler.length, blind: all.length - withHandler.length, notes: r.notes || [] }));
   });
@@ -1720,11 +1785,11 @@ function agentsView() {
         h('thead', null, h('tr', null, h('th', { text: 'Tool' }), h('th', { text: 'Context cost per request' }), h('th', { text: 'What it returns' }))),
         h('tbody', null, tools.map((t) => {
           const bar = h('span', { class: 'bar' });
-          bar.style.width = `${Math.round((t.estimated_tokens / max) * 120)}px`;
+          bar.style.width = `${Math.round((t.estimated_tokens / max) * 64)}px`;
           return h('tr', { class: 'row-52' },
             h('td', null, h('span', { class: 'name', text: t.name })),
-            h('td', null, bar, `about ${t.estimated_tokens} tokens`),
-            h('td', null, h('span', { class: 'why', text: (t.description || '').split('. ')[0] + '.' })));
+            h('td', null, bar, `${t.estimated_tokens} tokens`),
+            h('td', null, h('span', { class: 'why clamp', text: (t.description || '').split('. ')[0] + '.' })));
         })))));
   }).catch((err) => table.replaceChildren(failure('The tool list', err)));
 
@@ -2291,10 +2356,17 @@ function tablesInventoryView() {
 
 function eventsInventoryView() {
   const answer = ask('events');
+  const site = (x) => h('div', { class: 'site' },
+    h('div', null, symbolLink(x.symbol_name || x.symbol_fqn, x.file_path, x.line), ' ', tierMark(x.confidence)),
+    h('div', null, fileLink(x.file_path, x.line)));
+  /* A busy topic has dozens of sites; the first few show and the rest open on
+     demand, so a row stays about as tall as its neighbours. */
+  const SHOWN = 2;
   const sites = (list) => (list && list.length)
-    ? h('div', null, list.map((x) => h('div', { class: 'site' },
-        h('div', null, symbolLink(x.symbol_name || x.symbol_fqn, x.file_path, x.line), ' ', tierMark(x.confidence)),
-        h('div', null, fileLink(x.file_path, x.line)))))
+    ? h('div', null, list.slice(0, SHOWN).map(site),
+        list.length > SHOWN && h('details', { class: 'more-sites' },
+          h('summary', { text: `${list.length - SHOWN} more` }),
+          list.slice(SHOWN).map(site)))
     : h('span', { class: 'why', text: 'none in this index' });
   return [
     h('h1', { class: 'page-title', text: 'Event Bus & Messaging Topology' }),
@@ -2408,7 +2480,7 @@ function doctorView() {
         }
         box.replaceChildren(h('div', { class: 'table-wrap' },
           h('table', { class: 'locked-table' },
-            h('thead', null, h('tr', null, ['Path', 'Status', 'Size', 'Reason'].map((c) => h('th', { text: c })))),
+            h('thead', null, h('tr', null, ['Path', 'Status', 'Size', 'Reason'].map((c) => h('th', { class: c === 'Size' ? 'num' : '', text: c })))),
             h('tbody', null, rows.map((r) => h('tr', { class: 'row-52' },
               h('td', null, fileLink(r.path)),
               h('td', null, h('span', { class: 'badge', text: r.parse_status })),
@@ -2624,10 +2696,10 @@ function sqlQueryView() {
         h('div', { class: 'table-wrap' },
           h('table', { class: 'locked-table' },
             h('thead', null,
-              h('tr', null, cols.map((c) => h('th', { text: c })))),
+              h('tr', null, cols.map((c) => h('th', { class: rows.every((r) => /^\d+$/.test(r[c])) ? 'num' : '', text: c })))),
             h('tbody', null,
               rows.map((r) => h('tr', { class: 'row-52' },
-                cols.map((c) => h('td', { class: /^\d+$/.test(r[c]) ? 'num' : '' }, h('span', { class: 'name', text: r[c] })))
+                cols.map((c) => h('td', { class: rows.every((x) => /^\d+$/.test(x[c])) ? 'num' : '' }, h('span', { class: 'name', text: r[c] })))
               ))
             )
           )
@@ -2865,8 +2937,160 @@ function detachedCard(id) {
     copyable(`graphlume ui attach ${id || '<id>'}`));
 }
 
+/* Cleanup of a registered project, from the Indexes page. The hub says what
+   GraphLume holds in each project; a preview lists exactly what a cleanup would
+   do; applying runs that preview and nothing else. Only the project-level parts
+   are offered here: what every project shares (the coding-agent registrations,
+   ~/.graphlume) is left to `graphlume clean --everything`. */
+const clean = { on: false, rows: {}, parts: [], sel: new Set(), preset: 'detach', custom: new Set(), plan: null, result: null, busy: false, error: '' };
+
+const CLEAN_PARTS = {
+  processes: 'The project’s own watch and serve processes',
+  claude: 'GraphLume’s hook and status line in .claude/settings (your own hooks stay)',
+  hooks: 'Git hooks',
+  guidance: 'GraphLume’s blocks in CLAUDE.md, AGENTS.md and .cursorrules',
+  ignore: 'The .graphlume/tee/ line in .gitignore and .claudeignore',
+  mcp: 'Project MCP configs (.mcp.json, .cursor/mcp.json)',
+  index: 'The index (.graphlume/)',
+  cache: 'The compiler index cache',
+  registry: 'The registry entry: the project leaves this list',
+};
+const CLEAN_PRESETS = [
+  { id: 'detach', label: 'Detach from tools, keep the index', parts: ['processes', 'claude', 'hooks', 'guidance', 'ignore', 'mcp'] },
+  { id: 'index', label: 'Delete the index and its cache only', parts: ['index', 'cache'] },
+  { id: 'all', label: 'Everything GraphLume put in the project', parts: Object.keys(CLEAN_PARTS) },
+  { id: 'custom', label: 'Choose the parts' },
+];
+
+function cleanPartsChosen() {
+  const preset = CLEAN_PRESETS.find((x) => x.id === clean.preset);
+  return preset && preset.parts ? preset.parts : [...clean.custom];
+}
+
+async function cleanLoad() {
+  const res = await fetch(`${HUB}/clean`, { headers: { Accept: 'application/json' } });
+  if (!res.ok) { clean.on = false; return; }
+  const body = await res.json();
+  clean.on = true;
+  clean.parts = body.parts || Object.keys(CLEAN_PARTS);
+  clean.rows = Object.fromEntries((body.projects || []).map((r) => [r.id, r]));
+  for (const id of [...clean.sel]) if (!clean.rows[id]) clean.sel.delete(id);
+}
+
+async function cleanPost(path, body) {
+  const res = await fetch(`${HUB}/clean/${path}`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-GraphLume-Hub-Token': hub.token },
+    body: JSON.stringify(body),
+  });
+  let out = {};
+  try { out = await res.json(); } catch { /* the status says enough */ }
+  if (!res.ok) throw new Error(out.error || `The hub answered ${res.status}.`);
+  return out;
+}
+
+const cleanNames = () => [...clean.sel].map((id) => (clean.rows[id] || { name: id }).name);
+
+/* What the person types to confirm a cleanup that deletes an index. */
+function cleanPhrase() {
+  const ids = [...clean.sel];
+  return ids.length === 1 ? cleanNames()[0] : `clean ${ids.length} projects`;
+}
+
+function cleanPanel(redraw, reload) {
+  const reset = () => { clean.plan = null; clean.result = null; clean.error = ''; redraw(); };
+  if (clean.result) return cleanResultView(redraw, reload);
+  if (!clean.sel.size) {
+    return [h('p', { class: 'sub clean-hint', text: 'Tick the projects to clean, or use Clean… on a row. Nothing is removed until you have seen what would be.' })];
+  }
+  const names = cleanNames();
+  const head = h('h2', { text: `Clean ${clean.sel.size} project${clean.sel.size === 1 ? '' : 's'}` });
+  const who = h('p', { class: 'sub', text: names.join(', ') });
+  if (clean.plan) return [h('section', { class: 'section clean-panel', role: 'region', 'aria-label': 'Cleanup preview' }, head, who, cleanPlanView(redraw, reload, reset))];
+  const choice = h('fieldset', { class: 'clean-presets' }, h('legend', { text: 'What to clean' }),
+    CLEAN_PRESETS.map((x) => h('label', { class: 'clean-choice' },
+      h('input', { type: 'radio', name: 'clean-preset', value: x.id, checked: clean.preset === x.id, onchange: () => { clean.preset = x.id; clean.plan = null; redraw(); } }),
+      h('span', { text: x.label }))));
+  const parts = h('ul', { class: 'clean-parts' }, (clean.parts.length ? clean.parts : Object.keys(CLEAN_PARTS)).map((part) => {
+    const chosen = cleanPartsChosen().includes(part);
+    return h('li', null, h('label', null,
+      h('input', { type: 'checkbox', checked: chosen, disabled: clean.preset !== 'custom', 'aria-label': part, onchange: (e) => {
+        if (e.target.checked) clean.custom.add(part); else clean.custom.delete(part);
+        clean.plan = null; redraw();
+      } }),
+      h('code', { text: part }), ' ', h('span', { class: 'muted', text: CLEAN_PARTS[part] || '' })));
+  }));
+  const preview = h('button', { type: 'button', class: 'top-action-btn', disabled: clean.busy || !cleanPartsChosen().length, text: clean.busy ? 'Reading…' : 'Preview what would be removed', onclick: async () => {
+    clean.busy = true; clean.error = ''; redraw();
+    try { clean.plan = await cleanPost('plan', { projects: [...clean.sel], parts: cleanPartsChosen() }); }
+    catch (err) { clean.error = err.message; }
+    clean.busy = false; redraw();
+  } });
+  return [h('section', { class: 'section clean-panel', role: 'region', 'aria-label': 'Cleanup' }, head, who, choice, parts,
+    clean.error && h('p', { class: 'clean-error', role: 'alert', text: clean.error }),
+    h('div', { class: 'clean-actions' }, preview,
+      h('button', { type: 'button', class: 'quiet-btn', text: 'Clear selection', onclick: () => { clean.sel.clear(); reset(); redrawRows(); } })))];
+}
+
+let redrawRows = () => {};
+
+function cleanPlanView(redraw, reload, reset) {
+  const projects = clean.plan.projects || [];
+  const total = projects.reduce((n, p) => n + (p.actions || []).length, 0);
+  const deletes = projects.some((p) => (p.actions || []).some((a) => a.part === 'index'));
+  const list = h('div', { class: 'clean-plan' }, projects.map((p) => h('div', { class: 'clean-plan-project' },
+    h('h3', { text: p.name }), h('p', { class: 'why', text: p.path }),
+    p.skipped ? h('p', { class: 'muted', text: `Skipped: ${p.skipped}.` })
+      : (p.actions || []).length ? h('ul', null, p.actions.map((a) => h('li', null, h('code', { text: a.part }), ' ', a.text)))
+        : h('p', { class: 'muted', text: 'Nothing to clean for these parts: it is already clean.' }))));
+  const back = h('button', { type: 'button', class: 'quiet-btn', text: 'Back', onclick: () => { clean.plan = null; redraw(); } });
+  if (!total) return h('div', null, list, h('div', { class: 'clean-actions' }, back));
+  const phrase = cleanPhrase();
+  const go = h('button', { type: 'button', class: 'top-action-btn clean-go', disabled: deletes || clean.busy, text: `Clean ${projects.length} project${projects.length === 1 ? '' : 's'}`, onclick: async (e) => {
+    // Without an index to delete, a second click within five seconds is the
+    // confirmation, as on Remove.
+    if (!deletes && e.target.dataset.armed !== '1') {
+      e.target.dataset.armed = '1'; e.target.textContent = 'Click again to clean';
+      setTimeout(() => { if (e.target.isConnected) { delete e.target.dataset.armed; e.target.textContent = `Clean ${projects.length} project${projects.length === 1 ? '' : 's'}`; } }, 5000);
+      return;
+    }
+    clean.busy = true; clean.error = ''; redraw();
+    try {
+      clean.result = await cleanPost('apply', { plan_id: clean.plan.plan_id });
+      clean.sel.clear();
+      await Promise.all([hubLoad(), cleanLoad()]);
+    } catch (err) { clean.error = err.message; clean.plan = null; }
+    clean.busy = false; redraw(); reload();
+  } });
+  const confirm = deletes && h('label', { class: 'clean-confirm' },
+    h('span', { text: 'This deletes an index. To confirm, type ' }), h('code', { text: phrase }),
+    h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': `Type ${phrase} to confirm`, oninput: (e) => { go.disabled = clean.busy || e.target.value.trim() !== phrase; } }));
+  return h('div', null, list, clean.error && h('p', { class: 'clean-error', role: 'alert', text: clean.error }),
+    confirm, h('div', { class: 'clean-actions' }, go, back));
+}
+
+function cleanResultView(redraw, reload) {
+  const r = clean.result;
+  const failed = (r.projects || []).filter((p) => p.error);
+  return [h('section', { class: 'section clean-panel', role: 'region', 'aria-label': 'Cleanup result', 'aria-live': 'polite' },
+    h('h2', { text: failed.length ? 'Cleaned, with problems' : 'Cleaned' }),
+    h('ul', { class: 'clean-result' }, (r.projects || []).map((p) => h('li', null,
+      h('strong', { text: p.name }), ' ',
+      p.error ? h('span', { class: 'clean-error', text: `not cleaned completely: ${p.error}` })
+        : p.skipped ? h('span', { class: 'muted', text: `skipped: ${p.skipped}` })
+          : h('span', { class: 'muted', text: `${(p.actions || []).length} thing${(p.actions || []).length === 1 ? '' : 's'} removed` })))),
+    h('p', { class: 'sub', text: 'To set a project up again, run this in it:' }), copyable('graphlume init --index --yes --claude'),
+    hub.current && (r.projects || []).some((p) => p.id === hub.current) && !(clean.rows[hub.current])
+      ? h('p', null, 'The project you were viewing is no longer registered. ', h('a', { href: '/', text: 'Back to the hub' }), '.') : null,
+    h('div', { class: 'clean-actions' }, h('button', { type: 'button', class: 'quiet-btn', text: 'Done', onclick: () => { clean.result = null; redraw(); reload(); } })))];
+}
+
 function indexesView() {
   const box = h('div', null, loading('Reading the registry…'));
+  const panelBox = h('div', { class: 'clean-box' });
+  const reload = () => hubLoad().then(cleanLoad).catch(() => {}).then(() => { draw(); renderPanel(); });
+  const renderPanel = () => { panelBox.replaceChildren(...(clean.on ? cleanPanel(renderPanel, reload) : [])); };
+  redrawRows = () => draw();
   const draw = () => {
     if (!hub.on) {
       box.replaceChildren(nothing('No hub',
@@ -2886,6 +3110,16 @@ function indexesView() {
       }
       const attach = !p.attached;
       return h('button', { type: 'button', class: attach ? 'top-action-btn' : 'quiet-btn', text: attach ? 'Add' : 'Remove', onclick: async (e) => {
+        // Taking an index off the hub is undone with Add and leaves the index
+        // as it is, but it ends this page, so it asks once: a second click
+        // within five seconds does it.
+        if (!attach && e.target.dataset.armed !== '1') {
+          e.target.dataset.armed = '1';
+          e.target.textContent = 'Click again to remove';
+          e.target.setAttribute('aria-label', `Click again to remove ${p.name} from the hub; its index is kept`);
+          setTimeout(() => { if (e.target.isConnected) { delete e.target.dataset.armed; e.target.textContent = 'Remove'; e.target.removeAttribute('aria-label'); } }, 5000);
+          return;
+        }
         e.target.disabled = true;
         try {
           await hubChange(p.id, attach);
@@ -2895,7 +3129,24 @@ function indexesView() {
         } catch (err) { e.target.disabled = false; toast(err.message); }
       } });
     };
+    const holds = (p) => {
+      const r = clean.rows[p.id];
+      if (!r) return h('td', { text: '—' });
+      if (r.refused) return h('td', null, h('span', { class: 'muted', title: r.refused, text: 'not cleanable' }));
+      const n = (r.present || []).length;
+      const size = r.index_bytes ? ` · ${(r.index_bytes / 1048576).toFixed(r.index_bytes > 10485760 ? 0 : 1)} MB` : '';
+      return h('td', null, h('span', { title: (r.present || []).join(', ') || 'nothing', text: n ? `${n} part${n === 1 ? '' : 's'}${size}` : 'nothing' }));
+    };
+    const pick = (p) => h('td', { class: 'pick' }, h('input', { type: 'checkbox', 'data-id': p.id, 'aria-label': `Select ${p.name} for cleanup`, checked: clean.sel.has(p.id), onchange: (e) => {
+      if (e.target.checked) clean.sel.add(p.id); else clean.sel.delete(p.id);
+      clean.plan = null; clean.result = null; renderPanel();
+    } }));
+    const cleanBtn = (p) => clean.on && h('button', { type: 'button', class: 'quiet-btn clean-row-btn', text: 'Clean…', 'aria-label': `Clean ${p.name}`, onclick: () => {
+      clean.sel = new Set([p.id]); clean.plan = null; clean.result = null; draw(); renderPanel();
+      panelBox.scrollIntoView({ block: 'nearest' }); const first = panelBox.querySelector('input,button'); if (first) first.focus();
+    } });
     const row = (p) => h('tr', null,
+      clean.on && pick(p),
       h('td', null, p.attached && p.status === 'indexed'
         ? h('a', { class: 'name', href: projectHref(p.id), text: p.name })
         : h('span', { class: 'name', text: p.name })),
@@ -2903,12 +3154,21 @@ function indexesView() {
       h('td', null, h('span', { class: `hub-status s-${p.status.replace(/\s+/g, '-')}`, text: p.status })),
       h('td', { text: p.last_indexed_at ? new Date(p.last_indexed_at).toLocaleString() : '—' }),
       h('td', { text: (p.languages || []).join(', ') || '—' }),
+      clean.on && holds(p),
       h('td', null, h('span', { class: 'why', text: p.path || '—' })),
-      h('td', null, button(p)));
+      h('td', null, h('div', { class: 'row-actions' }, button(p), cleanBtn(p))));
     const attached = ps.filter((p) => p.attached);
     const available = ps.filter((p) => !p.attached);
     const table = (rows) => h('div', { class: 'table-wrap' }, h('table', { class: 'indexes-table' },
-      h('thead', null, h('tr', null, ['Name', 'ID', 'Status', 'Last indexed', 'Languages', 'Path', ''].map((t) => h('th', { text: t })))),
+      h('thead', null, h('tr', null,
+        clean.on && h('th', { class: 'pick' }, h('input', { type: 'checkbox', 'aria-label': 'Select every project in this table', onchange: (e) => {
+          for (const p of rows) { if (e.target.checked) clean.sel.add(p.id); else clean.sel.delete(p.id); }
+          for (const box of e.target.closest('table').querySelectorAll('tbody input[data-id]')) box.checked = e.target.checked;
+          clean.plan = null; clean.result = null; renderPanel();
+        } })),
+        [['Name', 'c-name'], ['ID', 'c-id'], ['Status', 'c-status'], ['Last indexed', 'c-when'], ['Languages', 'c-lang']].map(([t, c]) => h('th', { class: c, text: t })),
+        clean.on && h('th', { class: 'c-holds', text: 'Holds' }),
+        h('th', { class: 'c-path', text: 'Path' }), h('th', { class: 'c-act' }))),
       h('tbody', null, rows.map(row))));
     box.replaceChildren(
       h('section', { class: 'section' }, h('h2', { text: `Attached (${attached.length})` }),
@@ -2918,11 +3178,15 @@ function indexesView() {
       h('div', { class: 'note' }, h('h3', { text: 'From a terminal' }),
         copyable('graphlume ui projects'), copyable('graphlume ui attach <id>'), copyable('graphlume ui detach <id>')));
   };
-  if (hub.on) hubLoad().then(draw, (err) => box.replaceChildren(failure('The registry', err))); else draw();
+  if (hub.on) {
+    Promise.all([hubLoad(), cleanLoad().catch(() => { clean.on = false; })])
+      .then(() => { draw(); renderPanel(); }, (err) => box.replaceChildren(failure('The registry', err)));
+  } else draw();
   return [
     h('h1', { class: 'page-title', text: 'Indexes' }),
     h('p', { class: 'lede', text: 'Every repository GraphLume has registered on this machine. Attached ones are served by this hub and listed at the top of the page; adding or removing one changes only that list, never an index.' }),
     hub.current && hub.on && !hub.projects.some((p) => p.id === hub.current && p.attached) && detachedCard(hub.current),
+    panelBox,
     box,
   ];
 }
@@ -3067,6 +3331,12 @@ async function fillJump() {
     const t = hits.status === 'fulfilled' ? (hits.value.items || []) : [];
     if (d.length > 8) groups.push(h('p', { class: 'jump-note', text: `“${q}” names ${d.length} definitions. A tool asked for it by name alone refuses to guess; open the one you mean.` }));
     if (d.length) groups.push(h('p', { class: 'jump-group', text: 'Defined as' }), ...d.slice(0, 12).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || q, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || q, i.path, { line: i.line ? String(i.line) : '' }))));
+    if (!d.length) {
+      const vs = await variantDefinitions(q);
+      if (seq !== jump.seq) return;
+      vs.forEach((v) => groups.push(h('p', { class: 'jump-group', text: `Defined as ${v.name} (capitalised differently)` }),
+        ...v.items.slice(0, 4).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || v.name, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || v.name, i.path, { line: i.line ? String(i.line) : '' })))));
+    }
     if (t.length) groups.push(h('p', { class: 'jump-group', text: 'Mentioned in' }), ...t.map((i) => jumpRow('file', i.path || i.name, i.why || '', fileHref(i.path || i.name))));
     groups.push(jumpRow('search', `All results for “${q}”`, 'Enter', `#/search?q=${encodeURIComponent(q)}`));
   }
@@ -3398,6 +3668,15 @@ Tip: You can prefix commands with 'graphlume' (e.g. 'graphlume doctor') or run t
       if (status) status.textContent = 'Ready';
       return;
     } else {
+      // Only a tool this server registers is called, so a mistyped word is
+      // answered here and never reaches the endpoint as a request for a tool.
+      let known = null;
+      try { known = await toolNames(); } catch { /* the call below reports it */ }
+      if (known && !known.has(verb)) {
+        appendError(`Unknown command '${verb}'. Type help to see the commands.`);
+        if (status) status.textContent = 'Ready';
+        return;
+      }
       toolName = verb;
       if (rest) {
         try { toolArgs = JSON.parse(rest); } catch { toolArgs = { name: rest }; }

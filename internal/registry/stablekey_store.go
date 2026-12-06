@@ -69,7 +69,7 @@ func (r *Registry) BackfillStableKeys(ctx context.Context, runID int64) (int, er
 	if err != nil || len(ids) == 0 {
 		return 0, err
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("registry: backfill stable keys: begin: %w", err)
 	}

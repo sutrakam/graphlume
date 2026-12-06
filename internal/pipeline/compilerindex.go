@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -341,9 +342,12 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 			key := cacheKey(opts.Root, s, cs.Version, mode, files)
 			buildInputs := buildInputsDigest(opts.Root, filepath.Join(opts.Root, filepath.FromSlash(s.Project.Dir)))
 			buildCfg := buildConfigDigest(s, cs.Version, mode, buildInputs)
-			adopted := !cachedIndexValid(dir, s.Project, key) &&
-				adoptPulled(opts.Root, dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed), buildCfg)
-			if adopted || cachedIndexValid(dir, s.Project, key) {
+			// Checked once: it hashes the index, and discards one whose
+			// bytes are not the ones its sidecar records.
+			valid := reuseCachedIndex(dir, s.Project, key, opts.Logger)
+			adopted := !valid &&
+				adoptPulled(opts.Root, dir, s.Project, key, files, cs.Version, toolFingerprint(s.Installed), buildCfg, opts.Logger)
+			if adopted || valid {
 				cs.Reused = true
 				if opts.OnStepDone != nil {
 					opts.OnStepDone(s, len(out.Steps)+1, len(plan.Steps), 0, true, nil)
@@ -982,6 +986,10 @@ var buildInputs = map[string]bool{
 // maxKeyedInput bounds how much of a build input is read for the key.
 const maxKeyedInput = 8 << 20
 
+// outsideRepository stands in a build-input line for the digest of a file
+// outside the repository, which is never read (see tsconfigExtendsChain).
+const outsideRepository = "outside-repository"
+
 // cacheKey is what an indexer's output depends on, as one digest.
 //
 // It is made of: the indexer, its version (what the tool reports about itself,
@@ -1038,7 +1046,18 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 // buildInputLines lists, for the project at projectDir, the build
 // configuration files the indexer reads (with their content hashes) and,
 // separately, the dependency directories' modification stamps.
+//
+// Every file is read through an os.Root at the repository root, so a build
+// input that is a link out of the repository is not read (it hashes as
+// "unreadable"), and neither is a tsconfig "extends" outside it
+// (tsconfigExtendsChain).
 func buildInputLines(root, projectDir string) (configs, depStamps []string) {
+	repo, err := os.OpenRoot(root)
+	if err == nil {
+		defer func() { _ = repo.Close() }()
+	} else {
+		repo = nil
+	}
 	for _, dir := range dirsUpToRoot(root, projectDir) {
 		rel, _ := filepath.Rel(root, dir)
 		rel = filepath.ToSlash(rel)
@@ -1051,12 +1070,12 @@ func buildInputLines(root, projectDir string) (configs, depStamps []string) {
 				if e.IsDir() || !isInput {
 					continue
 				}
-				configs = append(configs, rel+"/"+name+"\x00"+hashFile(filepath.Join(dir, name)))
+				configs = append(configs, rel+"/"+name+"\x00"+hashFile(repo, filepath.Join(rel, name)))
 			}
 		}
 		// Gradle's version catalog sits in gradle/ beside settings.gradle.
-		if catalog := filepath.Join(dir, "gradle", "libs.versions.toml"); fileIsRegular(catalog) {
-			configs = append(configs, rel+"/gradle/libs.versions.toml\x00"+hashFile(catalog))
+		if catalog := filepath.Join(rel, "gradle", "libs.versions.toml"); regularIn(repo, catalog) {
+			configs = append(configs, rel+"/gradle/libs.versions.toml\x00"+hashFile(repo, catalog))
 		}
 		for _, dep := range []string{"node_modules", ".venv", "venv"} {
 			if fi, err := os.Stat(filepath.Join(dir, dep)); err == nil && fi.IsDir() {
@@ -1066,10 +1085,7 @@ func buildInputLines(root, projectDir string) (configs, depStamps []string) {
 	}
 	// A tsconfig.json can extend one outside the project (../../tsconfig.base.json),
 	// which the walk above reaches only when it sits in an ancestor directory.
-	for _, ext := range tsconfigExtendsChain(filepath.Join(projectDir, "tsconfig.json")) {
-		rel, _ := filepath.Rel(root, ext)
-		configs = append(configs, "extends:"+filepath.ToSlash(rel)+"\x00"+hashFile(ext))
-	}
+	configs = append(configs, tsconfigExtendsChain(repo, root, filepath.Join(projectDir, "tsconfig.json"))...)
 	return configs, depStamps
 }
 
@@ -1116,9 +1132,38 @@ func dirsUpToRoot(root, dir string) []string {
 	return out
 }
 
-func fileIsRegular(p string) bool {
-	fi, err := os.Stat(p) //nolint:gosec // G703: a build-input path this package derives inside the repository being indexed
+// regularIn reports whether rel names a regular file inside repo; a link is
+// followed only while it stays inside.
+func regularIn(repo *os.Root, rel string) bool {
+	if repo == nil {
+		return false
+	}
+	fi, err := repo.Stat(rel)
 	return err == nil && fi.Mode().IsRegular()
+}
+
+// readKeyedInput reads at most maxKeyedInput bytes of rel inside repo, and
+// reports whether the file holds more. Nothing outside repo is opened.
+func readKeyedInput(repo *os.Root, rel string) (data []byte, truncated bool, err error) {
+	if repo == nil {
+		return nil, false, os.ErrNotExist
+	}
+	if !regularIn(repo, rel) {
+		return nil, false, errIndexNotRegular
+	}
+	f, err := repo.Open(rel)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err = io.ReadAll(io.LimitReader(f, maxKeyedInput+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if len(data) > maxKeyedInput {
+		return data[:maxKeyedInput], true, nil
+	}
+	return data, false, nil
 }
 
 // tsconfigExtends reads the "extends" of a tsconfig file. tsconfig allows
@@ -1127,14 +1172,29 @@ func fileIsRegular(p string) bool {
 // which the key already stamps).
 var tsconfigExtends = regexp.MustCompile(`"extends"\s*:\s*"(\.{1,2}/[^"]+)"`)
 
-// tsconfigExtendsChain follows relative "extends" from a tsconfig, at most a
-// few levels, and returns the files it reaches.
-func tsconfigExtendsChain(start string) []string {
+// tsconfigExtendsChain follows relative "extends" from the tsconfig at start,
+// at most a few levels, and returns a build-input line for each file it
+// reaches: "extends:<path>\x00<digest>".
+//
+// The chain is repository content and is read only inside the repository,
+// through repo. A link that leaves it, by ".." or through a symbolic link, is
+// not opened: its line carries outsideRepository in place of a digest and the
+// chain stops there. A file outside the repository is not the repository's to
+// key on, and reading it would make the key (and the build-inputs digest a CI
+// artifact carries) depend on, and so disclose a digest of, whatever a
+// hostile tsconfig names: "../../../../home/u/.npmrc". The cost is that an
+// edit to a base config outside the repository does not invalidate the cached
+// index; the marker records that such a base exists. A relative extends into
+// node_modules inside the repository is followed as before.
+func tsconfigExtendsChain(repo *os.Root, root, start string) []string {
 	var out []string
-	cur := start
+	cur, err := filepath.Rel(root, start)
+	if err != nil || !filepath.IsLocal(cur) {
+		return nil
+	}
 	for i := 0; i < 5; i++ {
-		raw, err := os.ReadFile(cur) //nolint:gosec // G304: a tsconfig inside the repository, read for its extends only
-		if err != nil || len(raw) > maxKeyedInput {
+		raw, truncated, err := readKeyedInput(repo, cur)
+		if err != nil || truncated {
 			break
 		}
 		m := tsconfigExtends.FindSubmatch(raw)
@@ -1142,31 +1202,39 @@ func tsconfigExtendsChain(start string) []string {
 			break
 		}
 		next := filepath.Join(filepath.Dir(cur), filepath.FromSlash(string(m[1])))
-		if !strings.HasSuffix(next, ".json") && !fileIsRegular(next) {
-			next += ".json"
-		}
-		if !fileIsRegular(next) {
+		if !filepath.IsLocal(next) {
+			// ".." out of the repository: decided on the text, nothing stat'ed.
+			out = append(out, "extends:"+filepath.ToSlash(next)+"\x00"+outsideRepository)
 			break
 		}
-		out = append(out, next)
+		if !strings.HasSuffix(next, ".json") && !regularIn(repo, next) {
+			next += ".json"
+		}
+		if _, err := repo.Stat(next); err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				// A link out of the repository (os.Root refuses to follow it).
+				out = append(out, "extends:"+filepath.ToSlash(next)+"\x00"+outsideRepository)
+			}
+			break
+		}
+		if !regularIn(repo, next) {
+			break
+		}
+		out = append(out, "extends:"+filepath.ToSlash(next)+"\x00"+hashFile(repo, next))
 		cur = next
 	}
 	return out
 }
 
-// hashFile is the content digest of a small file, or a marker for one that
-// cannot be read.
-func hashFile(path string) string {
-	f, err := os.Open(path) //nolint:gosec // G304: a fixed build-input name inside the repository being indexed, read for its digest only
+// hashFile is the content digest of a small file inside repo (its first
+// maxKeyedInput bytes), or a marker for one that cannot be read there.
+func hashFile(repo *os.Root, rel string) string {
+	data, _, err := readKeyedInput(repo, rel)
 	if err != nil {
 		return "unreadable"
 	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, io.LimitReader(f, maxKeyedInput)); err != nil {
-		return "unreadable"
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // cacheSidecar is the record kept beside an index.
@@ -1198,6 +1266,10 @@ type cacheSidecar struct {
 	// indexer, version, runner mode, language and project (Task 20).
 	BuildInputs string `json:"build_inputs,omitempty"`
 	BuildConfig string `json:"build_config,omitempty"`
+	// SHA256 is the hex SHA-256 of the index file itself, recorded when the
+	// index is written or adopted and checked before every import (see
+	// scipcache_digest.go). Empty in a sidecar an older binary wrote.
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // sidecarExtra is what a sidecar records beyond the key and the files:
@@ -1206,6 +1278,10 @@ type sidecarExtra struct {
 	NodeVersion string
 	BuildInputs string
 	BuildConfig string
+	// IndexSHA256 is the index's digest when the caller already has it (it
+	// hashed the bytes as it wrote them); empty makes writeCacheKey hash the
+	// file.
+	IndexSHA256 string
 }
 
 // nodeMode adds the Node major to a native TypeScript or Python run's
@@ -1282,14 +1358,12 @@ func readSidecar(path string) (cacheSidecar, bool) {
 }
 
 // cachedIndexValid reports whether the index on disk for p was written under
-// key and is still the file that was written.
+// key and is still the file that was written: its size and, when the sidecar
+// records one, its SHA-256. Like reuseCachedIndex, which it is without a
+// logger, it removes an index whose digest does not match and records the
+// digest of one whose sidecar predates digests.
 func cachedIndexValid(dir string, p indexer.Project, key string) bool {
-	sc, ok := readSidecar(sidecarPath(dir, p))
-	if !ok || sc.Key != key {
-		return false
-	}
-	fi, err := os.Stat(indexPath(dir, p))
-	return err == nil && fi.Size() > 0 && fi.Size() == sc.Size
+	return reuseCachedIndex(dir, p, key, nil)
 }
 
 // sidecarHasHashes reports whether p's sidecar already records file hashes.
@@ -1316,12 +1390,18 @@ func projectFileHashes(p indexer.Project, files []model.File) map[string]string 
 }
 
 func writeCacheKey(dir string, p indexer.Project, key string, files []model.File, toolVersion, toolBinary string, extra sidecarExtra) error {
-	fi, err := os.Stat(indexPath(dir, p))
+	fi, err := os.Lstat(indexPath(dir, p))
 	if err != nil {
 		return err
 	}
+	size, digest := fi.Size(), extra.IndexSHA256
+	if digest == "" {
+		if digest, size, err = indexSHA256(indexPath(dir, p)); err != nil {
+			return err
+		}
+	}
 	raw, err := json.Marshal(cacheSidecar{
-		Key: key, Size: fi.Size(), Language: string(p.Language), Dir: p.Dir,
+		Key: key, Size: size, SHA256: digest, Language: string(p.Language), Dir: p.Dir,
 		Files:       projectFileHashes(p, files),
 		ToolVersion: toolVersion, ToolBinary: toolBinary,
 		NodeVersion: extra.NodeVersion,

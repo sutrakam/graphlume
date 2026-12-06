@@ -209,7 +209,7 @@ type RepoConfig struct {
 	} `yaml:"index"`
 
 	// Engine switches on behaviour that ships off for one release before it
-	// becomes the default (docs/rfc-review/README.md M18).
+	// becomes the default.
 	//
 	// SAFE IN UNTRUSTED CONFIG: each switch only makes answers more
 	// conservative (fewer exact claims, fewer test matches, a capped CI

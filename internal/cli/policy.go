@@ -137,9 +137,10 @@ file, because code scanning drops results that have no location.`,
 
 func newPolicyExplainCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "explain",
-		Short: "List the policy rule types, what each means, and an example policy: block",
-		Args:  cobra.NoArgs,
+		Use:         "explain",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "List the policy rule types, what each means, and an example policy: block",
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			w := cmd.OutOrStdout()
 			var example strings.Builder
@@ -212,7 +213,7 @@ func evaluatePolicy(ctx context.Context, g *Global, s *session, repo *acquiregit
 			return architecture.Check(ctx, s.reg, s.runID, cfg.Architecture, model.ConfidenceLow)
 		},
 		Contracts: func(ctx context.Context, estate string) (*multirepo.ContractReport, error) {
-			return policyContracts(ctx, estate)
+			return policyContracts(ctx, cfg, estate)
 		},
 	}
 	return policycheck.Evaluate(ctx, env)
@@ -220,13 +221,13 @@ func evaluatePolicy(ctx context.Context, g *Global, s *session, repo *acquiregit
 
 // policyContracts opens the estate's members read-only and compares them.
 // It uses the same member handling as `system contracts`, so an unreadable
-// member is data in the report rather than an error here.
-func policyContracts(ctx context.Context, estate string) (*multirepo.ContractReport, error) {
-	entries, err := multirepo.LoadEstate(estate)
-	if err != nil {
-		return nil, err
-	}
-	entries, err = normalizeMembers(entries)
+// member is data in the report rather than an error here. The estate is
+// named by the repository's .graphlume.yml, so its members must stay inside
+// the repository unless the user's own config names the same estate file
+// (loadRepoEstateMembers): a cloned repository cannot point policy check at
+// other repositories' indexes on this machine.
+func policyContracts(ctx context.Context, cfg config.Config, estate string) (*multirepo.ContractReport, error) {
+	entries, err := loadRepoEstateMembers(cfg, estate, "policy.contracts.estate")
 	if err != nil {
 		return nil, err
 	}

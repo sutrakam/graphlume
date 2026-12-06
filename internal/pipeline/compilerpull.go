@@ -2,8 +2,7 @@ package pipeline
 
 import (
 	"context"
-	"fmt"
-	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -38,6 +37,10 @@ const CodeStaleArtifact = "stale_artifact"
 // CodeConfigMismatch: a pulled index was built from another build
 // configuration (package.json, lock file, tsconfig, pom.xml ...) than this checkout has.
 const CodeConfigMismatch = "config_mismatch"
+
+// CodeDigestMismatch: a pulled index is not the file CI built: its SHA-256 is
+// not the one its sidecar records. It is removed, not imported.
+const CodeDigestMismatch = "digest_mismatch"
 
 // PulledImport is what ImportPulled did with one pulled index.
 type PulledImport struct {
@@ -110,11 +113,21 @@ func ImportPulled(ctx context.Context, reg *registry.Registry, runID int64, root
 		}
 		p := pulledProject(sc)
 		pi.Dir, pi.Language, pi.Documents = p.Dir, sc.Language, len(sc.Files)
-		fi, err := os.Lstat(pulledIndexFor(key))
-		if err != nil || !fi.Mode().IsRegular() || fi.Size() != sc.Size {
+		switch state, digest := checkIndexFile(pulledIndexFor(key), sc); state {
+		case indexAbsent:
 			pi.Code, pi.Detail = CodeOther, "the index beside the sidecar is missing or not the file it describes"
 			out = append(out, pi)
 			continue
+		case indexTampered:
+			discardPulled(key)
+			pi.Code, pi.Detail = CodeDigestMismatch, "the index's SHA-256 is not the one its sidecar records, so it is not the file CI built; it was removed, not imported (pull again)"
+			out = append(out, pi)
+			continue
+		case indexUnverified:
+			// An artifact an older Action built records no digest. It was
+			// extracted just now from the zip whose digest the pull checked:
+			// recorded here, it is what adoptPulled verifies later.
+			_ = stampIndexDigest(key, sc, digest)
 		}
 		if sc.BuildInputs != "" && sc.BuildInputs != buildInputsDigest(root, filepath.Join(root, filepath.FromSlash(p.Dir))) {
 			pi.Code, pi.Detail = CodeConfigMismatch, "CI built this index from another build configuration (package.json, lock file, tsconfig, pom.xml ...) than this checkout has"
@@ -145,7 +158,13 @@ func ImportPulled(ctx context.Context, reg *registry.Registry, runID int64, root
 // adoptPulled makes a pulled index the cached index of p when it describes
 // exactly p's sources today and was written by the indexer version this run
 // would use, so the indexer need not run. It reports whether it did.
-func adoptPulled(root, dir string, p indexer.Project, key string, files []model.File, version, fingerprint, buildConfig string) bool {
+//
+// The bytes copied are hashed as they are written; when the pulled sidecar
+// records a SHA-256 and they do not have it, the pulled index is discarded
+// and nothing is adopted. A pulled sidecar without one (an older Action, an
+// older `scip pull`) is adopted on size as before, and the local sidecar
+// records the digest of what was copied.
+func adoptPulled(root, dir string, p indexer.Project, key string, files []model.File, version, fingerprint, buildConfig string, log *slog.Logger) bool {
 	pulledDir, err := PulledCacheDir(root)
 	if err != nil {
 		return false
@@ -172,40 +191,24 @@ func adoptPulled(root, dir string, p indexer.Project, key string, files []model.
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false
 	}
-	if err := copyFile(src, indexPath(dir, p)); err != nil {
+	digest, n, err := copyIndexHashed(src, indexPath(dir, p))
+	if err != nil {
 		removeCachedIndex(dir, p)
 		return false
 	}
-	if err := writeCacheKey(dir, p, key, files, version, fingerprint, sidecarExtra{BuildInputs: sc.BuildInputs, BuildConfig: buildConfig}); err != nil {
+	if n != sc.Size {
+		removeCachedIndex(dir, p)
+		return false
+	}
+	if sc.SHA256 != "" && !strings.EqualFold(digest, sc.SHA256) {
+		removeCachedIndex(dir, p)
+		discardPulled(pulledKey)
+		logDiscardedPulled(log, pulledKey, sc.SHA256, digest)
+		return false
+	}
+	if err := writeCacheKey(dir, p, key, files, version, fingerprint, sidecarExtra{BuildInputs: sc.BuildInputs, BuildConfig: buildConfig, IndexSHA256: digest}); err != nil {
 		removeCachedIndex(dir, p)
 		return false
 	}
 	return true
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src) //nolint:gosec // G304: a pulled index under the repository's .graphlume directory, checked to be a regular file
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	tmp := dst + ".tmp"
-	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) //nolint:gosec // G304: a name derived from the project under .graphlume
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("adopt pulled index: %w", err)
-	}
-	return nil
 }

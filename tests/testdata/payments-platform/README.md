@@ -1,6 +1,6 @@
-# Studio test data
+# Test data: the payments-platform workspace
 
-A small, invented monorepo, "payments-platform", that mirrors the Studio mock (`docs/design/studio-mock/`). It is public and fictional: nothing in it comes from a real codebase. It is the synthetic target (A) of plan section 9.0.
+A small, invented monorepo, "payments-platform". It is public and fictional: nothing in it comes from a real codebase.
 
 ## What is committed, what is generated
 
@@ -8,7 +8,7 @@ A small, invented monorepo, "payments-platform", that mirrors the Studio mock (`
 - `make-workspace.sh` **generates the git history** into a directory you name. The history is not committed, because a repository inside this one would become a submodule.
 
 ```
-internal/studio/testdata/make-workspace.sh <target-dir>    # target missing or empty
+tests/testdata/payments-platform/make-workspace.sh <target-dir>    # target missing or empty
 ```
 
 The result is the `workspace/` tree plus a `.git` with 26 commits by four invented authors (A. Rao, M. Chen, J. Okafor, L. Petrov; `*@users.noreply.example.com`), dated December 2025 to November 2026. It is deterministic: the same commit hashes every run. The script checks that the generated tree equals `workspace/` and that nothing is left uncommitted. Early commits of a few files are truncated prefixes, so only the final commit is compilable.

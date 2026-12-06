@@ -40,6 +40,7 @@ every answer backed by `file:line` evidence and a confidence level.
    - [Coding agents](#coding-agents)
    - [GitHub Action](#github-action)
 7. [Why the answers can be trusted](#why-the-answers-can-be-trusted)
+   - [How confidence levels are assigned](#how-confidence-levels-are-assigned)
 8. [How it compares](#how-it-compares)
 9. [Languages](#languages)
 10. [Security and privacy](#security-and-privacy)
@@ -162,13 +163,13 @@ graphlume init --all
 
 This builds the index in `.graphlume/index.db`, registers the MCP server with every coding agent it finds, and adds a short guidance block to `AGENTS.md` so the agent uses GraphLume before it falls back to grep. Optional compiler indexers are offered one at a time, with what each downloads and from where, and last the optional semantic search model (`--no-semantic` skips it); nothing is installed without your confirmation.
 
-Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 reads index schema v18, and read-only commands and the portal say so until you do.
+Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 reads index schema v18, and read-only commands and the portal say so until you do. The next `graphlume index` reads every file once more, and the next `resolve` rebuilds the compiler indexes in your user cache directory.
 
 **3. Ask your agent**
 
 > *What breaks if I change `<your function>`?*
 
-Agents get answers about the code as it is now: the server re-indexes edited files before it answers. To remove everything later, run `graphlume clean` (this project) or `graphlume uninstall` (the whole machine); both accept `--dry-run`.
+Agents get answers about the code as it is now: the server re-indexes edited files before it answers. To remove everything later, run `graphlume clean` (this project; `--project NAME` or `--all-projects` for others, `--list` to see them, `--only`/`--keep` to choose what goes) or `graphlume uninstall` (the whole machine); all accept `--dry-run`.
 
 > [!TIP]
 > **Next:** the [user guide](docs/USER_GUIDE.md) walks through setup, connecting each agent and every command by task, with real output.
@@ -245,7 +246,7 @@ Know what a change touches before it is made, and check it after.
 |---|---|
 | `impact`, `pr-impact` | What does this range of commits or pull request put at risk: changed symbols, their dependents and the tests that cover them |
 | `plan-change` | An ordered refactoring plan: callers to update, risk score and the tests to run before and after |
-| `rename`, `move` | Rename a symbol or move a Go declaration, editing only sites GraphLume can defend; a dry run by default |
+| `rename`, `move` | Rename a symbol or move a Go declaration, editing only sites GraphLume can defend; a dry run by default, and `--apply` builds the changed Go packages again and undoes the edit if one breaks |
 | `tests`, `coverage import` | Which tests reach a symbol, and what your coverage reports say about it (Go, LCOV, Cobertura, JaCoCo) |
 | `compile` → `verify` | Turn a one-line request into an explicit task contract, then check the finished change against it: scope, rules and blast radius |
 | `diff` | What changed in the code's facts between two indexed runs |
@@ -320,15 +321,17 @@ Fresh on your machine, shared across your team and CI.
 | Command | Answers |
 |---|---|
 | `watch`, `hooks install` | Re-index as you edit, or after every commit, merge and checkout |
-| `index export`, `index pull` | Build the index once in CI and install the verified copy for your commit |
+| `index export`, `index pull` | Build the index once in CI and install the verified copy for your commit. A pulled artifact must come from a successful run on your default branch that built that commit; its build attestation is checked when `gh` can (`--attestation required` to insist) |
 | `snapshot pack`, `snapshot pull --from` | Pack the index into one checksummed file and install it from a local file. The file is untrusted: its checksum, contents, schema version and integrity are checked, and the live index is replaced only if every check passes |
 | `serve --http`, `serve create-token` | A shared server with named, scoped, expiring tokens and an audit log |
-| `enrich`, `scip pull` | Compiler proof in the background after `resolve` (`enrich status`, `wait`, `stop`), or imported from the indexes CI built (the Action's `upload-scip`) |
+| `enrich`, `scip pull` | Compiler proof in the background after `resolve` (`enrich status`, `wait`, `stop`), or imported from the indexes CI built (the Action's `upload-scip`) for the files unchanged since |
+| `indexers list`, `fix`, `bundle` | Which languages have compiler proof and what is missing; `fix --safe` installs the pinned part, and `bundle` carries the pinned indexers to a machine with no network |
 | `migrate` | Upgrade an existing index to this version's schema in place |
 | `export` | The symbol graph as DOT, GraphML, SVG, CSV or JSON for Graphviz, Gephi, yEd or Cytoscape |
 | `docs` | `ARCHITECTURE.md` and `CAPABILITIES.md` generated from the graph, with Mermaid diagrams |
-| `doctor`, `accuracy` | Verify the index's integrity, and measure precision and recall against a compiler index. `doctor` exits 2 on a blocking failure and 0 when checks only warn (`--strict` makes a warning exit 1, for CI); `--locks`, `--size` and `--claude` look at lock holders, disk use and Claude Code's setup |
-| `ps`, `logs` | Which servers, watchers, portals and enrichers are running, and what background work wrote |
+| `doctor`, `accuracy` | Verify the index's integrity, and measure precision and recall against a compiler index. `doctor` exits 2 on a blocking failure and 0 when checks only warn (`--strict` makes a warning exit 1, for CI); `--locks`, `--size` and `--claude` look at lock holders, disk use and Claude Code's setup, and `--baseline` with `--compare-to` gates an index's size and timings in CI |
+| `status` | Whether the index is ready, catching up, being built or stuck, and how much is left |
+| `ps`, `logs` | Which servers, watchers, portals, enrichers and auto-index runs are running, and what background work wrote |
 
 #### MCP tool profiles
 
@@ -343,7 +346,7 @@ Fresh on your machine, shared across your team and CI.
 
 
 > [!NOTE]
-> `graphlume serve` uses `minimal` unless told otherwise; `init --all` registers agents with `compact` and `setup` with `standard`. Change it with `--profile <name>` or `mcp.profile` in `.graphlume.yml`. With `graphlume serve --profile full --estate <file>`, the `estate` tool adds callers and impact across a multi-repository estate. Full reference: [MCP tools](docs/reference/mcp-tools.md) and [CLI reference](docs/CLI.md).
+> `serve`, `init`, `install` and `setup` use `minimal` unless told otherwise. Change it with `--profile <name>` or `mcp.profile` in `.graphlume.yml`. With `graphlume serve --profile full --estate <file>`, the `estate` tool adds callers and impact across a multi-repository estate. Full reference: [MCP tools](docs/reference/mcp-tools.md) and [CLI reference](docs/CLI.md).
 
 </details>
 
@@ -368,7 +371,7 @@ Every capability is implemented once and served through each interface with the 
 
 ### Coding agents
 
-`graphlume init --all` (or `graphlume setup`) detects and configures 40+ agents and editors, including Claude Code, Claude Desktop, Cursor, Codex CLI, VS Code with GitHub Copilot, Windsurf, Zed, Gemini CLI, JetBrains AI and Junie, Cline, Roo Code, Kilo Code, Continue, Goose, Amp, Warp, Kiro, OpenCode, Qwen Code, Amazon Q and Augment. Use `--local` to write project-scoped configuration only.
+`graphlume init --all` (or `graphlume setup`) detects and configures 40+ agents and editors, and prints the steps for those set up by hand (`graphlume install --list` shows which), including Claude Code, Claude Desktop, Cursor, Codex CLI, VS Code with GitHub Copilot, Windsurf, Zed, Gemini CLI, JetBrains AI and Junie, Cline, Roo Code, Kilo Code, Continue, Goose, Amp, Warp, Kiro, OpenCode, Qwen Code, Amazon Q and Augment. Use `--local` to write project-scoped configuration only.
 
 <details>
 <summary>Manual configuration (Claude Code, Cursor, Codex, CLI, REST)</summary>
@@ -461,6 +464,18 @@ All inputs and outputs are in [`action.yml`](action.yml).
 
 An empty answer is reported as "nothing found", never "nothing breaks". Truncated traversals, unresolved references and files that could not be parsed are named in the answer, so the agent knows when to look further.
 
+### How confidence levels are assigned
+
+| Level | Where it comes from |
+|---|---|
+| `exact` | A compiler proved the edge: Go's type checker, built in, or a language's SCIP indexer (`graphlume indexers install`) |
+| `high`, `medium`, `low` | A resolver rule, such as a stated type, an import, the same file or a name match. Each rule has its level; a name that could mean too many things is refused |
+
+- Compiler indexers run in the background after `resolve` (`graphlume enrich status` shows how far they have got), or their output is imported from CI with `graphlume scip pull`. Proof that came from CI is marked as such in answers and SARIF, and `graphlume verify --local-proof-only` refuses it.
+- A Go package with a syntax error mid-edit keeps the compiler proof of the last build that could parse it, marked in each edge's detail, until the package parses again.
+- Measured levels are opt-in in 1.1.0. With `accuracy.calibrated_tiers: true` in your user config, each language and rule takes the level its edges measured against compiler truth on a pinned corpus of 20 public repositories; a rule without enough evidence keeps its level, and a language with no compiler in the corpus is capped at `medium`. The table and its method are in [docs/accuracy.md](docs/accuracy.md).
+- Agents are told to act on `exact` and `high`, verify `medium` and ignore `low`. `--min-confidence` on `callers`, `callees`, `references` and `impact` sets the floor.
+
 <details>
 <summary><b>Full measurements</b> (definitions and scale)</summary>
 
@@ -512,11 +527,13 @@ Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VEC
   are fast. Method, versions and hardware: [BENCHMARKS.md](BENCHMARKS.md).
 - **When grep answers the question.** On a small single-language project, or
   for a string search, `rg` is simpler and has no index to keep.
-- **When you need every edge proven.** Without a compiler indexer for a
-  language, edges are heuristic (`high`, `medium`, `low`) and say so; `exact`
-  needs the language's SCIP indexer, and for Java and C# that runs your build.
-- **When you want refactoring.** GraphLume reads code and reports on changes;
-  it does not edit code. Use your IDE's language server for renames.
+- **When you need every edge proven.** Without a compiler for a language,
+  edges are heuristic (`high`, `medium`, `low`) and say so. Go is checked by
+  the built-in type checker; other languages need their SCIP indexer, and for
+  Java, C# and C/C++ that runs your build, which needs your consent.
+- **When you want general refactoring.** GraphLume reports on changes; its
+  only edits are `rename` and Go `move`, limited to sites it can defend. Use
+  your IDE's language server for anything else.
 
 ## Languages
 
@@ -534,11 +551,11 @@ Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VEC
 ## Security and privacy
 
 - **No network.** Indexing and queries make no network requests: no telemetry, no cloud service, no API keys. Prompt grounding is off until you turn it on, and `snapshot pull` reads a local file only. Every command that can reach the network, and what forbids it, is in the [egress inventory](docs/operations/egress.md).
-- **Downloads only on your yes.** The optional semantic search model is one small pinned file, verified against a SHA-256 compiled into the binary, fetched only after you opt in (a repository cannot opt you in, and no agent tool can). `GRAPHLUME_OFFLINE=1` forbids it. See [the security model](docs/security.md#the-semantic-search-model).
+- **Downloads only on your yes.** Compiler indexers are offered one at a time, pinned and checksum-verified, and a toolchain only on a separate yes. The optional semantic search model is one small pinned file, verified against a SHA-256 compiled into the binary, fetched only after you opt in (a repository cannot opt you in, and no agent tool can). `GRAPHLUME_OFFLINE=1` forbids it. See [the security model](docs/security.md#the-semantic-search-model).
 - **Secrets are redacted** (`.env*` files, keys and credential patterns) before anything is stored or returned.
-- **Safe on untrusted repositories.** A repository's own `.graphlume.yml` can only choose what to index; running a compiler indexer is allowed only by your user configuration, and a Java build is asked about once per repository. Reads are confined to the repository root, so symlink escapes, `../` paths and FIFOs are refused.
+- **Safe on untrusted repositories.** A repository's own `.graphlume.yml` can only choose what to index; running a compiler indexer is allowed only by your user configuration, and a build that runs the repository's code (Java, C#, C/C++) is asked about once per repository and language. Compiler indexes are kept in your user cache directory, so a cloned repository cannot plant compiler proof. Reads are confined to the repository root, so symlink escapes, `../` paths and FIFOs are refused.
 - **Agents' arguments are not logged.** The audit log records a salted hash and the shape of each call's arguments (names, types and sizes), never the arguments. Tools that take a path refuse anything outside the repository, and `.graphlume/` and `.git/` are never served.
-- **Snapshots are untrusted input.** `snapshot pull` checks the file's checksum, contents, schema version and integrity before it touches the live index, and a corrupt or oversized file leaves it unchanged.
+- **Snapshots and CI artifacts are untrusted input.** `snapshot pull` checks the file's checksum, contents, schema version and integrity before it touches the live index, and a corrupt or oversized file leaves it unchanged. `index pull` and `scip pull` accept only an artifact from a successful run on your default branch that built that commit, check its attestation when they can, and refuse to download under `GRAPHLUME_OFFLINE=1`. Answers say when `exact` proof came from CI rather than your machine.
 - **Machine policy wins.** An administrator's `/etc/graphlume/policy.json` (`%ProgramData%\GraphLume\policy.json` on Windows) sets network downloads, allowed model hashes and hosts, audit redaction and repository builds; user and repository settings can only tighten it.
 - **Verifiable releases.** Every release ships SHA-256 checksums signed with Sigstore, signed build provenance (SLSA Build L2) and CycloneDX SBOMs; the installers verify the signature when cosign or gh is installed. See [verifying a release](docs/operations/verifying-a-release.md).
 

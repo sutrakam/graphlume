@@ -507,7 +507,7 @@ func (s *RegistrySink) writeAnalysis(
 			// nearest function would be a guess wearing an edge's clothes.
 			continue
 		}
-		handlerID, ok := fqnToID[nameKey(exp.HandlerName)]
+		handlerID, ok := inFileHandler(fqnToID, path, exp)
 		if !ok {
 			continue
 		}
@@ -693,4 +693,25 @@ func (s *RegistrySink) writeInfra(
 		}
 	}
 	return nil
+}
+
+// inFileHandler finds the symbol in this file that a route's handler names.
+//
+// Several types in one file commonly share a method name (every HTTP handler
+// has a Serve), so the bare name alone is trusted only where it cannot be
+// wrong: a plain function name binds first-wins, a handler whose receiver type
+// the route shows binds to exactly that type's method, and a `value.Method`
+// whose type the file does not show binds to nothing here. The cross-file pass
+// (registry.BindEndpointHandlers) takes the last two: it matches on the type,
+// or on the bare name when the whole run has exactly one candidate.
+func inFileHandler(fqnToID map[string]int64, path string, exp analyze.Exposure) (int64, bool) {
+	switch {
+	case exp.HandlerRecv != "":
+		id, ok := fqnToID[path+":"+exp.HandlerRecv+"."+exp.HandlerName]
+		return id, ok
+	case exp.HandlerSelector:
+		return 0, false
+	}
+	id, ok := fqnToID[nameKey(exp.HandlerName)]
+	return id, ok
 }

@@ -153,6 +153,9 @@ func TestDocsPrecisionClaimsAreTagged(t *testing.T) {
 	var all []string
 	for _, rel := range precisionClaimDocs {
 		b, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(rel)))
+		if os.IsNotExist(err) && rel != "README.md" {
+			continue // a superseded page the public tree leaves out
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

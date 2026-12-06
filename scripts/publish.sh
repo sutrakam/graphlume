@@ -66,6 +66,16 @@ printf 'publish: left out %d paths\n' "$removed"
   sed -i.bak -e "s#$from#$to#g" -e 's#satyendrakumarsingh/graphlume#sutrakam/graphlume#g' "$f" && rm -f "$f.bak"
 done)
 (cd "$out" && find . -name '*.go' -not -path '*/testdata/*' -exec gofmt -w {} +)
+# The extractor-sources golden hashes source bytes, which the rename and the
+# import re-sort just changed. This tree passed the check before the rename,
+# so the export's golden is recomputed from the renamed sources.
+(cd "$out" && GRAPHLUME_UPDATE_EXTRACTVER=1 go test -count=1 -run '^TestVersionsMoveWithTheExtractors$' ./internal/extractver/ >/dev/null) \
+  || die "could not recompute the extractor-sources golden in the export"
+# The registry and oracle digests are seeded with the module path, so the v7
+# migration manifests (written by the private build) are resealed under the
+# public one. The private tree proved the migration against them first.
+(cd "$out" && GRAPHLUME_UPDATE_GOLDEN=1 go test -count=1 -run '^TestGoldenV7MigratesForward$' ./internal/pipeline/ >/dev/null) \
+  || die "could not reseal the v7 migration manifests in the export"
 
 # 4. Nothing private may remain.
 # The GitHub username is public on purpose (the owner-only CI guard and
@@ -74,9 +84,15 @@ leaks=$(cd "$out" && grep -rnI -i -e 'github.com/satyendrakumarsingh' -e 'satyen
 [ -z "$leaks" ] || { printf '%s\n' "$leaks" | head -20 >&2; die "private names remain in the export (above)"; }
 # Nothing published may point at a path the export leaves out: a link would
 # be dead, and a test or script that reads one would fail in the public CI.
+# A line that names a private path on purpose (a test's list of directories
+# to skip when they exist) carries the marker "publish: private path" and is
+# not counted; it reads nothing and links nowhere.
 dangling=$(cd "$out" && grep -rnI -e 'docs/verification/' -e 'docs/design/' -e 'docs/plans/' -e 'internal/studio' -e 'tests/studio' \
+  -e "'internal', 'studio'" -e 'docs/superpowers' -e 'docs/rfc-review' -e 'architecture-and-implementation.md' \
+  -e 'scaling-challenges-for-architect-review' -e 'scripts/publish' -e 'scripts/pre-push.sh' -e 'scripts/importpr' \
   -e 'llms-full.txt' -e 'docs/reference/cli.md' \
-  --include='*.md' --include='*.go' --include='*.yml' --include='*.yaml' --include='*.txt' --include='*.sh' --include='*.py' . 2>/dev/null || true)
+  --include='*.md' --include='*.go' --include='*.yml' --include='*.yaml' --include='*.txt' --include='*.sh' --include='*.py' \
+  --include='*.ts' --include='*.js' . 2>/dev/null | grep -v 'publish: private path' || true)
 if [ -n "$dangling" ]; then
   printf '%s\n' "$dangling" | head -30 >&2
   die "the export still refers to paths it leaves out (above): reword them in the repository, then publish again"

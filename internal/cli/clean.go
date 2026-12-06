@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -37,37 +36,70 @@ func newCleanCmd(g *Global) *cobra.Command {
 		force     bool
 		dryRun    bool
 		explain   bool
+
+		projectSpecs []string
+		allProjects  bool
+		only, keep   string
+		list         bool
 	)
 
 	cmd := &cobra.Command{
-		Use:   "clean",
-		Short: "Clean GraphLume indexes, caches, processes, and agent configurations",
+		Use:         "clean",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Clean GraphLume indexes, caches, processes, and agent configurations",
 		Long: `Removes GraphLume artifacts, caches, background daemons, and agent integrations.
 
-DEFAULT BEHAVIOR (no flags):
-  Safely cleans the current repository:
-  - Removes .graphlume/ databases, logs, and locks
-  - Uninstalls git hooks (.git/hooks/post-commit, post-merge, post-checkout)
-  - Strips injected guidance blocks from AGENTS.md, .cursorrules, CLAUDE.md, etc.
-  - Unregisters the repository from ~/.graphlume/registry.json
-  - Cleans local project-scoped MCP configs (.mcp.json, .cursor/mcp.json)
+WHERE (pick one; the default is the current project):
+  (none)           The current project.
+  --project X      The registered project X (id, name or directory); repeatable.
+                   Run it from anywhere.
+  --all-projects   Every registered project, and nothing machine-wide.
+  --everything     Every project, plus processes, agent registrations and
+                   ~/.graphlume. --all, -a is the same.
 
-COMMAND SCOPES:
-  --all, -a    Full machine purge: terminates running processes, unregisters
-               from all coding agents, removes ~/.graphlume/, and cleans all
-               registered projects across the system
-  --agents     Unregister GraphLume MCP server from all detected coding agents
-               (Cursor, Claude Desktop/Code, VS Code, Zed, Antigravity, Cline, Windsurf, etc.)
-  --processes  Terminate all running graphlume background processes (serve, watch)
-  --hooks      Uninstall git hooks from the current repository
-  --self       Remove the graphlume executable binary itself from system PATH
-  --dry-run    Preview every cleanup action without modifying files or killing processes
-  --force, -f  Skip interactive confirmation prompt on full cleanup
-  --explain    Display detailed architectural guide of all artifacts, files, and recovery steps
+WHAT (for any of the above; the default is every part):
+  --only a,b       Clean only these parts.
+  --keep a,b       Clean every part except these.
+  The parts, in the order they are applied:
+    processes  the project's own watch and serve processes
+    claude     GraphLume's hook and status line in the project's .claude/settings*.json
+               (your own hooks stay)
+    hooks      git hooks
+    guidance   blocks in CLAUDE.md, AGENTS.md, .cursorrules, ...
+    ignore     the log directory's line in .gitignore and .claudeignore
+    mcp        project-level MCP configs (.mcp.json, .cursor/mcp.json)
+    index      .graphlume/ (databases, logs, locks)
+    cache      the compiler index cache
+    registry   the project's entry in ~/.graphlume/registry.json
+
+MACHINE-WIDE (never part of a project cleanup):
+  --agents     Unregister GraphLume from every coding agent (Cursor, Claude
+               Desktop/Code, VS Code, Zed, Antigravity, Cline, Windsurf, ...).
+               This is shared by every project, so removing it for one breaks
+               the others until they are set up again.
+  --processes  Terminate every running graphlume background process
+  --self       Remove the graphlume executable itself from the system PATH
+
+OTHER:
+  --list       The registered projects and what GraphLume holds in each
+  --hooks      The current project's git hooks only (same as --only hooks)
+  --dry-run    Preview every action without changing anything
+  --force, -f  Skip the confirmation that more than one project, --everything
+               and --self ask for
+  --explain    A guide to every artifact, file and recovery step
 
 EXAMPLES:
-  # Reset the current repository index and git hooks
+  # Everything GraphLume put in the current project
   $ graphlume clean
+
+  # See what is registered, and what each project holds
+  $ graphlume clean --list
+
+  # Detach two projects from Claude and git, keeping their indexes
+  $ graphlume clean --project api --project web --keep index,cache,registry
+
+  # Delete every index and leave every setting alone
+  $ graphlume clean --all-projects --only index,cache
 
   # Preview a full machine cleanup without making changes
   $ graphlume clean --all --dry-run
@@ -94,29 +126,85 @@ EXAMPLES:
 			home, _ := os.UserHomeDir()
 			root := g.Config().RepoRoot
 
+			if list {
+				return printCleanList(out, home)
+			}
+
+			parts, err := resolveParts(only, keep)
+			if err != nil {
+				return err
+			}
+			partsGiven := only != "" || keep != ""
 			if all {
 				agents = true
 				processes = true
 				hooks = true
 			}
+			// --hooks on its own is what it always was: the git hooks of this
+			// project, and nothing else.
+			if hooks && !all && !partsGiven {
+				parts = partSet{partHooks: true}
+			}
 
-			isDefaultProjectClean := !all && !agents && !processes && !hooks && !self
+			scoped := len(projectSpecs) > 0 || allProjects
+			machine := all || agents || processes || self
+			isDefaultProjectClean := !machine && !scoped
+			cleanThis := isDefaultProjectClean || all || hooks || (partsGiven && !scoped)
 
-			// A full cleanup with nobody at a terminal to confirm it (a script,
-			// an agent's shell) must be asked for explicitly: skipping the
-			// prompt silently would let `clean --all` purge everything unasked.
-			if (all || self) && !force && !dryRun && !isInteractiveTerminal() {
-				return errors.New("refusing a full cleanup without confirmation: no terminal to ask on. " +
+			// The projects this run covers.
+			var targets []cleanTarget
+			switch {
+			case len(projectSpecs) > 0:
+				ts, err := resolveTargets(home, projectSpecs)
+				if err != nil {
+					return fmt.Errorf("--project: %w", err)
+				}
+				targets = ts
+			case allProjects || all:
+				ts, err := registryTargets(home)
+				if err != nil {
+					return fmt.Errorf("read the project registry: %w", err)
+				}
+				targets = ts
+			}
+			if allProjects && len(projectSpecs) > 0 {
+				more, err := registryTargets(home)
+				if err != nil {
+					return fmt.Errorf("read the project registry: %w", err)
+				}
+				targets = mergeTargets(targets, more)
+			}
+			if cleanThis && !scoped {
+				if reason := projectCleanRefusal(root, home); reason != "" {
+					if !all {
+						return fmt.Errorf("not cleaning %s: %s", root, reason)
+					}
+					_, _ = fmt.Fprintf(out, infoMark(out)+" Skipping the current directory (%s): %s.\n", root, reason)
+				} else {
+					targets = mergeTargets([]cleanTarget{targetFor("", "", root)}, targets)
+				}
+			}
+
+			// Anything beyond one project, and every full cleanup, is confirmed;
+			// with nobody at a terminal to ask it must be asked for explicitly.
+			broad := all || self || len(targets) > 1
+			if broad && !force && !dryRun && !isInteractiveTerminal() {
+				return errors.New("refusing a cleanup of this size without confirmation: no terminal to ask on. " +
 					"Run it again with --force, or preview it with --dry-run")
 			}
-			// Interactive confirmation for destructive full cleanups when not forced
-			if (all || self) && !force && !dryRun && isInteractiveTerminal() {
-				target := "all registered projects, agent integrations, and global state"
+			if broad && !force && !dryRun && isInteractiveTerminal() {
+				what := fmt.Sprintf("%d project(s) (%s)", len(targets), strings.Join(parts.names(), ", "))
+				if all {
+					what += ", agent integrations and global state"
+				}
 				if self {
-					target += ", AND remove the graphlume binary"
+					what += ", AND remove the graphlume binary"
 				}
 				u := NewUI(out)
-				u.Warn("You are about to perform a full GraphLume cleanup (%s).", target)
+				u.Warn("You are about to clean %s.", what)
+				for _, t := range targets {
+					_, _ = fmt.Fprintf(out, "    %s\n", t.Root)
+				}
 				u.Prompt("Are you sure you want to proceed?", false)
 				scanner := bufio.NewScanner(os.Stdin)
 				if scanner.Scan() {
@@ -136,8 +224,11 @@ EXAMPLES:
 			if dryRun {
 				_, _ = fmt.Fprintln(out, warnTitle(out, "[DRY RUN]")+" Previewing cleanup actions:")
 			}
+			if len(targets) > 0 && (len(targets) > 1 || partsGiven) {
+				_, _ = fmt.Fprintf(out, "%s Cleaning %d project(s); parts: %s\n", infoMark(out), len(targets), strings.Join(parts.names(), ", "))
+			}
 
-			// 1. Terminate running background processes
+			// 1. Terminate running background processes, machine-wide.
 			if processes || all {
 				pids, err := killGraphlumeProcesses(dryRun)
 				if err != nil {
@@ -152,17 +243,9 @@ EXAMPLES:
 				} else if processes {
 					_, _ = fmt.Fprintln(out, infoMark(out)+" No running GraphLume processes found.")
 				}
-			} else if isDefaultProjectClean {
-				if pids := stopProjectProcesses(root, dryRun); len(pids) > 0 {
-					verb := "Stopped"
-					if dryRun {
-						verb = "Would stop"
-					}
-					_, _ = fmt.Fprintf(out, "%s %s %d running GraphLume process(es) for this project (PIDs: %s)\n", headMark(out, dryRun), verb, len(pids), joinPIDs(pids))
-				}
 			}
 
-			// 2. Unregister from coding agents
+			// 2. Unregister from coding agents, machine-wide.
 			if agents || all {
 				agentActions, err := cleanAgentConfigs(home, root, dryRun)
 				if err != nil {
@@ -180,51 +263,34 @@ EXAMPLES:
 				}
 			}
 
-			// 3. Clean current project (databases, git hooks, guidance blocks).
-			// Only a real project: run from ~ or / the "project" would be the
-			// home directory, whose .graphlume is the global state.
-			if reason := projectCleanRefusal(root, home); reason != "" && (isDefaultProjectClean || hooks) && !all {
-				return fmt.Errorf("not cleaning %s: %s", root, reason)
-			} else if reason != "" && all {
-				_, _ = fmt.Fprintf(out, infoMark(out)+" Skipping the current directory (%s): %s.\n", root, reason)
-			} else if isDefaultProjectClean || all || hooks {
-				projActions, err := cleanCurrentProject(root, home, hooks || all || isDefaultProjectClean, dryRun)
-				if err != nil {
-					return fmt.Errorf("clean project %s: %w", root, err)
-				}
-				if len(projActions) > 0 {
-					verb := "Cleaned"
+			// 3. The projects: every one by the same part functions.
+			failed := 0
+			for _, t := range targets {
+				res := runProject(t, home, parts, dryRun)
+				switch {
+				case res.Skipped != "":
+					_, _ = fmt.Fprintf(out, infoMark(out)+" Skipping %s: %s.\n", t.Root, res.Skipped)
+					continue
+				case len(res.Actions) > 0:
+					verb, what := "Cleaned", "project repository"
 					if dryRun {
 						verb = "Would clean"
 					}
-					_, _ = fmt.Fprintf(out, "%s %s project repository (%s):\n", headMark(out, dryRun), verb, root)
-					actionList(out, projActions, dryRun)
-				} else if isDefaultProjectClean {
-					_, _ = fmt.Fprintf(out, infoMark(out)+" Project %s is already clean (no .graphlume/ or git hooks found).\n", root)
-				}
-			}
-
-			// 4. If --all is requested, also clean all other projects tracked in the global registry
-			if all && home != "" {
-				if reg, err := multirepo.LoadGlobalRegistry(home); err == nil {
-					for _, proj := range reg.Projects {
-						if proj.RootPath != "" && multirepo.CanonicalPath(proj.RootPath) != multirepo.CanonicalPath(root) &&
-							projectCleanRefusal(proj.RootPath, home) == "" {
-							pActions, _ := cleanCurrentProject(proj.RootPath, "", hooks, dryRun)
-							if len(pActions) > 0 {
-								verb := "Cleaned"
-								if dryRun {
-									verb = "Would clean"
-								}
-								_, _ = fmt.Fprintf(out, "%s %s registered project (%s):\n", headMark(out, dryRun), verb, proj.RootPath)
-								actionList(out, pActions, dryRun)
-							}
-						}
+					if t.Missing {
+						what = "project (its directory is gone)"
 					}
+					_, _ = fmt.Fprintf(out, "%s %s %s (%s):\n", headMark(out, dryRun), verb, what, t.Root)
+					actionList(out, res.texts(), dryRun)
+				case isDefaultProjectClean || len(targets) == 1:
+					_, _ = fmt.Fprintf(out, infoMark(out)+" Project %s is already clean for %s.\n", t.Root, strings.Join(parts.names(), ", "))
+				}
+				if res.Err != nil {
+					failed++
+					_, _ = fmt.Fprintf(out, "%s %s was not cleaned completely: %v\n", warnTitle(out, "!"), t.Root, res.Err)
 				}
 			}
 
-			// 5. Remove global state (~/.graphlume)
+			// 4. Remove global state (~/.graphlume), after the registry was used.
 			if all {
 				globalActions, err := cleanGlobalState(home, dryRun)
 				if err != nil {
@@ -240,7 +306,7 @@ EXAMPLES:
 				}
 			}
 
-			// 6. Self-removal of the binary
+			// 5. Self-removal of the binary.
 			if self {
 				binaryPath, err := cleanBinarySelf(dryRun)
 				if err != nil {
@@ -258,11 +324,20 @@ EXAMPLES:
 			} else {
 				_, _ = fmt.Fprintln(out, "\nGraphLume cleanup complete.")
 			}
+			if failed > 0 {
+				return fmt.Errorf("%d project(s) could not be cleaned completely", failed)
+			}
 			return nil
 		},
 	}
 
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "machine-wide cleanup: processes, agents, ~/.graphlume, and all registered projects")
+	cmd.Flags().BoolVar(&all, "everything", false, "same as --all")
+	cmd.Flags().StringArrayVar(&projectSpecs, "project", nil, "clean this registered project (id, name or directory) instead of the current one; repeatable")
+	cmd.Flags().BoolVar(&allProjects, "all-projects", false, "clean every registered project, and nothing machine-wide")
+	cmd.Flags().StringVar(&only, "only", "", "clean only these parts, comma-separated: "+partNames())
+	cmd.Flags().StringVar(&keep, "keep", "", "clean every part except these, comma-separated")
+	cmd.Flags().BoolVar(&list, "list", false, "list the registered projects and what GraphLume has in each")
 	cmd.Flags().BoolVar(&agents, "agents", false, "unregister GraphLume MCP server from all detected coding agents")
 	cmd.Flags().BoolVar(&processes, "processes", false, "terminate all running GraphLume background processes")
 	cmd.Flags().BoolVar(&hooks, "hooks", false, "uninstall GraphLume git hooks from current repository")
@@ -405,8 +480,13 @@ func cleanAgentConfigs(home, root string, dryRun bool) ([]string, error) {
 // settings, where it would otherwise run a command that is gone. A file that
 // cannot be read or written is passed over, as a client's config is above.
 func cleanStatusLines(home, root string, dryRun bool) []string {
+	return cleanStatusLinesAt(claudeSettings(home, root), dryRun)
+}
+
+// cleanStatusLinesAt is cleanStatusLines for the settings files named.
+func cleanStatusLinesAt(paths []string, dryRun bool) []string {
 	var actions []string
-	for _, path := range claudeSettings(home, root) {
+	for _, path := range paths {
 		data, err := claudeconfig.ReadFile(path)
 		if err != nil {
 			continue
@@ -425,79 +505,17 @@ func cleanStatusLines(home, root string, dryRun bool) []string {
 	return actions
 }
 
+// cleanCurrentProject cleans one project with every part but its processes,
+// leaving the git hooks when doHooks is false. The command itself goes through
+// runProject; this is the form the tests and older callers use.
 func cleanCurrentProject(root, home string, doHooks, dryRun bool) ([]string, error) {
-	var actions []string
-	// 1. Remove database and index directories
-	for _, dir := range []string{IndexDir} {
-		p := filepath.Join(root, dir)
-		if _, err := os.Stat(p); err == nil {
-			if !dryRun {
-				if err := os.RemoveAll(p); err != nil {
-					return actions, fmt.Errorf("remove %s: %w", p, err)
-				}
-			}
-			actions = append(actions, fmt.Sprintf("Removed %s directory", dir))
-		}
+	parts := allParts()
+	delete(parts, partProcesses)
+	if !doHooks {
+		delete(parts, partHooks)
 	}
-	if dir, err := pipeline.CompilerCacheDir(root); err == nil {
-		if _, err := os.Stat(dir); err == nil {
-			if !dryRun {
-				if err := os.RemoveAll(dir); err != nil {
-					return actions, fmt.Errorf("remove %s: %w", dir, err)
-				}
-			}
-			actions = append(actions, "Removed the compiler index cache "+dir)
-		}
-	}
-	// 2. Remove git hooks. A dry run only looks: removing them here was the
-	// one change a preview made.
-	if doHooks {
-		had := false
-		if dryRun {
-			had = hasManagedHooks(root)
-		} else {
-			had, _ = UninstallCommitHook(root)
-		}
-		if had {
-			actions = append(actions, "Uninstalled git hooks (.git/hooks/)")
-		}
-	}
-	// 3. Clean guidance blocks from AGENTS.md, CLAUDE.md, .cursorrules, etc.
-	guidanceActions, _ := cleanProjectGuidance(root, dryRun)
-	actions = append(actions, guidanceActions...)
-
-	// 4. Unregister from global control plane registry
-	if home != "" {
-		if reg, err := multirepo.LoadGlobalRegistry(home); err == nil {
-			if projectRegistered(reg, root) {
-				if !dryRun {
-					_ = multirepo.UnregisterProject(context.Background(), home, root)
-				}
-				actions = append(actions, "Removed the project from ~/.graphlume/registry.json")
-			}
-		}
-	}
-	// 5. Clean project-scoped MCP configs (.mcp.json, .cursor/mcp.json)
-	clients := mcpClients(home, root)
-	for _, c := range clients {
-		if isProjectScoped(c, root) {
-			if _, err := os.Stat(c.Path); err == nil {
-				data, err := os.ReadFile(c.Path)
-				if err == nil {
-					unmerged, removed, err := unmergeClientConfig(c, data, agentMCPName)
-					if err == nil && removed {
-						if !dryRun {
-							if err := writeFileAtomic(c.Path, unmerged); err != nil {
-								return actions, fmt.Errorf("write %s: %w", c.Path, err)
-							}
-						}
-						actions = append(actions, fmt.Sprintf("Removed MCP registration from %s", c.Path))
-					}
-				}
-			}
-		}
-	}
-	return actions, nil
+	res := runParts(targetFor("", "", root), home, parts, dryRun)
+	return res.texts(), res.Err
 }
 
 // projectRegistered reports whether the global registry holds root itself.

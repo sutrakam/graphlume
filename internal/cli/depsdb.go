@@ -330,6 +330,12 @@ after the cap was lowered. --all empties it.`,
 			ctx := cmd.Context()
 			cfg := g.Config()
 			if _, err := os.Stat(deps.Path(cfg.RepoRoot)); errors.Is(err, os.ErrNotExist) {
+				if g.JSON {
+					return emitJSON(cmd.OutOrStdout(), map[string]any{
+						"removed": []string{}, "evicted": []string{}, "packages": 0,
+						"bytes": 0, "max_bytes": cfg.DepsMaxBytes(),
+					})
+				}
 				fmt.Fprintln(cmd.OutOrStdout(), "No deps.db; nothing to prune.")
 				return nil
 			}

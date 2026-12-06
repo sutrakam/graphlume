@@ -19,9 +19,10 @@ func TestShippedDocsMakeNoBannedClaims(t *testing.T) {
 		regexp.MustCompile(`(?i)SLSA (Build )?(L|Level )3`),
 		regexp.MustCompile(`(?i)blocks? enterprise`),
 	}
-	skip := []string{"docs/rfc-review/", "docs/plans/", "docs/design/", "docs/verification/", "docs/superpowers/",
+	// Internal notes, absent from the public tree.
+	skip := []string{"docs/rfc-review/", "docs/plans/", "docs/design/", "docs/verification/", "docs/superpowers/", // publish: private path
 		"docs/concepts/", "docs/internal/", "docs/architecture-gtm-audit", "docs/competitive-cto-strategy",
-		"docs/architecture-and-implementation.md", "docs/scaling-challenges-for-architect-review.md", "CHANGELOG.md"}
+		"docs/architecture-and-implementation.md", "docs/scaling-challenges-for-architect-review.md", "CHANGELOG.md"} // publish: private path
 	root := filepath.Join("..", "..")
 	var files []string
 	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {

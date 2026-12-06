@@ -83,6 +83,21 @@ type State struct {
 	// Announced is set once a command has told the user how a finished
 	// enrichment ended, so it is said once.
 	Announced bool `json:"announced,omitempty"`
+	// Previous is how the enrichment this one replaced ended, read from the
+	// state file when this one started: `enrich wait` reports it after the
+	// state moved on to this run.
+	Previous *Previous `json:"previous,omitempty"`
+}
+
+// Previous is the end of the enrichment a newer one replaced.
+type Previous struct {
+	PID      int    `json:"pid"`
+	Started  int64  `json:"started_unix"`
+	Finished int64  `json:"finished_unix,omitempty"`
+	Phase    Phase  `json:"phase"`
+	Error    string `json:"error,omitempty"`
+	Failed   int    `json:"failed_indexers,omitempty"`
+	Indexers int    `json:"indexers,omitempty"`
 }
 
 const stateVersion = 1
@@ -194,6 +209,17 @@ func (s State) Pending() []string {
 	}
 	return out
 }
+
+// AsPrevious is how s ended, for the enrichment that replaces it. A state
+// whose phase is not an end was left by a process that is gone.
+func (s State) AsPrevious() *Previous {
+	return &Previous{PID: s.PID, Started: s.Started, Finished: s.Finished, Phase: s.Phase,
+		Error: s.Error, Failed: len(s.Failed()), Indexers: len(s.Steps)}
+}
+
+// Is reports whether s is the enrichment p describes: the same process,
+// started at the same time.
+func (s State) Is(pid int, started int64) bool { return s.PID == pid && s.Started == started }
 
 // Failed lists the steps that failed.
 func (s State) Failed() []Step {

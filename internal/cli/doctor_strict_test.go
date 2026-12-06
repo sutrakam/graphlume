@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// W-5: on pulse doctor exited 1 with one [warn] (files over the size limit),
+// W-5: on the private corpus doctor exited 1 with one [warn] (files over the size limit),
 // printed no summary, and rendered the "and 28 more" line as "at and 28 more".
 func TestDoctorWarningsAloneExitZeroUnlessStrict(t *testing.T) {
 	checks := []check{

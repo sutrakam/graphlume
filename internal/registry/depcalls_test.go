@@ -84,7 +84,7 @@ func TestUnboundCallsInDefinitionsReadsEachDefinitionOfAFile(t *testing.T) {
 
 // TestUnboundCallReadsStartFromTheFile: audit B-1. Joined from the symbol side,
 // the end-line read planned as idx_symbols_name (index_run_id=?) and walked
-// every symbol of the run: 0.38 s a call on pulse, once per pack item.
+// every symbol of the run: 0.38 s a call on the private corpus, once per pack item.
 func TestUnboundCallReadsStartFromTheFile(t *testing.T) {
 	ends := explain(t, definitionEndsSQL, 1, "svc/pay.go", 1)
 	if !strings.Contains(ends, "idx_symbols_file (file_id=?)") || strings.Contains(ends, "idx_symbols_name") {

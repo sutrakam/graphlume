@@ -97,6 +97,29 @@ cannot be turned off should not be presented as a control.
 Guarded by `TestRepoCannotDisableRedaction`, which CI runs in the same named
 security gate as the execution test.
 
+### A repository's estate stays inside the repository
+
+An estate file lists other repositories' indexes, and the `estate` MCP tool
+reads every one of them: their routes, calls and symbols reach the agent. A
+repository may name its own estate with `estate:` in `.graphlume.yml`, so both
+the file and the members in it are repository content. The file must be a
+relative path that stays inside the repository once symlinks are resolved, and
+so must every member's `index:`. An absolute index path, a `..` path that leaves
+the repository, and a member directory, `.graphlume` or database reached
+through a symlink out of it are refused, and `graphlume serve` does not start;
+the error names the member. Without this, a cloned repository could list
+`index: ../other-repo` or an absolute path and have another repository on the
+machine read out to the agent.
+
+Estates you name yourself are not held to this: `serve --estate FILE`,
+`estate:` in user config and `system --members` read members anywhere. To trust
+a repository's estate whose members sit beside it, name that same file with
+`estate:` in your user config. User config applies to every project you serve,
+so that estate is then the one served everywhere.
+
+Guarded by `TestRepoEstateRefusesMembersOutsideTheRepository` and the
+`TestLoadRepoEstate` tests in `internal/multirepo`.
+
 ## Symlinks are never followed
 
 A repository can commit a symlink named `config.go` pointing at `/etc/passwd`, or
@@ -379,6 +402,9 @@ a path, hold every path to the repository:
   not opened at all.
 
 The same holds over `serve --http`, where the caller is a remote token holder.
+The CLI `outline <file>` follows the same rules: an absolute path inside the
+repository is accepted; for a file elsewhere, run it with `--project` pointing
+at the repository that holds the file.
 
 ## The audit log records no arguments
 
@@ -420,9 +446,21 @@ downloaded. Before the live index is touched:
    the cap), and no path may leave the staging directory.
 3. `index.db` must match the SHA-256 and size in the manifest, open read-only at
    exactly this build's schema version, and carry no table, trigger or view this
-   build does not create.
+   build does not create (the contentless `files_fts` of
+   `storage.file_text: compressed` is accepted as this build's own).
 4. It must pass `PRAGMA integrity_check` and the graph invariants that
    `doctor --verify-index` runs.
+5. Every `files.path` must be a clean, relative, forward-slash path inside the
+   repository (no absolute, drive, UNC or `..` path).
+6. Symbol signatures and doc comments, and every file's stored search text (in
+   `files_fts`, or in `file_text` under `storage.file_text: compressed`), are
+   redacted again with the redactor local indexing uses: a secret-bearing file
+   such as `.env` is suppressed whole and credentials elsewhere are masked, with
+   the search index and definition rows rebuilt from the redacted text. A pulled
+   index never serves a secret a local build would have masked. The candidate is
+   opened for writing only when something changes.
+
+`index pull` applies the same checks (5 and 6 included) to an index CI built.
 
 Only then is it swapped in, under the index lock that writers take, and an
 existing index is replaced only with `--force` (kept as `index.db.bak` until the
@@ -430,6 +468,25 @@ new one is in place). A corrupt, oversized or tampered file leaves the current
 index untouched. `snapshot pack` copies the database with `VACUUM INTO`, so
 committed write-ahead-log frames are in the file, and holds the index lock only
 for the copy.
+
+## Cached compiler indexes are checked before every import
+
+Compiler indexes (`.scip`) live in the user cache directory, not the
+repository. GitHub's digest of a pulled artifact zip is checked once, at
+download. From then on each index's own SHA-256, recorded in its sidecar (by
+CI, by the run that built it, or by `scip pull` right after extraction for
+artifacts from older Actions), is checked before every import: resolve's reuse,
+adopting a pulled index, `scip pull` and the refresh-time restore. A mismatch
+removes the index; it is never imported, and the indexer runs instead
+(`scip pull` reports `digest_mismatch`). A sidecar written before 1.1.0 has no
+digest: its index is accepted once on size, as before, and the digest is
+recorded then. The digest detects an index changed on its own; it is not a
+signature, since anyone who can write your cache directory can rewrite the
+sidecar too.
+
+The cache key and the CI build-inputs digest read build configuration only
+inside the repository: a tsconfig `extends` or a build file that leads out of
+it is recorded as `outside-repository`, not read.
 
 ## Prompt grounding is opt-in
 
@@ -504,7 +561,21 @@ names a key this build does not know, or holds a malformed digest or host is
 | `allowed_model_sha256` | the semantic model assets that may be downloaded, installed from `--model-dir`, or loaded from the cache |
 | `allowed_model_hosts` | the hosts a model may be downloaded from: the release host and `GRAPHLUME_MODEL_MIRROR` alike, as `host` or `host:port`. It is checked on the URL the request is sent to; a redirect must still stay on HTTPS |
 | `enforce_audit_redaction: true` | this build never writes a call's arguments to the audit log; under this key `doctor` also fails while the project's audit log holds arguments recorded before 1.1.0, naming `graphlume stats --purge-args` |
-| `allow_repo_build: false` | no repository's own build runs: `--allow-repo-build` is ignored with a warning, a build agreed to in the user config is not run, and `init` does not offer one |
+| `allow_repo_build: false` | no repository's own build runs, on the host or in a container: `--allow-repo-build` is ignored with a warning, a build agreed to in the user config (`accuracy.indexers.repo_builds`) is not run, and `init` does not offer one. That covers Java (Maven or Gradle, natively and under the docker runner or `accuracy.indexers.containers`: the container keeps the build off the host, but the repository's build scripts and plugins still run in it), C# (MSBuild and NuGet restore) and C/C++ (the compilers in `compile_commands.json`); each is reported as blocked, naming the layer that forbids it, and its files keep their tree-sitter index. Rust is still indexed, with build scripts and procedural macros off and cargo offline. The indexing plan and the step that runs an indexer both apply the key themselves, so no caller can get past it by passing the flag |
+
+Without `allow_repo_build: false`, a repository build runs only once you
+have agreed to it: C/C++, C# and native Java need `--allow-repo-build` or
+the per-repository, per-language answer `init` records in
+`accuracy.indexers.repo_builds`. Java under the docker runner
+(`accuracy.indexers.runner: docker`, or `java` in
+`accuracy.indexers.containers`) does not ask that per-repository question:
+choosing the container is the opt-in, for every repository. Maven or Gradle
+then run the repository's build scripts and plugins inside the container.
+The container is given the checkout (a disposable copy for Maven, or for
+any build under `container_workcopy`; otherwise Gradle writes to the
+checkout itself), GraphLume's own output and build-cache directories, and
+`~/.m2` only under `mount_local_artifacts`; not the rest of the host, and it has network access unless `java_offline` with
+`container_workcopy` is set and its first, online run has filled the cache.
 
 **Restrictions only tighten.** The same keys may also be written in the
 environment (`GRAPHLUME_OFFLINE=1` is `allow_network_downloads: false`), in

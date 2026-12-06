@@ -29,6 +29,13 @@ func (p *Provisioner) installNPMPin(ctx context.Context, pin Pin) (Installed, er
 		return p.nativeInstallManifest(ctx, pin, m, NPMPackage.URL)
 	case ok && p.NPMInstall == config.NPMInstallNPMCI:
 		return p.npmCIInstall(ctx, pin, m)
+	case ok:
+		// No npm here (a machine with GraphLume's managed Node, which keeps
+		// only the node binary): the embedded closure installs the same
+		// packages, every tarball checked against its recorded SHA-512.
+		if _, err := p.Runner.LookPath(string(ToolNPM)); err != nil {
+			return p.nativeInstallManifest(ctx, pin, m, NPMPackage.URL)
+		}
 	}
 	return p.npmInstall(ctx, pin)
 }

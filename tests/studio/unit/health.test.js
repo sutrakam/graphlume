@@ -1,4 +1,4 @@
-// Parsers of the Health screen. Samples are the answers of the public fixture workspace (internal/studio/testdata, indexed).
+// Parsers of the Health screen. Samples are the answers of the public fixture workspace (tests/testdata/payments-platform, indexed).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

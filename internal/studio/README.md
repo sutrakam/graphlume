@@ -32,7 +32,6 @@ internal/studio/
     core/                      h.js  router.js  api.js  format.js  a11y.js  icons.js
     components/                one .js and one .css per component, plus API.md
     screens/<name>/            one folder per screen: index.js, <name>.css, parse.js
-  testdata/                    synthetic fixture workspace (public)
 tests/studio/                  Playwright specs, spacing audit, baselines
 ```
 

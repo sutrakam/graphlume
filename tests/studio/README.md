@@ -18,7 +18,7 @@ You also need a `graphlume` binary with the `studio` command: `GRAPHLUME_BIN=/pa
 | | Synthetic (default) | the private sandbox (private acceptance) | Self-test |
 |---|---|---|---|
 | `STUDIO_TARGET` | `synthetic` | `private` | `selftest` |
-| Project | `internal/studio/testdata/workspace`, or `STUDIO_PROJECT` | the sandbox copy, `<acceptance>/sandbox` | `tests/studio/selftest/` (static page) |
+| Project | `tests/testdata/payments-platform/workspace`, or `STUDIO_PROJECT` | the sandbox copy, `<acceptance>/sandbox` | `tests/studio/selftest/` (static page) |
 | Output | `tests/studio/.out/<run id>/` (git-ignored, one folder per run) | `<acceptance>/results/` only | `tests/studio/.out/<run id>/` |
 | Use | public CI, every change | before each milestone and cutover | prove the harness itself |
 
@@ -26,7 +26,7 @@ You also need a `graphlume` binary with the `studio` command: `GRAPHLUME_BIN=/pa
 
 ```sh
 # Synthetic fixture (public CI). Each worker gets its own workspace, generated with its git history by
-# internal/studio/testdata/make-workspace.sh into .out/<run id>/workspace-<n> and indexed there; the repo tree is not touched.
+# tests/testdata/payments-platform/make-workspace.sh into .out/<run id>/workspace-<n> and indexed there; the repo tree is not touched.
 # Runs never share a folder (STUDIO_RUN_ID, or STUDIO_OUT_DIR to choose one), so two runs can go at once.
 npm test                         # both viewports: 1280x800 and 1440x960
 npm run test:1440

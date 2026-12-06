@@ -1,7 +1,6 @@
 # Portal tests (`graphlume ui`)
 
-Playwright tests for the portal the `ui` command serves (`internal/portal/assets`). Not the hidden
-`studio` command: that suite is `tests/studio`.
+Playwright tests for the portal the `ui` command serves (`internal/portal/assets`).
 
     cd tests/portal
     npm install
@@ -9,7 +8,7 @@ Playwright tests for the portal the `ui` command serves (`internal/portal/assets
     npm run test:1280        # the 13-inch floor only
 
 Global setup builds `graphlume` from this working tree into `.out/bin/`, generates the synthetic
-payments-platform workspace (`internal/studio/testdata/make-workspace.sh`) plus `services/bulk`
+payments-platform workspace (`tests/testdata/payments-platform/make-workspace.sh`) plus `services/bulk`
 (260 routes, 60 tables) under `.out/<run>/`, indexes it with `HOME` set to `.out/<run>/home`, and
 starts `graphlume ui --foreground --port 0`. Your own `~/.graphlume` is never touched; Go's module
 and build caches (`GOMODCACHE`, `GOCACHE`, `GOPATH`) stay where `go env` says they are.

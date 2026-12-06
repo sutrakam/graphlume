@@ -14,7 +14,11 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
 )
 
-// indexLockWait is how long `index` and `resolve` wait for another writer.
+// indexLockWait is how long `index` and `resolve` wait for another writer
+// that keeps the lock. The wait goes on while the lock changes hands (a
+// watcher's or an edit check's short passes, which step aside for a waiting
+// command), up to commandWaitCap times this in all; one holder that keeps
+// it this long ends the wait.
 //
 // 30 seconds: long enough for the passes that are normally short (a git hook's
 // or the watcher's incremental pass, another incremental `index`) to finish
@@ -56,25 +60,55 @@ func lockIndexFair(ctx stdctx.Context, dbPath string, fair bool) (func(), error)
 	}
 	lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
 	endWait := phasetrace.Begin("lock", "wait for the index lock")
-	lock, err := acquireIndexLock(ctx, lockPath, prioImport, 0, fair)
+	lock, err := tryCommandLock(lockPath, fair)
+	first := ""
 	if errors.Is(err, fs.ErrLocked) {
 		// Another run holds it: say so while waiting, or the wait reads as
 		// a hang. Only a terminal sees it; nothing is added to piped output.
+		// The wait goes on while the lock changes hands (fairlock.go): the
+		// watcher and the edit check step aside for this command.
+		first = lockHolderPID(lockPath)
 		stop := busyOn(os.Stderr, "Waiting for another GraphLume run to finish ("+lockHolder(lockPath)+")")
-		lock, err = acquireIndexLock(ctx, lockPath, prioImport, indexLockWait, fair)
+		lock, err = waitCommandLock(ctx, lockPath, indexLockWait, fair)
 		stop()
 	}
 	endWait()
 	if err != nil {
 		if errors.Is(err, fs.ErrLocked) {
-			return nil, fmt.Errorf("another index is running (%s); waited %s. "+
-				"Let it finish: starting a second one would do the same work again. "+
-				"`graphlume status` shows the index once it is done. Lock: %s",
-				lockHolder(lockPath), indexLockWait, lockPath)
+			return nil, lockTimeoutError(lockPath, first, fair)
 		}
 		return nil, fmt.Errorf("take the index lock: %w", err)
 	}
 	return func() { _ = lock.Unlock() }, nil
+}
+
+// lockTimeoutError is the answer when the wait for reindex.lock runs out.
+// first is the pid that held the lock when the wait began. When another
+// process holds it at the end, the lock changed hands during the wait: other
+// writers took it in turn (a busy watcher, a git hook) and this one never got
+// it, which the holder's short "running for" alone would leave unexplained.
+func lockTimeoutError(lockPath, first string, fair bool) error {
+	msg := fmt.Sprintf("another index is running (%s); waited %s. "+
+		"Let it finish: starting a second one would do the same work again. "+
+		"`graphlume status` shows the index once it is done. Lock: %s",
+		lockHolder(lockPath), indexLockWait, lockPath)
+	if now := lockHolderPID(lockPath); first != "" && now != "" && now != first {
+		msg += ". The lock passed between other runs while this one waited"
+		if !fair {
+			msg += "; with freshness.fair_lock: true in the configuration, waiting runs take it in turn"
+		}
+	}
+	return errors.New(msg)
+}
+
+// lockHolderPID is the pid in reindex.lock's sidecar, or "".
+func lockHolderPID(lockPath string) string {
+	b, err := os.ReadFile(filepath.Clean(lockPath + ".pid"))
+	if err != nil {
+		return ""
+	}
+	pid, _, _ := strings.Cut(string(b), "\n")
+	return strings.TrimSpace(pid)
 }
 
 // heldLock is reindex.lock held by this process, with the sidecar that names
@@ -94,10 +128,14 @@ func (h *heldLock) Unlock() error {
 
 // nameHolder writes the sidecar a waiting command reads: pid, the command as
 // typed, then when it started, so a person can tell a rebuild from a stray hook.
+// The fourth line, the start in nanoseconds, makes each taking of the lock
+// distinct, so a waiting command sees it change hands even between two passes
+// of one process in the same second.
 func nameHolder(lockPath string) string {
 	pidPath := lockPath + ".pid"
+	now := time.Now()
 	_ = os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())+"\n"+lockCommand()+"\n"+
-		strconv.FormatInt(time.Now().Unix(), 10)+"\n"), 0o600)
+		strconv.FormatInt(now.Unix(), 10)+"\n"+strconv.FormatInt(now.UnixNano(), 10)+"\n"), 0o600)
 	return pidPath
 }
 

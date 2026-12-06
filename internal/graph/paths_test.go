@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 	"reflect"
 	"testing"
 )
@@ -193,5 +194,27 @@ func TestPathsThroughWaypointsInOrder(t *testing.T) {
 
 	if _, err := g.PathsThrough(ctx, 1, []int64{2, 3, 4, 5, 6}, 7, 10, 10, nil, "", nil); err == nil {
 		t.Error("more than MaxWaypoints was accepted")
+	}
+}
+
+// A call to an interface method runs the implementing method, and IMPLEMENTS
+// points the other way. With no kinds named, a route crosses it; naming kinds
+// asks for exactly those and does not.
+func TestPathsCrossAnInterfaceToItsImplementation(t *testing.T) {
+	// 1 calls 2 (interface method); 3 implements 2; 3 reaches 4 (a table).
+	g := build(t, []tedge{e(1, 2), e(3, 2).withKind(model.EdgeImplements), e(3, 4)})
+	got, err := g.Paths(context.Background(), 1, 4, 10, 6)
+	if err != nil {
+		t.Fatalf("paths: %v", err)
+	}
+	if want := [][]int64{{1, 2, 3, 4}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("paths = %v, want %v", got, want)
+	}
+	got, err = g.PathsMatching(context.Background(), 1, 4, 10, 6, []model.EdgeKind{model.EdgeCalls}, "", nil)
+	if err != nil {
+		t.Fatalf("paths: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("a route over CALLS only crossed an interface: %v", got)
 	}
 }

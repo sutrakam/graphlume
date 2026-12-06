@@ -32,7 +32,9 @@ func TestRunDiffComparesTwoRunsOfThisIndex(t *testing.T) {
 
 func TestRunDiffNeedsFromAndSaysWhenRunsAreNotComparable(t *testing.T) {
 	fs := newFullServer(t, seedChain, withReports(&fakeReports{}))
-	if _, text, isErr := reportResult(t, fs, "rundiff", map[string]any{}); !isErr || !strings.Contains(text, "from is required") {
+	// from is declared required in the schema, so a client sees it before
+	// calling, and a call without it is refused naming the argument.
+	if _, text, isErr := reportResult(t, fs, "rundiff", map[string]any{}); !isErr || !strings.Contains(text, `"from"`) {
 		t.Errorf("no from: isErr=%v\n%s", isErr, text)
 	}
 	f := &fakeReports{out: map[string]ReportOutput{

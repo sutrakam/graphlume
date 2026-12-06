@@ -13,8 +13,7 @@ import (
 // index is written and published, are properties of the machine and of the
 // operator, never of a cloned repository: .graphlume.yml has no such key.
 //
-// Every field is off by default for one release (docs/rfc-review/README.md
-// M18). A later task in the W2 plan adds the publish and checkpoint fields.
+// Every field is off by default for one release.
 type StorageUserConfig struct {
 	// OFDLocking switches SQLite's database-file locks to Linux Open File
 	// Description locks, which a stray close(2) elsewhere in the process

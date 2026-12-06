@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # oracle-replay.sh: replay the git history of real repositories through the
-# equivalence oracle (docs/superpowers/plans/2026-12-02-hardening-w0-oracle.md
-# Task 5). Read-only on the repositories: trees are read with `git archive`.
+# equivalence oracle (internal/pipeline, oracle_test.go: an incremental index
+# must equal a full index of the same tree). Read-only on the repositories: trees are read with `git archive`.
 #
 #   scripts/oracle-replay.sh <repo>[@commits] [<repo>[@commits] ...]
 #

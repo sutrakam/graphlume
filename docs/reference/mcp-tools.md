@@ -1052,7 +1052,7 @@ types, signatures and doc comments are kept. The saving depends on how much of
 the file is bodies, and every answer reports its own measured byte reduction.
 Measured on this project's own files: `internal/registry/registry.go` 53.2%,
 `internal/config/config.go` 58.0%, `internal/mcp/tools.go` 79.9%, the portal's
-JavaScript bundle 26.5% and `scripts/publish.sh` 3.5%. Formats it cannot prune, such as Markdown and YAML,
+JavaScript bundle 26.5% and one of its shell scripts 3.5%. Formats it cannot prune, such as Markdown and YAML,
 come back unchanged (0%).
 
 On the `compact` profile the `graphlume` front door runs it as

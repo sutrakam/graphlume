@@ -153,6 +153,16 @@ func (g *Graph) PathsMatchingVia(
 		}
 
 		err := g.forEachHop(ctx, runID, frontier, kinds, minConf, dirOut, visit)
+		if err == nil && len(kinds) == 0 {
+			// A call to an interface method runs one of the methods that
+			// implement it. IMPLEMENTS points concrete -> interface, so the
+			// way from the call to the code that runs is that edge read the
+			// other way. Without it every route that crosses an interface
+			// (a store, a gateway, a notifier) ends at the interface and the
+			// table behind it is "unreachable". Only when the caller named no
+			// kinds: one who names them asked for exactly those.
+			err = g.forEachHop(ctx, runID, frontier, []model.EdgeKind{model.EdgeImplements}, minConf, dirIn, visit)
+		}
 		if errors.Is(err, errNodeCap) {
 			break
 		}

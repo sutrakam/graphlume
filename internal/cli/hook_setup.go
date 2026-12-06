@@ -343,8 +343,13 @@ func ledgerCheck(ctx context.Context, root string) check {
 // cleanClaudeHooks takes GraphLume's hook out of Claude Code's settings, where
 // it would otherwise run a command that is gone.
 func cleanClaudeHooks(home, root string, dryRun bool) []string {
+	return cleanClaudeHooksAt(claudeSettings(home, root), dryRun)
+}
+
+// cleanClaudeHooksAt is cleanClaudeHooks for the settings files named.
+func cleanClaudeHooksAt(paths []string, dryRun bool) []string {
 	var actions []string
-	for _, path := range claudeSettings(home, root) {
+	for _, path := range paths {
 		data, err := claudeconfig.ReadFile(path)
 		if err != nil {
 			continue

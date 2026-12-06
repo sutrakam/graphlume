@@ -103,6 +103,23 @@ func nodePinsForHost() []nodePin {
 	return nil
 }
 
+// ManagedNodeAvailable reports whether this build has a pinned Node to
+// download for this machine.
+func ManagedNodeAvailable() bool { return len(nodePinsForHost()) > 0 }
+
+// NeedsNode reports whether any step is held back only because Node.js is
+// missing.
+func (p Plan) NeedsNode() bool {
+	for _, s := range p.Steps {
+		for _, t := range s.MissingTools {
+			if t == ToolNode {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ManagedNodeBin returns the bin directory of an installed managed Node, or
 // "" when there is none.
 func ManagedNodeBin() string {

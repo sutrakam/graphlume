@@ -76,7 +76,9 @@ type ImportResult struct {
 	// edges from the enclosing indexed definition or from the file's synthetic
 	// caller (registry.FileCallerKind).
 	Reattributed int
-	// Mapped counts reattributed relations stored as high rather than exact (engine.edge_correctness).
+	// Mapped counts reattributed relations stored as high rather than exact:
+	// their source was found by mapping, not named by the compiler
+	// (provenOnlyIfDirect), whatever engine.edge_correctness says.
 	Mapped int
 
 	// FileAnchored counts relations SCIP attributed to a file rather than to an
@@ -897,7 +899,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 				if !encl {
 					how = attrib.ByFileAnchor
 				}
-				if c := attrib.Confidence(e.Confidence, how); c != e.Confidence {
+				if c := provenOnlyIfDirect(e.Confidence, how); c != e.Confidence {
 					e.Confidence = c
 					res.Mapped++
 				}
@@ -1125,3 +1127,17 @@ type definition struct {
 // isLocalFQN reports whether fqn is a document-scoped symbol as the ingester
 // names one (see scip.qualifyFQN).
 func isLocalFQN(fqn string) bool { return strings.Contains(fqn, "#local ") }
+
+// provenOnlyIfDirect is c for an edge whose least direct endpoint was found
+// by m. An endpoint found by mapping (enclosing span, file anchor, line or
+// name) is the index's guess at what the compiler meant, so an exact c becomes
+// high. Unlike attrib.Confidence it holds with engine.edge_correctness off:
+// the switch governs how mapped compiler facts are ranked, not whether a guess
+// may be stored as proof. A direct match keeps the compiler's exact. It is the
+// rule the LSP bridge applies (internal/lsp/bridge.go).
+func provenOnlyIfDirect(c model.Confidence, m attrib.Match) model.Confidence {
+	if c == model.ConfidenceExact && !m.Direct() {
+		return model.ConfidenceHigh
+	}
+	return attrib.Confidence(c, m)
+}

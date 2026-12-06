@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/url"
@@ -145,7 +146,7 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	for _, e := range calleeEdges {
 		resp.Items = append(resp.Items, Item{
 			Kind:       "callee",
-			Name:       e.DstName,
+			Name:       cmp.Or(e.DstQualified, e.DstName),
 			Path:       e.EvidenceFile,
 			Line:       e.EvidenceLine,
 			Confidence: e.Confidence,
@@ -170,19 +171,28 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 		}
 	}
 
-	// 5. Associated HTTP route if applicable.
+	// 5. The routes this definition serves. A route is declared where the
+	// framework is told about it, usually not where the handler is, so the
+	// edge from the route is what says so; the file and line only identify a
+	// route declared inside the definition itself (an inline handler).
+	served := 0
 	if endpoints, err := s.deps.Registry.EndpointReport(ctx, runID); err == nil {
 		for _, ep := range endpoints {
-			if ep.FilePath == target.FilePath && (ep.Handler == target.Name || ep.HandlerID == target.ID || (ep.Line >= target.StartLine && ep.Line <= target.EndLine)) {
-				resp.Items = append(resp.Items, Item{
-					Kind: "endpoint",
-					Name: ep.Signature,
-					Path: ep.FilePath,
-					Line: ep.Line,
-					Why:  fmt.Sprintf("HTTP endpoint handled by %s", target.Name),
-				})
-				break
+			inline := ep.HandlerID == 0 && ep.FilePath == target.FilePath && ep.Line >= target.StartLine && ep.Line <= target.EndLine
+			if ep.HandlerID != target.ID && !inline {
+				continue
 			}
+			served++
+			if served > limit {
+				continue
+			}
+			resp.Items = append(resp.Items, Item{
+				Kind: "endpoint",
+				Name: ep.Signature,
+				Path: ep.FilePath,
+				Line: ep.Line,
+				Why:  fmt.Sprintf("HTTP endpoint handled by %s", target.Name),
+			})
 		}
 	}
 
@@ -214,9 +224,13 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	s.gate(ctx, resp, sel, "explore", aboutCallers)
 
 	resp.Notes = append(resp.Notes, fmt.Sprintf("Centrality: %s.", centralityDesc))
-	resp.Notes = append(resp.Notes, fmt.Sprintf("Visual Deep-Link: View interactive blast-radius at http://127.0.0.1:7777/#/s/%s via 'graphlume ui'.", url.PathEscape(target.Name)))
+	resp.Notes = append(resp.Notes, fmt.Sprintf("Visual: run 'graphlume ui' and open the symbol page for %s (the portal's #/s/%s) for its blast radius.", target.Name, url.PathEscape(target.Name)))
 
-	if callerTotal == 0 {
+	if callerTotal == 0 && served > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"No code calls %s: %d route(s) serve it. The framework calls a handler, so its callers are the routes listed, not call edges.",
+			target.Name, served))
+	} else if callerTotal == 0 {
 		resp.Notes = append(resp.Notes,
 			"No callers found in index. Note that an empty caller result is ambiguous: unindexed callers, dynamic dispatch, or reflection may exist.")
 	}

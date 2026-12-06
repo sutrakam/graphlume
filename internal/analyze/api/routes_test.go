@@ -1294,3 +1294,56 @@ app.get('/admin', requireAdmin, handleAdmin);
 		t.Errorf("express handler = %s, want handleAdmin", jsRoutes[0].Handler)
 	}
 }
+
+// A handler written as `value.Method` is a method of the value's type, and
+// several types share a method name. The route says which type when the file
+// does; when it does not, that is recorded rather than guessed.
+func TestExtractGoHandlerReceiver(t *testing.T) {
+	src := `package api
+
+func (s *Server) Routes(mux *http.ServeMux) {
+	capture := &CaptureHandler{svc: s.svc}
+	var refund RefundHandler
+	made := new(MadeHandler)
+	other := build()
+	led, err := ledger.NewHandler(db)
+	mux.HandleFunc("POST /capture", capture.Serve)
+	mux.HandleFunc("POST /refund", refund.Serve)
+	mux.HandleFunc("POST /made", made.Serve)
+	mux.HandleFunc("GET /healthz", Health{}.Serve)
+	mux.HandleFunc("GET /own", s.handleOwn)
+	mux.HandleFunc("GET /other", other.Serve)
+	mux.HandleFunc("GET /plain", plainHandler)
+	mux.HandleFunc("GET /led", led.Entries)
+	mux.HandleFunc("GET /pkg", handlers.Create)
+}
+`
+	want := map[string]struct {
+		recv string
+		sel  bool
+	}{
+		"POST /capture": {"CaptureHandler", true},
+		"POST /refund":  {"RefundHandler", true},
+		"POST /made":    {"MadeHandler", true},
+		"GET /healthz":  {"Health", true},
+		"GET /own":      {"Server", true},
+		"GET /other":    {"", true},
+		"GET /plain":    {"", false},
+		"GET /led":      {"Handler", true},
+		"GET /pkg":      {"", true},
+	}
+	got := 0
+	for _, r := range Extract("api/routes.go", []byte(src)) {
+		w, ok := want[r.Method+" "+r.Path]
+		if !ok {
+			continue
+		}
+		got++
+		if r.HandlerRecv != w.recv || r.HandlerSelector != w.sel {
+			t.Errorf("%s %s: receiver %q selector %v, want %q %v", r.Method, r.Path, r.HandlerRecv, r.HandlerSelector, w.recv, w.sel)
+		}
+	}
+	if got != len(want) {
+		t.Errorf("found %d of %d routes", got, len(want))
+	}
+}
