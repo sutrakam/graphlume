@@ -271,6 +271,7 @@ var oracleIgnoredTables = map[string]string{
 	"import_segments":     "an over-approximating lookup of imports by name segment; derived from file_imports, may hold imports that are gone",
 	"segment_index_built": "whether the run's segment lookups are built; bookkeeping, not a repository fact",
 	"compiler_imports":    "which cached compiler indexes a run's proof came from, and a digest of that proof; bookkeeping for skipping a re-import, not a repository fact",
+	"pending_changes":     "the changed files an incremental pass has not applied yet; empty once a pass finishes, bookkeeping, not a repository fact",
 }
 
 // oracleIgnoredColumns are columns of section tables no section hashes. "*"
