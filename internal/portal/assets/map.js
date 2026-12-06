@@ -61,6 +61,10 @@ const S = {
 const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
 const likePrefix = (p) => q(String(p).replace(/[\\%_]/g, (c) => '\\' + c) + '%');
 const confIn = () => `(${TIER_ORDER.filter((t) => RANK[t] >= RANK[S.floor]).map(q).join(',')})`;
+// A route or a forwarder is found in source text, so it is high at best and
+// never proven. Under "Proven only" those hops keep their best tier and the
+// floor applies to the calls after each handler.
+const routeConfIn = () => (S.floor === 'exact' ? `(${['exact', 'high'].map(q).join(',')})` : confIn());
 const kindIn = () => `(${(S.refs ? [...KINDS, 'REFERENCES'] : KINDS).map(q).join(',')})`;
 const minConf = (a, b) => (RANK[a] <= RANK[b] ? a : b);
 const maxConf = (a, b) => (RANK[a] >= RANK[b] ? a : b);
@@ -598,7 +602,7 @@ async function routesUnder(base, limit) {
            h.id AS id, h.name AS name, h.kind AS kind, hf.path AS path, h.start_line AS line, e.confidence AS c, e.evidence_line AS el
       FROM edges e JOIN symbols ep ON ep.id = e.src_id JOIN symbols h ON h.id = e.dst_id
       LEFT JOIN files epf ON epf.id = ep.file_id LEFT JOIN files hf ON hf.id = h.file_id
-     WHERE e.index_run_id = ${RUN} AND e.kind = 'EXPOSES' AND e.confidence IN ${confIn()}
+     WHERE e.index_run_id = ${RUN} AND e.kind = 'EXPOSES' AND e.confidence IN ${routeConfIn()}
        ${base ? `AND (${likeCol('hf.path', base)} OR ${likeCol('epf.path', base)})` : ''}
      ORDER BY ep.name, h.name LIMIT ${limit}`);
   return r.rows;
@@ -612,7 +616,7 @@ async function forwardersOf(routeIds) {
   const r = await sql('what forwards requests to these routes', `
     SELECT e.dst_id AS b, g.id AS id, g.name AS name, g.kind AS kind, gf.path AS path, g.start_line AS line, e.confidence AS c, e.evidence_line AS el
       FROM edges e JOIN symbols g ON g.id = e.src_id LEFT JOIN files gf ON gf.id = g.file_id
-     WHERE e.index_run_id = ${RUN} AND e.kind = 'CONSUMES' AND e.dst_id IN ${idList(routeIds)} AND e.confidence IN ${confIn()}
+     WHERE e.index_run_id = ${RUN} AND e.kind = 'CONSUMES' AND e.dst_id IN ${idList(routeIds)} AND e.confidence IN ${routeConfIn()}
      ORDER BY gf.path, e.evidence_line`);
   return r.rows;
 }
@@ -668,7 +672,10 @@ async function renderPipeline(base, depth) {
   edges.push(...w.edges);
 
   const hidden = allRoutes.size - routes.size;
-  const note = `${plural(allRoutes.size, 'route')} under ${where(base)}${hidden ? `, the first ${routes.size} shown` : ''}. ` +
+  const note = (S.floor === 'exact'
+      ? 'Routes are matched from source text and are never compiler-proven; “Proven only” applies to the calls after each handler. '
+      : '') +
+    `${plural(allRoutes.size, 'route')} under ${where(base)}${hidden ? `, the first ${routes.size} shown` : ''}. ` +
     (toData
       ? `Shown: only the calls on the shortest route from each handler to the ${plural(p.tables, 'table')} it reaches first (up to ${DATA_HOPS} calls deep). `
       : `No table is reached within ${DATA_HOPS} calls of these handlers at this confidence, so what they call is shown, ${plural(depth, 'hop')} deep. `) +
