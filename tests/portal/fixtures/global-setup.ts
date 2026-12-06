@@ -154,7 +154,14 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   fs.writeFileSync(path.join(project, 'estate.yml'), ['members:',
     ...Object.entries(members).map(([name, dir]) => `  - name: ${name}\n    index: ${path.join(dir, '.graphlume', 'index.db')}`),
     ''].join('\n'));
-  fs.appendFileSync(path.join(project, '.graphlume.yml'), '\nestate: estate.yml\n');
+  // The members sit outside this repository, and a repository's own
+  // .graphlume.yml may only name an estate inside it, so the estate is named in
+  // this run's user config: the way a person who trusts it does (docs/security.md).
+  const estateFile = path.join(project, 'estate.yml');
+  for (const dir of [path.join(home, 'Library', 'Application Support', 'graphlume'), path.join(home, '.config', 'graphlume')]) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'config.yml'), `\nestate: ${estateFile}\n`);
+  }
   process.env.PORTAL_MEMBERS = JSON.stringify(members);
   run('git', ['add', '-A'], project);
   run('git', ['-c', 'user.name=AR', '-c', 'user.email=ar@example.invalid', 'commit', '-q', '-m', 'bulk: routes and tables for the portal tests'], project);
