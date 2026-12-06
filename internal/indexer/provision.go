@@ -1234,9 +1234,11 @@ func (p *Provisioner) standaloneInstall(ctx context.Context, pin Pin) (Installed
 	}
 	binDir := filepath.Join(dir, "bin")
 	target := filepath.Join(binDir, pin.Binary)
-	// A 1.0 install of exactly this release is moved, not downloaded again.
-	if moved, err := migrateLegacyBinary(pin); err == nil && moved {
-		return Installed{Indexer: pin.Indexer, Path: target, Version: pin.Version}, nil
+	if p.Platform == "" {
+		// A 1.0 install of exactly this release is moved, not downloaded again.
+		if moved, err := migrateLegacyBinary(pin); err == nil && moved {
+			return Installed{Indexer: pin.Indexer, Path: target, Version: pin.Version}, nil
+		}
 	}
 	if err := os.MkdirAll(binDir, 0o750); err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.standaloneInstall", err)

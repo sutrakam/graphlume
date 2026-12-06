@@ -1,12 +1,17 @@
 package indexer
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 )
 
 // ShippedMarker, at the root of a full edition's toolchains folder, lists
@@ -121,4 +126,98 @@ func findToolchainDir(ix Indexer, version string) string {
 		return filepath.Join(root, name)
 	}
 	return ToolchainDir(ix, version)
+}
+
+// WriteShippedManifest records every file under root (but the marker) with
+// its size and SHA-256, for platform.
+func WriteShippedManifest(root, platform string) error {
+	m := shippedManifest{Platform: platform}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == ShippedMarker {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", rel)
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		sum, err := download.SHA256File(p)
+		if err != nil {
+			return err
+		}
+		m.Files = append(m.Files, shippedFile{Path: rel, Size: fi.Size(), SHA256: sum})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Path < m.Files[j].Path })
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(root, ShippedMarker), b, 0o644) //nolint:gosec // G306: read by every user of the edition
+}
+
+// VerifyShippedToolchains re-hashes every file root's marker lists and
+// returns those missing or changed. It fails only when there is no marker.
+func VerifyShippedToolchains(root string) (bad []string, err error) {
+	m, err := readShippedManifest(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range m.Files {
+		got, err := download.SHA256File(filepath.Join(root, filepath.FromSlash(f.Path)))
+		if err != nil || !download.EqualHex(got, f.SHA256) {
+			bad = append(bad, f.Path)
+		}
+	}
+	return bad, nil
+}
+
+// StageToolchains installs pack, for the platform its manifest names, into
+// dest (which must not exist) and writes the marker there: the
+// share/graphlume/toolchains folder of a full edition. Every file is checked
+// against this binary's pins exactly as `indexers install --from` checks it.
+// On failure dest is removed.
+func (p *Provisioner) StageToolchains(ctx context.Context, pack, dest string) ([]string, error) {
+	platform, err := packPlatformOf(pack)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidPackPlatform(platform); err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(dest); err == nil {
+		return nil, fmt.Errorf("%s exists; stage into a new folder", dest)
+	}
+	if err := os.MkdirAll(dest, 0o755); err != nil { //nolint:gosec // G301: read by every user of the edition
+		return nil, err
+	}
+	fail := func(err error) ([]string, error) { _ = os.RemoveAll(dest); return nil, err }
+	restore := setStageRoot(dest)
+	q := *p
+	q.Platform = platform
+	done, err := q.InstallFromBundle(ctx, pack)
+	restore()
+	if err != nil {
+		return fail(err)
+	}
+	if len(done) == 0 {
+		return fail(fmt.Errorf("%s installed nothing for %s", pack, platform))
+	}
+	if err := WriteShippedManifest(dest, platform); err != nil {
+		return fail(err)
+	}
+	return done, nil
 }

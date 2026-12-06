@@ -1,12 +1,16 @@
 package indexer
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
 
 func resetShipped() { shipped.once = sync.Once{}; shipped.root, shipped.dirs = "", nil }
@@ -118,5 +122,58 @@ func TestShippedMarkerRefusesAPathOutsideItsFolder(t *testing.T) {
 	writeMarker(t, root, hostPlatform(), shippedFile{Path: "../escape", Size: 1})
 	if _, err := readShippedManifest(root); err == nil {
 		t.Fatal("a marker path outside the folder was accepted")
+	}
+}
+
+func TestVerifyShippedToolchainsNamesAChangedFile(t *testing.T) {
+	root := t.TempDir()
+	writeShippedFile(t, root, "tool@1/bin/tool", "abc")
+	writeShippedFile(t, root, "tool@1/LICENSE", "MIT")
+	if err := WriteShippedManifest(root, hostPlatform()); err != nil {
+		t.Fatal(err)
+	}
+	m, err := readShippedManifest(root)
+	if err != nil || len(m.Files) != 2 || m.Files[0].Path != "tool@1/LICENSE" || len(m.Files[0].SHA256) != 64 {
+		t.Fatalf("marker = %+v, %v", m, err)
+	}
+	if bad, err := VerifyShippedToolchains(root); err != nil || len(bad) != 0 {
+		t.Fatalf("a fresh folder: %v %v", bad, err)
+	}
+	// Same size, other bytes: the runtime check (presence and size) still
+	// accepts it; the on-demand re-hash does not.
+	writeShippedFile(t, root, "tool@1/bin/tool", "abd")
+	withShipped(t, root)
+	if _, ok := pinnedBinary(shippedTool); !ok {
+		t.Fatal("the runtime check hashed the file")
+	}
+	if bad, _ := VerifyShippedToolchains(root); len(bad) != 1 || bad[0] != "tool@1/bin/tool" {
+		t.Fatalf("bad = %v", bad)
+	}
+	if _, err := VerifyShippedToolchains(t.TempDir()); err == nil {
+		t.Fatal("a folder with no marker verified")
+	}
+}
+
+func TestStageToolchainsRefusesAPackThatInstallsNothing(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	dest := filepath.Join(t.TempDir(), "share", "graphlume", "toolchains")
+	prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	_, err := prov.StageToolchains(context.Background(), packWith(t, "windows/amd64", nil), dest)
+	if err == nil || !strings.Contains(err.Error(), "installed nothing") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Fatal("a failed stage left its folder")
+	}
+	if ToolchainsDir() != os.Getenv(ToolchainDirEnv) {
+		t.Fatal("the staging root outlived StageToolchains")
+	}
+}
+
+func TestStageToolchainsRefusesAnExistingFolder(t *testing.T) {
+	prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	_, err := prov.StageToolchains(context.Background(), packWith(t, "linux/amd64", nil), t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "exists") {
+		t.Fatalf("err = %v", err)
 	}
 }

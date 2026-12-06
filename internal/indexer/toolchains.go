@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 )
@@ -14,12 +15,24 @@ import (
 // user may, to keep toolchains on another disk.
 const ToolchainDirEnv = "GRAPHLUME_TOOLCHAIN_DIR"
 
+// stageRoot, while StageToolchains runs, is where installs go instead of the
+// user's cache: the full edition's folder being built.
+var stageRoot atomic.Value // string
+
+func setStageRoot(dir string) (restore func()) {
+	stageRoot.Store(dir)
+	return func() { stageRoot.Store("") }
+}
+
 // ToolchainsDir is where GraphLume installs the toolchains it provisions:
 // os.UserCacheDir()/graphlume/toolchains, one directory per <tool>@<version>.
 // A cache directory, because every file in it can be fetched again and
 // checked against a pin; ~/.graphlume holds state that cannot. A full
 // edition's shipped folder is read by findToolchainDir and never written.
 func ToolchainsDir() string {
+	if v, _ := stageRoot.Load().(string); v != "" {
+		return v
+	}
 	if v := strings.TrimSpace(os.Getenv(ToolchainDirEnv)); v != "" {
 		return v
 	}
