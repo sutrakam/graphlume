@@ -137,7 +137,7 @@ func (r *Registry) BeginRun(ctx context.Context, accuracyMode, gitRev string) (*
 	}
 
 	started := r.now()
-	res, err := r.db.ExecContext(ctx,
+	res, err := r.db.Writer().ExecContext(ctx,
 		`INSERT INTO index_runs (status, committed, started_unix, git_revision, accuracy_mode, producer_version)
 		 VALUES ('indexing', 0, ?, ?, ?, ?)`,
 		started, nullString(gitRev), accuracyMode, r.producerVersion)
@@ -220,7 +220,7 @@ func (r *Registry) AddRecoveredPanics(ctx context.Context, runID, n int64) error
 	if n <= 0 {
 		return nil
 	}
-	if _, err := r.db.ExecContext(ctx,
+	if _, err := r.db.Writer().ExecContext(ctx,
 		`UPDATE index_runs SET recovered_panics = COALESCE(recovered_panics, 0) + ? WHERE id = ?`,
 		n, runID); err != nil {
 		return fmt.Errorf("registry: add recovered panics to run %d: %w", runID, err)
@@ -689,7 +689,7 @@ func nullString(s string) any {
 // part-way would claim the current build's rules for files the current build
 // never touched.
 func (r *Registry) StampProducer(ctx context.Context, runID int64, version string) error {
-	_, err := r.db.ExecContext(ctx,
+	_, err := r.db.Writer().ExecContext(ctx,
 		`UPDATE index_runs SET producer_version = ? WHERE id = ?`, version, runID)
 	if err != nil {
 		return fmt.Errorf("registry: stamp producer on run %d: %w", runID, err)
@@ -715,7 +715,7 @@ func (r *Registry) StampProducer(ctx context.Context, runID int64, version strin
 // Called only after a pass completes, for the same reason as StampProducer: a
 // run that failed part-way must not claim a revision it did not finish indexing.
 func (r *Registry) StampGitRevision(ctx context.Context, runID int64, rev string) error {
-	_, err := r.db.ExecContext(ctx,
+	_, err := r.db.Writer().ExecContext(ctx,
 		`UPDATE index_runs SET git_revision = ? WHERE id = ?`, nullString(rev), runID)
 	if err != nil {
 		return fmt.Errorf("registry: stamp git revision on run %d: %w", runID, err)
