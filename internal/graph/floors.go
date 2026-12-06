@@ -54,7 +54,10 @@ func (g *Graph) floorPasses(ctx context.Context, q Query) (Result, error) {
 				continue
 			}
 			settled[n.SymbolID] = true
-			if n.Confidence.Rank() > weakest.Nodes[i].Confidence.Rank() {
+			// >=, not >: the weakest pass already reports a node's cheapest
+			// route's confidence (search.go), possibly at fewer hops than
+			// that route has; the floor's pass supplies the route's depth.
+			if n.Confidence.Rank() >= weakest.Nodes[i].Confidence.Rank() {
 				kept := weakest.Nodes[i]
 				kept.Confidence, kept.Depth, kept.Via, kept.cost = n.Confidence, n.Depth, n.Via, n.cost
 				weakest.Nodes[i] = kept

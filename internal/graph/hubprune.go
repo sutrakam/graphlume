@@ -204,53 +204,6 @@ func percentileQuery(scans []edgeDir, nKinds, nConfs int) string {
 	return b.String()
 }
 
-// partitionHubs splits one frontier into the nodes that may be expanded and the
-// hubs that may not.
-//
-// Degrees are read with one grouped query per chunk per direction — the same
-// shape and the same chunking as forEachHop, so enabling pruning costs one
-// extra round trip per level, not one per node. When pruning is off this
-// function is never called and the traversal issues exactly the queries it
-// always did.
-func (g *Graph) partitionHubs(
-	ctx context.Context,
-	runID int64,
-	frontier []int64,
-	roots map[int64]struct{},
-	depth, limit int,
-	q Query,
-	scans []edgeDir,
-) (keep []int64, pruned []PrunedHub, err error) {
-	degrees, err := g.degrees(ctx, runID, frontier, q, scans)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	// depth is the level Traverse is ABOUT TO expand into, but frontier holds
-	// nodes already sitting at the level below it — the same nodes recorded in
-	// res.Nodes with Node.Depth == depth-1. A pruned hub's Depth must match
-	// that recorded Node.Depth, or a caller joining PrunedHubs to Nodes on
-	// depth gets a wrong answer.
-	nodeDepth := depth - 1
-
-	keep = make([]int64, 0, len(frontier))
-	for _, id := range frontier {
-		// Roots are never pruned. A caller who asked about a hub is asking for
-		// exactly the neighbours pruning would withhold, and returning a lone
-		// node for that query answers nothing.
-		if _, isRoot := roots[id]; isRoot {
-			keep = append(keep, id)
-			continue
-		}
-		if d := degrees[id]; d > limit {
-			pruned = append(pruned, PrunedHub{SymbolID: id, Degree: d, Depth: nodeDepth})
-			continue
-		}
-		keep = append(keep, id)
-	}
-	return keep, pruned, nil
-}
-
 // degrees counts, per frontier node, the edges the walk would follow from it.
 //
 // The count applies the query's own kind and confidence filters so it measures

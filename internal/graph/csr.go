@@ -343,7 +343,7 @@ func (c *CSRGraph) Degree(symbolID int64, dir Direction) int {
 	}
 }
 
-// Traverse executes a level-synchronous in-memory traversal matching Graph.Traverse semantics.
+// Traverse is the cost-ordered in-memory traversal; the same search as Graph.Traverse (search.go).
 func (c *CSRGraph) Traverse(ctx context.Context, q Query) (Result, error) {
 	if len(q.Roots) == 0 {
 		return Result{}, errors.New("graph: Query.Roots must contain at least one symbol id")
@@ -369,154 +369,61 @@ func (c *CSRGraph) Traverse(ctx context.Context, q Query) (Result, error) {
 		hubLimit = c.calculatePercentileDegree(q.HubPercentile, q.Direction)
 	}
 
-	res := Result{
-		Nodes: make([]Node, 0, min(q.MaxNodes, len(q.Roots)*8)),
-	}
-
-	// truncatedAtNodeCap finishes the traversal when expand hit the node budget.
-	// errNodeCap is the budget signal, not a failure: the result so far is valid
-	// and is returned with its truncation reason set, exactly as the SQL
-	// traversal does. Any other error is a real failure and is propagated.
-	truncatedAtNodeCap := func(err error, depth int) (Result, error) {
-		if !errors.Is(err, errNodeCap) {
-			return Result{}, fmt.Errorf("csr: expand frontier at depth %d: %w", depth, err)
-		}
-		res.truncate(fmt.Sprintf(
-			"node limit %d reached at depth %d, and the reachable set is larger than this result",
-			q.MaxNodes, depth))
-		res.noteHubPruning(hubLimit)
-		return res.finish(), nil
-	}
-
-	index := make(map[int32]int, q.MaxNodes)
-	var frontier []int32
-	seenRoots := make(map[int64]bool, len(q.Roots))
-
+	roots := make([]int64, 0, len(q.Roots))
 	for _, r := range q.Roots {
-		if seenRoots[r] {
+		if _, ok := c.idToNode[r]; ok {
+			roots = append(roots, r)
+		}
+	}
+
+	hk := searchHooks{
+		expand: func(ctx context.Context, from []int64, visit func(hop) error) error {
+			for _, id := range from {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				n := c.idToNode[id]
+				if q.Direction == Outgoing || q.Direction == Both {
+					if err := c.visitEdges(id, c.outEdges[c.outOffsets[n]:c.outOffsets[n+1]], allowedKinds, q.MinConfidence, visit); err != nil {
+						return err
+					}
+				}
+				if q.Direction == Incoming || q.Direction == Both {
+					if err := c.visitEdges(id, c.inEdges[c.inOffsets[n]:c.inOffsets[n+1]], allowedKinds, q.MinConfidence, visit); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		},
+	}
+	if hubLimit > 0 {
+		hk.degrees = func(_ context.Context, ids []int64) (map[int64]int, error) {
+			deg := make(map[int64]int, len(ids))
+			for _, id := range ids {
+				deg[id] = c.degreeForQuery(c.idToNode[id], q.Direction, allowedKinds, q.MinConfidence)
+			}
+			return deg, nil
+		}
+	}
+	return costSearch(ctx, q, roots, hubLimit, hk)
+}
+
+// visitEdges calls visit with one hop per edge in edges that passes the
+// query's kind and confidence filters, returning the first error.
+func (c *CSRGraph) visitEdges(from int64, edges []CSREdge, kinds map[model.EdgeKind]bool, minConf model.Confidence, visit func(hop) error) error {
+	for _, e := range edges {
+		if len(kinds) > 0 && !kinds[e.Kind] {
 			continue
 		}
-		seenRoots[r] = true
-
-		nodeIdx, exists := c.idToNode[r]
-		if !exists {
+		if minConf != "" && e.Confidence.Rank() < minConf.Rank() {
 			continue
 		}
-
-		if len(res.Nodes) >= q.MaxNodes {
-			res.truncate(fmt.Sprintf(
-				"node limit %d reached while seeding roots, and %d root(s) were dropped and nothing was expanded",
-				q.MaxNodes, len(q.Roots)-len(res.Nodes)))
-			return res.finish(), nil
+		if err := visit(hop{from: from, to: c.nodeToID[e.Target], kind: e.Kind, conf: e.Confidence}); err != nil {
+			return err
 		}
-
-		index[nodeIdx] = len(res.Nodes)
-		res.Nodes = append(res.Nodes, Node{
-			SymbolID:   r,
-			Depth:      0,
-			Confidence: model.ConfidenceExact,
-			cost:       0,
-		})
-		frontier = append(frontier, nodeIdx)
 	}
-
-	rootSet := make(map[int32]bool, len(frontier))
-	for _, r := range frontier {
-		rootSet[r] = true
-	}
-
-	for depth := 1; depth <= q.MaxDepth && len(frontier) > 0; depth++ {
-		var next []int32
-
-		for _, curr := range frontier {
-			if err := ctx.Err(); err != nil {
-				return Result{}, err
-			}
-
-			// Check hub degree pruning
-			if hubLimit > 0 && !rootSet[curr] {
-				deg := c.degreeForQuery(curr, q.Direction, allowedKinds, q.MinConfidence)
-				if deg > hubLimit {
-					res.PrunedHubs = append(res.PrunedHubs, PrunedHub{
-						SymbolID: c.nodeToID[curr],
-						Degree:   deg,
-						Depth:    depth - 1,
-					})
-					continue
-				}
-			}
-
-			parent := &res.Nodes[index[curr]]
-			parentConf := parent.Confidence
-			parentCost := parent.cost
-
-			// Expand neighbors based on Direction
-			expand := func(edges []CSREdge) error {
-				for _, edge := range edges {
-					if len(allowedKinds) > 0 && !allowedKinds[edge.Kind] {
-						continue
-					}
-					if q.MinConfidence != "" && edge.Confidence.Rank() < q.MinConfidence.Rank() {
-						continue
-					}
-
-					target := edge.Target
-					pathConf := weaker(parentConf, edge.Confidence)
-					pathCost := parentCost + EdgeCost(edge.Confidence)
-
-					if at, ok := index[target]; ok {
-						n := &res.Nodes[at]
-						if n.Depth == depth && betterVia(pathConf, pathCost, edge.Kind, n.Confidence, n.cost, n.Via) {
-							n.Confidence, n.Via, n.cost = pathConf, edge.Kind, pathCost
-						}
-						continue
-					}
-
-					if len(res.Nodes) >= q.MaxNodes {
-						return errNodeCap
-					}
-
-					index[target] = len(res.Nodes)
-					res.Nodes = append(res.Nodes, Node{
-						SymbolID:   c.nodeToID[target],
-						Depth:      depth,
-						Via:        edge.Kind,
-						Confidence: pathConf,
-						cost:       pathCost,
-					})
-					next = append(next, target)
-				}
-				return nil
-			}
-
-			if q.Direction == Outgoing || q.Direction == Both {
-				start := c.outOffsets[curr]
-				end := c.outOffsets[curr+1]
-				if err := expand(c.outEdges[start:end]); err != nil {
-					return truncatedAtNodeCap(err, depth)
-				}
-			}
-
-			if q.Direction == Incoming || q.Direction == Both {
-				start := c.inOffsets[curr]
-				end := c.inOffsets[curr+1]
-				if err := expand(c.inEdges[start:end]); err != nil {
-					return truncatedAtNodeCap(err, depth)
-				}
-			}
-		}
-
-		frontier = next
-	}
-
-	if len(frontier) > 0 {
-		res.truncate(fmt.Sprintf(
-			"depth limit %d reached, and %d node(s) at the limit were not expanded",
-			q.MaxDepth, len(frontier)))
-	}
-
-	res.noteHubPruning(hubLimit)
-	return res.finish(), nil
+	return nil
 }
 
 func (c *CSRGraph) degreeForQuery(node int32, dir Direction, kinds map[model.EdgeKind]bool, minConf model.Confidence) int {

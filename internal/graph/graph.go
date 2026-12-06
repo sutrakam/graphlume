@@ -96,9 +96,11 @@ type Graph struct {
 	// index swap rather than quietly serving a run that has been retired.
 	runID int64
 
-	// afterLevel runs after each expanded BFS level. It exists so a test can
-	// cancel a context mid-traversal deterministically instead of racing a
-	// timer against a query, in the same spirit as registry's injectable clock.
+	// afterLevel runs after each expanded batch of equal-cost routes in
+	// Traverse (each BFS level in Paths), with the depth it discovered into.
+	// It exists so a test can cancel a context mid-traversal deterministically
+	// instead of racing a timer against a query, in the same spirit as
+	// registry's injectable clock.
 	afterLevel func(depth int)
 
 	// hubMu guards hubLimits. A Graph still performs no writes to the database

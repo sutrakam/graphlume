@@ -50,7 +50,9 @@ func TestSinglePassWithTheSwitchOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := nodeByID(t, res, 4); n.Confidence != model.ConfidenceLow {
-		t.Fatalf("node 4: %s, want low: the switch is off", n.Confidence)
+	// The 3-hop exact route (cost 3) is cheaper than 1 -low-> 4 (cost 13), so
+	// one pass already reports exact; it keeps the fewest hops, the floors would not.
+	if n := nodeByID(t, res, 4); n.Confidence != model.ConfidenceExact || n.Depth != 1 {
+		t.Fatalf("node 4: %s at depth %d, want exact at depth 1: the switch is off", n.Confidence, n.Depth)
 	}
 }

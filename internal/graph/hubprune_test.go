@@ -266,7 +266,7 @@ func TestHubPruningRejectsAnOutOfRangePercentile(t *testing.T) {
 
 // TestHubPruningDepthMatchesNodeDepth pins that PrunedHub.Depth agrees with
 // the SAME node's Node.Depth in Result.Nodes. A pruned hub is still reported
-// as a Node (partitionHubs never withholds reachability, only expansion), so
+// as a Node (pruning never withholds reachability, only expansion), so
 // the two records describe the same discovery and a caller joining
 // PrunedHubs to Nodes on depth must get a consistent answer.
 //
