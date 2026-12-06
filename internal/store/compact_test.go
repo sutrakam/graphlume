@@ -220,3 +220,43 @@ func TestCompactWithOpenReader(t *testing.T) {
 func openPlain(path string) (*sql.DB, error) {
 	return sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)")
 }
+
+// The checkpoint runs on the writer connection, so it waits for an open write
+// transaction to finish instead of running beside it on a reader connection.
+func TestCheckpointWaitsForTheWriter(t *testing.T) {
+	ctx := context.Background()
+	db := openMigrated(t, filepath.Join(t.TempDir(), "idx.db"))
+	if !db.SeparateWriter() {
+		t.Fatal("the disk store has no separate writer; this test would prove nothing")
+	}
+	tx, err := db.BeginWrite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE held(x)`); err != nil {
+		t.Fatal(err)
+	}
+
+	type outcome struct {
+		mode string
+		err  error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		mode, err := checkpointWAL(ctx, db)
+		done <- outcome{mode, err}
+	}()
+	select {
+	case o := <-done:
+		_ = tx.Rollback()
+		t.Fatalf("checkpoint ran beside an open write transaction (%q, %v); it must use the writer connection", o.mode, o.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	o := <-done
+	if o.err != nil || o.mode != "truncate" {
+		t.Fatalf("checkpoint after the writer committed = %q, %v; want truncate", o.mode, o.err)
+	}
+}

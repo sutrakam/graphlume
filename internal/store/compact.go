@@ -133,8 +133,8 @@ type CompactResult struct {
 // an in-memory database.
 //
 // The caller must hold the index's write lock, as every writer does: Compact
-// writes. Readers are never blocked: each chunk is a short transaction under
-// WAL, and the checkpoint does not wait for a reader (see checkpointWAL).
+// writes. Readers are never blocked: each chunk is a short write on the writer
+// connection under WAL, and the checkpoint does not wait for a reader (see checkpointWAL).
 func Compact(ctx context.Context, db *DB) (CompactResult, error) {
 	return compact(ctx, db, CompactMinFreeBytes, CompactMinFreeFraction)
 }
@@ -152,17 +152,18 @@ func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64) (
 		return res, nil
 	}
 
+	w := db.Writer()
 	deadline := time.Now().Add(compactBudget)
 	remaining := before.FreePages
 	for remaining > 0 && time.Now().Before(deadline) {
 		if err := ctx.Err(); err != nil {
 			break
 		}
-		if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", compactChunkPages)); err != nil {
+		if _, err := w.ExecContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", compactChunkPages)); err != nil {
 			return res, fmt.Errorf("reclaim free pages: %w", err)
 		}
 		var n int64
-		if err := db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&n); err != nil {
+		if err := w.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&n); err != nil {
 			return res, fmt.Errorf("reclaim free pages: %w", err)
 		}
 		if n >= remaining {
@@ -183,14 +184,15 @@ func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64) (
 // checkpointWAL copies the write-ahead log into the main file and empties it.
 //
 // TRUNCATE also cuts the -wal file to zero bytes, but it needs every reader to
-// be past the log's end. With the connection's busy timeout in force a
-// reader (the MCP server, the portal) would hold the writer for up to that
-// timeout, so it runs with the timeout at zero: when a reader is in the way it
-// reports busy at once, and a PASSIVE checkpoint copies what it can instead.
+// be past the log's end. It runs on the writer connection, so it waits for an
+// open write transaction to finish rather than running beside it. With the
+// busy timeout in force a reader (the MCP server, the portal) would hold the
+// writer for up to that timeout, so it lowers the writer connection's timeout
+// to zero for itself alone: when a reader is in the way it reports busy at once, and a PASSIVE checkpoint copies what it can instead.
 // The log is then reused from the start by later writes rather than growing.
 func checkpointWAL(ctx context.Context, db *DB) (string, error) {
 	defer db.guard.exclusive()()
-	conn, err := db.Conn(ctx)
+	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
 		return "", err
 	}
