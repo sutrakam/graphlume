@@ -47,7 +47,7 @@ func TestLibraryPinIsFoundByItsPackageDirectory(t *testing.T) {
 		t.Fatalf("another version was taken for the pinned one: %+v", inst)
 	}
 	dir := writeLibrary(t, home, "svelte2tsx", pin.Version)
-	if len(pin.Peers) == 0 {
+	if len(pin.peerPackages()) == 0 {
 		t.Fatal("svelte2tsx pins no peers")
 	}
 	// A peer missing: svelte2tsx alone is not ready.
@@ -56,14 +56,14 @@ func TestLibraryPinIsFoundByItsPackageDirectory(t *testing.T) {
 	}
 	// A peer at another version (an install from before a re-pin) is not
 	// the pinned one either, so the re-pinned peer gets installed.
-	for _, peer := range pin.Peers {
+	for _, peer := range pin.peerPackages() {
 		writeLibrary(t, home, peer.Package, peer.Version)
 	}
-	writeLibrary(t, home, pin.Peers[0].Package, "0.0.1")
+	writeLibrary(t, home, pin.peerPackages()[0].Package, "0.0.1")
 	if inst, ok := p.Available(ctx, pin); ok {
-		t.Fatalf("found %+v with %s at another version", inst, pin.Peers[0].Package)
+		t.Fatalf("found %+v with %s at another version", inst, pin.peerPackages()[0].Package)
 	}
-	writeLibrary(t, home, pin.Peers[0].Package, pin.Peers[0].Version)
+	writeLibrary(t, home, pin.peerPackages()[0].Package, pin.peerPackages()[0].Version)
 	inst, ok := p.Available(ctx, pin)
 	if !ok || inst.Path != dir || inst.Version != pin.Version || !inst.Preexisting {
 		t.Fatalf("Available = %+v, %v; want the package directory %s at %s", inst, ok, dir, pin.Version)
@@ -74,14 +74,13 @@ func TestLibraryPinIsFoundByItsPackageDirectory(t *testing.T) {
 // names every package it installs.
 func TestRefNamesThePeers(t *testing.T) {
 	pin := Svelte2TSXPin()
-	want := "svelte2tsx@" + pin.Version + " (with " +
-		pin.Peers[0].Package + "@" + pin.Peers[0].Version + ", " +
-		pin.Peers[1].Package + "@" + pin.Peers[1].Version + ")"
-	if got := pin.Ref(); got != want {
+	if len(pin.Peers) != 0 {
+		t.Fatalf("svelte2tsx still pins SHA-256 peers: %+v", pin.Peers)
+	}
+	if got, want := pin.Ref(), "svelte2tsx@0.7.63 (with svelte@5.57.3, typescript@5.9.3)"; got != want {
 		t.Errorf("Ref() = %q, want %q", got, want)
 	}
-	pin.Peers = nil
-	if got := pin.Ref(); got != "svelte2tsx@"+pin.Version {
+	if got := (Pin{Channel: ChannelNPM, NPMPackage: "x", Version: "1"}).Ref(); got != "x@1" {
 		t.Errorf("Ref() without peers = %q", got)
 	}
 	if indexerSize[Svelte2TSX] == "" {
@@ -109,6 +108,10 @@ func TestLibraryPinInstallsIntoTheNPMPrefix(t *testing.T) {
 			}
 		case contains(c.Args, "install"):
 			writeLibrary(t, home, "svelte2tsx", pin.Version)
+			// npm installs the peers the closure pins beside it.
+			for _, peer := range pin.peerPackages() {
+				writeLibrary(t, home, peer.Package, peer.Version)
+			}
 		}
 		return Result{}, nil
 	})

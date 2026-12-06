@@ -321,9 +321,9 @@ var pins = []Pin{
 		// svelte2tsx is the Svelte language tools' converter from a .svelte
 		// component to TypeScript, with a source map back to the component.
 		// It is a library with no command: GraphLume runs it with node through
-		// a script of its own (internal/pipeline/svelte2tsx.cjs). npm installs
-		// its peer dependencies beside it; its peers, the svelte compiler it
-		// parses with and typescript, are pinned with their own digests.
+		// a script of its own (internal/pipeline/svelte2tsx.cjs). Its closure,
+		// the svelte compiler it parses with, typescript and their
+		// dependencies, is pinned by SHA-512 in npmManifests.
 		Indexer:       Svelte2TSX,
 		Language:      "svelte",
 		Version:       "0.7.63",
@@ -334,10 +334,6 @@ var pins = []Pin{
 		// A pin is a release that had been public for at least 14 days when
 		// it was pinned, so a supply-chain problem has had time to surface:
 		// svelte 5.57.3 was published 2026-10-26, typescript 5.9.3 2025-09-30.
-		Peers: []NPMPeer{
-			{Package: "svelte", Version: "5.57.3", TarballSHA256: "afda776761670addcd6f4345c1b4b0665c8dd11b82961cbfee9696d5d9f4546a"},
-			{Package: "typescript", Version: "5.9.3", TarballSHA256: "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3"},
-		},
 		InstallHint: "graphlume init --indexers (offered for a TypeScript project with a svelte.config file)",
 	},
 }
@@ -482,9 +478,9 @@ func (p Pin) Ref() string {
 		return p.Module + "@" + p.Version
 	case ChannelNPM:
 		ref := p.NPMPackage + "@" + p.Version
-		if len(p.Peers) > 0 {
-			peers := make([]string, len(p.Peers))
-			for i, peer := range p.Peers {
+		if pp := p.peerPackages(); len(pp) > 0 {
+			peers := make([]string, len(pp))
+			for i, peer := range pp {
 				peers[i] = peer.Package + "@" + peer.Version
 			}
 			ref += " (with " + strings.Join(peers, ", ") + ")"
@@ -1150,7 +1146,7 @@ func dropNestedPeers(pin Pin) error {
 	if mod == "" {
 		return nil
 	}
-	for _, peer := range pin.Peers {
+	for _, peer := range pin.peerPackages() {
 		nested := filepath.Join(mod, "node_modules", filepath.FromSlash(peer.Package))
 		if err := os.RemoveAll(nested); err != nil {
 			return fmt.Errorf("remove the unpinned %s under %s: %w", peer.Package, pin.NPMPackage, err)
@@ -1168,7 +1164,7 @@ func libraryAvailable(pin Pin) (Installed, bool) {
 	if v, ok := installedVersion(pin.NPMPackage); !ok || v != pin.Version {
 		return Installed{}, false
 	}
-	for _, peer := range pin.Peers {
+	for _, peer := range pin.peerPackages() {
 		if v, ok := installedVersion(peer.Package); !ok || v != peer.Version {
 			return Installed{}, false
 		}
@@ -1200,6 +1196,29 @@ func installedVersion(pkg string) (string, bool) {
 		return "", false
 	}
 	return meta.Version, true
+}
+
+// peerPackages are the packages installed beside an npm pin: its own Peers
+// when it pins them, else the peers its npm manifest names, at the version
+// the closure pins (with no SHA-256: the closure is checked by SHA-512).
+func (p Pin) peerPackages() []NPMPeer {
+	if len(p.Peers) > 0 {
+		return p.Peers
+	}
+	m, ok := NPMManifestFor(p.Indexer)
+	if !ok {
+		return nil
+	}
+	var out []NPMPeer
+	for _, name := range m.Peers {
+		for _, d := range m.Deps {
+			if d.Name == name {
+				out = append(out, NPMPeer{Package: name, Version: d.Version})
+				break
+			}
+		}
+	}
+	return out
 }
 
 // Svelte2TSXPin is the pin of the Svelte component converter.

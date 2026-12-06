@@ -6,7 +6,7 @@ import (
 )
 
 func TestNPMManifestCoversNativePins(t *testing.T) {
-	for _, ix := range []Indexer{SCIPTypeScript, SCIPPython} {
+	for _, ix := range []Indexer{SCIPTypeScript, SCIPPython, Svelte2TSX} {
 		var pin Pin
 		for _, p := range Pins() {
 			if p.Indexer == ix {
@@ -54,5 +54,35 @@ func TestNPMPackageURLDropsScopeFromBasename(t *testing.T) {
 	p := NPMPackage{Name: "@sourcegraph/scip-typescript", Version: "0.3.14"}
 	if got := p.URL(); got != "https://registry.npmjs.org/@sourcegraph/scip-typescript/-/scip-typescript-0.3.14.tgz" {
 		t.Fatalf("URL = %q", got)
+	}
+}
+
+func TestNPMManifestSvelteClosureIsExact(t *testing.T) {
+	m, ok := NPMManifestFor(Svelte2TSX)
+	if !ok {
+		t.Fatal("no svelte2tsx closure")
+	}
+	if m.Top.Name != "svelte2tsx" || m.Top.Version != "0.7.63" || m.Entry != "" {
+		t.Fatalf("top = %+v, entry %q", m.Top, m.Entry)
+	}
+	if len(m.Deps) != 22 {
+		t.Fatalf("%d deps, want 22", len(m.Deps))
+	}
+	dirs := map[string]bool{}
+	got := map[string]string{}
+	for _, d := range m.Deps {
+		if dirs[d.Dir()] {
+			t.Errorf("two packages at %s", d.Dir())
+		}
+		dirs[d.Dir()] = true
+		got[d.Name] = d.Version
+	}
+	for name, v := range map[string]string{"svelte": "5.57.3", "typescript": "5.9.3", "@types/estree": "1.0.10", "acorn": "8.19.0", "magic-string": "0.30.21"} {
+		if got[name] != v {
+			t.Errorf("%s@%s, want %s", name, got[name], v)
+		}
+	}
+	if strings.Join(m.Peers, ",") != "svelte,typescript" {
+		t.Errorf("peers = %v", m.Peers)
 	}
 }

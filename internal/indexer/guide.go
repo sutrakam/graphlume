@@ -647,7 +647,7 @@ func pinnedIndexerItem(pin Pin, lang Language, after string) SetupItem {
 	// 85 MB scip-java release. An empty size leaves the row out.
 	size := indexerSize[pin.Indexer]
 	pinned := " (pinned version)"
-	if len(pin.Peers) > 0 {
+	if len(pin.peerPackages()) > 0 {
 		pinned = " (pinned versions)"
 	}
 	return SetupItem{
