@@ -19,6 +19,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/archive"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // bundleEntry is one file of an air-gap bundle, as this binary's pins
@@ -220,9 +221,19 @@ func packPlatformOf(pack string) (string, error) {
 // this binary, and returns what it installed. Entries the pins do not name
 // are never extracted; each file is checked against the pin's digest by the
 // same code an online install uses.
+//
+// GRAPHLUME_OFFLINE forbids the network, not a pack already on disk: that is
+// how an offline machine gets its indexers, so the environment's layer alone
+// does not refuse it (the files are served on loopback, which it allows). A
+// policy, user or repository lock still does.
 func (p *Provisioner) InstallFromBundle(ctx context.Context, bundle string) ([]string, error) {
 	if by := p.Restrictions.DownloadsForbiddenBy; by != "" {
-		return nil, fmt.Errorf("%s forbids installing indexers on this machine; ask whoever manages it", by)
+		if !strings.HasPrefix(by, "environment ("+security.OfflineEnv+"=") {
+			return nil, fmt.Errorf("%s forbids installing indexers on this machine; ask whoever manages it", by)
+		}
+		cp := *p
+		cp.Restrictions.DownloadsForbiddenBy = ""
+		p = &cp
 	}
 	want := p.platform()
 	got, err := packPlatformOf(bundle)

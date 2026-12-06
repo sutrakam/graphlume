@@ -242,3 +242,40 @@ func TestInstallFromBundleRefusesAFileWithNoManifest(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// GRAPHLUME_OFFLINE forbids the network; a pack on disk is how an offline
+// machine gets its indexers, so it must still install (each file checked
+// against its pin). A policy or config lock still refuses it.
+func TestInstallFromBundleWorksUnderGraphlumeOffline(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a bundle from fake tarballs")
+	}
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	t.Setenv("GRAPHLUME_OFFLINE", "1")
+	var py bundleEntry
+	for _, e := range bundleEntries() {
+		if e.Kind == "npm" && strings.Contains(e.Name, "scip-python") {
+			py = e
+		}
+	}
+	p := packWith(t, hostPlatform(), map[string]string{py.Path: "not the real tarball"})
+	prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	prov.Restrictions.DownloadsForbiddenBy = "environment (GRAPHLUME_OFFLINE=1)"
+	_, err := prov.InstallFromBundle(context.Background(), p)
+	if err == nil {
+		t.Fatal("a tampered entry was installed")
+	}
+	if strings.Contains(err.Error(), "forbid") || strings.Contains(err.Error(), "not downloading") {
+		t.Fatalf("GRAPHLUME_OFFLINE refused a local pack: %v", err)
+	}
+}
+
+func TestInstallFromBundleRefusedByAPolicyLock(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	prov.Restrictions.DownloadsForbiddenBy = "OS policy (/etc/graphlume/policy.yml)"
+	_, err := prov.InstallFromBundle(context.Background(), packWith(t, hostPlatform(), nil))
+	if err == nil || !strings.Contains(err.Error(), "forbids installing indexers") {
+		t.Fatalf("err = %v", err)
+	}
+}
