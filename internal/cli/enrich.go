@@ -452,11 +452,17 @@ func refreshFiguresLocked(ctx stdctx.Context, reg *registry.Registry, dbPath str
 // spawnEnricher starts `graphlume enrich` detached from this terminal, its
 // output in .graphlume/logs/enrich.log.
 func spawnEnricher(g *Global, allowBuild bool) error {
+	return spawnEnricherAt(g.Config().RepoRoot, filepath.Dir(g.DBPath()), allowBuild)
+}
+
+// spawnEnricherAt starts `graphlume enrich` detached for the project at root,
+// whose index directory is indexDir, its output in indexDir/logs/enrich.log.
+func spawnEnricherAt(root, indexDir string, allowBuild bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	logPath, err := enrichLogPath(filepath.Dir(g.DBPath()))
+	logPath, err := enrichLogPath(indexDir)
 	if err != nil {
 		return err
 	}
@@ -465,12 +471,12 @@ func spawnEnricher(g *Global, allowBuild bool) error {
 		return err
 	}
 	defer func() { _ = logf.Close() }()
-	args := []string{"enrich", "--detached", "--project", g.Config().RepoRoot}
+	args := []string{"enrich", "--detached", "--project", root}
 	if allowBuild {
 		args = append(args, "--allow-repo-build")
 	}
 	c := exec.Command(exe, args...) //nolint:gosec // G204: this binary, re-run with fixed arguments
-	c.Dir = g.Config().RepoRoot
+	c.Dir = root
 	c.Stdin = nil
 	c.Stdout, c.Stderr = logf, logf
 	return startDetached(c)
