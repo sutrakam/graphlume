@@ -170,17 +170,17 @@ func fileVectors(ctx context.Context, tx *sql.Tx, meta map[string]string, runID 
 
 // writeFileVectors stores w's vectors for the eligible symbols just written
 // for path, when the index's vectors are w's model's and are runID's. prior
-// are the vectors the file's previous symbols held (fileVectors). It returns
-// how many it stored.
+// are the vectors the file's previous symbols held (fileVectors); a symbol in
+// kept still holds its vector and is skipped. It returns how many it stored.
 func writeFileVectors(ctx context.Context, tx *sql.Tx, meta map[string]string, runID int64, path string,
-	symbols []model.Symbol, prior []PriorVector, w VectorWriter) (int64, error) {
+	symbols []model.Symbol, prior []PriorVector, w VectorWriter, kept map[int64]bool) (int64, error) {
 	if !writesVectors(meta, runID, w) {
 		return 0, nil
 	}
 	var sources []EmbeddingSource
 	for i := range symbols {
 		s := &symbols[i]
-		if !Embeddable(s.Kind) || s.ID <= 0 {
+		if !Embeddable(s.Kind) || s.ID <= 0 || kept[s.ID] {
 			continue
 		}
 		sources = append(sources, EmbeddingSource{

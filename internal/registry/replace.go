@@ -270,7 +270,7 @@ func (r *Registry) replaceFileTx(
 
 	// The new symbols' vectors, in this transaction, so no reader sees the
 	// file's symbols without them; and the meta follows what changed.
-	addedVectors, err := writeFileVectors(ctx, tx, meta, runID, file.Path, symbols, priorVectors, o.vectors)
+	addedVectors, err := writeFileVectors(ctx, tx, meta, runID, file.Path, symbols, priorVectors, o.vectors, rows.keptVectors)
 	if err != nil {
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}
@@ -282,10 +282,12 @@ func (r *Registry) replaceFileTx(
 }
 
 // replacedRows is what both ways of replacing a file's rows hand the shared
-// tail of replaceFileTx: the vectors that went, and each placeholder's row id.
+// tail of replaceFileTx: the vectors that went, each placeholder's row id, and
+// the symbols whose vector an in-place update kept.
 type replacedRows struct {
 	removedVectors int64
 	realID         map[int64]int64
+	keptVectors    map[int64]bool // symbol ids whose vector stayed in place
 }
 
 // replaceByDelete is the original replacement: delete the file row (its

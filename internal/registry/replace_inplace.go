@@ -157,20 +157,21 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 	for _, i := range m.Removed {
 		gone = append(gone, oldIDs[i])
 	}
-	var changed []int64
+	var changed, keepVec []int64
+	keptVec := map[int64]bool{}
 	for _, p := range m.Pairs {
 		if SignatureOf(old[p[0]]) != SignatureOf(symbols[p[1]]) {
 			changed = append(changed, oldIDs[p[0]])
+		}
+		if Embeddable(symbols[p[1]].Kind) && sameEmbeddedText(old[p[0]], symbols[p[1]]) {
+			keepVec = append(keepVec, oldIDs[p[0]])
+			keptVec[oldIDs[p[0]]] = true
 		}
 	}
 	affected := append(append([]int64(nil), gone...), changed...)
 
 	// Who loses an edge, read before anything is deleted.
 	touching, err := evidenceFilesInto(ctx, tx, runID, file.Path, affected)
-	if err != nil {
-		return err
-	}
-	removedVectors, err := fileVectorCount(ctx, tx, runID, file.Path)
 	if err != nil {
 		return err
 	}
@@ -216,7 +217,6 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 			   SET resolution = 'pending', resolved_symbol_id = NULL,
 			       resolution_source = '', prior_resolution = ''
 			 WHERE resolved_symbol_id IN (SELECT value FROM json_each(?))`, []any{affectedJSON}},
-		{"delete vectors", `DELETE FROM symbol_embeddings WHERE symbol_id IN (SELECT id FROM symbols WHERE file_id = ?)`, []any{fileID}},
 		{"delete test coverage", `DELETE FROM symbol_coverage WHERE symbol_id IN (SELECT id FROM symbols WHERE file_id = ?)`, []any{fileID}},
 		{"delete compiler coverage", `DELETE FROM compiler_coverage WHERE file_id = ?`, []any{fileID}},
 	}
@@ -233,6 +233,18 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 				defaultParseStatus(file.ParseStatus), nullString(file.ParseError), file.DetectedBy,
 				file.ExtractorVersion, fileID}},
 	)
+	// The vectors of symbols whose embedded text is unchanged stay; the rest go.
+	res, err := tx.ExecContext(ctx, `
+		DELETE FROM symbol_embeddings
+		 WHERE symbol_id IN (SELECT id FROM symbols WHERE file_id = ?)
+		   AND symbol_id NOT IN (SELECT value FROM json_each(?))`, fileID, jsonIDs(keepVec))
+	if err != nil {
+		return fmt.Errorf("delete vectors: %w", err)
+	}
+	removedVectors, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("delete vectors: %w", err)
+	}
 	for _, s := range steps {
 		if _, err := tx.ExecContext(ctx, s.q, s.args...); err != nil {
 			return fmt.Errorf("%s: %w", s.what, err)
@@ -305,8 +317,17 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 		return fmt.Errorf("mark rollup dirty: %w", err)
 	}
 	*rep = ReplaceReport{Kept: len(m.Pairs), Removed: len(m.Removed), Added: len(m.Added), Touching: touching, KeptCompilerEdges: kept}
-	out.removedVectors, out.realID = removedVectors, realID
+	out.removedVectors, out.realID, out.keptVectors = removedVectors, realID, keptVec
 	return nil
+}
+
+// sameEmbeddedText reports whether a stored symbol and its replacement embed the
+// same text: kind, name and qualified name equal, and the stored (redacted)
+// signature and doc equal the replacement's after redactSymbolText. The path is
+// the file's and does not change in place; lines are not embedded.
+func sameEmbeddedText(stored, next model.Symbol) bool {
+	return stored.Kind == next.Kind && stored.Name == next.Name && stored.FQN == next.FQN &&
+		stored.Signature == redactSymbolText(next.Signature) && stored.Doc == redactSymbolText(next.Doc)
 }
 
 // evidenceFilesInto is the files other than path whose edges have an endpoint
