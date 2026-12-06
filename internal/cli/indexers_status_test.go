@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 )
 
 // TestIndexersListShowsBlockedSteps pins a defect in which a safety gate was
@@ -52,5 +54,18 @@ func TestIndexersListShowsBlockedSteps(t *testing.T) {
 	if strings.Contains(out, "ready") && !strings.Contains(out, "found on PATH") {
 		t.Errorf("bare \"ready\" for a java step: a blocked step is being reported "+
 			"as usable, which is the defect this test exists for:\n%s", out)
+	}
+}
+
+// A full edition's own copy is not one found on PATH.
+func TestStepStatusNamesTheFullEdition(t *testing.T) {
+	s := indexer.Step{Project: indexer.Project{Language: indexer.LangPython},
+		Installed: indexer.Installed{Preexisting: true, Shipped: true}}
+	if got := stepStatus(indexer.Plan{}, s); got != "ready (full edition)" {
+		t.Fatalf("shipped: %q", got)
+	}
+	s.Installed.Shipped = false
+	if got := stepStatus(indexer.Plan{}, s); got != "ready (found on PATH)" {
+		t.Fatalf("PATH: %q", got)
 	}
 }

@@ -52,8 +52,8 @@ func TestOfflineCheck(t *testing.T) {
 	if c.Name != "offline proof" || c.Status != "ok" || !strings.HasPrefix(c.Detail, "yes") || !strings.Contains(c.Detail, "/opt/share/graphlume/toolchains") {
 		t.Fatalf("ready: %+v", c)
 	}
-	gaps := []indexer.SetupItem{{Language: "Python", Missing: "scip-python", Manual: "graphlume indexers install"},
-		{Language: "Go", Missing: "Go module dependencies (empty or incomplete module cache)", Manual: "go mod download"}}
+	gaps := []indexer.SetupItem{{Kind: indexer.SetupIndexer, Language: "Python", Missing: "scip-python", Manual: "graphlume indexers install"},
+		{Kind: indexer.SetupFetch, Language: "Go", Missing: "Go module dependencies (empty or incomplete module cache)", Manual: "go mod download"}}
 	c = offlineCheck(gaps, "linux/amd64", "")
 	if c.Status != "warn" || !strings.HasPrefix(c.Detail, "no: 2 things are missing") || len(c.Examples) != 2 ||
 		c.Examples[0] != "Python: scip-python (graphlume indexers install)" ||
@@ -67,5 +67,23 @@ func TestDoctorOfflineOnARepositoryWithNothingToProve(t *testing.T) {
 	out, err := run(t, root, "doctor", "--offline")
 	if err != nil || !strings.Contains(out, "offline proof") || !strings.Contains(out, "yes") {
 		t.Fatalf("err %v:\n%s", err, out)
+	}
+}
+
+// A pack carries indexers and Node, nothing else: gaps it cannot fill are
+// not sent to it, and an installed full edition is not offered again.
+func TestOfflineCheckSendsOnlyWhatAPackFillsToAPack(t *testing.T) {
+	notPack := []indexer.SetupItem{
+		{Kind: indexer.SetupContainer, Language: "Java", Question: "run Java in a container"},
+		{Kind: indexer.SetupRepoBuild, Language: "C/C++", Missing: "compile_commands.json", Prereq: [][]string{{"brew", "install", "bear"}}},
+	}
+	c := offlineCheck(notPack, "darwin/arm64", "/opt/share/graphlume/toolchains")
+	if strings.Contains(c.Remedy, "indexers bundle") || strings.Contains(c.Remedy, "install.sh --full") {
+		t.Fatalf("remedy sends a container and a build to a pack: %q", c.Remedy)
+	}
+	withIndexer := append([]indexer.SetupItem{{Kind: indexer.SetupIndexer, Language: "Python", Missing: "scip-python"}}, notPack...)
+	c = offlineCheck(withIndexer, "darwin/arm64", "/opt/share/graphlume/toolchains")
+	if !strings.Contains(c.Remedy, "indexers bundle --platform darwin/arm64") || strings.Contains(c.Remedy, "install.sh --full") {
+		t.Fatalf("full edition installed: %q", c.Remedy)
 	}
 }

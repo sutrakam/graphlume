@@ -95,6 +95,17 @@ func ShippedToolchainsDir() string {
 	return root
 }
 
+// isShipped reports whether path is inside the full edition's toolchains
+// folder.
+func isShipped(path string) bool {
+	root := ShippedToolchainsDir()
+	if root == "" || path == "" {
+		return false
+	}
+	rel, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
 func readShippedManifest(root string) (shippedManifest, error) {
 	var m shippedManifest
 	b, err := os.ReadFile(filepath.Join(root, ShippedMarker)) //nolint:gosec // G304: the folder beside our own binary

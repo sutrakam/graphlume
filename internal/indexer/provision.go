@@ -523,6 +523,10 @@ type Installed struct {
 	// provenance lie.
 	Preexisting bool
 
+	// Shipped means the copy found is the full edition's own, in the
+	// toolchains folder beside the binary, not one the user put on PATH.
+	Shipped bool
+
 	// ProbeTimedOut means the version probe (or, for an image, `docker image
 	// inspect`) did not answer within probeTimeout. The tool was found; what
 	// it is, or whether it can run, is unknown. It is said as a timeout, never
@@ -600,7 +604,7 @@ func (p *Provisioner) Available(ctx context.Context, pin Pin) (Installed, bool) 
 			pathTo = own
 		}
 	}
-	inst := Installed{Indexer: pin.Indexer, Path: pathTo, Preexisting: true}
+	inst := Installed{Indexer: pin.Indexer, Path: pathTo, Preexisting: true, Shipped: isShipped(pathTo)}
 	if len(pin.VersionArgs) > 0 {
 		res, runErr := p.Runner.Run(ctx, probeCommand(pathTo, pin.VersionArgs))
 		recordErr(p.Audit, ActionProbe, AuditRecord{
@@ -1116,7 +1120,7 @@ func libraryAvailable(pin Pin) (Installed, bool) {
 	if m, ok := NPMManifestFor(pin.Indexer); ok {
 		if dir := findToolchainDir(pin.Indexer, pin.Version); dir != "" && closureInstalledAt(dir, m) {
 			return Installed{Indexer: pin.Indexer, Version: pin.Version,
-				Path: filepath.Join(dir, filepath.FromSlash(m.Top.Dir())), Preexisting: true}, true
+				Path: filepath.Join(dir, filepath.FromSlash(m.Top.Dir())), Preexisting: true, Shipped: isShipped(dir)}, true
 		}
 	}
 	if v, ok := installedVersion(pin.NPMPackage); !ok || v != pin.Version {

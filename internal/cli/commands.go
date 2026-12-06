@@ -2634,8 +2634,19 @@ func offlineCheck(gaps []indexer.SetupItem, platform, shipped string) check {
 		c.Examples = append(c.Examples, line)
 	}
 	c.Impact = "those languages are indexed with graded edges, not compiler-proven ones, until what is listed is here"
-	c.Remedy = "on a connected machine run graphlume indexers bundle --platform " + platform +
-		" --out pack.tar.gz, copy it here and run graphlume indexers install --from pack.tar.gz; or install the full edition (install.sh --full)"
+	// A pack carries indexers and Node only; a container or a build is
+	// done as its own line says, and a full edition is not offered twice.
+	c.Remedy = "do what each line above says"
+	for _, it := range gaps {
+		if it.Kind == indexer.SetupIndexer || it.Kind == indexer.SetupManagedNode {
+			c.Remedy = "on a connected machine run graphlume indexers bundle --platform " + platform +
+				" --out pack.tar.gz, copy it here and run graphlume indexers install --from pack.tar.gz"
+			if shipped == "" {
+				c.Remedy += "; or install the full edition (install.sh --full)"
+			}
+			break
+		}
+	}
 	return c
 }
 

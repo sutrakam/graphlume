@@ -177,3 +177,30 @@ func TestStageToolchainsRefusesAnExistingFolder(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// pathRunner finds every tool at one fixed path.
+type pathRunner struct {
+	*fakeRunner
+	path string
+}
+
+func (r pathRunner) LookPath(string) (string, error) { return r.path, nil }
+
+// A copy found in the full edition's folder is said to be shipped, so
+// `indexers list` does not call it one found on PATH; a PATH copy is not.
+func TestAvailableMarksAShippedCopy(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	root := t.TempDir()
+	writeMarker(t, root, hostPlatform(), writeShippedFile(t, root, "tool@1/bin/tool", "x"))
+	withShipped(t, root)
+	shippedCopy := filepath.Join(root, "tool@1", "bin", "tool")
+	p := &Provisioner{Runner: pathRunner{newFakeRunner(), shippedCopy}}
+	inst, ok := p.Available(context.Background(), shippedTool)
+	if !ok || !inst.Shipped || !inst.Preexisting {
+		t.Fatalf("shipped copy: %+v %v", inst, ok)
+	}
+	p = &Provisioner{Runner: pathRunner{newFakeRunner(), filepath.Join(t.TempDir(), "tool")}}
+	if inst, ok := p.Available(context.Background(), shippedTool); !ok || inst.Shipped {
+		t.Fatalf("PATH copy: %+v %v", inst, ok)
+	}
+}
