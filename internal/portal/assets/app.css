@@ -770,5 +770,5 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 .detached-card .top-action-btn { margin: 4px 0 8px; }
 
 /* Event topics: a busy topic lists its first sites and folds the rest. */
-.more-sites > summary { cursor: pointer; color: var(--muted, #6b7280); font-size: 12px; padding: 2px 0; }
+.more-sites > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 2px 0; }
 .more-sites[open] > summary { margin-bottom: 4px; }
