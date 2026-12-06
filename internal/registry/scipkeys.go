@@ -19,7 +19,7 @@ func (r *Registry) RecordSCIPKeys(ctx context.Context, runID int64, keys []SCIPK
 	if len(keys) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: record scip keys: begin: %w", err)
 	}
