@@ -169,7 +169,7 @@ Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 
 
 > *What breaks if I change `<your function>`?*
 
-Agents get answers about the code as it is now: the server re-indexes edited files before it answers. To remove everything later, run `graphlume clean` (this project) or `graphlume uninstall` (the whole machine); both accept `--dry-run`.
+Agents get answers about the code as it is now: the server re-indexes edited files before it answers. To remove everything later, run `graphlume clean` (this project; `--project NAME` or `--all-projects` for others, `--list` to see them, `--only`/`--keep` to choose what goes) or `graphlume uninstall` (the whole machine); all accept `--dry-run`.
 
 > [!TIP]
 > **Next:** the [user guide](docs/USER_GUIDE.md) walks through setup, connecting each agent and every command by task, with real output.

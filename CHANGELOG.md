@@ -91,6 +91,20 @@ default* below.
 - Compiler locations are attributed by one exact-location rule for LSP and SCIP.
 - `resolve` gives the same answer on every run, and an incremental index the same answer as a full one: files are stored in path order, and a choice between same-named definitions goes by file path and position, never by internal id.
 
+### Cleaning up
+
+`graphlume clean` now removes everything GraphLume put in a project: besides the
+index, the cache, the git hooks and the guidance blocks it takes GraphLume's
+hook out of the project's `.claude/settings.json` (your own hooks stay) and the
+log directory's line out of `.gitignore` and `.claudeignore`. It can be aimed:
+`--project NAME` (repeatable, from anywhere), `--all-projects`, or `--everything`
+(`--all` as before), and narrowed with `--only` or `--keep` over the parts
+`processes, claude, hooks, guidance, ignore, mcp, index, cache, registry`.
+`--list` shows what each registered project holds. Every scope runs the same
+code on each project, so `--everything` no longer leaves the other projects'
+Claude hooks and ignore lines behind. Registrations shared by every project
+(`--agents`) and `~/.graphlume` are touched only by the machine-wide flags.
+
 ### Languages and indexers
 - `graphlume indexers list` shows, per language, the files and how much of them is compiler-proven, with `--json` rows beside the plan and `--strict` (exit 1 when any detected language's indexer is not ready). `indexers fix` lists what would make each indexer ready and `--safe` applies the part that is pinned and runs nothing of the repository. `indexers bundle` writes the pinned indexers for this platform into one file, and `indexers install --from FILE` installs them on a machine with no network, each file still checked against this binary's pins.
 - A build that runs the repository's own code (Java with Maven or Gradle, C#, C/C++ `compile_commands.json`) needs consent recorded per repository and language (`accuracy.indexers.repo_builds`); without it the indexer refuses to run. The prompt also offers "CI only": never build here, pull the proof with `scip pull` (`accuracy.indexers.ci_proved`).
