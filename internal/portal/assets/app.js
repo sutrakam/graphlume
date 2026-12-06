@@ -612,6 +612,26 @@ function tourBody(a) {
   })), askNote(a));
 }
 
+/* A symbol is found by its exact name, as the symbol tool finds it, so a name
+   typed in the wrong case finds no definition. The names that differ only in
+   case are looked up through the graph tool (read-only, the same as every
+   other page) and offered as such: never presented as the answer. Only a
+   plain identifier is looked up, so nothing typed is ever put in the query. */
+const IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+async function caseVariants(q) {
+  if (!IDENT.test(q) || q.length > 80) return [];
+  const sql = `SELECT DISTINCT name FROM symbols WHERE index_run_id = (SELECT id FROM index_runs WHERE committed = 1) AND lower(name) = lower('${q}') AND name <> '${q}' ORDER BY name LIMIT 3`;
+  try {
+    const ans = await call('graph', { query: sql, limit: 3 });
+    return parseTable(ans.text || '').map((r) => r.name).filter(Boolean);
+  } catch { return []; }
+}
+async function variantDefinitions(q) {
+  const names = await caseVariants(q);
+  const found = await Promise.allSettled(names.map((n) => call('symbol', { name: n })));
+  return names.map((name, i) => ({ name, items: found[i].status === 'fulfilled' ? (found[i].value.items || []) : [] })).filter((v) => v.items.length);
+}
+
 function searchView({ q }) {
   const results = h('div', null, loading(`Searching for ${q}`));
   // A query with a slash or a dot and no space may be a file's path. Asking
@@ -619,7 +639,7 @@ function searchView({ q }) {
   const pathLike = /[/.]/.test(q) && !/\s/.test(q);
   Promise.allSettled([call('symbol', { name: q }), call('search', { query: q, limit: 15 }),
     pathLike ? call('outline', { path: q }) : Promise.reject(new Error('not a path'))])
-    .then(([exact, text, file]) => {
+    .then(async ([exact, text, file]) => {
       const out = [];
       const defs = exact.status === 'fulfilled' ? (exact.value.items || []) : [];
       const hits = text.status === 'fulfilled' ? (text.value.items || []) : [];
@@ -650,6 +670,18 @@ function searchView({ q }) {
             i.path ? fileLink(i.path) : h('span', { class: 'name', text: i.name || '' }),
             i.why && h('span', { class: 'why', text: ' ' + i.why }))))));
       }
+      const variants = defs.length ? [] : await variantDefinitions(q);
+      variants.forEach((v) => {
+        out.push(h('section', { class: 'section' },
+          h('h2', { text: `Defined as ${v.name}` }),
+          h('p', { class: 'sub', text: `Nothing is named ${q} exactly. ${v.name} differs only in capitalisation; names are matched exactly.` }),
+          h('div', { class: 'table-wrap' }, h('table', null,
+            h('thead', null, h('tr', null, h('th', { text: 'Name' }), h('th', { text: 'Kind' }), h('th', { text: 'Where' }))),
+            h('tbody', null, v.items.map((i) => h('tr', null,
+              h('td', null, nameCell({ ...i, name: i.name || v.name }, i.path)),
+              h('td', null, h('span', { class: 'kindtag', text: kindWord(i.kind) })),
+              h('td', null, i.path ? fileLink(i.path, i.line) : ''))))))));
+      });
       if (!out.length) {
         const answer = exact.status === 'fulfilled' ? exact.value : { summary: `Nothing named ${q} was found.`, notes: [] };
         out.push(emptyState(answer));
@@ -2886,6 +2918,16 @@ function indexesView() {
       }
       const attach = !p.attached;
       return h('button', { type: 'button', class: attach ? 'top-action-btn' : 'quiet-btn', text: attach ? 'Add' : 'Remove', onclick: async (e) => {
+        // Taking an index off the hub is undone with Add and leaves the index
+        // as it is, but it ends this page, so it asks once: a second click
+        // within five seconds does it.
+        if (!attach && e.target.dataset.armed !== '1') {
+          e.target.dataset.armed = '1';
+          e.target.textContent = 'Click again to remove';
+          e.target.setAttribute('aria-label', `Click again to remove ${p.name} from the hub; its index is kept`);
+          setTimeout(() => { if (e.target.isConnected) { delete e.target.dataset.armed; e.target.textContent = 'Remove'; e.target.removeAttribute('aria-label'); } }, 5000);
+          return;
+        }
         e.target.disabled = true;
         try {
           await hubChange(p.id, attach);
@@ -3067,6 +3109,12 @@ async function fillJump() {
     const t = hits.status === 'fulfilled' ? (hits.value.items || []) : [];
     if (d.length > 8) groups.push(h('p', { class: 'jump-note', text: `“${q}” names ${d.length} definitions. A tool asked for it by name alone refuses to guess; open the one you mean.` }));
     if (d.length) groups.push(h('p', { class: 'jump-group', text: 'Defined as' }), ...d.slice(0, 12).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || q, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || q, i.path, { line: i.line ? String(i.line) : '' }))));
+    if (!d.length) {
+      const vs = await variantDefinitions(q);
+      if (seq !== jump.seq) return;
+      vs.forEach((v) => groups.push(h('p', { class: 'jump-group', text: `Defined as ${v.name} (capitalised differently)` }),
+        ...v.items.slice(0, 4).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || v.name, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || v.name, i.path, { line: i.line ? String(i.line) : '' })))));
+    }
     if (t.length) groups.push(h('p', { class: 'jump-group', text: 'Mentioned in' }), ...t.map((i) => jumpRow('file', i.path || i.name, i.why || '', fileHref(i.path || i.name))));
     groups.push(jumpRow('search', `All results for “${q}”`, 'Enter', `#/search?q=${encodeURIComponent(q)}`));
   }
@@ -3398,6 +3446,15 @@ Tip: You can prefix commands with 'graphlume' (e.g. 'graphlume doctor') or run t
       if (status) status.textContent = 'Ready';
       return;
     } else {
+      // Only a tool this server registers is called, so a mistyped word is
+      // answered here and never reaches the endpoint as a request for a tool.
+      let known = null;
+      try { known = await toolNames(); } catch { /* the call below reports it */ }
+      if (known && !known.has(verb)) {
+        appendError(`Unknown command '${verb}'. Type help to see the commands.`);
+        if (status) status.textContent = 'Ready';
+        return;
+      }
       toolName = verb;
       if (rest) {
         try { toolArgs = JSON.parse(rest); } catch { toolArgs = { name: rest }; }
