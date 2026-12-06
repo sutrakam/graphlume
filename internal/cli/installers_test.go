@@ -353,6 +353,81 @@ func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
 	}
 }
 
+// --full installs the binary and, beside it, share/graphlume/toolchains, so
+// the binary's <bin>/../share lookup finds them.
+func TestInstallShInstallsTheFullEdition(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	for _, tool := range []string{"sh", "tar", "awk", "uname", "cp"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+	sh := repoFile(t, "install.sh")
+	if !strings.Contains(sh, `archive="graphlume-full_${VERSION}_${os}_${arch}.tar.gz"`) {
+		t.Fatal("install.sh does not name the full archive as build-release.yml builds it")
+	}
+	const version = "v9.9.9"
+	release, lean, sums, _ := installShRelease(t, version)
+	target := strings.TrimSuffix(strings.TrimPrefix(lean, "graphlume_"+version+"_"), ".tar.gz")
+	full := "graphlume-full_" + version + "_" + target + ".tar.gz"
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, m := range []struct {
+		name, body string
+		mode       int64
+	}{
+		{"bin/graphlume", "#!/bin/sh\necho \"graphlume " + version + " (stand-in)\"\n", 0o755},
+		{"share/graphlume/toolchains/.graphlume-toolchains.json", "{}\n", 0o644},
+		{"share/graphlume/toolchains/node@1/bin/node", "#!/bin/sh\n", 0o755},
+		{"LICENSE", "LICENSE\n", 0o644},
+	} {
+		if err := tw.WriteHeader(&tar.Header{Name: m.name, Mode: m.mode, Size: int64(len(m.body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(m.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = tw.Close()
+	_ = gz.Close()
+	if err := os.WriteFile(filepath.Join(release, full), buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(buf.Bytes())
+	sums += hex.EncodeToString(sum[:]) + "  " + full + "\n"
+	if err := os.WriteFile(filepath.Join(release, "SHA256SUMS"), []byte(sums), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	fake := "#!/bin/sh\nurl=\"\"; out=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o) out=\"$2\"; shift 2 ;;\n" +
+		"    -*) shift ;;\n    *) url=\"$1\"; shift ;;\n  esac\ndone\n" +
+		"cp \"" + release + "/${url##*/}\" \"$out\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(fake), 0o755); err != nil { //nolint:gosec // a test double that must be executable
+		t.Fatal(err)
+	}
+	script, _ := filepath.Abs(filepath.Join("..", "..", "install.sh"))
+	prefix := t.TempDir()
+	dest := filepath.Join(prefix, "bin")
+	cmd := exec.Command("sh", script, "--full", "--dir", dest, "--version", version) //nolint:gosec // the repository's own installer
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+hostTools(t), "HOME="+t.TempDir())
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("install.sh --full failed: %v\n%s", err, out)
+	}
+	if fi, err := os.Stat(filepath.Join(dest, "graphlume")); err != nil || fi.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("binary: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(prefix, "share", "graphlume", "toolchains", "node@1", "bin", "node")); err != nil {
+		t.Fatalf("toolchains: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "graphlume doctor --verify-toolchains") {
+		t.Errorf("install.sh --full does not say how to check the toolchains:\n%s", out)
+	}
+}
+
 // A connection dropped halfway through the archive is resumed from where it
 // stopped (curl -C -) and the install completes; an HTTP error, such as a tag
 // with no such asset, is reported at once and not retried. The stand-in curl
@@ -449,7 +524,7 @@ func hostTools(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	for _, tool := range []string{"sh", "tar", "gzip", "awk", "uname", "sed", "head", "tail", "wc", "tr", "cut",
-		"mktemp", "rm", "cp", "install", "chmod", "mkdir", "cat", "sleep", "sysctl", "xattr", "sha256sum",
+		"mktemp", "rm", "cp", "mv", "install", "chmod", "mkdir", "cat", "sleep", "sysctl", "xattr", "sha256sum",
 		"shasum", "env", "ls", "dirname", "basename", "grep", "printf", "perl"} {
 		p, err := exec.LookPath(tool)
 		if err != nil {

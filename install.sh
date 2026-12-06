@@ -10,14 +10,16 @@ set -eu
 REPO="${REPO:-sutrakam/graphlume}"
 INSTALL_DIR="${HOME}/.local/bin"
 VERSION="latest"
+FULL=0
 REQUIRE_PROVENANCE="${GRAPHLUME_REQUIRE_PROVENANCE:-0}"
 
 usage() {
   cat <<'USAGE'
-Usage: install.sh [--dir <path>] [--version <tag>] [--require-provenance]
+Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--require-provenance]
 
   --dir                 install location (default: ~/.local/bin)
   --version             release tag such as v1.1.0 (default: latest)
+  --full                the full edition: also installs every pinned indexer and Node.js into <dir>/../share/graphlume/toolchains, so code is proven offline from the first run (about 150 MB)
   --require-provenance  fail unless the signature (cosign) or the build
                         provenance (gh 2.67+, signed in) was verified;
                         GRAPHLUME_REQUIRE_PROVENANCE=1 does the same
@@ -30,6 +32,7 @@ while [ $# -gt 0 ]; do
     --dir=*) INSTALL_DIR="${1#--dir=}"; shift ;;
     --version) VERSION="$2"; shift 2 ;;
     --version=*) VERSION="${1#--version=}"; shift ;;
+    --full) FULL=1; shift ;;
     --require-provenance) REQUIRE_PROVENANCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage; exit 2 ;;
@@ -74,6 +77,9 @@ if [ "$VERSION" = "latest" ]; then
 fi
 
 archive="graphlume_${VERSION}_${os}_${arch}.tar.gz"
+if [ "$FULL" = 1 ]; then
+  archive="graphlume-full_${VERSION}_${os}_${arch}.tar.gz"
+fi
 base="https://github.com/${REPO}/releases/download/${VERSION}"
 
 tmp="$(mktemp -d)"
@@ -194,7 +200,12 @@ fi
 tar -xzf "${tmp}/${archive}" -C "$tmp"
 mkdir -p "$INSTALL_DIR"
 extracted="${tmp}/graphlume"
-[ -f "$extracted" ] || { echo "error: graphlume is not at the root of ${archive}" >&2; exit 1; }
+if [ "$FULL" = 1 ]; then
+  extracted="${tmp}/bin/graphlume"
+  [ -f "${tmp}/share/graphlume/toolchains/.graphlume-toolchains.json" ] \
+    || { echo "error: ${archive} holds no share/graphlume/toolchains" >&2; exit 1; }
+fi
+[ -f "$extracted" ] || { echo "error: graphlume is not where ${archive} should hold it" >&2; exit 1; }
 
 # There is one command and it has one name. This script once also linked a
 # second name beside it; when the two names became the same, that line turned
@@ -207,6 +218,23 @@ install -m 0755 "$extracted" "${INSTALL_DIR}/graphlume" 2>/dev/null \
 # with a dialog the user cannot dismiss from a terminal.
 if [ "$os" = "darwin" ] && command -v xattr >/dev/null 2>&1; then
   xattr -d com.apple.quarantine "${INSTALL_DIR}/graphlume" 2>/dev/null || true
+fi
+
+# The full edition's toolchains go beside the binary's directory, where it
+# looks for them (<bin>/../share/graphlume/toolchains). Replaced whole, so an
+# older edition's files never mix with this one's.
+if [ "$FULL" = 1 ]; then
+  share="$(dirname "$INSTALL_DIR")/share/graphlume"
+  mkdir -p "$share"
+  rm -rf "${share}/toolchains.new"
+  cp -R "${tmp}/share/graphlume/toolchains" "${share}/toolchains.new"
+  rm -rf "${share}/toolchains"
+  mv "${share}/toolchains.new" "${share}/toolchains"
+  if [ "$os" = "darwin" ] && command -v xattr >/dev/null 2>&1; then
+    xattr -dr com.apple.quarantine "${share}/toolchains" 2>/dev/null || true
+  fi
+  echo "installed ${share}/toolchains (the full edition's indexers; GraphLume only reads them)"
+  echo "check them any time with: graphlume doctor --verify-toolchains"
 fi
 
 echo "installed ${INSTALL_DIR}/graphlume"
