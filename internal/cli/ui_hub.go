@@ -20,11 +20,12 @@ import (
 	"text/tabwriter"
 	"time"
 
+	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	"github.com/satyendrakumarsingh/graphlume/internal/answercache"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
-	"github.com/satyendrakumarsingh/graphlume/internal/studio"
 	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
 
 	"github.com/spf13/cobra"
@@ -168,7 +169,7 @@ func portalRuntime(parent *Global) uihub.Builder {
 		// The answer cache Studio uses: on a large index overview, coverage
 		// and blindspots each take seconds, and every page asks for them.
 		life, stop := stdctx.WithCancel(stdctx.WithoutCancel(ctx))
-		cached := studio.Cached(life, api, studioRevision(pg.DBPath(), pg.Config().RepoRoot), func(c stdctx.Context) {
+		cached := answercache.Cached(life, api, portalRevision(pg.DBPath(), pg.Config().RepoRoot), func(c stdctx.Context) {
 			srv.PrewarmIndex(c)
 		}, portalOpening)
 		return cached, func() {
@@ -568,4 +569,37 @@ func homeRelative(home, p string) string {
 		return "~/" + rel
 	}
 	return p
+}
+
+// portalRevision is what the portal's answer cache is keyed by: the size and
+// modification time of the index file and its write-ahead log (any write to
+// the index, by any process, moves one of them), the project configuration
+// file (rules and settings some reports read), and the commit at HEAD (the
+// history hotspots, owners and busfactor read). A stat and a ref read; cheap
+// enough to read on every call. An empty string means unknown: answer without
+// the cache.
+func portalRevision(dbPath, repoRoot string) func(stdctx.Context) string {
+	repo, err := acquiregit.Open(repoRoot)
+	if err != nil {
+		repo = nil
+	}
+	files := []string{dbPath, dbPath + "-wal", filepath.Join(repoRoot, config.RepoConfigName)}
+	return func(ctx stdctx.Context) string {
+		var b strings.Builder
+		for _, f := range files {
+			if fi, err := os.Stat(f); err == nil {
+				fmt.Fprintf(&b, "%d.%d;", fi.Size(), fi.ModTime().UnixNano())
+			} else {
+				b.WriteString("-;")
+			}
+		}
+		if repo != nil {
+			head, err := repo.HeadSHA(ctx)
+			if err != nil {
+				return ""
+			}
+			b.WriteString(head)
+		}
+		return b.String()
+	}
 }

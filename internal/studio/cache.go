@@ -160,28 +160,6 @@ func newAnswerCache(api http.Handler, revision func(context.Context) string) *an
 	}
 }
 
-// Cached wraps a tool API with the answer cache alone, for a server that
-// serves its own page and routes (the UI hub mounts one per project). Tool
-// calls are answered as under Handler; every other path goes to api unchanged.
-// The same rule applies: api must not authorise per caller. life bounds the
-// warm-up, the revision watcher and every answer computed for the cache; end
-// it before closing what api reads. opening is what the server's own page asks
-// when it opens, as {tool, JSON arguments}: the warm-up asks those instead of
-// Studio's. A nil revision returns api as it is.
-func Cached(life context.Context, api http.Handler, revision func(context.Context) string, before func(context.Context), opening [][2]string) http.Handler {
-	if revision == nil {
-		return api
-	}
-	c := newAnswerCache(api, revision)
-	c.base = life
-	c.seeds = make([]warmCall, 0, len(opening))
-	for _, o := range opening {
-		c.seeds = append(c.seeds, warmCall{Tool: o[0], Args: o[1]})
-	}
-	c.startWarm(life, before, nil)
-	return c
-}
-
 // canonicalArgs re-encodes a JSON object with sorted keys, so two calls that
 // differ only in key order or spacing share one entry. ok is false for a body
 // that is not a JSON object; the API answers that itself.
