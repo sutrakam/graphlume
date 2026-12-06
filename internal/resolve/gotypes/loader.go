@@ -564,6 +564,9 @@ func (l *loader) process(u *unit) {
 		if under != nil && under.pkg != nil {
 			ov := &override{path: u.importPath, pkg: under.pkg, rebuilt: map[string]*types.Package{}}
 			l.checkVariant(u, varXTest, ov, true)
+		} else if len(u.srcFiles) == 0 && len(inPkg) == 0 {
+			// No package under test: nothing to override, check it as it stands.
+			l.checkVariant(u, varXTest, nil, true)
 		}
 	}
 }
