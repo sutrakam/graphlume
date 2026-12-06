@@ -109,7 +109,9 @@ func mustPin(t *testing.T, l Language) Pin {
 // A failed install is reported and the others still run: an indexer that
 // cannot be fetched never stops the onboarding.
 func TestProvisionReportsFailuresAndContinues(t *testing.T) {
-	r := newFakeRunner() // no npm, no go: every install fails
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	t.Setenv("GRAPHLUME_OFFLINE", "1") // no network: the native npm route fails too
+	r := newFakeRunner()               // no npm, no go: every install fails
 	plan := Plan{ProvisionPolicy: config.ProvisionAuto}
 	installs := []Install{
 		{Indexer: SCIPPython, Language: LangPython, Pin: mustPin(t, LangPython)},
