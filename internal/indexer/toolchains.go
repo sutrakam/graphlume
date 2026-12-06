@@ -61,7 +61,7 @@ func toolchainBinDirs() []string {
 // when the file there is the pinned release byte for byte. It reports
 // whether it moved one. A file whose digest differs is left where it is.
 func migrateLegacyBinary(pin Pin) (bool, error) {
-	if pin.Channel != ChannelStandaloneRelease || pin.ReleaseSHA256 == "" {
+	if pin.Channel != ChannelStandaloneRelease || pin.ReleaseSHA256 == "" || pin.ReleaseArchive != ArchiveNone {
 		return false, nil
 	}
 	legacy := GraphlumeBinDir()

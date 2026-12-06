@@ -82,7 +82,7 @@ func FixesFor(plan Plan) []Fix {
 // byte, so the listed move is one migrateLegacyBinary will make.
 func legacyCopyMatches(pin Pin) bool {
 	dir := GraphlumeBinDir()
-	if dir == "" || pin.ReleaseSHA256 == "" {
+	if dir == "" || pin.ReleaseSHA256 == "" || pin.ReleaseArchive != ArchiveNone {
 		return false
 	}
 	got, err := download.SHA256File(filepath.Join(dir, pin.Binary))

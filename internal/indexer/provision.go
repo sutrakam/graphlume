@@ -168,6 +168,13 @@ type Pin struct {
 	// release, or (ChannelNuGetTool) a .NET tool's package file.
 	ReleaseURL    string
 	ReleaseSHA256 string
+	// ReleaseArchive is how ReleaseURL packs the binary: ArchiveNone for the
+	// executable itself, else gz, tar.gz or zip. ReleaseSHA256 is then the
+	// archive's digest, checked before anything in it is read.
+	ReleaseArchive ReleaseArchive `json:",omitempty"`
+	// ReleaseEntry is the archive member that is the binary (tar.gz, zip).
+	// Its base name is the installed file's name.
+	ReleaseEntry string `json:",omitempty"`
 
 	// NuGetPackage is the package id of a .NET tool (ChannelNuGetTool).
 	NuGetPackage string
@@ -1276,6 +1283,9 @@ func npmBinDir() string {
 }
 
 func (p *Provisioner) standaloneInstall(ctx context.Context, pin Pin) (Installed, error) {
+	if pin.ReleaseArchive != ArchiveNone {
+		return p.archivedInstall(ctx, pin)
+	}
 	dir := ToolchainDir(pin.Indexer, pin.Version)
 	if dir == "" {
 		return Installed{}, errs.New(errs.KindInternal, "indexer.standaloneInstall", "unable to locate the user cache directory for toolchains")
