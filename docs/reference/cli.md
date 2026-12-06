@@ -1054,6 +1054,7 @@ version re-parses every file and rewrites them.
 | `--size` | where the space under `.graphlume` goes: each table with its indexes and row count, the write-ahead log, free pages, and compiler indexes beside the database. `--json` for scripts |
 | `--baseline` | measure the index into a baseline (JSON): bytes per table and index from dbstat, rows per table, the write-ahead log's size and checkpoint sequence; with `--trace-in`, `--txstats`, `--rss-pid` and the enrichment log, phase times, write-transaction latency (p50, p99, by site), memory and lock waits. Reads only. `--baseline-out` writes it to a file, `--baseline-label` names it, `--baseline-sections` picks what is measured |
 | `--compare-to` | compare a baseline (`--current`, repeatable, compared by median; or the one `--baseline` takes now) with this one, and exit 1 when a measurement grew more than `--tolerance` (default 0.10) and more than its noise floor (1 MiB of disk or WAL, 16 MiB of memory, 5 ms of p99, 50 ms of a phase). For CI |
+| `--verify-toolchains` | re-hash every file of the full edition's `share/graphlume/toolchains` against the SHA-256 recorded when the edition was built. At run time GraphLume only checks that each file is there at its recorded size. Reads files, sends nothing |
 
 `--resolution-precision` needs a run holding both heuristic and compiler edges,
 so import a SCIP index first. It reports precision, never recall, and it reports
@@ -1398,7 +1399,7 @@ licence notice. `--platform` builds one for another machine (`darwin/amd64`,
 `windows/amd64`); the release publishes one per platform as
 `graphlume-toolchains_<tag>_<os>_<arch>.tar.gz`. On the offline machine
 `indexers install --from <file>` installs it, checking every file against that
-binary's pins again, and refuses a pack built for another platform.
+binary's pins again, and refuses a pack built for another platform. The **full edition** (`graphlume-full`) is the binary with a pack already installed beside it, read-only, in `share/graphlume/toolchains` (`indexers stage --from <pack> --into <dir>` lays it out). GraphLume looks for a toolchain in `GRAPHLUME_TOOLCHAIN_DIR`, then that folder, then your cache, and installs only ever go to the cache, so `init` asks nothing about the indexers the edition carries.
 
 Which indexers may be installed, and whether installation may happen without
 prompting, is controlled by your **user** config (`~/.config/graphlume/config.yml`)

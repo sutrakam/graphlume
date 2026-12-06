@@ -41,7 +41,7 @@ installation may happen without prompting, is controlled by your USER config
 (%s) and never by the repository — a cloned repo
 must not be able to decide what runs on your machine.`, cfgPath),
 	}
-	cmd.AddCommand(newIndexersListCmd(g), newIndexersInstallCmd(g), newIndexersPinsCmd(g), newIndexersFixCmd(g), newIndexersBundleCmd(g))
+	cmd.AddCommand(newIndexersListCmd(g), newIndexersInstallCmd(g), newIndexersPinsCmd(g), newIndexersFixCmd(g), newIndexersBundleCmd(g), newIndexersStageCmd(g))
 	return cmd
 }
 
@@ -859,6 +859,40 @@ Docker images are not bundled; use docker save for those.`,
 	}
 	cmd.Flags().StringVar(&out, "out", "", "the .tar.gz to write (required; must not exist)")
 	cmd.Flags().StringVar(&platform, "platform", "", "the platform to build the pack for, as os/arch: "+strings.Join(indexer.PackPlatforms, ", ")+" (default: this machine)")
+	return cmd
+}
+
+func newIndexersStageCmd(g *Global) *cobra.Command {
+	var from, into string
+	cmd := &cobra.Command{
+		Use:   "stage",
+		Short: "Lay out a toolchain pack as a full edition's read-only toolchains folder",
+		Long: `Installs a pack written by indexers bundle into a new folder, for the
+platform the pack was built for, checking every file against this binary's
+pins, and writes .graphlume-toolchains.json there with each file's size and
+SHA-256. Ship the folder as share/graphlume/toolchains beside bin/graphlume:
+that is the full edition. The release runs this; nothing reads the network.`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if from == "" || into == "" {
+				return errors.New("--from and --into are required")
+			}
+			cfg := g.Config()
+			prov := indexer.Plan{ProvisionPolicy: config.ProvisionAuto, Restrictions: cfg.Restrictions, NPMInstall: cfg.IndexerNPMInstall}.
+				NewProvisioner(true, indexer.LogAudit{Logger: g.Log()}, nil)
+			prov.Log = g.Log()
+			done, err := prov.StageToolchains(cmd.Context(), from, into)
+			for _, d := range done {
+				fmt.Fprintf(cmd.OutOrStdout(), "  staged %s\n", d)
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Wrote %s with %s. Ship it as share/graphlume/toolchains beside bin/graphlume.\n", into, indexer.ShippedMarker)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&from, "from", "", "the pack to stage (required)")
+	cmd.Flags().StringVar(&into, "into", "", "the folder to create (required; must not exist)")
 	return cmd
 }
 

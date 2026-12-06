@@ -1032,6 +1032,7 @@ func newDoctorCmd(g *Global) *cobra.Command {
 	var bundleOut string
 	var strict bool
 	var bf baselineFlags
+	var verifyToolchains bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Diagnose the environment and verify index integrity",
@@ -1055,6 +1056,10 @@ incremental engines (index.incremental_engine v1 and v2), and compares the
 files each re-resolved and the graph it left. It exits non-zero when the
 graphs differ. The live index is only read; run it after editing files and
 before the next index to check a repository against the v2 engine.
+
+--verify-toolchains re-hashes the full edition's share/graphlume/toolchains
+folder; at run time GraphLume checks only that each file is there at its
+recorded size.
 
 --verify-index runs the graph invariant gate: dangling edges, orphaned
 symbols, and edges claiming compiler certainty without compiler evidence.
@@ -1080,6 +1085,9 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if bf.active() {
 				return runDoctorBaseline(cmd, g, &bf)
+			}
+			if verifyToolchains {
+				return renderDoctor(cmd, g, []check{shippedToolchainsCheck(indexer.ShippedRoot())}, nil, strict)
 			}
 			if bundle {
 				return runGenerateBundle(cmd, g, bundleOut)
@@ -1304,6 +1312,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	cmd.Flags().BoolVar(&locks, "locks", false, "report who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck")
 	cmd.Flags().BoolVar(&claude, "claude", false, "check only how Claude Code is set up to use GraphLume: status line, MCP registration, tool list, cache plugins and the PreToolUse hook; reads files, sends nothing")
 	cmd.Flags().BoolVar(&engine, "engine", false, "run the v1 and v2 incremental engines on copies of the index and compare them")
+	cmd.Flags().BoolVar(&verifyToolchains, "verify-toolchains", false, "re-hash every file of the full edition's shipped toolchains against the digests recorded when it was built; reads files, sends nothing")
 	cmd.Flags().BoolVar(&size, "size", false, "report where the space under .graphlume goes: each table with its indexes, the write-ahead log, free pages and compiler indexes")
 	cmd.Flags().BoolVarP(&bundle, "bundle", "b", false, "export a complete, sanitized issue diagnostic bundle (JSON) for reporting bugs")
 	cmd.Flags().StringVar(&bundleOut, "bundle-out", "", "output file path for --bundle")
@@ -2581,6 +2590,32 @@ func networkTrustCheck() check {
 	return check{Name: "network trust", Status: "ok",
 		Detail: fmt.Sprintf("proxy for https://registry.npmjs.org: %s; trusted roots: %s",
 			download.ProxyReport("https://registry.npmjs.org/"), roots)}
+}
+
+// shippedToolchainsCheck re-hashes a full edition's toolchains folder
+// against the marker written when the edition was built.
+func shippedToolchainsCheck(root string) check {
+	c := check{Name: "shipped toolchains"}
+	bad, err := indexer.VerifyShippedToolchains(root)
+	if err != nil {
+		c.Status = "warn"
+		c.Detail = "no full-edition toolchains beside this binary (" + root + ")"
+		c.Remedy = "the full edition ships them; the lean one installs them into your cache with graphlume indexers install"
+		return c
+	}
+	if len(bad) > 0 {
+		c.Status = "fail"
+		c.Detail = fmt.Sprintf("%d %s in %s differ from what the edition shipped", len(bad), plural(len(bad), "file", "files"), root)
+		c.Examples = bad
+		c.Impact = "GraphLume still uses a toolchain whose files are present at their size; a changed one may not be the pinned release"
+		c.Remedy = "reinstall the full edition"
+		return c
+	}
+	m, _ := os.ReadFile(filepath.Join(root, indexer.ShippedMarker)) //nolint:gosec // the marker just verified
+	n := strings.Count(string(m), `"path"`)
+	c.Status = "ok"
+	c.Detail = fmt.Sprintf("%d %s in %s match their recorded SHA-256", n, plural(n, "file", "files"), root)
+	return c
 }
 
 // stagedFilesCheck reports files a compiler pass that died left in the
