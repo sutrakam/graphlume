@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 )
 
 func TestParseNodeMajor(t *testing.T) {
@@ -114,9 +116,65 @@ func TestManagedNodeInstallKeepsOnlyTheBinaryAndLicence(t *testing.T) {
 	}
 }
 
-func TestManagedNodeIsOffUnlessConfigured(t *testing.T) {
-	p := &Provisioner{Policy: config.ProvisionAuto}
-	if _, err := p.EnsureManagedNode(context.Background()); err == nil {
-		t.Fatal("managed Node installed without managed_node: true")
+// G7: managed_node: true chooses GraphLume's Node; downloading it still
+// needs a yes, and a terminal is not one.
+func TestManagedNodeIsNotDownloadedWithoutConsent(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	t.Setenv(download.OfflineEnv, "")
+	if !ManagedNodeAvailable() {
+		t.Skip("no managed Node for this platform")
+	}
+	off := &Provisioner{Policy: config.ProvisionAuto}
+	if _, err := off.EnsureManagedNode(context.Background()); !errors.Is(err, ErrManagedNodeOff) {
+		t.Fatalf("managed_node off: err = %v", err)
+	}
+	p := &Provisioner{Policy: config.ProvisionPrompt, ManagedNode: true, Audit: &MemoryAudit{}}
+	if _, err := p.EnsureManagedNode(context.Background()); !errors.Is(err, ErrProvisionNeedsConsent) {
+		t.Fatalf("no prompter: err = %v, want ErrProvisionNeedsConsent", err)
+	}
+	var asked []string
+	p.Prompt = func(_ context.Context, r ProvisionRequest) (bool, error) {
+		asked = append(asked, r.Ref)
+		return false, nil
+	}
+	if _, err := p.EnsureManagedNode(context.Background()); !errors.Is(err, ErrProvisionDeclined) {
+		t.Fatalf("declined: err = %v", err)
+	}
+	if len(asked) != 1 || asked[0] != "node@"+ManagedNodeVersion {
+		t.Fatalf("asked %v", asked)
+	}
+}
+
+// A yes proceeds to the download, which the test guard then refuses: the
+// proof that consent, not the flag, opened the way.
+func TestManagedNodeProceedsOnAYes(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	t.Setenv(download.OfflineEnv, "")
+	t.Setenv(download.TestNetworkEnv, "")
+	if !ManagedNodeAvailable() {
+		t.Skip("no managed Node for this platform")
+	}
+	p := &Provisioner{Policy: config.ProvisionPrompt, ManagedNode: true, Audit: &MemoryAudit{},
+		Prompt: func(context.Context, ProvisionRequest) (bool, error) { return true, nil }}
+	if _, err := p.EnsureManagedNode(context.Background()); !errors.Is(err, download.ErrNetworkInTest) {
+		t.Fatalf("err = %v, want the download attempted", err)
+	}
+}
+
+func TestManagedNodeOfflineAsksNobodyAndSaysWhy(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	t.Setenv(download.OfflineEnv, "1")
+	if !ManagedNodeAvailable() {
+		t.Skip("no managed Node for this platform")
+	}
+	asked := false
+	p := &Provisioner{Policy: config.ProvisionPrompt, ManagedNode: true, Audit: &MemoryAudit{},
+		Prompt: func(context.Context, ProvisionRequest) (bool, error) { asked = true; return true, nil }}
+	_, err := p.EnsureManagedNode(context.Background())
+	if !errors.Is(err, download.ErrOffline) || !strings.Contains(err.Error(), "GRAPHLUME_OFFLINE") {
+		t.Fatalf("err = %v", err)
+	}
+	if asked {
+		t.Fatal("asked for a download that cannot happen")
 	}
 }

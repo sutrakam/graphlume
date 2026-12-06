@@ -12,7 +12,9 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/archive"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // MinNodeMajor is the oldest Node that runs the pinned scip-typescript and
@@ -142,7 +144,8 @@ var ErrManagedNodeOff = errors.New("managed Node is off: set accuracy.indexers.m
 
 // EnsureManagedNode returns the bin directory of the managed Node,
 // installing it first when it is missing. Policy and consent apply as for
-// any indexer: managed_node: true is the consent to download.
+// any indexer: managed_node: true says which Node to use; the download
+// itself still needs consent.
 func (p *Provisioner) EnsureManagedNode(ctx context.Context) (string, error) {
 	if !p.ManagedNode {
 		return "", ErrManagedNodeOff
@@ -157,7 +160,21 @@ func (p *Provisioner) EnsureManagedNode(ctx context.Context) (string, error) {
 	if p.Policy == config.ProvisionNever {
 		return "", errs.New(errs.KindUnsupported, "indexer.EnsureManagedNode", "accuracy.indexers.provision is never")
 	}
-	return p.installManagedNode(ctx, pins[0])
+	np := pins[0]
+	if download.Offline() {
+		return "", errs.Wrap(errs.KindUnsupported, "indexer.EnsureManagedNode",
+			fmt.Errorf("%w: Node.js is not installed and will not be fetched; install it yourself or unset %s",
+				download.ErrOffline, download.OfflineEnv))
+	}
+	if by := p.Restrictions.DownloadsForbiddenBy; by != "" {
+		return "", errs.Wrap(errs.KindUnsupported, "indexer.EnsureManagedNode",
+			fmt.Errorf("%w: %s sets %s: false, so Node.js is not installed and will not be fetched; install it yourself",
+				security.ErrRestricted, by, security.KeyAllowNetworkDownloads))
+	}
+	if err := p.consent(ctx, ProvisionRequest{Indexer: "node", Version: np.Version, Channel: ChannelStandaloneRelease, Ref: "node@" + np.Version, Mutates: true}); err != nil {
+		return "", err
+	}
+	return p.installManagedNode(ctx, np)
 }
 
 // installManagedNode downloads np, checks its SHA-256, and keeps only the
