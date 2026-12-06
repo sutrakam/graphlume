@@ -224,22 +224,9 @@ func inScopeOfAny(layout *infer.Layout, p string, origins []string) bool {
 // receiverFiles is the files with a receiver one of whose segments is one of
 // the given lower-case stems, the receiver half of filesNaming.
 func receiverFiles(ctx context.Context, reg *registry.Registry, runID int64, stems []string) (map[int64]bool, error) {
-	want := map[string]struct{}{}
-	for _, s := range stems {
-		want[s] = struct{}{}
-	}
-	all, err := reg.DistinctReceivers(ctx, runID)
+	hit, err := reg.ReceiversWithSegments(ctx, runID, stems)
 	if err != nil {
 		return nil, err
-	}
-	var hit []string
-	for _, r := range all {
-		for _, s := range segments(r) {
-			if _, ok := want[s]; ok {
-				hit = append(hit, r)
-				break
-			}
-		}
 	}
 	ids, err := reg.FilesWithReceivers(ctx, runID, hit)
 	if err != nil {

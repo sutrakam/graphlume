@@ -759,13 +759,7 @@ func importKeysOf(p string) []string {
 // segments splits an import path, a receiver or a qualified name into the
 // names it is written with, lower-cased.
 func segments(s string) []string {
-	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		switch r {
-		case '/', '\\', '.', ':', '>', '-', '$', '@', '(', ')', '*', '&', '<', ' ', ',', '\'', '"':
-			return true
-		}
-		return false
-	})
+	return registry.NameSegments(s)
 }
 
 // lastSegments is the names the final element of an import path is written
@@ -872,18 +866,9 @@ func filesNaming(
 	}
 	out = append(out, ids...)
 
-	receivers, err := reg.DistinctReceivers(ctx, runID)
+	hit, err := reg.ReceiversWithSegments(ctx, runID, keys(want))
 	if err != nil {
 		return nil, err
-	}
-	var hit []string
-	for _, r := range receivers {
-		for _, s := range segments(r) {
-			if _, ok := want[s]; ok {
-				hit = append(hit, r)
-				break
-			}
-		}
 	}
 	if ids, err = reg.FilesWithReceivers(ctx, runID, hit); err != nil {
 		return nil, err
@@ -905,10 +890,6 @@ func filesImporting(
 	if len(names) == 0 && len(tokens) == 0 && len(deps) == 0 && len(importKeys) == 0 {
 		return nil, nil
 	}
-	imports, err := reg.DistinctImportRows(ctx, runID)
-	if err != nil {
-		return nil, err
-	}
 	wanted := map[string]struct{}{}
 	for n := range names {
 		for _, s := range segments(n) {
@@ -917,6 +898,41 @@ func filesImporting(
 	}
 	for t := range tokens {
 		wanted[t] = struct{}{}
+	}
+
+	// Only the import rows with a segment some filter below can match are
+	// read: every name or token segment, every import key, and the last
+	// segment of each moved dependency (a path declares names holds all of
+	// its dependency's segments, '/' being a separator).
+	lookup := map[string]struct{}{}
+	for k := range wanted {
+		lookup[k] = struct{}{}
+	}
+	for k := range importKeys {
+		lookup[k] = struct{}{}
+	}
+	wholeRun := false
+	for d := range deps {
+		ds := segments(d)
+		if len(ds) == 0 {
+			wholeRun = true
+			break
+		}
+		lookup[ds[len(ds)-1]] = struct{}{}
+	}
+	var imports []registry.ImportRow
+	var err error
+	if wholeRun {
+		imports, err = reg.DistinctImportRows(ctx, runID)
+	} else {
+		imports, err = reg.ImportRowsWithSegments(ctx, runID, keys(lookup))
+	}
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]struct{}{}
+	for _, imp := range imports {
+		have[imp.Path+"\x00"+imp.Alias] = struct{}{}
 	}
 
 	matched := map[string]struct{}{}
@@ -934,6 +950,19 @@ func filesImporting(
 	for first := true; first || len(frontier) > 0; first = false {
 		for k := range frontier {
 			keysSeen[k] = struct{}{}
+		}
+		if !first && !wholeRun {
+			more, err := reg.ImportRowsWithSegments(ctx, runID, keys(frontier))
+			if err != nil {
+				return nil, err
+			}
+			for _, imp := range more {
+				k := imp.Path + "\x00" + imp.Alias
+				if _, ok := have[k]; !ok {
+					have[k] = struct{}{}
+					imports = append(imports, imp)
+				}
+			}
 		}
 		for _, imp := range imports {
 			if hasAny(lastSegments(imp.Path), frontier) {

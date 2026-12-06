@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -398,34 +399,29 @@ func (r *Registry) NamesInFilesDefining(ctx context.Context, runID int64, types 
 	}
 	// Members declared outside the type's own file (a Go method in another
 	// file of the package, an Objective-C category, a C# partial class) are
-	// found by their qualified name. One scan of the run's symbols, and only
-	// when an ancestry changed.
+	// found by their qualified name. A substring of a qualified name has no
+	// index, so this scans the run's symbols; it runs only when an ancestry
+	// changed, and the match is made in SQL so no row it does not keep
+	// crosses into Go.
 	if len(types) > 0 {
-		rows, err := r.db.QueryContext(ctx,
-			`SELECT name, fqn FROM symbols WHERE index_run_id = ? AND kind <> 'file'`, runID)
-		if err != nil {
-			return nil, fmt.Errorf("registry: member names: %w", err)
-		}
-		want := make([]string, 0, len(types)*2)
+		want := make([]string, 0, len(types)*4)
 		for _, t := range types {
 			want = append(want, ":"+t+".", "."+t+".", "("+t+")", "*"+t+")")
 		}
-		for rows.Next() {
-			var name, fqn string
-			if err := rows.Scan(&name, &fqn); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			for _, w := range want {
-				if strings.Contains(fqn, w) {
-					seen[name] = struct{}{}
-					break
-				}
-			}
-		}
-		_ = rows.Close()
-		if err := rows.Err(); err != nil {
+		patterns, err := json.Marshal(want)
+		if err != nil {
 			return nil, err
+		}
+		got, err := r.strings(ctx, `
+			SELECT DISTINCT name FROM symbols
+			 WHERE index_run_id = ? AND kind <> 'file'
+			   AND EXISTS (SELECT 1 FROM json_each(?) p WHERE instr(fqn, p.value) > 0)`,
+			runID, string(patterns))
+		if err != nil {
+			return nil, fmt.Errorf("registry: member names: %w", err)
+		}
+		for _, n := range got {
+			seen[n] = struct{}{}
 		}
 	}
 	return sortedKeys(seen), nil
