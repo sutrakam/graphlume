@@ -605,6 +605,89 @@ def main():
             run_plain(gl, projects[0], ["clean", "--agents", "--force"], e.env)
             record("G3", set(e.claude()) == {"other"}, f"after clean --agents: {sorted(e.claude())}")
 
+    # ---------------------------------------------------------------- H
+    print("H. Claude Code hook")
+    if any(want(c) for c in ("H1", "H2", "H3", "H4")):
+        e = Env(work, "h")
+        d = sample(work, "h", git=False)
+        # A long file, so a whole-file Read is answered with its outline.
+        long_ = os.path.join(d, "src", "main", "java", "com", "pay", "service", "LedgerMath.java")
+        with open(long_, "w") as f:
+            f.write("package com.pay.service;\n\npublic class LedgerMath {\n")
+            for i in range(60):
+                f.write(f"    public int step{i}(int x) {{\n        int y = x + {i};\n        return y * 2;\n    }}\n\n")
+            f.write("}\n")
+        # A hook of the user's own, which setup must keep.
+        os.makedirs(os.path.join(d, ".claude"))
+        theirs = {"type": "command", "command": "echo mine"}
+        with open(os.path.join(d, ".claude", "settings.json"), "w") as f:
+            json.dump({"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [theirs]}]}}, f)
+        git_init(d)
+        r1 = run_plain(gl, d, ["init", "--all", "--yes", "--claude"], e.env)
+        r2 = run_plain(gl, d, ["init", "--all", "--yes", "--claude"], e.env)
+
+        def pre_hooks():
+            with open(os.path.join(d, ".claude", "settings.json")) as f:
+                return [h for m in json.load(f).get("hooks", {}).get("PreToolUse", []) for h in m.get("hooks", [])]
+
+        def hook(tool, inp, session="h", cwd=d, raw=None):
+            payload = raw if raw is not None else json.dumps({
+                "session_id": session, "cwd": cwd, "hook_event_name": "PreToolUse",
+                "permission_mode": "default", "tool_name": tool, "tool_input": inp})
+            t = time.time()
+            p = subprocess.run([gl, "hook", "pre-tool"], input=payload, capture_output=True, text=True,
+                               cwd=cwd, env=e.env, timeout=30)
+            out = {}
+            if p.stdout.strip():
+                try:
+                    out = json.loads(p.stdout).get("hookSpecificOutput", {})
+                except ValueError:
+                    out = {"unparsable": p.stdout[:80]}
+            return p.returncode, out, time.time() - t
+
+        if want("H1"):
+            hs = pre_hooks()
+            ours = [h for h in hs if "graphlume hook pre-tool" in h.get("command", "")]
+            record("H1", r1.code == 0 and r2.code == 0 and len(ours) == 1 and theirs in hs,
+                   f"init exits {r1.code}/{r2.code}; graphlume PreToolUse hooks {len(ours)}; user's own hook {'kept' if theirs in hs else 'lost'}")
+        if want("H2"):
+            c1, g, _ = hook("Grep", {"pattern": "TransactionService"})
+            c2, rd1, _ = hook("Read", {"file_path": long_}, session="h2")
+            c3, rd2, _ = hook("Read", {"file_path": long_}, session="h2")
+            c4, rdl, _ = hook("Read", {"file_path": long_, "offset": 10, "limit": 20}, session="h2b")
+            grep_ok = g.get("permissionDecision") == "deny" and "TransactionService" in g.get("permissionDecisionReason", "")
+            outline_ok = rd1.get("permissionDecision") == "deny" and "step59" in rd1.get("permissionDecisionReason", "")
+            record("H2", (c1, c2, c3, c4) == (0, 0, 0, 0) and grep_ok and outline_ok and not rd2 and not rdl,
+                   f"grep answered from the index: {grep_ok}; long read outlined: {outline_ok}; "
+                   f"repeat read {'passes' if not rd2 else 'blocked'}; ranged read {'passes' if not rdl else 'blocked'}")
+        if want("H3"):
+            c1, gs, _ = hook("Bash", {"command": "git status"})
+            c2, rm, _ = hook("Bash", {"command": "rm -rf build"})
+            c3, ls, _ = hook("Bash", {"command": "ls -la"})
+            wrapped = "git status" in (gs.get("updatedInput") or {}).get("command", "") and \
+                (gs.get("updatedInput") or {}).get("command", "") != "git status"
+            record("H3", (c1, c2, c3) == (0, 0, 0) and wrapped and not rm and not ls,
+                   f"git status wrapped: {wrapped}; excluded rm {'passes' if not rm else 'touched'}; unlisted ls {'passes' if not ls else 'touched'}")
+        if want("H4"):
+            outside = tempfile.mkdtemp(dir=work)
+            cases = {
+                "garbage stdin": hook("", {}, raw="{not json"),
+                "empty stdin": hook("", {}, raw=""),
+                "unknown tool": hook("WebFetch", {"url": "http://127.0.0.1/"}),
+                "outside the project": hook("Read", {"file_path": "/etc/hosts"}),
+                "project with no index": hook("Grep", {"pattern": "anything"}, cwd=outside),
+            }
+            shutil.copytree(d, os.path.join(work, "h-noindex"), symlinks=True)
+            noidx = os.path.join(work, "h-noindex")
+            for n in ("index.db", "index.db-wal", "index.db-shm"):
+                p_ = os.path.join(noidx, ".graphlume", n)
+                if os.path.exists(p_):
+                    os.remove(p_)
+            cases["index deleted"] = hook("Grep", {"pattern": "TransactionService"}, cwd=noidx)
+            bad = [f"{k}: exit {c}, {'output' if o else ''} {s:.1f}s" for k, (c, o, s) in cases.items()
+                   if c != 0 or o or s > 5]
+            record("H4", not bad, "every case passes through, exit 0, under 5 s" if not bad else "; ".join(bad))
+
     # ---------------------------------------------------------------- R
     print("R. Index health and repair")
     if want("R1") or want("R2"):

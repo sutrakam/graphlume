@@ -88,6 +88,15 @@ on the build being released.
 | G2 | Running setup twice | No duplicate entries; other servers in the same config untouched | Unit |
 | G3 | `clean --agents` | Removes GraphLume's entries only | Journey |
 
+## H. Claude Code hook
+
+| ID | Case | Expected | Test |
+|---|---|---|---|
+| H1 | `init --all --yes --claude`, run twice, in a project with a hook of the user's own | One GraphLume PreToolUse entry; the user's hook kept | Journey |
+| H2 | Grep for an indexed identifier; whole-file Read of a long file, then again; a ranged Read | The Grep and the first Read are answered from the index (outline); the repeat and the ranged Read go through | Unit, Journey |
+| H3 | `git status`, an excluded `rm`, an unlisted command | `git status` is wrapped; the other two go through untouched | Unit, Journey |
+| H4 | Garbage or empty input, an unknown tool, a path outside the project, no index, a deleted index | Passes through: exit 0, no output, well inside Claude Code's 5 s hook timeout | Unit, Journey |
+
 ## R. Index health and repair
 
 | ID | Case | Expected | Test |
