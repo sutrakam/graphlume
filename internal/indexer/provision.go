@@ -564,6 +564,11 @@ type Provisioner struct {
 	// allow_network_downloads: false nothing is installed, on any channel,
 	// whatever Policy and AssumeYes say.
 	Restrictions security.Restrictions
+
+	// Platform is the pack platform installs are laid out for
+	// ("linux/arm64"). Empty means this machine; only StageToolchains sets
+	// it, to build a full edition for another platform.
+	Platform string
 }
 
 // Available reports whether the indexer can already be used, without installing

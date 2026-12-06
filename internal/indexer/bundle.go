@@ -181,6 +181,41 @@ func writePackArchive(out, platform string, entries []bundleEntry, src string) e
 	return werr
 }
 
+func (p *Provisioner) platform() string {
+	if p.Platform != "" {
+		return p.Platform
+	}
+	return hostPlatform()
+}
+
+// packPlatformOf reads the platform a pack's manifest.json names. A bundle
+// from before packs named one gives goos/goarch.
+func packPlatformOf(pack string) (string, error) {
+	dir, err := os.MkdirTemp("", "graphlume-pack-manifest-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if _, err := archive.ExtractTarGz(pack, dir, archive.Options{Select: func(n string) (string, bool) { return n, n == "manifest.json" }}); err != nil {
+		return "", fmt.Errorf("%s is not a GraphLume toolchain pack: %w", pack, err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "manifest.json")) //nolint:gosec // our temp dir
+	if err != nil {
+		return "", fmt.Errorf("%s is not a GraphLume toolchain pack (no manifest.json)", pack)
+	}
+	var m struct{ Platform, GOOS, GOARCH string }
+	if err := json.Unmarshal(b, &m); err != nil {
+		return "", fmt.Errorf("%s is not a GraphLume toolchain pack: manifest.json: %w", pack, err)
+	}
+	switch {
+	case m.Platform != "":
+		return m.Platform, nil
+	case m.GOOS != "" && m.GOARCH != "":
+		return m.GOOS + "/" + m.GOARCH, nil
+	}
+	return "", fmt.Errorf("%s is not a GraphLume toolchain pack (its manifest names no platform)", pack)
+}
+
 // InstallFromBundle installs what bundle holds for the pins compiled into
 // this binary, and returns what it installed. Entries the pins do not name
 // are never extracted; each file is checked against the pin's digest by the
@@ -189,7 +224,17 @@ func (p *Provisioner) InstallFromBundle(ctx context.Context, bundle string) ([]s
 	if by := p.Restrictions.DownloadsForbiddenBy; by != "" {
 		return nil, fmt.Errorf("%s forbids installing indexers on this machine; ask whoever manages it", by)
 	}
-	entries := bundleEntries()
+	want := p.platform()
+	got, err := packPlatformOf(bundle)
+	if err != nil {
+		return nil, err
+	}
+	if got != want {
+		return nil, fmt.Errorf("%s is the toolchain pack for %s; this machine needs the one for %s (graphlume indexers bundle --platform %s)",
+			bundle, got, want, want)
+	}
+	fetchable, _ := pinsFor(want)
+	entries := bundleEntriesFor(want)
 	allowed := map[string]bool{}
 	for _, e := range entries {
 		allowed[e.Path] = true
@@ -227,7 +272,7 @@ func (p *Provisioner) InstallFromBundle(ctx context.Context, bundle string) ([]s
 			continue
 		}
 		var pin Pin
-		for _, pp := range Pins() {
+		for _, pp := range fetchable {
 			if pp.Indexer == ix {
 				pin = pp
 			}
@@ -238,7 +283,7 @@ func (p *Provisioner) InstallFromBundle(ctx context.Context, bundle string) ([]s
 		}
 		installed = append(installed, string(ix)+"@"+pin.Version)
 	}
-	for _, pin := range Pins() {
+	for _, pin := range fetchable {
 		e := bundleEntry{Path: "release/" + pin.Binary + "-" + pin.Version}
 		if pin.Channel != ChannelStandaloneRelease || !present(e) {
 			continue
@@ -251,18 +296,17 @@ func (p *Provisioner) InstallFromBundle(ctx context.Context, bundle string) ([]s
 		}
 		installed = append(installed, string(pin.Indexer)+"@"+pin.Version)
 	}
-	for _, np := range nodePinsForHost() {
+	if np, ok := nodePinFor(want); ok {
 		e := bundleEntry{Path: "node/" + path.Base(np.URL)}
-		if !present(e) {
-			continue
+		if present(e) {
+			local := np
+			local.URL = base + "/" + e.Path
+			if _, err := p.installManagedNode(ctx, local); err != nil {
+				errs = append(errs, err)
+			} else {
+				installed = append(installed, "node@"+np.Version)
+			}
 		}
-		local := np
-		local.URL = base + "/" + e.Path
-		if _, err := p.installManagedNode(ctx, local); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		installed = append(installed, "node@"+np.Version)
 	}
 	return installed, errors.Join(errs...)
 }

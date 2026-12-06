@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -40,16 +41,7 @@ func TestBundleEntriesNameEveryPinnedFile(t *testing.T) {
 
 func TestInstallFromBundleRefusesAnUnpinnedEntry(t *testing.T) {
 	t.Setenv(ToolchainDirEnv, t.TempDir())
-	p := filepath.Join(t.TempDir(), "pack.tar.gz")
-	f, _ := os.Create(p)
-	gz := gzip.NewWriter(f)
-	tw := tar.NewWriter(gz)
-	body := "#!/bin/sh\necho pwned\n"
-	_ = tw.WriteHeader(&tar.Header{Name: "release/evil-1.0", Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(body))})
-	_, _ = tw.Write([]byte(body))
-	_ = tw.Close()
-	_ = gz.Close()
-	_ = f.Close()
+	p := packWith(t, hostPlatform(), map[string]string{"release/evil-1.0": "#!/bin/sh\necho pwned\n"})
 	prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
 	got, err := prov.InstallFromBundle(context.Background(), p)
 	if err != nil {
@@ -67,22 +59,13 @@ func TestInstallFromBundleInstallsAVerifiedNPMClosure(t *testing.T) {
 	t.Setenv(ToolchainDirEnv, t.TempDir())
 	// A bundle holding scip-python's tarball with the WRONG bytes: the pin's
 	// SHA-512 must refuse it even though the bundle names it.
-	p := filepath.Join(t.TempDir(), "pack.tar.gz")
-	f, _ := os.Create(p)
-	gz := gzip.NewWriter(f)
-	tw := tar.NewWriter(gz)
 	var py bundleEntry
 	for _, e := range bundleEntries() {
 		if e.Kind == "npm" && strings.Contains(e.Name, "scip-python") {
 			py = e
 		}
 	}
-	body := "not the real tarball"
-	_ = tw.WriteHeader(&tar.Header{Name: py.Path, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))})
-	_, _ = tw.Write([]byte(body))
-	_ = tw.Close()
-	_ = gz.Close()
-	_ = f.Close()
+	p := packWith(t, hostPlatform(), map[string]string{py.Path: "not the real tarball"})
 	prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
 	got, err := prov.InstallFromBundle(context.Background(), p)
 	if err == nil || len(got) != 0 {
@@ -192,5 +175,70 @@ func TestWritePackArchiveRecordsItsPlatform(t *testing.T) {
 	}
 	if m["release/tool-1"] != "bin" || !strings.Contains(m["licenses/NOTICE.txt"], "tool 1\tMIT") {
 		t.Errorf("members = %v", m)
+	}
+}
+
+// packWith writes a .tar.gz holding manifest.json for platform (none when
+// platform is "") and files, and returns its path.
+func packWith(t *testing.T, platform string, files map[string]string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "pack.tar.gz")
+	f, err := os.Create(p) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	add := func(name, body string) {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if platform != "" {
+		add("manifest.json", `{"platform": "`+platform+`", "entries": []}`)
+	}
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		add(n, files[n])
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestInstallFromBundleRefusesAnotherPlatformsPack(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	other := "windows/amd64"
+	if hostPlatform() == other {
+		other = "linux/arm64"
+	}
+	prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	got, err := prov.InstallFromBundle(context.Background(), packWith(t, other, nil))
+	if err == nil || len(got) != 0 || !strings.Contains(err.Error(), "toolchain pack for "+other) ||
+		!strings.Contains(err.Error(), "--platform "+hostPlatform()) {
+		t.Fatalf("got %v, err %v", got, err)
+	}
+}
+
+func TestInstallFromBundleRefusesAFileWithNoManifest(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	_, err := prov.InstallFromBundle(context.Background(), packWith(t, "", map[string]string{"x": "y"}))
+	if err == nil || !strings.Contains(err.Error(), "not a GraphLume toolchain pack") {
+		t.Fatalf("err = %v", err)
 	}
 }
