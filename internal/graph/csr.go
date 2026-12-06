@@ -169,12 +169,21 @@ func NewCSRGraph(runID int64, records []EdgeRecord) (*CSRGraph, error) {
 	}, nil
 }
 
+// csrEdgeScans counts the SELECT ... FROM edges queries LoadCSR runs.
+var csrEdgeScans atomic.Int64
+
+// loadedEdge is one edge held between LoadCSR's scan and its placement.
+type loadedEdge struct {
+	src, dst   int32
+	kind, conf uint8 // indices into the per-load kinds / confs tables
+}
+
 // LoadCSR reads all edges for runID from the graph's database into an in-memory CSRGraph snapshot.
-// It streams edges in two passes directly from SQLite:
-//  1. Pass 1 streams (src_id, dst_id) to map node IDs and compute degree counts,
-//     calculating offsets and pre-allocating exact-size edge buffers.
-//  2. Pass 2 streams (src_id, dst_id, kind, confidence) directly into outEdges and inEdges,
-//     avoiding holding all intermediate EdgeRecord structs in memory simultaneously with CSRGraph.
+// It reads the edges in one scan: each row maps its ids to node indices, counts degrees
+// and keeps a compact 12-byte record (node indices plus interned kind and confidence
+// indices). After the scan the offsets are computed from the degrees and each record is
+// placed into outEdges and inEdges; the records are then dropped. The transient cost is
+// 12 bytes per edge instead of a second read of the table.
 func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 	tx, err := g.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -183,14 +192,14 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 	// Read-only transaction: Rollback is the normal release, its error is moot.
 	defer func() { _ = tx.Rollback() }()
 
-	// Pass 1: Stream node IDs and compute degree counts.
+	csrEdgeScans.Add(1)
 	rows, err := tx.QueryContext(ctx, `
-		SELECT src_id, dst_id
+		SELECT src_id, dst_id, kind, confidence
 		FROM edges
 		WHERE index_run_id = ?
 	`, runID)
 	if err != nil {
-		return nil, fmt.Errorf("csr: query edges pass 1 for run %d: %w", runID, err)
+		return nil, fmt.Errorf("csr: query edges for run %d: %w", runID, err)
 	}
 	defer rows.Close()
 
@@ -198,7 +207,7 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 	nodeToID := make([]int64, 0, 4096)
 	outDegree := make([]int32, 0, 4096)
 	inDegree := make([]int32, 0, 4096)
-	var edgeCount int
+	loaded := make([]loadedEdge, 0, 4096)
 
 	nodeOf := func(id int64) (int32, error) {
 		if idx, ok := idToNode[id]; ok {
@@ -215,12 +224,43 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 		return idx, nil
 	}
 
+	var kinds []model.EdgeKind
+	var confs []model.Confidence
+	kindIdx := make(map[string]uint8)
+	confIdx := make(map[string]uint8)
+	kindOf := func(b []byte) (uint8, error) {
+		if i, ok := kindIdx[string(b)]; ok {
+			return i, nil
+		}
+		if len(kinds) >= 256 {
+			return 0, fmt.Errorf("csr: more than 256 edge kinds in run %d", runID)
+		}
+		k := internKind(b)
+		i := uint8(len(kinds)) //nolint:gosec // bounded by the 256 check above
+		kindIdx[string(k)] = i
+		kinds = append(kinds, k)
+		return i, nil
+	}
+	confOf := func(b []byte) (uint8, error) {
+		if i, ok := confIdx[string(b)]; ok {
+			return i, nil
+		}
+		if len(confs) >= 256 {
+			return 0, fmt.Errorf("csr: more than 256 confidences in run %d", runID)
+		}
+		c := internConfidence(b)
+		i := uint8(len(confs)) //nolint:gosec // bounded by the 256 check above
+		confIdx[string(c)] = i
+		confs = append(confs, c)
+		return i, nil
+	}
+
 	for rows.Next() {
 		var srcID, dstID int64
-		if err := rows.Scan(&srcID, &dstID); err != nil {
-			return nil, fmt.Errorf("csr: scan edge pass 1: %w", err)
+		var kind, conf sql.RawBytes
+		if err := rows.Scan(&srcID, &dstID, &kind, &conf); err != nil {
+			return nil, fmt.Errorf("csr: scan edge: %w", err)
 		}
-		edgeCount++
 		src, err := nodeOf(srcID)
 		if err != nil {
 			return nil, err
@@ -229,14 +269,24 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 		if err != nil {
 			return nil, err
 		}
+		k, err := kindOf(kind)
+		if err != nil {
+			return nil, err
+		}
+		c, err := confOf(conf)
+		if err != nil {
+			return nil, err
+		}
 		outDegree[src]++
 		inDegree[dst]++
+		loaded = append(loaded, loadedEdge{src: src, dst: dst, kind: k, conf: c})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("csr: rows iteration pass 1: %w", err)
+		return nil, fmt.Errorf("csr: rows iteration: %w", err)
 	}
 	_ = rows.Close()
 
+	edgeCount := len(loaded)
 	if err := checkCSRBounds(len(nodeToID), edgeCount); err != nil {
 		return nil, err
 	}
@@ -274,49 +324,27 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 	inCursor := make([]int32, numNodes)
 	copy(inCursor, inOffsets[:numNodes])
 
-	// Pass 2: Stream edge attributes directly into CSR edge buffers.
-	rows2, err := tx.QueryContext(ctx, `
-		SELECT src_id, dst_id, kind, confidence
-		FROM edges
-		WHERE index_run_id = ?
-	`, runID)
-	if err != nil {
-		return nil, fmt.Errorf("csr: query edges pass 2 for run %d: %w", runID, err)
-	}
-	defer rows2.Close()
+	for _, le := range loaded {
+		k := kinds[le.kind]
+		c := confs[le.conf]
 
-	for rows2.Next() {
-		var srcID, dstID int64
-		var kind, conf sql.RawBytes
-		if err := rows2.Scan(&srcID, &dstID, &kind, &conf); err != nil {
-			return nil, fmt.Errorf("csr: scan edge pass 2: %w", err)
-		}
-		src := idToNode[srcID]
-		dst := idToNode[dstID]
-
-		k := internKind(kind)
-		c := internConfidence(conf)
-
-		posOut := outCursor[src]
-		outCursor[src]++
+		posOut := outCursor[le.src]
+		outCursor[le.src]++
 		outEdges[posOut] = CSREdge{
-			Target:     dst,
+			Target:     le.dst,
 			Kind:       k,
 			Confidence: c,
 		}
 
-		posIn := inCursor[dst]
-		inCursor[dst]++
+		posIn := inCursor[le.dst]
+		inCursor[le.dst]++
 		inEdges[posIn] = CSREdge{
-			Target:     src,
+			Target:     le.src,
 			Kind:       k,
 			Confidence: c,
 		}
 	}
-	if err := rows2.Err(); err != nil {
-		return nil, fmt.Errorf("csr: rows iteration pass 2: %w", err)
-	}
-	_ = rows2.Close()
+	loaded = nil //nolint:ineffassign,wastedassign // drop the transient records before returning
 
 	return &CSRGraph{
 		runID:      runID,

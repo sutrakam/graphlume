@@ -1,8 +1,13 @@
 package graph
 
 import (
+	"context"
+	"fmt"
+	"slices"
 	"sort"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 func TestCSRPercentileSortsDegreesOncePerDirection(t *testing.T) {
@@ -35,5 +40,64 @@ func TestCSRPercentileSortsDegreesOncePerDirection(t *testing.T) {
 	}
 	if n := c.degreeSorts.Load(); n != 3 {
 		t.Errorf("sorted %d degree arrays for 6 queries over 3 directions, want 3", n)
+	}
+}
+
+func TestLoadCSRReadsTheEdgesOnce(t *testing.T) {
+	ctx := context.Background()
+	g := build(t, []tedge{
+		e(1, 2), e(1, 3).withConf(model.ConfidenceMedium), e(2, 4), e(3, 4).withConf(model.ConfidenceLow),
+		e(4, 5), e(5, 1), e(5, 2), e(6, 6),
+	})
+	var runID int64
+	if err := g.db.QueryRowContext(ctx, `SELECT id FROM index_runs WHERE committed = 1`).Scan(&runID); err != nil {
+		t.Fatal(err)
+	}
+	before := csrEdgeScans.Load()
+	got, err := g.LoadCSR(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := csrEdgeScans.Load() - before; n != 1 {
+		t.Errorf("LoadCSR scanned the edges %d times, want 1", n)
+	}
+	rows, err := g.db.QueryContext(ctx, `SELECT src_id, dst_id, kind, confidence FROM edges WHERE index_run_id = ?`, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recs []EdgeRecord
+	for rows.Next() {
+		var r EdgeRecord
+		if err := rows.Scan(&r.SrcID, &r.DstID, &r.Kind, &r.Confidence); err != nil {
+			t.Fatal(err)
+		}
+		recs = append(recs, r)
+	}
+	_ = rows.Close()
+	want, err := NewCSRGraph(runID, recs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NodeCount() != want.NodeCount() || got.EdgeCount() != want.EdgeCount() {
+		t.Fatalf("nodes/edges %d/%d, want %d/%d", got.NodeCount(), got.EdgeCount(), want.NodeCount(), want.EdgeCount())
+	}
+	hops := func(c *CSRGraph, id int64) []string {
+		n := c.idToNode[id]
+		var out []string
+		for _, e := range c.outEdges[c.outOffsets[n]:c.outOffsets[n+1]] {
+			out = append(out, fmt.Sprintf("%d %s %s", c.nodeToID[e.Target], e.Kind, e.Confidence))
+		}
+		sort.Strings(out)
+		return out
+	}
+	for _, id := range want.nodeToID {
+		for _, dir := range []Direction{Outgoing, Incoming, Both} {
+			if got.Degree(id, dir) != want.Degree(id, dir) {
+				t.Errorf("node %d dir %v: degree %d, want %d", id, dir, got.Degree(id, dir), want.Degree(id, dir))
+			}
+		}
+		if g, w := hops(got, id), hops(want, id); !slices.Equal(g, w) {
+			t.Errorf("node %d out-edges %v, want %v", id, g, w)
+		}
 	}
 }
