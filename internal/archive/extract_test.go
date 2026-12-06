@@ -127,6 +127,35 @@ func TestExtractTarGzSelectSkips(t *testing.T) {
 	}
 }
 
+// A Node release ships bin/corepack, bin/npm and bin/npx as symlinks. An
+// entry Select does not keep is never written, so its type does not matter;
+// a link Select keeps is still refused.
+func TestExtractTarGzSkipsUnselectedLinks(t *testing.T) {
+	src := tgz(t, []entry{
+		{name: "node-v24/bin/node", body: "ELF", mode: 0o755},
+		{name: "node-v24/bin/corepack", typ: tar.TypeSymlink, link: "../lib/node_modules/corepack/dist/corepack.js"},
+		{name: "node-v24/bin/hl", typ: tar.TypeLink, link: "node-v24/bin/node"},
+	})
+	onlyNode := func(n string) (string, bool) {
+		if strings.HasSuffix(n, "/bin/node") {
+			return "bin/node", true
+		}
+		return "", false
+	}
+	got, err := ExtractTarGz(src, t.TempDir(), Options{Select: onlyNode})
+	if err != nil || len(got) != 1 || got[0] != "bin/node" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	keepAll := func(n string) (string, bool) { return n, true }
+	if _, err := ExtractTarGz(src, t.TempDir(), Options{Select: keepAll}); err == nil {
+		t.Fatal("a selected symlink was accepted")
+	}
+	bad := tgz(t, []entry{{name: "../evil", typ: tar.TypeSymlink, link: "/etc/passwd"}})
+	if _, err := ExtractTarGz(bad, t.TempDir(), Options{Select: onlyNode}); err == nil {
+		t.Fatal("an unsafe link name was accepted because Select skipped it")
+	}
+}
+
 func TestExtractZipRefusesDotDot(t *testing.T) {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)

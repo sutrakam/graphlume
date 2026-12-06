@@ -128,6 +128,18 @@ func (w *writer) file(name string, mode fs.FileMode, r io.Reader) error {
 	return nil
 }
 
+// unselected reports whether an entry that is not a regular file can be
+// passed over: its name is safe and Select does not keep it, so it is never
+// written. Links and devices that would be written stay refused.
+func (w *writer) unselected(name string) bool {
+	src, ok := safeName(name)
+	if !ok {
+		return false
+	}
+	_, keep := w.opts.Select(src)
+	return !keep
+}
+
 func (w *writer) count() error {
 	w.entries++
 	if w.entries > w.opts.MaxEntries {
@@ -216,6 +228,9 @@ func ExtractTarGz(src, dest string, opts Options) (written []string, err error) 
 				return nil, fmt.Errorf("%w: %q", ErrUnsafe, h.Name)
 			}
 		default:
+			if w.unselected(h.Name) {
+				continue
+			}
 			return nil, fmt.Errorf("%w: %q has type %q", ErrUnsafe, h.Name, string(h.Typeflag))
 		}
 	}
@@ -251,6 +266,9 @@ func ExtractZip(src, dest string, opts Options) (written []string, err error) {
 			}
 			continue
 		case !mode.IsRegular():
+			if w.unselected(zf.Name) {
+				continue
+			}
 			return nil, fmt.Errorf("%w: %q is not a regular file", ErrUnsafe, zf.Name)
 		}
 		rc, oerr := zf.Open()
