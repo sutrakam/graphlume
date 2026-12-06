@@ -265,7 +265,8 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	handler := uihub.Handler(uihub.Options{
 		Catalog: cat, Live: live, Runtimes: rts,
 		HomeProject: proj.ID, Version: Version, Token: token,
-		Addr: func() string { return bound },
+		Addr:    func() string { return bound },
+		Cleaner: hubCleaner{home: cat.Home},
 	})
 
 	if g.JSON {

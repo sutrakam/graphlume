@@ -330,3 +330,47 @@ func TestCleanRefusesHomeAndSharedNames(t *testing.T) {
 	}
 	lab.untouched(t, "alpha")
 }
+
+func TestHubCleanerPlansAndAppliesWithTheSameEngine(t *testing.T) {
+	lab := newCleanLab(t)
+	c := hubCleaner{home: lab.home}
+	rows, err := c.Inventory()
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("inventory: %v, %d rows", err, len(rows))
+	}
+	for _, r := range rows {
+		got := strings.Join(r.Present, ",")
+		for _, want := range []string{"claude", "hooks", "ignore", "index", "registry"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s holds %q; want %s among them", r.Name, got, want)
+			}
+		}
+		if r.IndexBytes == 0 {
+			t.Errorf("%s: no index size", r.Name)
+		}
+	}
+	// A plan changes nothing.
+	plan, err := c.Run([]string{"alpha"}, []string{"claude", "index"}, true)
+	if err != nil || len(plan) != 1 || len(plan[0].Actions) == 0 {
+		t.Fatalf("plan: %v %+v", err, plan)
+	}
+	lab.untouched(t, "alpha")
+	// Applying it does exactly those parts, to that project.
+	done, err := c.Run([]string{"alpha"}, []string{"claude", "index"}, false)
+	if err != nil || len(done) != 1 || done[0].Error != "" {
+		t.Fatalf("apply: %v %+v", err, done)
+	}
+	if lab.exists("alpha", IndexDir) || strings.Contains(lab.read(t, "alpha", ".claude/settings.json"), "graphlume hook") {
+		t.Error("alpha's index or Claude hook is still there")
+	}
+	if !lab.registered(t, "alpha") || !hasManagedHooks(lab.roots["alpha"]) {
+		t.Error("parts that were not asked for were cleaned")
+	}
+	lab.untouched(t, "beta")
+	if _, err := c.Run([]string{"nobody"}, []string{"index"}, true); err == nil {
+		t.Error("an unregistered id was accepted")
+	}
+	if _, err := c.Run([]string{"beta"}, []string{"bogus"}, true); err == nil {
+		t.Error("an unknown part was accepted")
+	}
+}
