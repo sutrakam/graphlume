@@ -21,3 +21,12 @@ func TestGroupSkippedFoldsIdenticalSkips(t *testing.T) {
 		t.Fatalf("group = %q", got[0].Project)
 	}
 }
+
+func TestAndroidSkipIsInformationNotAWarning(t *testing.T) {
+	if got := enrichStatusMark("skipped", "android"); !strings.Contains(got, "ℹ") {
+		t.Errorf("android skip mark = %q, want ℹ", got)
+	}
+	if got := enrichStatusMark("skipped", "toolchain_missing"); !strings.Contains(got, "⚠") {
+		t.Errorf("toolchain skip mark = %q, want ⚠", got)
+	}
+}

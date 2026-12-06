@@ -126,7 +126,7 @@ func writeEnrichSteps(w io.Writer, s enrich.State, prefix string, maxDiag int, c
 	for _, st := range steps {
 		status := fmt.Sprintf("%-9s", st.Status)
 		if color {
-			status = enrichStatusMark(st.Status) + " " + status
+			status = enrichStatusMark(st.Status, st.Code) + " " + status
 		}
 		line := fmt.Sprintf("%s%s %s on %s", prefix, status, st.Indexer, st.Project)
 		if st.Started > 0 && st.Finished == 0 {
@@ -349,13 +349,17 @@ func announceEnrichment(g *Global, w io.Writer) {
 
 // enrichStatusMark is the coloured mark a step's status carries at a
 // terminal: the same marks every other command uses for the same outcomes.
-func enrichStatusMark(status string) string {
+// A skip GraphLume cannot fix (an Android build) is information.
+func enrichStatusMark(status, code string) string {
 	switch status {
 	case "done", "reused":
 		return ansiGreen + "✔" + ansiReset
 	case "failed":
 		return ansiRed + "✘" + ansiReset
 	case "skipped":
+		if code == "android" {
+			return ansiCyan + "ℹ" + ansiReset
+		}
 		return ansiYellow + "⚠" + ansiReset
 	case "running":
 		return ansiCyan + "●" + ansiReset
