@@ -1,0 +1,64 @@
+package mcp
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+)
+
+func seedChargeSitesPending(paths ...string) func(context.Context, *registry.Registry, int64) {
+	return func(ctx context.Context, reg *registry.Registry, runID int64) {
+		seedChargeSites(ctx, reg, runID)
+		var pc []registry.PendingChange
+		for _, p := range paths {
+			pc = append(pc, registry.PendingChange{Path: p, Kind: "modified"})
+		}
+		if err := reg.SetPendingChanges(ctx, runID, pc); err != nil {
+			panic(err)
+		}
+	}
+}
+
+// TestAnswerOnAPendingFileLeadsIncomplete: the answer's rows sit in a file an
+// update has not applied yet, so its first line must say so and name it.
+func TestAnswerOnAPendingFileLeadsIncomplete(t *testing.T) {
+	sess := newGraphTestServer(t, seedChargeSitesPending("billing/billing.go", "other/x.go"))
+	text, res := answer(t, sess, "impact", map[string]any{"symbol": "Charge"})
+	if res.IsError {
+		t.Fatalf("impact failed:\n%s", text)
+	}
+	first := firstLine(text)
+	if !strings.HasPrefix(first, leadIncomplete) && !strings.HasPrefix(first, leadUnreliable) &&
+		!strings.HasPrefix(first, leadUnknown) && !strings.HasPrefix(first, leadUnverified) {
+		t.Errorf("first line has no lead word: %q", first)
+	}
+	if !strings.Contains(first, "billing/billing.go is part of an update not yet applied") {
+		t.Errorf("first line does not name the pending file: %q", first)
+	}
+	if !strings.Contains(text, "2 changed file(s) are not applied yet") {
+		t.Errorf("answer does not count the pending files:\n%s", text)
+	}
+}
+
+// TestPendingElsewhereIsANoteNotALead: a pending file the answer does not
+// draw on is worth a note, not a lead.
+func TestPendingElsewhereIsANoteNotALead(t *testing.T) {
+	sess := newGraphTestServer(t, seedChargeSitesPending("other/x.go"))
+	text, _ := answer(t, sess, "impact", map[string]any{"symbol": "Charge"})
+	if strings.Contains(firstLine(text), "part of an update not yet applied") {
+		t.Errorf("a file the answer does not use was put in the lead: %q", firstLine(text))
+	}
+	if !strings.Contains(text, "1 changed file(s) are not applied yet") {
+		t.Errorf("answer does not note the pending update:\n%s", text)
+	}
+}
+
+// TestNoPendingNoNote guards the common case from noise.
+func TestNoPendingNoNote(t *testing.T) {
+	sess := newGraphTestServer(t, seedChargeSites)
+	if text, _ := answer(t, sess, "impact", map[string]any{"symbol": "Charge"}); strings.Contains(text, "not applied yet") {
+		t.Errorf("pending note shown with nothing pending:\n%s", text)
+	}
+}

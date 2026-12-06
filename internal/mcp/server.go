@@ -837,6 +837,10 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 		if note := s.enrichmentNote(); note != "" {
 			r.Notes = append(r.Notes, note)
 		}
+		if note, clause := s.pendingNote(ctx, r.IndexRevision, r.Items); note != "" {
+			r.Notes = append(r.Notes, note)
+			r.pendingClause = clause
+		}
 	}
 	if r.Provenance == nil {
 		r.Provenance = s.provenanceFor(ctx, r.IndexRevision)
@@ -1041,4 +1045,43 @@ func (s *Server) enrichmentNote() string {
 	}
 	return fmt.Sprintf("Compiler proof is still being added in the background (%d of %d indexers done): "+
 		"an edge below exact here may become exact, or be withdrawn, soon.%s", done, total, where)
+}
+
+// pendingNote says, while an incremental pass is part way, that the index mixes updated files with files not applied yet, and (clause) names this answer's files among the latter. See docs/design/a10-sliced-drain-consistency.md.
+func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (note, clause string) {
+	n, err := s.deps.Registry.PendingChangeCount(ctx, runID)
+	if err != nil || n == 0 {
+		return "", ""
+	}
+	note = fmt.Sprintf("An update of the index is part way through: %d changed file(s) are not applied yet, "+
+		"so files already updated sit beside files that still describe their earlier text. Ask again when it finishes.", n)
+	seen := map[string]bool{}
+	var paths []string
+	for _, it := range items {
+		if it.Path != "" && !seen[it.Path] {
+			seen[it.Path] = true
+			paths = append(paths, it.Path)
+		}
+	}
+	if len(paths) == 0 {
+		return note, ""
+	}
+	pending, err := s.deps.Registry.PendingAmong(ctx, runID, paths)
+	if err != nil || len(pending) == 0 {
+		return note, ""
+	}
+	shown := pending
+	if len(shown) > 3 {
+		shown = shown[:3]
+	}
+	clause = strings.Join(shown, ", ")
+	if rest := len(pending) - len(shown); rest > 0 {
+		clause += fmt.Sprintf(" and %d more", rest)
+	}
+	if len(pending) == 1 {
+		clause += " is part of an update not yet applied, so what is shown for it may describe its earlier text"
+	} else {
+		clause += " are part of an update not yet applied, so what is shown for them may describe their earlier text"
+	}
+	return note, clause
 }

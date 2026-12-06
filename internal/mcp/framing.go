@@ -207,6 +207,10 @@ type Response struct {
 	// file's skeleton to its first import.
 	wholeExcerpt bool
 
+	// pendingClause names the files of this answer that an incremental pass
+	// has not applied yet; lead puts it in the first line. See pendingNote.
+	pendingClause string
+
 	// Languages is the coverage tool's per-language table in numbers: the same
 	// rows as Items, with how many of each language's files a compiler read.
 	// Absent on every other tool. See LanguageCoverage.
@@ -439,6 +443,12 @@ func (r *Response) lead() string {
 			word = leadIncomplete
 		}
 		clauses = append(clauses, clause)
+	}
+	if r.pendingClause != "" {
+		if word == "" {
+			word = leadIncomplete
+		}
+		clauses = append(clauses, r.pendingClause)
 	}
 	if word == "" {
 		return ""
