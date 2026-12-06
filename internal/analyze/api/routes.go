@@ -78,6 +78,16 @@ type Route struct {
 	// Handler is the function or method name the route dispatches to, where
 	// the framework's syntax makes it recoverable.
 	Handler string
+	// HandlerRecv is the type the handler is a method of, where the route
+	// writes it as `value.Method` and the value's type is plain in the file
+	// (`capture := &CaptureHandler{...}`, `Health{}.Serve`, a method's own
+	// receiver). Several types commonly share a method name (every HTTP
+	// handler has Serve), so the name alone cannot say which one is meant.
+	HandlerRecv string
+	// HandlerSelector marks a handler written as `value.Method` whose value's
+	// type is not plain in the file: the bare name then proves nothing about
+	// which type's method it is.
+	HandlerSelector bool
 	// Middlewares is the ordered list of middleware handler names associated
 	// with this route.
 	Middlewares []string
@@ -474,13 +484,13 @@ func declaresClassSoon(lines []string, from int) bool {
 
 var (
 	// http.HandleFunc("/path", handler) / mux.HandleFunc("/path", handler)
-	goHandleFunc = relazy.New(`\.\s*(HandleFunc|Handle)\s*\(\s*"([^"]*)"\s*,\s*([\w.]+)?`)
+	goHandleFunc = relazy.New(`\.\s*(HandleFunc|Handle)\s*\(\s*"([^"]*)"\s*,\s*&?([\w.]+(?:\{\}\.\w+)?)?`)
 	// Go 1.22 ServeMux patterns carry the method in the pattern itself:
 	// mux.HandleFunc("GET /api/health", h). The optional host and the path
 	// follow the method, separated by a space.
 	goPatternMethod = relazy.New(`^([A-Z]+)\s+(\S*)$`)
 	// r.Get("/path", handler) — chi, gin, echo, fiber all share this shape.
-	goRouterVerb = relazy.New(`(?:^|[^\w.])(\w+)\s*\.\s*(Get|Post|Put|Patch|Delete|GET|POST|PUT|PATCH|DELETE)\s*\(\s*"([^"]*)"\s*,\s*([\w.]+)?`)
+	goRouterVerb = relazy.New(`(?:^|[^\w.])(\w+)\s*\.\s*(Get|Post|Put|Patch|Delete|GET|POST|PUT|PATCH|DELETE)\s*\(\s*"([^"]*)"\s*,\s*&?([\w.]+(?:\{\}\.\w+)?)?`)
 	// mux.Handle("/path", ...).Methods("POST") — gorilla/mux.
 	goMuxMethods = relazy.New(`\.Methods\s*\(\s*("[A-Za-z]+"(?:\s*,\s*"[A-Za-z]+")*)\s*\)`)
 	// r.Use(middleware1, middleware2)
@@ -552,8 +562,10 @@ func extractGo(lines []string) []Route {
 			if active, ok := routerMiddlewares[m[1]]; ok {
 				mws = append([]string{}, active...)
 			}
+			recv, sel := goHandlerReceiver(lines, i, m[4])
 			out = append(out, Route{
 				Method: verb, Path: routePath, Handler: lastIdent(m[4]),
+				HandlerRecv: recv, HandlerSelector: sel,
 				Middlewares: mws,
 				Framework:   FrameworkGoChi, Line: i + 1,
 				Confidence: model.ConfidenceHigh,
@@ -566,8 +578,10 @@ func extractGo(lines []string) []Route {
 		}
 
 		if m := goHandleFunc.FindStringSubmatch(trimmed); m != nil {
+			recv, sel := goHandlerReceiver(lines, i, m[3])
 			r := Route{
 				Path: m[2], Handler: lastIdent(m[3]),
+				HandlerRecv: recv, HandlerSelector: sel,
 				Framework: FrameworkGoHTTP, Line: i + 1,
 				Confidence: model.ConfidenceHigh,
 				Router:     owners[i],
@@ -1385,6 +1399,60 @@ func ensureLeadingSlash(s string) string {
 	}
 	return "/" + s
 }
+
+// goHandlerReceiver says which type a handler written as `value.Method` is a
+// method of, and whether it is written that way at all.
+//
+//	Health{}.Serve        -> Health
+//	capture.Serve         -> CaptureHandler, from `capture := &CaptureHandler{`
+//	s.handle (in a method of Server) -> Server
+//	handlers.Create       -> "" and selector: `handlers` is a package or a value
+//	                         the file does not show the type of
+//	createHandler         -> "" and not a selector: a plain function name
+//
+// Only what the file itself says is used: a constructor's result type, or a
+// value passed in, is not guessed.
+func goHandlerReceiver(lines []string, at int, expr string) (recv string, selector bool) {
+	expr = strings.TrimSpace(expr)
+	if m := goHandlerLiteral.FindStringSubmatch(expr); m != nil {
+		return lastIdent(m[1]), true
+	}
+	m := goHandlerSelector.FindStringSubmatch(expr)
+	if m == nil {
+		return "", false
+	}
+	name := m[1]
+	for j := at; j >= 0 && j < len(lines); j-- {
+		for _, d := range goValueDecl.Re().FindAllStringSubmatch(lines[j], -1) {
+			for k := 1; k+1 < len(d); k += 2 {
+				if d[k] == name && d[k+1] != "" {
+					return lastIdent(d[k+1]), true
+				}
+			}
+		}
+		if goFuncLine.Re().MatchString(lines[j]) {
+			for _, g := range goParenGroup.Re().FindAllStringSubmatch(lines[j], -1) {
+				for _, pm := range goParamPair.Re().FindAllStringSubmatch(g[1], -1) {
+					if pm[1] == name {
+						return lastIdent(pm[2]), true
+					}
+				}
+			}
+		}
+	}
+	return "", true
+}
+
+var (
+	goHandlerLiteral  = relazy.New(`^([\w.]+)\{\}\.\w+$`)
+	goHandlerSelector = relazy.New(`^(\w+)\.\w+$`)
+	// `x := &T{`, `x := T{`, `var x T`, `x := new(T)`: the value's type, as the file writes it.
+	goValueDecl = relazy.New(`\b(\w+)\s*:?=\s*&?([A-Za-z_][\w.]*)\s*\{|\bvar\s+(\w+)\s+\*?([A-Za-z_][\w.]*)\b|\b(\w+)\s*:?=\s*new\(\s*([\w.]+)\s*\)`)
+	// A func header's parameter list or receiver: `func (s *Server) ...`, `func(w, r, h *Health)`.
+	goFuncLine   = relazy.New(`^\s*func\b`)
+	goParenGroup = relazy.New(`\(([^()]*)\)`)
+	goParamPair  = relazy.New(`(\w+)\s+\*?([A-Za-z_][\w.]*)`)
+)
 
 // lastIdent reduces `pkg.Handler` or `h.ServeHTTP` to the final identifier,
 // which is what matches a symbol name in the index.

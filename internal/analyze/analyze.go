@@ -95,10 +95,15 @@ type Exposure struct {
 	// framework's syntax did not reveal one, which is reported rather than
 	// guessed at.
 	HandlerName string
-	Line        int
-	Confidence  model.Confidence
-	Detail      string
-	Middlewares []string
+	// HandlerRecv is the type the handler is a method of, when the route said
+	// so plainly; HandlerSelector marks a handler written as `value.Method`
+	// whose type the file does not show (see api.Route).
+	HandlerRecv     string
+	HandlerSelector bool
+	Line            int
+	Confidence      model.Confidence
+	Detail          string
+	Middlewares     []string
 }
 
 // Access is one statement's use of one table.
@@ -228,16 +233,18 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 			// The handler's name, kept so a pass that sees the whole run can
 			// bind it when the handler lives in another file. Same-file
 			// bindings are written at parse time and do not need it.
-			Signature: route.Handler,
+			Signature: handlerSignature(route),
 			Doc:       doc,
 		})
 		res.Exposures = append(res.Exposures, Exposure{
-			EndpointFQN: fqn,
-			HandlerName: route.Handler,
-			Line:        route.Line,
-			Confidence:  route.Confidence,
-			Detail:      string(route.Framework) + " route",
-			Middlewares: route.Middlewares,
+			EndpointFQN:     fqn,
+			HandlerName:     route.Handler,
+			HandlerRecv:     route.HandlerRecv,
+			HandlerSelector: route.HandlerSelector,
+			Line:            route.Line,
+			Confidence:      route.Confidence,
+			Detail:          string(route.Framework) + " route",
+			Middlewares:     route.Middlewares,
 		})
 	}
 
@@ -694,4 +701,14 @@ func containsWord(s, w string) bool {
 
 func isIdentByte(c byte) bool {
 	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// handlerSignature is what an endpoint records of its handler for the pass
+// that binds it across files: `Type.Method` when the route names the type,
+// else the bare name.
+func handlerSignature(route api.Route) string {
+	if route.HandlerRecv != "" && route.Handler != "" {
+		return route.HandlerRecv + "." + route.Handler
+	}
+	return route.Handler
 }

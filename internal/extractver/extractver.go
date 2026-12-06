@@ -23,7 +23,7 @@ const Shared = "3"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).
-var perLanguage = map[string]int{}
+var perLanguage = map[string]int{"go": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

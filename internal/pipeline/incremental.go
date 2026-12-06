@@ -1224,6 +1224,10 @@ func writeIncrementalAnalysis(
 			if _, dup := byFQN["\x00"+s.Name]; !dup {
 				byFQN["\x00"+s.Name] = s.ID
 			}
+			// The keys inFileHandler reads, shared with the full path's sink.
+			if _, dup := byFQN[nameKey(s.Name)]; !dup {
+				byFQN[nameKey(s.Name)] = s.ID
+			}
 		}
 	}
 
@@ -1233,7 +1237,7 @@ func writeIncrementalAnalysis(
 		if !ok || exp.HandlerName == "" {
 			continue
 		}
-		handlerID, ok := byFQN["\x00"+exp.HandlerName]
+		handlerID, ok := inFileHandler(byFQN, facts.File.Path, exp)
 		if !ok {
 			continue
 		}
