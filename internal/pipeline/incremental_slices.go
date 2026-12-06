@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -79,6 +80,25 @@ func (s *IncrementalStats) add(o IncrementalStats) {
 	s.ReResolved += o.ReResolved
 	s.IdentityFallbacks += o.IdentityFallbacks
 	s.SummaryCutoffs += o.SummaryCutoffs
+	s.DefinitionsBackfilled += o.DefinitionsBackfilled
+	s.ScopedBinders += o.ScopedBinders
+	s.ScopedClientCalls += o.ScopedClientCalls
+	s.GoTypesFiles += o.GoTypesFiles
+	s.DurableFiles += o.DurableFiles
+	// A path resolved again by two slices is one path, and the list stays
+	// sorted, as ReResolvedPaths promises.
+	if len(o.ReResolvedPaths) > 0 {
+		seen := make(map[string]bool, len(s.ReResolvedPaths)+len(o.ReResolvedPaths))
+		merged := make([]string, 0, len(s.ReResolvedPaths)+len(o.ReResolvedPaths))
+		for _, p := range append(append([]string(nil), s.ReResolvedPaths...), o.ReResolvedPaths...) {
+			if !seen[p] {
+				seen[p] = true
+				merged = append(merged, p)
+			}
+		}
+		sort.Strings(merged)
+		s.ReResolvedPaths = merged
+	}
 }
 
 // parseAhead reads and parses the files of a change while an earlier one is
