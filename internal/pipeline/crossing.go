@@ -19,8 +19,8 @@ type scopedName struct {
 
 // splitCrossing divides the changed names into wide ones (every file naming
 // them is selected, as before) and scoped ones (only files in a narrowing
-// scope of an origin). Called under v2 only, and only when no file was added
-// or deleted: the layout the scopes read has not moved.
+// scope of an origin). Called under v2 only; when files were added or deleted
+// the caller scopes with both layouts.
 func splitCrossing(ctx context.Context, reg *registry.Registry, runID int64, p *reresolvePlan,
 	changed []string, names map[string]struct{}) (wide map[string]struct{}, scoped []scopedName, err error) {
 	wide = map[string]struct{}{}
@@ -135,8 +135,8 @@ func ownerOfFQN(fqn string) string {
 }
 
 // scopedSelection is the files that reference a scoped name and sit in a
-// narrowing scope of one of its origins.
-func scopedSelection(ctx context.Context, reg *registry.Registry, runID int64, layout *infer.Layout,
+// narrowing scope of one of its origins under any of the layouts.
+func scopedSelection(ctx context.Context, reg *registry.Registry, runID int64, layouts []*infer.Layout,
 	byID map[int64]registry.FileRef, scoped []scopedName) ([]int64, error) {
 	var out []int64
 	byPath := make(map[string]int64, len(byID))
@@ -161,12 +161,15 @@ func scopedSelection(ctx context.Context, reg *registry.Registry, runID int64, l
 		// wherever the record cannot be trusted to be complete: some file's
 		// targets are unknown or too broad, or an origin is one of the files
 		// that pass their imports on (C/C++ headers, Dart), whose importers
-		// are reached through other files.
+		// are reached through other files, or an origin was deleted, so no
+		// row of file_import_targets names it by id.
 		var originIDs []int64
 		heuristic := false
 		for _, o := range sn.origin {
 			if id, ok := byPath[o]; ok {
 				originIDs = append(originIDs, id)
+			} else {
+				heuristic = true
 			}
 			if passThroughExts[strings.ToLower(path.Ext(o))] || strings.HasSuffix(o, ".dart") {
 				heuristic = true
@@ -195,7 +198,7 @@ func scopedSelection(ctx context.Context, reg *registry.Registry, runID int64, l
 		}
 		for _, id := range refs {
 			f := byID[id]
-			if imp[id] || recv[id] || inScopeOfAny(layout, f.Path, sn.origin) {
+			if imp[id] || recv[id] || inScopeOfAny(layouts, f.Path, sn.origin) {
 				out = append(out, id)
 			}
 		}
@@ -203,13 +206,17 @@ func scopedSelection(ctx context.Context, reg *registry.Registry, runID int64, l
 	return out, nil
 }
 
-func inScopeOfAny(layout *infer.Layout, p string, origins []string) bool {
+// inScopeOfAny: true when p is in a narrowing scope of an origin under any
+// of the layouts. The directory and conftest.py tests read no layout.
+func inScopeOfAny(layouts []*infer.Layout, p string, origins []string) bool {
 	for _, o := range origins {
 		if p == o || path.Dir(p) == path.Dir(o) {
 			return true
 		}
-		if ps := infer.ProjectScope(layout, p); ps != "" && ps == infer.ProjectScope(layout, o) {
-			return true
+		for _, l := range layouts {
+			if ps := infer.ProjectScope(l, p); ps != "" && ps == infer.ProjectScope(l, o) {
+				return true
+			}
 		}
 		if path.Base(o) == "conftest.py" {
 			d := path.Dir(o)

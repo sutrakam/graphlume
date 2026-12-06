@@ -494,11 +494,13 @@ func reresolveIncremental(
 
 	// v2: a name with more definitions than the candidate cap, before and
 	// after the pass, binds only inside the scopes pickCapped narrows to, so
-	// only the files in those scopes need it (crossing.go). Not when files
-	// came or went, a marker moved a subtree, or a queued change contributed
-	// names: the origins of those names are not all known here.
+	// only the files in those scopes need it (crossing.go). Files that came
+	// or went do not widen it: the scopes are read under the layout before
+	// the pass and the one after. Not when a marker moved a subtree or a
+	// queued change contributed names: the origins of those names are not
+	// all known here.
 	wideNames := names
-	if p.lazy && len(p.oldPaths) == 0 && len(recovered) == 0 && len(subtrees) == 0 && len(names) > 0 {
+	if p.lazy && len(recovered) == 0 && len(subtrees) == 0 && len(names) > 0 {
 		wide, scoped, err := splitCrossing(ctx, reg, runID, p, changed, names)
 		if err != nil {
 			return nil, err
@@ -508,7 +510,14 @@ func reresolveIncremental(
 			if err != nil {
 				return nil, err
 			}
-			ids, err := scopedSelection(ctx, reg, runID, infer.NewLayout(paths, depNames), byID, scoped)
+			// The binding before the pass read the old layout, the one after
+			// reads the new: a file whose binding can change is in scope under
+			// one of them.
+			layouts := []*infer.Layout{infer.NewLayout(paths, depNames)}
+			if len(p.oldPaths) > 0 {
+				layouts = append(layouts, infer.NewLayout(p.oldPaths, depNames))
+			}
+			ids, err := scopedSelection(ctx, reg, runID, layouts, byID, scoped)
 			if err != nil {
 				return nil, err
 			}
