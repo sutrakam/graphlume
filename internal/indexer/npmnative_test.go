@@ -130,13 +130,62 @@ func TestNativeInstallRefusesATamperedDependency(t *testing.T) {
 }
 
 func TestLauncherQuotesItsPath(t *testing.T) {
-	sh := launcherScript("/a b/it's/main.js", false)
-	if !strings.Contains(sh, `'/a b/it'\''s/main.js'`) || !strings.HasPrefix(sh, "#!/bin/sh\n") {
+	sh := launcherScript("node_modules/it's/main.js", false)
+	if !strings.HasPrefix(sh, "#!/bin/sh\n") || !strings.Contains(sh, `exec node "$here"/'../node_modules/it'\''s/main.js' "$@"`) {
 		t.Fatalf("sh launcher = %q", sh)
 	}
-	cmd := launcherScript(`C:\a 100%\main.js`, true)
-	if !strings.Contains(cmd, `"C:\a 100%%\main.js" %*`) {
+	cmd := launcherScript("node_modules/a 100%/main.js", true)
+	if !strings.Contains(cmd, `node "%~dp0..\node_modules\a 100%%\main.js" %*`) {
 		t.Fatalf("cmd launcher = %q", cmd)
+	}
+}
+
+// The full edition is unpacked wherever the user puts it, so a launcher must
+// not name the directory it was written in.
+func TestLauncherRunsAfterItsToolchainMoves(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the sh launcher")
+	}
+	fake := t.TempDir()
+	if err := os.WriteFile(filepath.Join(fake, "node"), []byte("#!/bin/sh\necho \"$1\"\n"), 0o755); err != nil { //nolint:gosec // test stand-in
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+"/usr/bin:/bin")
+	stage := filepath.Join(t.TempDir(), "tool@1")
+	if _, err := writeLauncher(stage, "/nowhere/tool@1", "tool", "node_modules/tool/main.js", false); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.Rename(stage, moved); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(filepath.Join(moved, "bin", "tool")).Output() //nolint:gosec // test launcher
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, _ := filepath.EvalSymlinks(moved)
+	if want := filepath.Join(real, "bin") + "/../node_modules/tool/main.js"; strings.TrimSpace(string(out)) != want {
+		t.Fatalf("node got %q, want %q", out, want)
+	}
+}
+
+// A full edition for Windows is built on Linux: the launcher follows the
+// target, not the builder.
+func TestNativeInstallWritesTheTargetsLauncher(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	reg := newFakeRegistry(t)
+	top := NPMPackage{Name: "tool", Version: "1.0.0", License: "MIT"}
+	topBytes := reg.add(&top, map[string]string{"package.json": `{"name":"tool"}`, "main.js": "1"})
+	sum := sha256.Sum256(topBytes)
+	pin := Pin{Indexer: "tool", Version: "1.0.0", Binary: "tool", Channel: ChannelNPM, NPMPackage: "tool", TarballSHA256: hex.EncodeToString(sum[:])}
+	p := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}, Platform: "windows/amd64"}
+	inst, err := p.nativeInstallManifest(context.Background(), pin, NPMManifest{Top: top, Entry: "main.js"}, reg.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(inst.Path)
+	if err != nil || !strings.HasSuffix(inst.Path, "tool.cmd") || !strings.Contains(string(b), `%~dp0..\node_modules\tool\main.js`) {
+		t.Fatalf("launcher %s = %q, %v", inst.Path, b, err)
 	}
 }
 

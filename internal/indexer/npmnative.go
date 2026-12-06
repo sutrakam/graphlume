@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/archive"
@@ -99,7 +99,7 @@ func (p *Provisioner) nativeInstallManifest(ctx context.Context, pin Pin, m NPMM
 			return Installed{}, errs.Wrap(errs.KindCorrupt, op, fmt.Errorf("unpack %s: %w", pk.Name, err))
 		}
 	}
-	path, err := installEntry(stage, final, pin, m)
+	path, err := installEntry(stage, final, pin, m, p.targetWindows())
 	if err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
 	}
@@ -122,21 +122,24 @@ func stripFirstComponent(name string) (string, bool) {
 	return rest, ok && rest != ""
 }
 
+// targetWindows reports whether installs are laid out for Windows.
+func (p *Provisioner) targetWindows() bool { return strings.HasPrefix(p.platform(), "windows/") }
+
 // installEntry is what an install under stage (renamed to final) is found by:
 // a library's top package directory, with no launcher, or else the launcher
 // it writes for the pin's binary.
-func installEntry(stage, final string, pin Pin, m NPMManifest) (string, error) {
+func installEntry(stage, final string, pin Pin, m NPMManifest, windows bool) (string, error) {
 	if pin.Library {
 		return filepath.Join(final, filepath.FromSlash(m.Top.Dir())), nil
 	}
-	entry := filepath.Join(final, "node_modules", filepath.FromSlash(m.Top.Name), filepath.FromSlash(m.Entry))
-	return writeLauncher(stage, final, pin.Binary, entry)
+	return writeLauncher(stage, final, pin.Binary, path.Join("node_modules", m.Top.Name, m.Entry), windows)
 }
 
-// writeLauncher writes the bin/<binary> launcher under stage that runs entry
-// (its final path) with node, and returns the launcher's final path.
-func writeLauncher(stage, final, binary, entry string) (string, error) {
-	windows := runtime.GOOS == "windows"
+// writeLauncher writes the bin/<binary> launcher under stage that runs rel
+// (slash-separated, under the toolchain directory) with node, and returns the
+// launcher's final path. The launcher finds rel from its own directory, so
+// the toolchain directory can be moved.
+func writeLauncher(stage, final, binary, rel string, windows bool) (string, error) {
 	name := binary
 	mode := os.FileMode(0o755)
 	if windows {
@@ -146,19 +149,21 @@ func writeLauncher(stage, final, binary, entry string) (string, error) {
 	if err := os.MkdirAll(filepath.Join(stage, "bin"), 0o750); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(stage, "bin", name), []byte(launcherScript(entry, windows)), mode); err != nil { //nolint:gosec // G306: an executable launcher
+	if err := os.WriteFile(filepath.Join(stage, "bin", name), []byte(launcherScript(rel, windows)), mode); err != nil { //nolint:gosec // G306: an executable launcher
 		return "", err
 	}
 	return filepath.Join(final, "bin", name), nil
 }
 
-// launcherScript is the text of a launcher that runs entry with the node on
-// PATH (the Executor puts a managed Node first when one is in use).
-func launcherScript(entry string, windows bool) string {
+// launcherScript is the text of a launcher in <toolchain>/bin that runs
+// <toolchain>/<rel> with the node on PATH (the Executor puts a managed Node
+// first when one is in use).
+func launcherScript(rel string, windows bool) string {
 	if windows {
-		return "@echo off\r\nnode \"" + strings.ReplaceAll(entry, "%", "%%") + "\" %*\r\n"
+		win := strings.ReplaceAll(strings.ReplaceAll(rel, "/", `\`), "%", "%%")
+		return "@echo off\r\nnode \"%~dp0..\\" + win + "\" %*\r\n"
 	}
-	return "#!/bin/sh\nexec node " + shQuote(entry) + " \"$@\"\n"
+	return "#!/bin/sh\nhere=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd -P) || exit 1\nexec node \"$here\"/" + shQuote("../"+rel) + " \"$@\"\n"
 }
 
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -251,7 +256,7 @@ func (p *Provisioner) npmCIInstall(ctx context.Context, pin Pin, m NPMManifest) 
 	if res.ExitCode != 0 {
 		return Installed{}, errs.Wrap(errs.KindUnsupported, op, fmt.Errorf("npm ci %s exited %d: %s", pin.Ref(), res.ExitCode, res.Diagnostic()))
 	}
-	path, err := installEntry(stage, final, pin, m)
+	path, err := installEntry(stage, final, pin, m, p.targetWindows())
 	if err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
 	}
