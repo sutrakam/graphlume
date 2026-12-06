@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 func writeTree(t *testing.T, files ...string) string {
@@ -308,5 +309,29 @@ func TestRustSetupOffersRustupWhenPresentAndThePinOtherwise(t *testing.T) {
 	without := SetupItems(plan, env())
 	if len(without) != 1 || without[0].Key != "indexer:rust-analyzer" || without[0].Install == nil {
 		t.Errorf("without rustup: %+v, want the pinned download", without)
+	}
+}
+
+// The answer to "can this machine prove its code with no network" must not
+// become yes because downloads are forbidden.
+func TestOfflineGapsIgnoreTheDownloadBan(t *testing.T) {
+	plan := Plan{
+		RepoRoot: writeTree(t, "pyproject.toml"), Accuracy: config.AccuracyAuto, ProvisionPolicy: config.ProvisionPrompt,
+		Steps:        []Step{{Project: Project{Language: LangPython, Dir: "."}, Pin: mustPin(t, LangPython), Indexer: SCIPPython, NeedsProvision: true}},
+		Restrictions: security.Restrictions{DownloadsForbiddenBy: "policy"},
+	}
+	env := SetupEnv{GOOS: "linux", Home: "/h"}
+	for _, it := range SetupItems(plan, env) {
+		if it.Key == "indexer:scip-python" {
+			t.Fatal("SetupItems offered a download while downloads are forbidden")
+		}
+	}
+	gaps := OfflineGaps(plan, env)
+	if len(gaps) != 1 || gaps[0].Key != "indexer:scip-python" {
+		t.Fatalf("gaps = %+v", gaps)
+	}
+	plan.Steps = nil
+	if gaps := OfflineGaps(plan, env); len(gaps) != 0 {
+		t.Fatalf("no languages, gaps %+v", gaps)
 	}
 }

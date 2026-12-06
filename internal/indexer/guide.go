@@ -452,12 +452,28 @@ func DownloadsForbiddenBy(r security.Restrictions) string {
 // SetupItems lists the offers for a plan, in the order they are asked:
 // language by language, a toolchain before the indexer that needs it.
 func SetupItems(plan Plan, env SetupEnv) []SetupItem {
+	return setupItems(plan, env, plan.DownloadsForbiddenBy() != "")
+}
+
+// OfflineGaps lists what this machine lacks to prove the plan's languages
+// with no network: every offer that would download something, made as if
+// downloads were allowed. Empty means it can.
+func OfflineGaps(plan Plan, env SetupEnv) []SetupItem {
+	var out []SetupItem
+	for _, it := range setupItems(plan, env, false) {
+		if it.Downloads() {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func setupItems(plan Plan, env SetupEnv, noDownloads bool) []SetupItem {
 	if plan.Accuracy == config.AccuracyFast {
 		return nil
 	}
 	var items []SetupItem
 	seen := map[string]bool{}
-	noDownloads := plan.DownloadsForbiddenBy() != ""
 	noBuilds := plan.Restrictions.RepoBuildForbidden()
 	add := func(it SetupItem) {
 		// An offer that cannot be carried out is not made: nothing is

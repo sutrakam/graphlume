@@ -46,3 +46,26 @@ func TestIndexersStageRefusesSomethingThatIsNotAPack(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestOfflineCheck(t *testing.T) {
+	c := offlineCheck(nil, "linux/amd64", "/opt/share/graphlume/toolchains")
+	if c.Name != "offline proof" || c.Status != "ok" || !strings.HasPrefix(c.Detail, "yes") || !strings.Contains(c.Detail, "/opt/share/graphlume/toolchains") {
+		t.Fatalf("ready: %+v", c)
+	}
+	gaps := []indexer.SetupItem{{Language: "Python", Missing: "scip-python", Manual: "graphlume indexers install"},
+		{Language: "Go", Missing: "Go module dependencies (empty or incomplete module cache)", Manual: "go mod download"}}
+	c = offlineCheck(gaps, "linux/amd64", "")
+	if c.Status != "warn" || !strings.HasPrefix(c.Detail, "no: 2 things are missing") || len(c.Examples) != 2 ||
+		c.Examples[0] != "Python: scip-python (graphlume indexers install)" ||
+		!strings.Contains(c.Remedy, "graphlume indexers bundle --platform linux/amd64") || !strings.Contains(c.Remedy, "install.sh --full") {
+		t.Fatalf("gaps: %+v", c)
+	}
+}
+
+func TestDoctorOfflineOnARepositoryWithNothingToProve(t *testing.T) {
+	root := isolate(t)
+	out, err := run(t, root, "doctor", "--offline")
+	if err != nil || !strings.Contains(out, "offline proof") || !strings.Contains(out, "yes") {
+		t.Fatalf("err %v:\n%s", err, out)
+	}
+}

@@ -1033,6 +1033,7 @@ func newDoctorCmd(g *Global) *cobra.Command {
 	var strict bool
 	var bf baselineFlags
 	var verifyToolchains bool
+	var offline bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Diagnose the environment and verify index integrity",
@@ -1061,6 +1062,10 @@ before the next index to check a repository against the v2 engine.
 folder; at run time GraphLume checks only that each file is there at its
 recorded size.
 
+--offline answers one question: can this machine index this repository with
+full compiler proof and no network? It lists what is missing (an indexer,
+Node, module dependencies) and how to bring it on a pack.
+
 --verify-index runs the graph invariant gate: dangling edges, orphaned
 symbols, and edges claiming compiler certainty without compiler evidence.
 
@@ -1088,6 +1093,16 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 			}
 			if verifyToolchains {
 				return renderDoctor(cmd, g, []check{shippedToolchainsCheck(indexer.ShippedRoot())}, nil, strict)
+			}
+			if offline {
+				cfg := g.Config()
+				plan, err := indexer.NewPlan(cmd.Context(), cfg.RepoRoot, cfg)
+				if err != nil {
+					return fmt.Errorf("plan indexers: %w", err)
+				}
+				home, _ := os.UserHomeDir()
+				gaps := indexer.OfflineGaps(plan, indexer.SetupEnv{GOOS: runtime.GOOS, LookPath: exec.LookPath, Home: home})
+				return renderDoctor(cmd, g, []check{offlineCheck(gaps, indexer.HostPlatform(), indexer.ShippedToolchainsDir())}, nil, strict)
 			}
 			if bundle {
 				return runGenerateBundle(cmd, g, bundleOut)
@@ -1312,6 +1327,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	cmd.Flags().BoolVar(&locks, "locks", false, "report who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck")
 	cmd.Flags().BoolVar(&claude, "claude", false, "check only how Claude Code is set up to use GraphLume: status line, MCP registration, tool list, cache plugins and the PreToolUse hook; reads files, sends nothing")
 	cmd.Flags().BoolVar(&engine, "engine", false, "run the v1 and v2 incremental engines on copies of the index and compare them")
+	cmd.Flags().BoolVar(&offline, "offline", false, "say whether this machine can index this repository with full compiler proof and no network, and what is missing; reads files, sends nothing")
 	cmd.Flags().BoolVar(&verifyToolchains, "verify-toolchains", false, "re-hash every file of the full edition's shipped toolchains against the digests recorded when it was built; reads files, sends nothing")
 	cmd.Flags().BoolVar(&size, "size", false, "report where the space under .graphlume goes: each table with its indexes, the write-ahead log, free pages and compiler indexes")
 	cmd.Flags().BoolVarP(&bundle, "bundle", "b", false, "export a complete, sanitized issue diagnostic bundle (JSON) for reporting bugs")
@@ -2590,6 +2606,37 @@ func networkTrustCheck() check {
 	return check{Name: "network trust", Status: "ok",
 		Detail: fmt.Sprintf("proxy for https://registry.npmjs.org: %s; trusted roots: %s",
 			download.ProxyReport("https://registry.npmjs.org/"), roots)}
+}
+
+// offlineCheck answers U-12: can this machine index with full compiler proof
+// and no network, and if not, what is missing.
+func offlineCheck(gaps []indexer.SetupItem, platform, shipped string) check {
+	c := check{Name: "offline proof"}
+	if len(gaps) == 0 {
+		c.Status = "ok"
+		c.Detail = "yes: every detected language can be compiler-proven here with no network"
+		if shipped != "" {
+			c.Detail += " (full edition toolchains in " + shipped + ")"
+		}
+		return c
+	}
+	c.Status = "warn"
+	c.Detail = fmt.Sprintf("no: %d %s missing for compiler proof with no network", len(gaps), plural(len(gaps), "thing is", "things are"))
+	for _, it := range gaps {
+		what := it.Missing
+		if what == "" {
+			what = it.Question
+		}
+		line := it.Language + ": " + what
+		if m := strings.TrimSpace(it.Manual); m != "" {
+			line += " (" + m + ")"
+		}
+		c.Examples = append(c.Examples, line)
+	}
+	c.Impact = "those languages are indexed with graded edges, not compiler-proven ones, until what is listed is here"
+	c.Remedy = "on a connected machine run graphlume indexers bundle --platform " + platform +
+		" --out pack.tar.gz, copy it here and run graphlume indexers install --from pack.tar.gz; or install the full edition (install.sh --full)"
+	return c
 }
 
 // shippedToolchainsCheck re-hashes a full edition's toolchains folder
