@@ -204,7 +204,7 @@ func TestRecommendedActionNamesLanguagesOncePerCommand(t *testing.T) {
 		{Language: indexer.LangTypeScript, Indexer: indexer.SCIPTypeScript, Files: 7681, Command: "graphlume indexers install"},
 	}
 	_, out := renderSummaryPlainText(t, s)
-	if !containsLine(out, "  ⚠ Java, Python and Typescript: graded, not proven (17,211 files parsed only with heuristic edges)") {
+	if !containsLine(out, "  ⚠ Java, Python and TypeScript: graded, not proven (17,211 files parsed only with heuristic edges)") {
 		t.Errorf("languages not named once:\n%s", out)
 	}
 	if strings.Count(out, "Install command:") != 1 {

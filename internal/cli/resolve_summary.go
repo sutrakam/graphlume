@@ -480,7 +480,7 @@ func (s resolveSummary) renderActions(out io.Writer, ui *UI) {
 			groups[sg.Command] = g
 			order = append(order, sg.Command)
 		}
-		g.langs = append(g.langs, titleCase(string(sg.Language)))
+		g.langs = append(g.langs, verdictLanguage(string(sg.Language)))
 		g.files += sg.Files
 	}
 	for _, cmd := range order {

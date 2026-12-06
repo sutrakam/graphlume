@@ -554,7 +554,7 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 		for _, l := range st.Compiler {
 			if l.Checked > 0 {
 				_, _ = fmt.Fprintf(w, "%s graph:\tcompiler-checked (%s): %d exact edge(s) across %d of %d file(s)\n",
-					titleCase(l.Language), l.Tool, l.ExactEdges, l.Checked, l.Files)
+					verdictLanguage(l.Language), l.Tool, l.ExactEdges, l.Checked, l.Files)
 			} else if f, ok := failedIndexerFor(enrichState, l.Language); ok {
 				// The indexer is installed and ran, and failed: "install it"
 				// would send the reader after the wrong problem.
@@ -563,10 +563,10 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 					line += " [" + f.Code + "]"
 				}
 				_, _ = fmt.Fprintf(w, "%s graph:\t%s; the enrichment section below says why\n",
-					titleCase(l.Language), warnValue(cmd.OutOrStdout(), line))
+					verdictLanguage(l.Language), warnValue(cmd.OutOrStdout(), line))
 			} else {
 				_, _ = fmt.Fprintf(w, "%s graph:\theuristic only (%d file(s), no compiler index on record)%s\n",
-					titleCase(l.Language), l.Files, compilerHint(l.Language))
+					verdictLanguage(l.Language), l.Files, compilerHint(l.Language))
 			}
 		}
 		if !g.Quiet {
