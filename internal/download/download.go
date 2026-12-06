@@ -186,6 +186,9 @@ func Verified(ctx context.Context, r Request) error {
 			if !AllowedURL(req.URL.String()) {
 				return fmt.Errorf("redirect to %s refused: %w", req.URL.Redacted(), ErrInsecureURL)
 			}
+			if networkBlockedInTest(req.URL.String()) {
+				return fmt.Errorf("redirect to %s refused: %w", req.URL.Redacted(), ErrNetworkInTest)
+			}
 			return nil
 		},
 	}
