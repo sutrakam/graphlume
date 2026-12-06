@@ -37,6 +37,9 @@ type fakeIndexers struct {
 	svelteMirror bool
 	// svelte2tsx answers for node running GraphLume's svelte2tsx driver.
 	svelte2tsx func(ctx context.Context, c indexer.Command) (indexer.Result, error)
+	// pyIndex makes scip-python write an index of b.py: one definition of
+	// greet on line 0, characters 4 to 9.
+	pyIndex bool
 }
 
 func bin(name string) string { return filepath.Join(os.TempDir(), "graphlume-fake-bin", name) }
@@ -56,6 +59,9 @@ func (f *fakeIndexers) Run(ctx context.Context, c indexer.Command) (indexer.Resu
 		return f.svelte2tsx(ctx, c)
 	}
 	res := indexer.Result{Argv: c.Argv(), Dir: c.Dir, Stdout: []byte(filepath.Base(c.Path) + " 1.2.3\n")}
+	if f.pyIndex && filepath.Base(c.Path) == "scip-python" && len(c.Args) > 0 && c.Args[0] == "index" {
+		return res, writePyIndex(c)
+	}
 	if filepath.Base(c.Path) != "scip-typescript" || len(c.Args) == 0 || c.Args[0] != "index" {
 		return res, nil
 	}
@@ -113,6 +119,40 @@ func (f *fakeIndexers) Run(ctx context.Context, c indexer.Command) (indexer.Resu
 		return res, err
 	}
 	return res, os.WriteFile(out, raw, 0o600)
+}
+
+// writePyIndex writes, to c's --output, a scip-python index of b.py that
+// defines greet.
+func writePyIndex(c indexer.Command) error {
+	out := ""
+	for i, a := range c.Args {
+		if a == "--output" && i+1 < len(c.Args) {
+			out = c.Args[i+1]
+		}
+	}
+	const greet = "scip-python python proj 1.0.0 `b`/greet()."
+	o := &scippb.Occurrence{Symbol: greet, SymbolRoles: int32(scippb.SymbolRole_Definition)}
+	o.SetSourceRange(scippb.Range{Start: scippb.Position{Line: 0, Character: 4}, End: scippb.Position{Line: 0, Character: 9}})
+	o.SetEnclosingSourceRange(scippb.Range{Start: scippb.Position{Line: 0, Character: 0}, End: scippb.Position{Line: 1, Character: 0}})
+	idx := &scippb.Index{
+		Metadata: &scippb.Metadata{
+			ProjectRoot: "file://" + c.Dir,
+			ToolInfo:    &scippb.ToolInfo{Name: "scip-python", Version: "1.2.3"},
+		},
+		Documents: []*scippb.Document{{
+			RelativePath: "b.py", Language: "python",
+			PositionEncoding: scippb.PositionEncoding_UTF16CodeUnitOffsetFromLineStart,
+			Symbols: []*scippb.SymbolInformation{
+				{Symbol: greet, Kind: scippb.SymbolInformation_Function, DisplayName: "greet"},
+			},
+			Occurrences: []*scippb.Occurrence{o},
+		}},
+	}
+	raw, err := proto.Marshal(idx)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(out, raw, 0o600)
 }
 
 func (f *fakeIndexers) indexRuns(tool string) int {
@@ -223,8 +263,8 @@ func TestCompilerIndexersRunReuseAndRerun(t *testing.T) {
 	if got := fake.indexRuns("scip-typescript"); got != 1 {
 		t.Errorf("scip-typescript indexed %d times after two resolves with nothing changed, want 1", got)
 	}
-	if second.Proof.Files != 1 {
-		t.Errorf("a reused index must still be imported: proof %+v", second.Proof)
+	if !second.Steps[0].Current || second.Imported() != 0 {
+		t.Errorf("a reused index whose proof is current is not imported again: %+v", second.Steps[0])
 	}
 
 	// A source file changes: its content hash in the index run moves.

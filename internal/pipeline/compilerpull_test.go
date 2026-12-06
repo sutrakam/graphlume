@@ -34,13 +34,15 @@ func pullFromCI(t *testing.T, root string) {
 
 func TestMatchingArtifactSkipsTheIndexer(t *testing.T) {
 	ctx := context.Background()
-	root, reg, runID, _ := repoWith(t, map[string]string{"package.json": `{"name":"proj"}`, "a.ts": "function hello() {\n}\n"})
+	root, reg, runID, db := repoWith(t, map[string]string{"package.json": `{"name":"proj"}`, "a.ts": "function hello() {\n}\n"})
 	fake := &fakeIndexers{present: map[string]bool{"node": true, "scip-typescript": true}}
 	opts := CompilerIndexOptions{Root: root, Config: autoConfig(), Runner: fake}
 	if out := RunCompilerIndexers(ctx, reg, runID, opts); out.Err != nil || !out.Steps[0].Ran {
 		t.Fatalf("CI's run: %+v", out)
 	}
 	pullFromCI(t, root)
+	// The run CI imported into is not this one: nothing of it is recorded.
+	forgetImports(t, db)
 
 	out := RunCompilerIndexers(ctx, reg, runID, opts)
 	if out.Err != nil || !out.Steps[0].Reused || out.Steps[0].Ran {

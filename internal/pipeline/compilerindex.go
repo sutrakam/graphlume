@@ -120,6 +120,12 @@ type CompilerIndexStep struct {
 	// still valid. Neither means it did not produce an index: see Skipped.
 	Ran    bool
 	Reused bool
+	// Current: the index was reused and the run already holds exactly the proof
+	// importing it would write (same cache key, same proof digest), as does every
+	// other step of its language family; it was not imported again.
+	Current bool
+	// key is the cache key the step's index is (or will be) kept under.
+	key string
 	// Skipped is why nothing was imported from this project: a plan blocked it,
 	// the indexer is not installed, or it failed. Diagnostic is the indexer's own
 	// first lines when it failed.
@@ -169,7 +175,7 @@ type CompilerIndexOutcome struct {
 func (o CompilerIndexOutcome) Imported() int {
 	n := 0
 	for _, s := range o.Steps {
-		if s.Skipped == "" && s.Err == nil && (s.Ran || s.Reused) {
+		if s.Skipped == "" && s.Err == nil && (s.Ran || s.Reused) && !s.Current {
 			n++
 		}
 	}
@@ -340,6 +346,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 				mode += "+vue-shadow"
 			}
 			key := cacheKey(opts.Root, s, cs.Version, mode, files)
+			cs.key = key
 			buildInputs := buildInputsDigest(opts.Root, filepath.Join(opts.Root, filepath.FromSlash(s.Project.Dir)))
 			buildCfg := buildConfigDigest(s, cs.Version, mode, buildInputs)
 			// Checked once: it hashes the index, and discards one whose
@@ -572,7 +579,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 	toImport := func() int {
 		n := 0
 		for i := range out.Steps {
-			if cs := &out.Steps[i]; stream.running(i) || (cs.Skipped == "" && (cs.Ran || cs.Reused)) {
+			if cs := &out.Steps[i]; !cs.Current && (stream.running(i) || (cs.Skipped == "" && (cs.Ran || cs.Reused))) {
 				n++
 			}
 		}
@@ -599,11 +606,25 @@ imports:
 		for _, own := range ownPackages(opts.Root, files) {
 			proof.AddOwn(own[0], own[1])
 		}
+		// A family whose proof the run already holds is not imported again;
+		// its files keep their proof through Apply. A restart re-runs this, so
+		// Current follows the run imported into.
+		cur, cerr := currentSteps(ctx, reg, runID, out.Steps, stream.running)
+		if cerr != nil {
+			cur = nil
+		}
+		for i := range out.Steps {
+			cs := &out.Steps[i]
+			cs.Current = cur[i]
+			if cs.Current {
+				proof.Keep(projectPaths(files, cs.Language, cs.Dir))
+			}
+		}
 		imported = 0
 		for i := range out.Steps {
 			stream.await(i)
 			cs := &out.Steps[i]
-			if cs.Skipped != "" || (!cs.Ran && !cs.Reused) {
+			if cs.Skipped != "" || (!cs.Ran && !cs.Reused) || cs.Current {
 				continue
 			}
 			imported++
@@ -691,6 +712,12 @@ imports:
 		// with nothing to its name.
 		if _, err := reg.PruneFileCallers(ctx, runID); err != nil && out.Err == nil {
 			out.Err = err
+		}
+		if out.Err == nil {
+			// After PruneFileCallers: the digest is of the final state.
+			if err := recordImports(ctx, reg, runID, out.Steps); err != nil && opts.Logger != nil {
+				opts.Logger.Warn("could not record which compiler indexes were imported", "error", err)
+			}
 		}
 	}
 	return out

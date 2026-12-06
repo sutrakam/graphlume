@@ -95,6 +95,10 @@ type Proof struct {
 	installed map[string]struct{}
 	// installedDocs are the documents that name a symbol of an installed copy.
 	installedDocs map[string]struct{}
+	// keep are the files whose earlier proof Apply leaves as it is: those of
+	// the projects whose index was not imported again because the run already
+	// holds exactly what importing it would write. None is also covered.
+	keep []string
 }
 
 // siteCol is one occurrence's position.
@@ -354,9 +358,14 @@ func (p *Proof) Uncover(paths []string) {
 	}
 }
 
+// Keep marks paths as files whose earlier proof Apply leaves as it is.
+func (p *Proof) Keep(paths []string) {
+	p.keep = append(p.keep, paths...)
+}
+
 // Apply writes the proof: the covered files and the ruled-out references. It
 // first clears what an earlier resolve recorded, so the run describes the
-// indexes imported now and no others.
+// indexes imported now and no others, except for the files Keep named.
 func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) (ProofStats, int, error) {
 	var st ProofStats
 	byTool := map[string][]string{}
@@ -374,7 +383,7 @@ func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) 
 	}
 	if len(paths) == 0 {
 		// Nothing covered: the earlier proof is still cleared.
-		res, err := reg.ApplyStagedProof(ctx, runID, 0, byTool)
+		res, err := reg.ApplyStagedProofKeeping(ctx, runID, 0, byTool, p.keep)
 		st.Files = res.Files
 		return st, 0, err
 	}
@@ -501,7 +510,7 @@ func (p *Proof) Apply(ctx context.Context, reg *registry.Registry, runID int64) 
 	if err != nil {
 		return st, 0, err
 	}
-	res, err := reg.ApplyStagedProof(ctx, runID, batch, byTool)
+	res, err := reg.ApplyStagedProofKeeping(ctx, runID, batch, byTool, p.keep)
 	if err != nil {
 		_ = reg.DiscardStagedProof(context.WithoutCancel(ctx), batch)
 		return st, 0, err

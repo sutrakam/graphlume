@@ -323,10 +323,10 @@ func TestCPPStandInIsPlannedRunCachedAndImported(t *testing.T) {
 		t.Errorf("coverage = %+v, want cpp checked by scip-clang", langs)
 	}
 
-	// Cached: a second pass imports again and does not run the tool.
+	// Cached: a second pass neither runs the tool nor imports again.
 	second := RunCompilerIndexers(ctx, f.reg, f.runID, opts)
-	if len(second.Steps) != 1 || !second.Steps[0].Reused || second.Steps[0].Ran || second.Proof.Files != 1 {
-		t.Fatalf("second pass %+v, want the index reused and imported", second)
+	if len(second.Steps) != 1 || !second.Steps[0].Reused || second.Steps[0].Ran || !second.Steps[0].Current {
+		t.Fatalf("second pass %+v, want the index reused and current", second)
 	}
 	if n := strings.Count(string(mustRead(t, logFile)), "\n"); n != 1 {
 		t.Errorf("scip-clang ran %d times for two passes with nothing changed, want 1", n)
