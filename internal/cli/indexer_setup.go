@@ -192,7 +192,11 @@ func (s *guidedSetup) walk(items []indexer.SetupItem) {
 			s.printf(" Nothing is installed: re-run with --yes to install the pinned indexers, whose default is yes.\n")
 		}
 	}
+	handled := s.bundle(items)
 	for _, it := range items {
+		if handled[it.Key] {
+			continue
+		}
 		if it.After != "" && !s.present[it.After] {
 			continue
 		}

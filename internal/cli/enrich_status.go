@@ -122,7 +122,8 @@ func writeEnrichSteps(w io.Writer, s enrich.State, prefix string, maxDiag int, c
 	if maxDiag < 0 {
 		maxDiag = 8
 	}
-	for _, st := range s.Steps {
+	steps := groupSkipped(s.Steps)
+	for _, st := range steps {
 		status := fmt.Sprintf("%-9s", st.Status)
 		if color {
 			status = enrichStatusMark(st.Status) + " " + status
@@ -368,4 +369,41 @@ func dimIf(color bool, s string) string {
 		return dimText(s)
 	}
 	return s
+}
+
+// groupSkipped folds runs of identical skips (same indexer, code and reason)
+// into one step naming a few of the projects and counting the rest, so
+// nine Python services missing Node.js read as one line, not nine.
+func groupSkipped(steps []enrich.Step) []enrich.Step {
+	type key struct{ indexer, status, code, detail string }
+	count := map[key]int{}
+	for _, st := range steps {
+		if st.Status == "skipped" {
+			count[key{st.Indexer, st.Status, st.Code, st.Detail}]++
+		}
+	}
+	var out []enrich.Step
+	seen := map[key]bool{}
+	for _, st := range steps {
+		k := key{st.Indexer, st.Status, st.Code, st.Detail}
+		n := count[k]
+		if st.Status != "skipped" || n < 3 {
+			out = append(out, st)
+			continue
+		}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		var names []string
+		for _, o := range steps {
+			if (key{o.Indexer, o.Status, o.Code, o.Detail}) == k && len(names) < 2 {
+				names = append(names, o.Project)
+			}
+		}
+		g := st
+		g.Project = fmt.Sprintf("%s and %d more (%d projects)", strings.Join(names, ", "), n-len(names), n)
+		out = append(out, g)
+	}
+	return out
 }

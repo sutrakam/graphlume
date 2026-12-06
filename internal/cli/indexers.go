@@ -659,8 +659,25 @@ them again. It installs nothing.`,
 				// index that looks successful is worse than an error.
 				fmt.Fprintf(out, "  %-16s %s (%s)\n", e.Indexer, e.IndexPath, humanBytes(e.Bytes))
 			}
+			seenSkip := map[string]bool{}
 			for _, s := range results.Skipped {
-				fmt.Fprintf(out, "  %-16s skipped: %s\n", s.Indexer, s.Reason)
+				// The same reason on many projects is said once.
+				k := string(s.Indexer) + "\x00" + s.Reason
+				if seenSkip[k] {
+					continue
+				}
+				seenSkip[k] = true
+				same := 0
+				for _, o := range results.Skipped {
+					if o.Indexer == s.Indexer && o.Reason == s.Reason {
+						same++
+					}
+				}
+				if same > 1 {
+					fmt.Fprintf(out, "  %-16s skipped on %d projects: %s\n", s.Indexer, same, s.Reason)
+				} else {
+					fmt.Fprintf(out, "  %-16s skipped: %s\n", s.Indexer, s.Reason)
+				}
 				// The indexer's own words. Without them "indexer failed" is a
 				// dead end: the cause is usually a build detail only the tool
 				// saw, and it usually names its own fix.
