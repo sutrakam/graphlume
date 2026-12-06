@@ -408,6 +408,7 @@ func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, mar
 	}
 
 	fileIDs := map[string]int64{}
+	st := newTxStmts(tx)
 	written := 0
 	for _, e := range eps {
 		if e.Confidence == model.ConfidenceExact {
@@ -415,13 +416,13 @@ func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, mar
 		}
 		id, ok := fileIDs[e.Path]
 		if !ok {
-			err := tx.QueryRowContext(ctx, `SELECT id FROM files WHERE index_run_id = ? AND path = ?`, runID, e.Path).Scan(&id)
+			err := st.queryRow(ctx, `SELECT id FROM files WHERE index_run_id = ? AND path = ?`, runID, e.Path).Scan(&id)
 			if err != nil {
 				return 0, fmt.Errorf("registry: derived endpoint file %s: %w", e.Path, err)
 			}
 			fileIDs[e.Path] = id
 		}
-		res, err := tx.ExecContext(ctx, `
+		res, err := st.exec(ctx, `
 			INSERT OR IGNORE INTO symbols
 				(index_run_id, file_id, kind, name, fqn, start_line, end_line,
 				 signature, doc, exported, confidence, source)
@@ -439,7 +440,7 @@ func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, mar
 			return 0, err
 		}
 		written++
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := st.exec(ctx, `
 			INSERT OR IGNORE INTO edges
 				(index_run_id, src_id, dst_id, kind, confidence,
 				 evidence_file, evidence_line, source, detail)

@@ -1185,8 +1185,9 @@ func replaceFileInfraTx(
 	if len(units) == 0 && len(keySets) == 0 && len(problems) == 0 {
 		return nil
 	}
+	st := newTxStmts(tx)
 	for _, u := range units {
-		res, err := tx.ExecContext(ctx, `
+		res, err := st.exec(ctx, `
 			INSERT INTO infra_units
 				(index_run_id, file_id, symbol_id, name, unit_type, format, image,
 				 build_context, dockerfile, final, start_line)
@@ -1201,7 +1202,7 @@ func replaceFileInfraTx(
 			return fmt.Errorf("registry: re-add infra unit %q: read id: %w", u.Name, err)
 		}
 		for _, p := range u.Ports {
-			if _, err := tx.ExecContext(ctx, `
+			if _, err := st.exec(ctx, `
 				INSERT INTO infra_ports
 					(index_run_id, unit_id, container_port, published_port, protocol, name, raw, start_line)
 				VALUES (?,?,?,?,?,?,?,?)`,
@@ -1210,7 +1211,7 @@ func replaceFileInfraTx(
 			}
 		}
 		for _, l := range u.Limits {
-			if _, err := tx.ExecContext(ctx, `
+			if _, err := st.exec(ctx, `
 				INSERT INTO infra_limits (index_run_id, unit_id, resource, request_qty, limit_qty)
 				VALUES (?,?,?,?,?)`,
 				runID, unitID, l.Resource, l.Request, l.Limit); err != nil {
@@ -1218,7 +1219,7 @@ func replaceFileInfraTx(
 			}
 		}
 		for _, e := range u.EnvFrom {
-			if _, err := tx.ExecContext(ctx, `
+			if _, err := st.exec(ctx, `
 				INSERT INTO infra_env_from (index_run_id, unit_id, kind, name, prefix, optional, start_line)
 				VALUES (?,?,?,?,?,?,?)`,
 				runID, unitID, e.Kind, e.Name, e.Prefix, boolToInt(e.Optional), e.Line); err != nil {
@@ -1226,7 +1227,7 @@ func replaceFileInfraTx(
 			}
 		}
 		for _, k := range u.Keys {
-			if _, err := tx.ExecContext(ctx, `
+			if _, err := st.exec(ctx, `
 				INSERT INTO infra_keys
 					(index_run_id, file_id, unit_id, key_set, key_set_type, symbol_id,
 					 name, from_source, ref, secret, start_line)
@@ -1240,7 +1241,7 @@ func replaceFileInfraTx(
 
 	for _, ks := range keySets {
 		for _, k := range ks.Keys {
-			if _, err := tx.ExecContext(ctx, `
+			if _, err := st.exec(ctx, `
 				INSERT INTO infra_keys
 					(index_run_id, file_id, unit_id, key_set, key_set_type, symbol_id,
 					 name, from_source, ref, secret, start_line)
@@ -1253,7 +1254,7 @@ func replaceFileInfraTx(
 	}
 
 	for _, p := range problems {
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := st.exec(ctx, `
 			INSERT INTO infra_problems (index_run_id, file_id, format, reason, start_line)
 			VALUES (?,?,?,?,?)`,
 			runID, fileID, p.Format, p.Reason, p.Line); err != nil {

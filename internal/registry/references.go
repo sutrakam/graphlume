@@ -139,8 +139,9 @@ func replaceFileReferencesTx(
 	if len(refs) == 0 && len(imports) == 0 {
 		return nil
 	}
+	st := newTxStmts(tx)
 	for _, ref := range refs {
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := st.exec(ctx, `
 			INSERT INTO symbol_references
 				(index_run_id, file_id, name, kind, receiver, receiver_kind, start_line, start_col, arg_count,
 				 value_line, value_col, reassigns, flags, resolution)
@@ -152,7 +153,7 @@ func replaceFileReferencesTx(
 		}
 	}
 	for _, imp := range imports {
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := st.exec(ctx, `
 			INSERT OR IGNORE INTO file_imports (index_run_id, file_id, path, alias, start_line)
 			VALUES (?,?,?,?,?)`,
 			runID, fileID, imp.Path, imp.Alias, imp.Line,

@@ -755,12 +755,13 @@ func replaceFileCallsTx(ctx context.Context, tx *sql.Tx, runID, fileID int64, ca
 	if len(calls) == 0 {
 		return nil
 	}
+	st := newTxStmts(tx)
 	for _, c := range calls {
 		var src any
 		if c.SrcID > 0 {
 			src = c.SrcID
 		}
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := st.exec(ctx, `
 			INSERT INTO client_calls
 				(index_run_id, file_id, method, path, client, src_symbol_id, start_line, dynamic, confidence, binding)
 			VALUES (?,?,?,?,?,?,?,?,?, 'pending')`,

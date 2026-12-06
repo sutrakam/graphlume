@@ -563,12 +563,13 @@ func replaceFileAnalysisTx(
 	if len(accesses) == 0 && len(usages) == 0 {
 		return nil
 	}
+	st := newTxStmts(tx)
 	for _, a := range accesses {
 		var src any
 		if a.SrcID > 0 {
 			src = a.SrcID
 		}
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := st.exec(ctx, `
 			INSERT INTO table_accesses
 				(index_run_id, file_id, table_name, access, verb, src_symbol_id, start_line, certain, binding)
 			VALUES (?,?,?,?,?,?,?,?, 'pending')`,
@@ -582,7 +583,7 @@ func replaceFileAnalysisTx(
 		if u.SrcID > 0 {
 			src = u.SrcID
 		}
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := st.exec(ctx, `
 			INSERT INTO config_usages
 				(index_run_id, file_id, key_name, mechanism, src_symbol_id, start_line, binding)
 			VALUES (?,?,?,?,?,?, 'pending')`,

@@ -30,8 +30,9 @@ func (r *Registry) SetImportTargets(ctx context.Context, runID int64, rows []Fil
 		return fmt.Errorf("registry: import targets: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	st := newTxStmts(tx)
 	for _, row := range rows {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM file_import_targets WHERE file_id = ?`, row.FileID); err != nil {
+		if _, err := st.exec(ctx, `DELETE FROM file_import_targets WHERE file_id = ?`, row.FileID); err != nil {
 			return fmt.Errorf("registry: import targets: %w", err)
 		}
 		// -1 marks a file whose targets were recorded, so that one with no
@@ -41,7 +42,7 @@ func (r *Registry) SetImportTargets(ctx context.Context, runID int64, rows []Fil
 			targets = append(targets, 0)
 		}
 		for _, t := range targets {
-			if _, err := tx.ExecContext(ctx, `
+			if _, err := st.exec(ctx, `
 				INSERT OR IGNORE INTO file_import_targets (file_id, index_run_id, target_id) VALUES (?, ?, ?)`,
 				row.FileID, runID, t); err != nil {
 				return fmt.Errorf("registry: import targets: %w", err)
