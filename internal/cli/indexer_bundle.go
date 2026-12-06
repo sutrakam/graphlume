@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -112,6 +113,54 @@ func (s *guidedSetup) bundle(items []indexer.SetupItem) map[string]bool {
 	return handled
 }
 
+// setupPackAvailable and setupInstallPack reach this build's toolchain pack:
+// one verified download holding every pinned indexer and Node for this
+// platform. Variables for tests.
+var (
+	setupPackAvailable = indexer.PackAvailable
+	setupInstallPack   = func(s *guidedSetup) ([]string, error) {
+		prov := indexer.Plan{ProvisionPolicy: config.ProvisionAuto, Restrictions: s.cfg.Restrictions,
+			Timeout: s.cfg.IndexerTimeout, NPMInstall: s.cfg.IndexerNPMInstall}.
+			NewProvisioner(true, indexer.LogAudit{Logger: s.g.Log()}, nil)
+		prov.Log = s.g.Log()
+		return prov.InstallPack(s.ctx)
+	}
+)
+
+// installPack downloads the toolchain pack once when the picked offers
+// include an indexer, and returns the keys of the offers it satisfied. No
+// pack for this build or platform, or a pack that fails, leaves every offer
+// to its own install.
+func (s *guidedSetup) installPack(ui *UI, picked []indexer.SetupItem) map[string]bool {
+	done := map[string]bool{}
+	want := false
+	for _, it := range picked {
+		want = want || (it.Kind == indexer.SetupIndexer && it.Install != nil)
+	}
+	if !want || !setupPackAvailable() {
+		return done
+	}
+	stop := whileRunning(ui, "Downloading the toolchain pack (one verified file for every pinned indexer)")
+	got, err := setupInstallPack(s)
+	stop()
+	if errors.Is(err, indexer.ErrNoPack) {
+		return done
+	}
+	if err != nil {
+		ui.Warn("The toolchain pack did not install (%v); installing each one instead", err)
+	}
+	have := map[string]bool{}
+	for _, g := range got {
+		have[g] = true
+	}
+	for _, it := range picked {
+		if it.Kind == indexer.SetupIndexer && it.Install != nil && have[string(it.Install.Indexer)+"@"+it.Install.Pin.Version] {
+			done[it.Key] = true
+		}
+	}
+	return done
+}
+
 // runBundle carries the picked offers out one by one under a numbered
 // progress line each, then says what happened.
 func (s *guidedSetup) runBundle(ui *UI, picked []indexer.SetupItem) {
@@ -123,8 +172,15 @@ func (s *guidedSetup) runBundle(ui *UI, picked []indexer.SetupItem) {
 	began := time.Now()
 	total := len(picked)
 	s.printf("\n")
+	fromPack := s.installPack(ui, picked)
 	for i, it := range picked {
 		label := fmt.Sprintf("[%d/%d] %s", i+1, total, bundleLabel(it))
+		if fromPack[it.Key] {
+			s.present[it.Key] = true
+			s.installed++
+			ui.Success("%s %s", label, ui.Dim("(from the pack)"))
+			continue
+		}
 		if it.After != "" && !s.present[it.After] {
 			ui.Warn("%s skipped: what it needs was not set up", label)
 			failed = append(failed, failure{it, fmt.Errorf("needs %s first", it.After)})
