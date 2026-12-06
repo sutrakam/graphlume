@@ -641,7 +641,7 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 			to.Target.Name, to.Target.FilePath, to.Target.StartLine, depth)
 		resp.Notes = append(resp.Notes,
 			"This is not proof that none exists. A route passes only through relationships the "+
-				"index bound, so one unresolved call, an interface dispatch or a callback anywhere "+
+				"index bound, so one unresolved call or a callback anywhere "+
 				"along the way breaks it. Try callers on the destination and callees on "+
 				"the start to see where the two halves stop.")
 	} else {
@@ -671,6 +671,21 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 func (s *Server) hopItem(ctx context.Context, runID, src, dst int64, pathNo, hopNo, hops int) Item {
 	where := fmt.Sprintf("route %d, hop %d of %d", pathNo, hopNo, hops)
 	e, ok, err := s.deps.Registry.EdgeBetween(ctx, runID, src, dst)
+	if err == nil && !ok {
+		// A step through an interface: the edge is the implementer's own
+		// IMPLEMENTS edge, read from the interface method to the code that runs.
+		if back, found, berr := s.deps.Registry.EdgeBetween(ctx, runID, dst, src); berr == nil && found && back.Kind == string(model.EdgeImplements) {
+			return Item{
+				Kind:       "implemented_by",
+				Name:       cmp.Or(back.DstQualified, back.DstName) + " -> " + cmp.Or(back.SrcQualified, back.SrcName),
+				Path:       back.EvidenceFile,
+				Line:       back.EvidenceLine,
+				Confidence: back.Confidence,
+				Source:     back.Source,
+				Why:        where + "; a call to the interface method runs this implementation",
+			}
+		}
+	}
 	if err != nil || !ok {
 		// The traversal found the hop moments ago, so this is a reindex
 		// committing mid-request. Say so rather than inventing a line.
