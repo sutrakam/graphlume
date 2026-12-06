@@ -376,6 +376,17 @@ func NewImporter(reg *registry.Registry, runID int64, opts scip.Options) *Import
 	return &Importer{reg: reg, runID: runID, opts: opts}
 }
 
+// indexedText reads a file's text from the run, so an ingest can turn UTF-16
+// columns into the byte columns the parser's references use (scip.Options.Text).
+// It is the index's own copy, never the disk's. A read that fails is no text:
+// those columns stay in the indexer's units, as every import kept them before.
+func (imp *Importer) indexedText(ctx context.Context) func(string) (string, bool) {
+	return func(path string) (string, bool) {
+		text, ok, err := imp.reg.FileText(ctx, imp.runID, path)
+		return text, ok && err == nil
+	}
+}
+
 // Import reads the .scip file at path and writes its facts into the run.
 //
 // TWO PASSES OVER THE FILE, and the reason is structural rather than lazy: a
@@ -393,6 +404,9 @@ func (imp *Importer) Import(ctx context.Context, path string) (ImportResult, err
 			opts := imp.opts
 			if opts.KnownPaths == nil {
 				opts.KnownPaths = known
+			}
+			if opts.Text == nil {
+				opts.Text = imp.indexedText(ctx)
 			}
 			opts.KeepSites = imp.proof != nil
 			return scip.New(opts).IngestFile(ctx, path, emit)
@@ -500,6 +514,9 @@ func (imp *Importer) Restore(ctx context.Context, path string, spec RestoreSpec)
 			opts := imp.opts
 			if opts.KnownPaths == nil {
 				opts.KnownPaths = known
+			}
+			if opts.Text == nil {
+				opts.Text = imp.indexedText(ctx)
 			}
 			return scip.New(opts).IngestFile(ctx, path, emit)
 		},
