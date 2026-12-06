@@ -238,6 +238,9 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 .name-why > .why-link { flex: none; margin-left: 0; }
 .proof-chip[hidden] { display: none; }
 .proof-chip.running { color: var(--accent); }
+.proof-box progress { display: block; width: 100%; max-width: 420px; height: 8px; margin: 6px 0; accent-color: var(--accent); }
+.proof-steps { margin: 8px 0; }
+.proof-box .top-action-btn { margin-top: 8px; }
 @media (max-width: 1439px) { .proof-chip { display: none; } }
 /* From 1440 to 1599 the header has no room for the pill's words (the right
    cluster would push the page sideways): it shows its dot, as the index chip

@@ -2522,9 +2522,67 @@ function keepCurrentSection() {
             mark(hooks[name], 'installed', 'not installed'), ` git ${name.replace('_', '-')} hook`)),
           h('li', { class: 'plain-row' }, mark(k.watchers, `${k.watchers} running`, 'not running'), ' graphlume watch')),
         k.mode === 'none' && [h('p', { class: 'sub', text: 'Either keeps every answer here current without a manual re-index:' }), copyable('graphlume hooks install'), copyable('graphlume watch')],
-        h('p', { class: 'sub', text: `Compiler proof: ${p.summary || 'no compiler enrichment has run for this index'}.` }),
-        (p.interrupted || p.phase === 'failed') && copyable('graphlume resolve'));
+        proofBox(p));
     }));
+}
+
+/* Raise accuracy (U-7): the hub starts this project's `graphlume enrich`, the
+   command resolve starts at a terminal, and the section follows it. Progress
+   is upkeep's compiler_proof, read every two seconds while it runs (and for up
+   to 15 s after a start, until the run appears). Offered only by a hub that
+   says it can (health: enrich). */
+let proofTimer = 0;
+
+async function enrichStart(id) {
+  const res = await fetch(`${HUB}/projects/${encodeURIComponent(id)}/enrich`, {
+    method: 'POST', headers: { Accept: 'application/json', 'X-GraphLume-Hub-Token': hub.token },
+  });
+  let body = {};
+  try { body = await res.json(); } catch { /* the status says enough */ }
+  if (!res.ok) throw new Error(body.error || `The hub answered ${res.status}.`);
+  return body;
+}
+
+function proofProgress(p) {
+  const steps = p.steps || [];
+  const mark = (s) => (s === 'done' || s === 'reused' ? 'sev-good' : s === 'failed' ? 'sev-caution' : '');
+  return h('div', { role: 'status', 'aria-live': 'polite' },
+    h('p', { class: 'sub', text: `Compiler proof: ${p.summary || 'no compiler enrichment has run for this index'}.` }),
+    p.running && h('progress', { max: p.total || 1, value: p.done || 0, 'aria-label': `${p.done || 0} of ${p.total || 0} indexers done` }),
+    steps.length > 0 && h('ul', { class: 'rows proof-steps' }, steps.map((st) => h('li', { class: 'plain-row' },
+      h('span', { class: `sev ${mark(st.status)}`, text: st.status }), ` ${st.indexer} on ${st.project}`))));
+}
+
+function proofBox(first) {
+  const box = h('div', { class: 'proof-box' });
+  let since = 0; let seen = !!first.running;
+  const follow = () => {
+    clearTimeout(proofTimer);
+    call('upkeep').then((u) => {
+      if (!box.isConnected || u.failed) return;
+      const p = u.compiler_proof || {};
+      seen = seen || !!p.running;
+      draw(p); drawProofPill(p);
+      if (p.running || (!seen && Date.now() - since < 15000)) proofTimer = setTimeout(follow, 2000);
+    }).catch(() => {});
+  };
+  const draw = (p) => {
+    const can = hub.on && hub.enrich && hub.current && !p.running;
+    box.replaceChildren(proofProgress(p),
+      can && h('button', { type: 'button', class: 'top-action-btn', text: 'Raise accuracy', onclick: async (e) => {
+        e.target.disabled = true; e.target.textContent = 'Starting…';
+        try {
+          const out = await enrichStart(hub.current);
+          toast(out.already_running ? 'Compiler proof is already running; it runs again for the latest changes.' : 'Compiler proof started.');
+          since = Date.now(); seen = false; follow();
+        } catch (err) { e.target.disabled = false; e.target.textContent = 'Raise accuracy'; toast(err.message); }
+      } }),
+      can && h('p', { class: 'why', text: 'Runs the compiler indexers installed for this project in the background; what they prove becomes exact.' }),
+      (p.interrupted || p.phase === 'failed') && copyable('graphlume resolve'));
+  };
+  draw(first);
+  if (first.running) proofTimer = setTimeout(follow, 2000);
+  return box;
 }
 
 function claudeSection() {
@@ -2864,7 +2922,7 @@ class DetachedError extends Error {
   }
 }
 
-const hub = { on: false, token: '', projects: [], current: currentProject() };
+const hub = { on: false, token: '', enrich: false, projects: [], current: currentProject() };
 
 function currentProject() {
   const m = /^\/p\/([^/]+)\//.exec(location.pathname);
@@ -2880,6 +2938,7 @@ async function hubInit() {
   if (!info.hub) return;
   hub.on = true;
   hub.token = info.token || '';
+  hub.enrich = !!info.enrich;
   await hubLoad();
 }
 
@@ -3410,17 +3469,22 @@ function refreshProof() {
   if (!pill) return;
   call('upkeep').then((u) => {
     if (u.failed) { pill.hidden = true; return; }
-    const p = u.compiler_proof || {};
-    const broken = p.interrupted || p.phase === 'failed';
-    pill.textContent = !p.present ? 'proof: not run'
-      : p.running ? `proof: ${p.done} of ${p.total}`
-        : p.interrupted ? 'proof: interrupted'
-          : p.phase === 'failed' ? 'proof: failed'
-            : p.failed ? `proof: ${p.total - p.failed} of ${p.total}` : 'proof: done';
-    pill.title = `Compiler proof: ${p.summary || 'no compiler enrichment has run for this index'}. Index Health says what keeps this index current.`;
-    pill.className = `index-chip proof-chip${p.running ? ' running' : (!p.present || p.failed || broken) ? ' stale' : ''}`;
-    pill.hidden = false;
+    drawProofPill(u.compiler_proof || {});
   }).catch(() => { pill.hidden = true; });
+}
+
+function drawProofPill(p) {
+  const pill = $('#proof-state');
+  if (!pill) return;
+  const broken = p.interrupted || p.phase === 'failed';
+  pill.textContent = !p.present ? 'proof: not run'
+    : p.running ? `proof: ${p.done} of ${p.total}`
+      : p.interrupted ? 'proof: interrupted'
+        : p.phase === 'failed' ? 'proof: failed'
+          : p.failed ? `proof: ${p.total - p.failed} of ${p.total}` : 'proof: done';
+  pill.title = `Compiler proof: ${p.summary || 'no compiler enrichment has run for this index'}. Index Health says what keeps this index current.`;
+  pill.className = `index-chip proof-chip${p.running ? ' running' : (!p.present || p.failed || broken) ? ' stale' : ''}`;
+  pill.hidden = false;
 }
 
 $('#keys-btn').addEventListener('click', () => showKeys());
