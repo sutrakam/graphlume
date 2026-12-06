@@ -438,6 +438,15 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 			}
 		}
 	}
+	// The probe looks in GraphLume's toolchain directories after PATH, so a
+	// managed Node that is not on PATH is still found and reported present.
+	// The indexers that need it run `exec node`, so its directory has to go
+	// on their PATH too, whatever managed_node says now.
+	if st := plan.Toolchain.Tools[ToolNode]; plan.ManagedNodeBin == "" && st.Present && st.Path != "" {
+		if bin := ManagedNodeBin(); bin != "" && filepath.Dir(st.Path) == bin {
+			plan.ManagedNodeBin = bin
+		}
+	}
 
 	prov := &Provisioner{
 		NPMInstall:   cfg.IndexerNPMInstall,

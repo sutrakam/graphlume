@@ -192,3 +192,42 @@ func TestMuslHostIsNotOfferedManagedNode(t *testing.T) {
 		t.Fatalf("err = %v, want the musl reason", err)
 	}
 }
+
+// The probe finds the managed Node in GraphLume's toolchain directory even
+// when it is not on PATH. The indexers that need it are scripts that run
+// `exec node`, so its directory must go on their PATH, with managed_node on
+// or off: otherwise they exit 127, "node: not found".
+func TestPlanPutsAManagedNodeFoundByTheProbeOnPATH(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script stands in for node")
+	}
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	bin := filepath.Join(ToolchainDir(Indexer("node"), ManagedNodeVersion), "bin")
+	if err := os.MkdirAll(bin, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "node"), []byte("#!/bin/sh\necho v"+ManagedNodeVersion+"\n"), 0o755); err != nil { //nolint:gosec // test stand-in executable
+		t.Fatal(err)
+	}
+	if ManagedNodeBin() != bin {
+		t.Skip("no managed Node for this platform")
+	}
+	repo := t.TempDir()
+	for name, body := range map[string]string{"package.json": `{"name":"x"}`, "tsconfig.json": `{}`, "a.ts": "export const a = 1\n"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, on := range []bool{true, false} {
+		cfg := config.Defaults()
+		cfg.IndexerManagedNode = on
+		plan, err := NewPlan(context.Background(), repo, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.ManagedNodeBin != bin {
+			t.Errorf("managed_node %v: ManagedNodeBin = %q, want %q (node probed at %q)", on, plan.ManagedNodeBin, bin, plan.Toolchain.Tools[ToolNode].Path)
+		}
+	}
+}
