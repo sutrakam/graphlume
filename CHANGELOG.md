@@ -27,7 +27,7 @@ edges are claimed ship off by default and are listed under *Opt-in, off by
 default* below.
 
 ### Upgrading from 1.0
-- The index schema is v18. Run `graphlume migrate` once in each indexed project (`graphlume index` also upgrades it). Until then read-only commands, `status`, the portal and the `ui` hub name the fix; the hub answers `409` with `code: schema_outdated` and both versions instead of failing every call.
+- The index schema is v18. Run `graphlume migrate` once in each indexed project (`graphlume index` also upgrades it). Until then read-only commands, `status`, `serve` (the agent's MCP server does not start), the portal and the `ui` hub name the fix; the hub answers `409` with `code: schema_outdated` and both versions instead of failing every call.
 - The first `graphlume index` after upgrading reads every file once more, because 1.0 indexes record no extractor version. After that, a new GraphLume build re-reads only the files whose extractor changed and re-binds the rest in slices.
 - Compiler indexes are now kept in the user cache directory (`<cache>/graphlume/scip/<repository key>/`, or `GRAPHLUME_SCIP_CACHE_DIR`), not in `.graphlume/scip`, so the first `resolve` builds them there again. Standalone indexers install under `<cache>/graphlume/toolchains` (`GRAPHLUME_TOOLCHAIN_DIR`); a 1.0 copy of exactly the pinned release is moved there rather than downloaded again.
 - CLI JSON and a few exit codes changed; see *Changed (breaking for JSON readers and scripts)* below.
