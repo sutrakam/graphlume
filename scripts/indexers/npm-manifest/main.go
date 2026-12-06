@@ -1,52 +1,86 @@
 // Command npm-manifest prints the Go literal for one npm-distributed
 // indexer's closure, from the public registry: the top package at the pinned
-// version, and each dependency resolved to the highest version its range
-// allows, with each package's SHA-512 integrity and licence. It refuses a
-// closure that is not flat (a dependency with dependencies of its own) or that
-// has an install script.
+// version, and every transitive dependency resolved to the highest plain
+// release its range allows that was published on or before -before (default
+// today minus 14 days, UTC), each with its SHA-512 integrity and licence. A
+// dependency whose version conflicts with the one Node would find higher up is
+// nested under its dependant. It refuses a package with a preinstall, install
+// or postinstall script, or a native addon (binding.gyp).
 //
-//	go run ./scripts/indexers/npm-manifest @sourcegraph/scip-typescript 0.3.14 typescript=5.9.3
+//	go run ./scripts/indexers/npm-manifest -before 2026-11-22 svelte2tsx 0.7.63 svelte=5.57.3 typescript=5.9.3
 //
-// A name=version argument pins that dependency exactly instead of resolving
-// its range. Paste the output into internal/indexer/npmmanifest.go.
+// A name=version argument pins that package exactly instead of resolving its
+// range; a pin the top package names as a peer dependency is listed in Peers.
+// Paste the output into internal/indexer/npmmanifest.go.
 package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
-	"sort"
 	"strings"
 	"time"
 )
 
 type version struct {
-	Version      string            `json:"version"`
-	License      any               `json:"license"`
-	Dependencies map[string]string `json:"dependencies"`
-	Bin          any               `json:"bin"`
-	Scripts      map[string]string `json:"scripts"`
-	Dist         struct {
+	Version          string            `json:"version"`
+	License          any               `json:"license"`
+	Dependencies     map[string]string `json:"dependencies"`
+	PeerDependencies map[string]string `json:"peerDependencies"`
+	Scripts          map[string]string `json:"scripts"`
+	GypFile          any               `json:"gypfile"`
+	Dist             struct {
 		Integrity string `json:"integrity"`
 	} `json:"dist"`
 }
 
+type packument struct {
+	Versions map[string]version `json:"versions"`
+	Time     map[string]string  `json:"time"`
+}
+
 var client = &http.Client{Timeout: 30 * time.Second}
 
-func get(name, ver string) (version, error) {
-	var v version
-	u := "https://registry.npmjs.org/" + strings.Replace(url.PathEscape(name), "%40", "@", 1) + "/" + url.PathEscape(ver)
-	resp, err := client.Get(u) //nolint:gosec // G704: the host is the constant npm registry; name and ver are path-escaped into the path of a dev tool
+// httpRegistry reads packuments from the public npm registry.
+type httpRegistry struct{}
+
+func (httpRegistry) Releases(name string) (map[string]Release, error) {
+	u := "https://registry.npmjs.org/" + strings.Replace(url.PathEscape(name), "%40", "@", 1)
+	resp, err := client.Get(u) //nolint:gosec // G704: the host is the constant npm registry; name is path-escaped into the path of a dev tool
 	if err != nil {
-		return v, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return v, fmt.Errorf("%s: %s", u, resp.Status)
+		return nil, fmt.Errorf("%s: %s", u, resp.Status)
 	}
-	return v, json.NewDecoder(resp.Body).Decode(&v)
+	var doc packument
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", u, err)
+	}
+	out := make(map[string]Release, len(doc.Versions))
+	for v, d := range doc.Versions {
+		r := Release{
+			Version:          v,
+			License:          license(d.License),
+			Integrity:        d.Dist.Integrity,
+			Dependencies:     d.Dependencies,
+			PeerDependencies: d.PeerDependencies,
+			Scripts:          d.Scripts,
+			GypFile:          d.GypFile == true,
+		}
+		if t, err := time.Parse(time.RFC3339, doc.Time[v]); err == nil {
+			r.Published = t
+		} else {
+			// No publish time: treat it as too new to pick from a range.
+			r.Published = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+		}
+		out[v] = r
+	}
+	return out, nil
 }
 
 func license(l any) string {
@@ -62,53 +96,57 @@ func license(l any) string {
 }
 
 func main() {
-	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "usage: npm-manifest <package> <version> [dep=version ...]")
+	defBefore := time.Now().UTC().AddDate(0, 0, -14).Format("2006-01-02")
+	beforeFlag := flag.String("before", defBefore, "pick only releases published on or before this date (YYYY-MM-DD, UTC)")
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: npm-manifest [-before YYYY-MM-DD] <package> <version> [name=version ...]")
+	}
+	flag.Parse()
+	args := flag.Args()
+	if len(args) < 2 {
+		flag.Usage()
+		os.Exit(2)
+	}
+	day, err := time.Parse("2006-01-02", *beforeFlag)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "-before:", err)
 		os.Exit(2)
 	}
 	exact := map[string]string{}
-	for _, a := range os.Args[3:] {
-		k, v, _ := strings.Cut(a, "=")
+	for _, a := range args[2:] {
+		k, v, ok := strings.Cut(a, "=")
+		if !ok || k == "" || v == "" {
+			fmt.Fprintf(os.Stderr, "%q is not name=version\n", a)
+			os.Exit(2)
+		}
 		exact[k] = v
 	}
-	top, err := get(os.Args[1], os.Args[2])
+	// "On or before" the date includes the whole of that UTC day.
+	cl, err := Resolve(httpRegistry{}, args[0], args[1], exact, day.Add(24*time.Hour-time.Nanosecond))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	check := func(name string, v version) {
-		for _, s := range []string{"preinstall", "install", "postinstall", "prepare"} {
-			if _, ok := v.Scripts[s]; ok {
-				fmt.Fprintf(os.Stderr, "%s@%s has a %s script: refusing\n", name, v.Version, s)
-				os.Exit(1)
-			}
-		}
-	}
-	check(os.Args[1], top)
-	fmt.Printf("Top: NPMPackage{Name: %q, Version: %q, Integrity: %q, License: %q},\n", os.Args[1], top.Version, top.Dist.Integrity, license(top.License))
-	names := make([]string, 0, len(top.Dependencies))
-	for n := range top.Dependencies {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	fmt.Printf("// go run ./scripts/indexers/npm-manifest -before %s %s\n", *beforeFlag, strings.Join(args, " "))
+	fmt.Printf("Top: NPMPackage{%s},\n", fields(cl.Top))
 	fmt.Println("Deps: []NPMPackage{")
-	for _, n := range names {
-		tag := exact[n]
-		if tag == "" {
-			// The registry resolves a range for /<name>/<range> requests.
-			tag = top.Dependencies[n]
-		}
-		d, err := get(n, tag)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		check(n, d)
-		if len(d.Dependencies) > 0 {
-			fmt.Fprintf(os.Stderr, "%s@%s has dependencies %v: the closure is not flat, extend this tool first\n", n, d.Version, d.Dependencies)
-			os.Exit(1)
-		}
-		fmt.Printf("\t{Name: %q, Version: %q, Integrity: %q, License: %q},\n", n, d.Version, d.Dist.Integrity, license(d.License))
+	for _, d := range cl.Deps {
+		fmt.Printf("\t{%s},\n", fields(d))
 	}
 	fmt.Println("},")
+	if len(cl.Peers) > 0 {
+		quoted := make([]string, len(cl.Peers))
+		for i, p := range cl.Peers {
+			quoted[i] = fmt.Sprintf("%q", p)
+		}
+		fmt.Printf("Peers: []string{%s},\n", strings.Join(quoted, ", "))
+	}
+}
+
+func fields(p Pkg) string {
+	s := fmt.Sprintf("Name: %q, Version: %q, Integrity: %q, License: %q", p.Name, p.Version, p.Integrity, p.License)
+	if p.InstallDir != "" {
+		s += fmt.Sprintf(", InstallDir: %q", p.InstallDir)
+	}
+	return s
 }
