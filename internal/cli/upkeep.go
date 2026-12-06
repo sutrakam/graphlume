@@ -29,14 +29,22 @@ type upkeepReport struct {
 }
 
 type upkeepProof struct {
-	Present     bool   `json:"present"`
-	Running     bool   `json:"running"`
-	Interrupted bool   `json:"interrupted"`
-	Phase       string `json:"phase,omitempty"`
-	Done        int    `json:"done"`
-	Total       int    `json:"total"`
-	Failed      int    `json:"failed"`
-	Summary     string `json:"summary"`
+	Present     bool         `json:"present"`
+	Running     bool         `json:"running"`
+	Interrupted bool         `json:"interrupted"`
+	Phase       string       `json:"phase,omitempty"`
+	Done        int          `json:"done"`
+	Total       int          `json:"total"`
+	Failed      int          `json:"failed"`
+	Summary     string       `json:"summary"`
+	Steps       []upkeepStep `json:"steps"`
+}
+
+type upkeepStep struct {
+	Project string `json:"project"`
+	Indexer string `json:"indexer"`
+	Status  string `json:"status"`
+	Code    string `json:"code,omitempty"`
 }
 
 type upkeepCurrent struct {
@@ -80,12 +88,16 @@ func readUpkeep(g *Global) upkeepReport {
 	root := g.Config().RepoRoot
 	r := upkeepReport{Processes: []procreg.Entry{}}
 
-	r.CompilerProof = upkeepProof{Summary: "no compiler enrichment has run for this index"}
+	r.CompilerProof = upkeepProof{Summary: "no compiler enrichment has run for this index", Steps: []upkeepStep{}}
 	if st, ok := enrich.Load(filepath.Dir(g.DBPath())); ok {
 		done, total := st.Done()
 		r.CompilerProof = upkeepProof{
 			Present: true, Running: st.Running(), Interrupted: st.Interrupted(), Phase: string(st.Phase),
 			Done: done, Total: total, Failed: len(st.Failed()), Summary: enrichSummary(st, true),
+			Steps: []upkeepStep{},
+		}
+		for _, s := range st.Steps {
+			r.CompilerProof.Steps = append(r.CompilerProof.Steps, upkeepStep{Project: s.Project, Indexer: s.Indexer, Status: s.Status, Code: s.Code})
 		}
 	}
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -89,5 +90,32 @@ func TestUpkeepReportsABrokenEstateFile(t *testing.T) {
 	u := upkeepOf(t, root)
 	if !u.Estate.Configured || u.Estate.File != "estate.yml" || !strings.Contains(u.Estate.Error, "lists no members") {
 		t.Errorf("estate = %+v; want configured, estate.yml, and the loader's error", u.Estate)
+	}
+}
+
+// TestUpkeepListsEachIndexerForThePortalsProgress: the Raise accuracy panel
+// shows each indexer and where it is, from the same answer as the pill.
+func TestUpkeepListsEachIndexerForThePortalsProgress(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := isolate(t)
+	seedIndex(t, root)
+	if u := upkeepOf(t, root); u.CompilerProof.Steps == nil || len(u.CompilerProof.Steps) != 0 {
+		t.Errorf("steps before any run = %#v, want []", u.CompilerProof.Steps)
+	}
+	if err := enrich.Save(filepath.Join(root, IndexDir), enrich.State{
+		Phase: enrich.PhaseDone, Finished: time.Now().Unix(),
+		Steps: []enrich.Step{
+			{Project: ".", Indexer: "scip-go", Status: "done"},
+			{Project: "web", Indexer: "scip-typescript", Status: "failed", Code: "oom"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []upkeepStep{
+		{Project: ".", Indexer: "scip-go", Status: "done"},
+		{Project: "web", Indexer: "scip-typescript", Status: "failed", Code: "oom"},
+	}
+	if got := upkeepOf(t, root).CompilerProof.Steps; !reflect.DeepEqual(got, want) {
+		t.Errorf("steps = %#v, want %#v", got, want)
 	}
 }
