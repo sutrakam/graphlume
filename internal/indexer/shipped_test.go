@@ -1,0 +1,122 @@
+package indexer
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+)
+
+func resetShipped() { shipped.once = sync.Once{}; shipped.root, shipped.dirs = "", nil }
+
+func withShipped(t *testing.T, root string) {
+	t.Helper()
+	old := shippedRoot
+	shippedRoot = func() string { return root }
+	resetShipped()
+	t.Cleanup(func() { shippedRoot = old; resetShipped() })
+}
+
+// writeShippedFile writes body at rel under root and returns its marker line.
+func writeShippedFile(t *testing.T, root, rel, body string) shippedFile {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o755); err != nil { //nolint:gosec // a stand-in executable
+		t.Fatal(err)
+	}
+	return shippedFile{Path: rel, Size: int64(len(body)), SHA256: "00"}
+}
+
+func writeMarker(t *testing.T, root, platform string, files ...shippedFile) {
+	t.Helper()
+	b, _ := json.Marshal(shippedManifest{Platform: platform, Files: files})
+	if err := os.WriteFile(filepath.Join(root, ShippedMarker), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var shippedTool = Pin{Indexer: "tool", Version: "1", Binary: "tool", Channel: ChannelStandaloneRelease}
+
+func TestShippedToolchainsAreFoundBesideTheBinary(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv(ToolchainDirEnv, cache)
+	root := t.TempDir()
+	writeMarker(t, root, hostPlatform(), writeShippedFile(t, root, "tool@1/bin/tool", "x"))
+	withShipped(t, root)
+	got, ok := pinnedBinary(shippedTool)
+	if !ok || got != filepath.Join(root, "tool@1", "bin", "tool") {
+		t.Fatalf("pinnedBinary = %q %v", got, ok)
+	}
+	if ShippedToolchainsDir() != root {
+		t.Fatalf("ShippedToolchainsDir = %q", ShippedToolchainsDir())
+	}
+	// Installs never go to the shipped folder.
+	if d := ToolchainDir("tool", "1"); d != filepath.Join(cache, "tool@1") {
+		t.Fatalf("ToolchainDir = %q, want the cache", d)
+	}
+}
+
+func TestShippedToolchainWithAWrongSizeIsIgnored(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	root := t.TempDir()
+	f := writeShippedFile(t, root, "tool@1/bin/tool", "x")
+	f.Size = 2
+	writeMarker(t, root, hostPlatform(), f)
+	withShipped(t, root)
+	if got, ok := pinnedBinary(shippedTool); ok {
+		t.Fatalf("a truncated shipped file was used: %s", got)
+	}
+}
+
+func TestShippedToolchainsForAnotherPlatformAreIgnored(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	root := t.TempDir()
+	other := "windows/amd64"
+	if hostPlatform() == other {
+		other = "linux/arm64"
+	}
+	writeMarker(t, root, other, writeShippedFile(t, root, "tool@1/bin/tool", "x"))
+	withShipped(t, root)
+	if _, ok := pinnedBinary(shippedTool); ok || ShippedToolchainsDir() != "" {
+		t.Fatal("another platform's toolchains were used")
+	}
+}
+
+func TestToolchainDirEnvComesBeforeTheShippedFolder(t *testing.T) {
+	env := t.TempDir()
+	t.Setenv(ToolchainDirEnv, env)
+	writeShippedFile(t, env, "tool@1/bin/tool", "y")
+	root := t.TempDir()
+	writeMarker(t, root, hostPlatform(), writeShippedFile(t, root, "tool@1/bin/tool", "x"))
+	withShipped(t, root)
+	if got, _ := pinnedBinary(shippedTool); got != filepath.Join(env, "tool@1", "bin", "tool") {
+		t.Fatalf("pinnedBinary = %q, want the GRAPHLUME_TOOLCHAIN_DIR copy", got)
+	}
+}
+
+// What the runner searches includes the shipped bin directory, so a full
+// edition's indexers are ready and init offers nothing for them.
+func TestShippedBinDirsAreSearched(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	pin := Pins()[0]
+	name := string(pin.Indexer) + "@" + pin.Version
+	root := t.TempDir()
+	writeMarker(t, root, hostPlatform(), writeShippedFile(t, root, name+"/bin/x", "x"))
+	withShipped(t, root)
+	if !slices.Contains(toolchainBinDirs(), filepath.Join(root, name, "bin")) {
+		t.Fatalf("toolchainBinDirs = %v", toolchainBinDirs())
+	}
+}
+
+func TestShippedMarkerRefusesAPathOutsideItsFolder(t *testing.T) {
+	root := t.TempDir()
+	writeMarker(t, root, hostPlatform(), shippedFile{Path: "../escape", Size: 1})
+	if _, err := readShippedManifest(root); err == nil {
+		t.Fatal("a marker path outside the folder was accepted")
+	}
+}

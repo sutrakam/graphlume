@@ -152,7 +152,7 @@ func (p Plan) NeedsNode() bool {
 // "" when there is none.
 func ManagedNodeBin() string {
 	for _, np := range nodePinsForHost() {
-		bin := filepath.Join(ToolchainDir(Indexer("node"), np.Version), "bin")
+		bin := filepath.Join(findToolchainDir(Indexer("node"), np.Version), "bin")
 		name := "node"
 		if runtime.GOOS == "windows" {
 			name = "node.exe"

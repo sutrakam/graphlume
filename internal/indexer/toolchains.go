@@ -17,7 +17,8 @@ const ToolchainDirEnv = "GRAPHLUME_TOOLCHAIN_DIR"
 // ToolchainsDir is where GraphLume installs the toolchains it provisions:
 // os.UserCacheDir()/graphlume/toolchains, one directory per <tool>@<version>.
 // A cache directory, because every file in it can be fetched again and
-// checked against a pin; ~/.graphlume holds state that cannot.
+// checked against a pin; ~/.graphlume holds state that cannot. A full
+// edition's shipped folder is read by findToolchainDir and never written.
 func ToolchainsDir() string {
 	if v := strings.TrimSpace(os.Getenv(ToolchainDirEnv)); v != "" {
 		return v
@@ -44,7 +45,7 @@ func pinnedBinary(pin Pin) (string, bool) {
 	if pin.Channel != ChannelStandaloneRelease || pin.Version == "" {
 		return "", false
 	}
-	dir := ToolchainDir(pin.Indexer, pin.Version)
+	dir := findToolchainDir(pin.Indexer, pin.Version)
 	if dir == "" {
 		return "", false
 	}
@@ -61,12 +62,12 @@ func pinnedBinary(pin Pin) (string, bool) {
 func toolchainBinDirs() []string {
 	var out []string
 	for _, pin := range Pins() {
-		if d := ToolchainDir(pin.Indexer, pin.Version); d != "" {
+		if d := findToolchainDir(pin.Indexer, pin.Version); d != "" {
 			out = append(out, filepath.Join(d, "bin"))
 		}
 	}
 	for _, np := range nodePinsForHost() {
-		if d := ToolchainDir(Indexer("node"), np.Version); d != "" {
+		if d := findToolchainDir(Indexer("node"), np.Version); d != "" {
 			out = append(out, filepath.Join(d, "bin"))
 		}
 	}

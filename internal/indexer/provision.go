@@ -1114,7 +1114,7 @@ func dropNestedPeers(pin Pin) error {
 // makes the pin not ready, so a re-pinned package reaches an existing install.
 func libraryAvailable(pin Pin) (Installed, bool) {
 	if m, ok := NPMManifestFor(pin.Indexer); ok {
-		if dir := ToolchainDir(pin.Indexer, pin.Version); dir != "" && closureInstalledAt(dir, m) {
+		if dir := findToolchainDir(pin.Indexer, pin.Version); dir != "" && closureInstalledAt(dir, m) {
 			return Installed{Indexer: pin.Indexer, Version: pin.Version,
 				Path: filepath.Join(dir, filepath.FromSlash(m.Top.Dir())), Preexisting: true}, true
 		}
