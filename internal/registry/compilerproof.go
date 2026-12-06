@@ -39,15 +39,26 @@ func (r *Registry) ClearCompilerProof(ctx context.Context, runID int64) error {
 		return fmt.Errorf("registry: clear compiler proof: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := clearCompilerProofTx(ctx, tx, runID); err != nil {
+	if err := clearCompilerProofTx(ctx, tx, runID, nil); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func clearCompilerProofTx(ctx context.Context, x execer, runID int64) error {
+// clearCompilerProofTx clears the run's compiler proof, leaving the coverage
+// and the ruled-out and installed marks of the files at keep as they are.
+func clearCompilerProofTx(ctx context.Context, x execer, runID int64, keep []string) error {
+	notKept, args := "", []any(nil)
+	if len(keep) > 0 {
+		js, err := json.Marshal(keep)
+		if err != nil {
+			return err
+		}
+		notKept = ` AND file_id NOT IN (SELECT id FROM files WHERE index_run_id = ? AND path IN (SELECT value FROM json_each(?)))`
+		args = []any{runID, string(js)}
+	}
 	if _, err := x.ExecContext(ctx,
-		`DELETE FROM compiler_coverage WHERE index_run_id = ?`, runID); err != nil {
+		`DELETE FROM compiler_coverage WHERE index_run_id = ?`+notKept, append([]any{runID}, args...)...); err != nil {
 		return fmt.Errorf("registry: clear compiler coverage: %w", err)
 	}
 	if _, err := x.ExecContext(ctx, `
@@ -57,8 +68,8 @@ func clearCompilerProofTx(ctx context.Context, x execer, runID int64) error {
 		                                ELSE resolution END,
 		       prior_resolution  = '',
 		       resolution_source = ''
-		 WHERE index_run_id = ? AND resolution_source IN (?, ?)`, runID,
-		ResolutionSourceRuledOut, ResolutionSourceInstalled); err != nil {
+		 WHERE index_run_id = ? AND resolution_source IN (?, ?)`+notKept,
+		append([]any{runID, ResolutionSourceRuledOut, ResolutionSourceInstalled}, args...)...); err != nil {
 		return fmt.Errorf("registry: clear ruled-out references: %w", err)
 	}
 	return nil

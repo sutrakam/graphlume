@@ -95,6 +95,12 @@ func (r *Registry) DiscardStagedProof(ctx context.Context, batch int64) error {
 // edge_withdrawals, as DeleteEdges does), and the batch deleted. byTool maps
 // each compiler indexer to the paths it covered.
 func (r *Registry) ApplyStagedProof(ctx context.Context, runID, batch int64, byTool map[string][]string) (StagedProofResult, error) {
+	return r.ApplyStagedProofKeeping(ctx, runID, batch, byTool, nil)
+}
+
+// ApplyStagedProofKeeping is ApplyStagedProof that leaves the coverage and the
+// ruled-out and installed marks of the files at keep as they are.
+func (r *Registry) ApplyStagedProofKeeping(ctx context.Context, runID, batch int64, byTool map[string][]string, keep []string) (StagedProofResult, error) {
 	var res StagedProofResult
 	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
@@ -102,7 +108,7 @@ func (r *Registry) ApplyStagedProof(ctx context.Context, runID, batch int64, byT
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := clearCompilerProofTx(ctx, tx, runID); err != nil {
+	if err := clearCompilerProofTx(ctx, tx, runID, keep); err != nil {
 		return res, err
 	}
 	tools := make([]string, 0, len(byTool))
