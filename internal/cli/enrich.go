@@ -527,5 +527,5 @@ func startBackgroundEnrichment(g *Global, ui *UI, out io.Writer, allowBuild bool
 		return
 	}
 	_, _ = fmt.Fprintln(out)
-	ui.Success("Ready. The compiler indexers are adding proof in the background; graphlume enrich status shows their progress.")
+	ui.Success("Ready. The compiler indexers are adding proof in the background; graphlume status shows their progress.")
 }
