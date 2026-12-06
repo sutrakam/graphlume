@@ -198,6 +198,15 @@ type RepoConfig struct {
 		// user's disk shrinks, never what is read, run or answered.
 		AutoCompact *bool `yaml:"auto_compact"`
 
+		// IncludeDataDumps, when true, indexes the files the walk otherwise
+		// leaves out as data (skip reason data_dump): SQL whose head is rows
+		// and no schema, and SQL, CSV, TSV, JSON-lines and dump files over
+		// the size limit (which are then reported as too large, as before).
+		//
+		// SAFE IN UNTRUSTED CONFIG: what it admits is still bounded by
+		// index.max_file_bytes.
+		IncludeDataDumps bool `yaml:"include_data_dumps"`
+
 		// IncrementalEngine is how an incremental pass replaces a changed file
 		// and chooses which other files to resolve again: "v1" (the default)
 		// or "v2" (stable symbol ids and bounded selection; see
@@ -674,6 +683,10 @@ type Config struct {
 	// MaxFileBytes is the size limit for indexing: index.max_file_bytes, or
 	// DefaultMaxFileBytes.
 	MaxFileBytes int64
+
+	// IncludeDataDumps is index.include_data_dumps: index data dumps instead
+	// of skipping them as data_dump. Default false.
+	IncludeDataDumps bool
 
 	// AutoCompact is index.auto_compact: whether writes to the index return
 	// its free pages to the file system. Defaults to true.
@@ -1270,6 +1283,9 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	}
 	if rc.Index.AutoCompact != nil {
 		cfg.AutoCompact = *rc.Index.AutoCompact
+	}
+	if rc.Index.IncludeDataDumps {
+		cfg.IncludeDataDumps = true
 	}
 	if rc.Index.IncrementalEngine != "" {
 		cfg.IncrementalEngine = rc.Index.IncrementalEngine

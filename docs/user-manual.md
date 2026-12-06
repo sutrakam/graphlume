@@ -1818,6 +1818,8 @@ index:
     "third_party/**": none      #   recorded, never parsed
   auto_compact: true            # bool. Default true. false keeps writes from
                                 #   giving the index file's free space back
+  include_data_dumps: false     # bool. Default false. true indexes SQL that is
+                                #   only rows, and data files over the size limit
 
 languages: [java, go]           # []string. Parsed and validated; not yet consumed
 capabilities: [code, impact]    # []string. Default ["code"]. Reported by `status`
