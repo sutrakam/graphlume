@@ -623,6 +623,9 @@ func toolchainItem(t Tool, lang Language, env SetupEnv) (SetupItem, bool) {
 	} else {
 		it.Manual = "download and install it from " + o.url
 		it.Source = o.url
+		if t == ToolNode && muslHost() {
+			it.Notes = append(it.Notes, muslNodeNote)
+		}
 	}
 	if o.note != "" {
 		it.Notes = append(it.Notes, o.note)

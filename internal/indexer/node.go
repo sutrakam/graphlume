@@ -99,11 +99,30 @@ var managedNodePins = map[string]nodePin{
 
 // nodePinsForHost is the managed Node pin for this machine, if there is one.
 func nodePinsForHost() []nodePin {
+	if muslHost() {
+		return nil
+	}
 	if np, ok := managedNodePins[runtime.GOOS+"/"+runtime.GOARCH]; ok {
 		return []nodePin{np}
 	}
 	return nil
 }
+
+// muslHost reports a Linux whose C library is musl (Alpine). Node's official
+// Linux builds link glibc and do not run there. A variable for tests.
+var muslHost = func() bool { return runtime.GOOS == "linux" && detectMusl() }
+
+// detectMusl: /lib/ld-musl-*.so.1 exists and no /lib*/ld-linux-*.so.* does.
+func detectMusl() bool {
+	musl, _ := filepath.Glob("/lib/ld-musl-*.so.1")
+	if len(musl) == 0 {
+		return false
+	}
+	glibc, _ := filepath.Glob("/lib*/ld-linux-*.so.*")
+	return len(glibc) == 0
+}
+
+const muslNodeNote = "This Linux uses musl libc, and Node.js's official builds need glibc, so GraphLume cannot download one here. Install Node.js from your distribution (for example: apk add nodejs)."
 
 // ManagedNodeAvailable reports whether this build has a pinned Node to
 // download for this machine.
@@ -155,6 +174,9 @@ func (p *Provisioner) EnsureManagedNode(ctx context.Context) (string, error) {
 	}
 	pins := nodePinsForHost()
 	if len(pins) == 0 {
+		if muslHost() {
+			return "", errs.New(errs.KindUnsupported, "indexer.EnsureManagedNode", muslNodeNote)
+		}
 		return "", errs.New(errs.KindUnsupported, "indexer.EnsureManagedNode", "no managed Node for "+runtime.GOOS+"/"+runtime.GOARCH)
 	}
 	if p.Policy == config.ProvisionNever {

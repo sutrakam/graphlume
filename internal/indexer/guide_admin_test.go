@@ -38,3 +38,13 @@ func TestToolchainOfferSaysWhenTheInstallerAsksForAPassword(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeOfferOnMuslSaysWhyThereIsNoDownload(t *testing.T) {
+	saved := muslHost
+	t.Cleanup(func() { muslHost = saved })
+	muslHost = func() bool { return true }
+	it, ok := toolchainItem(ToolNode, LangTypeScript, SetupEnv{GOOS: "linux"})
+	if !ok || it.Kind == SetupManagedNode || !strings.Contains(strings.Join(it.Notes, "\n"), "musl") {
+		t.Fatalf("offer = %+v", it)
+	}
+}

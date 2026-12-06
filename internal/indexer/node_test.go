@@ -178,3 +178,17 @@ func TestManagedNodeOfflineAsksNobodyAndSaysWhy(t *testing.T) {
 		t.Fatal("asked for a download that cannot happen")
 	}
 }
+
+func TestMuslHostIsNotOfferedManagedNode(t *testing.T) {
+	saved := muslHost
+	t.Cleanup(func() { muslHost = saved })
+	muslHost = func() bool { return true }
+	if ManagedNodeAvailable() || len(nodePinsForHost()) != 0 {
+		t.Fatal("a glibc Node offered on musl")
+	}
+	p := &Provisioner{Policy: config.ProvisionAuto, ManagedNode: true}
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	if _, err := p.EnsureManagedNode(context.Background()); err == nil || !strings.Contains(err.Error(), "musl") {
+		t.Fatalf("err = %v, want the musl reason", err)
+	}
+}
