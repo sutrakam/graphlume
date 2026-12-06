@@ -42,9 +42,9 @@ func (p *Provisioner) installNPMPin(ctx context.Context, pin Pin) (Installed, er
 
 // nativeInstallManifest installs m with no package manager: each tarball is
 // fetched, checked against its SHA-512 (and the top one also against the
-// pin's SHA-256), and unpacked into <toolchain>/node_modules/<name>, flat, so
-// Node's resolution from the top package finds every dependency one level
-// up. A launcher in <toolchain>/bin runs the entry script with node.
+// pin's SHA-256), and unpacked at its install directory (node_modules/<name>
+// unless the manifest nests it), so Node's resolution from the top package
+// finds every dependency. A launcher in <toolchain>/bin runs the entry script with node.
 //
 // The tree is built in a sibling ".partial" directory and renamed into place
 // only when complete, so a failed or interrupted install leaves nothing a
@@ -83,7 +83,7 @@ func (p *Provisioner) nativeInstallManifest(ctx context.Context, pin Pin, m NPMM
 			}
 			return Installed{}, err
 		}
-		dest := filepath.Join(stage, "node_modules", filepath.FromSlash(pk.Name))
+		dest := filepath.Join(stage, filepath.FromSlash(pk.Dir()))
 		if _, err := archive.ExtractTarGz(tgz, dest, archive.Options{Select: stripFirstComponent}); err != nil {
 			return Installed{}, errs.Wrap(errs.KindCorrupt, op, fmt.Errorf("unpack %s: %w", pk.Name, err))
 		}
@@ -175,7 +175,7 @@ func npmCIFiles(m NPMManifest) (pkgJSON, lock []byte, err error) {
 		if i == 0 && len(topDeps) > 0 {
 			e["dependencies"] = topDeps
 		}
-		packages["node_modules/"+pk.Name] = e
+		packages[pk.Dir()] = e
 	}
 	lockDoc := map[string]any{"name": "graphlume-toolchain", "version": "0.0.0", "lockfileVersion": 3,
 		"requires": true, "packages": packages}

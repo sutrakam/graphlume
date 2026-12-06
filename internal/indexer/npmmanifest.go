@@ -8,6 +8,18 @@ type NPMPackage struct {
 	Version   string
 	Integrity string // npm SRI, "sha512-<base64>"
 	License   string // SPDX expression from the registry
+	// InstallDir is a slash path under the toolchain directory; empty means
+	// node_modules/<Name>.
+	InstallDir string `json:",omitempty"`
+}
+
+// Dir is the slash path under the toolchain directory the package installs
+// to: InstallDir, or node_modules/<Name> when the manifest does not nest it.
+func (p NPMPackage) Dir() string {
+	if p.InstallDir != "" {
+		return p.InstallDir
+	}
+	return "node_modules/" + p.Name
 }
 
 // URL is the registry tarball URL. For a scoped name the basename drops the

@@ -154,3 +154,59 @@ func TestNPMCILockfileNamesEveryPackageWithItsIntegrity(t *testing.T) {
 		}
 	}
 }
+
+func TestNPMPackageDirDefaultsToNodeModules(t *testing.T) {
+	if got := (NPMPackage{Name: "@scope/a"}).Dir(); got != "node_modules/@scope/a" {
+		t.Fatalf("Dir() = %q", got)
+	}
+	nested := NPMPackage{Name: "c", InstallDir: "node_modules/b/node_modules/c"}
+	if got := nested.Dir(); got != "node_modules/b/node_modules/c" {
+		t.Fatalf("Dir() = %q", got)
+	}
+}
+
+// A package whose version conflicts with the hoisted one is unpacked under
+// the package that needs it, where Node's resolution finds it first.
+func TestNativeInstallNestsAPackageAtItsInstallDir(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	reg := newFakeRegistry(t)
+	top := NPMPackage{Name: "tool", Version: "1.0.0", License: "MIT"}
+	topBytes := reg.add(&top, map[string]string{"main.js": "1"})
+	hoisted := NPMPackage{Name: "c", Version: "1.0.0", License: "MIT"}
+	reg.add(&hoisted, map[string]string{"package.json": `{"name":"c","version":"1.0.0"}`})
+	nested := NPMPackage{Name: "c", Version: "2.0.0", License: "MIT", InstallDir: "node_modules/tool/node_modules/c"}
+	reg.add(&nested, map[string]string{"package.json": `{"name":"c","version":"2.0.0"}`})
+	sum := sha256.Sum256(topBytes)
+	pin := Pin{Indexer: "tool", Version: "1.0.0", Binary: "tool", Channel: ChannelNPM, TarballSHA256: hex.EncodeToString(sum[:])}
+	p := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	m := NPMManifest{Top: top, Deps: []NPMPackage{hoisted, nested}, Entry: "main.js"}
+	if _, err := p.nativeInstallManifest(context.Background(), pin, m, reg.url); err != nil {
+		t.Fatal(err)
+	}
+	dir := ToolchainDir("tool", "1.0.0")
+	for f, want := range map[string]string{
+		"node_modules/c/package.json":                   `"version":"1.0.0"`,
+		"node_modules/tool/node_modules/c/package.json": `"version":"2.0.0"`,
+	} {
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f)))
+		if err != nil || !strings.Contains(string(b), want) {
+			t.Errorf("%s = %q, %v; want %s", f, b, err, want)
+		}
+	}
+}
+
+func TestNPMCILockfileKeysEachPackageByItsInstallDir(t *testing.T) {
+	m := NPMManifest{
+		Top:  NPMPackage{Name: "tool", Version: "1.0.0", Integrity: "sha512-top"},
+		Deps: []NPMPackage{{Name: "c", Version: "1.0.0", Integrity: "sha512-c1"}, {Name: "c", Version: "2.0.0", Integrity: "sha512-c2", InstallDir: "node_modules/tool/node_modules/c"}},
+	}
+	_, lock, err := npmCIFiles(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"node_modules/c"`, `"node_modules/tool/node_modules/c"`, "sha512-c1", "sha512-c2"} {
+		if !strings.Contains(string(lock), want) {
+			t.Errorf("lock lacks %s:\n%s", want, lock)
+		}
+	}
+}
