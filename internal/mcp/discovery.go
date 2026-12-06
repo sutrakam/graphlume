@@ -102,7 +102,7 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 		var filtered []registry.Endpoint
 		for _, e := range live {
 			// In a place when it is declared there or answered from there.
-			if w != "" && !pathWithin(e.FilePath, w) && !(e.HandlerPath != "" && pathWithin(e.HandlerPath, w)) {
+			if w != "" && !pathWithin(e.FilePath, w) && (e.HandlerPath == "" || !pathWithin(e.HandlerPath, w)) {
 				continue
 			}
 			if q != "" && !strings.Contains(strings.ToLower(e.Signature), q) && !strings.Contains(strings.ToLower(e.HandlerOwner), q) {
