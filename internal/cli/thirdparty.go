@@ -389,6 +389,7 @@ downloaded and no package manager is run. A licence not found locally is
 					problems = append(problems, thirdPartyFile+" is stale; run: graphlume licenses")
 				}
 				problems = append(problems, gateProblems(mods)...)
+				problems = append(problems, gateProblems(npmGateModules())...)
 				drift, err := binaryDrift(binaries, mods)
 				if err != nil {
 					return err

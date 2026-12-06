@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 )
 
 // allowedLicenses is every SPDX id a shipped module may carry without a new
@@ -126,4 +128,22 @@ func binaryDrift(paths []string, mods []moduleInfo) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// npmGateModules is every package of every pinned npm closure GraphLume
+// installs, as a module the gate checks, deduplicated by path and version.
+func npmGateModules() []moduleInfo {
+	var out []moduleInfo
+	seen := map[string]bool{}
+	for _, m := range indexer.NPMManifests() {
+		for _, pk := range append([]indexer.NPMPackage{m.Top}, m.Deps...) {
+			key := pk.Name + "@" + pk.Version
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, moduleInfo{Path: "npm:" + pk.Name, Version: pk.Version, License: pk.License})
+		}
+	}
+	return out
 }

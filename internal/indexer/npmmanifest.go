@@ -1,6 +1,9 @@
 package indexer
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // NPMPackage is one package of a pinned npm closure.
 type NPMPackage struct {
@@ -99,4 +102,15 @@ var npmManifests = map[Indexer]NPMManifest{
 func NPMManifestFor(ix Indexer) (NPMManifest, bool) {
 	m, ok := npmManifests[ix]
 	return m, ok
+}
+
+// NPMManifests is every pinned npm closure, sorted by top package name. The
+// slice is a copy.
+func NPMManifests() []NPMManifest {
+	out := make([]NPMManifest, 0, len(npmManifests))
+	for _, m := range npmManifests {
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Top.Name < out[j].Top.Name })
+	return out
 }

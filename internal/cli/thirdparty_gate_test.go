@@ -104,3 +104,19 @@ func TestBinaryDriftNamesAModuleTheInventoryLacks(t *testing.T) {
 		t.Fatalf("drift = %v, want one line naming %s", drift, missing)
 	}
 }
+
+func TestEveryNPMClosurePassesTheLicenceGate(t *testing.T) {
+	mods := npmGateModules()
+	seen := map[string]bool{}
+	for _, m := range mods {
+		seen[m.Path+"@"+m.Version] = true
+	}
+	for _, want := range []string{"npm:svelte2tsx@0.7.63", "npm:@sourcegraph/scip-python@0.6.8", "npm:axobject-query@4.1.0"} {
+		if !seen[want] {
+			t.Errorf("gate does not see %s", want)
+		}
+	}
+	if p := gateProblems(mods); len(p) > 0 {
+		t.Fatalf("licences outside the allowlist:\n%s", strings.Join(p, "\n"))
+	}
+}
