@@ -92,6 +92,8 @@ func Suggest(ctx context.Context, r Runner, cfg config.Config, langs []LanguageF
 		switch {
 		case pin.Channel == ChannelUser:
 			s.Command = pin.InstallHint
+		case il == LangRust && hasRustup(r):
+			s.Command = "rustup component add rust-analyzer"
 		case pin.Channel == ChannelDocker && runner != RunnerDocker:
 			// Installed only as a container image; natively it is the user's.
 			s.Command = "set accuracy.indexers.runner to docker in your user config, then run " +
@@ -143,5 +145,10 @@ func suggestInstalled(ctx context.Context, prov *Provisioner, r Runner, pin Pin,
 		return ok
 	}
 	_, err := r.LookPath(pin.Binary)
+	return err == nil
+}
+
+func hasRustup(r Runner) bool {
+	_, err := r.LookPath("rustup")
 	return err == nil
 }

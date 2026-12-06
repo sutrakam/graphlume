@@ -554,6 +554,10 @@ func SetupItems(plan Plan, env SetupEnv) []SetupItem {
 			}
 		case s.Blocked && lang == LangCPP && !s.Project.hasMarker("compile_commands.json"):
 			add(cppBuildItem(plan.RepoRoot, s.Project.Dir, env))
+		case !s.Blocked && s.NeedsProvision && lang == LangRust && env.has("rustup"):
+			// rustup's component matches the toolchain; the pinned release
+			// is for machines without rustup.
+			add(rustToolchainItem(env, false))
 		case !s.Blocked && s.NeedsProvision && canProvision:
 			add(indexerItem(s.Pin, lang, ""))
 		}

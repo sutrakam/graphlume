@@ -586,8 +586,13 @@ func (p *Provisioner) Available(ctx context.Context, pin Pin) (Installed, bool) 
 		return Installed{}, false
 	}
 	if pin.Indexer == SCIPRustAnalyzer {
+		// rustup's own first: it matches the toolchain's proc-macro ABI. A
+		// rustup proxy without the component, or no rustup at all, falls
+		// back to the pinned release GraphLume installed.
 		if real, ok := rustupWhich(ctx, p.Runner, p.Audit); ok {
 			pathTo = real
+		} else if own, ok := pinnedBinary(pin); ok {
+			pathTo = own
 		}
 	}
 	inst := Installed{Indexer: pin.Indexer, Path: pathTo, Preexisting: true}

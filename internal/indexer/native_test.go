@@ -327,3 +327,16 @@ func TestSuggestInstallsJavaNatively(t *testing.T) {
 		t.Errorf("java = %+v: want the pinned native install", got)
 	}
 }
+
+func TestSuggestRustPrefersRustupWhenItIsThere(t *testing.T) {
+	withPlatformPins(t, "linux/amd64")
+	langs := []LanguageFiles{{"rust", 12}}
+	got := Suggest(context.Background(), newFakeRunner("rustup"), nativeCfg(), langs)
+	if len(got) != 1 || got[0].Pinned || got[0].Command != "rustup component add rust-analyzer" {
+		t.Errorf("with rustup: %+v", got)
+	}
+	got = Suggest(context.Background(), newFakeRunner(), nativeCfg(), langs)
+	if len(got) != 1 || !got[0].Pinned || got[0].Command != "graphlume indexers install" {
+		t.Errorf("without rustup: %+v", got)
+	}
+}

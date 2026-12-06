@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -280,5 +281,32 @@ func TestJavaConsentIsRememberedPerRepository(t *testing.T) {
 	other := config.Config{RepoRoot: root, IndexerRepoBuilds: []config.RepoBuild{{Path: t.TempDir(), Languages: []string{"java"}}}}
 	if s := planStep(context.Background(), proj, plan, other, nil, prov, Options{}, found); !s.NeedsBuildConsent {
 		t.Errorf("consent for another repository was applied here: %+v", s)
+	}
+}
+
+func TestRustSetupOffersRustupWhenPresentAndThePinOtherwise(t *testing.T) {
+	pin := Pin{Indexer: SCIPRustAnalyzer, Language: LangRust, Version: "2026-11-16", Binary: "rust-analyzer",
+		Channel: ChannelStandaloneRelease, ReleaseURL: "https://example.invalid/ra.gz",
+		ReleaseSHA256: strings.Repeat("a", 64), ReleaseArchive: ArchiveGz}
+	plan := Plan{
+		RepoRoot: writeTree(t, "Cargo.toml"), Accuracy: config.AccuracyAuto, ProvisionPolicy: config.ProvisionPrompt,
+		Steps: []Step{{Project: Project{Language: LangRust, Dir: ".", Markers: []string{"Cargo.toml"}},
+			Pin: pin, Indexer: SCIPRustAnalyzer, NeedsProvision: true}},
+	}
+	env := func(has ...string) SetupEnv {
+		return SetupEnv{GOOS: "linux", Home: "/h", LookPath: func(n string) (string, error) {
+			if slices.Contains(has, n) {
+				return "/x/" + n, nil
+			}
+			return "", errors.New("no")
+		}}
+	}
+	with := SetupItems(plan, env("rustup"))
+	if len(with) != 1 || with[0].Key != "toolchain:rust" || strings.Join(with[0].Commands[0], " ") != "rustup component add rust-analyzer" {
+		t.Errorf("with rustup: %+v, want the rustup component", with)
+	}
+	without := SetupItems(plan, env())
+	if len(without) != 1 || without[0].Key != "indexer:rust-analyzer" || without[0].Install == nil {
+		t.Errorf("without rustup: %+v, want the pinned download", without)
 	}
 }

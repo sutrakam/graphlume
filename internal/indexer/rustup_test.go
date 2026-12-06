@@ -48,3 +48,47 @@ func TestRustupWhichMissingComponentIsUnavailable(t *testing.T) {
 		t.Fatal("a proxy with no component was reported available")
 	}
 }
+
+func pinnedRA() Pin {
+	return Pin{Indexer: SCIPRustAnalyzer, Language: LangRust, Version: "2026-11-16", Binary: "rust-analyzer",
+		Channel: ChannelStandaloneRelease, ReleaseArchive: ArchiveGz, VersionArgs: []string{"--version"}}
+}
+
+func writePinnedRA(t *testing.T) string {
+	t.Helper()
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	own := filepath.Join(ToolchainDir(SCIPRustAnalyzer, "2026-11-16"), "bin", "rust-analyzer")
+	_ = os.MkdirAll(filepath.Dir(own), 0o750)
+	_ = os.WriteFile(own, []byte("#!/bin/sh\n"), 0o755)
+	return own
+}
+
+func TestRustAnalyzerFallsBackToThePinnedBinaryWhenTheProxyHasNoComponent(t *testing.T) {
+	own := writePinnedRA(t)
+	r := newFakeRunner("rustup", "rust-analyzer")
+	r.handlers["rustup"] = func(Command) (Result, error) {
+		return Result{ExitCode: 1, Stderr: []byte("error: 'rust-analyzer' is not installed for the toolchain")}, nil
+	}
+	r.handlers["rust-analyzer"] = func(c Command) (Result, error) {
+		if c.Path != own {
+			return Result{ExitCode: 1}, nil
+		}
+		return Result{Stdout: []byte("rust-analyzer 1.93.0\n")}, nil
+	}
+	p := &Provisioner{Runner: r, Policy: config.ProvisionNever, Audit: &MemoryAudit{}}
+	if inst, ok := p.Available(context.Background(), pinnedRA()); !ok || inst.Path != own {
+		t.Fatalf("Available = %+v, %v; want the pinned binary", inst, ok)
+	}
+}
+
+func TestRustAnalyzerPrefersRustupsOwnOverThePinnedOne(t *testing.T) {
+	writePinnedRA(t)
+	real := filepath.Join(t.TempDir(), "rust-analyzer")
+	_ = os.WriteFile(real, []byte("#!/bin/sh\n"), 0o755)
+	r := newFakeRunner("rustup", "rust-analyzer")
+	r.handlers["rustup"] = func(Command) (Result, error) { return Result{Stdout: []byte(real + "\n")}, nil }
+	p := &Provisioner{Runner: r, Policy: config.ProvisionNever, Audit: &MemoryAudit{}}
+	if inst, ok := p.Available(context.Background(), pinnedRA()); !ok || inst.Path != real {
+		t.Fatalf("Available = %+v, %v; want rustup's own", inst, ok)
+	}
+}

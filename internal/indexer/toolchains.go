@@ -38,6 +38,23 @@ func ToolchainDir(ix Indexer, version string) string {
 	return filepath.Join(base, string(ix)+"@"+version)
 }
 
+// pinnedBinary is pin's executable in its toolchain directory, when a
+// standalone install of exactly this release is there.
+func pinnedBinary(pin Pin) (string, bool) {
+	if pin.Channel != ChannelStandaloneRelease || pin.Version == "" {
+		return "", false
+	}
+	dir := ToolchainDir(pin.Indexer, pin.Version)
+	if dir == "" {
+		return "", false
+	}
+	p := filepath.Join(dir, "bin", installedName(pin))
+	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
+		return "", false
+	}
+	return p, true
+}
+
 // toolchainBinDirs lists the bin directory of every pinned toolchain, in pin
 // order. Only pinned versions: a directory left by an older GraphLume is
 // never searched, so an unpinned binary cannot be picked up by name.
