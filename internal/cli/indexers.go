@@ -566,9 +566,12 @@ them again. It installs nothing.`,
 			// Python and TypeScript indexers need Node.js. When there is none,
 			// GraphLume can fetch its own pinned, checksum-verified copy; that
 			// needs a yes at a terminal or --managed-node, then is remembered.
-			if plan.NeedsNode() && !cfg.IndexerManagedNode && indexer.ManagedNodeAvailable() && !g.JSON {
+			// The Node is installed here, before the indexers are listed: the
+			// steps that need it stay blocked until it exists, and Execute
+			// never reaches a run with nothing runnable.
+			if plan.NeedsNode() && indexer.ManagedNodeAvailable() && !g.JSON {
 				out := cmd.OutOrStdout()
-				ok := managedNode
+				ok := managedNode || (cfg.IndexerManagedNode && yes)
 				if !ok && isInteractiveTerminal() {
 					fmt.Fprintf(out, "Node.js is not installed, and the Python and TypeScript indexers need it.\n"+
 						"GraphLume can download its own Node.js %s (official release, SHA-256 checked, about 30 MB).\n"+
@@ -580,15 +583,33 @@ them again. It installs nothing.`,
 					}
 				}
 				if ok {
-					path, perr := config.UserConfigPath()
-					if perr == nil {
-						perr = config.EnableManagedNode(path)
+					if !cfg.IndexerManagedNode {
+						path, perr := config.UserConfigPath()
+						if perr == nil {
+							perr = config.EnableManagedNode(path)
+						}
+						if perr != nil {
+							return fmt.Errorf("record managed_node: %w", perr)
+						}
+						cfg.IndexerManagedNode = true
+						g.cfg.IndexerManagedNode = true
 					}
-					if perr != nil {
-						return fmt.Errorf("record managed_node: %w", perr)
+					// The yes above is the consent for this download.
+					np := plan
+					np.ManagedNode = true
+					prov := np.NewProvisioner(true, indexer.LogAudit{Logger: g.Log()}, nil)
+					prov.Log = g.Log()
+					stop := func() {}
+					if !g.Quiet {
+						stop = whileRunning(NewUI(out), "Downloading Node.js "+indexer.ManagedNodeVersion)
 					}
-					cfg.IndexerManagedNode = true
-					g.cfg.IndexerManagedNode = true
+					_, nerr := prov.EnsureManagedNode(ctx)
+					stop()
+					if nerr != nil {
+						fmt.Fprintf(out, "Node.js was not installed: %v\n", nerr)
+					} else {
+						fmt.Fprintf(out, "Node.js %s is installed for GraphLume and not added to your PATH.\n", indexer.ManagedNodeVersion)
+					}
 					if plan, err = indexer.NewPlanWith(ctx, cfg.RepoRoot, cfg, indexer.Options{AllowRepoBuild: allowBuild}); err != nil {
 						return fmt.Errorf("plan indexers: %w", err)
 					}
