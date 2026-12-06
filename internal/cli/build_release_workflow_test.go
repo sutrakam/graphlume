@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 )
 
 // buildWorkflow is the reusable workflow that builds, checks and attests the
@@ -86,5 +88,34 @@ func TestReleaseWorkflowCallsTheReusableBuild(t *testing.T) {
 		if !strings.Contains(workflowJob(t, wf, job), "needs: publish\n") {
 			t.Errorf("job %s does not wait for publish", job)
 		}
+	}
+}
+
+// The release builds one pack per platform from the pins, compiles their
+// digests into every binary, and lays out the full edition from them.
+func TestBuildReleaseShipsPacksAndTheFullEdition(t *testing.T) {
+	b := repoFile(t, buildWorkflow)
+	if got := indexer.PackFileName("${VERSION}", "linux/amd64"); got != "graphlume-toolchains_${VERSION}_linux_amd64.tar.gz" {
+		t.Fatalf("PackFileName = %s", got)
+	}
+	for _, want := range []string{
+		"for platform in " + strings.Join(indexer.PackPlatforms, " ") + "; do",
+		`"$PACK_BIN" indexers bundle --platform "$platform" --out "dist/$name"`,
+		`name="graphlume-toolchains_${VERSION}_${platform/\//_}.tar.gz"`,
+		`echo "PACK_DIGESTS=$digests" >> "$GITHUB_ENV"`,
+		`ipkg="github.com/satyendrakumarsingh/graphlume/internal/indexer"`,
+		"-X ${ipkg}.packVersion=${VERSION} -X ${ipkg}.packDigests=${PACK_DIGESTS}",
+		"for t in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64; do",
+		`"$PACK_BIN" indexers stage --from "dist/graphlume-toolchains_${VERSION}_${t}.tar.gz" --into "${full}/share/graphlume/toolchains"`,
+		`tar -czf "dist/graphlume-full_${VERSION}_${t}.tar.gz" -C "$full" bin share LICENSE NOTICE README.md THIRD_PARTY.md`,
+		`zip -qr "../graphlume-full_${VERSION}_${t}.zip" bin share LICENSE NOTICE README.md THIRD_PARTY.md`,
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("build-release.yml lacks %q", want)
+		}
+	}
+	// Packs are built before the binaries that record their digests.
+	if strings.Index(b, "indexers bundle --platform") > strings.Index(b, "-X ${ipkg}.packDigests") {
+		t.Error("the binaries are built before the packs whose digests they record")
 	}
 }

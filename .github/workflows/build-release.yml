@@ -58,6 +58,28 @@ jobs:
             --allowed_licenses=Apache-2.0,MIT,BSD-2-Clause,BSD-3-Clause,ISC,MPL-2.0,Unicode-3.0 \
             || echo "::warning::go-licenses disagrees with graphlume licenses --gate; compare its report with THIRD_PARTY.md before releasing"
 
+      # One toolchain pack per platform, from the pins compiled into this
+      # commit. Their digests are stamped into every binary below, so init
+      # downloads its pack under a compile-time digest like any other pin.
+      - name: Build Toolchain Packs
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          PACK_BIN="$RUNNER_TEMP/graphlume-pack/graphlume"
+          go build -trimpath -o "$PACK_BIN" ./cmd/graphlume
+          echo "PACK_BIN=$PACK_BIN" >> "$GITHUB_ENV"
+          digests=""
+          for platform in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 linux-musl/amd64 windows/amd64; do
+            name="graphlume-toolchains_${VERSION}_${platform/\//_}.tar.gz"
+            "$PACK_BIN" indexers bundle --platform "$platform" --out "dist/$name"
+            sum=$(shasum -a 256 "dist/$name" | awk '{print $1}')
+            digests="${digests:+$digests,}${platform}=${sum}"
+          done
+          echo "PACK_DIGESTS=$digests" >> "$GITHUB_ENV"
+
       - name: Cross-compile Multi-arch Targets and Create Universal Binary
         shell: bash
         env:
@@ -67,7 +89,8 @@ jobs:
           build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           commit=$(git rev-parse HEAD)
           pkg="github.com/satyendrakumarsingh/graphlume/internal/cli"
-          ldflags="-s -w -X ${pkg}.Version=${VERSION} -X ${pkg}.Commit=${commit} -X ${pkg}.BuildTime=${build_time}"
+          ipkg="github.com/satyendrakumarsingh/graphlume/internal/indexer"
+          ldflags="-s -w -X ${pkg}.Version=${VERSION} -X ${pkg}.Commit=${commit} -X ${pkg}.BuildTime=${build_time} -X ${ipkg}.packVersion=${VERSION} -X ${ipkg}.packDigests=${PACK_DIGESTS}"
 
           mkdir -p dist
 
@@ -123,6 +146,23 @@ jobs:
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/windows_amd64/
           (cd dist/windows_amd64 && zip -qr "../graphlume_${VERSION}_windows_amd64.zip" graphlume.exe LICENSE NOTICE README.md THIRD_PARTY.md)
           cp dist/windows_amd64/graphlume.exe dist/graphlume.exe
+
+          echo "==> Building the full edition (bin/graphlume + share/graphlume/toolchains)"
+          for t in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64; do
+            exe=graphlume
+            if [ "$t" = windows_amd64 ]; then exe=graphlume.exe; fi
+            full="dist/full_${t}"
+            mkdir -p "${full}/bin"
+            cp "dist/${t}/${exe}" "${full}/bin/${exe}"
+            cp LICENSE NOTICE README.md THIRD_PARTY.md "${full}/"
+            "$PACK_BIN" indexers stage --from "dist/graphlume-toolchains_${VERSION}_${t}.tar.gz" --into "${full}/share/graphlume/toolchains"
+            if [ "$t" = windows_amd64 ]; then
+              (cd "$full" && zip -qr "../graphlume-full_${VERSION}_${t}.zip" bin share LICENSE NOTICE README.md THIRD_PARTY.md)
+            else
+              tar -czf "dist/graphlume-full_${VERSION}_${t}.tar.gz" -C "$full" bin share LICENSE NOTICE README.md THIRD_PARTY.md
+            fi
+            rm -rf "$full"
+          done
 
           echo "==> Checking each binary's linked modules against THIRD_PARTY.md"
           go run ./cmd/graphlume licenses --gate \
