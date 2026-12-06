@@ -460,19 +460,45 @@ func (s resolveSummary) renderGo(out io.Writer) {
 	}
 }
 
-// Section 5: what to do next, one callout per missing compiler indexer, with
-// the install command on a line of its own.
+// Section 5: what to do next. The setup before it explained each missing
+// indexer, so this names the languages once per install command.
 func (s resolveSummary) renderActions(out io.Writer, ui *UI) {
 	if s.Quiet || len(s.Suggestions) == 0 {
 		return
 	}
 	summarySection(out, "Recommended Action", "")
-	for _, sg := range s.Suggestions {
-		fmt.Fprintf(out, "  %s⚠%s %s%s compiler indexer missing%s %s\n", ansiYellow, ansiReset,
-			ansiBold, titleCase(string(sg.Language)), ansiReset,
-			dimText(fmt.Sprintf("(%s files parsed only with heuristic edges)", FormatInt(sg.Files))))
-		fmt.Fprintln(out, alignText("    ├── Missing indexer:", summaryDetailCol)+string(sg.Indexer))
-		fmt.Fprintln(out, alignText("    ├── Adds:", summaryDetailCol)+dimText(sg.Adds))
-		fmt.Fprintln(out, alignText("    └── Install command:", summaryDetailCol)+ui.CommandChip(sg.Command))
+	type group struct {
+		langs []string
+		files int64
 	}
+	var order []string
+	groups := map[string]*group{}
+	for _, sg := range s.Suggestions {
+		g, ok := groups[sg.Command]
+		if !ok {
+			g = &group{}
+			groups[sg.Command] = g
+			order = append(order, sg.Command)
+		}
+		g.langs = append(g.langs, titleCase(string(sg.Language)))
+		g.files += sg.Files
+	}
+	for _, cmd := range order {
+		g := groups[cmd]
+		fmt.Fprintf(out, "  %s⚠%s %s%s: graded, not proven%s %s\n", ansiYellow, ansiReset,
+			ansiBold, andList(g.langs), ansiReset,
+			dimText(fmt.Sprintf("(%s files parsed only with heuristic edges)", FormatInt(g.files))))
+		fmt.Fprintln(out, alignText("    └── Install command:", summaryDetailCol)+ui.CommandChip(cmd))
+	}
+}
+
+// andList joins names as people write them: "A", "A and B", "A, B and C".
+func andList(xs []string) string {
+	switch len(xs) {
+	case 0:
+		return ""
+	case 1:
+		return xs[0]
+	}
+	return strings.Join(xs[:len(xs)-1], ", ") + " and " + xs[len(xs)-1]
 }

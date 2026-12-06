@@ -99,8 +99,7 @@ func TestResolveSummaryLaysOutTheFiveSections(t *testing.T) {
 		"    ├── Proven edges:        19,943 calls · 4,323 constructs · 477 interface implementations",
 		"    ├── Compiler upgrades:   15,515 edges upgraded to exact · 21,415 new proven edges",
 		"    └── Disproved:              477 heuristic edges disproved and withdrawn by compiler",
-		"  ⚠ Java compiler indexer missing (26 files parsed only with heuristic edges)",
-		"    ├── Missing indexer:     scip-java",
+		"  ⚠ Java: graded, not proven (26 files parsed only with heuristic edges)",
 		"    └── Install command:     graphlume indexers install",
 	} {
 		if !containsLine(out, want) {
@@ -195,4 +194,20 @@ func containsLine(out, line string) bool {
 		}
 	}
 	return false
+}
+
+func TestRecommendedActionNamesLanguagesOncePerCommand(t *testing.T) {
+	s := sampleSummary()
+	s.Suggestions = []indexer.Suggestion{
+		{Language: indexer.LangJava, Indexer: indexer.SCIPJava, Files: 26, Command: "graphlume indexers install"},
+		{Language: indexer.LangPython, Indexer: indexer.SCIPPython, Files: 9504, Command: "graphlume indexers install"},
+		{Language: indexer.LangTypeScript, Indexer: indexer.SCIPTypeScript, Files: 7681, Command: "graphlume indexers install"},
+	}
+	_, out := renderSummaryPlainText(t, s)
+	if !containsLine(out, "  ⚠ Java, Python and Typescript: graded, not proven (17,211 files parsed only with heuristic edges)") {
+		t.Errorf("languages not named once:\n%s", out)
+	}
+	if strings.Count(out, "Install command:") != 1 {
+		t.Errorf("install command repeated:\n%s", out)
+	}
 }
