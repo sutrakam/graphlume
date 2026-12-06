@@ -847,6 +847,10 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 			// over the file is and which setting would admit it.
 			facts.File.ParseError = parse.TooLargeError(d.SizeBytes, r.walker.MaxFileSize())
 		}
+		if d.SkipReason == fs.SkipDataDump {
+			facts.File.ParseError = model.FormatParseError(model.ParseReasonDataDump,
+				"data, not code (rows or an export); index.include_data_dumps: true in .graphlume.yml indexes it")
+		}
 		// A manifest the walk refused is the case the infra report must not
 		// swallow: it reads as "no manifests here" and it is not. Recorded as
 		// a problem so the index can say a deployment file exists and was not
