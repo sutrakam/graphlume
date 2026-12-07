@@ -121,6 +121,29 @@ func newInitCmd(g *Global) *cobra.Command {
 				return err
 			}
 
+			if err := os.MkdirAll(dir, 0o750); err != nil {
+				return fmt.Errorf("create %s: %w", dir, err)
+			}
+			if err := writeIfAbsent(filepath.Join(dir, ".gitignore"), "*\n"); err != nil {
+				return err
+			}
+			// The index lock is taken before an existing index is removed
+			// (--force) or set aside, and held through Migrate: a watcher, a
+			// hook or an index writing it meanwhile would otherwise write into
+			// a file being removed, or have its new database deleted under it.
+			unlockInit, err := lockIndex(ctx, primary)
+			if err != nil {
+				return err
+			}
+			locked := true
+			releaseInit := func() {
+				if locked {
+					locked = false
+					unlockInit()
+				}
+			}
+			defer releaseInit()
+
 			existed := false
 			if _, err := os.Stat(primary); err == nil && !force {
 				// Running init again is how people check their setup, so it
@@ -166,13 +189,6 @@ func newInitCmd(g *Global) *cobra.Command {
 				g.Log().Warn("removed existing index", "path", primary)
 			}
 
-			if err := os.MkdirAll(dir, 0o750); err != nil {
-				return fmt.Errorf("create %s: %w", dir, err)
-			}
-			if err := writeIfAbsent(filepath.Join(dir, ".gitignore"), "*\n"); err != nil {
-				return err
-			}
-
 			initSpin := newProgressBar(cmd.ErrOrStderr(), "init", g.Quiet || g.JSON)
 			initSpin.StartSpinCycleTTYOnly([]string{
 				"Initializing local SQLite WAL store...",
@@ -181,35 +197,31 @@ func newInitCmd(g *Global) *cobra.Command {
 			})
 			defer initSpin.Stop()
 
-			unlockInit, err := lockIndex(ctx, primary)
-			if err != nil {
-				return err
-			}
 			db, err := store.Open(ctx, store.Options{Path: primary})
 			if err != nil {
-				unlockInit()
+				releaseInit()
 				return err
 			}
 
 			if err := store.VerifyFTS5(ctx, db.DB); err != nil {
 				_ = db.Close()
-				unlockInit()
+				releaseInit()
 				return err
 			}
 			applied, err := store.Migrate(ctx, db.DB, time.Now().Unix)
 			if err != nil {
 				_ = db.Close()
-				unlockInit()
+				releaseInit()
 				return fmt.Errorf("apply schema: %w", err)
 			}
 			version, err := store.SchemaVersion(ctx, db.DB)
 			if err != nil {
 				_ = db.Close()
-				unlockInit()
+				releaseInit()
 				return err
 			}
 			_ = db.Close()
-			unlockInit()
+			releaseInit()
 
 			if cmd.Flags().Changed("workspace") {
 				if err := persistWorkspace(cfg.RepoRoot, g.Workspace); err != nil {

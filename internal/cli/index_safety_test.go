@@ -13,6 +13,39 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 )
 
+// TestInitForceWaitsForTheLockBeforeRemovingTheIndex: init --force takes
+// reindex.lock before it deletes the index, so a writer holding the lock
+// keeps its database; before the fix the files were removed first and the
+// lock taken only for the new schema.
+func TestInitForceWaitsForTheLockBeforeRemovingTheIndex(t *testing.T) {
+	root, dbPath := builtProject(t)
+	old := indexLockWait
+	indexLockWait = 200 * time.Millisecond
+	t.Cleanup(func() { indexLockWait = old })
+
+	lock, err := fs.TryLock(filepath.Join(filepath.Dir(dbPath), "reindex.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Unlock() }()
+	before, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := run(t, root, "init", "--force")
+	if err == nil || !strings.Contains(err.Error(), "another index is running") {
+		t.Fatalf("init --force while another writer held the lock: err %v\n%s", err, out)
+	}
+	after, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatalf("init --force removed the index before it had the lock: %v", err)
+	}
+	if !os.SameFile(before, after) {
+		t.Error("init --force replaced the index before it had the lock")
+	}
+}
+
 // builtProject returns a project with a built index.
 func builtProject(t *testing.T) (root, dbPath string) {
 	t.Helper()
