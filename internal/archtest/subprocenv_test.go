@@ -161,11 +161,20 @@ func vouchedConst(s string) bool {
 		return true
 	}
 	for _, part := range strings.FieldsFunc(s, func(r rune) bool { return r == ':' || r == ';' }) {
-		if !filepath.IsAbs(part) && !strings.HasPrefix(part, "/") && !(len(part) > 2 && part[1] == ':' && (part[2] == '\\' || part[2] == '/')) {
+		if !absOnAnyOS(part) {
 			return false
 		}
 	}
 	return true
+}
+
+// absOnAnyOS reports whether p is absolute on this host, a Unix absolute
+// path, or a Windows drive path (C:\ or C:/).
+func absOnAnyOS(p string) bool {
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "/") {
+		return true
+	}
+	return len(p) > 2 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
 }
 
 func constString(info *types.Info, e ast.Expr) (string, bool) {
