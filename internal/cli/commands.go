@@ -162,12 +162,15 @@ All figures are read from the registry. Nothing is estimated.`,
 				}
 			}
 
-			// An interrupted first index can leave schema objects set aside.
-			// Say so before anything else: every figure below was read
-			// without them.
-			if deferred, err := registry.New(db).DeferredObjects(ctx); err != nil {
-				return err
-			} else if len(deferred) > 0 {
+			// An interrupted index can leave schema objects set aside. Say so
+			// before anything else: every figure below was read without
+			// them. Objects set aside while an index holds the lock are its
+			// load in progress, not one that died.
+			if !indexLoading(dbPath) {
+				deferred, err := registry.New(db).DeferredObjects(ctx)
+				if err != nil {
+					return err
+				}
 				for _, o := range deferred {
 					st.DeferredSchema = append(st.DeferredSchema, o.Name)
 				}
@@ -352,6 +355,13 @@ func readBacklog(ctx context.Context, reg *registry.Registry, runID int64, metaD
 		return nil
 	}
 	return b
+}
+
+// indexLoading reports whether a writer holds the index lock, in which case
+// schema objects set aside are its load in progress rather than the remains of
+// one that died (see registry.DeferBulkObjects and DeferTriggers).
+func indexLoading(dbPath string) bool {
+	return probeLock(filepath.Join(filepath.Dir(dbPath), "reindex.lock")).Held
 }
 
 // deferredHint explains a status report's DeferredSchema, or returns "".
@@ -1439,6 +1449,9 @@ func quickCheckIndex(ctx context.Context, db *sql.DB) error {
 // index set aside and did not put back. Nothing is reported when none are.
 func deferredSchemaChecks(cmd *cobra.Command, dbPath string) []check {
 	ctx := cmd.Context()
+	if indexLoading(dbPath) {
+		return nil // set aside by the load that holds the lock
+	}
 	db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
 	if err != nil {
 		return nil

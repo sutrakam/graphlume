@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -187,4 +188,134 @@ func TestRestoredIndexesAnswerFromTheIndex(t *testing.T) {
 	if !strings.Contains(plan, "idx_refs_name_binding") {
 		t.Errorf("name-binding read does not use idx_refs_name_binding after a restore: %s", plan)
 	}
+}
+
+// TestAReindexSetsAsideOnlyTheTriggers: a run that replaces a published one
+// keeps every index (readers of that revision rely on them) and sets aside
+// the statistics triggers, which do nothing for a staging run at a cost per
+// row: on this repository they were half of a second full index.
+func TestAReindexSetsAsideOnlyTheTriggers(t *testing.T) {
+	ctx := context.Background()
+	r, run := seedStatsRun(t)
+	if err := r.CommitRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	before := schemaObjects(t, r.db.DB)
+
+	n, err := r.DeferTriggers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n == 0 {
+		t.Fatal("DeferTriggers set nothing aside")
+	}
+	during := schemaObjects(t, r.db.DB)
+	for name := range before {
+		_, still := during[name]
+		switch {
+		case deferrableTrigger(name) && still:
+			t.Errorf("trigger %s is still present after it was deferred", name)
+		case !deferrableTrigger(name) && !still:
+			t.Errorf("%s was dropped, but a reindex must keep everything but the statistics triggers", name)
+		}
+	}
+	listed, err := r.DeferredObjects(ctx)
+	if err != nil || len(listed) != n {
+		t.Fatalf("DeferredObjects = %v, %v; want %d objects", listed, err, n)
+	}
+	for _, o := range listed {
+		if o.Kind != "trigger" {
+			t.Errorf("DeferTriggers set aside %s %s", o.Kind, o.Name)
+		}
+	}
+
+	if _, err := r.RestoreDeferred(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after := schemaObjects(t, r.db.DB); !reflect.DeepEqual(after, before) {
+		t.Error("the schema after a restore differs from the schema before DeferTriggers")
+	}
+}
+
+// TestRestoringTriggersInvalidatesThePublishedFigures: while the triggers are
+// set aside, a writer that does not take the index lock (a compiler import)
+// can change the published run without clearing its stored figures. Putting
+// the triggers back therefore marks that run's figures stale, as the triggers
+// would have, so they are summed again rather than trusted.
+func TestRestoringTriggersInvalidatesThePublishedFigures(t *testing.T) {
+	ctx := context.Background()
+	r, run := seedStatsRun(t)
+	if err := r.CommitRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RefreshRunStats(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.UpdateFileRollup(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if !runStatsValid(t, r, run) {
+		t.Fatal("setup: the published run's figures are not valid")
+	}
+
+	if _, err := r.DeferTriggers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// A write the triggers would have seen.
+	if _, err := r.db.Writer().ExecContext(ctx,
+		`UPDATE symbols SET name = name || '_x' WHERE index_run_id = ?`, run); err != nil {
+		t.Fatal(err)
+	}
+	if !runStatsValid(t, r, run) {
+		t.Fatal("setup: a trigger still cleared the figures after DeferTriggers")
+	}
+
+	if _, err := r.RestoreDeferred(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if runStatsValid(t, r, run) {
+		t.Error("the published run's stored figures are still valid after the triggers came back")
+	}
+	var stale int
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM file_rollup_dirty WHERE index_run_id = ? AND file_id = 0`, run).Scan(&stale); err != nil {
+		t.Fatal(err)
+	}
+	if stale != 1 {
+		t.Error("the published run's file rollup is not marked for a whole sum after the triggers came back")
+	}
+}
+
+// TestRestoringAFirstLoadMarksNothing: with no published run there are no
+// figures to invalidate, and a staging run's are summed when it is published.
+func TestRestoringAFirstLoadMarksNothing(t *testing.T) {
+	ctx := context.Background()
+	r, _ := newTestRegistry(t)
+	if _, err := r.DeferBulkObjects(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RestoreDeferred(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var marks int
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM file_rollup_dirty`).Scan(&marks); err != nil {
+		t.Fatal(err)
+	}
+	if marks != 0 {
+		t.Errorf("a restore with no published run left %d file rollup marks", marks)
+	}
+}
+
+func runStatsValid(t *testing.T, r *Registry, run int64) bool {
+	t.Helper()
+	var valid int
+	err := r.db.QueryRowContext(context.Background(),
+		`SELECT valid FROM run_stats WHERE index_run_id = ?`, run).Scan(&valid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return valid == 1
 }

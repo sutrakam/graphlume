@@ -480,16 +480,21 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	// The first index of a project writes into tables nothing else reads, so
 	// its secondary indexes and statistics triggers are built after the load
 	// instead of being maintained row by row (see registry.DeferBulkObjects).
-	// A run that replaces an index somebody may be querying keeps them.
+	// A run that replaces an index somebody may be querying keeps the indexes
+	// and sets aside only the triggers (registry.DeferTriggers).
 	bulk := false
 	if ok, err := reg.BulkLoadEligible(ctx); err != nil {
 		return err
-	} else if ok {
-		if n, err := reg.DeferBulkObjects(ctx); err != nil {
-			return err
-		} else {
-			bulk = n > 0
+	} else {
+		deferObjects := reg.DeferTriggers
+		if ok {
+			deferObjects = reg.DeferBulkObjects
 		}
+		n, err := deferObjects(ctx)
+		if err != nil {
+			return err
+		}
+		bulk = n > 0
 	}
 	if workers == 0 && g.backgroundWorkers > 0 {
 		workers = g.backgroundWorkers
@@ -609,8 +614,8 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 
 	if bulk {
 		// Before publishing, so a revision a reader can see always has every
-		// index its queries rely on. A failure here aborts the run, and the
-		// abort puts back whatever is still set aside.
+		// index and trigger its queries and writers rely on. A failure here
+		// aborts the run, and the abort puts back whatever is still set aside.
 		if _, err := reg.RestoreDeferred(ctx); err != nil {
 			commitSpin.Finish("Index build failed")
 			return fmt.Errorf("build the indexes: %w", err)

@@ -111,16 +111,21 @@ func fullIndexWith(t testing.TB, dbPath, root string, flip bool) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bulk := false
-	if ok, err := h.reg.BulkLoadEligible(ctx); err != nil {
+	// As `graphlume index` does: a first index sets indexes and triggers
+	// aside, a reindex the triggers only.
+	ok, err := h.reg.BulkLoadEligible(ctx)
+	if err != nil {
 		t.Fatal(err)
-	} else if ok {
-		n, err := h.reg.DeferBulkObjects(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		bulk = n > 0
 	}
+	deferObjects := h.reg.DeferTriggers
+	if ok {
+		deferObjects = h.reg.DeferBulkObjects
+	}
+	n, err := deferObjects(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bulk := n > 0
 	w, err := h.reg.NewWriter(ctx, run.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -879,7 +884,10 @@ func TestCrashRecoveryKeyBoundaries(t *testing.T) {
 		{"refresh", "registry.(*Registry).ResetAndQueue|post-commit", 1},
 		{"refresh", "registry.(*Registry).AddResolvedEdges|pre-commit", 1},
 		// A first index with its secondary indexes set aside.
-		{"full-index", "registry.(*Registry).DeferBulkObjects|post-commit", 1},
+		{"full-index", "registry.(*Registry).deferObjects|post-commit", 1},
+		// A reindex with the statistics triggers set aside: the published
+		// revision must come back with its triggers and its figures stale.
+		{"reindex-flip", "registry.(*Registry).deferObjects|post-commit", 1},
 		{"full-index", "registry.(*Registry).CommitRun|post-commit", 1},
 	} {
 		t.Run(k.scenario+"/"+k.boundary, func(t *testing.T) {

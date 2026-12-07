@@ -146,9 +146,9 @@ func nameHolder(lockPath string) string {
 // lockHolder names the process that wrote its pid into the lock file.
 func lockHolder(lockPath string) string {
 	pidPath := lockPath + ".pid"
-	b, err := os.ReadFile(filepath.Clean(pidPath))
+	b, err := os.ReadFile(filepath.Clean(pidPath)) //nolint:gosec // the index's own lock file, beside the index the command resolved
 	if err != nil {
-		b, err = os.ReadFile(filepath.Clean(lockPath))
+		b, err = os.ReadFile(filepath.Clean(lockPath)) //nolint:gosec // as above
 		if err != nil {
 			return "holder unknown"
 		}

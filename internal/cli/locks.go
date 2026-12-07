@@ -30,7 +30,7 @@ type lockInfo struct {
 // once when it is free. It never waits.
 func probeLock(path string) lockInfo {
 	li := lockInfo{Path: path}
-	if _, err := os.Stat(path); err != nil {
+	if _, err := os.Stat(path); err != nil { //nolint:gosec // a lock file beside the index the command resolved
 		return li
 	}
 	l, err := fs.TryLock(path)

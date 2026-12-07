@@ -223,7 +223,7 @@ A single SQLite file (pure-Go `modernc.org/sqlite`, `internal/store/sqlite.go:15
 - A cache with a `valid` flag. `unreferenced` = -1 means not computed. run_language_stats is WITHOUT ROWID with PK(run, language).
 
 **deferred_schema** (`:792-797`)
-- Columns: name PK, kind CHECK index/trigger, sql. These are bulk-load bookkeeping rows.
+- Columns: name PK, kind CHECK index/trigger, sql. These are bulk-load bookkeeping rows. A first index sets the secondary indexes and the `run_stats_*`/`file_rollup_*` triggers aside (`DeferBulkObjects`). A full index over a published run sets aside the triggers only (`DeferTriggers`). Putting a trigger back marks the published run's figures stale (`run_stats.valid=0` and a `file_id=0` rollup row), because a writer outside the index lock may have changed that run meanwhile.
 
 **file_edges / file_symbols / file_rollup_dirty** (`:822-853`)
 - file_edges is WITHOUT ROWID with PK(run, src_file, dst_file, kind, confidence), `n>0`, and `src_file_id<>dst_file_id`. Both file FKs CASCADE.
