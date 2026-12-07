@@ -20,10 +20,32 @@ import (
 //
 // Migrate is idempotent and checksum-verified, so this is a no-op once the
 // index is current.
+//
+// The index must be this machine's (indextrust.go). One an earlier GraphLume
+// built here is checked and stamped after its schema is brought up to date.
+// Any other is set aside and a new, empty one is created in its place, so a
+// command that then indexes builds from the source and keeps none of its
+// rows.
 func openWritable(ctx stdctx.Context, g *Global, path string) (*store.DB, error) {
 	db, err := store.Open(ctx, store.Options{Path: path})
 	if err != nil {
 		return nil, err
+	}
+	legacy := false
+	if trustGated(ctx, path) {
+		v, why, err := assessIndex(ctx, db, path)
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		switch v {
+		case trustLegacy:
+			legacy = true
+		case trustForeign:
+			if db, err = replaceForeignIndex(ctx, g, db, path, why); err != nil {
+				return nil, err
+			}
+		}
 	}
 	applied, err := store.Migrate(ctx, db.Writer(), time.Now().Unix)
 	if err != nil {
@@ -33,7 +55,34 @@ func openWritable(ctx stdctx.Context, g *Global, path string) (*store.DB, error)
 	if len(applied) > 0 {
 		g.Log().Info("upgraded index schema", "migrations", applied)
 	}
+	if legacy {
+		if err := admitLegacyIndex(ctx, path); err != nil {
+			why := "an earlier GraphLume built it, but it failed the checks a shared index passes: " + err.Error()
+			if db, err = replaceForeignIndex(ctx, g, db, path, why); err != nil {
+				return nil, err
+			}
+			if _, err := store.Migrate(ctx, db.Writer(), time.Now().Unix); err != nil {
+				_ = db.Close()
+				return nil, err
+			}
+		} else {
+			g.Log().Info("checked and accepted the index an earlier GraphLume built on this machine", "path", path)
+		}
+	}
 	return db, nil
+}
+
+// replaceForeignIndex closes db, sets the foreign index at path aside and
+// opens a new, empty database there (stamped when it is migrated).
+func replaceForeignIndex(ctx stdctx.Context, g *Global, db *store.DB, path, why string) (*store.DB, error) {
+	_ = db.Close()
+	aside, err := setAsideForeignIndex(path)
+	if err != nil {
+		return nil, err
+	}
+	g.Log().Warn("the index was not built on this machine and was set aside; a new one is built from the source",
+		"reason", why, "path", path, "set_aside_as", aside)
+	return store.Open(ctx, store.Options{Path: path})
 }
 
 // openReadOnly opens the index for a command that only queries it.
@@ -41,7 +90,17 @@ func openWritable(ctx stdctx.Context, g *Global, path string) (*store.DB, error)
 // Read-only commands deliberately do not migrate: a query must never mutate
 // the user's index, and the database is opened read-only so it could not
 // anyway. They report the mismatch and name the fix instead.
+//
+// An index this machine did not build is refused (indextrust.go).
 func openReadOnly(ctx stdctx.Context, path string) (*store.DB, error) {
+	db, err := openReadOnlyUnchecked(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	return guardOpened(ctx, db, path, func() (*store.DB, error) { return openReadOnlyUnchecked(ctx, path) })
+}
+
+func openReadOnlyUnchecked(ctx stdctx.Context, path string) (*store.DB, error) {
 	db, err := store.Open(ctx, store.Options{Path: path, ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -63,6 +122,15 @@ func openReadOnlySingle(ctx stdctx.Context, path string) (*store.DB, error) {
 // busy_timeout. Latency-sensitive callers such as the Claude Code hook pass a
 // short timeout so a checkpoint or lock never stalls a tool call.
 func openReadOnlySingleWithBusy(ctx stdctx.Context, path string, busy time.Duration) (*store.DB, error) {
+	open := func() (*store.DB, error) { return openReadOnlySingleUnchecked(ctx, path, busy) }
+	db, err := open()
+	if err != nil {
+		return nil, err
+	}
+	return guardOpened(ctx, db, path, open)
+}
+
+func openReadOnlySingleUnchecked(ctx stdctx.Context, path string, busy time.Duration) (*store.DB, error) {
 	db, err := store.Open(ctx, store.Options{Path: path, ReadOnly: true, SingleConn: true, FastReadOnly: true, BusyTimeout: busy})
 	if err != nil {
 		return nil, err
@@ -111,16 +179,67 @@ func stdSQLNamed(name string, value any) any { return sql.Named(name, value) }
 // the user's index in the middle of an agent's request, unannounced. The
 // mismatch is returned for the caller to report, and 'graphlume migrate'
 // stays the one place an upgrade happens.
+//
+// Like openReadOnly it refuses an index this machine did not build.
 func openWritableCurrent(ctx stdctx.Context, path string) (*store.DB, error) {
-	db, err := store.Open(ctx, store.Options{Path: path})
+	open := func() (*store.DB, error) {
+		db, err := store.Open(ctx, store.Options{Path: path})
+		if err != nil {
+			return nil, err
+		}
+		if err := store.CheckVersion(ctx, db.DB); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		return db, nil
+	}
+	db, err := open()
 	if err != nil {
 		return nil, err
 	}
-	if err := store.CheckVersion(ctx, db.DB); err != nil {
-		_ = db.Close()
-		return nil, err
+	return guardOpened(ctx, db, path, open)
+}
+
+// openForTrustCheck opens an index read-only, at whatever schema, without the
+// trust check, for the check itself (setAsideIfForeign).
+func openForTrustCheck(ctx stdctx.Context, path string) (*store.DB, error) {
+	return store.Open(ctx, store.Options{Path: path, ReadOnly: true})
+}
+
+// stampIndexFile stamps the index at path with this machine's key, after it
+// was checked: a pulled index about to be installed, or one an earlier
+// GraphLume built here. Its log is folded into the file, since installIndex
+// renames the file alone.
+func stampIndexFile(ctx stdctx.Context, path string) error {
+	key, err := machineIndexKey()
+	if err != nil {
+		return err
 	}
-	return db, nil
+	db, err := store.Open(ctx, store.Options{Path: path})
+	if err != nil {
+		return err
+	}
+	if err := store.WriteStamp(ctx, db.DB, key); err != nil {
+		_ = db.Close()
+		return err
+	}
+	_, _ = db.Writer().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	return db.Close()
+}
+
+// clearIndexStamp drops the stamp from a copy of the index that leaves the
+// machine (an export, a snapshot): it is valid only here.
+func clearIndexStamp(ctx stdctx.Context, path string) error {
+	db, err := store.Open(ctx, store.Options{Path: path})
+	if err != nil {
+		return err
+	}
+	if err := store.ClearStamp(ctx, db.DB); err != nil {
+		_ = db.Close()
+		return err
+	}
+	_, _ = db.Writer().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	return db.Close()
 }
 
 // openScratchMemory opens a private, empty in-memory database, for asking

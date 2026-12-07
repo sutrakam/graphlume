@@ -729,19 +729,19 @@ type RefOutcome struct {
 // overstates how much of a codebase it understands is worse than one that
 // admits its limits.
 type ResolutionStats struct {
-	Total      int64
-	Resolved   int64
-	Ambiguous  int64
-	Unresolved int64
-	Ignored    int64
-	Pending    int64
+	Total      int64 `json:"total"`
+	Resolved   int64 `json:"resolved"`
+	Ambiguous  int64 `json:"ambiguous"`
+	Unresolved int64 `json:"unresolved"`
+	Ignored    int64 `json:"ignored"`
+	Pending    int64 `json:"pending"`
 
 	// ByCompiler is how many of Resolved were settled by an imported compiler
 	// index rather than by the heuristic resolver. Reported separately because
 	// the two are different claims to anyone deciding whether to trust an empty
 	// `callers` result: one is a typechecker's answer, the other is name
 	// matching plus an import heuristic.
-	ByCompiler int64
+	ByCompiler int64 `json:"by_compiler"`
 }
 
 // There is deliberately no all-references rate here. Resolved over Total reads

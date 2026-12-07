@@ -978,24 +978,24 @@ func renderSessionStats(st *SessionStats) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "session: transport=%s calls=%d failed=%d answer_bytes=%d est_answer_tokens=%d structured_bytes=%d time_ms=%.1f",
-		st.Transport, st.Calls, st.Failures, st.ResultBytes, st.EstimatedResultTokens, st.StructuredBytes, st.DurationMS)
+		singleLine(st.Transport), st.Calls, st.Failures, st.ResultBytes, st.EstimatedResultTokens, st.StructuredBytes, st.DurationMS)
 	if st.Scope == "client" {
 		b.WriteString(" scope=client")
 		if st.Client != "" {
-			b.WriteString(" client=" + st.Client)
+			b.WriteString(" client=" + singleLine(st.Client))
 		}
 	}
 	if st.Since != "" {
-		b.WriteString(" since=" + st.Since)
+		b.WriteString(" since=" + singleLine(st.Since))
 	}
 	b.WriteString("\n")
 	if d := st.ToolDefinitions; d != nil {
 		fmt.Fprintf(&b, "tool_definitions: profile=%s tools=%d schema_bytes=%d est_tokens_per_request=%d\n",
-			d.Profile, d.Tools, d.SchemaBytes, d.EstimatedTokensPerRequest)
+			singleLine(d.Profile), d.Tools, d.SchemaBytes, d.EstimatedTokensPerRequest)
 	}
 	for _, t := range st.Tools {
 		fmt.Fprintf(&b, "usage: %s calls=%d failed=%d answer_bytes=%d est_answer_tokens=%d time_ms=%.1f slowest_ms=%.1f",
-			t.Tool, t.Calls, t.ToolErrors+t.ProtocolErrors, t.ResultBytes, t.EstimatedResultTokens, t.DurationMS, t.SlowestMS)
+			singleLine(t.Tool), t.Calls, t.ToolErrors+t.ProtocolErrors, t.ResultBytes, t.EstimatedResultTokens, t.DurationMS, t.SlowestMS)
 		if t.EmptyAnswers > 0 {
 			fmt.Fprintf(&b, " empty=%d followed_up=%d", t.EmptyAnswers, t.FollowedUp)
 		}

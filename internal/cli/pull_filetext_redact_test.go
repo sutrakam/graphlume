@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -249,8 +251,9 @@ func TestSnapshotPullRedactsStoredFileText(t *testing.T) {
 }
 
 // A candidate the local indexer wrote (its secrets file already suppressed) has
-// nothing to redact, so it is installed byte for byte: it is opened for
-// writing only when a row must change.
+// nothing to redact, so every row is installed as it came: the redaction
+// opens it for writing only when a row must change. The one row added is this
+// machine's stamp (index_stamp), written as the checked index is installed.
 func TestSnapshotPullLeavesRedactedFileTextUntouched(t *testing.T) {
 	skipWithoutGitOrSh(t)
 	for _, l := range storedTextLayouts {
@@ -262,17 +265,17 @@ func TestSnapshotPullLeavesRedactedFileTextUntouched(t *testing.T) {
 				}
 			})
 			dir, _ := unpackSnapshot(t, snap)
-			want := sha256Of(t, filepath.Join(dir, indexArtifactDB))
+			want := rowDigest(t, filepath.Join(dir, indexArtifactDB))
 			clone := cloneOf(t, root)
 			if out, err := run(t, clone, "snapshot", "pull", "--from", snap); err != nil {
 				t.Fatalf("pull: %v\n%s", err, out)
 			}
 			installed := filepath.Join(clone, IndexDir, IndexFile)
-			if got := sha256Of(t, installed); got != want {
-				t.Error("pull rewrote a candidate that had nothing to redact")
-			}
 			if _, err := os.Stat(installed + "-wal"); err == nil {
 				t.Error("pull left a write-ahead log beside the installed index")
+			}
+			if got := rowDigest(t, installed); got != want {
+				t.Error("pull rewrote a candidate that had nothing to redact")
 			}
 			// The fixture exercises each redaction a stored text can carry:
 			// a masked configuration value, a credential and a suppressed file.
@@ -287,4 +290,42 @@ func TestSnapshotPullLeavesRedactedFileTextUntouched(t *testing.T) {
 			}
 		})
 	}
+}
+
+// rowDigest hashes every row of every table of the database at path, except
+// the machine stamp, in a fixed order.
+func rowDigest(t *testing.T, path string) string {
+	t.Helper()
+	ctx := context.Background()
+	db, err := store.Open(ctx, store.Options{Path: path, ReadOnly: true})
+	must(t, err)
+	defer func() { _ = db.Close() }()
+	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master
+		WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'index_stamp' AND sql NOT LIKE 'CREATE VIRTUAL%'
+		ORDER BY name`)
+	must(t, err)
+	var tables []string
+	for rows.Next() {
+		var n string
+		must(t, rows.Scan(&n))
+		tables = append(tables, n)
+	}
+	_ = rows.Close()
+	h := sha256.New()
+	for _, name := range tables {
+		r, err := db.QueryContext(ctx, `SELECT * FROM "`+name+`" ORDER BY 1`)
+		must(t, err)
+		cols, _ := r.Columns()
+		for r.Next() {
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			must(t, r.Scan(ptrs...))
+			fmt.Fprintf(h, "%s %v\n", name, vals)
+		}
+		_ = r.Close()
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }

@@ -19,7 +19,7 @@ func metadataOf(text string) string {
 func TestGraphAnswerIsBounded(t *testing.T) {
 	fs := newFullServer(t, seedChain)
 	q := "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 200) " +
-		"SELECT x, replace(hex(zeroblob(5000)), '0', 'a') AS wide FROM c"
+		"SELECT x, printf('%.*c', 10000, 'a') AS wide FROM c"
 	text, res := answer(t, fs.sess, "graph", map[string]any{"query": q, "limit": 200})
 	if res.IsError {
 		t.Fatalf("graph failed:\n%s", clipRunes(text, 400))

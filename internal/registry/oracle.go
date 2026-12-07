@@ -260,6 +260,7 @@ var oracleIgnoredTables = map[string]string{
 	"file_rollup_dirty":   "a work queue the rollup drains; its rows are not facts",
 	"defs_fts":            "contentless: the text cannot be read back; it is rebuilt from files_fts",
 	"semantic_meta":       "model settings, not facts about the repository",
+	"index_stamp":         "this machine's mark on the index (a random nonce and its MAC), different on every machine",
 	"invariants":          "written by people (graphlume invariants), not by indexing",
 	"resolve_queue":       "incremental re-resolution work queue; its rows are not repository facts",
 	"proof_staging":       "a compiler import's verdicts while they are computed; empty between imports",

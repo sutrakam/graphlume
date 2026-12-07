@@ -89,7 +89,7 @@ func contractTrace() string {
 
 // contractWideQuery returns two hundred wide rows.
 const contractWideQuery = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 200) " +
-	"SELECT x, replace(hex(zeroblob(5000)), '0', 'a') AS wide FROM c"
+	"SELECT x, printf('%.*c', 10000, 'a') AS wide FROM c"
 
 const exemptHook = "hook_pre_tool answers Claude Code's PreToolUse hook with the hook's own JSON decision " +
 	"(or nothing, to let the call through); it is registered raw, not through reply, and is not an answer " +

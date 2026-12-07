@@ -296,6 +296,10 @@ func (c *observedConn) PrepareContext(ctx context.Context, query string) (driver
 
 func (c *observedConn) Close() error { return c.conn.Close() }
 
+// Unwrap is the driver's own connection, which sqlite.Limit reaches through
+// this wrapper to set a per-connection limit (LimitConn).
+func (c *observedConn) Unwrap() driver.Conn { return c.conn }
+
 func (c *observedConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
 }

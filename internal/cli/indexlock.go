@@ -58,6 +58,10 @@ func lockIndexFair(ctx stdctx.Context, dbPath string, fair bool) (func(), error)
 	if held, _ := ctx.Value(indexLockHeldKey{}).(bool); held {
 		return func() {}, nil
 	}
+	// reindex.lock and its .pid are created in the index directory.
+	if err := refuseLinkedIndexDir(filepath.Dir(dbPath)); err != nil {
+		return nil, err
+	}
 	lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
 	endWait := phasetrace.Begin("lock", "wait for the index lock")
 	lock, err := tryCommandLock(lockPath, fair)

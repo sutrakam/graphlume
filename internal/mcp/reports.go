@@ -204,7 +204,7 @@ func (s *Server) indexStateFor(ctx context.Context, runID int64) indexState {
 func (st indexState) metadata() string {
 	var b strings.Builder
 	for _, n := range st.notes {
-		b.WriteString("note: " + clipEchoed(n) + "\n")
+		b.WriteString("note: " + singleLine(clipEchoed(n)) + "\n")
 	}
 	b.WriteString(renderProvenance(st.prov))
 	return b.String()
@@ -236,9 +236,10 @@ func (st indexState) frame(summary string, runID int64, status, body string) str
 func frameEvidence(summary string, runID int64, status, extra, body string, limit int) string {
 	var b strings.Builder
 	b.WriteString("=== " + sectionMetadata + " ===\n")
-	b.WriteString(summary + "\n")
-	fmt.Fprintf(&b, "index_revision: %d  status: %s\n", runID, status)
+	b.WriteString(singleLine(summary) + "\n")
+	fmt.Fprintf(&b, "index_revision: %d  status: %s\n", runID, singleLine(status))
 	b.WriteString(extra)
+	body = evidenceText(body)
 	if strings.TrimSpace(body) != "" {
 		b.WriteString("\n=== " + sectionEvidence + " ===\n")
 		b.WriteString(untrustedPreamble + "\n\n")

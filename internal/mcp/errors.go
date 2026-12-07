@@ -88,9 +88,9 @@ func failWith(code, hint, format string, args ...any) (*sdk.CallToolResult, *Res
 	var b strings.Builder
 	b.WriteString("=== " + sectionMetadata + " ===\n")
 	b.WriteString("error_code: " + code + "\n")
-	b.WriteString(msg + "\n")
+	b.WriteString(singleLine(msg) + "\n")
 	if hint != "" {
-		b.WriteString("hint: " + hint + "\n")
+		b.WriteString("hint: " + singleLine(hint) + "\n")
 	}
 	return &sdk.CallToolResult{
 		IsError: true,

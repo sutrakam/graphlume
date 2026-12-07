@@ -133,7 +133,7 @@ func exportIndexArtifact(ctx context.Context, g *Global, outDir string, allowDir
 	root := g.Config().RepoRoot
 	dbPath := g.DBPath()
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no index at %s — run 'graphlume index' first", dbPath)
+		return nil, classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume index' first", dbPath))
 	}
 
 	head := headRevision(ctx, root)
@@ -175,6 +175,10 @@ func exportIndexArtifact(ctx context.Context, g *Global, outDir string, allowDir
 		return nil, fmt.Errorf("snapshot the index: %w", err)
 	}
 	_ = src.Close()
+	// The stamp is this machine's; a copy that leaves it carries none.
+	if err := clearIndexStamp(ctx, tmpDB); err != nil {
+		return nil, fmt.Errorf("snapshot the index: %w", err)
+	}
 
 	// Everything the manifest states is read back from the snapshot, not from
 	// the live database, so the counts cannot disagree with the file they
@@ -454,9 +458,9 @@ var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // restrictions: block, or the machine policy), before gh is run.
 func refuseIfDownloadsForbidden(g *Global, what string) error {
 	if by := indexer.DownloadsForbiddenBy(g.Config().Restrictions); by != "" {
-		return fmt.Errorf("%s downloads from GitHub, and downloads are forbidden by %s; "+
+		return classed(errRefused, fmt.Errorf("%s downloads from GitHub, and downloads are forbidden by %s; "+
 			"build locally with 'graphlume index', or install a file you already have with 'graphlume snapshot pull --from FILE'",
-			what, by)
+			what, by))
 	}
 	return nil
 }
@@ -1411,6 +1415,14 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 		if err := os.Rename(dbPath, bak); err != nil {
 			return fmt.Errorf("set the existing index aside: %w", err)
 		}
+	}
+	// Checked by the caller; stamped as this machine's before it is in place,
+	// so a failure leaves the current index untouched.
+	if err := stampIndexFile(ctx, candidate); err != nil {
+		if hadOld {
+			_ = os.Rename(bak, dbPath)
+		}
+		return fmt.Errorf("stamp the index: %w", err)
 	}
 	// A -wal or -shm left from the old index must not be paired with the new
 	// file: SQLite would replay the old log into it.

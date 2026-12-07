@@ -1173,8 +1173,12 @@ func planVanished(ctx context.Context, reg *registry.Registry, runID int64, p *r
 func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, relPath, skipReason string) (FileFacts, error) {
 
 	switch skipReason {
-	case fs.SkipSymlink, fs.SkipSymlinkEscape, fs.SkipIrregular, fs.SkipUnreadable:
+	case fs.SkipSymlink, fs.SkipSymlinkEscape, fs.SkipIrregular, fs.SkipUnreadable, fs.SkipControlChar:
 		return unopened(walker, relPath, skipReason, 0), nil
+	}
+	// Judged by the path alone, which no replacement on disk can change.
+	if fs.HasControlChar(relPath) {
+		return unopened(walker, relPath, fs.SkipControlChar, 0), nil
 	}
 	// Lstat, not Stat: the file may have become a link or a FIFO since the
 	// walk. Through an os.Root, so a directory swapped for a link out of the

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,7 +72,7 @@ func (s *session) close() {
 func openQuery(ctx stdctx.Context, g *Global) (*session, error) {
 	dbPath := g.DBPath()
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+		return nil, errNoIndex(dbPath)
 	}
 
 	db, err := openReadOnly(ctx, dbPath)
@@ -317,20 +318,70 @@ func resolveTarget(ctx stdctx.Context, s *session, name, path string) (registry.
 				hint = "did you mean " + strings.Join(names, ", ") + "?"
 			}
 		}
-		return registry.SymbolHit{}, nil, fmt.Errorf(
-			"no symbol named %q in the index; names must match exactly — %s", name, hint)
+		return registry.SymbolHit{}, nil, classed(errNotFound, fmt.Errorf(
+			"no symbol named %q in the index; names must match exactly — %s", name, hint))
 	}
 
 	if path != "" {
 		kept := capability.BestPathMatches(syms, func(h registry.SymbolHit) string { return h.FilePath }, path)
 		if len(kept) == 0 {
-			return registry.SymbolHit{}, nil, fmt.Errorf(
-				"no symbol named %q in a file matching %q; %d definition(s) exist elsewhere", name, path, len(syms))
+			return registry.SymbolHit{}, nil, classed(errNotFound, fmt.Errorf(
+				"no symbol named %q in a file matching %q; %d definition(s) exist elsewhere", name, path, len(syms)))
 		}
 		syms = kept
 	}
 	mostReferencedFirst(ctx, s, syms)
 	return syms[0], syms, nil
+}
+
+// Kinds an agent tool prefers when a name has several definitions, as
+// internal/mcp/select.go names them. A command that prints a tool's first line
+// above its own table resolves the name the same way, or the line and the
+// table would be about different definitions.
+var (
+	preferCallable = []string{"function", "method"}
+	preferType     = []string{"interface", "class", "type_alias"}
+)
+
+// preferKinds moves the definitions of the given kinds to the front of all,
+// keeping the order within each group, and returns the one now first. As in
+// the agent tools, kind only breaks a tie the name and --path left: when no
+// definition is of those kinds, or all are, the order is unchanged.
+func preferKinds(all []registry.SymbolHit, kinds []string) registry.SymbolHit {
+	if len(all) == 0 {
+		return registry.SymbolHit{}
+	}
+	if len(kinds) > 0 {
+		sort.SliceStable(all, func(i, j int) bool {
+			return slices.Contains(kinds, all[i].Kind) && !slices.Contains(kinds, all[j].Kind)
+		})
+	}
+	return all[0]
+}
+
+// candidateJSON is one definition sharing the queried name, in a command's
+// --json output.
+type candidateJSON struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	FQN  string `json:"fqn"`
+	Kind string `json:"kind"`
+	Path string `json:"path"`
+	Line int    `json:"line"`
+}
+
+// candidatesJSON lists every definition sharing the queried name, the one
+// answered for first, when there is more than one; [] when the name is
+// unambiguous.
+func candidatesJSON(all []registry.SymbolHit) []candidateJSON {
+	out := []candidateJSON{}
+	if len(all) < 2 {
+		return out
+	}
+	for _, h := range all {
+		out = append(out, candidateJSON{ID: h.ID, Name: h.Name, FQN: h.FQN, Kind: h.Kind, Path: h.FilePath, Line: h.StartLine})
+	}
+	return out
 }
 
 // mostReferencedFirst orders same-named definitions so the one the index
@@ -418,7 +469,7 @@ discovery_mode=agent_expansion.`,
 				})
 			}
 
-			out := cmd.OutOrStdout()
+			out := termSafeWriter(cmd.OutOrStdout())
 			if len(matches) == 0 {
 				fmt.Fprintf(out, "No files match %q.\n", query)
 				fmt.Fprintln(out, "\nSearch covers indexed files only; generated and oversized files carry no text.")
@@ -463,7 +514,7 @@ func searchExpanded(cmd *cobra.Command, g *Global, s *session, query, match stri
 			"truncated": more, "notes": notes,
 		})
 	}
-	out := cmd.OutOrStdout()
+	out := termSafeWriter(cmd.OutOrStdout())
 	if len(files) == 0 {
 		fmt.Fprintf(out, "No files match %q or its expand terms.\n", query)
 		fmt.Fprintln(out, "\nA file only the expand terms find needs two of them.")
@@ -572,7 +623,7 @@ same rule as callers and callees). With --fuzzy an empty answer is exit 0.`,
 				return miss
 			}
 
-			out := cmd.OutOrStdout()
+			out := termSafeWriter(cmd.OutOrStdout())
 			if len(syms) == 0 {
 				fmt.Fprintf(out, "No definition named %q.\n", name)
 				if kind != "" {
@@ -667,6 +718,8 @@ type relationshipSpec struct {
 	// tool is the agent tool that answers the same question, whose first line
 	// the command prints above its table.
 	tool string
+	// prefer is the kinds that tool prefers among same-named definitions.
+	prefer []string
 }
 
 func newReferencesCmd(g *Global) *cobra.Command {
@@ -695,6 +748,7 @@ not a call.`,
 		kinds:    []model.EdgeKind{model.EdgeCalls},
 		noun:     "caller",
 		tool:     "callers",
+		prefer:   preferCallable,
 	})
 }
 
@@ -708,6 +762,7 @@ depends on, rather than what depends on it.`,
 		kinds:    []model.EdgeKind{model.EdgeCalls},
 		noun:     "callee",
 		tool:     "callees",
+		prefer:   preferCallable,
 	})
 }
 
@@ -746,10 +801,11 @@ because "nothing found" and "nothing resolvable" are different facts.`,
 			}
 			defer s.close()
 
-			target, all, err := resolveTarget(ctx, s, name, path)
+			_, all, err := resolveTarget(ctx, s, name, path)
 			if err != nil {
 				return err
 			}
+			target := preferKinds(all, spec.prefer)
 
 			// The kind and confidence filters are pushed into the registry
 			// query (EdgeFilter) rather than applied to the result afterward,
@@ -798,17 +854,18 @@ because "nothing found" and "nothing resolvable" are different facts.`,
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), map[string]any{
 					"name": name, "index_revision": s.runID,
-					"summary": line.Summary,
+					"summary": jsonSummary(line, all, name, target),
 					"target": map[string]any{
 						"id": target.ID, "kind": target.Kind,
 						"path": target.FilePath, "line": target.StartLine,
 					},
 					"ambiguous":     len(all) > 1,
+					"candidates":    candidatesJSON(all),
 					spec.noun + "s": edges,
 				})
 			}
 
-			out := cmd.OutOrStdout()
+			out := termSafeWriter(cmd.OutOrStdout())
 			announceAmbiguity(out, all, name, target)
 			line.print(out)
 			fmt.Fprintf(out, "%s (%s) at %s:%d\n\n",
@@ -898,9 +955,26 @@ func announceAmbiguity(w io.Writer, all []registry.SymbolHit, name string, targe
 	if len(all) <= 1 {
 		return
 	}
-	fmt.Fprintf(w, "AMBIGUOUS — %s definitions share the name %q. What follows is about the one with the most recorded references, %s:%d, "+
-		"and says nothing about the others. Pass --path to choose one; they are listed at the end.\n\n",
+	fmt.Fprintf(w, "%s\n\n", ambiguityNotice(all, name, target))
+}
+
+// ambiguityNotice is announceAmbiguity's sentence.
+func ambiguityNotice(all []registry.SymbolHit, name string, target registry.SymbolHit) string {
+	return fmt.Sprintf("AMBIGUOUS — %s definitions share the name %q. What follows is about the one with the most recorded references, %s:%d, "+
+		"and says nothing about the others. Pass --path to choose one; they are listed at the end.",
 		definitionCount(len(all)), name, target.FilePath, target.StartLine)
+}
+
+// jsonSummary is the summary a command's --json answer carries: the agent
+// tool's first line, unless the tool answered for none of several
+// same-named definitions while the command answered for target. The text
+// form leaves that line out for the same reason and says which definition
+// it answered for; so does this.
+func jsonSummary(line agentLine, all []registry.SymbolHit, name string, target registry.SymbolHit) string {
+	if line.Outcome == "ambiguous_name" && len(all) > 1 {
+		return ambiguityNotice(all, name, target)
+	}
+	return line.Summary
 }
 
 // definitionCount words a number of definitions read under targetLookupLimit.
@@ -977,7 +1051,7 @@ Example:
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), pack)
 			}
-			renderPack(cmd.OutOrStdout(), pack, showAll)
+			renderPack(termSafeWriter(cmd.OutOrStdout()), pack, showAll)
 			return nil
 		},
 	}

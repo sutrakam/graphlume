@@ -139,9 +139,9 @@ func isAre(n int64) string {
 func noteLines(notes []registry.FileNote, total int64, withDetail bool) []string {
 	out := make([]string, 0, len(notes)+1)
 	for _, n := range notes {
-		line := fmt.Sprintf("%s (%s)", n.Path, humanBytes(n.SizeBytes))
+		line := fmt.Sprintf("%s (%s)", termSafe(n.Path), humanBytes(n.SizeBytes))
 		if withDetail && n.Detail != "" {
-			line += ": " + n.Detail
+			line += ": " + termSafe(n.Detail)
 		}
 		out = append(out, line)
 	}

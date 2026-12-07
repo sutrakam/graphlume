@@ -150,6 +150,13 @@ func Migrate(ctx context.Context, db *sql.DB, now func() int64) (applied []int, 
 	if err := checkNotNewer(ctx, w); err != nil {
 		return nil, err
 	}
+	// A database with no schema at all is being created here, so it is this
+	// machine's: it is stamped once migrated (stamp.go). An existing
+	// database, whatever it holds, is not.
+	created, err := isEmptyDatabase(ctx, w)
+	if err != nil {
+		return nil, fmt.Errorf("read the schema: %w", err)
+	}
 	if _, err := w.ExecContext(ctx, migrationTableDDL); err != nil {
 		return nil, fmt.Errorf("create schema_migrations: %w", err)
 	}
@@ -200,6 +207,11 @@ func Migrate(ctx context.Context, db *sql.DB, now func() int64) (applied []int, 
 		}
 		if did {
 			applied = append(applied, m.Version)
+		}
+	}
+	if created {
+		if err := stampCreated(ctx, w); err != nil {
+			return applied, err
 		}
 	}
 	return applied, nil

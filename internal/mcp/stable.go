@@ -54,8 +54,10 @@ func newStableContext(dnr []slice.FileClassification, total int, advisories []st
 	}
 	sc := &StableContext{DoNotRead: make([]string, 0, len(dnr)), DoNotReadTotal: total, Hotspots: advisories}
 	for _, c := range dnr {
-		sc.DoNotRead = append(sc.DoNotRead, c.String())
+		sc.DoNotRead = append(sc.DoNotRead, singleLine(c.String()))
 	}
+	advisories = singleLineAll(advisories)
+	sc.Hotspots = advisories
 	in := slice.CachePackInput{DoNotRead: sc.DoNotRead, Structure: advisories}
 	if total > len(dnr) {
 		in.Rules = append(in.Rules, fmt.Sprintf("%d more file(s) not to read are not listed", total-len(dnr)))

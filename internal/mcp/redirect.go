@@ -47,20 +47,20 @@ func (s *Server) attachRedirects(ctx context.Context, runID int64, resp *Respons
 // renderRedirect is one redirect as the text an agent reads.
 func renderRedirect(rd redirect.Redirect) string {
 	var b strings.Builder
-	b.WriteString("redirect: " + clip(rd.From, redirectPathTextBytes) + " is generated")
+	b.WriteString("redirect: " + singleLine(clip(rd.From, redirectPathTextBytes)) + " is generated")
 	if rd.Generator != "" {
-		b.WriteString(" by " + clip(rd.Generator, redirectPathTextBytes))
+		b.WriteString(" by " + singleLine(clip(rd.Generator, redirectPathTextBytes)))
 	}
 	fmt.Fprintf(&b, " (marker on line %d)", rd.MarkerLine)
 	src := clip(rd.Source, redirectPathTextBytes)
 	switch rd.Status {
 	case redirect.StatusResolved:
 		fmt.Fprintf(&b, "; edit its source %s instead and regenerate [confidence=%s match=%s]",
-			clip(rd.To, redirectPathTextBytes), rd.Confidence, rd.Match)
+			singleLine(clip(rd.To, redirectPathTextBytes)), singleLine(string(rd.Confidence)), singleLine(string(rd.Match)))
 	case redirect.StatusAmbiguous:
 		shown := make([]string, len(rd.Candidates))
 		for i, c := range rd.Candidates {
-			shown[i] = clip(c, redirectPathTextBytes)
+			shown[i] = singleLine(clip(c, redirectPathTextBytes))
 		}
 		fmt.Fprintf(&b, "; its header names source %q, which %d indexed files match (%s); none was chosen",
 			src, rd.CandidateCount, strings.Join(shown, ", "))

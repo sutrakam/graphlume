@@ -30,6 +30,7 @@ var execAllow = allowList{
 	"internal/cli.spawnEnricherAt":          "this graphlume binary (os.Executable), re-run with fixed arguments",
 	"internal/cli.spawnHub":                 "this graphlume binary (os.Executable), started with arguments built here",
 	"internal/cli.ghClient.run":             "gh as exec.LookPath(\"gh\") found it; arguments are fixed API paths",
+	"internal/cli.gitTracksIndex":           "git as exec.LookPath(\"git\") found it; a fixed read-only ls-files with fsmonitor off",
 	"internal/acquire/git.readOnlyGitInput": "git as gitBinary resolved it on PATH; subcommands and arguments built here",
 	"internal/acquire/git.Repo.gitStream":   "git as gitBinary resolved it on PATH; subcommands and arguments built here",
 	"internal/deps.runGo":                   "the go command the caller named (default \"go\"), resolved with exec.LookPath",

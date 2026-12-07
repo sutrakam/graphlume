@@ -51,8 +51,6 @@ var atomicAllow = allowList{
 	"internal/cli.writeOverlay":                "files in a private scratch directory made for one go -overlay build check",
 	"internal/cli.ghClient.run":                "a download from gh into a temporary file the caller verifies before it moves anything into place",
 	"internal/cli.spawnHub":                    "the hub's log in ~/.graphlume, truncated for the new hub; not in the repository",
-	// Files owned by another change in progress; not edited here.
-	"internal/cli.writeIfAbsent": "commands.go (owned by another change): creates a missing one-line .gitignore in a directory GraphLume made; it never rewrites an existing file",
 }
 
 func atomicWriteRule(pkgs []*packages.Package, pkgPath string) []finding {

@@ -2,14 +2,14 @@ package security
 
 // The errs-typed containment check for path arguments arriving from outside.
 //
-// IT HAS NO CALL SITES YET. A sweep found none to convert: every
-// existing caller-supplied path already goes through ValidatePath, and moving
-// one would break callers matching its sentinel errors with errors.Is. This
-// file must not claim it is "used by every entry point", which
-// is a documentation overclaim of exactly the kind this package's own
-// responses are audited for. It is here for NEW call sites; pick it over
-// ValidatePath when writing one, and see the differences below before
-// swapping it into an old one.
+// It is called by internal/edit (Editor.contain, before every edit) and by
+// internal/cli's brief command (the directory it writes AGENTS.md into).
+// Older caller-supplied paths still go through ValidatePath, and moving one
+// would break callers matching its sentinel errors with errors.Is, so this
+// file must not claim it is "used by every entry point": that would be a
+// documentation overclaim of exactly the kind this package's own responses
+// are audited for. Pick it over ValidatePath for a new call site, and see the
+// differences below before swapping it into an old one.
 //
 // Two traps this closes, both of which a "does it start with the root" check
 // misses:

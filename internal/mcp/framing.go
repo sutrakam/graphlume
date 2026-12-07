@@ -1052,10 +1052,10 @@ func (r *Response) hasExcerpt() bool {
 // that restates their formatting is a cost model that will drift from it —
 // which is the exact defect boundRendered exists to prevent.
 func (r *Response) overheadLen() int {
-	n := len("=== "+sectionMetadata+" ===\n") + len(r.Summary) + 1
-	n += len(fmt.Sprintf("index_revision: %d  status: %s\n", r.IndexRevision, r.IndexStatus))
+	n := len("=== "+sectionMetadata+" ===\n") + len(singleLine(r.Summary)) + 1
+	n += len(fmt.Sprintf("index_revision: %d  status: %s\n", r.IndexRevision, singleLine(r.IndexStatus)))
 	if r.Outcome != "" {
-		n += len("outcome: ") + len(r.Outcome) + 1
+		n += len("outcome: ") + len(singleLine(r.Outcome)) + 1
 	}
 	// Reserved whenever a cursor can be minted, before one is, at the
 	// longest a cursor can be: it appears only once the bound has cut rows.
@@ -1063,7 +1063,7 @@ func (r *Response) overheadLen() int {
 		n += len("next_cursor: ") + cursorTextLen + len(nextCursorUse) + 1
 	}
 	for _, note := range r.Notes {
-		n += len("note: ") + len(note) + 1
+		n += len("note: ") + len(singleLine(note)) + 1
 	}
 	n += len(r.metadataExtras())
 	return n
@@ -1098,7 +1098,7 @@ func renderCounts(counts map[string]int) string {
 	seen := make(map[string]bool, len(confidenceOrder))
 	for _, k := range confidenceOrder {
 		if n := counts[k]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%s=%d", k, n))
+			parts = append(parts, fmt.Sprintf("%s=%d", singleLine(k), n))
 			seen[k] = true
 		}
 	}
@@ -1110,7 +1110,7 @@ func renderCounts(counts map[string]int) string {
 	}
 	sort.Strings(rest)
 	for _, k := range rest {
-		parts = append(parts, fmt.Sprintf("%s=%d", k, counts[k]))
+		parts = append(parts, fmt.Sprintf("%s=%d", singleLine(k), counts[k]))
 	}
 	return strings.Join(parts, " ")
 }
@@ -1145,16 +1145,16 @@ func (r *Response) metadataExtras() string {
 	}
 
 	if v := r.Verdict; v != nil {
-		b.WriteString("verdict: " + string(v.Status))
+		b.WriteString("verdict: " + singleLine(string(v.Status)))
 		if c := renderCounts(v.Counts); c != "" {
 			b.WriteString(" (" + c + ")")
 		}
 		b.WriteString("\n")
 		for _, sig := range v.Signals {
-			b.WriteString("verdict_signal: " + sig + "\n")
+			b.WriteString("verdict_signal: " + singleLine(sig) + "\n")
 		}
 		if v.NextStep != "" {
-			b.WriteString("next_step: " + v.NextStep + "\n")
+			b.WriteString("next_step: " + singleLine(v.NextStep) + "\n")
 		}
 	}
 
@@ -1179,11 +1179,11 @@ func (r *Response) metadataExtras() string {
 func renderProvenance(p *Provenance) string {
 	var b strings.Builder
 	if p != nil && p.Caveat != "" {
-		b.WriteString("provenance: " + p.Caveat + "\n")
+		b.WriteString("provenance: " + singleLine(p.Caveat) + "\n")
 	}
 	if p != nil {
 		if len(p.RefreshedFiles) > 0 {
-			line := "refreshed before answering: " + strings.Join(p.RefreshedFiles, ", ")
+			line := "refreshed before answering: " + strings.Join(singleLineAll(p.RefreshedFiles), ", ")
 			if p.RefreshedMore > 0 {
 				line += fmt.Sprintf(" and %d more", p.RefreshedMore)
 			}
@@ -1192,11 +1192,11 @@ func renderProvenance(p *Provenance) string {
 		// A failed background update is the one way the index falls behind
 		// while the commit comparison above still matches.
 		if a := p.LastAutoIndex; a != nil && !a.OK {
-			b.WriteString("auto-index: the last background update, at " + a.At + ", FAILED (" + a.Error +
+			b.WriteString("auto-index: the last background update, at " + singleLine(a.At) + ", FAILED (" + singleLine(a.Error) +
 				"); the index may be behind the code until 'graphlume index' runs\n")
 		}
 		if p.ProofSource != "" {
-			b.WriteString("proof source: " + p.ProofSource + "; exact edges here were proved by that run's compiler, not on this machine\n")
+			b.WriteString("proof source: " + singleLine(p.ProofSource) + "; exact edges here were proved by that run's compiler, not on this machine\n")
 		}
 	}
 	return b.String()
@@ -1249,7 +1249,7 @@ func renderNamedCounts(counts []KindCount) string {
 	}
 	parts := make([]string, 0, len(counts))
 	for _, k := range counts {
-		parts = append(parts, fmt.Sprintf("%s=%d", k.Kind, k.Count))
+		parts = append(parts, fmt.Sprintf("%s=%d", singleLine(k.Kind), k.Count))
 	}
 	return strings.Join(parts, " ")
 }
@@ -1262,7 +1262,7 @@ func renderConfidenceCounts(counts []ConfidenceCount) string {
 	}
 	parts := make([]string, 0, len(counts))
 	for _, c := range counts {
-		parts = append(parts, fmt.Sprintf("%s=%d", c.Confidence, c.Count))
+		parts = append(parts, fmt.Sprintf("%s=%d", singleLine(c.Confidence), c.Count))
 	}
 	return strings.Join(parts, " ")
 }
@@ -1284,9 +1284,9 @@ func renderRenamePlan(p *RenamePlan) string {
 					len(edits)-renameTextLines)
 				break
 			}
-			fmt.Fprintf(&b, "  - %s:%d", clip(e.Path, renamePathTextBytes), e.Line)
+			fmt.Fprintf(&b, "  - %s:%d", singleLine(clip(e.Path, renamePathTextBytes)), e.Line)
 			if e.Confidence != "" {
-				fmt.Fprintf(&b, "  [confidence=%s]", e.Confidence)
+				fmt.Fprintf(&b, "  [confidence=%s]", singleLine(e.Confidence))
 			}
 			b.WriteString("\n")
 		}
@@ -1304,30 +1304,30 @@ func renderRenamePlan(p *RenamePlan) string {
 // mirrors the INFERRED block of RenderText field for field; the two must move
 // together, and TestRenderedLengthNeverExceedsTheCap fails if they drift.
 func inferredLineLen(it Item) int {
-	n := len("- ") + len(it.Kind) + 1
+	n := len("- ") + len(singleLine(it.Kind)) + 1
 	if it.Name != "" {
-		n += 1 + len(it.Name)
+		n += 1 + len(singleLine(it.Name))
 	}
 	if it.Path != "" {
-		n += 2 + len(it.Path)
+		n += 2 + len(singleLine(it.Path))
 		if it.Line > 0 {
 			n += 1 + decimalLen(it.Line)
 		}
 	}
 	if it.Confidence != "" {
-		n += 2 + len("[confidence=") + len(it.Confidence) + len("]")
+		n += 2 + len("[confidence=") + len(singleLine(it.Confidence)) + len("]")
 		if it.Source != "" {
-			n += len(" source=") + len(it.Source)
+			n += len(" source=") + len(singleLine(it.Source))
 		}
 	}
 	if it.DiscoveryMode != "" {
-		n += len("  [discovery_mode=") + len(it.DiscoveryMode) + len("]")
+		n += len("  [discovery_mode=") + len(singleLine(it.DiscoveryMode)) + len("]")
 	}
 	if it.Why != "" {
-		n += len("  (") + len(it.Why) + len(")")
+		n += len("  (") + len(singleLine(it.Why)) + len(")")
 	}
 	if it.Elided != "" {
-		n += len("  [") + len(it.Elided) + len("]")
+		n += len("  [") + len(singleLine(it.Elided)) + len("]")
 	}
 	return n
 }
@@ -1338,12 +1338,13 @@ func evidenceBlockLen(it Item) int {
 	if it.Excerpt == "" {
 		return 0
 	}
-	n := len("\n--- ") + len(it.Path)
+	n := len("\n--- ") + len(singleLine(it.Path))
 	if it.Line > 0 {
 		n += 1 + decimalLen(it.Line)
 	}
-	n += len(" ---\n") + len(it.Excerpt)
-	if !strings.HasSuffix(it.Excerpt, "\n") {
+	excerpt := evidenceText(it.Excerpt)
+	n += len(" ---\n") + len(excerpt)
+	if !strings.HasSuffix(excerpt, "\n") {
 		n++
 	}
 	return n
@@ -1429,22 +1430,22 @@ func (r *Response) RenderText() string {
 	var b strings.Builder
 
 	b.WriteString("=== " + sectionMetadata + " ===\n")
-	fmt.Fprintf(&b, "%s\n", r.Summary)
-	fmt.Fprintf(&b, "index_revision: %d  status: %s\n", r.IndexRevision, r.IndexStatus)
+	fmt.Fprintf(&b, "%s\n", singleLine(r.Summary))
+	fmt.Fprintf(&b, "index_revision: %d  status: %s\n", r.IndexRevision, singleLine(r.IndexStatus))
 	if r.Outcome != "" {
-		fmt.Fprintf(&b, "outcome: %s\n", r.Outcome)
+		fmt.Fprintf(&b, "outcome: %s\n", singleLine(r.Outcome))
 	}
 	if r.Truncated {
-		fmt.Fprintf(&b, "truncated: %s\n", r.TruncatedReason)
+		fmt.Fprintf(&b, "truncated: %s\n", singleLine(r.TruncatedReason))
 	}
 	if r.NextCursor != "" {
-		fmt.Fprintf(&b, "next_cursor: %s%s\n", r.NextCursor, nextCursorUse)
+		fmt.Fprintf(&b, "next_cursor: %s%s\n", singleLine(r.NextCursor), nextCursorUse)
 	}
 	for _, n := range r.Notes {
-		fmt.Fprintf(&b, "note: %s\n", n)
+		fmt.Fprintf(&b, "note: %s\n", singleLine(n))
 	}
 	for _, inv := range r.Invariants {
-		fmt.Fprintf(&b, "invariant [%s] (%s): %s — %s\n", inv.Severity, inv.TargetKey, inv.Title, inv.Body)
+		fmt.Fprintf(&b, "invariant [%s] (%s): %s — %s\n", singleLine(inv.Severity), singleLine(inv.TargetKey), singleLine(inv.Title), singleLine(inv.Body))
 	}
 	b.WriteString(r.metadataExtras())
 
@@ -1470,33 +1471,33 @@ func (r *Response) RenderText() string {
 			fmt.Fprintf(&b, "all %d rows: %s\n", len(r.Items), shared)
 		}
 		for _, it := range r.Items {
-			fmt.Fprintf(&b, "- %s", it.Kind)
+			fmt.Fprintf(&b, "- %s", singleLine(it.Kind))
 			if it.Name != "" {
-				fmt.Fprintf(&b, " %s", it.Name)
+				fmt.Fprintf(&b, " %s", singleLine(it.Name))
 			}
 			if it.Path != "" {
-				fmt.Fprintf(&b, "  %s", it.Path)
+				fmt.Fprintf(&b, "  %s", singleLine(it.Path))
 				if it.Line > 0 {
 					fmt.Fprintf(&b, ":%d", it.Line)
 				}
 			}
 			if it.Confidence != "" && shared == "" {
-				fmt.Fprintf(&b, "  [confidence=%s", it.Confidence)
+				fmt.Fprintf(&b, "  [confidence=%s", singleLine(it.Confidence))
 				if it.Source != "" {
-					fmt.Fprintf(&b, " source=%s", it.Source)
+					fmt.Fprintf(&b, " source=%s", singleLine(it.Source))
 				}
 				b.WriteString("]")
 			}
 			if it.DiscoveryMode != "" {
-				fmt.Fprintf(&b, "  [discovery_mode=%s]", it.DiscoveryMode)
+				fmt.Fprintf(&b, "  [discovery_mode=%s]", singleLine(it.DiscoveryMode))
 			}
 			if it.Why != "" {
-				fmt.Fprintf(&b, "  (%s)", it.Why)
+				fmt.Fprintf(&b, "  (%s)", singleLine(it.Why))
 			}
 			// The back-reference stands where the excerpt would have been
 			// announced, on the metadata side of the trust boundary.
 			if it.Elided != "" {
-				fmt.Fprintf(&b, "  [%s]", it.Elided)
+				fmt.Fprintf(&b, "  [%s]", singleLine(it.Elided))
 			}
 			b.WriteString("\n")
 		}
@@ -1509,13 +1510,14 @@ func (r *Response) RenderText() string {
 			if it.Excerpt == "" {
 				continue
 			}
-			fmt.Fprintf(&b, "\n--- %s", it.Path)
+			fmt.Fprintf(&b, "\n--- %s", singleLine(it.Path))
 			if it.Line > 0 {
 				fmt.Fprintf(&b, ":%d", it.Line)
 			}
 			b.WriteString(" ---\n")
-			b.WriteString(it.Excerpt)
-			if !strings.HasSuffix(it.Excerpt, "\n") {
+			excerpt := evidenceText(it.Excerpt)
+			b.WriteString(excerpt)
+			if !strings.HasSuffix(excerpt, "\n") {
 				b.WriteString("\n")
 			}
 		}
@@ -1540,9 +1542,9 @@ func sharedTag(items []Item) string {
 			return ""
 		}
 	}
-	t := "confidence=" + items[0].Confidence
+	t := "confidence=" + singleLine(items[0].Confidence)
 	if items[0].Source != "" {
-		t += " source=" + items[0].Source
+		t += " source=" + singleLine(items[0].Source)
 	}
 	return "[" + t + "]"
 }

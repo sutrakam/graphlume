@@ -174,6 +174,12 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 	dsn, path := buildDSN(opts)
 
 	if path != "" {
+		if err := refuseLinks(path); err != nil {
+			return nil, err
+		}
+	}
+
+	if path != "" {
 		// A zero-byte file is a valid empty database to SQLite, so it would
 		// read as "schema v0, run index to upgrade". An index file is never
 		// legitimately empty (the schema is written when it is created), so
@@ -248,6 +254,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 				return nil, err
 			}
 		}
+		makePrivate(path)
 		d := &DB{DB: db, writer: w, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs}
 		d.guard = startWALGuard(d)
 		writers.Store(db, w)
@@ -292,6 +299,9 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			_ = db.Close()
 			return nil, err
 		}
+	}
+	if path != "" && !opts.ReadOnly {
+		makePrivate(path)
 	}
 	return &DB{DB: db, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs}, nil
 }
@@ -538,3 +548,46 @@ const newDatabasePragma = "auto_vacuum(INCREMENTAL)"
 // reset the log, so a WAL that grew during a full index does not stay
 // hundreds of MB on disk.
 const JournalSizeLimitBytes = 64 << 20
+
+// ErrLinkedIndexPath is a database path, its directory, or a file SQLite
+// keeps beside it (-wal, -shm), that is a symbolic link.
+type ErrLinkedIndexPath struct{ Path string }
+
+func (e *ErrLinkedIndexPath) Error() string {
+	return fmt.Sprintf("%s is a symbolic link or not a plain directory; GraphLume opens an index only through a real "+
+		"directory and real files, so a link committed to a repository cannot place the index, or read one, outside it. "+
+		"Nothing was opened or written: remove the link and run the command again", e.Path)
+}
+
+// refuseLinks refuses path when its directory, the file itself or its -wal or
+// -shm is a symbolic link. SQLite follows a link at every one of them, and a
+// repository can commit .graphlume, or a file in it, as a link to anywhere
+// the user can write. Only the last two levels are checked: the directories
+// above the index's are the user's own path to the repository, which may
+// legitimately pass through links (/tmp on macOS is one).
+func refuseLinks(path string) error {
+	dir := filepath.Dir(path)
+	if fi, err := os.Lstat(dir); err == nil && (fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir()) {
+		return &ErrLinkedIndexPath{Path: dir}
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return &ErrLinkedIndexPath{Path: p}
+		}
+	}
+	return nil
+}
+
+// makePrivate removes group and other access from the database and the
+// -wal and -shm SQLite created beside it. SQLite creates the database with
+// the process's umask (usually 0644), and the -wal and -shm with the
+// database's own mode, so tightening the database once tightens every later
+// -wal and -shm too. Best effort: a file this user does not own is left as
+// it is.
+func makePrivate(path string) {
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o077 != 0 {
+			_ = os.Chmod(p, fi.Mode().Perm()&^0o077)
+		}
+	}
+}

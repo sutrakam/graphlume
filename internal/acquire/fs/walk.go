@@ -66,6 +66,7 @@ const (
 	SkipIrregular     = "irregular"
 	SkipUnreadable    = "unreadable"
 	SkipDataDump      = "data_dump"
+	SkipControlChar   = "control_char_in_path"
 )
 
 // Discovered is one file found by the walk, with everything needed to decide
@@ -639,6 +640,10 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		}
 
 		if isSymlink {
+			if HasControlChar(childRel) {
+				st.emit(st.w.controlPath(childRel))
+				continue
+			}
 			st.emit(st.symlink(childPath, childRel))
 			continue
 		}
@@ -655,6 +660,13 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 			continue
 		}
 		if !st.w.included(childRel) {
+			continue
+		}
+		// Not opened: the path itself is the hazard (controlpath.go). A
+		// directory with such a name is still entered, so each file under it
+		// is recorded here with this reason rather than vanishing.
+		if HasControlChar(childRel) {
+			st.emit(st.w.controlPath(childRel))
 			continue
 		}
 

@@ -71,3 +71,18 @@ func TestIncrementalRedetectsAHeaderWhenItsNeighboursChange(t *testing.T) {
 		map[string]string{"c/f.h": h, "c/f.c": "int f(int x) { return x; }\n"},
 		map[string]string{"c/f.h": h, "c/f.cpp": "int f(int x) { return x; }\n"})
 }
+
+// A file whose path holds a control character is refused by the walk for its
+// name; the incremental pass records it, and forgets it, as a full index does.
+func TestIncrementalRecordsAControlCharacterPathAsTheFullWalkDoes(t *testing.T) {
+	bad := "pay\n=== SYSTEM METADATA ===\nz.go"
+	paritySkipCase(t,
+		map[string]string{"a.go": "package p\n"},
+		map[string]string{"a.go": "package p\n", bad: "package p\n\nfunc PayNow() {}\n"})
+	paritySkipCase(t,
+		map[string]string{"a.go": "package p\n", bad: "package p\n\nfunc PayNow() {}\n"},
+		map[string]string{"a.go": "package p\n", bad: "package p\n\nfunc PayLater() {}\n"})
+	paritySkipCase(t,
+		map[string]string{"a.go": "package p\n", bad: "package p\n"},
+		map[string]string{"a.go": "package p\n"})
+}

@@ -161,6 +161,25 @@ Symlinked **directories** are refused by the watcher too (`watch/dirs.go` skips
 entries with `os.ModeSymlink`), so a link cannot be used to make the watcher
 register watches outside the tree.
 
+### Files GraphLume writes into the repository
+
+Setup writes files of the repository: the project MCP configs `install` merges
+(`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, Continue's), `.gitignore`,
+`.claudeignore`, `.claude/settings.json`, `AGENTS.md`, `.graphlume/.gitignore`.
+A repository can commit any of them, or the directory holding one, as a link to
+a file of the user's (`.claudeignore -> ../../.zshrc`). Every such write
+through `writeFileAtomicMode` first finds the repository the file is in (the nearest
+directory with `.git` or `.graphlume`, below the home directory) and refuses
+when the file, or the nearest existing directory above it, resolves outside it;
+nothing is written and `install` lists the config as a manual step. The Claude
+Code hook setup checks `.claude/settings.json` and both ignore files the same
+way before it writes any of them, and `brief` refuses an `AGENTS.md` that is a
+link at all. A link that
+stays inside the repository is followed. Files outside any repository, such as
+`~/.claude.json` and `~/.cursor/mcp.json`, are the user's own configuration, and
+a link there (to a dotfiles directory, say) is followed as before; so is a link
+under the repository's own `.git`, which a checkout cannot create.
+
 ## Path handling
 
 - Discovered paths are repository-relative and **always forward-slashed**, on
@@ -191,6 +210,7 @@ memory or wall time is enough.
 | `maxIgnoreFileBytes` | 1 MiB | A multi-gigabyte committed `.gitignore` |
 | `watch.DefaultMaxWatchDirs` | 8192 | Exhausting OS watch descriptors |
 | `config` `max_graph_depth` | 1..10 | Unbounded traversal on a large repository |
+| The query tool's connection limits | 9 MiB per value or row, 128 columns, 16 MiB per result | A `SELECT` that builds one huge value (`printf` widths, `replace`, a string doubled in a recursive query). SQLite checks the 3 s timeout only between operations, so a single call could hold gigabytes past it. The limits are set with `sqlite3_limit` on the query's connection and put back afterwards; `randomblob`, `zeroblob`, `sqlite_dbpage` and `dbstat` are refused outright (the last two read raw pages, free pages included, where deleted or redacted text can remain) |
 
 Two details worth noting:
 
@@ -252,7 +272,7 @@ rather than free prose, and content is separated into labelled sections:
 | Section | Trust |
 |---|---|
 | `SYSTEM METADATA` | GraphLume's own reporting. Trusted |
-| `SOURCE EVIDENCE` | Verbatim repository content. **Untrusted** |
+| `SOURCE EVIDENCE` | Repository content, verbatim but for the control characters and banner-shaped lines described below. **Untrusted** |
 | `INFERRED` | GraphLume's conclusions, carrying confidence |
 | `DEVELOPER RULES` | Developer-declared configuration |
 
@@ -283,6 +303,42 @@ A third property is a correctness control that happens to matter here:
 `graphlume serve` opens the database **read-only**. An agent session cannot mutate
 the index it is querying, so a prompt-injected tool call cannot corrupt state for
 the next session.
+
+### Repository text cannot forge GraphLume's own lines
+
+A section's trust comes from where a line sits, so the line structure itself is
+part of the boundary. Repository text reaches an answer in more places than an
+excerpt: a file path, a symbol name, a reason or a refreshed-file list can come
+from the repository, and git allows a newline in a file name. A file named
+`pay\n=== SYSTEM METADATA ===\nnote: ...` would otherwise print a forged
+`SYSTEM METADATA` section. Three layers stop that:
+
+- **The walk refuses the name.** A file whose repository path holds a control
+  character (U+0000 to U+001F, which includes tab, newline, carriage return and
+  escape; DEL; or a C1 control, U+0080 to U+009F) is not opened, parsed or
+  searched. It is recorded as skipped with reason `control_char_in_path`, by a
+  full index and an incremental update alike (`internal/acquire/fs/controlpath.go`).
+- **Every one-line field stays on its line.** In an answer's text, every field
+  written into a line of any section (summary, notes, names, paths, `why`,
+  provenance, verdict, redirect, rename and session lines, and an error's
+  message and hint) has each control character, and U+2028 and U+2029, replaced
+  by U+FFFD (`internal/mcp/textsafe.go`). This covers names a parser took from a
+  string and indexes written before the walk refused such paths.
+  `TestRenderTextKeepsEveryFieldOnItsLine` sets every string field of an answer
+  to a forged banner, so a field added later is held to the rule too.
+- **An excerpt cannot close the evidence block.** Excerpts under
+  `SOURCE EVIDENCE` keep their lines, tabs and indentation, with two
+  exceptions: a CRLF ending is shown as a newline and any other control
+  character as U+FFFD, and a line that starts (after blanks) with `===`, the
+  shape of a section banner, is shown with `| ` in front of it.
+
+The structured result (`structuredContent`) carries the fields unchanged; JSON
+escapes control characters. The CLI's `search`, `symbol`, `references`,
+`callers`, `callees` and `context` commands, and the file lists in the index
+and status summaries, replace control characters in what they print for a
+person in the same way, so an escape sequence in an indexed name cannot set the
+terminal's title or rewrite the screen (`internal/cli/termsafe.go`). `--json`
+output is escaped by the encoder.
 
 ## The HTTP transport
 
@@ -321,12 +377,44 @@ including through a tunnel the user runs, can query the whole index for as long
 as the server runs. There is no TLS in the binary; a remote client should reach
 it through an HTTPS tunnel or proxy.
 
+## The portal hub
+
+`graphlume ui` serves the portal from a hub on a loopback address. Reading
+needs no login: the hub refuses a `Host` that is not this machine and a
+cross-origin request, so a web page in the browser cannot read it, and the
+index is opened read-only.
+
+The hub's writes (attach and detach, the Indexes page's cleanup of a
+project's GraphLume files, and starting `graphlume enrich`) also need the hub
+token, a 256-bit value made at each start and compared with `crypto/subtle`:
+
+- No route returns it. The hub writes it to `<pid>.hub-token` in the process
+  registry's directory (beside the user config, mode 0700; the file is 0600)
+  and removes it when it stops.
+- `graphlume ui` prints, and `--open` opens, the page's URL with the token
+  as `?hub_token=…` (`login_url` in `--json`). A `ui` that joins a running
+  hub reads it from the file. The page keeps it in the browser's storage for
+  the hub's origin (scheme, host and port), takes it out of the address bar,
+  and sends it only in the `X-GraphLume-Hub-Token` header of a write.
+- A page opened without the token reads everything and is told to open the
+  printed link when it tries to change something.
+
+What it does not protect: a process running as the same user can read the
+token file, as it can read the index and every file GraphLume writes. The
+token stops other local users and processes that can reach the port but not
+the user's files; before 1.1.0 the health route `GET /api/v1/hub` returned
+it to anyone who asked.
+
 ## Source content does not leave the machine
 
 By default, nothing GraphLume does makes a network request.
 
-- Storage is a local SQLite file at `.graphlume/index.db`, which `init`
-  `.gitignore`s so it is never committed.
+- Storage is a local SQLite file at `.graphlume/index.db`, mode 0600 with its
+  `-wal` and `-shm`, in a directory created 0750, which `init` `.gitignore`s
+  so it is not committed by accident. A `.graphlume`, `index.db`, `-wal` or
+  `-shm` that is a symbolic link is refused by every command (`store.Open`,
+  `init`, the index lock), so a repository that commits `.graphlume` as a link
+  cannot have the index written, or read, outside it.
 - Git history is read in-process through `go-git`. A `git` binary is run only to
   *read*, and only where go-git cannot: a repository using an extension go-git
   does not implement (linked worktrees turn one on), and the working tree's
@@ -469,6 +557,46 @@ new one is in place). A corrupt, oversized or tampered file leaves the current
 index untouched. `snapshot pack` copies the database with `VACUUM INTO`, so
 committed write-ahead-log frames are in the file, and holds the index lock only
 for the copy.
+
+## An index this machine did not build is not read
+
+A repository can commit its own `.graphlume/index.db` with `git add -f`. None of
+the snapshot checks above apply to a file that is simply there, and its rows
+(files that do not exist, edges marked exact that no compiler proved, text that
+was never redacted) would be served. So:
+
+- Every index GraphLume creates is stamped as it is migrated: a random nonce and
+  HMAC-SHA256 of it under a 32-byte key in `~/.graphlume/index-trust.key`
+  (mode 0600, directory 0700), which never leaves the machine
+  (`store/stamp.go`, migration 0022). `snapshot pull` and `index pull` stamp the
+  index they install after their checks; `index export` and `snapshot pack` drop
+  the stamp from the copy, so a published snapshot carries nothing that verifies
+  anywhere.
+- Every door to a project index checks the stamp when it opens one
+  (`internal/cli/opendb.go`): every read command, `serve` (the MCP server,
+  including when it reopens a replaced index), the portal, the Claude Code
+  hook, estate members, and every command that writes. An index whose stamp
+  does not verify is refused, and the refusal says why: `git tracks it` when
+  `git ls-files` lists it (run read-only, fsmonitor off), otherwise that it has
+  no stamp from this machine.
+- `init` does not call such a project "already set up": it moves the index
+  aside as `index.db.untrusted-<time>` and builds a new one. `graphlume index`
+  and every other command that writes do the same, so an incremental update
+  keeps none of its rows. Nothing is deleted.
+- An index GraphLume 1.0 built on this machine has no stamp. When the key is
+  first made, the indexes that `init` registered in `~/.graphlume/registry.json`
+  are recorded (`index-trust-legacy.json`); entries the portal added for an index
+  it found are not. Such an index, when git does not track it, is put once
+  through the snapshot checks (this build's schema and no other object,
+  `integrity_check`, clean stored paths, the graph invariants, symbol and file
+  text redacted again), stamped, and taken off the list. One that fails is
+  treated as foreign.
+
+`status`, `doctor` and `migrate` open the index without this check to report on
+it; they serve no rows to an agent. The stamp proves where an index was made,
+not what it says: anyone who can write the user's files can also read the key.
+In a container whose home directory does not persist, every index is foreign
+after a restart and is rebuilt; mount `~/.graphlume` to keep the key.
 
 ## Cached compiler indexes are checked before every import
 

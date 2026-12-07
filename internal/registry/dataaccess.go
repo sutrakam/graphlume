@@ -283,6 +283,14 @@ func (r *Registry) tableSymbols(ctx context.Context, runID int64) (map[string]in
 	return out, rows.Err()
 }
 
+// DeclaredTables maps each table a run declares (a TABLE symbol: a migration's
+// CREATE TABLE, an ORM entity) to its canonical symbol, by lower-case name.
+// A declared table no code reads or writes is in it and not in
+// TableUsageReport.
+func (r *Registry) DeclaredTables(ctx context.Context, runID int64) (map[string]int64, error) {
+	return r.tableSymbols(ctx, runID)
+}
+
 func (r *Registry) filePaths(ctx context.Context, runID int64) (map[int64]string, error) {
 	return filePathsFrom(ctx, r.db, runID)
 }
