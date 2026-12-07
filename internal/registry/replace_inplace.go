@@ -158,14 +158,12 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 		gone = append(gone, oldIDs[i])
 	}
 	var changed, keepVec []int64
-	keptVec := map[int64]bool{}
 	for _, p := range m.Pairs {
 		if SignatureOf(old[p[0]]) != SignatureOf(symbols[p[1]]) {
 			changed = append(changed, oldIDs[p[0]])
 		}
 		if Embeddable(symbols[p[1]].Kind) && sameEmbeddedText(old[p[0]], symbols[p[1]]) {
 			keepVec = append(keepVec, oldIDs[p[0]])
-			keptVec[oldIDs[p[0]]] = true
 		}
 	}
 	affected := append(append([]int64(nil), gone...), changed...)
@@ -245,6 +243,13 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 	if err != nil {
 		return fmt.Errorf("delete vectors: %w", err)
 	}
+	// Kept means a vector is still there, not only that the text is the same:
+	// an unchanged symbol that never got one (an interrupted embedding) is
+	// filled in below like a changed one.
+	keptVec, err := keptVectorIDs(ctx, tx, keepVec)
+	if err != nil {
+		return err
+	}
 	for _, s := range steps {
 		if _, err := tx.ExecContext(ctx, s.q, s.args...); err != nil {
 			return fmt.Errorf("%s: %w", s.what, err)
@@ -319,6 +324,32 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 	*rep = ReplaceReport{Kept: len(m.Pairs), Removed: len(m.Removed), Added: len(m.Added), Touching: touching, KeptCompilerEdges: kept}
 	out.removedVectors, out.realID, out.keptVectors = removedVectors, realID, keptVec
 	return nil
+}
+
+// keptVectorIDs is the ids among ids that hold a row in symbol_embeddings.
+func keptVectorIDs(ctx context.Context, tx *sql.Tx, ids []int64) (map[int64]bool, error) {
+	kept := map[int64]bool{}
+	if len(ids) == 0 {
+		return kept, nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT symbol_id FROM symbol_embeddings
+		 WHERE symbol_id IN (SELECT value FROM json_each(?))`, jsonIDs(ids))
+	if err != nil {
+		return nil, fmt.Errorf("read kept vectors: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("read kept vectors: %w", err)
+		}
+		kept[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read kept vectors: %w", err)
+	}
+	return kept, nil
 }
 
 // sameEmbeddedText reports whether a stored symbol and its replacement embed the

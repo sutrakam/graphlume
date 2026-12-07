@@ -125,3 +125,27 @@ func TestReplaceFileInPlaceAsksTheVectorWriterOnlyForChangedSymbols(t *testing.T
 		t.Errorf("semantic_meta embedded = %s, want 3 (3 - 2 deleted + 2 written)", got)
 	}
 }
+
+// An unchanged symbol that never got a vector (an interrupted embedding) has
+// nothing to keep: the in-place rewrite fills it in, as the rewrite that
+// deleted every row and wrote them again did.
+func TestReplaceFileInPlaceFillsTheVectorOfAnUnchangedSymbolThatHadNone(t *testing.T) {
+	ctx := context.Background()
+	r, runID, ids := inplaceFixture(t)
+	seedVectors(t, r, runID, ids, []string{"Load", "Keep"}, "m", "s", "4")
+	w := &askedVectors{}
+	if err := r.ReplaceFile(ctx, runID, &model.File{Path: "a.go", Language: "go", ContentHash: "a2"}, editedA(), nil,
+		WithStableIdentity(), WithVectors(w)); err != nil {
+		t.Fatal(err)
+	}
+	asked := false
+	for _, id := range w.asked {
+		asked = asked || id == ids["Save"]
+	}
+	if !asked {
+		t.Errorf("the vector writer was not asked for Save, which had no vector to keep (asked %v)", w.asked)
+	}
+	if vectorHash(t, r, ids["Save"]) == nil {
+		t.Error("Save still has no vector after the rewrite of its file")
+	}
+}
