@@ -72,7 +72,7 @@ jobs:
           go build -trimpath -o "$PACK_BIN" ./cmd/graphlume
           echo "PACK_BIN=$PACK_BIN" >> "$GITHUB_ENV"
           digests=""
-          for platform in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 linux-musl/amd64 windows/amd64; do
+          for platform in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 linux-musl/amd64 windows/amd64 windows/arm64; do
             name="graphlume-toolchains_${VERSION}_${platform/\//_}.tar.gz"
             "$PACK_BIN" indexers bundle --platform "$platform" --out "dist/$name"
             sum=$(shasum -a 256 "dist/$name" | awk '{print $1}')
@@ -147,16 +147,22 @@ jobs:
           (cd dist/windows_amd64 && zip -qr "../graphlume_${VERSION}_windows_amd64.zip" graphlume.exe LICENSE NOTICE README.md THIRD_PARTY.md)
           cp dist/windows_amd64/graphlume.exe dist/graphlume.exe
 
+          echo "==> Building windows/arm64"
+          mkdir -p dist/windows_arm64
+          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o dist/windows_arm64/graphlume.exe ./cmd/graphlume
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/windows_arm64/
+          (cd dist/windows_arm64 && zip -qr "../graphlume_${VERSION}_windows_arm64.zip" graphlume.exe LICENSE NOTICE README.md THIRD_PARTY.md)
+
           echo "==> Building the full edition (bin/graphlume + share/graphlume/toolchains)"
-          for t in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64; do
+          for t in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64 windows_arm64; do
             exe=graphlume
-            if [ "$t" = windows_amd64 ]; then exe=graphlume.exe; fi
+            case "$t" in windows_*) exe=graphlume.exe ;; esac
             full="dist/full_${t}"
             mkdir -p "${full}/bin"
             cp "dist/${t}/${exe}" "${full}/bin/${exe}"
             cp LICENSE NOTICE README.md THIRD_PARTY.md "${full}/"
             "$PACK_BIN" indexers stage --from "dist/graphlume-toolchains_${VERSION}_${t}.tar.gz" --into "${full}/share/graphlume/toolchains"
-            if [ "$t" = windows_amd64 ]; then
+            if [ "$exe" = graphlume.exe ]; then
               (cd "$full" && zip -qr "../graphlume-full_${VERSION}_${t}.zip" bin share LICENSE NOTICE README.md THIRD_PARTY.md)
             else
               tar -czf "dist/graphlume-full_${VERSION}_${t}.tar.gz" -C "$full" bin share LICENSE NOTICE README.md THIRD_PARTY.md
@@ -169,9 +175,9 @@ jobs:
             --binary dist/darwin_amd64/graphlume --binary dist/darwin_arm64/graphlume \
             --binary dist/linux_amd64/graphlume --binary dist/linux_arm64/graphlume \
             --binary dist/linux_amd64_cgo/graphlume --binary dist/linux_arm64_cgo/graphlume \
-            --binary dist/windows_amd64/graphlume.exe
+            --binary dist/windows_amd64/graphlume.exe --binary dist/windows_arm64/graphlume.exe
 
-          rm -rf dist/darwin_amd64 dist/darwin_arm64 dist/universal_mac dist/linux_amd64 dist/linux_arm64 dist/linux_amd64_cgo dist/linux_arm64_cgo dist/windows_amd64
+          rm -rf dist/darwin_amd64 dist/darwin_arm64 dist/universal_mac dist/linux_amd64 dist/linux_arm64 dist/linux_amd64_cgo dist/linux_arm64_cgo dist/windows_amd64 dist/windows_arm64
 
           echo "==> Generating SHA256 checksums"
           # shellcheck disable=SC2035

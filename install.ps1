@@ -58,15 +58,33 @@ if ($Version -eq "latest") {
 }
 if (-not $Version) { throw "could not resolve the latest release tag" }
 
-$archive = "graphlume_${Version}_windows_amd64.zip"
+# The machine's processor, not this PowerShell's: an x64 PowerShell running
+# under emulation on Windows on Arm reports AMD64 in PROCESSOR_ARCHITECTURE
+# and the real ARM64 in PROCESSOR_ARCHITEW6432.
+$cpu = $env:PROCESSOR_ARCHITECTURE
+if ($env:PROCESSOR_ARCHITEW6432) { $cpu = $env:PROCESSOR_ARCHITEW6432 }
+switch ($cpu) {
+    "AMD64" { $arch = "amd64" }
+    "ARM64" { $arch = "arm64" }
+    default { throw "GraphLume publishes Windows builds for AMD64 and ARM64; this machine is $cpu" }
+}
+
 $base = "https://github.com/$repo/releases/download/$Version"
 $tmp = Join-Path $env:TEMP ("graphlume-" + [guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 
 try {
+    Get-Release "$base/SHA256SUMS" (Join-Path $tmp "SHA256SUMS")
+    $archive = "graphlume_${Version}_windows_${arch}.zip"
+    # Releases before v1.1.0 have no ARM64 build; Windows on Arm runs the
+    # AMD64 one under emulation.
+    if ($arch -eq "arm64" -and -not (Select-String -Quiet -SimpleMatch -Path (Join-Path $tmp "SHA256SUMS") -Pattern $archive)) {
+        Write-Host "$Version has no Windows ARM64 build; installing the AMD64 one, which Windows on Arm runs under emulation"
+        $arch = "amd64"
+        $archive = "graphlume_${Version}_windows_${arch}.zip"
+    }
     Write-Host "downloading $archive ($Version)"
     Get-Release "$base/$archive" (Join-Path $tmp $archive)
-    Get-Release "$base/SHA256SUMS" (Join-Path $tmp "SHA256SUMS")
 
     Write-Host "verifying checksum"
     $actual = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $tmp $archive)).Hash.ToLower()
@@ -139,7 +157,7 @@ try {
     # The release workflow zips graphlume.exe, LICENSE, NOTICE and README.md
     # at the ROOT of the archive (.github/workflows/release.yml), so after
     # Expand-Archive the binary is directly under $tmp, not in a
-    # graphlume_<tag>_windows_amd64\ subdirectory, which no release has ever
+    # graphlume_<tag>_windows_<arch>\ subdirectory, which no release has ever
     # contained; looking there fails at Copy-Item on every install.
     # TestInstallersMatchTheReleaseWorkflow keeps the two in step.
     New-Item -ItemType Directory -Path $Dir -Force | Out-Null

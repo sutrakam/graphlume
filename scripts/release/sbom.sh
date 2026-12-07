@@ -58,7 +58,7 @@ if [ -z "$gomod" ]; then
 fi
 
 count=0
-for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64; do
+for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
   os="${target%/*}"
   arch="${target#*/}"
   name="graphlume_${version}_${os}_${arch}"

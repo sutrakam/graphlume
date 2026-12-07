@@ -24,7 +24,7 @@ It needs `curl`, `tar` and `awk`, and writing to `/usr/local/bin` needs permissi
 ```powershell
 irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1 | iex
 ```
-*Downloads `graphlume_<tag>_windows_amd64.zip`, verifies its SHA-256 against the release's `SHA256SUMS`, installs `graphlume.exe` to `%LOCALAPPDATA%\Programs\graphlume` and adds that directory to your user `PATH`. Open a new terminal afterwards.*
+*Downloads `graphlume_<tag>_windows_amd64.zip` (`graphlume_<tag>_windows_arm64.zip` on Windows on Arm, from v1.1.0; earlier releases install the AMD64 build, which runs under emulation), verifies its SHA-256 against the release's `SHA256SUMS`, installs `graphlume.exe` to `%LOCALAPPDATA%\Programs\graphlume` and adds that directory to your user `PATH`. Open a new terminal afterwards.*
 
 To choose the directory or a specific release, run the script as a block so it can take parameters:
 
@@ -60,7 +60,7 @@ Or run it as an MCP server without installing it:
 npx -y @sutrakam/graphlume --project /path/to/repo serve
 ```
 
-*`@sutrakam/graphlume` holds a small Node launcher (Node 18 or newer) and no binary, and it runs no install script, so nothing is downloaded when it installs. npm installs the one platform package that matches your machine, listed as an optional dependency: `@sutrakam/graphlume-darwin-arm64`, `-darwin-x64`, `-linux-arm64`, `-linux-x64` or `-win32-x64`, each holding the release binary byte for byte. An install with optional dependencies turned off (`--omit=optional`) skips it, and `graphlume` then names the missing package.*
+*`@sutrakam/graphlume` holds a small Node launcher (Node 18 or newer) and no binary, and it runs no install script, so nothing is downloaded when it installs. npm installs the one platform package that matches your machine, listed as an optional dependency: `@sutrakam/graphlume-darwin-arm64`, `-darwin-x64`, `-linux-arm64`, `-linux-x64`, `-win32-x64` or `-win32-arm64` (from v1.1.0), each holding the release binary byte for byte. An install with optional dependencies turned off (`--omit=optional`) skips it, and `graphlume` then names the missing package.*
 
 > Every release builds the npm packages and installs them offline as a test; they are published to npm only when the release runs with the project's npm token. `npm view @sutrakam/graphlume versions` shows what is published.
 
@@ -90,6 +90,7 @@ The archive names carry the release tag. For v1.0.0, the current release:
 | **Linux AMD64** | x86_64 servers & containers | `graphlume_v1.0.0_linux_amd64.tar.gz` |
 | **Linux ARM64** | AWS Graviton, Raspberry Pi, ARM servers | `graphlume_v1.0.0_linux_arm64.tar.gz` |
 | **Windows AMD64** | Windows 10 / 11 x86_64 | `graphlume_v1.0.0_windows_amd64.zip`, or the bare `graphlume.exe` |
+| **Windows ARM64** | Windows 11 on Arm (from v1.1.0) | `graphlume_<tag>_windows_arm64.zip` |
 
 Every archive holds the binary, `LICENSE`, `NOTICE` and `README.md` at its top level, with no enclosing directory. Unpack it and move `graphlume` (or `graphlume.exe`) to a directory on your `PATH`. A binary downloaded with a browser on macOS is quarantined; `xattr -d com.apple.quarantine graphlume` clears it.
 

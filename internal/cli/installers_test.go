@@ -60,8 +60,8 @@ func workflowArchives(t *testing.T) []releaseArchive {
 	for _, m := range zipRE.FindAllStringSubmatch(wf, -1) {
 		out = append(out, releaseArchive{name: m[1], members: strings.Fields(m[2])})
 	}
-	if len(out) != 5 {
-		t.Fatalf("read %d versioned archives out of build-release.yml, want the 5 release targets: %+v\n"+
+	if len(out) != 6 {
+		t.Fatalf("read %d versioned archives out of build-release.yml, want the 6 release targets: %+v\n"+
 			"If the workflow now builds archives another way, teach this test the new shape; "+
 			"the installers depend on the layout it is checking.", len(out), out)
 	}
@@ -112,11 +112,16 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 	}
 
 	ps := repoFile(t, "install.ps1")
-	if !strings.Contains(ps, `$archive = "graphlume_${Version}_windows_amd64.zip"`) {
-		t.Fatal("install.ps1 no longer names its archive graphlume_${Version}_windows_amd64.zip; update this test")
+	if !strings.Contains(ps, `$archive = "graphlume_${Version}_windows_${arch}.zip"`) {
+		t.Fatal("install.ps1 no longer names its archive graphlume_${Version}_windows_${arch}.zip; update this test")
 	}
-	if _, ok := byName["graphlume_${VERSION}_windows_amd64.zip"]; !ok {
-		t.Error("install.ps1 asks for graphlume_${VERSION}_windows_amd64.zip, which build-release.yml does not build")
+	for _, arch := range []string{"amd64", "arm64"} {
+		if !strings.Contains(ps, `{ $arch = "`+arch+`" }`) {
+			t.Errorf("install.ps1 does not choose %s for any processor", arch)
+		}
+		if _, ok := byName["graphlume_${VERSION}_windows_"+arch+".zip"]; !ok {
+			t.Errorf("install.ps1 can ask for graphlume_${VERSION}_windows_%s.zip, which build-release.yml does not build", arch)
+		}
 	}
 	if !strings.Contains(ps, `$src = Join-Path $tmp "graphlume.exe"`) {
 		t.Error(`install.ps1 does not take the binary from (Join-Path $tmp "graphlume.exe"), the archive root`)

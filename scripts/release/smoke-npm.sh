@@ -24,7 +24,7 @@ ver="${1#v}"
 out="$(cd "$2" && pwd)"
 
 case "$(node -p 'process.platform + "-" + process.arch')" in
-  darwin-arm64|darwin-x64|linux-arm64|linux-x64|win32-x64) target="$(node -p 'process.platform + "-" + process.arch')" ;;
+  darwin-arm64|darwin-x64|linux-arm64|linux-x64|win32-arm64|win32-x64) target="$(node -p 'process.platform + "-" + process.arch')" ;;
   *) echo "smoke-npm: no package for this machine" >&2; exit 1 ;;
 esac
 
@@ -50,7 +50,7 @@ printf '{ "name": "smoke", "version": "0.0.0", "private": true }\n' > package.js
 # from the two tarballs alone.
 npm install --offline --cache "$proj/.npm-cache" --no-audit --no-fund --loglevel=error "$plat" "$main" >/dev/null
 
-for t in darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-x64; do
+for t in darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-arm64 win32-x64; do
   if [ "$t" != "$target" ] && [ -e "node_modules/@sutrakam/graphlume-$t" ]; then
     echo "smoke-npm: npm installed @sutrakam/graphlume-$t on $target" >&2
     exit 1

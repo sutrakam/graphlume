@@ -15,6 +15,7 @@ the machine can run:
     graphlume_<tag>_linux_amd64.tar.gz  -> manylinux_2_17_x86_64 (+ musllinux)
     graphlume_<tag>_linux_arm64.tar.gz  -> manylinux_2_17_aarch64 (+ musllinux)
     graphlume_<tag>_windows_amd64.zip   -> win_amd64
+    graphlume_<tag>_windows_arm64.zip   -> win_arm64
 
 The Linux binaries are static (CGO off), so one wheel serves glibc and musl.
 macOS 12 is the oldest the Go release used to build them runs on.
@@ -43,6 +44,7 @@ PLATFORMS = [
     ("linux_arm64", "tar.gz", "graphlume",
      "manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64"),
     ("windows_amd64", "zip", "graphlume.exe", "win_amd64"),
+    ("windows_arm64", "zip", "graphlume.exe", "win_arm64"),
 ]
 
 

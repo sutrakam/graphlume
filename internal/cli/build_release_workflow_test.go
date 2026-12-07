@@ -105,7 +105,7 @@ func TestBuildReleaseShipsPacksAndTheFullEdition(t *testing.T) {
 		`echo "PACK_DIGESTS=$digests" >> "$GITHUB_ENV"`,
 		`ipkg="github.com/satyendrakumarsingh/graphlume/internal/indexer"`,
 		"-X ${ipkg}.packVersion=${VERSION} -X ${ipkg}.packDigests=${PACK_DIGESTS}",
-		"for t in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64; do",
+		"for t in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64 windows_arm64; do",
 		`"$PACK_BIN" indexers stage --from "dist/graphlume-toolchains_${VERSION}_${t}.tar.gz" --into "${full}/share/graphlume/toolchains"`,
 		`tar -czf "dist/graphlume-full_${VERSION}_${t}.tar.gz" -C "$full" bin share LICENSE NOTICE README.md THIRD_PARTY.md`,
 		`zip -qr "../graphlume-full_${VERSION}_${t}.zip" bin share LICENSE NOTICE README.md THIRD_PARTY.md`,

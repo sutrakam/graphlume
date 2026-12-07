@@ -13,6 +13,7 @@
 #   graphlume_<tag>_linux_arm64.tar.gz    -> @sutrakam/graphlume-linux-arm64
 #   graphlume_<tag>_linux_amd64.tar.gz    -> @sutrakam/graphlume-linux-x64
 #   graphlume_<tag>_windows_amd64.zip     -> @sutrakam/graphlume-win32-x64
+#   graphlume_<tag>_windows_arm64.zip     -> @sutrakam/graphlume-win32-arm64
 #
 # Every package is stamped with the version of the tag, and `npm pack` writes
 # one .tgz for each into <out-dir>, with NPM_PACKAGES listing them in the order
@@ -111,6 +112,7 @@ platform darwin-x64   "graphlume_${tag}_darwin_amd64.tar.gz" graphlume
 platform linux-arm64  "graphlume_${tag}_linux_arm64.tar.gz"  graphlume
 platform linux-x64    "graphlume_${tag}_linux_amd64.tar.gz"  graphlume
 platform win32-x64    "graphlume_${tag}_windows_amd64.zip"   graphlume.exe
+platform win32-arm64  "graphlume_${tag}_windows_arm64.zip"   graphlume.exe
 
 # The launcher, naming exactly this version of every platform package.
 main="$work/graphlume"

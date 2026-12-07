@@ -45,8 +45,10 @@ func npmBundlePath(pk NPMPackage) string {
 var npmClosures = []Indexer{SCIPTypeScript, SCIPPython, Svelte2TSX}
 
 // PackPlatforms are the platforms a toolchain pack is built for: the release
-// targets, and musl Linux, where glibc builds do not run.
-var PackPlatforms = []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "linux-musl/amd64", "windows/amd64"}
+// targets, and musl Linux, where glibc builds do not run. A pack holds only
+// what has a pin for its platform (windows/arm64 carries Node and
+// rust-analyzer, and no scip-clang or scip-ruby, which publish no build for it).
+var PackPlatforms = []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "linux-musl/amd64", "windows/amd64", "windows/arm64"}
 
 // HostPlatform is this machine's pack platform.
 func HostPlatform() string { return hostPlatform() }
