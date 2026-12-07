@@ -121,11 +121,13 @@ func EditGateFor(s VerdictStatus) EditGate {
 // search hit has no provenance to grade — and are excluded from the histogram
 // rather than counted as unknown, which would make every search look weak.
 func VerdictFor(items []Item) *Verdict {
-	return verdictFor(items, nil, false)
+	return verdictFor(items, nil, false, "")
 }
 
-// verdictFor grades an answer set against its coverage and truncation.
-func verdictFor(items []Item, rel *Reliability, truncated bool) *Verdict {
+// verdictFor grades an answer set against its coverage and truncation, and
+// against pending: the clause naming the answer's files that an incremental
+// update has not applied yet, or "".
+func verdictFor(items []Item, rel *Reliability, truncated bool, pending string) *Verdict {
 	counts := map[string]int{}
 	graded := 0
 	for _, it := range items {
@@ -156,7 +158,7 @@ func verdictFor(items []Item, rel *Reliability, truncated bool) *Verdict {
 	if rel != nil {
 		level = rel.Level
 	}
-	status := OverallSignal(SignalInput{Counts: counts, Reliability: level, Truncated: truncated})
+	status := OverallSignal(SignalInput{Counts: counts, Reliability: level, Truncated: truncated, Pending: pending != ""})
 
 	if status == VerdictEmpty {
 		return &Verdict{
@@ -185,15 +187,27 @@ func verdictFor(items []Item, rel *Reliability, truncated bool) *Verdict {
 		if truncated {
 			v.Signals = append(v.Signals, "rows exist that this answer does not carry (see truncated)")
 		}
+		short := truncated || rel != nil && rel.Level == ReliabilityIncomplete
 		if rel != nil && rel.Level == ReliabilityIncomplete && rel.Lead != "" {
 			v.Signals = append(v.Signals, rel.Lead)
 		}
-		v.NextStep = "The rows shown are high confidence or better and can be used as they are. " +
-			"The LIST is known to be incomplete, so conclude nothing from what is absent: "
-		if truncated {
-			v.NextStep += "read on with offset, then "
+		if pending != "" {
+			v.Signals = append(v.Signals, pending)
+			v.NextStep = "Rows in a file an update has not applied yet may describe its earlier text: " +
+				"ask again when the update finishes before acting on them."
+			if short {
+				v.NextStep += " The LIST is also known to be incomplete, so conclude nothing from what is absent: "
+			}
+		} else {
+			v.NextStep = "The rows shown are high confidence or better and can be used as they are. " +
+				"The LIST is known to be incomplete, so conclude nothing from what is absent: "
 		}
-		v.NextStep += "run search for the name."
+		if short {
+			if truncated {
+				v.NextStep += "read on with offset, then "
+			}
+			v.NextStep += "run search for the name."
+		}
 
 	case VerdictUnreliable:
 		if rel != nil && rel.Lead != "" {
@@ -270,9 +284,11 @@ func softenForStaleIndex(v *Verdict) {
 //  2. AFTER Provenance is attached, so a stale index can soften the verdict it
 //     invalidates.
 //
-// It reads Reliability and Truncated off the response, which is what makes the
-// verdict unable to exceed the coverage it rests on: there is no path to a
-// status that does not go through OverallSignal.
+// It reads Reliability, Truncated and the pending clause off the response,
+// the three things Response.lead opens the first line from. That is what
+// makes the verdict unable to exceed the coverage it rests on, or to disagree
+// with the first line: there is no path to a status that does not go through
+// OverallSignal.
 //
 // A response whose items carry no confidence gets NO verdict. A full-text
 // search hit has no binding to grade, and grading it would manufacture a claim
@@ -292,7 +308,7 @@ func (r *Response) gradeSelf() {
 		return
 	}
 
-	v := verdictFor(r.Items, r.Reliability, r.Truncated)
+	v := verdictFor(r.Items, r.Reliability, r.Truncated, r.pendingClause)
 	if r.Provenance != nil && !r.Provenance.HeadMatchesBuild {
 		softenForStaleIndex(v)
 	}

@@ -418,8 +418,10 @@ func (r *Response) rowsWithheld() (string, bool) {
 // AN AGENT READS THE FIRST LINE AND ACTS. Every caveat below it is read by a
 // careful model and skipped by a hurried one, so the one thing that must not
 // be left to the notes is whether the answer is one at all. The word comes
-// from Reliability, which is also what the verdict is graded from, so the
-// first line and the verdict cannot say different things.
+// from Reliability, from rows withheld (Truncated) and from files of the
+// answer an update has not applied yet (pendingClause): the same three things
+// the verdict is graded from (gradeSelf), so the first line and the verdict
+// cannot say different things.
 func (r *Response) lead() string {
 	var word string
 	var clauses []string

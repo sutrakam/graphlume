@@ -62,3 +62,31 @@ func TestNoPendingNoNote(t *testing.T) {
 		t.Errorf("pending note shown with nothing pending:\n%s", text)
 	}
 }
+
+// TestPendingLeadAndVerdictAgree: rows the compiler proved, in a file an
+// update has not applied yet, lead INCOMPLETE, and the verdict graded beside
+// that lead may not tell the agent to act on them.
+func TestPendingLeadAndVerdictAgree(t *testing.T) {
+	clause := "billing/billing.go is part of an update not yet applied, so what is shown for it may describe its earlier text"
+	r := &Response{
+		Items: []Item{
+			{Kind: "caller", Name: "Pay", Path: "billing/billing.go", Line: 3, Confidence: "exact", Source: "compiler"},
+			{Kind: "caller", Name: "Refund", Path: "billing/billing.go", Line: 9, Confidence: "exact", Source: "compiler"},
+		},
+		Reliability:   &Reliability{Level: ReliabilityGood},
+		pendingClause: clause,
+	}
+	r.gradeSelf()
+	if !strings.HasPrefix(r.lead(), leadIncomplete) {
+		t.Fatalf("lead = %q, want %s", r.lead(), leadIncomplete)
+	}
+	if r.Verdict == nil || r.Verdict.Status != VerdictIncomplete {
+		t.Fatalf("verdict = %+v, want %q beside an %s lead", r.Verdict, VerdictIncomplete, leadIncomplete)
+	}
+	if !strings.Contains(strings.Join(r.Verdict.Signals, "\n"), clause) {
+		t.Errorf("verdict signals %q do not say why", r.Verdict.Signals)
+	}
+	if strings.Contains(r.Verdict.NextStep, "can be used as they are") {
+		t.Errorf("next step tells the agent to use rows that may describe earlier text: %q", r.Verdict.NextStep)
+	}
+}

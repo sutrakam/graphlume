@@ -156,7 +156,7 @@ func TestVerdictWordsNeverContradictCoverage(t *testing.T) {
 	for _, level := range allLevels {
 		for _, truncated := range []bool{false, true} {
 			rel := &Reliability{Level: level, Lead: "a reason."}
-			v := verdictFor(items, rel, truncated)
+			v := verdictFor(items, rel, truncated, "")
 			said := v.NextStep + " " + strings.Join(v.Signals, " ")
 			for _, w := range actionWords {
 				if strings.Contains(said, w) && (level != ReliabilityGood || truncated) {

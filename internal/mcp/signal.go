@@ -648,6 +648,10 @@ type SignalInput struct {
 
 	// Truncated is true when rows exist that the answer does not carry.
 	Truncated bool
+
+	// Pending is true when rows sit in a file an incremental update has not
+	// applied yet, so they may describe the file's earlier text.
+	Pending bool
 }
 
 // OverallSignal is the one function that says how an answer should be taken.
@@ -658,13 +662,15 @@ type SignalInput struct {
 //
 //	coverage none or low     -> never better than unreliable
 //	rows probably misbound   -> never better than mixed
-//	coverage incomplete, or
-//	rows were cut            -> never better than incomplete
+//	coverage incomplete,
+//	rows were cut, or rows
+//	sit in a pending file    -> never better than incomplete
 //
 // So "strong" and "proven" are reachable only from good coverage with nothing
-// cut, which is the only condition under which "act on these" is advice
-// GraphLume can stand behind. TestSignalNeverExceedsItsCoverage states that
-// as a property over every input.
+// cut and nothing pending, which is the only condition under which "act on
+// these" is advice GraphLume can stand behind.
+// TestSignalNeverExceedsItsCoverage states that as a property over every
+// input.
 func OverallSignal(in SignalInput) VerdictStatus {
 	graded := 0
 	for _, n := range in.Counts {
@@ -701,7 +707,7 @@ func OverallSignal(in SignalInput) VerdictStatus {
 		// Rows the index has evidence against are not uniformly strong,
 		// whatever tier the binding gave them.
 		return VerdictMixed
-	case in.Reliability == ReliabilityIncomplete, in.Truncated:
+	case in.Reliability == ReliabilityIncomplete, in.Truncated, in.Pending:
 		return VerdictIncomplete
 	}
 	return rows
