@@ -13,10 +13,11 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/portal"
+	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
 )
 
 // HubAuthHeader names the header that carries the hub's per-start token
-// on the routes that write.
+// on the routes that write. No route returns the token (see tokenOK).
 const HubAuthHeader = "X-GraphLume-Hub-Token"
 
 // Options wires a hub handler.
@@ -81,7 +82,7 @@ func Handler(o Options) http.Handler {
 	return portal.Guard(mux)
 }
 
-func (s *server) health(w http.ResponseWriter, _ *http.Request) {
+func (s *server) health(w http.ResponseWriter, r *http.Request) {
 	addr := ""
 	if s.Addr != nil {
 		addr = s.Addr()
@@ -93,8 +94,11 @@ func (s *server) health(w http.ResponseWriter, _ *http.Request) {
 		"pid":          os.Getpid(),
 		"address":      addr,
 		"home_project": s.HomeProject,
-		"token":        s.Token,
-		"enrich":       s.Enricher != nil,
+		// Whether this request carries the hub token. The token itself is
+		// never in this answer: anyone on the machine may ask for it, and the
+		// token is what the writing routes check (see tokenOK).
+		"authorised": s.tokenOK(r),
+		"enrich":     s.Enricher != nil,
 	})
 }
 
@@ -120,9 +124,15 @@ func (s *server) list(w http.ResponseWriter, _ *http.Request) {
 func (s *server) attach(w http.ResponseWriter, r *http.Request) { s.mutate(w, r, true) }
 func (s *server) detach(w http.ResponseWriter, r *http.Request) { s.mutate(w, r, false) }
 
+// tokenOK reports whether r carries this hub's token. The token reaches a
+// page only through the URL `graphlume ui` prints (?hub_token=…), and the
+// command reads it from a file only this user can read; no route returns it.
+func (s *server) tokenOK(r *http.Request) bool {
+	return s.Token != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get(HubAuthHeader)), []byte(s.Token)) == 1
+}
+
 func (s *server) mutate(w http.ResponseWriter, r *http.Request, attach bool) {
-	if s.Token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get(HubAuthHeader)), []byte(s.Token)) != 1 {
-		writeErr(w, http.StatusForbidden, "missing or wrong hub token", nil)
+	if !s.authorised(w, r) {
 		return
 	}
 	id := r.PathValue("id")
@@ -175,7 +185,9 @@ func (s *server) project(assets http.Handler) http.HandlerFunc {
 		_, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/p/"), "/")
 		rest = "/" + rest
 		if rest == "/api/v1" || strings.HasPrefix(rest, "/api/v1/") {
-			s.serveAPI(w, r, id, rest)
+			// The project's API answers with links under its own prefix, not
+			// the home project's /api/v1.
+			s.serveAPI(w, restapi.WithPrefix(r, "/p/"+url.PathEscape(id)), id, rest)
 			return
 		}
 		// The page itself holds no data, so it is served for any ID: a
@@ -219,8 +231,20 @@ type schemaMismatch interface {
 func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path string) {
 	p, ok := s.Live.Lookup(id)
 	if !ok {
-		writeErr(w, http.StatusNotFound, fmt.Sprintf("project %s is not attached to this hub", id),
-			map[string]any{"detached": true, "project": id, "attach": "graphlume ui attach " + id})
+		if _, registered := s.Live.Registered(id); registered {
+			writeErr(w, http.StatusNotFound, fmt.Sprintf("project %s is not attached to this hub", id),
+				map[string]any{"code": "detached", "detached": true, "registered": true, "project": id,
+					"attach": "graphlume ui attach " + ShellQuote(id)})
+			return
+		}
+		writeErr(w, http.StatusNotFound, fmt.Sprintf("no project %s is registered; 'graphlume ui projects' lists them", id),
+			map[string]any{"code": "unknown_project", "detached": true, "registered": false, "project": id})
+		return
+	}
+	// The catalog's status is cached until the registry changes, so the
+	// directory is looked at again: a moved project is not "not indexed".
+	if p.Status == StatusPathMissing || !isDir(p.Path) {
+		writePathMissing(w, id, p.Path)
 		return
 	}
 	if p.Status != StatusIndexed {
@@ -229,11 +253,27 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path strin
 	}
 	h, release, err := s.Runtimes.Acquire(r.Context(), p, s.Catalog.IndexPath(p.Path))
 	if err != nil {
-		// The catalog's status is cached until the registry changes, so an
-		// index deleted since it was read reaches the builder, which fails for
-		// want of the file: still no_index, not a 502.
+		if errors.Is(err, ErrHeld) {
+			writeErr(w, http.StatusServiceUnavailable, fmt.Sprintf("%s is being cleaned up; try again when the cleanup ends", id),
+				map[string]any{"code": "cleaning", "project": id})
+			return
+		}
+		// An index deleted, or a directory moved, since the catalog was read
+		// reaches the builder, which fails for want of the file: still
+		// no_index or path_missing, not a server error.
+		if !isDir(p.Path) {
+			writePathMissing(w, id, p.Path)
+			return
+		}
 		if _, serr := os.Stat(s.Catalog.IndexPath(p.Path)); errors.Is(serr, os.ErrNotExist) {
 			writeNoIndex(w, id, string(StatusNotIndexed), p.Path)
+			return
+		}
+		var corrupt *IndexCorruptError
+		if errors.As(err, &corrupt) {
+			writeErr(w, http.StatusConflict, corrupt.Error(), map[string]any{
+				"code": "index_corrupt", "fix": "graphlume init && graphlume index", "project": id,
+			})
 			return
 		}
 		// The hub advises and never migrates: see docs/portal-architecture.md,
@@ -247,20 +287,61 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path strin
 			})
 			return
 		}
-		writeErr(w, http.StatusBadGateway, "open "+id+": "+err.Error(), map[string]any{"project": id})
+		writeErr(w, http.StatusInternalServerError, "open "+id+": "+err.Error(),
+			map[string]any{"code": "index_open_failed", "project": id})
 		return
 	}
 	defer release()
+	tw := &startedWriter{ResponseWriter: w}
 	// One project's failure must not take the others down with the hub.
 	defer func() {
 		if v := recover(); v != nil {
 			if v == http.ErrAbortHandler { //nolint:errorlint // the sentinel is compared by identity, as net/http does
 				panic(v)
 			}
+			if tw.started {
+				// Part of an answer is already sent; an error appended to it
+				// would be a corrupt body. Abort the response so the client
+				// sees it failed.
+				panic(http.ErrAbortHandler)
+			}
 			writeErr(w, http.StatusInternalServerError, fmt.Sprintf("%s: internal error: %v", id, v), map[string]any{"project": id})
 		}
 	}()
-	h.ServeHTTP(w, withPath(r, path))
+	h.ServeHTTP(tw, withPath(r, path))
+}
+
+// startedWriter records whether a response has begun.
+type startedWriter struct {
+	http.ResponseWriter
+	started bool
+}
+
+func (w *startedWriter) WriteHeader(code int) {
+	w.started = true
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *startedWriter) Write(b []byte) (int, error) {
+	w.started = true
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *startedWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		w.started = true
+		f.Flush()
+	}
+}
+
+func (w *startedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func isDir(path string) bool {
+	if path == "" {
+		return false
+	}
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
 }
 
 func withPath(r *http.Request, path string) *http.Request {
@@ -283,8 +364,46 @@ func writeNoIndex(w http.ResponseWriter, id, status, path string) {
 		map[string]any{"code": "no_index", "fix": "graphlume index", "project": id})
 }
 
+// writePathMissing is the 409 for an attached project whose directory is
+// gone: moved or deleted. Running index there cannot help; detaching it (or
+// moving the directory back) does.
+func writePathMissing(w http.ResponseWriter, id, path string) {
+	where := path
+	if where == "" {
+		where = "its directory (it is no longer registered)"
+	}
+	writeErr(w, http.StatusConflict, fmt.Sprintf("the directory of %s is missing: %s; move it back, or detach the project", id, where),
+		map[string]any{"code": "path_missing", "fix": "graphlume ui detach " + ShellQuote(id), "project": id})
+}
+
 func writeErr(w http.ResponseWriter, code int, msg string, extra map[string]any) {
 	body := map[string]any{"error": msg}
 	maps.Copy(body, extra)
 	writeJSON(w, code, body)
+}
+
+// IndexCorruptError is a project index SQLite cannot read. The builder wraps
+// the store's error in it, so the hub can name the fix without depending on
+// the store.
+type IndexCorruptError struct{ Err error }
+
+func (e *IndexCorruptError) Error() string { return e.Err.Error() }
+func (e *IndexCorruptError) Unwrap() error { return e.Err }
+
+// ShellQuote makes s one word for a POSIX shell: as it is when it holds only
+// characters no shell treats specially, otherwise in single quotes. A
+// registry ID is a directory name and may hold a space or a quote.
+func ShellQuote(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool { return !shellSafe(r) }) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func shellSafe(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		return true
+	}
+	return strings.ContainsRune("-_.,:/@%+=", r)
 }

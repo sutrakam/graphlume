@@ -113,7 +113,7 @@ func TestServerHealthIdentifiesTheHub(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m["name"] != "GraphLume" || m["hub"] != true || m["token"] != h.token || m["home_project"] != "alpha" {
+	if m["name"] != "GraphLume" || m["hub"] != true || m["home_project"] != "alpha" {
 		t.Fatalf("%v", m)
 	}
 }

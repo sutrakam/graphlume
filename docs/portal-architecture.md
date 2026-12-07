@@ -34,7 +34,7 @@ that holds every attached index and serves each under `/p/<id>/`.
 ```
 GET  /p/<id>/…              the embedded page (portal.Assets), for any id
 *    /p/<id>/api/v1/…       that project's runtime: the REST handler above
-GET  /api/v1/hub            health: name, hub: true, version, pid, token
+GET  /api/v1/hub            health: name, hub: true, version, pid, authorised (never the token)
 GET  /api/v1/hub/projects   registry joined with hub.json, fresh each time
 POST|DELETE /api/v1/hub/projects/{id}   attach / detach (token required)
 *    /api/v1/…              the project the hub was started for (pre-hub URLs)
@@ -59,6 +59,21 @@ POST|DELETE /api/v1/hub/projects/{id}   attach / detach (token required)
   joined, a free port gets a hub started in the background
   (`ui --foreground`, output in `~/.graphlume/hub.log`), anything else gets
   the port-in-use guidance. The hub records its bound address in procreg.
+- **The token.** The writing routes need the per-start hub token in
+  `X-GraphLume-Hub-Token`. It is never returned by a route: the hub writes it
+  to a 0600 file beside its procreg entry, and `graphlume ui` (starting or
+  joining the hub) prints the page URL with `?hub_token=…`. The page stores it
+  for the origin and drops it from the address; health's `authorised` says
+  whether the token the page sent is the hub's. See
+  [security](security.md#the-portal-hub).
+- **Holding a project.** A cleanup from the Indexes page takes
+  `Runtimes.Hold` on each project before deleting files: the runtime is
+  closed, a build in flight finishes and is closed (a detach or cleanup that
+  lands during a build no longer leaves the index open), and a page request
+  meanwhile answers `503` with `code: cleaning` instead of reopening the
+  index.
+- **Prefixes.** A project's API under `/p/<id>/api/v1` names its links and
+  its OpenAPI `servers` under `/p/<id>`, not the home project's `/api/v1`.
 
 The page's API base is relative (`api/v1`), so the same assets ask the index
 of the path they were loaded from; the hub routes (`/api/v1/hub…`) are
@@ -136,8 +151,13 @@ Content-Type: application/json
 
 - `schema_outdated`: the project's index is older than this build. `schema.have` is the index's version and `schema.want` is this build's (integers). The portal reads the numbers and does not hard-code them.
 - `no_index`: the project is attached but has no index (deleted, or never built). It has the same keys with `code` and `fix` changed. It has no `schema` member, because there is no schema to report. An index deleted after the hub first read the project is answered the same way.
+- `index_corrupt`: SQLite cannot read the project's index. `fix` is `graphlume init && graphlume index` (`init` moves the damaged file aside as a backup). Same keys as `no_index`.
+- `path_missing`: the project's directory was moved or deleted (looked at again on every request, since the catalog's status is cached). `fix` is `graphlume ui detach <id>`, with the ID quoted for a shell when it needs to be. Same keys as `no_index`.
 - `schema_newer` (the index is newer than this build) uses the same shape with `"code":"schema_newer"` and a sentence in `fix`, because no command of this build repairs it. The portal shows it through its generic error path.
 - The hub sends no other keys in these bodies: no `path`, `status`, `found` or `wanted`.
 - The code stays at the top level. The browser also accepts it nested under `error` (`{"error":{"code":…}}`), because that is how `/api/v1/tools/*` reports tool errors.
 - The portal shows one banner per project and stops calling that project's tools until Refresh. A retry after `graphlume migrate` succeeds without restarting the hub, because a failed runtime build is not cached.
+- Any other failure to open a project's index is `500` with `code: index_open_failed` (it was a `502` with no code). A project that is not attached is `404` with `detached: true`: `code: detached`, `registered: true` and an `attach` command (quoted for a shell) for a registered project, and `code: unknown_project`, `registered: false` and no `attach` for an ID the registry does not have.
+- A handler that panics after its answer started has the response aborted rather than an error appended to a partial body.
+- The page keys the answers it keeps across pages on the `X-Graphlume-Revision` header of the server's answer cache (the index file, its write-ahead log, the project configuration and HEAD), so an incremental `graphlume index`, which keeps the index revision, still refreshes them.
 - Every other hub error keeps its current shape.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,11 +18,14 @@ type fakeCleaner struct {
 	mu        sync.Mutex
 	applied   [][]string // ids of each real run
 	openAtRun []bool     // whether the project's runtime was still open when it ran
-	changed   bool       // the plan differs from the first answer
-	block     chan struct{}
-	entered   chan struct{}
-	rts       *Runtimes
-	calls     int
+	// openedAtRun is the error of opening the project while it is cleaned:
+	// a page request arriving mid-cleanup must not reopen the index.
+	openedAtRun []error
+	changed     bool // the plan differs from the first answer
+	block       chan struct{}
+	entered     chan struct{}
+	rts         *Runtimes
+	calls       int
 }
 
 func (f *fakeCleaner) Inventory() ([]CleanRow, error) {
@@ -44,6 +48,11 @@ func (f *fakeCleaner) Run(ids, parts []string, dryRun bool) ([]CleanProject, err
 		f.applied = append(f.applied, append([]string(nil), ids...))
 		if f.rts != nil {
 			f.openAtRun = append(f.openAtRun, f.rts.Open(ids[0]))
+			_, release, err := f.rts.Acquire(context.Background(), Project{ID: ids[0]}, "")
+			if err == nil {
+				release()
+			}
+			f.openedAtRun = append(f.openedAtRun, err)
 		}
 		f.mu.Unlock()
 	}
@@ -174,6 +183,14 @@ func TestCleanApplyDoesExactlyThePreviewOnce(t *testing.T) {
 	}
 	if len(h.fc.openAtRun) != 1 || h.fc.openAtRun[0] {
 		t.Errorf("alpha's runtime open at the time of the run: %v; it must be closed first", h.fc.openAtRun)
+	}
+	if len(h.fc.openedAtRun) != 1 || !errors.Is(h.fc.openedAtRun[0], ErrHeld) {
+		t.Errorf("opening alpha during its cleanup: %v; want ErrHeld", h.fc.openedAtRun)
+	}
+	if _, release, err := h.rts.Acquire(context.Background(), Project{ID: "alpha"}, ""); err != nil {
+		t.Errorf("alpha cannot be opened after its cleanup: %v", err)
+	} else {
+		release()
 	}
 	if code, _ := h.post(t, "/api/v1/hub/clean/apply", map[string]any{"plan_id": id}, h.token); code != http.StatusGone {
 		t.Errorf("applying the same plan twice answered %d, want 410", code)

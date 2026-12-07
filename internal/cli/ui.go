@@ -9,12 +9,14 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
@@ -111,9 +113,11 @@ tools: it has no data routes of its own, and every figure on every page is a
 call to the tool endpoint under /api/v1. A page and an agent cannot disagree.
 
 The portal is READ-ONLY over every index. It opens each index read-only and
-the tools it calls are read-only. Its one write is the hub's own list of
-attached repositories (~/.graphlume/hub.json), changed from the Indexes view
-with a per-start token, by registry ID only.
+the tools it calls are read-only. Its writes, from the Indexes view and by
+registry ID only, are the hub's own list of attached repositories
+(~/.graphlume/hub.json), cleanup of a project's GraphLume files and starting
+enrichment. They need the hub's per-start token, which is in the URL this
+command prints (?hub_token=...) and is never returned by the hub.
 
 It is reachable from this machine only. It binds to 127.0.0.1, accepts only a
 loopback address for --host, refuses requests whose Host header is not a
@@ -187,11 +191,29 @@ type uiOptions struct {
 }
 
 // printHubURL prints this repository's URL on the hub. It reads only: the
-// registry, for the repository's ID (its directory name when unregistered).
+// registry, for the repository's ID (the ID registration will give it when
+// it is not registered yet), and whether it has an index and is attached.
+// The URL is printed either way; what it will show until then is said on
+// stderr.
 func printHubURL(cmd *cobra.Command, g *Global, opts uiOptions) error {
-	id := hubProjectID(g)
-	_, err := fmt.Fprintln(cmd.OutOrStdout(), projectURL(net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port)), id))
-	return err
+	p := hubProjectFor(g)
+	u := projectURL(net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port)), p.ID)
+	if g.JSON {
+		return emitJSON(cmd.OutOrStdout(), map[string]any{
+			"url": u, "project": p.ID, "registered": p.Registered, "indexed": p.Indexed, "attached": p.Attached,
+		})
+	}
+	if _, err := fmt.Fprintln(cmd.OutOrStdout(), u); err != nil {
+		return err
+	}
+	errw := cmd.ErrOrStderr()
+	switch {
+	case !p.Indexed:
+		_, _ = fmt.Fprintf(errw, "This repository has no index yet, so the hub has nothing to show there: run 'graphlume init' and 'graphlume index', then 'graphlume ui'.\n")
+	case !p.Attached:
+		_, _ = fmt.Fprintf(errw, "This repository is not attached to the hub yet: 'graphlume ui' attaches it and starts the hub.\n")
+	}
+	return nil
 }
 
 // runHub serves the hub in this process until the command's context ends.
@@ -235,6 +257,14 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		_ = ln.Close()
 		return err
 	}
+	// The token is what the writing routes check. It reaches the page through
+	// the URL printed below, and a joining `ui` through a file only this user
+	// can read; no route returns it.
+	if err := writeHubToken(os.Getpid(), token); err != nil {
+		g.Log().Warn("could not record the hub token; a 'graphlume ui' that joins this hub prints a URL without it", "error", err)
+	}
+	defer removeHubToken(os.Getpid())
+	login := loginURL(shown, token)
 	cat := hubCatalog(home)
 	hubCtx, stopHub := stdctx.WithCancel(ctx)
 	defer stopHub()
@@ -273,6 +303,7 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	if g.JSON {
 		if err := emitJSON(out, map[string]any{
 			"url":        shown,
+			"login_url":  login,
 			"address":    bound,
 			"read_only":  true,
 			"loopback":   isLoopbackAddr(opts.Host),
@@ -285,7 +316,7 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		}
 	} else {
 		u := NewUI(out)
-		u.BrandHeader("Portal hub", shown)
+		u.BrandHeader("Portal hub", login)
 		u.TreeItem(false, "Project: %s (attached)", proj.ID)
 		u.TreeItem(false, "Index:   %s (read-only)", g.DBPath())
 		u.TreeItem(false, "Binding: loopback only — not reachable from other machines")
@@ -294,7 +325,7 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	}
 
 	if opts.Open {
-		go openBrowser(shown)
+		go openBrowser(login)
 	}
 
 	httpSrv := &http.Server{
@@ -361,18 +392,19 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		}
 	}
 	shown := projectURL(info.Address, proj.ID)
+	login := loginURL(shown, readHubToken(info.PID))
 
 	out := cmd.OutOrStdout()
 	if g.JSON {
 		if err := emitJSON(out, map[string]any{
-			"url": shown, "project": proj.ID, "hub_pid": info.PID, "hub_version": info.Version,
+			"url": shown, "login_url": login, "project": proj.ID, "hub_pid": info.PID, "hub_version": info.Version,
 			"address": info.Address, "joined": joined,
 		}); err != nil {
 			return err
 		}
 	} else {
 		u := NewUI(out)
-		u.BrandHeader("Portal", shown)
+		u.BrandHeader("Portal", login)
 		u.TreeItem(false, "Project: %s (attached)", proj.ID)
 		how := "started in the background"
 		if joined {
@@ -387,24 +419,64 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		}
 	}
 	if opts.Open {
-		openBrowser(shown)
+		openBrowser(login)
 	}
 	return nil
 }
 
+// hubStopWait is how long ui stop waits for a hub to end after asking it to:
+// its own shutdown takes up to uiShutdownGrace.
+const hubStopWait = uiShutdownGrace + 2*time.Second
+
 // hubProcesses and killHubProcess are how ui stop finds and ends the hub. A
-// test replaces both, so no test signals a real process. (clean.go's
-// stopProcess is the gentler SIGTERM-then-wait used by clean --processes.)
+// test replaces both, so no test signals a real process.
 var (
 	hubProcesses   = procreg.List
 	killHubProcess = func(pid int) error {
-		p, err := os.FindProcess(pid)
-		if err != nil {
-			return err
-		}
-		return p.Kill()
+		return stopGracefully(pid, hubStopWait, func(pid int) bool { return enrich.OwnedCommand(pid, "ui") })
 	}
 )
+
+// stopGracefully asks pid to stop (SIGTERM: the hub shuts its server down
+// and removes its run entry and token file), waits up to wait for it to
+// end, and then kills it if stillOurs says the pid is still the process
+// asked (not a pid reused since). Windows has no SIGTERM for another
+// process: there it is killed at once.
+func stopGracefully(pid int, wait time.Duration, stillOurs func(int) bool) error {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		return p.Kill()
+	}
+	if err := p.Signal(syscall.SIGTERM); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(wait)
+	for time.Now().Before(deadline) {
+		if sigErr := p.Signal(syscall.Signal(0)); sigErr != nil {
+			return nil //nolint:nilerr // the process has ended, which is what was waited for
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !stillOurs(pid) {
+		return nil
+	}
+	if err := p.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return err
+	}
+	return nil
+}
+
+// forgetHub removes what a stopped hub may have left: its run entry and its
+// token file. A hub that ended on its own removed both.
+func forgetHub(pid int) {
+	if dir, err := procreg.Dir(); err == nil {
+		_ = os.Remove(filepath.Join(dir, strconv.Itoa(pid)+".json"))
+	}
+	removeHubToken(pid)
+}
 
 func newUIStopCmd(g *Global) *cobra.Command {
 	return &cobra.Command{
@@ -419,27 +491,42 @@ repositories is kept.`,
 			if err != nil {
 				return err
 			}
-			u := NewUI(cmd.OutOrStdout())
-			var attached []string
+			attached := []string{}
 			if home, err := hubHome(); err == nil {
 				if st, err := multirepo.LoadHubState(home); err == nil {
-					attached = st.Attached
+					attached = append(attached, st.Attached...)
 				}
 			}
-			stopped := 0
+			type failure struct {
+				PID   int    `json:"pid"`
+				Error string `json:"error"`
+			}
+			stopped, failed := []int{}, []failure{}
 			for _, e := range entries {
 				if e.Command != "ui" || e.PID <= 0 || e.PID == os.Getpid() {
 					continue
 				}
-				if killHubProcess(e.PID) == nil {
-					stopped++
+				if err := killHubProcess(e.PID); err != nil {
+					failed = append(failed, failure{PID: e.PID, Error: err.Error()})
+					continue
 				}
+				forgetHub(e.PID)
+				stopped = append(stopped, e.PID)
 			}
-			if stopped == 0 {
-				u.Info("No GraphLume portal hub is running.")
+			if g.JSON {
+				return emitJSON(cmd.OutOrStdout(), map[string]any{"stopped": stopped, "failed": failed, "attached": attached})
+			}
+			u := NewUI(cmd.OutOrStdout())
+			for _, f := range failed {
+				u.Warn("Could not stop the portal hub with PID %d: %s", f.PID, f.Error)
+			}
+			if len(stopped) == 0 {
+				if len(failed) == 0 {
+					u.Info("No GraphLume portal hub is running.")
+				}
 				return nil
 			}
-			u.Success("Stopped %d GraphLume portal process(es).", stopped)
+			u.Success("Stopped %d GraphLume portal process(es).", len(stopped))
 			if len(attached) > 0 {
 				u.Info("It was serving: %s. They stay attached for the next 'graphlume ui'.", strings.Join(attached, ", "))
 			}

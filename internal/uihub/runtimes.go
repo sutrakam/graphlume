@@ -38,6 +38,10 @@ func DefaultConfig() Config {
 // ErrClosed is returned once the hub is shutting down.
 var ErrClosed = errors.New("the hub is shutting down")
 
+// ErrHeld is returned for a project whose files are being changed by the hub
+// (a cleanup): its index is not opened until the change ends.
+var ErrHeld = errors.New("the project is being cleaned up")
+
 type projectRuntime struct {
 	id       string
 	h        http.Handler
@@ -53,6 +57,10 @@ type projectRuntime struct {
 type flight struct {
 	done chan struct{}
 	err  error
+	// retired is set when the project is retired or held while this build
+	// runs: what it builds then serves the request that started it and is
+	// closed at its release, never cached.
+	retired bool
 }
 
 // Runtimes is the hub's cache of per-project APIs: built on first use,
@@ -69,6 +77,10 @@ type Runtimes struct {
 	lru     *list.List // front: most recently used
 	flights map[string]*flight
 	closed  bool
+	// held counts the Holds on each project; busy counts its retired
+	// runtimes still serving a request (closed at their last release).
+	held map[string]int
+	busy map[string]int
 }
 
 // NewRuntimes returns an empty cache whose builds run under base.
@@ -86,6 +98,7 @@ func NewRuntimes(base context.Context, b Builder, cfg Config) *Runtimes {
 	return &Runtimes{
 		base: base, build: b, cfg: cfg,
 		entries: map[string]*projectRuntime{}, lru: list.New(), flights: map[string]*flight{},
+		held: map[string]int{}, busy: map[string]int{},
 	}
 }
 
@@ -98,6 +111,10 @@ func (r *Runtimes) Acquire(ctx context.Context, p Project, dbPath string) (http.
 		if r.closed {
 			r.mu.Unlock()
 			return nil, nil, ErrClosed
+		}
+		if r.held[p.ID] > 0 {
+			r.mu.Unlock()
+			return nil, nil, ErrHeld
 		}
 		var stale []*projectRuntime
 		if e, ok := r.entries[p.ID]; ok {
@@ -152,6 +169,15 @@ func (r *Runtimes) Acquire(ctx context.Context, p Project, dbPath string) (http.
 			return nil, nil, ErrClosed
 		}
 		e := &projectRuntime{id: p.ID, h: h, close: closeFn, refs: 1, lastUsed: r.cfg.Now(), dbPath: dbPath, file: fi}
+		if f.retired {
+			// Retired or held while it was built: it serves this request and
+			// is closed at its release.
+			e.retired = true
+			r.busy[p.ID]++
+			close(f.done)
+			r.mu.Unlock()
+			return e.h, r.releaser(e), nil
+		}
 		e.elem = r.lru.PushFront(e)
 		r.entries[p.ID] = e
 		victims := r.trimLocked()
@@ -173,6 +199,9 @@ func (r *Runtimes) releaser(e *projectRuntime) func() {
 			if e.retired {
 				if e.refs == 0 {
 					victims = []*projectRuntime{e}
+					if r.busy[e.id]--; r.busy[e.id] <= 0 {
+						delete(r.busy, e.id)
+					}
 				}
 			} else {
 				victims = r.trimLocked()
@@ -195,6 +224,7 @@ func (r *Runtimes) retireLocked(e *projectRuntime) []*projectRuntime {
 	if e.refs == 0 {
 		return []*projectRuntime{e}
 	}
+	r.busy[e.id]++
 	return nil
 }
 
@@ -212,15 +242,66 @@ func (r *Runtimes) trimLocked() []*projectRuntime {
 	return out
 }
 
-// Retire closes id's runtime now, or at its last release if it is serving.
+// Retire closes id's runtime now, or at its last release if it is serving. A
+// build in flight for id is not cached when it completes.
 func (r *Runtimes) Retire(id string) {
 	r.mu.Lock()
-	var victims []*projectRuntime
-	if e, ok := r.entries[id]; ok {
-		victims = r.retireLocked(e)
-	}
+	victims := r.retireIDLocked(id)
 	r.mu.Unlock()
 	closeAll(victims)
+}
+
+func (r *Runtimes) retireIDLocked(id string) []*projectRuntime {
+	if f, ok := r.flights[id]; ok {
+		f.retired = true
+	}
+	if e, ok := r.entries[id]; ok {
+		return r.retireLocked(e)
+	}
+	return nil
+}
+
+// holdPoll is how often Hold looks for id's last runtime to close.
+const holdPoll = 10 * time.Millisecond
+
+// Hold retires id's runtime, refuses to open it again (Acquire returns
+// ErrHeld) and waits until no runtime of id is open: a build in flight has
+// finished and every request it served has released it. It is what a cleanup
+// takes before deleting a project's index. The returned function ends the
+// hold. When ctx ends first, the hold is dropped and ctx's error returned.
+func (r *Runtimes) Hold(ctx context.Context, id string) (func(), error) {
+	r.mu.Lock()
+	r.held[id]++
+	victims := r.retireIDLocked(id)
+	r.mu.Unlock()
+	closeAll(victims)
+	var once sync.Once
+	unhold := func() {
+		once.Do(func() {
+			r.mu.Lock()
+			if r.held[id]--; r.held[id] <= 0 {
+				delete(r.held, id)
+			}
+			r.mu.Unlock()
+		})
+	}
+	t := time.NewTicker(holdPoll)
+	defer t.Stop()
+	for {
+		r.mu.Lock()
+		_, building := r.flights[id]
+		clear := !building && r.busy[id] == 0
+		r.mu.Unlock()
+		if clear {
+			return unhold, nil
+		}
+		select {
+		case <-ctx.Done():
+			unhold()
+			return nil, ctx.Err()
+		case <-t.C:
+		}
+	}
 }
 
 // EvictIdle closes released runtimes unused for Idle and returns how many.

@@ -74,6 +74,7 @@ async function call(tool, args = {}, { signal } = {}) {
     body: JSON.stringify(args),
     signal,
   });
+  noteRevision(res);
   if (!res.ok) {
     let body = null;
     try { body = await res.json(); } catch { /* keep the status */ }
@@ -107,6 +108,23 @@ async function call(tool, args = {}, { signal } = {}) {
    share the request in flight. refreshIndexState empties kept when the
    revision changes. A failure, or an answer that failed, is never kept. */
 const asked = new Map();
+
+/* The server keys its own answer cache on what the index looks like on disk
+   (the index file and its write-ahead log, the project configuration, HEAD),
+   and names that state in every cached answer's X-Graphlume-Revision header.
+   An incremental `graphlume index` changes it without a new index revision,
+   so kept is keyed on the header, not on overview's index_revision: the page
+   forgets its kept answers whenever the server's view moves. */
+let seenRevision = null;
+function noteRevision(res) {
+  const rev = res.headers.get('X-Graphlume-Revision');
+  if (!rev) return;
+  if (seenRevision != null && rev !== seenRevision) {
+    kept.clear();
+    toast('The index changed. Answers below may be from before; reload the page to refresh them.');
+  }
+  seenRevision = rev;
+}
 const PER_REVISION = new Set(['overview', 'coverage', 'blindspots', 'hotspots', 'deadcode', 'endpoints', 'tables']);
 const kept = new Map();
 const keptKey = (tool, args) => `${tool} ${JSON.stringify(args)}`;
@@ -372,7 +390,7 @@ function loading(what) {
    asks again). A command is suggested only when the server named the cause it
    fixes; a 500 is not a missing index. */
 function failure(what, err, retry = () => render()) {
-  if (err instanceof DetachedError) return detachedCard(err.project);
+  if (err instanceof DetachedError) return detachedCard(err);
   if (SCHEMA_CODES.has(err.code)) {
     return h('div', { class: 'state' }, h('p', { text: `${what} cannot be read until the index and GraphLume agree: see the note at the top of the page.` }));
   }
@@ -380,6 +398,8 @@ function failure(what, err, retry = () => render()) {
     h('h2', { text: `${what} could not be loaded` }),
     h('p', { text: err.message }),
     err.code === 'no_index' && [h('p', { text: 'This project has no index yet. Run this in the project, then press Retry:' }), copyable(err.fix || 'graphlume index')],
+    err.code === 'index_corrupt' && [h('p', { text: 'This project\u2019s index cannot be read. Run this in the project (init keeps the damaged file as a backup), then press Retry:' }), copyable(err.fix || 'graphlume init && graphlume index')],
+    err.code === 'path_missing' && [h('p', { text: 'This project\u2019s directory has moved or been deleted. Move it back and press Retry, or remove it from the hub:' }), err.fix && copyable(err.fix)],
     h('div', { class: 'actions' }, h('button', { class: 'btn quiet', type: 'button', onclick: retry }, 'Retry')));
 }
 
@@ -2536,11 +2556,11 @@ function keepCurrentSection() {
 
 async function enrichStart(id) {
   const res = await fetch(`${HUB}/projects/${encodeURIComponent(id)}/enrich`, {
-    method: 'POST', headers: { Accept: 'application/json', 'X-GraphLume-Hub-Token': hub.token },
+    method: 'POST', headers: hubHeaders(),
   });
   let body = {};
   try { body = await res.json(); } catch { /* the status says enough */ }
-  if (!res.ok) throw new Error(body.error || `The hub answered ${res.status}.`);
+  if (!res.ok) throw hubWriteError(res, body);
   return body;
 }
 
@@ -2928,10 +2948,47 @@ class DetachedError extends Error {
   constructor(body) {
     super(body.error || 'This index is not attached to the hub.');
     this.project = body.project || '';
+    // The hub offers attach (body.attach, already quoted for a shell) only
+    // for a project the registry has.
+    this.registered = body.registered !== false;
+    this.attach = body.attach || '';
   }
 }
 
-const hub = { on: false, token: '', enrich: false, projects: [], current: currentProject() };
+/* The hub token guards the hub's writes (attach, detach, cleanup, enrich).
+   No route returns it: it arrives once, in the URL `graphlume ui` prints
+   (?hub_token=…), is kept in this origin's storage and taken out of the
+   address. A page opened without it reads everything and is told how to get
+   it when it tries to change something. */
+const HUB_TOKEN_KEY = 'graphlume.hub_token';
+function takeHubToken() {
+  const params = new URLSearchParams(location.search);
+  const fresh = params.get('hub_token');
+  if (fresh) {
+    try { localStorage.setItem(HUB_TOKEN_KEY, fresh); } catch { /* storage refused: the token lives for this page */ }
+    params.delete('hub_token');
+    const q = params.toString();
+    history.replaceState(history.state, '', location.pathname + (q ? `?${q}` : '') + location.hash);
+    return fresh;
+  }
+  try { return localStorage.getItem(HUB_TOKEN_KEY) || ''; } catch { return ''; }
+}
+
+const hub = { on: false, token: takeHubToken(), authorised: false, enrich: false, projects: [], current: currentProject() };
+
+const hubHeaders = (extra = {}) => ({ Accept: 'application/json', ...(hub.token ? { 'X-GraphLume-Hub-Token': hub.token } : {}), ...extra });
+
+/* What a refused write says: a 403 is a missing or stale token, which only
+   the link `graphlume ui` prints can mend. */
+function hubWriteError(res, body) {
+  if (res.status === 403) return new Error('This page cannot make changes: open the link `graphlume ui` printed (it carries the hub\u2019s key), then try again.');
+  return new Error(body.error || `The hub answered ${res.status}.`);
+}
+
+/* An ID as one shell word, as the hub's ShellQuote does. */
+function shellQuote(s) {
+  return /^[A-Za-z0-9_.,:\/@%+=-]+$/.test(s) ? s : `'${String(s).replace(/'/g, `'\\''`)}'`;
+}
 
 function currentProject() {
   const m = /^\/p\/([^/]+)\//.exec(location.pathname);
@@ -2941,12 +2998,17 @@ function currentProject() {
 const projectHref = (id) => `/p/${encodeURIComponent(id)}/`;
 
 async function hubInit() {
-  const res = await fetch(HUB, { headers: { Accept: 'application/json' } });
+  const res = await fetch(HUB, { headers: hubHeaders() });
   if (!res.ok) return;
   const info = await res.json();
   if (!info.hub) return;
   hub.on = true;
-  hub.token = info.token || '';
+  hub.authorised = !!info.authorised;
+  if (hub.token && !hub.authorised) {
+    // A token from an earlier hub on this address: it no longer works.
+    hub.token = '';
+    try { localStorage.removeItem(HUB_TOKEN_KEY); } catch { /* nothing kept */ }
+  }
   hub.enrich = !!info.enrich;
   await hubLoad();
 }
@@ -2961,11 +3023,11 @@ async function hubLoad() {
 async function hubChange(id, attach) {
   const res = await fetch(`${HUB}/projects/${encodeURIComponent(id)}`, {
     method: attach ? 'POST' : 'DELETE',
-    headers: { Accept: 'application/json', 'X-GraphLume-Hub-Token': hub.token },
+    headers: hubHeaders(),
   });
   let body = {};
   try { body = await res.json(); } catch { /* the status says enough */ }
-  if (!res.ok) throw new Error(body.error || `The hub answered ${res.status}.`);
+  if (!res.ok) throw hubWriteError(res, body);
   hub.projects = body.projects || hub.projects;
   renderHubSelect();
 }
@@ -2994,15 +3056,22 @@ if (hubSelect) hubSelect.addEventListener('change', () => {
   if (v && v !== hub.current) location.href = projectHref(v) + location.hash;
 });
 
-function detachedCard(id) {
+function detachedCard(err) {
+  const id = err.project;
+  if (!err.registered) {
+    return h('div', { class: 'state detached-card' },
+      h('h2', { text: `${id || 'This index'} is not a registered project` }),
+      h('p', { text: 'No index with this ID is in the registry. Pick an index from the list at the top, or see them all:' }),
+      copyable('graphlume ui projects'));
+  }
   return h('div', { class: 'state detached-card' },
     h('h2', { text: `${id || 'This index'} is not attached to the hub` }),
     h('p', { text: 'Its index is untouched. Add it back to see it here, or pick another index from the list at the top.' }),
     hub.on && id && h('p', null, h('button', { type: 'button', class: 'top-action-btn', text: 'Add it back', onclick: async (e) => {
       e.target.disabled = true;
-      try { await hubChange(id, true); location.href = projectHref(id); } catch (err) { e.target.disabled = false; toast(err.message); }
+      try { await hubChange(id, true); location.href = projectHref(id); } catch (x) { e.target.disabled = false; toast(x.message); }
     } })),
-    copyable(`graphlume ui attach ${id || '<id>'}`));
+    copyable(err.attach || `graphlume ui attach ${id ? shellQuote(id) : '<id>'}`));
 }
 
 /* Cleanup of a registered project, from the Indexes page. The hub says what
@@ -3048,12 +3117,12 @@ async function cleanLoad() {
 async function cleanPost(path, body) {
   const res = await fetch(`${HUB}/clean/${path}`, {
     method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-GraphLume-Hub-Token': hub.token },
+    headers: hubHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(body),
   });
   let out = {};
   try { out = await res.json(); } catch { /* the status says enough */ }
-  if (!res.ok) throw new Error(out.error || `The hub answered ${res.status}.`);
+  if (!res.ok) throw hubWriteError(res, out);
   return out;
 }
 
@@ -3253,7 +3322,7 @@ function indexesView() {
   return [
     h('h1', { class: 'page-title', text: 'Indexes' }),
     h('p', { class: 'lede', text: 'Every repository GraphLume has registered on this machine. Attached ones are served by this hub and listed at the top of the page; adding or removing one changes only that list, never an index.' }),
-    hub.current && hub.on && !hub.projects.some((p) => p.id === hub.current && p.attached) && detachedCard(hub.current),
+    hub.current && hub.on && !hub.projects.some((p) => p.id === hub.current && p.attached) && detachedCard({ project: hub.current, registered: hub.projects.some((p) => p.id === hub.current) }),
     panelBox,
     box,
   ];
@@ -3460,10 +3529,8 @@ function refreshIndexState() {
     chip.replaceChildren(h('span', { class: 'chip-t', text: `rev ${a.index_revision ?? '?'}${sha ? ' · ' + sha : ''} · ${status}` }));
     chip.className = `index-chip${p.head_matches_build === false ? ' stale' : ''}`;
     chip.title = p.caveat || `Index revision ${a.index_revision ?? 'unknown'}; ${p.exact_share == null ? 'the share proven by a compiler is unknown' : `${Math.round(p.exact_share * 100)}% of bound references proven by a compiler`}.`;
-    if (indexState.rev != null && indexState.rev !== a.index_revision) {
-      kept.clear();
-      toast('The index was rebuilt. Answers below may be from the previous revision; reload the page to refresh them.');
-    }
+    // A change of the index (a rebuild or an incremental update) has
+    // already emptied kept: see noteRevision.
     kept.set(keptKey('overview', {}), Promise.resolve(a));
     indexState.rev = a.index_revision;
     return { rev: a.index_revision, status, sha };

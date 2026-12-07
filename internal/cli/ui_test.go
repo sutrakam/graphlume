@@ -335,7 +335,8 @@ func TestUIOpenOpensTheServedURL(t *testing.T) {
 	url := waitForURL(t, buf)
 	select {
 	case got := <-opened:
-		if got != url {
+		// The page, with the hub token the page keeps for its writes.
+		if !strings.HasPrefix(got, url+"?hub_token=") {
 			t.Errorf("--open opened %q, the portal is at %q", got, url)
 		}
 		if body := getText(t, got); !strings.Contains(body, "<title>GraphLume") {

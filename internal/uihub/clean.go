@@ -1,9 +1,9 @@
 package uihub
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -88,6 +88,10 @@ type CleanResult struct {
 // planLife is how long a preview can still be applied; a variable for the tests.
 var planLife = 3 * time.Minute
 
+// cleanHoldWait bounds how long a cleanup waits for requests reading a
+// project to finish before it gives up.
+const cleanHoldWait = 10 * time.Second
+
 type storedPlan struct {
 	ids, parts []string
 	digest     string
@@ -110,7 +114,7 @@ func (s *server) cleanOn(w http.ResponseWriter) bool {
 }
 
 func (s *server) authorised(w http.ResponseWriter, r *http.Request) bool {
-	if s.Token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get(HubAuthHeader)), []byte(s.Token)) != 1 {
+	if !s.tokenOK(r) {
 		writeErr(w, http.StatusForbidden, "missing or wrong hub token", nil)
 		return false
 	}
@@ -277,9 +281,18 @@ func (s *server) cleanApply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "the projects changed since the preview; preview again", nil)
 		return
 	}
-	// Close what the hub holds open before its files go.
+	// Close what the hub holds open before its files go, and keep it closed
+	// until they have gone: a page asking meanwhile would reopen the index
+	// being deleted.
+	holdCtx, cancel := context.WithTimeout(r.Context(), cleanHoldWait)
+	defer cancel()
 	for _, id := range plan.ids {
-		s.Runtimes.Retire(id)
+		unhold, err := s.Runtimes.Hold(holdCtx, id)
+		if err != nil {
+			writeErr(w, http.StatusConflict, fmt.Sprintf("%s is still being read; try again in a moment", id), nil)
+			return
+		}
+		defer unhold()
 	}
 	done, err := s.Cleaner.Run(plan.ids, plan.parts, false)
 	if err != nil && len(done) == 0 {

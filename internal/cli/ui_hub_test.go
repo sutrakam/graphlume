@@ -113,8 +113,9 @@ func TestUIPrintURLNamesTheProjectPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "http://127.0.0.1:7788/p/" + id + "/"; strings.TrimSpace(out) != want {
-		t.Errorf("--print-url = %q, want %q", strings.TrimSpace(out), want)
+	first, _, _ := strings.Cut(out, "\n") // a note on stderr may follow
+	if want := "http://127.0.0.1:7788/p/" + id + "/"; first != want {
+		t.Errorf("--print-url = %q, want %q", first, want)
 	}
 }
 

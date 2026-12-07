@@ -4,6 +4,7 @@ import (
 	"bufio"
 	stdctx "context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +28,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
 
 	"github.com/spf13/cobra"
@@ -58,18 +61,127 @@ func findByRoot(ps []uihub.Project, root string) (uihub.Project, bool) {
 	return uihub.Project{}, false
 }
 
-// hubProjectID is this repository's registry ID, or its directory name when
-// it is not registered (the ID registration would give it). It only reads.
-func hubProjectID(g *Global) string {
+// hubProject is what --print-url says about this repository.
+type hubProject struct {
+	ID         string
+	Registered bool // the registry has this root
+	Indexed    bool // the root has an index
+	Attached   bool // the hub serves it
+}
+
+// hubProjectFor is this repository's registry ID, or the ID registration
+// would give it when the registry does not have it yet. It only reads.
+func hubProjectFor(g *Global) hubProject {
 	root := g.Config().RepoRoot
-	if home, err := hubHome(); err == nil {
-		if ps, err := hubCatalog(home).Load(); err == nil {
-			if p, ok := findByRoot(ps, root); ok {
-				return p.ID
-			}
+	out := hubProject{ID: filepath.Base(multirepo.CanonicalPath(root))}
+	if _, err := os.Stat(g.DBPath()); err == nil {
+		out.Indexed = true
+	}
+	home, err := hubHome()
+	if err != nil {
+		return out
+	}
+	if ps, err := hubCatalog(home).Load(); err == nil {
+		if p, ok := findByRoot(ps, root); ok {
+			out.ID, out.Registered, out.Attached = p.ID, true, p.Attached
+			return out
 		}
 	}
-	return filepath.Base(root)
+	if reg, err := multirepo.LoadGlobalRegistry(home); err == nil {
+		out.ID = registrationID(reg.Projects, root)
+	}
+	return out
+}
+
+// registrationID is the ID multirepo.RegisterProject gives root: its base
+// name, or the base name and a short hash of the canonical root when another
+// registered project whose directory still exists uses that name (entries
+// whose directory is gone are dropped by the registration). A test holds it
+// to the registry's own answer.
+func registrationID(existing []multirepo.ProjectEntry, root string) string {
+	canon := multirepo.CanonicalPath(root)
+	id := filepath.Base(canon)
+	for _, p := range existing {
+		if multirepo.CanonicalPath(p.RootPath) == canon {
+			continue
+		}
+		if _, err := os.Stat(p.RootPath); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if p.ID == id {
+			sum := sha256.Sum256([]byte(canon))
+			return id + "-" + hex.EncodeToString(sum[:])[:8]
+		}
+	}
+	return id
+}
+
+// The hub's token is written to a file in the process registry's directory,
+// which only this user can read, so that a `ui` joining the hub can print a
+// URL carrying it. No route of the hub returns it.
+
+func hubTokenPath(pid int) (string, error) {
+	dir, err := procreg.Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, strconv.Itoa(pid)+".hub-token"), nil
+}
+
+func writeHubToken(pid int, token string) error {
+	path, err := hubTokenPath(pid)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".hub-token-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	_, werr := tmp.WriteString(token)
+	cerr := tmp.Close()
+	if err := errors.Join(werr, cerr); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
+}
+
+// readHubToken is the token of the hub with this pid, or "" when there is
+// none to read.
+func readHubToken(pid int) string {
+	path, err := hubTokenPath(pid)
+	if err != nil {
+		return ""
+	}
+	b, err := os.ReadFile(path) //nolint:gosec // G304: a file named by a pid in the user's own registry directory
+	if err != nil || len(b) > 256 {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func removeHubToken(pid int) {
+	if path, err := hubTokenPath(pid); err == nil {
+		_ = os.Remove(path)
+	}
+}
+
+// loginURL is page with the hub token in its query: the page keeps the token
+// (in the browser's storage for the hub's origin) and drops it from the
+// address. Without a token it is page.
+func loginURL(page, token string) string {
+	if token == "" {
+		return page
+	}
+	return page + "?hub_token=" + url.QueryEscape(token)
 }
 
 // ensureAttached checks this repository has an index, registers it when the
@@ -154,6 +266,10 @@ func portalRuntime(parent *Global) uihub.Builder {
 		}
 		srv, closeServer, err := openAgentServer(ctx, pg, agentServerOptions{Profile: config.MCPFull, EstateOptional: true})
 		if err != nil {
+			if store.IsCorrupt(err) {
+				// The hub names the fix for this one (index_corrupt).
+				return nil, nil, &uihub.IndexCorruptError{Err: err}
+			}
 			return nil, nil, err
 		}
 		inv, err := srv.NewInvoker(ctx, "portal")
@@ -165,6 +281,7 @@ func portalRuntime(parent *Global) uihub.Builder {
 			Project: pg.Config().ProjectName,
 			Version: Version,
 			Profile: string(config.MCPFull),
+			Log:     pg.Log(),
 		})
 		// The answer cache Studio uses: on a large index overview, coverage
 		// and blindspots each take seconds, and every page asks for them.
@@ -394,10 +511,10 @@ func printProjects(out io.Writer, home string, ps []uihub.Project) error {
 			p.ID, p.Name, hub, p.Status, humanAge(p.LastIndexedAt), langs, homeRelative(home, p.Path))
 		switch p.Status {
 		case uihub.StatusNotIndexed:
-			fixes = append(fixes, fmt.Sprintf("%s: run 'graphlume index' in %s", p.ID, homeRelative(home, p.Path)))
+			fixes = append(fixes, fmt.Sprintf("%s: run 'graphlume index' in %s", p.ID, uihub.ShellQuote(homeRelative(home, p.Path))))
 		case uihub.StatusPathMissing:
 			if p.Attached {
-				fixes = append(fixes, fmt.Sprintf("%s: its directory is gone; 'graphlume ui detach %s'", p.ID, p.ID))
+				fixes = append(fixes, fmt.Sprintf("%s: its directory is gone; 'graphlume ui detach %s'", p.ID, uihub.ShellQuote(p.ID)))
 			}
 		}
 	}

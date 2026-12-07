@@ -97,3 +97,12 @@ func (l *Live) Lookup(id string) (Project, bool) {
 	p, ok := l.byID[id]
 	return p, ok && p.Attached
 }
+
+// Registered returns a project the registry has, attached or not.
+func (l *Live) Registered(id string) (Project, bool) {
+	l.Refresh()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	p, ok := l.byID[id]
+	return p, ok && p.Path != ""
+}
