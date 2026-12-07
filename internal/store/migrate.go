@@ -158,7 +158,7 @@ func Migrate(ctx context.Context, db *sql.DB, now func() int64) (applied []int, 
 		return nil, fmt.Errorf("read the schema: %w", err)
 	}
 	if created {
-		applied, ok, err := migrateCreated(ctx, w, now)
+		applied, ok, err := migrateCreated(ctx, db, now)
 		if err != nil || ok {
 			return applied, err
 		}
@@ -231,7 +231,11 @@ func Migrate(ctx context.Context, db *sql.DB, now func() int64) (applied []int, 
 // ok is false when the database was no longer empty once the write lock was
 // held: another migrator created it in between, and the caller upgrades it as
 // an existing database, unstamped by this call.
-func migrateCreated(ctx context.Context, w *sql.DB, now func() int64) (applied []int, ok bool, err error) {
+//
+// Like Migrate it is handed the reader pool and takes the writer itself, so
+// the transaction begins IMMEDIATE on the writer whoever calls it.
+func migrateCreated(ctx context.Context, db *sql.DB, now func() int64) (applied []int, ok bool, err error) {
+	w := writerOf(db)
 	migrations, err := LoadMigrations()
 	if err != nil {
 		return nil, false, err
