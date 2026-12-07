@@ -92,3 +92,31 @@ func TestRustAnalyzerPrefersRustupsOwnOverThePinnedOne(t *testing.T) {
 		t.Fatalf("Available = %+v, %v; want rustup's own", inst, ok)
 	}
 }
+
+func TestRustAnalyzerOnPathWinsOverThePinnedOneWithoutRustup(t *testing.T) {
+	own := writePinnedRA(t)
+	r := newFakeRunner("rust-analyzer") // a Homebrew or source build; no rustup
+	r.handlers["rust-analyzer"] = func(Command) (Result, error) {
+		return Result{Stdout: []byte("rust-analyzer 1.95.0\n")}, nil
+	}
+	p := &Provisioner{Runner: r, Policy: config.ProvisionNever, Audit: &MemoryAudit{}}
+	inst, ok := p.Available(context.Background(), pinnedRA())
+	if !ok || inst.Path != fakeBin("rust-analyzer") || inst.Version != "rust-analyzer 1.95.0" {
+		t.Fatalf("Available = %+v, %v; want the user's own on PATH, not %s", inst, ok, own)
+	}
+}
+
+func TestRustAnalyzerOnPathThatCannotRunFallsBackToThePinnedOneWithoutRustup(t *testing.T) {
+	own := writePinnedRA(t)
+	r := newFakeRunner("rust-analyzer")
+	r.handlers["rust-analyzer"] = func(c Command) (Result, error) {
+		if c.Path != own {
+			return Result{ExitCode: 1}, nil
+		}
+		return Result{Stdout: []byte("rust-analyzer 1.93.0\n")}, nil
+	}
+	p := &Provisioner{Runner: r, Policy: config.ProvisionNever, Audit: &MemoryAudit{}}
+	if inst, ok := p.Available(context.Background(), pinnedRA()); !ok || inst.Path != own {
+		t.Fatalf("Available = %+v, %v; want the pinned binary", inst, ok)
+	}
+}

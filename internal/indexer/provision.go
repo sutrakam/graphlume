@@ -595,21 +595,26 @@ func (p *Provisioner) Available(ctx context.Context, pin Pin) (Installed, bool) 
 		return Installed{}, false
 	}
 	if pin.Indexer == SCIPRustAnalyzer {
-		// rustup's own first: it matches the toolchain's proc-macro ABI. A
-		// rustup proxy without the component, or no rustup at all, falls
-		// back to the pinned release GraphLume installed.
+		// rustup's own first: it matches the toolchain's proc-macro ABI.
+		// Otherwise the one on PATH, as for every tool; the pinned release
+		// GraphLume installed is only used when that cannot run, below.
 		if real, ok := rustupWhich(ctx, p.Runner, p.Audit); ok {
 			pathTo = real
-		} else if own, ok := pinnedBinary(pin); ok {
-			pathTo = own
 		}
 	}
 	inst := Installed{Indexer: pin.Indexer, Path: pathTo, Preexisting: true, Shipped: isShipped(pathTo)}
 	if len(pin.VersionArgs) > 0 {
-		res, runErr := p.Runner.Run(ctx, probeCommand(pathTo, pin.VersionArgs))
-		recordErr(p.Audit, ActionProbe, AuditRecord{
-			Indexer: pin.Indexer, Language: pin.Language, Result: res,
-		}, runErr)
+		res, runErr := p.probeVersion(ctx, pin, pathTo)
+		failed := (runErr != nil || res.ExitCode != 0) && !probeTimedOut(res, runErr)
+		if pin.Indexer == SCIPRustAnalyzer && failed {
+			// What is on PATH cannot report its version: a rustup proxy
+			// without the component, typically. The pinned release, if
+			// GraphLume installed it, stands in.
+			if own, ok := pinnedBinary(pin); ok && own != pathTo {
+				inst.Path, inst.Shipped = own, isShipped(own)
+				res, runErr = p.probeVersion(ctx, pin, own)
+			}
+		}
 		switch {
 		case runErr == nil && res.ExitCode == 0:
 			inst.Version = firstLine(string(res.Stdout))
@@ -635,6 +640,15 @@ func (p *Provisioner) Available(ctx context.Context, pin Pin) (Installed, bool) 
 		}
 	}
 	return inst, true
+}
+
+// probeVersion runs pin's version probe on path and audits it.
+func (p *Provisioner) probeVersion(ctx context.Context, pin Pin, path string) (Result, error) {
+	res, runErr := p.Runner.Run(ctx, probeCommand(path, pin.VersionArgs))
+	recordErr(p.Audit, ActionProbe, AuditRecord{
+		Indexer: pin.Indexer, Language: pin.Language, Result: res,
+	}, runErr)
+	return res, runErr
 }
 
 func (p *Provisioner) dockerAvailable(ctx context.Context, pin Pin) (Installed, bool) {
