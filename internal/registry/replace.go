@@ -250,19 +250,21 @@ func (r *Registry) replaceFileTx(
 
 	if o.hasContent {
 		o.content = searchableText(o.content)
-		res, err := st.fts.ExecContext(ctx, file.Path, o.content, search.ExpandIdentifiers(o.content))
-		if err != nil {
-			return fmt.Errorf("registry: ReplaceFile %q: index text: %w", file.Path, err)
-		}
-		rowid, err := res.LastInsertId()
-		if err != nil {
-			return fmt.Errorf("registry: ReplaceFile %q: read fts rowid: %w", file.Path, err)
-		}
-		if _, err := st.ftsMap.ExecContext(ctx, rowid, fileID); err != nil {
-			return fmt.Errorf("registry: ReplaceFile %q: map fts row: %w", file.Path, err)
-		}
-		if err := storeFileText(ctx, tx, st, fileID, o.content); err != nil {
-			return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
+		if !rows.textKept {
+			res, err := st.fts.ExecContext(ctx, file.Path, o.content, search.ExpandIdentifiers(o.content))
+			if err != nil {
+				return fmt.Errorf("registry: ReplaceFile %q: index text: %w", file.Path, err)
+			}
+			rowid, err := res.LastInsertId()
+			if err != nil {
+				return fmt.Errorf("registry: ReplaceFile %q: read fts rowid: %w", file.Path, err)
+			}
+			if _, err := st.ftsMap.ExecContext(ctx, rowid, fileID); err != nil {
+				return fmt.Errorf("registry: ReplaceFile %q: map fts row: %w", file.Path, err)
+			}
+			if err := storeFileText(ctx, tx, st, fileID, o.content); err != nil {
+				return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
+			}
 		}
 		if err := insertDefinitionTexts(ctx, st.defs, o.content, DefinitionSpansOf(symbols)); err != nil {
 			return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
@@ -289,6 +291,9 @@ type replacedRows struct {
 	removedVectors int64
 	realID         map[int64]int64
 	keptVectors    map[int64]bool // symbol ids whose vector stayed in place
+	// textKept: the in-place path kept the file's stored text, which is
+	// already the text the caller supplied (storedTextIsCurrent).
+	textKept bool
 }
 
 // replaceByDelete is the original replacement: delete the file row (its

@@ -189,10 +189,29 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 	}
 	keptJSON := jsonIDs(kept)
 	affectedJSON, changedJSON, goneJSON := jsonIDs(affected), jsonIDs(changed), jsonIDs(gone)
-	steps := []sqlStep{
-		{"delete fts rows", `DELETE FROM files_fts WHERE rowid IN (SELECT fts_rowid FROM files_fts_map WHERE file_id = ?)`, []any{fileID}},
-		{"delete fts map", `DELETE FROM files_fts_map WHERE file_id = ?`, []any{fileID}},
-		{"delete file text", `DELETE FROM file_text WHERE file_id = ?`, []any{fileID}},
+	// The file's stored text (files_fts, its map row, file_text) stays when the
+	// file's bytes are the ones it was stored from: a file read again only for
+	// its event edges (pipeline withEventRereads) is unchanged on disk, and
+	// deleting and re-tokenising its text bought nothing. Kept only when the
+	// row's content hash equals the new one, the caller has text to store and
+	// the file has a text row now, so a file that had none, or whose text is
+	// no longer indexed, is handled as before. The kept text is what an
+	// unchanged file that was not read again holds; the definition rows are
+	// still rebuilt, since they hang on the symbols.
+	keepText, err := storedTextIsCurrent(ctx, tx, fileID, file.ContentHash, hasContent)
+	if err != nil {
+		return err
+	}
+	out.textKept = keepText
+	var steps []sqlStep
+	if !keepText {
+		steps = append(steps,
+			sqlStep{"delete fts rows", `DELETE FROM files_fts WHERE rowid IN (SELECT fts_rowid FROM files_fts_map WHERE file_id = ?)`, []any{fileID}},
+			sqlStep{"delete fts map", `DELETE FROM files_fts_map WHERE file_id = ?`, []any{fileID}},
+			sqlStep{"delete file text", `DELETE FROM file_text WHERE file_id = ?`, []any{fileID}},
+		)
+	}
+	steps = append(steps, []sqlStep{
 		{"delete edges evidenced by file", `
 			DELETE FROM edges WHERE index_run_id = ? AND evidence_file = ?
 			   AND id NOT IN (SELECT value FROM json_each(?))`, []any{runID, file.Path, keptJSON}},
@@ -217,7 +236,7 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 			 WHERE resolved_symbol_id IN (SELECT value FROM json_each(?))`, []any{affectedJSON}},
 		{"delete test coverage", `DELETE FROM symbol_coverage WHERE symbol_id IN (SELECT id FROM symbols WHERE file_id = ?)`, []any{fileID}},
 		{"delete compiler coverage", `DELETE FROM compiler_coverage WHERE file_id = ?`, []any{fileID}},
-	}
+	}...)
 	for _, t := range perFileTables {
 		steps = append(steps, sqlStep{"clear " + t, `DELETE FROM ` + t + ` WHERE file_id = ?`, []any{fileID}})
 	}
@@ -338,6 +357,26 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 	*rep = ReplaceReport{Kept: len(m.Pairs), Removed: len(m.Removed), Added: len(m.Added), Touching: touching, KeptCompilerEdges: kept}
 	out.removedVectors, out.realID, out.keptVectors = removedVectors, realID, keptVec
 	return nil
+}
+
+// storedTextIsCurrent reports whether the file's stored text was stored from
+// the bytes whose hash is contentHash, so an in-place replace that would store
+// the same text again can keep it: the caller has text to store (hasContent),
+// the hash is known, it equals the file row's, and the file has a text row.
+// The text is the redacted, searchable form of the bytes, a function of them,
+// and an unchanged file not read again keeps the same rows.
+func storedTextIsCurrent(ctx context.Context, tx *sql.Tx, fileID int64, contentHash string, hasContent bool) (bool, error) {
+	if !hasContent || contentHash == "" {
+		return false, nil
+	}
+	var stored string
+	var mapped bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT content_hash, EXISTS (SELECT 1 FROM files_fts_map WHERE file_id = ?1)
+		  FROM files WHERE id = ?1`, fileID).Scan(&stored, &mapped); err != nil {
+		return false, fmt.Errorf("read the stored content hash: %w", err)
+	}
+	return mapped && stored == contentHash, nil
 }
 
 // keptVectorIDs is the ids among ids that hold a row in symbol_embeddings.
