@@ -286,6 +286,9 @@ func TestJavaConsentIsRememberedPerRepository(t *testing.T) {
 }
 
 func TestRustSetupOffersRustupWhenPresentAndThePinOtherwise(t *testing.T) {
+	// SetupItems offers nothing under GRAPHLUME_OFFLINE; pin it so the test
+	// does not depend on how the suite is invoked.
+	t.Setenv(security.OfflineEnv, "")
 	pin := Pin{Indexer: SCIPRustAnalyzer, Language: LangRust, Version: "2026-11-16", Binary: "rust-analyzer",
 		Channel: ChannelStandaloneRelease, ReleaseURL: "https://example.invalid/ra.gz",
 		ReleaseSHA256: strings.Repeat("a", 64), ReleaseArchive: ArchiveGz}
