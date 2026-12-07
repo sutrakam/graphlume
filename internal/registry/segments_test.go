@@ -134,3 +134,39 @@ func TestWriterInvalidatesTheSegmentIndex(t *testing.T) {
 		t.Errorf("a receiver a Writer added after the build: got %v, want [beta.Two]", got)
 	}
 }
+
+// A lookup between two of one Writer's batches rebuilds the index and sets
+// the marker; the Writer's later batches must clear it again.
+func TestWriterInvalidatesTheSegmentIndexInEveryBatch(t *testing.T) {
+	ctx := context.Background()
+	r, _ := newTestRegistry(t)
+	run, err := r.BeginRun(ctx, "auto", "rev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := r.NewWriter(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = w.Close() }()
+	write := func(path, recv string) {
+		fid, err := w.AddFile(ctx, &model.File{Path: path, Language: "go", ContentHash: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.AddReference(ctx, fid, Reference{Name: "m", Kind: "call", Receiver: recv, Line: 1, Col: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.go", "alpha.One")
+	if got, _ := r.ReceiversWithSegments(ctx, run.ID, []string{"alpha"}); len(got) != 1 {
+		t.Fatalf("build between batches: %v", got)
+	}
+	write("b.go", "beta.Two")
+	if got, _ := r.ReceiversWithSegments(ctx, run.ID, []string{"beta"}); !slices.Equal(got, []string{"beta.Two"}) {
+		t.Errorf("a receiver the same Writer added in a later batch: got %v, want [beta.Two]", got)
+	}
+}
