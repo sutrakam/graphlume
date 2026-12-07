@@ -175,3 +175,23 @@ func hamming(a, b []byte) int {
 	}
 	return d
 }
+
+// TestShortlistRefusesALongerQuery: a query with more sign bits than a row
+// holds (a model of another dimension than the corpus) has no meaningful
+// distance to any row. It returns no candidates instead of panicking.
+func TestShortlistRefusesALongerQuery(t *testing.T) {
+	t.Parallel()
+	m := NewBitMatrix(64)
+	m.Add(1, make([]byte, 8))
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("Shortlist panicked on a longer query: %v", r)
+		}
+	}()
+	if got := m.Shortlist(make([]byte, 9), 5); got != nil {
+		t.Errorf("Shortlist of a longer query = %v, want nil", got)
+	}
+	if got := m.Shortlist(make([]byte, 8), 5); len(got) != 1 {
+		t.Errorf("Shortlist of a full-length query = %v, want one candidate", got)
+	}
+}

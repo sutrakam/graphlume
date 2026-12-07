@@ -20,6 +20,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
 )
 
@@ -332,14 +333,16 @@ func TestOfflineUsesCacheAndNeverDials(t *testing.T) {
 }
 
 // TestOfflineWithoutCacheFailsClearly: offline and not cached is an
-// ErrOffline that says what to do, with no request and no consent.
+// ErrOffline that says what to do, with no request and no consent. The
+// mirror is a network host (it is never dialled): a loopback one is not the
+// network, see TestOfflinePermitsALoopbackMirror.
 func TestOfflineWithoutCacheFailsClearly(t *testing.T) {
 	e := newEnv(t)
 	body := asset(64)
 	pin := pinFor(body)
-	srv := newServer(t, pin.AssetName, body)
+	const remote = "https://models.invalid/"
 	t.Setenv(download.OfflineEnv, "1")
-	_, err := Enable(context.Background(), Ask{Explicit: true}, e.opts(pin, srv.URL))
+	_, err := Enable(context.Background(), Ask{Explicit: true}, e.opts(pin, remote))
 	if !errors.Is(err, download.ErrOffline) {
 		t.Fatalf("err = %v, want ErrOffline", err)
 	}
@@ -348,15 +351,48 @@ func TestOfflineWithoutCacheFailsClearly(t *testing.T) {
 			t.Errorf("error %q does not mention %q", err, s)
 		}
 	}
-	if srv.requests() != 0 || e.consent(t).Enabled || len(e.cacheFiles(t)) != 0 {
-		t.Errorf("%d requests, consent %+v, cache %v", srv.requests(), e.consent(t), e.cacheFiles(t))
+	if e.consent(t).Enabled || len(e.cacheFiles(t)) != 0 {
+		t.Errorf("consent %+v, cache %v", e.consent(t), e.cacheFiles(t))
 	}
 	// Options.Offline forbids the network on its own as well.
 	t.Setenv(download.OfflineEnv, "")
-	o := e.opts(pin, srv.URL)
+	o := e.opts(pin, remote)
 	o.Offline = true
-	if _, err := Ensure(context.Background(), o); !errors.Is(err, download.ErrOffline) || srv.requests() != 0 {
-		t.Errorf("Options.Offline: %v after %d requests", err, srv.requests())
+	if _, err := Ensure(context.Background(), o); !errors.Is(err, download.ErrOffline) {
+		t.Errorf("Options.Offline: %v, want ErrOffline", err)
+	}
+}
+
+// TestOfflinePermitsALoopbackMirror: GRAPHLUME_OFFLINE forbids the network,
+// and plain http to a loopback address is this machine, as download.Verified
+// treats it. A mirror served there installs offline, checksum still applied.
+func TestOfflinePermitsALoopbackMirror(t *testing.T) {
+	e := newEnv(t)
+	body := asset(256)
+	pin := pinFor(body)
+	srv := newServer(t, pin.AssetName, body)
+	t.Setenv(download.OfflineEnv, "1")
+	res, err := Ensure(context.Background(), e.opts(pin, srv.URL))
+	if err != nil || res.Source != SourceMirror {
+		t.Fatalf("offline Ensure from a loopback mirror: %+v, %v", res, err)
+	}
+	if srv.requests() == 0 {
+		t.Error("the loopback mirror was not asked")
+	}
+
+	// The CLI also loads GRAPHLUME_OFFLINE as the environment's restriction
+	// layer (allow_network_downloads: false), which forbids every download,
+	// a loopback mirror included: the cache or --model-dir only.
+	e2 := newEnv(t)
+	t.Setenv(download.OfflineEnv, "1")
+	o := e2.opts(pin, srv.URL)
+	o.Restrictions = restricted(t, security.Layer{Name: "environment (GRAPHLUME_OFFLINE=1)", AllowNetworkDownloads: no(), Environment: true})
+	before := srv.requests()
+	if _, err := Ensure(context.Background(), o); !errors.Is(err, security.ErrRestricted) {
+		t.Errorf("offline with the environment's restriction: %v, want ErrRestricted", err)
+	}
+	if srv.requests() != before {
+		t.Error("a request was made under the environment's restriction")
 	}
 }
 
@@ -506,7 +542,7 @@ func TestLocateNeverDialsAndChecksTheCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(download.OfflineEnv, "1")
-	if _, err := Ensure(context.Background(), e.opts(pin, srv.URL)); !errors.Is(err, download.ErrOffline) {
+	if _, err := Ensure(context.Background(), e.opts(pin, "https://models.invalid/")); !errors.Is(err, download.ErrOffline) {
 		t.Errorf("offline over a corrupt cache: %v", err)
 	}
 }

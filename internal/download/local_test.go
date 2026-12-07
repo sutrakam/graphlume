@@ -28,7 +28,7 @@ func TestLocalWriteFailureIsNotANetworkFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	_, done, err := fetchPart(context.Background(), srv.Client(), srv.URL, f, 0, 4096)
+	_, done, err := fetchPart(context.Background(), srv.Client(), srv.URL, f, 0, 4096, false)
 	if done || err == nil {
 		t.Fatalf("a failed write reported done=%v err=%v", done, err)
 	}

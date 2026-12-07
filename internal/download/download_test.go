@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/errs"
 )
 
 // cuttingServer serves body, dropping the connection after cut bytes on the
@@ -286,5 +288,64 @@ func TestOfflinePermitsLoopback(t *testing.T) {
 	err := Verified(context.Background(), Request{URL: "https://example.invalid/x", SHA256: digest(body), Dest: filepath.Join(t.TempDir(), "g"), What: "g"})
 	if !errors.Is(err, ErrOffline) {
 		t.Fatalf("a network fetch was allowed offline: %v", err)
+	}
+}
+
+// TestAClientErrorIsNotTransient: a 4xx answer will not change on retry, so
+// it is not reported as transient. 404 and 410 are not_found; another 4xx is
+// invalid. 408 and 429 do change on retry, and are retried.
+func TestAClientErrorIsNotTransient(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		kind   errs.Kind
+		calls  int32
+	}{
+		{http.StatusNotFound, errs.KindNotFound, 1},
+		{http.StatusGone, errs.KindNotFound, 1},
+		{http.StatusForbidden, errs.KindInvalid, 1},
+		{http.StatusTooManyRequests, errs.KindTransient, attempts},
+	} {
+		t.Run(strconv.Itoa(c.status), func(t *testing.T) {
+			var calls int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				atomic.AddInt32(&calls, 1)
+				w.WriteHeader(c.status)
+			}))
+			defer ts.Close()
+			dest := filepath.Join(t.TempDir(), "x")
+			err := Verified(context.Background(), Request{URL: ts.URL, SHA256: digest(nil), Dest: dest, What: "x"})
+			if got := errs.KindOf(err); got != c.kind {
+				t.Errorf("HTTP %d: kind %q (%v), want %q", c.status, got, err, c.kind)
+			}
+			if errors.Is(err, ErrChecksumMismatch) {
+				t.Errorf("HTTP %d reported as a checksum mismatch: %v", c.status, err)
+			}
+			if n := atomic.LoadInt32(&calls); n != c.calls {
+				t.Errorf("HTTP %d: %d requests, want %d", c.status, n, c.calls)
+			}
+		})
+	}
+}
+
+// TestAnUnpinnedSizeOverTheCapIsTooLarge: with no pinned size, a body over
+// the cap is refused as too large, not cut at the cap and then reported as
+// a checksum mismatch.
+func TestAnUnpinnedSizeOverTheCapIsTooLarge(t *testing.T) {
+	body := []byte("0123456789")
+	ts, _ := countingServer(t, body)
+	dest := filepath.Join(t.TempDir(), "x")
+	err := verified(context.Background(), Request{URL: ts.URL, SHA256: digest(body), Dest: dest, What: "x"}, int64(len(body))-1)
+	if !errors.Is(err, ErrTooLarge) || errors.Is(err, ErrChecksumMismatch) {
+		t.Fatalf("err = %v, want ErrTooLarge", err)
+	}
+	if got := errs.KindOf(err); got != errs.KindUnsupported {
+		t.Errorf("kind %q, want unsupported", got)
+	}
+	if _, statErr := os.Stat(dest); statErr == nil {
+		t.Error("an oversize download was left on disk")
+	}
+	// Exactly the cap is accepted.
+	if err := verified(context.Background(), Request{URL: ts.URL, SHA256: digest(body), Dest: dest, What: "x"}, int64(len(body))); err != nil {
+		t.Fatalf("a body of exactly the cap: %v", err)
 	}
 }

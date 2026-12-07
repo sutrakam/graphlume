@@ -248,7 +248,10 @@ func Ensure(ctx context.Context, o Options) (Result, error) {
 		return res, nil
 	}
 
-	if o.offline() {
+	// Offline forbids the network. Plain http to a loopback address is this
+	// machine, not the network, and download.Verified permits it offline;
+	// the same rule applies here so the two never disagree.
+	if o.offline() && !download.AllowedLoopback(o.url()) {
 		return Result{}, fmt.Errorf("%w: semantic model %s is not in the cache (%s); copy %s there, "+
 			"pass --model-dir DIR with a directory holding it, or unset %s",
 			download.ErrOffline, pin.ModelID, dir, pin.AssetName, download.OfflineEnv)

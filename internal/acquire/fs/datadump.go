@@ -27,12 +27,13 @@ func isDataExt(rel string) bool { return dataDumpExts[strings.ToLower(path.Ext(r
 const dumpRowLines = 20
 
 // sqlHeadIsData reports whether a .sql file's first binarySniffLen bytes are
-// rows and no schema. A file that cannot be read is not called data.
-func sqlHeadIsData(full, rel string) bool {
+// rows and no schema. rel is repo-relative and read through root. A file that
+// cannot be read, or is not a regular file, is not called data.
+func sqlHeadIsData(root *os.Root, rel string) bool {
 	if strings.ToLower(path.Ext(rel)) != ".sql" {
 		return false
 	}
-	f, err := os.Open(full) //nolint:gosec // G304: a path the walker found under the root
+	f, err := openRegular(root, osRel(rel))
 	if err != nil {
 		return false
 	}

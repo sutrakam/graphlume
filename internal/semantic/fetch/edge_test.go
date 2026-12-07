@@ -429,7 +429,8 @@ func TestEdgeOfflineWithStaleConsent(t *testing.T) {
 	if _, err := Locate(e.consent(t), newPin, e.cache); !errors.Is(err, ErrNotConsented) {
 		t.Fatalf("Locate with consent for another asset = %v, want ErrNotConsented", err)
 	}
-	_, err := Enable(context.Background(), Ask{Explicit: true}, e.opts(newPin, srv.URL))
+	// A network mirror: a loopback one is this machine, which offline allows.
+	_, err := Enable(context.Background(), Ask{Explicit: true}, e.opts(newPin, "https://models.invalid/"))
 	if !errors.Is(err, download.ErrOffline) || !strings.Contains(err.Error(), "--model-dir") {
 		t.Fatalf("offline enable of an uncached asset = %v; want ErrOffline naming --model-dir", err)
 	}

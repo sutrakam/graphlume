@@ -58,8 +58,13 @@ type Candidate struct {
 // Shortlist returns the k vectors nearest to query by Hamming distance,
 // nearest first, ties broken by ascending id, so the result does not depend
 // on insertion order.
+//
+// A query with more sign bits than a row holds comes from a model of another
+// dimension than the corpus; it is near nothing, and Shortlist returns nil
+// rather than panic in a serving path. A shorter query is zero-padded, as Add
+// pads a shorter row.
 func (m *BitMatrix) Shortlist(query []byte, k int) []Candidate {
-	if k <= 0 || len(m.ids) == 0 {
+	if k <= 0 || len(m.ids) == 0 || len(query) > 8*m.Words {
 		return nil
 	}
 	q := make([]uint64, m.Words)

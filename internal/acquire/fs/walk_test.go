@@ -41,6 +41,17 @@ func writeTree(t *testing.T, root string, files map[string]string) {
 	}
 }
 
+// openTestRoot opens dir as an os.Root closed when the test ends.
+func openTestRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	return r
+}
+
 func walkTree(t *testing.T, root string, cfg config.Config, opts ...Option) []Discovered {
 	t.Helper()
 	w, err := NewWalker(root, cfg, opts...)

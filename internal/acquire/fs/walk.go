@@ -379,7 +379,12 @@ func (w *Walker) WalkStreamTrusting(ctx context.Context, trust *Trust, fn func(D
 	// reaches it through the parent.
 	walkCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	st := &walkState{w: w, ctx: walkCtx, done: walkCtx.Done(), trust: trust, onEmit: fn, stop: cancel}
+	root, err := os.OpenRoot(w.root)
+	if err != nil {
+		return fmt.Errorf("read repository root %q: %w", w.root, err)
+	}
+	defer func() { _ = root.Close() }()
+	st := &walkState{w: w, root: root, ctx: walkCtx, done: walkCtx.Done(), trust: trust, onEmit: fn, stop: cancel}
 	if n := w.workers - 1; n > 0 {
 		st.sem = make(chan struct{}, n)
 	}
@@ -408,7 +413,12 @@ func (w *Walker) WalkTrusting(ctx context.Context, trust *Trust) ([]Discovered, 
 		return nil, err
 	}
 
-	st := &walkState{w: w, ctx: ctx, done: ctx.Done(), trust: trust}
+	root, err := os.OpenRoot(w.root)
+	if err != nil {
+		return nil, fmt.Errorf("read repository root %q: %w", w.root, err)
+	}
+	defer func() { _ = root.Close() }()
+	st := &walkState{w: w, root: root, ctx: ctx, done: ctx.Done(), trust: trust}
 	// One slot per worker beyond the caller's own goroutine, which does real
 	// work rather than blocking on a queue.
 	if n := w.workers - 1; n > 0 {
@@ -428,7 +438,12 @@ func (w *Walker) WalkTrusting(ctx context.Context, trust *Trust) ([]Discovered, 
 }
 
 type walkState struct {
-	w    *Walker
+	w *Walker
+	// root is the repository root, opened once for the walk. Every directory
+	// and file the walk reads is opened through it (rootopen.go), so nothing
+	// swapped in after a listing can lead the read outside the repository.
+	// os.Root is safe for concurrent use.
+	root *os.Root
 	ctx  context.Context
 	done <-chan struct{} // ctx.Done(), hoisted so the hot path never calls it
 
@@ -507,7 +522,7 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		return
 	}
 
-	entries, err := os.ReadDir(dir)
+	entries, err := readDirIn(st.root, osRel(rel))
 	if err != nil {
 		// One unreadable directory must not sink the run, but it must not
 		// vanish either: an index that silently omits a subtree looks identical
@@ -520,7 +535,7 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		return
 	}
 
-	rules = loadDirRules(rules, dir, rel, entries)
+	rules = loadDirRules(st.root, rules, rel, entries)
 
 	// Computed at most once per directory, and only if a header in it needs
 	// placing by what it sits beside. walkDir handles a directory's entries on
@@ -612,7 +627,7 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		case entry.Type()&iofs.ModeSymlink != 0:
 			st.emit(st.symlink(childPath, childRel))
 		case entry.Type().IsRegular():
-			st.emit(st.w.inspect(childPath, childRel, entry, siblings, st.trust, ctimeOf))
+			st.emit(st.w.inspect(st.root, childRel, entry, siblings, st.trust, ctimeOf))
 		default:
 			// Sockets, devices and FIFOs. Opening a FIFO blocks until a writer
 			// appears, which would hang the indexer indefinitely on a
@@ -702,8 +717,8 @@ var headPool = sync.Pool{New: func() any {
 // The language is decided from bytes the hashing loop has already read:
 // detection never opens a file a second time. A file that is skipped before or
 // during the read is identified by name alone. With a trust it stops after the
-// stat when the file provably has not changed.
-func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() langdetect.Neighbours, trust *Trust, ctimeOf func(iofs.FileInfo) (int64, bool)) Discovered {
+// stat when the file provably has not changed. Every read goes through root.
+func (w *Walker) inspect(root *os.Root, rel string, entry iofs.DirEntry, siblings func() langdetect.Neighbours, trust *Trust, ctimeOf func(iofs.FileInfo) (int64, bool)) Discovered {
 	d := Discovered{Path: rel}
 
 	info, err := entry.Info()
@@ -726,7 +741,7 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 			}
 		}
 		d.setDetection(w.detector.Detect(rel, nil, siblings))
-		d.Skipped, d.SkipReason = true, w.oversizedReason(full, rel)
+		d.Skipped, d.SkipReason = true, w.oversizedReason(root, rel)
 		return d
 	}
 
@@ -737,7 +752,7 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 	// off. The cost is one head read per .sql file. The other direction
 	// needs nothing here: a data_dump skip is never trusted (trust.go), so
 	// turning the setting on reads and hashes the file.
-	if !w.includeDataDumps && sqlHeadIsData(full, rel) {
+	if !w.includeDataDumps && sqlHeadIsData(root, rel) {
 		d.setDetection(w.detector.Detect(rel, nil, siblings))
 		d.Skipped, d.SkipReason = true, SkipDataDump
 		return d
@@ -770,13 +785,17 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 		binary bool
 	)
 	if w.deferHash {
-		binary, err = sniffFileHead(full, head)
+		binary, err = sniffFileHead(root, rel, head)
 	} else {
-		sum, binary, err = hashFileHead(full, w.maxFileSize, head)
+		sum, binary, err = hashFileHead(root, rel, w.maxFileSize, head)
 	}
 	switch {
 	case errors.Is(err, errTooLarge):
 		d.Skipped, d.SkipReason = true, SkipTooLarge
+	case errors.Is(err, errNotRegular):
+		// Listed as a regular file, opened as something else: replaced
+		// during the walk. Recorded as the listing of a FIFO would be.
+		d.Skipped, d.SkipReason = true, SkipIrregular
 	case err != nil:
 		d.Skipped, d.SkipReason = true, SkipUnreadable
 	case binary:
@@ -799,9 +818,9 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 // would never index it, so "too large" would be the wrong advice. The same
 // sniff as a file under the limit, of its head only. A data file over the
 // limit is a data dump, unless index.include_data_dumps admits those.
-func (w *Walker) oversizedReason(full, rel string) string {
+func (w *Walker) oversizedReason(root *os.Root, rel string) string {
 	switch {
-	case headIsBinary(full):
+	case headIsBinary(root, rel):
 		return SkipBinary
 	case !w.includeDataDumps && isDataExt(rel):
 		return SkipDataDump
@@ -837,10 +856,11 @@ func (w *Walker) ContentSkip(rel string, size int64, head []byte) string {
 }
 
 // headIsBinary reports whether the first binarySniffLen bytes of a file hold a
-// NUL, the test hashFileHead applies. A file that cannot be read is not called
+// NUL, the test hashFileHead applies. rel is repo-relative and read through
+// root. A file that cannot be read, or is not a regular file, is not called
 // binary.
-func headIsBinary(name string) bool {
-	f, err := os.Open(name) //nolint:gosec // G304: a path the walker found under the root
+func headIsBinary(root *os.Root, rel string) bool {
+	f, err := openRegular(root, osRel(rel))
 	if err != nil {
 		return false
 	}
@@ -874,8 +894,8 @@ var errTooLarge = errors.New("file exceeds size limit")
 // A binary file stops the read at the sniff window instead of hashing to the
 // end. There is nothing to gain from the digest of a file we will not index,
 // and repositories that commit hundreds of megabytes of binaries are common.
-func hashFile(name string, limit int64) (sum string, binary bool, err error) {
-	return hashFileHead(name, limit, nil)
+func hashFile(root *os.Root, rel string, limit int64) (sum string, binary bool, err error) {
+	return hashFileHead(root, rel, limit, nil)
 }
 
 // readBufPool recycles the 32 KB streaming read buffers used during file hashing
@@ -891,8 +911,11 @@ var readBufPool = sync.Pool{New: func() any {
 // Detection needs a few kilobytes of a file this loop is reading anyway.
 // Handing them over from here is what keeps "look at the content" from
 // meaning "read every ambiguous file twice".
-func hashFileHead(name string, limit int64, head *[]byte) (sum string, binary bool, err error) {
-	f, err := os.Open(name) //nolint:gosec // name comes from a walked directory entry
+//
+// rel is repo-relative and opened through root; anything but a regular file
+// is refused with errNotRegular without blocking.
+func hashFileHead(root *os.Root, rel string, limit int64, head *[]byte) (sum string, binary bool, err error) {
+	f, err := openRegular(root, osRel(rel))
 	if err != nil {
 		return "", false, err
 	}
@@ -943,9 +966,10 @@ func hashFileHead(name string, limit int64, head *[]byte) (sum string, binary bo
 
 // sniffFileHead is hashFileHead without the hash: it reads at most
 // max(binarySniffLen, langdetect.HeadBytes) bytes, reports a NUL in the first
-// binarySniffLen, and copies the detection head.
-func sniffFileHead(name string, head *[]byte) (binary bool, err error) {
-	f, err := os.Open(name) //nolint:gosec // name comes from a walked directory entry
+// binarySniffLen, and copies the detection head. rel is opened through root
+// as hashFileHead opens it.
+func sniffFileHead(root *os.Root, rel string, head *[]byte) (binary bool, err error) {
+	f, err := openRegular(root, osRel(rel))
 	if err != nil {
 		return false, err
 	}

@@ -7,7 +7,6 @@ import (
 	iofs "io/fs"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 )
 
@@ -368,13 +367,19 @@ func parseIgnoreFile(data []byte, base string) []pattern {
 // is opened only when the listing names it: most directories have none, and
 // two failed opens per directory were a measurable share of a walk that reads
 // nothing else.
-func loadDirRules(parent ruleSet, dir, rel string, entries []iofs.DirEntry) ruleSet {
+//
+// Only a regular file is read. An ignore file that is a symbolic link is
+// skipped, as git skips one, so rules from outside the repository never shape
+// the walk; a FIFO or device is skipped rather than waited on. The read goes
+// through root (rootopen.go), which also refuses anything swapped in after
+// the listing.
+func loadDirRules(root *os.Root, parent ruleSet, rel string, entries []iofs.DirEntry) ruleSet {
 	var extra []pattern
 	for _, name := range ignoreFileNames {
-		if !listed(entries, name) {
+		if !listedRegular(entries, name) {
 			continue
 		}
-		data, err := readCapped(filepath.Join(dir, name), maxIgnoreFileBytes)
+		data, err := readCapped(root, path.Join(rel, name), maxIgnoreFileBytes)
 		if err != nil {
 			// A missing or unreadable ignore file must not abort indexing. The
 			// worst outcome is indexing more than the author wanted, which the
@@ -386,19 +391,21 @@ func loadDirRules(parent ruleSet, dir, rel string, entries []iofs.DirEntry) rule
 	return parent.extend(extra)
 }
 
-// listed reports whether a directory listing holds an entry with this name.
-// os.ReadDir returns entries sorted by name, but nothing here depends on it.
-func listed(entries []iofs.DirEntry, name string) bool {
+// listedRegular reports whether a directory listing holds a regular file with
+// this name. Entries are sorted by name, but nothing here depends on it.
+func listedRegular(entries []iofs.DirEntry, name string) bool {
 	for _, e := range entries {
 		if e.Name() == name {
-			return true
+			return e.Type().IsRegular()
 		}
 	}
 	return false
 }
 
-func readCapped(name string, limit int64) ([]byte, error) {
-	f, err := os.Open(name) //nolint:gosec // name is composed from a walked directory entry
+// readCapped reads at most limit bytes of rel, a repo-relative slash path,
+// through root. Anything but a regular file is refused without blocking.
+func readCapped(root *os.Root, rel string, limit int64) ([]byte, error) {
+	f, err := openRegular(root, osRel(rel))
 	if err != nil {
 		return nil, err
 	}

@@ -68,6 +68,10 @@ var (
 
 	// ErrInsecureURL means the URL is neither https nor a loopback address.
 	ErrInsecureURL = errors.New("only https:// URLs (or http:// to a loopback address) are fetched")
+
+	// ErrTooLarge means a download whose size is not pinned sent more than
+	// MaxBytes. Not retried: the server would send the same again.
+	ErrTooLarge = errors.New("download: file exceeds the size limit")
 )
 
 // MaxBytes bounds one download whose size is not pinned.
@@ -141,6 +145,12 @@ func loopback(host string) bool {
 // by ctx and by the size cap. Redirects must stay on https, so a mirror cannot
 // downgrade the fetch.
 func Verified(ctx context.Context, r Request) error {
+	return verified(ctx, r, MaxBytes)
+}
+
+// verified is Verified with the cap on a download whose size is not pinned
+// given, so a test can exceed it without sending MaxBytes.
+func verified(ctx context.Context, r Request, maxBytes int64) error {
 	const op = "download.Verified"
 	if Offline() && !AllowedLoopback(r.URL) {
 		return errs.Wrap(errs.KindUnsupported, op, fmt.Errorf("%w: not downloading %s from %s", ErrOffline, r.What, redact(r.URL)))
@@ -161,9 +171,13 @@ func Verified(ctx context.Context, r Request) error {
 	if _, _, caErr := RootCAs(); caErr != nil {
 		return errs.Wrap(errs.KindInvalid, op, caErr)
 	}
-	limit := int64(MaxBytes)
+	// A pinned size is a cut-off: bytes past it are not taken, and a short
+	// file fails the size check below. Without one, the cap is a limit the
+	// file must stay within (strict), reported as ErrTooLarge when it does
+	// not, rather than cut there and then failing the digest.
+	limit, strict := maxBytes, true
 	if r.Size > 0 {
-		limit = r.Size
+		limit, strict = r.Size, false
 	}
 	mode := r.Mode
 	if mode == 0 {
@@ -218,7 +232,7 @@ func Verified(ctx context.Context, r Request) error {
 			case <-time.After(time.Duration(attempt) * time.Second):
 			}
 		}
-		next, done, err := fetchPart(ctx, client, r.URL, f, have, limit)
+		next, done, err := fetchPart(ctx, client, r.URL, f, have, limit, strict)
 		have = next
 		if err == nil && done {
 			lastErr = nil
@@ -238,6 +252,12 @@ func Verified(ctx context.Context, r Request) error {
 		var local *localError
 		if errors.As(lastErr, &local) {
 			return fail(errs.KindInternal, fmt.Errorf("%s: %w", r.What, local.err))
+		}
+		// A failure no retry fixes is not transient: a 404 is not_found, a
+		// file over the cap unsupported, another refusal invalid.
+		var perm *permanentError
+		if errors.As(lastErr, &perm) {
+			return fail(perm.kind, lastErr)
 		}
 		return fail(errs.KindTransient, lastErr)
 	}
@@ -309,10 +329,26 @@ func UserDir(sub string) string {
 	return filepath.Join(home, ".graphlume", sub)
 }
 
-// permanentError is a failure no retry fixes (a 404, a refused URL).
-type permanentError struct{ msg string }
+// permanentError is a failure no retry fixes (a 404, a refused URL, a file
+// over the cap). kind is how Verified reports it; err, when set, is a
+// sentinel it wraps.
+type permanentError struct {
+	msg  string
+	kind errs.Kind
+	err  error
+}
 
 func (e *permanentError) Error() string { return e.msg }
+func (e *permanentError) Unwrap() error { return e.err }
+
+// statusKind is how a 4xx answer is reported: 404 and 410 say the file is
+// not there, any other refusal that the request as made is not served.
+func statusKind(code int) errs.Kind {
+	if code == http.StatusNotFound || code == http.StatusGone {
+		return errs.KindNotFound
+	}
+	return errs.KindInvalid
+}
 
 // localError is a failure on this machine's side of a download: the
 // temporary file could not be written (a full disk, a quota, a file-size
@@ -338,11 +374,12 @@ func (w localWriter) Write(p []byte) (int, error) {
 // fetchPart downloads url from byte offset have onwards into f, up to limit
 // bytes in all. It returns how many bytes f now holds, whether the file is
 // complete, and an error. A server that answers a range request with the
-// whole file (200) restarts it.
-func fetchPart(ctx context.Context, client *http.Client, u string, f *os.File, have, limit int64) (int64, bool, error) {
+// whole file (200) restarts it. With strict, a body past limit is an
+// ErrTooLarge instead of being cut at limit.
+func fetchPart(ctx context.Context, client *http.Client, u string, f *os.File, have, limit int64, strict bool) (int64, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return have, false, &permanentError{err.Error()}
+		return have, false, &permanentError{msg: err.Error(), kind: errs.KindInvalid}
 	}
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
@@ -365,12 +402,25 @@ func fetchPart(ctx context.Context, client *http.Client, u string, f *os.File, h
 			}
 		}
 		have = 0
+	case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests:
+		// The server asks to be tried again later: a retry can succeed.
+		return have, false, fmt.Errorf("download %s: HTTP %d", redact(u), resp.StatusCode)
 	case resp.StatusCode >= 400 && resp.StatusCode < 500:
-		return have, false, &permanentError{fmt.Sprintf("download %s: HTTP %d", redact(u), resp.StatusCode)}
+		return have, false, &permanentError{msg: fmt.Sprintf("download %s: HTTP %d", redact(u), resp.StatusCode), kind: statusKind(resp.StatusCode)}
 	default:
 		return have, false, fmt.Errorf("download %s: HTTP %d", redact(u), resp.StatusCode)
 	}
-	n, err := io.Copy(localWriter{f}, io.LimitReader(resp.Body, limit-have))
+	room := limit - have
+	if strict {
+		room++ // one byte past the limit is enough to know it was passed
+	}
+	n, err := io.Copy(localWriter{f}, io.LimitReader(resp.Body, room))
+	if strict && have+n > limit {
+		return have + n, false, &permanentError{
+			msg:  fmt.Sprintf("%v: %s sent more than %d bytes", ErrTooLarge, redact(u), limit),
+			kind: errs.KindUnsupported, err: ErrTooLarge,
+		}
+	}
 	return have + n, err == nil, err
 }
 
