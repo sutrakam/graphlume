@@ -53,7 +53,6 @@ var atomicAllow = allowList{
 	"internal/cli.spawnHub":                    "the hub's log in ~/.graphlume, truncated for the new hub; not in the repository",
 	// Files owned by another change in progress; not edited here.
 	"internal/cli.writeIfAbsent": "commands.go (owned by another change): creates a missing one-line .gitignore in a directory GraphLume made; it never rewrites an existing file",
-	"internal/cli.copyFile":      "indexer_setup.go (owned by another change): copies a built file into the project directory in place; reported, it should use writeFileAtomic",
 }
 
 func atomicWriteRule(pkgs []*packages.Package, pkgPath string) []finding {

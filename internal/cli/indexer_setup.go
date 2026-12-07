@@ -768,7 +768,9 @@ func copyFile(from, to string) error {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", from, err)
 	}
-	if err := os.WriteFile(to, b, 0o600); err != nil { //nolint:gosec // G703: the project directory Detect found under the repository root, plus a fixed name
+	// Replaced atomically: an interrupted copy never leaves a half-written
+	// file in the project directory.
+	if err := writeFileAtomic(to, b); err != nil {
 		return fmt.Errorf("write %s: %w", to, err)
 	}
 	return nil
