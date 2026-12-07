@@ -80,8 +80,9 @@ type CompilerIndexOptions struct {
 	// ShouldYield, when set with BeforeImport, is asked after each project's
 	// import; true releases the write lock and takes it again through
 	// BeforeImport, so a waiting writer goes first. If anything wrote the run
-	// meanwhile the import starts over (fresh proof and scopes), at most
-	// maxImportRestarts times; after that it keeps the lock to the end.
+	// meanwhile the import starts over (fresh proof and scopes); after
+	// maxImportRestarts restarts it starts over once more if needed and then
+	// keeps the lock to the end.
 	ShouldYield func() bool
 }
 
@@ -91,19 +92,22 @@ const maxImportRestarts = 3
 type importResume int
 
 const (
-	resumeContinue        importResume = iota // nothing wrote: carry on
-	resumeRestart                             // something wrote: start the imports over
-	resumeContinueHolding                     // restarted enough: carry on, never yield again
+	resumeContinue       importResume = iota // nothing wrote: carry on
+	resumeRestart                            // something wrote: start the imports over
+	resumeRestartHolding                     // restarted enough: start over a last time, never yield again
 )
 
 // decideAfterYield says how an import goes on once it has the lock back: the
 // proof and scopes it holds describe the run only if nobody wrote meanwhile.
+// Past the restart limit it still starts over when the run moved: carrying on
+// would import into, and apply a proof to, a run that was replaced or written
+// while unlocked. Holding the lock from then on keeps that last pass final.
 func decideAfterYield(sameRun bool, seqBefore, seqNow int64, restarts int) importResume {
 	if sameRun && seqBefore == seqNow {
 		return resumeContinue
 	}
 	if restarts >= maxImportRestarts {
-		return resumeContinueHolding
+		return resumeRestartHolding
 	}
 	return resumeRestart
 }
@@ -667,8 +671,11 @@ imports:
 				}
 				release = rel
 				seqNow, _ := reg.MutationSeq(ctx, target)
-				switch decideAfterYield(target == runID, seqBefore, seqNow, restarts) {
-				case resumeRestart:
+				switch resume := decideAfterYield(target == runID, seqBefore, seqNow, restarts); resume {
+				case resumeRestart, resumeRestartHolding:
+					if resume == resumeRestartHolding {
+						mayYield = false // the last pass: it keeps the lock
+					}
 					restarts++
 					runID = target
 					out.ImportedInto = target
@@ -682,8 +689,6 @@ imports:
 						skip = func(p string) bool { return changed[p] }
 					}
 					continue imports
-				case resumeContinueHolding:
-					mayYield = false
 				}
 			}
 		}
