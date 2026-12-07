@@ -244,119 +244,226 @@ func (r *Registry) SearchDefinitions(ctx context.Context, query string, limit in
 	return out, rows.Err()
 }
 
-// HasDefinitionIndex reports whether any definition text is stored. An index
-// with no definition rows has none until it is backfilled, and a context
-// pack then works from file-level text alone.
+// HasDefinitionIndex reports whether definition text is stored and complete.
+// An index with no definition rows has none until it is backfilled, and a
+// context pack then works from file-level text alone. A backfill commits in
+// slices of files, and while one is unfinished its marker row is present
+// (definitionBackfillMarker): the index then has some definition rows but
+// not all, and reports false so the next refresh resumes it. Outside an
+// unfinished backfill this is "any definition row is stored", as it was
+// before the backfill was sliced.
 func (r *Registry) HasDefinitionIndex(ctx context.Context) (bool, error) {
-	var one int
-	err := r.db.QueryRowContext(ctx, `SELECT 1 FROM defs_fts LIMIT 1`).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
+	var rows, marker bool
+	err := r.db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM defs_fts WHERE rowid > ?1),
+		       EXISTS (SELECT 1 FROM defs_fts WHERE rowid = ?1)`, definitionBackfillMarker).Scan(&rows, &marker)
 	if err != nil {
 		return false, fmt.Errorf("registry: definition index: %w", err)
 	}
-	return true, nil
+	return rows && !marker, nil
 }
+
+// definitionBackfillMarker is the defs_fts rowid that marks a backfill which
+// has committed some slices and not all. Rowids of real rows are symbol ids,
+// which start at 1, so no definition owns 0. The row holds no text: it
+// matches no query, SearchDefinitions joins symbols and DefinitionsMatching
+// asks for symbol ids, so no answer can see it, and the deletes of a file's
+// or run's rows go by symbol id and leave it alone. Keeping the mark in the
+// table it describes needs no schema change, and it is written and removed
+// in the same transactions as the rows it vouches for.
+const definitionBackfillMarker = 0
+
+// definitionBackfillSlice is how many files one backfill transaction fills.
+// It bounds both the write lock (other writers run between slices) and the
+// memory held: one slice's spans and one file's text at a time. A variable so
+// a test can cut a small run into several slices.
+var definitionBackfillSlice = 256
 
 // BackfillDefinitionText fills defs_fts for a run indexed before it existed,
 // from the file text files_fts already stores (redacted when it was written).
-// It does nothing when any definition text is present, so it is safe to call
-// on every refresh. One transaction: an interrupted backfill leaves none, and
-// the next refresh starts it again.
+// It does nothing when the definition index is complete, so it is safe to
+// call on every refresh.
+//
+// It commits in slices of definitionBackfillSlice files. The first slice also
+// writes the marker that makes HasDefinitionIndex report false, and the last
+// one removes it, so an interrupted backfill is resumed by the next refresh
+// rather than taken for a finished one. A resumed backfill skips every file
+// that already has a definition row: each file's rows are written in one
+// transaction (here, by the index writer, or by RewriteStoredFileText), so a
+// file with any row has all of them. It returns how many definitions it
+// wrote text for; a backfill that is not interrupted writes exactly what the
+// single-transaction one did.
 func (r *Registry) BackfillDefinitionText(ctx context.Context, runID int64) (int, error) {
 	if has, err := r.HasDefinitionIndex(ctx); err != nil || has {
 		return 0, err
 	}
 	// A run with no function or method (an empty repository, one of text
 	// files only) has nothing to backfill, and every refresh asks: answer
-	// without a write transaction.
+	// without a write transaction. A marker left by an earlier backfill still
+	// has to be cleared, which the loop below does.
 	var one int
 	err := r.db.QueryRowContext(ctx, `
 		SELECT 1 FROM symbols WHERE index_run_id = ? AND kind IN (?, ?) LIMIT 1`,
 		runID, string(model.KindFunction), string(model.KindMethod)).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("registry: backfill definitions: symbols: %w", err)
 	}
+	if errors.Is(err, sql.ErrNoRows) {
+		var marker bool
+		if err := r.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM defs_fts WHERE rowid = ?)`,
+			definitionBackfillMarker).Scan(&marker); err != nil {
+			return 0, fmt.Errorf("registry: backfill definitions: marker: %w", err)
+		}
+		if !marker {
+			return 0, nil
+		}
+	}
+
+	n := 0
+	var after int64 // the last file id a committed slice covered
+	for {
+		wrote, last, done, err := r.backfillDefinitionSlice(ctx, runID, after)
+		if err != nil {
+			return n, err
+		}
+		n += wrote
+		if done {
+			return n, nil
+		}
+		after = last
+	}
+}
+
+// backfillDefinitionSlice fills the definition rows of the next slice of the
+// run's files after file id `after` that have functions or methods and no
+// definition row yet, in one transaction. done reports that there was no
+// such file: the marker has then been removed and the backfill is complete.
+func (r *Registry) backfillDefinitionSlice(ctx context.Context, runID, after int64) (wrote int, last int64, done bool, err error) {
 	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("registry: backfill definitions: begin: %w", err)
+		return 0, 0, false, fmt.Errorf("registry: backfill definitions: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	spans := map[int64][]DefinitionSpan{}
+	fn, method := string(model.KindFunction), string(model.KindMethod)
+	// Files in id order from the cursor, so each slice starts where the last
+	// one ended. A file whose functions already have rows was filled by an
+	// earlier, interrupted backfill or written by the index since.
+	frows, err := tx.QueryContext(ctx, `
+		SELECT f.id FROM files f
+		 WHERE f.index_run_id = ?1 AND f.id > ?2
+		   AND EXISTS (SELECT 1 FROM symbols s
+		                WHERE s.file_id = f.id AND s.kind IN (?3, ?4))
+		   AND NOT EXISTS (SELECT 1 FROM symbols s, defs_fts d
+		                    WHERE s.file_id = f.id AND s.kind IN (?3, ?4) AND d.rowid = s.id)
+		 ORDER BY f.id
+		 LIMIT ?5`, runID, after, fn, method, definitionBackfillSlice)
+	if err != nil {
+		return 0, 0, false, fmt.Errorf("registry: backfill definitions: files: %w", err)
+	}
+	var fileIDs []int64
+	for frows.Next() {
+		var id int64
+		if err := frows.Scan(&id); err != nil {
+			_ = frows.Close()
+			return 0, 0, false, fmt.Errorf("registry: backfill definitions: scan: %w", err)
+		}
+		fileIDs = append(fileIDs, id)
+	}
+	if err := frows.Close(); err != nil {
+		return 0, 0, false, fmt.Errorf("registry: backfill definitions: files: %w", err)
+	}
+
+	if len(fileIDs) == 0 {
+		// Every file is filled: the definition index is complete.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM defs_fts WHERE rowid = ?`, definitionBackfillMarker); err != nil {
+			return 0, 0, false, fmt.Errorf("registry: backfill definitions: marker: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return 0, 0, false, fmt.Errorf("registry: backfill definitions: commit: %w", err)
+		}
+		return 0, 0, true, nil
+	}
+	// Until the last slice commits, the rows below are not the whole index.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO defs_fts (rowid, expanded)
+		SELECT ?1, '' WHERE NOT EXISTS (SELECT 1 FROM defs_fts WHERE rowid = ?1)`,
+		definitionBackfillMarker); err != nil {
+		return 0, 0, false, fmt.Errorf("registry: backfill definitions: marker: %w", err)
+	}
+
+	args := make([]any, 0, len(fileIDs)+3)
+	args = append(args, runID, fn, method)
+	for _, id := range fileIDs {
+		args = append(args, id)
+	}
+	in := placeholders(len(fileIDs))
+
+	spans := make(map[int64][]DefinitionSpan, len(fileIDs))
 	srows, err := tx.QueryContext(ctx, `
 		SELECT s.file_id, s.id, s.name, s.start_line, s.end_line, s.start_col, s.end_col
 		  FROM symbols s
-		 WHERE s.index_run_id = ? AND s.kind IN (?, ?)
-		 ORDER BY s.file_id, s.id`,
-		runID, string(model.KindFunction), string(model.KindMethod))
+		 WHERE s.index_run_id = ? AND s.kind IN (?, ?) AND s.file_id IN (`+in+`)
+		 ORDER BY s.file_id, s.id`, args...)
 	if err != nil {
-		return 0, fmt.Errorf("registry: backfill definitions: symbols: %w", err)
+		return 0, 0, false, fmt.Errorf("registry: backfill definitions: symbols: %w", err)
 	}
 	for srows.Next() {
 		var fileID int64
 		var sp DefinitionSpan
 		if err := srows.Scan(&fileID, &sp.ID, &sp.Name, &sp.Start, &sp.End, &sp.StartCol, &sp.EndCol); err != nil {
 			_ = srows.Close()
-			return 0, fmt.Errorf("registry: backfill definitions: scan: %w", err)
+			return 0, 0, false, fmt.Errorf("registry: backfill definitions: scan: %w", err)
 		}
 		spans[fileID] = append(spans[fileID], sp)
 	}
 	if err := srows.Close(); err != nil {
-		return 0, err
-	}
-	if len(spans) == 0 {
-		return 0, nil
+		return 0, 0, false, fmt.Errorf("registry: backfill definitions: symbols: %w", err)
 	}
 
 	stmt, err := tx.PrepareContext(ctx, insertDefSQL)
 	if err != nil {
-		return 0, fmt.Errorf("registry: backfill definitions: prepare: %w", err)
+		return 0, 0, false, fmt.Errorf("registry: backfill definitions: prepare: %w", err)
 	}
 	defer func() { _ = stmt.Close() }()
 
-	frows, err := tx.QueryContext(ctx, `
+	trows, err := tx.QueryContext(ctx, `
 		SELECT m.file_id, gl_file_text(files_fts.content, ft.codec, ft.z)
-		  FROM files_fts
-		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
+		  FROM files_fts_map m
+		  JOIN files_fts       ON files_fts.rowid = m.fts_rowid
 		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
-		  JOIN files f         ON f.id = m.file_id
-		 WHERE f.index_run_id = ?`, runID)
+		 WHERE m.file_id IN (`+in+`)`, args[3:]...)
 	if err != nil {
-		return 0, fmt.Errorf("registry: backfill definitions: files: %w", err)
+		return 0, 0, false, fmt.Errorf("registry: backfill definitions: files: %w", err)
 	}
 	// Streamed: one file's text in memory at a time. Writing defs_fts while
 	// a cursor over files_fts is open on the same connection is allowed, as
-	// they are different tables.
-	n := 0
-	for frows.Next() {
+	// they are different tables. A file without stored text gets no rows, as
+	// before; it is looked at again only by a backfill that has not finished.
+	for trows.Next() {
 		var fileID int64
 		var content string
-		if err := frows.Scan(&fileID, &content); err != nil {
-			_ = frows.Close()
-			return 0, fmt.Errorf("registry: backfill definitions: scan file: %w", err)
+		if err := trows.Scan(&fileID, &content); err != nil {
+			_ = trows.Close()
+			return 0, 0, false, fmt.Errorf("registry: backfill definitions: scan file: %w", err)
 		}
 		sp := spans[fileID]
 		if len(sp) == 0 {
 			continue
 		}
 		if err := insertDefinitionTexts(ctx, stmt, content, sp); err != nil {
-			_ = frows.Close()
-			return 0, fmt.Errorf("registry: backfill definitions: %w", err)
+			_ = trows.Close()
+			return 0, 0, false, fmt.Errorf("registry: backfill definitions: %w", err)
 		}
-		n += len(sp)
+		wrote += len(sp)
 	}
-	if err := frows.Close(); err != nil {
-		return 0, err
+	if err := trows.Close(); err != nil {
+		return 0, 0, false, fmt.Errorf("registry: backfill definitions: files: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("registry: backfill definitions: commit: %w", err)
+		return 0, 0, false, fmt.Errorf("registry: backfill definitions: commit: %w", err)
 	}
-	return n, nil
+	return wrote, fileIDs[len(fileIDs)-1], false, nil
 }
 
 // deleteDefinitionRows removes the defs_fts rows of a run's symbols, or of one
