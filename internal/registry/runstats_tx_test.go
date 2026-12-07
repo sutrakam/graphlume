@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -105,5 +106,95 @@ func TestCompilerVerdictsInOneTransaction(t *testing.T) {
 	}
 	if marked != 1 || unbound != 0 || installed != 1 {
 		t.Fatalf("marked=%d unbound=%d installed=%d, want 1 0 1", marked, unbound, installed)
+	}
+}
+
+// The figures are computed on the reader pool before the write lock is taken.
+// A commit that lands between the scans and the write must not be vouched
+// for by figures read before it: the refresh notices it (PRAGMA data_version)
+// and computes again, and when writes keep landing it falls back to computing
+// with the lock held. Either way what is stored equals the live figures of
+// the final state. Not parallel: it sets a package hook.
+func TestRunStatsRecomputedWhenAWriteLandsDuringTheScans(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name      string
+		writes    int // commits made from the hook, one per call
+		wantCalls int // unlocked computations attempted
+	}{
+		{"no write", 0, 1},
+		{"one write", 1, 2},
+		{"a write on every attempt", runStatsOptimisticAttempts, runStatsOptimisticAttempts},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, db := newDiskRegistry(t)
+			files, edges := sampleContent()
+			run, err := r.BeginRun(ctx, "auto", "rev")
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeContent(t, r, run.ID, files, edges)
+			if err := r.CommitRun(ctx, run.ID); err != nil {
+				t.Fatal(err)
+			}
+			calls, written := 0, 0
+			runStatsComputedHook = func() {
+				calls++
+				if written >= tc.writes {
+					return
+				}
+				written++
+				res, err := db.Writer().ExecContext(ctx, `DELETE FROM edges WHERE id =
+					(SELECT MIN(id) FROM edges WHERE index_run_id = ? AND kind NOT IN ('CONTAINS','DOCUMENTS'))`, run.ID)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if n, _ := res.RowsAffected(); n != 1 {
+					t.Errorf("the concurrent write deleted %d edges, want 1", n)
+				}
+			}
+			t.Cleanup(func() { runStatsComputedHook = nil })
+
+			if err := r.RefreshRunStats(ctx, run.ID); err != nil {
+				t.Fatal(err)
+			}
+			if calls != tc.wantCalls {
+				t.Errorf("%d unlocked computations, want %d", calls, tc.wantCalls)
+			}
+			stored, ok, err := r.storedLanguageBindings(ctx, run.ID)
+			if err != nil || !ok {
+				t.Fatalf("stored language bindings: ok=%v err=%v", ok, err)
+			}
+			live, err := r.computeLanguageBindings(ctx, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(stored, live) {
+				t.Errorf("stored figures differ from the live read:\n stored %+v\n live   %+v", stored, live)
+			}
+			storedTotals, ok, err := r.storedResolutionStats(ctx, run.ID)
+			if err != nil || !ok {
+				t.Fatalf("stored resolution stats: ok=%v err=%v", ok, err)
+			}
+			liveTotals, err := r.computeResolutionStats(ctx, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if storedTotals != liveTotals {
+				t.Errorf("stored totals %+v differ from the live read %+v", storedTotals, liveTotals)
+			}
+			storedUnref, ok, err := r.StoredUnreferencedCount(ctx, run.ID)
+			if err != nil || !ok {
+				t.Fatalf("stored unreferenced count: ok=%v err=%v", ok, err)
+			}
+			liveUnref, err := r.countUnreferencedOn(ctx, r.db, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if int64(storedUnref) != liveUnref {
+				t.Errorf("stored unreferenced count %d, live %d", storedUnref, liveUnref)
+			}
+		})
 	}
 }
