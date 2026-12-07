@@ -39,11 +39,25 @@ go test ./tests/scale/ -v -timeout 90m -scale.symbols=1000000 -scale.source-file
 
 | Flag | Environment variable | Default | Sets |
 |---|---|---|---|
-| `-scale.symbols` | `GRAPHLUME_SCALE_SYMBOLS` | 5,000 | Symbols in the synthetic graph |
-| `-scale.source-files` | `GRAPHLUME_SCALE_SOURCE_FILES` | 150 | Files in the generated source tree |
+| `-scale.symbols` | `GRAPHLUME_SCALE_SYMBOLS` | 5,000 (300,000 in the large tier) | Symbols in the synthetic graph |
+| `-scale.source-files` | `GRAPHLUME_SCALE_SOURCE_FILES` | 150 (50,000 in the large tier) | Files in the generated source tree |
 | `-scale.commits` | `GRAPHLUME_SCALE_COMMITS` | 400 | Commits in the synthetic history |
 
 Run with `-v`: each test logs what it built and what it measured.
+
+The large tier is opt-in and never run by CI:
+
+```bash
+GRAPHLUME_SCALE_TIER=large go test ./tests/scale/ -v -timeout 120m -run LargeTier
+```
+
+`GRAPHLUME_SCALE_TIER=large` raises the defaults above and turns on the time
+and memory budgets of `tests/scale/tier_test.go`: the walk over the whole tree,
+an incremental refresh after ten edits, loading the in-memory CSR graph, and
+path searches answered from it and from SQL (which must agree). Those tests
+also run at the CI size, where they check their answers and only log their
+timings. Without `-run LargeTier` the rest of the suite runs at the large size
+too, which takes much longer.
 
 It is not behind a build tag. A tagged suite is invisible to the compiler, to
 `go vet` and to the default run, so it rots until the night someone needs it. A

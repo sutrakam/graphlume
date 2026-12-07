@@ -19,9 +19,24 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
 
+// largeTier is GRAPHLUME_SCALE_TIER=large: the opt-in size of a big monorepo
+// (50,000 source files, 300,000 symbols, the semantic cap), where the
+// tier's own time and memory budgets apply (tier_test.go). Unset, every test
+// runs at the CI size and those budgets are not checked. The size flags and
+// their environment variables still override either tier's defaults.
+var largeTier = os.Getenv("GRAPHLUME_SCALE_TIER") == "large"
+
+// tierDefault is the default for the tier being run.
+func tierDefault(ci, large int) int {
+	if largeTier {
+		return large
+	}
+	return ci
+}
+
 var (
-	flagSymbols     = flag.Int("scale.symbols", envInt("GRAPHLUME_SCALE_SYMBOLS", 5_000), "symbols in the synthetic graph")
-	flagSourceFiles = flag.Int("scale.source-files", envInt("GRAPHLUME_SCALE_SOURCE_FILES", 150), "files in the generated source tree")
+	flagSymbols     = flag.Int("scale.symbols", envInt("GRAPHLUME_SCALE_SYMBOLS", tierDefault(5_000, 300_000)), "symbols in the synthetic graph")
+	flagSourceFiles = flag.Int("scale.source-files", envInt("GRAPHLUME_SCALE_SOURCE_FILES", tierDefault(150, 50_000)), "files in the generated source tree")
 	flagCommits     = flag.Int("scale.commits", envInt("GRAPHLUME_SCALE_COMMITS", 400), "commits in the synthetic history")
 )
 
@@ -49,29 +64,33 @@ var (
 	shared      fixture
 )
 
+// fixtureSpec is the synthetic graph of n symbols every test here reads.
+func fixtureSpec(n int) captest.SyntheticSpec {
+	return captest.SyntheticSpec{
+		Symbols:  n,
+		LocalFan: 4,
+		// Hub count and fan-in follow the default spec's proportions
+		// (100 hubs of 1,000 callers per 100,000 symbols), so a larger
+		// fixture is a larger repository of the same shape and not a
+		// differently shaped one.
+		Hubs:      max(n/1_000, 5),
+		HubFan:    max(min(n/100, 1_000), 50),
+		TestEvery: 20,
+		Files:     max(n/100, 50),
+		Refs: captest.Refs{
+			Resolved:   n * 4 / 10,
+			Ambiguous:  n / 200,
+			Unresolved: n / 20,
+			Pending:    0,
+		},
+	}
+}
+
 // load returns the shared fixture, building it on first use.
 func load(tb testing.TB) fixture {
 	tb.Helper()
 	fixtureOnce.Do(func() {
-		n := *flagSymbols
-		spec := captest.SyntheticSpec{
-			Symbols:  n,
-			LocalFan: 4,
-			// Hub count and fan-in follow the default spec's proportions
-			// (100 hubs of 1,000 callers per 100,000 symbols), so a larger
-			// fixture is a larger repository of the same shape and not a
-			// differently shaped one.
-			Hubs:      max(n/1_000, 5),
-			HubFan:    max(min(n/100, 1_000), 50),
-			TestEvery: 20,
-			Files:     max(n/100, 50),
-			Refs: captest.Refs{
-				Resolved:   n * 4 / 10,
-				Ambiguous:  n / 200,
-				Unresolved: n / 20,
-				Pending:    0,
-			},
-		}
+		spec := fixtureSpec(*flagSymbols)
 		deps, runID, info := captest.BuildSynthetic(tb, spec)
 		reg, ok := deps.Registry.(*registry.Registry)
 		if !ok {
