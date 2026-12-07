@@ -62,7 +62,8 @@ type sqlWord struct {
 
 // checkReadOnlySQL accepts a query that is one SELECT or WITH statement,
 // optionally followed by semicolons, with no write or admin keyword, no
-// pragma_* table-valued function and no load_extension call.
+// pragma_* table-valued function, no load_extension call and no bind
+// parameter.
 func checkReadOnlySQL(q string) error {
 	words, extra, err := scanSQL(q)
 	if err != nil {
@@ -166,6 +167,13 @@ func scanSQL(q string) (words []sqlWord, extra bool, err error) {
 			}
 			words = append(words, sqlWord{text: text, quoted: true, next: nextByte(end)})
 			i = end
+		case c == '?' || c == ':' || c == '@' || c == '#' || c == '$':
+			// A bind parameter. SQLite reads `$a(...)`, `@a(...)`, `:a::b`
+			// and `#a(...)` as one token up to a space or `)`, quotes and
+			// semicolons included, so text this scanner would read as a
+			// literal can be a second statement to SQLite. QueryGraph binds
+			// no arguments, so no query with a parameter can run anyway.
+			return nil, false, errors.New("query: bind parameters ($name, :name, @name, #name, ?) are not supported")
 		case isSQLWordStart(c):
 			j := i + 1
 			for j < len(q) && isSQLWordPart(q[j]) {
@@ -211,11 +219,13 @@ func closeQuote(q string, open int, closer byte) (int, bool) {
 }
 
 func isSQLWordStart(c byte) bool {
-	return c == '_' || c == '$' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0x80
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0x80
 }
 
+// isSQLWordPart: `$` continues an identifier, as in SQLite, but does not
+// start one; a leading `$` is a bind parameter.
 func isSQLWordPart(c byte) bool {
-	return isSQLWordStart(c) || (c >= '0' && c <= '9')
+	return isSQLWordStart(c) || c == '$' || (c >= '0' && c <= '9')
 }
 
 // runReadOnlyQuery runs q on one connection with query_only on and puts the

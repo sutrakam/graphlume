@@ -27,9 +27,10 @@ type BitMatrix struct {
 	ids   []int64
 }
 
-// NewBitMatrix returns an empty matrix for vectors of dim components.
+// NewBitMatrix returns an empty matrix for vectors of dim components. A
+// negative dim is read as 0: a row cannot be narrower than no bits.
 func NewBitMatrix(dim int) *BitMatrix {
-	return &BitMatrix{Words: (dim + 63) / 64}
+	return &BitMatrix{Words: (max(dim, 0) + 63) / 64}
 }
 
 // Add appends the sign bits of one vector with its caller-chosen id (a

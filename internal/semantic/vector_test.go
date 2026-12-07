@@ -195,3 +195,18 @@ func TestShortlistRefusesALongerQuery(t *testing.T) {
 		t.Errorf("Shortlist of a full-length query = %v, want one candidate", got)
 	}
 }
+
+// TestNegativeDimensionIsAnEmptyRow: a negative dimension gave a negative
+// row width, so adding even an empty vector panicked with "longer than the
+// matrix row". A matrix of no dimension holds vectors of no bits.
+func TestNegativeDimensionIsAnEmptyRow(t *testing.T) {
+	t.Parallel()
+	m := NewBitMatrix(-200)
+	if m.Words != 0 {
+		t.Fatalf("NewBitMatrix(-200) has %d words, want 0", m.Words)
+	}
+	m.Add(7, nil)
+	if got := m.Shortlist(nil, 1); len(got) != 1 || got[0] != (Candidate{ID: 7}) {
+		t.Errorf("Shortlist = %v, want the one empty vector", got)
+	}
+}

@@ -119,3 +119,42 @@ func TestQueryGraphRunsOnQueryOnlyConnection(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckReadOnlySQLRejectsBindParameters pins a hole FuzzCheckReadOnlySQL's
+// oracle exposed. SQLite reads `$name`, `@name`, `:name` and `#name` with a
+// Tcl-style suffix, `(...)` up to the first space or `)`, as ONE token: in
+// `SELECT $a(') ; DELETE FROM symbols; --'` the quote belongs to the
+// parameter, and SQLite reads a second statement, the DELETE. The checker
+// read a string literal there and accepted the text as one SELECT; only the
+// driver's refusal to run a statement with an unbound parameter kept the
+// DELETE from being prepared. QueryGraph binds no arguments, so a parameter
+// of any form can never run and is refused before SQLite sees it.
+func TestCheckReadOnlySQLRejectsBindParameters(t *testing.T) {
+	for _, q := range []string{
+		"SELECT $a(') ; DELETE FROM symbols; --'",
+		"SELECT @a(');DELETE FROM symbols--'",
+		"SELECT :a::b(');DELETE FROM symbols--'",
+		"SELECT #a(');DELETE FROM symbols--'",
+		"SELECT * FROM symbols WHERE name = $n",
+		"SELECT * FROM symbols WHERE name = :n",
+		"SELECT * FROM symbols WHERE name = @n",
+		"SELECT * FROM symbols WHERE id = ?",
+		"SELECT * FROM symbols WHERE id = ?1",
+	} {
+		err := checkReadOnlySQL(q)
+		if err == nil || !strings.Contains(err.Error(), "parameter") {
+			t.Errorf("checkReadOnlySQL(%q) = %v, want a bind-parameter refusal", q, err)
+		}
+	}
+	for _, q := range []string{
+		"SELECT '$a(' AS s",
+		"SELECT \"@x\" FROM (SELECT 1 AS \"@x\")",
+		"SELECT a$b FROM (SELECT 1 AS a$b)",
+		"SELECT 1 -- :x ?\n",
+		"SELECT 1 /* $a( */",
+	} {
+		if err := checkReadOnlySQL(q); err != nil {
+			t.Errorf("checkReadOnlySQL(%q) = %v, want it accepted", q, err)
+		}
+	}
+}

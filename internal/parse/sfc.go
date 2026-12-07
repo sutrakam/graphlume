@@ -138,9 +138,9 @@ func (p *sfcParser) Parse(ctx context.Context, path string, src []byte) (*Result
 		if inner == nil {
 			continue
 		}
-		// Lines before the body start, so ranges can be moved back into the
-		// .vue file's own coordinates.
-		offset := strings.Count(string(src[:b[4]]), "\n")
+		// Where the body starts, so ranges can be moved back into the
+		// component's own coordinates.
+		shift := shiftTo(src, b[4])
 
 		sub, err := inner.Parse(ctx, path, body)
 		if err != nil {
@@ -152,8 +152,8 @@ func (p *sfcParser) Parse(ctx context.Context, path string, src []byte) (*Result
 			continue
 		}
 		dropForeignMethods(ctx, inner, body, sub)
-		adoptBlockStatus(res, sub, offset)
-		mergeShifted(res, sub, offset)
+		adoptBlockStatus(res, sub, shift)
+		mergeShifted(res, sub, shift)
 	}
 	if res.Status == StatusOK && res.Err == nil && res.maskNote() != "" {
 		// A clean masked parse of a block carries its note on the
@@ -300,7 +300,7 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 // one. A block that failed outright leaves the component partial, not failed,
 // because the other blocks and the component itself are still in the index.
 // The first-error line is moved into the file's coordinates.
-func adoptBlockStatus(res, sub *Result, offset int) {
+func adoptBlockStatus(res, sub *Result, shift blockShift) {
 	rank := func(r *Result) int {
 		switch {
 		case r.Status == StatusFailed:
@@ -318,7 +318,7 @@ func adoptBlockStatus(res, sub *Result, offset int) {
 	res.BranchesBlanked += sub.BranchesBlanked
 	res.ConstructsMasked += sub.ConstructsMasked
 	if sub.FirstErrorLine > 0 {
-		if line := sub.FirstErrorLine + offset; res.FirstErrorLine == 0 || line < res.FirstErrorLine {
+		if line := sub.FirstErrorLine + shift.lines; res.FirstErrorLine == 0 || line < res.FirstErrorLine {
 			res.FirstErrorLine = line
 		}
 	}
@@ -344,7 +344,7 @@ func adoptBlockStatus(res, sub *Result, offset int) {
 	default:
 		res.Reason = sub.Reason
 		res.Err = sub.Err
-		res.ParsedBytes = sub.ParsedBytes
+		res.ParsedBytes = sub.ParsedBytes + shift.bytes
 	}
 }
 
@@ -369,22 +369,54 @@ func scriptExt(attrs string) string {
 	}
 }
 
-// mergeShifted appends sub's facts to res, moving every line into the outer
-// file's coordinates.
-func mergeShifted(res, sub *Result, offset int) {
+// blockShift is where a script block's body starts in the component: the
+// lines before it, its column on its first line (the text of the `<script>`
+// tag), and its byte offset.
+type blockShift struct {
+	lines, col, bytes int
+}
+
+// shiftTo is the blockShift of a body starting at byte off of src.
+func shiftTo(src []byte, off int) blockShift {
+	return blockShift{
+		lines: bytes.Count(src[:off], []byte{'\n'}),
+		col:   off - (bytes.LastIndexByte(src[:off], '\n') + 1),
+		bytes: off,
+	}
+}
+
+// pos moves a position of the block into the component. A position on the
+// block's first line also moves right by the text before the body on that
+// line; the zero position (no position) stays zero.
+func (s blockShift) pos(p model.Position) model.Position {
+	if p == (model.Position{}) {
+		return p
+	}
+	if p.Line == 1 {
+		p.Col += s.col
+	}
+	p.Line += s.lines
+	return p
+}
+
+func (s blockShift) rng(r model.Range) model.Range {
+	return model.Range{Start: s.pos(r.Start), End: s.pos(r.End)}
+}
+
+// mergeShifted appends sub's facts to res, moving every position into the
+// outer file's coordinates.
+func mergeShifted(res, sub *Result, shift blockShift) {
 	for _, s := range sub.Symbols {
-		s.Range.Start.Line += offset
-		s.Range.End.Line += offset
+		s.Range = shift.rng(s.Range)
 		res.Symbols = append(res.Symbols, s)
 	}
 	for _, r := range sub.References {
-		r.Range.Start.Line += offset
-		r.Range.End.Line += offset
+		r.Range = shift.rng(r.Range)
+		r.Value = shift.pos(r.Value)
 		res.References = append(res.References, r)
 	}
 	for _, i := range sub.Imports {
-		i.Range.Start.Line += offset
-		i.Range.End.Line += offset
+		i.Range = shift.rng(i.Range)
 		res.Imports = append(res.Imports, i)
 	}
 }
