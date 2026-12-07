@@ -167,6 +167,9 @@ func collectDoctorChecks(ctx context.Context, g *Global, cmd *cobra.Command, ver
 		}
 		checks = append(checks, check{Name: "index", Status: "ok", Detail: dbPath})
 		checks = append(checks, deferredSchemaChecks(cmd, dbPath)...)
+		// parseChecks leaves recovered panics to parserPanicCheck, as doctor
+		// runs them, so the bundle asks for both.
+		checks = append(checks, parserPanicCheck(cmd, dbPath))
 		checks = append(checks, parseChecks(cmd, dbPath)...)
 		if verifyIndex {
 			checks = append(checks, verifyGraph(cmd, dbPath)...)

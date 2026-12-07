@@ -1591,15 +1591,9 @@ func parseChecks(cmd *cobra.Command, dbPath string) []check {
 			Remedy: "run 'graphlume index --full' to rewrite them",
 		})
 	}
-	var persistedPanics int64
-	_ = db.QueryRowContext(ctx, `SELECT COALESCE(recovered_panics, 0) FROM index_runs WHERE id = ?`, runID).Scan(&persistedPanics)
-	if persistedPanics > 0 {
-		out = append(out, check{
-			Name:   "parser resilience",
-			Status: "warn",
-			Detail: fmt.Sprintf("%d AST extractor panics safely recovered; some symbol facts may be omitted", persistedPanics),
-		})
-	}
+	// Recovered panics are parserPanicCheck's, which every caller of this
+	// runs beside it: reporting them here too printed "parser resilience"
+	// twice.
 	return out
 }
 
