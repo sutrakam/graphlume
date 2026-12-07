@@ -124,6 +124,10 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 	if err != nil {
 		return st, err
 	}
+	prismaTables, err := r.prismaModels(ctx, runID)
+	if err != nil {
+		return st, err
+	}
 
 	var (
 		bindings []accessBinding
@@ -156,6 +160,14 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 				continue
 			}
 			table, viaModel = resolved, how
+		}
+		if strings.HasPrefix(verb, prismaVerbPrefix) && verb != prismaModelVerb {
+			// `prisma.userProfile` names the model; the schema's @@map names its
+			// table. Without this a mapped model was two tables, the mapped one
+			// the schema declares and the model's own name every query binds to.
+			if mapped := prismaTables[prismaModelKey(table)]; mapped != "" {
+				table = mapped
+			}
 		}
 
 		tableID, ok := tables[strings.ToLower(table)]
@@ -641,6 +653,53 @@ func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, e
 		}
 		seen[key] = true
 		out[class] = append(out[class], ormModelDecl{path: p, table: table})
+	}
+	return out, rows.Err()
+}
+
+// prismaVerbPrefix and prismaModelVerb are the verbs internal/analyze/db stages
+// for Prisma: "prisma.<op>" for a client query, "prisma.model" for a schema
+// model declaring its table.
+const (
+	prismaVerbPrefix = "prisma."
+	prismaModelVerb  = "prisma.model"
+)
+
+// prismaModelKey is a model name as both sides can spell it: the schema's
+// `UserProfile` and the client's `user_profile` (snake-cased from
+// `prisma.userProfile`) are one key, case and underscores aside.
+func prismaModelKey(name string) string {
+	return strings.ReplaceAll(strings.ToLower(name), "_", "")
+}
+
+// prismaModels maps each Prisma model (by prismaModelKey) to the table its
+// schema declares: the @@map name, or the model's own. The model is the class
+// symbol whose lines hold the declaration, as ormModels joins a SQLAlchemy
+// model. A model two schemas map to different tables maps to "" — refused, as
+// ormModelIndex.resolve refuses a tie.
+func (r *Registry) prismaModels(ctx context.Context, runID int64) (map[string]string, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT s.name, lower(ta.table_name)
+		  FROM table_accesses ta
+		  JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id
+		       AND s.kind = 'class' AND ta.start_line BETWEEN s.start_line AND s.end_line
+		 WHERE ta.index_run_id = ? AND ta.verb = ?`, runID, prismaModelVerb)
+	if err != nil {
+		return nil, fmt.Errorf("registry: read Prisma models: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var name, table string
+		if err := rows.Scan(&name, &table); err != nil {
+			return nil, err
+		}
+		key := prismaModelKey(name)
+		if prev, seen := out[key]; seen && prev != table {
+			out[key] = ""
+			continue
+		}
+		out[key] = table
 	}
 	return out, rows.Err()
 }

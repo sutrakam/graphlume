@@ -76,6 +76,17 @@ var familyCases = []struct {
 		ops: []equivOp{removeOp("schema.sql")},
 	},
 	{
+		// The client's query is bound through the model's @@map, so a schema
+		// edit re-binds a file the edit did not touch.
+		name: "a Prisma model is mapped to another table",
+		tree: map[string]string{
+			"prisma/schema.prisma": prismaMappedSchema,
+			"src/users.ts":         prismaMappedClient,
+		},
+		ops: []equivOp{writeOp("prisma/schema.prisma",
+			"model UserProfile {\n  id Int @id\n  @@map(\"user_profiles\")\n}\n")},
+	},
+	{
 		name: "a config key is removed",
 		tree: map[string]string{
 			".env":    "DATABASE_URL=x\nPORT=1\n",

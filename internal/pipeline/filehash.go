@@ -70,6 +70,11 @@ func ownerName(defs []model.Symbol, line int) string {
 // model naming its table (registry.ormModels reads exactly these).
 const ormTablenameVerb = "sqlalchemy.__tablename__"
 
+// prismaModelVerb marks a Prisma schema model declaring its table
+// (registry.prismaModels reads these): renaming the model re-binds every client
+// query that names it, though the table symbol itself is unchanged.
+const prismaModelVerb = "prisma.model"
+
 // noneHash is the hash of an empty declaration side. It differs from "" (not
 // computed), so a file with no declarations compares equal to itself.
 const noneHash = "none"
@@ -108,7 +113,7 @@ func FamilyHashes(facts FileFacts, symbols []model.Symbol) registry.FileHashes {
 		}
 	}
 	for _, a := range facts.Analysis.Accesses {
-		if a.Verb != ormTablenameVerb {
+		if a.Verb != ormTablenameVerb && a.Verb != prismaModelVerb {
 			continue
 		}
 		// The class whose lines contain the statement, as ormModels joins it.
