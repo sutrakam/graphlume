@@ -447,7 +447,7 @@ func cleanProjectMCP(root, home string, dryRun bool) ([]string, error) {
 		if !isProjectScoped(c, root) {
 			continue
 		}
-		data, err := os.ReadFile(c.Path) //nolint:gosec // the project's own MCP config
+		data, err := readClientConfig(c, root)
 		if err != nil {
 			continue
 		}

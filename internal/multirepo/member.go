@@ -2,6 +2,7 @@ package multirepo
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -220,10 +221,40 @@ func isAbsLike(p string) bool {
 	return false
 }
 
+// maxEstateBytes bounds an estate file. One lists repositories by name and
+// index path, a few hundred bytes each; a megabyte is thousands of members.
+const maxEstateBytes = 1 << 20
+
+// readEstateBytes reads an estate file, which can sit in a checkout and so be
+// a committed link to a device or a pipe: anything but a regular file within
+// maxEstateBytes is an error rather than a read that never ends.
+func readEstateBytes(path string) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file")
+	}
+	f, err := os.Open(path) //nolint:gosec // path is operator-supplied or contained by the caller
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxEstateBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxEstateBytes {
+		return nil, fmt.Errorf("larger than %d bytes", maxEstateBytes)
+	}
+	return raw, nil
+}
+
 // readEstate reads and validates an estate file, returning its members in file
 // order with their index paths as written (trimmed, not resolved).
 func readEstate(path string) ([]EstateMember, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // path is operator-supplied or contained by the caller
+	raw, err := readEstateBytes(path)
 	if err != nil {
 		return nil, fmt.Errorf("multirepo: read estate file %s: %w", path, err)
 	}

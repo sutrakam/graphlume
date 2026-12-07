@@ -472,7 +472,7 @@ func cleanAgentConfigs(home, root string, dryRun bool) ([]string, error) {
 		if _, err := os.Stat(c.Path); err != nil {
 			continue
 		}
-		data, err := os.ReadFile(c.Path)
+		data, err := readClientConfig(c, root)
 		if err != nil {
 			continue
 		}

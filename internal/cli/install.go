@@ -324,7 +324,7 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 				continue
 			}
 		}
-		existing, err := os.ReadFile(c.Path) // #nosec G304 -- path comes from the fixed client list
+		existing, err := readClientConfig(c, root)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: "could not read: " + err.Error()})
 			continue

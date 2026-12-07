@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
 	"gopkg.in/yaml.v3"
 )
 
@@ -380,6 +381,18 @@ func isProjectScoped(c mcpClient, root string) bool {
 	cleanRoot := filepath.Clean(root)
 	cleanPath := filepath.Clean(c.Path)
 	return strings.HasPrefix(cleanPath, cleanRoot+string(filepath.Separator))
+}
+
+// readClientConfig reads c's config file. A project-scoped one is a file of
+// the repository, which can commit it as a link to /dev/zero or a pipe, so it
+// is read as a settings file: a regular file of bounded size or an error. A
+// user-level file is the user's own and is read whole; ~/.claude.json keeps
+// per-project history and has no useful ceiling.
+func readClientConfig(c mcpClient, root string) ([]byte, error) {
+	if isProjectScoped(c, root) {
+		return claudeconfig.ReadFile(c.Path)
+	}
+	return os.ReadFile(c.Path) // #nosec G304 -- path comes from the fixed client list
 }
 
 // projectScopedSuffix marks the clients whose config file lives in the

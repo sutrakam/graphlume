@@ -1053,15 +1053,34 @@ func loadRepoConfig(path string) (RepoConfig, bool, error) {
 		}
 		return rc, false, err
 	}
-	if info.Size() > maxRepoConfigBytes {
-		return rc, false, fmt.Errorf("%s is %d bytes, over the %d limit; "+
+	// The size check alone is not a bound: a committed link to /dev/zero or
+	// a pipe reports size 0 and never ends when read. So the file must be a
+	// regular one, checked before the open (which a pipe with no writer would
+	// not return from), and the read itself stops one byte past the limit in
+	// case the file grows between the check and the read.
+	if !info.Mode().IsRegular() {
+		return rc, false, fmt.Errorf("%s is not a regular file", RepoConfigName)
+	}
+	tooLarge := func(size int64) error {
+		return fmt.Errorf("%s is %d bytes, over the %d limit; "+
 			"a project config this large is generated or hostile, and parsing it would "+
 			"cost far more memory than the file",
-			RepoConfigName, info.Size(), maxRepoConfigBytes)
+			RepoConfigName, size, maxRepoConfigBytes)
 	}
-	b, err := os.ReadFile(path) //nolint:gosec // path is repoRoot + a fixed filename; repoRoot is validated by the CLI
+	if info.Size() > maxRepoConfigBytes {
+		return rc, false, tooLarge(info.Size())
+	}
+	f, err := os.Open(path) //nolint:gosec // path is repoRoot + a fixed filename; repoRoot is validated by the CLI
 	if err != nil {
 		return rc, false, err
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxRepoConfigBytes+1))
+	_ = f.Close()
+	if err != nil {
+		return rc, false, err
+	}
+	if len(b) > maxRepoConfigBytes {
+		return rc, false, tooLarge(int64(len(b)))
 	}
 	// KnownFields makes an unrecognised key an error rather than a silent
 	// no-op. If a repo tries to set an execution field, the user finds out.
