@@ -19,6 +19,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/infra"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
+	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
@@ -204,7 +205,17 @@ func diffAgainst(
 		trust = &fs.Trust{Files: make(map[string]fs.Known, len(indexed)), VerifiedUnix: verifiedUnix}
 	}
 	stat := make(map[string]registry.FileStat, len(indexed))
+	// What the index recorded for a file it holds without a hash (skipped):
+	// two skipped states share the empty hash, so the record tells them apart.
+	unhashed := map[string]skipRecord{}
+	// How each file's language was found: a header placed by its neighbours
+	// changes language when they change, with its own content unchanged.
+	detected := make(map[string][2]string, len(indexed))
 	for _, f := range indexed {
+		detected[f.Path] = [2]string{f.Language, f.DetectedBy}
+		if f.ContentHash == "" {
+			unhashed[f.Path] = skipRecord{reason: f.ParseError, size: f.SizeBytes}
+		}
 		if f.Language != "" && f.ExtractorVersion != extractver.Of(f.Language) {
 			// Present, so neither added nor deleted, but never equal: this
 			// build's extractor for the language may read it differently.
@@ -214,7 +225,8 @@ func diffAgainst(
 		prior[f.Path] = f.ContentHash
 		stat[f.Path] = registry.FileStat{Path: f.Path, SizeBytes: f.SizeBytes, ModTimeUnix: f.ModTimeUnix}
 		if trust != nil {
-			known := fs.Known{SizeBytes: f.SizeBytes, ModTimeUnix: f.ModTimeUnix, ContentHash: f.ContentHash}
+			known := fs.Known{SizeBytes: f.SizeBytes, ModTimeUnix: f.ModTimeUnix, ContentHash: f.ContentHash,
+				Language: f.Language, DetectedBy: f.DetectedBy}
 			if f.ContentHash == "" {
 				// A file the walk skipped is stored with its reason as the
 				// parse error; see Runner.processFile.
@@ -238,7 +250,8 @@ func diffAgainst(
 		switch {
 		case !existed:
 			changes = append(changes, FileChange{Path: d.Path, Kind: ChangeAdded, SkipReason: skipReason(d)})
-		case oldHash != d.ContentHash:
+		case oldHash != d.ContentHash, oldHash == "" && d.Skipped && unhashed[d.Path] != recordOfSkip(d, walker.MaxFileSize()),
+			placedElsewhere(detected[d.Path], d):
 			changes = append(changes, FileChange{Path: d.Path, Kind: ChangeModified, SkipReason: skipReason(d)})
 		default:
 			ch := FileChange{Path: d.Path, Kind: ChangeSame}
@@ -266,6 +279,39 @@ func diffAgainst(
 	// registry digest depends on.
 	sort.Slice(changes, func(i, j int) bool { return changes[i].Path < changes[j].Path })
 	return changes, nil
+}
+
+// placedElsewhere reports whether d, a file whose content is unchanged, was
+// placed by the files beside it now or when it was indexed, and the two
+// placements differ. Only that rule can move an unchanged file's language.
+func placedElsewhere(was [2]string, d fs.Discovered) bool {
+	neighbours := string(langdetect.ByNeighbours)
+	if was[1] != neighbours && d.DetectedBy != neighbours {
+		return false
+	}
+	return was != [2]string{d.Language, d.DetectedBy}
+}
+
+// skipRecord is what the index stores for a file the walk did not read: its
+// parse error and its size.
+type skipRecord struct {
+	reason string
+	size   int64
+}
+
+// recordOfSkip is the record a full index writes for the skipped file d (see
+// Runner.processFile). A file that stays skipped keeps an empty hash, so
+// without comparing this an oversized file that grew, or one that became
+// binary, would look unchanged.
+func recordOfSkip(d fs.Discovered, limit int64) skipRecord {
+	reason := d.SkipReason
+	switch reason {
+	case fs.SkipTooLarge:
+		reason = parse.TooLargeError(d.SizeBytes, limit)
+	case fs.SkipDataDump:
+		reason = dataDumpError()
+	}
+	return skipRecord{reason: reason, size: d.SizeBytes}
 }
 
 // skipReason is why the walk did not read d, or "" when it did.
@@ -1157,16 +1203,11 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	tooLarge := func(size int64) FileFacts {
 		// Identified by name alone, as the full walk identifies a file it did
 		// not read: that includes how it was identified.
-		det := walker.Detect(relPath, nil)
-		return FileFacts{File: model.File{
-			Path:        relPath,
-			Language:    det.Language,
-			DetectedBy:  string(det.Method),
-			SizeBytes:   size,
-			ModTimeUnix: info.ModTime().Unix(),
-			ParseStatus: string(parse.StatusSkipped),
-			ParseError:  parse.TooLargeError(size, limit),
-		}}
+		// A manifest is recorded with the problem, as unopened records it.
+		facts := unopened(walker, relPath, fs.SkipTooLarge, info.ModTime().Unix())
+		facts.File.SizeBytes = size
+		facts.File.ParseError = parse.TooLargeError(size, limit)
+		return facts
 	}
 	// Over the limit, judged by its head as the full walk judges it: an
 	// oversized file may be binary or a data dump rather than "too large".
@@ -1518,22 +1559,22 @@ func writeIncrementalReferences(
 // (binary or a data dump) as the walk records it: unread, its size kept. ok is
 // false when the walk would read it, or would call it only too large.
 func contentSkipped(walker *fs.Walker, relPath string, info iofs.FileInfo, head []byte) (FileFacts, bool) {
-	var reason string
-	switch walker.ContentSkip(relPath, info.Size(), head) {
-	case fs.SkipBinary:
-		reason = fs.SkipBinary
-	case fs.SkipDataDump:
-		reason = dataDumpError()
-	default:
+	reason := walker.ContentSkip(relPath, info.Size(), head)
+	if reason != fs.SkipBinary && reason != fs.SkipDataDump {
 		return FileFacts{}, false
 	}
+	// The manifest problem names the walk's reason, as Runner.processFile's
+	// does; the stored parse error is the full path's wording.
 	facts := unopened(walker, relPath, reason, info.ModTime().Unix())
 	facts.File.SizeBytes = info.Size()
+	if reason == fs.SkipDataDump {
+		facts.File.ParseError = dataDumpError()
+	}
 	return facts, true
 }
 
 func unopened(walker *fs.Walker, relPath, reason string, modTime int64) FileFacts {
-	det := walker.Detect(relPath, nil)
+	det := walker.DetectUnread(relPath)
 	facts := FileFacts{File: model.File{
 		Path:        relPath,
 		Language:    det.Language,

@@ -315,14 +315,49 @@ func (w *Walker) Detect(rel string, src []byte) langdetect.Result {
 	}
 	return w.detector.Detect(rel, head, func() langdetect.Neighbours {
 		var n langdetect.Neighbours
-		dir := filepath.Join(w.root, filepath.FromSlash(path.Dir(rel)))
-		entries, err := os.ReadDir(dir)
+		// Listed through the root, as the walk lists it: no component of rel
+		// can lead outside the repository, and a FIFO does not block.
+		root, err := os.OpenRoot(w.root)
+		if err != nil {
+			return n
+		}
+		defer func() { _ = root.Close() }()
+		dir := path.Dir(rel)
+		if dir == "." {
+			dir = ""
+		}
+		entries, err := readDirIn(root, osRel(dir))
 		if err != nil {
 			return n
 		}
 		observeNeighbours(&n, entries)
 		return n
 	})
+}
+
+// DetectUnread decides the language of a file whose content was not read, as
+// the walk decides it for a file it skipped: by name, never by an empty head.
+// Detect(rel, nil) reads nil as an empty file, which is named for certain
+// where an unread one is a guess.
+func (w *Walker) DetectUnread(rel string) langdetect.Result {
+	return w.detector.Detect(rel, nil, nil)
+}
+
+// directoryMayDecide reports whether an unchanged file's language may have
+// changed with the files beside it, so that it must be read rather than
+// trusted. That holds for a header whose content settled nothing (the earlier
+// pass named it by extension or by its neighbours) when the directory as it
+// is now places it differently. The content is unchanged and settled nothing,
+// so a one-byte head no content rule claims stands in for it.
+func (w *Walker) directoryMayDecide(rel string, k Known, siblings func() langdetect.Neighbours) bool {
+	if k.DetectedBy != string(langdetect.ByExtension) && k.DetectedBy != string(langdetect.ByNeighbours) {
+		return false
+	}
+	if !w.detector.NeedsContent(rel) {
+		return false
+	}
+	r := w.detector.Detect(rel, []byte("x"), siblings)
+	return r.Language != k.Language || string(r.Method) != k.DetectedBy
 }
 
 // observeNeighbours summarises the files of one directory. Every entry that
@@ -760,7 +795,7 @@ func (w *Walker) inspect(root *os.Root, rel string, entry iofs.DirEntry, sibling
 
 	if trust != nil {
 		changed, hasChange := ctimeOf(info)
-		if known, ok := trust.unchanged(rel, d.SizeBytes, d.ModTimeUnix, changed, hasChange); ok {
+		if known, ok := trust.unchanged(rel, d.SizeBytes, d.ModTimeUnix, changed, hasChange); ok && !w.directoryMayDecide(rel, known, siblings) {
 			// Not opened, so identified by name alone. Nothing re-parses an
 			// unchanged file, and the language the index holds for it stands.
 			d.setDetection(w.detector.Detect(rel, nil, nil))
