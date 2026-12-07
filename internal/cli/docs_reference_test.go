@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -361,16 +362,21 @@ func syncCLIReference(src string) string {
 	})
 }
 
-// TestTheCLIReferenceCopyMatches: docs/reference/cli.md is written from
-// docs/CLI.md by scripts/sync-cli-reference.sh, whose comment named this test
-// before it existed; the copy had drifted by 175 lines (rust-analyzer and
-// scip-clang pins, a sub-folders section) with nothing failing.
+// TestTheCLIReferenceCopyMatches: the reference copy of the CLI page is
+// written from docs/CLI.md by a sync script, and had drifted by 175 lines
+// (rust-analyzer and scip-clang pins, a sub-folders section) with nothing
+// failing. The copy is not in every checkout; where it is absent there is
+// nothing to compare.
 func TestTheCLIReferenceCopyMatches(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("..", "..", "docs", "CLI.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp, err := os.ReadFile(filepath.Join("..", "..", "docs", "reference", "cli.md"))
+	copyPath := filepath.Join("..", "..", "docs", "reference", "cli.md") // publish: private path
+	cp, err := os.ReadFile(copyPath)
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("no reference copy of the CLI page in this checkout")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +386,7 @@ func TestTheCLIReferenceCopyMatches(t *testing.T) {
 		for line < len(wl) && line < len(gl) && wl[line] == gl[line] {
 			line++
 		}
-		t.Errorf("docs/reference/cli.md is not the sync of docs/CLI.md (first difference at line %d); run scripts/sync-cli-reference.sh", line+1)
+		t.Errorf("%s is not the sync of docs/CLI.md (first difference at line %d); run the CLI reference sync script", copyPath, line+1)
 	}
 }
 
