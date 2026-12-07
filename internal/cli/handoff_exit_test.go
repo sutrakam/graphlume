@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -73,6 +74,24 @@ func TestHandoffJSONIsByteDeterministic(t *testing.T) {
 	}
 	second, err := run(t, root, "handoff", "--json")
 	if err != nil || second != first {
-		t.Errorf("two runs differ (err %v)", err)
+		t.Errorf("two runs differ (err %v):\n%s", err, firstDifference(first, second))
 	}
+}
+
+// firstDifference names the first line two outputs disagree on.
+func firstDifference(a, b string) string {
+	al, bl := strings.Split(a, "\n"), strings.Split(b, "\n")
+	for i := 0; i < len(al) || i < len(bl); i++ {
+		var x, y string
+		if i < len(al) {
+			x = al[i]
+		}
+		if i < len(bl) {
+			y = bl[i]
+		}
+		if x != y {
+			return fmt.Sprintf("line %d:\n- %s\n+ %s", i+1, x, y)
+		}
+	}
+	return "(identical)"
 }
