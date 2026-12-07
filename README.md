@@ -125,6 +125,8 @@ note:  This is a LOWER BOUND. Do not treat an empty result as proof that nothing
 curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh
 ```
 
+For the full edition, the same binary with every pinned compiler indexer and Node.js beside it so code is compiler-proven offline from the first run (about 150 MB; macOS and glibc Linux), end the command with `| sh -s -- --full`.
+
 <details>
 <summary>Windows, Homebrew, npm, Go, container, pipx/uv, Nix, AUR, .deb/.rpm</summary>
 
@@ -161,9 +163,9 @@ cd your-project
 graphlume init --all
 ```
 
-This builds the index in `.graphlume/index.db`, registers the MCP server with every coding agent it finds, and adds a short guidance block to `AGENTS.md` so the agent uses GraphLume before it falls back to grep. Optional compiler indexers are offered one at a time, with what each downloads and from where, and last the optional semantic search model (`--no-semantic` skips it); nothing is installed without your confirmation.
+This builds the index in `.graphlume/index.db`, registers the MCP server with every coding agent it finds, and adds a short guidance block to `AGENTS.md` so the agent uses GraphLume before it falls back to grep. The compiler indexers GraphLume can install itself (pinned, checksum-verified, no npm needed) are offered together in one question, with what each downloads; anything that changes your system, such as a package manager or a build of the repository, is asked on its own; last comes the optional semantic search model (`--no-semantic` skips it). Nothing is installed without your confirmation.
 
-Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 reads index schema v18, and read-only commands and the portal say so until you do. The next `graphlume index` reads every file once more, and the next `resolve` rebuilds the compiler indexes in your user cache directory.
+Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 reads index schema v21, and read-only commands and the portal say so until you do. The next `graphlume index` reads every file once more, and the next `resolve` rebuilds the compiler indexes in your user cache directory.
 
 **3. Ask your agent**
 
@@ -551,7 +553,7 @@ Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VEC
 ## Security and privacy
 
 - **No network.** Indexing and queries make no network requests: no telemetry, no cloud service, no API keys. Prompt grounding is off until you turn it on, and `snapshot pull` reads a local file only. Every command that can reach the network, and what forbids it, is in the [egress inventory](docs/operations/egress.md).
-- **Downloads only on your yes.** Compiler indexers are offered one at a time, pinned and checksum-verified, and a toolchain only on a separate yes. The optional semantic search model is one small pinned file, verified against a SHA-256 compiled into the binary, fetched only after you opt in (a repository cannot opt you in, and no agent tool can). `GRAPHLUME_OFFLINE=1` forbids it. See [the security model](docs/security.md#the-semantic-search-model).
+- **Downloads only on your yes.** Compiler indexers are pinned and checksum-verified, offered with what each downloads, and anything that changes your system is asked about on its own. `graphlume doctor --offline` says whether a machine can prove its code with no network. The optional semantic search model is one small pinned file, verified against a SHA-256 compiled into the binary, fetched only after you opt in (a repository cannot opt you in, and no agent tool can). `GRAPHLUME_OFFLINE=1` forbids it. See [the security model](docs/security.md#the-semantic-search-model).
 - **Secrets are redacted** (`.env*` files, keys and credential patterns) before anything is stored or returned.
 - **Safe on untrusted repositories.** A repository's own `.graphlume.yml` can only choose what to index; running a compiler indexer is allowed only by your user configuration, and a build that runs the repository's code (Java, C#, C/C++) is asked about once per repository and language. Compiler indexes are kept in your user cache directory, so a cloned repository cannot plant compiler proof. Reads are confined to the repository root, so symlink escapes, `../` paths and FIFOs are refused.
 - **Agents' arguments are not logged.** The audit log records a salted hash and the shape of each call's arguments (names, types and sizes), never the arguments. Tools that take a path refuse anything outside the repository, and `.graphlume/` and `.git/` are never served.
