@@ -126,7 +126,9 @@ var cgoTagsQueries = map[string]string{
 	// Upstream Go tags.scm captures var/const specs as a bare @name with no
 	// @definition capture, which yields a symbol with no kind. A kindless
 	// symbol is not usable, so the kinds GraphLume's own Go supplement assigns
-	// are applied here.
+	// are applied here. They are anchored at source_file as queries.go's are:
+	// a const or var inside a function is a local, and unanchored this backend
+	// indexed every one of them as a package-level definition.
 	// The four type patterns must match queries.go exactly. They are what
 	// distinguish a struct from an interface from a named type from a real
 	// alias; collapsing them to one (type_spec ...) rule made every Go type an
@@ -139,8 +141,9 @@ var cgoTagsQueries = map[string]string{
 (type_spec name: (type_identifier) @name type: (interface_type)) @definition.interface
 (type_spec name: (type_identifier) @name) @definition.type
 (type_alias name: (type_identifier) @name) @definition.type_alias
-(const_spec name: (identifier) @name) @definition.constant
-(var_spec name: (identifier) @name) @definition.variable
+(source_file (const_declaration (const_spec name: (identifier) @name) @definition.constant))
+(source_file (var_declaration (var_spec name: (identifier) @name) @definition.variable))
+(source_file (var_declaration (var_spec_list (var_spec name: (identifier) @name) @definition.variable)))
 (interface_type (method_elem name: (field_identifier) @name) @definition.method)
 `,
 
@@ -162,10 +165,14 @@ var cgoTagsQueries = map[string]string{
 	// though gotreesitter's inference has no equivalent. Dropping it to
 	// flatter the score would hide a real coverage difference; the differential
 	// report lists it instead.
+	//
+	// There is no decorated_definition rule, for the reason queries.go gives:
+	// the function_definition rule already matches the def inside it, so a
+	// second rule made two symbols of every decorated function, one at the
+	// decorator and one at the `def`.
 	"python": `
 (class_definition name: (identifier) @name) @definition.class
 (function_definition name: (identifier) @name) @definition.function
-(decorated_definition definition: (function_definition name: (identifier) @name)) @definition.function
 (module (expression_statement (assignment left: (identifier) @name) @definition.constant))
 `,
 
@@ -174,6 +181,11 @@ var cgoTagsQueries = map[string]string{
 	// is where class_declaration, function_declaration and method_definition
 	// live. That composition is not available through the Go bindings, so the
 	// inherited patterns are written out here against the TypeScript grammar.
+	//
+	// The lexical_declaration and variable_declaration rules are queries.go's:
+	// `const Button = () => {}` and `var helper = function () {}` are the
+	// dominant component and helper forms, and without them this backend saw
+	// none of them. The value alternation keeps every other const out.
 	"typescript": `
 (class_declaration name: (type_identifier) @name) @definition.class
 (abstract_class_declaration name: (type_identifier) @name) @definition.class
@@ -190,6 +202,14 @@ var cgoTagsQueries = map[string]string{
 (internal_module name: [(identifier) (nested_identifier)] @name) @definition.module
 (program (export_statement (lexical_declaration kind: "const" (variable_declarator name: (identifier) @name value: [(string) (number) (true) (false) (null) (template_string)])) @definition.constant))
 (program (lexical_declaration kind: "const" (variable_declarator name: (identifier) @name value: [(string) (number) (true) (false) (null) (template_string)])) @definition.constant)
+(lexical_declaration
+  (variable_declarator
+    name: (identifier) @name
+    value: [(arrow_function) (function_expression)])) @definition.function
+(variable_declaration
+  (variable_declarator
+    name: (identifier) @name
+    value: [(arrow_function) (function_expression)])) @definition.function
 `,
 }
 

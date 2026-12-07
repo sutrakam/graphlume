@@ -356,6 +356,44 @@ func TestDifferentialGateDetectsRegression(t *testing.T) {
 	}
 }
 
+// TestDifferentialQueryDrift pins three places the cgo backend's queries had
+// drifted from queries.go, each exactly rather than through the corpus
+// thresholds, which a handful of symbols does not move: a function-local Go
+// const or var is no definition, a decorated Python function is one symbol
+// and not two, and a TypeScript const bound to an arrow function or function
+// expression is a function. Both backends must agree on every case.
+func TestDifferentialQueryDrift(t *testing.T) {
+	p := newBackendPair(t)
+	cases := []struct {
+		lang, src string
+		want      map[string]int // name -> how many symbols carry it
+	}{
+		{"go", "package p\n\nconst Top = 1\n\nvar Global = 2\n\nvar (\n\tGrouped = 3\n)\n\nfunc F() int {\n\tconst local = 4\n\tvar inner = 5\n\treturn local + inner\n}\n",
+			map[string]int{"Top": 1, "Global": 1, "Grouped": 1, "F": 1, "local": 0, "inner": 0}},
+		{"python", "@app.route(\"/x\")\ndef handler():\n    pass\n\n\n@decorator\nclass C:\n    @property\n    def name(self):\n        return 1\n",
+			map[string]int{"handler": 1, "C": 1, "name": 1}},
+		{"typescript", "export const Button = () => null;\nconst helper = function () { return 1; };\nvar legacy = function () {};\nconst LIMIT = 3;\n",
+			map[string]int{"Button": 1, "helper": 1, "legacy": 1}},
+	}
+	for _, tc := range cases {
+		for _, b := range []Backend{p.pure, p.cgo} {
+			syms, err := b.Symbols(context.Background(), tc.lang, []byte(tc.src))
+			if err != nil {
+				t.Fatalf("%s/%s: %v", tc.lang, b.Name(), err)
+			}
+			got := map[string]int{}
+			for _, s := range syms {
+				got[s.Name]++
+			}
+			for name, n := range tc.want {
+				if got[name] != n {
+					t.Errorf("%s/%s: %d symbols named %q, want %d (all: %v)", tc.lang, b.Name(), got[name], name, n, syms)
+				}
+			}
+		}
+	}
+}
+
 // TestDifferentialReferenceAndImportRecall holds the C runtime's call
 // references and imports to the pure-Go path's, in the same asymmetric
 // direction as cgoRecall: what flipping to the C runtime would lose.
