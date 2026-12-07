@@ -52,8 +52,15 @@ func (p *Provisioner) archivedInstall(ctx context.Context, pin Pin) (Installed, 
 	}
 	name := installedName(pin)
 	want := "bin/" + name
-	stage := final + ".partial"
-	_ = os.RemoveAll(stage)
+	// A staging directory of its own next to final, so two installs of one
+	// pin running at once do not delete each other's work.
+	if err := os.MkdirAll(filepath.Dir(final), 0o750); err != nil {
+		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
+	}
+	stage, err := os.MkdirTemp(filepath.Dir(final), filepath.Base(final)+".partial-*")
+	if err != nil {
+		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
+	}
 	sel := func(n string) (string, bool) {
 		if n == pin.ReleaseEntry {
 			return want, true
@@ -82,10 +89,34 @@ func (p *Provisioner) archivedInstall(ctx context.Context, pin Pin) (Installed, 
 		_ = os.RemoveAll(stage)
 		return Installed{}, errs.Wrap(errs.KindCorrupt, op, err)
 	}
-	_ = os.RemoveAll(final)
-	if err := os.Rename(stage, final); err != nil {
+	bin := filepath.Join(final, "bin", name)
+	if err := replaceDir(stage, final, bin); err != nil {
 		_ = os.RemoveAll(stage)
 		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
 	}
-	return Installed{Indexer: pin.Indexer, Path: filepath.Join(final, "bin", name), Version: pin.Version}, nil
+	return Installed{Indexer: pin.Indexer, Path: bin, Version: pin.Version}, nil
+}
+
+// replaceDir moves the complete directory stage to final. An old final is
+// first moved aside whole, never deleted in place, so final only ever holds a
+// complete install. When another install of the same pin gets its copy in
+// first, stage is dropped and that copy, which holds want, stands.
+func replaceDir(stage, final, want string) error {
+	var err error
+	for range 4 {
+		if old, terr := os.MkdirTemp(filepath.Dir(final), filepath.Base(final)+".old-*"); terr == nil {
+			// Fails when there is nothing to move aside, or another install
+			// moved it first; either way final is free.
+			_ = os.Rename(final, filepath.Join(old, "d"))
+			_ = os.RemoveAll(old)
+		}
+		if err = os.Rename(stage, final); err == nil {
+			return nil
+		}
+		if fi, serr := os.Stat(want); serr == nil && fi.Mode().IsRegular() {
+			_ = os.RemoveAll(stage)
+			return nil
+		}
+	}
+	return err
 }

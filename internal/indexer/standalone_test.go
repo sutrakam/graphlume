@@ -117,10 +117,11 @@ func TestStandaloneInstallChecksTheArchiveDigestBeforeUnpacking(t *testing.T) {
 		t.Fatalf("err = %v, want ErrChecksumMismatch", err)
 	}
 	dir := ToolchainDir(SCIPRustAnalyzer, "2026-11-16")
-	for _, d := range []string{dir, dir + ".partial"} {
-		if _, err := os.Stat(d); !os.IsNotExist(err) {
-			t.Errorf("an unverified archive left %s: %v", d, err)
-		}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("an unverified archive left %s: %v", dir, err)
+	}
+	if left := stagingLeft(t, dir); len(left) != 0 {
+		t.Errorf("an unverified archive left %v", left)
 	}
 }
 
@@ -134,10 +135,81 @@ func TestStandaloneInstallRefusesAnArchiveWithoutTheEntry(t *testing.T) {
 		t.Fatalf("err = %v, want it to name the missing entry", err)
 	}
 	dir := ToolchainDir(SCIPRustAnalyzer, "2026-11-16")
-	for _, d := range []string{dir, dir + ".partial"} {
-		if _, err := os.Stat(d); !os.IsNotExist(err) {
-			t.Errorf("a failed install left %s: %v", d, err)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("a failed install left %s: %v", dir, err)
+	}
+	if left := stagingLeft(t, dir); len(left) != 0 {
+		t.Errorf("a failed install left %v", left)
+	}
+}
+
+// stagingLeft lists what an install left next to the toolchain directory under
+// a staging name.
+func stagingLeft(t *testing.T, final string) []string {
+	t.Helper()
+	ents, _ := os.ReadDir(filepath.Dir(final))
+	var left []string
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), filepath.Base(final)+".") {
+			left = append(left, e.Name())
 		}
+	}
+	return left
+}
+
+func TestStandaloneInstallLeavesAnotherInstallsStagingAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("exec bit")
+	}
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	final := ToolchainDir(SCIPRustAnalyzer, "2026-11-16")
+	// Another process mid-install stages here under the old fixed name.
+	other := filepath.Join(final+".partial", "bin", "rust-analyzer")
+	if err := os.MkdirAll(filepath.Dir(other), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, []byte("theirs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	url, sum := serveRelease(t, gzBytes(raExe))
+	p := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+	if _, err := p.standaloneInstall(context.Background(), archivedPin(ArchiveGz, "", url, sum)); err != nil {
+		t.Fatalf("standaloneInstall: %v", err)
+	}
+	if b, err := os.ReadFile(other); err != nil || string(b) != "theirs" {
+		t.Errorf("another install's staging was disturbed: %q, %v", b, err)
+	}
+}
+
+func TestStandaloneInstallsOfOnePinRunTogether(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("exec bit")
+	}
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	url, sum := serveRelease(t, gzBytes(raExe))
+	pin := archivedPin(ArchiveGz, "", url, sum)
+	const n = 8
+	errc := make(chan error, n)
+	for range n {
+		go func() {
+			p := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
+			_, err := p.standaloneInstall(context.Background(), pin)
+			errc <- err
+		}()
+	}
+	for range n {
+		if err := <-errc; err != nil {
+			t.Errorf("a concurrent install failed: %v", err)
+		}
+	}
+	final := ToolchainDir(SCIPRustAnalyzer, "2026-11-16")
+	if b, err := os.ReadFile(filepath.Join(final, "bin", "rust-analyzer")); err != nil || string(b) != raExe {
+		t.Errorf("installed binary = %q, %v", b, err)
+	}
+	if left := stagingLeft(t, final); len(left) != 0 {
+		t.Errorf("staging left behind: %v", left)
 	}
 }
 
