@@ -110,3 +110,49 @@ func waitForHookRecord(t *testing.T, record string) string {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// Without git to ask, a .git file (or its commondir) naming a directory
+// outside the checkout is followed only to something shaped like a git
+// directory; an arbitrary directory elsewhere is refused, not given hooks.
+func TestHooksDirFromFilesRefusesGitdirOutside(t *testing.T) {
+	root := t.TempDir()
+	elsewhere := t.TempDir()
+	gitFile := filepath.Join(root, ".git")
+
+	if err := os.WriteFile(gitFile, []byte("gitdir: "+elsewhere+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if dir, err := hooksDirFromFiles(root); err == nil {
+		t.Fatalf("gitdir outside the checkout was followed to %s", dir)
+	}
+
+	// commondir pointing out of an in-repository gitdir is refused too.
+	inner := filepath.Join(root, "wtgit")
+	if err := os.MkdirAll(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inner, "commondir"), []byte(elsewhere+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gitFile, []byte("gitdir: wtgit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if dir, err := hooksDirFromFiles(root); err == nil {
+		t.Fatalf("commondir outside the checkout was followed to %s", dir)
+	}
+
+	// A real shared git directory, as a linked worktree has, is accepted.
+	if err := os.WriteFile(filepath.Join(elsewhere, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(elsewhere, "objects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := hooksDirFromFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != filepath.Join(elsewhere, "hooks") {
+		t.Errorf("hooks dir = %s, want %s", dir, filepath.Join(elsewhere, "hooks"))
+	}
+}

@@ -302,9 +302,43 @@ func hooksDirFromFiles(root string) (string, error) {
 			}
 			p = filepath.Clean(c)
 		}
+		// The .git file and commondir are repository content, so they can
+		// name any directory on the machine, and the hook writer's own
+		// repository check passes outside every repository. A real linked
+		// worktree's shared git directory lies outside the checkout but has
+		// HEAD and objects/; anything else is refused.
+		if !resolvesInside(root, p) && !looksLikeGitDir(p) {
+			return "", fmt.Errorf("hooks: %s names %s, which is outside %s and not a git directory", gitDir, p, root)
+		}
 		return filepath.Join(p, "hooks"), nil
 	}
 	return filepath.Join(gitDir, "hooks"), nil
+}
+
+// resolvesInside reports whether dir exists and, symbolic links followed, is
+// root or lies beneath it.
+func resolvesInside(root, dir string) bool {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(realRoot, realDir)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// looksLikeGitDir reports whether dir has what every git directory has: a
+// HEAD file and an objects directory.
+func looksLikeGitDir(dir string) bool {
+	head, err := os.Lstat(filepath.Join(dir, "HEAD"))
+	if err != nil || !head.Mode().IsRegular() {
+		return false
+	}
+	objects, err := os.Stat(filepath.Join(dir, "objects"))
+	return err == nil && objects.IsDir()
 }
 
 // posixShells are the interpreters the managed block runs under: it is POSIX
