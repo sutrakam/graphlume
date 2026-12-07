@@ -763,10 +763,13 @@ fails or runs past its limit (the smaller of `accuracy.indexers.timeout` and fiv
 minutes) is reported on one line with the tool's own first lines and does not
 fail `resolve`.
 
-**C and C++ (`scip-clang`), Rust (`rust-analyzer scip`), and C# (`scip-dotnet`).** `scip-clang` and `rust-analyzer` are the
-user's own installs: GraphLume has no pinned release of either, so there is no
-version and digest to verify, and it never fetches them (`indexers pins` does not
-list them; `indexers install` skips them, saying they are user-installed). `scip-clang` runs only with `--allow-repo-build`: `scip-clang` runs the compilers and flags
+**C and C++ (`scip-clang`), Rust (`rust-analyzer scip`), and C# (`scip-dotnet`).** `scip-clang` and `rust-analyzer` are
+pinned standalone releases where the project publishes an asset for the
+platform: `indexers install` fetches them and checks their SHA-256, and
+`indexers pins` lists them. On a platform with no asset they are the user's
+own installs, which GraphLume never fetches (`indexers install` skips them,
+saying they are user-installed). A `rust-analyzer` from rustup or on PATH is
+used before the pinned copy. `scip-clang` runs only with `--allow-repo-build`: `scip-clang` runs the compilers and flags
 named in the repository's own `compile_commands.json`. A C or C++ project
 runs only with a `compile_commands.json` beside its `CMakeLists.txt` or
 `meson.build`; without one it is reported as "cannot run, because there is no
@@ -1380,15 +1383,20 @@ in that closure.
 
 ```
 $ graphlume indexers pins
+rust-analyzer	2026-11-16	standalone-release	rust-analyzer@2026-11-16 (standalone release)	sha256:608b7c7d...
+scip-clang	0.4.1	standalone-release	scip-clang@0.4.1 (standalone release)	sha256:34a2eb7a...
 scip-go	v0.2.10	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.10	-
 scip-java	0.14.1	standalone-release	scip-java@0.14.1 (standalone release)	sha256:06be799e...
 scip-python	0.6.8	npm	@sourcegraph/scip-python@0.6.8	2fbf424f...,closure=sha256:64b26298...
 scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14 (with typescript@5.9.3)	92a88678...,typescript@5.9.3=10e108c9...,closure=sha256:1115d860...
 ```
 
-`scip-clang` and `rust-analyzer` are not in this table: they are installed by you,
-not by GraphLume (see `resolve`), and `indexers list` shows them as `blocked`
-and says, when they are missing, that GraphLume does not install them and the tool's own install line.
+The table is this platform's: `scip-clang`, `rust-analyzer` and `scip-ruby` are
+pinned standalone releases only where the project publishes an asset for the
+platform. Elsewhere they are absent from it, installed by you, not by
+GraphLume, and `indexers list` says, when they are missing, that GraphLume does
+not install them here and gives the tool's own install line. A `rust-analyzer`
+from rustup or on your PATH is used before the pinned copy.
 
 (Digests abbreviated here.) The output depends on nothing but the binary: no
 repository, config or network is read. That makes it a sound CI cache key: the

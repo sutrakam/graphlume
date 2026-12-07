@@ -1067,13 +1067,13 @@ Both reach the graph through one writer path: `internal/resolve/scip` builds the
 | Language | Indexer | Pin |
 |---|---|---|
 | Go | scip-go v0.2.10 | go install, checksum DB; not run by resolve |
-| TypeScript/JS | scip-typescript 0.3.14 | npm tarball SHA-256 plus node image digest |
-| Python | scip-python 0.6.8 | npm tarball SHA-256 plus node image digest |
+| TypeScript/JS | scip-typescript 0.3.14 | whole closure pinned by SHA-512 in `npmManifests`, installed natively by default (`npm ci` from it under `npm_install: npm` or `npm-ci`); node image digest in a container |
+| Python | scip-python 0.6.8 | whole closure pinned by SHA-512 in `npmManifests`, installed natively by default (`npm ci` from it under `npm_install: npm` or `npm-ci`); node image digest in a container |
 | Java | scip-java 0.14.1 | standalone release SHA-256 plus image digest; image JDK ≤ 25 |
 | C# | scip-dotnet 0.2.16 | NuGet SHA-256 |
 | Ruby | scip-ruby 0.5.1 | darwin/arm64 and linux/amd64 only |
-| C/C++ | scip-clang | user-installed (`ChannelUser`) |
-| Rust | rust-analyzer | user-installed (`ChannelUser`) |
+| C/C++ | scip-clang 0.4.1 | standalone release SHA-256 where an asset exists for the platform (releasepins.go); user-installed (`ChannelUser`) elsewhere |
+| Rust | rust-analyzer 2026-11-16 | the rustup copy, then PATH, then the standalone release (SHA-256, releasepins.go) where an asset exists; user-installed elsewhere |
 | Svelte support | svelte2tsx 0.7.63 | whole closure (svelte, typescript and their dependencies) pinned by SHA-512 in `npmManifests`; installed natively by default, by `npm ci` from that closure under `npm_install: npm` or `npm-ci` |
 
   clangd is not used; I found no reference to it.

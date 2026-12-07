@@ -31,7 +31,7 @@ func TestShippedDocsMakeNoBannedClaims(t *testing.T) {
 		}
 		rel, _ := filepath.Rel(root, p)
 		rel = filepath.ToSlash(rel)
-		if d.IsDir() && (rel == ".git" || rel == "dist" || strings.Contains(rel, "node_modules")) {
+		if d.IsDir() && (rel == ".git" || rel == ".claude" || rel == "dist" || strings.Contains(rel, "node_modules")) {
 			return filepath.SkipDir
 		}
 		if !d.IsDir() && strings.HasSuffix(rel, ".md") {
