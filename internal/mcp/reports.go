@@ -160,25 +160,85 @@ func (s *Server) runReport(ctx context.Context, req *sdk.CallToolRequest, rr rep
 			body = strings.TrimRight(string(t.out.Stdout), "\n")
 		}
 	}
+	// The structured result stays the command's own JSON; what this server
+	// knows about the index travels in the text and in the result's meta.
+	st := s.indexStateFor(ctx, runID)
 	return &sdk.CallToolResult{
-		Content: []sdk.Content{&sdk.TextContent{Text: frameReport(line, runID, status, body)}},
+		Content: []sdk.Content{&sdk.TextContent{Text: st.frame(line, runID, status, body)}},
+		Meta:    st.meta(),
 	}, &reportOut{raw: append(json.RawMessage(nil), raw...)}, nil
 }
 
-// frameReport lays an answer out the way every tool does: GraphLume's own
-// one-line statement first, then what came from the repository, labelled as
-// such and cut to a size a model can take.
-func frameReport(summary string, runID int64, status, body string) string {
-	return frameEvidence(summary, runID, status, body, reportTextBytes)
+// indexState is what an answer built outside reply still owes the agent about
+// the index it was read from: where that index stands (Provenance) and the
+// notes reply adds to every answer (a newer run being built, compiler proof
+// still arriving, an update part way through). lead opens the answer with
+// INCOMPLETE while an update is part way: these answers count the whole
+// index, so some of what they count describes files' earlier text.
+type indexState struct {
+	prov  *Provenance
+	notes []string
+	lead  string
 }
 
-// frameEvidence is frameReport with the body cut at limit bytes, or not cut
-// when limit is zero, for an answer already bounded some other way.
-func frameEvidence(summary string, runID int64, status, body string, limit int) string {
+// indexStateFor reads the index state for an answer from run runID.
+func (s *Server) indexStateFor(ctx context.Context, runID int64) indexState {
+	st := indexState{prov: s.provenanceFor(ctx, runID)}
+	if runID <= 0 || s.deps.Registry == nil {
+		return st
+	}
+	if note := s.stagingNote(ctx, runID); note != "" {
+		st.notes = append(st.notes, note)
+	}
+	if note := s.enrichmentNote(); note != "" {
+		st.notes = append(st.notes, note)
+	}
+	if note, _ := s.pendingNote(ctx, runID, nil); note != "" {
+		st.notes = append(st.notes, note)
+		st.lead = leadIncomplete + " — an update of the index is part way through, so some of what is counted here describes files' earlier text. "
+	}
+	return st
+}
+
+// metadata is the state as SYSTEM METADATA lines.
+func (st indexState) metadata() string {
+	var b strings.Builder
+	for _, n := range st.notes {
+		b.WriteString("note: " + clipEchoed(n) + "\n")
+	}
+	b.WriteString(renderProvenance(st.prov))
+	return b.String()
+}
+
+// meta is the state for a result's _meta, for a tool whose structured result
+// is not the Response envelope and so has no field for it.
+func (st indexState) meta() map[string]any {
+	m := map[string]any{}
+	if st.prov != nil {
+		m["provenance"] = st.prov
+	}
+	if len(st.notes) > 0 {
+		m["notes"] = st.notes
+	}
+	return m
+}
+
+// frame lays a report out with the state's lead in front of the summary and
+// its notes and provenance in SYSTEM METADATA.
+func (st indexState) frame(summary string, runID int64, status, body string) string {
+	return frameEvidence(st.lead+summary, runID, status, st.metadata(), body, reportTextBytes)
+}
+
+// frameEvidence lays an answer out the way every tool does: GraphLume's own
+// one-line statement and extra SYSTEM METADATA lines (each ending in a
+// newline) first, then what came from the repository, labelled as such and cut
+// at limit bytes, or not cut when limit is zero.
+func frameEvidence(summary string, runID int64, status, extra, body string, limit int) string {
 	var b strings.Builder
 	b.WriteString("=== " + sectionMetadata + " ===\n")
 	b.WriteString(summary + "\n")
 	fmt.Fprintf(&b, "index_revision: %d  status: %s\n", runID, status)
+	b.WriteString(extra)
 	if strings.TrimSpace(body) != "" {
 		b.WriteString("\n=== " + sectionEvidence + " ===\n")
 		b.WriteString(untrustedPreamble + "\n\n")
@@ -685,8 +745,11 @@ func (s *Server) reportADR(ctx context.Context, req *sdk.CallToolRequest, a adrA
 	if res != nil && res.IsError && strings.TrimSpace(a.Query) != "" && strings.Contains(firstText(res), "no ADR matches") {
 		// A query that matches nothing is an answer.
 		runID, status, _ := s.currentRun(ctx)
-		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: frameReport(
-			fmt.Sprintf("No architecture decision record matches %q.", clipRunes(a.Query, 80)), runID, status, "")}},
+		st := s.indexStateFor(ctx, runID)
+		return &sdk.CallToolResult{
+			Content: []sdk.Content{&sdk.TextContent{Text: st.frame(
+				fmt.Sprintf("No architecture decision record matches %q.", clipRunes(a.Query, 80)), runID, status, "")}},
+			Meta: st.meta(),
 		}, &reportOut{raw: json.RawMessage(`{"adrs":[]}`)}, nil
 	}
 	return res, out, err
@@ -814,8 +877,10 @@ func (s *Server) reportEvents(ctx context.Context, req *sdk.CallToolRequest, a e
 		}
 		summary += fmt.Sprintf(", with %d producing and %d consuming site(s), each with its file, line and confidence in the structured result.", producers, consumers)
 	}
+	st := s.indexStateFor(ctx, runID)
 	return &sdk.CallToolResult{
-		Content: []sdk.Content{&sdk.TextContent{Text: frameReport(summary, runID, status, b.String())}},
+		Content: []sdk.Content{&sdk.TextContent{Text: st.frame(summary, runID, status, b.String())}},
+		Meta:    st.meta(),
 	}, &reportOut{raw: res}, nil
 }
 

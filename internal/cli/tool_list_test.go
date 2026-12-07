@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
@@ -47,5 +48,41 @@ func TestToolListWorksWithoutAnIndexAndCountsTheWire(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, IndexDir)); err == nil {
 		t.Error("tool list created .graphlume in a project nobody initialised")
+	}
+}
+
+// tool describe reads a tool's schema, which does not depend on the index, so
+// it works in a project that has none, as tool list does.
+func TestToolDescribeWorksWithoutAnIndex(t *testing.T) {
+	root := isolate(t)
+	out, err := run(t, root, "tool", "describe", "context", "--profile", "minimal", "--json")
+	if err != nil {
+		t.Fatalf("tool describe without an index: %v\n%s", err, out)
+	}
+	var doc struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Name != "context" {
+		t.Fatalf("describe output = %q (%v), want the context tool", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, IndexDir)); err == nil {
+		t.Error("tool describe created .graphlume in a project nobody initialised")
+	}
+}
+
+// --args null used to leave the merged map nil, and the key=value that
+// followed panicked assigning into it. null now means no arguments; any
+// other JSON that is not an object is refused by name.
+func TestToolCallArgsMustBeAnObject(t *testing.T) {
+	root := isolate(t)
+	out, err := run(t, root, "tool", "call", "context", "--args", "null", "task=x")
+	if err != nil && strings.Contains(err.Error(), "--args") {
+		t.Fatalf("--args null was refused: %v\n%s", err, out)
+	}
+	for _, raw := range []string{"[1,2]", `"x"`, "3", "true"} {
+		_, err := run(t, root, "tool", "call", "context", "--args", raw, "task=x")
+		if err == nil || !strings.Contains(err.Error(), "must be a JSON object") {
+			t.Errorf("--args %s: err = %v, want it refused as not a JSON object", raw, err)
+		}
 	}
 }

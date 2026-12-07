@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -121,6 +122,10 @@ type folderReport struct {
 	IndexStatus   string       `json:"index_status,omitempty"`
 	Provenance    *Provenance  `json:"provenance,omitempty"`
 	Notes         []string     `json:"notes,omitempty"`
+
+	// state is the index state Notes and Provenance were filled from; the
+	// text puts its notes in SYSTEM METADATA and its lead on the first line.
+	state indexState
 }
 
 func (s *Server) registerFolders(allowed map[string]bool) {
@@ -380,10 +385,9 @@ func (s *Server) folderStructure(ctx context.Context, req *sdk.CallToolRequest, 
 		rep.Notes = append(rep.Notes, fmt.Sprintf(
 			"%d of the relationships between the folders listed are medium or low confidence (heuristic inference with higher error rates). Pass min_confidence='high' to count only compiler-verified and high-precision ones.", weak))
 	}
-	rep.Provenance = s.provenanceFor(ctx, runID)
-	if note := s.stagingNote(ctx, runID); note != "" {
-		rep.Notes = append(rep.Notes, note)
-	}
+	rep.state = s.indexStateFor(ctx, runID)
+	rep.Provenance = rep.state.prov
+	rep.Notes = append(rep.Notes, rep.state.notes...)
 
 	return &sdk.CallToolResult{
 		Content: []sdk.Content{&sdk.TextContent{Text: renderStructure(rep, floor, status)}},
@@ -741,10 +745,13 @@ func renderStructure(r *folderReport, floor model.Confidence, status string) str
 		}
 	}
 	for _, n := range r.Notes {
+		if slices.Contains(r.state.notes, n) {
+			continue // rendered in SYSTEM METADATA
+		}
 		b.WriteString("\nNote: " + n)
 	}
 	b.WriteString("\n")
-	return frameReport(sum.String(), r.IndexRevision, status, b.String())
+	return r.state.frame(sum.String(), r.IndexRevision, status, b.String())
 }
 
 // cell keeps a path from breaking a table row.

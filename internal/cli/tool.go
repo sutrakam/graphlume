@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,12 +81,7 @@ look at before choosing a larger one.`,
 	profile := toolProfileFlag(cmd)
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		ctx := cmd.Context()
-		// The tool list does not depend on the index: serve lists the same
-		// tools before one exists (openPendingAgentServer), so this does too.
-		open, noIndex := openAgentServer, false
-		if _, err := os.Stat(g.DBPath()); errors.Is(err, os.ErrNotExist) {
-			open, noIndex = openPendingAgentServer, true
-		}
+		open, noIndex := schemaServerOpener(g)
 		srv, closeServer, err := open(ctx, g, agentServerOptions{Profile: config.MCPProfile(*profile)})
 		if err != nil {
 			return err
@@ -148,6 +144,17 @@ look at before choosing a larger one.`,
 	return cmd
 }
 
+// schemaServerOpener picks how to open the server for a command that reads
+// only tool names and schemas. They do not depend on the index: serve lists
+// the same tools before one exists (openPendingAgentServer), so tool list and
+// tool describe do too. noIndex reports that there is no index yet.
+func schemaServerOpener(g *Global) (open func(context.Context, *Global, agentServerOptions) (*devmcp.Server, func(), error), noIndex bool) {
+	if _, err := os.Stat(g.DBPath()); errors.Is(err, os.ErrNotExist) {
+		return openPendingAgentServer, true
+	}
+	return openAgentServer, false
+}
+
 // toolTiers returns a function naming the smallest profile that exposes a tool.
 func toolTiers(minimal, standard []string) func(string) string {
 	in := map[string]string{}
@@ -174,7 +181,8 @@ func newToolDescribeCmd(g *Global) *cobra.Command {
 	profile := toolProfileFlag(cmd)
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
-		srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPProfile(*profile)})
+		open, _ := schemaServerOpener(g)
+		srv, closeServer, err := open(ctx, g, agentServerOptions{Profile: config.MCPProfile(*profile)})
 		if err != nil {
 			return err
 		}
@@ -331,8 +339,19 @@ a failure and 0 otherwise, including when the answer is "nothing found".`,
 			raw = string(b)
 		}
 		if strings.TrimSpace(raw) != "" {
-			if err := json.Unmarshal([]byte(raw), &merged); err != nil {
+			// Decoded as any first: JSON null into a map leaves the map nil,
+			// and the key=value pairs below would then assign into nil.
+			var decoded any
+			if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
 				return fmt.Errorf("--args must be a JSON object, such as '{\"name\":\"ParseConfig\"}': %w", err)
+			}
+			switch v := decoded.(type) {
+			case nil:
+				// null is read as no arguments.
+			case map[string]any:
+				merged = v
+			default:
+				return fmt.Errorf("--args must be a JSON object, such as '{\"name\":\"ParseConfig\"}', not %s", jsonKind(v))
 			}
 		}
 		for _, pair := range args[1:] {
@@ -535,4 +554,19 @@ func wrapText(s string, width int) string {
 
 func indent(s, prefix string) string {
 	return prefix + strings.ReplaceAll(s, "\n", "\n"+prefix)
+}
+
+// jsonKind names the JSON type of a value decoded into any.
+func jsonKind(v any) string {
+	switch v.(type) {
+	case []any:
+		return "an array"
+	case string:
+		return "a string"
+	case float64:
+		return "a number"
+	case bool:
+		return "a boolean"
+	}
+	return fmt.Sprintf("%T", v)
 }

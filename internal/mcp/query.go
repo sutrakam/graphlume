@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -40,20 +39,26 @@ func (s *Server) searchGraph(ctx context.Context, req *sdk.CallToolRequest, args
 		limit = 50
 	}
 
+	runID, status, err := s.currentRun(ctx)
+	if err != nil {
+		return s.noRun(ctx, req, err)
+	}
 	res, err := s.deps.Registry.QueryGraph(ctx, q, limit)
 	if err != nil {
 		return failWith("bad_request", fmt.Sprintf("Query rejected or failed: %v", err), "query error: %s", err.Error())
 	}
 
-	// Render Markdown table representation
+	// The rows are the index's record of the repository, and text columns such
+	// as a symbol's doc and signature hold what the repository wrote, so the
+	// table is the excerpt of one item and renders under SOURCE EVIDENCE.
+	// reply bounds it to the answer's size limit, removes credentials and adds
+	// provenance and the index notes, as for every other tool.
 	var b strings.Builder
 	fmt.Fprintf(&b, "Query returned %d row(s)", res.TotalRows)
 	if res.Truncated {
 		fmt.Fprintf(&b, " (capped at limit %d)", limit)
 	}
 	b.WriteString(":\n\n")
-
-	// Table header
 	b.WriteString("| ")
 	b.WriteString(strings.Join(res.Columns, " | "))
 	b.WriteString(" |\n|")
@@ -61,40 +66,29 @@ func (s *Server) searchGraph(ctx context.Context, req *sdk.CallToolRequest, args
 		b.WriteString("---|")
 	}
 	b.WriteString("\n")
-
-	// Table rows
 	for _, row := range res.Rows {
-		b.WriteString("| ")
-		rowStrs := make([]string, len(row))
+		cells := make([]string, len(row))
 		for i, val := range row {
 			if val == nil {
-				rowStrs[i] = "NULL"
+				cells[i] = "NULL"
 			} else {
-				rowStrs[i] = fmt.Sprintf("%v", val)
+				cells[i] = fmt.Sprintf("%v", val)
 			}
 		}
-		b.WriteString(strings.Join(rowStrs, " | "))
-		b.WriteString(" |\n")
+		b.WriteString("| " + strings.Join(cells, " | ") + " |\n")
 	}
 
-	rawJSON, _ := json.Marshal(res)
-	summary := fmt.Sprintf("%d row(s) returned by query", res.TotalRows)
 	resp := &Response{
-		Summary: summary,
-		Notes: []string{
-			fmt.Sprintf("Query executed against index database: %s", q),
-		},
-		Truncated: res.Truncated,
+		Summary:       fmt.Sprintf("%d row(s) returned by query", res.TotalRows),
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Items:         []Item{{Kind: "query_rows", Excerpt: b.String()}},
+		Notes:         []string{"Query executed against index database: " + q},
+		Truncated:     res.Truncated,
+		wholeExcerpt:  true,
 	}
-
-	// The rows are the index's record of the repository, and text columns such
-	// as a symbol's doc and signature hold what the repository wrote, so the
-	// table is framed as SOURCE EVIDENCE. limit already bounds it.
-	runID, status, _ := s.currentRun(ctx)
-	return &sdk.CallToolResult{
-		Content: []sdk.Content{&sdk.TextContent{Text: frameEvidence(summary, runID, status, b.String(), 0)}},
-		Meta: map[string]any{
-			"structured": json.RawMessage(rawJSON),
-		},
-	}, resp, nil
+	if res.Truncated {
+		resp.TruncatedReason = fmt.Sprintf("the query returned more than %d row(s); raise limit (at most 200) or narrow the query", limit)
+	}
+	return s.reply(ctx, req, resp)
 }
