@@ -354,55 +354,11 @@ func ctsRange(n *cts.Node) model.Range {
 	}
 }
 
-// dedupeTagged collapses symbols captured by more than one pattern, mirroring
-// dedupeSymbols. Input must already be sorted.
-// sortSymbols orders tags so that dedupeTagged, which compares neighbours and
-// keeps the first of a run, keeps the RIGHT one.
-//
-// It mirrors dedupeSymbols on the pure-Go side and must keep mirroring it. The
-// ordering is position, then name, then kind SPECIFICITY DESCENDING — never
-// alphabetical. Overlapping patterns tag one declaration twice: a Go interface
-// matches both the specific (type_spec ... type: (interface_type)) rule and the
-// general (type_spec ...) rule, arriving as both `interface` and `class`. Sort
-// them the wrong way round and this backend reports `class` while the pure-Go
-// backend reports `interface`, which is either a differential failure with no
-// real cause or, worse, a genuine divergence in what the two runtimes claim
-// about the same code.
-//
-// This function is required: without it the cgo_parser build does not compile, so
-// the differential test — the gate that exists specifically to catch a
-// gotreesitter regression — cannot run. It is needed because the
-// backends cannot be verified in sync without it.
-func sortSymbols(in []TaggedSymbol) {
-	sort.SliceStable(in, func(i, j int) bool {
-		a, b := in[i], in[j]
-		if a.Range.Start.Line != b.Range.Start.Line {
-			return a.Range.Start.Line < b.Range.Start.Line
-		}
-		if a.Range.Start.Col != b.Range.Start.Col {
-			return a.Range.Start.Col < b.Range.Start.Col
-		}
-		if a.Name != b.Name {
-			return a.Name < b.Name
-		}
-		return kindSpecificity(a.Kind) > kindSpecificity(b.Kind)
-	})
-}
-
-func dedupeTagged(in []TaggedSymbol) []TaggedSymbol {
-	if len(in) < 2 {
-		return in
+// Facts carries symbols only until the C runtime reads references and imports.
+func (b *cgoBackend) Facts(ctx context.Context, lang string, src []byte) (*Facts, error) {
+	syms, err := b.Symbols(ctx, lang, src)
+	if err != nil {
+		return nil, err
 	}
-	out := in[:0]
-	var prev TaggedSymbol
-	for i, s := range in {
-		if i > 0 && s.Name == prev.Name &&
-			s.Range.Start.Line == prev.Range.Start.Line &&
-			s.Range.Start.Col == prev.Range.Start.Col {
-			continue
-		}
-		out = append(out, s)
-		prev = s
-	}
-	return out
+	return filterFacts(lang, &Facts{Symbols: syms}), nil
 }
