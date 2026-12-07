@@ -32,9 +32,14 @@ func do(t *testing.T, h http.Handler, method, target string, hdr map[string]stri
 	t.Helper()
 	req := httptest.NewRequest(method, target, nil)
 	req.Host = "127.0.0.1:7777"
+	req.RemoteAddr = "127.0.0.1:50000"
 	for k, v := range hdr {
 		if k == "Host" {
 			req.Host = v
+			continue
+		}
+		if k == "RemoteAddr" {
+			req.RemoteAddr = v
 			continue
 		}
 		req.Header.Set(k, v)
@@ -81,6 +86,12 @@ func TestStudio(t *testing.T) {
 		{"write without token", on, "POST", "/api/v1/studio/write/reindex", nil, 401},
 		{"write with wrong token", on, "POST", "/api/v1/studio/write/reindex", map[string]string{SessionHeader: "wrong"}, 403},
 		{"write foreign host", on, "POST", "/api/v1/studio/write/reindex", map[string]string{"Host": "evil.example.com"}, 403},
+		// A remote client writes whatever Host it likes; its connection's
+		// address is what gives it away.
+		{"remote client spoofing a loopback host", off, "GET", "/", map[string]string{"RemoteAddr": "192.0.2.7:51000"}, 403},
+		{"remote client asking for the session token", on, "GET", "/api/v1/studio/session", map[string]string{"RemoteAddr": "192.0.2.7:51000"}, 403},
+		{"remote client over ipv6", off, "GET", "/", map[string]string{"RemoteAddr": "[2001:db8::1]:51000"}, 403},
+		{"ipv6 loopback client", off, "GET", "/", map[string]string{"RemoteAddr": "[::1]:51000"}, 200},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

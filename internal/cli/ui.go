@@ -584,7 +584,9 @@ func displayURL(requestedHost string, addr net.Addr) string {
 func isLoopbackAddr(host string) bool {
 	h := strings.Trim(strings.TrimSpace(host), "[]")
 	if h == "" {
-		return true // empty binds every interface in Go, but our default is loopback
+		// Empty binds every interface in Go. A caller that means the loopback
+		// default must say so before asking, as ui and studio do.
+		return false
 	}
 	if strings.EqualFold(h, "localhost") {
 		return true

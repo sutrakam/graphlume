@@ -25,13 +25,15 @@ import (
 func TestUILoopbackDetection(t *testing.T) {
 	t.Parallel()
 	cases := map[string]bool{
-		"127.0.0.1":   true,
-		"127.5.5.5":   true,
-		"::1":         true,
-		"[::1]":       true,
-		"localhost":   true,
-		"LOCALHOST":   true,
-		"":            true,
+		"127.0.0.1": true,
+		"127.5.5.5": true,
+		"::1":       true,
+		"[::1]":     true,
+		"localhost": true,
+		"LOCALHOST": true,
+		// Empty binds every interface; the commands default it to loopback
+		// before they ask.
+		"":            false,
 		"0.0.0.0":     false,
 		"::":          false,
 		"10.0.0.5":    false,
@@ -43,6 +45,29 @@ func TestUILoopbackDetection(t *testing.T) {
 	for host, want := range cases {
 		if got := isLoopbackAddr(host); got != want {
 			t.Errorf("isLoopbackAddr(%q) = %v, want %v", host, got, want)
+		}
+	}
+}
+
+// `studio --addr :7000` once listened on every interface while saying
+// "loopback only": an empty host is loopback to read, not to bind.
+func TestStudioListenAddrStaysOnLoopback(t *testing.T) {
+	t.Parallel()
+	for addr, want := range map[string]string{
+		":7000":          "127.0.0.1:7000",
+		":0":             "127.0.0.1:0",
+		"127.0.0.1:7000": "127.0.0.1:7000",
+		"[::1]:7000":     "[::1]:7000",
+		"localhost:7000": "localhost:7000",
+	} {
+		_, got, err := studioListenAddr(addr)
+		if err != nil || got != want {
+			t.Errorf("studioListenAddr(%q) = %q, %v; want %q", addr, got, err, want)
+		}
+	}
+	for _, addr := range []string{"0.0.0.0:7000", "[::]:7000", "10.0.0.5:7000", "7000"} {
+		if _, got, err := studioListenAddr(addr); err == nil {
+			t.Errorf("studioListenAddr(%q) = %q, want an error", addr, got)
 		}
 	}
 }

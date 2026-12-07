@@ -50,7 +50,12 @@ func guard(next http.Handler) http.Handler {
 		h.Set("Cache-Control", "no-store")
 		w = &noStoreWriter{ResponseWriter: w}
 
-		if !loopbackHost(r.Host) {
+		// The Host header is the client's to write, so a remote client could
+		// name 127.0.0.1 and pass the check above it. Studio has no login and
+		// is meant for this machine alone; the connection's own address is
+		// what says where the request came from, should the listener have
+		// been bound wider than loopback.
+		if !loopbackHost(r.Host) || !loopbackRemote(r.RemoteAddr) {
 			http.Error(w, "studio answers only on this machine", http.StatusForbidden)
 			return
 		}
@@ -113,6 +118,18 @@ func loopbackHost(hostport string) bool {
 		return true
 	}
 	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// loopbackRemote reports whether a connection's remote address (ip:port, as
+// net/http sets it) is on this machine. Only an address counts: a name here
+// would be the client's claim, not the connection's.
+func loopbackRemote(remote string) bool {
+	host := remote
+	if h, _, err := net.SplitHostPort(remote); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
 	return ip != nil && ip.IsLoopback()
 }
 

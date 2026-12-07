@@ -54,6 +54,7 @@ func call(t *testing.T, h http.Handler, tool, body string, hdr ...string) *httpt
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/tools/"+tool, strings.NewReader(body))
 	req.Host = "127.0.0.1:7777"
+	req.RemoteAddr = "127.0.0.1:50000"
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
@@ -147,6 +148,7 @@ func TestAnswerCacheSharesOneComputationAndOutlivesTheCaller(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/tools/hotspots", strings.NewReader(`{}`)).WithContext(ctx)
 	req.Host = "127.0.0.1:7777"
+	req.RemoteAddr = "127.0.0.1:50000"
 	cancel()
 	h.ServeHTTP(httptest.NewRecorder(), req)
 
@@ -262,6 +264,7 @@ func TestCachedAnswersStillPassTheGuard(t *testing.T) {
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/tools/coverage", strings.NewReader(`{}`))
 		req.Host = "127.0.0.1:7777"
+		req.RemoteAddr = "127.0.0.1:50000"
 		for k, v := range hdr {
 			if k == "Host" {
 				req.Host = v

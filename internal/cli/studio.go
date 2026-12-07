@@ -49,13 +49,9 @@ func runStudio(cmd *cobra.Command, g *Global, addr string, allowWrites bool) err
 	ctx := cmd.Context()
 	out := cmd.OutOrStdout()
 
-	host, _, err := net.SplitHostPort(addr)
+	host, addr, err := studioListenAddr(addr)
 	if err != nil {
-		return fmt.Errorf("--addr %q: want host:port: %w", addr, err)
-	}
-	if !isLoopbackAddr(host) {
-		return fmt.Errorf("--addr %s: Studio is served on a loopback address only (127.0.0.1, ::1 or localhost); "+
-			"it renders the structure of your codebase and has no login", addr)
+		return err
 	}
 
 	// GRAPHLUME_PROFILE_DIR, as for index: a slow screen is explained from a
@@ -121,6 +117,24 @@ func runStudio(cmd *cobra.Command, g *Global, addr string, allowWrites bool) err
 		return nil
 	}
 	return err
+}
+
+// studioListenAddr checks --addr and returns its host and the address to
+// listen on. An empty host (":7000") means every interface to net.Listen, so
+// it is read as the loopback default instead, as `ui` reads an empty --host.
+func studioListenAddr(addr string) (host, listen string, err error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", "", fmt.Errorf("--addr %q: want host:port: %w", addr, err)
+	}
+	if host == "" {
+		host = defaultUIHost
+	}
+	if !isLoopbackAddr(host) {
+		return "", "", fmt.Errorf("--addr %s: Studio is served on a loopback address only (127.0.0.1, ::1 or localhost); "+
+			"it renders the structure of your codebase and has no login", addr)
+	}
+	return host, net.JoinHostPort(host, port), nil
 }
 
 // newStudio builds the same REST surface `ui` serves (full profile, read-only
