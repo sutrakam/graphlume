@@ -220,6 +220,11 @@ All figures are read from the registry. Nothing is estimated.`,
 			}
 			if goFiles > 0 {
 				st.GoTypes = &goTypesStatus{GoFiles: goFiles, FilesWithProof: checked, ExactEdges: edges}
+				graded, err := registry.New(db).GoFilesWithOnlyGradedCode(ctx, runID, gotypes.Detail)
+				if err != nil {
+					return err
+				}
+				st.GoTypes.GradedOnlyFiles = graded
 				cacheDir, _ := pipeline.CompilerCacheDir(cfg.RepoRoot)
 				gtPath := filepath.Join(cacheDir, "gotypes.json")
 				if data, err := os.ReadFile(gtPath); err == nil { //nolint:gosec // G304: the index's own sidecar file
@@ -456,6 +461,7 @@ func freeSpaceLine(s storageStatus) string {
 type goTypesStatus struct {
 	GoFiles           int64 `json:"go_files"`
 	FilesWithProof    int64 `json:"files_with_proven_edges"`
+	GradedOnlyFiles   int64 `json:"files_with_only_graded_code_edges"`
 	ExactEdges        int64 `json:"exact_edges"`
 	StubbedImports    int64 `json:"stubbed_imports,omitempty"`
 	PackagesWithStubs int64 `json:"packages_with_stubbed_imports,omitempty"`
@@ -901,8 +907,8 @@ func qualityVerdictWith(st statusReport, es enrich.State) string {
 		exact += g.ExactEdges
 		if g.ExactEdges == 0 && g.GoFiles >= verdictMinFiles {
 			parsedOnly = append(parsedOnly, registry.CheckedLanguage{Language: "go", Files: g.GoFiles})
-		} else if g.ExactEdges > 0 && g.GoFiles > g.FilesWithProof {
-			partialLanguages = append(partialLanguages, fmt.Sprintf("Go (%d files unproven)", g.GoFiles-g.FilesWithProof))
+		} else if g.ExactEdges > 0 && g.GradedOnlyFiles > 0 {
+			partialLanguages = append(partialLanguages, fmt.Sprintf("Go (%d files unproven)", g.GradedOnlyFiles))
 		}
 	}
 	for _, l := range st.Compiler {

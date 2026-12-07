@@ -113,3 +113,23 @@ func (r *Registry) GoTypesCoverage(ctx context.Context, runID int64, detail stri
 	}
 	return goFiles, checkedFiles, edges, nil
 }
+
+// GoFilesWithOnlyGradedCode counts a run's Go files that are the evidence of at
+// least one code edge (a call, reference, instantiation, implementation or
+// extension) and of no edge written under detail: the files whose code the
+// type check left unproven. A file with no code edge has nothing to prove, and
+// SQL or messaging edges are not the Go compiler's to prove.
+func (r *Registry) GoFilesWithOnlyGradedCode(ctx context.Context, runID int64, detail string) (int64, error) {
+	var n int64
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT count(*) FROM files f
+		 WHERE f.index_run_id = ? AND f.language = 'go'
+		   AND EXISTS (SELECT 1 FROM edges e WHERE e.index_run_id = f.index_run_id AND e.evidence_file = f.path
+		                AND e.kind IN ('CALLS','REFERENCES','INSTANTIATES','IMPLEMENTS','EXTENDS'))
+		   AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.index_run_id = f.index_run_id AND e.evidence_file = f.path
+		                AND e.source = 'compiler' AND `+detailIs("e.detail")+`)`,
+		append([]any{runID}, detailArgs(detail)...)...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("registry: count go files with only graded code: %w", err)
+	}
+	return n, nil
+}

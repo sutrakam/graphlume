@@ -60,3 +60,17 @@ func TestQualityVerdictPointsAtAFailedRun(t *testing.T) {
 		t.Errorf("with no failed run the verdict should still point to indexers list: %q", qualityVerdict(st))
 	}
 }
+
+// C-14: a Go file with nothing to prove, or only SQL edges, is not unproven.
+func TestQualityVerdictCountsOnlyGoFilesWithGradedCode(t *testing.T) {
+	all := qualityVerdict(statusReport{Edges: 1000,
+		GoTypes: &goTypesStatus{GoFiles: 100, FilesWithProof: 60, ExactEdges: 500}})
+	if strings.Contains(all, "Go (") {
+		t.Errorf("files with nothing to prove were called unproven:\n%s", all)
+	}
+	some := qualityVerdict(statusReport{Edges: 1000,
+		GoTypes: &goTypesStatus{GoFiles: 100, FilesWithProof: 60, GradedOnlyFiles: 19, ExactEdges: 500}})
+	if !strings.Contains(some, "Go (19 files unproven)") {
+		t.Errorf("verdict = %q", some)
+	}
+}

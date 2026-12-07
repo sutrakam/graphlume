@@ -570,6 +570,9 @@ func printInitQualitySummary(ctx context.Context, g *Global, out io.Writer) {
 	st := statusReport{Edges: edges}
 	if goFiles, checked, exactEdges, err := reg.GoTypesCoverage(ctx, run.ID, gotypes.Detail); err == nil && goFiles > 0 {
 		st.GoTypes = &goTypesStatus{GoFiles: goFiles, FilesWithProof: checked, ExactEdges: exactEdges}
+		if graded, err := reg.GoFilesWithOnlyGradedCode(ctx, run.ID, gotypes.Detail); err == nil {
+			st.GoTypes.GradedOnlyFiles = graded
+		}
 	}
 	if langs, err := reg.CompilerCoverage(ctx, run.ID, gotypes.Detail); err == nil {
 		for _, l := range langs {
