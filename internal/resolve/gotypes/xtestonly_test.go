@@ -3,7 +3,7 @@ package gotypes
 import "testing"
 
 // A directory that holds only `package x_test` files is a package the go tool
-// compiles (`go test ./tests/unit/...`); pulse has 56 such files under
+// compiles (`go test ./tests/unit/...`); a real repository had 56 such files under
 // tests/unit. It must be checked like any other test package.
 func TestADirectoryOfOnlyExternalTestsIsChecked(t *testing.T) {
 	root := t.TempDir()

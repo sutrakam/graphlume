@@ -492,7 +492,7 @@ func TestDockerfileDirIsADirectoryStrictlyInsideTheContext(t *testing.T) {
 	}
 }
 
-// C-17: seven pulse services share `build: backend/python` and differ only by
+// C-17: seven services of a real repository share `build: backend/python` and differ only by
 // `dockerfile: <svc>/Dockerfile`; 2,756 endpoints were refused as ambiguous.
 func TestServicesSharingAContextAreSeparatedByTheirDockerfile(t *testing.T) {
 	ctx := context.Background()
