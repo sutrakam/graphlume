@@ -79,6 +79,16 @@ func ReadStamp(ctx context.Context, db *sql.DB, key []byte) (StampState, error) 
 // WriteStamp gives db a new stamp under key, replacing any it had. db must be
 // at schema 0022 or later. It writes on the store's writer connection.
 func WriteStamp(ctx context.Context, db *sql.DB, key []byte) error {
+	return writeStamp(ctx, writerOf(db), key)
+}
+
+// execer is a *sql.DB or a *sql.Tx.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// writeStamp writes a new stamp under key through ex.
+func writeStamp(ctx context.Context, ex execer, key []byte) error {
 	if len(key) == 0 {
 		return errors.New("stamp the index: no machine key")
 	}
@@ -87,7 +97,7 @@ func WriteStamp(ctx context.Context, db *sql.DB, key []byte) error {
 		return fmt.Errorf("stamp the index: %w", err)
 	}
 	nonce := hex.EncodeToString(raw[:])
-	if _, err := writerOf(db).ExecContext(ctx,
+	if _, err := ex.ExecContext(ctx,
 		`INSERT INTO index_stamp(id, nonce, mac) VALUES (1, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET nonce = excluded.nonce, mac = excluded.mac`,
 		nonce, stampMAC(key, nonce)); err != nil {
@@ -110,7 +120,9 @@ func ClearStamp(ctx context.Context, db *sql.DB) error {
 
 // isEmptyDatabase reports whether db has no schema at all: a database being
 // created, which the caller may stamp once it is migrated.
-func isEmptyDatabase(ctx context.Context, db *sql.DB) (bool, error) {
+func isEmptyDatabase(ctx context.Context, db interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}) (bool, error) {
 	var n int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
 		return false, err
@@ -127,15 +139,19 @@ func onDisk(ctx context.Context, db *sql.DB) bool {
 	return file != ""
 }
 
-// stampCreated stamps a database Migrate has just created, when a key is set.
-func stampCreated(ctx context.Context, w *sql.DB) error {
+// createdStampKey is the key to stamp a database Migrate is creating with:
+// nil when no key is set or the database is not a file.
+func createdStampKey(ctx context.Context, w *sql.DB) ([]byte, error) {
 	f := stampKey.Load()
 	if f == nil || !onDisk(ctx, w) {
-		return nil
+		return nil, nil
 	}
 	key, err := (*f)()
 	if err != nil {
-		return fmt.Errorf("stamp the new index: %w", err)
+		return nil, fmt.Errorf("stamp the new index: %w", err)
 	}
-	return WriteStamp(ctx, w, key)
+	if len(key) == 0 {
+		return nil, errors.New("stamp the new index: no machine key")
+	}
+	return key, nil
 }

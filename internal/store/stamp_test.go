@@ -2,9 +2,65 @@ package store
 
 import (
 	"context"
+	"io/fs"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 )
+
+// TestInterruptedCreationLeavesNoUnstampedSchema: a database Migrate creates
+// gets its whole schema and its stamp in one transaction. A creation that
+// stops part way (here a failing last migration; in the field a kill) leaves
+// the database empty, so the next Migrate creates and stamps it, instead of
+// leaving a partly built, unstamped schema every later open takes for one
+// another machine made.
+func TestInterruptedCreationLeavesNoUnstampedSchema(t *testing.T) {
+	ctx := context.Background()
+	key := []byte("0123456789abcdef0123456789abcdef")
+	withStampKey(t, key)
+
+	fsys := fstest.MapFS{}
+	shipped := EmbeddedMigrations()
+	entries, err := fs.ReadDir(shipped, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		body, err := fs.ReadFile(shipped, e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fsys[e.Name()] = &fstest.MapFile{Data: body}
+	}
+	fsys["9999_boom.sql"] = &fstest.MapFile{Data: []byte("THIS IS NOT SQL;")}
+	restore := WithMigrationsForTesting(fsys)
+
+	db, err := Open(ctx, Options{Path: filepath.Join(t.TempDir(), "index.db")})
+	if err != nil {
+		restore()
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	_, err = Migrate(ctx, db.DB, func() int64 { return 1 })
+	restore()
+	if err == nil {
+		t.Fatal("Migrate with a failing migration succeeded")
+	}
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("an interrupted creation left %d schema objects; want an empty database", n)
+	}
+
+	if _, err := Migrate(ctx, db.DB, func() int64 { return 2 }); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := ReadStamp(ctx, db.DB, key); err != nil || st != StampValid {
+		t.Fatalf("the database created on the second try: stamp %v, %v; want valid", st, err)
+	}
+}
 
 func withStampKey(t *testing.T, key []byte) {
 	t.Helper()

@@ -157,6 +157,13 @@ func Migrate(ctx context.Context, db *sql.DB, now func() int64) (applied []int, 
 	if err != nil {
 		return nil, fmt.Errorf("read the schema: %w", err)
 	}
+	if created {
+		applied, ok, err := migrateCreated(ctx, w, now)
+		if err != nil || ok {
+			return applied, err
+		}
+		// Another migrator created it first: upgrade it like any existing one.
+	}
 	if _, err := w.ExecContext(ctx, migrationTableDDL); err != nil {
 		return nil, fmt.Errorf("create schema_migrations: %w", err)
 	}
@@ -209,12 +216,63 @@ func Migrate(ctx context.Context, db *sql.DB, now func() int64) (applied []int, 
 			applied = append(applied, m.Version)
 		}
 	}
-	if created {
-		if err := stampCreated(ctx, w); err != nil {
-			return applied, err
+	return applied, nil
+}
+
+// migrateCreated builds the schema of a database Migrate found empty, and
+// stamps it, in one transaction. The stamp's table arrives only with
+// migration 0022, so stamping after the migrations as separate commits left
+// a window: a process killed in it left a partly migrated, unstamped
+// database that every later open took for a foreign one (not built here, set
+// aside, refused by read-only commands) although this machine had created
+// it. In one transaction the database is either still empty, and created
+// again by the next open, or complete and stamped.
+//
+// ok is false when the database was no longer empty once the write lock was
+// held: another migrator created it in between, and the caller upgrades it as
+// an existing database, unstamped by this call.
+func migrateCreated(ctx context.Context, w *sql.DB, now func() int64) (applied []int, ok bool, err error) {
+	migrations, err := LoadMigrations()
+	if err != nil {
+		return nil, false, err
+	}
+	// The key is read before the transaction: the writer is a single
+	// connection, which the transaction holds until it ends.
+	key, err := createdStampKey(ctx, w)
+	if err != nil {
+		return nil, false, err
+	}
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("begin creating the schema: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if empty, err := isEmptyDatabase(ctx, tx); err != nil {
+		return nil, false, fmt.Errorf("read the schema: %w", err)
+	} else if !empty {
+		return nil, false, nil
+	}
+	if _, err := tx.ExecContext(ctx, migrationTableDDL); err != nil {
+		return nil, false, fmt.Errorf("create schema_migrations: %w", err)
+	}
+	for _, m := range migrations {
+		did, err := applyInTx(ctx, tx, m, now)
+		if err != nil {
+			return nil, false, err
+		}
+		if did {
+			applied = append(applied, m.Version)
 		}
 	}
-	return applied, nil
+	if key != nil {
+		if err := writeStamp(ctx, tx, key); err != nil {
+			return nil, false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, fmt.Errorf("commit the new schema: %w", err)
+	}
+	return applied, true, nil
 }
 
 // applyOne applies m in one transaction and reports whether it did. The
@@ -232,6 +290,19 @@ func applyOne(ctx context.Context, w *sql.DB, m Migration, now func() int64) (bo
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	did, err := applyInTx(ctx, tx, m, now)
+	if err != nil || !did {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit migration %04d_%s: %w", m.Version, m.Name, err)
+	}
+	return true, nil
+}
+
+// applyInTx claims m's row and applies m inside tx, reporting false when the
+// row was already there.
+func applyInTx(ctx context.Context, tx *sql.Tx, m Migration, now func() int64) (bool, error) {
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO schema_migrations(version, name, checksum, applied_unix) VALUES(?,?,?,?)
 		 ON CONFLICT(version) DO NOTHING`,
@@ -263,9 +334,6 @@ func applyOne(ctx context.Context, w *sql.DB, m Migration, now func() int64) (bo
 		if err := step(ctx, tx); err != nil {
 			return false, fmt.Errorf("apply migration %04d_%s: data step: %w", m.Version, m.Name, err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit migration %04d_%s: %w", m.Version, m.Name, err)
 	}
 	return true, nil
 }
