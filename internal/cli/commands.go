@@ -655,7 +655,10 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 			if h.State != indexhealth.StateReady && h.Why != "" {
 				line += " (" + h.Why + ")"
 			}
-			_, _ = fmt.Fprintf(w, "Index:\t%s\n", line)
+			// "Health", not a second "Index" line: the run's status is
+			// already printed under Index, and two lines of one label read
+			// as a contradiction when they differ.
+			_, _ = fmt.Fprintf(w, "Health:\t%s\n", line)
 		}
 		if b := st.Backlog; b != nil && (b.QueuedFiles > 0 || b.ChangedUnplanned > 0) {
 			n := b.QueuedFiles + b.ChangedUnplanned

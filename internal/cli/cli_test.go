@@ -56,6 +56,24 @@ func TestInitCreatesIndex(t *testing.T) {
 	}
 }
 
+// status labels each line once: the run's status is "Index", the readiness
+// beside it "Health". Both were "Index", two lines of one label that could
+// disagree.
+func TestStatusPrintsIndexOnce(t *testing.T) {
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
+	if out, err := run(t, root, "init", "--index"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	out, err := run(t, root, "status")
+	if err != nil {
+		t.Fatalf("status: %v\n%s", err, out)
+	}
+	if n := strings.Count(out, "\nIndex:"); n != 1 || !strings.Contains(out, "\nHealth:") {
+		t.Errorf("status prints %d Index lines, want one and a Health line:\n%s", n, out)
+	}
+}
+
 // TestInitNeverClobbers: a second init keeps the index and says it is already
 // set up (people run it again to check their setup); only --force recreates it.
 func TestInitNeverClobbers(t *testing.T) {
