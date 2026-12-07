@@ -52,7 +52,13 @@ scripts/ci-local.sh --quick   # lint and the race-detector tests only
 ```
 
 `scripts/ci-local.sh` mirrors `.github/workflows/ci.yml` step for step and stops
-at the first failure, so a green local run is a green CI run.
+at the first failure, so a green local run is a green CI run. Three of its steps
+need what not every machine has: the portal end-to-end tests (Playwright
+installed in `tests/portal`), the CGO parser differential (a C compiler) and the
+zero-egress gate (a running docker and the pinned model asset, from
+`GRAPHLUME_MODEL_ASSET=<file>` or the `models-v1` release). Each is skipped with
+a notice when its prerequisite is missing, and the run ends by listing what it
+skipped; `GRAPHLUME_CI_STRICT=1` makes a skip a failure.
 
 Tests prove the code; they do not prove what a person sees. For any change to
 setup, registration, indexing output or the index's lifecycle, also run

@@ -7,11 +7,23 @@
 #
 # Usage: scripts/ci-local.sh [--quick]
 #   --quick   lint and the race-detector tests only (skips the end-to-end run,
-#             the fixture benchmark, cross-compilation and govulncheck)
+#             the fixture benchmark, the portal tests, cross-compilation,
+#             govulncheck, the CGO differential and the zero-egress gate)
 #
 # The end-to-end steps run on a temporary worktree of HEAD, so commit first.
 # Not reproduced: the optional Windows and deep jobs (fuzz, scale, soak,
 # latency, real repositories). Start those from the Actions tab.
+#
+# Three CI jobs need what not every machine has, and are skipped with a
+# notice when it is missing:
+#   portal end-to-end   npx, and Playwright installed in tests/portal
+#                       ((cd tests/portal && npm ci && npx playwright install chromium))
+#   CGO differential    a C compiler (go env CC)
+#   zero egress         a running docker, and the pinned model asset:
+#                       GRAPHLUME_MODEL_ASSET=<file>, or the models-v1 release
+#                       asset when it is published and reachable
+# GRAPHLUME_CI_STRICT=1 turns each of those skips into a failure, so a gate
+# that must match CI cannot pass having run less than CI does.
 set -euo pipefail
 
 GOLANGCI_LINT_VERSION="v2.15.0"
@@ -24,6 +36,17 @@ esac
 
 cd "$(git rev-parse --show-toplevel)"
 step() { printf '\n\033[1m==> %s\033[0m\n' "$1"; }
+# skip <step> <why>: a step whose prerequisite this machine lacks. A notice,
+# or with GRAPHLUME_CI_STRICT=1 a failure.
+skipped=""
+skip() {
+  if [ "${GRAPHLUME_CI_STRICT:-0}" = 1 ]; then
+    printf '\n\033[31mFAILED\033[0m at: %s: %s (GRAPHLUME_CI_STRICT=1 requires this step)\n' "$1" "$2" >&2
+    exit 1
+  fi
+  printf '\033[33mskipped:\033[0m %s\n' "$2" >&2
+  skipped="${skipped}  - $1: $2"$'\n'
+}
 trap 'printf "\n\033[31mFAILED\033[0m at: %s\n" "${current:-setup}" >&2' ERR
 
 # --- toolchain architecture --------------------------------------------------
@@ -136,6 +159,17 @@ current="retrieval benchmark on the bundled fixture"; step "$current"
 export PATH="$fullpath" HOME="$realhome"
 if [ -n "$realxdg" ]; then export XDG_CONFIG_HOME="$realxdg"; else unset XDG_CONFIG_HOME; fi
 
+# ci.yml portal-e2e. CI installs Playwright and Chromium on every run; here
+# they must already be installed, since that is a large download.
+current="portal end-to-end (graphlume ui)"; step "$current"
+if ! command -v npx >/dev/null 2>&1; then
+  skip "$current" "npx is not installed (CI uses Node 22)"
+elif [ ! -x tests/portal/node_modules/.bin/playwright ]; then
+  skip "$current" "Playwright is not installed; run: (cd tests/portal && npm ci && npx playwright install chromium)"
+else
+  (cd tests/portal && npm run typecheck && CI=1 npm run test:ci)
+fi
+
 # --- build ------------------------------------------------------------------
 current="wall-clock parser tests (without -race)"; step "$current"
 go test -count=1 -run 'TestSwiftMaskRetryIsSkippedForAFileWithManyErrors|TestAnAbsurdlyNestedFileIsRecordedAsPartialQuickly|TestRetriesDoNotDisturbConcurrentParses' ./internal/parse/
@@ -148,4 +182,54 @@ done
 current="govulncheck"; step "$current"
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
-printf '\n\033[32mall CI checks passed\033[0m\n'
+# ci.yml cgo-differential.
+current="CGO parser differential"; step "$current"
+cc="$(go env CC)"
+cc="${cc%% *}"
+if [ -z "$cc" ] || ! command -v "$cc" >/dev/null 2>&1; then
+  skip "$current" "no C compiler for cgo (go env CC is '${cc}')"
+else
+  CGO_ENABLED=1 go test -count=1 -tags cgo_parser -run 'Differential|TestBothBackendsLoadAndParse|TestCGO' ./internal/parse/
+fi
+
+# ci.yml zero-egress: the negative control must fail, and the gate must pass,
+# with every connect traced.
+current="zero egress (no network, every connect traced)"; step "$current"
+asset_name=blink-code-16m-int8.glsm
+model="${GRAPHLUME_MODEL_ASSET:-}"
+if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+  skip "$current" "docker is not installed or not running"
+else
+  if [ -z "$model" ]; then
+    model="$tmp/$asset_name"
+    if ! curl -fsSL -o "$model" "https://github.com/sutrakam/graphlume/releases/download/models-v1/$asset_name" 2>/dev/null; then
+      rm -f "$model"
+      model=""
+    fi
+  fi
+  if [ -z "$model" ] || [ ! -f "$model" ]; then
+    skip "$current" "the model asset $asset_name is not available (set GRAPHLUME_MODEL_ASSET to a local copy; the models-v1 release is unpublished or unreachable)"
+  else
+    # shellcheck disable=SC2016 # the backticks in the sed pattern are literal Markdown, not a command substitution
+    want=$(grep -o "Asset \`${asset_name}\`, [0-9]* bytes, SHA-256 \`[0-9a-f]*\`" THIRD_PARTY.md | sed 's/.*SHA-256 `\([0-9a-f]*\)`/\1/')
+    got=$(shasum -a 256 "$model" | awk '{print $1}')
+    if [ -z "$want" ] || [ "$got" != "$want" ]; then
+      printf '\n\033[31mFAILED\033[0m at: %s: %s has SHA-256 %s; THIRD_PARTY.md pins %s\n' "$current" "$model" "$got" "${want:-nothing}" >&2
+      exit 1
+    fi
+    rc=0
+    scripts/verify-zero-egress.sh --model-asset "$model" --strace --negative-control || rc=$?
+    if [ "$rc" -ne 1 ]; then
+      printf '\n\033[31mFAILED\033[0m at: %s: the gate did not catch the negative control (exit %s)\n' "$current" "$rc" >&2
+      exit 1
+    fi
+    scripts/verify-zero-egress.sh --model-asset "$model" --strace
+  fi
+fi
+
+if [ -n "$skipped" ]; then
+  printf '\n\033[33mskipped, for want of a prerequisite (GRAPHLUME_CI_STRICT=1 makes these failures):\033[0m\n%s' "$skipped"
+  printf '\033[32mevery other CI check passed\033[0m\n'
+else
+  printf '\n\033[32mall CI checks passed\033[0m\n'
+fi
