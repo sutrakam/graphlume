@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -241,5 +242,34 @@ func TestFrontdoorNamesEveryActionItRoutes(t *testing.T) {
 		if strings.Contains(resultText(res), "Unknown action") {
 			t.Errorf("%q is listed but not routed", action)
 		}
+	}
+}
+
+// The front door's edit actions, with edits off and no dry_run asked for,
+// are refused like the tools they delegate to. They were turned into silent
+// previews that answered "Replaced"/"Deleted" with no error.
+func TestFrontdoorEditActionsRefusedWhenEditsOff(t *testing.T) {
+	srv, codeFile := editFixture(t, &countingRefresher{})
+	srv.deps.Config.AllowEdits = false
+	ctx := context.Background()
+	for _, args := range []frontdoorArgs{
+		{Action: "replace_body", Name: "Add", Content: "\treturn 0"},
+		{Action: "insert_after", Name: "Add", Content: "func Sub(a, b int) int { return a - b }"},
+		{Action: "safe_delete", Name: "Multiply"},
+	} {
+		res, _, err := srv.graphlumeFrontdoor(ctx, nil, args)
+		if err != nil {
+			t.Fatalf("%s: %v", args.Action, err)
+		}
+		if res == nil || !res.IsError || !strings.Contains(resultText(res), "permission_denied") {
+			t.Errorf("%s with edits off was not refused: %s", args.Action, resultText(res))
+		}
+		args.DryRun = true
+		if res, _, err := srv.graphlumeFrontdoor(ctx, nil, args); err != nil || (res != nil && res.IsError) {
+			t.Errorf("%s dry_run with edits off failed: %v %s", args.Action, err, resultText(res))
+		}
+	}
+	if curr, _ := os.ReadFile(codeFile); string(curr) != editInitialContent {
+		t.Fatal("a refused front-door edit wrote to disk")
 	}
 }

@@ -405,6 +405,10 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Content: content,
 		})
 
+	// The edit actions pass dry_run through as the caller gave it: the tool
+	// they delegate to refuses a write when edits are off, and that refusal
+	// must reach the caller. Turning the write into a preview here reported
+	// "Replaced" with no error for a write that never happened.
 	case "replace_body", "replace_symbol_body":
 		name := args.Name
 		if name == "" {
@@ -413,13 +417,12 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		if strings.TrimSpace(name) != "" && strings.TrimSpace(args.Content) == "" {
 			return frontdoorNeeds(action, "content must not be empty", "Pass content: the symbol's new body")
 		}
-		dryRun := args.DryRun || !s.deps.Config.AllowEdits
 		return s.replaceSymbolBody(ctx, req, replaceSymbolBodyArgs{
 			Name:    name,
 			Path:    args.Path,
 			Line:    args.Line,
 			NewBody: args.Content,
-			DryRun:  dryRun,
+			DryRun:  args.DryRun,
 		})
 
 	case "insert_after", "insert_after_symbol":
@@ -430,13 +433,12 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		if strings.TrimSpace(name) != "" && strings.TrimSpace(args.Content) == "" {
 			return frontdoorNeeds(action, "content must not be empty", "Pass content: the code to insert")
 		}
-		dryRun := args.DryRun || !s.deps.Config.AllowEdits
 		return s.insertAfterSymbol(ctx, req, insertAfterSymbolArgs{
 			Name:   name,
 			Path:   args.Path,
 			Line:   args.Line,
 			Code:   args.Content,
-			DryRun: dryRun,
+			DryRun: args.DryRun,
 		})
 
 	case "safe_delete", "safe_delete_symbol":
@@ -444,12 +446,11 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		if name == "" {
 			name = args.Query
 		}
-		dryRun := args.DryRun || !s.deps.Config.AllowEdits
 		return s.safeDeleteSymbol(ctx, req, safeDeleteSymbolArgs{
 			Name:   name,
 			Path:   args.Path,
 			Line:   args.Line,
-			DryRun: dryRun,
+			DryRun: args.DryRun,
 		})
 
 	case "paths", "find_paths", "trace", "find_paths_matching":
