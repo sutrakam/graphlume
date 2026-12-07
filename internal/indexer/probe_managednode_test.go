@@ -56,6 +56,13 @@ func TestAvailableRejectsAnIndexerWhoseProbeFails(t *testing.T) {
 
 // M3: npm run by GraphLume trusts the CA file GraphLume was given.
 func TestLegacyNPMGetsTheCAFile(t *testing.T) {
+	// ChildEnv keeps a NODE_EXTRA_CA_CERTS the user set, which would replace
+	// the value this test looks for. Set empty, it would still count as set
+	// (ChildEnv matches the name), so it is removed; t.Setenv restores it.
+	t.Setenv("NODE_EXTRA_CA_CERTS", "")
+	if err := os.Unsetenv("NODE_EXTRA_CA_CERTS"); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv(download.CAFileEnv, "/etc/ssl/corp.pem")
 	r := newFakeRunner("npm")
 	r.handle("npm", func(Command) (Result, error) { return Result{ExitCode: 1}, nil })

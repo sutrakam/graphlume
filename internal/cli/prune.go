@@ -161,11 +161,17 @@ cannot prune (Markdown, YAML), which come back unchanged.`,
 			// keeps its blocks and keys, and loses what they are set to.
 			served, _ := security.MaskValues(filePath, string(pruned))
 			if g.JSON {
+				// An empty file saves nothing; dividing by its length would
+				// print NaN%.
+				saved := 0.0
+				if len(src) > 0 {
+					saved = float64(len(src)-len(pruned)) / float64(len(src)) * 100
+				}
 				return emitJSON(cmd.OutOrStdout(), map[string]any{
 					"path":             filePath,
 					"original_bytes":   len(src),
 					"pruned_bytes":     len(pruned),
-					"saved_tokens_pct": fmt.Sprintf("%.1f%%", float64(len(src)-len(pruned))/float64(len(src))*100),
+					"saved_tokens_pct": fmt.Sprintf("%.1f%%", saved),
 					"content":          served,
 				})
 			}

@@ -76,6 +76,11 @@ func TestChildEnvExportsCAToNodeOnlyWhenUnset(t *testing.T) {
 }
 
 func TestProxyReportNamesEffectiveProxyWithoutCredentials(t *testing.T) {
+	// The lower-case names are read when the upper-case ones are empty, so a
+	// no_proxy covering the registry in the environment would bypass the
+	// proxy. Cleared first: on Windows the names are one variable.
+	t.Setenv("https_proxy", "")
+	t.Setenv("no_proxy", "")
 	t.Setenv("HTTPS_PROXY", "http://user:secret@proxy.example:3128")
 	t.Setenv("NO_PROXY", "")
 	r := ProxyReport("https://registry.npmjs.org/")
