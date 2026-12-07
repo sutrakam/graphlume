@@ -229,3 +229,58 @@ func TestSlicedPassRecordsTheFilesItHasNotApplied(t *testing.T) {
 		t.Fatalf("a finished pass left pending %v", left)
 	}
 }
+
+// TestUnslicedPassClearsALeftoverPendingSet: a pass that fits one step goes
+// through the unsliced branch, and it too leaves the pending set empty. Here
+// a sliced pass yields with two files recorded, both are put back as they
+// were indexed, and the next pass has nothing to apply: the files the set
+// still names are no longer mid-update, so none may stay recorded.
+func TestUnslicedPassClearsALeftoverPendingSet(t *testing.T) {
+	ctx := context.Background()
+	tree := map[string]string{}
+	for _, n := range []string{"a", "b", "c", "d"} {
+		tree[n+".go"] = "package p\n\nfunc " + n + "() {}\n"
+	}
+	h := newHarness(t, tree)
+	h.resolveAll()
+	h.apply([]equivOp{
+		writeOp("a.go", "package p\n\nfunc a() { b() }\n"),
+		writeOp("b.go", "package p\n\nfunc b() { c() }\n"),
+		writeOp("c.go", "package p\n\nfunc c() { d() }\n"),
+		writeOp("d.go", "package p\n\nfunc d() {}\n\nfunc e() {}\n"),
+	})
+	dir := t.TempDir()
+	steps := 0
+	stats, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{
+		RunningAs: harnessBuild, Batch: 1, ResolveCap: 1, BacklogDir: dir,
+		ShouldYield: func() bool { steps++; return steps == 2 },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := h.reg.PendingChanges(ctx, h.runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Remaining != 2 || len(left) != 2 {
+		t.Fatalf("Remaining = %d, pending = %v: want a pass that yields with 2 files left", stats.Remaining, left)
+	}
+	var revert []equivOp
+	for _, c := range left {
+		revert = append(revert, writeOp(c.Path, tree[c.Path]))
+	}
+	h.apply(revert)
+
+	stats, err = Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{
+		RunningAs: harnessBuild, Batch: 1, ResolveCap: 1, BacklogDir: dir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Remaining != 0 {
+		t.Fatalf("Remaining = %d after a pass with nothing to apply", stats.Remaining)
+	}
+	if left, err := h.reg.PendingChanges(ctx, h.runID); err != nil || len(left) != 0 {
+		t.Fatalf("pending = %v (%v) after the unsliced pass, want none", left, err)
+	}
+}
