@@ -11,7 +11,7 @@ section: devel
 priority: optional
 maintainer: Sutrakam <sutrakam@users.noreply.github.com>
 vendor: Sutrakam
-homepage: https://github.com/satyendrakumarsingh/graphlume
+homepage: https://github.com/sutrakam/graphlume
 license: Apache-2.0
 description: |-
   Deterministic code intelligence and change safety for AI coding agents.

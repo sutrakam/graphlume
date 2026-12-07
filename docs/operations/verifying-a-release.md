@@ -59,14 +59,14 @@ gh release download "$TAG" --repo sutrakam/graphlume \
 ```
 
 Without `gh`, the same three files are at
-`https://github.com/satyendrakumarsingh/graphlume/releases/download/<tag>/<file>`.
+`https://github.com/sutrakam/graphlume/releases/download/<tag>/<file>`.
 
 ## 1. Verify the signature on SHA256SUMS
 
 ```bash
 cosign verify-blob \
   --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity "https://github.com/satyendrakumarsingh/graphlume/.github/workflows/release.yml@refs/tags/${TAG}" \
+  --certificate-identity "https://github.com/sutrakam/graphlume/.github/workflows/release.yml@refs/tags/${TAG}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   SHA256SUMS
 ```
@@ -174,7 +174,7 @@ also `:1.0` and `:latest`.
 IMAGE=ghcr.io/sutrakam/graphlume:${TAG#v}
 
 cosign verify "$IMAGE" \
-  --certificate-identity "https://github.com/satyendrakumarsingh/graphlume/.github/workflows/release.yml@refs/tags/${TAG}" \
+  --certificate-identity "https://github.com/sutrakam/graphlume/.github/workflows/release.yml@refs/tags/${TAG}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 gh attestation verify "oci://${IMAGE}" \
@@ -217,7 +217,7 @@ from, so it depends on how the release was made.
 
 The issuer is `https://token.actions.githubusercontent.com` and
 the identity starts with
-`https://github.com/satyendrakumarsingh/graphlume/.github/workflows/`.
+`https://github.com/sutrakam/graphlume/.github/workflows/`.
 
 If a release fails verification with the tag identity, do not reach for a
 looser one. Open the run that produced it (the repository's **Actions** tab,

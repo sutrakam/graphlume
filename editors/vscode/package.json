@@ -8,13 +8,13 @@
   "private": true,
   "repository": {
     "type": "git",
-    "url": "https://github.com/satyendrakumarsingh/graphlume.git",
+    "url": "https://github.com/sutrakam/graphlume.git",
     "directory": "editors/vscode"
   },
   "bugs": {
-    "url": "https://github.com/satyendrakumarsingh/graphlume/issues"
+    "url": "https://github.com/sutrakam/graphlume/issues"
   },
-  "homepage": "https://github.com/satyendrakumarsingh/graphlume/blob/main/docs/guides/editor-extension.md",
+  "homepage": "https://github.com/sutrakam/graphlume/blob/main/docs/guides/editor-extension.md",
   "engines": {
     "vscode": "^1.125.0"
   },

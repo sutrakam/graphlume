@@ -5,11 +5,11 @@ PackageVersion: 1.1.0
 PackageLocale: en-US
 Publisher: Sutrakam
 PublisherUrl: https://github.com/sutrakam
-PublisherSupportUrl: https://github.com/satyendrakumarsingh/graphlume/issues
+PublisherSupportUrl: https://github.com/sutrakam/graphlume/issues
 PackageName: GraphLume (full edition)
-PackageUrl: https://github.com/satyendrakumarsingh/graphlume
+PackageUrl: https://github.com/sutrakam/graphlume
 License: Apache-2.0
-LicenseUrl: https://github.com/satyendrakumarsingh/graphlume/blob/main/LICENSE
+LicenseUrl: https://github.com/sutrakam/graphlume/blob/main/LICENSE
 Copyright: Copyright 2026 The GraphLume Authors
 ShortDescription: GraphLume with the compiler indexers pinned for Windows and Node.js, for compiler proof with no network.
 Description: |-

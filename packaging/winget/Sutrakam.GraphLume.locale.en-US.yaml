@@ -5,11 +5,11 @@ PackageVersion: 1.0.0
 PackageLocale: en-US
 Publisher: Sutrakam
 PublisherUrl: https://github.com/sutrakam
-PublisherSupportUrl: https://github.com/satyendrakumarsingh/graphlume/issues
+PublisherSupportUrl: https://github.com/sutrakam/graphlume/issues
 PackageName: GraphLume
-PackageUrl: https://github.com/satyendrakumarsingh/graphlume
+PackageUrl: https://github.com/sutrakam/graphlume
 License: Apache-2.0
-LicenseUrl: https://github.com/satyendrakumarsingh/graphlume/blob/main/LICENSE
+LicenseUrl: https://github.com/sutrakam/graphlume/blob/main/LICENSE
 Copyright: Copyright 2026 The GraphLume Authors
 ShortDescription: Deterministic code intelligence and change safety for AI coding agents.
 Description: |-
@@ -29,6 +29,6 @@ Tags:
 - mcp
 - model-context-protocol
 - static-analysis
-ReleaseNotesUrl: https://github.com/satyendrakumarsingh/graphlume/releases/tag/v1.0.0
+ReleaseNotesUrl: https://github.com/sutrakam/graphlume/releases/tag/v1.0.0
 ManifestType: defaultLocale
 ManifestVersion: 1.28.0

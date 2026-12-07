@@ -6,8 +6,8 @@ type: software
 authors:
   - name: "Sutrakam"
     website: "https://github.com/sutrakam"
-repository-code: "https://github.com/satyendrakumarsingh/graphlume"
-url: "https://github.com/satyendrakumarsingh/graphlume"
+repository-code: "https://github.com/sutrakam/graphlume"
+url: "https://github.com/sutrakam/graphlume"
 license: Apache-2.0
 version: "1.1.0"
 date-released: "2026-11-27"

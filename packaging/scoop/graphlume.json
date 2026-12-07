@@ -1,22 +1,22 @@
 {
     "version": "1.0.0",
     "description": "Deterministic code intelligence and change safety for AI coding agents: a local code graph served over MCP, a CLI and REST.",
-    "homepage": "https://github.com/satyendrakumarsingh/graphlume",
+    "homepage": "https://github.com/sutrakam/graphlume",
     "license": "Apache-2.0",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/satyendrakumarsingh/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_windows_amd64.zip",
+            "url": "https://github.com/sutrakam/graphlume/releases/download/v1.0.0/graphlume_v1.0.0_windows_amd64.zip",
             "hash": "41fbfb8e4e958c7971931591d1fdfc483d37502d11c2e7294afc4f10076ec052"
         }
     },
     "bin": "graphlume.exe",
     "checkver": {
-        "github": "https://github.com/satyendrakumarsingh/graphlume"
+        "github": "https://github.com/sutrakam/graphlume"
     },
     "autoupdate": {
         "architecture": {
             "64bit": {
-                "url": "https://github.com/satyendrakumarsingh/graphlume/releases/download/v$version/graphlume_v$version_windows_amd64.zip"
+                "url": "https://github.com/sutrakam/graphlume/releases/download/v$version/graphlume_v$version_windows_amd64.zip"
             }
         },
         "hash": {

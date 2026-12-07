@@ -3,8 +3,8 @@
   # hashes in packaging/nix/sources.json (written for each release by
   # scripts/release/render-nix.py from its SHA256SUMS).
   #
-  #   nix run github:satyendrakumarsingh/graphlume -- version
-  #   nix profile install github:satyendrakumarsingh/graphlume
+  #   nix run github:sutrakam/graphlume -- version
+  #   nix profile install github:sutrakam/graphlume
   description = "GraphLume: deterministic code intelligence and change safety for AI coding agents";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -33,7 +33,7 @@
             '';
             meta = {
               description = "Deterministic code intelligence and change safety for AI coding agents";
-              homepage = "https://github.com/satyendrakumarsingh/graphlume";
+              homepage = "https://github.com/sutrakam/graphlume";
               license = pkgs.lib.licenses.asl20;
               mainProgram = "graphlume";
               platforms = systems;

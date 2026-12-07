@@ -4,9 +4,9 @@
   "title": "GraphLume",
   "description": "Local code graph for AI coding agents: symbols, callers, impact and change safety over MCP.",
   "version": "1.1.0",
-  "websiteUrl": "https://github.com/satyendrakumarsingh/graphlume",
+  "websiteUrl": "https://github.com/sutrakam/graphlume",
   "repository": {
-    "url": "https://github.com/satyendrakumarsingh/graphlume",
+    "url": "https://github.com/sutrakam/graphlume",
     "source": "github"
   },
   "packages": [
@@ -56,7 +56,7 @@
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/satyendrakumarsingh/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_darwin_universal.mcpb",
+      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_darwin_universal.mcpb",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": {
         "type": "stdio"
@@ -64,7 +64,7 @@
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/satyendrakumarsingh/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_windows_amd64.mcpb",
+      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_windows_amd64.mcpb",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": {
         "type": "stdio"
@@ -72,7 +72,7 @@
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/satyendrakumarsingh/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_linux_amd64.mcpb",
+      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_linux_amd64.mcpb",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": {
         "type": "stdio"
@@ -80,7 +80,7 @@
     },
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/satyendrakumarsingh/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_linux_arm64.mcpb",
+      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_linux_arm64.mcpb",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": {
         "type": "stdio"

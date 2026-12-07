@@ -12,7 +12,7 @@ import base64
 import json
 import sys
 
-REPO = "https://github.com/satyendrakumarsingh/graphlume"
+REPO = "https://github.com/sutrakam/graphlume"
 SYSTEMS = {
     "aarch64-darwin": "darwin_arm64",
     "x86_64-darwin": "darwin_amd64",

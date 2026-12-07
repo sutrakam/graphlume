@@ -68,9 +68,9 @@ ARG BUILD_TIME=unknown
 
 LABEL org.opencontainers.image.title="GraphLume" \
       org.opencontainers.image.description="Deterministic code intelligence and change safety for AI coding agents: a local code graph served over MCP, a CLI and REST." \
-      org.opencontainers.image.url="https://github.com/satyendrakumarsingh/graphlume" \
-      org.opencontainers.image.source="https://github.com/satyendrakumarsingh/graphlume" \
-      org.opencontainers.image.documentation="https://github.com/satyendrakumarsingh/graphlume/tree/main/docs" \
+      org.opencontainers.image.url="https://github.com/sutrakam/graphlume" \
+      org.opencontainers.image.source="https://github.com/sutrakam/graphlume" \
+      org.opencontainers.image.documentation="https://github.com/sutrakam/graphlume/tree/main/docs" \
       org.opencontainers.image.vendor="Sutrakam" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}" \

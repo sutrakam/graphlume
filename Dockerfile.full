@@ -56,8 +56,8 @@ ARG BUILD_TIME=unknown
 
 LABEL org.opencontainers.image.title="GraphLume (full edition)" \
       org.opencontainers.image.description="GraphLume with every pinned compiler indexer pre-installed: Go, TypeScript, Python and Svelte proven with no network; Ruby too on linux/amd64." \
-      org.opencontainers.image.url="https://github.com/satyendrakumarsingh/graphlume" \
-      org.opencontainers.image.source="https://github.com/satyendrakumarsingh/graphlume" \
+      org.opencontainers.image.url="https://github.com/sutrakam/graphlume" \
+      org.opencontainers.image.source="https://github.com/sutrakam/graphlume" \
       org.opencontainers.image.vendor="Sutrakam" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}" \

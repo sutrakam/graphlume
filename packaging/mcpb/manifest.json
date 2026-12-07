@@ -11,11 +11,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/satyendrakumarsingh/graphlume.git"
+    "url": "https://github.com/sutrakam/graphlume.git"
   },
-  "homepage": "https://github.com/satyendrakumarsingh/graphlume",
-  "documentation": "https://github.com/satyendrakumarsingh/graphlume/tree/main/docs",
-  "support": "https://github.com/satyendrakumarsingh/graphlume/issues",
+  "homepage": "https://github.com/sutrakam/graphlume",
+  "documentation": "https://github.com/sutrakam/graphlume/tree/main/docs",
+  "support": "https://github.com/sutrakam/graphlume/issues",
   "server": {
     "type": "binary",
     "entry_point": "server/graphlume",

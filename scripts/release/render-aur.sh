@@ -21,7 +21,7 @@ arm=$(sum linux_arm64)
 mkdir -p "$out"
 sed -e "s/@VERSION@/v${ver}/" -e "s/@PKGVER@/${ver}/" -e "s/@SHA_LINUX_AMD64@/${amd}/" -e "s/@SHA_LINUX_ARM64@/${arm}/" \
 	"$here/../../packaging/aur/PKGBUILD.in" >"$out/PKGBUILD"
-url=https://github.com/satyendrakumarsingh/graphlume
+url=https://github.com/sutrakam/graphlume
 cat >"$out/.SRCINFO" <<SRCINFO
 pkgbase = graphlume-bin
 	pkgdesc = Deterministic code intelligence and change safety for AI coding agents
