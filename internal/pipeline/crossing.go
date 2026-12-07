@@ -143,18 +143,57 @@ func scopedSelection(ctx context.Context, reg *registry.Registry, runID int64, l
 	for id, f := range byID {
 		byPath[f.Path] = id
 	}
+	if len(scoped) == 0 {
+		return nil, nil
+	}
+
+	// The three indexed lookups each name needs — the files referencing it,
+	// the recorded importers of its origins, the files with a receiver named
+	// after an origin's stem — are asked for every name at once, and each
+	// name's answer is read out of the result: the same rows, in a handful of
+	// queries instead of three or four per name.
+	names := make([]string, 0, len(scoped))
+	var allOrigins []int64
+	var allStems []string
 	for _, sn := range scoped {
-		refs, err := reg.FilesReferencingNames(ctx, runID, []string{sn.name})
-		if err != nil {
-			return nil, err
+		names = append(names, sn.name)
+		for _, o := range sn.origin {
+			if id, ok := byPath[o]; ok {
+				allOrigins = append(allOrigins, id)
+			}
+			allStems = append(allStems, originStem(o))
 		}
+	}
+	refsByName, err := reg.FilesReferencingEachName(ctx, runID, names)
+	if err != nil {
+		return nil, err
+	}
+	importersOf, wide, err := reg.FilesImportingEachFile(ctx, runID, allOrigins)
+	if err != nil {
+		return nil, err
+	}
+	receiversOf, err := reg.ReceiversWithEachSegment(ctx, runID, allStems)
+	if err != nil {
+		return nil, err
+	}
+	var allReceivers []string
+	for _, rs := range receiversOf {
+		allReceivers = append(allReceivers, rs...)
+	}
+	filesOnReceiver, err := reg.FilesWithEachReceiver(ctx, runID, allReceivers)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, sn := range scoped {
+		refs := refsByName[sn.name]
 		importKeys := map[string]struct{}{}
 		var receivers []string
 		for _, o := range sn.origin {
 			for _, k := range importKeysOf(o) {
 				importKeys[k] = struct{}{}
 			}
-			receivers = append(receivers, strings.ToLower(strings.TrimSuffix(path.Base(o), path.Ext(o))))
+			receivers = append(receivers, originStem(o))
 		}
 		// Exact importers: the files the resolver itself recorded as importing
 		// an origin (file_import_targets). The stem heuristic is the fallback
@@ -175,13 +214,11 @@ func scopedSelection(ctx context.Context, reg *registry.Registry, runID int64, l
 				heuristic = true
 			}
 		}
-		exact, wide, err := reg.FilesImportingFiles(ctx, runID, originIDs)
-		if err != nil {
-			return nil, err
-		}
 		imp := map[int64]bool{}
-		for _, id := range exact {
-			imp[id] = true
+		for _, o := range originIDs {
+			for _, id := range importersOf[o] {
+				imp[id] = true
+			}
 		}
 		if wide || heuristic {
 			heur, err := filesImporting(ctx, reg, runID, byID, nil, nil, nil, importKeys)
@@ -192,9 +229,14 @@ func scopedSelection(ctx context.Context, reg *registry.Registry, runID int64, l
 				imp[id] = true
 			}
 		}
-		recv, err := receiverFiles(ctx, reg, runID, receivers)
-		if err != nil {
-			return nil, err
+		// receiverFiles for this name's stems, read from the batch.
+		recv := map[int64]bool{}
+		for _, stem := range receivers {
+			for _, rc := range receiversOf[stem] {
+				for _, id := range filesOnReceiver[rc] {
+					recv[id] = true
+				}
+			}
 		}
 		for _, id := range refs {
 			f := byID[id]
@@ -228,20 +270,9 @@ func inScopeOfAny(layouts []*infer.Layout, p string, origins []string) bool {
 	return false
 }
 
-// receiverFiles is the files with a receiver one of whose segments is one of
-// the given lower-case stems, the receiver half of filesNaming.
-func receiverFiles(ctx context.Context, reg *registry.Registry, runID int64, stems []string) (map[int64]bool, error) {
-	hit, err := reg.ReceiversWithSegments(ctx, runID, stems)
-	if err != nil {
-		return nil, err
-	}
-	ids, err := reg.FilesWithReceivers(ctx, runID, hit)
-	if err != nil {
-		return nil, err
-	}
-	out := map[int64]bool{}
-	for _, id := range ids {
-		out[id] = true
-	}
-	return out, nil
+// originStem is the lower-case file stem of an origin: a file with a receiver
+// one of whose segments is this stem is a receiver-side candidate for the
+// names the origin defines (the receiver half of filesNaming).
+func originStem(o string) string {
+	return strings.ToLower(strings.TrimSuffix(path.Base(o), path.Ext(o)))
 }
