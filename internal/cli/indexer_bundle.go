@@ -115,33 +115,50 @@ func (s *guidedSetup) bundle(items []indexer.SetupItem) map[string]bool {
 
 // setupPackAvailable and setupInstallPack reach this build's toolchain pack:
 // one verified download holding every pinned indexer and Node for this
-// platform. Variables for tests.
+// platform, of which only the selection is installed. Variables for tests.
 var (
 	setupPackAvailable = indexer.PackAvailable
-	setupInstallPack   = func(s *guidedSetup) ([]string, error) {
+	setupInstallPack   = func(s *guidedSetup, only *indexer.PackSelection) ([]string, error) {
 		prov := indexer.Plan{ProvisionPolicy: config.ProvisionAuto, Restrictions: s.cfg.Restrictions,
 			Timeout: s.cfg.IndexerTimeout, NPMInstall: s.cfg.IndexerNPMInstall}.
 			NewProvisioner(true, indexer.LogAudit{Logger: s.g.Log()}, nil)
 		prov.Log = s.g.Log()
-		return prov.InstallPack(s.ctx)
+		return prov.InstallPack(s.ctx, only)
 	}
 )
 
+// packSelection is what the pack may install for the picked offers: their
+// indexers, and Node only when its offer was picked and a picked indexer
+// runs on it. The pack's other toolchains are for offers the user did not
+// agree to.
+func packSelection(picked []indexer.SetupItem) indexer.PackSelection {
+	var sel indexer.PackSelection
+	nodeOffered, nodeNeeded := false, false
+	for _, it := range picked {
+		switch {
+		case it.Kind == indexer.SetupManagedNode:
+			nodeOffered = true
+		case it.Kind == indexer.SetupIndexer && it.Install != nil:
+			sel.Indexers = append(sel.Indexers, it.Install.Indexer)
+			nodeNeeded = nodeNeeded || indexer.RunsOnNode(it.Install.Indexer)
+		}
+	}
+	sel.Node = nodeOffered && nodeNeeded
+	return sel
+}
+
 // installPack downloads the toolchain pack once when the picked offers
-// include an indexer, and returns the keys of the offers it satisfied. No
-// pack for this build or platform, or a pack that fails, leaves every offer
-// to its own install.
+// include an indexer, installs only what they picked, and returns the keys
+// of the offers it satisfied. No pack for this build or platform, or a pack
+// that fails, leaves every offer to its own install.
 func (s *guidedSetup) installPack(ui *UI, picked []indexer.SetupItem) map[string]bool {
 	done := map[string]bool{}
-	want := false
-	for _, it := range picked {
-		want = want || (it.Kind == indexer.SetupIndexer && it.Install != nil)
-	}
-	if !want || !setupPackAvailable() {
+	sel := packSelection(picked)
+	if len(sel.Indexers) == 0 || !setupPackAvailable() {
 		return done
 	}
-	stop := whileRunning(ui, "Downloading the toolchain pack (one verified file for every pinned indexer)")
-	got, err := setupInstallPack(s)
+	stop := whileRunning(ui, "Downloading the toolchain pack (one verified file; only what you picked is installed)")
+	got, err := setupInstallPack(s, &sel)
 	stop()
 	if errors.Is(err, indexer.ErrNoPack) {
 		return done

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,12 +61,68 @@ func TestSetupBundleYesFlagAsksNothing(t *testing.T) {
 
 func stubPack(t *testing.T, available bool, install func(*guidedSetup) ([]string, error)) *int {
 	t.Helper()
+	calls, _ := stubPackSel(t, available, install)
+	return calls
+}
+
+// stubPackSel is stubPack that also keeps the selection the pack was asked for.
+func stubPackSel(t *testing.T, available bool, install func(*guidedSetup) ([]string, error)) (*int, **indexer.PackSelection) {
+	t.Helper()
 	oa, oi := setupPackAvailable, setupInstallPack
 	t.Cleanup(func() { setupPackAvailable, setupInstallPack = oa, oi })
 	calls := 0
+	var sel *indexer.PackSelection
 	setupPackAvailable = func() bool { return available }
-	setupInstallPack = func(s *guidedSetup) ([]string, error) { calls++; return install(s) }
-	return &calls
+	setupInstallPack = func(s *guidedSetup, only *indexer.PackSelection) ([]string, error) {
+		calls++
+		sel = only
+		return install(s)
+	}
+	return &calls, &sel
+}
+
+// The pack installs only the indexers the user agreed to, not every one it
+// carries.
+func TestSetupBundleAsksThePackForOnlyThePickedIndexers(t *testing.T) {
+	h := newSetupHarness(t, true)
+	_, sel := stubPackSel(t, true, func(*guidedSetup) ([]string, error) { return nil, nil })
+	h.run(pythonAndTypeScriptRepo(t), "\n", false, false)
+	if *sel == nil {
+		t.Fatal("the pack was asked for everything it holds")
+	}
+	got := append([]indexer.Indexer(nil), (*sel).Indexers...)
+	slices.Sort(got)
+	py, _ := indexer.PinFor(indexer.LangPython)
+	ts, _ := indexer.PinFor(indexer.LangTypeScript)
+	want := []indexer.Indexer{py.Indexer, ts.Indexer}
+	slices.Sort(want)
+	if !slices.Equal(got, want) || (*sel).Node {
+		t.Fatalf("selection %+v, want %v and no Node (node is on PATH)", **sel, want)
+	}
+}
+
+// Node comes from the pack only when its offer was picked and a picked
+// indexer runs on it.
+func TestPackSelectionTakesNodeOnlyForAnIndexerThatNeedsIt(t *testing.T) {
+	ix := func(i indexer.Indexer) indexer.SetupItem {
+		return indexer.SetupItem{Key: "indexer:" + string(i), Kind: indexer.SetupIndexer, Install: &indexer.Install{Indexer: i}}
+	}
+	node := indexer.SetupItem{Key: "toolchain:node", Kind: indexer.SetupManagedNode}
+	for _, c := range []struct {
+		name   string
+		picked []indexer.SetupItem
+		want   bool
+	}{
+		{"npm indexer and node offer", []indexer.SetupItem{node, ix(indexer.SCIPPython)}, true},
+		{"npm indexer, node on PATH", []indexer.SetupItem{ix(indexer.SCIPPython), ix(indexer.SCIPRuby)}, false},
+		{"node offer, no indexer needs it", []indexer.SetupItem{node, ix(indexer.SCIPRuby)}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := packSelection(c.picked); got.Node != c.want {
+				t.Fatalf("Node = %v, want %v (%+v)", got.Node, c.want, got)
+			}
+		})
+	}
 }
 
 func pinRef(t *testing.T, l indexer.Language) string {

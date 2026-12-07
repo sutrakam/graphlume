@@ -54,8 +54,9 @@ func PackAvailable() bool {
 // InstallPack downloads this build's toolchain pack for the machine, checks
 // it against the digest compiled in, and installs it as indexers install
 // --from does: every file is checked against its own pin too. The caller has
-// the user's consent; GRAPHLUME_OFFLINE and policy still apply.
-func (p *Provisioner) InstallPack(ctx context.Context) ([]string, error) {
+// the user's consent; GRAPHLUME_OFFLINE and policy still apply. A non-nil
+// sel installs only what it names (see InstallFromBundleOnly).
+func (p *Provisioner) InstallPack(ctx context.Context, sel *PackSelection) ([]string, error) {
 	url, sum, ok := packFor(p.platform())
 	if !ok {
 		return nil, ErrNoPack
@@ -69,5 +70,5 @@ func (p *Provisioner) InstallPack(ctx context.Context) ([]string, error) {
 	if err := p.fetchVerified(ctx, url, sum, dest, 0o600, "toolchain pack "+packVersion); err != nil {
 		return nil, err
 	}
-	return p.InstallFromBundle(ctx, dest)
+	return p.InstallFromBundleOnly(ctx, dest, sel)
 }

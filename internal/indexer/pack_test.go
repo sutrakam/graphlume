@@ -50,12 +50,12 @@ func TestInstallPackDownloadsTheRecordedPack(t *testing.T) {
 	if !PackAvailable() {
 		t.Fatal("PackAvailable = false with a digest for this platform")
 	}
-	if _, err := prov.InstallPack(context.Background()); err != nil {
+	if _, err := prov.InstallPack(context.Background(), nil); err != nil {
 		t.Fatalf("InstallPack: %v", err)
 	}
 
 	withPackBuild(t, "v9.9.9", hostPlatform()+"="+hex.EncodeToString(make([]byte, 32)), srv.URL+"/")
-	if _, err := prov.InstallPack(context.Background()); !errors.Is(err, ErrChecksumMismatch) {
+	if _, err := prov.InstallPack(context.Background(), nil); !errors.Is(err, ErrChecksumMismatch) {
 		t.Fatalf("a pack with another digest: %v", err)
 	}
 }
@@ -63,11 +63,11 @@ func TestInstallPackDownloadsTheRecordedPack(t *testing.T) {
 func TestInstallPackWithoutARecordedPack(t *testing.T) {
 	withPackBuild(t, "", "", "http://127.0.0.1:1/")
 	prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}}
-	if _, err := prov.InstallPack(context.Background()); !errors.Is(err, ErrNoPack) || PackAvailable() {
+	if _, err := prov.InstallPack(context.Background(), nil); !errors.Is(err, ErrNoPack) || PackAvailable() {
 		t.Fatalf("a dev build: %v", err)
 	}
 	withPackBuild(t, "v9.9.9", "plan9/386="+hex.EncodeToString(make([]byte, 32)), "http://127.0.0.1:1/")
-	if _, err := prov.InstallPack(context.Background()); !errors.Is(err, ErrNoPack) {
+	if _, err := prov.InstallPack(context.Background(), nil); !errors.Is(err, ErrNoPack) {
 		t.Fatalf("no digest for this platform: %v", err)
 	}
 }

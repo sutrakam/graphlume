@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
@@ -350,4 +351,82 @@ func TestInstallFromBundleRefusedByAPolicyLock(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "forbids installing indexers") {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+// A pack installs only the indexers asked for, and Node only when asked: the
+// user agreed to those offers, not to every toolchain the pack carries.
+func TestInstallFromBundleInstallsOnlyTheSelection(t *testing.T) {
+	if _, ok := managedNodePins[hostPlatform()]; !ok {
+		t.Skip("no managed Node for this platform")
+	}
+	t.Setenv(download.OfflineEnv, "")
+	files := map[string]string{}
+	release := func(ix Indexer, bin string) platformPin {
+		body := "#!/bin/sh\necho " + bin + " 9.9.9\n"
+		sum := sha256.Sum256([]byte(body))
+		files["release/"+bin+"-9.9.9"] = body
+		return platformPin{
+			base: Pin{Indexer: ix, Version: "9.9.9", Binary: bin, Channel: ChannelStandaloneRelease},
+			user: Pin{Indexer: ix, Binary: bin, Channel: ChannelUser},
+			assets: map[string]releaseAsset{hostPlatform(): {
+				URL: "https://example.invalid/" + bin, SHA256: hex.EncodeToString(sum[:]),
+			}},
+		}
+	}
+	savedPins, savedNode := platformPins, managedNodePins
+	t.Cleanup(func() { platformPins, managedNodePins = savedPins, savedNode })
+	platformPins = []platformPin{release(SCIPRuby, "scip-ruby"), release(SCIPClang, "scip-clang")}
+	node := fakeNodeTarball(t)
+	sum := sha256.Sum256([]byte(node))
+	managedNodePins = map[string]nodePin{hostPlatform(): {Version: "99.0.0",
+		URL: "https://example.invalid/node-v99.0.0.tar.gz", SHA256: hex.EncodeToString(sum[:])}}
+	files["node/node-v99.0.0.tar.gz"] = node
+	pack := packWith(t, hostPlatform(), files)
+
+	for _, c := range []struct {
+		name string
+		sel  *PackSelection
+		want []string
+	}{
+		{"one indexer", &PackSelection{Indexers: []Indexer{SCIPRuby}}, []string{"scip-ruby@9.9.9"}},
+		{"one indexer and Node", &PackSelection{Indexers: []Indexer{SCIPRuby}, Node: true}, []string{"scip-ruby@9.9.9", "node@99.0.0"}},
+		{"everything", nil, []string{"scip-ruby@9.9.9", "scip-clang@9.9.9", "node@99.0.0"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv(ToolchainDirEnv, t.TempDir())
+			prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}, Platform: hostPlatform()}
+			got, err := prov.InstallFromBundleOnly(context.Background(), pack, c.sel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sort.Strings(got)
+			want := append([]string(nil), c.want...)
+			sort.Strings(want)
+			if !slices.Equal(got, want) {
+				t.Fatalf("installed %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// fakeNodeTarball is a Node release archive holding only bin/node.
+func fakeNodeTarball(t *testing.T) string {
+	t.Helper()
+	var b strings.Builder
+	gz := gzip.NewWriter(&b)
+	tw := tar.NewWriter(gz)
+	body := "#!/bin/sh\necho v99.0.0\n"
+	if err := tw.WriteHeader(&tar.Header{Name: "node-v99.0.0/bin/node", Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(tw, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }

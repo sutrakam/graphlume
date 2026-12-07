@@ -227,6 +227,29 @@ func packPlatformOf(pack string) (string, error) {
 // does not refuse it (the files are served on loopback, which it allows). A
 // policy, user or repository lock still does.
 func (p *Provisioner) InstallFromBundle(ctx context.Context, bundle string) ([]string, error) {
+	return p.InstallFromBundleOnly(ctx, bundle, nil)
+}
+
+// PackSelection limits what a pack installs to the offers the user agreed
+// to. A nil selection installs everything the pack holds.
+type PackSelection struct {
+	// Indexers are the indexers to install; the pack's others are left.
+	Indexers []Indexer
+	// Node installs the managed Node the pack carries.
+	Node bool
+}
+
+func (s *PackSelection) wants(ix Indexer) bool {
+	return s == nil || slices.Contains(s.Indexers, ix)
+}
+
+func (s *PackSelection) wantsNode() bool { return s == nil || s.Node }
+
+// RunsOnNode reports whether ix is an npm package that runs on Node.js.
+func RunsOnNode(ix Indexer) bool { return slices.Contains(npmClosures, ix) }
+
+// InstallFromBundleOnly is InstallFromBundle limited to sel.
+func (p *Provisioner) InstallFromBundleOnly(ctx context.Context, bundle string, sel *PackSelection) ([]string, error) {
 	if by := p.Restrictions.DownloadsForbiddenBy; by != "" {
 		// Only the strongest layer is named in DownloadsForbiddenBy; a
 		// policy, user or repository lock is kept in DownloadsLockedBy even
@@ -279,7 +302,7 @@ func (p *Provisioner) InstallFromBundle(ctx context.Context, bundle string) ([]s
 	var errs []error
 	for _, ix := range npmClosures {
 		m, ok := NPMManifestFor(ix)
-		if !ok {
+		if !ok || !sel.wants(ix) {
 			continue
 		}
 		all := true
@@ -303,7 +326,7 @@ func (p *Provisioner) InstallFromBundle(ctx context.Context, bundle string) ([]s
 	}
 	for _, pin := range fetchable {
 		e := bundleEntry{Path: "release/" + pin.Binary + "-" + pin.Version}
-		if pin.Channel != ChannelStandaloneRelease || !present(e) {
+		if pin.Channel != ChannelStandaloneRelease || !sel.wants(pin.Indexer) || !present(e) {
 			continue
 		}
 		local := pin
@@ -314,7 +337,7 @@ func (p *Provisioner) InstallFromBundle(ctx context.Context, bundle string) ([]s
 		}
 		installed = append(installed, string(pin.Indexer)+"@"+pin.Version)
 	}
-	if np, ok := nodePinFor(want); ok {
+	if np, ok := nodePinFor(want); ok && sel.wantsNode() {
 		e := bundleEntry{Path: "node/" + path.Base(np.URL)}
 		if present(e) {
 			local := np
