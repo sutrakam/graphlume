@@ -19,6 +19,15 @@ const DefaultMaxPaths = 10
 // memory is a function of the explored region rather than the returned paths.
 // The cap is what stops "how does A reach B" from becoming a whole-graph load
 // when B is unreachable and the frontier just keeps growing.
+//
+// It is not Traverse's budget and is not derived from it. Traverse bounds the
+// nodes it RETURNS (Query.MaxNodes, DefaultMaxNodes = 1,000) because its
+// result is the answer; Paths returns a handful of routes and has to explore
+// far more than that to find them, so its bound is on memory: a depth entry
+// and a predecessor list per node, a few tens of bytes each, which keeps the
+// whole search to a few megabytes. It applies the same whichever way the
+// edges are read (SQL, or the CSR snapshot), so the answer and the
+// truncation error do not depend on which one is configured.
 const pathsNodeCap = 100_000
 
 // ErrPathsTruncated reports that a path search reached its node cap before
@@ -137,6 +146,25 @@ func (g *Graph) PathsMatchingVia(
 	if nodeCap <= 0 {
 		nodeCap = pathsNodeCap
 	}
+	// The hops of one level come from the CSR snapshot when the Graph reads
+	// one, under the condition Traverse uses it, else from SQL. The search is
+	// level-synchronous and every level but the last is read in full before
+	// the next, so the order hops arrive in within a level changes nothing:
+	// the depths, the predecessor sets (sorted before enumeration) and the
+	// point the cap is reached at are the same either way.
+	hops := func(ctx context.Context, frontier []int64, kinds []model.EdgeKind, dir edgeDir, visit func(hop) error) error {
+		return g.forEachHop(ctx, runID, frontier, kinds, minConf, dir, visit)
+	}
+	if g.useCSR && g.runID == 0 && g.afterLevel == nil {
+		c, err := g.csrFor(ctx, runID)
+		if err != nil {
+			return nil, err
+		}
+		hops = func(ctx context.Context, frontier []int64, kinds []model.EdgeKind, dir edgeDir, visit func(hop) error) error {
+			return c.forEachHop(ctx, frontier, kinds, minConf, dir, visit)
+		}
+	}
+
 	depthOf := map[int64]int{from: 0}
 	preds := make(map[int64][]int64)
 	frontier := []int64{from}
@@ -172,7 +200,7 @@ func (g *Graph) PathsMatchingVia(
 			return nil
 		}
 
-		err := g.forEachHop(ctx, runID, frontier, kinds, minConf, dirOut, visit)
+		err := hops(ctx, frontier, kinds, dirOut, visit)
 		if err == nil && len(kinds) == 0 {
 			// A call to an interface method runs one of the methods that
 			// implement it. IMPLEMENTS points concrete -> interface, so the
@@ -181,7 +209,7 @@ func (g *Graph) PathsMatchingVia(
 			// (a store, a gateway, a notifier) ends at the interface and the
 			// table behind it is "unreachable". Only when the caller named no
 			// kinds: one who names them asked for exactly those.
-			err = g.forEachHop(ctx, runID, frontier, []model.EdgeKind{model.EdgeImplements}, minConf, dirIn, visit)
+			err = hops(ctx, frontier, []model.EdgeKind{model.EdgeImplements}, dirIn, visit)
 		}
 		if err != nil {
 			return nil, err

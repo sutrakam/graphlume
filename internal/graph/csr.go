@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -13,10 +14,16 @@ import (
 )
 
 // CSREdge is one directed hop in the in-memory graph index.
+//
+// The kind and confidence are indices into the snapshot's kinds and confs
+// tables (CSRGraph.Kind and CSRGraph.Confidence read them back), not the
+// strings themselves: two string headers made an edge 40 bytes, and every
+// edge is stored twice, once per direction. A run has a handful of kinds
+// and confidences, so a byte each is room enough, and an edge is 8 bytes.
 type CSREdge struct {
-	Target     int32
-	Kind       model.EdgeKind
-	Confidence model.Confidence
+	Target int32
+	kind   uint8
+	conf   uint8
 }
 
 // EdgeRecord is a raw edge loaded from storage or memory.
@@ -45,6 +52,10 @@ type CSRGraph struct {
 	// Incoming edges (reverse direction)
 	inOffsets []int32
 	inEdges   []CSREdge
+
+	// kinds and confs are the tables CSREdge's indices point into.
+	kinds []model.EdgeKind
+	confs []model.Confidence
 
 	// hubMu guards hubLimits, the percentile-derived hub limits resolved
 	// against this snapshot, keyed by every query field that changes which
@@ -113,6 +124,16 @@ func NewCSRGraph(runID int64, records []EdgeRecord) (*CSRGraph, error) {
 		nodeOf(e.DstID)
 	}
 
+	var tab edgeTables
+	for _, e := range records {
+		if _, err := tab.kindOf(e.Kind); err != nil {
+			return nil, err
+		}
+		if _, err := tab.confOf(e.Confidence); err != nil {
+			return nil, err
+		}
+	}
+
 	numNodes := len(nodeToID)
 	outDegree := make([]int32, numNodes)
 	inDegree := make([]int32, numNodes)
@@ -144,21 +165,15 @@ func NewCSRGraph(runID int64, records []EdgeRecord) (*CSRGraph, error) {
 		src := idToNode[e.SrcID]
 		dst := idToNode[e.DstID]
 
+		k, c := tab.kindIdx[e.Kind], tab.confIdx[e.Confidence]
+
 		posOut := outCursor[src]
 		outCursor[src]++
-		outEdges[posOut] = CSREdge{
-			Target:     dst,
-			Kind:       e.Kind,
-			Confidence: e.Confidence,
-		}
+		outEdges[posOut] = CSREdge{Target: dst, kind: k, conf: c}
 
 		posIn := inCursor[dst]
 		inCursor[dst]++
-		inEdges[posIn] = CSREdge{
-			Target:     src,
-			Kind:       e.Kind,
-			Confidence: e.Confidence,
-		}
+		inEdges[posIn] = CSREdge{Target: src, kind: k, conf: c}
 	}
 
 	return &CSRGraph{
@@ -169,7 +184,113 @@ func NewCSRGraph(runID int64, records []EdgeRecord) (*CSRGraph, error) {
 		outEdges:   outEdges,
 		inOffsets:  inOffsets,
 		inEdges:    inEdges,
+		kinds:      tab.kinds,
+		confs:      tab.confs,
 	}, nil
+}
+
+// edgeTables interns the kinds and confidences of a snapshot's edges into the
+// byte-sized indices CSREdge stores.
+type edgeTables struct {
+	kinds   []model.EdgeKind
+	confs   []model.Confidence
+	kindIdx map[model.EdgeKind]uint8
+	confIdx map[model.Confidence]uint8
+}
+
+func (t *edgeTables) kindOf(k model.EdgeKind) (uint8, error) {
+	if i, ok := t.kindIdx[k]; ok {
+		return i, nil
+	}
+	if len(t.kinds) >= 256 {
+		return 0, fmt.Errorf("csr: more than 256 edge kinds")
+	}
+	if t.kindIdx == nil {
+		t.kindIdx = map[model.EdgeKind]uint8{}
+	}
+	i := uint8(len(t.kinds)) //nolint:gosec // bounded by the 256 check above
+	t.kindIdx[k] = i
+	t.kinds = append(t.kinds, k)
+	return i, nil
+}
+
+func (t *edgeTables) confOf(c model.Confidence) (uint8, error) {
+	if i, ok := t.confIdx[c]; ok {
+		return i, nil
+	}
+	if len(t.confs) >= 256 {
+		return 0, fmt.Errorf("csr: more than 256 confidences")
+	}
+	if t.confIdx == nil {
+		t.confIdx = map[model.Confidence]uint8{}
+	}
+	i := uint8(len(t.confs)) //nolint:gosec // bounded by the 256 check above
+	t.confIdx[c] = i
+	t.confs = append(t.confs, c)
+	return i, nil
+}
+
+// Kind is the kind of an edge of this snapshot.
+func (c *CSRGraph) Kind(e CSREdge) model.EdgeKind { return c.kinds[e.kind] }
+
+// Confidence is the confidence of an edge of this snapshot.
+func (c *CSRGraph) Confidence(e CSREdge) model.Confidence { return c.confs[e.conf] }
+
+// edgeFilter is a query's kind and confidence filters resolved against a
+// snapshot's tables once, so testing an edge is two array reads instead of a
+// map lookup and two rank computations.
+type edgeFilter struct {
+	kindOK [256]bool
+	confOK [256]bool
+}
+
+// filter resolves the filters with the semantics they have on strings: an
+// empty kinds set admits every kind, an empty floor every confidence.
+func (c *CSRGraph) filter(kinds map[model.EdgeKind]bool, minConf model.Confidence) *edgeFilter {
+	f := &edgeFilter{}
+	for i, k := range c.kinds {
+		f.kindOK[i] = len(kinds) == 0 || kinds[k]
+	}
+	for i, cf := range c.confs {
+		f.confOK[i] = minConf == "" || cf.Rank() >= minConf.Rank()
+	}
+	return f
+}
+
+func (f *edgeFilter) admits(e CSREdge) bool { return f.kindOK[e.kind] && f.confOK[e.conf] }
+
+// forEachHop is Graph.forEachHop read from the snapshot: the hops from ids in
+// dir that pass the filters, with the SQL statement's filter semantics
+// exactly (kind IN kinds when kinds is set; confidence IN
+// allowedConfidences(minConf) when that is not nil), so a caller that can use
+// either gets the same set of hops. Only the order differs: by node, then by
+// load order, where SQL returns rows in index order.
+func (c *CSRGraph) forEachHop(ctx context.Context, ids []int64, kinds []model.EdgeKind, minConf model.Confidence, dir edgeDir, visit func(hop) error) error {
+	f := &edgeFilter{}
+	for i, k := range c.kinds {
+		f.kindOK[i] = len(kinds) == 0 || slices.Contains(kinds, k)
+	}
+	allowed := allowedConfidences(minConf)
+	for i, cf := range c.confs {
+		f.confOK[i] = allowed == nil || slices.Contains(allowed, cf)
+	}
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, ok := c.idToNode[id]
+		if !ok {
+			continue
+		}
+		edges := c.outEdges[c.outOffsets[n]:c.outOffsets[n+1]]
+		if dir != dirOut {
+			edges = c.inEdges[c.inOffsets[n]:c.inOffsets[n+1]]
+		}
+		if err := c.visitEdges(id, edges, f, visit); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // csrEdgeScans counts the SELECT ... FROM edges queries LoadCSR runs.
@@ -315,6 +436,8 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 			outEdges:   nil,
 			inOffsets:  inOffsets,
 			inEdges:    nil,
+			kinds:      kinds,
+			confs:      confs,
 		}, nil
 	}
 
@@ -328,24 +451,14 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 	copy(inCursor, inOffsets[:numNodes])
 
 	for _, le := range loaded {
-		k := kinds[le.kind]
-		c := confs[le.conf]
-
+		// The scan's interned indices are the snapshot's own.
 		posOut := outCursor[le.src]
 		outCursor[le.src]++
-		outEdges[posOut] = CSREdge{
-			Target:     le.dst,
-			Kind:       k,
-			Confidence: c,
-		}
+		outEdges[posOut] = CSREdge{Target: le.dst, kind: le.kind, conf: le.conf}
 
 		posIn := inCursor[le.dst]
 		inCursor[le.dst]++
-		inEdges[posIn] = CSREdge{
-			Target:     le.src,
-			Kind:       k,
-			Confidence: c,
-		}
+		inEdges[posIn] = CSREdge{Target: le.src, kind: le.kind, conf: le.conf}
 	}
 	loaded = nil //nolint:ineffassign,wastedassign // drop the transient records before returning
 
@@ -357,6 +470,8 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 		outEdges:   outEdges,
 		inOffsets:  inOffsets,
 		inEdges:    inEdges,
+		kinds:      kinds,
+		confs:      confs,
 	}, nil
 }
 
@@ -415,6 +530,7 @@ func (c *CSRGraph) Traverse(ctx context.Context, q Query) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	filter := c.filter(allowedKinds, q.MinConfidence)
 
 	hk := searchHooks{
 		expand: func(ctx context.Context, from []int64, visit func(hop) error) error {
@@ -429,12 +545,12 @@ func (c *CSRGraph) Traverse(ctx context.Context, q Query) (Result, error) {
 					continue
 				}
 				if q.Direction == Outgoing || q.Direction == Both {
-					if err := c.visitEdges(id, c.outEdges[c.outOffsets[n]:c.outOffsets[n+1]], allowedKinds, q.MinConfidence, visit); err != nil {
+					if err := c.visitEdges(id, c.outEdges[c.outOffsets[n]:c.outOffsets[n+1]], filter, visit); err != nil {
 						return err
 					}
 				}
 				if q.Direction == Incoming || q.Direction == Both {
-					if err := c.visitEdges(id, c.inEdges[c.inOffsets[n]:c.inOffsets[n+1]], allowedKinds, q.MinConfidence, visit); err != nil {
+					if err := c.visitEdges(id, c.inEdges[c.inOffsets[n]:c.inOffsets[n+1]], filter, visit); err != nil {
 						return err
 					}
 				}
@@ -447,7 +563,7 @@ func (c *CSRGraph) Traverse(ctx context.Context, q Query) (Result, error) {
 			deg := make(map[int64]int, len(ids))
 			for _, id := range ids {
 				if n, ok := c.idToNode[id]; ok {
-					deg[id] = c.degreeForQuery(n, q.Direction, allowedKinds, q.MinConfidence)
+					deg[id] = c.degreeForQuery(n, q.Direction, filter)
 				}
 			}
 			return deg, nil
@@ -458,32 +574,25 @@ func (c *CSRGraph) Traverse(ctx context.Context, q Query) (Result, error) {
 
 // visitEdges calls visit with one hop per edge in edges that passes the
 // query's kind and confidence filters, returning the first error.
-func (c *CSRGraph) visitEdges(from int64, edges []CSREdge, kinds map[model.EdgeKind]bool, minConf model.Confidence, visit func(hop) error) error {
+func (c *CSRGraph) visitEdges(from int64, edges []CSREdge, f *edgeFilter, visit func(hop) error) error {
 	for _, e := range edges {
-		if len(kinds) > 0 && !kinds[e.Kind] {
+		if !f.admits(e) {
 			continue
 		}
-		if minConf != "" && e.Confidence.Rank() < minConf.Rank() {
-			continue
-		}
-		if err := visit(hop{from: from, to: c.nodeToID[e.Target], kind: e.Kind, conf: e.Confidence}); err != nil {
+		if err := visit(hop{from: from, to: c.nodeToID[e.Target], kind: c.kinds[e.kind], conf: c.confs[e.conf]}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *CSRGraph) degreeForQuery(node int32, dir Direction, kinds map[model.EdgeKind]bool, minConf model.Confidence) int {
+func (c *CSRGraph) degreeForQuery(node int32, dir Direction, f *edgeFilter) int {
 	deg := 0
 	countEdges := func(edges []CSREdge) {
 		for _, e := range edges {
-			if len(kinds) > 0 && !kinds[e.Kind] {
-				continue
+			if f.admits(e) {
+				deg++
 			}
-			if minConf != "" && e.Confidence.Rank() < minConf.Rank() {
-				continue
-			}
-			deg++
 		}
 	}
 
@@ -538,9 +647,10 @@ func (c *CSRGraph) hubLimit(q Query, kinds map[model.EdgeKind]bool) (int, error)
 // when no node has a matching edge.
 func (c *CSRGraph) percentileDegree(pct float64, dir Direction, kinds map[model.EdgeKind]bool, minConf model.Confidence) int {
 	degs := make([]int, 0, len(c.nodeToID))
+	f := c.filter(kinds, minConf)
 	for n := range c.nodeToID {
 		// Safe: len(nodeToID) is bounded by maxCSRIndex when the snapshot is built.
-		if d := c.degreeForQuery(int32(n), dir, kinds, minConf); d > 0 { //nolint:gosec // bounded by maxCSRIndex
+		if d := c.degreeForQuery(int32(n), dir, f); d > 0 { //nolint:gosec // bounded by maxCSRIndex
 			degs = append(degs, d)
 		}
 	}

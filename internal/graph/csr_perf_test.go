@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -98,7 +100,7 @@ func TestLoadCSRReadsTheEdgesOnce(t *testing.T) {
 		n := c.idToNode[id]
 		var out []string
 		for _, e := range c.outEdges[c.outOffsets[n]:c.outOffsets[n+1]] {
-			out = append(out, fmt.Sprintf("%d %s %s", c.nodeToID[e.Target], e.Kind, e.Confidence))
+			out = append(out, fmt.Sprintf("%d %s %s", c.nodeToID[e.Target], c.Kind(e), c.Confidence(e)))
 		}
 		sort.Strings(out)
 		return out
@@ -112,5 +114,37 @@ func TestLoadCSRReadsTheEdgesOnce(t *testing.T) {
 		if g, w := hops(got, id), hops(want, id); !slices.Equal(g, w) {
 			t.Errorf("node %d out-edges %v, want %v", id, g, w)
 		}
+	}
+}
+
+// TestCSREdgeIsEightBytes: an edge holds its kind and confidence as byte
+// indices into the snapshot's tables, and reads back the strings it was
+// built from.
+func TestCSREdgeIsEightBytes(t *testing.T) {
+	if s := unsafe.Sizeof(CSREdge{}); s != 8 {
+		t.Errorf("CSREdge is %d bytes, want 8", s)
+	}
+	recs := []EdgeRecord{
+		{SrcID: 1, DstID: 2, Kind: model.EdgeCalls, Confidence: model.ConfidenceExact},
+		{SrcID: 1, DstID: 3, Kind: model.EdgeImplements, Confidence: model.ConfidenceLow},
+		{SrcID: 3, DstID: 2, Kind: model.EdgeCalls, Confidence: model.ConfidenceMedium},
+	}
+	c, err := NewCSRGraph(1, recs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, id := range []int64{1, 3} {
+		n := c.idToNode[id]
+		for _, e := range c.outEdges[c.outOffsets[n]:c.outOffsets[n+1]] {
+			got = append(got, fmt.Sprintf("%d>%d %s %s", id, c.nodeToID[e.Target], c.Kind(e), c.Confidence(e)))
+		}
+	}
+	want := []string{"1>2 CALLS exact", "1>3 IMPLEMENTS low", "3>2 CALLS medium"}
+	for i := range want {
+		want[i] = strings.NewReplacer("CALLS", string(model.EdgeCalls), "IMPLEMENTS", string(model.EdgeImplements)).Replace(want[i])
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("edges %v, want %v", got, want)
 	}
 }
