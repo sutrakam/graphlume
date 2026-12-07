@@ -53,14 +53,14 @@ func (m *columnMap) byteCol(line, col int32) int32 {
 	var units int32
 	for i, r := range s {
 		if units >= col {
-			return int32(i)
+			return int32(i) //nolint:gosec // G115: a line of a file under the source size limit, far below 2^31 bytes
 		}
 		units++
 		if m.utf16 && r > 0xFFFF {
 			units++
 		}
 	}
-	return int32(len(s)) + (col - units)
+	return int32(len(s)) + (col - units) //nolint:gosec // G115: as above
 }
 
 // rng is r with both columns in bytes.

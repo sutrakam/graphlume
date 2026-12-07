@@ -58,7 +58,7 @@ func currentSteps(ctx context.Context, reg *registry.Registry, runID int64, step
 	candidate := func(i int) (bool, error) {
 		s := steps[i]
 		if s.Skipped != "" || s.Err != nil || !s.Reused || s.Ran || running(i) || s.key == "" {
-			return false, nil
+			return false, nil //nolint:nilerr // a step that failed is not a candidate; its error is reported with the step
 		}
 		rec, ok := recs[stepProject(s)]
 		if !ok || rec.CacheKey != s.key {

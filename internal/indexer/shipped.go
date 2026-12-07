@@ -129,7 +129,7 @@ func readShippedManifest(root string) (shippedManifest, error) {
 func findToolchainDir(ix Indexer, version string) string {
 	name := string(ix) + "@" + version
 	if v := strings.TrimSpace(os.Getenv(ToolchainDirEnv)); v != "" {
-		if fi, err := os.Stat(filepath.Join(v, name)); err == nil && fi.IsDir() {
+		if fi, err := os.Stat(filepath.Join(v, name)); err == nil && fi.IsDir() { //nolint:gosec // G703: the toolchain dir the user set, plus a pinned name@version
 			return filepath.Join(v, name)
 		}
 	}

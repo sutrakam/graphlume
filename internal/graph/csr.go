@@ -512,7 +512,7 @@ func (c *CSRGraph) calculatePercentileDegree(pct float64, dir Direction) int {
 		sd.once.Do(func() {
 			deg := make([]int32, n)
 			for i := range c.nodeToID {
-				deg[i] = int32(c.Degree(c.nodeToID[i], dir))
+				deg[i] = int32(c.Degree(c.nodeToID[i], dir)) //nolint:gosec // G115: a degree is bounded by the edge count, which the CSR stores in int32 offsets
 			}
 			sort.Slice(deg, func(a, b int) bool { return deg[a] < deg[b] })
 			sd.deg = deg
