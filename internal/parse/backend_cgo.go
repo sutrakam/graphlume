@@ -60,6 +60,21 @@ func ActiveBackend() Backend {
 // CGOBackend returns the official C tree-sitter runtime.
 func CGOBackend() (Backend, error) { return newCGOBackend() }
 
+// cgoFallback is the C runtime, built once, that withBackendFallback hands a
+// file the pure-Go runtime failed on or ran out of budget for. Nil when the C
+// runtime cannot be initialised.
+var cgoFallback = sync.OnceValue(func() Backend {
+	b, err := CGOBackend()
+	if err != nil {
+		return nil
+	}
+	return b
+})
+
+// fallbackBackend is the runtime a failed or over-budget pure-Go parse is
+// handed to. A variable so tests can inject one.
+var fallbackBackend = func() Backend { return cgoFallback() }
+
 // cgoLanguage pairs a compiled-in grammar with the queries GraphLume runs
 // against it. refs and imports may be nil when the C grammar rejected that
 // query: the language still yields symbols, and Facts reports no references or

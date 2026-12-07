@@ -532,7 +532,19 @@ func normalizeLoneCR(src []byte) []byte {
 	return out
 }
 
+// Parse reads one file with the pure-Go runtime and, in a cgo_parser build,
+// hands a file that runtime failed on or ran out of budget for to the C
+// runtime (see withBackendFallback). A clean parse is never replaced.
 func (p *genericParser) Parse(ctx context.Context, path string, src []byte) (*Result, error) {
+	res, err := p.parseFile(ctx, path, src)
+	if err != nil || res == nil {
+		return res, err
+	}
+	return withBackendFallback(ctx, res, path, src, p.cfg.wallClockCeiling()), nil
+}
+
+// parseFile is the pure-Go runtime's reading of one file, with no fallback.
+func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) (*Result, error) {
 	res := &Result{Language: p.entry.Name, Status: StatusOK}
 
 	if len(src) == 0 {

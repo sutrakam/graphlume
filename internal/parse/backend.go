@@ -183,7 +183,7 @@ func (b *pureGoBackend) Symbols(ctx context.Context, lang string, src []byte) ([
 
 	// The path argument is only a label for diagnostics; genericParser selects
 	// its grammar from the entry it was built with, not from the extension.
-	res, err := p.Parse(ctx, lang, src)
+	res, err := p.parseFile(ctx, lang, src)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func (b *pureGoBackend) Facts(ctx context.Context, lang string, src []byte) (*Fa
 	if err != nil {
 		return nil, err
 	}
-	res, err := p.Parse(ctx, lang, src)
+	res, err := p.parseFile(ctx, lang, src)
 	if err != nil {
 		return nil, err
 	}

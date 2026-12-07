@@ -4,7 +4,10 @@ package parse
 
 import (
 	"context"
+	"strings"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 func TestCGOBackendFactsCarryReferencesAndImports(t *testing.T) {
@@ -53,5 +56,23 @@ func TestCGOBackendFactsCarryReferencesAndImports(t *testing.T) {
 		if _, ok := calls[c.notACall]; ok {
 			t.Errorf("%s: the receiver %q is reported as a call", c.lang, c.notACall)
 		}
+	}
+}
+
+func TestCGOFallbackReadsADeeplyNestedGoFile(t *testing.T) {
+	if raceEnabled {
+		t.Skip("wall-clock sensitive")
+	}
+	d := 4 * maxQueryDepth
+	src := "package p\n\nimport \"fmt\"\n\nfunc F() { fmt.Println(" + strings.Repeat("g(", d) + strings.Repeat(")", d) + ") }\n"
+	res, err := NewRegistry().ForLanguage("go").Parse(context.Background(), "deep.go", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Reason != model.ParseReasonBudgetExceeded {
+		t.Skipf("the pure-Go runtime read this file (reason %q); nothing to fall back from", res.Reason)
+	}
+	if res.RecoveredByBackend == 0 || len(res.Imports) == 0 || res.Imports[0].Path != "fmt" {
+		t.Errorf("recovered=%d imports=%v err=%v", res.RecoveredByBackend, res.Imports, res.Err)
 	}
 }

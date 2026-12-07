@@ -199,6 +199,12 @@ type Result struct {
 	// symbol of confidence medium. Zero for every file the grammar read.
 	RecoveredByShape int
 
+	// RecoveredByBackend is how many definitions were read by the C
+	// tree-sitter runtime after the pure-Go parse failed or ran out of budget
+	// (see backend_fallback.go), in a cgo_parser build. Each is a symbol of
+	// confidence medium. Zero for every file the pure-Go runtime read.
+	RecoveredByBackend int
+
 	// Err explains a status other than ok. Its text starts with Reason, so it
 	// can be stored as files.parse_error unchanged. It is diagnostic text for
 	// the file's record, never a reason to abort the indexing run.
