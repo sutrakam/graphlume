@@ -60,12 +60,16 @@ func ActiveBackend() Backend {
 // CGOBackend returns the official C tree-sitter runtime.
 func CGOBackend() (Backend, error) { return newCGOBackend() }
 
-// cgoLanguage pairs a compiled-in grammar with the tags query GraphLume runs
-// against it.
+// cgoLanguage pairs a compiled-in grammar with the queries GraphLume runs
+// against it. refs and imports may be nil when the C grammar rejected that
+// query: the language still yields symbols, and Facts reports no references or
+// no imports for it (the differential test's recall gates then fail loudly).
 type cgoLanguage struct {
-	name  string
-	lang  *cts.Language
-	query *cts.Query
+	name    string
+	lang    *cts.Language
+	query   *cts.Query
+	refs    *cts.Query
+	imports *cts.Query
 }
 
 type cgoBackend struct {
@@ -173,6 +177,36 @@ var cgoTagsQueries = map[string]string{
 `,
 }
 
+// cgoReferenceQueries are the call-reference queries run against the official
+// grammars, derived from the reference patterns of each grammar's upstream
+// queries/tags.scm.
+//
+// Only the CALLED name is captured (the field_identifier, property_identifier or
+// method identifier), never the object it is called on. That is how the pure-Go
+// path's rule that a receiver is not a call (`reader` in `reader.peek()`) is
+// matched here without a tree walk: the receiver is simply never captured.
+var cgoReferenceQueries = map[string]string{
+	"go": `
+(call_expression function: (identifier) @name) @reference.call
+(call_expression function: (parenthesized_expression (identifier) @name)) @reference.call
+(call_expression function: (selector_expression field: (field_identifier) @name)) @reference.call
+(call_expression function: (parenthesized_expression (selector_expression field: (field_identifier) @name))) @reference.call
+`,
+	"java": `
+(method_invocation name: (identifier) @name) @reference.call
+(object_creation_expression type: (type_identifier) @name) @reference.call
+`,
+	"python": `
+(call function: (identifier) @name) @reference.call
+(call function: (attribute attribute: (identifier) @name)) @reference.call
+`,
+	"typescript": `
+(call_expression function: (identifier) @name) @reference.call
+(call_expression function: (member_expression property: (property_identifier) @name)) @reference.call
+(new_expression constructor: (identifier) @name) @reference.call
+`,
+}
+
 // cgoGrammars maps a GraphLume language name to the compiled-in grammar.
 //
 // The names are GraphLume's (matching gotreesitter's registry), not the C
@@ -215,7 +249,22 @@ func newCGOBackend() (Backend, error) {
 			failures = append(failures, fmt.Sprintf("%s: tags query rejected: %v", name, qerr))
 			continue
 		}
-		b.langs[name] = &cgoLanguage{name: name, lang: lang, query: q}
+		cl := &cgoLanguage{name: name, lang: lang, query: q}
+		if src := cgoReferenceQueries[name]; src != "" {
+			if rq, rerr := cts.NewQuery(lang, src); rerr != nil {
+				failures = append(failures, fmt.Sprintf("%s: reference query rejected: %v", name, rerr))
+			} else {
+				cl.refs = rq
+			}
+		}
+		if src := importQueries[name]; src != "" {
+			if iq, ierr := cts.NewQuery(lang, src); ierr != nil {
+				failures = append(failures, fmt.Sprintf("%s: import query rejected: %v", name, ierr))
+			} else {
+				cl.imports = iq
+			}
+		}
+		b.langs[name] = cl
 	}
 
 	if len(b.langs) == 0 {
@@ -241,20 +290,6 @@ func (b *cgoBackend) Languages() []string {
 }
 
 func (b *cgoBackend) Symbols(ctx context.Context, lang string, src []byte) (syms []TaggedSymbol, err error) {
-	cl, ok := b.langs[lang]
-	if !ok {
-		return nil, fmt.Errorf("cgo backend has no grammar for %q", lang)
-	}
-	if len(src) == 0 {
-		return nil, nil
-	}
-	if len(src) > MaxSourceBytes {
-		return nil, fmt.Errorf("source is %d bytes, over the %d limit", len(src), MaxSourceBytes)
-	}
-	if cerr := ctx.Err(); cerr != nil {
-		return nil, cerr
-	}
-
 	// Same threat model as the pure-Go path: GraphLume indexes repositories it
 	// did not write, and a hostile file must cost one file's result. A panic
 	// crossing the CGO boundary is if anything more likely than in pure Go, so
@@ -266,45 +301,113 @@ func (b *cgoBackend) Symbols(ctx context.Context, lang string, src []byte) (syms
 		}
 	}()
 
+	tree, cl, release, err := b.parseTree(ctx, lang, src)
+	if err != nil || tree == nil {
+		return nil, err
+	}
+	defer release()
+
+	out := runTags(cl.query, tree.RootNode(), src, "definition.")
+	sortSymbols(out)
+	return dedupeTagged(out), nil
+}
+
+// Facts reads symbols, call references and imports from one parse of src, and
+// applies the same filter the pure-Go backend applies.
+func (b *cgoBackend) Facts(ctx context.Context, lang string, src []byte) (f *Facts, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			RecoveredPanics.Add(1)
+			f, err = nil, fmt.Errorf("cgo parser panicked: %v", r)
+		}
+	}()
+
+	tree, cl, release, err := b.parseTree(ctx, lang, src)
+	if err != nil {
+		return nil, err
+	}
+	if tree == nil {
+		return filterFacts(lang, &Facts{}), nil
+	}
+	defer release()
+
+	root := tree.RootNode()
+	f = &Facts{Symbols: runTags(cl.query, root, src, "definition.")}
+	if cl.refs != nil {
+		for _, t := range runTags(cl.refs, root, src, "reference.") {
+			f.References = append(f.References, Reference{Name: t.Name, Kind: t.RawKind, Range: t.Range})
+		}
+	}
+	if cl.imports != nil {
+		f.Imports = runImports(cl.imports, root, src)
+	}
+	return filterFacts(lang, f), nil
+}
+
+// parseTree is the preamble Symbols and Facts share: grammar lookup, size cap,
+// cancellation check, a pooled parser, and one parse. A nil tree with a nil
+// error means empty source. release closes the tree and returns the parser to
+// the pool; callers own the panic barrier.
+func (b *cgoBackend) parseTree(ctx context.Context, lang string, src []byte) (*cts.Tree, *cgoLanguage, func(), error) {
+	cl, ok := b.langs[lang]
+	if !ok {
+		return nil, nil, nil, fmt.Errorf("cgo backend has no grammar for %q", lang)
+	}
+	if len(src) == 0 {
+		return nil, cl, nil, nil
+	}
+	if len(src) > MaxSourceBytes {
+		return nil, nil, nil, fmt.Errorf("source is %d bytes, over the %d limit", len(src), MaxSourceBytes)
+	}
+	if cerr := ctx.Err(); cerr != nil {
+		return nil, nil, nil, cerr
+	}
+
 	p, _ := b.pool.Get().(*cts.Parser)
 	if p == nil {
 		p = cts.NewParser()
 	}
 	if serr := p.SetLanguage(cl.lang); serr != nil {
 		p.Close()
-		return nil, fmt.Errorf("cgo backend: %w", serr)
+		return nil, nil, nil, fmt.Errorf("cgo backend: %w", serr)
 	}
 	// Returned to the pool unconditionally: unlike gotreesitter's Tagger, a
 	// tree-sitter Parser does not retain the node arena of the largest input it
 	// has seen, so there is no equivalent of the PoolReturnLimit rule here.
-	defer b.pool.Put(p)
 
 	// ParseCtx honours cancellation inside the C runtime, which the pure-Go
 	// path has to emulate with a goroutine and a timeout.
 	tree := p.ParseCtx(ctx, src, nil)
 	if tree == nil {
-		return nil, fmt.Errorf("cgo backend produced no tree for %s", lang)
+		b.pool.Put(p)
+		return nil, nil, nil, fmt.Errorf("cgo backend produced no tree for %s", lang)
 	}
-	defer tree.Close()
-
-	root := tree.RootNode()
-	if root == nil {
-		return nil, fmt.Errorf("cgo backend produced no root node for %s", lang)
+	if tree.RootNode() == nil {
+		tree.Close()
+		b.pool.Put(p)
+		return nil, nil, nil, fmt.Errorf("cgo backend produced no root node for %s", lang)
 	}
+	return tree, cl, func() { tree.Close(); b.pool.Put(p) }, nil
+}
 
+// runTags runs a tags-style query and returns one TaggedSymbol per match that
+// carries both a @name and a capture starting with prefix ("definition." or
+// "reference."). The span is that kind capture's whole node, matching
+// gotreesitter's Tag.Range for definitions and references alike.
+func runTags(q *cts.Query, root *cts.Node, src []byte, prefix string) []TaggedSymbol {
 	cursor := cts.NewQueryCursor()
 	defer cursor.Close()
 
-	names := cl.query.CaptureNames()
+	names := q.CaptureNames()
 	out := make([]TaggedSymbol, 0, 32)
 
-	matches := cursor.Matches(cl.query, root, src)
+	matches := cursor.Matches(q, root, src)
 	for m := matches.Next(); m != nil; m = matches.Next() {
 		var (
 			name    string
 			rawKind string
 			span    model.Range
-			haveDef bool
+			haveTag bool
 		)
 		for i := range m.Captures {
 			c := &m.Captures[i]
@@ -315,18 +418,18 @@ func (b *cgoBackend) Symbols(ctx context.Context, lang string, src []byte) (syms
 			switch {
 			case capture == "name":
 				name = c.Node.Utf8Text(src)
-			case strings.HasPrefix(capture, "definition."):
+			case strings.HasPrefix(capture, prefix):
 				rawKind = capture
 				span = ctsRange(&c.Node)
-				haveDef = true
+				haveTag = true
 			}
 		}
 		if name == "" {
 			continue
 		}
-		if !haveDef {
-			// A @name with no @definition capture carries no kind. The pure-Go
-			// path drops these too (its switch only accepts definition.* and
+		if !haveTag {
+			// A @name with no kind capture carries no kind. The pure-Go path
+			// drops these too (its switch only accepts definition.* and
 			// reference.*), so dropping them keeps the two sides comparable.
 			continue
 		}
@@ -337,9 +440,39 @@ func (b *cgoBackend) Symbols(ctx context.Context, lang string, src []byte) (syms
 			Range:   span,
 		})
 	}
+	return out
+}
 
-	sortSymbols(out)
-	return dedupeTagged(out), nil
+// runImports mirrors extractImports: @path is unquoted and carries the node's
+// span, @alias names it, and a row without a path is dropped. Sorting and
+// deduplication are left to filterFacts.
+func runImports(q *cts.Query, root *cts.Node, src []byte) []Import {
+	cursor := cts.NewQueryCursor()
+	defer cursor.Close()
+
+	names := q.CaptureNames()
+	var out []Import
+	matches := cursor.Matches(q, root, src)
+	for m := matches.Next(); m != nil; m = matches.Next() {
+		var imp Import
+		for i := range m.Captures {
+			c := &m.Captures[i]
+			if int(c.Index) >= len(names) {
+				continue
+			}
+			switch names[c.Index] {
+			case "path":
+				imp.Path = unquote(c.Node.Utf8Text(src))
+				imp.Range = ctsRange(&c.Node)
+			case "alias":
+				imp.Alias = unquote(c.Node.Utf8Text(src))
+			}
+		}
+		if imp.Path != "" {
+			out = append(out, imp)
+		}
+	}
+	return out
 }
 
 // ctsRange converts a C-runtime node span to GraphLume's 1-based line, 0-based
@@ -352,13 +485,4 @@ func ctsRange(n *cts.Node) model.Range {
 		Start: model.Position{Line: int(s.Row) + 1, Col: int(s.Column)},
 		End:   model.Position{Line: int(e.Row) + 1, Col: int(e.Column)},
 	}
-}
-
-// Facts carries symbols only until the C runtime reads references and imports.
-func (b *cgoBackend) Facts(ctx context.Context, lang string, src []byte) (*Facts, error) {
-	syms, err := b.Symbols(ctx, lang, src)
-	if err != nil {
-		return nil, err
-	}
-	return filterFacts(lang, &Facts{Symbols: syms}), nil
 }
