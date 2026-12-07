@@ -1,6 +1,10 @@
 package cli
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -38,5 +42,33 @@ func TestZeroEgressChecksTheFullImage(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("verify-zero-egress.sh lacks %q", want)
 		}
+	}
+}
+
+// A container that never ran the check is a failure, not a pass: with a
+// docker that "succeeds" without running anything, the gate must exit
+// non-zero. This is how macOS's bash 3.2 once turned an empty array under
+// set -u into a check that ran nothing and exited 0.
+func TestZeroEgressFailsWhenTheContainerNeverRanTheCheck(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell")
+	}
+	bin := t.TempDir()
+	fake := "#!/bin/sh\ncase \"$1\" in info) [ \"$2\" = --format ] && echo aarch64; exit 0;; esac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(fake), 0o755); err != nil { //nolint:gosec // G306: a test stub that must run
+		t.Fatal(err)
+	}
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "verify-zero-egress.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", script, "--full-image", "graphlume-full:test") //nolint:gosec // G204: the repository's own script
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "TMPDIR="+t.TempDir())
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the gate passed though the container ran nothing:\n%s", out)
+	}
+	if !strings.Contains(string(out), "did not run to its PASS line") {
+		t.Errorf("output does not say why:\n%s", out)
 	}
 }

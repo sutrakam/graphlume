@@ -233,6 +233,18 @@ EOF
 fi
 [ "$negative" = 1 ] && docker_args+=(-e ZERO_EGRESS_NEGATIVE=1)
 
+# finish reports the container's verdict. A pass is only the inner script's
+# own PASS line: a container that never ran it (a docker run that could not
+# start, an expansion the host shell refused) is a failure, not a quiet 0.
+finish() {
+  [ -z "${ZERO_EGRESS_LOG:-}" ] || cp "$work/out/run.log" "$ZERO_EGRESS_LOG" 2>/dev/null || true
+  if [ "${rc:-0}" = 0 ] && ! grep -q 'verify-zero-egress: PASS' "$work/out/run.log" 2>/dev/null; then
+    echo "verify-zero-egress: the check did not run to its PASS line" >&2
+    rc=1
+  fi
+  exit "${rc:-0}"
+}
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/zero-egress.XXXXXX")
 trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 
@@ -243,12 +255,11 @@ if [ -n "$full_image" ]; then
   # written under /tmp, and /out is opened to that user.
   mkdir -p "$work/out"
   chmod 0777 "$work/out"
-  docker run --rm --network none --user 65532:65532 --entrypoint bash -e ZERO_EGRESS_INSIDE=1 -e ZERO_EGRESS_FULL=1 "${docker_args[@]}" \
+  docker run --rm --network none --user 65532:65532 --entrypoint bash -e ZERO_EGRESS_INSIDE=1 -e ZERO_EGRESS_FULL=1 ${docker_args[@]+"${docker_args[@]}"} \
     -v "$root/scripts/verify-zero-egress.sh:/verify.sh:ro" \
     -v "$work/out:/out" \
     "$image" /verify.sh || rc=$?
-  [ -z "${ZERO_EGRESS_LOG:-}" ] || cp "$work/out/run.log" "$ZERO_EGRESS_LOG"
-  exit "${rc:-0}"
+  finish
 fi
 
 mkdir -p "$work/gl" "$work/assets" "$work/out" "$work/gomod" "$work/modcache"
@@ -276,7 +287,7 @@ func main() { fmt.Println(uuid.New()) }
 EOF
 (cd "$work/gomod" && GOMODCACHE="$work/modcache" GOFLAGS=-mod=mod go mod download github.com/google/uuid && GOMODCACHE="$work/modcache" go mod tidy) >/dev/null
 
-docker run --rm --network none --platform "linux/$arch" "${docker_args[@]}" \
+docker run --rm --network none --platform "linux/$arch" ${docker_args[@]+"${docker_args[@]}"} \
   -e ZERO_EGRESS_INSIDE=1 \
   -v "$root/scripts/verify-zero-egress.sh:/verify.sh:ro" \
   -v "$root/fixtures:/fixtures:ro" \
@@ -286,5 +297,4 @@ docker run --rm --network none --platform "linux/$arch" "${docker_args[@]}" \
   -v "$work/modcache:/modcache:ro" \
   -v "$work/out:/out" \
   "$image" bash /verify.sh || rc=$?
-[ -z "${ZERO_EGRESS_LOG:-}" ] || cp "$work/out/run.log" "$ZERO_EGRESS_LOG"
-exit "${rc:-0}"
+finish
