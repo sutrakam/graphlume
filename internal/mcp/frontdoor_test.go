@@ -274,6 +274,25 @@ func TestFrontdoorEditActionsRefusedWhenEditsOff(t *testing.T) {
 	}
 }
 
+// overview's guidance names only tools the agent can call: on minimal,
+// impact is not registered, so the hint names the profile that has it; on
+// compact it is the front door's action.
+func TestOverviewHintsNameOnlyReachableTools(t *testing.T) {
+	min := newFullServer(t, seedChain, withProfile(config.MCPMinimal))
+	text := resultText(callTool(t, min.sess, "overview", map[string]any{}))
+	if strings.Contains(text, "Call 'impact'") || !strings.Contains(text, "The standard profile has 'impact'") {
+		t.Errorf("minimal overview sends the agent to an unregistered impact:\n%s", text)
+	}
+	if !strings.Contains(text, "Call 'callers'") {
+		t.Errorf("minimal overview does not name its registered callers:\n%s", text)
+	}
+	compact := newFullServer(t, seedChain, withProfile(config.MCPCompact))
+	text = resultText(callTool(t, compact.sess, "graphlume", map[string]any{"action": "overview"}))
+	if !strings.Contains(text, `graphlume {action: "impact"}`) {
+		t.Errorf("compact overview does not route impact through the front door:\n%s", text)
+	}
+}
+
 // The front door routes a subset of the tools. An action naming a tool it
 // leaves out is told which profile has that tool; a name no profile has is
 // still an unknown action.

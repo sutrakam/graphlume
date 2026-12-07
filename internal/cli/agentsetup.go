@@ -83,7 +83,8 @@ about code that already exists, prefer it to grep and to opening files.
   profile exposes it, otherwise ` + "`callers`" + `. Read it before the edit, not
   after a test fails.
 - Before changing behaviour, ` + "`tests`" + ` says what to run and which signal
-  found each test. A proven call edge outranks a matching filename.
+  found each test, where the profile exposes it; otherwise the tests among
+  ` + "`callers`" + `. A proven call edge outranks a matching filename.
 - Every result carries a confidence. ` + "`exact`" + ` means a compiler proved it;
   ` + "`high`" + `, ` + "`medium`" + ` and ` + "`low`" + ` were inferred and may be wrong. Treat anything
   below ` + "`exact`" + ` as a lead to verify, never as a fact to act on.

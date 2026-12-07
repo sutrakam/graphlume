@@ -101,6 +101,29 @@ func TestAgentGuidanceNamesOnlyRealTools(t *testing.T) {
 	}
 }
 
+// The guidance is written for every profile, and the default, minimal, lacks
+// impact and tests. A rule naming a tool minimal does not register must give
+// the agent a fallback minimal has, or the agent calls a tool that is absent.
+func TestAgentGuidanceFallsBackFromToolsMinimalLacks(t *testing.T) {
+	minimal, _ := devmcp.ProfileTools()
+	onMinimal := make(map[string]bool, len(minimal))
+	for _, name := range minimal {
+		onMinimal[name] = true
+	}
+	for _, name := range []string{"impact", "tests"} {
+		if onMinimal[name] {
+			continue
+		}
+		for _, rule := range strings.Split(agentGuidance, "\n- ") {
+			if strings.Contains(rule, "`"+name+"`") &&
+				(!strings.Contains(rule, "where the\n  profile exposes it") && !strings.Contains(rule, "where the profile exposes it") ||
+					!strings.Contains(rule, "otherwise")) {
+				t.Errorf("the rule naming %s gives no fallback for the minimal profile:\n%s", name, rule)
+			}
+		}
+	}
+}
+
 // TestAgentGuidanceStaysShort guards the one property that makes guidance work.
 //
 // An agent skims project memory. A block that grows into a page stops being

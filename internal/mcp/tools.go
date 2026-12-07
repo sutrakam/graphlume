@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
@@ -813,6 +814,23 @@ func (s *Server) registerTools() error {
 
 // ---------------------------------------------------------------- overview
 
+// callHint is one sentence telling an agent how to reach tool for purpose on
+// this server: the tool itself, the front door's action for it, or, when
+// neither is registered, the profile that has it. A hint naming a tool the
+// agent cannot call sends it to an endpoint that does not exist.
+func (s *Server) callHint(tool, purpose string) string {
+	switch {
+	case s.hasTool(tool):
+		return fmt.Sprintf("Call '%s' %s.", tool, purpose)
+	case s.hasTool("graphlume") && slices.Contains(frontdoorActions, tool):
+		return fmt.Sprintf("Call graphlume {action: %q} %s.", tool, purpose)
+	}
+	if p := profileWithTool(tool); p != "" {
+		return fmt.Sprintf("The %s profile has '%s' %s; this server does not expose it.", p, tool, purpose)
+	}
+	return ""
+}
+
 func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolRequest, _ emptyArgs) (*sdk.CallToolResult, *Response, error) {
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
@@ -851,10 +869,7 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 			}
 		}
 		if liveCount > 0 {
-			hint := "Call 'endpoints' for full catalog."
-			if !s.hasTool("endpoints") && s.hasTool("graphlume") {
-				hint = "Call graphlume {action: \"endpoints\"} for full catalog."
-			}
+			hint := s.callHint("endpoints", "for full catalog")
 			resp.Notes = append(resp.Notes, fmt.Sprintf("Exposed HTTP APIs: %d live endpoints (e.g. %s). %s", liveCount, strings.Join(samples, ", "), hint))
 		}
 	}
@@ -866,18 +881,14 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 				samples = append(samples, t.Table)
 			}
 		}
-		hint := "Call 'tables' for the access graph."
-		if !s.hasTool("tables") && s.hasTool("graphlume") {
-			hint = "Call graphlume {action: \"tables\"} for the access graph."
-		}
+		hint := s.callHint("tables", "for the access graph")
 		resp.Notes = append(resp.Notes, fmt.Sprintf("Database Footprint: %d tables referenced (e.g. %s). %s", len(tbls), strings.Join(samples, ", "), hint))
 	}
 
-	guidance := "Agent Guidance: Use 'impact' to evaluate refactoring impact; use 'symbol' to resolve declarations; use 'callers' to trace upstream callers."
-	if !s.hasTool("impact") && s.hasTool("graphlume") {
-		guidance = "Agent Guidance: Use graphlume {action: 'impact'} to evaluate refactoring impact; use graphlume {action: 'symbol'} to resolve declarations; use graphlume {action: 'callers'} to trace upstream callers."
-	}
-	resp.Notes = append(resp.Notes, guidance)
+	resp.Notes = append(resp.Notes, "Agent Guidance: "+
+		s.callHint("impact", "to evaluate refactoring impact")+" "+
+		s.callHint("symbol", "to resolve declarations")+" "+
+		s.callHint("callers", "to trace upstream callers"))
 
 	// State the resolution rate plainly. An agent that believes the call graph
 	// is complete will trust an empty callers result as proof that nothing
