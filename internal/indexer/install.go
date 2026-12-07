@@ -29,6 +29,11 @@ func (i Install) String() string {
 func (p Pin) Source() string {
 	switch p.Channel {
 	case ChannelNPM:
+		if _, ok := NPMManifestFor(p.Indexer); ok {
+			// The default (native) install fetches the pinned closure: the
+			// package and every dependency, each against its own SHA-512.
+			return "the npm registry (registry.npmjs.org), the package and each dependency checked against its pinned SHA-512"
+		}
 		return "the npm registry (registry.npmjs.org), checked against a pinned SHA-256"
 	case ChannelGoInstall:
 		return "the Go module proxy (proxy.golang.org), checked by the Go checksum database"
@@ -47,6 +52,9 @@ func (p Pin) Source() string {
 func (i Install) Where() string {
 	switch i.Pin.Channel {
 	case ChannelNPM:
+		if _, ok := NPMManifestFor(i.Pin.Indexer); ok {
+			return "GraphLume's own toolchain directory, unpacked without npm, every digest checked first"
+		}
 		return "GraphLume's own npm prefix, digest checked first"
 	case ChannelNuGetTool:
 		return "GraphLume's own .NET tool directory (~/.graphlume/dotnet), digest checked first"

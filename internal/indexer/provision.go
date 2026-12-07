@@ -537,7 +537,7 @@ type Installed struct {
 // Provisioner installs pinned indexers, subject to policy.
 type Provisioner struct {
 	// NPMInstall is config accuracy.indexers.npm_install: "", "npm",
-	// "native" or "npm-ci". Empty means npm.
+	// "native" or "npm-ci". Empty means native.
 	NPMInstall string
 	// ManagedNode is config accuracy.indexers.managed_node.
 	ManagedNode bool

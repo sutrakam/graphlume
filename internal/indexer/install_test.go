@@ -151,3 +151,36 @@ func TestNPMPinWithoutNPMFallsBackToTheVerifiedClosure(t *testing.T) {
 		}
 	}
 }
+
+// The source and destination lines say what the install actually does: an
+// npm pin with an embedded closure (the default, native install) unpacks
+// every package after checking its pinned SHA-512, with no npm and into
+// GraphLume's toolchain directory; one without a closure still goes through
+// npm.
+func TestInstallWordingFollowsTheInstallChannel(t *testing.T) {
+	for _, ix := range npmClosures {
+		var pin Pin
+		for _, p := range pins {
+			if p.Indexer == ix {
+				pin = p
+			}
+		}
+		if pin.Channel != ChannelNPM {
+			t.Fatalf("%s: no npm pin", ix)
+		}
+		src, where := pin.Source(), Install{Pin: pin}.Where()
+		if !strings.Contains(src, "SHA-512") || !strings.Contains(src, "registry.npmjs.org") {
+			t.Errorf("%s Source() = %q, want the registry and each package's SHA-512", ix, src)
+		}
+		if strings.Contains(where, "npm prefix") || !strings.Contains(where, "toolchain directory") || !strings.Contains(where, "without npm") {
+			t.Errorf("%s Where() = %q, want GraphLume's toolchain directory, without npm", ix, where)
+		}
+	}
+	bare := Pin{Indexer: "no-closure", Channel: ChannelNPM}
+	if src := bare.Source(); !strings.Contains(src, "SHA-256") || strings.Contains(src, "SHA-512") {
+		t.Errorf("closure-less npm Source() = %q, want the tarball's SHA-256", src)
+	}
+	if where := (Install{Pin: bare}).Where(); !strings.Contains(where, "npm prefix") {
+		t.Errorf("closure-less npm Where() = %q, want GraphLume's npm prefix", where)
+	}
+}
