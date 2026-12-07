@@ -151,21 +151,28 @@ func claudeMCPCheck(home, root string) check {
 // and prints their digest: the same build and profile give the same digest on
 // every repository and machine.
 func claudeToolListCheck(ctx context.Context, g *Global) check {
-	a, n, err := toolListDigest(ctx, g)
+	// The profile the project configures, which is what `serve` exposes when
+	// the agent's entry names none. Listing a fixed profile reported a tool
+	// count and digest no session of this project is sent.
+	profile := g.Config().MCPProfile
+	if profile == "" {
+		profile = config.DefaultProfile
+	}
+	a, n, err := toolListDigest(ctx, g, profile)
 	if err == nil {
 		var b string
-		if b, _, err = toolListDigest(ctx, g); err == nil && a != b {
+		if b, _, err = toolListDigest(ctx, g, profile); err == nil && a != b {
 			err = errors.New("two servers listed different tools")
 		}
 	}
 	if err != nil {
 		return check{Name: "tool list", Status: "fail", Detail: err.Error(), Impact: "a changing tool list makes the agent's prompt cache miss"}
 	}
-	return check{Name: "tool list", Status: "ok", Detail: fmt.Sprintf("%d tools, compact profile, sha256 %s", n, a[:16])}
+	return check{Name: "tool list", Status: "ok", Detail: fmt.Sprintf("%d tools, %s profile, sha256 %s", n, profile, a[:16])}
 }
 
-func toolListDigest(ctx context.Context, g *Global) (digest string, tools int, err error) {
-	srv, stop, err := openPendingAgentServer(ctx, g, agentServerOptions{Profile: config.MCPCompact})
+func toolListDigest(ctx context.Context, g *Global, profile config.MCPProfile) (digest string, tools int, err error) {
+	srv, stop, err := openPendingAgentServer(ctx, g, agentServerOptions{Profile: profile})
 	if err != nil {
 		return "", 0, err
 	}
