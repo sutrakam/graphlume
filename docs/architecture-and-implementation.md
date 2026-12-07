@@ -1074,7 +1074,7 @@ Both reach the graph through one writer path: `internal/resolve/scip` builds the
 | Ruby | scip-ruby 0.5.1 | darwin/arm64 and linux/amd64 only |
 | C/C++ | scip-clang | user-installed (`ChannelUser`) |
 | Rust | rust-analyzer | user-installed (`ChannelUser`) |
-| Svelte support | svelte2tsx 0.7.63 | npm, with pinned peers |
+| Svelte support | svelte2tsx 0.7.63 | whole closure (svelte, typescript and their dependencies) pinned by SHA-512 in `npmManifests`; installed natively by default, by `npm ci` from that closure under `npm_install: npm` or `npm-ci` |
 
   clangd is not used; I found no reference to it.
 - **`NewPlanWith`** (orchestrate.go:345-431) is read-only: it probes tools and versions (10 s probe timeout, toolchain.go:36), and folds Cargo workspace members into the workspace step.
