@@ -1,6 +1,8 @@
 package indexer
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"sort"
 	"strings"
 )
@@ -96,6 +98,23 @@ var npmManifests = map[Indexer]NPMManifest{
 		},
 		Peers: []string{"svelte", "typescript"},
 	},
+}
+
+// ClosureDigest is the hex SHA-256 of every package the closure installs,
+// one "dir<TAB>name@version=integrity" line each, sorted. It changes exactly
+// when a package of the closure is added, dropped, re-pinned or nested
+// elsewhere, whatever order the manifest lists them in.
+func (m NPMManifest) ClosureDigest() string {
+	lines := make([]string, 0, 1+len(m.Deps))
+	for _, p := range append([]NPMPackage{m.Top}, m.Deps...) {
+		lines = append(lines, p.Dir()+"\t"+p.Name+"@"+p.Version+"="+p.Integrity+"\n")
+	}
+	sort.Strings(lines)
+	h := sha256.New()
+	for _, l := range lines {
+		h.Write([]byte(l))
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // NPMManifestFor returns the pinned closure of ix.

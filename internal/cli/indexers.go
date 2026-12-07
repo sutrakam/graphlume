@@ -401,7 +401,9 @@ func newIndexersPinsCmd(g *Global) *cobra.Command {
 install: name, version, channel, the reference it installs, and the digest it
 verifies (or "-" where the channel verifies itself, as go install does against
 the checksum database). A pin installed with pinned peer packages lists their
-digests after its own, comma-separated as package@version=sha256.
+digests after its own, comma-separated as package@version=sha256. A pin whose
+whole npm closure is pinned by SHA-512 ends with closure=sha256:<hex>, one hash
+of every package in that closure.
 
 The output depends on nothing but the binary — no repository, config or
 network is read — which makes it a sound CI cache key: when a pin changes, the
@@ -445,6 +447,11 @@ func writePins(w io.Writer, pins []indexer.Pin) error {
 		// the key: a re-pinned peer changes the line.
 		for _, peer := range p.Peers {
 			digest += "," + peer.Package + "@" + peer.Version + "=" + peer.TarballSHA256
+		}
+		// So is a closure pinned by SHA-512 (the native npm install): one
+		// hash of all of it, so re-pinning any package in it changes the line.
+		if m, ok := indexer.NPMManifestFor(p.Indexer); ok {
+			digest += ",closure=sha256:" + m.ClosureDigest()
 		}
 		// One line per pin: callers key caches on it. A pin's container image
 		// shares its version, and --json lists the image digest too.

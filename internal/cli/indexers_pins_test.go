@@ -48,6 +48,24 @@ func TestIndexersPinsIsAStableCacheKey(t *testing.T) {
 			}
 		}
 	}
+	// So is a closure pinned by SHA-512: re-pinning any package in it, not
+	// only a peer, changes the line.
+	for _, p := range indexer.Pins() {
+		m, ok := indexer.NPMManifestFor(p.Indexer)
+		if !ok {
+			continue
+		}
+		want := ",closure=sha256:" + m.ClosureDigest()
+		var line string
+		for _, l := range lines {
+			if strings.HasPrefix(l, string(p.Indexer)+"\t") {
+				line = l
+			}
+		}
+		if !strings.HasSuffix(line, want) {
+			t.Errorf("pin %s: line %q does not end with %q", p.Indexer, line, want)
+		}
+	}
 }
 
 func TestPrepareIndexerOutDir(t *testing.T) {

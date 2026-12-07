@@ -1373,14 +1373,17 @@ installing, and an indexer with no recorded digest is never fetched at all.
 `indexers pins` prints one tab-separated line per indexer this build may
 install, with five fields: name, version, channel, the reference it installs,
 and the digest it verifies (`-` where the channel verifies itself, as
-`go install` does against the checksum database).
+`go install` does against the checksum database). Pinned peer packages follow
+the digest as `,package@version=sha256`, and a pin whose whole npm closure is
+pinned by SHA-512 ends with `,closure=sha256:<hex>`, one hash of every package
+in that closure.
 
 ```
 $ graphlume indexers pins
 scip-go	v0.2.10	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.10	-
 scip-java	0.14.1	standalone-release	scip-java@0.14.1 (standalone release)	sha256:06be799e...
-scip-python	0.6.8	npm	@sourcegraph/scip-python@0.6.8	2fbf424f...
-scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14	92a88678...
+scip-python	0.6.8	npm	@sourcegraph/scip-python@0.6.8	2fbf424f...,closure=sha256:64b26298...
+scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14 (with typescript@5.9.3)	92a88678...,typescript@5.9.3=10e108c9...,closure=sha256:1115d860...
 ```
 
 `scip-clang` and `rust-analyzer` are not in this table: they are installed by you,

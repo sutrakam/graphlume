@@ -1,9 +1,45 @@
 package indexer
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestNPMManifestClosureDigestFollowsEveryPackage(t *testing.T) {
+	m, ok := NPMManifestFor(Svelte2TSX)
+	if !ok || len(m.Deps) < 2 {
+		t.Fatal("svelte2tsx has no closure")
+	}
+	base := m.ClosureDigest()
+	if len(base) != 64 {
+		t.Fatalf("ClosureDigest = %q, want hex SHA-256", base)
+	}
+	withDeps := func(f func([]NPMPackage)) NPMManifest {
+		c := m
+		c.Deps = slices.Clone(m.Deps)
+		f(c.Deps)
+		return c
+	}
+	reordered := withDeps(func(d []NPMPackage) { d[0], d[1] = d[1], d[0] })
+	if reordered.ClosureDigest() != base {
+		t.Error("the digest depends on the order the closure is listed in")
+	}
+	for name, c := range map[string]NPMManifest{
+		"a dep's integrity": withDeps(func(d []NPMPackage) { d[len(d)-1].Integrity = "sha512-other" }),
+		"a dep's version":   withDeps(func(d []NPMPackage) { d[0].Version = "9.9.9" }),
+		"a dropped dep":     {Top: m.Top, Deps: m.Deps[1:], Entry: m.Entry, Peers: m.Peers},
+	} {
+		if c.ClosureDigest() == base {
+			t.Errorf("changing %s left the digest unchanged", name)
+		}
+	}
+	top := m
+	top.Top.Integrity = "sha512-other"
+	if top.ClosureDigest() == base {
+		t.Error("changing the top package's integrity left the digest unchanged")
+	}
+}
 
 func TestNPMManifestCoversNativePins(t *testing.T) {
 	for _, ix := range []Indexer{SCIPTypeScript, SCIPPython, Svelte2TSX} {
