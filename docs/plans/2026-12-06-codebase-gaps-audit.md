@@ -4,6 +4,25 @@
 **Audited Packages:** `internal/parse`, `internal/resolve` (`attrib`, `gotypes`, `infer`, `scip`, `scipimport`), `internal/store`, `internal/registry`, `internal/pipeline`, `internal/graph`, `internal/semantic`, plus `docs/accuracy.md`, `docs/scaling-challenges-for-architect-review.md`, and `RELEASE_READINESS_REPORT.md`  
 **Scope:** Open engineering gaps remaining in the current codebase (excluding items already resolved such as WAL guard, sliced incremental drains, parse-ahead workers, lock-starvation hand-off, and bulk-rebuild cutoff).
 
+## Status on `dev` (2026-12-07, `7ad76c2`)
+
+The remediation items A-1 to A-12 (defined in `docs/design/zero-node-unified-scip-plan.md`) have landed on `dev` for v1.1.0. The matrix below is the audit as written on 2026-12-06; this table says where each row stands now.
+
+| Row | Status |
+|---|---|
+| P1 dual-pool write bypasses | Fixed: registry writes, checkpoint/vacuum and side-database migrations go through `BeginWrite` / the writer (A-3, A-4, A-11). Still open: `store/migrate.go` `applyOne` uses `db.BeginTx` (P3, one-shot side databases). |
+| P1 `IncrementalStats.add` | Fixed (A-1). |
+| P1 `Traverse` unweighted BFS | Fixed: cost-ordered search in `Traverse` and `CSRGraph.Traverse` (A-2). |
+| P2 snapshot isolation in sliced drains | Decided and fixed differently: a sliced drain records the files it has not applied (migration 0021) and answers that touch them lead with `INCOMPLETE` (A-10, `docs/design/a10-sliced-drain-consistency.md`). |
+| P2 SCIP UTF-16 columns | Fixed: UTF-16/UTF-32 columns become byte columns where the document's text is available (A-5). |
+| P2 incremental write amplification | Partly fixed: prepared statements in the six per-row loops (A-6), embeddings of unchanged symbols kept (A-7). Open: `inPlaceRows` still rewrites `files_fts`, `file_text`, `defs_fts` and per-file tables unconditionally; more loops could reuse `txStmts`. |
+| P2 full-run scans in re-resolve | Partly fixed (A-8). Open: the `NamesInFilesDefining` fallback scan on ancestry changes. |
+| P2 cgo backend not wired | Fixed as a fallback: references, imports, filtering and a per-file deadline for go/java/python/typescript (A-12). It stays a medium-confidence shape fallback. |
+| P2 gotreesitter arenas, `maxQueryDepth`, `tree.Release()`, C/C++ `#if` | Open. |
+| P2 heuristic resolver overloads / receiver narrowing | Open (A-13, research). |
+| P2 graph `LoadCSR` / percentile degree | Fixed (A-9). Open: `PathsMatchingVia` still bypasses `CSRGraph`. |
+| P3 semantic shortlist, `models-v1` | Open: `BitMatrix.Shortlist` is a linear scan; the `models-v1` release is not published (owner action). |
+
 ---
 
 ## Executive Summary & Priority Matrix
