@@ -2,6 +2,8 @@ package graph
 
 import (
 	"context"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -88,10 +90,12 @@ func TestTraverseCheapestRouteAndFewestHops(t *testing.T) {
 }
 
 // The SQL and CSR traversals run the same search, so they agree node for node
-// in every direction and under every cap.
+// and hub for hub in every direction, under every cap, with and without hub
+// pruning and a kind filter.
 func TestTraverseSQLAndCSRAgree(t *testing.T) {
 	ctx := context.Background()
 	confs := []model.Confidence{model.ConfidenceExact, model.ConfidenceHigh, model.ConfidenceMedium, model.ConfidenceLow}
+	kinds := []model.EdgeKind{model.EdgeCalls, model.EdgeReferences}
 	seen := map[[2]int64]bool{}
 	var edges []tedge
 	for i := int64(1); i <= 60; i++ {
@@ -101,39 +105,152 @@ func TestTraverseSQLAndCSRAgree(t *testing.T) {
 				continue
 			}
 			seen[[2]int64{i, dst}] = true
-			edges = append(edges, e(i, dst).withConf(confs[(i+k)%4]))
+			edges = append(edges, e(i, dst).withConf(confs[(i+k)%4]).withKind(kinds[(i*k)%2]))
 		}
+	}
+	// Node 61 is a hub: every tenth node calls it and it fans out to sixty, past
+	// the floor a percentile-derived limit never goes below (minHubDegree).
+	for i := int64(10); i <= 60; i += 10 {
+		edges = append(edges, e(i, 61).withConf(confs[i%4]))
+	}
+	for dst := int64(70); dst < 130; dst++ {
+		edges = append(edges, e(61, dst).withConf(confs[dst%4]).withKind(kinds[dst%2]))
 	}
 	g := build(t, edges)
 	c, err := NewCSRGraph(1, toRecords(edges))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []Direction{Outgoing, Incoming, Both} {
-		for _, maxNodes := range []int{5, 17, 1000} {
-			q := Query{Roots: []int64{1, 30}, Direction: dir, MaxDepth: 4, MaxNodes: maxNodes, singleFloor: true}
-			a, err := g.Traverse(ctx, q)
-			if err != nil {
-				t.Fatal(err)
-			}
-			b, err := c.Traverse(ctx, q)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if a.Truncated != b.Truncated || a.TruncatedReason != b.TruncatedReason {
-				t.Errorf("dir %v cap %d: sql truncated %v %q, csr %v %q", dir, maxNodes, a.Truncated, a.TruncatedReason, b.Truncated, b.TruncatedReason)
-			}
-			if len(a.Nodes) != len(b.Nodes) {
-				t.Fatalf("dir %v cap %d: sql %d nodes, csr %d", dir, maxNodes, len(a.Nodes), len(b.Nodes))
-			}
-			for i := range a.Nodes {
-				x, y := a.Nodes[i], b.Nodes[i]
-				if x.SymbolID != y.SymbolID || x.Depth != y.Depth || x.Via != y.Via || x.Confidence != y.Confidence || x.cost != y.cost {
-					t.Errorf("dir %v cap %d node %d: sql %+v (cost %d), csr %+v (cost %d)", dir, maxNodes, i, x, x.cost, y, y.cost)
-				}
+	variants := []struct {
+		name string
+		q    Query
+	}{
+		{"plain", Query{}},
+		{"hub limit", Query{HubDegreeLimit: 6}},
+		{"hub percentile", Query{HubPercentile: 0.95}},
+		{"kinds", Query{Kinds: []model.EdgeKind{model.EdgeCalls}}},
+		{"kinds and hub limit", Query{Kinds: []model.EdgeKind{model.EdgeCalls}, HubDegreeLimit: 4}},
+	}
+	for _, v := range variants {
+		pruned := 0
+		for _, dir := range []Direction{Outgoing, Incoming, Both} {
+			for _, maxNodes := range []int{5, 17, 1000} {
+				pruned += agree(ctx, t, g, c, v.q, fmt.Sprintf("%s dir %v cap %d", v.name, dir, maxNodes), dir, maxNodes)
 			}
 		}
+		if hubs := v.q.HubDegreeLimit > 0 || v.q.HubPercentile > 0; hubs != (pruned > 0) {
+			t.Errorf("%s: %d hub(s) pruned across all walks; the fixture does not exercise this variant", v.name, pruned)
+		}
 	}
+}
+
+// agree runs q on both stores, reports any difference, and returns how many
+// hubs the walk pruned.
+func agree(ctx context.Context, t *testing.T, g *Graph, c *CSRGraph, q Query, at string, dir Direction, maxNodes int) int {
+	t.Helper()
+	q.Roots, q.Direction, q.MaxDepth, q.MaxNodes, q.singleFloor = []int64{1, 30}, dir, 4, maxNodes, true
+	a, err := g.Traverse(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := c.Traverse(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Truncated != b.Truncated || a.TruncatedReason != b.TruncatedReason {
+		t.Errorf("%s: sql truncated %v %q, csr %v %q", at, a.Truncated, a.TruncatedReason, b.Truncated, b.TruncatedReason)
+	}
+	if !reflect.DeepEqual(a.PrunedHubs, b.PrunedHubs) {
+		t.Errorf("%s: sql pruned %+v, csr %+v", at, a.PrunedHubs, b.PrunedHubs)
+	}
+	if len(a.Nodes) != len(b.Nodes) {
+		t.Fatalf("%s: sql %d nodes, csr %d", at, len(a.Nodes), len(b.Nodes))
+	}
+	for i := range a.Nodes {
+		x, y := a.Nodes[i], b.Nodes[i]
+		if x.SymbolID != y.SymbolID || x.Depth != y.Depth || x.Via != y.Via || x.Confidence != y.Confidence || x.cost != y.cost {
+			t.Errorf("%s node %d: sql %+v (cost %d), csr %+v (cost %d)", at, i, x, x.cost, y, y.cost)
+		}
+	}
+	return len(a.PrunedHubs)
+}
+
+// bothStores runs q on the SQL graph and on a CSR graph over the same edges.
+func bothStores(t *testing.T, edges []tedge, q Query, check func(t *testing.T, res Result)) {
+	t.Helper()
+	t.Run("sql", func(t *testing.T) {
+		res, err := build(t, edges).Traverse(context.Background(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, res)
+	})
+	t.Run("csr", func(t *testing.T) {
+		c, err := NewCSRGraph(1, toRecords(edges))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := c.Traverse(context.Background(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, res)
+	})
+}
+
+// Hub 4 is reached first by the cheap, deep route 1 -exact-> 2 -exact-> 3
+// -exact-> 4 (cost 3, depth 3) and pruned there; the dearer, shallow route
+// 1 -low-> 4 (cost 13, depth 1) then lowers its depth. The pruned hub's
+// record must report the lowered depth, and nothing behind the hub is read.
+func TestHubPruningDepthDropsAfterThePrune(t *testing.T) {
+	edges := []tedge{
+		e(1, 2).withConf(model.ConfidenceExact),
+		e(2, 3).withConf(model.ConfidenceExact),
+		e(3, 4).withConf(model.ConfidenceExact),
+		e(1, 4).withConf(model.ConfidenceLow),
+	}
+	for id := int64(100); id < 110; id++ {
+		edges = append(edges, e(4, id))
+	}
+	q := Query{Roots: []int64{1}, Direction: Outgoing, MaxDepth: 5, MaxNodes: 100, HubDegreeLimit: 5, singleFloor: true}
+	bothStores(t, edges, q, func(t *testing.T, res Result) {
+		n := nodeByID(t, res, 4)
+		if n.Depth != 1 || n.Confidence != model.ConfidenceExact || n.cost != 3 {
+			t.Fatalf("node 4 = depth %d, %s, cost %d; want depth 1, exact, cost 3", n.Depth, n.Confidence, n.cost)
+		}
+		if len(res.PrunedHubs) != 1 || res.PrunedHubs[0] != (PrunedHub{SymbolID: 4, Degree: 10, Depth: 1}) {
+			t.Fatalf("PrunedHubs = %+v, want [{4 10 1}]: the record must follow the node's lowered depth", res.PrunedHubs)
+		}
+		if got, want := ids(res.Nodes), []int64{1, 2, 3, 4}; !equalIDs(got, want) {
+			t.Fatalf("nodes = %v, want %v: nothing behind the hub", got, want)
+		}
+	})
+}
+
+// Roots 1 and 5 are both hubs, each reachable from the other, and 1 sits on
+// a cycle through 2. A root is never pruned, however it is rediscovered, and
+// keeps depth 0; hub 3, which is no root, is pruned.
+func TestHubPruningNeverPrunesARootRediscoveredThroughACycle(t *testing.T) {
+	edges := []tedge{e(1, 2), e(2, 1), e(1, 5), e(5, 1), e(2, 3)}
+	for id := int64(100); id < 110; id++ {
+		edges = append(edges, e(1, id), e(5, id+100), e(3, id+200))
+	}
+	q := Query{Roots: []int64{1, 5}, Direction: Outgoing, MaxDepth: 4, MaxNodes: 1000, HubDegreeLimit: 5, singleFloor: true}
+	bothStores(t, edges, q, func(t *testing.T, res Result) {
+		for _, root := range []int64{1, 5} {
+			if n := nodeByID(t, res, root); n.Depth != 0 || n.Via != "" {
+				t.Fatalf("root %d = depth %d via %q, want depth 0 via nothing", root, n.Depth, n.Via)
+			}
+		}
+		nodeByID(t, res, 100) // behind root 1
+		nodeByID(t, res, 200) // behind root 5
+		if len(res.PrunedHubs) != 1 || res.PrunedHubs[0].SymbolID != 3 || res.PrunedHubs[0].Depth != 2 {
+			t.Fatalf("PrunedHubs = %+v, want only hub 3, at depth 2", res.PrunedHubs)
+		}
+		if _, ok := findNode(res, 300); ok {
+			t.Fatal("node 300 found: hub 3 was expanded")
+		}
+	})
 }
 
 // fakeHooks serves costSearch from an in-memory edge list and records every
