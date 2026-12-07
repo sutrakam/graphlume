@@ -46,6 +46,41 @@ func TestInitForceWaitsForTheLockBeforeRemovingTheIndex(t *testing.T) {
 	}
 }
 
+// TestAnInterruptedInstallIsPutBack: an install killed between its renames
+// leaves index.db.bak and no index.db. The next command puts the backup back,
+// unless reindex.lock is held, as it is while an install is under way.
+func TestAnInterruptedInstallIsPutBack(t *testing.T) {
+	root, dbPath := builtProject(t)
+	for _, ext := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(dbPath + ".bak" + ext)
+	}
+	if err := os.Rename(dbPath, dbPath+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(dbPath + "-wal")
+	_ = os.Remove(dbPath + "-shm")
+
+	lock, err := fs.TryLock(filepath.Join(filepath.Dir(dbPath), "reindex.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreInterruptedInstall(dbPath); err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(dbPath) {
+		t.Fatal("the backup was put back while reindex.lock was held")
+	}
+	_ = lock.Unlock()
+
+	if out, err := run(t, root, "status"); err != nil {
+		t.Fatalf("status after an interrupted install: %v\n%s", err, out)
+	}
+	if !fileExists(dbPath) || fileExists(dbPath+".bak") {
+		t.Errorf("index.db present %v, index.db.bak present %v; want the backup put back",
+			fileExists(dbPath), fileExists(dbPath+".bak"))
+	}
+}
+
 // builtProject returns a project with a built index.
 func builtProject(t *testing.T) (root, dbPath string) {
 	t.Helper()

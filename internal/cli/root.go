@@ -458,6 +458,11 @@ func (g *Global) setup(cmd *cobra.Command) error {
 	if !info.IsDir() {
 		return fmt.Errorf("project root %q is not a directory", abs)
 	}
+	// Before any command reads or writes the index: an install cut off
+	// between its renames left the index as index.db.bak.
+	if err := restoreInterruptedInstall(projectIndexPath(abs)); err != nil {
+		return err
+	}
 	if projectCommands[cmd.Name()] {
 		if err := refuseBroadRoot(abs); err != nil {
 			return err

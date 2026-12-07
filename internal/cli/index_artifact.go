@@ -16,13 +16,16 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
@@ -1403,9 +1406,18 @@ func schemaObjects(ctx context.Context, db *store.DB) (map[string]string, error)
 
 // installIndex moves a verified database into place. The old index, if any, is
 // kept as index.db.bak until the new one is renamed in, and put back if that
-// fails, so a failed pull never leaves the project without an index.
+// fails, so a failed pull never leaves the project without an index. The
+// project is without index.db only between two renames; a process killed
+// there leaves index.db.bak, which the next command puts back
+// (restoreInterruptedInstall).
 func installIndex(ctx context.Context, candidate, dbPath string) error {
 	bak := dbPath + ".bak"
+	// Checked by the caller; stamped as this machine's before the old index
+	// is moved, so the stamp's SQLite open and write are not inside the
+	// window without an index, and a failure leaves the current one untouched.
+	if err := stampIndexFile(ctx, candidate); err != nil {
+		return fmt.Errorf("stamp the index: %w", err)
+	}
 	hadOld := fileExists(dbPath)
 	if hadOld {
 		// Fold the old index's -wal into it first so the backup is the whole
@@ -1413,16 +1425,12 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 		checkpointForBackup(ctx, dbPath)
 		_ = os.Remove(bak)
 		if err := os.Rename(dbPath, bak); err != nil {
+			if fileInUse(err) {
+				return fmt.Errorf("set the existing index aside: another process has %s open; "+
+					"close running graphlume processes (serve, watch, the UI) and try again: %w", dbPath, err)
+			}
 			return fmt.Errorf("set the existing index aside: %w", err)
 		}
-	}
-	// Checked by the caller; stamped as this machine's before it is in place,
-	// so a failure leaves the current index untouched.
-	if err := stampIndexFile(ctx, candidate); err != nil {
-		if hadOld {
-			_ = os.Rename(bak, dbPath)
-		}
-		return fmt.Errorf("stamp the index: %w", err)
 	}
 	// A -wal or -shm left from the old index must not be paired with the new
 	// file: SQLite would replay the old log into it.
@@ -1440,4 +1448,47 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 		_ = os.Remove(bak)
 	}
 	return nil
+}
+
+// restoreInterruptedInstall puts index.db.bak back as the index when an
+// install was cut off between its two renames (a kill, a crash): index.db is
+// missing and the backup is there. Without it every command would report no
+// index while the old one sat beside it. reindex.lock is taken without
+// waiting, so an install still under way, which holds it, is left alone.
+func restoreInterruptedInstall(dbPath string) error {
+	bak := dbPath + ".bak"
+	if fileExists(dbPath) || !fileExists(bak) {
+		return nil
+	}
+	dir := filepath.Dir(dbPath)
+	if refuseLinkedIndexDir(dir) != nil {
+		return nil // refused by the command that uses the index
+	}
+	lock, err := lockfile.TryLock(filepath.Join(dir, "reindex.lock"))
+	if err != nil {
+		return nil //nolint:nilerr // held: an install or another writer is under way
+	}
+	defer func() { _ = lock.Unlock() }()
+	if fileExists(dbPath) || !fileExists(bak) {
+		return nil
+	}
+	if err := os.Rename(bak, dbPath); err != nil {
+		if fileInUse(err) {
+			return fmt.Errorf("put back the index an interrupted install left as %s: another process has it open; "+
+				"close running graphlume processes and try again: %w", bak, err)
+		}
+		return fmt.Errorf("put back the index an interrupted install left as %s: %w", bak, err)
+	}
+	return nil
+}
+
+// fileInUse reports a rename Windows refused because another process holds
+// the file open (ERROR_SHARING_VIOLATION, or ERROR_ACCESS_DENIED for a file
+// opened without FILE_SHARE_DELETE, as SQLite opens its database).
+func fileInUse(err error) bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	var errno syscall.Errno
+	return errors.As(err, &errno) && (errno == 32 || errno == 5)
 }
