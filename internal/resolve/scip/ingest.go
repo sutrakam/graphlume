@@ -785,7 +785,9 @@ type scopeIndex []scope
 // Containment here is not an inference: the enclosing range is what the indexer
 // recorded as the definition's extent. Lexical scopes nest, so scanning
 // backwards from the last scope starting at or before the position and taking
-// the first that contains it yields the innermost enclosing definition.
+// the first that contains it yields the innermost enclosing definition —
+// provided that, of scopes starting at the same position, the inner one sorts
+// last, which is why equal starts are ordered by end descending.
 func buildScopes(defs []*definition) scopeIndex {
 	idx := make(scopeIndex, 0, len(defs))
 	for _, d := range defs {
@@ -793,12 +795,17 @@ func buildScopes(defs []*definition) scopeIndex {
 			idx = append(idx, scope{rng: d.enclosing, fqn: d.fqn})
 		}
 	}
-	// Ties broken by FQN so the result does not depend on Go's map iteration
-	// order; two definitions sharing a start position is pathological, but a
-	// non-deterministic index would be worse than a wrong one.
+	// Equal starts (an export's or a decorator's extent beginning where the
+	// definition inside it does) put the wider scope first, so enclosing meets
+	// the innermost first and an outer definition never shadows an inner one.
+	// Only identical ranges fall to the FQN, so the result does not depend on
+	// Go's map iteration order.
 	sort.Slice(idx, func(a, b int) bool {
 		if c := idx[a].rng.Start.Compare(idx[b].rng.Start); c != 0 {
 			return c < 0
+		}
+		if c := idx[a].rng.End.Compare(idx[b].rng.End); c != 0 {
+			return c > 0
 		}
 		return idx[a].fqn < idx[b].fqn
 	})
