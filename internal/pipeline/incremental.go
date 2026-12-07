@@ -197,33 +197,33 @@ func diffAgainst(
 	if err != nil {
 		return nil, fmt.Errorf("read indexed files: %w", err)
 	}
-	prior := make(map[string]string, len(indexed))
+	// Everything the comparison needs about each indexed file, in one map
+	// whose values live in one slice: on a large repository five maps keyed
+	// by every path (and a sixth for the walk's) were most of what a refresh
+	// that changes nothing allocates.
+	files := make([]priorFile, len(indexed))
+	prior := make(map[string]*priorFile, len(indexed))
 	// What the walk may leave unread. verifiedUnix is when the pass that last
 	// looked at every file began; zero trusts nothing.
 	var trust *fs.Trust
 	if verifiedUnix > 0 {
 		trust = &fs.Trust{Files: make(map[string]fs.Known, len(indexed)), VerifiedUnix: verifiedUnix}
 	}
-	stat := make(map[string]registry.FileStat, len(indexed))
-	// What the index recorded for a file it holds without a hash (skipped):
-	// two skipped states share the empty hash, so the record tells them apart.
-	unhashed := map[string]skipRecord{}
-	// How each file's language was found: a header placed by its neighbours
-	// changes language when they change, with its own content unchanged.
-	detected := make(map[string][2]string, len(indexed))
-	for _, f := range indexed {
-		detected[f.Path] = [2]string{f.Language, f.DetectedBy}
+	for i, f := range indexed {
+		pf := &files[i]
+		prior[f.Path] = pf
+		pf.detected = [2]string{f.Language, f.DetectedBy}
 		if f.ContentHash == "" {
-			unhashed[f.Path] = skipRecord{reason: f.ParseError, size: f.SizeBytes}
+			pf.unhashed = skipRecord{reason: f.ParseError, size: f.SizeBytes}
 		}
 		if f.Language != "" && f.ExtractorVersion != extractver.Of(f.Language) {
 			// Present, so neither added nor deleted, but never equal: this
 			// build's extractor for the language may read it differently.
-			prior[f.Path] = ""
+			pf.hash = ""
 			continue
 		}
-		prior[f.Path] = f.ContentHash
-		stat[f.Path] = registry.FileStat{Path: f.Path, SizeBytes: f.SizeBytes, ModTimeUnix: f.ModTimeUnix}
+		pf.hash = f.ContentHash
+		pf.hasStat, pf.size, pf.mtime = true, f.SizeBytes, f.ModTimeUnix
 		if trust != nil {
 			known := fs.Known{SizeBytes: f.SizeBytes, ModTimeUnix: f.ModTimeUnix, ContentHash: f.ContentHash,
 				Language: f.Language, DetectedBy: f.DetectedBy}
@@ -241,24 +241,30 @@ func diffAgainst(
 		return nil, fmt.Errorf("discovery: %w", err)
 	}
 
+	// Every discovered file gets a row (ChangeSame included: callers count
+	// and restat from those), and every indexed one not discovered another.
 	var changes []FileChange
-	seen := make(map[string]struct{}, len(current))
+	if len(current) > 0 {
+		changes = make([]FileChange, 0, len(current))
+	}
 
 	for _, d := range current {
-		seen[d.Path] = struct{}{}
-		oldHash, existed := prior[d.Path]
+		pf, existed := prior[d.Path]
+		if existed {
+			pf.seen = true
+		}
 		switch {
 		case !existed:
 			changes = append(changes, FileChange{Path: d.Path, Kind: ChangeAdded, SkipReason: skipReason(d)})
-		case oldHash != d.ContentHash, oldHash == "" && d.Skipped && unhashed[d.Path] != recordOfSkip(d, walker.MaxFileSize()),
-			placedElsewhere(detected[d.Path], d):
+		case pf.hash != d.ContentHash, pf.hash == "" && d.Skipped && pf.unhashed != recordOfSkip(d, walker.MaxFileSize()),
+			placedElsewhere(pf.detected, d):
 			changes = append(changes, FileChange{Path: d.Path, Kind: ChangeModified, SkipReason: skipReason(d)})
 		default:
 			ch := FileChange{Path: d.Path, Kind: ChangeSame}
 			// Read, identical, and stat'ed differently from the index: record
 			// the new size and time so the next pass need not read it again.
-			if was, ok := stat[d.Path]; ok && !d.Unread && (!d.Skipped || d.SkipReason == fs.SkipBinary) &&
-				(was.SizeBytes != d.SizeBytes || was.ModTimeUnix != d.ModTimeUnix) {
+			if pf.hasStat && !d.Unread && (!d.Skipped || d.SkipReason == fs.SkipBinary) &&
+				(pf.size != d.SizeBytes || pf.mtime != d.ModTimeUnix) {
 				ch.Touched, ch.SizeBytes, ch.ModTimeUnix = true, d.SizeBytes, d.ModTimeUnix
 			}
 			changes = append(changes, ch)
@@ -269,8 +275,8 @@ func diffAgainst(
 	// newly excluded. All three mean the same thing to the registry: its
 	// symbols and edges must go, or queries will return results for code that
 	// is not there.
-	for path := range prior {
-		if _, still := seen[path]; !still {
+	for path, pf := range prior {
+		if !pf.seen {
 			changes = append(changes, FileChange{Path: path, Kind: ChangeDeleted})
 		}
 	}
@@ -290,6 +296,26 @@ func placedElsewhere(was [2]string, d fs.Discovered) bool {
 		return false
 	}
 	return was != [2]string{d.Language, d.DetectedBy}
+}
+
+// priorFile is what diffAgainst compares a discovered file with.
+type priorFile struct {
+	// hash is the recorded content hash, or "" when this build's extractor
+	// for the file's language differs from the one that indexed it.
+	hash string
+	// unhashed is the record of a file the index holds without a hash
+	// (skipped): two skipped states share the empty hash, so the record tells
+	// them apart. Zero for a hashed file.
+	unhashed skipRecord
+	// detected is how the file's language was found: a header placed by its
+	// neighbours changes language when they change, its content unchanged.
+	detected [2]string
+	// size and mtime are the recorded stat, valid when hasStat (a file whose
+	// extractor is current).
+	size, mtime int64
+	hasStat     bool
+	// seen is set once the walk discovers the file.
+	seen bool
 }
 
 // skipRecord is what the index stores for a file the walk did not read: its
