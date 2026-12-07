@@ -33,17 +33,15 @@ import (
 // RenameEdit is one SITE that would have to change. It is not an edit.
 //
 // A file and a line, with no column and no span. edges.evidence_col is
-// stored — every edge insert writes it (internal/registry/writer.go) and
-// neighbour queries already read it back (internal/graph/neighbours.go) —
-// but registry.EdgeHit does not project it, which by itself would just be a
-// one-column addition to the SELECT in internal/registry/query.go. The real
-// blocker is upstream of that: the column values SCIP hands the indexer are
-// character offsets in whatever PositionEncoding that document declared —
-// UTF-16 code units for the JVM and TypeScript indexers, UTF-8 bytes only for
-// Go and Rust ones (internal/resolve/scip/ingest.go) — while
-// model.Position.Col is documented as a byte column. A column surfaced here
-// today would be silently wrong for exactly the Java and TypeScript
-// repositories this tool is most used on. So the line is handed to the agent
+// stored — every edge insert writes it (internal/registry/writer.go) — and
+// registry.EdgeHit carries it as EvidenceCol, but it is not a column this
+// struct can defend as the identifier's byte offset. A tree-sitter edge
+// records where the whole call expression starts, not the name. A SCIP edge's
+// column is a byte column when the import had the file's stored text to
+// convert a UTF-16 or UTF-32 document with (internal/resolve/scip/columns.go),
+// and stays in the indexer's units when it did not (counted in
+// scip.Stats.ColumnsUnconverted). Either way it is a hint to check, as
+// internal/edit.Locate does, not a span. So the line is handed to the agent
 // to search instead, and doing that badly (a line may contain the identifier
 // several times, or as a substring of a longer name) is how a rename
 // corrupts code.
@@ -52,8 +50,8 @@ import (
 // to look and how well it can defend the binding, and the agent locates the
 // identifier on the line. Anything calling this an edit set that can be
 // applied unattended is claiming a span this struct does not have. If the
-// indexer ever records evidence columns, add them here and the claim can grow
-// to match.
+// index ever records the name's own span for every edge, add it here and the
+// claim can grow to match.
 type RenameEdit struct {
 	Path       string `json:"path"`
 	Line       int    `json:"line"`

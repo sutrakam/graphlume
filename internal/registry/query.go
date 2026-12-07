@@ -98,12 +98,13 @@ type EdgeHit struct {
 	Detail       string `json:"detail"`
 	EvidenceFile string `json:"evidence_file"`
 	EvidenceLine int    `json:"evidence_line"`
-	// EvidenceCol is edges.evidence_col. It is a HINT, not a byte offset:
+	// EvidenceCol is edges.evidence_col. It is a HINT, not the name's offset:
 	// tree-sitter edges record the start of the whole call expression (measured:
-	// col 55 for `s.repo.CreateOrder(id)` whose name starts at byte 62), and
-	// SCIP edges record the document's PositionEncoding, UTF-16 units for the
-	// JVM and TypeScript indexers. A consumer must check what is at the column
-	// before relying on it; internal/edit.Locate does.
+	// col 55 for `s.repo.CreateOrder(id)` whose name starts at byte 62). SCIP
+	// edges record a byte column, except for a UTF-16 or UTF-32 document whose
+	// stored text the import could not read, which keeps the indexer's units
+	// (scip.Stats.ColumnsUnconverted). A consumer must check what is at the
+	// column before relying on it; internal/edit.Locate does.
 	EvidenceCol int `json:"evidence_col"`
 }
 
