@@ -616,14 +616,15 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		if rel != "" {
 			childRel = rel + "/" + name
 		}
-		childPath := filepath.Join(dir, name)
 		isSymlink := entry.Type()&iofs.ModeSymlink != 0
 		isDir := entry.IsDir() && !isSymlink
+		// One split of the path serves every rule it is tested against below.
+		rp := relPath{rel: childRel}
 
 		// Config exclusions are checked first and cannot be negated; see
 		// NewWalker. Checking them before the repo's own ignore rules also
 		// means a repo cannot make GraphLume spend time inside node_modules.
-		if st.w.configExcluded(childRel, isDir) {
+		if st.w.configExcludedPath(&rp, isDir) {
 			continue
 		}
 		// Hidden entries that are editor or tool state, by the rule in
@@ -638,6 +639,8 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 			}
 			continue
 		}
+		// Joined only for an entry no exclusion rule has dropped.
+		childPath := filepath.Join(dir, name)
 
 		if isSymlink {
 			if HasControlChar(childRel) {
@@ -649,17 +652,17 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		}
 
 		if isDir {
-			if rules.prunes(childRel) {
+			if rules.prunesPath(&rp) {
 				continue
 			}
 			st.descend(childPath, childRel, rules)
 			continue
 		}
 
-		if rules.ignored(childRel, false) {
+		if rules.ignoredPath(&rp, false) {
 			continue
 		}
-		if !st.w.included(childRel) {
+		if !st.w.includedPath(&rp) {
 			continue
 		}
 		// Not opened: the path itself is the hazard (controlpath.go). A
@@ -1052,14 +1055,20 @@ func sniffFileHead(root *os.Root, rel string, head *[]byte) (binary bool, err er
 // directories it also honours the "dir/**" form so the subtree is pruned rather
 // than walked and discarded.
 func (w *Walker) configExcluded(rel string, isDir bool) bool {
+	return w.configExcludedPath(&relPath{rel: rel}, isDir)
+}
+
+// configExcludedPath is configExcluded for a path whose split is shared with
+// the ignore-file checks that follow it in the walk.
+func (w *Walker) configExcludedPath(rp *relPath, isDir bool) bool {
 	for i := range w.exclude {
 		if isDir {
-			if w.exclude[i].coversDir(rel) {
+			if w.exclude[i].coversDirPath(rp) {
 				return true
 			}
 			continue
 		}
-		if w.exclude[i].match(rel, false) {
+		if w.exclude[i].matchPath(rp, false) {
 			return true
 		}
 	}
@@ -1072,8 +1081,14 @@ func (w *Walker) configExcluded(rel string, isDir bool) bool {
 // matches no directory, so testing directories against it would prune the
 // entire tree at depth one.
 func (w *Walker) included(rel string) bool {
+	return w.includedPath(&relPath{rel: rel})
+}
+
+// includedPath is included for a path whose split is shared with the
+// exclusion checks before it.
+func (w *Walker) includedPath(rp *relPath) bool {
 	for i := range w.include {
-		if w.include[i].match(rel, false) {
+		if w.include[i].matchPath(rp, false) {
 			return true
 		}
 	}
