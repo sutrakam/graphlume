@@ -27,7 +27,7 @@ if [ "${3:-}" = "--full" ]; then full=1; fi
 prefix=graphlume; class=Graphlume; desc="Local code graph for AI coding agents, served over MCP, a CLI and REST"
 if [ "$full" = 1 ]; then
   prefix=graphlume-full; class=GraphlumeFull
-  desc="GraphLume with every pinned compiler indexer and Node.js, for offline proof"
+  desc="GraphLume with the compiler indexers pinned for its platform, for offline proof"
 fi
 
 if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then

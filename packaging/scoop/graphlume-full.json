@@ -1,6 +1,6 @@
 {
     "version": "1.1.0",
-    "description": "GraphLume full edition: the CLI plus every pinned compiler indexer and Node.js, so TypeScript, Python, Svelte and Ruby are compiler-proven offline from the first run.",
+    "description": "GraphLume full edition: the CLI plus the compiler indexers pinned for Windows and Node.js, so TypeScript, Python and Svelte are compiler-proven offline from the first run. scip-ruby and scip-clang publish no Windows build, so Ruby and C/C++ are not included.",
     "homepage": "https://github.com/sutrakam/graphlume",
     "license": "Apache-2.0",
     "architecture": {
