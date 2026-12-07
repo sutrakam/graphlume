@@ -68,7 +68,9 @@ if [ "${ZERO_EGRESS_INSIDE:-}" = 1 ]; then
     fi
   done
   if [ "${ZERO_EGRESS_FULL:-}" = 1 ]; then
-    export HOME=/tmp/home
+    # The image's own user and HOME, as the image runs: a toolchain or cache
+    # that only root can read or write fails here.
+    [ "$(id -u)" != 0 ] || { echo "verify-zero-egress: the full image is checked as its own user, not root" >&2; exit 3; }
     gl=/usr/local/bin/graphlume
   else
     export HOME=/tmp/home GOMODCACHE=/modcache GOFLAGS=-mod=mod GOTOOLCHAIN=local GOPROXY=off
@@ -236,10 +238,12 @@ trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 
 if [ -n "$full_image" ]; then
   # The full image brings its own binary and toolchains: nothing is built or
-  # fetched here. Root inside the container, so the script can write its
-  # repository; the image's own user is 65532.
+  # fetched here. It runs as the image's own user (65532) with the image's
+  # HOME, so the proof covers the image as it ships; the repository is
+  # written under /tmp, and /out is opened to that user.
   mkdir -p "$work/out"
-  docker run --rm --network none --user 0:0 --entrypoint bash -e ZERO_EGRESS_INSIDE=1 -e ZERO_EGRESS_FULL=1 "${docker_args[@]}" \
+  chmod 0777 "$work/out"
+  docker run --rm --network none --user 65532:65532 --entrypoint bash -e ZERO_EGRESS_INSIDE=1 -e ZERO_EGRESS_FULL=1 "${docker_args[@]}" \
     -v "$root/scripts/verify-zero-egress.sh:/verify.sh:ro" \
     -v "$work/out:/out" \
     "$image" /verify.sh || rc=$?

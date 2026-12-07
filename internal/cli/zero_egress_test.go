@@ -32,7 +32,7 @@ func TestZeroEgressIsAGateThatCanFail(t *testing.T) {
 // unless every one of the three languages has compiler-proven files.
 func TestZeroEgressChecksTheFullImage(t *testing.T) {
 	s := repoFile(t, "scripts/verify-zero-egress.sh")
-	for _, want := range []string{"--full-image", "ZERO_EGRESS_FULL", "--user 0:0", "--entrypoint bash",
+	for _, want := range []string{"--full-image", "ZERO_EGRESS_FULL", "--user 65532:65532", "the full image is checked as its own user", "--entrypoint bash",
 		"resolve --accuracy exact", "indexers list --strict", "for lang in go typescript python",
 		"has no compiler-proven files", "tsconfig.json", "pyproject.toml"} {
 		if !strings.Contains(s, want) {
