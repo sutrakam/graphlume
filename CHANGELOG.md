@@ -95,6 +95,16 @@ default* below.
 - A compiler pass imports only the language families whose proof is out of date. A run records each compiler index it imported, with its cache key and a digest of its files' proof (migration 0020), and an index reused unchanged is not imported again.
 - `resolve` gives the same answer on every run, and an incremental index the same answer as a full one: files are stored in path order, and a choice between same-named definitions goes by file path and position, never by internal id.
 
+### Edge cases fixed
+- `serve`'s in-memory graph returns roots with no edges, validates a query as the database path does, applies hub limits under the query's own filters, and reloads after `scip import` and `scip pull`. A path search that reaches its 100,000-node cap says so instead of reporting no route.
+- The MCP `graph` answer is bounded like every other answer and carries provenance and index notes; `structure` and the report tools lead with `INCOMPLETE` while an update is part way through. `QueryGraph` accepts exactly one SELECT or WITH statement, ignores keywords inside literals, refuses `pragma_*` functions, and runs on a `query_only` connection. `tool call --args null` no longer panics and `tool describe` works before the first index.
+- Migrations and backup checkpoints run on the writer connection; the hooks database never downgrades a newer file. A file deleted during an incremental pass is treated as deleted, a pass killed part way leaves no stuck pending set or resolve queue, and a read-only open of a missing index creates nothing.
+- Search text and snippets never hold a NUL byte or invalid UTF-8.
+- Parsing: the depth bound counts leaf levels and covers masked retries; a byte order mark, a CRLF line continuation and lone CR line endings in Vue and Svelte files read correctly; the C fallback returns cancellation and uses the configured size limit. Every index re-parses once.
+- SCIP: invalid ranges are dropped, wide columns cannot overflow, a forward definition is a reference, and a path that differs only in case matches when exactly one file does. `gotypes` reads workspace `replace` paths from the folder that declares them, build constraints through overlays, and type errors at their written position, listed once. Tied overloads are never bound at high confidence, and path aliases such as `@/` stay inside the importing project.
+- The walker opens files through the repository root, skips a `.gitignore` linked outside it, and never blocks on a FIFO. Download errors name their kind; an offline loopback model mirror is allowed.
+- Managed Node is installed and used in one pass, including in place of a Node older than 18; `provision: never` holds for packs, `--from` bundles and setup; a failed install exits non-zero; installs stage in their own folders; `doctor --offline` and `--verify-toolchains` report real gaps. A network request the ledger cannot record is still not sent; one to this machine only warns.
+
 ### Cleaning up
 
 `graphlume clean` now removes everything GraphLume put in a project: besides the
