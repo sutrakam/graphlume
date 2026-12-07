@@ -273,3 +273,20 @@ func TestFrontdoorEditActionsRefusedWhenEditsOff(t *testing.T) {
 		t.Fatal("a refused front-door edit wrote to disk")
 	}
 }
+
+// The front door routes a subset of the tools. An action naming a tool it
+// leaves out is told which profile has that tool; a name no profile has is
+// still an unknown action.
+func TestFrontdoorNamesTheProfileOfAToolItDoesNotRoute(t *testing.T) {
+	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
+	for action, profile := range map[string]string{"hotspots": "full", "coverage": "standard", "policy": "full"} {
+		res := callTool(t, fs.sess, "graphlume", map[string]any{"action": action})
+		text := resultText(res)
+		if !res.IsError || !strings.Contains(text, "unsupported") || !strings.Contains(text, "--profile "+profile) {
+			t.Errorf("%s: want a refusal naming the %s profile, got:\n%s", action, profile, text)
+		}
+	}
+	if text := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "nope"})); !strings.Contains(text, "Unknown action") {
+		t.Errorf("an unknown action is not refused as unknown:\n%s", text)
+	}
+}

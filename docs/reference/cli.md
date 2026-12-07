@@ -4573,7 +4573,7 @@ segment (`/mcp/<token>`). See the
 The tool set is governed by `mcp.profile` in `.graphlume.yml` — `minimal`
 (default), `standard`, `full`, or `compact` (single front door). The default is deliberately small: every tool's
 schema is injected into the agent's context on every request, so a large surface
-spends the very context this tool exists to save. Using `compact` exposes a single unified `graphlume` tool, saving over 25 KB of agent prompt context.
+spends the very context this tool exists to save. Using `compact` exposes a single unified `graphlume` tool, saving over 25 KB of agent prompt context. It routes a subset of the tools; an action naming one it leaves out (such as `hotspots` or `coverage`) is refused with `unsupported` and the profile that has it.
 
 ```
 $ graphlume serve --list-tools

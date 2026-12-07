@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
 
 type frontdoorArgs struct {
@@ -493,8 +496,29 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		})
 
 	default:
+		// The front door routes a chosen subset of the tools; the rest are
+		// left out to keep its schema small. An action naming one of them is
+		// told which profile has the tool, not that no such thing exists.
+		if p := profileWithTool(action); p != "" {
+			return failWith("unsupported",
+				fmt.Sprintf("'%s' is a tool of the '%s' profile, which the front door does not route. "+
+					"Serve with --profile %s (or mcp.profile: %s) to call it. Front-door actions: %s.",
+					action, p, p, p, frontdoorActionList()),
+				"action %q is not routed by the front door", action)
+		}
 		return failWith("invalid_argument",
 			fmt.Sprintf("Unknown action %q. Supported actions: %s.", action, frontdoorActionList()),
 			"unknown action: %s", action)
 	}
+}
+
+// profileWithTool names the smallest profile that exposes the tool name, or
+// "" when no profile does.
+func profileWithTool(name string) config.MCPProfile {
+	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull} {
+		if slices.Contains(ToolsOf(p), name) {
+			return p
+		}
+	}
+	return ""
 }

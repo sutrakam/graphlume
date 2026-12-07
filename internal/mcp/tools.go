@@ -717,10 +717,13 @@ func toolDescriptions() map[string]string {
 			"those by path to compare directories, which stays fast on a large index where grouping edges does not. " +
 			"Enables custom topological filtering and multi-hop queries without multi-roundtrip MCP calls.",
 
-		"graphlume": "Compact front-door code intelligence interface. Executes targeted code intelligence actions " +
-			"(explore, context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, " +
-			"outline, skeleton, handoff, endpoints, tables, blindspots, plan, rename, config, patch, paths, mentions, projects, estate) " +
-			"through a single unified schema, saving over 25 KB of agent token context. Use action='context' for task-oriented " +
+		// The front door routes a chosen subset of the tools, not all of them:
+		// its schema is held to a measured budget (profilebudget_test.go), so
+		// the description says which tools are missing and where they are
+		// rather than listing the actions a second time (action's schema
+		// lists them).
+		"graphlume": "Compact front-door code intelligence interface: one schema routing a subset of the tools (see action). " +
+			"Others, such as changes, owners, hotspots, coverage and the reports, need the standard or full profile. Use action='context' for task-oriented " +
 			"context packing, 'explore' for single-turn symbol deep dives, 'search' for regex/code search, 'symbol' for definitions, " +
 			"'callers'/'callees'/'references' for graph traversal, 'impact'/'tests'/'plan' for blast-radius analysis, 'query' for SQL graph queries, " +
 			"'skeleton' for a file's signatures without bodies, and 'handoff' for a session handoff capsule from the working tree's diff.",
