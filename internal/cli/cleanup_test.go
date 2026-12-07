@@ -374,3 +374,22 @@ func TestHubCleanerPlansAndAppliesWithTheSameEngine(t *testing.T) {
 		t.Error("an unknown part was accepted")
 	}
 }
+
+// TestCleanGitHooksReportsAFailedRemoval: the hooks part dropped
+// UninstallCommitHook's error, so a hook it could not remove was reported as
+// nothing to do while it kept running graphlume on every commit. A project
+// that is not a Git repository is still nothing to do.
+func TestCleanGitHooksReportsAFailedRemoval(t *testing.T) {
+	root := newRepo(t)
+	// A directory where the hook file goes cannot be read as a hook.
+	if err := os.MkdirAll(filepath.Join(root, ".git", "hooks", postCommitName), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cleanProjectGitHooks(root, "", false); err == nil {
+		t.Error("a hook that could not be removed was not reported")
+	}
+
+	if acts, err := cleanProjectGitHooks(t.TempDir(), "", false); err != nil || len(acts) != 0 {
+		t.Errorf("not a Git repository: %v, %v; want nothing to do", acts, err)
+	}
+}

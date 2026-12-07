@@ -377,7 +377,14 @@ func cleanProjectGitHooks(root, _ string, dryRun bool) ([]string, error) {
 	if dryRun {
 		had = hasManagedHooks(root)
 	} else {
-		had, _ = UninstallCommitHook(root)
+		// A failed removal leaves hooks that keep running graphlume on every
+		// commit, so it is reported like any other part's failure. A project
+		// that is not a Git repository simply has no hooks.
+		var err error
+		had, err = UninstallCommitHook(root)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
 	}
 	if !had {
 		return nil, nil
