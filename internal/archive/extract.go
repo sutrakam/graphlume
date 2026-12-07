@@ -123,11 +123,13 @@ func (w *writer) file(name string, mode fs.FileMode, r io.Reader) error {
 		_ = w.root.Remove(filepath.FromSlash(dst))
 		return err
 	}
+	// Recorded before the total is checked, so cleanup removes the file that
+	// tips the archive past MaxTotalBytes too.
+	w.written = append(w.written, dst)
 	w.total += n
 	if w.total > w.opts.MaxTotalBytes {
 		return fmt.Errorf("%w: archive expands past %d bytes", ErrUnsafe, w.opts.MaxTotalBytes)
 	}
-	w.written = append(w.written, dst)
 	return nil
 }
 

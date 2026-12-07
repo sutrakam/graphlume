@@ -261,3 +261,18 @@ func TestExtractGzRefusesInputThatIsNotGzip(t *testing.T) {
 		t.Fatal("non-gzip input extracted without error")
 	}
 }
+
+func TestExtractTarGzLeavesNothingWhenTheTotalTrips(t *testing.T) {
+	src := tgz(t, []entry{{name: "a", body: "12345"}, {name: "b", body: "67890"}})
+	dest := t.TempDir()
+	if _, err := ExtractTarGz(src, dest, Options{MaxTotalBytes: 8}); err == nil {
+		t.Fatal("an archive past MaxTotalBytes extracted")
+	}
+	ents, err := os.ReadDir(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		t.Errorf("%s was left behind", e.Name())
+	}
+}
