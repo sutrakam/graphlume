@@ -171,7 +171,7 @@ func TestCompactSkipsDatabaseWithoutAutoVacuum(t *testing.T) {
 
 // A reader in the middle of a transaction (the MCP server, the portal) must
 // neither fail nor hold the writer for the busy timeout: the checkpoint falls
-// back to PASSIVE at once.
+// back to PASSIVE once checkpointTruncateWait has passed.
 func TestCompactWithOpenReader(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "idx.db")
@@ -212,6 +212,59 @@ func TestCompactWithOpenReader(t *testing.T) {
 	// With the reader gone the next checkpoint truncates the log.
 	if mode, err := checkpointWAL(ctx, db); err != nil || mode != "truncate" {
 		t.Fatalf("checkpoint after the reader left = %q, %v", mode, err)
+	}
+}
+
+// A read that finishes within checkpointTruncateWait does not turn the
+// TRUNCATE away: the checkpoint waits for it and then cuts the log, where a
+// checkpoint that did not wait at all fell back to PASSIVE whenever any read
+// was in flight. The writer's own busy timeout is put back afterwards.
+func TestCheckpointWaitsBrieflyForAShortReader(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "idx.db")
+	db := openMigrated(t, path)
+	fillAndFree(t, db, 2)
+
+	reader, err := Open(ctx, Options{Path: path, ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	tx, err := reader.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	// The read ends a little after the checkpoint has begun, so the
+	// checkpoint meets it in flight.
+	released := make(chan struct{})
+	checkpointStarted = func() {
+		go func() {
+			time.Sleep(checkpointTruncateWait / 4)
+			_ = tx.Rollback()
+			close(released)
+		}()
+	}
+	t.Cleanup(func() { checkpointStarted = nil })
+
+	mode, err := checkpointWAL(ctx, db)
+	<-released
+	if err != nil || mode != "truncate" {
+		t.Fatalf("checkpoint behind a read that ended after %s = %q, %v; want truncate",
+			checkpointTruncateWait/4, mode, err)
+	}
+	if wal, err := os.Stat(path + "-wal"); err == nil && wal.Size() != 0 {
+		t.Fatalf("-wal is %d bytes after a truncate checkpoint", wal.Size())
+	}
+	var ms int
+	if err := db.Writer().QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&ms); err != nil {
+		t.Fatal(err)
+	}
+	if ms != db.busyMillis {
+		t.Fatalf("writer busy_timeout after the checkpoint = %d, want %d", ms, db.busyMillis)
 	}
 }
 

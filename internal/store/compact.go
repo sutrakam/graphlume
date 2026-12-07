@@ -134,7 +134,8 @@ type CompactResult struct {
 //
 // The caller must hold the index's write lock, as every writer does: Compact
 // writes. Readers are never blocked: each chunk is a short write on the writer
-// connection under WAL, and the checkpoint does not wait for a reader (see checkpointWAL).
+// connection under WAL, and the checkpoint waits at most
+// checkpointTruncateWait for a reader (see checkpointWAL).
 func Compact(ctx context.Context, db *DB) (CompactResult, error) {
 	return compact(ctx, db, CompactMinFreeBytes, CompactMinFreeFraction)
 }
@@ -188,7 +189,11 @@ func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64) (
 // open write transaction to finish rather than running beside it. With the
 // busy timeout in force a reader (the MCP server, the portal) would hold the
 // writer for up to that timeout, so it lowers the writer connection's timeout
-// to zero for itself alone: when a reader is in the way it reports busy at once, and a PASSIVE checkpoint copies what it can instead.
+// to checkpointTruncateWait for itself alone: a reader that finishes within
+// it (most reads are a few milliseconds) lets the log be cut, and one still in
+// the way after it gets the PASSIVE checkpoint, which copies what it can.
+// With no wait at all, any read in flight at that instant (and an MCP server
+// or the portal is reading most of the time) turned the TRUNCATE away.
 // The log is then reused from the start by later writes rather than growing.
 func checkpointWAL(ctx context.Context, db *DB) (string, error) {
 	defer db.guard.exclusive()()
@@ -197,7 +202,7 @@ func checkpointWAL(ctx context.Context, db *DB) (string, error) {
 		return "", err
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", checkpointTruncateWait.Milliseconds())); err != nil {
 		return "", err
 	}
 	// The writer connection is never recycled, so the timeout goes back even
@@ -223,8 +228,14 @@ func checkpointWAL(ctx context.Context, db *DB) (string, error) {
 	return "passive", nil
 }
 
+// checkpointTruncateWait is how long a TRUNCATE checkpoint waits for readers
+// to leave the log before it gives way to a PASSIVE one. Short: it holds the
+// writer connection while it waits, and a writer in another process that
+// meets the lock waits as long.
+const checkpointTruncateWait = 200 * time.Millisecond
+
 // checkpointStarted, when set by a test, runs once the writer connection's busy
-// timeout is zeroed, so a test can cancel the context mid-checkpoint.
+// timeout is lowered, so a test can cancel the context mid-checkpoint.
 var checkpointStarted func()
 
 // CheckpointWAL checkpoints the WAL into the database and truncates it when

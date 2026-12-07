@@ -14,7 +14,15 @@ import (
 const WALGuardThresholdBytes = JournalSizeLimitBytes / 4
 
 const (
-	walGuardInterval = 5 * time.Millisecond
+	// walGuardInterval is how often the guard looks at the -wal size. The
+	// log can only outgrow the threshold between two looks: at the fastest
+	// growth measured with no guard (3.7 GB in 20 s, about 185 MB/s, under
+	// back-to-back readers) 100 ms adds at most about 19 MB to the 16 MiB
+	// threshold, well inside the 2*JournalSizeLimitBytes (128 MiB) bound,
+	// and once the RESTART holds the write lock no frame is added. The
+	// earlier 5 ms bought no bound that 100 ms lacks and cost 200 stats a
+	// second for every open index, idle or not.
+	walGuardInterval = 100 * time.Millisecond
 	// walGuardBusy is how long one RESTART waits for readers to leave the log.
 	walGuardBusy = 2 * time.Second
 	// walGuardBackoff is the pause after a RESTART that readers defeated. It
@@ -58,7 +66,7 @@ type walGuard struct {
 	done chan struct{}
 	once sync.Once
 	// mu serialises the guard's checkpoint with checkpointWAL, so a caller's
-	// TRUNCATE (busy_timeout 0) is not turned away by the guard's own RESTART.
+	// TRUNCATE (short busy wait) is not turned away by the guard's own RESTART.
 	mu sync.Mutex
 }
 
