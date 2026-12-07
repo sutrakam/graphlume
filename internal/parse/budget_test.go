@@ -206,6 +206,9 @@ func manyGoFuncs(n int) string {
 // definitions before the stop kept, none invented after it, and the same
 // outcome every time.
 func TestBudgetExceededKeepsWhatWasParsed(t *testing.T) {
+	// The pure-Go runtime's own partial reading; in a cgo_parser build the C
+	// runtime would otherwise read the rest (TestBudgetExceededFileIsReadByTheFallback).
+	withFallback(t, nil)
 	src := manyGoFuncs(400)
 	parseOnce := func() *Result {
 		t.Helper()

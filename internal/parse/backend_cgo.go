@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
@@ -322,7 +323,10 @@ func (b *cgoBackend) Symbols(ctx context.Context, lang string, src []byte) (syms
 	}
 	defer release()
 
-	out := runTags(cl.query, tree.RootNode(), src, "definition.")
+	out, err := runTags(ctx, cl.query, tree.RootNode(), src, "definition.")
+	if err != nil {
+		return nil, err
+	}
 	sortSymbols(out)
 	return dedupeTagged(out), nil
 }
@@ -347,14 +351,24 @@ func (b *cgoBackend) Facts(ctx context.Context, lang string, src []byte) (f *Fac
 	defer release()
 
 	root := tree.RootNode()
-	f = &Facts{Symbols: runTags(cl.query, root, src, "definition.")}
+	defs, err := runTags(ctx, cl.query, root, src, "definition.")
+	if err != nil {
+		return nil, err
+	}
+	f = &Facts{Symbols: defs}
 	if cl.refs != nil {
-		for _, t := range runTags(cl.refs, root, src, "reference.") {
+		refs, err := runTags(ctx, cl.refs, root, src, "reference.")
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range refs {
 			f.References = append(f.References, Reference{Name: t.Name, Kind: t.RawKind, Range: t.Range})
 		}
 	}
 	if cl.imports != nil {
-		f.Imports = runImports(cl.imports, root, src)
+		if f.Imports, err = runImports(ctx, cl.imports, root, src); err != nil {
+			return nil, err
+		}
 	}
 	return filterFacts(lang, f), nil
 }
@@ -390,11 +404,26 @@ func (b *cgoBackend) parseTree(ctx context.Context, lang string, src []byte) (*c
 	// tree-sitter Parser does not retain the node arena of the largest input it
 	// has seen, so there is no equivalent of the PoolReturnLimit rule here.
 
-	// ParseCtx honours cancellation inside the C runtime, which the pure-Go
-	// path has to emulate with a goroutine and a timeout.
-	tree := p.ParseCtx(ctx, src, nil)
+	// The parse is bounded by ctx's deadline through the parser's own
+	// timeout. Not ParseCtx: on cancellation it writes through the parser's
+	// cancellation-flag pointer, which is nil unless one was set, and its
+	// watcher can fire after the parser is back in the pool. Not
+	// ParseWithOptions: the binding never releases its callback's payload.
+	// A cancellation without a deadline is seen only before the parse.
+	var timeout uint64
+	if dl, ok := ctx.Deadline(); ok {
+		timeout = uint64(max(time.Until(dl).Microseconds(), 1))
+	}
+	p.SetTimeoutMicros(timeout)
+	tree := p.Parse(src, nil)
 	if tree == nil {
+		// A halted parse keeps its state for a resumed one; this parser's
+		// next file must start from scratch.
+		p.Reset()
 		b.pool.Put(p)
+		if err := queryDone(ctx); err != nil {
+			return nil, nil, nil, fmt.Errorf("cgo backend parse of %s: %w", lang, err)
+		}
 		return nil, nil, nil, fmt.Errorf("cgo backend produced no tree for %s", lang)
 	}
 	if tree.RootNode() == nil {
@@ -405,13 +434,44 @@ func (b *cgoBackend) parseTree(ctx context.Context, lang string, src []byte) (*c
 	return tree, cl, func() { tree.Close(); b.pool.Put(p) }, nil
 }
 
+// boundCursor ties a query cursor to ctx's deadline: the parser's timeout bounds only the
+// parse, and a query over a deeply nested tree has no clock of its own. A
+// cursor that runs out of time stops early, as if it had no more matches, so
+// queryDone is what tells the two apart. SetTimeoutMicros is used rather than
+// MatchesWithOptions' progress callback, whose payload the binding never
+// releases.
+func boundCursor(ctx context.Context, cursor *cts.QueryCursor) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		cursor.SetTimeoutMicros(uint64(max(time.Until(dl).Microseconds(), 1)))
+	}
+	return nil
+}
+
+// queryDone reports why a query's matches ended early, or nil when they ran
+// to the end.
+func queryDone(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("stopped: %w", err)
+	}
+	if dl, ok := ctx.Deadline(); ok && !time.Now().Before(dl) {
+		return fmt.Errorf("stopped: %w", context.DeadlineExceeded)
+	}
+	return nil
+}
+
 // runTags runs a tags-style query and returns one TaggedSymbol per match that
 // carries both a @name and a capture starting with prefix ("definition." or
 // "reference."). The span is that kind capture's whole node, matching
 // gotreesitter's Tag.Range for definitions and references alike.
-func runTags(q *cts.Query, root *cts.Node, src []byte, prefix string) []TaggedSymbol {
+func runTags(ctx context.Context, q *cts.Query, root *cts.Node, src []byte, prefix string) ([]TaggedSymbol, error) {
 	cursor := cts.NewQueryCursor()
 	defer cursor.Close()
+	if err := boundCursor(ctx, cursor); err != nil {
+		return nil, err
+	}
 
 	names := q.CaptureNames()
 	out := make([]TaggedSymbol, 0, 32)
@@ -455,15 +515,21 @@ func runTags(q *cts.Query, root *cts.Node, src []byte, prefix string) []TaggedSy
 			Range:   span,
 		})
 	}
-	return out
+	if err := queryDone(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // runImports mirrors extractImports: @path is unquoted and carries the node's
 // span, @alias names it, and a row without a path is dropped. Sorting and
 // deduplication are left to filterFacts.
-func runImports(q *cts.Query, root *cts.Node, src []byte) []Import {
+func runImports(ctx context.Context, q *cts.Query, root *cts.Node, src []byte) ([]Import, error) {
 	cursor := cts.NewQueryCursor()
 	defer cursor.Close()
+	if err := boundCursor(ctx, cursor); err != nil {
+		return nil, err
+	}
 
 	names := q.CaptureNames()
 	var out []Import
@@ -487,7 +553,10 @@ func runImports(q *cts.Query, root *cts.Node, src []byte) []Import {
 			out = append(out, imp)
 		}
 	}
-	return out
+	if err := queryDone(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ctsRange converts a C-runtime node span to GraphLume's 1-based line, 0-based

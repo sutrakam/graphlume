@@ -4,8 +4,10 @@ package parse
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -74,5 +76,67 @@ func TestCGOFallbackReadsADeeplyNestedGoFile(t *testing.T) {
 	}
 	if res.RecoveredByBackend == 0 || len(res.Imports) == 0 || res.Imports[0].Path != "fmt" {
 		t.Errorf("recovered=%d imports=%v err=%v", res.RecoveredByBackend, res.Imports, res.Err)
+	}
+}
+
+// A query over the C runtime's tree stops when the context's deadline passes:
+// the parse's timeout does not cover the query, and a deep tree's query has no clock of its
+// own.
+func TestCGOQueriesStopAtTheDeadline(t *testing.T) {
+	b, err := CGOBackend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cb := b.(*cgoBackend)
+	src := []byte("package p\n\nimport \"fmt\"\n\nfunc A() { fmt.Println() }\n")
+	tree, cl, release, err := cb.parseTree(context.Background(), "go", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	root := tree.RootNode()
+
+	past, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if _, err := runTags(past, cl.query, root, src, "definition."); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("runTags past its deadline: err = %v", err)
+	}
+	if _, err := runImports(past, cl.imports, root, src); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("runImports past its deadline: err = %v", err)
+	}
+
+	ahead, cancel2 := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel2()
+	defs, err := runTags(ahead, cl.query, root, src, "definition.")
+	if err != nil || len(defs) != 1 {
+		t.Errorf("runTags within its deadline = %v, %v", defs, err)
+	}
+	imps, err := runImports(ahead, cl.imports, root, src)
+	if err != nil || len(imps) != 1 {
+		t.Errorf("runImports within its deadline = %v, %v", imps, err)
+	}
+}
+
+// A parse that runs out of time says so, does not crash, and leaves its
+// pooled parser fit for the next file.
+func TestCGOParseStopsAtTheDeadlineAndTheParserIsReusable(t *testing.T) {
+	b, err := CGOBackend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := 200000
+	deep := []byte("package p\n\nfunc F() { _ = " + strings.Repeat("g(", d) + strings.Repeat(")", d) + " }\n")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel()
+	if _, err := b.Facts(ctx, "go", deep); err == nil {
+		t.Skip("the parse finished inside 1ms; nothing to stop")
+	} else if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want DeadlineExceeded", err)
+	}
+	for i := 0; i < 4; i++ {
+		f, err := b.Facts(context.Background(), "go", []byte("package p\n\nfunc A() {}\n"))
+		if err != nil || len(f.Symbols) != 1 || f.Symbols[0].Name != "A" || f.Symbols[0].Range.Start.Line != 3 {
+			t.Fatalf("after a halted parse: %+v, %v", f, err)
+		}
 	}
 }
