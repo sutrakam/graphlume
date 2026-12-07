@@ -3,7 +3,6 @@ package registry
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -401,30 +400,91 @@ func (r *Registry) NamesInFilesDefining(ctx context.Context, runID int64, types 
 	// file of the package, an Objective-C category, a C# partial class) are
 	// found by their qualified name. A substring of a qualified name has no
 	// index, so this scans the run's symbols; it runs only when an ancestry
-	// changed, and the match is made in SQL so no row it does not keep
-	// crosses into Go.
+	// changed. The match is made in Go, in one pass over each name
+	// (memberFQNMatcher): testing every pattern with instr in SQL cost one
+	// scan of the name per pattern, 1.2 s for 50 types (200 patterns) on a
+	// 31,000-symbol run, where reading the names is 20 ms.
 	if len(types) > 0 {
-		want := make([]string, 0, len(types)*4)
-		for _, t := range types {
-			want = append(want, ":"+t+".", "."+t+".", "("+t+")", "*"+t+")")
-		}
-		patterns, err := json.Marshal(want)
-		if err != nil {
-			return nil, err
-		}
-		got, err := r.strings(ctx, `
-			SELECT DISTINCT name FROM symbols
-			 WHERE index_run_id = ? AND kind <> 'file'
-			   AND EXISTS (SELECT 1 FROM json_each(?) p WHERE instr(fqn, p.value) > 0)`,
-			runID, string(patterns))
+		match := newMemberFQNMatcher(types)
+		rows, err := r.db.QueryContext(ctx,
+			`SELECT name, fqn FROM symbols WHERE index_run_id = ? AND kind <> 'file'`, runID)
 		if err != nil {
 			return nil, fmt.Errorf("registry: member names: %w", err)
 		}
-		for _, n := range got {
-			seen[n] = struct{}{}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var name, fqn string
+			if err := rows.Scan(&name, &fqn); err != nil {
+				return nil, fmt.Errorf("registry: member names: %w", err)
+			}
+			if match.matches(fqn) {
+				seen[name] = struct{}{}
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("registry: member names: %w", err)
 		}
 	}
 	return sortedKeys(seen), nil
+}
+
+// memberFQNMatcher reports whether a qualified name places a definition inside
+// one of a set of types: whether it contains, for some type T of the set, one
+// of ":T.", ".T.", "(T)" or "*T)". It is the same test as looking for each of
+// those 4*len(types) strings in turn, made in one pass: an occurrence of
+// opener+T+closer starts at an opener byte, so it looks at every opener byte
+// of the name, and for every length a type of the set has, whether the bytes
+// after it are a type of the set followed by that opener's closer.
+type memberFQNMatcher struct {
+	types   map[string]struct{}
+	lengths []int // the distinct lengths of the types, ascending
+}
+
+func newMemberFQNMatcher(types []string) memberFQNMatcher {
+	m := memberFQNMatcher{types: make(map[string]struct{}, len(types))}
+	byLen := map[int]bool{}
+	for _, t := range types {
+		m.types[t] = struct{}{}
+		if !byLen[len(t)] {
+			byLen[len(t)] = true
+			m.lengths = append(m.lengths, len(t))
+		}
+	}
+	sort.Ints(m.lengths)
+	return m
+}
+
+// memberCloser is the byte that must follow the type after each opener.
+func memberCloser(opener byte) (byte, bool) {
+	switch opener {
+	case ':', '.':
+		return '.', true
+	case '(', '*':
+		return ')', true
+	}
+	return 0, false
+}
+
+func (m memberFQNMatcher) matches(fqn string) bool {
+	for i := 0; i < len(fqn); i++ {
+		closer, ok := memberCloser(fqn[i])
+		if !ok {
+			continue
+		}
+		for _, l := range m.lengths {
+			end := i + 1 + l // index of the closer
+			if end >= len(fqn) {
+				break
+			}
+			if fqn[end] != closer {
+				continue
+			}
+			if _, ok := m.types[fqn[i+1:end]]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SymbolNamesUnder lists every definition name in the files under dir ("" is
