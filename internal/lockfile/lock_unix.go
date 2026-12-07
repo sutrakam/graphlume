@@ -24,7 +24,24 @@ func TryLock(path string) (*Lock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open lockfile %s: %w", path, err)
 	}
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	return lockOpened(f, path)
+}
+
+// TryLockExisting is TryLock for a lock file that must already exist: it
+// never creates path, and a missing file is an error that matches
+// os.ErrNotExist. A probe of another process's lock file uses it, so it
+// cannot recreate a file its owner has just removed.
+func TryLockExisting(path string) (*Lock, error) {
+	//nolint:gosec // path is the lockfile path explicitly requested by caller
+	f, err := os.OpenFile(filepath.Clean(path), os.O_RDWR, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open lockfile %s: %w", path, err)
+	}
+	return lockOpened(f, path)
+}
+
+func lockOpened(f *os.File, path string) (*Lock, error) {
+	err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if err != nil {
 		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {

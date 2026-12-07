@@ -25,12 +25,37 @@ type Lock struct {
 // lock covers one byte at offset 0 and, like flock, is released by the OS when
 // the process exits.
 func TryLock(path string) (*Lock, error) {
-	f, err := openShared(filepath.Clean(path))
+	f, err := openShared(filepath.Clean(path), windows.OPEN_ALWAYS)
 	if err != nil {
 		return nil, fmt.Errorf("open lockfile %s: %w", path, err)
 	}
+	return lockOpened(f, path)
+}
+
+// errorDeletePending is ERROR_DELETE_PENDING: the file was deleted while a
+// handle to it was still open.
+const errorDeletePending = windows.Errno(303)
+
+// TryLockExisting is TryLock for a lock file that must already exist: it
+// never creates path, and a missing file is an error that matches
+// os.ErrNotExist. A probe of another process's lock file uses it, so it
+// cannot recreate a file its owner has just removed. A file its owner has
+// deleted while still holding it open (delete pending) refuses to open
+// with ERROR_ACCESS_DENIED or ERROR_DELETE_PENDING; it is gone too.
+func TryLockExisting(path string) (*Lock, error) {
+	f, err := openShared(filepath.Clean(path), windows.OPEN_EXISTING)
+	if err != nil {
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, errorDeletePending) {
+			err = fmt.Errorf("%w (delete pending): %w", os.ErrNotExist, err)
+		}
+		return nil, fmt.Errorf("open lockfile %s: %w", path, err)
+	}
+	return lockOpened(f, path)
+}
+
+func lockOpened(f *os.File, path string) (*Lock, error) {
 	var ol windows.Overlapped
-	err = windows.LockFileEx(windows.Handle(f.Fd()),
+	err := windows.LockFileEx(windows.Handle(f.Fd()),
 		windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ol)
 	if err != nil {
 		_ = f.Close()
@@ -57,14 +82,14 @@ func (l *Lock) Unlock() error {
 // refuses to rename or delete a file while any handle is open
 // (ERROR_SHARING_VIOLATION), so a held lockfile could not be renamed into
 // place (internal/ticket) or removed by its holder.
-func openShared(path string) (*os.File, error) {
+func openShared(path string, disposition uint32) (*os.File, error) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
 	}
 	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil, windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		nil, disposition, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}

@@ -30,6 +30,49 @@ func TestHeadIsHighestPriorityThenOldest(t *testing.T) {
 	}
 }
 
+// TestProbesDoNotRecreateLeftTickets: waiters leave while others probe the
+// queue. A probe opens only an existing ticket, so none it raced with comes
+// back, and a ticket gone between the listing and the probe is not counted.
+func TestProbesDoNotRecreateLeftTickets(t *testing.T) {
+	lock := filepath.Join(t.TempDir(), "reindex.lock")
+	q := Queue{Lock: lock, Aging: time.Hour}
+	stop := make(chan struct{})
+	var probes sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		probes.Add(1)
+		go func() {
+			defer probes.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_, _ = q.Head()
+			}
+		}()
+	}
+	for i := 0; i < 200; i++ {
+		tk, err := q.Enter(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tk.Leave()
+	}
+	close(stop)
+	probes.Wait()
+	des, err := os.ReadDir(q.dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, de := range des {
+		t.Errorf("left behind: %s", de.Name())
+	}
+	if head, err := q.Head(); err != nil || head != "" {
+		t.Errorf("head = %q (%v) with every waiter gone", head, err)
+	}
+}
+
 func TestADeadTicketIsRemoved(t *testing.T) {
 	lock := filepath.Join(t.TempDir(), "reindex.lock")
 	q := Queue{Lock: lock, Aging: time.Hour}

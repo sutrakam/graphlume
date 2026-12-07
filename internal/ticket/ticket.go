@@ -116,10 +116,18 @@ func (q Queue) live(own *Ticket) ([]entry, error) {
 		}
 		if own == nil || e.name != own.Name() {
 			p := filepath.Join(q.dir(), e.name)
-			if probe, err := lockfile.TryLock(p); err == nil {
+			// The probe never creates the ticket: TryLock would recreate
+			// one its owner removed (Leave) since the ReadDir, leaving a
+			// stray file. A ticket gone by now, or being deleted (Windows
+			// refuses to open a delete-pending file), is not waiting.
+			probe, err := lockfile.TryLockExisting(p)
+			if err == nil {
 				// Nobody holds it: its waiter is gone.
 				_ = os.Remove(p)
 				_ = probe.Unlock()
+				continue
+			}
+			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 		}
