@@ -19,7 +19,7 @@ Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--require-provenanc
 
   --dir                 install location (default: ~/.local/bin)
   --version             release tag such as v1.1.0 (default: latest)
-  --full                the full edition: also installs every pinned indexer and Node.js into <dir>/../share/graphlume/toolchains, so code is proven offline from the first run (about 150 MB)
+  --full                the full edition: also installs every pinned indexer and Node.js into <dir>/../share/graphlume/toolchains, so code is proven offline from the first run (about 150 MB; macOS and glibc Linux only, not musl/Alpine)
   --require-provenance  fail unless the signature (cosign) or the build
                         provenance (gh 2.67+, signed in) was verified;
                         GRAPHLUME_REQUIRE_PROVENANCE=1 does the same
@@ -60,6 +60,33 @@ esac
 # arm64 build is the right one for that machine.
 if [ "$os" = "darwin" ] && [ "$arch" = "amd64" ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = "1" ]; then
   arch="arm64"
+fi
+
+# is_musl: a Linux whose C library is musl (Alpine), as GraphLume itself
+# decides it: ldd says musl, or /lib/ld-musl-*.so.1 exists and no
+# /lib*/ld-linux-*.so.* does.
+is_musl() {
+  case "$(ldd --version 2>&1)" in
+    *musl*) return 0 ;;
+  esac
+  for f in /lib/ld-musl-*.so.1; do
+    [ -e "$f" ] || return 1
+    for g in /lib*/ld-linux-*.so.*; do
+      [ -e "$g" ] && return 1
+    done
+    return 0
+  done
+  return 1
+}
+
+# The full edition's toolchains are built for glibc Linux. On musl GraphLume
+# looks for linux-musl toolchains and would ignore them all, so refuse before
+# downloading about 150 MB that would never be used. The plain binary is
+# static and runs on musl.
+if [ "$FULL" = 1 ] && [ "$os" = "linux" ] && is_musl; then
+  echo "error: --full has no build for musl Linux (such as Alpine): its toolchains need glibc and would not be used here." >&2
+  echo "  Run this installer without --full; graphlume init then sets up the indexers this machine can run." >&2
+  exit 1
 fi
 
 # The latest release is read from the redirect github.com answers for

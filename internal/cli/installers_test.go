@@ -428,6 +428,57 @@ func TestInstallShInstallsTheFullEdition(t *testing.T) {
 	}
 }
 
+// The full edition is built for glibc Linux only: on musl (Alpine) its
+// toolchains are for another platform and would be ignored, so --full is
+// refused before anything is downloaded. uname and ldd are stand-ins that
+// describe an Alpine machine.
+func TestInstallShRefusesTheFullEditionOnMusl(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	for _, tool := range []string{"sh", "tar", "awk"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+	if wf := repoFile(t, buildWorkflow); strings.Contains(wf, "graphlume-full_${VERSION}_linux-musl") {
+		t.Skip("build-release.yml now builds a musl full edition; install.sh should fetch it instead")
+	}
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "curl-calls")
+	stand := map[string]string{
+		"uname": "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo Linux ;; esac\n",
+		"ldd":   "#!/bin/sh\necho 'musl libc (x86_64)' >&2\necho 'Version 1.2.5' >&2\nexit 1\n",
+		"curl":  "#!/bin/sh\necho \"$@\" >> \"" + log + "\"\nexit 22\n",
+	}
+	for name, body := range stand {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil { //nolint:gosec // a test double that must be executable
+			t.Fatal(err)
+		}
+	}
+	script, _ := filepath.Abs(filepath.Join("..", "..", "install.sh"))
+	cmd := exec.Command("sh", script, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", "v9.9.9") //nolint:gosec // the repository's own installer
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+hostTools(t), "HOME="+t.TempDir())
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "musl") || !strings.Contains(string(out), "without --full") {
+		t.Fatalf("install.sh --full on musl: %v\n%s", err, out)
+	}
+	if calls, _ := os.ReadFile(log); len(calls) > 0 { //nolint:gosec // the stand-in's own log
+		t.Errorf("install.sh downloaded before refusing:\n%s", calls)
+	}
+
+	// Without --full the plain binary (static, CGO off) is what musl gets.
+	cmd = exec.Command("sh", script, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", "v9.9.9") //nolint:gosec // the repository's own installer
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+hostTools(t), "HOME="+t.TempDir())
+	out, _ = cmd.CombinedOutput()
+	if strings.Contains(string(out), "musl") {
+		t.Errorf("install.sh refused the plain edition on musl:\n%s", out)
+	}
+	if calls, _ := os.ReadFile(log); !strings.Contains(string(calls), "graphlume_v9.9.9_linux_amd64.tar.gz") { //nolint:gosec // the stand-in's own log
+		t.Errorf("install.sh did not ask for the linux archive without --full; calls:\n%s\n%s", calls, out)
+	}
+}
+
 // A connection dropped halfway through the archive is resumed from where it
 // stopped (curl -C -) and the install completes; an HTTP error, such as a tag
 // with no such asset, is reported at once and not retried. The stand-in curl
