@@ -135,3 +135,105 @@ func TestTraverseSQLAndCSRAgree(t *testing.T) {
 		}
 	}
 }
+
+// fakeHooks serves costSearch from an in-memory edge list and records every
+// expand call's ids, so a test can count round trips and see what each read.
+type fakeHooks struct {
+	out     map[int64][]hop
+	expands [][]int64
+	degrees [][]int64
+}
+
+func newFakeHooks(edges []tedge) *fakeHooks {
+	f := &fakeHooks{out: map[int64][]hop{}}
+	for _, ed := range edges {
+		f.out[ed.src] = append(f.out[ed.src], hop{from: ed.src, to: ed.dst, kind: ed.kind, conf: ed.conf})
+	}
+	return f
+}
+
+func (f *fakeHooks) hooks(withDegrees bool) searchHooks {
+	hk := searchHooks{expand: func(_ context.Context, from []int64, visit func(hop) error) error {
+		f.expands = append(f.expands, append([]int64(nil), from...))
+		for _, id := range from {
+			for _, hp := range f.out[id] {
+				if err := visit(hp); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}}
+	if withDegrees {
+		hk.degrees = func(_ context.Context, ids []int64) (map[int64]int, error) {
+			f.degrees = append(f.degrees, append([]int64(nil), ids...))
+			deg := make(map[int64]int, len(ids))
+			for _, id := range ids {
+				deg[id] = len(f.out[id])
+			}
+			return deg, nil
+		}
+	}
+	return hk
+}
+
+// Node 3 has two routes of cost 2: 1 -high-> 3 (one hop) and
+// 1 -exact-> 2 -exact-> 3 (two hops, stronger). The deeper label pops first,
+// the shallower one still passes, and node 3 must still be read once.
+func TestCostSearchExpandsANodeOncePerBatch(t *testing.T) {
+	f := newFakeHooks([]tedge{
+		e(1, 3).withConf(model.ConfidenceHigh),
+		e(1, 2).withConf(model.ConfidenceExact),
+		e(2, 3).withConf(model.ConfidenceExact),
+		e(3, 4).withConf(model.ConfidenceExact),
+	})
+	res, err := costSearch(context.Background(), Query{MaxDepth: 5, MaxNodes: 100}, []int64{1}, 0, f.hooks(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range f.expands {
+		seen := map[int64]bool{}
+		for _, id := range call {
+			if seen[id] {
+				t.Fatalf("expand call %v reads node %d twice", call, id)
+			}
+			seen[id] = true
+		}
+	}
+	if n := nodeByID(t, res, 3); n.Depth != 1 {
+		t.Fatalf("node 3 at depth %d, want 1", n.Depth)
+	}
+	if n := nodeByID(t, res, 4); n.Depth != 2 || n.cost != 3 {
+		t.Fatalf("node 4 = depth %d cost %d, want depth 2 cost 3", n.Depth, n.cost)
+	}
+}
+
+// The same two equal-cost routes into node 3, with node 3 a hub: it is
+// degree-checked once and pruned once.
+func TestCostSearchPrunesADuplicatedHubOnce(t *testing.T) {
+	edges := []tedge{
+		e(1, 3).withConf(model.ConfidenceHigh),
+		e(1, 2).withConf(model.ConfidenceExact),
+		e(2, 3).withConf(model.ConfidenceExact),
+	}
+	for id := int64(100); id < 110; id++ {
+		edges = append(edges, e(3, id))
+	}
+	f := newFakeHooks(edges)
+	res, err := costSearch(context.Background(), Query{MaxDepth: 5, MaxNodes: 100}, []int64{1}, 5, f.hooks(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range f.degrees {
+		seen := map[int64]bool{}
+		for _, id := range call {
+			if seen[id] {
+				t.Fatalf("degrees call %v reads node %d twice", call, id)
+			}
+			seen[id] = true
+		}
+	}
+	if len(res.PrunedHubs) != 1 || res.PrunedHubs[0].SymbolID != 3 || res.PrunedHubs[0].Depth != 1 {
+		t.Fatalf("PrunedHubs = %+v, want node 3 once, at depth 1", res.PrunedHubs)
+	}
+}

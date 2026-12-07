@@ -105,6 +105,12 @@ func costSearch(ctx context.Context, q Query, roots []int64, hubLimit int, hk se
 		}
 		cost := h[0].cost
 		var batch []label
+		// One batch can reach a node twice: a deeper, stronger route pops
+		// before a shallower one of the same cost, and the shallower one still
+		// passes the expanded check below. Each later label for a node is
+		// shallower than the one before it, so it replaces the earlier one in
+		// place and the node is degree-checked and read once.
+		inBatch := make(map[int64]int)
 		for h.Len() > 0 && h[0].cost == cost {
 			l := heap.Pop(&h).(label)
 			if d, ok := expanded[l.node]; ok && d <= l.depth {
@@ -126,7 +132,12 @@ func costSearch(ctx context.Context, q Query, roots []int64, hubLimit int, hk se
 			}
 			expanded[l.node] = l.depth
 			if l.depth < q.MaxDepth {
-				batch = append(batch, l)
+				if i, dup := inBatch[l.node]; dup {
+					batch[i] = l
+				} else {
+					inBatch[l.node] = len(batch)
+					batch = append(batch, l)
+				}
 			}
 		}
 
