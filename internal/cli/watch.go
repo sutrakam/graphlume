@@ -113,6 +113,9 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 		Debounce: debounce,
 		Context:  ctx,
 		Progress: progress,
+		// Zero keeps watch.DefaultMaxWatchDirs; a user who has raised the OS
+		// limit it guards raises this with freshness.max_watch_dirs.
+		MaxWatchDirs: cfg.Freshness.MaxWatchDirs,
 	})
 	if err != nil {
 		if ctx.Err() != nil {

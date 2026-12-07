@@ -427,7 +427,8 @@ error: start watcher: watch: watched directory limit exceeded: 8192 directories,
 ```
 
 A watcher that quietly covers 60% of a repository is worse than one that refuses
-to start.
+to start. A user who has raised the OS limit can raise the cap with
+`freshness.max_watch_dirs` in the user config.
 
 Errors encountered while running (a lost watch descriptor, a permission problem
 on one directory) degrade coverage rather than ending the session, and are
@@ -2110,6 +2111,7 @@ freshness:                      # process-model changes, opt-in
   async_refresh: false          # bool. Answer a tool call without waiting for the edit check
   writer_lease: false           # bool. One serve per repository writes the index; the others read
   fair_lock: false              # bool. Writers waiting for reindex.lock take it in priority order
+  max_watch_dirs: 0             # most directories watch and serve watch; 0 keeps 8192
 workspaces:                     # sparse workspaces for --workspace <name>
   - name: orders
     roots: [services/orders, libs/money]
@@ -2130,6 +2132,7 @@ workspaces:                     # sparse workspaces for --workspace <name>
 | `accuracy.indexers.max_parallel` | half the CPUs, at least 2 and at most 4 (1 on a one-CPU machine) | How many compiler indexers run at the same time during `resolve`. Above 1, installs still happen one at a time and results keep plan order. Each scip-typescript or scip-python run holds its own Node heap, so raise this only with memory to spare |
 | `accuracy.indexers.node_heap_mb` | unset | Node heap size, in MB, for the Node-based indexers |
 | `deps.max_mb` | `50` | Size cap, in MiB, of the signatures `.graphlume/deps.db` keeps for the dependencies a repository imports and pins directly. Past it the least recently used packages are evicted, in the same transaction that adds a new one. A repository's `.graphlume.yml` can lower it and never raise it; a larger value, 0 or a negative one there is ignored with a warning |
+| `freshness.max_watch_dirs` | `0` (8192) | The most directories `watch`, and the watcher `serve` runs, will place a watch on; past it the watcher refuses to start with `watched directory limit exceeded`. Raise it only after raising the OS budget it protects (`fs.inotify.max_user_watches` on Linux, the open-file limit on macOS). 1 to 1,000,000; 0 keeps the default. User config only |
 | `storage.ofd_locking` | `false` | Linux only. Database-file locks become Open File Description locks, which a `close(2)` of another descriptor of the file elsewhere in the process cannot drop. The `-shm` locks stay POSIX. Elsewhere it is ignored. |
 | `storage.fdatasync` | `false` | Commits sync with `fdatasync(2)` instead of `fsync(2)` on Linux, FreeBSD, illumos and NetBSD: as durable, often faster. A seccomp profile that allows `fsync` but not `fdatasync` would fail every commit. |
 | `storage.publish` | `atomic` | `flip`: publishing a new revision only switches which one is current; the previous revision is removed afterwards in transactions of about 200 ms, so readers and other writers never wait seconds on a publish. Until removal finishes the index holds both revisions on disk. |
@@ -2238,6 +2241,10 @@ watcher's predicate.
 On Linux you may also hit the kernel first if `fs.inotify.max_user_watches` has
 been lowered below 8192; that surfaces as `watch "some/dir": no space left on
 device`.
+
+If the directories really are needed, raise the OS limit first and then
+`freshness.max_watch_dirs` in your user config (`~/.config/graphlume/config.yml`)
+to match.
 
 ### Oversized files are skipped
 

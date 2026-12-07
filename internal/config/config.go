@@ -1446,6 +1446,9 @@ func (c Config) Validate() error {
 	if t := c.PromptGrounding.TimeoutMS; t != 0 && (t < MinPromptTimeoutMS || t > MaxPromptTimeoutMS) {
 		return fmt.Errorf("prompt_grounding.timeout_ms %d: want %d..%d", t, MinPromptTimeoutMS, MaxPromptTimeoutMS)
 	}
+	if m := c.Freshness.MaxWatchDirs; m < 0 || m > MaxMaxWatchDirs {
+		return fmt.Errorf("freshness.max_watch_dirs %d: want 1..%d (0 keeps the default)", m, MaxMaxWatchDirs)
+	}
 	if c.AuditMaxMB < 0 || c.AuditMaxMB > MaxAuditMaxMB {
 		return fmt.Errorf("audit.max_mb %d: want 1..%d", c.AuditMaxMB, MaxAuditMaxMB)
 	}
