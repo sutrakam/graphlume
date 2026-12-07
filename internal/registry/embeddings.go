@@ -81,6 +81,21 @@ func (r *Registry) BeginEmbeddings(ctx context.Context) (*EmbeddingTx, error) {
 	return &EmbeddingTx{tx: tx, put: put, del: del}, nil
 }
 
+// ReadEmbeddings opens a read-only view of the vectors: one snapshot, which
+// holds no write lock, for the reads an embedding pass plans its work from
+// (Meta, Missing, Sources, Hashes, PriorVectors). Put, Delete, ClearAll and
+// SetMeta fail on it. Release it with Rollback.
+func (r *Registry) ReadEmbeddings(ctx context.Context) (*EmbeddingTx, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("registry: begin embeddings read: %w", err)
+	}
+	return &EmbeddingTx{tx: tx}, nil
+}
+
+// errReadOnlyEmbeddings is returned by a write on a ReadEmbeddings view.
+var errReadOnlyEmbeddings = fmt.Errorf("registry: write on a read-only embeddings view")
+
 // Sources returns the run's symbols of the given kinds, in id order.
 func (t *EmbeddingTx) Sources(ctx context.Context, runID int64, kinds []string) ([]EmbeddingSource, error) {
 	return t.sources(ctx, runID, kinds, false)
@@ -231,6 +246,9 @@ func (t *EmbeddingTx) Meta(ctx context.Context) (map[string]string, error) {
 
 // SetMeta writes the given keys, leaving others as they are.
 func (t *EmbeddingTx) SetMeta(ctx context.Context, kv map[string]string) error {
+	if t.put == nil {
+		return errReadOnlyEmbeddings
+	}
 	keys := make([]string, 0, len(kv))
 	for k := range kv {
 		keys = append(keys, k)
@@ -249,6 +267,9 @@ func (t *EmbeddingTx) SetMeta(ctx context.Context, kv map[string]string) error {
 // ClearAll deletes every vector of every run, and reports how many there
 // were. It is what a model change does: vectors from two models never mix.
 func (t *EmbeddingTx) ClearAll(ctx context.Context) (int64, error) {
+	if t.put == nil {
+		return 0, errReadOnlyEmbeddings
+	}
 	res, err := t.tx.ExecContext(ctx, `DELETE FROM symbol_embeddings`)
 	if err != nil {
 		return 0, fmt.Errorf("registry: clear embeddings: %w", err)
@@ -259,6 +280,9 @@ func (t *EmbeddingTx) ClearAll(ctx context.Context) (int64, error) {
 
 // Put writes one vector, replacing the symbol's previous one.
 func (t *EmbeddingTx) Put(ctx context.Context, e StoredEmbedding) error {
+	if t.put == nil {
+		return errReadOnlyEmbeddings
+	}
 	if _, err := t.put.ExecContext(ctx, e.SymbolID, e.TextHash, e.Scale, e.Q, e.Bits); err != nil {
 		return fmt.Errorf("registry: write embedding for symbol %d: %w", e.SymbolID, err)
 	}
@@ -267,6 +291,9 @@ func (t *EmbeddingTx) Put(ctx context.Context, e StoredEmbedding) error {
 
 // Delete removes one symbol's vector.
 func (t *EmbeddingTx) Delete(ctx context.Context, symbolID int64) error {
+	if t.del == nil {
+		return errReadOnlyEmbeddings
+	}
 	if _, err := t.del.ExecContext(ctx, symbolID); err != nil {
 		return fmt.Errorf("registry: delete embedding for symbol %d: %w", symbolID, err)
 	}
@@ -289,8 +316,12 @@ func (t *EmbeddingTx) Rollback() {
 }
 
 func (t *EmbeddingTx) closeStmts() {
-	_ = t.put.Close()
-	_ = t.del.Close()
+	if t.put != nil {
+		_ = t.put.Close()
+	}
+	if t.del != nil {
+		_ = t.del.Close()
+	}
 }
 
 // DropEmbeddings deletes every vector of every run and the semantic_meta

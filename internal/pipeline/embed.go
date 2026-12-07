@@ -94,29 +94,103 @@ type EmbedStats struct {
 // out does not depend on row ids. The cap and how many it left out are
 // recorded in semantic_meta for `semantic status`.
 func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedOptions) (EmbedStats, error) {
-	var st EmbedStats
 	if o.Model == nil {
-		return st, errors.New("pipeline: EmbedRun needs a model")
+		return EmbedStats{}, errors.New("pipeline: EmbedRun needs a model")
 	}
-	st.Cap = o.MaxSymbols
-	if st.Cap <= 0 {
-		st.Cap = config.DefaultSemanticMaxSymbols
+
+	// The vectors are computed before the write lock is taken, and only
+	// written under it. A first enable or a model change embeds up to the
+	// cap (300,000 symbols by default), and doing that inside the write
+	// transaction held SQLite's write lock for all of it.
+	//
+	// The plan is the same pass run against a read-only snapshot without
+	// writing (dry): it embeds exactly the symbols the real pass would, and
+	// keeps each vector under the symbol's id and text hash. The real pass
+	// then runs unchanged under the write lock, deciding everything from what
+	// the database holds THEN, and takes a planned vector only for the same
+	// symbol with the same text hash: an embedding is a pure function of the
+	// text and the model, so the vector is the one it would have computed.
+	// Whatever changed between the two (nothing, while the caller holds the
+	// index lock) is simply embedded under the lock as before. The answer,
+	// the statistics and the single transaction a reader sees are those of
+	// the pass alone.
+	planned := map[int64]plannedVector{}
+	budget := plannedVectorBudget
+	read, err := reg.ReadEmbeddings(ctx)
+	if err != nil {
+		return EmbedStats{}, err
+	}
+	_, err = embedPass(ctx, read, runID, o, true, func(s registry.EmbeddingSource, text string, sum [sha256.Size]byte) registry.StoredEmbedding {
+		if budget <= 0 {
+			// Past the budget the rest is embedded under the lock.
+			return registry.StoredEmbedding{}
+		}
+		e := embedOne(o.Model, s.SymbolID, text, sum)
+		planned[s.SymbolID] = plannedVector{sum: sum, e: e}
+		budget -= len(e.Q) + len(e.Bits) + len(e.TextHash) + plannedVectorOverhead
+		return e
+	})
+	read.Rollback()
+	if err != nil {
+		return EmbedStats{}, err
 	}
 
 	tx, err := reg.BeginEmbeddings(ctx)
 	if err != nil {
-		return st, err
+		return EmbedStats{}, err
 	}
 	defer tx.Rollback()
+	return embedPass(ctx, tx, runID, o, false, func(s registry.EmbeddingSource, text string, sum [sha256.Size]byte) registry.StoredEmbedding {
+		if p, ok := planned[s.SymbolID]; ok && p.sum == sum {
+			return p.e
+		}
+		return embedOne(o.Model, s.SymbolID, text, sum)
+	})
+}
+
+// plannedVector is a vector computed before the write lock, with the hash of
+// the text it was computed from.
+type plannedVector struct {
+	sum [sha256.Size]byte
+	e   registry.StoredEmbedding
+}
+
+// plannedVectorBudget bounds the bytes of vectors EmbedRun computes ahead of
+// its write: about 400,000 vectors of 256 dimensions, so the default cap is
+// planned whole, while a larger model or cap embeds what is past it under
+// the lock rather than holding an unbounded plan in memory.
+// plannedVectorOverhead is the map entry and slice headers per vector.
+const (
+	plannedVectorBudget   = 160 << 20
+	plannedVectorOverhead = 120
+)
+
+// embedPass is one embedding pass over tx. With dry, tx is a read-only view:
+// nothing is written (no model invalidation, no vector, no meta), and the
+// pass stops once it knows which symbols it would embed, calling embed for
+// each exactly as the written pass would. embed returns the symbol's vector.
+func embedPass(ctx context.Context, tx *registry.EmbeddingTx, runID int64, o EmbedOptions, dry bool,
+	embed func(s registry.EmbeddingSource, text string, sum [sha256.Size]byte) registry.StoredEmbedding) (EmbedStats, error) {
+	var st EmbedStats
+	st.Cap = o.MaxSymbols
+	if st.Cap <= 0 {
+		st.Cap = config.DefaultSemanticMaxSymbols
+	}
 
 	meta, err := tx.Meta(ctx)
 	if err != nil {
 		return st, err
 	}
 	dim := strconv.Itoa(o.Model.Dim())
+	// invalid is a model change: every stored vector goes. A dry pass
+	// deletes nothing and reads as if it had (no hashes, no prior vectors).
+	invalid := false
 	if meta["model_id"] != o.Model.ModelID() || meta["model_sha256"] != o.ModelSHA256 || meta["dim"] != dim {
-		if st.Invalidated, err = tx.ClearAll(ctx); err != nil {
-			return st, err
+		invalid = true
+		if !dry {
+			if st.Invalidated, err = tx.ClearAll(ctx); err != nil {
+				return st, err
+			}
 		}
 	}
 
@@ -131,9 +205,14 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 	// every eligible symbol in, the only work is the symbols with no vector:
 	// after a one-file update, that file's. Anything else is the full pass,
 	// which reads and hashes every eligible symbol.
+	//
+	// The written pass decides by how many vectors the model change deleted,
+	// as it always has; a dry pass, which deletes none, takes the full pass
+	// on any model change, which plans the same symbols (with no vector left
+	// there is nothing the fast pass would skip).
 	var kept []registry.EmbeddingSource
 	full := true
-	if st.Invalidated == 0 && meta["run_id"] == runStr && meta["max_symbols"] == strconv.Itoa(st.Cap) &&
+	if st.Invalidated == 0 && !(dry && invalid) && meta["run_id"] == runStr && meta["max_symbols"] == strconv.Itoa(st.Cap) &&
 		meta["text_recipe"] == recipe {
 		eligible, missing, err := tx.Missing(ctx, runID, kinds)
 		if err != nil {
@@ -166,7 +245,7 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 	}
 
 	hashes := map[int64][]byte{}
-	if full {
+	if full && !(dry && invalid) {
 		if hashes, err = tx.Hashes(ctx, runID); err != nil {
 			return st, err
 		}
@@ -178,7 +257,7 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 	priorFor := func(s registry.EmbeddingSource, sum [sha256.Size]byte) (registry.StoredEmbedding, bool, error) {
 		if prior == nil {
 			prior = map[reuseKey]registry.StoredEmbedding{}
-			if meta["run_id"] != runStr {
+			if meta["run_id"] != runStr && !(dry && invalid) {
 				refs, err := tx.PriorVectors(ctx, runID)
 				if err != nil {
 					return registry.StoredEmbedding{}, false, err
@@ -212,17 +291,25 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 			return st, err
 		}
 		if ok {
-			had.SymbolID = s.SymbolID
-			if err := tx.Put(ctx, had); err != nil {
-				return st, err
+			if !dry {
+				had.SymbolID = s.SymbolID
+				if err := tx.Put(ctx, had); err != nil {
+					return st, err
+				}
 			}
 			st.Reused++
 			continue
 		}
-		if err := tx.Put(ctx, embedOne(o.Model, s.SymbolID, text, sum)); err != nil {
-			return st, err
+		e := embed(s, text, sum)
+		if !dry {
+			if err := tx.Put(ctx, e); err != nil {
+				return st, err
+			}
 		}
 		st.Embedded++
+	}
+	if dry {
+		return st, nil
 	}
 
 	// Vectors of symbols the cap now leaves out. The fast pass read no
