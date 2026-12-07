@@ -848,8 +848,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 			facts.File.ParseError = parse.TooLargeError(d.SizeBytes, r.walker.MaxFileSize())
 		}
 		if d.SkipReason == fs.SkipDataDump {
-			facts.File.ParseError = model.FormatParseError(model.ParseReasonDataDump,
-				"data, not code (rows or an export); index.include_data_dumps: true in .graphlume.yml indexes it")
+			facts.File.ParseError = dataDumpError()
 		}
 		// A manifest the walk refused is the case the infra report must not
 		// swallow: it reads as "no manifests here" and it is not. Recorded as
@@ -988,4 +987,11 @@ func admissionWeight(size int64) int64 {
 		return size * largeFileWeight
 	}
 	return size
+}
+
+// dataDumpError is the parse error a skipped data dump is recorded with, on
+// the full and the incremental path alike.
+func dataDumpError() string {
+	return model.FormatParseError(model.ParseReasonDataDump,
+		"data, not code (rows or an export); index.include_data_dumps: true in .graphlume.yml indexes it")
 }

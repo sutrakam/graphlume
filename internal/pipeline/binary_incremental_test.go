@@ -40,3 +40,28 @@ func TestIncrementalRecordsAnOversizedFileAsTheFullWalkDoes(t *testing.T) {
 		t.Fatal("an added oversized file differs from the full index")
 	}
 }
+
+// An oversized file whose head is binary is binary to the full walk (raising
+// the limit would never index it), and so to the incremental path.
+func TestIncrementalRecordsAnOversizedBinaryFileAsTheFullWalkDoes(t *testing.T) {
+	base := map[string]string{"a.go": "package p\n"}
+	big := map[string]string{"a.go": base["a.go"], "blob.txt": "\x00" + strings.Repeat("x", 3<<20)}
+	inc := oracleFull(t, base, false)
+	inc.refreshTo(base, big, false, nil)
+	if !compareOracle(t, "oversized-binary/added", inc, oracleFull(t, big, false), registry.OracleOptions{}) {
+		t.Fatal("an added oversized binary file differs from the full index")
+	}
+}
+
+// A SQL file under the limit that is only rows is a data dump to the full
+// walk; the incremental path must not parse it.
+func TestIncrementalRecordsASQLExportAsTheFullWalkDoes(t *testing.T) {
+	base := map[string]string{"a.go": "package p\n"}
+	rows := strings.Repeat("INSERT INTO t VALUES (1, 'a');\n", 40)
+	added := map[string]string{"a.go": base["a.go"], "seed.sql": rows}
+	inc := oracleFull(t, base, false)
+	inc.refreshTo(base, added, false, nil)
+	if !compareOracle(t, "sql-export/added", inc, oracleFull(t, added, false), registry.OracleOptions{}) {
+		t.Fatal("an added SQL export differs from the full index")
+	}
+}

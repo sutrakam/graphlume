@@ -1078,7 +1078,16 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 			ParseError:  parse.TooLargeError(size, limit),
 		}}
 	}
+	// Over the limit, judged by its head as the full walk judges it: an
+	// oversized file may be binary or a data dump rather than "too large".
 	if info.Size() > limit {
+		head, _, herr := security.ReadHeadContained(walker.Root(), relPath, fs.SniffLen)
+		if herr != nil {
+			head = nil // unreadable here: named by its size alone
+		}
+		if f, ok := contentSkipped(walker, relPath, info, head); ok {
+			return f, nil
+		}
 		return tooLarge(info.Size()), nil
 	}
 
@@ -1097,6 +1106,12 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 		return unopened(walker, relPath, fs.SkipIrregular, info.ModTime().Unix()), nil
 	case err != nil:
 		return FileFacts{}, err
+	}
+
+	// A SQL export is a data dump to the full walk, decided before anything
+	// else about its content, and never parsed.
+	if f, ok := contentSkipped(walker, relPath, info, src); ok {
+		return f, nil
 	}
 
 	// A binary file is recorded as the full walk records it: skipped, no hash,
@@ -1409,6 +1424,24 @@ func writeIncrementalReferences(
 // unopened records relPath as the full walk records a file it refused to open:
 // skipped, with the reason as its parse error, and its language from the name
 // alone.
+// contentSkipped records a file the full walk would skip by its size and head
+// (binary or a data dump) as the walk records it: unread, its size kept. ok is
+// false when the walk would read it, or would call it only too large.
+func contentSkipped(walker *fs.Walker, relPath string, info iofs.FileInfo, head []byte) (FileFacts, bool) {
+	var reason string
+	switch walker.ContentSkip(relPath, info.Size(), head) {
+	case fs.SkipBinary:
+		reason = fs.SkipBinary
+	case fs.SkipDataDump:
+		reason = dataDumpError()
+	default:
+		return FileFacts{}, false
+	}
+	facts := unopened(walker, relPath, reason, info.ModTime().Unix())
+	facts.File.SizeBytes = info.Size()
+	return facts, true
+}
+
 func unopened(walker *fs.Walker, relPath, reason string, modTime int64) FileFacts {
 	det := walker.Detect(relPath, nil)
 	facts := FileFacts{File: model.File{

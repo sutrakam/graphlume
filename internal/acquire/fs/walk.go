@@ -693,15 +693,7 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 			}
 		}
 		d.setDetection(w.detector.Detect(rel, nil, siblings))
-		d.Skipped, d.SkipReason = true, SkipTooLarge
-		// A spreadsheet or archive over the limit is binary first: raising
-		// the limit would never index it, so "too large" was the wrong
-		// advice. The same sniff as a file under the limit, of its head only.
-		if headIsBinary(full) {
-			d.SkipReason = SkipBinary
-		} else if !w.includeDataDumps && isDataExt(rel) {
-			d.SkipReason = SkipDataDump
-		}
+		d.Skipped, d.SkipReason = true, w.oversizedReason(full, rel)
 		return d
 	}
 
@@ -767,6 +759,48 @@ func (w *Walker) inspect(full, rel string, entry iofs.DirEntry, siblings func() 
 		d.setDetection(w.detector.Detect(rel, nil, siblings))
 	}
 	return d
+}
+
+// oversizedReason is why a file over the size limit is skipped. A
+// spreadsheet or archive over the limit is binary first: raising the limit
+// would never index it, so "too large" would be the wrong advice. The same
+// sniff as a file under the limit, of its head only. A data file over the
+// limit is a data dump, unless index.include_data_dumps admits those.
+func (w *Walker) oversizedReason(full, rel string) string {
+	switch {
+	case headIsBinary(full):
+		return SkipBinary
+	case !w.includeDataDumps && isDataExt(rel):
+		return SkipDataDump
+	}
+	return SkipTooLarge
+}
+
+// SniffLen is how much of a file's head ContentSkip needs.
+const SniffLen = binarySniffLen
+
+// ContentSkip is the walk's verdict on a file it would skip by its size and
+// head alone: too large, binary or a data dump, or "" when the walk would
+// read it. head is the file's first SniffLen bytes (fewer if it is shorter).
+// A caller handed a bare path (the incremental path) reads the head its own
+// guarded way and asks this, so it records the file as a full walk would.
+func (w *Walker) ContentSkip(rel string, size int64, head []byte) string {
+	if len(head) > SniffLen {
+		head = head[:SniffLen]
+	}
+	if size > w.maxFileSize {
+		switch {
+		case IsBinaryHead(head):
+			return SkipBinary
+		case !w.includeDataDumps && isDataExt(rel):
+			return SkipDataDump
+		}
+		return SkipTooLarge
+	}
+	if !w.includeDataDumps && strings.ToLower(path.Ext(rel)) == ".sql" && headIsRows(head) {
+		return SkipDataDump
+	}
+	return ""
 }
 
 // headIsBinary reports whether the first binarySniffLen bytes of a file hold a
