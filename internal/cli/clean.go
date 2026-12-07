@@ -782,6 +782,13 @@ func projectCleanRefusal(root, home string) string {
 // their own editors too (Claude Code writes ~/.claude.json while it runs); a
 // truncate-and-write could leave either side reading half a file.
 func writeFileAtomic(path string, data []byte) error {
+	return writeFileAtomicMode(path, data, 0o600)
+}
+
+// writeFileAtomicMode is writeFileAtomic for a file that, when it does not
+// exist yet, is created with mode (a hook script 0755, a file of the
+// repository's 0644). An existing file keeps its own mode.
+func writeFileAtomicMode(path string, data []byte, mode os.FileMode) error {
 	target := path
 	if lfi, err := os.Lstat(path); err == nil && lfi.Mode()&os.ModeSymlink != 0 {
 		resolved, err := filepath.EvalSymlinks(path)
@@ -790,7 +797,6 @@ func writeFileAtomic(path string, data []byte) error {
 		}
 		target = resolved
 	}
-	mode := os.FileMode(0o600)
 	if fi, err := os.Stat(target); err == nil {
 		mode = fi.Mode().Perm()
 	}

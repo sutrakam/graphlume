@@ -29,7 +29,7 @@ func persistWorkspace(root, name string) error {
 	if !workspaceName.MatchString(name) || strings.Contains(name, "..") {
 		return fmt.Errorf("--workspace %q: not a workspace name or a directory of this repository", name)
 	}
-	return os.WriteFile(p, []byte(name+"\n"), 0o600)
+	return writeFileAtomic(p, []byte(name+"\n"))
 }
 
 func persistedWorkspace(root string) string {

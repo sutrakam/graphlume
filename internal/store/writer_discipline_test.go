@@ -2,35 +2,14 @@ package store
 
 import (
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 )
 
-// Side-database migrations read the schema version and then write, so they
-// begin on the writer connection, which takes the write lock at BEGIN.
-func TestSideDatabaseMigrationsUseTheWriter(t *testing.T) {
-	re := regexp.MustCompile(`\bdb\.BeginTx\(`)
-	files, err := filepath.Glob("*_schema.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(files) == 0 {
-		t.Fatal("no *_schema.go files found")
-	}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i, line := range strings.Split(string(b), "\n") {
-			if re.MatchString(line) {
-				t.Errorf("%s:%d begins a migration on the reader pool; use db.BeginWrite(ctx)", f, i+1)
-			}
-		}
-	}
-}
+// Writes on a *store.DB, the side databases' migrations included, are checked
+// by type in internal/archtest (writer_test.go). This file keeps the one case
+// that check cannot see: that Migrate looks the writer up at all.
 
 // The index's own migrations write too. Migrate is handed the reader pool by
 // its callers, so it takes the writer (writerOf) and nothing in migrate.go

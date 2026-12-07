@@ -347,7 +347,7 @@ func runAgentWrite(cmd *cobra.Command, path string, force bool) error {
 			return fmt.Errorf("agent: create %s: %w", dir, err)
 		}
 	}
-	if err := os.WriteFile(path, []byte(agentGuidance), 0o600); err != nil {
+	if err := writeFileAtomic(path, []byte(agentGuidance)); err != nil {
 		return fmt.Errorf("agent: write %s: %w", path, err)
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "wrote %s (%d bytes)\n", path, len(agentGuidance))

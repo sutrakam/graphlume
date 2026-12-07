@@ -166,7 +166,7 @@ func addLine(path, line string) (bool, error) {
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		// 0644: a file of the repository's, for everyone who checks it out.
-		return true, os.WriteFile(path, []byte(line+nl), 0o644) //nolint:gosec // G306: see above
+		return true, writeFileAtomicMode(path, []byte(line+nl), 0o644)
 	}
 	return true, writeFileAtomic(path, []byte(text+line+nl))
 }

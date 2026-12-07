@@ -65,7 +65,7 @@ func (l *Ledger) AddFocus(ctx context.Context, fs []Focus) error {
 		if f.Line <= 0 || len(f.PathKey) != 64 {
 			continue
 		}
-		if _, err := l.db.ExecContext(ctx, `INSERT INTO hook_focus (session_id, ts, path_hash, line) VALUES (?, ?, ?, ?)`,
+		if _, err := l.db.Writer().ExecContext(ctx, `INSERT INTO hook_focus (session_id, ts, path_hash, line) VALUES (?, ?, ?, ?)`,
 			session(f.Session), f.Time.Unix(), f.PathKey, f.Line); err != nil {
 			return err
 		}
@@ -75,7 +75,7 @@ func (l *Ledger) AddFocus(ctx context.Context, fs []Focus) error {
 
 // AddRead writes one read row.
 func (l *Ledger) AddRead(ctx context.Context, r ReadRow) error {
-	_, err := l.db.ExecContext(ctx, `INSERT INTO hook_reads (session_id, ts, path_hash, bytes, ranged, rewritten) VALUES (?, ?, ?, ?, ?, ?)`,
+	_, err := l.db.Writer().ExecContext(ctx, `INSERT INTO hook_reads (session_id, ts, path_hash, bytes, ranged, rewritten) VALUES (?, ?, ?, ?, ?, ?)`,
 		session(r.Session), r.Time.Unix(), r.Hash, max(r.Bytes, 0), bit(r.Ranged), bit(r.Rewritten))
 	return err
 }

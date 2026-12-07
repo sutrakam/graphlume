@@ -279,8 +279,16 @@ func (r *Resolver) fmConstruct(c call) decision {
 	if len(files) > 1 {
 		return ambiguousCall
 	}
+	if len(types) == 1 {
+		return bound(candidate{types[0], model.ConfidenceHigh, ruleConstructs + " (" + c.ref.Name + ")"})
+	}
+	// Several classes of the name in one file. Declarations of one definition
+	// are that definition; different ones leave the choice a guess.
 	sortCandidates(types)
-	return bound(candidate{types[0], model.ConfidenceHigh, ruleConstructs + " (" + c.ref.Name + ")"})
+	if first, ok := firstDeclaration(types); ok {
+		return bound(candidate{first, model.ConfidenceHigh, ruleConstructs + " (" + c.ref.Name + ")"})
+	}
+	return bound(candidate{types[0], model.ConfidenceLow, ruleConstructs + " (" + c.ref.Name + "), several definitions of the name"})
 }
 
 // fmMember binds a call to the member of a type the file or one it imports declares.

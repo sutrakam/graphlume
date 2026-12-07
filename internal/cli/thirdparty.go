@@ -423,7 +423,7 @@ downloaded and no package manager is run. A licence not found locally is
 			detectModuleLicenses(cmd.Context(), root, mods)
 			stop()
 			want := renderThirdParty(mods)
-			if err := os.WriteFile(path, []byte(want), 0o600); err != nil {
+			if err := writeFileAtomic(path, []byte(want)); err != nil {
 				return fmt.Errorf("write %s: %w", thirdPartyFile, err)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%swrote %s (%d modules)\n", donePrefix(cmd.OutOrStdout()), thirdPartyFile, len(mods))

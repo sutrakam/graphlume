@@ -256,14 +256,14 @@ func readBriefTarget(root, rel string) (content string, exists bool, err error) 
 	return string(b), true, nil
 }
 
-// writeBriefTarget writes the merged file. An existing file keeps its mode:
-// os.WriteFile applies the permission only when it creates one.
+// writeBriefTarget writes the merged file, atomically (writeFileAtomic). An
+// existing file keeps its mode.
 func writeBriefTarget(root, rel, content string, exists bool) error {
 	verb := "update"
 	if !exists {
 		verb = "create"
 	}
-	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte(content), 0o600); err != nil {
+	if err := writeFileAtomic(filepath.Join(root, filepath.FromSlash(rel)), []byte(content)); err != nil {
 		return fmt.Errorf("brief: %s %s: %w", verb, rel, err)
 	}
 	return nil

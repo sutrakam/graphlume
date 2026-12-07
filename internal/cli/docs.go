@@ -154,7 +154,7 @@ func writeDocs(_ stdctx.Context, cmd *cobra.Command, dir string, files map[strin
 	}
 	for _, name := range []string{"ARCHITECTURE.md", "CAPABILITIES.md"} {
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(files[name]), 0o600); err != nil {
+		if err := writeFileAtomic(path, []byte(files[name])); err != nil {
 			return fmt.Errorf("docs: write %s: %w", path, err)
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "wrote %s\n", path)

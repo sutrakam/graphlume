@@ -517,7 +517,7 @@ func (h *gitHistory) storeCommits(c *historyCache) {
 		return
 	}
 	if data, err := json.Marshal(c); err == nil {
-		_ = os.WriteFile(h.cachePath, data, 0o600)
+		_ = writeFileAtomic(h.cachePath, data)
 	}
 }
 

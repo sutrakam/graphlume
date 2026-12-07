@@ -385,7 +385,7 @@ func installSingleHook(path, name, block string) (HookState, error) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		content := "#!/bin/sh\n" + block
-		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+		if err := writeFileAtomicMode(path, []byte(content), 0o755); err != nil {
 			return HookState{}, fmt.Errorf("hooks: write %s: %w", path, err)
 		}
 		return HookState{Path: path, Installed: true}, nil
@@ -401,7 +401,7 @@ func installSingleHook(path, name, block string) (HookState, error) {
 	if len(lines) > 0 && !isShellShebang(lines[0]) {
 		auxPath := path + "-graphlume"
 		auxContent := "#!/bin/sh\n" + block
-		if err := os.WriteFile(auxPath, []byte(auxContent), 0o755); err != nil {
+		if err := writeFileAtomicMode(auxPath, []byte(auxContent), 0o755); err != nil {
 			return HookState{}, fmt.Errorf("hooks: write auxiliary %s: %w", auxPath, err)
 		}
 		wired := strings.Contains(text, filepath.Base(auxPath))
@@ -434,11 +434,11 @@ func installSingleHook(path, name, block string) (HookState, error) {
 }
 
 func writeHook(path, content string) error {
-	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+	if err := writeFileAtomicMode(path, []byte(content), 0o755); err != nil {
 		return fmt.Errorf("hooks: write %s: %w", path, err)
 	}
-	// WriteFile does not chmod an existing file, and a hook Git cannot execute
-	// is a hook that silently never runs.
+	// An existing file keeps its own mode through the write, and a hook Git
+	// cannot execute is a hook that silently never runs.
 	if err := os.Chmod(path, 0o755); err != nil {
 		return fmt.Errorf("hooks: chmod %s: %w", path, err)
 	}

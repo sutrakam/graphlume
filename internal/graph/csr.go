@@ -188,7 +188,7 @@ type loadedEdge struct {
 // placed into outEdges and inEdges; the records are then dropped. The transient cost is
 // 12 bytes per edge instead of a second read of the table.
 func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
-	tx, err := g.db.BeginTx(ctx, nil)
+	tx, err := g.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("csr: begin tx for run %d: %w", runID, err)
 	}
