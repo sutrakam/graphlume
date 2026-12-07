@@ -80,6 +80,10 @@ type ImportResult struct {
 	// their source was found by mapping, not named by the compiler
 	// (provenOnlyIfDirect), whatever engine.edge_correctness says.
 	Mapped int
+	// MatchedByName counts edges stored as high rather than exact because a
+	// source or target definition matched no indexed symbol on its line and
+	// was joined by its name, unique in the file (provenOnlyIfDirect).
+	MatchedByName int
 
 	// FileAnchored counts relations SCIP attributed to a file rather than to an
 	// enclosing definition. GraphLume's index has no file-scope symbols, so
@@ -159,6 +163,10 @@ func (r ImportResult) Summary() string {
 			"index holds were attached to the enclosing definition or to the file's top level\n",
 			r.Reattributed)
 	}
+	if r.MatchedByName > 0 {
+		fmt.Fprintf(&b, "         %d edge(s) stored as high, not exact: a definition at one end "+
+			"matched no indexed symbol on its line and was joined by its name\n", r.MatchedByName)
+	}
 	if r.Promote.NameMismatch > 0 {
 		fmt.Fprintf(&b, "         %d call line(s) left as REFERENCES: the compiler's target "+
 			"there is not named as any call the parser recorded on that line\n",
@@ -201,15 +209,25 @@ type symbolKey struct {
 
 // symbolTable is the repository's indexed symbols, keyed for matching.
 type symbolTable struct {
+	// byKey is the direct join. A key that several indexed symbols share (one
+	// line holding two declarations of a name: a macro expansion, one-line
+	// overloads) maps to ambiguousID: picking whichever came last would hand
+	// one of them the other's edges at exact, and a SCIP key besides.
 	byKey map[symbolKey]int64
 	// byPathName resolves a name that matched no exact line, but ONLY when it
 	// is unique in its file. Indexers and parsers occasionally disagree by a
 	// line on a decorated or annotated declaration; they never disagree about
 	// which file a definition is in. Ambiguous names are left out entirely
 	// rather than guessed between, because picking one of two overloads is how
-	// an "exact" edge ends up pointing at the wrong function.
+	// an "exact" edge ends up pointing at the wrong function. Even unique, it
+	// is still a guess (attrib.ByName): the definition on that line may be one
+	// the index does not hold, so edges resting on it are not stored as proof.
 	byPathName map[string][]int64
 }
+
+// ambiguousID marks a byKey entry shared by several symbols. Row ids start at
+// 1, so it is never a symbol's.
+const ambiguousID int64 = 0
 
 func newSymbolTable(syms []model.Symbol, pathOf map[int64]string) *symbolTable {
 	t := &symbolTable{
@@ -222,31 +240,38 @@ func newSymbolTable(syms []model.Symbol, pathOf map[int64]string) *symbolTable {
 		if !ok || s.Kind == model.KindFile {
 			continue
 		}
-		t.byKey[symbolKey{path: path, name: s.Name, line: s.Range.Start.Line}] = s.ID
+		k := symbolKey{path: path, name: s.Name, line: s.Range.Start.Line}
+		if prev, dup := t.byKey[k]; dup && prev != s.ID {
+			t.byKey[k] = ambiguousID
+		} else {
+			t.byKey[k] = s.ID
+		}
 		pn := path + "\x00" + s.Name
 		t.byPathName[pn] = append(t.byPathName[pn], s.ID)
 	}
 	return t
 }
 
-// lookup finds the indexed symbol a compiler definition refers to.
-func (t *symbolTable) lookup(path, name string, line int) (int64, bool) {
+// lookup finds the indexed symbol a compiler definition refers to, and says
+// how: attrib.ByLineAndName for the direct join, attrib.ByName for the by-name
+// fallback, attrib.NoMatch for none. strict refuses the fallback.
+//
+// A line shared by several symbols of the name matches nothing, and does not
+// fall back either: the same name twice in the file is never unique.
+func (t *symbolTable) lookup(path, name string, line int, strict bool) (int64, attrib.Match) {
 	if id, ok := t.byKey[symbolKey{path: path, name: name, line: line}]; ok {
-		return id, true
+		if id == ambiguousID {
+			return 0, attrib.NoMatch
+		}
+		return id, attrib.ByLineAndName
+	}
+	if strict {
+		return 0, attrib.NoMatch
 	}
 	if ids := t.byPathName[path+"\x00"+name]; len(ids) == 1 {
-		return ids[0], true
+		return ids[0], attrib.ByName
 	}
-	return 0, false
-}
-
-// lookupMode is lookup, optionally without the by-name fallback.
-func (t *symbolTable) lookupMode(path, name string, line int, strict bool) (int64, bool) {
-	if !strict {
-		return t.lookup(path, name, line)
-	}
-	id, ok := t.byKey[symbolKey{path: path, name: name, line: line}]
-	return id, ok
+	return 0, attrib.NoMatch
 }
 
 // Importer attaches a pre-built SCIP index to an already-indexed repository.
@@ -508,7 +533,8 @@ type RestoreSpec struct {
 // matches any definition (path, name and line, else the name when it is unique
 // in the file), so a function that moved down a few lines is found and one that
 // was deleted matches nothing: the edge is left as the heuristic resolver
-// bound it. No other fact of a stale document is used: not its references (the
+// bound it. A target found by its name rather than its line is put back at
+// high, not exact (ImportResult.MatchedByName). No other fact of a stale document is used: not its references (the
 // positions have moved), not its relationships.
 //
 // Nothing here is collected into a Proof: coverage rows belong to the pass that
@@ -680,6 +706,10 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	// Pass 1: join compiler definitions to indexed symbols. It reads lines, not
 	// columns, so it asks for no text to convert them (runMode.ingest).
 	fqnToID := make(map[string]int64, tb.symbols)
+	// The definitions joined by name alone (symbolTable.lookup): an edge with
+	// one of them as an endpoint is the index's guess at what the compiler
+	// meant, and is stored as such (provenOnlyIfDirect).
+	byName := map[string]struct{}{}
 	checked := map[string]bool{}
 	// Restore only: the definitions of documents that are no longer fresh, which
 	// are the targets whose incoming edges may have been deleted.
@@ -736,14 +766,16 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			// edge to the function.
 			stale := mode.restore != nil && !mode.restore.Fresh(f.Path)
 			var id int64
-			var ok bool
+			how := attrib.NoMatch
 			if stale {
-				id, ok = keyed[s.FQN]
+				if kid, ok := keyed[s.FQN]; ok {
+					id, how = kid, attrib.BySymbol
+				}
 			}
-			if !ok {
-				id, ok = table.lookupMode(f.Path, s.Name, s.Range.Start.Line, mode.strict || isLocalFQN(s.FQN))
+			if how == attrib.NoMatch {
+				id, how = table.lookup(f.Path, s.Name, s.Range.Start.Line, mode.strict || isLocalFQN(s.FQN))
 			}
-			if !ok {
+			if how == attrib.NoMatch {
 				res.SymbolsUnmatched++
 				if len(res.UnmatchedSymbols) < maxUnmatchedSymbolSamples {
 					res.UnmatchedSymbols = append(res.UnmatchedSymbols,
@@ -753,12 +785,13 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			}
 			res.SymbolsMatched++
 			fqnToID[s.FQN] = id
+			if !how.Direct() {
+				byName[s.FQN] = struct{}{}
+			}
 			// Only an exact line join of a fresh document is a fact worth
 			// keeping; the by-name fallback is a guess.
-			if !stale && !isLocalFQN(s.FQN) {
-				if exact, hit := table.byKey[symbolKey{path: f.Path, name: s.Name, line: s.Range.Start.Line}]; hit && exact == id {
-					record = append(record, registry.SCIPKey{Symbol: s.FQN, SymbolID: id})
-				}
+			if !stale && !isLocalFQN(s.FQN) && how == attrib.ByLineAndName {
+				record = append(record, registry.SCIPKey{Symbol: s.FQN, SymbolID: id})
 			}
 			if restoreDst != nil && !mode.restore.Fresh(f.Path) {
 				restoreDst[id] = struct{}{}
@@ -859,9 +892,22 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 				mode.proof.site(f.Path, site, siteTarget{matched: matched, defined: defined, defPath: d.path, kind: d.kind})
 			}
 		}
-		edges, unresolved, err := f.Edges(lookup)
+		edges, from, unresolved, err := f.RelationEdges(lookup)
 		if err != nil {
 			return fmt.Errorf("resolve edges for %s: %w", f.Path, err)
+		}
+		// Relation.Edge stamps every edge exact; one whose source or target was
+		// matched by name alone is not proven to connect these two symbols.
+		for i := range edges {
+			_, srcGuess := byName[from[i].SrcFQN]
+			_, dstGuess := byName[from[i].DstFQN]
+			if !srcGuess && !dstGuess {
+				continue
+			}
+			if c := provenOnlyIfDirect(edges[i].Confidence, attrib.ByName); c != edges[i].Confidence {
+				edges[i].Confidence = c
+				res.MatchedByName++
+			}
 		}
 		if !mode.strict && len(unresolved) > 0 {
 			// A relation the compiler placed in a definition this index does not
