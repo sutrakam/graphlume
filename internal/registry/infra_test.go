@@ -525,3 +525,41 @@ func TestServicesSharingAContextAreSeparatedByTheirDockerfile(t *testing.T) {
 		t.Fatalf("want 2 bound, 1 ambiguous, 2 edges: %+v", st)
 	}
 }
+
+// A unit whose Dockerfile is at the context root (or that names none) most
+// likely copies the whole context, a sibling's Dockerfile directory included.
+// It says nothing about which part of the context it is, so it cannot be
+// ruled out: the file stays ambiguous rather than binding to the sibling alone.
+func TestARootDockerfileUnitIsNotRuledOutByASiblingsDockerfileDirectory(t *testing.T) {
+	for _, rootDF := range []string{"", "Dockerfile"} {
+		t.Run("dockerfile="+rootDF, func(t *testing.T) {
+			ctx := context.Background()
+			r, _ := newTestRegistry(t)
+			run, err := r.BeginRun(ctx, "auto", "rev")
+			if err != nil {
+				t.Fatalf("begin run: %v", err)
+			}
+			stageManifest(t, r, run.ID, "docker-compose.yml", []InfraUnit{
+				{Name: "api", Type: "service", Format: "compose", BuildContext: "backend", Dockerfile: rootDF, Line: 2},
+				{Name: "worker", Type: "service", Format: "compose", BuildContext: "backend", Dockerfile: "worker/Dockerfile", Line: 8},
+			}, nil)
+
+			got, err := r.UnitsForPath(ctx, run.ID, "backend/worker/tasks.py")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 2 || !got[0].Ambiguous {
+				t.Fatalf("api's root Dockerfile may copy worker/ too; want both, ambiguous, got %+v", got)
+			}
+
+			addEndpoint(t, r, run.ID, "backend/worker/tasks.py", "GET /tasks")
+			st, err := r.BindInfraUnits(ctx, run.ID)
+			if err != nil {
+				t.Fatalf("bind: %v", err)
+			}
+			if st.Bound != 0 || st.Ambiguous != 1 || st.Edges != 0 {
+				t.Fatalf("want the endpoint refused as ambiguous: %+v", st)
+			}
+		})
+	}
+}

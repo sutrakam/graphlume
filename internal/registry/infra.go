@@ -631,14 +631,25 @@ func deepestContaining(units []unitContext, filePath string) []int {
 // those whose Dockerfile directory contains the file, preferring the deepest
 // such directory. When none does — shared code every Dockerfile copies — the
 // candidates are returned unchanged and the ambiguity stands.
+//
+// It narrows only when every candidate names a Dockerfile directory inside
+// the context. A unit with none (a Dockerfile at the context root, or one
+// that names none, escapes the context, is absolute or a URL) says nothing
+// about which part of the context it ships, most likely all of it, so it
+// cannot be ruled out and the ambiguity stands.
 func narrowByDockerfile(units []unitContext, cands []int, filePath string) []int {
 	if len(cands) < 2 {
 		return cands
 	}
+	for _, i := range cands {
+		if units[i].dockerDir == "" {
+			return cands
+		}
+	}
 	best := -1
 	for _, i := range cands {
 		u := units[i]
-		if u.dockerDir != "" && contextContains(u.dockerDir, filePath) && contextDepth(u.dockerDir) > best {
+		if contextContains(u.dockerDir, filePath) && contextDepth(u.dockerDir) > best {
 			best = contextDepth(u.dockerDir)
 		}
 	}
@@ -648,7 +659,7 @@ func narrowByDockerfile(units []unitContext, cands []int, filePath string) []int
 	var out []int
 	for _, i := range cands {
 		u := units[i]
-		if u.dockerDir != "" && contextContains(u.dockerDir, filePath) && contextDepth(u.dockerDir) == best {
+		if contextContains(u.dockerDir, filePath) && contextDepth(u.dockerDir) == best {
 			out = append(out, i)
 		}
 	}
