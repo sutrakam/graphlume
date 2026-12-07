@@ -230,7 +230,7 @@ EXAMPLES:
 
 			// 1. Terminate this user's running GraphLume processes.
 			if processes || all {
-				pids, err := killGraphlumeProcesses(dryRun)
+				pids, registryOnly, err := killGraphlumeProcesses(dryRun)
 				if err != nil {
 					g.Log().Warn("kill processes", "error", err)
 				}
@@ -240,8 +240,14 @@ EXAMPLES:
 						verb = "Would terminate"
 					}
 					_, _ = fmt.Fprintf(out, "%s %s %d running GraphLume process(es) (PIDs: %s)\n", headMark(out, dryRun), verb, len(pids), joinPIDs(pids))
-				} else if processes {
+				} else if processes && !registryOnly {
 					_, _ = fmt.Fprintln(out, infoMark(out)+" No running GraphLume processes found.")
+				}
+				// Without pgrep only the registered long-running processes
+				// (serve, watch, ui, enrich, auto-index) can be found, so
+				// "none found" would be a claim this run cannot make.
+				if registryOnly {
+					_, _ = fmt.Fprintln(out, warnTitle(out, "[WARN]")+" Only registered GraphLume processes (serve, watch, ui, enrich, auto-index) can be found on this system; stop any other running graphlume command yourself before removing its files.")
 				}
 			}
 
@@ -390,7 +396,26 @@ func stopProjectProcesses(root string, dryRun bool) []int {
 	return pids
 }
 
-func killGraphlumeProcesses(dryRun bool) ([]int, error) {
+// pgrepUsable reports whether processes can be listed with pgrep: not on
+// Windows, where there is none and os.Getuid is -1, nor where it is not
+// installed. A test replaces it.
+var pgrepUsable = func() bool {
+	if runtime.GOOS == "windows" {
+		return false
+	}
+	_, err := exec.LookPath("pgrep")
+	return err == nil
+}
+
+// killGraphlumeProcesses stops this user's running GraphLume processes and
+// returns their pids. registryOnly is true when pgrep could not be used and
+// only the processes in the process registry were looked at: then an empty
+// list does not mean nothing is running.
+func killGraphlumeProcesses(dryRun bool) (pids []int, registryOnly bool, err error) {
+	if !pgrepUsable() {
+		pids, err := stopRegisteredProcesses(dryRun)
+		return pids, true, err
+	}
 	// Exact executable name only. `pgrep -f graphlume` matched any command
 	// line containing the word: an editor, a shell or `go test` running in a
 	// checkout named graphlume, a `tail` of its log. Those must never be
@@ -398,7 +423,7 @@ func killGraphlumeProcesses(dryRun bool) ([]int, error) {
 	selfPID := os.Getpid()
 	out, pgrepErr := exec.Command("pgrep", pgrepGraphlumeArgs()...).Output() //nolint:gosec // G204: fixed arguments and this process's own uid
 	if pgrepErr != nil {
-		return nil, nil //nolint:nilerr // no match, or no pgrep: nothing to stop
+		return nil, false, nil //nolint:nilerr // no match: nothing to stop
 	}
 	var stopped []int
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
@@ -415,6 +440,31 @@ func killGraphlumeProcesses(dryRun bool) ([]int, error) {
 			}
 		}
 		stopped = append(stopped, pid)
+	}
+	return stopped, false, nil
+}
+
+// stopRegisteredProcesses stops every process in the process registry, of
+// any project. The registry holds only this user's entries, and listing it
+// drops any whose pid is no longer the GraphLume command it names, so a
+// reused pid is not signalled.
+func stopRegisteredProcesses(dryRun bool) ([]int, error) {
+	entries, err := projectProcesses()
+	if err != nil {
+		return nil, err
+	}
+	self := os.Getpid()
+	var stopped []int
+	for _, e := range entries {
+		if e.PID <= 1 || e.PID == self {
+			continue
+		}
+		if !dryRun {
+			if err := stopProcess(e.PID); err != nil {
+				continue // already gone
+			}
+		}
+		stopped = append(stopped, e.PID)
 	}
 	return stopped, nil
 }
