@@ -79,7 +79,15 @@ func TestReplaceInPlaceKeepsTheTextOfUnchangedBytes(t *testing.T) {
 	}
 	integrity()
 
-	// New bytes: the text is rewritten.
+	// New bytes: the text is rewritten. Another file's text row is written
+	// first, so a rewritten row cannot take the old row's rowid again (FTS5,
+	// like any rowid table, hands out one past the largest).
+	other := "func betaFn() {}\n"
+	if err := r.ReplaceFile(ctx, run.ID, &model.File{Path: "b.go", Language: "go", ContentHash: "hb"},
+		[]model.Symbol{inplaceSym(-1, model.KindFunction, "betaFn", 1, 1, 0)}, nil,
+		WithStableIdentity(), WithContent(other)); err != nil {
+		t.Fatal(err)
+	}
 	text = v2
 	replace("h2", &text)
 	if ftsRowid() == first {
