@@ -120,8 +120,15 @@ var depsMigrations = map[int]func(ctx context.Context, tx *sql.Tx) error{}
 // InitDepsDB opens or creates deps.db, applies its schema and migrates an
 // older one. A file written by a newer build is refused with
 // *ErrDepsSchemaNewer before anything is changed.
+//
+// One connection, as hooks.db has: a deps.Store is used by one goroutine at a
+// time (a CLI command, or the service's single background fill), every query
+// it makes outside a transaction finishes before the next begins, and none is
+// made on the store while one of its transactions is open, so nothing waits
+// on a second connection. The separate writer, the eight-connection reader
+// pool, its pragma sampling and the WAL guard were all cost and no use here.
 func InitDepsDB(ctx context.Context, path string) (*DB, error) {
-	db, err := Open(ctx, Options{Path: path})
+	db, err := Open(ctx, Options{Path: path, SingleConn: true})
 	if err != nil {
 		return nil, fmt.Errorf("open deps db %s: %w", path, err)
 	}
@@ -164,13 +171,15 @@ func migrateDeps(ctx context.Context, db *DB) error {
 
 // OpenDepsDBReadOnly opens an existing deps.db for lookups. It never creates
 // or migrates: a missing file is an error, a newer schema *ErrDepsSchemaNewer
-// and an older one (or none) *ErrDepsSchemaOutdated.
+// and an older one (or none) *ErrDepsSchemaOutdated. One connection, as for
+// InitDepsDB: a lookup opens it, reads a package and its symbols one query
+// after another, and closes it.
 func OpenDepsDBReadOnly(ctx context.Context, path string) (*DB, error) {
 	// Open creates the parent directory, which a query must not do.
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("open deps db %s: %w", path, err)
 	}
-	db, err := Open(ctx, Options{Path: path, ReadOnly: true})
+	db, err := Open(ctx, Options{Path: path, ReadOnly: true, SingleConn: true})
 	if err != nil {
 		return nil, fmt.Errorf("open deps db %s: %w", path, err)
 	}
