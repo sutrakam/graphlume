@@ -26,3 +26,17 @@ func TestZeroEgressIsAGateThatCanFail(t *testing.T) {
 		}
 	}
 }
+
+// The full image's claim is proof with no network: the gate runs it with
+// --network none on a mixed Go + TypeScript + Python repository and fails
+// unless every one of the three languages has compiler-proven files.
+func TestZeroEgressChecksTheFullImage(t *testing.T) {
+	s := repoFile(t, "scripts/verify-zero-egress.sh")
+	for _, want := range []string{"--full-image", "ZERO_EGRESS_FULL", "--user 0:0", "--entrypoint bash",
+		"resolve --accuracy exact", "indexers list --strict", "for lang in go typescript python",
+		"has no compiler-proven files", "tsconfig.json", "pyproject.toml"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("verify-zero-egress.sh lacks %q", want)
+		}
+	}
+}

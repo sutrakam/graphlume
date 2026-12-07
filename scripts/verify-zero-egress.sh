@@ -14,7 +14,7 @@
 # container the script refuses to run when any network interface besides
 # loopback is up, so it cannot pass with the network on.
 #
-#   scripts/verify-zero-egress.sh --model-asset FILE [--arch amd64|arm64] [--strace] [--negative-control]
+#   scripts/verify-zero-egress.sh (--model-asset FILE | --full-image TAG) [--arch amd64|arm64] [--strace] [--negative-control]
 #
 # --strace runs every step under strace (connect, sendto, sendmsg) and fails
 # on any AF_INET/AF_INET6 address other than loopback, so an attempt the
@@ -28,15 +28,26 @@
 # check reads is fetched into a scratch module cache on this machine; that is
 # the only download, and it happens outside the container. ZERO_EGRESS_LOG=FILE
 # keeps every command's output.
+#
+# --full-image TAG checks the full edition's image (Dockerfile.full) instead:
+# no binary is built, no model asset is read and no module cache is made. The
+# image runs with --network none, as root so the script can write its mixed
+# repository (Go, TypeScript and Python: go.mod, tsconfig.json, pyproject.toml)
+# and, with --strace, so the strace image can install strace. It runs init,
+# index, resolve --accuracy exact and indexers list --strict, and fails unless
+# each of the three languages has compiler-proven files: the toolchains the
+# image ships must prove them with no download.
 set -euo pipefail
 
 asset=""
+full_image=""
 arch=""
 strace_on=0
 negative=0
 while [ $# -gt 0 ]; do
   case $1 in
   --model-asset) asset=$2; shift 2 ;;
+  --full-image) full_image=$2; shift 2 ;;
   --arch) arch=$2; shift 2 ;;
   --strace) strace_on=1; shift ;;
   --negative-control) negative=1; shift ;;
@@ -56,9 +67,14 @@ if [ "${ZERO_EGRESS_INSIDE:-}" = 1 ]; then
       exit 3
     fi
   done
-  export HOME=/tmp/home GOMODCACHE=/modcache GOFLAGS=-mod=mod GOTOOLCHAIN=local GOPROXY=off
+  if [ "${ZERO_EGRESS_FULL:-}" = 1 ]; then
+    export HOME=/tmp/home
+    gl=/usr/local/bin/graphlume
+  else
+    export HOME=/tmp/home GOMODCACHE=/modcache GOFLAGS=-mod=mod GOTOOLCHAIN=local GOPROXY=off
+    gl=/gl/graphlume
+  fi
   mkdir -p "$HOME"
-  gl=/gl/graphlume
   log=/out/run.log
   : >"$log"
   n=0
@@ -72,35 +88,95 @@ if [ "${ZERO_EGRESS_INSIDE:-}" = 1 ]; then
       "$@" >>"$log" 2>&1 || { echo "verify-zero-egress: failed: $*" | tee -a "$log"; tail -20 "$log"; exit 1; }
     fi
   }
-  cp -R /fixtures/payment-platform /tmp/payment
-  cd /tmp/payment
-  git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm fixture
-  step "$gl" init
-  step "$gl" index
-  step env GRAPHLUME_ENRICH=foreground "$gl" resolve --accuracy fast
-  step "$gl" semantic enable --model-dir /assets --yes
-  step "$gl" semantic status
-  step "$gl" tool call search --args '{"query":"refund a captured payment","mode":"hybrid"}'
-  if ! grep -q 'Semantic search: on' "$log" || ! grep -q 'discovery_mode=semantic_seed' "$log"; then
-    echo "verify-zero-egress: the hybrid search found nothing by meaning" | tee -a "$log"
-    exit 1
-  fi
-  java=$(git ls-files 'src/main/java/*.java' | head -1)
-  step "$gl" tool call skeleton path="$java"
-  echo "// changed" >>"$java"
-  step "$gl" verify --changed "$java"
-  step "$gl" doctor
-  step bash -c 'echo "{\"context_window\":{\"used_percentage\":8}}" | '"$gl"' statusline'
-  grep -q 'Ctx 8%' "$log" || { echo "verify-zero-egress: statusline did not read its input" | tee -a "$log"; exit 1; }
+  if [ "${ZERO_EGRESS_FULL:-}" = 1 ]; then
+    # A mixed repository: Go, TypeScript and Python, each a real project the
+    # image's toolchains must prove with no network.
+    mkdir -p /tmp/mixed/util /tmp/mixed/src /tmp/mixed/app
+    cd /tmp/mixed
+    cat >go.mod <<'EOF'
+module example.com/mixed
 
-  cp -R /gomod /tmp/gomod
-  cd /tmp/gomod
-  git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm module
-  step "$gl" init
-  step "$gl" index
-  step "$gl" deps warm
-  step "$gl" deps lookup github.com/google/uuid New
-  grep -q 'func New' "$log" || { echo "verify-zero-egress: deps lookup did not return uuid.New" | tee -a "$log"; exit 1; }
+go 1.22
+EOF
+    cat >main.go <<'EOF'
+package main
+
+import "example.com/mixed/util"
+
+func main() { util.Hello() }
+EOF
+    cat >util/util.go <<'EOF'
+package util
+
+func Hello() {}
+EOF
+    cat >package.json <<'EOF'
+{"name":"mixed","version":"1.0.0","private":true}
+EOF
+    cat >tsconfig.json <<'EOF'
+{"compilerOptions":{"strict":true,"module":"commonjs","target":"es2020"},"include":["src"]}
+EOF
+    cat >src/greet.ts <<'EOF'
+export function greet(n: string): string { return "hi " + n; }
+EOF
+    cat >src/main.ts <<'EOF'
+import { greet } from "./greet"; console.log(greet("x"));
+EOF
+    cat >pyproject.toml <<'EOF'
+[project]
+name = "mixed"
+version = "0.1.0"
+EOF
+    : >app/__init__.py
+    cat >app/util.py <<'EOF'
+def helper():
+    return 1
+EOF
+    cat >app/main.py <<'EOF'
+from app.util import helper
+
+print(helper())
+EOF
+    git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm mixed
+    step "$gl" init
+    step "$gl" index
+    step env GRAPHLUME_ENRICH=foreground "$gl" resolve --accuracy exact
+    step "$gl" indexers list --strict
+    for lang in go typescript python; do
+      awk -v l="$lang" '$1 == l && /[1-9][0-9.]*%/ { ok = 1 } END { exit !ok }' "$log" \
+        || { echo "verify-zero-egress: $lang has no compiler-proven files" | tee -a "$log"; exit 1; }
+    done
+  else
+    cp -R /fixtures/payment-platform /tmp/payment
+    cd /tmp/payment
+    git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm fixture
+    step "$gl" init
+    step "$gl" index
+    step env GRAPHLUME_ENRICH=foreground "$gl" resolve --accuracy fast
+    step "$gl" semantic enable --model-dir /assets --yes
+    step "$gl" semantic status
+    step "$gl" tool call search --args '{"query":"refund a captured payment","mode":"hybrid"}'
+    if ! grep -q 'Semantic search: on' "$log" || ! grep -q 'discovery_mode=semantic_seed' "$log"; then
+      echo "verify-zero-egress: the hybrid search found nothing by meaning" | tee -a "$log"
+      exit 1
+    fi
+    java=$(git ls-files 'src/main/java/*.java' | head -1)
+    step "$gl" tool call skeleton path="$java"
+    echo "// changed" >>"$java"
+    step "$gl" verify --changed "$java"
+    step "$gl" doctor
+    step bash -c 'echo "{\"context_window\":{\"used_percentage\":8}}" | '"$gl"' statusline'
+    grep -q 'Ctx 8%' "$log" || { echo "verify-zero-egress: statusline did not read its input" | tee -a "$log"; exit 1; }
+
+    cp -R /gomod /tmp/gomod
+    cd /tmp/gomod
+    git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm module
+    step "$gl" init
+    step "$gl" index
+    step "$gl" deps warm
+    step "$gl" deps lookup github.com/google/uuid New
+    grep -q 'func New' "$log" || { echo "verify-zero-egress: deps lookup did not return uuid.New" | tee -a "$log"; exit 1; }
+  fi
 
   if [ "${ZERO_EGRESS_NEGATIVE:-0}" = 1 ]; then
     # A connection attempt whose error is thrown away: only the trace sees it.
@@ -123,8 +199,11 @@ if [ "${ZERO_EGRESS_INSIDE:-}" = 1 ]; then
 fi
 
 # --- on the host ----------------------------------------------------------
-[ -n "$asset" ] || { echo "usage: $0 --model-asset FILE [--arch amd64|arm64] [--strace] [--negative-control]" >&2; exit 2; }
-[ -f "$asset" ] || { echo "verify-zero-egress: no model asset at $asset" >&2; exit 2; }
+if [ -z "$asset" ] && [ -z "$full_image" ]; then
+  echo "usage: scripts/verify-zero-egress.sh (--model-asset FILE | --full-image TAG) [--arch amd64|arm64] [--strace] [--negative-control]" >&2
+  exit 2
+fi
+[ -n "$full_image" ] || [ -f "$asset" ] || { echo "verify-zero-egress: no model asset at $asset" >&2; exit 2; }
 if ! command -v docker >/dev/null || ! docker info >/dev/null 2>&1; then
   echo "verify-zero-egress: Docker is not running" >&2
   exit 2
@@ -137,12 +216,14 @@ if [ -z "$arch" ]; then
   esac
 fi
 image=golang:1.26.11
+[ -z "$full_image" ] || image=$full_image
 docker_args=()
 if [ "$strace_on" = 1 ]; then
   # strace is installed while the network is still there, into a local image;
   # the check itself runs with --network none.
   docker build -q -t graphlume-zero-egress:strace - >/dev/null <<EOF
 FROM $image
+USER root
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends strace && rm -rf /var/lib/apt/lists/*
 EOF
   image=graphlume-zero-egress:strace
@@ -152,6 +233,20 @@ fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/zero-egress.XXXXXX")
 trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
+
+if [ -n "$full_image" ]; then
+  # The full image brings its own binary and toolchains: nothing is built or
+  # fetched here. Root inside the container, so the script can write its
+  # repository; the image's own user is 65532.
+  mkdir -p "$work/out"
+  docker run --rm --network none --user 0:0 --entrypoint bash -e ZERO_EGRESS_INSIDE=1 -e ZERO_EGRESS_FULL=1 "${docker_args[@]}" \
+    -v "$root/scripts/verify-zero-egress.sh:/verify.sh:ro" \
+    -v "$work/out:/out" \
+    "$image" /verify.sh || rc=$?
+  [ -z "${ZERO_EGRESS_LOG:-}" ] || cp "$work/out/run.log" "$ZERO_EGRESS_LOG"
+  exit "${rc:-0}"
+fi
+
 mkdir -p "$work/gl" "$work/assets" "$work/out" "$work/gomod" "$work/modcache"
 (cd "$root" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$work/gl/graphlume" ./cmd/graphlume)
 cp "$asset" "$work/assets/"
