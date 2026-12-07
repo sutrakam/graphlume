@@ -249,6 +249,7 @@ func (r *Registry) replaceFileTx(
 	}
 
 	if o.hasContent {
+		o.content = searchableText(o.content)
 		res, err := st.fts.ExecContext(ctx, file.Path, o.content, search.ExpandIdentifiers(o.content))
 		if err != nil {
 			return fmt.Errorf("registry: ReplaceFile %q: index text: %w", file.Path, err)

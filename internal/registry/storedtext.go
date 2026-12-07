@@ -119,6 +119,7 @@ func (r *Registry) RewriteStoredFileText(ctx context.Context, changes []StoredFi
 	}
 
 	for _, c := range changes {
+		c.Text = searchableText(c.Text)
 		if _, err := del.ExecContext(ctx, c.FTSRowID); err != nil {
 			return fmt.Errorf("registry: rewrite file text of %q: %w", c.Path, err)
 		}

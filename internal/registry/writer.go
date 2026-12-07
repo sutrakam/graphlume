@@ -271,6 +271,7 @@ func (w *Writer) IndexExpandedFileText(ctx context.Context, fileID int64, path, 
 	if err := w.ensureTx(ctx); err != nil {
 		return err
 	}
+	content, expanded = searchableText(content), searchableText(expanded)
 	res, err := w.exec(ctx, w.st.fts, path, content, expanded)
 	if err != nil {
 		return w.fail(fmt.Errorf("registry: index text for %q: %w", path, err))

@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"strings"
+	"unicode/utf8"
 )
 
 // File text, in one of two layouts of one index:
@@ -146,4 +148,29 @@ func (r *Registry) CompressFileText(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("registry: compress file text: commit: %w", err)
 	}
 	return moved, nil
+}
+
+// searchableText is s with every NUL byte made a space and every byte that is
+// not part of valid UTF-8 made '?'. The walker decides a file is text from its
+// head, so either can sit further in, and neither belongs in the search index
+// or in a snippet. One byte stays one byte: offsets the parsers recorded into
+// the file still point at the same text.
+func searchableText(s string) string {
+	if utf8.ValidString(s) && strings.IndexByte(s, 0) < 0 {
+		return s
+	}
+	b := []byte(s)
+	for i := 0; i < len(b); {
+		if b[i] == 0 {
+			b[i] = ' '
+			i++
+			continue
+		}
+		r, n := utf8.DecodeRune(b[i:])
+		if r == utf8.RuneError && n == 1 {
+			b[i] = '?'
+		}
+		i += n
+	}
+	return string(b)
 }
