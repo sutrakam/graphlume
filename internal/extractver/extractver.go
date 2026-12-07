@@ -23,7 +23,13 @@ import (
 // 4: a syntax tree exactly one level past the query depth bound is counted as
 // past it whatever its deepest nodes are, in every language, and a masked
 // re-parse is held to the same bound.
-const Shared = "4"
+//
+// 5: rows changed in several languages at once: no outbound calls from Go or
+// JS/TS test files; Spring routes name package-private handlers, take each
+// class's own prefix and read the path attribute (Java, Kotlin); and the cgo
+// backend's queries anchor Go consts and vars, read a decorated Python
+// function once and define TypeScript function-valued bindings.
+const Shared = "5"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).
