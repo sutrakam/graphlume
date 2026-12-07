@@ -932,8 +932,11 @@ repository's own npm install or build) is printed for you to run.`,
 func newIndexersBundleCmd(g *Global) *cobra.Command {
 	var out, platform string
 	cmd := &cobra.Command{
-		Use:   "bundle",
-		Short: "Write the pinned indexers for a platform into one file for an offline machine",
+		Use: "bundle",
+		// Its output is one line of prose; --json is refused rather than
+		// answered with text a script cannot parse.
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Write the pinned indexers for a platform into one file for an offline machine",
 		Long: `Downloads every pinned, checksum-verified indexer file for a
 platform (this one unless --platform names another): the npm closures of
 scip-typescript and scip-python, standalone releases, and the managed Node,
@@ -976,8 +979,10 @@ Docker images are not bundled; use docker save for those.`,
 func newIndexersStageCmd(g *Global) *cobra.Command {
 	var from, into string
 	cmd := &cobra.Command{
-		Use:   "stage",
-		Short: "Lay out a toolchain pack as a full edition's read-only toolchains folder",
+		Use: "stage",
+		// Prose only, like bundle: --json is refused, not answered in text.
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Lay out a toolchain pack as a full edition's read-only toolchains folder",
 		Long: `Installs a pack written by indexers bundle into a new folder, for the
 platform the pack was built for, checking every file against this binary's
 pins, and writes .graphlume-toolchains.json there with each file's size and

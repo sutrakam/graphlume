@@ -158,8 +158,6 @@ var jsonKeySkipped = map[string]string{
 	"index pull":            "downloads an index from a remote",
 	"deps warm":             "downloads package sources",
 	"indexers install":      "downloads indexers; its document is checked by TestIndexersInstallJSONKeys",
-	"indexers bundle":       "downloads indexers",
-	"indexers stage":        "needs a toolchain pack, which indexers bundle downloads",
 	"events topic":          "the fixture has no event topic to name",
 	"setup":                 "writes agent configuration in the user's home directory",
 }

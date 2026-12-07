@@ -206,7 +206,7 @@ EXAMPLES:
 					_, _ = fmt.Fprintf(out, "    %s\n", t.Root)
 				}
 				u.Prompt("Are you sure you want to proceed?", false)
-				scanner := bufio.NewScanner(os.Stdin)
+				scanner := bufio.NewScanner(cmd.InOrStdin())
 				if scanner.Scan() {
 					ans := strings.ToLower(strings.TrimSpace(scanner.Text()))
 					if ans != "y" && ans != "yes" {
@@ -228,11 +228,18 @@ EXAMPLES:
 				_, _ = fmt.Fprintf(out, "%s Cleaning %d project(s); parts: %s\n", infoMark(out), len(targets), strings.Join(parts.names(), ", "))
 			}
 
+			// stepFailures are the machine-wide steps that failed. They count
+			// toward the exit status as a project that could not be cleaned
+			// does: a warning alone let `clean` exit 0 with processes still
+			// running or agents still registered.
+			var stepFailures []string
+
 			// 1. Terminate this user's running GraphLume processes.
 			if processes || all {
 				pids, registryOnly, err := killGraphlumeProcesses(dryRun)
 				if err != nil {
 					g.Log().Warn("kill processes", "error", err)
+					stepFailures = append(stepFailures, "stop processes: "+err.Error())
 				}
 				if len(pids) > 0 {
 					verb := "Terminated"
@@ -256,6 +263,7 @@ EXAMPLES:
 				agentActions, err := cleanAgentConfigs(home, root, dryRun)
 				if err != nil {
 					g.Log().Warn("clean agents", "error", err)
+					stepFailures = append(stepFailures, "unregister agents: "+err.Error())
 				}
 				if len(agentActions) > 0 {
 					verb := "Unregistered"
@@ -330,8 +338,13 @@ EXAMPLES:
 			} else {
 				_, _ = fmt.Fprintln(out, "\nGraphLume cleanup complete.")
 			}
-			if failed > 0 {
+			switch {
+			case failed > 0 && len(stepFailures) > 0:
+				return fmt.Errorf("%d project(s) could not be cleaned completely; %s", failed, strings.Join(stepFailures, "; "))
+			case failed > 0:
 				return fmt.Errorf("%d project(s) could not be cleaned completely", failed)
+			case len(stepFailures) > 0:
+				return fmt.Errorf("cleanup did not finish: %s", strings.Join(stepFailures, "; "))
 			}
 			return nil
 		},

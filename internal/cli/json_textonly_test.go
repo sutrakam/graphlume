@@ -19,6 +19,7 @@ func TestTextOnlyCommandsRefuseJSON(t *testing.T) {
 		{"logs"}, {"indexers", "fix"}, {"statusline", "install"},
 		{"statusline", "remove"}, {"policy", "explain"}, {"install"}, {"bundle"},
 		{"hook", "wrap", "--", "true"}, {"report", "pr", "--arch", "missing.json"},
+		{"indexers", "bundle", "--out", "x.tar.gz"}, {"indexers", "stage", "--from", "x", "--into", "y"},
 	} {
 		_, err := runRoot(t, append([]string{"--json", "--project", t.TempDir()}, args...)...)
 		if err == nil || !errors.Is(err, errInvalidArgument) || !strings.Contains(err.Error(), "has no --json output") {
@@ -46,9 +47,10 @@ func TestTextOnlyMarkIsOnlyOnRunnableLeaves(t *testing.T) {
 	}
 	walk(NewRoot())
 	// 14: report pr joined when the JSON key audit found it printing its
-	// Markdown comment under --json.
-	if marked != 14 {
-		t.Errorf("%d commands marked text-only, want 14; update this test with the reason when the set changes", marked)
+	// Markdown comment under --json. 16: indexers bundle and stage, which
+	// printed prose under --json and were skipped by the key audit.
+	if marked != 16 {
+		t.Errorf("%d commands marked text-only, want 16; update this test with the reason when the set changes", marked)
 	}
 }
 
