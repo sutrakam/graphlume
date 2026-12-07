@@ -149,8 +149,10 @@ type Result struct {
 //     truncates, the nodes kept are the MaxNodes cheapest: a chain of proofs
 //     is never dropped behind a shorter chain of guesses.
 //
-//   - Node.Depth is the fewest hops from a root. Cycles terminate and
-//     diamonds are not double-counted.
+//   - Node.Depth is the fewest hops from a root, except with
+//     engine.edge_correctness on (below), where it is the hop count of the
+//     strongest floor's route, and PrunedHub.Depth follows it. Cycles
+//     terminate and diamonds are not double-counted.
 //
 //   - Node.Via, Node.Confidence and its cost come from the node's cheapest
 //     route within MaxDepth hops (ties: stronger path confidence, fewer hops,
@@ -244,14 +246,19 @@ func (r Result) finish() Result {
 		}
 		return r.Nodes[i].SymbolID < r.Nodes[j].SymbolID
 	})
-	// PrunedHubs is discovered in whatever order SQLite returned frontier rows
-	// in, which is not an order callers may depend on. (Depth, SymbolID) is
-	// total here because a node is pruned at most once, at one depth.
+	r.sortPrunedHubs()
+	return r
+}
+
+// sortPrunedHubs orders PrunedHubs by (Depth, SymbolID). They are discovered
+// in whatever order SQLite returned frontier rows in, which is not an order
+// callers may depend on. The order is total because a node is pruned at most
+// once, at one depth.
+func (r *Result) sortPrunedHubs() {
 	sort.Slice(r.PrunedHubs, func(i, j int) bool {
 		if r.PrunedHubs[i].Depth != r.PrunedHubs[j].Depth {
 			return r.PrunedHubs[i].Depth < r.PrunedHubs[j].Depth
 		}
 		return r.PrunedHubs[i].SymbolID < r.PrunedHubs[j].SymbolID
 	})
-	return r
 }

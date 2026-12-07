@@ -52,7 +52,7 @@ type PrunedHub struct {
 	// context-free property of the node.
 	Degree int `json:"degree"`
 
-	// Depth is the hop count at which the node sat when it was refused.
+	// Depth is the same node's Node.Depth in the result.
 	Depth int `json:"depth"`
 }
 

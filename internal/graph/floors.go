@@ -64,6 +64,12 @@ func (g *Graph) floorPasses(ctx context.Context, q Query) (Result, error) {
 			}
 		}
 	}
+	// A pruned hub is still a node, and its record must carry the depth the
+	// floors just gave that node.
+	for i, ph := range weakest.PrunedHubs {
+		weakest.PrunedHubs[i].Depth = weakest.Nodes[at[ph.SymbolID]].Depth
+	}
+	weakest.sortPrunedHubs()
 	sort.Slice(weakest.Nodes, func(i, j int) bool {
 		a, b := weakest.Nodes[i], weakest.Nodes[j]
 		if a.Depth != b.Depth {
