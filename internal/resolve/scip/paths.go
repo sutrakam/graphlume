@@ -36,6 +36,14 @@ const (
 	// and why ambiguous matches are refused rather than picked from.
 	StrategySuffix Strategy = "suffix-match"
 
+	// StrategyCaseFold means the document path differed from exactly one
+	// known file only in letter case, and no known file matched it exactly.
+	// An indexer run on a case-insensitive file system (macOS, Windows) can
+	// spell a path the way it was opened rather than the way it is stored.
+	// Two known files that differ only in case are refused, as suffix
+	// matching refuses two candidates.
+	StrategyCaseFold Strategy = "case-insensitive"
+
 	// StrategyUnverified means the caller supplied no file list, so the
 	// computed path was accepted without checking that it names a file GraphLume
 	// indexed. Mismatch counts are meaningless in this mode, and saying so is
@@ -59,8 +67,9 @@ type pathMapper struct {
 	explicit string
 	prefix   string // derived from Metadata.project_root, set during ingest
 
-	known  map[string]struct{}
-	byBase map[string][]string // lazily built, only when suffix matching is reached
+	known   map[string]struct{}
+	byBase  map[string][]string // lazily built, only when suffix matching is reached
+	byLower map[string][]string // lazily built, only when case folding is reached
 }
 
 func newPathMapper(opts Options) *pathMapper {
@@ -163,7 +172,42 @@ func (m *pathMapper) resolve(docPath string) (string, Strategy, bool) {
 	if cand, ok := m.suffixMatch(clean); ok {
 		return cand, StrategySuffix, true
 	}
+	var cands []string
+	if m.prefix != "" {
+		cand := path.Join(m.prefix, clean)
+		cands = append(cands, cand, svelteCandidate(cand))
+	}
+	cands = append(cands, clean, svelteCandidate(clean))
+	if cand, ok := m.caseFoldMatch(cands); ok {
+		return cand, StrategyCaseFold, true
+	}
 	return "", "", false
+}
+
+// caseFoldMatch returns the one known file that some candidate names when
+// letter case is ignored. It is asked only after every exact strategy failed,
+// and fails when the candidates fold onto two or more known files.
+func (m *pathMapper) caseFoldMatch(cands []string) (string, bool) {
+	if m.byLower == nil {
+		m.byLower = make(map[string][]string, len(m.known))
+		for p := range m.known {
+			l := strings.ToLower(p)
+			m.byLower[l] = append(m.byLower[l], p)
+		}
+	}
+	var found string
+	for _, c := range cands {
+		if c == "" {
+			continue
+		}
+		for _, p := range m.byLower[strings.ToLower(c)] {
+			if found != "" && found != p {
+				return "", false
+			}
+			found = p
+		}
+	}
+	return found, found != ""
 }
 
 func (m *pathMapper) isKnown(p string) bool {

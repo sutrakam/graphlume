@@ -2,6 +2,7 @@ package infer
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
@@ -119,5 +120,12 @@ func overloadedReason(rule, owner string, o overloadChoice) string {
 	if owner != "" {
 		where = " on " + owner
 	}
-	return fmt.Sprintf("%s, overloaded: %s%s; the first (%s) was taken", rule, why, where, o.first.FQN)
+	return fmt.Sprintf("%s%s%s%s; the first (%s) was taken", rule, overloadedMarker, why, where, o.first.FQN)
 }
+
+// overloadedMarker is the text overloadedReason puts after the rule.
+const overloadedMarker = ", overloaded: "
+
+// isOverloadedReason reports whether a binding's reason is one overloadedReason
+// wrote: the binding named one of several overloads by choice.
+func isOverloadedReason(reason string) bool { return strings.Contains(reason, overloadedMarker) }

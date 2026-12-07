@@ -70,3 +70,32 @@ func TestUnjudgedIsEmptyWhenEverythingParses(t *testing.T) {
 		t.Fatalf("unjudged = %+v, want none", res.Unjudged)
 	}
 }
+
+// TestAnExternalTestOverAnUnparseableTestPackageIsUnjudged: the go tool builds
+// a directory's external test against the package with its in-package tests,
+// so when those do not parse the external test cannot be built either. Check
+// and Unparsed both name its files, with or without non-test files beside.
+func TestAnExternalTestOverAnUnparseableTestPackageIsUnjudged(t *testing.T) {
+	needGoroot(t)
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"go.mod":       "module example.com/u\n\ngo 1.22\n",
+		"tx/a_test.go": "package tx\n\nfunc h() int { return 1 \n",
+		"tx/b_test.go": "package tx_test\n\nfunc G() int { return 1 }\n",
+		"ty/t.go":      "package ty\n\nfunc T() int { return 1 }\n",
+		"ty/a_test.go": "package ty\n\nfunc h() int { return 1 \n",
+		"ty/b_test.go": "package ty_test\n\nfunc G() int { return 1 }\n",
+	})
+	want := []string{"tx/a_test.go", "tx/b_test.go", "ty/a_test.go", "ty/b_test.go"}
+	res := checkTree(t, root, nil)
+	if !reflect.DeepEqual(res.Unjudged.Files, want) {
+		t.Fatalf("Check: unjudged files = %v, want %v", res.Unjudged.Files, want)
+	}
+	got, err := Unparsed(context.Background(), Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, res.Unjudged) {
+		t.Fatalf("Unparsed = %+v, but Check found %+v", got, res.Unjudged)
+	}
+}

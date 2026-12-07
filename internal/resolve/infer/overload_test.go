@@ -168,3 +168,59 @@ func TestOnlyMemberRuleDoesNotSayOnlyForAnOverloadedName(t *testing.T) {
 		t.Fatalf("get(a, b) bound as %+v (%s), want declaration 3", got, why)
 	}
 }
+
+// TestCallableFirstNeverClaimsHighForATiedOverload: module-level functions of
+// one name in one file, in a language whose declarations of one name are
+// different functions, are a choice unless the argument count makes it. The
+// rules that bind through callableFirst (a module's own definitions, its
+// exports, a namespace file, a single-name import) record it as bindMember
+// does: low, and overloaded in the reason.
+func TestCallableFirstNeverClaimsHighForATiedOverload(t *testing.T) {
+	specs := New(nil, Options{}).specs
+	group := func(counts ...model.Arity) []registry.SymbolIndexEntry {
+		var out []registry.SymbolIndexEntry
+		for i, n := range counts {
+			out = append(out, withParams(def(int64(1+i), "function", "a/util.kt", "emit", 10), n))
+		}
+		return out
+	}
+	kotlin := call{spec: specs.For("kotlin"), ref: argsRef(1, "emit", model.ReceiverBare, "", 5, 1)}
+	got, ok := callableFirst(kotlin, group(model.KnownArity(1), model.KnownArity(1)), ruleImportedByName)
+	if !ok || got.confidence != model.ConfidenceLow || !strings.Contains(got.reason, ", overloaded:") {
+		t.Errorf("tied overloads: %+v, %v; want low and overloaded", got, ok)
+	}
+	got, ok = callableFirst(kotlin, group(model.KnownArity(2), model.KnownArity(1)), ruleImportedByName)
+	if !ok || got.confidence != model.ConfidenceHigh || got.entry.ID != 2 {
+		t.Errorf("the count picks one: %+v, %v; want id 2 at high", got, ok)
+	}
+	// TypeScript's overload signatures are declarations of one function.
+	ts := call{spec: specs.For("typescript"), ref: argsRef(1, "emit", model.ReceiverBare, "", 5, -1)}
+	got, ok = callableFirst(ts, group(model.ArityUnknown, model.ArityUnknown), "defined in the module")
+	if !ok || got.confidence != model.ConfidenceHigh || got.entry.ID != 1 {
+		t.Errorf("one function's declarations: %+v, %v; want the first at high", got, ok)
+	}
+}
+
+// TestProducerOverloadsDisagreeAcrossFilesOfOneType: a C++ or C# type may
+// declare overloads in several files of one directory (a header and its
+// source, partial classes), as oneDeclaration groups them. When the producing
+// call took one of them by choice and another returns a different type, the
+// variable's type is open, wherever in the directory the other is declared.
+func TestProducerOverloadsDisagreeAcrossFilesOfOneType(t *testing.T) {
+	taken := def(1, "method", "a/repo.h", "Repo.find", 10)
+	taken.ReturnType = "Customer"
+	other := def(2, "method", "a/repo_extra.cc", "Repo.find", 11)
+	other.ReturnType = "Order"
+	c := call{typesNamed: func(string) []registry.SymbolIndexEntry { return []registry.SymbolIndexEntry{taken, other} }}
+	o := overloadChoice{first: taken, declared: 2, allowed: 2, differ: true}
+	producer := candidate{taken, model.ConfidenceLow, overloadedReason(ruleEnclosingType, "Repo", o)}
+	if !c.producerOverloadsDisagree(producer) {
+		t.Error("overloads declared in two files of one directory were not seen to disagree")
+	}
+	far := other
+	far.FilePath = "b/repo_extra.cc"
+	c.typesNamed = func(string) []registry.SymbolIndexEntry { return []registry.SymbolIndexEntry{taken, far} }
+	if c.producerOverloadsDisagree(producer) {
+		t.Error("a declaration in another directory was taken for an overload")
+	}
+}

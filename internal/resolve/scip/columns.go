@@ -1,6 +1,7 @@
 package scip
 
 import (
+	"math"
 	"unicode/utf8"
 
 	scippb "github.com/scip-code/scip/bindings/go/scip"
@@ -15,6 +16,12 @@ type columnMap struct {
 	starts []int  // byte offset each line begins at
 	wide   []bool // whether the line holds a non-ASCII byte
 	utf16  bool   // UTF-16 units; false is UTF-32 (one unit per code point)
+	// unsure is set when a position could not be mapped against this text:
+	// a column on a line past the end of the text, or any position in a text
+	// holding a carriage return that does not end in a line feed, where the
+	// indexer's line numbering may not match this one. Such a document is
+	// counted in Stats.ColumnsUnconverted rather than ColumnsConverted.
+	unsure bool
 }
 
 // newColumnMap returns the map for text, or nil when text is all ASCII.
@@ -27,6 +34,8 @@ func newColumnMap(enc scippb.PositionEncoding, text string) *columnMap {
 		case c == '\n':
 			m.starts = append(m.starts, i+1)
 			m.wide = append(m.wide, false)
+		case c == '\r' && (i+1 == len(text) || text[i+1] != '\n'):
+			m.unsure = true
 		case c >= utf8.RuneSelf:
 			m.wide[len(m.wide)-1] = true
 			anyWide = true
@@ -42,7 +51,14 @@ func newColumnMap(enc scippb.PositionEncoding, text string) *columnMap {
 // column inside a surrogate pair moves to the next character; one past the
 // end of the line keeps its excess, so ranges stay ordered.
 func (m *columnMap) byteCol(line, col int32) int32 {
-	if m == nil || col <= 0 || line < 0 || int(line) >= len(m.starts) || !m.wide[line] {
+	if m == nil || col <= 0 || line < 0 {
+		return col
+	}
+	if int(line) >= len(m.starts) {
+		m.unsure = true
+		return col
+	}
+	if !m.wide[line] {
 		return col
 	}
 	start, end := m.starts[line], len(m.text)
@@ -50,9 +66,12 @@ func (m *columnMap) byteCol(line, col int32) int32 {
 		end = m.starts[line+1] - 1
 	}
 	s := m.text[start:end]
-	var units int32
+	// Counted in int64: col may be near math.MaxInt32, and adding the excess
+	// past the line's end to its length must not wrap.
+	var units int64
+	want := int64(col)
 	for i, r := range s {
-		if units >= col {
+		if units >= want {
 			return int32(i) //nolint:gosec // G115: a line of a file under the source size limit, far below 2^31 bytes
 		}
 		units++
@@ -60,7 +79,7 @@ func (m *columnMap) byteCol(line, col int32) int32 {
 			units++
 		}
 	}
-	return int32(len(s)) + (col - units) //nolint:gosec // G115: as above
+	return int32(min(int64(len(s))+max(want-units, 0), math.MaxInt32)) //nolint:gosec // G115: clamped to MaxInt32 above
 }
 
 // rng is r with both columns in bytes.

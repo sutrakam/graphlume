@@ -194,6 +194,17 @@ func newLoader(ctx context.Context, opts Options, root string, env func(string) 
 		l.stats.GOOS, l.stats.GOARCH = l.host.GOOS, l.host.GOARCH
 		l.sizes = types.SizesFor("gc", l.host.GOARCH)
 	}
+	if l.overlay != nil {
+		// Build constraints are read from the overlay's text where it has one,
+		// so a patch that adds or removes a //go:build line is judged as it
+		// will be built.
+		l.host.OpenFile = func(name string) (io.ReadCloser, error) {
+			if src, ok := l.overlay[name]; ok {
+				return io.NopCloser(bytes.NewReader(src)), nil
+			}
+			return os.Open(name) //nolint:gosec // a file of the repository, as build.Context would open it
+		}
+	}
 	if opts.Files != nil {
 		l.only = make(map[string]bool, len(opts.Files))
 		for _, f := range opts.Files {
@@ -210,6 +221,9 @@ type loader struct {
 	overlay  map[string][]byte // by absolute path
 	collect  bool
 	typeErrs []TypeError
+	// seenErr holds the errors already in typeErrs: a package's own file is
+	// checked again with its in-package tests, and says the same thing.
+	seenErr  map[TypeError]bool
 	errMu    sync.Mutex
 	fset     *token.FileSet
 	env      func(string) string
@@ -507,7 +521,11 @@ func (l *loader) scanDir(u *unit) bool {
 
 // packageName reads only the package clause and the imports of a file.
 func (l *loader) packageName(file string) (name string, cgo bool) {
-	f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ImportsOnly)
+	var src any // nil: read the file; a nil []byte would parse as empty
+	if b, ok := l.overlay[file]; ok {
+		src = b
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), file, src, parser.ImportsOnly)
 	if f == nil || (err != nil && f.Name == nil) {
 		return "", false
 	}
@@ -555,6 +573,14 @@ func (l *loader) process(u *unit) {
 	inPkg, xtest := l.splitTests(u)
 	if len(inPkg) > 0 {
 		l.checkVariant(u, varTest, nil, true)
+	}
+	if len(xtest) > 0 && u.parseFailed {
+		// The in-package tests did not parse. The go tool builds the external
+		// test against the package with those tests, so it cannot be built
+		// either; checking it against the package without them would judge a
+		// program that does not exist.
+		l.noteXTestUnjudged(u)
+		return
 	}
 	if len(xtest) > 0 {
 		under := u.res[varTest]
@@ -654,10 +680,19 @@ func (l *loader) checkVariant(u *unit, v variant, ov *override, extract bool) *v
 			}
 			hard++
 			if l.collect && extract && errors.As(err, &te) {
-				pos := te.Fset.Position(te.Pos)
+				// Unadjusted, as l.pos: a //line directive would move the
+				// error to the generator's file, often outside the root.
+				pos := te.Fset.PositionFor(te.Pos, false)
 				if rel, rerr := filepath.Rel(l.root, pos.Filename); rerr == nil && !strings.HasPrefix(rel, "..") {
+					e := TypeError{Path: filepath.ToSlash(rel), Line: pos.Line, Col: pos.Column, Msg: te.Msg}
 					l.errMu.Lock()
-					l.typeErrs = append(l.typeErrs, TypeError{Path: filepath.ToSlash(rel), Line: pos.Line, Col: pos.Column, Msg: te.Msg})
+					if !l.seenErr[e] {
+						if l.seenErr == nil {
+							l.seenErr = map[TypeError]bool{}
+						}
+						l.seenErr[e] = true
+						l.typeErrs = append(l.typeErrs, e)
+					}
 					l.errMu.Unlock()
 				}
 			}
@@ -1013,7 +1048,11 @@ func (l *loader) moduleDir(m *module, p string) string {
 				if strings.HasPrefix(r.New, "./") || strings.HasPrefix(r.New, "../") || filepath.IsAbs(r.New) {
 					local = r.New
 					if !filepath.IsAbs(local) {
-						local = filepath.Join(m.dir, local)
+						from := m.dir
+						if r.Dir != "" {
+							from = r.Dir
+						}
+						local = filepath.Join(from, local)
 					}
 				} else {
 					modPath, modVer = r.New, r.NewVersion
@@ -1332,10 +1371,23 @@ func (l *loader) probe(u *unit) {
 		return
 	}
 	inPkg, xtest := l.splitTests(u)
+	testOK := true
 	if len(inPkg) > 0 {
-		try(varTest)
+		testOK = try(varTest)
 	}
 	if len(xtest) > 0 {
-		try(varXTest)
+		if testOK {
+			try(varXTest)
+		} else {
+			l.noteXTestUnjudged(u) // as process does
+		}
+	}
+}
+
+// noteXTestUnjudged records u's external test files as unjudged, for a unit
+// whose in-package tests did not parse.
+func (l *loader) noteXTestUnjudged(u *unit) {
+	if _, report := l.variantFiles(u, varXTest); len(report) > 0 {
+		l.noteUnjudged(u, varXTest, report)
 	}
 }

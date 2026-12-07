@@ -186,8 +186,13 @@ func trimScriptExtension(p string) string {
 }
 
 // pathAliasPrefixes are the specifier prefixes that conventionally map to the
-// repository's own source root through a bundler or tsconfig `paths` entry.
-var pathAliasPrefixes = []string{"@/", "~/", "#/", "src/"}
+// project's own source root through a bundler or tsconfig `paths` entry.
+//
+// SvelteKit's `$lib` is src/lib, the alias its own tooling defines for every
+// app, and components and .ts/.js modules alike write it. It is read for every
+// script file: a specifier that begins with `$` is not a package name npm
+// accepts, so there is no package it could otherwise be.
+var pathAliasPrefixes = []string{"@/", "~/", "#/", "src/", "$lib/"}
 
 // scriptModule traces an ECMAScript import specifier to a module.
 //
@@ -221,17 +226,10 @@ func (r *Resolver) scriptModule(fromPath, specifier string) module {
 	}
 
 	rest := ""
-	prefixes := pathAliasPrefixes
-	if strings.HasSuffix(fromPath, ".svelte") {
-		// SvelteKit's `$lib` is src/lib, the alias its own tooling defines for
-		// every project, and a component's script is where it is written. It is
-		// read for a .svelte file alone: a `.ts` module of a SvelteKit app uses
-		// it too, but that file is TypeScript's to resolve and its behaviour is
-		// left as it was.
-		prefixes = append(append([]string{}, pathAliasPrefixes...), "$lib/")
-	}
-	for _, prefix := range prefixes {
+	aliased := false
+	for _, prefix := range pathAliasPrefixes {
 		if strings.HasPrefix(specifier, prefix) {
+			aliased = true
 			rest = strings.TrimPrefix(specifier, prefix)
 			if prefix == "src/" {
 				rest = specifier
@@ -266,8 +264,21 @@ func (r *Resolver) scriptModule(fromPath, specifier string) module {
 		}
 	}
 	suffix := "/" + strings.ToLower(trimScriptExtension(rest))
+	// An alias is defined by the importing file's project (its tsconfig, its
+	// bundler, SvelteKit's config), and names a file of that project. In a
+	// monorepo of several apps, a file of another app that ends the same way
+	// is not the one meant.
+	under := ""
+	if aliased {
+		if proj := r.layout.ProjectOf(fromPath); proj != "" {
+			under = proj + "/"
+		}
+	}
 	m.contains = func(c registry.SymbolIndexEntry) bool {
 		p := "/" + lowerNoExt(c.FilePath)
+		if under != "" && !strings.HasPrefix(p[1:], under) {
+			return false
+		}
 		return strings.HasSuffix(p, suffix) || strings.HasSuffix(p, suffix+"/index")
 	}
 	return m

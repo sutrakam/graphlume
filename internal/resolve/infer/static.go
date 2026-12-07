@@ -679,7 +679,7 @@ func (r *Resolver) sharedLibraryAlsoDefines(cands []registry.SymbolIndexEntry, p
 			continue
 		}
 		for _, seg := range strings.Split(path.Dir(filepath.ToSlash(c.FilePath)), "/") {
-			if sharedLibraryFolders[seg] {
+			if sharedLibraryFolders[strings.ToLower(seg)] {
 				return true
 			}
 		}
@@ -689,11 +689,13 @@ func (r *Resolver) sharedLibraryAlsoDefines(cands []registry.SymbolIndexEntry, p
 
 // subprojectOf returns the top-level service or package prefix for a file path in a monorepo,
 // or "" if the path does not belong to a recognized multi-project structure.
+// The top-level folder is matched without regard to case, as Layout.ProjectOf
+// reads directories; the prefix returned keeps the path's own case.
 func subprojectOf(p string) string {
 	clean := filepath.ToSlash(p)
 	parts := strings.Split(clean, "/")
 	if len(parts) >= 2 {
-		switch parts[0] {
+		switch strings.ToLower(parts[0]) {
 		case "services", "packages", "apps", "frontend", "modules", "components", "libs", "plugins", "microservices", "mobile", "projects", "clients", "tools":
 			return parts[0] + "/" + parts[1]
 		case "backend":
@@ -704,6 +706,22 @@ func subprojectOf(p string) string {
 		}
 	}
 	return ""
+}
+
+// pathPrefixOf returns the leading directories of file that proj names,
+// spelled as file spells them. A scope from Layout.ProjectOf is lower case,
+// and a registry query by path prefix compares bytes. When file does not lie
+// under proj, proj is returned as it is.
+func pathPrefixOf(file, proj string) string {
+	n := strings.Count(proj, "/") + 1
+	parts := strings.SplitN(filepath.ToSlash(file), "/", n+1)
+	if len(parts) <= n {
+		return proj
+	}
+	if prefix := strings.Join(parts[:n], "/"); strings.EqualFold(prefix, proj) {
+		return prefix
+	}
+	return proj
 }
 
 // isPythonTest reports whether a file path points to a Python test file.

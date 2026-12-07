@@ -1,6 +1,7 @@
 package infer
 
 import (
+	"path"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -85,13 +86,18 @@ func (r *Resolver) callReturned(c call, stats *Stats) (decision, bool) {
 // reason says so), and those overloads declare different return types.
 // `find(String)` and `find(int)` returning Customer and Order leave the
 // variable's type open, and the one taken first is wrong half the time.
+//
+// The overloads looked at are those oneDeclaration groups: one owner, in one
+// directory. A type whose members may sit in several files (a C++ header and
+// its source, C# partial classes) declares overloads in more than one.
 func (c call) producerOverloadsDisagree(producer candidate) bool {
-	if !strings.Contains(producer.reason, ", overloaded:") || c.typesNamed == nil {
+	if !isOverloadedReason(producer.reason) || c.typesNamed == nil {
 		return false
 	}
 	owner := ownerQual(producer.entry)
+	dir := path.Dir(producer.entry.FilePath)
 	for _, s := range c.typesNamed(producer.entry.Name) {
-		if s.ID != producer.entry.ID && s.FilePath == producer.entry.FilePath &&
+		if s.ID != producer.entry.ID && path.Dir(s.FilePath) == dir &&
 			ownerQual(s) == owner && s.ReturnType != producer.entry.ReturnType {
 			return true
 		}
@@ -116,7 +122,7 @@ func (c call) reassignmentsKeepType(t typeRef) bool {
 		self.ref = r
 		self.cands = c.typesNamed(r.Name)
 		d, ok := self.bindMember(t, ruleReturnedType)
-		if !ok || d.verdict != verdictBound || strings.Contains(d.best.reason, ", overloaded:") {
+		if !ok || d.verdict != verdictBound || isOverloadedReason(d.best.reason) {
 			return false
 		}
 		got, ok := c.returnedType(d.best.entry)

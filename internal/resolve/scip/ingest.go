@@ -117,7 +117,9 @@ type Stats struct {
 	// ColumnsConverted counts UTF-16 or UTF-32 documents whose columns were
 	// turned into bytes from the text Options.Text returned (those with a
 	// non-ASCII line). ColumnsUnconverted counts those whose text was not
-	// available: their columns stay in the indexer's units.
+	// available, or whose text could not map every position (an occurrence
+	// past its end, or a carriage return used as a line break): some or all
+	// of their columns stay in the indexer's units.
 	ColumnsConverted   int64
 	ColumnsUnconverted int64
 
@@ -145,7 +147,11 @@ type Stats struct {
 	// no source range. Such an occurrence cannot be evidence, and evidence is
 	// the point, so it is dropped — but counted, because a large number here
 	// means the index is malformed rather than that the code has no references.
-	Rangeless        int64
+	Rangeless int64
+	// InvalidRanges counts occurrences dropped because their range has a
+	// negative line or column or ends before it starts. Such a range cannot
+	// point at source text.
+	InvalidRanges    int64
 	Definitions      int64
 	References       int64
 	ImportReferences int64
@@ -376,11 +382,21 @@ func (run *ingestRun) columnsFor(d *scippb.Document, repoPath string) *columnMap
 		run.st.ColumnsUnconverted++
 		return nil
 	}
-	m := newColumnMap(enc, text)
-	if m != nil {
+	return newColumnMap(enc, text)
+}
+
+// countColumns records how document d's conversion went, once convert has
+// mapped every position through cols: a map that met a position it could not
+// map counts as unconverted, since some of the document's columns are still
+// in the indexer's units.
+func (run *ingestRun) countColumns(cols *columnMap) {
+	switch {
+	case cols == nil:
+	case cols.unsure:
+		run.st.ColumnsUnconverted++
+	default:
 		run.st.ColumnsConverted++
 	}
-	return m
 }
 
 func (run *ingestRun) visitDocument(ctx context.Context, d *scippb.Document) error {
@@ -411,7 +427,9 @@ func (run *ingestRun) visitDocument(ctx context.Context, d *scippb.Document) err
 		run.st.PositionEncoding = d.GetPositionEncoding().String()
 	}
 
-	facts := run.convert(d, repoPath, run.columnsFor(d, repoPath))
+	cols := run.columnsFor(d, repoPath)
+	facts := run.convert(d, repoPath, cols)
+	run.countColumns(cols)
 
 	run.emitting = true
 	err := run.emit(ctx, facts)
@@ -510,7 +528,7 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string, cols *columnM
 		if occ.GetSymbol() == "" {
 			continue
 		}
-		if occ.GetSymbolRoles()&int32(scippb.SymbolRole_Definition) != 0 {
+		if isDefinition(occ.GetSymbolRoles()) {
 			nDefs++
 		} else {
 			nRefs++
@@ -553,6 +571,7 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string, cols *columnM
 	defs := make(map[string]*definition, len(d.GetSymbols()))
 	seen := make(map[definitionKey]struct{}, len(d.GetSymbols()))
 	next := int64(-2)
+	all := make([]*definition, 0, nDefs)
 
 	// Pass 1: definitions. They must all exist before references are attributed,
 	// because a reference may precede the definition it sits inside only in
@@ -572,12 +591,16 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string, cols *columnM
 		if roles&int32(scippb.SymbolRole_WriteAccess) != 0 {
 			run.st.WriteAccesses++
 		}
-		if roles&int32(scippb.SymbolRole_Definition) == 0 {
+		if !isDefinition(roles) {
 			continue
 		}
 		rng, hasRange := occ.SourceRange()
 		if !hasRange {
 			run.st.Rangeless++
+			continue
+		}
+		if !validRange(rng) {
+			run.st.InvalidRanges++
 			continue
 		}
 		rng = cols.rng(rng)
@@ -595,10 +618,15 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string, cols *columnM
 		seen[key] = struct{}{}
 
 		def := &definition{fqn: fqn, placeholder: next, name: rng}
-		if enc, ok := occ.EnclosingSourceRange(); ok {
+		if enc, ok := occ.EnclosingSourceRange(); ok && validRange(enc) {
 			def.enclosing, def.hasBody = cols.rng(enc), true
 		}
+		// A symbol defined more than once in one file (a redefined Python
+		// function, say) keeps its last definition in defs, but every body
+		// stays a scope, so a reference inside an earlier body is still
+		// attributed to it.
 		defs[sym] = def
+		all = append(all, def)
 		next--
 		if run.opts.KeepSites {
 			if info := run.symbolInfo(sym); info.pkg != "" && !info.unnamed && !hasString(facts.Packages, info.pkg) {
@@ -610,17 +638,21 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string, cols *columnM
 		run.st.Symbols++
 	}
 
-	scopes := buildScopes(defs)
+	scopes := buildScopes(all)
 
 	// Pass 2: references.
 	for _, occ := range d.GetOccurrences() {
 		sym := occ.GetSymbol()
-		if sym == "" || occ.GetSymbolRoles()&int32(scippb.SymbolRole_Definition) != 0 {
+		if sym == "" || isDefinition(occ.GetSymbolRoles()) {
 			continue
 		}
 		rng, ok := occ.SourceRange()
 		if !ok {
 			run.st.Rangeless++
+			continue
+		}
+		if !validRange(rng) {
+			run.st.InvalidRanges++
 			continue
 		}
 		rng = cols.rng(rng)
@@ -697,6 +729,25 @@ func (run *ingestRun) convert(d *scippb.Document, repoPath string, cols *columnM
 	return facts
 }
 
+// isDefinition reports whether roles make an occurrence a definition. The
+// Definition bit alone is not enough: an occurrence that also carries
+// ForwardDefinition is a declaration of a symbol defined elsewhere, and is
+// read as a reference (see Ingest).
+func isDefinition(roles int32) bool {
+	return roles&int32(scippb.SymbolRole_Definition) != 0 &&
+		roles&int32(scippb.SymbolRole_ForwardDefinition) == 0
+}
+
+// validRange reports whether r can point at source text: no negative line or
+// column, and an end that does not come before its start. SourceRange does
+// not check this.
+func validRange(r scippb.Range) bool {
+	if r.Start.Line < 0 || r.Start.Character < 0 || r.End.Line < 0 || r.End.Character < 0 {
+		return false
+	}
+	return r.End.Line > r.Start.Line || (r.End.Line == r.Start.Line && r.End.Character >= r.Start.Character)
+}
+
 type definitionKey struct {
 	fqn  string
 	line int32
@@ -735,7 +786,7 @@ type scopeIndex []scope
 // recorded as the definition's extent. Lexical scopes nest, so scanning
 // backwards from the last scope starting at or before the position and taking
 // the first that contains it yields the innermost enclosing definition.
-func buildScopes(defs map[string]*definition) scopeIndex {
+func buildScopes(defs []*definition) scopeIndex {
 	idx := make(scopeIndex, 0, len(defs))
 	for _, d := range defs {
 		if d.hasBody {

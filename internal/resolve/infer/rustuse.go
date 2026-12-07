@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // # Rust: a bare call to a name a `use` brought in
@@ -153,8 +152,8 @@ func (r *Resolver) rustImportedBare(c call, reach []registry.SymbolIndexEntry) (
 		if len(group) == 0 {
 			return decision{}, false
 		}
-		if first, ok := callableFirst(c.ref, group); ok {
-			return bound(candidate{first, model.ConfidenceHigh, rule}), true
+		if cand, ok := callableFirst(c, group, rule); ok {
+			return bound(cand), true
 		}
 		return ambiguousCall, true
 	}
@@ -252,8 +251,8 @@ func (r *Resolver) rustScopedCall(c call, segs []string) (decision, bool) {
 		if len(found) == 0 {
 			return decision{}, false
 		}
-		if first, ok := callableFirst(c.ref, found); ok {
-			return bound(candidate{first, model.ConfidenceHigh, ruleQualifiedFile}), true
+		if cand, ok := callableFirst(c, found, ruleQualifiedFile); ok {
+			return bound(cand), true
 		}
 		return ambiguousCall, true
 	}

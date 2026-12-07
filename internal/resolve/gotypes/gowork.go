@@ -64,7 +64,10 @@ func loadWorkspace(root string) *workspace {
 			work.directive("replace", f[1:])
 		}
 	}
-	w.replace = append(w.replace, work.Replace...)
+	for _, r := range work.Replace {
+		r.Dir = root
+		w.replace = append(w.replace, r)
+	}
 	for _, u := range uses {
 		dir := filepath.Clean(filepath.Join(root, filepath.FromSlash(u)))
 		w.dirs[dir] = true
@@ -78,7 +81,10 @@ func loadWorkspace(root string) *workspace {
 				w.require[p] = v
 			}
 		}
-		w.replace = append(w.replace, mf.Replace...)
+		for _, r := range mf.Replace {
+			r.Dir = dir
+			w.replace = append(w.replace, r)
+		}
 	}
 	return w
 }

@@ -265,3 +265,24 @@ func TestCleanDocumentPathMapsTheVueShadowBack(t *testing.T) {
 		}
 	}
 }
+
+func TestCaseOnlyPathDifferenceMatchesOneFile(t *testing.T) {
+	m := newPathMapper(Options{RepoRoot: "/build/repo", KnownPaths: []string{"src/Components/Button.tsx", "src/util.ts"}})
+	got, strategy, ok := m.resolve("src/components/button.tsx")
+	if !ok || got != "src/Components/Button.tsx" || strategy != StrategyCaseFold {
+		t.Errorf("resolve = %q %q %v, want the indexed spelling by %q", got, strategy, ok, StrategyCaseFold)
+	}
+	if got, strategy, ok := m.resolve("src/util.ts"); !ok || got != "src/util.ts" || strategy != StrategyDocument {
+		t.Errorf("an exact match took %q %q %v", got, strategy, ok)
+	}
+}
+
+func TestCaseOnlyPathDifferenceRefusesTwoFiles(t *testing.T) {
+	m := newPathMapper(Options{RepoRoot: "/build/repo", KnownPaths: []string{"src/Readme.md", "src/README.md"}})
+	if got, _, ok := m.resolve("src/readme.md"); ok {
+		t.Errorf("two files differing only in case matched one: %q", got)
+	}
+	if got, _, ok := m.resolve("src/README.md"); !ok || got != "src/README.md" {
+		t.Errorf("an exact match was lost: %q %v", got, ok)
+	}
+}

@@ -595,8 +595,8 @@ func (r *Resolver) importedBare(c call, reach []registry.SymbolIndexEntry) (deci
 		}
 	}
 	if group := r.importedByName(c, c.ref.Name, reach); len(group) > 0 {
-		if first, ok := callableFirst(c.ref, group); ok {
-			return bound(candidate{first, model.ConfidenceHigh, ruleImportedByName}), true
+		if cand, ok := callableFirst(c, group, ruleImportedByName); ok {
+			return bound(cand), true
 		}
 		return ambiguousCall, true
 	}
@@ -1299,14 +1299,14 @@ func bindInModule(c call, m module, among []registry.SymbolIndexEntry, ruleDefin
 		}
 	}
 	if len(defined) > 0 {
-		if first, ok := callableFirst(c.ref, defined); ok {
-			return bound(candidate{first, model.ConfidenceHigh, ruleDefines}), true
+		if cand, ok := callableFirst(c, defined, ruleDefines); ok {
+			return bound(cand), true
 		}
 		return ambiguousCall, true
 	}
 	if len(beneath) > 0 {
-		if first, ok := callableFirst(c.ref, beneath); ok {
-			return bound(candidate{first, model.ConfidenceHigh, ruleReExports}), true
+		if cand, ok := callableFirst(c, beneath, ruleReExports); ok {
+			return bound(cand), true
 		}
 		return ambiguousCall, true
 	}
@@ -1317,7 +1317,13 @@ func bindInModule(c call, m module, among []registry.SymbolIndexEntry, ruleDefin
 // in one module: a function before a type of the same name (TypeScript
 // declares both under one name, and a call invokes the function), and among
 // several declarations of one function the one the argument count selects.
-func callableFirst(ref registry.Reference, group []registry.SymbolIndexEntry) (registry.SymbolIndexEntry, bool) {
+//
+// Where the language's declarations of one name are different functions
+// (CallTraits.Overloads) and the argument count does not leave one, the first
+// is a choice, and the binding is `low` with a reason saying it is overloaded,
+// as bindMember records a member overload. Otherwise the binding is `high`
+// under rule.
+func callableFirst(c call, group []registry.SymbolIndexEntry, rule string) (candidate, bool) {
 	var callables []registry.SymbolIndexEntry
 	for _, s := range group {
 		if isCallableKind(s.Kind) {
@@ -1327,15 +1333,23 @@ func callableFirst(ref registry.Reference, group []registry.SymbolIndexEntry) (r
 	if len(callables) > 0 {
 		group = callables
 	}
-	if first, ok := firstDeclaration(group); ok {
-		if len(group) > 1 {
-			if s, picked := preferByArity(ref, group); picked {
-				return s, true
-			}
-		}
-		return first, true
+	first, ok := firstDeclaration(group)
+	if !ok {
+		return candidate{}, false
 	}
-	return registry.SymbolIndexEntry{}, false
+	if len(group) > 1 {
+		if c.spec.Calls.Overloads {
+			o := chooseOverload(c.ref, group)
+			if o.overloaded() {
+				return candidate{o.first, model.ConfidenceLow, overloadedReason(rule, "", o)}, true
+			}
+			return candidate{o.first, model.ConfidenceHigh, rule}, true
+		}
+		if s, picked := preferByArity(c.ref, group); picked {
+			return candidate{s, model.ConfidenceHigh, rule}, true
+		}
+	}
+	return candidate{first, model.ConfidenceHigh, rule}, true
 }
 
 // callSelf binds `self.f()` and `this.f()`.
@@ -1539,8 +1553,8 @@ func ownExports(c call) decision {
 			here = append(here, s)
 		}
 	}
-	if first, ok := callableFirst(c.ref, here); ok {
-		return bound(candidate{first, model.ConfidenceHigh, ruleOwnExports})
+	if cand, ok := callableFirst(c, here, ruleOwnExports); ok {
+		return bound(cand)
 	}
 	return unresolvedCall
 }
@@ -1595,8 +1609,8 @@ func namespaceBeneath(c call, m module, namespace string) decision {
 			inFile = append(inFile, s)
 		}
 	}
-	if first, ok := callableFirst(c.ref, inFile); ok {
-		return bound(candidate{first, model.ConfidenceHigh, ruleQualifiedPackage})
+	if cand, ok := callableFirst(c, inFile, ruleQualifiedPackage); ok {
+		return bound(cand)
 	}
 	if len(inFile) > 0 {
 		return ambiguousCall
@@ -1786,8 +1800,8 @@ func (r *Resolver) callScoped(c call, stats *Stats) decision {
 				here = append(here, s)
 			}
 		}
-		if first, ok := callableFirst(c.ref, here); ok {
-			return bound(candidate{first, model.ConfidenceHigh, ruleQualifiedFile})
+		if cand, ok := callableFirst(c, here, ruleQualifiedFile); ok {
+			return bound(cand)
 		}
 		if last == "self" {
 			return unresolvedCall

@@ -75,7 +75,7 @@ func (r *Resolver) widenTruncated(ctx context.Context, fr registry.FileRefs, sym
 	}
 	if pc, ok := r.candidates.(PrefixCandidates); ok {
 		if proj := r.subprojectOf(fr.Path); proj != "" {
-			under, err := pc.InPathPrefix(ctx, cut, proj)
+			under, err := pc.InPathPrefix(ctx, cut, pathPrefixOf(fr.Path, proj))
 			if err != nil {
 				return err
 			}
