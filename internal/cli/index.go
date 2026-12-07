@@ -220,6 +220,13 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 	defer func() { _ = db.Close() }()
 
 	reg := registry.New(db)
+	// A full index that died leaves its uncommitted staging run, a whole copy
+	// of the index. The index lock is held, so no other writer owns it.
+	if reclaimed, err := reg.ReclaimAbandoned(ctx); err != nil {
+		return false, fmt.Errorf("reclaim abandoned runs: %w", err)
+	} else if len(reclaimed) > 0 {
+		g.Log().Warn("reclaimed abandoned index runs", "runs", reclaimed)
+	}
 	current, err := reg.CurrentRun(ctx)
 	if err != nil {
 		if errors.Is(err, registry.ErrNoCommittedRun) {

@@ -15,7 +15,6 @@ var knownGaps = map[string]string{
 
 	// A check of crashInvariants failing after any crash of one scenario
 	// ("crash/<scenario>/*/<check>", see crashCheckGap).
-	"crash/reindex-flip/*/uncommitted runs": "cli: the incremental path (tryIncremental) never calls ReclaimAbandoned, so the staging run of a full index that died stays until the next full index",
 }
 
 func oracleStrict() bool { return os.Getenv("GRAPHLUME_ORACLE_STRICT") == "1" }

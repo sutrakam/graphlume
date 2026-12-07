@@ -189,9 +189,11 @@ func refreshAt(t testing.TB, dbPath, root string) *harness {
 func refreshWith(t testing.TB, dbPath, root string, slicing RefreshOptions) *harness {
 	t.Helper()
 	ctx := context.Background()
-	// cli.tryIncremental: no ReclaimAbandoned here, as there is none there;
-	// only the full path (cli.runIndex) reclaims a dead run.
+	// cli.tryIncremental reclaims a dead run first, as the full path does.
 	h := openAt(t, dbPath, root)
+	if _, err := h.reg.ReclaimAbandoned(ctx); err != nil {
+		t.Fatal(err)
+	}
 	run, err := h.reg.CurrentRun(ctx)
 	if err != nil {
 		t.Fatal(err)
