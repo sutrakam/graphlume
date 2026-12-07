@@ -392,19 +392,15 @@ func (r *Registry) backfillDefinitionSlice(ctx context.Context, runID, after int
 		return 0, 0, false, fmt.Errorf("registry: backfill definitions: marker: %w", err)
 	}
 
-	args := make([]any, 0, len(fileIDs)+3)
-	args = append(args, runID, fn, method)
-	for _, id := range fileIDs {
-		args = append(args, id)
-	}
-	in := placeholders(len(fileIDs))
+	slice := jsonIDs(fileIDs)
 
 	spans := make(map[int64][]DefinitionSpan, len(fileIDs))
 	srows, err := tx.QueryContext(ctx, `
 		SELECT s.file_id, s.id, s.name, s.start_line, s.end_line, s.start_col, s.end_col
 		  FROM symbols s
-		 WHERE s.index_run_id = ? AND s.kind IN (?, ?) AND s.file_id IN (`+in+`)
-		 ORDER BY s.file_id, s.id`, args...)
+		 WHERE s.index_run_id = ? AND s.kind IN (?, ?)
+		   AND s.file_id IN (SELECT value FROM json_each(?))
+		 ORDER BY s.file_id, s.id`, runID, fn, method, slice)
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("registry: backfill definitions: symbols: %w", err)
 	}
@@ -432,7 +428,7 @@ func (r *Registry) backfillDefinitionSlice(ctx context.Context, runID, after int
 		  FROM files_fts_map m
 		  JOIN files_fts       ON files_fts.rowid = m.fts_rowid
 		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
-		 WHERE m.file_id IN (`+in+`)`, args[3:]...)
+		 WHERE m.file_id IN (SELECT value FROM json_each(?))`, slice)
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("registry: backfill definitions: files: %w", err)
 	}
