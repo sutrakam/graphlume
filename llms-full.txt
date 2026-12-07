@@ -3664,8 +3664,10 @@ otherwise. An empty result is not an error: `symbol nonexist --json` is
 **Commands with text output only** refuse `--json` with `invalid_argument`
 rather than print text a script cannot parse: `migrate`, `clean`,
 `uninstall`, `enrich wait`, `enrich stop`, `hooks status`, `indexers fix`,
-`statusline install`, `statusline remove` and `policy explain`. Run them
-without `--json`.
+`statusline install`, `statusline remove`, `policy explain`, `install`,
+`bundle` (it writes a JSON file of its own) and `hook wrap`. Run them without
+`--json`. `ci check --json` prints the `--format json` report unless
+`--format` names another.
 
 **Limits.** Wherever a command takes `-n` / `--limit`, a given value must be a
 positive number. `0` and negative values are rejected with an error (`0` does
@@ -4336,7 +4338,7 @@ which does not exist until every file has been parsed.
 | `--min-confidence high\|medium\|low` | drop bindings weaker than this instead of recording them |
 | `--no-scip` | do not import an `index.scip` found in the project root or `.graphlume/` |
 | `--accuracy fast\|auto\|exact` | override the configured accuracy mode for this run; `fast` skips the Go type check and the compiler indexers below |
-| `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` without Docker (Maven, Gradle; `graphlume init` asks once per repository instead), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does |
+| `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` without Docker (Maven, Gradle; `graphlume init` asks once per repository instead), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does. Java in a container needs no consent, but a policy with `allow_repo_build: false` refuses it too, since Maven or Gradle still runs the repository's build inside the container |
 
 Resolution itself never produces `exact`; that is reserved for compiler-backed
 data and is enforced in Go, in a SQL `CHECK`, and again at commit time.
@@ -4381,10 +4383,13 @@ fails or runs past its limit (the smaller of `accuracy.indexers.timeout` and fiv
 minutes) is reported on one line with the tool's own first lines and does not
 fail `resolve`.
 
-**C and C++ (`scip-clang`), Rust (`rust-analyzer scip`), and C# (`scip-dotnet`).** `scip-clang` and `rust-analyzer` are the
-user's own installs: GraphLume has no pinned release of either, so there is no
-version and digest to verify, and it never fetches them (`indexers pins` does not
-list them; `indexers install` skips them, saying they are user-installed). `scip-clang` runs only with `--allow-repo-build`: `scip-clang` runs the compilers and flags
+**C and C++ (`scip-clang`), Rust (`rust-analyzer scip`), and C# (`scip-dotnet`).** `scip-clang` and `rust-analyzer` are
+pinned standalone releases where the project publishes an asset for the
+platform: `indexers install` fetches them and checks their SHA-256, and
+`indexers pins` lists them. On a platform with no asset they are the user's
+own installs, which GraphLume never fetches (`indexers install` skips them,
+saying they are user-installed). A `rust-analyzer` from rustup or on PATH is
+used before the pinned copy. `scip-clang` runs only with `--allow-repo-build`: `scip-clang` runs the compilers and flags
 named in the repository's own `compile_commands.json`. A C or C++ project
 runs only with a `compile_commands.json` beside its `CMakeLists.txt` or
 `meson.build`; without one it is reported as "cannot run, because there is no
@@ -4414,7 +4419,9 @@ dependency changed in place, without touching the directory, is the one change
 the key does not see. A reused index is still imported into the current index
 run, which is what makes `index` followed by `resolve` correct after a change:
 the files whose hash moved re-run their project's indexer, and the rest are
-re-imported from disk.
+re-imported from disk. Every import first checks the `.scip` file's SHA-256
+against the one recorded when it was written; a file that does not match is
+discarded and its indexer runs again.
 
 What an import proves is written beside the edges. The files the indexer read
 are recorded (`compiler_coverage`; a file the indexer skipped is not in it), and
@@ -4520,6 +4527,15 @@ database and no file swap, which would separate a live database from its
 write-ahead log. If another writer (a git hook, the server's edit check) holds
 the lock for more than two minutes, the pass is skipped and the next one picks
 the changes up.
+
+**Sharing the index lock with commands.** `watch`, the server's edit check, a
+git hook's background pass and embeddings take the index lock in short passes.
+None of them takes it while an explicit command (`index`, `resolve`,
+`migrate`, `enrich`'s import, `doctor --vacuum`, ...) waits for it: they step
+aside until it has run, with `freshness.fair_lock` on or off. Waiting commands
+take it in the order they arrived. A command gives up with "another index is
+running" only when one holder keeps the lock for 30 seconds without letting
+go; while the lock changes hands it keeps waiting, up to ten times that.
 
 **Start-up.** `watch` registers every directory, then reconciles the index with
 the tree, then prints its banner:
@@ -4661,6 +4677,8 @@ version re-parses every file and rewrites them.
 | `--size` | where the space under `.graphlume` goes: each table with its indexes and row count, the write-ahead log, free pages, and compiler indexes beside the database. `--json` for scripts |
 | `--baseline` | measure the index into a baseline (JSON): bytes per table and index from dbstat, rows per table, the write-ahead log's size and checkpoint sequence; with `--trace-in`, `--txstats`, `--rss-pid` and the enrichment log, phase times, write-transaction latency (p50, p99, by site), memory and lock waits. Reads only. `--baseline-out` writes it to a file, `--baseline-label` names it, `--baseline-sections` picks what is measured |
 | `--compare-to` | compare a baseline (`--current`, repeatable, compared by median; or the one `--baseline` takes now) with this one, and exit 1 when a measurement grew more than `--tolerance` (default 0.10) and more than its noise floor (1 MiB of disk or WAL, 16 MiB of memory, 5 ms of p99, 50 ms of a phase). For CI |
+| `--verify-toolchains` | re-hash every file of the full edition's `share/graphlume/toolchains` against the SHA-256 recorded when the edition was built. At run time GraphLume only checks that each file is there at its recorded size. Reads files, sends nothing |
+| `--offline` | can this machine index this repository with full compiler proof and no network? `yes`, or `no` with each missing indexer, toolchain or dependency set and how to bring it (a pack from `indexers bundle --platform`, or the full edition). A forbidden download does not make the answer yes. Reads files, sends nothing |
 
 `--resolution-precision` needs a run holding both heuristic and compiler edges,
 so import a SCIP index first. It reports precision, never recall, and it reports
@@ -4861,10 +4879,18 @@ again. Agents' answers say, while it runs, which projects are not proven yet.
 
 ```
 graphlume enrich status            # progress, and how each indexer ended (with a code)
-graphlume enrich wait --timeout 10m   # exit 0 finished, 1 failed or stopped, 2 timed out
+graphlume enrich wait --timeout 10m   # exit 0 finished, 1 failed or stopped, 2 timed out, 3 replaced
 graphlume enrich stop              # what it already wrote stays
 graphlume enrich                   # run it now, in this terminal
 ```
+
+`enrich wait` waits for the enrichment running when it starts, not for any
+that replaces it. When a newer one has started by the time the first ends, it
+says how the first ended (exit 0 or 1, as above) and names the newer one's pid;
+exit 3 means it was replaced and how it ended was not recorded. `graphlume
+--json enrich` prints one document when the run ends: what `enrich status
+--json` prints (`present`, `running`, `interrupted`, and `state` with the phase
+and each indexer's outcome), plus `summary` and `already_running`.
 
 It runs in the foreground instead (inside `resolve`, as before) without a
 terminal, in CI (`CI` set), in a container, on a network file system, with
@@ -4965,29 +4991,47 @@ installing, and an indexer with no recorded digest is never fetched at all.
 | `--yes` | install without prompting (still verifies digests) |
 | `--ask-again` | forget the setup offers you declined during `init` (`accuracy.indexers.declined` in your user config), so `init` asks again; installs nothing |
 | `--out-dir DIR` | write the `.scip` files into `DIR` (created if absent, must be empty) instead of a temporary directory, so a script knows where to find them |
-| `--allow-repo-build` | permit running code the repository chooses (Java's Maven or Gradle build, C/C++ via `compile_commands.json`, Rust's cargo build scripts and macros). Refused by default; prefer running Java in a container (`accuracy.indexers.containers: [java]`, which `graphlume init` offers) |
+| `--allow-repo-build` | permit running code the repository chooses (Java's Maven or Gradle build, C/C++ via `compile_commands.json`, Rust's cargo build scripts and macros). Refused by default; prefer running Java in a container (`accuracy.indexers.containers: [java]`, which `graphlume init` offers). A policy with `allow_repo_build: false` refuses the container build as well |
 
 `indexers pins` prints one tab-separated line per indexer this build may
 install, with five fields: name, version, channel, the reference it installs,
 and the digest it verifies (`-` where the channel verifies itself, as
-`go install` does against the checksum database).
+`go install` does against the checksum database). Pinned peer packages follow
+the digest as `,package@version=sha256`, and a pin whose whole npm closure is
+pinned by SHA-512 ends with `,closure=sha256:<hex>`, one hash of every package
+in that closure.
 
 ```
 $ graphlume indexers pins
+rust-analyzer	2026-11-16	standalone-release	rust-analyzer@2026-11-16 (standalone release)	sha256:608b7c7d...
+scip-clang	0.4.1	standalone-release	scip-clang@0.4.1 (standalone release)	sha256:34a2eb7a...
 scip-go	v0.2.10	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.10	-
 scip-java	0.14.1	standalone-release	scip-java@0.14.1 (standalone release)	sha256:06be799e...
-scip-python	0.6.8	npm	@sourcegraph/scip-python@0.6.8	2fbf424f...
-scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14	92a88678...
+scip-python	0.6.8	npm	@sourcegraph/scip-python@0.6.8	2fbf424f...,closure=sha256:64b26298...
+scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14 (with typescript@5.9.3)	92a88678...,typescript@5.9.3=10e108c9...,closure=sha256:1115d860...
 ```
 
-`scip-clang` and `rust-analyzer` are not in this table: they are installed by you,
-not by GraphLume (see `resolve`), and `indexers list` shows them as `blocked`
-and says, when they are missing, that GraphLume does not install them and the tool's own install line.
+The table is this platform's: `scip-clang`, `rust-analyzer` and `scip-ruby` are
+pinned standalone releases only where the project publishes an asset for the
+platform. Elsewhere they are absent from it, installed by you, not by
+GraphLume, and `indexers list` says, when they are missing, that GraphLume does
+not install them here and gives the tool's own install line. A `rust-analyzer`
+from rustup or on your PATH is used before the pinned copy.
 
 (Digests abbreviated here.) The output depends on nothing but the binary: no
 repository, config or network is read. That makes it a sound CI cache key: the
 key changes exactly when a pin changes, which is how the change-safety workflow
 caches `scip-go`.
+
+`indexers bundle --out <file> [--platform os/arch]` writes a **toolchain pack**:
+every pinned indexer file and the managed Node for one platform, each checked
+against its pin as it is downloaded, with a manifest naming the platform and a
+licence notice. `--platform` builds one for another machine (`darwin/amd64`,
+`darwin/arm64`, `linux/amd64`, `linux/arm64`, `linux-musl/amd64`,
+`windows/amd64`); the release publishes one per platform as
+`graphlume-toolchains_<tag>_<os>_<arch>.tar.gz`. On the offline machine
+`indexers install --from <file>` installs it, checking every file against that
+binary's pins again, and refuses a pack built for another platform. The **full edition** (`graphlume-full`) is the binary with a pack already installed beside it, read-only, in `share/graphlume/toolchains` (`indexers stage --from <pack> --into <dir>` lays it out). GraphLume looks for a toolchain in `GRAPHLUME_TOOLCHAIN_DIR`, then that folder, then your cache, and installs only ever go to the cache, so `init` asks nothing about the indexers the edition carries.
 
 Which indexers may be installed, and whether installation may happen without
 prompting, is controlled by your **user** config (`~/.config/graphlume/config.yml`)
@@ -5112,7 +5156,8 @@ graphlume scip pull [--commit SHA] [--repo OWNER/NAME] [--lookback N] [--workflo
 
 `--from DIR` imports an artifact already downloaded and unpacked, with no
 network. The download is checked like `index pull`'s: only flat `.scip` and
-`.key` files, in pairs, within a 4 GiB cap.
+`.key` files, in pairs, within a 4 GiB cap. An index whose SHA-256 is not the one
+its sidecar records is removed, not imported, and reported as `digest_mismatch`.
 
 ---
 
@@ -5836,11 +5881,11 @@ leaves the repository.
 |---|---|
 | `max_blast_radius` | the diff puts more `symbols` or `files` at risk than the bound, counting only dependants reached at or above `min_confidence`. A bound of `0` is strict; an omitted bound is not checked. |
 | `no_new_cycles` | a dependency cycle contains a dependency **written in a changed file**. See below. |
-| `architecture` | the `architecture:` block has violations; they count at this rule's severity instead of their own. Needs an `architecture:` block. |
+| `architecture` | the `architecture:` block has violations; they count at this rule's severity instead of their own. Needs an `architecture:` block. A violation, or a sensitive-data path, that rests on a `low` edge is reported as a warning and never fails the check. |
 | `max_out_degree` | a definition under `scope` depends on more distinct definitions than `limit`, counting dependency edges (calls, imports, references, instantiations, extends, implements) at or above `min_confidence` (default `medium`). A directory scope matches whole path segments: `internal/api` never covers `internal/apikeys`. |
 | `forbid_edge` | a dependency runs from a file matching `from` to a file matching `to`: one violation per dependency, at the `file:line` that writes it, counting `kinds` (default every dependency kind) at or above `min_confidence` (`exact`, `high`, `medium` or `low`; default `medium`). A list of up to 64 entries. Globs: `**` spans directories, `*` and `?` stay inside one. |
 | `acyclic_packages` | the index holds a dependency cycle between packages (directories), wherever it is: unlike `no_new_cycles`, no diff is needed. Tarjan's strongly connected components over edges at or above `min_confidence` (default `medium`); one violation per cycle, naming a shortest cycle through its alphabetically first package, at the `file:line` of its first dependency, with the weakest edge's confidence. The same index always gives the same cycles in the same order. |
-| `contracts` | the estate's HTTP calls and routes disagree in one of the `fail_on` kinds (`method_mismatch`, `path_variable_mismatch`, `no_matching_route`, `base_path_unverified`; default the first two). The estate path must stay inside the repository, symlinks included; the members' index paths come from the estate file, as for `system contracts`. A member that cannot be read is a printed note, not a violation. |
+| `contracts` | the estate's HTTP calls and routes disagree in one of the `fail_on` kinds (`method_mismatch`, `path_variable_mismatch`, `no_matching_route`, `base_path_unverified`; default the first two). The estate path must stay inside the repository, symlinks included; the members' index paths come from the estate file and must also be relative and stay inside the repository, symlinks included, unless `estate:` in your user config names the same file. A member that cannot be read is a printed note, not a violation. A finding below `medium` confidence is reported as a warning and never fails the check. |
 
 **What `no_new_cycles` can and cannot claim.** GraphLume has one index, built
 at the head, so it cannot say whether a cycle also existed at the base, and it
@@ -5907,7 +5952,8 @@ Policy results are added to the Markdown (a `Policy` row and section) and to the
 SARIF run; without a `policy:` block the output is unchanged. When the policy has
 an `architecture:` rule, its severity decides whether architecture violations
 fail the build, so `severity: warning` there stops `--fail-on-violations` from
-failing on them.
+failing on them. A violation that rests on a `low` edge never fails the build
+and is never a SARIF `error`: it is in the report, as a warning or a note.
 
 ---
 
@@ -6369,7 +6415,9 @@ MCP equivalent: none. The MCP server only plans; it never edits.
 ### `outline <file>`
 
 **Answers:** what is this file's interface, without its implementation? Bodies
-are replaced by a placeholder; signatures, types and docstrings stay.
+are replaced by a placeholder; signatures, types and docstrings stay. The file
+must be a regular file inside the project: a path outside it, or a symlink that
+leads out, is refused.
 
 | Flag | Effect |
 |---|---|
@@ -7912,6 +7960,11 @@ relative to that file), then from `estate:` in `.graphlume.yml`. The
 repository's path is repository content, so it is held to the rule
 `policy.contracts.estate` is held to: relative, inside the repository, and
 still inside it once symlinks are resolved, or the server refuses to start.
+The members listed in that file are held to the same rule: an `index:` that is
+absolute, climbs out of the repository or leads out through a symlink stops
+the server with an error naming the member. To read members beside the
+repository, name the estate yourself with `--estate` or `estate:` in user
+config, which is trusted to name indexes anywhere.
 The tool is not registered when no estate is configured, and a token's
 `tools` list may name it. See the [MCP tools reference](reference/mcp-tools.md#estate).
 
