@@ -221,7 +221,7 @@ the compiler; it never stops the onboarding.
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
 | `--rules` | inject agent guidance into `AGENTS.md` and `.cursorrules` |
 | `--claude` | register the PreToolUse hook for this project (see below); not part of `--all` |
-| `--hook command\|mcp` | with `--claude`: how the hook runs. `command` (default) starts `graphlume hook pre-tool` per tool call; `mcp` asks the running `graphlume serve` instead, which needs a Claude Code that runs `mcp_tool` PreToolUse hooks and has not yet been verified against one |
+| `--hook command\|mcp` | with `--claude` (refused without it): how the hook runs. `command` (default) starts `graphlume hook pre-tool` per tool call; `mcp` asks the running `graphlume serve` instead, which needs a Claude Code that runs `mcp_tool` PreToolUse hooks and has not yet been verified against one |
 | `--workspace <name\|dir>` | with `--index` or `--all`, index one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
 | `--keep-nested` | keep the indexes of sub-folders this index covers; see [Sub-folders of an indexed project](#sub-folders-of-an-indexed-project) |
 

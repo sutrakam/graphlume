@@ -101,7 +101,13 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 			unlockSetup()
 			return fmt.Errorf("open index db: %w", err)
 		}
-		_ = store.VerifyFTS5(ctx, db.DB)
+		// As init does: an index without FTS5 cannot answer a search, so
+		// setup stops here rather than report a ready index.
+		if err := store.VerifyFTS5(ctx, db.DB); err != nil {
+			_ = db.Close()
+			unlockSetup()
+			return err
+		}
 		applied, err = store.Migrate(ctx, db.DB, time.Now().Unix)
 		if err != nil {
 			_ = db.Close()
@@ -131,6 +137,10 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		}
 	}
 
+	// failures are the steps that failed without stopping setup: the rest
+	// still run and are reported, and setup then exits non-zero. They were
+	// dropped or only logged, so a setup that registered no agent exited 0.
+	var failures []string
 	var installSummary []installResult
 	home, err := os.UserHomeDir()
 	if err == nil {
@@ -150,6 +160,8 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		results, err := installClients(home, cfg.RepoRoot, spec, false, opts.dryRun, opts.local, opts.onlyClients)
 		if err == nil {
 			installSummary = results
+		} else {
+			failures = append(failures, "register the MCP server with agents: "+err.Error())
 		}
 	}
 
@@ -162,7 +174,7 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 	if !opts.noRules {
 		err := injectAgentGuidanceTo(&guidanceSaid, cfg.RepoRoot, opts.dryRun, false)
 		if err != nil {
-			g.Log().Warn("inject agent guidance", "error", err)
+			failures = append(failures, "write agent guidance: "+err.Error())
 		} else {
 			rulesInjected = guidanceChanges(guidanceSaid.String())
 		}
@@ -218,8 +230,13 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		}
 	}
 
+	var failed error
+	if len(failures) > 0 {
+		failed = fmt.Errorf("setup did not finish: %s", strings.Join(failures, "; "))
+	}
+
 	if g.JSON {
-		return emitJSON(out, map[string]any{
+		if err := emitJSON(out, map[string]any{
 			"project":            cfg.ProjectName,
 			"index_path":         primary,
 			"schema_version":     version,
@@ -232,7 +249,16 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 			"index":              nestedJSON(idxJSON.Bytes()),
 			"resolve":            nestedJSON(resJSON.Bytes()),
 			"nested_indexes":     nested,
-		})
+			"errors":             failures,
+		}); err != nil {
+			return err
+		}
+		if failed != nil {
+			// The document above carries the errors; a second, error
+			// document on stdout would leave a consumer two to parse.
+			return &ExitCodeError{Code: 1, Silent: true, Err: failed}
+		}
+		return nil
 	}
 
 	if opts.dryRun {
@@ -294,6 +320,10 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		}
 	}
 
+	if failed != nil {
+		// What succeeded is printed above; the error line says what did not.
+		return failed
+	}
 	if !opts.dryRun {
 		_, _ = fmt.Fprintln(out, "\nGraphLume is ready! Coding agents can now query your codebase via MCP.")
 		_, _ = fmt.Fprintln(out, "To verify the installation, run: graphlume doctor")

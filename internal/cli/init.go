@@ -84,6 +84,11 @@ func newInitCmd(g *Global) *cobra.Command {
 			if err := checkProfileFlag(profileFlag); err != nil {
 				return err
 			}
+			// --hook only chooses how the hook --claude registers runs;
+			// without --claude it was accepted and did nothing.
+			if cmd.Flags().Changed("hook") && !withClaude {
+				return fmt.Errorf("%w: --hook needs --claude: it chooses how the hook --claude registers runs", errInvalidArgument)
+			}
 			switch ide {
 			case "":
 			case "all":
@@ -490,7 +495,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let setup generate compile_commands.json by running the repository's own build, and let resolve run indexers that execute code the repository chooses")
 	cmd.Flags().BoolVar(&localOnly, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")
-	cmd.Flags().StringVar(&profileFlag, "profile", string(config.DefaultProfile), "MCP profile to configure for agents (compact, minimal, standard, full)")
+	cmd.Flags().StringVar(&profileFlag, "profile", string(config.DefaultProfile), "MCP profile to configure for agents (minimal, standard, full, compact or frontdoor)")
 	addWorkspaceFlag(cmd, g)
 	return cmd
 }
