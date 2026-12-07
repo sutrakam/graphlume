@@ -134,6 +134,13 @@ func (c Call) Signature() string {
 // query set. Where a call is spread across lines, the parts on later lines are
 // not read, and the result is an unresolved path rather than a wrong one.
 func ExtractCalls(path string, src []byte) []Call {
+	// A test's outbound calls are fixtures, not dependencies of the service,
+	// whatever the language: checked before the switch so a Go *_test.go or a
+	// JS/TS *.test.ts or __tests__ file is dropped like every other language's
+	// test files, rather than only the ones the default branch reads.
+	if capability.IsTestPath(path) {
+		return nil
+	}
 	lang := callLanguage(path)
 	lines := strings.Split(string(src), "\n")
 
@@ -157,9 +164,6 @@ func ExtractCalls(path string, src []byte) []Call {
 		// Python, Java/Kotlin, C#, Ruby, PHP, Rust: see clients_more.go. Their
 		// callers are named from the parsed symbols (analyze.AttributeCalls),
 		// which knows Python's indentation and every other language's scopes.
-		if capability.IsTestPath(path) {
-			return nil
-		}
 		calls = extractRuleClients(lang, lines)
 		if lang == "java" {
 			calls = append(calls, extractFeign(string(src), lines)...)
