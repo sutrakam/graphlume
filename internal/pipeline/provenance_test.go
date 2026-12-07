@@ -184,6 +184,7 @@ func runProvenance(t *testing.T, fx provFixture) int {
 		if err != nil {
 			t.Fatalf("scip collect for the oracle: %v", err)
 		}
+		scipEdgeKinds(t, h, ff)
 		facts = append(facts, ff...)
 	}
 	edges := exactEdges(t, h)
@@ -191,6 +192,62 @@ func runProvenance(t *testing.T, fx provFixture) int {
 		t.Error(v)
 	}
 	return len(edges)
+}
+
+// scipEdgeKinds gives each SCIP relation of ff the kind the importer stores
+// it under. A SCIP index says only that an occurrence refers to a symbol
+// (rust-analyzer, like most indexers, sets no call role); the importer makes a
+// REFERENCES occurrence a CALLS edge where the parser recorded a call of that
+// name there, paired one to one by column (scip.PromoteCalls), and a call of a
+// type an INSTANTIATES edge (scip.InstantiateTypes). The oracle applies the
+// same two functions, over the compiler's own definitions and the parser's
+// call sites, so an edge's kind is checked against the rule rather than taken
+// from the importer: the relation's file, line and endpoints are untouched.
+func scipEdgeKinds(t *testing.T, h *harness, ff []scip.FileFacts) {
+	t.Helper()
+	parsed, err := h.reg.ParsedCallSites(context.Background(), h.runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := scip.NewCallSiteSet(len(parsed))
+	for _, cs := range parsed {
+		calls.AddAt(cs.Path, cs.Line, cs.Col, cs.Name, cs.Receiver)
+	}
+	// Each compiler symbol under an id of the oracle's own, named and kinded
+	// as the compiler defines it.
+	ids := map[string]int64{}
+	names := map[int64]string{}
+	kinds := map[int64]model.EntityKind{}
+	idOf := func(fqn string) int64 {
+		if id, ok := ids[fqn]; ok {
+			return id
+		}
+		id := int64(len(ids) + 1)
+		ids[fqn] = id
+		return id
+	}
+	for _, f := range ff {
+		for _, s := range f.Symbols {
+			id := idOf(s.FQN)
+			names[id], kinds[id] = s.Name, s.Kind
+		}
+	}
+	for i := range ff {
+		f := &ff[i]
+		edges := make([]model.Edge, len(f.Relations))
+		for j, r := range f.Relations {
+			if edges[j], err = r.Edge(idOf(r.SrcFQN), idOf(r.DstFQN)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := scip.PromoteCalls(f.Path, edges, names, calls); err != nil {
+			t.Fatal(err)
+		}
+		scip.InstantiateTypes(edges, func(id int64) model.EntityKind { return kinds[id] })
+		for j := range edges {
+			f.Relations[j].Kind = edges[j].Kind
+		}
+	}
 }
 
 // indexedGoFiles is the file list CheckGoTypes hands the type check.

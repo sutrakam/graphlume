@@ -420,6 +420,20 @@ func PromoteCalls(
 	return st, nil
 }
 
+// InstantiateTypes rewrites each CALLS edge whose target is a type (kindOf
+// says model.KindClass) into INSTANTIATES. A call whose target is a type
+// constructs it, and the heuristic resolver records that as INSTANTIATES, so
+// that "what calls this function" is answered from edges that point at
+// callables; a promoted edge follows the same rule. It runs after
+// PromoteCalls, over the same edges.
+func InstantiateTypes(edges []model.Edge, kindOf func(id int64) model.EntityKind) {
+	for i := range edges {
+		if edges[i].Kind == model.EdgeCalls && kindOf(edges[i].DstID) == model.KindClass {
+			edges[i].Kind = model.EdgeInstantiates
+		}
+	}
+}
+
 // pairsOneToOne reports whether the compiler's occurrences of one name on one
 // line (edges idx) and the parser's calls of that name (their start columns)
 // pair off exactly: each call has one occurrence and each occurrence is one

@@ -106,6 +106,13 @@ type nativeFixture struct {
 	ids   map[string]int64
 }
 
+// nativeSym is one symbol the parser would have indexed in a native fixture.
+type nativeSym struct {
+	name       string
+	kind       model.EntityKind
+	start, end int
+}
+
 func nativeRepo(t *testing.T, srcPath, lang string, onDisk map[string]string, extraFiles ...model.File) nativeFixture {
 	t.Helper()
 	root := t.TempDir()
@@ -144,17 +151,27 @@ func nativeRepo(t *testing.T, srcPath, lang string, onDisk map[string]string, ex
 		}
 	}
 	ids := map[string]int64{}
-	// Lines are 1-indexed, as the parser records them.
-	for _, s := range []struct {
-		name       string
-		kind       model.EntityKind
-		start, end int
-	}{
+	// Lines are 1-indexed, as the parser records them, and are where the
+	// source on disk declares each symbol: cppSource, or rustSource, whose
+	// methods sit a line lower under `impl Circle {`. The importer joins a
+	// compiler definition to an indexed symbol on its line; one joined by name
+	// alone is not proof, so a layout that disagrees with the source would
+	// leave every edge into it short of exact.
+	layout := []nativeSym{
 		{"Circle", model.KindClass, 1, 4},
 		{"size", model.KindMethod, 2, 2},
 		{"area", model.KindMethod, 3, 3},
 		{"total", model.KindFunction, 5, 9},
-	} {
+	}
+	if lang == "rust" {
+		layout = []nativeSym{
+			{"Circle", model.KindClass, 1, 1},
+			{"size", model.KindMethod, 3, 3},
+			{"area", model.KindMethod, 4, 4},
+			{"total", model.KindFunction, 6, 9},
+		}
+	}
+	for _, s := range layout {
 		id, err := w.AddSymbol(ctx, &model.Symbol{
 			FileID: fid, Kind: s.kind, Name: s.name, FQN: srcPath + ":" + s.name,
 			Range:      model.Range{Start: model.Position{Line: s.start}, End: model.Position{Line: s.end}},
@@ -427,7 +444,7 @@ func rustDocument() *scippb.Document {
 }
 
 // rustFixture is the Rust repository: a single package, with the symbols laid
-// out on the lines rustSource has them (the same shape as the C++ one).
+// out on the lines rustSource has them (nativeRepo's Rust layout).
 func rustFixture(t *testing.T, manifest string) nativeFixture {
 	t.Helper()
 	return nativeRepo(t, "src/lib.rs", "rust", map[string]string{

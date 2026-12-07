@@ -995,15 +995,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 				return err
 			}
 			res.Promote.Add(ps)
-			// A call whose target is a type constructs it, and the heuristic
-			// resolver records that as INSTANTIATES, so that "what calls this
-			// function" is answered from edges that point at callables. A
-			// promoted edge follows the same rule.
-			for i := range edges {
-				if edges[i].Kind == model.EdgeCalls && kindOf[edges[i].DstID] == model.KindClass {
-					edges[i].Kind = model.EdgeInstantiates
-				}
-			}
+			scip.InstantiateTypes(edges, func(id int64) model.EntityKind { return kindOf[id] })
 		}
 		if restoreDst != nil {
 			// After promotion, which has to see the line's edges whole: keep the

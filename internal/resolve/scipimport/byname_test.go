@@ -63,6 +63,10 @@ func indexRun(t *testing.T, syms ...indexedSym) (*registry.Registry, int64, map[
 	if err := reg.CommitRun(ctx, run.ID); err != nil {
 		t.Fatal(err)
 	}
+	// Keyed as the pipeline writes them, so that a SCIP key can be recorded.
+	if _, err := reg.BackfillStableKeys(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
 	return reg, run.ID, ids
 }
 
