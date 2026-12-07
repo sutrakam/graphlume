@@ -158,6 +158,36 @@ func checkNamed(t *testing.T, checks []check, name string) check {
 	return check{}
 }
 
+// The SessionStart hook `setup --hooks` writes is checked by doctor and
+// removed with GraphLume's other hooks; it was neither.
+func TestSessionHookIsCheckedAndRemoved(t *testing.T) {
+	home, root := isolateHome(t), isolate(t)
+	ctx := context.Background()
+	found := func(string) (string, error) { return "/bin/graphlume", nil }
+	path, changed, err := installSessionHook(root, false)
+	if err != nil || !changed {
+		t.Fatalf("install: %v %v", changed, err)
+	}
+	if c := checkNamed(t, hookChecks(ctx, home, root, found), "Claude session hook"); c.Status != "ok" || !strings.Contains(c.Detail, path) {
+		t.Errorf("%+v", c)
+	}
+	missing := func(string) (string, error) { return "", errors.New("no") }
+	if c := checkNamed(t, hookChecks(ctx, home, root, missing), "Claude session hook"); c.Status != "warn" || !strings.Contains(c.Detail, "not on PATH") {
+		t.Errorf("%+v", c)
+	}
+	if did := cleanClaudeHooksAt([]string{path}, false); len(did) != 1 {
+		t.Fatalf("the session hook was not removed: %v", did)
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "agent --guidance") {
+		t.Fatalf("still there: %s", data)
+	}
+	for _, c := range hookChecks(ctx, home, root, found) {
+		if c.Name == "Claude session hook" {
+			t.Errorf("a removed hook is still reported: %+v", c)
+		}
+	}
+}
+
 func TestDoctorHookChecks(t *testing.T) {
 	home, root := isolateHome(t), isolate(t)
 	found := func(string) (string, error) { return "/bin/graphlume", nil }

@@ -208,9 +208,9 @@ func hookRegistered(home, root string) bool {
 // hookChecks is what doctor says about the Claude Code hook. A project that
 // does not use it is told so without a warning: it is optional.
 func hookChecks(ctx context.Context, home, root string, lookPath func(string) (string, error)) []check {
-	var ours, others []string
+	var ours, others, session []string
 	var unreadable string
-	onPath := true
+	onPath, sessionOnPath := true, true
 	for _, path := range claudeSettings(home, root) {
 		data, err := claudeconfig.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -223,6 +223,19 @@ func hookChecks(ctx context.Context, home, root string, lookPath func(string) (s
 		if err != nil {
 			unreadable = path + ": " + err.Error()
 			continue
+		}
+		// The SessionStart hook `setup --hooks` writes runs graphlume at
+		// every session start, so it is checked like the PreToolUse one.
+		starts, _ := claudeconfig.SessionStartHooks(data)
+		for _, h := range starts {
+			if h.OursSession() {
+				session = append(session, path)
+				if strings.HasPrefix(h.Command, "graphlume ") {
+					if _, err := lookPath("graphlume"); err != nil {
+						sessionOnPath = false
+					}
+				}
+			}
 		}
 		for _, h := range hooks {
 			switch {
@@ -243,8 +256,22 @@ func hookChecks(ctx context.Context, home, root string, lookPath func(string) (s
 		return []check{{Name: "Claude hook", Status: "warn", Detail: unreadable,
 			Impact: "the hook leaves every command alone while it cannot read the permission rules in that file", Remedy: "fix that file"}}
 	}
+	var sessionChecks []check
+	if len(session) > 0 {
+		sc := check{Name: "Claude session hook", Status: "ok", Detail: "SessionStart registered in " + strings.Join(session, ", ")}
+		switch {
+		case !sessionOnPath:
+			sc.Status, sc.Detail = "warn", sc.Detail+", but graphlume is not on PATH"
+			sc.Impact = "every session starts with a failing hook and without GraphLume's guidance"
+			sc.Remedy = "put graphlume on PATH, or remove the hook with 'graphlume clean --agents'"
+		case len(session) > 1:
+			sc.Status = "warn"
+			sc.Impact, sc.Remedy = "the guidance is printed once per registration at every session start", "keep one"
+		}
+		sessionChecks = append(sessionChecks, sc)
+	}
 	if len(ours) == 0 {
-		return []check{{Name: "Claude hook", Status: "ok", Detail: "not registered (optional: graphlume init --claude)"}}
+		return append([]check{{Name: "Claude hook", Status: "ok", Detail: "not registered (optional: graphlume init --claude)"}}, sessionChecks...)
 	}
 	var out []check
 	reg := check{Name: "Claude hook", Status: "ok", Detail: "registered in " + strings.Join(ours, ", ")}
@@ -256,7 +283,7 @@ func hookChecks(ctx context.Context, home, root string, lookPath func(string) (s
 		reg.Status = "warn"
 		reg.Impact, reg.Remedy = "each registration with a different command runs on every call", "keep one"
 	}
-	out = append(out, reg)
+	out = append(append(out, reg), sessionChecks...)
 
 	if len(others) > 0 {
 		sort.Strings(others)

@@ -285,7 +285,7 @@ indexes and resolves the project so it is queryable at once.
 | `--client <names>` | only these clients, comma-separated (e.g. `Cursor,Claude Code`). A name that matches no supported client is refused with `invalid_argument`, naming the clients |
 | `--profile <p>` | MCP profile: `minimal` (default), `standard`, `compact`, `frontdoor`, `full`; any other name is refused with `invalid_argument` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
-| `--hooks` | also add a Claude Code SessionStart hook to `.claude/settings.json` |
+| `--hooks` | also add a Claude Code SessionStart hook to `.claude/settings.json`; `doctor --claude` checks it and `clean --agents` takes it out |
 | `--no-index` | skip the first index and resolve |
 | `--no-rules` | do not write the guidance files |
 | `--dry-run` | show what would change, change nothing |
@@ -1138,7 +1138,7 @@ version re-parses every file and rewrites them.
 
 | Flag | Effect |
 |---|---|
-| `--claude` | check only how Claude Code is set up to use GraphLume: the status line, the MCP registration, the tool list's digest, enabled plugins that keep the prompt cache warm, and the PreToolUse hook: its registration, its ledger's health (SQLite quick check, WAL), the ignore rules for raw logs, an allow rule that covers the wrapper for any command, and another hook on Bash that could rewrite the same call. Plain `doctor` checks the hook too. It reads files and sends nothing |
+| `--claude` | check only how Claude Code is set up to use GraphLume: the status line, the MCP registration, the tool list's digest, enabled plugins that keep the prompt cache warm, and the PreToolUse hook: its registration, its ledger's health (SQLite quick check, WAL), the ignore rules for raw logs, an allow rule that covers the wrapper for any command, and another hook on Bash that could rewrite the same call; and the SessionStart hook `setup --hooks` adds, when there is one. Plain `doctor` checks the hooks too. It reads files and sends nothing |
 | `--verify-index` | run the graph invariant gate: dangling edges, orphaned symbols, edges claiming compiler certainty without compiler evidence |
 | `--resolution-precision` | adjudicate the heuristic resolver against compiler facts already imported into this index |
 | `--vacuum` | reclaim freelist pages and defragment index database. Not needed for an index this build creates, which reclaims its own free space after each write |

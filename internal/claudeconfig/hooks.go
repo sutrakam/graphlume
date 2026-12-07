@@ -29,9 +29,10 @@ const (
 	// HookTimeout is in seconds. The hook answers in milliseconds.
 	HookTimeout = 5
 
-	hooksKey = "hooks"
-	preTool  = "PreToolUse"
-	postTool = "PostToolUse"
+	hooksKey     = "hooks"
+	preTool      = "PreToolUse"
+	postTool     = "PostToolUse"
+	sessionStart = "SessionStart"
 )
 
 // Hook is one PreToolUse hook: a command, or an mcp_tool call to GraphLume's
@@ -48,6 +49,17 @@ func (h Hook) Ours() bool { return h.MCP || h.runs("pre-tool") }
 
 // OursPost reports whether h runs GraphLume's PostToolUse recorder.
 func (h Hook) OursPost() bool { return h.runs("post-tool") }
+
+// OursSession reports whether h is the SessionStart hook `setup --hooks`
+// writes: graphlume, by name or full path, ending in "agent --guidance".
+func (h Hook) OursSession() bool {
+	f := strings.Fields(h.Command)
+	if len(f) < 3 || f[len(f)-2] != "agent" || f[len(f)-1] != "--guidance" {
+		return false
+	}
+	first := strings.Trim(f[0], `"'`)
+	return strings.TrimSuffix(filepath.Base(filepath.ToSlash(first)), ".exe") == "graphlume"
+}
 
 func (h Hook) runs(sub string) bool {
 	f := strings.Fields(h.Command)
@@ -136,6 +148,9 @@ func PreToolHooks(data []byte) ([]Hook, error) { return hooksOf(data, preTool) }
 
 // PostToolHooks are the PostToolUse command hooks of a settings file.
 func PostToolHooks(data []byte) ([]Hook, error) { return hooksOf(data, postTool) }
+
+// SessionStartHooks are the SessionStart command hooks of a settings file.
+func SessionStartHooks(data []byte) ([]Hook, error) { return hooksOf(data, sessionStart) }
 
 func hookEntry(matcher, command string) string {
 	return fmt.Sprintf(`{"matcher": %q, "hooks": [{"type": "command", "command": %q, "timeout": %d}]}`, matcher, command, HookTimeout)
@@ -270,15 +285,19 @@ func addEntry(data []byte, event, entry string) ([]byte, error) {
 	return splice(data, at, at, ","+sep+entry), nil
 }
 
-// RemoveHook returns data without GraphLume's hooks, PreToolUse and
-// PostToolUse. A group that held nothing else goes with it, and so do a list
-// and a hooks key left empty.
+// RemoveHook returns data without GraphLume's hooks: PreToolUse, PostToolUse
+// and the SessionStart hook `setup --hooks` writes, which left behind would
+// run a removed graphlume at every session start. A group that held nothing
+// else goes with it, and so do a list and a hooks key left empty.
 func RemoveHook(data []byte) ([]byte, error) {
 	data, err := removeOurs(data, preTool, PreToolHooks, Hook.Ours)
 	if err != nil {
 		return nil, err
 	}
-	return removeOurs(data, postTool, PostToolHooks, Hook.OursPost)
+	if data, err = removeOurs(data, postTool, PostToolHooks, Hook.OursPost); err != nil {
+		return nil, err
+	}
+	return removeOurs(data, sessionStart, SessionStartHooks, Hook.OursSession)
 }
 
 // removeOurs removes every hook of event for which ours holds.

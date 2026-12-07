@@ -53,6 +53,32 @@ func TestRemoveHookRemovesBoth(t *testing.T) {
 	}
 }
 
+// The SessionStart hook `setup --hooks` writes is GraphLume's too, so
+// RemoveHook takes it out, leaving another SessionStart hook alone; it was
+// left behind to run a removed graphlume at every session start.
+func TestRemoveHookRemovesTheSessionStartHook(t *testing.T) {
+	ours := `{"hooks": [{"type": "command", "command": "graphlume --project '/repo' agent --guidance", "timeout": 10}]}`
+	theirs := `{"hooks": [{"type": "command", "command": "welcome.sh"}]}`
+	got, err := RemoveHook([]byte(`{"hooks": {"SessionStart": [` + theirs + `, ` + ours + `]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(got) || strings.Contains(string(got), "agent --guidance") || !strings.Contains(string(got), "welcome.sh") {
+		t.Fatalf("got %s", got)
+	}
+	got, err = RemoveHook([]byte(`{"model": "x", "hooks": {"SessionStart": [` + ours + `]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(got) || strings.Contains(string(got), "hooks") || !strings.Contains(string(got), `"model": "x"`) {
+		t.Fatalf("got %s", got)
+	}
+	if !(Hook{Command: `/usr/local/bin/graphlume --project "/a b" agent --guidance`}).OursSession() ||
+		(Hook{Command: "other agent --guidance"}).OursSession() {
+		t.Fatal("OursSession")
+	}
+}
+
 func TestOursPost(t *testing.T) {
 	if !(Hook{Command: "graphlume hook post-tool"}).OursPost() || (Hook{Command: "graphlume hook pre-tool"}).OursPost() {
 		t.Fatal("OursPost")
