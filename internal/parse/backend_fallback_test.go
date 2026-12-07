@@ -15,6 +15,7 @@ type fakeFallback struct {
 	facts *Facts
 	err   error
 	calls int
+	got   []byte
 }
 
 func (f *fakeFallback) Name() string           { return "fake" }
@@ -23,8 +24,9 @@ func (f *fakeFallback) Languages() []string    { return []string{f.lang} }
 func (f *fakeFallback) Symbols(context.Context, string, []byte) ([]TaggedSymbol, error) {
 	return nil, nil
 }
-func (f *fakeFallback) Facts(context.Context, string, []byte) (*Facts, error) {
+func (f *fakeFallback) Facts(_ context.Context, _ string, src []byte) (*Facts, error) {
 	f.calls++
+	f.got = src
 	return f.facts, f.err
 }
 
@@ -118,5 +120,75 @@ func TestNotebooksNeverGoToTheFallback(t *testing.T) {
 func TestDefaultBuildHasNoFallback(t *testing.T) {
 	if ActiveBackendName == "purego" && fallbackBackend() != nil {
 		t.Fatal("the pure-Go build has a fallback runtime")
+	}
+}
+
+func goSyms(names ...string) []TaggedSymbol {
+	out := make([]TaggedSymbol, 0, len(names))
+	for i, n := range names {
+		out = append(out, TaggedSymbol{Name: n, Kind: model.KindFunction, Range: model.Range{Start: model.Position{Line: i + 1}}})
+	}
+	return out
+}
+
+func failedGo() *Result {
+	return &Result{Language: "go", Status: StatusFailed, Err: errors.New("the pure-Go runtime failed")}
+}
+
+func TestAFailedFileIsReadByTheFallback(t *testing.T) {
+	withFallback(t, &fakeFallback{lang: "go", facts: &Facts{Symbols: goSyms("A")}})
+	res := withBackendFallback(context.Background(), failedGo(), "a.go", []byte("package p\n"), time.Second)
+	if res.Status != StatusPartial || res.RecoveredByBackend != 1 || len(res.Symbols) != 1 {
+		t.Fatalf("status=%s recovered=%d symbols=%+v", res.Status, res.RecoveredByBackend, res.Symbols)
+	}
+}
+
+// A classic-Mac file reaches the C runtime with its lone CRs read as line
+// feeds, as the pure-Go runtime read it, so the two agree on line numbers.
+func TestTheFallbackReadsALoneCRFileAsLines(t *testing.T) {
+	fb := &fakeFallback{lang: "go", facts: &Facts{}}
+	withFallback(t, fb)
+	src := []byte("package p\r\rfunc A() {}\r\n")
+	withBackendFallback(context.Background(), failedGo(), "a.go", src, time.Second)
+	if string(fb.got) != "package p\n\nfunc A() {}\r\n" {
+		t.Fatalf("the C runtime was given %q", fb.got)
+	}
+	if string(src) != "package p\r\rfunc A() {}\r\n" {
+		t.Fatalf("the caller's source was changed: %q", src)
+	}
+}
+
+func TestAFallbackThatReadsLessKeepsTheResult(t *testing.T) {
+	withFallback(t, &fakeFallback{lang: "go", facts: &Facts{Symbols: goSyms("A")}})
+	in := failedGo()
+	in.Symbols = []model.Symbol{{Name: "A"}, {Name: "B"}}
+	res := withBackendFallback(context.Background(), in, "a.go", []byte("package p\n"), time.Second)
+	if len(res.Symbols) != 2 || res.RecoveredByBackend != 0 || res.Status != StatusFailed {
+		t.Fatalf("status=%s recovered=%d symbols=%+v", res.Status, res.RecoveredByBackend, res.Symbols)
+	}
+}
+
+func TestAFallbackWithNoResultSaysSo(t *testing.T) {
+	withFallback(t, &fakeFallback{lang: "go"})
+	res := withBackendFallback(context.Background(), failedGo(), "a.go", []byte("package p\n"), time.Second)
+	if res.Status != StatusFailed || res.Err == nil || !strings.Contains(res.Err.Error(), "could not read it either: no result") {
+		t.Fatalf("status=%s note=%v", res.Status, res.Err)
+	}
+}
+
+// Definitions recovered by line shape are discarded when the C runtime's
+// reading is adopted, and so are their count and their note.
+func TestAnAdoptedFallbackDropsTheShapeRecovery(t *testing.T) {
+	withFallback(t, &fakeFallback{lang: "go", facts: &Facts{Symbols: goSyms("A", "B", "C")}})
+	in := failedGo()
+	in.Symbols = []model.Symbol{{Name: "A"}, {Name: "B"}}
+	in.RecoveredByShape = 2
+	in.Err = errors.New("the pure-Go runtime failed" + recoveredNote(2))
+	res := withBackendFallback(context.Background(), in, "a.go", []byte("package p\n"), time.Second)
+	if res.RecoveredByShape != 0 || res.RecoveredByBackend != 3 {
+		t.Fatalf("shape=%d backend=%d", res.RecoveredByShape, res.RecoveredByBackend)
+	}
+	if msg := res.Err.Error(); strings.Contains(msg, "recovered by line shape") || !strings.HasPrefix(msg, "the pure-Go runtime failed") || !strings.Contains(msg, "read by the C tree-sitter runtime instead: 3 definitions") {
+		t.Fatalf("note = %q", msg)
 	}
 }

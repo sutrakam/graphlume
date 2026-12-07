@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/notebook"
@@ -24,7 +25,9 @@ import (
 // withBackendFallback returns res, or res with the C runtime's reading of src
 // when the pure-Go runtime failed on it or ran out of budget. src is the
 // source as Parse was given it, before notebook conversion and lone-CR
-// normalisation; limit bounds the C runtime's parse.
+// normalisation; the C runtime reads it lone-CR-normalised too, so its
+// ranges agree with the pure-Go runtime's. limit bounds the C runtime's parse
+// and queries.
 func withBackendFallback(ctx context.Context, res *Result, path string, src []byte, limit time.Duration) *Result {
 	if res.Status != StatusFailed && (res.Status != StatusPartial || res.Reason != model.ParseReasonBudgetExceeded) {
 		return res
@@ -39,7 +42,7 @@ func withBackendFallback(ctx context.Context, res *Result, path string, src []by
 	}
 	fctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	facts, err := b.Facts(fctx, res.Language, src)
+	facts, err := b.Facts(fctx, res.Language, normalizeLoneCR(src))
 	if err == nil && facts == nil {
 		err = errors.New("no result")
 	}
@@ -75,6 +78,14 @@ func withBackendFallback(ctx context.Context, res *Result, path string, src []by
 
 	res.Symbols, res.References, res.Imports = syms, refs, imports
 	res.Status = StatusPartial
+	if res.RecoveredByShape > 0 {
+		// The line-shape definitions were replaced: neither the count nor the
+		// note about them is true of this result any more.
+		if res.Err != nil {
+			res.Err = errors.New(strings.Replace(res.Err.Error(), recoveredNote(res.RecoveredByShape), "", 1))
+		}
+		res.RecoveredByShape = 0
+	}
 	res.RecoveredByBackend = len(syms)
 	appendNote(res, fmt.Sprintf("; read by the C tree-sitter runtime instead: %d definitions, %d references, %d imports (no receivers, arity or qualified names)",
 		len(syms), len(refs), len(imports)))
