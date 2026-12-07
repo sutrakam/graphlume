@@ -109,6 +109,42 @@ func TestASecondEnricherDoesNotStart(t *testing.T) {
 	}
 }
 
+// TestARerunAskedAfterTheLastCheckIsAnswered: a newcomer that finds the lock
+// held after the enricher's last look for a request writes its request and
+// leaves. The enricher looks again once it has let go, and runs again for it
+// instead of leaving it to the next resolve.
+func TestARerunAskedAfterTheLastCheckIsAnswered(t *testing.T) {
+	dir := t.TempDir()
+	seedIndex(t, dir)
+	g := testGlobal(t, dir)
+	edir := enrich.Dir(filepath.Join(dir, IndexDir))
+	runs := 0
+	prev := enrichBeforeUnlock
+	t.Cleanup(func() { enrichBeforeUnlock = prev })
+	enrichBeforeUnlock = func() {
+		runs++
+		if runs == 1 {
+			// The newcomer: the lock is still held, so it only asks.
+			var out bytes.Buffer
+			if err := runEnrich(context.Background(), g, &out, enrichOptions{}); err != nil {
+				t.Error(err)
+			}
+			if !strings.Contains(out.String(), "already running") {
+				t.Errorf("newcomer output %q", out.String())
+			}
+		}
+	}
+	if err := runEnrich(context.Background(), g, &bytes.Buffer{}, enrichOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 2 {
+		t.Errorf("the enricher ran %d times; want 2, the second for the late request", runs)
+	}
+	if _, err := os.Stat(filepath.Join(edir, enrichRerun)); err == nil {
+		t.Error("the late request is still pending")
+	}
+}
+
 // TestStopRefusesAProcessThatIsNotAnEnricher: a state file can be shipped in
 // a cloned repository with any pid in it.
 func TestStopRefusesAProcessThatIsNotAnEnricher(t *testing.T) {

@@ -44,6 +44,9 @@ const (
 	// enrichPasses bounds how often one enrichment re-runs projects whose
 	// files kept changing while it ran.
 	enrichPasses = 3
+	// enrichRelaunches bounds how often an enricher takes its lock again, once
+	// it has let go, for a rerun request it has not answered.
+	enrichRelaunches = 2
 	// enrichSlotWait is how long a detached enrichment waits for a
 	// machine-wide background slot before it gives up and stops.
 	enrichSlotWait = 30 * time.Minute
@@ -52,6 +55,10 @@ const (
 // enrichLockRetries is how many times importing waits indexLockWait for the
 // index lock before giving up for this pass; a var for tests.
 var enrichLockRetries = 4
+
+// enrichBeforeUnlock, when set, runs after each enrichment and before
+// enrich.lock is let go; a test seam.
+var enrichBeforeUnlock func()
 
 // backgroundEnrichment decides whether resolve leaves the compiler indexers
 // to a background process.
@@ -185,12 +192,19 @@ func enrichRun(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 	if err := os.MkdirAll(enrich.Dir(indexDir), 0o700); err != nil {
 		return false, err
 	}
-	lock, err := fs.TryLock(filepath.Join(enrich.Dir(indexDir), enrichLockName))
-	if err != nil {
+	lockPath := filepath.Join(enrich.Dir(indexDir), enrichLockName)
+	rerunPath := filepath.Join(enrich.Dir(indexDir), enrichRerun)
+	lock, err := fs.TryLock(lockPath)
+	if errors.Is(err, fs.ErrLocked) {
+		// One enricher at a time. It re-plans before it finishes, so asking
+		// again is enough.
+		_ = os.WriteFile(rerunPath, nil, 0o600)
+		// Unless it looked for the request and let go between the TryLock
+		// and the write: then the lock is free now, and this one answers
+		// the request itself. A holder that lets go after this TryLock sees
+		// the request when it looks after letting go (below).
+		lock, err = fs.TryLock(lockPath)
 		if errors.Is(err, fs.ErrLocked) {
-			// One enricher at a time. It re-plans before it finishes, so
-			// asking again is enough.
-			_ = os.WriteFile(filepath.Join(enrich.Dir(indexDir), enrichRerun), nil, 0o600)
 			pid := "unknown"
 			if s, ok := enrich.Load(indexDir); ok {
 				pid = fmt.Sprint(s.PID)
@@ -198,13 +212,45 @@ func enrichRun(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 			_, _ = fmt.Fprintf(out, "Compiler enrichment is already running (pid %s); it runs again for the latest changes before it finishes.\n", pid)
 			return true, nil
 		}
+	}
+	if err != nil {
 		return false, err
 	}
-	defer func() { _ = lock.Unlock() }()
-	defer registerProcess(g, "enrich", "", "")()
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	for relaunch := 0; ; relaunch++ {
+		finished, err := enrichLocked(ctx, g, out, opts, dbPath)
+		if enrichBeforeUnlock != nil {
+			enrichBeforeUnlock()
+		}
+		_ = lock.Unlock()
+		if err != nil || !finished || ctx.Err() != nil || relaunch >= enrichRelaunches {
+			return false, err
+		}
+		// A request that came after the last pass looked (its newcomer found
+		// the lock held and left), or one the pass cap left over, would
+		// otherwise wait for the next resolve: take the lock again for it.
+		if _, serr := os.Stat(rerunPath); serr != nil {
+			return false, nil
+		}
+		lock, err = fs.TryLock(lockPath)
+		if errors.Is(err, fs.ErrLocked) {
+			return false, nil // another enricher took over, request and all
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+}
+
+// enrichLocked is one enrichment, run while enrich.lock is held. finished
+// is whether it ran to the end, the only case that looks for a rerun request
+// after letting go: one that stopped (slots busy, interrupted) or failed
+// leaves the request for the next resolve, as before.
+func enrichLocked(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions, dbPath string) (finished bool, err error) {
+	indexDir := filepath.Dir(dbPath)
+	defer registerProcess(g, "enrich", "", "")()
 	if opts.Detached {
 		lowerPriority()
 	}
@@ -402,7 +448,7 @@ func enrichRun(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 		}
 	}
 	finish(enrich.PhaseDone, "")
-	return false, nil
+	return true, nil
 }
 
 // lockIndexRetrying takes the index lock for an import, waiting behind other
