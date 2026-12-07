@@ -477,6 +477,13 @@ func TestDockerfileDirIsADirectoryStrictlyInsideTheContext(t *testing.T) {
 		{"backend", "", ""},
 		{"backend", "../other/Dockerfile", ""},
 		{"backend", "/abs/Dockerfile", ""},
+		{"backend", "https://example.com/svc/Dockerfile", ""},
+		{"", "https://example.com/svc/Dockerfile", ""},
+		{"", "Dockerfile", ""},
+		{"", "../Dockerfile", ""},
+		{"", "../other/Dockerfile", ""},
+		{"", "svc/../../other/Dockerfile", ""},
+		{"backend", "user/../../other/Dockerfile", ""},
 	}
 	for _, c := range cases {
 		if got := dockerfileDir(c.ctx, c.df); got != c.want {
