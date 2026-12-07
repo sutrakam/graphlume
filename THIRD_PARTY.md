@@ -46,7 +46,7 @@ which fails on an unknown licence or one outside the allowlist.
 | `github.com/skeema/knownhosts` | v1.3.1 | no | Apache-2.0 | all |
 | `github.com/sourcegraph/beaut` | v0.0.0-20240611013027-627e4c25335a | no | Apache-2.0 | all |
 | `github.com/spf13/cobra` | v1.10.2 | yes | Apache-2.0 | all |
-| `github.com/spf13/pflag` | v1.0.9 | no | BSD-3-Clause | all |
+| `github.com/spf13/pflag` | v1.0.9 | yes | BSD-3-Clause | all |
 | `github.com/xanzy/ssh-agent` | v0.3.3 | no | Apache-2.0 | all |
 | `github.com/yosida95/uritemplate/v3` | v3.0.2 | no | BSD-3-Clause | all |
 | `go.opentelemetry.io/auto/sdk` | v1.2.1 | no | Apache-2.0 | all |
