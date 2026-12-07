@@ -39,7 +39,7 @@ import (
 // Maintainer tools under scripts/ are not covered (see maintainerTool).
 
 var subprocEnvAllow = allowList{
-	"internal/indexer.Executor.command": "ManagedNodeBin is GraphLume's own Node install; the JDK bin from gradleJDKHome and the bash shim are GraphLume-chosen JDK homes and its own user dir; the python venv bin is put on PATH only when buildAllowed(LangPython) gave consent", // TODO verify: one key covers five prepends
+	"internal/indexer.Executor.command": "five PATH prepends: ManagedNodeBin (twice) is GraphLume's own Node install; gradleJDKHome picks among installedJDKHomes (system JDK locations; the repository's wrapper version only selects one); oldBashShim is under GraphLume's user dir; the python venv bin is added only when buildAllowed(LangPython) gave consent",
 	"internal/indexer.probeCommand":     "ManagedNodeBin(): the bin directory of GraphLume's own managed Node install under the user's data dir",
 	"internal/indexer.jvmEnv":           "the directories of the JDK, Maven and Gradle the toolchain probe found off PATH at fixed install locations (jvmToolLocations), never in the repository",
 	"internal/cli.guidedSetup.carryOut": "it.PathAdd comes from indexer.SetupItems' compile-time tables (a toolchain's install directory), prepended to this process's PATH before the offered install command runs",
