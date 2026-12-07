@@ -140,13 +140,17 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 // Previously-applied migrations are checksum-verified, comments included. A
 // shipped migration that has been edited is a correctness hazard — two installs
 // would silently have different schemas — so it is a hard error, not a warning.
+//
+// It runs on the store's writer connection, whose transactions begin
+// IMMEDIATE, also when handed the reader pool (db.DB).
 func Migrate(ctx context.Context, db *sql.DB, now func() int64) (applied []int, err error) {
+	w := writerOf(db)
 	// Before anything is written: an index from a newer build must be left
 	// exactly as found.
-	if err := checkNotNewer(ctx, db); err != nil {
+	if err := checkNotNewer(ctx, w); err != nil {
 		return nil, err
 	}
-	if _, err := db.ExecContext(ctx, migrationTableDDL); err != nil {
+	if _, err := w.ExecContext(ctx, migrationTableDDL); err != nil {
 		return nil, fmt.Errorf("create schema_migrations: %w", err)
 	}
 
@@ -160,7 +164,7 @@ func Migrate(ctx context.Context, db *sql.DB, now func() int64) (applied []int, 
 		checksum string
 	}
 	existing := map[int]record{}
-	rows, err := db.QueryContext(ctx, `SELECT version, name, checksum FROM schema_migrations`)
+	rows, err := w.QueryContext(ctx, `SELECT version, name, checksum FROM schema_migrations`)
 	if err != nil {
 		return nil, fmt.Errorf("read schema_migrations: %w", err)
 	}
@@ -190,7 +194,7 @@ func Migrate(ctx context.Context, db *sql.DB, now func() int64) (applied []int, 
 			continue
 		}
 
-		did, err := applyOne(ctx, db, m, now)
+		did, err := applyOne(ctx, w, m, now)
 		if err != nil {
 			return applied, err
 		}
@@ -209,8 +213,8 @@ func Migrate(ctx context.Context, db *sql.DB, now func() int64) (applied []int, 
 // busy_timeout) before anything is read, and when the row is already there
 // another migrator got there first and m is skipped, instead of failing on
 // "table already exists". A failure later rolls the claim back with the rest.
-func applyOne(ctx context.Context, db *sql.DB, m Migration, now func() int64) (bool, error) {
-	tx, err := db.BeginTx(ctx, nil)
+func applyOne(ctx context.Context, w *sql.DB, m Migration, now func() int64) (bool, error) {
+	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin migration %04d: %w", m.Version, err)
 	}

@@ -100,7 +100,13 @@ func checkHooksVersion(v int) error {
 	return nil
 }
 
+// afterHooksVersionRead, when set by a test, runs between migrateHooks's
+// unlocked version check and its write transaction.
+var afterHooksVersionRead func()
+
 func migrateHooks(ctx context.Context, db *DB) error {
+	// Read without a lock first, so an ordinary open of a current file takes
+	// no write lock.
 	v, err := depsVersion(ctx, db)
 	if err != nil {
 		return err
@@ -111,18 +117,34 @@ func migrateHooks(ctx context.Context, db *DB) error {
 	if err := checkHooksVersion(v); err != nil {
 		return err
 	}
+	if afterHooksVersionRead != nil {
+		afterHooksVersionRead()
+	}
+	// BeginWrite begins IMMEDIATE, so the version read again here cannot
+	// change before the commit: another process (a newer build included) may
+	// have written the file since the check above.
 	tx, err := db.BeginWrite(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if v, err = depsVersion(ctx, tx); err != nil {
+		return err
+	}
+	if v == HooksSchemaVersion {
+		return nil
+	}
+	if err := checkHooksVersion(v); err != nil {
+		return err
+	}
 	// Every statement is IF NOT EXISTS or an upsert, so two processes that
-	// both found no schema both succeed.
+	// both found no schema both succeed. The version only ever rises.
 	if _, err := tx.ExecContext(ctx, HooksSchemaDDL); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (id, version) VALUES (1, ?)
-		ON CONFLICT(id) DO UPDATE SET version = excluded.version`, HooksSchemaVersion); err != nil {
+		ON CONFLICT(id) DO UPDATE SET version = excluded.version
+		WHERE schema_version.version < excluded.version`, HooksSchemaVersion); err != nil {
 		return err
 	}
 	return tx.Commit()

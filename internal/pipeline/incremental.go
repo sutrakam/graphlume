@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -416,6 +417,30 @@ func Incremental(
 	// differently. Without it, only the changed files' own use rows are bound
 	// again (see FamilyHashes).
 	var declTables, declConfig, declCalls bool
+	// deleteFile removes a deleted file from the run.
+	deleteFile := func(p string) error {
+		tableTouched = true
+		configTouched = true
+		if opts.Engine.V2() && plan != nil {
+			// Read before the delete takes the row with it. A family not
+			// recorded as empty may have declared something.
+			stored, ok, err := reg.StoredFileHashes(ctx, runID, p)
+			if err != nil {
+				return fmt.Errorf("hashes of %s: %w", p, err)
+			}
+			dt, dc, dk := declMoved(stored, ok, registry.FileHashes{Tables: noneHash, Config: noneHash, ClientCalls: noneHash})
+			declTables, declConfig, declCalls = declTables || dt, declConfig || dc, declCalls || dk
+		}
+		// Removes the file's symbols, its search rows, and every edge it
+		// evidenced. Stale edges surviving a delete is precisely the
+		// failure spec §44 requires us to prevent.
+		if err := reg.DeleteFile(ctx, runID, p, registry.AllowCommittedRun()); err != nil {
+			return fmt.Errorf("delete %s: %w", p, err)
+		}
+		stats.Deleted++
+		return nil
+	}
+	ownChanges := false
 	ahead := startParseAhead(ctx, walker, parsers, changes, opts.Workers)
 	defer ahead.stop()
 	for i, ch := range changes {
@@ -435,29 +460,39 @@ func Incremental(
 			continue
 
 		case ChangeDeleted:
-			tableTouched = true
-			configTouched = true
-			if opts.Engine.V2() && plan != nil {
-				// Read before the delete takes the row with it. A family not
-				// recorded as empty may have declared something.
-				stored, ok, err := reg.StoredFileHashes(ctx, runID, ch.Path)
-				if err != nil {
-					return stats, fmt.Errorf("hashes of %s: %w", ch.Path, err)
-				}
-				dt, dc, dk := declMoved(stored, ok, registry.FileHashes{Tables: noneHash, Config: noneHash, ClientCalls: noneHash})
-				declTables, declConfig, declCalls = declTables || dt, declConfig || dc, declCalls || dk
+			if err := deleteFile(ch.Path); err != nil {
+				return stats, err
 			}
-			// Removes the file's symbols, its search rows, and every edge it
-			// evidenced. Stale edges surviving a delete is precisely the
-			// failure spec §44 requires us to prevent.
-			if err := reg.DeleteFile(ctx, runID, ch.Path, registry.AllowCommittedRun()); err != nil {
-				return stats, fmt.Errorf("delete %s: %w", ch.Path, err)
-			}
-			stats.Deleted++
 			continue
 
 		case ChangeAdded, ChangeModified:
 			facts, err := ahead.facts(ctx, i, walker, parsers, ch)
+			if errors.Is(err, iofs.ErrNotExist) {
+				// Deleted since the diff. The full walk drops such a file,
+				// so it is a deleted file here too, not a failed pass. The
+				// parse-ahead workers read changes, so the record of what
+				// this pass did is a copy.
+				if !ownChanges {
+					changes = slices.Clone(changes)
+					ownChanges = true
+				}
+				if ch.Kind == ChangeAdded {
+					// Never indexed: nothing to remove.
+					changes[i].Kind = ChangeSame
+					if plan != nil {
+						delete(plan.kinds, ch.Path)
+					}
+					continue
+				}
+				if err := planVanished(ctx, reg, runID, plan, ch.Path); err != nil {
+					return stats, fmt.Errorf("plan re-resolution for %s: %w", ch.Path, err)
+				}
+				changes[i].Kind = ChangeDeleted
+				if err := deleteFile(ch.Path); err != nil {
+					return stats, err
+				}
+				continue
+			}
 			if err != nil {
 				return stats, fmt.Errorf("reindex %s: %w", ch.Path, err)
 			}
@@ -862,6 +897,12 @@ type RefreshOptions struct {
 	// IncrementalOptions.ResolveCap.
 	ResolveCap int
 	BacklogDir string
+	// LeaveResolveQueue makes an uncapped pass leave files queued for
+	// re-resolution by an earlier pass to a writer that drains them, for a
+	// pass that must stay short (the edit refresher's check). Without it an
+	// uncapped pass drains the queue, which is what a build change killed
+	// between its stamp and its drain left.
+	LeaveResolveQueue bool
 	// BulkMin and BulkShare make a change too large for an in-place update
 	// an error (ErrBulkChange), so the caller rebuilds instead. An update
 	// runs at a few files a second and a full build at hundreds, so past a
@@ -968,8 +1009,12 @@ func Refresh(
 		}
 		stats.ReResolved += int64(n)
 	}
-	if stats.Remaining == 0 && restamped && opts.ResolveCap == 0 {
-		// A foreground pass with no slicing owns the debt it just created.
+	if stats.Remaining == 0 && opts.ResolveCap == 0 && (restamped || !opts.LeaveResolveQueue) {
+		// A foreground pass with no slicing owns the debt it just created,
+		// and the debt an earlier one left: a build change stamps the run
+		// and queues every file in one commit, so a pass killed before this
+		// drain leaves a stamped run that no later pass sees as a build
+		// change. With nothing queued or owed this reads the queue and stops.
 		if _, err := drainResolveBacklog(ctx, reg, runID, incOpts, 0, began); err != nil {
 			return stats, err
 		}
@@ -1024,6 +1069,51 @@ func Refresh(
 		return stats, err
 	}
 	return stats, nil
+}
+
+// planVanished records in plan a file the diff found modified and that was
+// deleted before the pass could read it, as planReresolveFor records a
+// deleted file: its old definitions, the files with an edge into it and its
+// supertype relations, read before the delete takes them with it. Engine v1
+// read the first two for every modified file already.
+func planVanished(ctx context.Context, reg *registry.Registry, runID int64, p *reresolvePlan, path string) error {
+	if p == nil {
+		return nil
+	}
+	p.kinds[path] = ChangeDeleted
+	if p.lazy {
+		snap, ok, err := reg.SnapshotFile(ctx, runID, path)
+		if err != nil {
+			return err
+		}
+		if ok {
+			p.before[path] = snap
+			inh, err := reg.HeuristicInheritance(ctx, runID, []string{path})
+			if err != nil {
+				return err
+			}
+			p.inheritance = append(p.inheritance, inh...)
+		}
+		touching, err := reg.EdgeEvidenceTouching(ctx, runID, []string{path})
+		if err != nil {
+			return err
+		}
+		p.touching = append(p.touching, touching...)
+	}
+	if p.oldPaths == nil {
+		// The layout moves with a delete. The run's file list before the
+		// pass: files this pass added are left out.
+		files, err := reg.RunFiles(ctx, runID)
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			if p.kinds[f.Path] != ChangeAdded {
+				p.oldPaths = append(p.oldPaths, f.Path)
+			}
+		}
+	}
+	return nil
 }
 
 // reindexOne parses a single file, mirroring the full pipeline's failure

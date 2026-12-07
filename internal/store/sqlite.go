@@ -76,12 +76,30 @@ func (d *DB) Path() string { return d.path }
 // BeginWrite opens a write transaction. On an on-disk writable store it runs
 // on the one writer connection and begins IMMEDIATE: it waits for the write
 // lock at BEGIN, under busy_timeout, instead of failing later with
-// SQLITE_BUSY_SNAPSHOT. Elsewhere it is BeginTx on the one pool there is.
+// SQLITE_BUSY_SNAPSHOT. A writable single-connection store begins IMMEDIATE
+// too. Elsewhere (in memory) it is BeginTx on the one pool there is.
 //
 // A goroutine that holds a write transaction must not open another: with one
 // writer connection the second call waits for the first forever.
 func (d *DB) BeginWrite(ctx context.Context) (*sql.Tx, error) {
 	return d.Writer().BeginTx(ctx, nil)
+}
+
+// writers maps the reader pool of each open store that has a separate writer
+// to that writer, so that a function handed the reader pool (Migrate is called
+// with db.DB) still writes on the writer connection.
+var writers sync.Map // *sql.DB -> *sql.DB
+
+// writerOf is the writer pool of the store whose reader pool is db, or db
+// itself when it has none (an in-memory or single-connection store, or the
+// writer pool itself).
+func writerOf(db *sql.DB) *sql.DB {
+	if v, ok := writers.Load(db); ok {
+		if w, ok := v.(*sql.DB); ok {
+			return w
+		}
+	}
+	return db
 }
 
 // Writer is the pool write transactions use: the separate writer pool when
@@ -125,12 +143,16 @@ func (d *DB) RecycleIdle() {
 }
 
 // Close closes both pools and, when measurement is on, its output.
+//
+// The WAL guard is stopped first: it checkpoints on the writer connection,
+// and a checkpoint it began must finish before that connection is closed.
 func (d *DB) Close() error {
+	d.guard.stop()
 	var werr error
 	if d.writer != nil {
+		writers.Delete(d.DB)
 		werr = d.writer.Close()
 	}
-	d.guard.stop()
 	err := errors.Join(d.DB.Close(), werr)
 	if d.obs != nil {
 		if cerr := d.obs.close(); err == nil {
@@ -161,7 +183,15 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		}
 	}
 
-	if path != "" {
+	if path != "" && opts.ReadOnly {
+		// A read-only open never creates anything, the index directory
+		// included: a query against a missing index reports it missing.
+		if _, err := os.Stat(path); err != nil {
+			return nil, fmt.Errorf("open index: %w", err)
+		}
+	}
+
+	if path != "" && !opts.ReadOnly {
 		// 0o750: the index is a structural map of private source code and has
 		// no reason to be world-readable.
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
@@ -217,9 +247,16 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		}
 		d := &DB{DB: db, writer: w, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs}
 		d.guard = startWALGuard(d)
+		writers.Store(db, w)
 		return d, nil
 	}
 
+	if path != "" && !opts.ReadOnly {
+		// A writable single-connection store (hooks.db): its one connection
+		// is its writer, so its transactions begin IMMEDIATE as the writer
+		// pool's do.
+		dsn += "&_txlock=immediate"
+	}
 	db, obs, err := openSQL(dsn, path)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)

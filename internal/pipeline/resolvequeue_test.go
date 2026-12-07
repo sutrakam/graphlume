@@ -134,8 +134,9 @@ func TestLegacyBacklogFileIsImported(t *testing.T) {
 	}
 }
 
-// TestUncappedPassLeavesTheQueue: a pass with no cap (the edit refresher's
-// synchronous check) does not take a queue another writer left.
+// TestUncappedPassLeavesTheQueue: a pass with no cap that leaves the queue
+// (the edit refresher's synchronous check) does not take a queue another
+// writer left.
 func TestUncappedPassLeavesTheQueue(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t, map[string]string{
@@ -147,7 +148,7 @@ func TestUncappedPassLeavesTheQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.write("a.go", "package p\n\nfunc A() { B() }\n")
-	if _, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{RunningAs: harnessBuild}); err != nil {
+	if _, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{RunningAs: harnessBuild, LeaveResolveQueue: true}); err != nil {
 		t.Fatal(err)
 	}
 	queued, _, err := h.reg.ResolveQueue(ctx, h.runID)

@@ -25,7 +25,7 @@ func openWritable(ctx stdctx.Context, g *Global, path string) (*store.DB, error)
 	if err != nil {
 		return nil, err
 	}
-	applied, err := store.Migrate(ctx, db.DB, time.Now().Unix)
+	applied, err := store.Migrate(ctx, db.Writer(), time.Now().Unix)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
@@ -91,7 +91,7 @@ func openPlaceholder(ctx stdctx.Context, path string) (*store.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := store.Migrate(ctx, db.DB, time.Now().Unix); err != nil {
+	if _, err := store.Migrate(ctx, db.Writer(), time.Now().Unix); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func openMigratedMemory(ctx stdctx.Context) (*store.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := store.Migrate(ctx, db.DB, time.Now().Unix); err != nil {
+	if _, err := store.Migrate(ctx, db.Writer(), time.Now().Unix); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -155,6 +155,8 @@ func checkpointForBackup(ctx stdctx.Context, path string) {
 	if err != nil {
 		return
 	}
-	_, _ = db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	// On the writer connection: a checkpoint takes the write lock, and the
+	// reader pool is for reads.
+	_, _ = db.Writer().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	_ = db.Close()
 }

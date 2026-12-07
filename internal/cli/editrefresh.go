@@ -336,6 +336,12 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 	if len(paths) == 0 && !touched {
 		// Nothing to write. Writing anyway would re-stamp the run, which
 		// makes every cache in the server reload for no change at all.
+		// Except the pending set: rows left by a pass killed between a step
+		// and dropping its files name files as mid-update, and the tree
+		// matches the index, so none is. Clearing them stamps nothing.
+		if err := r.reg.SetPendingChanges(ctx, run.ID, nil); err != nil {
+			return devmcp.RefreshOutcome{LastCheck: began, Err: fmt.Errorf("clear the pending set: %w", err)}
+		}
 		r.settled(pendingPath, pendingSeen, began)
 		return devmcp.RefreshOutcome{LastCheck: began}
 	}
@@ -350,11 +356,14 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 	}
 
 	if _, err := pipeline.Refresh(ctx, r.reg, run.ID, r.walker, pipeline.RefreshOptions{
-		RunningAs:    run.ProducerVersion,
-		Root:         r.g.Config().RepoRoot,
-		Vectors:      r.g.semanticRuntime().vectors(),
-		Engine:       pipeline.EngineFrom(r.g.Config().IncrementalEngine),
-		GoTypesScope: r.g.Config().GoTypesScope,
+		RunningAs: run.ProducerVersion,
+		// Inside a tool call: a queue of re-resolution an earlier pass left
+		// is drained by `graphlume index` or the background writer.
+		LeaveResolveQueue: true,
+		Root:              r.g.Config().RepoRoot,
+		Vectors:           r.g.semanticRuntime().vectors(),
+		Engine:            pipeline.EngineFrom(r.g.Config().IncrementalEngine),
+		GoTypesScope:      r.g.Config().GoTypesScope,
 	}); err != nil {
 		return devmcp.RefreshOutcome{LastCheck: began, Err: fmt.Errorf("re-index changed files: %w", err)}
 	}
@@ -406,6 +415,16 @@ func (r *editRefresher) refreshInBackground(
 		}
 	}
 	if _, err := r.reg.BackfillDefinitionText(ctx, run.ID); err != nil {
+		return devmcp.RefreshOutcome{}, err
+	}
+	// The run's pending set names the files not applied yet, as a sliced
+	// refresh records them (it replaces rows an earlier pass left); step
+	// drops each batch once it is applied.
+	pending := make([]registry.PendingChange, len(work))
+	for i, ch := range work {
+		pending[i] = registry.PendingChange{Path: ch.Path, Kind: string(ch.Kind)}
+	}
+	if err := r.reg.SetPendingChanges(ctx, run.ID, pending); err != nil {
 		return devmcp.RefreshOutcome{}, err
 	}
 	// At most maxFiles files, and, when syncBudget is set, about that long:
@@ -465,6 +484,15 @@ func (r *editRefresher) step(ctx stdctx.Context, run *model.IndexRun, batch []pi
 		GoTypesScope: r.g.Config().GoTypesScope,
 	})
 	if err != nil {
+		return err
+	}
+	applied := make([]string, 0, len(batch))
+	for _, ch := range batch {
+		if ch.Kind != pipeline.ChangeSame {
+			applied = append(applied, ch.Path)
+		}
+	}
+	if err := r.reg.DropPendingChanges(ctx, run.ID, applied); err != nil {
 		return err
 	}
 	if stats.Added+stats.Modified+stats.Deleted > 0 {

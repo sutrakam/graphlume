@@ -205,6 +205,14 @@ func importStreamed(ctx context.Context, reg *registry.Registry, runID int64, op
 	if _, err := reg.PruneFileCallers(ctx, target); err != nil && out.Err == nil {
 		out.Err = err
 	}
+	if out.Err == nil {
+		// As the batch path does, after PruneFileCallers so the digest is of
+		// the final state: without it the next resolve has no record of
+		// these imports and imports every unchanged index again.
+		if err := recordImports(ctx, reg, target, out.Steps); err != nil && opts.Logger != nil {
+			opts.Logger.Warn("could not record which compiler indexes were imported", "error", err)
+		}
+	}
 }
 
 // streamedToImport is how many indexes there are to import: those landed so

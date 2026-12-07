@@ -17,9 +17,23 @@ const (
 	walGuardInterval = 5 * time.Millisecond
 	// walGuardBusy is how long one RESTART waits for readers to leave the log.
 	walGuardBusy = 2 * time.Second
-	// walGuardBackoff is the pause after a RESTART that readers defeated.
-	walGuardBackoff = time.Second
+	// walGuardBackoff is the pause after a RESTART that readers defeated. It
+	// doubles with each defeat in a row, up to walGuardMaxBackoff: a RESTART
+	// holds the write lock while it waits, so under readers that never leave
+	// a gap a fixed pause would stall writers for two seconds of every three.
+	walGuardBackoff    = time.Second
+	walGuardMaxBackoff = 30 * time.Second
 )
+
+// walGuardPause is the pause after the defeats-th RESTART in a row that
+// readers defeated.
+func walGuardPause(defeats int) time.Duration {
+	d := walGuardBackoff
+	for i := 1; i < defeats && d < walGuardMaxBackoff; i++ {
+		d *= 2
+	}
+	return min(d, walGuardMaxBackoff)
+}
 
 // walGuard keeps the -wal file bounded when short readers run back to back.
 //
@@ -67,6 +81,7 @@ func (g *walGuard) run() {
 	defer close(g.done)
 	t := time.NewTicker(walGuardInterval)
 	defer t.Stop()
+	defeats := 0
 	for {
 		select {
 		case <-g.quit:
@@ -80,12 +95,15 @@ func (g *walGuard) run() {
 		if err != nil || fi.Size() < WALGuardThresholdBytes {
 			continue
 		}
-		if !g.restart() {
-			select {
-			case <-g.quit:
-				return
-			case <-time.After(walGuardBackoff):
-			}
+		if g.restart() {
+			defeats = 0
+			continue
+		}
+		defeats++
+		select {
+		case <-g.quit:
+			return
+		case <-time.After(walGuardPause(defeats)):
 		}
 	}
 }

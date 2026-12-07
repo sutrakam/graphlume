@@ -176,7 +176,7 @@ func DefinitionSpansOf(symbols []model.Symbol) []DefinitionSpan {
 
 // insertDefinitionTexts writes the rows for one file's definitions.
 func insertDefinitionTexts(ctx context.Context, stmt *sql.Stmt, content string, spans []DefinitionSpan) error {
-	for i, text := range definitionTexts(content, spans) {
+	for i, text := range definitionTexts(searchableText(content), spans) {
 		if text == "" {
 			continue
 		}
@@ -267,6 +267,19 @@ func (r *Registry) HasDefinitionIndex(ctx context.Context) (bool, error) {
 func (r *Registry) BackfillDefinitionText(ctx context.Context, runID int64) (int, error) {
 	if has, err := r.HasDefinitionIndex(ctx); err != nil || has {
 		return 0, err
+	}
+	// A run with no function or method (an empty repository, one of text
+	// files only) has nothing to backfill, and every refresh asks: answer
+	// without a write transaction.
+	var one int
+	err := r.db.QueryRowContext(ctx, `
+		SELECT 1 FROM symbols WHERE index_run_id = ? AND kind IN (?, ?) LIMIT 1`,
+		runID, string(model.KindFunction), string(model.KindMethod)).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("registry: backfill definitions: symbols: %w", err)
 	}
 	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
