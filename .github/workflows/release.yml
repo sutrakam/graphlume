@@ -2,8 +2,9 @@
 # on the commit it passed, then run this workflow from that tag (Actions ->
 # Release -> Run workflow -> Use workflow from: Tags -> vX.Y.Z). verify refuses
 # a commit CI has not passed; the jobs after release add
-# signatures, SBOMs, MCP bundles, the container image, the Homebrew formula,
-# the Scoop manifest, the npm packages and the MCP Registry entry. They are
+# signatures, SBOMs, MCP bundles, the container images (lean and full), the
+# Homebrew formulas and Scoop and winget manifests (lean and full), the npm
+# packages and the MCP Registry entry. They are
 # jobs here because a release made with GITHUB_TOKEN starts no `on: release`
 # workflow. A channel whose secret is not set renders its files, says so in a
 # notice and succeeds.
@@ -342,13 +343,15 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
           ./scripts/release/render-homebrew-formula.sh "$TAG_NAME" dist/SHA256SUMS > graphlume.rb
           ruby -c graphlume.rb
+          ./scripts/release/render-homebrew-formula.sh "$TAG_NAME" dist/SHA256SUMS --full > graphlume-full.rb
+          ruby -c graphlume-full.rb
 
       - name: Open the Bump on the Tap
         shell: bash
         run: |
           set -euo pipefail
           if [ -z "$GH_TOKEN" ]; then
-            echo "::notice::HOMEBREW_TAP_TOKEN is not set; the formula was rendered and not published. Copy packaging/homebrew/graphlume.rb to the tap by hand."
+            echo "::notice::HOMEBREW_TAP_TOKEN is not set; the formulas were rendered and not published. Copy packaging/homebrew/graphlume.rb and packaging/homebrew/graphlume-full.rb to the tap by hand."
             exit 0
           fi
           branch="graphlume-${TAG_NAME}"
@@ -357,9 +360,10 @@ jobs:
           git checkout -b "$branch"
           mkdir -p Formula
           cp ../graphlume.rb Formula/graphlume.rb
-          git add Formula/graphlume.rb
+          cp ../graphlume-full.rb Formula/graphlume-full.rb
+          git add Formula/graphlume.rb Formula/graphlume-full.rb
           if git diff --cached --quiet; then
-            echo "The tap already has this formula."
+            echo "The tap already has these formulas."
             exit 0
           fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
@@ -370,7 +374,7 @@ jobs:
           else
             gh pr create --repo "$TAP" --head "$branch" --base main \
               --title "graphlume ${TAG_NAME}" \
-              --body "Formula rendered from the ${TAG_NAME} SHA256SUMS by the release workflow."
+              --body "Formulas (graphlume and graphlume-full) rendered from the ${TAG_NAME} SHA256SUMS by the release workflow."
           fi
 
   scoop:
@@ -401,13 +405,14 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
           ./scripts/release/update-manifests.sh "$TAG_NAME" dist/SHA256SUMS
           cp packaging/scoop/graphlume.json "$RUNNER_TEMP/graphlume.json"
+          cp packaging/scoop/graphlume-full.json "$RUNNER_TEMP/graphlume-full.json"
 
       - name: Open the Bump on the Bucket
         shell: bash
         run: |
           set -euo pipefail
           if [ -z "$GH_TOKEN" ]; then
-            echo "::notice::SCOOP_BUCKET_TOKEN is not set; the manifest was rendered and not published."
+            echo "::notice::SCOOP_BUCKET_TOKEN is not set; the manifests were rendered and not published."
             exit 0
           fi
           branch="graphlume-${TAG_NAME}"
@@ -416,9 +421,10 @@ jobs:
           git checkout -b "$branch"
           mkdir -p bucket
           cp "$RUNNER_TEMP/graphlume.json" bucket/graphlume.json
-          git add bucket/graphlume.json
+          cp "$RUNNER_TEMP/graphlume-full.json" bucket/graphlume-full.json
+          git add bucket/graphlume.json bucket/graphlume-full.json
           if git diff --cached --quiet; then
-            echo "The bucket already has this manifest."
+            echo "The bucket already has these manifests."
             exit 0
           fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
@@ -429,7 +435,7 @@ jobs:
           else
             gh pr create --repo "$BUCKET" --head "$branch" --base main \
               --title "graphlume ${TAG_NAME}" \
-              --body "Manifest rendered from the ${TAG_NAME} SHA256SUMS by the release workflow."
+              --body "Manifests (graphlume and graphlume-full) rendered from the ${TAG_NAME} SHA256SUMS by the release workflow."
           fi
 
   # Winget. Komac updates a package already in microsoft/winget-pkgs; the first
@@ -477,6 +483,26 @@ jobs:
                 --output "$RUNNER_TEMP/winget")
           if [ -z "$GITHUB_TOKEN" ]; then
             echo "::notice::WINGET_TOKEN is not set; the manifest was not submitted. Run: komac ${args[*]} --submit"
+            exit 0
+          fi
+          "$KOMAC" "${args[@]}" --dry-run
+          "$KOMAC" "${args[@]}" --submit
+
+      - name: Submit the full edition to winget-pkgs
+        shell: bash
+        run: |
+          set -euo pipefail
+          code="$(curl -sS -o /dev/null -w '%{http_code}' https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/s/Sutrakam/GraphLume/Full)"
+          if [ "$code" = 404 ]; then
+            echo "::notice::Sutrakam.GraphLume.Full is not in winget-pkgs yet; submit the first version by hand from packaging/winget-full (docs/operations/distribution.md#winget)."
+            exit 0
+          fi
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/graphlume-full_${TAG_NAME}_windows_amd64.zip"
+          args=(update Sutrakam.GraphLume.Full --version "${TAG_NAME#v}" --urls "$url"
+                --release-notes-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG_NAME}"
+                --output "$RUNNER_TEMP/winget-full")
+          if [ -z "$GITHUB_TOKEN" ]; then
+            echo "::notice::WINGET_TOKEN is not set; the full edition's manifest was not submitted. Run: komac ${args[*]} --submit"
             exit 0
           fi
           "$KOMAC" "${args[@]}" --dry-run
@@ -903,6 +929,96 @@ jobs:
           cosign sign --yes "${IMAGE}@${DIGEST}"
 
       - name: Attest Build Provenance (image)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+  # The full edition's image (Dockerfile.full): the lean image's tags with a
+  # -full suffix (X.Y.Z-full, X.Y-full, latest-full), built, signed and attested
+  # the same way. A job of its own, so a failure here leaves the lean image and
+  # the MCP Registry entry, which names only the lean image, untouched.
+  image-full:
+    name: Container Image (full edition)
+    needs: publish
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60 # every pinned toolchain is downloaded and staged, on each platform
+    permissions:
+      contents: read # checkout
+      packages: write # push to ghcr.io
+      id-token: write # the OIDC token Sigstore exchanges for a signing certificate
+      attestations: write # store the build-provenance attestation
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Resolve Image Tags
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          tags="${IMAGE}:${version}-full"
+          case "$version" in
+            *-*) ;;
+            *) tags="${tags},${IMAGE}:${version%.*}-full,${IMAGE}:latest-full" ;;
+          esac
+          # The image records the commit's time, not the time of the build,
+          # so two builds of one tag carry the same labels and creation date.
+          {
+            echo "tags=${tags}"
+            echo "build_time=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
+            echo "epoch=$(git log -1 --format=%ct)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log In to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and Push (full edition)
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+        with:
+          context: .
+          file: Dockerfile.full
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          provenance: false
+          sbom: false
+          build-args: |
+            GO_VERSION=${{ env.GO_VERSION }}
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+
+      - name: Install cosign
+        id: cosign
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the Image
+        if: ${{ !cancelled() && steps.cosign.outcome == 'success' }}
+        shell: bash
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Attest Build Provenance (full image)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/attest-build-provenance@v4
         with:

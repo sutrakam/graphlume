@@ -8,10 +8,10 @@ Run the workflow in the public repository: GitHub-hosted runners cost nothing th
 |---|---|---|---|---|
 | GitHub Releases | `install.sh`, `install.ps1`, direct download | `release` | (the workflow token) | none |
 | `go install` | `go install …/cmd/graphlume@latest` | none | none | none: the Go module proxy serves every tag |
-| Homebrew tap | `brew install sutrakam/tap/graphlume` | `homebrew` | `HOMEBREW_TAP_TOKEN` | the `sutrakam/homebrew-tap` repository |
+| Homebrew tap | `brew install sutrakam/tap/graphlume` (full edition: `sutrakam/tap/graphlume-full`) | `homebrew` | `HOMEBREW_TAP_TOKEN` | the `sutrakam/homebrew-tap` repository |
 | npm | `npm i -g @sutrakam/graphlume` | `npm` | `NPM_TOKEN` | the `@sutrakam` npm scope |
-| Scoop | `scoop install` | `scoop` | `SCOOP_BUCKET_TOKEN` | the `sutrakam/scoop-bucket` repository |
-| winget | `winget install Sutrakam.GraphLume` | `winget` | `WINGET_TOKEN` | the first version by hand, see [Winget](#winget) |
+| Scoop | `scoop install graphlume` (full edition: `graphlume-full`) | `scoop` | `SCOOP_BUCKET_TOKEN` | the `sutrakam/scoop-bucket` repository |
+| winget | `winget install Sutrakam.GraphLume` (full edition: `Sutrakam.GraphLume.Full`) | `winget` | `WINGET_TOKEN` | the first version of each package by hand, see [Winget](#winget) |
 | PyPI | `pipx install graphlume`, `uvx graphlume` | `pypi` | `PYPI_TOKEN` | a PyPI account; the `graphlume` name was free on 2026-11-29 |
 | VS Code Marketplace | Extensions view | `vscode` | `VSCE_PAT` | a Marketplace publisher matching `publisher` in `editors/vscode/package.json` |
 | Open VSX (Cursor, Windsurf, VSCodium) | Extensions view | `vscode` | `OVSX_PAT` | an Open VSX account and the namespace (`npx ovsx create-namespace <publisher>`) |
@@ -19,7 +19,7 @@ Run the workflow in the public repository: GitHub-hosted runners cost nothing th
 | AUR (`graphlume-bin`) | `yay -S graphlume-bin` | `aur-nix` | `AUR_SSH_KEY` | an AUR account with that key; create the package once by pushing to `ssh://aur@aur.archlinux.org/graphlume-bin.git` |
 | Nix flake | `nix run github:…/graphlume` | `aur-nix` | (the workflow token) | none: the job opens a pull request updating `packaging/nix/sources.json` |
 | aqua, mise | `aqua g -i …`, `mise use -g aqua:…` | none | none | one pull request adding `packaging/aqua/registry.yaml` to [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry) as `pkgs/<owner>/graphlume/registry.yaml`; it needs no change per release |
-| Container image | `docker run ghcr.io/…` | `image` | (the workflow token) | none |
+| Container image | `docker run ghcr.io/…` (full edition: the `-full` tags, from `Dockerfile.full`) | `image`, `image-full` | (the workflow token) | none |
 | MCP Registry | MCP clients | `mcp-registry` | see the job | none |
 | Claude Desktop (`.mcpb`) | open the bundle | `bundle` | none | none |
 | Docker MCP Catalog | Docker Desktop's MCP Toolkit | none | none | one pull request adding `packaging/docker-mcp/server.yaml` to [docker/mcp-registry](https://github.com/docker/mcp-registry) as `servers/graphlume/server.yaml` |
@@ -36,6 +36,7 @@ scripts/release/build-linux-packages.sh v1.1.0 dist linux-packages  # then: gh r
 scripts/release/render-aur.sh v1.1.0 dist/SHA256SUMS aur            # then: push PKGBUILD and .SRCINFO to the AUR
 python3 -I scripts/release/render-nix.py v1.1.0 dist/SHA256SUMS > packaging/nix/sources.json
 scripts/release/render-homebrew-formula.sh v1.1.0 dist/SHA256SUMS > graphlume.rb
+scripts/release/render-homebrew-formula.sh v1.1.0 dist/SHA256SUMS --full > graphlume-full.rb
 scripts/release/build-npm.sh v1.1.0 dist npm                         # then: npm publish each file in npm/NPM_PACKAGES, in order
 ```
 
@@ -59,6 +60,10 @@ submits each non-prerelease version with a pinned, checksum-verified Komac.
    then `wingetcreate submit packaging/winget`; or, from any machine,
    `komac new Sutrakam.GraphLume` with the release's Windows zip URL.
 3. Wait for the pull request to merge.
+4. The full edition, `Sutrakam.GraphLume.Full`, is a package of its own: do
+   the same with `packaging/winget-full` (`komac new Sutrakam.GraphLume.Full`
+   with the release's `graphlume-full_<tag>_windows_amd64.zip` URL). Until it
+   merges the job's full-edition step prints a notice and succeeds.
 
 **Secret (maintainer, after the pull request merges):** add `WINGET_TOKEN` to
 the repository's Actions secrets: a *classic* personal access token with the
