@@ -80,6 +80,17 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			root := g.Config().RepoRoot
 			metaDir := filepath.Join(root, ".graphlume")
 			logDir := filepath.Join(metaDir, "logs")
+			// A repository can commit .graphlume or .graphlume/logs as a link
+			// to any directory the user can write; creating, rotating and
+			// appending the log through it would remove and write files
+			// there. Both must be real directories (or not exist yet), and
+			// the log itself is opened without following a link.
+			if err := refuseLinkedIndexDir(metaDir); err != nil {
+				return err
+			}
+			if err := refuseLinkedIndexDir(logDir); err != nil {
+				return err
+			}
 			if err := os.MkdirAll(logDir, 0o750); err != nil {
 				return err
 			}
@@ -98,8 +109,16 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			}
 			defer registerProcess(g, "auto-index", "", "")()
 
-			logFile, err := os.OpenFile(filepath.Clean(logPath), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-			if err == nil {
+			// noFollow is 0 on Windows, so the Lstat is what keeps a linked
+			// log from being followed there; an unusable log only means the
+			// run goes unlogged.
+			var logFile *os.File
+			if fi, lerr := os.Lstat(logPath); lerr != nil || fi.Mode().IsRegular() {
+				if f, err := os.OpenFile(filepath.Clean(logPath), os.O_CREATE|os.O_APPEND|os.O_WRONLY|noFollow, 0o600); err == nil {
+					logFile = f
+				}
+			}
+			if logFile != nil {
 				defer func() { _ = logFile.Close() }()
 			}
 			logMsg := func(format string, args ...any) {
@@ -264,8 +283,10 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 
 const maxAutoIndexLogSize = 5 << 20 // 5 MiB
 
+// rotateLogIfNeeded moves an oversized log aside. Lstat, not Stat: the size
+// of whatever a committed symbolic link points at is no reason to touch it.
 func rotateLogIfNeeded(logPath string) {
-	if fi, err := os.Stat(logPath); err == nil && fi.Size() > maxAutoIndexLogSize {
+	if fi, err := os.Lstat(logPath); err == nil && fi.Mode().IsRegular() && fi.Size() > maxAutoIndexLogSize {
 		backup := logPath + ".1"
 		_ = os.Remove(backup)
 		_ = os.Rename(logPath, backup)

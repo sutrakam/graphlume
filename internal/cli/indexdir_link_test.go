@@ -89,3 +89,57 @@ func TestWriteIfAbsentRefusesALink(t *testing.T) {
 		t.Fatalf("an existing file was rewritten: %q", b)
 	}
 }
+
+// TestAutoIndexRefusesLinkedLogLocations: auto-index created, rotated and
+// appended .graphlume/logs/auto-index.log through whatever links a repository
+// committed, so a linked .graphlume or logs directory put the log (and its
+// rotation's remove and rename) outside the repository, and a linked log file
+// was appended to wherever it pointed.
+func TestAutoIndexRefusesLinkedLogLocations(t *testing.T) {
+	for name, link := range map[string]string{
+		"index dir": IndexDir,
+		"logs dir":  filepath.Join(IndexDir, "logs"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := isolate(t)
+			outside := t.TempDir()
+			writeFiles(t, root, map[string]string{"a.go": "package a\n"})
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(root, link)), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(root, link)); err != nil {
+				t.Fatal(err)
+			}
+			out, err := run(t, root, "auto-index")
+			if err == nil {
+				t.Fatalf("auto-index through a linked %s succeeded:\n%s", link, out)
+			}
+			if ents, _ := os.ReadDir(outside); len(ents) != 0 {
+				t.Fatalf("auto-index wrote outside the repository: %d entries", len(ents))
+			}
+		})
+	}
+
+	t.Run("log file", func(t *testing.T) {
+		root := isolate(t)
+		writeFiles(t, root, map[string]string{"a.go": "package a\n"})
+		if out, err := run(t, root, "init"); err != nil {
+			t.Fatalf("init: %v\n%s", err, out)
+		}
+		target := filepath.Join(t.TempDir(), "victim")
+		if err := os.WriteFile(target, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		logs := filepath.Join(root, IndexDir, "logs")
+		if err := os.MkdirAll(logs, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(logs, "auto-index.log")); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = run(t, root, "auto-index")
+		if b, _ := os.ReadFile(target); len(b) != 0 {
+			t.Fatalf("auto-index appended through a linked log: %q", b)
+		}
+	})
+}
