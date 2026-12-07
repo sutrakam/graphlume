@@ -69,3 +69,25 @@ func TestStepStatusNamesTheFullEdition(t *testing.T) {
 		t.Fatalf("PATH: %q", got)
 	}
 }
+
+// A copy GraphLume installed itself, in its own toolchains folder, is found
+// by LookPath too, but it is not one the user put on PATH.
+func TestStepStatusNamesGraphLumesOwnInstall(t *testing.T) {
+	tc := t.TempDir()
+	t.Setenv(indexer.ToolchainDirEnv, tc)
+	s := indexer.Step{Project: indexer.Project{Language: indexer.LangPython},
+		Installed: indexer.Installed{Preexisting: true,
+			Path: filepath.Join(tc, "scip-python@0.6.6", "bin", "scip-python")}}
+	if got := stepStatus(indexer.Plan{}, s); got != "ready (installed by GraphLume)" {
+		t.Fatalf("own install: %q", got)
+	}
+	s.Advisory = "x"
+	if got := stepStatus(indexer.Plan{}, s); got != "ready (installed by GraphLume), degraded" {
+		t.Fatalf("own install, advisory: %q", got)
+	}
+	s.Advisory = ""
+	s.Installed.Path = filepath.Join(t.TempDir(), "scip-python")
+	if got := stepStatus(indexer.Plan{}, s); got != "ready (found on PATH)" {
+		t.Fatalf("PATH copy: %q", got)
+	}
+}

@@ -260,3 +260,22 @@ func openToAll(root string) error {
 		return os.Chmod(p, mode) //nolint:gosec // G302: read by every user of the edition
 	})
 }
+
+// Managed reports whether this copy is one GraphLume installed itself: in its
+// toolchains folder, ~/.graphlume/bin or its npm prefix. LookPath searches
+// those folders as well as PATH, so a copy it finds is not always one the
+// user put on PATH.
+func (i Installed) Managed() bool {
+	if i.Path == "" || i.Shipped {
+		return false
+	}
+	for _, root := range []string{ToolchainsDir(), GraphlumeBinDir(), NPMPrefixDir()} {
+		if root == "" {
+			continue
+		}
+		if rel, err := filepath.Rel(root, i.Path); err == nil && filepath.IsLocal(rel) {
+			return true
+		}
+	}
+	return false
+}

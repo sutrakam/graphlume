@@ -230,10 +230,12 @@ func stepStatus(plan indexer.Plan, s indexer.Step) string {
 		status = "not installed"
 	case s.Installed.Shipped:
 		status = "ready (full edition)"
+	case s.Installed.Managed():
+		status = "ready (installed by GraphLume)"
 	case s.Installed.Preexisting:
 		status = "ready (found on PATH)"
 	}
-	if s.Advisory != "" && (status == "ready (found on PATH)" || status == "ready (full edition)" || status == "not installed") {
+	if s.Advisory != "" && (strings.HasPrefix(status, "ready (") || status == "not installed") {
 		status += ", degraded"
 	}
 	if s.Project.Language == indexer.LangGo {
