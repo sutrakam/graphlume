@@ -135,6 +135,36 @@ type condGroup struct {
 	live bool
 }
 
+// utf8BOM is the byte order mark an editor may write at the start of a file.
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+// bomLen is the length of the byte order mark src starts with, or 0. A
+// directive on the first line of a file that has one is still at the start
+// of its line.
+func bomLen(src []byte) int {
+	if bytes.HasPrefix(src, utf8BOM) {
+		return len(utf8BOM)
+	}
+	return 0
+}
+
+// lineCommentEnd returns the index of the newline that ends the line comment
+// starting at i, or len(src). With continued (C and C++), a backslash before
+// "\n" or "\r\n" carries the comment onto the next line.
+func lineCommentEnd(src []byte, i int, continued bool) int {
+	n := len(src)
+	for i < n && src[i] != '\n' {
+		if continued && src[i] == '\\' && i+1 < n {
+			i++
+			if src[i] == '\r' && i+1 < n && src[i+1] == '\n' {
+				i++
+			}
+		}
+		i++
+	}
+	return i
+}
+
 // scanCondDirectives returns every conditional directive of src in order,
 // with the brace depth where each stands. Comments, strings and character
 // literals are skipped; every other preprocessor line is consumed whole, so a
@@ -155,7 +185,7 @@ func scanCondDirectives(src []byte, csharp bool) []condDirective {
 			pending = -1
 		}
 	}
-	for i := 0; i < n; {
+	for i := bomLen(src); i < n; {
 		c := src[i]
 		switch {
 		case c == '\n':
@@ -164,12 +194,7 @@ func scanCondDirectives(src []byte, csharp bool) []condDirective {
 		case c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v':
 			i++
 		case c == '/' && i+1 < n && src[i+1] == '/':
-			for i < n && src[i] != '\n' {
-				if !csharp && src[i] == '\\' && i+1 < n {
-					i++
-				}
-				i++
-			}
+			i = lineCommentEnd(src, i, !csharp)
 		case c == '/' && i+1 < n && src[i+1] == '*':
 			i = skipBlockComment(src, i)
 		case c == '#' && lineStart:
@@ -244,12 +269,7 @@ func directiveEnd(src []byte, i int, csharp bool) int {
 			continue
 		case src[i] == '/' && i+1 < n && src[i+1] == '/':
 			// A line comment ends at the newline, honouring a continuation in C.
-			for i < n && src[i] != '\n' {
-				if !csharp && src[i] == '\\' && i+1 < n {
-					i++
-				}
-				i++
-			}
+			i = lineCommentEnd(src, i, !csharp)
 			continue
 		}
 		i++

@@ -102,6 +102,10 @@ func (p *sfcParser) Parse(ctx context.Context, path string, src []byte) (*Result
 		skip(res, model.ParseReasonTooLarge, tooLargeDetail(int64(len(src)), int64(limit)))
 		return res, nil
 	}
+	// A lone carriage return is a line break, as the script's own parser reads
+	// it (see normalizeLoneCR). Normalised once here, the block offsets, the
+	// component's own lines and the template's agree with the script's.
+	src = normalizeLoneCR(src)
 
 	blocks := scriptBlocks(src)
 
@@ -151,6 +155,11 @@ func (p *sfcParser) Parse(ctx context.Context, path string, src []byte) (*Result
 		adoptBlockStatus(res, sub, offset)
 		mergeShifted(res, sub, offset)
 	}
+	if res.Status == StatusOK && res.Err == nil && res.maskNote() != "" {
+		// A clean masked parse of a block carries its note on the
+		// component, as the same script in its own file does.
+		res.Err = errors.New(strings.TrimPrefix(res.maskNote(), "; "))
+	}
 	res.Symbols = dropShadowedBindings(res.Symbols)
 	refs, bindings := templateComponents(src, blocks, res.Imports)
 	res.References = append(res.References, refs...)
@@ -181,12 +190,26 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 	if !hasMethod {
 		return
 	}
+	if sub.ConstructsMasked > 0 {
+		// The definitions came from the masked text; this tree must read the
+		// same text, or an object the mask made readable is not one here.
+		// Same-length spans, so rows and offsets are unchanged.
+		if sm := spanMasks[inner.entry.Name]; sm.find != nil {
+			if spans := sm.find(body); len(spans) > 0 {
+				body = applyMaskSpans(body, spans)
+			}
+		}
+	}
 	_, tree, _, err := inner.parseTree(ctx, body)
 	if err != nil || tree == nil {
 		return
 	}
 	lang := tree.Language()
 	root := tree.RootNode()
+	if deeper(root, maxQueryDepth) {
+		// Not walked: the delegate's own parse is held to the same bound.
+		return
+	}
 
 	type span struct{ start, end uint32 }
 	own := map[span]bool{}
@@ -238,9 +261,12 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 	}
 
 	// Walk the tree for object-shorthand methods outside those objects.
+	// An explicit stack, not recursion, so the walk's depth costs heap only.
 	foreign := map[string]bool{}
-	var walk func(n *ts.Node)
-	walk = func(n *ts.Node) {
+	stack := []*ts.Node{root}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
 		if n.Type(lang) == "method_definition" {
 			if parent := n.Parent(); parent != nil && parent.Type(lang) == "object" && !own[span{parent.StartByte(), parent.EndByte()}] {
 				if name := n.ChildByFieldName("name", lang); name != nil {
@@ -249,10 +275,11 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 			}
 		}
 		for i := 0; i < n.ChildCount(); i++ {
-			walk(n.Child(i))
+			if c := n.Child(i); c != nil {
+				stack = append(stack, c)
+			}
 		}
 	}
-	walk(root)
 	if len(foreign) == 0 {
 		return
 	}
@@ -287,6 +314,9 @@ func adoptBlockStatus(res, sub *Result, offset int) {
 	}
 	res.ErrorNodes += sub.ErrorNodes
 	res.MissingTokens += sub.MissingTokens
+	res.MacrosMasked += sub.MacrosMasked
+	res.BranchesBlanked += sub.BranchesBlanked
+	res.ConstructsMasked += sub.ConstructsMasked
 	if sub.FirstErrorLine > 0 {
 		if line := sub.FirstErrorLine + offset; res.FirstErrorLine == 0 || line < res.FirstErrorLine {
 			res.FirstErrorLine = line

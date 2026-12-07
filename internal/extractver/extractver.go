@@ -19,7 +19,11 @@ import (
 )
 
 // Shared is the version every language's extraction shares.
-const Shared = "3"
+//
+// 4: a syntax tree exactly one level past the query depth bound is counted as
+// past it whatever its deepest nodes are, in every language, and a masked
+// re-parse is held to the same bound.
+const Shared = "4"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).

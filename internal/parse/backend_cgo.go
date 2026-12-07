@@ -317,7 +317,7 @@ func (b *cgoBackend) Symbols(ctx context.Context, lang string, src []byte) (syms
 		}
 	}()
 
-	tree, cl, release, err := b.parseTree(ctx, lang, src)
+	tree, cl, release, err := b.parseTree(ctx, lang, src, MaxSourceBytes)
 	if err != nil || tree == nil {
 		return nil, err
 	}
@@ -333,7 +333,14 @@ func (b *cgoBackend) Symbols(ctx context.Context, lang string, src []byte) (syms
 
 // Facts reads symbols, call references and imports from one parse of src, and
 // applies the same filter the pure-Go backend applies.
-func (b *cgoBackend) Facts(ctx context.Context, lang string, src []byte) (f *Facts, err error) {
+func (b *cgoBackend) Facts(ctx context.Context, lang string, src []byte) (*Facts, error) {
+	return b.factsWithin(ctx, lang, src, MaxSourceBytes)
+}
+
+// factsWithin is Facts with the size limit given: withBackendFallback passes
+// the registry's configured limit, so a file the pure-Go runtime was allowed
+// to read is not refused here for being over the default.
+func (b *cgoBackend) factsWithin(ctx context.Context, lang string, src []byte, maxBytes int) (f *Facts, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			RecoveredPanics.Add(1)
@@ -341,7 +348,7 @@ func (b *cgoBackend) Facts(ctx context.Context, lang string, src []byte) (f *Fac
 		}
 	}()
 
-	tree, cl, release, err := b.parseTree(ctx, lang, src)
+	tree, cl, release, err := b.parseTree(ctx, lang, src, maxBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -373,11 +380,12 @@ func (b *cgoBackend) Facts(ctx context.Context, lang string, src []byte) (f *Fac
 	return filterFacts(lang, f), nil
 }
 
-// parseTree is the preamble Symbols and Facts share: grammar lookup, size cap,
+// parseTree is the preamble Symbols and Facts share: grammar lookup, size cap
+// (maxBytes, or MaxSourceBytes when it is not positive),
 // cancellation check, a pooled parser, and one parse. A nil tree with a nil
 // error means empty source. release closes the tree and returns the parser to
 // the pool; callers own the panic barrier.
-func (b *cgoBackend) parseTree(ctx context.Context, lang string, src []byte) (*cts.Tree, *cgoLanguage, func(), error) {
+func (b *cgoBackend) parseTree(ctx context.Context, lang string, src []byte, maxBytes int) (*cts.Tree, *cgoLanguage, func(), error) {
 	cl, ok := b.langs[lang]
 	if !ok {
 		return nil, nil, nil, fmt.Errorf("cgo backend has no grammar for %q", lang)
@@ -385,8 +393,11 @@ func (b *cgoBackend) parseTree(ctx context.Context, lang string, src []byte) (*c
 	if len(src) == 0 {
 		return nil, cl, nil, nil
 	}
-	if len(src) > MaxSourceBytes {
-		return nil, nil, nil, fmt.Errorf("source is %d bytes, over the %d limit", len(src), MaxSourceBytes)
+	if maxBytes <= 0 {
+		maxBytes = MaxSourceBytes
+	}
+	if len(src) > maxBytes {
+		return nil, nil, nil, fmt.Errorf("source is %d bytes, over the %d limit", len(src), maxBytes)
 	}
 	if cerr := ctx.Err(); cerr != nil {
 		return nil, nil, nil, cerr

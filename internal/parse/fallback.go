@@ -251,6 +251,9 @@ func (p *genericParser) lineShapeCandidates(tree *ts.Tree, src []byte) []shapeCa
 
 // matchShape reads one line for the rule's shape.
 func matchShape(rule shapeRule, line []byte) (shapeCandidate, bool) {
+	// A CRLF file's lines keep their "\r"; it is the end of the line, as the
+	// "\n" was. Offsets from the start of the line are unchanged.
+	line = bytes.TrimSuffix(line, []byte{'\r'})
 	le := len(line)
 	i := skipSpaces(line, 0, le)
 	indent := i

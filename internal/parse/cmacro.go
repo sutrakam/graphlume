@@ -96,7 +96,7 @@ func scanCTokens(src []byte) []ctok {
 	toks := make([]ctok, 0, len(src)/5)
 	n := len(src)
 	lineStart := true
-	for i := 0; i < n; {
+	for i := bomLen(src); i < n; {
 		c := src[i]
 		switch {
 		case c == '\n':
@@ -105,12 +105,7 @@ func scanCTokens(src []byte) []ctok {
 		case c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v':
 			i++
 		case c == '/' && i+1 < n && src[i+1] == '/':
-			for i < n && src[i] != '\n' {
-				if src[i] == '\\' && i+1 < n {
-					i++
-				}
-				i++
-			}
+			i = lineCommentEnd(src, i, true)
 		case c == '/' && i+1 < n && src[i+1] == '*':
 			i += 2
 			for i < n && (src[i] != '*' || i+1 >= n || src[i+1] != '/') {
@@ -197,13 +192,17 @@ func isIdentStart(c byte) bool {
 func isIdentByte(c byte) bool { return isIdentStart(c) || c >= '0' && c <= '9' }
 
 // skipQuoted returns the index after the string or character literal that
-// opens at i. An unterminated literal ends at the end of its line.
+// opens at i. An unterminated literal ends at the end of its line; a
+// backslash before "\n" or "\r\n" continues it.
 func skipQuoted(src []byte, i int) int {
 	q := src[i]
 	i++
 	for i < len(src) && src[i] != '\n' {
 		if src[i] == '\\' && i+1 < len(src) {
 			i += 2
+			if src[i-1] == '\r' && i < len(src) && src[i] == '\n' {
+				i++ // a continuation written with CRLF
+			}
 			continue
 		}
 		if src[i] == q {
@@ -944,6 +943,15 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 		if maskRetryObserver != nil {
 			maskRetryObserver(maskRetry{Language: lang, SourceBytes: len(src), Took: time.Since(began), Outcome: "unparsed"})
 		}
+		return nil
+	}
+	if deeper(tree2.RootNode(), maxQueryDepth) {
+		// The masked tree is held to the plain parse's bound: its query is
+		// quadratic in depth and has no clock (see maxQueryDepth).
+		if maskRetryObserver != nil {
+			maskRetryObserver(maskRetry{Language: lang, SourceBytes: len(src), Took: time.Since(began), Outcome: "too deep"})
+		}
+		tree2.Release()
 		return nil
 	}
 	tags2, implementers2, err := p.tagTree(tree2, masked)

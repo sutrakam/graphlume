@@ -412,3 +412,39 @@ class Real { };
 		t.Error("C: struct Bar is missing")
 	}
 }
+
+// The masked parse is held to the same depth bound as the plain one: a masked
+// tree nested past maxQueryDepth is not queried, and the retry is dropped.
+func TestMaskedParsePastTheDepthBoundIsDropped(t *testing.T) {
+	src := []byte("class LEVELDB_EXPORT Comparator {\n public:\n  virtual ~Comparator();\n};\n")
+	p := cppParser(t, "cpp")
+	tree, stop, err := p.parseOnce(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags, _, _ := p.tagTree(tree, src)
+	if mp := p.retryMasked(context.Background(), tree, stop, src, tags); mp == nil {
+		t.Fatal("expected the masked retry to be kept at the default depth bound")
+	}
+	old := maxQueryDepth
+	maxQueryDepth = 2
+	t.Cleanup(func() { maxQueryDepth = old })
+	if mp := p.retryMasked(context.Background(), tree, stop, src, tags); mp != nil {
+		t.Fatal("a masked tree deeper than maxQueryDepth was queried and kept")
+	}
+}
+
+// A byte order mark does not hide a directive on the first line, and a line
+// comment ended by a backslash before CRLF continues onto the next line.
+func TestCTokensBOMAndCRLFContinuation(t *testing.T) {
+	toks := scanCTokens([]byte("\xEF\xBB\xBF#define X 1\nint a;\n"))
+	if len(toks) == 0 || toks[0].kind != ctDir {
+		t.Errorf("after a byte order mark the first token is %+v, want the directive", toks)
+	}
+	src := []byte("// note \\\r\nint hidden;\nint b;\n")
+	for _, tk := range scanCTokens(src) {
+		if tk.text(src) == "hidden" {
+			t.Errorf("the continued comment's second line was read as code: %+v", tk)
+		}
+	}
+}

@@ -16,6 +16,8 @@ type fakeFallback struct {
 	err   error
 	calls int
 	got   []byte
+	// during, when set, runs inside Facts (a test cancels its context there).
+	during func()
 }
 
 func (f *fakeFallback) Name() string           { return "fake" }
@@ -27,7 +29,21 @@ func (f *fakeFallback) Symbols(context.Context, string, []byte) ([]TaggedSymbol,
 func (f *fakeFallback) Facts(_ context.Context, _ string, src []byte) (*Facts, error) {
 	f.calls++
 	f.got = src
+	if f.during != nil {
+		f.during()
+	}
 	return f.facts, f.err
+}
+
+// sizedFallback is a fakeFallback that also takes the size limit.
+type sizedFallback struct {
+	fakeFallback
+	maxBytes int
+}
+
+func (f *sizedFallback) factsWithin(ctx context.Context, lang string, src []byte, maxBytes int) (*Facts, error) {
+	f.maxBytes = maxBytes
+	return f.Facts(ctx, lang, src)
 }
 
 func withFallback(t *testing.T, b Backend) {
@@ -112,7 +128,7 @@ func TestNotebooksNeverGoToTheFallback(t *testing.T) {
 	fb := &fakeFallback{lang: "python", facts: &Facts{}}
 	withFallback(t, fb)
 	res := &Result{Language: "python", Status: StatusFailed, Err: errors.New("x")}
-	if got := withBackendFallback(context.Background(), res, "a.ipynb", []byte("{}"), time.Second); fb.calls != 0 || got.Status != StatusFailed {
+	if got, _ := withBackendFallback(context.Background(), res, "a.ipynb", []byte("{}"), time.Second, DefaultMaxSourceBytes); fb.calls != 0 || got.Status != StatusFailed {
 		t.Fatalf("calls=%d status=%s", fb.calls, got.Status)
 	}
 }
@@ -137,7 +153,7 @@ func failedGo() *Result {
 
 func TestAFailedFileIsReadByTheFallback(t *testing.T) {
 	withFallback(t, &fakeFallback{lang: "go", facts: &Facts{Symbols: goSyms("A")}})
-	res := withBackendFallback(context.Background(), failedGo(), "a.go", []byte("package p\n"), time.Second)
+	res, _ := withBackendFallback(context.Background(), failedGo(), "a.go", []byte("package p\n"), time.Second, DefaultMaxSourceBytes)
 	if res.Status != StatusPartial || res.RecoveredByBackend != 1 || len(res.Symbols) != 1 {
 		t.Fatalf("status=%s recovered=%d symbols=%+v", res.Status, res.RecoveredByBackend, res.Symbols)
 	}
@@ -149,7 +165,9 @@ func TestTheFallbackReadsALoneCRFileAsLines(t *testing.T) {
 	fb := &fakeFallback{lang: "go", facts: &Facts{}}
 	withFallback(t, fb)
 	src := []byte("package p\r\rfunc A() {}\r\n")
-	withBackendFallback(context.Background(), failedGo(), "a.go", src, time.Second)
+	if _, err := withBackendFallback(context.Background(), failedGo(), "a.go", src, time.Second, DefaultMaxSourceBytes); err != nil {
+		t.Fatal(err)
+	}
 	if string(fb.got) != "package p\n\nfunc A() {}\r\n" {
 		t.Fatalf("the C runtime was given %q", fb.got)
 	}
@@ -162,7 +180,7 @@ func TestAFallbackThatReadsLessKeepsTheResult(t *testing.T) {
 	withFallback(t, &fakeFallback{lang: "go", facts: &Facts{Symbols: goSyms("A")}})
 	in := failedGo()
 	in.Symbols = []model.Symbol{{Name: "A"}, {Name: "B"}}
-	res := withBackendFallback(context.Background(), in, "a.go", []byte("package p\n"), time.Second)
+	res, _ := withBackendFallback(context.Background(), in, "a.go", []byte("package p\n"), time.Second, DefaultMaxSourceBytes)
 	if len(res.Symbols) != 2 || res.RecoveredByBackend != 0 || res.Status != StatusFailed {
 		t.Fatalf("status=%s recovered=%d symbols=%+v", res.Status, res.RecoveredByBackend, res.Symbols)
 	}
@@ -170,7 +188,7 @@ func TestAFallbackThatReadsLessKeepsTheResult(t *testing.T) {
 
 func TestAFallbackWithNoResultSaysSo(t *testing.T) {
 	withFallback(t, &fakeFallback{lang: "go"})
-	res := withBackendFallback(context.Background(), failedGo(), "a.go", []byte("package p\n"), time.Second)
+	res, _ := withBackendFallback(context.Background(), failedGo(), "a.go", []byte("package p\n"), time.Second, DefaultMaxSourceBytes)
 	if res.Status != StatusFailed || res.Err == nil || !strings.Contains(res.Err.Error(), "could not read it either: no result") {
 		t.Fatalf("status=%s note=%v", res.Status, res.Err)
 	}
@@ -184,11 +202,50 @@ func TestAnAdoptedFallbackDropsTheShapeRecovery(t *testing.T) {
 	in.Symbols = []model.Symbol{{Name: "A"}, {Name: "B"}}
 	in.RecoveredByShape = 2
 	in.Err = errors.New("the pure-Go runtime failed" + recoveredNote(2))
-	res := withBackendFallback(context.Background(), in, "a.go", []byte("package p\n"), time.Second)
+	res, _ := withBackendFallback(context.Background(), in, "a.go", []byte("package p\n"), time.Second, DefaultMaxSourceBytes)
 	if res.RecoveredByShape != 0 || res.RecoveredByBackend != 3 {
 		t.Fatalf("shape=%d backend=%d", res.RecoveredByShape, res.RecoveredByBackend)
 	}
 	if msg := res.Err.Error(); strings.Contains(msg, "recovered by line shape") || !strings.HasPrefix(msg, "the pure-Go runtime failed") || !strings.Contains(msg, "read by the C tree-sitter runtime instead: 3 definitions") {
 		t.Fatalf("note = %q", msg)
+	}
+}
+
+// A cancelled run is not a fact about the file: the fallback is not consulted
+// and the cancellation comes back as the error.
+func TestACancelledRunSkipsTheFallback(t *testing.T) {
+	fb := &fakeFallback{lang: "go", facts: &Facts{Symbols: goSyms("A")}}
+	withFallback(t, fb)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res, err := withBackendFallback(ctx, failedGo(), "a.go", []byte("package p\n"), time.Second, DefaultMaxSourceBytes)
+	if !errors.Is(err, context.Canceled) || res != nil || fb.calls != 0 {
+		t.Fatalf("res=%v err=%v calls=%d, want no result, context.Canceled and no call", res, err, fb.calls)
+	}
+}
+
+// A run cancelled while the C runtime reads the file returns the cancellation,
+// not a note that the C runtime could not read it.
+func TestACancellationDuringTheFallbackIsReturned(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fb := &fakeFallback{lang: "go", err: context.Canceled, during: cancel}
+	withFallback(t, fb)
+	res, err := withBackendFallback(ctx, failedGo(), "a.go", []byte("package p\n"), time.Second, DefaultMaxSourceBytes)
+	if !errors.Is(err, context.Canceled) || res != nil {
+		t.Fatalf("res=%v err=%v, want no result and context.Canceled", res, err)
+	}
+}
+
+// The C runtime is given the registry's configured size limit, not the default.
+func TestTheFallbackGetsTheConfiguredSizeLimit(t *testing.T) {
+	fb := &sizedFallback{fakeFallback: fakeFallback{lang: "erlang", facts: &Facts{}}}
+	withFallback(t, fb)
+	if _, err := withBackendFallback(context.Background(), &Result{Language: "erlang", Status: StatusFailed, Err: errors.New("x")},
+		"a.erl", []byte("-module(a).\n"), time.Second, 8<<20); err != nil {
+		t.Fatal(err)
+	}
+	if fb.calls != 1 || fb.maxBytes != 8<<20 {
+		t.Fatalf("calls=%d maxBytes=%d, want 1 call with %d", fb.calls, fb.maxBytes, 8<<20)
 	}
 }

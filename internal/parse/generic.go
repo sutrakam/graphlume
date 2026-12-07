@@ -423,7 +423,8 @@ func buildGenericParser(entry grammars.LangEntry, cfg parserConfig, lang *ts.Lan
 // a few seconds. Large real-world header files with thousands of sequential declarations
 // (e.g. OpenGL glext.h, qgl.h) can nest several thousand levels in tree-sitter grammars.
 // A file past 10,000 is recorded as partial, with the reason in its parse note, and indexed for text search.
-const maxQueryDepth = 10000
+// A variable only so tests can lower it.
+var maxQueryDepth = 10000
 
 // deeper reports whether the tree under root has more than limit levels.
 func deeper(root *ts.Node, limit int) bool {
@@ -442,7 +443,15 @@ func deeper(root *ts.Node, limit int) bool {
 			return true
 		}
 		for i, n := 0, top.n.ChildCount(); i < n; i++ {
-			if c := top.n.Child(i); c != nil && c.ChildCount() > 0 {
+			c := top.n.Child(i)
+			if c == nil {
+				continue
+			}
+			if top.depth+1 > limit {
+				// A leaf is a level too; only its own children need no visit.
+				return true
+			}
+			if c.ChildCount() > 0 {
 				stack = append(stack, level{c, top.depth + 1})
 			}
 		}
@@ -540,7 +549,7 @@ func (p *genericParser) Parse(ctx context.Context, path string, src []byte) (*Re
 	if err != nil || res == nil {
 		return res, err
 	}
-	return withBackendFallback(ctx, res, path, src, p.cfg.wallClockCeiling()), nil
+	return withBackendFallback(ctx, res, path, src, p.cfg.wallClockCeiling(), p.cfg.sourceLimit())
 }
 
 // parseFile is the pure-Go runtime's reading of one file, with no fallback.

@@ -89,7 +89,7 @@ func TestCGOQueriesStopAtTheDeadline(t *testing.T) {
 	}
 	cb := b.(*cgoBackend)
 	src := []byte("package p\n\nimport \"fmt\"\n\nfunc A() { fmt.Println() }\n")
-	tree, cl, release, err := cb.parseTree(context.Background(), "go", src)
+	tree, cl, release, err := cb.parseTree(context.Background(), "go", src, MaxSourceBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,5 +138,33 @@ func TestCGOParseStopsAtTheDeadlineAndTheParserIsReusable(t *testing.T) {
 		if err != nil || len(f.Symbols) != 1 || f.Symbols[0].Name != "A" || f.Symbols[0].Range.Start.Line != 3 {
 			t.Fatalf("after a halted parse: %+v, %v", f, err)
 		}
+	}
+}
+
+// The C runtime used as the fallback reads a file up to the registry's
+// configured size limit, not only up to the 2 MiB default.
+func TestCGOFallbackHonoursTheConfiguredSizeLimit(t *testing.T) {
+	b, err := CGOBackend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, ok := b.(sizedFactsBackend)
+	if !ok {
+		t.Fatal("the C runtime does not take a size limit")
+	}
+	var src strings.Builder
+	src.WriteString("package p\n\nfunc A() {}\n")
+	for src.Len() <= MaxSourceBytes {
+		src.WriteString("// filler filler filler filler filler filler filler filler filler\n")
+	}
+	if _, err := b.Facts(context.Background(), "go", []byte(src.String())); err == nil {
+		t.Fatal("the default limit no longer refuses a file over 2 MiB; the test needs a larger file")
+	}
+	f, err := sb.factsWithin(context.Background(), "go", []byte(src.String()), 4*MaxSourceBytes)
+	if err != nil || len(f.Symbols) != 1 || f.Symbols[0].Name != "A" {
+		t.Fatalf("facts = %+v, %v", f, err)
+	}
+	if _, err := sb.factsWithin(context.Background(), "go", []byte(src.String()), MaxSourceBytes); err == nil {
+		t.Fatal("a file over the given limit was read")
 	}
 }

@@ -241,6 +241,10 @@ func TestMatchShape(t *testing.T) {
 		{swift, "let f = func", ""},
 		{swift, "extension Foo {", ""},
 		{swift, "@available(iOS 13", ""},
+		{perl, "sub name\r", "name"},
+		{perl, "sub name;\r", ""},
+		{swift, "final class Foo\r", "Foo"},
+		{swift, "func\r", ""},
 	}
 	for _, c := range cases {
 		got, ok := matchShape(c.rule, []byte(c.line))
