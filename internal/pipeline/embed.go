@@ -193,6 +193,9 @@ func embedPass(ctx context.Context, tx *registry.EmbeddingTx, runID int64, o Emb
 			}
 		}
 	}
+	// asCleared: a dry pass after a model change reads as if the vectors
+	// were already deleted, which is what the written pass will find.
+	asCleared := dry && invalid
 
 	kinds := embeddableKindNames()
 	runStr := strconv.FormatInt(runID, 10)
@@ -212,7 +215,7 @@ func embedPass(ctx context.Context, tx *registry.EmbeddingTx, runID int64, o Emb
 	// there is nothing the fast pass would skip).
 	var kept []registry.EmbeddingSource
 	full := true
-	if st.Invalidated == 0 && !(dry && invalid) && meta["run_id"] == runStr && meta["max_symbols"] == strconv.Itoa(st.Cap) &&
+	if st.Invalidated == 0 && !asCleared && meta["run_id"] == runStr && meta["max_symbols"] == strconv.Itoa(st.Cap) &&
 		meta["text_recipe"] == recipe {
 		eligible, missing, err := tx.Missing(ctx, runID, kinds)
 		if err != nil {
@@ -245,7 +248,7 @@ func embedPass(ctx context.Context, tx *registry.EmbeddingTx, runID int64, o Emb
 	}
 
 	hashes := map[int64][]byte{}
-	if full && !(dry && invalid) {
+	if full && !asCleared {
 		if hashes, err = tx.Hashes(ctx, runID); err != nil {
 			return st, err
 		}
@@ -257,7 +260,7 @@ func embedPass(ctx context.Context, tx *registry.EmbeddingTx, runID int64, o Emb
 	priorFor := func(s registry.EmbeddingSource, sum [sha256.Size]byte) (registry.StoredEmbedding, bool, error) {
 		if prior == nil {
 			prior = map[reuseKey]registry.StoredEmbedding{}
-			if meta["run_id"] != runStr && !(dry && invalid) {
+			if meta["run_id"] != runStr && !asCleared {
 				refs, err := tx.PriorVectors(ctx, runID)
 				if err != nil {
 					return registry.StoredEmbedding{}, false, err
