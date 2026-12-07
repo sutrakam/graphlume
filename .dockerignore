@@ -23,5 +23,6 @@ install.ps1
 smithery.yaml
 server.json
 Dockerfile
+Dockerfile.full
 .dockerignore
 .env*

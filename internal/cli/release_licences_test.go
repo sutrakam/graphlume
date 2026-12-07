@@ -45,3 +45,40 @@ func TestImageNoticeShipsInTheImage(t *testing.T) {
 		}
 	}
 }
+
+// The full image is a separate, glibc image: the binary, the full edition's
+// toolchains where the binary looks for them, the Go standard library source
+// go/types reads, and a notice for everything it adds. Dockerfile stays FROM
+// scratch.
+func TestFullImageShipsTheToolchainsAndItsNotice(t *testing.T) {
+	if df := repoFile(t, "Dockerfile"); !strings.Contains(df, "\nFROM scratch\n") || strings.Contains(df, "bookworm") {
+		t.Error("Dockerfile is no longer the FROM scratch image")
+	}
+	full := repoFile(t, "Dockerfile.full")
+	for _, want := range []string{
+		"\nFROM debian:bookworm-slim\n",
+		`indexers bundle --platform "${TARGETOS}/${TARGETARCH}"`,
+		"indexers stage --from /out/pack.tar.gz --into /out/toolchains",
+		"COPY --from=build /out/graphlume /usr/local/bin/graphlume",
+		"COPY --from=build /out/toolchains /usr/local/share/graphlume/toolchains",
+		"COPY --from=build /usr/local/go/src /usr/local/go/src",
+		"COPY --from=build /out/doc/licenses/NOTICE.txt /usr/share/doc/graphlume/TOOLCHAINS_NOTICE.txt",
+		"COPY LICENSE NOTICE THIRD_PARTY.md IMAGE_FULL_NOTICE /usr/share/doc/graphlume/",
+		"GOROOT=/usr/local/go",
+		"USER 65532:65532",
+	} {
+		if !strings.Contains(full, want) {
+			t.Errorf("Dockerfile.full lacks %q", want)
+		}
+	}
+	n := repoFile(t, "IMAGE_FULL_NOTICE")
+	for _, want := range []string{"debian:bookworm-slim", "TOOLCHAINS_NOTICE.txt", "/usr/share/doc/<package>/copyright",
+		"GPL-2.0", "BSD-3-Clause", "sourcegraph/scip-java", "not part of this image"} {
+		if !strings.Contains(n, want) {
+			t.Errorf("IMAGE_FULL_NOTICE does not mention %q", want)
+		}
+	}
+	if di := repoFile(t, ".dockerignore"); !strings.Contains(di, "\nDockerfile.full\n") {
+		t.Error(".dockerignore does not keep Dockerfile.full out of the build context")
+	}
+}
