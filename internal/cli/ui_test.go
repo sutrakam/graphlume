@@ -72,6 +72,50 @@ func TestStudioListenAddrStaysOnLoopback(t *testing.T) {
 	}
 }
 
+// The hub and Studio once waited for their context after Serve failed, so a
+// listener that broke left the command hanging with nothing serving.
+func TestServeUntilDoneReturnsWhenServeFails(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ln.Close() // Serve fails at once on a closed listener
+	done := make(chan error, 1)
+	go func() {
+		// A context nobody cancels, as when no signal ever comes.
+		done <- serveUntilDone(stdctx.Background(), &http.Server{ReadHeaderTimeout: time.Second}, ln, func(error) {})
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("a failed Serve was reported as a clean stop")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serveUntilDone is still waiting after Serve failed")
+	}
+}
+
+func TestServeUntilDoneStopsCleanlyOnCancel(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := stdctx.WithCancel(stdctx.Background())
+	done := make(chan error, 1)
+	go func() { done <- serveUntilDone(ctx, &http.Server{ReadHeaderTimeout: time.Second}, ln, func(error) {}) }()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("a cancelled serve returned %v, want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serveUntilDone did not stop on cancel")
+	}
+}
+
 func TestUIDisplayURLRewritesWildcardBinds(t *testing.T) {
 	t.Parallel()
 	addr := &net.TCPAddr{IP: net.IPv4zero, Port: 4321}

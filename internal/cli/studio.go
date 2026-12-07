@@ -2,7 +2,6 @@ package cli
 
 import (
 	stdctx "context"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -99,24 +98,8 @@ func runStudio(cmd *cobra.Command, g *Global, addr string, allowWrites bool) err
 		WriteTimeout:      120 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		<-ctx.Done()
-		shutCtx, cancel := stdctx.WithTimeout(stdctx.Background(), uiShutdownGrace)
-		defer cancel()
-		if err := httpSrv.Shutdown(shutCtx); err != nil {
-			g.Log().Debug("studio shutdown", "error", err)
-		}
-	}()
-
 	g.Log().Info("serving studio", "url", shown, "writes", allowWrites)
-	err = httpSrv.Serve(ln)
-	<-stopped
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
-	return err
+	return serveUntilDone(ctx, httpSrv, ln, func(err error) { g.Log().Debug("studio shutdown", "error", err) })
 }
 
 // studioListenAddr checks --addr and returns its host and the address to

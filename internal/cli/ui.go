@@ -343,24 +343,35 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	// signal handler. Serve returns ErrServerClosed on a clean stop, which is
 	// how a server ENDS rather than how it fails — reporting it as an error
 	// would make `graphlume ui` exit non-zero on every Ctrl-C.
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		<-ctx.Done()
-		shutCtx, cancel := stdctx.WithTimeout(stdctx.Background(), uiShutdownGrace)
-		defer cancel()
-		if err := httpSrv.Shutdown(shutCtx); err != nil {
-			g.Log().Debug("portal shutdown", "error", err)
-		}
-	}()
-
 	g.Log().Info("serving the portal hub", "url", shown)
-	err = httpSrv.Serve(ln)
-	<-stopped
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+	return serveUntilDone(ctx, httpSrv, ln, func(err error) { g.Log().Debug("portal shutdown", "error", err) })
+}
+
+// serveUntilDone serves on ln until ctx ends, then shuts the server down
+// within uiShutdownGrace. A Serve that fails first is returned at once: the
+// caller must not sit waiting on a context nobody will cancel, with nothing
+// listening. A clean stop returns nil. onShutdownErr hears a shutdown that
+// did not finish in time.
+func serveUntilDone(ctx stdctx.Context, srv *http.Server, ln net.Listener, onShutdownErr func(error)) error {
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+	select {
+	case err := <-errc:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
 	}
-	return err
+	shutCtx, cancel := stdctx.WithTimeout(stdctx.Background(), uiShutdownGrace)
+	defer cancel()
+	if err := srv.Shutdown(shutCtx); err != nil {
+		onShutdownErr(err)
+	}
+	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 // joinOrStartHub attaches this repository, joins the hub on the chosen port
