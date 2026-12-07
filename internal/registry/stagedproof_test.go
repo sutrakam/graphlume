@@ -121,3 +121,21 @@ func TestReferencesInPathsMatchesCoveredReferences(t *testing.T) {
 		t.Fatalf("languages %v, %v", langs, err)
 	}
 }
+
+// TestReclaimAbandonedDropsStagedProof: a process that died between staging a
+// proof batch and applying it left the batch behind, and nothing else ever
+// deletes it. ReclaimAbandoned, the crash-recovery entry point (no other
+// writer is open when it runs), drops it.
+func TestReclaimAbandonedDropsStagedProof(t *testing.T) {
+	ctx := context.Background()
+	r, _, ids := seedRuledOutReferences(t)
+	if _, err := r.StageProof(ctx, ProofBatch{RuledOut: ids[:1]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReclaimAbandoned(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := mustCount(t, r.db, `SELECT count(*) FROM proof_staging`); n != 0 {
+		t.Fatalf("%d staged rows left by a dead import after ReclaimAbandoned", n)
+	}
+}

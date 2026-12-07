@@ -536,6 +536,11 @@ func (r *Registry) ReclaimAbandoned(ctx context.Context) ([]int64, error) {
 	if _, err := r.RestoreDeferred(ctx); err != nil {
 		return nil, fmt.Errorf("registry: reclaim: %w", err)
 	}
+	// A compiler import that died between StageProof and its apply left its
+	// batch; with no other writer open, every staged batch is such a one.
+	if _, err := r.db.Writer().ExecContext(ctx, `DELETE FROM proof_staging`); err != nil {
+		return nil, fmt.Errorf("registry: reclaim: staged proof: %w", err)
+	}
 	return ids, nil
 }
 

@@ -24,6 +24,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scipimport"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -459,9 +460,13 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 						return
 					}
 				}
+				// Crash points: the index is on disk without its key, then
+				// with it, and not imported yet.
+				store.Step("pipeline.compiler-cache.index-written")
 				if werr := writeCacheKey(dir, p.step.Project, p.key, files, cs.Version, toolFingerprint(p.step.Installed), sidecarExtra{NodeVersion: nodeVerFor(plan, p.step.Project.Language, plan.Toolchain.Tools[indexer.ToolNode].Version), BuildInputs: p.inputs, BuildConfig: p.buildCfg}); werr != nil && opts.Logger != nil {
 					opts.Logger.Warn("could not record the indexer cache key", "dir", dir, "error", werr)
 				}
+				store.Step("pipeline.compiler-cache.key-written")
 				return
 			}
 			if s != nil {

@@ -205,7 +205,10 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		// the reader pool connections omit those pragmas so opening new
 		// reader connections while the writer holds BEGIN IMMEDIATE never
 		// contends on the write lock.
-		w, err := sql.Open("sqlite", dsn+"&_txlock=immediate")
+		// The writer pool goes through openSQL as the reader pool does: every
+		// write transaction runs on it, so the measurement connector (crash
+		// points, transaction statistics) has to see it.
+		w, obs, err := openSQL(dsn+"&_txlock=immediate", path, nil)
 		if err != nil {
 			return nil, fmt.Errorf("open sqlite writer: %w", err)
 		}
@@ -217,7 +220,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			return nil, err
 		}
 		readerDSN, _ := buildReaderPoolDSN(opts)
-		db, obs, err := openSQL(readerDSN, path)
+		db, _, err := openSQL(readerDSN, path, obs)
 		if err != nil {
 			_ = w.Close()
 			return nil, fmt.Errorf("open sqlite: %w", err)
@@ -257,7 +260,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		// pool's do.
 		dsn += "&_txlock=immediate"
 	}
-	db, obs, err := openSQL(dsn, path)
+	db, obs, err := openSQL(dsn, path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}

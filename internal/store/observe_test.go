@@ -6,8 +6,23 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
+
+// resetStepObserverForTesting makes the next Step read the configuration
+// again.
+func resetStepObserverForTesting(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		if stepObserver.obs != nil {
+			_ = stepObserver.obs.close()
+		}
+		stepObserver.once, stepObserver.obs = sync.Once{}, nil
+	}
+	reset()
+	t.Cleanup(reset)
+}
 
 // setObserveConfigForTesting replaces the environment-derived configuration
 // for one test.
@@ -16,7 +31,8 @@ func setObserveConfigForTesting(t *testing.T, c observeConfig) {
 	observeOnce.Do(func() {})
 	old := observeCfg
 	observeCfg = c
-	t.Cleanup(func() { observeCfg = old })
+	crashSeen.n = 0
+	t.Cleanup(func() { observeCfg, crashSeen.n = old, 0 })
 }
 
 func readTxRecords(t *testing.T, path string) []txRecord {
@@ -127,6 +143,9 @@ func TestIsWriteSQL(t *testing.T) {
 		"SELECT * FROM t":                                    false,
 		"WITH a AS (SELECT 1) SELECT * FROM a":               false,
 		"PRAGMA busy_timeout = 10":                           false,
+		"PRAGMA incremental_vacuum(2048)":                    true,
+		"pragma INCREMENTAL_VACUUM":                          true,
+		"PRAGMA freelist_count":                              false,
 	} {
 		if got := isWriteSQL(q); got != want {
 			t.Errorf("isWriteSQL(%q) = %v, want %v", q, got, want)

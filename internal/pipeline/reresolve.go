@@ -567,6 +567,9 @@ func reresolveIncremental(
 		}
 	}
 	consumedPaths := append(append([]string(nil), changed...), recovered...)
+	// The run-wide binders read the whole run, so a pass runs them once,
+	// when its queue is empty (settleOwed): a step only records them.
+	stepOwed := registry.ResolveOwed{Binders: true, GoMounts: goChanged, RouteMounts: routesTouched}
 	for round := 0; round == 0 || len(sel) > 0; round++ {
 		if round == maxAncestryRounds {
 			// Still moving after the bound: resolve everything not yet
@@ -600,16 +603,29 @@ func reresolveIncremental(
 			return nil, err
 		}
 		old = append(old, inheritanceBefore...)
-		if round == 0 && lim.backlog != nil {
+		if lim.backlog != nil {
 			// What this step leaves (and everything still owed from before)
 			// is committed with the resets that start it: stopping anywhere
 			// from here loses no file. The changed rows whose names chose this
 			// selection are consumed by the same commit.
+			//
+			// The files reset here are queued too, with the run-wide passes
+			// the step owes: their references are pending and their edges gone
+			// until Resolve below commits, and a process that dies before
+			// then leaves nothing else naming them, so the next pass would
+			// find no change and leave them unbound. The save after the last
+			// round takes them off again.
 			owe := append([]string(nil), deferred...)
 			if !lim.take {
 				owe = append(append([]string(nil), queued...), deferred...)
 			}
-			if _, _, err := reg.ResetAndQueue(ctx, runID, ids, owe, lim.owed.Or(owedFor(deferred)), consumedPaths); err != nil {
+			owe = append(owe, paths[:len(ids)]...)
+			owed := lim.owed.Or(owedFor(deferred)).Or(stepOwed).Or(owedFor(paths[:len(ids)]))
+			consumed := consumedPaths
+			if round > 0 {
+				consumed = nil
+			}
+			if _, _, err := reg.ResetAndQueue(ctx, runID, ids, owe, owed, consumed); err != nil {
 				return nil, fmt.Errorf("reset and queue: %w", err)
 			}
 		} else if _, _, err := reg.ResetFileResolutions(ctx, runID, ids); err != nil {
@@ -666,9 +682,6 @@ func reresolveIncremental(
 			// Not this step's queue to settle: keep it as it was.
 			left = append(append([]string(nil), queued...), deferred...)
 		}
-		// The run-wide binders read the whole run, so a pass runs them once,
-		// when its queue is empty (settleOwed): this step only records them.
-		stepOwed := registry.ResolveOwed{Binders: true, GoMounts: goChanged, RouteMounts: routesTouched}
 		if err := lim.backlog.save(ctx, left, lim.owed.Or(owedFor(deferred)).Or(stepOwed)); err != nil {
 			return nil, fmt.Errorf("record the files left for the next step: %w", err)
 		}

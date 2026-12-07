@@ -76,8 +76,11 @@ func observeConfigFromEnv(get func(string) string) observeConfig {
 }
 
 // openSQL opens the pool: the driver itself, or the measurement connector
-// around it when a measurement variable is set.
-func openSQL(dsn, path string) (*sql.DB, *observer, error) {
+// around it when a measurement variable is set. obs, when not nil, is the
+// observer of another pool on the same file (the writer pool and the reader
+// pool share one, so crash points count both pools' boundaries together);
+// nil makes a new one.
+func openSQL(dsn, path string, obs *observer) (*sql.DB, *observer, error) {
 	cfg := loadObserveConfig()
 	if !cfg.enabled() {
 		db, err := sql.Open("sqlite", dsn)
@@ -87,7 +90,9 @@ func openSQL(dsn, path string) (*sql.DB, *observer, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	obs := newObserver(cfg, path)
+	if obs == nil {
+		obs = newObserver(cfg, path)
+	}
 	return sql.OpenDB(&observedConnector{base: base, obs: obs}), obs, nil
 }
 
@@ -101,7 +106,6 @@ type observer struct {
 	mu        sync.Mutex
 	txOut     *os.File
 	crashList *os.File
-	crashSeen int
 }
 
 func newObserver(cfg observeConfig, path string) *observer {
@@ -183,8 +187,8 @@ func (o *observer) record(site, kind string, began time.Time, err error) {
 const storePkg = "github.com/satyendrakumarsingh/graphlume/internal/store."
 
 // callerSite names the first function outside database/sql, the driver, the
-// runtime and this connector: the code that asked for the statement or
-// transaction. "registry.(*Writer).Close", not a full import path.
+// runtime and this connector (and DB.BeginWrite, which only picks the pool):
+// the code that asked for the statement or transaction. "registry.(*Writer).Close", not a full import path.
 func callerSite() string {
 	pcs := make([]uintptr, 32)
 	n := runtime.Callers(2, pcs)
@@ -195,7 +199,7 @@ func callerSite() string {
 		skip := strings.HasPrefix(fn, "database/sql.") || strings.HasPrefix(fn, "modernc.org/") ||
 			strings.HasPrefix(fn, "runtime.") ||
 			strings.HasPrefix(fn, storePkg+"(*observed") || strings.HasPrefix(fn, storePkg+"(*observer)") ||
-			strings.HasPrefix(fn, storePkg+"callerSite")
+			strings.HasPrefix(fn, storePkg+"callerSite") || fn == storePkg+"(*DB).BeginWrite"
 		if !skip && fn != "" {
 			return shortFunc(fn)
 		}
@@ -227,6 +231,11 @@ func isWriteSQL(q string) bool {
 		if strings.HasPrefix(u, kw) {
 			return true
 		}
+	}
+	// The one pragma Compact writes with: each statement moves pages and
+	// commits on its own.
+	if p, ok := strings.CutPrefix(u, "PRAGMA"); ok && strings.HasPrefix(strings.TrimSpace(p), "INCREMENTAL_VACUUM") {
+		return true
 	}
 	if strings.HasPrefix(u, "WITH") {
 		for _, kw := range []string{" INSERT ", " UPDATE ", " DELETE ", " REPLACE ", "\nINSERT ", "\nUPDATE ", "\nDELETE "} {
