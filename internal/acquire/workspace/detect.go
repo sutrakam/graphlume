@@ -159,7 +159,7 @@ func DetectWorkspace(root string) (*WorkspaceTopology, error) {
 		}
 	}
 	// Check Cargo.toml for [workspace]
-	if cargoData, err := os.ReadFile(filepath.Join(absRoot, "Cargo.toml")); err == nil { //nolint:gosec // G304: a fixed name under the workspace root
+	if cargoData, err := security.ReadRegularFile(filepath.Join(absRoot, "Cargo.toml"), security.MaxManifestBytes); err == nil {
 		if strings.Contains(string(cargoData), "[workspace]") {
 			isMonorepoRoot = true
 		}

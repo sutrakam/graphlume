@@ -1,11 +1,12 @@
 package indexer
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // requiredRelease reports the highest Java language level a project declares,
@@ -23,7 +24,7 @@ import (
 func requiredRelease(dir string) int {
 	best := 0
 	for _, name := range []string{"pom.xml", "build.gradle", "build.gradle.kts"} {
-		b, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // G304: project dir the user named + a fixed filename
+		b, err := security.ReadRegularFile(filepath.Join(dir, name), security.MaxManifestBytes)
 		if err != nil {
 			continue
 		}

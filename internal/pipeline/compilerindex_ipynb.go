@@ -74,11 +74,19 @@ func stageIpynbMirrors(root string, projects []indexer.Project, files []model.Fi
 
 // readNotebook reads a notebook inside r and converts it.
 func readNotebook(r *os.Root, rel string) ([]byte, bool) {
+	// Judge the entry before opening it: opening a FIFO blocks. The handle is
+	// judged again, so an entry swapped after the Lstat is still refused.
+	if fi, err := r.Lstat(filepath.FromSlash(rel)); err != nil || !fi.Mode().IsRegular() {
+		return nil, false
+	}
 	f, err := r.Open(filepath.FromSlash(rel))
 	if err != nil {
 		return nil, false
 	}
 	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, false
+	}
 	src, err := io.ReadAll(io.LimitReader(f, maxNotebookBytes+1))
 	if err != nil || len(src) > maxNotebookBytes {
 		return nil, false

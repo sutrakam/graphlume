@@ -15,6 +15,7 @@ import (
 // A file the repository controls can be a gigabyte, a symbolic link to
 // /dev/zero, or a FIFO that blocks the reader forever. The bounded way to
 // read one is security.ReadFileContained (or pipeline.readRegular over it),
+// security.ReadRegularFile for a file found by a fixed name,
 // or the pattern config.loadRepoConfig follows: a regular-file check before
 // the open and io.LimitReader on the read. In the packages that read
 // repository files while indexing, the rule flags:
@@ -49,42 +50,29 @@ var boundedReadPkgs = []string{
 
 var boundedReadAllow = allowList{
 	// internal/pipeline
-	"internal/pipeline.hasPythonAnalysisConfig": "TODO verify: reads pyproject.toml of the project being indexed only to look for a tool section; should move to readRegular",
-	"internal/pipeline.readSidecar":             "the compiler-cache sidecar GraphLume wrote under .graphlume",
-	"internal/pipeline.goModules":               "TODO verify: go.mod files of the repository, by name; should move to readRegular",
-	"internal/pipeline.fileDigest":              "a staged file named in GraphLume's own staging ledger",
-	"internal/pipeline.recoverStaged":           "GraphLume's own staging ledger",
-	"internal/pipeline.SweepStaged":             "GraphLume's own staging ledger",
-	"internal/pipeline.readBounded":             "bounded; reads the output file the Svelte driver GraphLume ran just wrote",
-	"internal/pipeline.readNotebook":            "TODO verify: bounded and opened through the repository's os.Root, but no regular-file check before the open",
+	"internal/pipeline.readSidecar":   "the compiler-cache sidecar GraphLume wrote under .graphlume",
+	"internal/pipeline.fileDigest":    "a staged file named in GraphLume's own staging ledger",
+	"internal/pipeline.recoverStaged": "GraphLume's own staging ledger",
+	"internal/pipeline.SweepStaged":   "GraphLume's own staging ledger",
+	"internal/pipeline.readBounded":   "bounded; reads the output file the Svelte driver GraphLume ran just wrote",
 	// internal/indexer
 	"internal/indexer.oldBashShim":            "GraphLume's own bash shim under its user directory",
 	"internal/indexer.packPlatformOf":         "the manifest of a pack GraphLume unpacked into its own temporary directory",
 	"internal/indexer.dockerCredentialHelper": "the Docker CLI's own config file under the user's home",
-	"internal/indexer.goModRelease":           "TODO verify: the project's go.mod, read for its go line; repository content",
-	"internal/indexer.gradleWrapperVersion":   "TODO verify: the project's gradle-wrapper.properties; repository content",
 	"internal/indexer.jdkMajor":               "an installed JDK's release file at a fixed install location",
-	"internal/indexer.isAndroidProject":       "TODO verify: fixed build-file names in the project directory; repository content",
-	"internal/indexer.packageVersionAt":       "TODO verify: package.json of an installed indexer package, through an os.Root",
-	"internal/indexer.requiredRelease":        "TODO verify: fixed project files (pom.xml, build.gradle) read for a Java release; repository content",
+	"internal/indexer.packageVersionAt":       "package.json of an indexer package GraphLume installed, read through an os.Root of its install directory",
 	"internal/indexer.readShippedManifest":    "the shipped-indexers manifest in the folder beside GraphLume's own binary",
-	"internal/indexer.PrepareSvelteShadow":    "TODO verify: Svelte component files of the repository; repository content",
 	// internal/resolve/gotypes
 	"internal/resolve/gotypes.rootSatisfies":    "the Go installation's own VERSION file",
 	"internal/resolve/gotypes.exportCache.read": "GraphLume's own export-data cache",
-	"internal/resolve/gotypes.loadWorkspace":    "TODO verify: the repository's go.work and the go.mod files it names; repository content",
-	"internal/resolve/gotypes.loader.discover":  "TODO verify: go.mod files of the repository; repository content",
-	"internal/resolve/gotypes.loader.parseAll":  "TODO verify: Go source of the repository or of the toolchain/module cache, for the type check",
 	"internal/resolve/gotypes.loader.readAll":   "Go source of the toolchain or module cache, not the repository",
 	// internal/acquire/git
-	"internal/acquire/git.gitDirFor":       "TODO verify: a .git file in the tree, which the repository controls",
 	"internal/acquire/git.Repo.shallowSet": "fixed files (commondir, shallow) inside the repository's git directory",
 	"internal/acquire/git.readHead":        "HEAD inside the git directory, through an os.Root",
 	"internal/acquire/git.commonDir":       "commondir inside the git directory, through an os.Root",
 	"internal/acquire/git.readLooseRef":    "a loose ref inside the git directory, through an os.Root",
 	"internal/acquire/git.readPackedRefs":  "packed-refs inside the git directory, through an os.Root",
 	// internal/acquire/workspace
-	"internal/acquire/workspace.DetectWorkspace": "TODO verify: the workspace root's Cargo.toml; repository content",
 	// internal/config
 	"internal/config.loadUserConfig":     "the user's own config file under the OS config directory, never repository-derived",
 	"internal/config.readUserDoc":        "the user's own config file (UserConfigPath)",

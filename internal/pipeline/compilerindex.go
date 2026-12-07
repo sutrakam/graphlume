@@ -24,6 +24,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scipimport"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -806,7 +807,7 @@ func hasPythonAnalysisConfig(root, dir string) bool {
 				return true
 			}
 		}
-		b, err := os.ReadFile(filepath.Join(d, "pyproject.toml")) //nolint:gosec // a fixed name inside the project being indexed
+		b, err := security.ReadRegularFile(filepath.Join(d, "pyproject.toml"), security.MaxManifestBytes)
 		if err == nil && pyprojectAnalysisTable.Match(b) {
 			return true
 		}

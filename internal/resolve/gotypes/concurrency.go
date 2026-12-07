@@ -2,7 +2,6 @@ package gotypes
 
 import (
 	"bytes"
-	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -17,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // CHECKING UNITS CONCURRENTLY
@@ -704,28 +705,10 @@ func (l *loader) importGraph(workers int) *unitGraph {
 // to scanDir's own reads.
 const maxPrescanBytes = 64 << 20
 
-// readRegularSource reads a regular file of at most maxPrescanBytes.
+// readRegularSource reads a regular file of at most maxPrescanBytes. The
+// open does not block, so a FIFO named like a Go file is refused, not waited on.
 func readRegularSource(abs string) ([]byte, error) {
-	f, err := os.Open(abs) //nolint:gosec // a file of the repository, found by its directory listing
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: not a regular file", abs)
-	}
-	b, err := io.ReadAll(io.LimitReader(f, maxPrescanBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > maxPrescanBytes {
-		return nil, fmt.Errorf("%s: larger than %d bytes", abs, maxPrescanBytes)
-	}
-	return b, nil
+	return security.ReadRegularFile(abs, maxPrescanBytes)
 }
 
 // importsOf lists a file's import paths ("C" and "unsafe" left out).

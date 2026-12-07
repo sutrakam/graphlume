@@ -18,6 +18,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scipimport"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // GoTypesOptions configures the built-in Go type check.
@@ -212,7 +213,7 @@ func goModules(root string) map[string]string {
 		if d.IsDir() || d.Name() != "go.mod" {
 			return nil
 		}
-		b, err := os.ReadFile(p) //nolint:gosec // G304: a go.mod inside the repository being indexed
+		b, err := security.ReadRegularFile(p, security.MaxManifestBytes)
 		if err != nil {
 			return nil //nolint:nilerr // an unreadable go.mod is skipped like an absent one
 		}

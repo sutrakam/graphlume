@@ -1,12 +1,13 @@
 package indexer
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // Why this file exists.
@@ -140,7 +141,7 @@ func fromMatch(m []string) (goVersion, bool) {
 // goModRelease reports the release dir's go.mod requires, or ok=false when
 // there is no go.mod, no readable `go` line, or a line that does not parse.
 func goModRelease(dir string) (goVersion, bool) {
-	b, err := os.ReadFile(filepath.Join(dir, "go.mod")) //nolint:gosec // G304: project dir the user named + a fixed filename
+	b, err := security.ReadRegularFile(filepath.Join(dir, "go.mod"), security.MaxManifestBytes)
 	if err != nil {
 		return goVersion{}, false
 	}

@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // Options configures one Check.
@@ -387,7 +389,7 @@ func (l *loader) discover(files []string) {
 			return m
 		}
 		var m *module
-		if data, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil { //nolint:gosec // the repository's own go.mod
+		if data, err := security.ReadRegularFile(filepath.Join(dir, "go.mod"), security.MaxManifestBytes); err == nil {
 			mf := parseGoMod(data)
 			m = &module{dir: dir, file: mf, byPath: map[string]*unit{}, notfound: map[string]bool{}}
 			m.goVersion = l.langVersion(mf.GoVersion)
@@ -804,7 +806,7 @@ func (l *loader) parseAll(files []string, strip bool, data map[string][]byte) ([
 			}
 			if !ok {
 				var err error
-				src, err = os.ReadFile(f) //nolint:gosec // a file of the repository or of the Go toolchain/module cache
+				src, err = security.ReadRegularFile(f, security.MaxSourceBytes)
 				if err != nil {
 					bad[i] = true
 					return

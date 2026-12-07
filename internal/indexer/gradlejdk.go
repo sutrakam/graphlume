@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // A Gradle build runs on the JDK it is started with, and each Gradle release
@@ -42,7 +44,7 @@ var gradleDistribution = regexp.MustCompile(`gradle-(\d+)\.(\d+)(?:\.\d+)?(?:-[a
 
 // gradleWrapperVersion reads the Gradle release the project's wrapper pins.
 func gradleWrapperVersion(projectDir string) (major, minor int, ok bool) {
-	b, err := os.ReadFile(filepath.Join(projectDir, "gradle", "wrapper", "gradle-wrapper.properties")) //nolint:gosec // a fixed name under the project
+	b, err := security.ReadRegularFile(filepath.Join(projectDir, "gradle", "wrapper", "gradle-wrapper.properties"), security.MaxManifestBytes)
 	if err != nil || len(b) > 64<<10 {
 		return 0, 0, false
 	}

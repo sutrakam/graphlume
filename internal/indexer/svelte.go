@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 var (
@@ -107,7 +109,7 @@ func PrepareSvelteShadow(repoRoot, projectDir, outDir string) (SvelteShadow, err
 
 	for _, rel := range svelteFiles {
 		srcPath := filepath.Join(projectDir, filepath.FromSlash(rel))
-		srcBytes, err := os.ReadFile(filepath.Clean(srcPath)) //nolint:gosec // reading repo component files for shadow generation
+		srcBytes, err := security.ReadRegularFile(filepath.Clean(srcPath), security.MaxSourceBytes)
 		if err != nil {
 			continue
 		}

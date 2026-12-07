@@ -74,6 +74,8 @@ import (
 
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // Sentinel errors. They are values, not message text: callers use errors.Is,
@@ -471,7 +473,7 @@ func gitDirFor(start string) (string, bool) {
 		case err == nil:
 			// A linked worktree stores `.git` as a file containing
 			// "gitdir: <path>".
-			b, rerr := os.ReadFile(candidate) //nolint:gosec // a .git file in the tree being indexed
+			b, rerr := security.ReadRegularFile(candidate, security.MaxManifestBytes)
 			if rerr != nil {
 				return "", false
 			}
