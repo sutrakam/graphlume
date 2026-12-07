@@ -403,7 +403,7 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		}
 	}
 	shown := projectURL(info.Address, proj.ID)
-	login := loginURL(shown, readHubToken(info.PID))
+	login := loginURL(shown, hubTokenFor(info))
 
 	out := cmd.OutOrStdout()
 	if g.JSON {

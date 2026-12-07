@@ -168,6 +168,26 @@ func readHubToken(pid int) string {
 	return strings.TrimSpace(string(b))
 }
 
+// hubTokenFor is the token to give the hub that answered at info.Address, or
+// "" when that hub cannot be shown to be ours. The pid comes from the hub's
+// unauthenticated answer, so a program squatting on the port could name a
+// real hub's pid and be handed its token. The token is read only when this
+// user's process registry lists that pid as a hub listening at the address
+// that answered. The match is exact: localhost:7000 may reach a listener on
+// ::1 that is not the hub bound to 127.0.0.1:7000, so it gets no token.
+func hubTokenFor(info hubInfo) string {
+	if info.PID <= 0 || info.Address == "" {
+		return ""
+	}
+	entries, _ := procreg.List()
+	for _, e := range entries {
+		if e.PID == info.PID && e.Command == "ui" && e.Addr == info.Address {
+			return readHubToken(info.PID)
+		}
+	}
+	return ""
+}
+
 func removeHubToken(pid int) {
 	if path, err := hubTokenPath(pid); err == nil {
 		_ = os.Remove(path)
@@ -349,9 +369,10 @@ func probeHub(addr string) (hubInfo, probeResult) {
 		if res.StatusCode == http.StatusOK &&
 			json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&info) == nil &&
 			info.Name == "GraphLume" && info.Hub {
-			if info.Address == "" {
-				info.Address = addr
-			}
+			// The answer is unauthenticated: anything on the port can write
+			// it. The URL printed, and the token appended to it, go to the
+			// address that was asked, never to one the answer names.
+			info.Address = addr
 			return info, probeIsHub
 		}
 		return hubInfo{}, probeForeign

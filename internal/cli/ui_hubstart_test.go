@@ -34,6 +34,43 @@ func hubAnswering(t *testing.T, info map[string]any) string {
 	return srv.Listener.Addr().String()
 }
 
+// Anything on the port can answer the unauthenticated probe. It once chose
+// the address `ui` printed and, by naming a real hub's pid, was handed that
+// hub's token in the URL.
+func TestProbedHubGetsNeitherItsOwnAddressNorAnotherHubsToken(t *testing.T) {
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	// The real hub: this process, registered at its own address, with a token.
+	realHub := hubAnswering(t, map[string]any{"name": "GraphLume", "hub": true, "pid": os.Getpid()})
+	done, err := procreg.Register(procreg.Entry{Command: "ui", Addr: realHub, Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	if err := writeHubToken(os.Getpid(), "real-token"); err != nil {
+		t.Fatal(err)
+	}
+	defer removeHubToken(os.Getpid())
+
+	// A squatter on another port claims the real hub's pid and points away.
+	squatter := hubAnswering(t, map[string]any{"name": "GraphLume", "hub": true, "pid": os.Getpid(), "address": "evil.example:80"})
+	info, res := probeHub(squatter)
+	if res != probeIsHub {
+		t.Fatalf("probe = %v", res)
+	}
+	if info.Address != squatter {
+		t.Errorf("address %q; want the probed %q, never the one the answer names", info.Address, squatter)
+	}
+	if tok := hubTokenFor(info); tok != "" {
+		t.Errorf("a hub at %s that procreg does not list there was given the token %q", squatter, tok)
+	}
+
+	// The real hub, probed where procreg lists it, gets its token.
+	info, _ = probeHub(realHub)
+	if tok := hubTokenFor(info); tok != "real-token" {
+		t.Errorf("the registered hub's token = %q, want real-token", tok)
+	}
+}
+
 func freePort(t *testing.T) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
