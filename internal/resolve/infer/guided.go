@@ -248,9 +248,33 @@ func (r *Resolver) importFiles(gf *guidedFiles, spec LanguageSpec, fr registry.F
 	}
 	var out []int
 	if spec.Calls.Imports == ImportsNameModules {
-		m := r.scriptModule(fr.Path, e.raw)
+		// moduleOf, not scriptModule: a Python, Lua, Dart or Zig import is not an
+		// ECMAScript specifier, and read as one names no file at all.
+		m := r.moduleOf(spec, fr.Path, e.raw)
 		if m.contains == nil {
 			return nil
+		}
+		if spec.Name == "python" || spec.Name == "lua" {
+			// A dotted name: the module is a file whose stem is the last
+			// segment, or the package-init file of a directory of that name.
+			last := e.segments[len(e.segments)-1]
+			for _, i := range gf.byStem[last] {
+				if m.contains(registry.SymbolIndexEntry{FilePath: gf.recs[i].Path}) {
+					out = append(out, i)
+				}
+			}
+			if spec.PackageInitStem != "" {
+				for _, d := range gf.dirsByLast[last] {
+					for _, i := range gf.byDir[d] {
+						p := gf.recs[i].Path
+						if fileBaseName(p) == spec.PackageInitStem && m.contains(registry.SymbolIndexEntry{FilePath: p}) {
+							out = append(out, i)
+						}
+					}
+				}
+			}
+			sort.Ints(out)
+			return out
 		}
 		if strings.HasPrefix(e.raw, ".") {
 			// A relative specifier names one file exactly: look the spellings of
@@ -430,7 +454,7 @@ func (r *Resolver) pickNamedImport(
 	switch imports.spec.Calls.Imports {
 	case ImportsNameModules:
 		for _, i := range imports.members[ref.Name] {
-			m := r.scriptModule(fr.Path, imports.imports[i].raw)
+			m := r.moduleOf(imports.spec, fr.Path, imports.imports[i].raw)
 			if m.contains == nil {
 				continue
 			}

@@ -330,8 +330,67 @@ func (r *Resolver) moduleOf(spec LanguageSpec, fromPath, specifier string) modul
 		// Both name one file by its repository path without the extension, which
 		// the parser has rewritten from the path written relative to the importer.
 		return r.dartModule(specifier)
+	case "python":
+		return r.pythonModule(spec, fromPath, specifier)
 	}
 	return r.scriptModule(fromPath, specifier)
+}
+
+// pythonModule traces a Python import's dotted module name to a module.
+//
+// Read as an ECMAScript specifier, `pkg.mod` is one bare package called
+// "pkg.mod" that no directory is named, so an absolute import was external
+// or nothing, and `.mod` was the file `.mod` beside the importer. A dotted
+// name is a path: `pkg.mod` is pkg/mod.py or pkg/mod/__init__.py beneath a
+// source root the code does not state, and `..pkg.mod` is the same anchored
+// at the importing file's package, one level up per dot past the first. That
+// is exactly what importSet.locate decides for the static rules, so it is
+// asked here too rather than restated.
+//
+// A name whose first segment no indexed directory or file carries (`os`,
+// `numpy`) is the standard library or an installed package: external, where
+// the layout is known.
+func (r *Resolver) pythonModule(spec LanguageSpec, fromPath, specifier string) module {
+	m := module{what: "the imported module " + specifier}
+	e := importEntry{
+		segments: importSegments(spec, strings.Trim(specifier, "./")),
+		relative: leadingDots(specifier),
+		raw:      specifier,
+	}
+	if e.relative == 0 {
+		if len(e.segments) == 0 {
+			return m
+		}
+		if first := e.segments[0]; r.layout.Known() && !r.layout.HasDirNamed(first) && !r.layout.HasStem(first) {
+			m.where = presenceExternal
+			return m
+		}
+	}
+	s := importSet{spec: spec, layout: r.layout, base: pathSegments(path.Dir(fromPath))}
+	at := func(c registry.SymbolIndexEntry) (isModule, isBeneath bool) {
+		// A Go or TypeScript file can share the dotted path's segments; only a
+		// Python file is a Python module.
+		if languageOfPath(c.FilePath) != "python" {
+			return false, false
+		}
+		return s.locate(e, nil, fileSegments(spec, c.FilePath))
+	}
+	m.where = presenceInRepo
+	m.contains = func(c registry.SymbolIndexEntry) bool {
+		isModule, _ := at(c)
+		return isModule
+	}
+	// A package's __init__.py re-exports what its submodules define. Only for
+	// a relative import, as scriptModule does: anchored, the package is one
+	// directory, where an absolute name's tail can sit under any number of
+	// directories and the first definition beneath them would be a guess.
+	if e.relative > 0 {
+		m.beneath = func(c registry.SymbolIndexEntry) bool {
+			_, isBeneath := at(c)
+			return isBeneath
+		}
+	}
+	return m
 }
 
 // luaModule traces a `require` name to a module.
