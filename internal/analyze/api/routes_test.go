@@ -84,6 +84,49 @@ public class PaymentController {
 	}
 }
 
+// TestSpringPackagePrivateHandlersSecondClassesAndNamedPaths covers three
+// misreadings: a handler with no access modifier was reported with no handler;
+// a second class's @RequestMapping was read as a method route under the first
+// class's prefix, and its own methods kept that prefix; and the path was the
+// first quoted string, so `produces = "..."` written before `value =` became
+// the route.
+func TestSpringPackagePrivateHandlersSecondClassesAndNamedPaths(t *testing.T) {
+	src := `@RestController
+@RequestMapping("/orders")
+class OrderController {
+    static class OrderRequest {
+        String id;
+    }
+
+    @GetMapping("/{id}")
+    ResponseEntity<?> find(@PathVariable String id) { return null; }
+
+    @PostMapping(produces = "application/json", value = "/bulk")
+    String bulk() { return ""; }
+}
+
+@RestController
+@RequestMapping(produces = "application/json", path = "/users")
+class UserController {
+    @GetMapping
+    List<User> all() { return null; }
+}
+
+@RestController
+class HealthController {
+    @GetMapping("/health")
+    String health() { return "ok"; }
+}`
+	routes := Extract("Controllers.java", []byte(src))
+	assertRoute(t, routes, "GET /orders/{id}", "find")
+	assertRoute(t, routes, "POST /orders/bulk", "bulk")
+	assertRoute(t, routes, "GET /users", "all")
+	assertRoute(t, routes, "GET /health", "health")
+	if len(routes) != 4 {
+		t.Errorf("got %d routes, want 4: %v", len(routes), signatures(routes))
+	}
+}
+
 func TestExtractGo(t *testing.T) {
 	src := `package main
 

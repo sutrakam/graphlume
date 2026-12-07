@@ -379,11 +379,60 @@ var (
 	springVerbStart    = relazy.New(`@(Get|Post|Put|Patch|Delete|Request)Mapping\b`)
 	// @GetMapping("/callback"), @PostMapping(value = "/callback")
 	springVerbMapping = relazy.New(`@(Get|Post|Put|Patch|Delete|Request)Mapping\s*(?:\(([^)]*)\))?`)
-	// The method declaration following an annotation.
-	javaMethodDecl = relazy.New(`(?:public|protected|private)\s+[\w<>\[\],.\s]+\s+(\w+)\s*\(`)
+	// The method declaration following an annotation. The access modifier is
+	// optional: a package-private handler (`String get(...)`, no modifier) is
+	// as much a Spring handler as a public one, and requiring the modifier
+	// reported it with no handler. `?` is in the type class for
+	// `ResponseEntity<?>`.
+	javaMethodDecl = relazy.New(`^\s*(?:(?:public|protected|private)\s+)?[\w<>\[\],.?\s]+\s+(\w+)\s*\(`)
 	quotedString   = relazy.New(`"([^"]*)"`)
 	springMethodIn = relazy.New(`RequestMethod\.(\w+)`)
+	// springPathAttr is a mapping's path when it is named: path = "/x",
+	// value = "/x", or the first of an array, value = {"/x", "/y"}.
+	springPathAttr = relazy.New(`\b(?:path|value)\s*=\s*\{?\s*"([^"]*)"`)
+	// javaTypeDecl is a class-like declaration, the point where a class-level
+	// mapping takes effect and a previous class's ends.
+	javaTypeDecl = relazy.New(`(?:^|\s)(?:class|interface|enum|record)\s+[A-Za-z_$]`)
 )
+
+// springPath reads the path a mapping's arguments state: the named path= or
+// value= attribute, else the positional argument. The first quoted string is
+// not it — `(produces = "application/json", value = "/x")` begins with a media
+// type — and an argument list with no path (`(produces = "...")`, a constant)
+// maps the class's own path, which is "".
+func springPath(args string) string {
+	if m := springPathAttr.FindStringSubmatch(args); m != nil {
+		return m[1]
+	}
+	positional := strings.TrimLeft(strings.TrimSpace(args), "{ \t\r\n")
+	if strings.HasPrefix(positional, `"`) {
+		return firstQuoted(positional)
+	}
+	return ""
+}
+
+// javaBraceDelta is how much a line changes the brace depth, braces inside
+// string literals and after a line comment aside.
+func javaBraceDelta(line string) int {
+	d, inString := 0, false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case inString && c == '\\':
+			i++
+		case c == '"':
+			inString = !inString
+		case inString:
+		case c == '/' && i+1 < len(line) && line[i+1] == '/':
+			return d
+		case c == '{':
+			d++
+		case c == '}':
+			d--
+		}
+	}
+	return d
+}
 
 // extractSpring reads Spring MVC annotations.
 //
@@ -399,8 +448,14 @@ func extractSpring(lines []string) []Route {
 		return nil
 	}
 	var out []Route
-	var classPrefix string
-	sawClassAnnotation := false
+	// classPrefix is the mapping of the class the scan is in; pending is a
+	// class-level mapping read but whose class is not declared yet. They are
+	// two because a file can hold several classes: the prefix is replaced at
+	// each top-level class declaration, so a second controller's mapping is
+	// its own prefix and not a method route under the first's.
+	var classPrefix, pending string
+	havePending := false
+	depth := 0
 
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
@@ -408,16 +463,28 @@ func extractSpring(lines []string) []Route {
 		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "*") {
 			continue
 		}
+		atTopLevel := depth == 0
+		depth += javaBraceDelta(line)
 
-		// A class-level mapping is one that precedes a class declaration. The
-		// simplest reliable signal is that no method mapping has been seen yet
-		// and the next non-blank line declares a class.
-		if !sawClassAnnotation && springClassStart.MatchString(trimmed) {
+		if javaTypeDecl.MatchString(trimmed) && !strings.HasPrefix(trimmed, "@") {
+			// A nested class (a request DTO inside the controller) without a
+			// mapping of its own leaves the outer class's prefix in force.
+			switch {
+			case havePending:
+				classPrefix = pending
+			case atTopLevel:
+				classPrefix = ""
+			}
+			pending, havePending = "", false
+		}
+
+		// A class-level mapping is one that precedes a class declaration: the
+		// next non-blank, non-annotation line declares a class.
+		if springClassStart.MatchString(trimmed) {
 			fullText, endLine := readBalancedParen(lines, i, 15)
 			if declaresClassSoon(lines, endLine) {
 				if m := springClassMapping.FindStringSubmatch(fullText); m != nil {
-					classPrefix = firstQuoted(m[1])
-					sawClassAnnotation = true
+					pending, havePending = springPath(m[1]), true
 					continue
 				}
 			}
@@ -455,7 +522,7 @@ func extractSpring(lines []string) []Route {
 
 		r := Route{
 			Method:     method,
-			Path:       joinPath(classPrefix, firstQuoted(args)),
+			Path:       joinPath(classPrefix, springPath(args)),
 			Framework:  FrameworkSpring,
 			Line:       i + 1,
 			Confidence: model.ConfidenceHigh,
