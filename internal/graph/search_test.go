@@ -354,3 +354,94 @@ func TestCostSearchPrunesADuplicatedHubOnce(t *testing.T) {
 		t.Fatalf("PrunedHubs = %+v, want node 3 once, at depth 1", res.PrunedHubs)
 	}
 }
+
+// Mixed confidences give a walk of depth D up to about 13*D distinct route
+// costs. The reads must still be one round per hop level, not one per cost:
+// at most MaxDepth expand calls and MaxDepth degree calls, each node read at
+// most once.
+func TestCostSearchReadsOncePerLevelNotPerCost(t *testing.T) {
+	confs := []model.Confidence{model.ConfidenceExact, model.ConfidenceHigh, model.ConfidenceMedium, model.ConfidenceLow}
+	const layers, width, maxDepth = 6, 8, 5
+	node := func(layer, i int) int64 { return int64(layer*100 + i) }
+	var edges []tedge
+	edges = append(edges, e(1, node(1, 0)).withConf(model.ConfidenceLow))
+	for i := 0; i < width; i++ {
+		edges = append(edges, e(1, node(1, i)).withConf(confs[i%4]))
+	}
+	for layer := 1; layer < layers; layer++ {
+		for i := 0; i < width; i++ {
+			for k := 0; k < 3; k++ {
+				edges = append(edges, e(node(layer, i), node(layer+1, (i+k*3)%width)).withConf(confs[(i+k+layer)%4]))
+			}
+		}
+	}
+	// A hub on layer 2, so the degree reads are exercised too.
+	for k := 0; k < 20; k++ {
+		edges = append(edges, e(node(2, 0), int64(9000+k)))
+	}
+	for _, hubLimit := range []int{0, 10} {
+		f := newFakeHooks(edges)
+		res, err := costSearch(context.Background(), Query{MaxDepth: maxDepth, MaxNodes: 10_000}, []int64{1}, hubLimit, f.hooks(hubLimit > 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		costs := map[int]bool{}
+		for _, n := range res.Nodes {
+			costs[n.cost] = true
+		}
+		if len(costs) <= maxDepth+1 {
+			t.Fatalf("hub limit %d: only %d distinct costs; the fixture must have more than levels", hubLimit, len(costs))
+		}
+		if len(f.expands) > maxDepth {
+			t.Errorf("hub limit %d: %d expand calls for %d distinct costs, want at most %d (one per level)",
+				hubLimit, len(f.expands), len(costs), maxDepth)
+		}
+		if len(f.degrees) > maxDepth {
+			t.Errorf("hub limit %d: %d degree calls, want at most %d (one per level)", hubLimit, len(f.degrees), maxDepth)
+		}
+		for what, calls := range map[string][][]int64{"expand": f.expands, "degrees": f.degrees} {
+			seen := map[int64]bool{}
+			for _, call := range calls {
+				for _, id := range call {
+					if seen[id] {
+						t.Errorf("hub limit %d: %s read node %d twice", hubLimit, what, id)
+					}
+					seen[id] = true
+				}
+			}
+		}
+	}
+}
+
+// Reading a level ahead must not cost a capped walk rows it never uses. The
+// root's level holds a cheap node, 2, whose forty exact children fill the cap
+// of 20, and five low nodes the walk never reaches. Read-ahead of that level
+// would read the five; the cap is in sight, so only 1 and 2 are read.
+func TestCostSearchReadsNothingTheCapCutsOff(t *testing.T) {
+	edges := []tedge{e(1, 2).withConf(model.ConfidenceExact)}
+	for id := int64(10); id < 15; id++ {
+		edges = append(edges, e(1, id).withConf(model.ConfidenceLow), e(id, id+100))
+	}
+	for id := int64(200); id < 240; id++ {
+		edges = append(edges, e(2, id).withConf(model.ConfidenceExact), e(id, id+100))
+	}
+	for _, hubLimit := range []int{0, 100} {
+		f := newFakeHooks(edges)
+		res, err := costSearch(context.Background(), Query{MaxDepth: 3, MaxNodes: 20}, []int64{1}, hubLimit, f.hooks(hubLimit > 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.Truncated {
+			t.Fatalf("hub limit %d: not truncated; the fixture must hit the cap", hubLimit)
+		}
+		for what, calls := range map[string][][]int64{"expand": f.expands, "degrees": f.degrees} {
+			for _, call := range calls {
+				for _, id := range call {
+					if _, ok := findNode(res, id); !ok {
+						t.Errorf("hub limit %d: %s read node %d, which the cap kept out of the result", hubLimit, what, id)
+					}
+				}
+			}
+		}
+	}
+}

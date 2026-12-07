@@ -25,14 +25,16 @@
 //
 // The performance requirement is not decoration: a 10,920-file tree yields
 // ~94k symbols and hundreds of thousands of edges, and this package sits in
-// front of an interactive agent. The traversal is therefore level-synchronous —
+// front of an interactive agent. The traversal therefore reads level by level —
 // each BFS frontier becomes a single indexed `src_id IN (...)` query (chunked
 // to stay inside SQLite's variable limit), so a depth-3 walk costs 3 round
-// trips, not one per node discovered. A node-at-a-time DFS over the same data
-// is the obvious implementation and is two orders of magnitude slower.
+// trips, not one per node discovered. (A walk the node cap cuts short reads
+// per cost batch instead, so it never reads rows it will not use; see reader
+// in search.go.) A node-at-a-time DFS over the same data is the obvious
+// implementation and is two orders of magnitude slower.
 //
 // Memory is bounded by the result, not the graph: nothing here materialises the
-// edge table, and rows are consumed through a callback as they are scanned.
+// edge table, and only the edges of the nodes a walk reads are kept.
 //
 // # Measured performance
 //
