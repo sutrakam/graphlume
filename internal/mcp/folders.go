@@ -389,9 +389,8 @@ func (s *Server) folderStructure(ctx context.Context, req *sdk.CallToolRequest, 
 	rep.Provenance = rep.state.prov
 	rep.Notes = append(rep.Notes, rep.state.notes...)
 
-	return &sdk.CallToolResult{
-		Content: []sdk.Content{&sdk.TextContent{Text: renderStructure(rep, floor, status)}},
-	}, rep, nil
+	summary, body := renderStructure(rep, floor)
+	return rep.state.result(summary, rep.IndexRevision, status, body), rep, nil
 }
 
 // dirPairEdges is the relationships between the files of two directories.
@@ -706,8 +705,8 @@ func nameOf(key, base string) string {
 
 // renderStructure is the readable table: the folders, then the strongest
 // relationships. Both are cut to a few dozen rows; the structured answer has
-// the rest.
-func renderStructure(r *folderReport, floor model.Confidence, status string) string {
+// the rest. It returns the summary line and the body for indexState.result.
+func renderStructure(r *folderReport, floor model.Confidence) (summary, body string) {
 	var sum strings.Builder
 	fmt.Fprintf(&sum, "%d folder(s) in %s", r.Total, r.Root)
 	if r.Truncated && r.NextOffset != nil {
@@ -751,7 +750,7 @@ func renderStructure(r *folderReport, floor model.Confidence, status string) str
 		b.WriteString("\nNote: " + n)
 	}
 	b.WriteString("\n")
-	return r.state.frame(sum.String(), r.IndexRevision, status, b.String())
+	return sum.String(), b.String()
 }
 
 // cell keeps a path from breaking a table row.

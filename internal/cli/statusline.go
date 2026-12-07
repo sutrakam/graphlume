@@ -56,7 +56,7 @@ later, miss causes 2.1.260. They cover the main conversation, not subagents.`,
 			if n, err := strconv.Atoi(os.Getenv("COLUMNS")); err == nil && n > statuslineMargin {
 				width = n - statuslineMargin
 			}
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), cacheobs.Render(st, width, os.Getenv("NO_COLOR") == ""))
+			_, err := fmt.Fprintln(rawWriter(cmd.OutOrStdout()), cacheobs.Render(st, width, os.Getenv("NO_COLOR") == ""))
 			return err
 		},
 	}

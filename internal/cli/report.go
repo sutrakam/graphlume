@@ -177,6 +177,10 @@ func newReportPRCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pr",
 		Short: "Render the pull-request comment (Markdown, with a sticky marker)",
+		// The comment is Markdown, so --json is refused rather than answered
+		// with text a script cannot parse; ci check --format json is the JSON
+		// form of the same report.
+		Annotations: map[string]string{textOnlyOutput: "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			pr, err := in.load()
 			if err != nil {

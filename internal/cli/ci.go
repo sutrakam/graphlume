@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -143,11 +144,11 @@ output.`,
 				outputBytes = append(outputBytes, '\n')
 
 			case "json":
-				outputBytes, err = json.MarshalIndent(prInput, "", "  ")
-				if err != nil {
+				var buf bytes.Buffer
+				if err := emitJSON(&buf, newCICheckJSON(prInput)); err != nil {
 					return fmt.Errorf("ci check: encode JSON: %w", err)
 				}
-				outputBytes = append(outputBytes, '\n')
+				outputBytes = buf.Bytes()
 
 			default: // "markdown" or "md"
 				md := report.RenderPR(prInput)
@@ -192,6 +193,28 @@ output.`,
 	cmd.Flags().BoolVar(&failOnViolations, "fail-on-violations", false, "fail with exit code 2 if architectural or error-severity policy violations are found")
 
 	return cmd
+}
+
+// ciCheckJSON is the `ci check --format json` document. The checks ci
+// check does not run (blindspots, verify, hotspots) are not in it, and arch
+// and policy are left out when the repository declares no architecture or no
+// policy: block, which architecture_declared and policy_declared say.
+type ciCheckJSON struct {
+	Impact               *impact.DiffReport   `json:"impact"`
+	ArchitectureDeclared bool                 `json:"architecture_declared"`
+	Arch                 *architecture.Report `json:"arch,omitempty"`
+	PolicyDeclared       bool                 `json:"policy_declared"`
+	Policy               *report.PolicyResult `json:"policy,omitempty"`
+}
+
+func newCICheckJSON(in report.PRInput) ciCheckJSON {
+	return ciCheckJSON{
+		Impact:               in.Impact,
+		ArchitectureDeclared: in.Arch != nil,
+		Arch:                 in.Arch,
+		PolicyDeclared:       in.Policy != nil,
+		Policy:               in.Policy,
+	}
 }
 
 // gatingArchViolations is how many architecture violations the legacy gate

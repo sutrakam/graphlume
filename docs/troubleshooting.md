@@ -406,6 +406,13 @@ the damaged file aside as `index.db.damaged-<time>`, and creates a new index;
 cannot be rebuilt from the repository. (`init --all` works too, but it is the
 onboarding wizard and also registers agents and writes rules.)
 
+`graphlume doctor` finds this damage too, including pages corrupted in the
+middle of the file while the header and schema still read: it runs SQLite's
+`quick_check` over every page, reports the `index` check as failed with
+`... is corrupt: ...` and the same fix, and exits 1. On a large index the
+check stops after three seconds without failing; `doctor --verify-index` is
+the complete check.
+
 ### `error: create index directory: permission denied`
 
 **Cause.** `.graphlume/` cannot be created — read-only filesystem, or no write

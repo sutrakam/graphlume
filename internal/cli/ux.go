@@ -13,28 +13,41 @@ import (
 
 // Terminal & ANSI UX helpers for Homebrew-grade CLI presentation.
 
-const (
-	ansiReset       = "\033[0m"
-	ansiBold        = "\033[1m"
-	ansiDim         = "\033[2m"
-	ansiCyan        = "\033[36m"
-	ansiBrightCyan  = "\033[96m"
-	ansiGreen       = "\033[32m"
-	ansiBrightGreen = "\033[92m"
-	ansiYellow      = "\033[33m"
-	ansiRed         = "\033[31m"
-	ansiGray        = "\033[90m"
-	ansiWhite       = "\033[97m"
+// The colour codes are written with escMark and crMark in place of ESC and
+// a carriage return, never the bytes themselves: termGuard, the writer every
+// command's output goes through, turns those marks into ESC and CR after it
+// has replaced every control character the text already held. Indexed text
+// cannot hold the marks, so only these sequences reach the terminal as
+// control sequences (see termsafe.go).
+var (
+	ansiReset       = escMark + "[0m"
+	ansiBold        = escMark + "[1m"
+	ansiDim         = escMark + "[2m"
+	ansiCyan        = escMark + "[36m"
+	ansiBrightCyan  = escMark + "[96m"
+	ansiGreen       = escMark + "[32m"
+	ansiBrightGreen = escMark + "[92m"
+	ansiYellow      = escMark + "[33m"
+	ansiRed         = escMark + "[31m"
+	ansiGray        = escMark + "[90m"
+	ansiWhite       = escMark + "[97m"
 	// Return, then erase: a reader that splits on carriage returns (a log,
 	// a pty) otherwise sees a bare erase sequence as a line of its own on
 	// every redraw.
-	ansiClear = "\r\033[2K"
+	ansiClear = crMark + escMark + "[2K"
 )
+
+// forceColor makes colorSupported true for any writer; a test sets it to see
+// the coloured output.
+var forceColor bool
 
 // colorSupported reports whether w is an interactive terminal that accepts ANSI escapes.
 func colorSupported(w io.Writer) bool {
 	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
 		return false
+	}
+	if forceColor {
+		return true
 	}
 	if f, ok := w.(interface{ Fd() uintptr }); ok {
 		return term.IsTerminal(int(f.Fd()))
@@ -132,8 +145,9 @@ var brandWordmarkRows = [...][2]string{
 	{"▄▄▄▀          █        ", "                   "},
 }
 
+var brandTeal = escMark + "[38;2;22;155;136m" // kit hub teal #169b88
+
 const (
-	brandTeal    = "\033[38;2;22;155;136m" // kit hub teal #169b88
 	brandTagline = "The local code knowledge graph for AI coding agents"
 	// brandMinWidth is the narrowest terminal that fits the tagline line;
 	// narrower ones get the one-line name instead of the wordmark.
@@ -356,24 +370,7 @@ func (u *UI) BoxCard(title string, lines []string) {
 	_, _ = fmt.Fprintf(u.w, "  %s╰%s╯%s\n", ansiGray, strings.Repeat("─", maxW+2), ansiReset)
 }
 
-func visibleRuneLen(s string) int {
-	n := 0
-	inEsc := false
-	for _, r := range s {
-		if r == '\033' {
-			inEsc = true
-			continue
-		}
-		if inEsc {
-			if r == 'm' {
-				inEsc = false
-			}
-			continue
-		}
-		n++
-	}
-	return n
-}
+func visibleRuneLen(s string) int { return visibleWidth(s) }
 
 // SeverityBadge formats a severity or status badge with ANSI color on terminals.
 func (u *UI) SeverityBadge(label string) string {

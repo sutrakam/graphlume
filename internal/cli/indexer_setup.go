@@ -722,7 +722,7 @@ func (s *guidedSetup) runEach(dirs []string, cmds [][]string) error {
 			rel = d
 		}
 		if live {
-			s.printf("\r\033[K    [%d/%d] %s", i+1, len(dirs), filepath.ToSlash(rel))
+			s.printf(crMark+escMark+"[K    [%d/%d] %s", i+1, len(dirs), filepath.ToSlash(rel))
 		} else {
 			s.printf("    [%d/%d] %s\n", i+1, len(dirs), filepath.ToSlash(rel))
 		}
@@ -748,7 +748,7 @@ func (s *guidedSetup) runEach(dirs []string, cmds [][]string) error {
 		}
 	}
 	if live {
-		s.printf("\r\033[K")
+		s.printf("%s", crMark+escMark+"[K")
 	}
 	if len(failed) == 0 {
 		return nil

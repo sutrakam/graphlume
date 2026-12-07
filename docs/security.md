@@ -333,12 +333,18 @@ from the repository, and git allows a newline in a file name. A file named
   shape of a section banner, is shown with `| ` in front of it.
 
 The structured result (`structuredContent`) carries the fields unchanged; JSON
-escapes control characters. The CLI's `search`, `symbol`, `references`,
-`callers`, `callees` and `context` commands, and the file lists in the index
-and status summaries, replace control characters in what they print for a
-person in the same way, so an escape sequence in an indexed name cannot set the
-terminal's title or rewrite the screen (`internal/cli/termsafe.go`). `--json`
-output is escaped by the encoder.
+escapes control characters. Every CLI command writes its output and its
+error lines through one writer that replaces each control character it is
+given (an escape, a carriage return, BEL, DEL, a C1 control, an invalid UTF-8
+byte) with U+FFFD, keeping newlines and tabs, so an escape sequence in an
+indexed name or path cannot set the terminal's title, recolour it or rewrite
+the screen, whichever command prints it. GraphLume's own colours and line
+redraws are written with a marker drawn at random when the process starts and
+never printed, and the writer turns only those markers into escape sequences,
+after it has replaced the escapes the text held; an index cannot hold a marker
+it never saw (`internal/cli/termsafe.go`). The status line printed for Claude
+Code and the output of a command run by `hook wrap` are passed as they are.
+`--json` output is escaped by the encoder.
 
 ## The HTTP transport
 

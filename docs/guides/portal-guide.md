@@ -91,7 +91,7 @@ attached repositories cost about what one does.
 - **Search and jump.** The search box finds functions, types, files, routes,
   tables and text, and lists the portal's own pages. Press `⌘K` (`Ctrl K`) or `/`
   to jump to it, the arrow keys to choose and Enter to open.
-- **Sidebar.** Fourteen pages in five groups: Architecture, Change and risk,
+- **Sidebar.** Nineteen pages in five groups: Architecture, Change and risk,
   Surface inventory, Health and quality, and Agents.
 - **Pages of their own.** Every function, type, file, route and table has a
   page, reached from search or from a link on another page.

@@ -108,7 +108,8 @@ func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee bool, m
 	}
 	if shown != "" {
 		shown += "\n"
-		_, _ = fmt.Fprint(cmd.OutOrStdout(), shown)
+		// The wrapped command's own output, for the agent: passed as it is.
+		_, _ = fmt.Fprint(rawWriter(cmd.OutOrStdout()), shown)
 	}
 	recordWrap(root, line, res, int64(len(shown)))
 	if res.ExitCode != 0 {

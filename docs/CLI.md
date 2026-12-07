@@ -58,6 +58,13 @@ value that is unknown (`proof_pct` with no index to read, `resolve` of a
 sometimes left out instead; each such field says so where it is described.
 A count is written as `0` when it is zero.
 
+**Keys are snake_case.** Every key GraphLume names is lower case with
+underscores (`file_path`, `index_revision`). The exceptions are keys that are
+data: a map keyed by a file path or language name, the column names of a
+`query`, the keywords of a tool's JSON Schema (`tool list`), and documents
+whose names a standard fixes (the SARIF log of `report sarif` and
+`ci check --format sarif`, the CycloneDX document of `sbom`).
+
 **One document.** Under `--json` stdout holds exactly one JSON document;
 progress goes to stderr. A group of commands run without one of its
 subcommands (`graphlume hooks --json`, `graphlume --json`) fails with
@@ -71,7 +78,8 @@ script can tell "nothing found" from a match by the exit code alone.
 rather than print text a script cannot parse: `migrate`, `clean`,
 `uninstall`, `enrich wait`, `enrich stop`, `logs`, `indexers fix`,
 `statusline install`, `statusline remove`, `policy explain`, `install`,
-`bundle` (it writes a JSON file of its own) and `hook wrap`. Run them without
+`report pr` (a Markdown comment), `bundle` (it writes a JSON file of its
+own) and `hook wrap`. Run them without
 `--json`. `ci check --json` prints the `--format json` report unless
 `--format` names another.
 
@@ -82,6 +90,16 @@ default. The exceptions are the paged lists `api`, `db` and `config`, where
 `--limit 0` returns every row, and `impact`, where `--limit 0` prints every row
 of a diff's blast radius (with `--enumerate` it is refused, since sites are
 paged at most 1000 at a time).
+
+**Other whole-number flags have a minimum too.** A count, depth, size or
+budget below it is refused with `invalid_argument` rather than read as the
+default or as an empty answer: a negative `--depth`, `--commits`,
+`--max-depth` or `--offset` is refused everywhere, and a flag for which 0
+would print or read nothing must be at least 1 (`logs -n`, `gain --days`,
+`hotspots --commits`, `bus-factor --commits` and `--months`, `path
+--max-depth` and `--max-paths`, `tour --depth` and `--width`, `system impact
+--depth`). Where a flag's own help says 0 means the default, 0 is still
+accepted. Leave a flag out for its default.
 
 ## The provenance warning
 
@@ -219,7 +237,7 @@ bound) and `imports`. `"mode": "incremental"` (an update) counts
 | `--no-semantic` | with `--all`, do everything except the semantic search model |
 | `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
 | `--allow-repo-build` | let setup generate `compile_commands.json` by running the repository's own build, and let resolve run indexers that execute code the repository chooses |
-| `--profile PROFILE` | MCP profile to configure for agents (`compact`, `minimal`, `standard`, `full`; default `minimal`) |
+| `--profile PROFILE` | MCP profile to configure for agents (`minimal`, `standard`, `full`, `compact` or `frontdoor`; default `minimal`). Any other name is refused with `invalid_argument` before anything is written |
 | `--force` | recreate the index if it already exists |
 
 At a terminal, on a C# project with no .NET SDK:
@@ -264,8 +282,8 @@ indexes and resolves the project so it is queryable at once.
 
 | Flag | Effect |
 |---|---|
-| `--client <names>` | only these clients, comma-separated (e.g. `Cursor,Claude Code`) |
-| `--profile <p>` | MCP profile: `minimal` (default), `standard`, `compact`, `frontdoor`, `full` |
+| `--client <names>` | only these clients, comma-separated (e.g. `Cursor,Claude Code`). A name that matches no supported client is refused with `invalid_argument`, naming the clients |
+| `--profile <p>` | MCP profile: `minimal` (default), `standard`, `compact`, `frontdoor`, `full`; any other name is refused with `invalid_argument` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
 | `--hooks` | also add a Claude Code SessionStart hook to `.claude/settings.json` |
 | `--no-index` | skip the first index and resolve |
@@ -1522,6 +1540,22 @@ GraphLume, and `indexers list` says, when they are missing, that GraphLume does
 not install them here and gives the tool's own install line. A `rust-analyzer`
 from rustup or on your PATH is used before the pinned copy.
 
+`indexers pins --json` prints a list with one object per pin: `indexer`,
+`language`, `version`, `channel`, `ref`, `binary`, `version_args`, `peers`
+(each `package`, `version`, `tarball_sha256`), `library`, `docker_entry`, and,
+where the channel has them, `module`, `npm_package`, `tarball_sha256`,
+`image`, `image_digest`, `release_url`, `release_sha256`, `release_archive`,
+`release_entry`, `nuget_package` and `install_hint`.
+
+`indexers install --json` prints one document: `indexes` (each run's
+`project` with `language`, `dir` and `markers`, `indexer`, `index_path`,
+`bytes`, `argv`, `exit_code`, `duration_ms`, `peak_rss_bytes`, `timed_out`
+and, for a failed run, `diagnostic`), `output_dir`, `provisioned` (`indexer`,
+`version`, `path` or `image`, `preexisting`, `shipped`, `probe_timed_out`),
+`skipped` (`project`, `indexer`, `reason`, `missing_tools`, `not_installed`,
+and `error` and `diagnostic` when there are any) and, when an install
+failed, `error`.
+
 (Digests abbreviated here.) The output depends on nothing but the binary: no
 repository, config or network is read. That makes it a sound CI cache key: the
 key changes exactly when a pin changes, which is how the change-safety workflow
@@ -2490,6 +2524,15 @@ fail the build, so `severity: warning` there stops `--fail-on-violations` from
 failing on them. A violation that rests on a `low` edge never fails the build
 and is never a SARIF `error`: it is in the report, as a warning or a note.
 
+`--format json` (or `--json` without `--format`) prints one document:
+`impact`, the diff's whole blast radius (`base_rev`, `head_rev`,
+`changed_files`, `seeds`, `impacted`, `risk` and the rest, every seed listed;
+`risk.level` is `none` when the range changes no file);
+`architecture_declared` and, when it is true, `arch`, the report
+`arch --json` prints; `policy_declared` and, when it is true, `policy`, with
+`evaluated` (the rules run), `violations` (each with `rule_id`, `severity`,
+`message`, `path`, `line` and `confidence`) and `notes`.
+
 ---
 
 ### `infra`
@@ -3170,6 +3213,16 @@ Output is deterministic: the same index regenerates byte-identical files, so
 these can be committed and reviewed like any other artifact. `--check` is the
 useful one in CI.
 
+`--json` prints the model the documents are written from, instead of the
+documents: `components_declared`, `rules_declared`, `config_path`, `run_id`,
+`limits` (the caps applied, such as `max_components`), `components`,
+`crossings`, `endpoints` (each with `endpoint`, `handler`, `exposes`, `calls`,
+`tables` and `omissions`), `inheritance`, `capabilities`, `shared_tables`,
+`unclaimed_endpoints`, `unclaimed_tables`, `coverage`, `counts` and
+`omissions`. Each claim carries `evidence`: `file_path`, `line`, `source`,
+`confidence` and `detail`. `handler` is `null` when no handler was found for
+the endpoint.
+
 ```
 $ graphlume docs --out /tmp/paydocs
 wrote /tmp/paydocs/ARCHITECTURE.md
@@ -3343,6 +3396,10 @@ the impact as GitHub-ready Markdown, or JSON with `--json`.
 | `--head <rev>` | head revision (default `HEAD`) |
 | `--out <file>` | write the Markdown to a file instead of standard output |
 
+The risk level is `low`, `moderate`, `high` or `unknown`, and `none` when the
+range changes no file: there is nothing to be at risk, which is a different
+answer from a low score. `ci check` and `report pr` say the same.
+
 ### `who`
 
 **Answers:** who has context on the code a change to this symbol can reach?
@@ -3399,7 +3456,9 @@ Findings with no file path cannot be shown by code scanning. They are left out
 of `results` and counted in a run-level `toolExecutionNotification`, so they are
 never silently lost. File URIs are percent-encoded.
 
-`report pr` writes the Markdown body of a pull-request comment.
+`report pr` writes the Markdown body of a pull-request comment. It prints
+text only and refuses `--json`; `ci check --format json` is the JSON form of
+the same checks. A range that changes no file has risk level `none`.
 
 | Flag | Effect |
 |---|---|
@@ -3842,6 +3901,11 @@ without a committed run, is reported as failed without stopping the others;
 
 **Answers:** regenerate `THIRD_PARTY.md` from the module graph, or verify it; with `--json`, the licence of every declared dependency.
 
+Without `--json` (plain, `--check` and `--gate`) the command builds and checks
+GraphLume's own `THIRD_PARTY.md` and runs only in the GraphLume source tree;
+in any other project it is refused with a message naming `licenses --json`,
+which works for every project.
+
 | Flag | Effect |
 |---|---|
 | `--check` | verify the committed file lists the current module graph; non-zero exit if not — the form CI runs. The licence column is not compared, because it depends on what this machine's module cache holds |
@@ -4206,6 +4270,12 @@ A file that changes after the import (an edit, a re-index) is **stale**: its
 numbers describe other code, so they are not used and the answer says so.
 Importing again fixes it. `--dry-run` parses and prints the summary without
 touching the index, which is what the command did before it stored anything.
+
+A file that holds no coverage report is refused, and the coverage already
+stored is kept: an empty file, and one whose content is none of the four
+formats. A Go profile must start with its `mode:` line (`mode: set`,
+`mode: count` or `mode: atomic`), as `go test -coverprofile` writes it; LCOV
+needs its `SF:` or `TN:` records.
 
 What uses it, and only these two:
 
@@ -4721,7 +4791,7 @@ each config file.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile written into each agent's entry: `minimal`, `standard`, `full`, `compact` or `frontdoor`. Without it the entry names no profile, and `serve` uses `mcp.profile` from `.graphlume.yml`, else `minimal` |
+| `--profile PROFILE` | MCP profile written into each agent's entry: `minimal`, `standard`, `full`, `compact` or `frontdoor`. Without it the entry names no profile, and `serve` uses `mcp.profile` from `.graphlume.yml`, else `minimal`. Any other name is refused with `invalid_argument` |
 | `--links` | display 1-click install deep links for Cursor, VS Code, Windsurf, and LM Studio |
 | `--dry-run` | report what would be written without writing it |
 | `--list` | list every supported agent, whether it is detected, its config file, and the manual step for agents set up by hand |
@@ -4729,7 +4799,7 @@ each config file.
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, ...) |
 | `--rules` | add guidance to `AGENTS.md` (created if missing) and to agent instruction files that already exist (default true) |
 | `--no-rules` | skip creating or updating `AGENTS.md` and instruction files |
-| `--only CLIENT` | restrict configuration to specific clients (repeatable, e.g. `--only claude-code`) |
+| `--only CLIENT` | restrict configuration to specific clients (repeatable, e.g. `--only claude-code`). A name that matches no supported client is refused with `invalid_argument`, naming the clients, rather than filtering out every agent |
 | `--no-agents-md` | skip creating or updating `AGENTS.md` when `--rules` is specified |
 
 Covers 30 agents automatically, including Claude Code, Codex CLI, Copilot CLI,
@@ -4770,6 +4840,11 @@ flags widen the scope:
 | `--list` | list the registered projects and what GraphLume has in each |
 | `--only <parts>` | clean only these parts, comma-separated: `processes`, `claude`, `hooks`, `guidance`, `ignore`, `mcp`, `index`, `cache`, `registry` |
 | `--keep <parts>` | clean every part except these, comma-separated (the same names) |
+
+`--processes`, and the process step of `--all` and `uninstall`, stop only
+the GraphLume processes of the user running the command: what they remove is
+that user's `~/.graphlume`, so another user's `serve` or `watch` is left
+running, even under `sudo`.
 
 `uninstall` is `clean --all`: it takes `--dry-run`, `--force` and `--self`. A
 binary installed by Homebrew, Scoop or WinGet is left for that package manager
@@ -4898,4 +4973,6 @@ graphlume invariant list --status approved
 
 ### `completion`
 
-Standard Cobra shell-completion generator: `graphlume completion bash|zsh|fish|powershell`.
+Standard Cobra shell-completion generator: `graphlume completion bash|zsh|fish|powershell`. A shell
+other than these four is an error (`invalid_argument`, exit 2), and
+`graphlume completion` alone prints the help.

@@ -174,7 +174,7 @@ func TestRedrawsLeaveNoBareEraseSegments(t *testing.T) {
 	waitForCount(t, &out, "still running:", 6)
 	p.finished(web, 1, time.Second, nil)
 	p.stop()
-	text := strings.TrimSuffix(out.String(), ansiClear)
+	text := guardText([]byte(strings.TrimSuffix(out.String(), ansiClear)))
 	for _, seg := range strings.FieldsFunc(text, func(r rune) bool { return r == '\r' || r == '\n' }) {
 		if strings.TrimSpace(seg) == "\x1b[2K" {
 			t.Fatalf("a bare erase sequence is a segment of its own:\n%q", out.String())
@@ -193,11 +193,11 @@ func TestStatusFitsTheTerminalWidth(t *testing.T) {
 	ticks <- time.Now()
 	waitForCount(t, &out, "still running:", 2)
 	p.stop()
-	for _, seg := range strings.Split(out.String(), "\r") {
+	for _, seg := range strings.Split(guardText([]byte(out.String())), "\r") {
 		if !strings.Contains(seg, "still running:") {
 			continue
 		}
-		visible := strings.NewReplacer("\x1b[2K", "", ansiCyan, "", ansiReset, "").Replace(seg)
+		visible := strings.NewReplacer("\x1b[2K", "", "\x1b[36m", "", "\x1b[0m", "").Replace(seg)
 		if n := len([]rune(visible)); n > 40 {
 			t.Errorf("status is %d columns on a 40-column terminal: %q", n, visible)
 		}
@@ -219,7 +219,7 @@ func TestAnEmptyPrintDoesNotEraseAlone(t *testing.T) {
 	p.stop()
 	// stop's own erase is the last thing written, and the next line of output
 	// overwrites it; every erase before it must be followed by text.
-	text := strings.TrimSuffix(out.String(), ansiClear)
+	text := guardText([]byte(strings.TrimSuffix(out.String(), ansiClear)))
 	for _, seg := range strings.FieldsFunc(text, func(r rune) bool { return r == '\r' || r == '\n' }) {
 		if strings.TrimSpace(seg) == "\x1b[2K" {
 			t.Fatalf("a bare erase sequence is a segment of its own:\n%q", out.String())

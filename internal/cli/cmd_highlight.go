@@ -43,7 +43,7 @@ func childNamed(c *cobra.Command, name string) *cobra.Command {
 var (
 	cmdFlagToken  = regexp.MustCompile(`^--?[A-Za-z0-9][A-Za-z0-9-]*(=[^\s'` + "`" + `]+)?$`)
 	cmdPlaceToken = regexp.MustCompile(`^<[^<>\s]+>$`)
-	endsInANSI    = regexp.MustCompile("\x1b\\[[0-9;]*m$")
+	endsInANSI    = regexp.MustCompile(regexp.QuoteMeta(escMark) + `\[[0-9;]*m$`)
 )
 
 // commandSpan returns how many bytes of s, which starts with "graphlume",
@@ -154,7 +154,7 @@ func activeStyle(s string) string {
 	}
 	var style strings.Builder
 	for _, m := range ansiSequence.FindAllString(s, -1) {
-		if m == ansiReset || m == "\x1b[m" {
+		if m == ansiReset || m == escMark+"[m" {
 			style.Reset()
 			continue
 		}
@@ -167,16 +167,21 @@ func activeStyle(s string) string {
 // shown with its commands highlighted. It reports the file's descriptor, so
 // colorSupported and terminalWidth still see a terminal. JSON is passed
 // through untouched: a document is data even when it is read on a screen.
-type ttyWriter struct{ f *os.File }
+//
+// What it writes goes to w, the file under a termGuard.
+type ttyWriter struct {
+	f *os.File
+	w io.Writer
+}
 
 func (t ttyWriter) Fd() uintptr { return t.f.Fd() }
 
 func (t ttyWriter) Write(p []byte) (int, error) {
 	s := string(p)
 	if looksLikeJSON(p) || (!strings.Contains(s, "graphlume ") && !hasPlainMark(s)) {
-		return t.f.Write(p)
+		return t.w.Write(p)
 	}
-	if _, err := io.WriteString(t.f, highlightCommands(markLines(s), "")); err != nil {
+	if _, err := io.WriteString(t.w, highlightCommands(markLines(s), "")); err != nil {
 		return 0, err
 	}
 	return len(p), nil
@@ -231,10 +236,11 @@ func looksLikeJSON(p []byte) bool {
 	return false
 }
 
-// terminalOut wraps f as a ttyWriter when it is a colour terminal.
+// terminalOut is f under a termGuard, and under a ttyWriter too when f is a
+// colour terminal.
 func terminalOut(f *os.File) io.Writer {
 	if colorSupported(f) {
-		return ttyWriter{f: f}
+		return ttyWriter{f: f, w: &termGuard{w: f}}
 	}
-	return f
+	return &termGuard{w: f}
 }

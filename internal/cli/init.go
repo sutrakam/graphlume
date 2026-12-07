@@ -472,7 +472,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().StringVar(&ide, "ide", "", "all: register the MCP server in every supported coding agent and IDE detected on this machine (an alias of --agents)")
 	cmd.Flags().BoolVar(&withRules, "rules", false, "inject agent guidance into AGENTS.md / .cursorrules")
 	cmd.Flags().BoolVar(&withIndexers, "indexers", false, "walk through the compiler indexers detected languages need, before indexing (implied by --all); says what each download is and asks first")
-	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search: download the small pinned model, verify it and embed the index, without asking (the flag is the consent; on an existing repository this is `graphlume semantic enable`)")
+	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search: download the small pinned model, verify it and embed the index, without asking (the flag is the consent; on an existing repository, run \"graphlume semantic enable\" instead)")
 	cmd.Flags().BoolVar(&noSemantic, "no-semantic", false, "with --all, do everything except the semantic search model")
 	cmd.Flags().BoolVar(&assumeYes, "yes", false, "without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with --all, the semantic search model; never a toolchain or a repository build")
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let setup generate compile_commands.json by running the repository's own build, and let resolve run indexers that execute code the repository chooses")

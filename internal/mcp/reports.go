@@ -163,10 +163,7 @@ func (s *Server) runReport(ctx context.Context, req *sdk.CallToolRequest, rr rep
 	// The structured result stays the command's own JSON; what this server
 	// knows about the index travels in the text and in the result's meta.
 	st := s.indexStateFor(ctx, runID)
-	return &sdk.CallToolResult{
-		Content: []sdk.Content{&sdk.TextContent{Text: st.frame(line, runID, status, body)}},
-		Meta:    st.meta(),
-	}, &reportOut{raw: append(json.RawMessage(nil), raw...)}, nil
+	return st.result(line, runID, status, body), &reportOut{raw: append(json.RawMessage(nil), raw...)}, nil
 }
 
 // indexState is what an answer built outside reply still owes the agent about
@@ -227,6 +224,17 @@ func (st indexState) meta() map[string]any {
 // its notes and provenance in SYSTEM METADATA.
 func (st indexState) frame(summary string, runID int64, status, body string) string {
 	return frameEvidence(st.lead+summary, runID, status, st.metadata(), body, reportTextBytes)
+}
+
+// result is the answer of a tool whose structured result is not the Response
+// envelope (the reports, structure): the text framed by frame, and the
+// state's provenance and notes in the result's meta. Such a tool returns
+// through here, as the others return through reply.
+func (st indexState) result(summary string, runID int64, status, body string) *sdk.CallToolResult {
+	return &sdk.CallToolResult{
+		Content: []sdk.Content{&sdk.TextContent{Text: st.frame(summary, runID, status, body)}},
+		Meta:    st.meta(),
+	}
 }
 
 // frameEvidence lays an answer out the way every tool does: GraphLume's own
@@ -747,11 +755,8 @@ func (s *Server) reportADR(ctx context.Context, req *sdk.CallToolRequest, a adrA
 		// A query that matches nothing is an answer.
 		runID, status, _ := s.currentRun(ctx)
 		st := s.indexStateFor(ctx, runID)
-		return &sdk.CallToolResult{
-			Content: []sdk.Content{&sdk.TextContent{Text: st.frame(
-				fmt.Sprintf("No architecture decision record matches %q.", clipRunes(a.Query, 80)), runID, status, "")}},
-			Meta: st.meta(),
-		}, &reportOut{raw: json.RawMessage(`{"adrs":[]}`)}, nil
+		return st.result(fmt.Sprintf("No architecture decision record matches %q.", clipRunes(a.Query, 80)), runID, status, ""),
+			&reportOut{raw: json.RawMessage(`{"adrs":[]}`)}, nil
 	}
 	return res, out, err
 }
@@ -879,10 +884,7 @@ func (s *Server) reportEvents(ctx context.Context, req *sdk.CallToolRequest, a e
 		summary += fmt.Sprintf(", with %d producing and %d consuming site(s), each with its file, line and confidence in the structured result.", producers, consumers)
 	}
 	st := s.indexStateFor(ctx, runID)
-	return &sdk.CallToolResult{
-		Content: []sdk.Content{&sdk.TextContent{Text: st.frame(summary, runID, status, b.String())}},
-		Meta:    st.meta(),
-	}, &reportOut{raw: res}, nil
+	return st.result(summary, runID, status, b.String()), &reportOut{raw: res}, nil
 }
 
 // firstText is the text of a result's first text block.

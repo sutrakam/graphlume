@@ -418,11 +418,7 @@ func TestFlagUsageHasNoAccidentalPlaceholder(t *testing.T) {
 
 // placeholderAllowed lists offenders in files another change owns at the
 // time of writing; each entry goes when its usage string is fixed.
-var placeholderAllowed = map[string]string{
-	"init --semantic":         "internal/cli/init.go: `graphlume semantic enable` in the usage",
-	"indexers install --from": "internal/cli/indexers.go: `indexers bundle` in the usage",
-	"indexers fix --yes":      "internal/cli/indexers.go: `indexers install --yes` in the usage",
-}
+var placeholderAllowed = map[string]string{}
 
 // ownText is a section without its sub-sections: a "#### Sparse workspaces"
 // under `index` can table flags of other commands.

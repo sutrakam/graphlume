@@ -1,11 +1,9 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
@@ -98,11 +96,9 @@ index (new, excluded, or misspelled)", not as an error.
 			}
 
 			if g.JSON {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
 				// The two fields a Plan keeps out of its own JSON, so the command
 				// that prints the plan does not drop what the agent tool says.
-				return enc.Encode(struct {
+				return emitJSON(cmd.OutOrStdout(), struct {
 					*planchange.Plan
 					RiskPartial string              `json:"risk_partial,omitempty"`
 					ValueUse    capability.ValueUse `json:"value_use"`
@@ -110,54 +106,55 @@ index (new, excluded, or misspelled)", not as an error.
 			}
 
 			// Human readable output
-			fmt.Printf("GraphLume Change Plan for %s (%s)\n", plan.Target.Name, plan.Target.Kind)
-			fmt.Printf("Location:      %s:%d\n", plan.Target.FilePath, plan.Target.Line)
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "GraphLume Change Plan for %s (%s)\n", plan.Target.Name, plan.Target.Kind)
+			fmt.Fprintf(out, "Location:      %s:%d\n", plan.Target.FilePath, plan.Target.Line)
 			if plan.ValueUse.Any() {
 				// The same doubt the agent tool leads with: a function passed as a
 				// value is reached without a call edge.
-				fmt.Printf("INCOMPLETE:    %s.\n", plan.ValueUse.Lead())
+				fmt.Fprintf(out, "INCOMPLETE:    %s.\n", plan.ValueUse.Lead())
 			}
 			switch {
 			case plan.RiskLevel == impact.LevelUnknown:
-				fmt.Printf("Risk Level:    UNKNOWN: %s.\n", strings.TrimSuffix(plan.RiskUndetermined, "."))
-				fmt.Println("               The callers below are the ones the index could bind, not all of them.")
+				fmt.Fprintf(out, "Risk Level:    UNKNOWN: %s.\n", strings.TrimSuffix(plan.RiskUndetermined, "."))
+				fmt.Fprintln(out, "               The callers below are the ones the index could bind, not all of them.")
 			case plan.RiskUndetermined != "":
 				why := "counts only the callers that were bound"
 				if plan.RiskPartial != "" {
 					why += "; " + plan.RiskPartial
 				}
-				fmt.Printf("Risk Level:    %s or higher (Score: %d/100 %s)\n",
+				fmt.Fprintf(out, "Risk Level:    %s or higher (Score: %d/100 %s)\n",
 					strings.ToUpper(plan.RiskLevel), plan.RiskScore, why)
 			case plan.RiskPartial != "":
-				fmt.Printf("Risk Level:    %s or higher (Score: %d/100; %s)\n",
+				fmt.Fprintf(out, "Risk Level:    %s or higher (Score: %d/100; %s)\n",
 					strings.ToUpper(plan.RiskLevel), plan.RiskScore, plan.RiskPartial)
 			default:
-				fmt.Printf("Risk Level:    %s (Score: %d/100)\n", strings.ToUpper(plan.RiskLevel), plan.RiskScore)
+				fmt.Fprintf(out, "Risk Level:    %s (Score: %d/100)\n", strings.ToUpper(plan.RiskLevel), plan.RiskScore)
 			}
-			fmt.Printf("Blast Radius:  %d direct caller(s), %d total reached\n\n", plan.DirectCallers, plan.TotalCallers)
+			fmt.Fprintf(out, "Blast Radius:  %d direct caller(s), %d total reached\n\n", plan.DirectCallers, plan.TotalCallers)
 
-			fmt.Println("Preconditions:")
+			fmt.Fprintln(out, "Preconditions:")
 			for _, pre := range plan.Preconditions {
-				fmt.Printf("  [ ] %s\n", pre)
+				fmt.Fprintf(out, "  [ ] %s\n", pre)
 			}
-			fmt.Println()
+			fmt.Fprintln(out)
 
-			fmt.Println("Execution Sequence:")
+			fmt.Fprintln(out, "Execution Sequence:")
 			for _, step := range plan.Steps {
 				loc := ""
 				if step.Path != "" {
 					loc = fmt.Sprintf(" [%s]", step.Path)
 				}
-				fmt.Printf("  Step %d: %s%s\n", step.Order, step.Description, loc)
+				fmt.Fprintf(out, "  Step %d: %s%s\n", step.Order, step.Description, loc)
 				if step.Command != "" {
-					fmt.Printf("          Run: `%s`\n", step.Command)
+					fmt.Fprintf(out, "          Run: `%s`\n", step.Command)
 				}
 			}
-			fmt.Println()
+			fmt.Fprintln(out)
 
-			fmt.Println("Postconditions:")
+			fmt.Fprintln(out, "Postconditions:")
 			for _, post := range plan.Postconditions {
-				fmt.Printf("  [ ] %s\n", post)
+				fmt.Fprintf(out, "  [ ] %s\n", post)
 			}
 
 			return nil

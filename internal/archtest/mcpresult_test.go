@@ -22,10 +22,7 @@ const sdkPkg = "github.com/modelcontextprotocol/go-sdk/mcp"
 var mcpResultAllow = allowList{
 	"internal/mcp.Server.respond":          "the frame path: every reply ends here",
 	"internal/mcp.failWith":                "the error frame path: every tool failure ends here",
-	"internal/mcp.Server.runReport":        "report tools keep the command's own JSON as the structured result and frame the text with indexState.frame and meta",
-	"internal/mcp.Server.reportADR":        "the no-match answer of the ADR report, framed with indexState.frame and meta as runReport's",
-	"internal/mcp.Server.reportEvents":     "the events report, framed with indexState.frame and meta as runReport's",
-	"internal/mcp.Server.folderStructure":  "renders its own table and adds indexStateFor's notes and provenance by hand; a candidate to move onto indexState.frame",
+	"internal/mcp.indexState.result":       "tools whose structured result is not the Response envelope (the reports, structure) frame their text with indexState.frame and carry its provenance and notes in meta",
 	"internal/mcp.Server.registerHookTool": "the internal PreToolUse hook tool answers Claude Code's hook, not an agent, with plain text",
 	"internal/mcp.Server.usageMiddleware":  "the panic guard turns a handler's panic into an error result; there is no Response to frame",
 }

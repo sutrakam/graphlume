@@ -36,7 +36,7 @@ type Limits struct {
 	//
 	// It is also the report's largest blind spot, which is why Window and the
 	// caveats state it rather than leaving the number in a config file.
-	MaxCommits int
+	MaxCommits int `json:"max_commits"`
 
 	// Months is the time window: commits older than this many months before
 	// the newest commit read are left out, so the report is about who has
@@ -47,18 +47,18 @@ type Limits struct {
 	// says which of the two bounds the history read. Measured against the
 	// newest commit, not the clock, so the same history gives the same report
 	// on any day.
-	Months int
+	Months int `json:"months"`
 
 	// MaxPeople caps the ranked list. The count found is reported separately,
 	// so a cap never reads as "that is everybody".
-	MaxPeople int
+	MaxPeople int `json:"max_people"`
 
 	// MaxCommitsPerPerson and MaxFilesPerPerson cap one person's evidence.
-	MaxCommitsPerPerson int
-	MaxFilesPerPerson   int
+	MaxCommitsPerPerson int `json:"max_commits_per_person"`
+	MaxFilesPerPerson   int `json:"max_files_per_person"`
 
 	// MaxUntouchedFiles caps the list of reached files nobody touched.
-	MaxUntouchedFiles int
+	MaxUntouchedFiles int `json:"max_untouched_files"`
 }
 
 // DefaultMonths is the time window a report reads unless asked otherwise, and

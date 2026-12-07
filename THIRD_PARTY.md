@@ -70,7 +70,7 @@ which fails on an unknown licence or one outside the allowlist.
 | `google.golang.org/protobuf` | v1.36.12 | yes | BSD-3-Clause | all |
 | `gopkg.in/warnings.v0` | v0.1.2 | no | BSD-2-Clause | all |
 | `gopkg.in/yaml.v3` | v3.0.1 | yes | MIT | all |
-| `modernc.org/libc` | v1.80.1 | no | BSD-3-Clause | all |
+| `modernc.org/libc` | v1.80.1 | yes | BSD-3-Clause | all |
 | `modernc.org/mathutil` | v1.7.1 | no | BSD-3-Clause | all |
 | `modernc.org/memory` | v1.12.1 | no | BSD-3-Clause | all |
 | `modernc.org/sqlite` | v1.63.0 | yes | BSD-3-Clause AND MIT | all |

@@ -60,7 +60,9 @@ const (
 	summaryHintLabel   = 19 // width of "Label:" after the ↳ of a command hint
 )
 
-var ansiSequence = regexp.MustCompile("\x1b\\[[0-9;]*m")
+// ansiSequence matches one of GraphLume's own colour codes, as written
+// before termGuard turns escMark into ESC.
+var ansiSequence = regexp.MustCompile(regexp.QuoteMeta(escMark) + `\[[0-9;]*m`)
 
 // visibleWidth is how many terminal columns s takes: its runes, less colour
 // codes. Every glyph the summary draws (✔ ▲ ○ ● ├ └ │ ↳ ⚠ █ ░) is one column.

@@ -425,7 +425,12 @@ func (b *cgoBackend) parseTree(ctx context.Context, lang string, src []byte, max
 	if dl, ok := ctx.Deadline(); ok {
 		timeout = uint64(max(time.Until(dl).Microseconds(), 1))
 	}
-	p.SetTimeoutMicros(timeout)
+	// SetTimeoutMicros is deprecated in favour of ParseWithOptions with a
+	// progress callback. That call stores its options with go-pointer's Save
+	// and never calls Unref, so every parse would leak a C allocation and a
+	// map entry holding the callback (go-tree-sitter v0.25.0, parser.go).
+	// The deprecated call sets the same timeout with nothing kept.
+	p.SetTimeoutMicros(timeout) //nolint:staticcheck // SA1019: the replacement leaks per parse; see above
 	tree := p.Parse(src, nil)
 	if tree == nil {
 		// A halted parse keeps its state for a resumed one; this parser's

@@ -32,37 +32,38 @@ const prFooter = "\n---\n<sub>Reported by [GraphLume](https://github.com/satyend
 // PRInput holds whichever reports CI produced. A nil report renders as
 // "not run", never as zero findings.
 type PRInput struct {
-	Impact *impact.DiffReport
-	Missed *missed.Report
-	Arch   *architecture.Report
+	Impact *impact.DiffReport   `json:"impact"`
+	Missed *missed.Report       `json:"blindspots"`
+	Arch   *architecture.Report `json:"arch"`
 	// Policy is the outcome of the policy: block; nil when the repository has
 	// none, in which case the comment has no policy row at all rather than a
 	// row claiming a pass.
-	Policy *PolicyResult
+	Policy *PolicyResult `json:"policy"`
 	// Verify is `graphlume --json verify` over the same change, and Hotspots
 	// `graphlume --json hotspots`; either nil renders as not run.
-	Verify   *VerifyInput
-	Hotspots *hotspots.Report
-	MaxRows  int
+	Verify   *VerifyInput     `json:"verify"`
+	Hotspots *hotspots.Report `json:"hotspots"`
+	// MaxRows bounds the comment's tables; it is not part of the report.
+	MaxRows int `json:"-"`
 }
 
 // PolicyResult is the policy outcome in the shape the comment needs. It is
 // declared here, rather than importing the evaluator, so this package stays
 // pure transformation over plain data.
 type PolicyResult struct {
-	Evaluated  []string
-	Violations []PolicyViolation
-	Notes      []string
+	Evaluated  []string          `json:"evaluated"`
+	Violations []PolicyViolation `json:"violations"`
+	Notes      []string          `json:"notes"`
 }
 
 // PolicyViolation is one broken policy rule.
 type PolicyViolation struct {
-	RuleID     string
-	Severity   string // "error" or "warning"
-	Message    string
-	Path       string
-	Line       int
-	Confidence string
+	RuleID     string `json:"rule_id"`
+	Severity   string `json:"severity"` // "error" or "warning"
+	Message    string `json:"message"`
+	Path       string `json:"path"`
+	Line       int    `json:"line"`
+	Confidence string `json:"confidence"`
 }
 
 // RenderPR returns the Markdown body of the pull-request comment.

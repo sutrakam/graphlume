@@ -72,7 +72,7 @@ func lockIndexFair(ctx stdctx.Context, dbPath string, fair bool) (func(), error)
 		// The wait goes on while the lock changes hands (fairlock.go): the
 		// watcher and the edit check step aside for this command.
 		first = lockHolderPID(lockPath)
-		stop := busyOn(os.Stderr, "Waiting for another GraphLume run to finish ("+lockHolder(lockPath)+")")
+		stop := busyOn(newTermGuard(os.Stderr), "Waiting for another GraphLume run to finish ("+lockHolder(lockPath)+")")
 		lock, err = waitCommandLock(ctx, lockPath, indexLockWait, fair)
 		stop()
 	}

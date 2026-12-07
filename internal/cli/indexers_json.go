@@ -195,3 +195,176 @@ func nonNilStrings(s []string) []string {
 	}
 	return s
 }
+
+// The indexer package's Pin, Results and their parts carry no JSON tags:
+// they are the orchestrator's working types. `indexers pins --json` and
+// `indexers install --json` print them through the views below, which name
+// every field in snake_case as the rest of the CLI's JSON does.
+
+// pinJSON is one row of `indexers pins --json`.
+type pinJSON struct {
+	Indexer            string        `json:"indexer"`
+	Language           string        `json:"language"`
+	Version            string        `json:"version"`
+	Channel            string        `json:"channel"`
+	Ref                string        `json:"ref"`
+	Binary             string        `json:"binary"`
+	VersionArgs        []string      `json:"version_args"`
+	Module             string        `json:"module,omitempty"`
+	NPMPackage         string        `json:"npm_package,omitempty"`
+	TarballSHA256      string        `json:"tarball_sha256,omitempty"`
+	Peers              []npmPeerJSON `json:"peers"`
+	Library            bool          `json:"library"`
+	Image              string        `json:"image,omitempty"`
+	ImageDigest        string        `json:"image_digest,omitempty"`
+	MaxLanguageRelease int           `json:"max_language_release,omitempty"`
+	DockerEntry        []string      `json:"docker_entry"`
+	ReleaseURL         string        `json:"release_url,omitempty"`
+	ReleaseSHA256      string        `json:"release_sha256,omitempty"`
+	ReleaseArchive     string        `json:"release_archive,omitempty"`
+	ReleaseEntry       string        `json:"release_entry,omitempty"`
+	NuGetPackage       string        `json:"nuget_package,omitempty"`
+	InstallHint        string        `json:"install_hint,omitempty"`
+}
+
+// npmPeerJSON is a package installed with a pin, at a pinned digest.
+type npmPeerJSON struct {
+	Package       string `json:"package"`
+	Version       string `json:"version"`
+	TarballSHA256 string `json:"tarball_sha256"`
+}
+
+func newPinsJSON(pins []indexer.Pin) []pinJSON {
+	out := make([]pinJSON, 0, len(pins))
+	for _, p := range pins {
+		row := pinJSON{
+			Indexer:            string(p.Indexer),
+			Language:           string(p.Language),
+			Version:            p.Version,
+			Channel:            string(p.Channel),
+			Ref:                p.Ref(),
+			Binary:             p.Binary,
+			VersionArgs:        p.VersionArgs,
+			Module:             p.Module,
+			NPMPackage:         p.NPMPackage,
+			TarballSHA256:      p.TarballSHA256,
+			Library:            p.Library,
+			Image:              p.Image,
+			ImageDigest:        p.ImageDigest,
+			MaxLanguageRelease: p.MaxLanguageRelease,
+			DockerEntry:        p.DockerEntry,
+			ReleaseURL:         p.ReleaseURL,
+			ReleaseSHA256:      p.ReleaseSHA256,
+			ReleaseArchive:     string(p.ReleaseArchive),
+			ReleaseEntry:       p.ReleaseEntry,
+			NuGetPackage:       p.NuGetPackage,
+			InstallHint:        p.InstallHint,
+		}
+		for _, peer := range p.Peers {
+			row.Peers = append(row.Peers, npmPeerJSON{Package: peer.Package, Version: peer.Version, TarballSHA256: peer.TarballSHA256})
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// indexersInstallJSON is the `indexers install --json` document.
+type indexersInstallJSON struct {
+	Indexes     []indexRunJSON  `json:"indexes"`
+	OutputDir   string          `json:"output_dir"`
+	Provisioned []installedJSON `json:"provisioned"`
+	Skipped     []skipJSON      `json:"skipped"`
+	Error       string          `json:"error,omitempty"`
+}
+
+// indexRunJSON is one indexer run: the .scip file it wrote and how the run
+// went. diagnostic is an excerpt of the tool's output, kept for a failed run.
+type indexRunJSON struct {
+	Project    planProjectJSON `json:"project"`
+	Indexer    string          `json:"indexer"`
+	IndexPath  string          `json:"index_path"`
+	Bytes      int64           `json:"bytes"`
+	Argv       []string        `json:"argv"`
+	ExitCode   int             `json:"exit_code"`
+	DurationMS int64           `json:"duration_ms"`
+	PeakRSS    int64           `json:"peak_rss_bytes"`
+	TimedOut   bool            `json:"timed_out"`
+	Diagnostic string          `json:"diagnostic,omitempty"`
+}
+
+// installedJSON is an indexer this run installed or found already present.
+type installedJSON struct {
+	Indexer       string `json:"indexer"`
+	Version       string `json:"version"`
+	Path          string `json:"path,omitempty"`
+	Image         string `json:"image,omitempty"`
+	Preexisting   bool   `json:"preexisting"`
+	Shipped       bool   `json:"shipped"`
+	ProbeTimedOut bool   `json:"probe_timed_out"`
+}
+
+// skipJSON is a step that did not run, and why.
+type skipJSON struct {
+	Project      planProjectJSON `json:"project"`
+	Indexer      string          `json:"indexer"`
+	Reason       string          `json:"reason"`
+	MissingTools []string        `json:"missing_tools"`
+	Error        string          `json:"error,omitempty"`
+	NotInstalled bool            `json:"not_installed"`
+	Diagnostic   string          `json:"diagnostic,omitempty"`
+}
+
+// projectView is the sub-project an indexer ran over: its language and its
+// directory relative to the repository root ("." for the root).
+func projectView(p indexer.Project) planProjectJSON {
+	return planProjectJSON{Language: string(p.Language), Dir: p.Dir, Markers: p.Markers}
+}
+
+func newIndexersInstallJSON(r indexer.Results, failed error) indexersInstallJSON {
+	doc := indexersInstallJSON{OutputDir: r.OutputDir}
+	for _, e := range r.Indexes {
+		doc.Indexes = append(doc.Indexes, indexRunJSON{
+			Project:    projectView(e.Project),
+			Indexer:    string(e.Indexer),
+			IndexPath:  e.IndexPath,
+			Bytes:      e.Bytes,
+			Argv:       e.Argv,
+			ExitCode:   e.ExitCode,
+			DurationMS: e.Duration.Milliseconds(),
+			PeakRSS:    e.PeakRSS,
+			TimedOut:   e.TimedOut,
+			Diagnostic: e.Diagnostic,
+		})
+	}
+	for _, in := range r.Provisioned {
+		doc.Provisioned = append(doc.Provisioned, installedJSON{
+			Indexer:       string(in.Indexer),
+			Version:       in.Version,
+			Path:          in.Path,
+			Image:         in.Image,
+			Preexisting:   in.Preexisting,
+			Shipped:       in.Shipped,
+			ProbeTimedOut: in.ProbeTimedOut,
+		})
+	}
+	for _, s := range r.Skipped {
+		row := skipJSON{
+			Project:      projectView(s.Project),
+			Indexer:      string(s.Indexer),
+			Reason:       s.Reason,
+			NotInstalled: s.NotInstalled,
+			Diagnostic:   s.Diagnostic,
+		}
+		for _, tool := range s.MissingTools {
+			row.MissingTools = append(row.MissingTools, string(tool))
+		}
+		if s.Err != nil {
+			row.Error = s.Err.Error()
+		}
+		doc.Skipped = append(doc.Skipped, row)
+	}
+	if failed != nil {
+		doc.Error = failed.Error()
+	}
+	return doc
+}

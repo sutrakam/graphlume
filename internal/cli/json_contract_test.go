@@ -186,6 +186,9 @@ func TestJSONCommandsWriteNoNullLists(t *testing.T) {
 		{"api"},
 		{"db"},
 		{"tour"},
+		{"ci", "check", "--base", "HEAD"},
+		{"docs"},
+		{"plan-change", "updateStatus"},
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) { check(t, args) })
 	}

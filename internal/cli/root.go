@@ -198,6 +198,11 @@ QUICK START:
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			// Every command's output and errors go through termGuard, so
+			// indexed text cannot reach the terminal as a control sequence
+			// (termsafe.go). Execute installs it already; this covers a root
+			// run with writers of its own (tests, the agent server).
+			guardCommandOutput(cmd)
 			// Every request GraphLume sends, whichever command sends it, is
 			// recorded where `stats --card` reads it back.
 			download.SetLedger(download.LedgerPath())
@@ -742,6 +747,15 @@ func executeRoot(ctx context.Context, root *cobra.Command, stdout, stderr io.Wri
 // executeRootJSON is executeRoot; argsJSON says the command line asked for
 // --json whether or not cobra got as far as parsing it.
 func executeRootJSON(ctx context.Context, root *cobra.Command, argsJSON bool, stdout, stderr io.Writer) (code int) {
+	// The error lines below name what the command was asked about, which
+	// can be indexed text: they go through the same guard as its output.
+	stdout, stderr = newTermGuard(stdout), newTermGuard(stderr)
+	defer func() {
+		flushTermGuard(root.OutOrStdout())
+		flushTermGuard(root.ErrOrStderr())
+		flushTermGuard(stdout)
+		flushTermGuard(stderr)
+	}()
 	// Written whether the command succeeded or not: a failed slow run is the
 	// one most worth reading. A file that could not be written fails a run
 	// that otherwise succeeded; a command's own failure keeps its code.

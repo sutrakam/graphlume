@@ -415,7 +415,7 @@ key changes.
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			pins := indexer.Pins()
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), pins)
+				return emitJSON(cmd.OutOrStdout(), newPinsJSON(pins))
 			}
 			return writePins(cmd.OutOrStdout(), pins)
 		},
@@ -726,14 +726,7 @@ them again. It installs nothing.`,
 			if g.JSON {
 				// One document on stdout: the failure goes into it, and its
 				// reason to stderr, rather than a second error object.
-				doc := struct {
-					indexer.Results
-					Error string `json:"error,omitempty"`
-				}{Results: results}
-				if failed != nil {
-					doc.Error = failed.Error()
-				}
-				if jerr := emitJSON(cmd.OutOrStdout(), doc); jerr != nil {
+				if jerr := emitJSON(cmd.OutOrStdout(), newIndexersInstallJSON(results, failed)); jerr != nil {
 					return jerr
 				}
 				if failed != nil {
@@ -796,7 +789,7 @@ them again. It installs nothing.`,
 	cmd.Flags().BoolVar(&askAgain, "ask-again", false,
 		"forget the setup offers you declined during init, so init asks again; installs nothing")
 	cmd.Flags().StringVar(&from, "from", "",
-		"install from a bundle written by `indexers bundle`, for a machine with no network; every file is still checked against this binary's pins")
+		"install from a bundle written by \"graphlume indexers bundle\", for a machine with no network; every file is still checked against this binary's pins")
 	cmd.Flags().StringVar(&outDir, "out-dir", "",
 		"write .scip files here (created if absent, must be empty) instead of a temporary directory")
 	return cmd
@@ -848,14 +841,14 @@ func statusCell(color bool, status string) string {
 	if !color {
 		return status
 	}
-	code := "\033[33m" // yellow
+	code := ansiYellow
 	switch {
 	case status == "STATUS":
-		code = "\033[39m" // default colour, same length
+		code = escMark + "[39m" // default colour, same length
 	case strings.HasPrefix(status, "ready") && !strings.Contains(status, "degraded"), status == "built in":
-		code = "\033[32m"
+		code = ansiGreen
 	case strings.HasPrefix(status, "blocked"):
-		code = "\033[31m"
+		code = ansiRed
 	}
 	return code + status + ansiReset
 }
@@ -932,7 +925,7 @@ repository's own npm install or build) is printed for you to run.`,
 		},
 	}
 	cmd.Flags().BoolVar(&safe, "safe", false, "apply the safe fixes")
-	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "consent to the installs --safe makes, as `indexers install --yes`")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "consent to the installs --safe makes, as \"indexers install --yes\" does")
 	return cmd
 }
 
