@@ -113,6 +113,13 @@ type bridgeFixture struct {
 		file, name string
 		line, col  int
 	}
+	// otherRefs are further unresolved calls, as ref.
+	otherRefs []fxRef
+}
+
+type fxRef struct {
+	file, name string
+	line, col  int
 }
 
 // build writes the files under a new root and indexes them as one run.
@@ -171,6 +178,11 @@ func (fx bridgeFixture) build(t *testing.T) (reg *registry.Registry, runID int64
 			t.Fatal(err)
 		}
 	}
+	for _, r := range fx.otherRefs {
+		if err := w.AddReference(ctx, fileIDs[r.file], registry.Reference{Name: r.name, Kind: "call", Line: r.line, Col: r.col}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := w.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +190,7 @@ func (fx bridgeFixture) build(t *testing.T) (reg *registry.Registry, runID int64
 	if err := reg.CommitRun(ctx, run.ID); err != nil {
 		t.Fatal(err)
 	}
-	if fx.ref != nil {
+	if fx.ref != nil || len(fx.otherRefs) > 0 {
 		var outcomes []registry.RefOutcome
 		if err := reg.EachFileWithRefs(ctx, run.ID, func(fr registry.FileRefs) error {
 			for _, r := range fr.Refs {

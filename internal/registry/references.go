@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -947,17 +948,53 @@ func (r *Registry) UnresolvedReferences(
 	// after reading a few files. Joined the other way round, SQLite read every
 	// unbound reference of the run and sorted them all to keep the first few:
 	// 1.4 million rows and 1.5 s on a 26,000-file repository, for 50.
+	return r.unresolvedReferences(ctx, runID, nil, limit)
+}
+
+// UnresolvedReferencesIn is UnresolvedReferences over the files at paths
+// only, the limit applying to those files. A caller that serves one language
+// at a time asks this: the run-wide list in path order, cut at the limit and
+// then filtered, spends the whole limit on whichever language's paths sort
+// first and leaves the others nothing.
+func (r *Registry) UnresolvedReferencesIn(
+	ctx context.Context,
+	runID int64,
+	paths []string,
+	limit int,
+) ([]ReferenceResolution, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	return r.unresolvedReferences(ctx, runID, paths, limit)
+}
+
+// unresolvedReferences is the shared query; nil paths means every file.
+func (r *Registry) unresolvedReferences(ctx context.Context, runID int64, paths []string, limit int) ([]ReferenceResolution, error) {
+	scope, args := "", []any{runID, runID}
+	if paths != nil {
+		list, err := json.Marshal(paths)
+		if err != nil {
+			return nil, fmt.Errorf("registry: unresolved references: encode paths: %w", err)
+		}
+		scope = `
+		   AND f.path IN (SELECT value FROM json_each(?))`
+		args = append(args, string(list))
+	}
+	args = append(args, limit)
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT sr.id, sr.name, sr.kind, sr.receiver, f.path,
 		       sr.start_line, sr.start_col, sr.resolution,
 		       COALESCE(sr.resolved_symbol_id, 0)
 		  FROM files f
 		 CROSS JOIN symbol_references sr ON sr.file_id = f.id
-		 WHERE f.index_run_id = ? AND sr.index_run_id = ?
+		 WHERE f.index_run_id = ? AND sr.index_run_id = ?`+scope+`
 		   AND sr.resolution IN ('unresolved', 'ambiguous')
 		   AND sr.kind <> 'documents'
 		 ORDER BY f.path, sr.start_line, sr.start_col, sr.id
-		 LIMIT ?`, runID, runID, limit)
+		 LIMIT ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: unresolved references for run %d: %w", runID, err)
 	}

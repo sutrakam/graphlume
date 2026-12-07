@@ -302,6 +302,26 @@ func isJavaScript(path, language string) bool {
 	return false
 }
 
+// languageIDFor is the languageId a file is opened under. One TypeScript
+// server serves .ts, .tsx, .js and .jsx, and the id is how it is told which
+// grammar a document is: opened as plain "typescript", a .tsx file's JSX is a
+// syntax error and a .js file is type-checked as TypeScript. Every other
+// server's files are its spec's one language.
+func languageIDFor(spec ServerSpec, path string) string {
+	if spec.LanguageID != "typescript" {
+		return spec.LanguageID
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".tsx":
+		return "typescriptreact"
+	case ".jsx":
+		return "javascriptreact"
+	case ".js", ".mjs", ".cjs":
+		return "javascript"
+	}
+	return spec.LanguageID
+}
+
 // provenOnlyIfDirect is c for an edge whose least direct endpoint was found
 // by m: an exact answer mapped onto this index by line, name or enclosing
 // span is a guess about which definition the server meant, so it is high.
@@ -579,7 +599,7 @@ func runLanguageSession(
 		filePaths[f.Path] = true
 		text := string(content)
 		fileLines[f.Path] = strings.Split(text, "\n")
-		_ = client.DidOpen(sessCtx, absPath, spec.LanguageID, text)
+		_ = client.DidOpen(sessCtx, absPath, languageIDFor(spec, f.Path), text)
 	}
 
 	getLineText := func(filePath string, line1 int) string {
@@ -625,8 +645,16 @@ func runLanguageSession(
 		}
 	}
 
-	// Also check unresolved references
-	unresolved, _ := reg.UnresolvedReferences(sessCtx, runID, opts.MaxQueries)
+	// Also check unresolved references: this session's files only, asked of
+	// the registry rather than filtered here. The run-wide list is cut at the
+	// limit in path order first, so a language whose paths sort late was left
+	// nothing to query.
+	openPaths := make([]string, 0, len(filePaths))
+	for p := range filePaths {
+		openPaths = append(openPaths, p)
+	}
+	sort.Strings(openPaths)
+	unresolved, _ := reg.UnresolvedReferencesIn(sessCtx, runID, openPaths, opts.MaxQueries)
 
 	var upgrades []model.Edge
 	queryCount := 0
@@ -736,7 +764,10 @@ func runLanguageSession(
 		relTarget = filepath.ToSlash(relTarget)
 		targetLine := targetLoc.Range.Start.Line + 1
 
-		targetSymID, m := symIdx.lookupTargetMatch(relTarget, targetLine, u.Name)
+		// As in step 1, the name is what the answer spans in the target file:
+		// the reference's own name differs from the definition's under an
+		// import alias, and would turn a match into a mapping or no match.
+		targetSymID, m := symIdx.lookupTargetMatch(relTarget, targetLine, nameAt(fileLines[relTarget], targetLoc.Range))
 		if m == attrib.NoMatch {
 			continue
 		}
