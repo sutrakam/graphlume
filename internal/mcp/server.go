@@ -1047,7 +1047,7 @@ func (s *Server) enrichmentNote() string {
 		"an edge below exact here may become exact, or be withdrawn, soon.%s", done, total, where)
 }
 
-// pendingNote says, while an incremental pass is part way, that the index mixes updated files with files not applied yet, and (clause) names this answer's files among the latter. See docs/design/a10-sliced-drain-consistency.md.
+// pendingNote says, while an incremental pass is part way, that the index mixes updated files with files not applied yet, and (clause) names this answer's files among the latter.
 func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (note, clause string) {
 	n, err := s.deps.Registry.PendingChangeCount(ctx, runID)
 	if err != nil || n == 0 {

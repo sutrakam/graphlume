@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// PendingChange is a file an incremental pass found changed and has not applied to the run yet. See docs/design/a10-sliced-drain-consistency.md.
+// PendingChange is a file an incremental pass found changed and has not applied to the run yet.
 type PendingChange struct {
 	Path string
 	Kind string // added, modified or deleted

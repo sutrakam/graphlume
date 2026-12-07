@@ -84,7 +84,7 @@ func incrementalInSlices(
 }
 
 // pendingOf is the pending-change rows for work: the files a sliced pass has
-// not applied yet. See docs/design/a10-sliced-drain-consistency.md.
+// not applied yet.
 func pendingOf(work []FileChange) []registry.PendingChange {
 	out := make([]registry.PendingChange, len(work))
 	for i, ch := range work {
