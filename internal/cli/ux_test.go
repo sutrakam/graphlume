@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -73,6 +74,22 @@ func TestPrintInstallSummary(t *testing.T) {
 	}
 	if !strings.Contains(out, "Claude Code") {
 		t.Errorf("expected sample client names, got:\n%s", out)
+	}
+}
+
+// Every flag the install summary's hints name is a flag install has. The
+// hints named --client and --all, which install refuses as unknown.
+func TestInstallSummaryHintsNameRealFlags(t *testing.T) {
+	install := newInstallCmd(&Global{})
+	flag := regexp.MustCompile(`--[a-z][a-z-]*`)
+	for _, results := range [][]installResult{nil, {{Client: "Cursor", Action: "created"}}} {
+		var buf bytes.Buffer
+		printInstallSummary(&buf, results)
+		for _, f := range flag.FindAllString(buf.String(), -1) {
+			if install.Flags().Lookup(strings.TrimPrefix(f, "--")) == nil {
+				t.Errorf("the install summary hints %s, which install does not have:\n%s", f, buf.String())
+			}
+		}
 	}
 }
 
