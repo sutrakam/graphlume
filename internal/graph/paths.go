@@ -21,6 +21,12 @@ const DefaultMaxPaths = 10
 // when B is unreachable and the frontier just keeps growing.
 const pathsNodeCap = 100_000
 
+// ErrPathsTruncated reports that a path search reached its node cap before
+// it found the target. A route may still exist, so the search cannot answer
+// "no route", and callers must not present it as one. It is returned wrapped,
+// with the cap and the depth where the search stopped.
+var ErrPathsTruncated = errors.New("graph: path search reached its node limit")
+
 // Paths returns up to maxPaths shortest routes from `from` to `to`, each a
 // slice of symbol ids beginning with from and ending with to.
 //
@@ -30,7 +36,12 @@ const pathsNodeCap = 100_000
 // are what actually explains a relationship. A longer, more circuitous route
 // that happens to exist will not appear.
 //
-// An unreachable target is not an error; it returns no paths.
+// An unreachable target is not an error; it returns no paths. A search that
+// reaches its node cap before finding the target returns ErrPathsTruncated
+// instead, because it cannot tell an unreachable target from a distant one.
+// A search that finds the target on the level where the cap is reached
+// returns every shortest route: past the cap it records no new symbol except
+// the target, and reads that level to its end for the target's predecessors.
 //
 // The search is the same level-synchronous expansion Traverse uses — one query
 // per depth, not one per node — with the predecessors of each newly discovered
@@ -122,10 +133,15 @@ func (g *Graph) PathsMatchingVia(
 		return nil, err
 	}
 
+	nodeCap := g.pathsCap
+	if nodeCap <= 0 {
+		nodeCap = pathsNodeCap
+	}
 	depthOf := map[int64]int{from: 0}
 	preds := make(map[int64][]int64)
 	frontier := []int64{from}
 	found := false
+	capped := false
 
 	for depth := 1; depth <= maxDepth && len(frontier) > 0 && !found; depth++ {
 		var next []int64
@@ -140,8 +156,12 @@ func (g *Graph) PathsMatchingVia(
 				}
 				return nil
 			}
-			if len(depthOf) >= pathsNodeCap {
-				return errNodeCap
+			// Past the cap only the target is recorded, so memory stays
+			// bounded while the level is still read for all of the target's
+			// predecessors on it.
+			if len(depthOf) >= nodeCap && h.to != to {
+				capped = true
+				return nil
 			}
 			depthOf[h.to] = depth
 			preds[h.to] = append(preds[h.to], h.from)
@@ -163,9 +183,6 @@ func (g *Graph) PathsMatchingVia(
 			// kinds: one who names them asked for exactly those.
 			err = g.forEachHop(ctx, runID, frontier, []model.EdgeKind{model.EdgeImplements}, minConf, dirIn, visit)
 		}
-		if errors.Is(err, errNodeCap) {
-			break
-		}
 		if err != nil {
 			return nil, err
 		}
@@ -174,6 +191,11 @@ func (g *Graph) PathsMatchingVia(
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if capped && !found {
+			return nil, fmt.Errorf("%w of %d symbols at depth %d without reaching the target; "+
+				"a route may exist: narrow the search with edge kinds, a confidence floor or fewer hops",
+				ErrPathsTruncated, nodeCap, depth)
 		}
 		frontier = next
 	}

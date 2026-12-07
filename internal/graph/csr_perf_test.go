@@ -10,7 +10,11 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
-func TestCSRPercentileSortsDegreesOncePerDirection(t *testing.T) {
+// TestCSRPercentileResolvesOncePerFilterSet pins the CSR hub percentile to
+// percentileQuery's definition (nodes with no edge in the direction do not
+// count; rank MAX(1, total*pct)) and that each (percentile, direction, kinds,
+// confidence) set is resolved once per snapshot.
+func TestCSRPercentileResolvesOncePerFilterSet(t *testing.T) {
 	var recs []EdgeRecord
 	for src := int64(1); src <= 60; src++ {
 		for dst := int64(100); dst < 100+src; dst++ {
@@ -24,22 +28,31 @@ func TestCSRPercentileSortsDegreesOncePerDirection(t *testing.T) {
 	want := func(pct float64, dir Direction) int {
 		var d []int
 		for _, id := range c.nodeToID {
-			d = append(d, c.Degree(id, dir))
+			if v := c.Degree(id, dir); v > 0 {
+				d = append(d, v)
+			}
 		}
 		sort.Ints(d)
-		v := d[int(float64(len(d)-1)*pct)]
+		v := d[max(1, int(float64(len(d))*pct))-1]
 		return max(v, minHubDegree)
 	}
-	for _, q := range []struct {
+	queries := []struct {
 		pct float64
 		dir Direction
-	}{{0.5, Outgoing}, {0.99, Outgoing}, {0.9, Outgoing}, {0.99, Incoming}, {0.99, Both}, {0.5, Both}} {
-		if got := c.calculatePercentileDegree(q.pct, q.dir); got != want(q.pct, q.dir) {
-			t.Errorf("percentile %v dir %v = %d, want %d", q.pct, q.dir, got, want(q.pct, q.dir))
+	}{{0.5, Outgoing}, {0.99, Outgoing}, {0.9, Outgoing}, {0.99, Incoming}, {0.99, Both}, {0.5, Both}}
+	for round := 0; round < 2; round++ {
+		for _, q := range queries {
+			got, err := c.hubLimit(Query{HubPercentile: q.pct, Direction: q.dir}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != want(q.pct, q.dir) {
+				t.Errorf("percentile %v dir %v = %d, want %d", q.pct, q.dir, got, want(q.pct, q.dir))
+			}
 		}
 	}
-	if n := c.degreeSorts.Load(); n != 3 {
-		t.Errorf("sorted %d degree arrays for 6 queries over 3 directions, want 3", n)
+	if n := len(c.hubLimits); n != len(queries) {
+		t.Errorf("resolved %d limits for %d distinct queries asked twice, want %d", n, len(queries), len(queries))
 	}
 }
 

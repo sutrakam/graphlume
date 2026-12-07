@@ -138,6 +138,10 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 		return out
 	}
 	defer func() { _ = passLock.Unlock() }()
+	// Past this point the repair may write the run's edges in place. Moving
+	// the mutation sequence here, failed or not, does not depend on the caller
+	// doing it: readers holding a CSR snapshot or hub limits reload on it.
+	defer reg.MarkMutated(ctx, runID)
 
 	// One table read for every project, as resolve shares them.
 	shared := &scipimport.SharedTables{}

@@ -21,6 +21,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -68,15 +69,23 @@ func (g *Graph) hubLimit(ctx context.Context, runID int64, q Query, scans []edge
 	if q.HubDegreeLimit > 0 {
 		return q.HubDegreeLimit, nil
 	}
-	if q.HubPercentile <= 0 {
+	if err := checkHubPercentile(q.HubPercentile); err != nil {
+		return 0, err
+	}
+	if q.HubPercentile == 0 {
 		return 0, nil
 	}
-	if q.HubPercentile > 1 {
-		return 0, fmt.Errorf("graph: hub percentile %v out of range (0,1]", q.HubPercentile)
-	}
 
+	// A committed run's edges are rewritten in place (resolve, incremental
+	// index, compiler imports), and each such pass moves mutation_seq, so the
+	// distribution is a constant of (run, sequence, filters), not of the run.
+	seq, err := g.mutationSeq(ctx, runID)
+	if err != nil {
+		return 0, err
+	}
 	key := hubLimitKey{
 		runID: runID,
+		seq:   seq,
 		pct:   q.HubPercentile,
 		scans: fmt.Sprint(scans),
 		kinds: fmt.Sprint(q.Kinds),
@@ -115,6 +124,35 @@ func (g *Graph) hubLimit(ctx context.Context, runID int64, q Query, scans []edge
 	return deg, nil
 }
 
+// checkHubPercentile reports an error for a HubPercentile outside (0, 1].
+// Zero means unset and passes. NaN and the infinities are refused explicitly:
+// NaN compares false against both bounds, so a range check alone lets it
+// through, where it disables pruning without a word and, as a cache key, never
+// matches itself.
+func checkHubPercentile(p float64) error {
+	if p == 0 {
+		return nil
+	}
+	if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 || p > 1 {
+		return fmt.Errorf("graph: hub percentile %v out of range (0,1]", p)
+	}
+	return nil
+}
+
+// percentileRank is the 1-based rank percentileQuery selects among total
+// ranked degrees: MAX(1, CAST(total * pct AS INTEGER)). The CSR path uses it
+// so both paths resolve the same limit.
+func percentileRank(total int, pct float64) int {
+	rank := int(float64(total) * pct)
+	if rank < 1 {
+		rank = 1
+	}
+	if rank > total {
+		rank = total
+	}
+	return rank
+}
+
 // maxHubLimitCache bounds the memo; see hubLimit.
 const maxHubLimitCache = 64
 
@@ -123,6 +161,7 @@ const maxHubLimitCache = 64
 // unfiltered walk's threshold and prune the wrong nodes.
 type hubLimitKey struct {
 	runID int64
+	seq   int64
 	pct   float64
 	scans string
 	kinds string

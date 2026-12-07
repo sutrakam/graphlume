@@ -1,3 +1,3 @@
-internal/graph/hubprune.go:198 idx_edges_dst
+internal/graph/hubprune.go:237 idx_edges_dst
 internal/registry/answers.go:777 idx_edges_evidence
 internal/registry/answers.go:777 idx_refs_name_binding

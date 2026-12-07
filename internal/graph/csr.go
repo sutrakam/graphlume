@@ -3,7 +3,6 @@ package graph
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -47,17 +46,21 @@ type CSRGraph struct {
 	inOffsets []int32
 	inEdges   []CSREdge
 
-	// sorted holds each direction's node degrees, sorted once on first use
-	// for hub percentiles; indexed by Direction (Outgoing, Incoming, Both).
-	sorted [3]sortedDegrees
-	// degreeSorts counts how many degree arrays were sorted; read by tests.
-	degreeSorts atomic.Int32
+	// hubMu guards hubLimits, the percentile-derived hub limits resolved
+	// against this snapshot, keyed by every query field that changes which
+	// edges are counted. The snapshot never changes, so a limit stays valid
+	// for its life; a new mutation of the run loads a new snapshot.
+	hubMu     sync.Mutex
+	hubLimits map[csrHubKey]int
 }
 
-// sortedDegrees is one direction's node degrees in ascending order, built once.
-type sortedDegrees struct {
-	once sync.Once
-	deg  []int32
+// csrHubKey identifies one degree distribution of a snapshot: the same fields
+// as hubLimitKey except the run, which a snapshot holds one of.
+type csrHubKey struct {
+	pct   float64
+	dir   Direction
+	kinds string
+	conf  model.Confidence
 }
 
 // maxCSRIndex is the largest node or edge count a CSRGraph can hold: node
@@ -385,20 +388,22 @@ func (c *CSRGraph) Degree(symbolID int64, dir Direction) int {
 	}
 }
 
-// Traverse is the cost-ordered in-memory traversal; the same search as Graph.Traverse (search.go).
+// Traverse is the cost-ordered in-memory traversal; the same search as
+// Graph.Traverse (search.go), with the same validation: an invalid Direction is
+// an error, empty Roots is an empty result, and every root is returned at depth
+// 0 whether or not the snapshot holds an edge for it.
 func (c *CSRGraph) Traverse(ctx context.Context, q Query) (Result, error) {
-	if len(q.Roots) == 0 {
-		return Result{}, errors.New("graph: Query.Roots must contain at least one symbol id")
+	if _, err := q.Direction.scans(); err != nil {
+		return Result{}, err
 	}
-	if q.HubPercentile != 0 && (q.HubPercentile <= 0 || q.HubPercentile > 1) {
-		return Result{}, fmt.Errorf("graph: Query.HubPercentile must be in (0, 1], got %v", q.HubPercentile)
-	}
-
 	if q.MaxDepth <= 0 {
 		q.MaxDepth = DefaultMaxDepth
 	}
 	if q.MaxNodes <= 0 {
 		q.MaxNodes = DefaultMaxNodes
+	}
+	if len(q.Roots) == 0 {
+		return Result{}, nil
 	}
 
 	allowedKinds := make(map[model.EdgeKind]bool, len(q.Kinds))
@@ -406,16 +411,9 @@ func (c *CSRGraph) Traverse(ctx context.Context, q Query) (Result, error) {
 		allowedKinds[k] = true
 	}
 
-	hubLimit := q.HubDegreeLimit
-	if hubLimit == 0 && q.HubPercentile > 0 {
-		hubLimit = c.calculatePercentileDegree(q.HubPercentile, q.Direction)
-	}
-
-	roots := make([]int64, 0, len(q.Roots))
-	for _, r := range q.Roots {
-		if _, ok := c.idToNode[r]; ok {
-			roots = append(roots, r)
-		}
+	hubLimit, err := c.hubLimit(q, allowedKinds)
+	if err != nil {
+		return Result{}, err
 	}
 
 	hk := searchHooks{
@@ -424,7 +422,12 @@ func (c *CSRGraph) Traverse(ctx context.Context, q Query) (Result, error) {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				n := c.idToNode[id]
+				// A root the snapshot does not hold (an isolated symbol or an
+				// unknown id) has no edges to follow.
+				n, ok := c.idToNode[id]
+				if !ok {
+					continue
+				}
 				if q.Direction == Outgoing || q.Direction == Both {
 					if err := c.visitEdges(id, c.outEdges[c.outOffsets[n]:c.outOffsets[n+1]], allowedKinds, q.MinConfidence, visit); err != nil {
 						return err
@@ -443,12 +446,14 @@ func (c *CSRGraph) Traverse(ctx context.Context, q Query) (Result, error) {
 		hk.degrees = func(_ context.Context, ids []int64) (map[int64]int, error) {
 			deg := make(map[int64]int, len(ids))
 			for _, id := range ids {
-				deg[id] = c.degreeForQuery(c.idToNode[id], q.Direction, allowedKinds, q.MinConfidence)
+				if n, ok := c.idToNode[id]; ok {
+					deg[id] = c.degreeForQuery(n, q.Direction, allowedKinds, q.MinConfidence)
+				}
 			}
 			return deg, nil
 		}
 	}
-	return costSearch(ctx, q, roots, hubLimit, hk)
+	return costSearch(ctx, q, q.Roots, hubLimit, hk)
 }
 
 // visitEdges calls visit with one hop per edge in edges that passes the
@@ -495,41 +500,53 @@ func (c *CSRGraph) degreeForQuery(node int32, dir Direction, kinds map[model.Edg
 	return deg
 }
 
-func (c *CSRGraph) calculatePercentileDegree(pct float64, dir Direction) int {
-	n := len(c.nodeToID)
-	if n == 0 {
-		return minHubDegree
+// hubLimit resolves the effective degree limit for q against this snapshot,
+// or 0 for no pruning, with the semantics of Graph.hubLimit: a positive
+// HubDegreeLimit wins, otherwise a set HubPercentile is validated and resolved
+// against the degrees counted under the query's direction, kinds and
+// confidence floor, then floored at minHubDegree.
+func (c *CSRGraph) hubLimit(q Query, kinds map[model.EdgeKind]bool) (int, error) {
+	if q.HubDegreeLimit > 0 {
+		return q.HubDegreeLimit, nil
 	}
-
-	idx := int(float64(n-1) * pct)
-	if idx >= n {
-		idx = n - 1
+	if err := checkHubPercentile(q.HubPercentile); err != nil {
+		return 0, err
 	}
-
-	var limit int
-	if dir >= 0 && int(dir) < len(c.sorted) {
-		sd := &c.sorted[dir]
-		sd.once.Do(func() {
-			deg := make([]int32, n)
-			for i := range c.nodeToID {
-				deg[i] = int32(c.Degree(c.nodeToID[i], dir)) //nolint:gosec // G115: a degree is bounded by the edge count, which the CSR stores in int32 offsets
-			}
-			sort.Slice(deg, func(a, b int) bool { return deg[a] < deg[b] })
-			sd.deg = deg
-			c.degreeSorts.Add(1)
-		})
-		limit = int(sd.deg[idx])
-	} else {
-		degrees := make([]int, n)
-		for i := range c.nodeToID {
-			degrees[i] = c.Degree(c.nodeToID[i], dir)
-		}
-		sort.Ints(degrees)
-		limit = degrees[idx]
+	if q.HubPercentile == 0 {
+		return 0, nil
 	}
-
+	key := csrHubKey{pct: q.HubPercentile, dir: q.Direction, kinds: fmt.Sprint(q.Kinds), conf: q.MinConfidence}
+	c.hubMu.Lock()
+	defer c.hubMu.Unlock()
+	if limit, ok := c.hubLimits[key]; ok {
+		return limit, nil
+	}
+	limit := c.percentileDegree(q.HubPercentile, q.Direction, kinds, q.MinConfidence)
 	if limit < minHubDegree {
-		return minHubDegree
+		limit = minHubDegree
 	}
-	return limit
+	if c.hubLimits == nil || len(c.hubLimits) >= maxHubLimitCache {
+		c.hubLimits = make(map[csrHubKey]int, 4)
+	}
+	c.hubLimits[key] = limit
+	return limit, nil
+}
+
+// percentileDegree is percentileQuery over the snapshot: the degree at rank
+// percentileRank among nodes with at least one matching edge in dir. Nodes
+// with no matching edge do not count, as in the SQL statement. It returns 0
+// when no node has a matching edge.
+func (c *CSRGraph) percentileDegree(pct float64, dir Direction, kinds map[model.EdgeKind]bool, minConf model.Confidence) int {
+	degs := make([]int, 0, len(c.nodeToID))
+	for n := range c.nodeToID {
+		// Safe: len(nodeToID) is bounded by maxCSRIndex when the snapshot is built.
+		if d := c.degreeForQuery(int32(n), dir, kinds, minConf); d > 0 { //nolint:gosec // bounded by maxCSRIndex
+			degs = append(degs, d)
+		}
+	}
+	if len(degs) == 0 {
+		return 0
+	}
+	sort.Ints(degs)
+	return degs[percentileRank(len(degs), pct)-1]
 }

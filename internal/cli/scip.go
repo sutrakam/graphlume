@@ -139,6 +139,12 @@ Index first, resolve second, import third:
 				return err
 			}
 
+			// The import writes the committed run's edges in place. Moving its
+			// mutation sequence when it ends, failed or not, is what makes a
+			// running serve reload its CSR snapshot and hub limits instead of
+			// answering from the edges it loaded before.
+			defer reg.MarkMutated(ctx, run.ID)
+
 			// The import is summed into the file rollups whole when it ends.
 			if err := reg.MarkFileRollupStale(ctx, run.ID); err != nil {
 				return err

@@ -67,7 +67,7 @@
 // Query.HubPercentile derives that limit from the run's own distribution
 // instead, in one grouped and ranked pass over the edge table. That pass costs
 // ~476ms on 500k edges — alone more than this package's whole latency budget —
-// so it is memoised per (run, filters) on the Graph and a warm percentile walk
+// so it is memoised per (run, mutation sequence, filters) on the Graph and a warm percentile walk
 // costs the same 36.1ms as an explicit limit. A caller that constructs a fresh
 // Graph per request pays the 476ms every time and should pass an explicit
 // HubDegreeLimit.
@@ -78,7 +78,6 @@ package graph
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -105,6 +104,10 @@ type Graph struct {
 	// registry's injectable clock.
 	afterLevel func(depth int)
 
+	// pathsCap overrides pathsNodeCap when positive. A test seam: the real
+	// cap needs a graph of 100,000 symbols to reach.
+	pathsCap int
+
 	// hubMu guards hubLimits. A Graph still performs no writes to the database
 	// and is still safe for concurrent use; this is process-local memoisation,
 	// not shared mutable state escaping the struct.
@@ -114,11 +117,13 @@ type Graph struct {
 	// set. Measured reason: reducing a 500k-edge table to a ranked degree
 	// distribution costs ~460ms, which alone exceeds this package's whole
 	// latency budget and would make Query.HubPercentile unusable on the second
-	// call as much as the first. A committed run's edges never change, so the
-	// answer is a constant of (run, filters) and paying for it once is correct
-	// rather than merely convenient. Keyed by run id, so a Graph that follows
-	// the committed run across an index swap recomputes rather than serving a
-	// retired run's distribution.
+	// call as much as the first. A run's edges change only through passes that
+	// move its mutation_seq, so the answer is a constant of (run, sequence,
+	// filters) and paying for it once is correct rather than merely
+	// convenient. Keyed by run id and mutation_seq, so a Graph that follows the
+	// committed run across an index swap, or across a pass that rewrote the
+	// run's edges in place, recomputes rather than serving a distribution the
+	// run no longer has.
 	hubLimits map[hubLimitKey]int
 
 	// useCSR routes Traverse through an in-memory CSRGraph snapshot of the run.
@@ -179,9 +184,9 @@ func (g *Graph) csrFor(ctx context.Context, runID int64) (*CSRGraph, error) {
 	// A committed run is written in place (resolve, incremental index,
 	// compiler enrichment), and every pass that changes its edges moves
 	// mutation_seq: the snapshot is for one (run, sequence) pair.
-	var seq int64
-	if err := g.db.QueryRowContext(ctx, `SELECT mutation_seq FROM index_runs WHERE id = ?`, runID).Scan(&seq); err != nil {
-		return nil, fmt.Errorf("csr: read mutation sequence of run %d: %w", runID, err)
+	seq, err := g.mutationSeq(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("csr: %w", err)
 	}
 	g.csrMu.Lock()
 	defer g.csrMu.Unlock()
@@ -194,6 +199,16 @@ func (g *Graph) csrFor(ctx context.Context, runID int64) (*CSRGraph, error) {
 	}
 	g.csr, g.csrSeq = c, seq
 	return c, nil
+}
+
+// mutationSeq reads runID's mutation sequence, which every pass that writes
+// the run's edges in place moves (registry.MarkMutated).
+func (g *Graph) mutationSeq(ctx context.Context, runID int64) (int64, error) {
+	var seq int64
+	if err := g.db.QueryRowContext(ctx, `SELECT mutation_seq FROM index_runs WHERE id = ?`, runID).Scan(&seq); err != nil {
+		return 0, fmt.Errorf("read mutation sequence of run %d: %w", runID, err)
+	}
+	return seq, nil
 }
 
 // NewForRun pins a Graph to a specific run, committed or not. Intended for
@@ -287,11 +302,6 @@ type hop struct {
 	kind model.EdgeKind
 	conf model.Confidence
 }
-
-// errNodeCap unwinds the row-scanning callback when a caller's node budget is
-// exhausted. It never escapes this package; it is a control signal, not a
-// failure, and callers learn about the cap through Result.Truncated instead.
-var errNodeCap = errors.New("graph: node cap reached")
 
 // forEachHop expands an entire frontier with one query per chunk per direction.
 //

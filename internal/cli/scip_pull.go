@@ -224,6 +224,10 @@ unpacked, with no network at all.
 			if err != nil {
 				return err
 			}
+			// The import writes the committed run's edges in place; moving its
+			// mutation sequence when it ends, failed or not, makes a running
+			// serve reload its CSR snapshot and hub limits.
+			defer reg.MarkMutated(ctx, run.ID)
 			if err := reg.MarkFileRollupStale(ctx, run.ID); err != nil {
 				return err
 			}
