@@ -77,3 +77,31 @@ test.describe('raise accuracy', () => {
     await expect(sec.getByRole('button', { name: 'Raise accuracy' })).toHaveCount(0);
   });
 });
+
+/* Index Health opened while a run is in progress follows it without a click.
+   upkeep answers running until the test says the run is over. */
+async function runningUpkeep(page: Page): Promise<{ finish: () => void }> {
+  let over = false;
+  await page.route('**/api/v1/tools/upkeep', (r) => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ tool: 'upkeep', text: '', result: PHASES[over ? 2 : 1], is_error: false }) }));
+  return { finish: () => { over = true; } };
+}
+
+test.describe('raise accuracy: following a run', () => {
+  test.skip(({ viewport }) => viewport!.width !== 1280, 'the flow does not depend on width');
+
+  test('a section drawn again during a run keeps following it', async ({ page }) => {
+    const up = await runningUpkeep(page);
+    await open(page, 'doctor');
+    const sec = page.getByRole('region', { name: 'How this index is kept current' });
+    await expect(sec.getByRole('status')).toContainText('running, 1 of 2 indexers done');
+    // Leave and come back before the first box's poll is due, then let that poll fire.
+    await page.evaluate(() => { location.hash = '#/home'; });
+    await expect(sec).toHaveCount(0);
+    await page.evaluate(() => { location.hash = '#/doctor'; });
+    await expect(sec.getByRole('status')).toContainText('running, 1 of 2 indexers done');
+    await page.waitForTimeout(2500);
+    up.finish();
+    await expect(sec.getByRole('status')).toContainText('finished 1s ago, 2 of 2 indexers', { timeout: 10_000 });
+  });
+});

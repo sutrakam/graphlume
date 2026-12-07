@@ -2530,8 +2530,9 @@ function keepCurrentSection() {
    command resolve starts at a terminal, and the section follows it. Progress
    is upkeep's compiler_proof, read every two seconds while it runs (and for up
    to 15 s after a start, until the run appears). Offered only by a hub that
-   says it can (health: enrich). */
-let proofTimer = 0;
+   says it can (health: enrich). Each box keeps its own timer and stops once
+   it has left the page, so a section drawn again never shares or cancels
+   another box's poll. */
 
 async function enrichStart(id) {
   const res = await fetch(`${HUB}/projects/${encodeURIComponent(id)}/enrich`, {
@@ -2555,15 +2556,16 @@ function proofProgress(p) {
 
 function proofBox(first) {
   const box = h('div', { class: 'proof-box' });
-  let since = 0; let seen = !!first.running;
+  let since = 0; let seen = !!first.running; let timer = 0;
   const follow = () => {
-    clearTimeout(proofTimer);
+    clearTimeout(timer);
+    if (!box.isConnected) return;
     call('upkeep').then((u) => {
       if (!box.isConnected || u.failed) return;
       const p = u.compiler_proof || {};
       seen = seen || !!p.running;
       draw(p); drawProofPill(p);
-      if (p.running || (!seen && Date.now() - since < 15000)) proofTimer = setTimeout(follow, 2000);
+      if (p.running || (!seen && Date.now() - since < 15000)) timer = setTimeout(follow, 2000);
     }).catch(() => {});
   };
   const draw = (p) => {
@@ -2581,7 +2583,7 @@ function proofBox(first) {
       (p.interrupted || p.phase === 'failed') && copyable('graphlume resolve'));
   };
   draw(first);
-  if (first.running) proofTimer = setTimeout(follow, 2000);
+  if (first.running) timer = setTimeout(follow, 2000);
   return box;
 }
 
