@@ -111,6 +111,12 @@ type Step struct {
 	// installed before this step could run.
 	NeedsProvision bool
 
+	// ProvisionRefused means the indexer is absent and the configuration
+	// forbids installing it: accuracy.indexers.provision is never, or a
+	// restriction (GRAPHLUME_OFFLINE among them) forbids downloads. Reason
+	// says which.
+	ProvisionRefused bool `json:",omitempty"`
+
 	// NeedsBuildConsent means the step is blocked only because running it
 	// runs the repository's own build, which the user has not agreed to for
 	// this repository. Every tool it needs is present.
@@ -747,11 +753,13 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 	}
 	if cfg.ProvisionPolicy == config.ProvisionNever {
 		step.Blocked = true
+		step.ProvisionRefused = true
 		step.Reason = fmt.Sprintf("%s is not installed and accuracy.indexers.provision is never", pin.Ref())
 		return step
 	}
 	if by := cfg.Restrictions.DownloadsForbiddenBy; by != "" {
 		step.Blocked = true
+		step.ProvisionRefused = true
 		step.Reason = fmt.Sprintf("%s is not installed and %s forbids network downloads; install it yourself", pin.Ref(), by)
 		return step
 	}

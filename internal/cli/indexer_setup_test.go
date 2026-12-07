@@ -503,3 +503,62 @@ func TestSetupManagedNodeRecordsConfigOnlyAfterInstall(t *testing.T) {
 		t.Fatalf("managed_node recorded though no Node was installed:\n%s", b)
 	}
 }
+
+// A yes typed at a re-offer forgets the earlier no only once the install
+// succeeds: when it fails, the user config is exactly as it was.
+func TestSetupDeclinedOfferFailedInstallKeepsTheNo(t *testing.T) {
+	h := newSetupHarness(t, true)
+	dir := pythonRepo(t)
+	if err := os.WriteFile(h.cfgPath, []byte("accuracy:\n  indexers:\n    declined:\n      - indexer:scip-python\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(h.cfgPath) //nolint:gosec // test temp path
+	setupProvision = func(_ context.Context, _ indexer.Plan, ins []indexer.Install, _ indexer.Options) ([]indexer.Installed, []indexer.ProvisionFailure) {
+		var failed []indexer.ProvisionFailure
+		for _, in := range ins {
+			failed = append(failed, indexer.ProvisionFailure{Install: in, Err: errors.New("download refused")})
+		}
+		return nil, failed
+	}
+	out := h.run(dir, "y\ny\ny\n", false, false)
+	mustContain(t, out, "You declined this before", "download refused")
+	after, _ := os.ReadFile(h.cfgPath) //nolint:gosec // test temp path
+	if !bytes.Equal(before, after) {
+		t.Fatalf("a failed install changed the user config:\nbefore:\n%s\nafter:\n%s\n%s", before, after, out)
+	}
+}
+
+// The answer to the Java offer (run it in a container when Docker answers, or
+// run the repository's build with the JDK found here) is recorded in the user
+// config only once scip-java is installed: a failed install leaves the config
+// byte-identical.
+func TestSetupJavaFailedInstallLeavesConfigAlone(t *testing.T) {
+	h := newSetupHarness(t, true)
+	bin := os.Getenv("PATH")
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho 27.0.0\n"), 0o700); err != nil { //nolint:gosec // test stand-in executable
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"pom.xml": "<project/>\n", "src/main/java/A.java": "class A {}\n"})
+	if err := os.WriteFile(h.cfgPath, []byte("# mine\naccuracy:\n  mode: auto\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(h.cfgPath) //nolint:gosec // test temp path
+	setupProvision = func(_ context.Context, _ indexer.Plan, ins []indexer.Install, _ indexer.Options) ([]indexer.Installed, []indexer.ProvisionFailure) {
+		var failed []indexer.ProvisionFailure
+		for _, in := range ins {
+			h.provision = append(h.provision, string(in.Indexer))
+			failed = append(failed, indexer.ProvisionFailure{Install: in, Err: errors.New("pull refused")})
+		}
+		return nil, failed
+	}
+	out := h.run(dir, strings.Repeat("y\n", 8), false, false)
+	if len(h.provision) == 0 {
+		t.Fatalf("the container offer was not taken:\n%s", out)
+	}
+	mustContain(t, out, "pull refused")
+	after, _ := os.ReadFile(h.cfgPath) //nolint:gosec // test temp path
+	if !bytes.Equal(before, after) {
+		t.Fatalf("a failed container install changed the user config:\nbefore:\n%s\nafter:\n%s\n%s", before, after, out)
+	}
+}

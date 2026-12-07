@@ -1284,7 +1284,7 @@ func (p *Provisioner) standaloneInstall(ctx context.Context, pin Pin) (Installed
 // its SHA-256 is want. A mismatch is also this package's ErrChecksumMismatch,
 // which the CLI reports differently from an ordinary failure.
 func (p *Provisioner) fetchVerified(ctx context.Context, url, want, dest string, mode os.FileMode, what string) error {
-	err := download.Verified(ctx, download.Request{URL: url, SHA256: want, Dest: dest, Mode: mode, What: what, Restrictions: p.Restrictions})
+	err := verifiedDownload(ctx, download.Request{URL: url, SHA256: want, Dest: dest, Mode: mode, What: what, Restrictions: p.Restrictions})
 	if errors.Is(err, download.ErrChecksumMismatch) {
 		return errs.Wrap(errs.KindCorrupt, "indexer.fetchVerified", fmt.Errorf("%w: %w", ErrChecksumMismatch, err))
 	}

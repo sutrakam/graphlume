@@ -556,6 +556,17 @@ them again. It installs nothing.`,
 				prov := plan.NewProvisioner(yes, indexer.LogAudit{Logger: g.Log()}, nil)
 				prov.Log = g.Log()
 				done, err := prov.InstallFromBundle(ctx, from)
+				if g.JSON {
+					// One document: the root prints the error object when
+					// there is an error, so nothing else may be on stdout.
+					if err != nil {
+						return err
+					}
+					if done == nil {
+						done = []string{}
+					}
+					return emitJSON(cmd.OutOrStdout(), map[string]any{"installed": done, "from": from})
+				}
 				for _, d := range done {
 					fmt.Fprintf(cmd.OutOrStdout(), "  installed %s\n", d)
 				}
@@ -571,7 +582,15 @@ them again. It installs nothing.`,
 				return fmt.Errorf("plan indexers: %w", err)
 			}
 			if len(plan.Steps) == 0 {
-				fmt.Fprintln(cmd.OutOrStdout(), "Nothing to install: no indexable projects detected.")
+				why := "no indexable projects detected"
+				if plan.Accuracy == config.AccuracyFast {
+					// Fast plans no compiler indexer, whatever is detected.
+					why = "accuracy.mode is fast, which runs no compiler indexer"
+				}
+				if g.JSON {
+					return emitJSON(cmd.OutOrStdout(), map[string]any{"installed": []string{}, "nothing_to_install": why})
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "Nothing to install: %s.\n", why)
 				return nil
 			}
 
@@ -588,7 +607,7 @@ them again. It installs nothing.`,
 			if plan.NeedsNode() && indexer.ManagedNodeAvailable() {
 				out := cmd.OutOrStdout()
 				ok := managedNode || (cfg.IndexerManagedNode && yes)
-				if !ok && !g.JSON && isInteractiveTerminal() {
+				if !ok && !g.JSON && setupInteractive() {
 					fmt.Fprintf(out, "Node.js is not installed, and the Python and TypeScript indexers need it.\n"+
 						"GraphLume can download its own Node.js %s (official release, SHA-256 checked, about 30 MB).\n"+
 						"It stays in GraphLume's toolchain directory, is not added to your PATH, and is remembered as accuracy.indexers.managed_node.\n",
@@ -641,7 +660,11 @@ them again. It installs nothing.`,
 						return fmt.Errorf("plan indexers: %w", err)
 					}
 				} else if !g.JSON {
-					fmt.Fprintln(out, "Node.js stays missing, so those indexers are skipped. To install it: graphlume indexers install --managed-node, or https://nodejs.org/en/download")
+					if cfg.ProvisionPolicy == config.ProvisionNever {
+						fmt.Fprintln(out, "Node.js stays missing, so those indexers are skipped. accuracy.indexers.provision is never, so GraphLume does not download one; install it yourself: https://nodejs.org/en/download")
+					} else {
+						fmt.Fprintln(out, "Node.js stays missing, so those indexers are skipped. To install it: graphlume indexers install --managed-node, or https://nodejs.org/en/download")
+					}
 				}
 			}
 
@@ -651,7 +674,7 @@ them again. It installs nothing.`,
 				// A person at a terminal is the consent: ask once instead of
 				// refusing as if no one were there. --yes stays the only way
 				// without a terminal.
-				if !yes && isInteractiveTerminal() {
+				if !yes && setupInteractive() {
 					ok, err := askYesNo(cmd.InOrStdin(), cmd.OutOrStdout(), "Install these?", true)
 					if err != nil {
 						return err
@@ -699,12 +722,28 @@ them again. It installs nothing.`,
 			// An install that failed is a failed `indexers install`, whatever
 			// accuracy.mode lets a run carry on without.
 			failed := installFailure(nodeErr, results.Skipped)
+			if failed == nil {
+				failed = planInstallFailure(plan)
+			}
 
 			if g.JSON {
-				if jerr := emitJSON(cmd.OutOrStdout(), results); jerr != nil {
+				// One document on stdout: the failure goes into it, and its
+				// reason to stderr, rather than a second error object.
+				doc := struct {
+					indexer.Results
+					Error string `json:"error,omitempty"`
+				}{Results: results}
+				if failed != nil {
+					doc.Error = failed.Error()
+				}
+				if jerr := emitJSON(cmd.OutOrStdout(), doc); jerr != nil {
 					return jerr
 				}
-				return failed
+				if failed != nil {
+					errorLine(cmd.ErrOrStderr(), failed.Error())
+					return &ExitCodeError{Code: 1, Silent: true, Err: failed}
+				}
+				return nil
 			}
 			out := cmd.OutOrStdout()
 			for _, e := range results.Indexes {
@@ -778,6 +817,27 @@ func installFailure(nodeErr error, skipped []indexer.Skip) error {
 				return fmt.Errorf("%s: %s: %w", s.Indexer, s.Reason, s.Err)
 			}
 			return fmt.Errorf("%s: %s", s.Indexer, s.Reason)
+		}
+	}
+	return nil
+}
+
+// planInstallFailure is the error `indexers install` exits with when the plan
+// itself rules an install out: the configuration refuses to install an
+// absent indexer (provision never, a restriction, GRAPHLUME_OFFLINE), or the
+// Node.js the TypeScript and Python indexers need is missing or too old. Nil
+// when every step the plan needs installed could be.
+func planInstallFailure(plan indexer.Plan) error {
+	for _, s := range plan.Steps {
+		if s.ProvisionRefused {
+			return fmt.Errorf("%s was not installed: %s", s.Indexer, s.Reason)
+		}
+	}
+	for _, s := range plan.Steps {
+		for _, t := range s.MissingTools {
+			if t == indexer.ToolNode {
+				return fmt.Errorf("%s was not installed: %s", s.Indexer, s.Reason)
+			}
 		}
 	}
 	return nil

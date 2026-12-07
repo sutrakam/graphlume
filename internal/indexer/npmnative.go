@@ -85,7 +85,7 @@ func (p *Provisioner) nativeInstallManifest(ctx context.Context, pin Pin, m NPMM
 		if i == 0 {
 			req.SHA256 = pin.TarballSHA256
 		}
-		if err := download.Verified(ctx, req); err != nil {
+		if err := verifiedDownload(ctx, req); err != nil {
 			if errors.Is(err, download.ErrChecksumMismatch) {
 				return Installed{}, errs.Wrap(errs.KindCorrupt, op, fmt.Errorf("%w: %w", ErrChecksumMismatch, err))
 			}

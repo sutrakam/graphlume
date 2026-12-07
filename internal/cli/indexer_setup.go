@@ -151,6 +151,10 @@ func runGuidedSetup(ctx context.Context, g *Global, in io.Reader, out io.Writer,
 	items := indexer.SetupItems(plan, indexer.SetupEnv{GOOS: setupGOOS, LookPath: run.LookPath, Home: home})
 	if by := plan.DownloadsForbiddenBy(); by != "" {
 		_, _ = fmt.Fprintf(out, "Downloads are forbidden (%s), so nothing that downloads an indexer, a toolchain or dependencies is offered.\n", by)
+	} else if cfg.ProvisionPolicy == config.ProvisionNever && provisionWithheld(plan) {
+		// The offers it withholds are left out of the list, so say why
+		// rather than leave the languages graded with no reason.
+		_, _ = fmt.Fprintf(out, "accuracy.indexers.provision is never in your user config, so no compiler indexer or Node.js is downloaded or installed; set it to prompt to be offered them.\n")
 	}
 	if len(items) == 0 {
 		return false
@@ -168,6 +172,23 @@ func runGuidedSetup(ctx context.Context, g *Global, in io.Reader, out io.Writer,
 	}
 	s.walk(items)
 	return s.installed > 0
+}
+
+// provisionWithheld reports whether the plan has an indexer that is not
+// installed and that provisioning would have installed, or a step waiting on
+// a Node.js the managed Node would have provided.
+func provisionWithheld(plan indexer.Plan) bool {
+	for _, st := range plan.Steps {
+		if st.ProvisionRefused {
+			return true
+		}
+		for _, t := range st.MissingTools {
+			if t == indexer.ToolNode {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *guidedSetup) printf(format string, a ...any) { _, _ = fmt.Fprintf(s.out, format, a...) }
@@ -269,10 +290,9 @@ func (s *guidedSetup) decide(it indexer.SetupItem) bool {
 		// An earlier no is overridden only by a typed yes, never by --yes or
 		// --allow-repo-build.
 		s.printf("    You declined this before; Enter keeps it skipped.\n")
+		// The earlier no is forgotten by offer, once the yes has been
+		// carried out: a failed install leaves the user config as it was.
 		ok, _ := s.ask(it.Question, false)
-		if ok {
-			s.forget(it.Key)
-		}
 		return ok
 	}
 	if s.yes && (it.Kind == indexer.SetupIndexer || it.Kind == indexer.SetupFetch || it.Kind == indexer.SetupContainer || it.Kind == indexer.SetupManagedNode) {
@@ -491,6 +511,9 @@ func (s *guidedSetup) offer(it indexer.SetupItem) {
 		s.printf("    %s is indexed without the compiler: graded edges only.\n", it.Language)
 		return
 	}
+	if s.again[it.Key] {
+		s.forget(it.Key)
+	}
 	s.installed++
 }
 
@@ -520,14 +543,23 @@ func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
 		if s.configPath == "" {
 			return fmt.Errorf("no user config to record this in; %s", it.Manual)
 		}
+		// The image is pulled first and the answer recorded only after: a
+		// failed pull leaves the user config as it was. provision reads the
+		// containers from s.cfg, so the language is added there for it.
+		prev := s.cfg.IndexerContainers
+		s.cfg.IndexerContainers = append(append([]string(nil), prev...), lang)
+		if err := s.provision(it); err != nil {
+			s.cfg.IndexerContainers = prev
+			return err
+		}
 		if err := config.AddContainerLanguage(s.configPath, lang); err != nil {
+			s.cfg.IndexerContainers = prev
 			return fmt.Errorf("record %s in %s: %w", lang, s.configPath, err)
 		}
 		// This run's resolve reads the configuration already loaded.
-		s.cfg.IndexerContainers = append(s.cfg.IndexerContainers, lang)
 		s.g.cfg.IndexerContainers = append(s.g.cfg.IndexerContainers, lang)
 		s.printf("    %s runs in a container from now on (accuracy.indexers.containers in %s).\n", it.Language, s.configPath)
-		return s.provision(it)
+		return nil
 	case indexer.SetupIndexer:
 		return s.provision(it)
 	case indexer.SetupManagedNode:
@@ -562,6 +594,11 @@ func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
 		if s.configPath == "" {
 			return fmt.Errorf("no user config to record this in; %s", it.Manual)
 		}
+		// Installed first, recorded after: a failed install leaves the user
+		// config as it was, and the next run asks again.
+		if err := s.provision(it); err != nil {
+			return err
+		}
 		if err := config.AllowRepoBuild(s.configPath, s.cfg.RepoRoot, lang); err != nil {
 			return fmt.Errorf("record the answer in %s: %w", s.configPath, err)
 		}
@@ -569,7 +606,7 @@ func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
 		s.cfg.IndexerRepoBuilds = append(s.cfg.IndexerRepoBuilds, rb)
 		s.g.cfg.IndexerRepoBuilds = append(s.g.cfg.IndexerRepoBuilds, rb)
 		s.printf("    Remembered for this repository in %s.\n", s.configPath)
-		return s.provision(it)
+		return nil
 	case indexer.SetupToolchain, indexer.SetupUserIndexer, indexer.SetupFetch:
 		if len(it.Commands) == 0 {
 			return fmt.Errorf("GraphLume cannot install this here; %s", it.Manual)

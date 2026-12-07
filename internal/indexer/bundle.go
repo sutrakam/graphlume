@@ -115,7 +115,7 @@ func (p *Provisioner) WriteBundle(ctx context.Context, out, platform string) err
 		if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
 			return err
 		}
-		if err := download.Verified(ctx, download.Request{URL: e.Source, SHA256: e.SHA256, SHA512: e.SHA512, Dest: dest,
+		if err := verifiedDownload(ctx, download.Request{URL: e.Source, SHA256: e.SHA256, SHA512: e.SHA512, Dest: dest,
 			Mode: 0o600, What: e.Name + "@" + e.Version, Restrictions: p.Restrictions}); err != nil {
 			return err
 		}
