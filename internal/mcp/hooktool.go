@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -56,8 +57,16 @@ func hookToolHandler(decide func(context.Context, HookInput) []byte) func(contex
 
 // registerHookTool adds hook_pre_tool when deps.HookPreTool is set. It is
 // registered raw: no output schema, no edit check, no run bookkeeping.
+//
+// The profile does not decide it: the hook belongs to the Claude Code that
+// starts the server, whatever profile it chose. An allow-list does, because
+// it is the operator saying which tools a caller may have; one that leaves
+// the hook out must not get it back through this side door.
 func (s *Server) registerHookTool() {
 	if s.deps.HookPreTool == nil {
+		return
+	}
+	if len(s.deps.AllowTools) > 0 && !slices.Contains(s.deps.AllowTools, hookToolName) {
 		return
 	}
 	logic := hookToolHandler(s.deps.HookPreTool)

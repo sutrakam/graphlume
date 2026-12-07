@@ -138,7 +138,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		if residentHookInstalled(cfg.RepoRoot) {
 			hashes := hashcache.New(4096)
 			deps.HookPreTool = func(ctx context.Context, in hookrouter.Input) []byte {
-				return decidePreTool(ctx, g, in, hashes)
+				return decidePreTool(ctx, g, in, hashes, cfg.RepoRoot)
 			}
 		}
 	}

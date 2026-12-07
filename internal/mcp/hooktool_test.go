@@ -2,7 +2,10 @@ package mcp
 
 import (
 	"context"
+	"slices"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
 
 func TestHookInputDropsUnsubstitutedValues(t *testing.T) {
@@ -46,5 +49,43 @@ func TestHookToolAnswersWithTheDecision(t *testing.T) {
 func TestHookToolSkipsTheEditCheck(t *testing.T) {
 	if !answersBeforeRefresh(hookToolName) {
 		t.Error("hook_pre_tool would wait for the edit check")
+	}
+}
+
+// A token's scope is built from the base server's deps. The base answers the
+// local Claude Code's hook; a scope, or an allow-list, that does not name
+// hook_pre_tool must not offer it.
+func TestHookToolFollowsTheScope(t *testing.T) {
+	withHook := func(d *Deps) { d.HookPreTool = func(context.Context, HookInput) []byte { return nil } }
+	base := newFullServer(t, seedChain, withHook).srv
+	if !slices.Contains(base.Tools(), hookToolName) {
+		t.Fatal("the base server does not offer hook_pre_tool")
+	}
+	for _, profile := range []config.MCPProfile{config.MCPFull, config.MCPStandard, config.MCPMinimal, config.MCPCompact} {
+		scoped, err := base.ScopedAs(profile, nil, Permissions{Role: "viewer"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(scoped.Tools(), hookToolName) {
+			t.Errorf("a %s scope offers hook_pre_tool", profile)
+		}
+	}
+	narrowed, err := base.Scoped(config.MCPFull, []string{"search"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(narrowed.Tools(), hookToolName) {
+		t.Error("a scope narrowed to search offers hook_pre_tool")
+	}
+	allowList := newFullServer(t, seedChain, withHook, func(d *Deps) { d.AllowTools = []string{"search"} }).srv
+	if slices.Contains(allowList.Tools(), hookToolName) {
+		t.Error("an allow-list without hook_pre_tool offers it")
+	}
+	named, err := base.Scoped(config.MCPFull, []string{hookToolName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(named.Tools(), hookToolName) {
+		t.Error("a scope naming hook_pre_tool does not offer it")
 	}
 }

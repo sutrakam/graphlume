@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
@@ -77,6 +78,11 @@ func (s *Server) ScopedAs(profile config.MCPProfile, tools []string, perms Permi
 	deps := s.deps
 	deps.Config.MCPProfile = profile
 	deps.AllowTools = append([]string(nil), tools...)
+	// A scope is what a token holder gets, not the local Claude Code whose
+	// hook the base server answers. It gets hook_pre_tool only by naming it.
+	if !slices.Contains(tools, hookToolName) {
+		deps.HookPreTool = nil
+	}
 	if !perms.AllowEdits && deps.Config.AllowEdits {
 		deps.Config.AllowEdits = false
 		deps.EditRole = perms.Role

@@ -132,7 +132,7 @@ func preToolFromInput(ctx context.Context, g *Global, in hookrouter.Input, deadl
 			}
 			ch <- d
 		}()
-		d.answer, d.root, d.row, d.record = decidePreToolRecord(decideCtx, g, in, nil)
+		d.answer, d.root, d.row, d.record = decidePreToolRecord(decideCtx, g, in, nil, "")
 	}()
 
 	var res decision

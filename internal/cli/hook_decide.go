@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
 	"github.com/satyendrakumarsingh/graphlume/internal/hashcache"
@@ -14,15 +15,28 @@ import (
 // decidePreTool is the PreToolUse decision for one call: the answer to give,
 // or nil to let the call through. The command hook and the resident
 // hook_pre_tool tool share it. hashes, when set, is the resident server's
-// hash cache.
-func decidePreTool(ctx context.Context, g *Global, in hookrouter.Input, hashes *hashcache.Cache) []byte {
-	answer, _, _, _ := decidePreToolRecord(ctx, g, in, hashes)
+// hash cache. served, when set, is the repository the resident server serves.
+func decidePreTool(ctx context.Context, g *Global, in hookrouter.Input, hashes *hashcache.Cache, served string) []byte {
+	answer, _, _, _ := decidePreToolRecord(ctx, g, in, hashes, served)
 	return answer
 }
 
 // decidePreToolRecord is decidePreTool with the ledger row to record.
-func decidePreToolRecord(ctx context.Context, g *Global, in hookrouter.Input, hashes *hashcache.Cache) (answer []byte, root string, row hookledger.Row, record bool) {
-	root = hookRoot(g, in.CWD)
+//
+// The command hook runs as the user, in the user's directory, so it finds the
+// project from cwd. A server takes cwd from its caller, who could name any
+// directory on the machine and so have the server open another project's
+// index and settings. A served root is therefore the only project a server
+// answers for; a call from outside it is let through unanswered.
+func decidePreToolRecord(ctx context.Context, g *Global, in hookrouter.Input, hashes *hashcache.Cache, served string) (answer []byte, root string, row hookledger.Row, record bool) {
+	if served != "" {
+		if in.CWD != "" && !dirWithin(in.CWD, served) {
+			return nil, "", row, false
+		}
+		root = served
+	} else {
+		root = hookRoot(g, in.CWD)
+	}
 	if root == "" {
 		return nil, "", row, false
 	}
@@ -68,6 +82,23 @@ func decidePreToolRecord(ctx context.Context, g *Global, in hookrouter.Input, ha
 	}
 
 	return answer, root, row, record
+}
+
+// dirWithin reports whether dir is root or a folder below it. Both are
+// resolved through links first, so a checkout reached by a linked path still
+// counts, and a link inside root that leads out of it does not.
+func dirWithin(dir, root string) bool {
+	if !filepath.IsAbs(dir) {
+		return false
+	}
+	resolve := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return filepath.Clean(p)
+	}
+	rel, err := filepath.Rel(resolve(root), resolve(dir))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // residentHookInstalled reports whether the project's Claude settings hold
