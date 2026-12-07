@@ -71,6 +71,25 @@ func TestUIStopWithNoHubSaysSoAndSignalsNothing(t *testing.T) {
 	}
 }
 
+// A stop that failed for every hub left it running and used to exit 0, so a
+// script took it for done.
+func TestUIStopFailsWhenNoHubCouldBeStopped(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	stubHubProcesses(t, []procreg.Entry{{PID: 101, Command: "ui"}}, nil, func(int) error {
+		return errors.New("operation not permitted")
+	})
+	for _, args := range [][]string{{"stop"}, {"--json", "stop"}} {
+		out, err := runUICommand(t, t.TempDir(), args...)
+		var ec *ExitCodeError
+		if !errors.As(err, &ec) || ec.Code == 0 {
+			t.Errorf("%v: err = %v; want a non-zero exit when the only hub could not be stopped\n%s", args, err, out)
+		}
+		if !strings.Contains(out, "101") {
+			t.Errorf("%v: the report does not name the hub it could not stop:\n%s", args, out)
+		}
+	}
+}
+
 func TestUIStopReportsAProcessListItCannotRead(t *testing.T) {
 	stubHubProcesses(t, nil, errors.New("permission denied"), func(int) error { return nil })
 	if _, err := runUICommand(t, t.TempDir(), "stop"); err == nil || !strings.Contains(err.Error(), "permission denied") {

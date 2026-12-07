@@ -524,8 +524,18 @@ repositories is kept.`,
 				forgetHub(e.PID)
 				stopped = append(stopped, e.PID)
 			}
+			// A hub that is still running after every attempt failed is a
+			// failed stop: a script must not read it as done. The report has
+			// already said which process and why, so the exit code is enough.
+			var stopErr error
+			if len(stopped) == 0 && len(failed) > 0 {
+				stopErr = &ExitCodeError{Code: 1, Silent: true, Err: fmt.Errorf("could not stop the portal hub (%d process(es))", len(failed))}
+			}
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), map[string]any{"stopped": stopped, "failed": failed, "attached": attached})
+				if err := emitJSON(cmd.OutOrStdout(), map[string]any{"stopped": stopped, "failed": failed, "attached": attached}); err != nil {
+					return err
+				}
+				return stopErr
 			}
 			u := NewUI(cmd.OutOrStdout())
 			for _, f := range failed {
@@ -535,7 +545,7 @@ repositories is kept.`,
 				if len(failed) == 0 {
 					u.Info("No GraphLume portal hub is running.")
 				}
-				return nil
+				return stopErr
 			}
 			u.Success("Stopped %d GraphLume portal process(es).", len(stopped))
 			if len(attached) > 0 {
