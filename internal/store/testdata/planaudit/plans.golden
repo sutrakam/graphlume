@@ -325,6 +325,10 @@ WITH unambiguous AS ( SELECT evidence_file AS f, evidence_line AS l, MIN(dst_id)
   USE TEMP B-TREE FOR GROUP BY
   SCAN scored
   USE TEMP B-TREE FOR GROUP BY
+### registry.(*Registry).chunkedKeyedIDs.func1
+SELECT DISTINCT receiver, file_id FROM symbol_references INDEXED BY idx_refs_run_receiver WHERE index_run_id = ? AND receiver <> '' AND receiver IN (?)
+  SEARCH symbol_references USING INDEX idx_refs_run_receiver (index_run_id=? AND receiver=?)
+  USE TEMP B-TREE FOR DISTINCT
 ### registry.(*Registry).countUnreferenced
 SELECT COUNT(*) FROM symbols s NOT INDEXED WHERE s.index_run_id = ? AND s.kind IN (?) AND NOT EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_dst WHERE e.index_run_id = s.index_run_id AND e.dst_id = s.id AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS') AND e.src_id <> s.id)
   SCAN s
