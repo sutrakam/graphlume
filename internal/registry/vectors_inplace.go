@@ -241,11 +241,17 @@ func dropChangedVectors(ctx context.Context, tx *sql.Tx, ids []int64) error {
 	sorted := append([]int64(nil), ids...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
 	removed := map[int64]int64{}
+	// Prepared once: modernc compiles a statement again on every call.
+	drop, err := tx.PrepareContext(ctx, `
+		DELETE FROM symbol_embeddings WHERE symbol_id = ?1
+		RETURNING (SELECT index_run_id FROM symbols WHERE id = ?1)`)
+	if err != nil {
+		return fmt.Errorf("drop changed vectors: prepare: %w", err)
+	}
+	defer func() { _ = drop.Close() }()
 	for _, id := range sorted {
 		var run int64
-		err := tx.QueryRowContext(ctx, `
-			DELETE FROM symbol_embeddings WHERE symbol_id = ?
-			RETURNING (SELECT index_run_id FROM symbols WHERE id = ?)`, id, id).Scan(&run)
+		err := drop.QueryRowContext(ctx, id).Scan(&run)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}

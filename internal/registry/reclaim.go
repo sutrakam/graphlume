@@ -97,15 +97,34 @@ func (r *Registry) reclaimChunk(ctx context.Context, runID int64, n int) (finish
 		}
 		return true, tx.Commit()
 	}
+	// Prepared once per chunk: modernc compiles a statement again on every
+	// ExecContext. The definition rows go by the file's id, which names the
+	// same symbols deleteDefinitionRows finds by (run, path): a path is
+	// unique within a run.
+	var ftsDel, defsDel, fileDel *sql.Stmt
+	for _, p := range []struct {
+		dst  **sql.Stmt
+		text string
+	}{
+		{&ftsDel, `DELETE FROM files_fts WHERE rowid IN (SELECT fts_rowid FROM files_fts_map WHERE file_id = ?)`},
+		{&defsDel, `DELETE FROM defs_fts WHERE rowid IN (SELECT id FROM symbols WHERE file_id = ?)`},
+		{&fileDel, `DELETE FROM files WHERE id = ?`},
+	} {
+		st, err := tx.PrepareContext(ctx, p.text)
+		if err != nil {
+			return false, fmt.Errorf("registry: reclaim run %d: prepare: %w", runID, err)
+		}
+		defer func() { _ = st.Close() }()
+		*p.dst = st
+	}
 	for _, f := range files {
-		if _, err := tx.ExecContext(ctx,
-			`DELETE FROM files_fts WHERE rowid IN (SELECT fts_rowid FROM files_fts_map WHERE file_id = ?)`, f.id); err != nil {
+		if _, err := ftsDel.ExecContext(ctx, f.id); err != nil {
 			return false, fmt.Errorf("registry: reclaim %s: fts: %w", f.path, err)
 		}
-		if err := deleteDefinitionRows(ctx, tx, runID, f.path); err != nil {
-			return false, fmt.Errorf("registry: reclaim %s: %w", f.path, err)
+		if _, err := defsDel.ExecContext(ctx, f.id); err != nil {
+			return false, fmt.Errorf("registry: reclaim %s: delete definition text: %w", f.path, err)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM files WHERE id = ?`, f.id); err != nil {
+		if _, err := fileDel.ExecContext(ctx, f.id); err != nil {
 			return false, fmt.Errorf("registry: reclaim %s: %w", f.path, err)
 		}
 	}

@@ -79,12 +79,26 @@ func (r *Registry) DeleteEdges(ctx context.Context, ids []int64) (int, error) {
 		return 0, fmt.Errorf("registry: delete edges: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Prepared once: modernc compiles a statement again on every ExecContext,
+	// and a compiler import's drop list runs to tens of thousands of edges.
+	// Still one edge at a time, in the order given, so which claim
+	// edge_withdrawals keeps (INSERT OR IGNORE) is what it always was.
+	record, err := tx.PrepareContext(ctx, recordWithdrawal+`e.id = ?`)
+	if err != nil {
+		return 0, fmt.Errorf("registry: delete edges: prepare: %w", err)
+	}
+	defer func() { _ = record.Close() }()
+	del, err := tx.PrepareContext(ctx, `DELETE FROM edges WHERE id = ?`)
+	if err != nil {
+		return 0, fmt.Errorf("registry: delete edges: prepare: %w", err)
+	}
+	defer func() { _ = del.Close() }()
 	n := 0
 	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx, recordWithdrawal+`e.id = ?`, withdrawnCompilerProvedFalse, r.now(), id); err != nil {
+		if _, err := record.ExecContext(ctx, withdrawnCompilerProvedFalse, r.now(), id); err != nil {
 			return n, fmt.Errorf("registry: record withdrawn edge %d: %w", id, err)
 		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE id = ?`, id)
+		res, err := del.ExecContext(ctx, id)
 		if err != nil {
 			return n, fmt.Errorf("registry: delete edge %d: %w", id, err)
 		}

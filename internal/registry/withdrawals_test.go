@@ -59,6 +59,44 @@ func TestDeleteEdgesRecordsTheResolversClaim(t *testing.T) {
 	}
 }
 
+// DeleteEdges runs its two statements prepared once for the whole list. Every
+// edge named is deleted and its claim recorded once; an id named twice or not
+// present deletes nothing more, and the count is of rows that went.
+func TestDeleteEdgesOverAListWithRepeatsAndStrangers(t *testing.T) {
+	reg := seedAdjudication(t, true)
+	ids := []int64{edgeAt(t, reg, 101), edgeAt(t, reg, 102), edgeAt(t, reg, 106)}
+	list := []int64{ids[0], ids[1], ids[0], 1 << 40, ids[2]}
+	n, err := reg.DeleteEdges(context.Background(), list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 3 {
+		t.Fatalf("DeleteEdges deleted %d, want 3", n)
+	}
+	var left int
+	if err := reg.db.QueryRowContext(context.Background(),
+		`SELECT count(*) FROM edges WHERE id IN (?, ?, ?)`, ids[0], ids[1], ids[2]).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("%d of the deleted edges are still there", left)
+	}
+	got := withdrawals(t, reg)
+	want := []withdrawal{
+		{"pkg/a.go", 101, 1, 2, "CALLS", "high", "source_code", "compiler-proved-false"},
+		{"pkg/a.go", 102, 1, 2, "CALLS", "high", "source_code", "compiler-proved-false"},
+		{"pkg/a.go", 106, 1, 3, "CALLS", "high", "source_code", "compiler-proved-false"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("withdrawals = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("withdrawals = %+v, want %+v", got, want)
+		}
+	}
+}
+
 // WithdrawContradictedCalls records the same, with its own reason.
 func TestWithdrawContradictedCallsRecordsTheResolversClaim(t *testing.T) {
 	reg := seedAdjudication(t, true)

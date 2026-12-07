@@ -259,9 +259,27 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 	// Matched rows, in two phases: first out of the way of every UNIQUE index
 	// (a negative start line and no key are never taken), then to their final
 	// values, so two kept symbols that swap lines or keys never collide.
+	// Each statement is prepared once for all the pairs: modernc compiles a
+	// statement again on every ExecContext, and a file keeps most of its
+	// symbols on an edit.
+	var park, update *sql.Stmt
+	if len(m.Pairs) > 0 {
+		if park, err = tx.PrepareContext(ctx,
+			`UPDATE symbols SET start_line = -id, stable_key = NULL WHERE id = ?`); err != nil {
+			return fmt.Errorf("prepare park symbol: %w", err)
+		}
+		defer func() { _ = park.Close() }()
+		if update, err = tx.PrepareContext(ctx, `
+			UPDATE symbols SET kind = ?, name = ?, fqn = ?, start_line = ?, start_col = ?, end_line = ?, end_col = ?,
+			       signature = ?, doc = ?, exported = ?, confidence = ?, source = ?, param_count = ?,
+			       return_type = ?, flags = ?, stable_key = ?
+			 WHERE id = ?`); err != nil {
+			return fmt.Errorf("prepare update symbol: %w", err)
+		}
+		defer func() { _ = update.Close() }()
+	}
 	for _, p := range m.Pairs {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE symbols SET start_line = -id, stable_key = NULL WHERE id = ?`, oldIDs[p[0]]); err != nil {
+		if _, err := park.ExecContext(ctx, oldIDs[p[0]]); err != nil {
 			return fmt.Errorf("park symbol %d: %w", oldIDs[p[0]], err)
 		}
 	}
@@ -269,11 +287,7 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 	realID := map[int64]int64{}
 	for _, p := range m.Pairs {
 		s, id := &symbols[p[1]], oldIDs[p[0]]
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE symbols SET kind = ?, name = ?, fqn = ?, start_line = ?, start_col = ?, end_line = ?, end_col = ?,
-			       signature = ?, doc = ?, exported = ?, confidence = ?, source = ?, param_count = ?,
-			       return_type = ?, flags = ?, stable_key = ?
-			 WHERE id = ?`,
+		if _, err := update.ExecContext(ctx,
 			string(s.Kind), s.Name, s.FQN, s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 			nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
 			string(s.Confidence), string(s.Source),
@@ -436,16 +450,30 @@ func keepGoCompilerEdges(ctx context.Context, tx *sql.Tx, runID, fileID int64, p
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	if len(moves) == 0 {
+		return nil, nil
+	}
+	// Prepared once for every edge: modernc compiles a statement again on
+	// every ExecContext.
+	park, err := tx.PrepareContext(ctx, `UPDATE edges SET evidence_line = -id WHERE id = ?`)
+	if err != nil {
+		return nil, fmt.Errorf("prepare park edge: %w", err)
+	}
+	defer func() { _ = park.Close() }()
+	moveStmt, err := tx.PrepareContext(ctx, `
+		UPDATE edges SET evidence_line = ?, prior_confidence = '', prior_source = '' WHERE id = ?`)
+	if err != nil {
+		return nil, fmt.Errorf("prepare move edge: %w", err)
+	}
+	defer func() { _ = moveStmt.Close() }()
 	var kept []int64
 	for _, mv := range moves {
-		if _, err := tx.ExecContext(ctx, `UPDATE edges SET evidence_line = -id WHERE id = ?`, mv.id); err != nil {
+		if _, err := park.ExecContext(ctx, mv.id); err != nil {
 			return nil, fmt.Errorf("park edge %d: %w", mv.id, err)
 		}
 	}
 	for _, mv := range moves {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE edges SET evidence_line = ?, prior_confidence = '', prior_source = '' WHERE id = ?`,
-			mv.line, mv.id); err != nil {
+		if _, err := moveStmt.ExecContext(ctx, mv.line, mv.id); err != nil {
 			return nil, fmt.Errorf("move edge %d: %w", mv.id, err)
 		}
 		kept = append(kept, mv.id)
