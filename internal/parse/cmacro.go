@@ -943,6 +943,8 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 		if maskRetryObserver != nil {
 			maskRetryObserver(maskRetry{Language: lang, SourceBytes: len(src), Took: time.Since(began), Outcome: "unparsed"})
 		}
+		// A cancelled or shorter masked parse is never read; nil-safe.
+		tree2.Release()
 		return nil
 	}
 	if deeper(tree2.RootNode(), maxQueryDepth) {
@@ -956,6 +958,7 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 	}
 	tags2, implementers2, err := p.tagTree(tree2, masked)
 	if err != nil {
+		tree2.Release()
 		return nil
 	}
 	var mc *maskContext

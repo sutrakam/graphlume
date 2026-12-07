@@ -606,6 +606,14 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			// Cancellation stops the parser mid-file and leaves a tree of
 			// whatever it had read. That tree is the caller's cancellation,
 			// not a fact about the file, so nothing from it is reported.
+			//
+			// Every tree this function does not hand back is released here,
+			// on each early return: Release gives the tree's arena back to the
+			// library's pool for the next parse, where dropping it leaves a
+			// buffer sized to this file for the collector to find later. Nil
+			// and already-released trees are no-ops, and nothing read from a
+			// dropped tree survives it.
+			tree.Release()
 			return nil, nil, stop, nil, nil, true, cerr
 		}
 		if err != nil {
@@ -617,6 +625,7 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			res.Status = StatusFailed
 			res.Reason = model.ParseReasonUnspecified
 			res.Err = err
+			tree.Release()
 			return nil, nil, stop, nil, nil, true, nil //nolint:nilerr // deliberate: recorded on the result, see above
 		}
 		if deeper(tree.RootNode(), maxQueryDepth) {
@@ -627,6 +636,7 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			res.Err = errors.New(model.FormatParseError(res.Reason, fmt.Sprintf(
 				"the syntax tree nests more than %d levels deep, past what the definition query reads in bounded time; "+
 					"no definitions or references are extracted from this file", maxQueryDepth)))
+			tree.Release()
 			return nil, nil, stop, nil, nil, true, nil
 		}
 		tags, implementers, err = by.tagTree(tree, src)
@@ -634,6 +644,7 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			res.Status = StatusFailed
 			res.Reason = model.ParseReasonUnspecified
 			res.Err = err
+			tree.Release()
 			return nil, nil, stop, nil, nil, true, nil //nolint:nilerr // deliberate: a failed query is this file's result, not the run's
 		}
 		return by, tree, stop, tags, implementers, false, nil
@@ -661,7 +672,10 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 	outran := probe < ceil && stop.early && stop.reason == ts.ParseStopTimeout
 	if mp == nil && outran && ctx.Err() == nil {
 		// The first parse ran out of its shorter allowance and no mask
-		// rescued it: it gets the whole ceiling, as every file does.
+		// rescued it: it gets the whole ceiling, as every file does. The
+		// short parse's tree is replaced whatever the long one returns, so
+		// its arena goes back first, ready for the parse that replaces it.
+		tree.Release()
 		if by, tree, stop, tags, implementers, done, cerr = readTree(ceil); done {
 			return doneResult(res, cerr)
 		}
@@ -679,11 +693,23 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 		second := min(ceil, probe*probeSecondLook)
 		by2, tree2, stop2, tags2, implementers2, done2, cerr2 := readTree(second)
 		if done2 {
+			// Neither the plain tree nor the masked one is read again.
+			tree.Release()
+			mp.tree.Release()
 			return doneResult(res, cerr2)
 		}
 		if !stop2.early || stop2.reason != ts.ParseStopTimeout {
+			// The complete plain parse replaces both earlier readings: the
+			// short plain tree, and the masked tree that was judged against
+			// it (a fresh retry is judged against this one below).
+			tree.Release()
+			mp.tree.Release()
 			by, tree, stop, tags, implementers = by2, tree2, stop2, tags2, implementers2
 			mp = by.retryMaskedWithin(ctx, tree, stop, src, tags, ceil)
+		} else {
+			// The longer parse did not finish either: the masked reading
+			// stands and this tree is not read.
+			tree2.Release()
 		}
 	}
 	if mp != nil {
@@ -696,6 +722,7 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 		res.ConstructsMasked = mp.constructs
 	}
 	if cerr := ctx.Err(); cerr != nil {
+		tree.Release()
 		return nil, cerr
 	}
 	if adjust := tagAdjusters[by.entry.Name]; adjust != nil {
@@ -773,7 +800,11 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 	//
 	// A tree-sitter tree is one to two orders of magnitude larger than its
 	// source. Holding one for even a moment longer than needed multiplies
-	// across every parsing goroutine.
+	// across every parsing goroutine. Release hands its arena back to the
+	// library's pool for the next parse rather than leaving it to the
+	// collector; everything kept from the tree above is plain values (tags,
+	// strings, positions), none of them a node, so nothing reads it after.
+	tree.Release()
 	tree = nil
 	_ = tree
 
@@ -1203,11 +1234,15 @@ func (p *genericParser) parseTreeRoutes(ctx context.Context, src []byte, micros 
 	if err2 != nil || tree2 == nil {
 		// The second route failed outright. The first attempt's partial tree
 		// is still the best reading there is.
+		tree2.Release()
 		return p, tree, stop, nil //nolint:nilerr // deliberate: the first attempt's result stands
 	}
+	// The route that loses is never read: its arena goes back to the pool.
 	if !stop2.early || stop2.parsedBytes > stop.parsedBytes {
+		tree.Release()
 		return alt, tree2, stop2, nil
 	}
+	tree2.Release()
 	return p, tree, stop, nil
 }
 
@@ -1349,12 +1384,14 @@ func (p *genericParser) parseOnceWithin(ctx context.Context, src []byte, micros 
 
 	tree, err = ps.Parse(src)
 	if err != nil {
+		tree.Release() // nil-safe; a tree that came with an error is never read
 		return nil, stop, fmt.Errorf("parser error: %w", err)
 	}
 	if tree == nil || tree.RootNode() == nil {
 		reason := ts.ParseStopNone
 		if tree != nil {
 			reason = tree.ParseStopReason()
+			tree.Release()
 		}
 		return nil, stop, fmt.Errorf("parser produced no tree (stop reason %q)", reason)
 	}

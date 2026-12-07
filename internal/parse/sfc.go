@@ -204,6 +204,9 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 	if err != nil || tree == nil {
 		return
 	}
+	// Every node read below is read before this returns; what survives is
+	// strings and positions, so the arena can go back to the pool.
+	defer tree.Release()
 	lang := tree.Language()
 	root := tree.RootNode()
 	if deeper(root, maxQueryDepth) {
