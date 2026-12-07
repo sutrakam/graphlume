@@ -56,10 +56,17 @@ func TestWriterDisciplineGuardCatchesEveryReaderPoolWrite(t *testing.T) {
 // Every write in the registry, a transaction or a single statement, runs on
 // the writer connection (r.db.BeginWrite, r.db.Writer()). Only a read-only
 // transaction (sql.TxOptions{ReadOnly: true}) may use the readers.
+//
+// The other packages that write through a *store.DB (dependency facts and the
+// workspace federation) are held to the same rule.
 func TestRegistryWriteTransactionsUseTheWriter(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
+	var files []string
+	for _, pattern := range []string{"*.go", "../deps/*.go", "../multirepo/*.go"} {
+		m, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, m...)
 	}
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {

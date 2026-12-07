@@ -290,7 +290,7 @@ func (w *WorkspaceManager) SyncService(ctx context.Context, svc WorkspaceService
 		confs[i] = conf
 	}
 
-	tx, err := w.db.BeginTx(ctx, nil)
+	tx, err := w.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("begin sync tx: %w", err)
 	}

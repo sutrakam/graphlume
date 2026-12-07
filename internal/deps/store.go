@@ -362,7 +362,7 @@ func (s *Store) get(ctx context.Context, ecosystem, importPath string) (Package,
 // invalidate removes the stored package at (ecosystem, importPath) when its
 // version is not version.
 func (s *Store) invalidate(ctx context.Context, ecosystem, importPath, version string) ([]Package, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginWrite(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -381,7 +381,7 @@ func (s *Store) invalidate(ctx context.Context, ecosystem, importPath, version s
 // row at another version, evicts least recently used packages until the new
 // one fits under maxBytes, and inserts it at the next tick of the clock.
 func (s *Store) put(ctx context.Context, pkg Package, syms []Symbol, maxBytes int64) (stored Package, invalidated, evicted []Package, err error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginWrite(ctx)
 	if err != nil {
 		return Package{}, nil, nil, err
 	}
@@ -467,7 +467,7 @@ func (s *Store) Touch(ctx context.Context, ecosystem string, importPaths ...stri
 	}
 	paths := append([]string(nil), importPaths...)
 	sort.Strings(paths)
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -502,7 +502,7 @@ func (s *Store) Prune(ctx context.Context, keep func(Package) bool, maxBytes int
 	if s.readOnly {
 		return nil, nil, ErrReadOnly
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginWrite(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
