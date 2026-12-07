@@ -4,9 +4,12 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -268,6 +271,56 @@ func TestInstallFromBundleWorksUnderGraphlumeOffline(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "forbid") || strings.Contains(err.Error(), "not downloading") {
 		t.Fatalf("GRAPHLUME_OFFLINE refused a local pack: %v", err)
+	}
+}
+
+// A pack whose entry matches its pin installs under GRAPHLUME_OFFLINE, and
+// the same pack is refused when a user or repository lock sits under the
+// environment layer. The pin is a stand-in standalone release for this
+// platform so the bytes in the pack can match it.
+func TestInstallFromBundleInstallsUnderGraphlumeOfflineUnlessALockSitsUnderIt(t *testing.T) {
+	t.Setenv("GRAPHLUME_OFFLINE", "1")
+	body := "#!/bin/sh\necho fake-ruby 9.9.9\n"
+	sum := sha256.Sum256([]byte(body))
+	saved := platformPins
+	t.Cleanup(func() { platformPins = saved })
+	platformPins = []platformPin{{
+		base: Pin{Indexer: SCIPRuby, Language: LangRuby, Version: "9.9.9", Binary: "scip-ruby", Channel: ChannelStandaloneRelease},
+		user: Pin{Indexer: SCIPRuby, Language: LangRuby, Binary: "scip-ruby", Channel: ChannelUser},
+		assets: map[string]releaseAsset{hostPlatform(): {
+			URL: "https://example.invalid/scip-ruby", SHA256: hex.EncodeToString(sum[:]),
+		}},
+	}}
+	no := false
+	env := security.Layer{Name: "environment (GRAPHLUME_OFFLINE=1)", Environment: true, AllowNetworkDownloads: &no}
+	pack := packWith(t, hostPlatform(), map[string]string{"release/scip-ruby-9.9.9": body})
+
+	t.Run("environment alone", func(t *testing.T) {
+		t.Setenv(ToolchainDirEnv, t.TempDir())
+		prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}, Platform: hostPlatform()}
+		prov.Restrictions, _ = security.Merge(env)
+		got, err := prov.InstallFromBundle(context.Background(), pack)
+		if err != nil || !slices.Contains(got, "scip-ruby@9.9.9") {
+			t.Fatalf("got %v, err %v; want scip-ruby@9.9.9 installed", got, err)
+		}
+		b, err := os.ReadFile(filepath.Join(ToolchainDir(SCIPRuby, "9.9.9"), "bin", "scip-ruby"))
+		if err != nil || string(b) != body {
+			t.Fatalf("installed binary = %q, %v", b, err)
+		}
+	})
+	for _, lock := range []string{"user config /home/u/.config/graphlume/config.yml", "repo config /r/.graphlume.yml"} {
+		t.Run(lock, func(t *testing.T) {
+			t.Setenv(ToolchainDirEnv, t.TempDir())
+			prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}, Platform: hostPlatform()}
+			prov.Restrictions, _ = security.Merge(env, security.Layer{Name: lock, AllowNetworkDownloads: &no})
+			got, err := prov.InstallFromBundle(context.Background(), pack)
+			if err == nil || len(got) != 0 || !strings.Contains(err.Error(), lock) {
+				t.Fatalf("got %v, err %v; want a refusal naming %s", got, err, lock)
+			}
+			if _, err := os.Stat(filepath.Join(ToolchainDir(SCIPRuby, "9.9.9"), "bin", "scip-ruby")); err == nil {
+				t.Fatal("a locked machine installed from the pack")
+			}
+		})
 	}
 }
 
