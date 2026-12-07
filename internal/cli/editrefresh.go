@@ -80,12 +80,14 @@ type editRefresher struct {
 	embedReg  atomic.Pointer[registry.Registry]
 
 	// async is freshness.async_refresh: checks run on queue, off the call.
-	async     bool
-	queue     *sched.Queue
-	asyncMu   sync.Mutex
-	asyncOut  devmcp.RefreshOutcome                      // the last finished check, Refreshed not yet handed out
-	asyncBusy bool                                       // a check is queued or running
-	checkHook func(stdctx.Context) devmcp.RefreshOutcome // test seam replacing checkNow
+	async   bool
+	queue   *sched.Queue
+	asyncMu sync.Mutex // guards queue, queueClosed, asyncOut, asyncBusy
+	// queueClosed is set by Close: ensureQueue hands out only a closed queue.
+	queueClosed bool
+	asyncOut    devmcp.RefreshOutcome                      // the last finished check, Refreshed not yet handed out
+	asyncBusy   bool                                       // a check is queued or running
+	checkHook   func(stdctx.Context) devmcp.RefreshOutcome // test seam replacing checkNow
 
 	// lease is freshness.writer_lease: only the process holding it writes.
 	lease     *lease.Lease
@@ -201,12 +203,17 @@ func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
 	return out
 }
 
-// ensureQueue returns the refresher's queue, creating it on first use.
+// ensureQueue returns the refresher's queue, creating it on first use. After
+// Close it returns a closed queue, which runs nothing, so a call racing Close
+// cannot leave a queue (and its goroutine) behind.
 func (r *editRefresher) ensureQueue() *sched.Queue {
 	r.asyncMu.Lock()
 	defer r.asyncMu.Unlock()
 	if r.queue == nil {
 		r.queue = sched.New(priorityAging)
+		if r.queueClosed {
+			r.queue.Close() // empty: returns at once
+		}
 	}
 	return r.queue
 }
@@ -653,10 +660,16 @@ func (r *editRefresher) open(ctx stdctx.Context) error {
 // Close releases the writable handle.
 func (r *editRefresher) Close() {
 	if r.stopLease != nil {
-		r.stopLease()
+		r.stopLease() // waits for the hint poll, so nothing submits after this
 	}
-	if r.queue != nil {
-		r.queue.Close()
+	// Read under asyncMu, which ensureQueue holds, and closed outside it: the
+	// queue's last jobs take asyncMu themselves.
+	r.asyncMu.Lock()
+	r.queueClosed = true
+	queue := r.queue
+	r.asyncMu.Unlock()
+	if queue != nil {
+		queue.Close()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

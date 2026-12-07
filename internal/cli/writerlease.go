@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/lease"
@@ -32,57 +33,105 @@ func useWriterLease(metaDir string, enabled bool) bool {
 }
 
 // startLease runs the lease and, while this process leads, the hint poll.
-// It returns a stop function.
+// It returns a stop function, which returns once both goroutines have ended:
+// Close closes the queue next, and a poll still running could otherwise
+// submit to it after that.
 func (r *editRefresher) startLease() func() {
 	meta := filepath.Dir(r.lockPath)
 	r.lease = lease.New(meta, lease.DefaultPoll)
 	ctx, cancel := stdctx.WithCancel(stdctx.Background())
-	go r.lease.Run(ctx)
+	leaseDone, pollDone := make(chan struct{}), make(chan struct{})
 	go func() {
-		t := time.NewTicker(leaderPoll)
-		defer t.Stop()
-		var handled time.Time
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-			}
-			if !r.lease.IsLeader() {
-				continue
-			}
-			fi, err := os.Stat(filepath.Join(meta, "reindex.pending"))
-			if err != nil || !fi.ModTime().After(handled) {
-				continue
-			}
-			handled = fi.ModTime()
-			r.ensureQueue().Submit("drain", prioBackground, r.leaderPass)
-		}
+		defer close(leaseDone)
+		r.lease.Run(ctx)
 	}()
-	return cancel
+	go func() {
+		defer close(pollDone)
+		r.pollHints(ctx, meta, leaderPoll, r.lease.IsLeader, r.leaderPass)
+	}()
+	return func() {
+		cancel()
+		<-leaseDone
+		<-pollDone
+	}
+}
+
+// pollHints submits pass for each new hint while leader reports true, until
+// ctx ends. A hint counts as handled only once a pass for it reports done: a
+// pass that gave up (the machine busy, another writer on the lock, an open or
+// refresh error) or left work over leaves it, so a later poll submits it
+// again. One pass is in flight at a time.
+func (r *editRefresher) pollHints(ctx stdctx.Context, meta string, every time.Duration,
+	leader func() bool, pass func(stdctx.Context) bool) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	var (
+		mu       sync.Mutex
+		handled  time.Time // the newest hint a pass answered
+		inFlight bool
+	)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if !leader() {
+			continue
+		}
+		fi, err := os.Stat(filepath.Join(meta, "reindex.pending"))
+		if err != nil {
+			continue
+		}
+		hint := fi.ModTime()
+		mu.Lock()
+		skip := inFlight || !hint.After(handled)
+		inFlight = inFlight || !skip
+		mu.Unlock()
+		if skip {
+			continue
+		}
+		done := r.ensureQueue().Submit("drain", prioBackground, func(jctx stdctx.Context) {
+			ok := pass(jctx)
+			mu.Lock()
+			defer mu.Unlock()
+			if ok && hint.After(handled) {
+				handled = hint
+			}
+		})
+		// done closes when the job ran or was dropped unrun by a closing
+		// queue; either way the next poll may submit again.
+		go func() {
+			<-done
+			mu.Lock()
+			inFlight = false
+			mu.Unlock()
+		}()
+	}
 }
 
 // leaderPass is the leader's capped pass for a hint: the changed files, and
-// the resolve queue other writers left, in slices.
-func (r *editRefresher) leaderPass(ctx stdctx.Context) {
+// the resolve queue other writers left, in slices. It reports whether the
+// hint is answered; when not, pollHints submits it again.
+func (r *editRefresher) leaderPass(ctx stdctx.Context) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	slot, err := acquireBackgroundSlot(ctx, lockWait) // before the lock: see governor.go
 	if err != nil {
-		return // the machine is busy; the hint stays for the next poll
+		return false // the machine is busy; the hint stays for the next poll
 	}
 	defer slot.Release()
 	lock, err := acquireIndexLock(ctx, r.lockPath, prioBackground, lockWait, r.g.Config().Freshness.FairLock)
 	if err != nil {
-		return // another writer is on it; the hint stays for the next poll
+		return false // another writer is on it; the hint stays for the next poll
 	}
 	defer func() { _ = lock.Unlock() }()
 	if err := r.open(ctx); err != nil {
-		return
+		return false
 	}
 	run, err := r.reg.CurrentRun(ctx)
 	if err != nil {
-		return
+		return false
 	}
 	meta := filepath.Dir(r.lockPath)
 	began := time.Now()
@@ -93,15 +142,17 @@ func (r *editRefresher) leaderPass(ctx stdctx.Context) {
 		BacklogDir: meta,
 	})
 	if err != nil {
-		return
+		return false
 	}
 	if stats.Remaining > 0 {
-		// More to do: touch the hint so the next poll continues.
+		// More to do: touch the hint so the next poll continues, and report
+		// not done in case the touch lands on the same modification time.
 		_ = os.WriteFile(filepath.Join(meta, "reindex.pending"), []byte("continue\n"), 0o600)
-		return
+		return false
 	}
 	_ = writeRefreshStamp(meta, began)
 	r.requestEmbed(run.ID)
+	return true
 }
 
 // followerCheck is a follower's edit check: hint the leader and wait briefly
