@@ -6,6 +6,12 @@ export const SYM = 'writeJSON'; // services/checkout-api/internal/api/json.go: 8
 export const test = base.extend({
   // The hub's URL is only known after global setup started it.
   baseURL: async ({}, use) => { await use(process.env.PORTAL_URL); },
+  // Every page holds the hub token as one opened from `graphlume ui`'s link does
+  // (the app keeps it in this origin's storage).
+  page: async ({ page }, use) => {
+    await page.addInitScript((t) => { try { localStorage.setItem('graphlume.hub_token', t); } catch { /* no storage */ } }, process.env.PORTAL_HUB_TOKEN ?? '');
+    await use(page);
+  },
 });
 
 /** Opens a route (`home`, `map`, `s/writeJSON`) and waits for the view to draw something. */

@@ -6,7 +6,7 @@ test.describe('repo switch', () => {
   test('switching projects shows the new project\'s data and nothing of the last one', async ({ page, request }) => {
     const hub = new URL(process.env.PORTAL_URL!).origin;
     const members = JSON.parse(process.env.PORTAL_MEMBERS!);
-    const { token } = await (await request.get(`${hub}/api/v1/hub`)).json();
+    const token = process.env.PORTAL_HUB_TOKEN!;
     const { projects } = await (await request.get(`${hub}/api/v1/hub/projects`)).json();
     const other = (projects as { id: string; path: string }[]).find((p) => p.path === members['checkout-api'])!;
     const attach = await request.post(`${hub}/api/v1/hub/projects/${encodeURIComponent(other.id)}`, { headers: { 'X-GraphLume-Hub-Token': token } });

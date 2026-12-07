@@ -34,7 +34,7 @@ test.describe('upgrade banner on a real hub', () => {
     const { projects } = await (await request.get(`${hub}/api/v1/hub/projects`)).json();
     const p = (projects as { id: string; path: string }[]).find((x) => x.path === dir);
     expect(p, `the hub lists ${dir}`).toBeTruthy();
-    const auth = { headers: { 'X-GraphLume-Hub-Token': before.token } };
+    const auth = { headers: { 'X-GraphLume-Hub-Token': process.env.PORTAL_HUB_TOKEN! } };
     expect((await request.post(`${hub}/api/v1/hub/projects/${encodeURIComponent(p!.id)}`, auth)).ok()).toBe(true);
 
     try {
@@ -58,6 +58,14 @@ test.describe('upgrade banner on a real hub', () => {
       for (const st of undo.reverse()) db.exec(st);
       db.prepare('DELETE FROM schema_migrations WHERE version = ?').run(want);
       db.close();
+      // An index the previous release built carries no stamp; GraphLume
+      // reads it because it was on this machine when the machine key was
+      // made, which put it on the legacy list. Without that entry the hub
+      // would rightly refuse it as an index from elsewhere.
+      const legacyFile = path.join(home, '.graphlume', 'index-trust-legacy.json');
+      const legacy = fs.existsSync(legacyFile) ? JSON.parse(fs.readFileSync(legacyFile, 'utf8')) : { indexes: [] };
+      legacy.indexes = [...(legacy.indexes ?? []), fs.realpathSync(path.join(dir, '.graphlume', 'index.db'))];
+      fs.writeFileSync(legacyFile, JSON.stringify(legacy, null, 2) + '\n', { mode: 0o600 });
       const have = want - 1;
 
       const refused = page.waitForResponse((r) => r.url().startsWith(`${hub}/p/${p!.id}/api/v1/`) && r.status() >= 400);

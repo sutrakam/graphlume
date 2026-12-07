@@ -51,7 +51,7 @@ export function bulkSQL(tables: number): string {
   return out.join('\n') + '\n';
 }
 
-function readJSON(child: ChildProcess, timeoutMs: number): Promise<{ url: string; project: string }> {
+function readJSON(child: ChildProcess, timeoutMs: number): Promise<{ url: string; login_url?: string; project: string }> {
   return new Promise((resolve, reject) => {
     let buf = '';
     const timer = setTimeout(() => reject(new Error(`the hub printed no JSON within ${timeoutMs} ms: ${buf}`)), timeoutMs);
@@ -172,7 +172,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const hub = spawn(bin, ['--json', 'ui', '--foreground', '--port', '0', '--project', project], {
     cwd: project, env, stdio: ['ignore', 'pipe', hubLog],
   });
-  let info: { url: string; project: string };
+  let info: { url: string; login_url?: string; project: string };
   try {
     info = await readJSON(hub, 60_000);
     await waitReady(info.url, 30_000);
@@ -182,6 +182,11 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   }
   process.env.PORTAL_URL = info.url.endsWith('/') ? info.url : info.url + '/';
   process.env.PORTAL_PROJECT = project;
+  // The hub never returns its token; it reaches a page only through the URL
+  // `graphlume ui` prints (?hub_token=…), as it does for a user.
+  const token = info.login_url ? new URL(info.login_url).searchParams.get('hub_token') : null;
+  if (!token) { hub.kill('SIGTERM'); throw new Error(`the hub printed no login_url with a hub_token: ${JSON.stringify(info)}`); }
+  process.env.PORTAL_HUB_TOKEN = token;
   process.env.PORTAL_BIN = bin;
   process.env.PORTAL_HOME = home; // specs that index a project of their own register it here
 

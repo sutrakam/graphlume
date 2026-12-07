@@ -59,7 +59,7 @@ test.describe('raise accuracy', () => {
     await open(page, 'doctor');
     const sec = page.getByRole('region', { name: 'How this index is kept current' });
     await sec.getByRole('button', { name: 'Raise accuracy' }).click();
-    await expect(page.locator('#toast')).toContainText('missing or wrong hub token');
+    await expect(page.locator('#toast')).toContainText('This page cannot make changes');
     await expect(sec.getByRole('button', { name: 'Raise accuracy' })).toBeEnabled();
   });
 
