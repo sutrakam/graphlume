@@ -66,13 +66,42 @@ func applyNodePreflight(plan *Plan, step *Step) {
 	}
 	block, adv := nodePreflight(plan.Toolchain.Tools[ToolNode].Version)
 	if block != "" {
+		// A Node that is too old is a missing Node: listed as such so that
+		// NeedsNode, and with it the managed Node, covers this case.
 		step.Blocked = true
 		step.Reason = block
+		step.MissingTools = []Tool{ToolNode}
 		return
 	}
 	if adv != "" && step.Advisory == "" {
 		step.Advisory = adv
 	}
+}
+
+// onlyNodeMissing reports whether Node.js is the one missing tool.
+func onlyNodeMissing(missing []Tool) bool {
+	return len(missing) == 1 && missing[0] == ToolNode
+}
+
+// managedNodeWillProvision reports whether Execute may install the managed
+// Node for a step that lacks a usable Node: managed_node is on, none is
+// installed yet, this machine has a pin, and neither the provision policy,
+// GRAPHLUME_OFFLINE nor a restriction rules the download out. Consent, under
+// provision: prompt, is still asked at Execute.
+func managedNodeWillProvision(plan Plan, cfg config.Config) bool {
+	return cfg.IndexerManagedNode && plan.ManagedNodeBin == "" && ManagedNodeAvailable() &&
+		cfg.ProvisionPolicy != config.ProvisionNever && cfg.Restrictions.DownloadsForbiddenBy == "" &&
+		!download.Offline()
+}
+
+// anyNeedsManagedNode reports whether one of steps waits on the managed Node.
+func anyNeedsManagedNode(steps []Step) bool {
+	for _, s := range steps {
+		if s.NeedsManagedNode {
+			return true
+		}
+	}
+	return false
 }
 
 // ManagedNodeVersion is the Node GraphLume downloads when
@@ -119,14 +148,29 @@ func nodePinFor(platform string) (nodePin, bool) {
 // Linux builds link glibc and do not run there. A variable for tests.
 var muslHost = func() bool { return runtime.GOOS == "linux" && detectMusl() }
 
-// detectMusl: /lib/ld-musl-*.so.1 exists and no /lib*/ld-linux-*.so.* does.
-func detectMusl() bool {
-	musl, _ := filepath.Glob("/lib/ld-musl-*.so.1")
+// detectMusl: /lib/ld-musl-*.so.1 exists and every /lib*/ld-linux-*.so.*
+// there is leads to the musl loader or to gcompat, which is what Alpine's
+// libc6-compat and gcompat install. install.sh decides the same way.
+func detectMusl() bool { return detectMuslAt("/") }
+
+// detectMuslAt is detectMusl for the file system rooted at root.
+func detectMuslAt(root string) bool {
+	musl, _ := filepath.Glob(filepath.Join(root, "lib", "ld-musl-*.so.1"))
 	if len(musl) == 0 {
 		return false
 	}
-	glibc, _ := filepath.Glob("/lib*/ld-linux-*.so.*")
-	return len(glibc) == 0
+	glibc, _ := filepath.Glob(filepath.Join(root, "lib*", "ld-linux-*.so.*"))
+	for _, g := range glibc {
+		real, err := filepath.EvalSymlinks(g)
+		if err != nil {
+			continue
+		}
+		base := filepath.Base(real)
+		if !strings.HasPrefix(base, "ld-musl-") && !strings.Contains(base, "gcompat") {
+			return false
+		}
+	}
+	return true
 }
 
 const muslNodeNote = "This Linux uses musl libc, and Node.js's official builds need glibc, so GraphLume cannot download one here. Install Node.js from your distribution (for example: apk add nodejs)."
@@ -135,10 +179,13 @@ const muslNodeNote = "This Linux uses musl libc, and Node.js's official builds n
 // download for this machine.
 func ManagedNodeAvailable() bool { return len(nodePinsForHost()) > 0 }
 
-// NeedsNode reports whether any step is held back only because Node.js is
-// missing.
+// NeedsNode reports whether any step is held back because Node.js is
+// missing or too old, or waits on the managed Node that Execute installs.
 func (p Plan) NeedsNode() bool {
 	for _, s := range p.Steps {
+		if s.NeedsManagedNode {
+			return true
+		}
 		for _, t := range s.MissingTools {
 			if t == ToolNode {
 				return true
@@ -224,8 +271,11 @@ func (p *Provisioner) installManagedNode(ctx context.Context, np nodePin) (strin
 	if err := p.fetchVerified(ctx, np.URL, np.SHA256, archivePath, 0o600, "node "+np.Version); err != nil {
 		return "", err
 	}
-	stage := final + ".partial"
-	_ = os.RemoveAll(stage)
+	stage, err := stageFor(final)
+	if err != nil {
+		return "", errs.Wrap(errs.KindInternal, op, err)
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
 	sel := func(name string) (string, bool) {
 		_, rest, ok := strings.Cut(name, "/")
 		if !ok {
@@ -247,12 +297,18 @@ func (p *Provisioner) installManagedNode(ctx context.Context, np nodePin) (strin
 		_, err = archive.ExtractTarGz(archivePath, stage, archive.Options{Select: sel})
 	}
 	if err != nil {
-		_ = os.RemoveAll(stage)
 		return "", errs.Wrap(errs.KindCorrupt, op, err)
 	}
-	_ = os.RemoveAll(final)
-	if err := os.Rename(stage, final); err != nil {
-		_ = os.RemoveAll(stage)
+	name := "node"
+	if np.Zip {
+		name = "node.exe"
+	}
+	// An archive laid out differently extracts nothing the selector keeps;
+	// that is not an install.
+	if fi, serr := os.Stat(filepath.Join(stage, "bin", name)); serr != nil || !fi.Mode().IsRegular() {
+		return "", errs.New(errs.KindCorrupt, op, "the Node.js archive "+np.URL+" holds no "+name)
+	}
+	if err := replaceDir(stage, final, filepath.Join(final, "bin", name)); err != nil {
 		return "", errs.Wrap(errs.KindInternal, op, err)
 	}
 	recordErr(p.Audit, ActionProvision, AuditRecord{Indexer: Indexer("node")}, nil)

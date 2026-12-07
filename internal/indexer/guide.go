@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -126,6 +127,10 @@ type SetupEnv struct {
 	LookPath func(string) (string, error)
 	// Home is the user's home directory.
 	Home string
+
+	// noManagedNode withholds the managed Node offer: set by setupItems when
+	// accuracy.indexers.provision is never, which covers Node too.
+	noManagedNode bool
 }
 
 func (e SetupEnv) has(name string) bool {
@@ -458,12 +463,67 @@ func SetupItems(plan Plan, env SetupEnv) []SetupItem {
 // OfflineGaps lists what this machine lacks to prove the plan's languages
 // with no network: every offer that would download something, made as if
 // downloads were allowed. Empty means it can.
+//
+// A step that cannot run for a reason no offer covers (a JDK, Maven or Docker
+// for Java, a user-installed indexer, an indexer provision: never keeps out,
+// a repository build not agreed to) is a gap too, said in the step's own
+// words: the question is whether this machine can prove the language, not
+// whether GraphLume has something to offer for it.
 func OfflineGaps(plan Plan, env SetupEnv) []SetupItem {
+	if plan.Accuracy == config.AccuracyFast {
+		return []SetupItem{{
+			Key: "mode:fast", Kind: SetupToolchain, Language: "every language",
+			Missing: "compiler indexing: accuracy.mode is fast, which runs no compiler indexer",
+			Manual:  "set accuracy.mode: auto (or exact) in your config",
+		}}
+	}
 	var out []SetupItem
+	covered := map[string]bool{}
 	for _, it := range setupItems(plan, env, false) {
 		if it.Downloads() {
 			out = append(out, it)
+			covered[it.Language] = true
 		}
+	}
+	seen := map[string]bool{}
+	for _, s := range plan.Steps {
+		label := LanguageLabel(s.Project.Language)
+		if s.Excluded || covered[label] || plan.CIProved[s.Project.Language] {
+			continue
+		}
+		if s.Project.Language == LangGo {
+			// Go is proved by the built-in type checker; only a missing go
+			// command stops it, and a module cache it needs is offered above.
+			if len(s.MissingTools) == 0 {
+				continue
+			}
+		} else if !s.Blocked && !s.NeedsProvision && !s.NeedsManagedNode {
+			continue
+		}
+		it := SetupItem{Key: "gap:" + string(s.Project.Language) + ":" + s.Project.Dir, Language: label}
+		switch {
+		case s.NeedsManagedNode || (len(s.MissingTools) == 1 && s.MissingTools[0] == ToolNode && ManagedNodeAvailable()):
+			it.Kind = SetupManagedNode
+			it.Missing = "Node.js " + strconv.Itoa(MinNodeMajor) + " or newer, which the " + label + " compiler indexer needs"
+		case s.NeedsProvision && s.Pin.Channel != ChannelUser && s.Pin.Channel != ChannelDocker:
+			it.Kind = SetupIndexer
+			it.Missing = s.Pin.Ref() + ", the " + label + " compiler indexer"
+			if s.Blocked && s.Reason != "" {
+				it.Missing += " (" + s.Reason + ")"
+			}
+			it.Manual = "graphlume indexers install"
+		default:
+			it.Kind = SetupToolchain
+			it.Missing = s.Reason
+			if it.Missing == "" {
+				it.Missing = string(s.Indexer) + " cannot run"
+			}
+		}
+		if seen[it.Language+"\x00"+it.Missing] {
+			continue
+		}
+		seen[it.Language+"\x00"+it.Missing] = true
+		out = append(out, it)
 	}
 	return out
 }
@@ -491,6 +551,7 @@ func setupItems(plan Plan, env SetupEnv, noDownloads bool) []SetupItem {
 		}
 	}
 	canProvision := plan.ProvisionPolicy != config.ProvisionNever
+	env.noManagedNode = !canProvision
 
 	var goModDirs []string
 	for _, s := range plan.Steps {
@@ -499,7 +560,7 @@ func setupItems(plan Plan, env SetupEnv, noDownloads bool) []SetupItem {
 		}
 		if s.Project.Language == LangGo && s.Project.hasMarker("go.mod") {
 			modFile := filepath.Join(plan.RepoRoot, filepath.FromSlash(s.Project.Dir), "go.mod")
-			if hasGoModDependencies(modFile) {
+			if hasGoModDependencies(modFile) && !goModDepsCached(modFile) {
 				goModDirs = append(goModDirs, s.Project.Dir)
 			}
 			continue
@@ -530,6 +591,13 @@ func setupItems(plan Plan, env SetupEnv, noDownloads bool) []SetupItem {
 			continue
 		}
 		lang := s.Project.Language
+		if s.NeedsManagedNode && canProvision {
+			// managed_node is on and the managed Node is not installed yet:
+			// the run installs it, and setup offers it first.
+			if it, ok := managedNodeItem(lang); ok {
+				add(it)
+			}
+		}
 		switch {
 		case len(s.MissingTools) > 0:
 			for _, t := range s.MissingTools {
@@ -627,19 +695,11 @@ func toolchainItem(t Tool, lang Language, env SetupEnv) (SetupItem, bool) {
 		if o.admin {
 			it.Notes = append(it.Notes, "Homebrew runs the system installer for it, which asks for your administrator password.")
 		}
-	} else if pins := nodePinsForHost(); t == ToolNode && len(pins) > 0 {
+	} else if mn, ok := managedNodeItem(lang); ok && t == ToolNode && !env.noManagedNode {
 		// No package manager to install it with: GraphLume can fetch its own,
 		// checked against a SHA-256 recorded in this build.
-		np := pins[0]
-		it.Kind = SetupManagedNode
-		it.Question = "Let GraphLume download its own Node.js " + np.Version + " for the indexers?"
-		it.Missing = o.name + ", which the " + LanguageLabel(lang) + " compiler indexer needs"
-		it.Download = "Node.js " + np.Version + " (official release, SHA-256 checked); only the node binary is kept"
-		it.Source = np.URL
-		it.Size = "about 30 MB download, about 100 MB installed"
-		it.Manual = "download and install it from " + o.url + ", or set accuracy.indexers.managed_node: true and run graphlume indexers fix --safe"
-		it.DefaultYes = true
-		it.Notes = append(it.Notes, "It lives in GraphLume's toolchain directory, is used only by the indexers, and is not added to your PATH. Sets accuracy.indexers.managed_node: true in your user config.")
+		mn.Notes = append(mn.Notes, it.Notes...)
+		it = mn
 	} else {
 		it.Manual = "download and install it from " + o.url
 		it.Source = o.url
@@ -651,6 +711,30 @@ func toolchainItem(t Tool, lang Language, env SetupEnv) (SetupItem, bool) {
 		it.Notes = append(it.Notes, o.note)
 	}
 	return it, true
+}
+
+// managedNodeItem offers GraphLume's own pinned Node.js for lang's indexer,
+// when this machine has a pin.
+func managedNodeItem(lang Language) (SetupItem, bool) {
+	pins := nodePinsForHost()
+	o, known := toolchainOffers[ToolNode]
+	if len(pins) == 0 || !known {
+		return SetupItem{}, false
+	}
+	np := pins[0]
+	return SetupItem{
+		Key:        "toolchain:" + string(ToolNode),
+		Kind:       SetupManagedNode,
+		Language:   LanguageLabel(lang),
+		Question:   "Let GraphLume download its own Node.js " + np.Version + " for the indexers?",
+		Missing:    o.name + ", which the " + LanguageLabel(lang) + " compiler indexer needs",
+		Download:   "Node.js " + np.Version + " (official release, SHA-256 checked); only the node binary is kept",
+		Source:     np.URL,
+		Size:       "about 30 MB download, about 100 MB installed",
+		Manual:     "download and install it from " + o.url + ", or set accuracy.indexers.managed_node: true and run graphlume indexers fix --safe",
+		DefaultYes: true,
+		Notes:      []string{"It lives in GraphLume's toolchain directory, is used only by the indexers, and is not added to your PATH. Sets accuracy.indexers.managed_node: true in your user config."},
+	}, true
 }
 
 func indexerItem(pin Pin, lang Language, after string) SetupItem {
@@ -940,20 +1024,102 @@ func goModDownloadItems(repoRoot string, projectDirs []string, tc Toolchain, got
 	return append(out, it)
 }
 
+// goModCacheDir is the go command's module cache: GOMODCACHE, else
+// GOPATH/pkg/mod, else ~/go/pkg/mod. Empty when none can be named.
+func goModCacheDir() string {
+	if v := os.Getenv("GOMODCACHE"); v != "" {
+		return v
+	}
+	if gp := os.Getenv("GOPATH"); gp != "" {
+		return filepath.Join(filepath.SplitList(gp)[0], "pkg", "mod")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, "go", "pkg", "mod")
+	}
+	return ""
+}
+
+// goModRequires lists the module@version pairs a go.mod requires, in the
+// single-line and block forms. It reads only what it needs and is not a
+// go.mod parser: a line it does not understand is left out.
+func goModRequires(raw []byte) [][2]string {
+	var out [][2]string
+	inBlock := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if i := strings.Index(line, "//"); i >= 0 {
+			line = line[:i]
+		}
+		f := strings.Fields(line)
+		switch {
+		case inBlock && len(f) == 1 && f[0] == ")":
+			inBlock = false
+		case inBlock && len(f) == 2:
+			out = append(out, [2]string{f[0], f[1]})
+		case len(f) == 2 && f[0] == "require" && f[1] == "(":
+			inBlock = true
+		case len(f) == 3 && f[0] == "require":
+			out = append(out, [2]string{f[1], f[2]})
+		}
+	}
+	return out
+}
+
+// escapeModulePath is the module cache's case encoding: each upper-case
+// letter becomes "!" and its lower-case form.
+func escapeModulePath(p string) string {
+	var b strings.Builder
+	for _, r := range p {
+		if r >= 'A' && r <= 'Z' {
+			b.WriteByte('!')
+			r += 'a' - 'A'
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// goModDepsCached reports whether every module modFile requires is already
+// in the module cache, extracted or as its downloaded zip, so `go mod
+// download` has nothing to fetch.
+func goModDepsCached(modFile string) bool {
+	raw, ok := readLimited(modFile, maxCargoManifest)
+	if !ok {
+		return false
+	}
+	reqs := goModRequires(raw)
+	cache := goModCacheDir()
+	if len(reqs) == 0 || cache == "" {
+		return false
+	}
+	root, err := os.OpenRoot(cache)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	fsys := root.FS()
+	for _, r := range reqs {
+		mod, ver := escapeModulePath(r[0]), escapeModulePath(r[1])
+		if !fs.ValidPath(mod) || strings.Contains(ver, "/") {
+			return false
+		}
+		if fi, err := fs.Stat(fsys, mod+"@"+ver); err == nil && fi.IsDir() {
+			continue
+		}
+		if _, err := fs.Stat(fsys, path.Join("cache", "download", mod, "@v", ver+".zip")); err == nil {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // isGoToolchainCached reports whether the requested Go toolchain version (e.g. "go1.26.5")
 // is already present in the local Go module cache.
 func isGoToolchainCached(tc string) bool {
 	if tc == "" {
 		return false
 	}
-	modCache := os.Getenv("GOMODCACHE")
-	if modCache == "" {
-		if gp := os.Getenv("GOPATH"); gp != "" {
-			modCache = filepath.Join(gp, "pkg", "mod")
-		} else if home, err := os.UserHomeDir(); err == nil && home != "" {
-			modCache = filepath.Join(home, "go", "pkg", "mod")
-		}
-	}
+	modCache := goModCacheDir()
 	if modCache == "" {
 		return false
 	}

@@ -4198,7 +4198,7 @@ bytes. The SVG has no fonts, images, links or scripts.
 **Network requests** is read from `~/.graphlume/network.jsonl`. GraphLume's
 one download path (indexer provisioning and the opt-in semantic model) writes
 a line there before each HTTP request it sends, a redirect and a retry each
-counting once, and a request it cannot record is not sent. The line holds the
+counting once, and a request to the network it cannot record is not sent (one to this machine, such as a `--from` bundle on loopback, only warns). The line holds the
 time, the host and the file being fetched. The normal count is 0. Package
 managers GraphLume runs to install an indexer (`go install`, `npm`, `docker
 pull`) make their own requests, which are not in the count. Versions before

@@ -80,9 +80,10 @@ func TestVerifiedRecordsEveryRequestInTheLedger(t *testing.T) {
 	}
 }
 
-// TestARequestThatCannotBeRecordedIsNotSent: the ledger is written before the
-// request leaves, and a request it cannot record is not made, so the ledger
-// never shows fewer requests than were sent.
+// TestALedgerThatCannotBeWrittenWarnsOnceAndDoesNotBlock: a ledger that
+// cannot be opened (a read-only home directory) costs the record, not the
+// download. The user is warned once, and every request still goes out.
+// A request to the network that the ledger cannot record is not sent.
 func TestARequestThatCannotBeRecordedIsNotSent(t *testing.T) {
 	dir := t.TempDir()
 	blocker := filepath.Join(dir, "not-a-directory")
@@ -91,18 +92,46 @@ func TestARequestThatCannotBeRecordedIsNotSent(t *testing.T) {
 	}
 	SetLedger(filepath.Join(blocker, LedgerFile))
 	t.Cleanup(func() { SetLedger("") })
-
-	ts, calls := countingServer(t, []byte("x"))
+	// Past the test guard, so the ledger is what refuses; the .invalid host
+	// cannot be reached if it did not.
+	t.Setenv(TestNetworkEnv, "1")
 	dest := filepath.Join(dir, "x")
-	err := Verified(context.Background(), Request{URL: ts.URL, SHA256: digest([]byte("x")), Dest: dest, What: "x"})
-	if err == nil || !strings.Contains(err.Error(), "network ledger") {
-		t.Fatalf("err = %v, want a failure naming the network ledger", err)
-	}
-	if n := atomic.LoadInt32(calls); n != 0 {
-		t.Errorf("%d request(s) sent that the ledger could not record", n)
+	err := Verified(context.Background(), Request{URL: "https://example.invalid/x", SHA256: digest([]byte("x")), Dest: dest, What: "x"})
+	if err == nil || !strings.Contains(err.Error(), "network ledger") || !strings.Contains(err.Error(), "not sent") {
+		t.Fatalf("err = %v, want a refusal naming the network ledger", err)
 	}
 	if _, statErr := os.Stat(dest); statErr == nil {
 		t.Error("a file was left behind")
+	}
+}
+
+// A request to this machine (a --from bundle on 127.0.0.1) is sent even when
+// the ledger cannot be written, with one warning.
+func TestALedgerThatCannotBeWrittenWarnsOnceAndDoesNotBlock(t *testing.T) {
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	SetLedger(filepath.Join(blocker, LedgerFile))
+	t.Cleanup(func() { SetLedger("") })
+	var warnings []string
+	saved := ledgerWarn
+	ledgerWarn = func(msg string) { warnings = append(warnings, msg) }
+	t.Cleanup(func() { ledgerWarn = saved })
+
+	ts, calls := countingServer(t, []byte("x"))
+	for i := range 2 {
+		dest := filepath.Join(dir, "x"+strconv.Itoa(i))
+		if err := Verified(context.Background(), Request{URL: ts.URL, SHA256: digest([]byte("x")), Dest: dest, What: "x"}); err != nil {
+			t.Fatalf("download %d: %v", i, err)
+		}
+	}
+	if n := atomic.LoadInt32(calls); n != 2 {
+		t.Errorf("%d request(s) sent, want 2", n)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "network ledger") {
+		t.Fatalf("warnings = %q, want one naming the network ledger", warnings)
 	}
 }
 

@@ -13,9 +13,16 @@ import (
 type Release struct {
 	Version, License, Integrity             string
 	Dependencies, PeerDependencies, Scripts map[string]string
-	GypFile                                 bool
-	Published                               time.Time
+	// OptionalDependencies are installed by npm where they can be; OS and
+	// CPU restrict a package to some platforms.
+	OptionalDependencies map[string]string
+	OS, CPU              []string
+	GypFile              bool
+	Published            time.Time
 }
+
+// platformSpecific reports whether r runs only on some platforms.
+func (r Release) platformSpecific() bool { return len(r.OS) > 0 || len(r.CPU) > 0 }
 
 // Registry returns every release of an npm package, keyed by version.
 type Registry interface {
@@ -50,6 +57,11 @@ type placed struct {
 // is placed where Node would find it from its dependant's directory, and a
 // conflicting version is nested under the dependant. A package with an
 // install script or a native addon is refused.
+//
+// Optional dependencies are resolved as npm installs them, except one that
+// names an os or cpu: it is platform-specific, and the closure is installed
+// on every platform, so it is left out (it is optional, so the tool runs
+// without it). A required package that names an os or cpu is refused.
 func Resolve(reg Registry, top, topVersion string, exact map[string]string, before time.Time) (Closure, error) {
 	var cl Closure
 	cache := map[string]map[string]Release{}
@@ -78,6 +90,9 @@ func Resolve(reg Registry, top, topVersion string, exact map[string]string, befo
 		if err := checkScripts(name, version, r); err != nil {
 			return nil, err
 		}
+		if r.platformSpecific() {
+			return nil, fmt.Errorf("%s@%s runs only on some platforms (os %v, cpu %v): refusing", name, version, r.OS, r.CPU)
+		}
 		p := &placed{dir: dir, rel: r, pkg: Pkg{Name: name, Version: version, Integrity: r.Integrity, License: r.License}}
 		if dir != "node_modules/"+name {
 			p.pkg.InstallDir = dir
@@ -102,11 +117,31 @@ func Resolve(reg Registry, top, topVersion string, exact map[string]string, befo
 
 	for i := 0; i < len(queue); i++ {
 		dependant := queue[i]
-		for _, name := range sortedKeys(dependant.rel.Dependencies) {
-			rng := dependant.rel.Dependencies[name]
+		deps := map[string]string{}
+		for k, v := range dependant.rel.Dependencies {
+			deps[k] = v
+		}
+		for k, v := range dependant.rel.OptionalDependencies {
+			deps[k] = v // npm lets the optional entry win
+		}
+		for _, name := range sortedKeys(deps) {
+			rng := deps[name]
+			_, optional := dependant.rel.OptionalDependencies[name]
 			version, err := pick(releases, name, rng, exact, dependant.pkg, before)
 			if err != nil {
+				if optional {
+					continue
+				}
 				return cl, err
+			}
+			if optional {
+				rs, rerr := releases(name)
+				if rerr != nil {
+					return cl, rerr
+				}
+				if rs[version].platformSpecific() {
+					continue
+				}
 			}
 			hit := lookup(byDir, dependant.dir, name)
 			switch {

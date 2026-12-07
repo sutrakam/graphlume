@@ -26,13 +26,16 @@ import (
 )
 
 type version struct {
-	Version          string            `json:"version"`
-	License          any               `json:"license"`
-	Dependencies     map[string]string `json:"dependencies"`
-	PeerDependencies map[string]string `json:"peerDependencies"`
-	Scripts          map[string]string `json:"scripts"`
-	GypFile          any               `json:"gypfile"`
-	Dist             struct {
+	Version              string            `json:"version"`
+	License              any               `json:"license"`
+	Dependencies         map[string]string `json:"dependencies"`
+	OptionalDependencies map[string]string `json:"optionalDependencies"`
+	PeerDependencies     map[string]string `json:"peerDependencies"`
+	Scripts              map[string]string `json:"scripts"`
+	GypFile              any               `json:"gypfile"`
+	OS                   []string          `json:"os"`
+	CPU                  []string          `json:"cpu"`
+	Dist                 struct {
 		Integrity string `json:"integrity"`
 	} `json:"dist"`
 }
@@ -64,13 +67,16 @@ func (httpRegistry) Releases(name string) (map[string]Release, error) {
 	out := make(map[string]Release, len(doc.Versions))
 	for v, d := range doc.Versions {
 		r := Release{
-			Version:          v,
-			License:          license(d.License),
-			Integrity:        d.Dist.Integrity,
-			Dependencies:     d.Dependencies,
-			PeerDependencies: d.PeerDependencies,
-			Scripts:          d.Scripts,
-			GypFile:          d.GypFile == true,
+			Version:              v,
+			License:              license(d.License),
+			Integrity:            d.Dist.Integrity,
+			Dependencies:         d.Dependencies,
+			OptionalDependencies: d.OptionalDependencies,
+			PeerDependencies:     d.PeerDependencies,
+			Scripts:              d.Scripts,
+			OS:                   d.OS,
+			CPU:                  d.CPU,
+			GypFile:              d.GypFile == true,
 		}
 		if t, err := time.Parse(time.RFC3339, doc.Time[v]); err == nil {
 			r.Published = t

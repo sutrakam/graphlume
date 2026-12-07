@@ -97,6 +97,17 @@ func (p *Provisioner) archivedInstall(ctx context.Context, pin Pin) (Installed, 
 	return Installed{Indexer: pin.Indexer, Path: bin, Version: pin.Version}, nil
 }
 
+// stageFor makes an empty staging directory beside final, named so that
+// stalePartials finds it if the install is interrupted. Each call gets its
+// own, so installs running at once (two processes, or two goroutines of
+// one) never write into or remove each other's.
+func stageFor(final string) (string, error) {
+	if err := os.MkdirAll(filepath.Dir(final), 0o750); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(filepath.Dir(final), filepath.Base(final)+".partial-*")
+}
+
 // replaceDir moves the complete directory stage to final. An old final is
 // first moved aside whole, never deleted in place, so final only ever holds a
 // complete install. When another install of the same pin gets its copy in

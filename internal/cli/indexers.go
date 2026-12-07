@@ -224,6 +224,8 @@ func stepStatus(plan indexer.Plan, s indexer.Step) string {
 			names = append(names, string(t))
 		}
 		status = "blocked: needs " + strings.Join(names, ", ")
+	case s.NeedsManagedNode:
+		status = "needs node (managed Node is installed on the first run)"
 	case s.Blocked:
 		status = "blocked"
 	case s.NeedsProvision:
@@ -579,10 +581,14 @@ them again. It installs nothing.`,
 			// The Node is installed here, before the indexers are listed: the
 			// steps that need it stay blocked until it exists, and Execute
 			// never reaches a run with nothing runnable.
-			if plan.NeedsNode() && indexer.ManagedNodeAvailable() && !g.JSON {
+			// Under --json nothing is printed to stdout but the JSON, and
+			// nobody is asked: --managed-node, or managed_node with --yes, is
+			// the answer.
+			var nodeErr error
+			if plan.NeedsNode() && indexer.ManagedNodeAvailable() {
 				out := cmd.OutOrStdout()
 				ok := managedNode || (cfg.IndexerManagedNode && yes)
-				if !ok && isInteractiveTerminal() {
+				if !ok && !g.JSON && isInteractiveTerminal() {
 					fmt.Fprintf(out, "Node.js is not installed, and the Python and TypeScript indexers need it.\n"+
 						"GraphLume can download its own Node.js %s (official release, SHA-256 checked, about 30 MB).\n"+
 						"It stays in GraphLume's toolchain directory, is not added to your PATH, and is remembered as accuracy.indexers.managed_node.\n",
@@ -593,37 +599,48 @@ them again. It installs nothing.`,
 					}
 				}
 				if ok {
-					if !cfg.IndexerManagedNode {
-						path, perr := config.UserConfigPath()
-						if perr == nil {
-							perr = config.EnableManagedNode(path)
-						}
-						if perr != nil {
-							return fmt.Errorf("record managed_node: %w", perr)
-						}
-						cfg.IndexerManagedNode = true
-						g.cfg.IndexerManagedNode = true
-					}
 					// The yes above is the consent for this download.
 					np := plan
 					np.ManagedNode = true
 					prov := np.NewProvisioner(true, indexer.LogAudit{Logger: g.Log()}, nil)
 					prov.Log = g.Log()
 					stop := func() {}
-					if !g.Quiet {
+					if !g.Quiet && !g.JSON {
 						stop = whileRunning(NewUI(out), "Downloading Node.js "+indexer.ManagedNodeVersion)
 					}
 					_, nerr := prov.EnsureManagedNode(ctx)
 					stop()
+					replan := cfg
 					if nerr != nil {
-						fmt.Fprintf(out, "Node.js was not installed: %v\n", nerr)
+						nodeErr = fmt.Errorf("node.js was not installed: %w", nerr)
+						if !g.JSON {
+							fmt.Fprintf(out, "Node.js was not installed: %v\n", nerr)
+						}
+						// Execute is not to try the same download again.
+						replan.IndexerManagedNode = false
 					} else {
-						fmt.Fprintf(out, "Node.js %s is installed for GraphLume and not added to your PATH.\n", indexer.ManagedNodeVersion)
+						if !g.JSON {
+							fmt.Fprintf(out, "Node.js %s is installed for GraphLume and not added to your PATH.\n", indexer.ManagedNodeVersion)
+						}
+						// Recorded only now that the Node exists. This run uses
+						// it whether or not the record can be written.
+						if !cfg.IndexerManagedNode {
+							path, perr := config.UserConfigPath()
+							if perr == nil {
+								perr = config.EnableManagedNode(path)
+							}
+							if perr != nil {
+								fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not record accuracy.indexers.managed_node: %v\n", perr)
+							}
+							g.cfg.IndexerManagedNode = true
+						}
+						cfg.IndexerManagedNode = true
+						replan = cfg
 					}
-					if plan, err = indexer.NewPlanWith(ctx, cfg.RepoRoot, cfg, indexer.Options{AllowRepoBuild: allowBuild}); err != nil {
+					if plan, err = indexer.NewPlanWith(ctx, cfg.RepoRoot, replan, indexer.Options{AllowRepoBuild: allowBuild}); err != nil {
 						return fmt.Errorf("plan indexers: %w", err)
 					}
-				} else {
+				} else if !g.JSON {
 					fmt.Fprintln(out, "Node.js stays missing, so those indexers are skipped. To install it: graphlume indexers install --managed-node, or https://nodejs.org/en/download")
 				}
 			}
@@ -679,9 +696,15 @@ them again. It installs nothing.`,
 			if err != nil {
 				return err
 			}
+			// An install that failed is a failed `indexers install`, whatever
+			// accuracy.mode lets a run carry on without.
+			failed := installFailure(nodeErr, results.Skipped)
 
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), results)
+				if jerr := emitJSON(cmd.OutOrStdout(), results); jerr != nil {
+					return jerr
+				}
+				return failed
 			}
 			out := cmd.OutOrStdout()
 			for _, e := range results.Indexes {
@@ -704,10 +727,14 @@ them again. It installs nothing.`,
 						same++
 					}
 				}
+				reason := s.Reason
+				if s.NotInstalled && s.Err != nil && !strings.Contains(reason, s.Err.Error()) {
+					reason += ": " + s.Err.Error()
+				}
 				if same > 1 {
-					fmt.Fprintf(out, "  %-16s skipped on %d projects: %s\n", s.Indexer, same, s.Reason)
+					fmt.Fprintf(out, "  %-16s skipped on %d projects: %s\n", s.Indexer, same, reason)
 				} else {
-					fmt.Fprintf(out, "  %-16s skipped: %s\n", s.Indexer, s.Reason)
+					fmt.Fprintf(out, "  %-16s skipped: %s\n", s.Indexer, reason)
 				}
 				// The indexer's own words. Without them "indexer failed" is a
 				// dead end: the cause is usually a build detail only the tool
@@ -718,7 +745,7 @@ them again. It installs nothing.`,
 					}
 				}
 			}
-			return nil
+			return failed
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "install without prompting (still verifies digests)")
@@ -737,6 +764,23 @@ them again. It installs nothing.`,
 	cmd.Flags().StringVar(&outDir, "out-dir", "",
 		"write .scip files here (created if absent, must be empty) instead of a temporary directory")
 	return cmd
+}
+
+// installFailure is the error `indexers install` exits with when the Node it
+// was asked for, or an indexer, could not be installed; nil otherwise.
+func installFailure(nodeErr error, skipped []indexer.Skip) error {
+	if nodeErr != nil {
+		return nodeErr
+	}
+	for _, s := range skipped {
+		if s.NotInstalled {
+			if s.Err != nil {
+				return fmt.Errorf("%s: %s: %w", s.Indexer, s.Reason, s.Err)
+			}
+			return fmt.Errorf("%s: %s", s.Indexer, s.Reason)
+		}
+	}
+	return nil
 }
 
 // statusCell colours an indexer status at a terminal: ready or built in
@@ -855,11 +899,13 @@ Docker images are not bundled; use docker save for those.`,
 			}
 			ctx := cmd.Context()
 			cfg := g.Config()
-			plan, err := indexer.NewPlan(ctx, cfg.RepoRoot, cfg)
-			if err != nil {
-				return fmt.Errorf("plan indexers: %w", err)
-			}
-			prov := plan.NewProvisioner(false, indexer.LogAudit{Logger: g.Log()}, nil)
+			// A pack is the same whatever repository this runs in: only the
+			// configuration's provisioning settings matter, so the working
+			// directory is not walked for projects.
+			prov := indexer.Plan{
+				ProvisionPolicy: cfg.ProvisionPolicy, Restrictions: cfg.Restrictions,
+				NPMInstall: cfg.IndexerNPMInstall, ManagedNode: cfg.IndexerManagedNode, Timeout: cfg.IndexerTimeout,
+			}.NewProvisioner(false, indexer.LogAudit{Logger: g.Log()}, nil)
 			prov.Log = g.Log()
 			if err := prov.WriteBundle(ctx, out, platform); err != nil {
 				return err

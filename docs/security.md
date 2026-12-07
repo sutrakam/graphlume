@@ -339,7 +339,8 @@ By default, nothing GraphLume does makes a network request.
 - The requests it does make once you consent (indexer provisioning, the
   semantic model) all leave through one download path, which records each one
   in `~/.graphlume/network.jsonl` (time, host, file) before sending it and does
-  not send a request it cannot record. `graphlume stats --card` counts them;
+  not send a request to the network it cannot record (a request to this machine,
+  such as an offline bundle on `127.0.0.1`, only warns). `graphlume stats --card` counts them;
   the normal count is 0. Package managers GraphLume runs to install an indexer
   make their own requests, which that count does not include.
 

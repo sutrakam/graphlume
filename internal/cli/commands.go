@@ -1111,7 +1111,14 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				}
 				home, _ := os.UserHomeDir()
 				gaps := indexer.OfflineGaps(plan, indexer.SetupEnv{GOOS: runtime.GOOS, LookPath: exec.LookPath, Home: home})
-				return renderDoctor(cmd, g, []check{offlineCheck(gaps, indexer.HostPlatform(), indexer.ShippedToolchainsDir())}, nil, strict)
+				checks := []check{offlineCheck(gaps, indexer.HostPlatform(), indexer.ShippedToolchainsDir())}
+				if g.configErr != nil {
+					// The answer above is for the defaults, not for the
+					// configuration the user wrote.
+					checks = append(checks, check{Name: "configuration", Status: "fail", Detail: g.configErr.Error(),
+						Remedy: "fix the file named above; the answer above is for the defaults until it reads"})
+				}
+				return renderDoctor(cmd, g, checks, nil, strict)
 			}
 			if bundle {
 				return runGenerateBundle(cmd, g, bundleOut)
@@ -2664,6 +2671,13 @@ func offlineCheck(gaps []indexer.SetupItem, platform, shipped string) check {
 func shippedToolchainsCheck(root string) check {
 	c := check{Name: "shipped toolchains"}
 	bad, err := indexer.VerifyShippedToolchains(root)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		c.Status = "fail"
+		c.Detail = "the full edition's toolchains in " + root + " cannot be verified: " + err.Error()
+		c.Impact = "what GraphLume runs from that folder may not be the pinned releases"
+		c.Remedy = "reinstall the full edition"
+		return c
+	}
 	if err != nil {
 		c.Status = "warn"
 		c.Detail = "no full-edition toolchains beside this binary (" + root + ")"

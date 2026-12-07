@@ -119,7 +119,13 @@ func (s *guidedSetup) bundle(items []indexer.SetupItem) map[string]bool {
 var (
 	setupPackAvailable = indexer.PackAvailable
 	setupInstallPack   = func(s *guidedSetup, only *indexer.PackSelection) ([]string, error) {
-		prov := indexer.Plan{ProvisionPolicy: config.ProvisionAuto, Restrictions: s.cfg.Restrictions,
+		// The picks are the consent a prompt policy asks for, so they run as
+		// auto; provision: never still installs nothing.
+		policy := config.ProvisionAuto
+		if s.cfg.ProvisionPolicy == config.ProvisionNever {
+			policy = config.ProvisionNever
+		}
+		prov := indexer.Plan{ProvisionPolicy: policy, Restrictions: s.cfg.Restrictions,
 			Timeout: s.cfg.IndexerTimeout, NPMInstall: s.cfg.IndexerNPMInstall}.
 			NewProvisioner(true, indexer.LogAudit{Logger: s.g.Log()}, nil)
 		prov.Log = s.g.Log()

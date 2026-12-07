@@ -9,6 +9,7 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -281,5 +282,33 @@ func TestAnUnsetInstallMethodIsNative(t *testing.T) {
 	}
 	if !errors.Is(err, download.ErrOffline) {
 		t.Fatalf("err = %v, want the native download refused offline", err)
+	}
+}
+
+// M2: a package with a hoisted and a nested version gives the top package
+// the hoisted one, whichever is listed last.
+func TestNPMCILockfileTopDependsOnTheHoistedVersion(t *testing.T) {
+	m := NPMManifest{
+		Top: NPMPackage{Name: "tool", Version: "1.0.0"},
+		Deps: []NPMPackage{
+			{Name: "a", Version: "1.0.0"},
+			{Name: "b", Version: "1.0.0"},
+			{Name: "a", Version: "2.0.0", InstallDir: "node_modules/b/node_modules/a"},
+		},
+	}
+	_, lock, err := npmCIFiles(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Packages map[string]struct {
+			Dependencies map[string]string `json:"dependencies"`
+		} `json:"packages"`
+	}
+	if err := json.Unmarshal(lock, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Packages["node_modules/tool"].Dependencies["a"]; got != "1.0.0" {
+		t.Fatalf("tool depends on a@%s, want the hoisted 1.0.0", got)
 	}
 }

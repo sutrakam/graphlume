@@ -3,8 +3,11 @@
 # The lean image (Dockerfile) is FROM scratch and proves Go only. This one is
 # debian:bookworm-slim with the full edition's toolchains staged where the
 # binary looks for them (<bin>/../share/graphlume/toolchains), the Go standard
-# library source go/types reads, git and python3, so Go, TypeScript, Python,
-# Svelte and Ruby are proven with no network from the first run.
+# library source go/types reads, git and python3, so Go, TypeScript, Python
+# and Svelte are proven with no network from the first run, on linux/amd64
+# and linux/arm64. scip-ruby and scip-clang have pinned releases for
+# linux/amd64 only, so Ruby (and C/C++, with --allow-repo-build) is proven
+# only in the linux/amd64 image.
 #
 #   docker build -f Dockerfile.full -t graphlume:full .
 #   docker run --rm --network none -v "$PWD:/workspace" graphlume:full index
@@ -18,8 +21,10 @@ ARG GO_VERSION=1.26.11
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-bookworm AS build
 
-ARG TARGETOS
-ARG TARGETARCH
+# BuildKit sets these to the target platform; the defaults are for a builder
+# that does not.
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
@@ -50,7 +55,7 @@ ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
 
 LABEL org.opencontainers.image.title="GraphLume (full edition)" \
-      org.opencontainers.image.description="GraphLume with every pinned compiler indexer pre-installed: Go, TypeScript, Python, Svelte and Ruby proven with no network." \
+      org.opencontainers.image.description="GraphLume with every pinned compiler indexer pre-installed: Go, TypeScript, Python and Svelte proven with no network; Ruby too on linux/amd64." \
       org.opencontainers.image.url="https://github.com/satyendrakumarsingh/graphlume" \
       org.opencontainers.image.source="https://github.com/satyendrakumarsingh/graphlume" \
       org.opencontainers.image.vendor="Sutrakam" \

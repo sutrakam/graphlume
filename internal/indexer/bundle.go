@@ -18,7 +18,9 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/archive"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/satyendrakumarsingh/graphlume/internal/errs"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
@@ -249,7 +251,16 @@ func (s *PackSelection) wantsNode() bool { return s == nil || s.Node }
 func RunsOnNode(ix Indexer) bool { return slices.Contains(npmClosures, ix) }
 
 // InstallFromBundleOnly is InstallFromBundle limited to sel.
+//
+// The provisioning policy applies as it does to a download: under never
+// nothing is installed, and under prompt each install needs a yes (the
+// Prompt, or AssumeYes). A closure the pack holds only part of, or an
+// indexer or Node the selection names that the pack lacks, is an error.
 func (p *Provisioner) InstallFromBundleOnly(ctx context.Context, bundle string, sel *PackSelection) ([]string, error) {
+	if p.Policy == config.ProvisionNever {
+		return nil, errs.Wrap(errs.KindInvalid, "indexer.InstallFromBundle",
+			fmt.Errorf("%w: accuracy.indexers.provision is never, so nothing is installed from %s", ErrProvisionNotPermitted, bundle))
+	}
 	if by := p.Restrictions.DownloadsForbiddenBy; by != "" {
 		// Only the strongest layer is named in DownloadsForbiddenBy; a
 		// policy, user or repository lock is kept in DownloadsLockedBy even
@@ -298,18 +309,30 @@ func (p *Provisioner) InstallFromBundleOnly(ctx context.Context, bundle string, 
 		return err == nil
 	}
 	local := func(pk NPMPackage) string { return base + "/" + npmBundlePath(pk) }
+	named := func(ix Indexer) bool { return sel != nil && slices.Contains(sel.Indexers, ix) }
+	agreed := func(ix Indexer, version string, ch Channel) error {
+		return p.consent(ctx, ProvisionRequest{Indexer: ix, Version: version, Channel: ch,
+			Ref: string(ix) + "@" + version + " from " + filepath.Base(bundle), Mutates: true})
+	}
 	var installed []string
-	var errs []error
+	var failures []error
 	for _, ix := range npmClosures {
 		m, ok := NPMManifestFor(ix)
 		if !ok || !sel.wants(ix) {
 			continue
 		}
-		all := true
+		var missing []string
 		for _, pk := range append([]NPMPackage{m.Top}, m.Deps...) {
-			all = all && present(bundleEntry{Path: npmBundlePath(pk)})
+			if !present(bundleEntry{Path: npmBundlePath(pk)}) {
+				missing = append(missing, pk.Name+"@"+pk.Version)
+			}
 		}
-		if !all {
+		if len(missing) > 0 {
+			// A pack without the closure's own package does not carry it;
+			// one with the package and not all its dependencies is broken.
+			if present(bundleEntry{Path: npmBundlePath(m.Top)}) || named(ix) {
+				failures = append(failures, fmt.Errorf("%s: the pack does not hold %s", ix, strings.Join(missing, ", ")))
+			}
 			continue
 		}
 		var pin Pin
@@ -318,38 +341,61 @@ func (p *Provisioner) InstallFromBundleOnly(ctx context.Context, bundle string, 
 				pin = pp
 			}
 		}
+		if err := agreed(ix, pin.Version, ChannelNPM); err != nil {
+			failures = append(failures, err)
+			continue
+		}
 		if _, err := p.nativeInstallManifest(ctx, pin, m, local); err != nil {
-			errs = append(errs, err)
+			failures = append(failures, err)
 			continue
 		}
 		installed = append(installed, string(ix)+"@"+pin.Version)
 	}
 	for _, pin := range fetchable {
 		e := bundleEntry{Path: "release/" + pin.Binary + "-" + pin.Version}
-		if pin.Channel != ChannelStandaloneRelease || !sel.wants(pin.Indexer) || !present(e) {
+		if pin.Channel != ChannelStandaloneRelease || !sel.wants(pin.Indexer) {
+			continue
+		}
+		if !present(e) {
+			if named(pin.Indexer) {
+				failures = append(failures, fmt.Errorf("%s: the pack does not hold %s", pin.Indexer, e.Path))
+			}
+			continue
+		}
+		if err := agreed(pin.Indexer, pin.Version, ChannelStandaloneRelease); err != nil {
+			failures = append(failures, err)
 			continue
 		}
 		local := pin
 		local.ReleaseURL = base + "/" + e.Path
 		if _, err := p.standaloneInstall(ctx, local); err != nil {
-			errs = append(errs, err)
+			failures = append(failures, err)
 			continue
 		}
 		installed = append(installed, string(pin.Indexer)+"@"+pin.Version)
 	}
 	if np, ok := nodePinFor(want); ok && sel.wantsNode() {
 		e := bundleEntry{Path: "node/" + path.Base(np.URL)}
-		if present(e) {
+		switch {
+		case !present(e):
+			if sel != nil && sel.Node {
+				failures = append(failures, fmt.Errorf("node: the pack does not hold %s", e.Path))
+			}
+		default:
+			if err := agreed("node", np.Version, ChannelStandaloneRelease); err != nil {
+				failures = append(failures, err)
+				break
+			}
 			local := np
 			local.URL = base + "/" + e.Path
 			if _, err := p.installManagedNode(ctx, local); err != nil {
-				errs = append(errs, err)
+				failures = append(failures, err)
 			} else {
 				installed = append(installed, "node@"+np.Version)
 			}
 		}
 	}
-	return installed, errors.Join(errs...)
+	return installed, errors.Join(failures...)
 }
 
 // serveDir serves dir on a loopback port until stop is called.

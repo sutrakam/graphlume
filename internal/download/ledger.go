@@ -25,8 +25,11 @@ import (
 // they are counted: each HTTP request (a redirect and a retry each count) is
 // one line in ~/.graphlume/network.jsonl, written before the request is sent.
 // A request the ledger cannot record is not sent, so the ledger never shows
-// fewer requests than were made. `graphlume stats --card` reads it back; the
-// normal count is zero.
+// fewer network requests than were made. The one exception is a request to
+// this machine (an offline bundle served on loopback): it never reaches the
+// network, so a ledger that cannot be written (a read-only home directory)
+// only warns once, on standard error. `graphlume stats --card` reads it back;
+// the normal count is zero.
 //
 // Recording is turned on by the program, not by default: the CLI calls
 // SetLedger as it starts, and a test of another package or a library user that
@@ -98,12 +101,27 @@ type ledgerTransport struct {
 	w  *auditfile.Writer
 }
 
+// ledgerWarn receives the one warning about a ledger that cannot be
+// written. A variable for tests.
+var ledgerWarn = func(msg string) { fmt.Fprintln(os.Stderr, "warning: "+msg) }
+
+// ledgerWarned holds the ledger paths already warned about.
+var ledgerWarned sync.Map
+
 func (t *ledgerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := t.record(req); err != nil {
-		if req.Body != nil {
-			_ = req.Body.Close()
+		if !loopback(req.URL.Hostname()) {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return nil, &localError{fmt.Errorf("network ledger %s: %w; the request was not sent", t.path, err)}
 		}
-		return nil, &localError{fmt.Errorf("network ledger %s: %w; the request was not sent", t.path, err)}
+		// A request to this machine (an offline bundle served on
+		// 127.0.0.1) never reaches the network, so a home directory the
+		// ledger cannot be written in does not stop it.
+		if _, seen := ledgerWarned.LoadOrStore(t.path, true); !seen {
+			ledgerWarn(fmt.Sprintf("network ledger %s cannot be written (%v); requests to this machine are sent but not recorded", t.path, err))
+		}
 	}
 	return t.base.RoundTrip(req)
 }

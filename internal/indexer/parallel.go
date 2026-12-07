@@ -49,7 +49,7 @@ func executeParallel(ctx context.Context, plan Plan, runnable []Step, prov *Prov
 				}
 				skip := Skip{
 					Project: s.Project, Indexer: s.Indexer,
-					Reason: "could not install " + s.Pin.Ref(), Err: err,
+					Reason: "could not install " + s.Pin.Ref(), Err: err, NotInstalled: true,
 				}
 				res.Skipped = append(res.Skipped, skip)
 				if opts.OnStepDone != nil {

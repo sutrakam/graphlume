@@ -2,8 +2,11 @@ package indexer
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -181,19 +184,53 @@ func WriteShippedManifest(root, platform string) error {
 }
 
 // VerifyShippedToolchains re-hashes every file root's marker lists and
-// returns those missing or changed. It fails only when there is no marker.
+// returns those missing or changed. A file that is not a regular file (a
+// link, wherever it leads) counts as changed. The error wraps
+// fs.ErrNotExist when there is no marker; any other error is a marker that
+// cannot be trusted: unreadable, listing a path outside the folder or no
+// files at all, or made for another platform.
 func VerifyShippedToolchains(root string) (bad []string, err error) {
 	m, err := readShippedManifest(root)
 	if err != nil {
 		return nil, err
 	}
+	if len(m.Files) == 0 {
+		return nil, fmt.Errorf("%s lists no files", ShippedMarker)
+	}
+	if m.Platform != hostPlatform() {
+		return nil, fmt.Errorf("%s is for %s; this machine is %s", ShippedMarker, m.Platform, hostPlatform())
+	}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }()
 	for _, f := range m.Files {
-		got, err := download.SHA256File(filepath.Join(root, filepath.FromSlash(f.Path)))
-		if err != nil || !download.EqualHex(got, f.SHA256) {
+		if !shippedFileMatches(r, f) {
 			bad = append(bad, f.Path)
 		}
 	}
 	return bad, nil
+}
+
+// shippedFileMatches reports whether f is a regular file under r with the
+// recorded size and SHA-256. Nothing is followed out of the folder.
+func shippedFileMatches(r *os.Root, f shippedFile) bool {
+	name := filepath.FromSlash(f.Path)
+	fi, err := r.Lstat(name)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() != f.Size {
+		return false
+	}
+	fh, err := r.Open(name)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = fh.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, fh); err != nil {
+		return false
+	}
+	return download.EqualHex(hex.EncodeToString(h.Sum(nil)), f.SHA256)
 }
 
 // StageToolchains installs pack, for the platform its manifest names, into

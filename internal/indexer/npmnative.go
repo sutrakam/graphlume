@@ -66,14 +66,11 @@ func (p *Provisioner) nativeInstallManifest(ctx context.Context, pin Pin, m NPMM
 	if final == "" {
 		return Installed{}, errs.New(errs.KindInternal, op, "unable to locate the user cache directory for toolchains")
 	}
-	stage := fmt.Sprintf("%s.partial-%d", final, os.Getpid())
-	_ = os.RemoveAll(stage)
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.RemoveAll(stage)
-		}
-	}()
+	stage, err := stageFor(final)
+	if err != nil {
+		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
 	scratch, cleanup, err := scratchDir("npm-native")
 	if err != nil {
 		return Installed{}, err
@@ -106,11 +103,9 @@ func (p *Provisioner) nativeInstallManifest(ctx context.Context, pin Pin, m NPMM
 	if err := writeInstalledMarker(stage, m); err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
 	}
-	_ = os.RemoveAll(final)
-	if err := os.Rename(stage, final); err != nil {
+	if err := replaceDir(stage, final, filepath.Join(final, npmInstalledMarker)); err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
 	}
-	ok = true
 	recordErr(p.Audit, ActionProvision, AuditRecord{Indexer: pin.Indexer, Language: pin.Language}, nil)
 	return Installed{Indexer: pin.Indexer, Version: pin.Version, Path: path}, nil
 }
@@ -188,9 +183,14 @@ func npmCIFiles(m NPMManifest) (pkgJSON, lock []byte, err error) {
 	if pkgJSON, err = json.MarshalIndent(pkg, "", "  "); err != nil {
 		return nil, nil, err
 	}
+	// The top package's view is the hoisted copy of each package: a copy
+	// nested under another package is found from its own location key, and
+	// must not stand in for the hoisted one.
 	topDeps := map[string]string{}
 	for _, d := range m.Deps {
-		topDeps[d.Name] = d.Version
+		if d.Dir() == "node_modules/"+d.Name {
+			topDeps[d.Name] = d.Version
+		}
 	}
 	packages := map[string]any{
 		"": map[string]any{"name": "graphlume-toolchain", "version": "0.0.0",
@@ -223,17 +223,11 @@ func (p *Provisioner) npmCIInstall(ctx context.Context, pin Pin, m NPMManifest) 
 	if final == "" {
 		return Installed{}, errs.New(errs.KindInternal, op, "unable to locate the user cache directory for toolchains")
 	}
-	stage := fmt.Sprintf("%s.partial-%d", final, os.Getpid())
-	_ = os.RemoveAll(stage)
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.RemoveAll(stage)
-		}
-	}()
-	if err := os.MkdirAll(stage, 0o750); err != nil {
+	stage, err := stageFor(final)
+	if err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
 	}
+	defer func() { _ = os.RemoveAll(stage) }()
 	pkgJSON, lock, err := npmCIFiles(m)
 	if err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
@@ -263,10 +257,8 @@ func (p *Provisioner) npmCIInstall(ctx context.Context, pin Pin, m NPMManifest) 
 	if err := writeInstalledMarker(stage, m); err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
 	}
-	_ = os.RemoveAll(final)
-	if err := os.Rename(stage, final); err != nil {
+	if err := replaceDir(stage, final, filepath.Join(final, npmInstalledMarker)); err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
 	}
-	ok = true
 	return Installed{Indexer: pin.Indexer, Version: pin.Version, Path: path}, nil
 }

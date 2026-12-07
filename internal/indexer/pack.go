@@ -3,9 +3,13 @@ package indexer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/errs"
 )
 
 // The release stamps these after building the packs, so a pack's digest is a
@@ -57,6 +61,12 @@ func PackAvailable() bool {
 // the user's consent; GRAPHLUME_OFFLINE and policy still apply. A non-nil
 // sel installs only what it names (see InstallFromBundleOnly).
 func (p *Provisioner) InstallPack(ctx context.Context, sel *PackSelection) ([]string, error) {
+	if p.Policy == config.ProvisionNever {
+		// Refused before the download, not after: a pack that may not be
+		// installed is not fetched either.
+		return nil, errs.Wrap(errs.KindInvalid, "indexer.InstallPack",
+			fmt.Errorf("%w: accuracy.indexers.provision is never, so the toolchain pack is not installed", ErrProvisionNotPermitted))
+	}
 	url, sum, ok := packFor(p.platform())
 	if !ok {
 		return nil, ErrNoPack

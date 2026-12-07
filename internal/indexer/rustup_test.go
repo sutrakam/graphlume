@@ -120,3 +120,19 @@ func TestRustAnalyzerOnPathThatCannotRunFallsBackToThePinnedOneWithoutRustup(t *
 		t.Fatalf("Available = %+v, %v; want the pinned binary", inst, ok)
 	}
 }
+
+// M6: rustup reads a rust-toolchain.toml in its working directory, so the
+// question is asked from the temporary directory, as every probe is, and a
+// repository's toolchain file cannot change the answer or install anything.
+func TestRustupWhichRunsOutsideTheProject(t *testing.T) {
+	r := newFakeRunner("rustup")
+	var dir string
+	r.handlers["rustup"] = func(c Command) (Result, error) {
+		dir = c.Dir
+		return Result{ExitCode: 1}, nil
+	}
+	_, _ = rustupWhich(context.Background(), r, &MemoryAudit{})
+	if dir != os.TempDir() {
+		t.Fatalf("rustup which ran in %q, want %q", dir, os.TempDir())
+	}
+}

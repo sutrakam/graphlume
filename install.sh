@@ -63,8 +63,10 @@ if [ "$os" = "darwin" ] && [ "$arch" = "amd64" ] && [ "$(sysctl -n sysctl.proc_t
 fi
 
 # is_musl: a Linux whose C library is musl (Alpine), as GraphLume itself
-# decides it: ldd says musl, or /lib/ld-musl-*.so.1 exists and no
-# /lib*/ld-linux-*.so.* does.
+# decides it: ldd says musl, or /lib/ld-musl-*.so.1 exists and every
+# /lib*/ld-linux-*.so.* leads to the musl loader or to gcompat (what
+# Alpine's libc6-compat and gcompat install). A real glibc loader beside
+# musl's means glibc.
 is_musl() {
   case "$(ldd --version 2>&1)" in
     *musl*) return 0 ;;
@@ -72,7 +74,12 @@ is_musl() {
   for f in /lib/ld-musl-*.so.1; do
     [ -e "$f" ] || return 1
     for g in /lib*/ld-linux-*.so.*; do
-      [ -e "$g" ] && return 1
+      [ -e "$g" ] || continue
+      target="$(readlink -f "$g" 2>/dev/null || echo "$g")"
+      case "${target##*/}" in
+        ld-musl-*|*gcompat*) ;;
+        *) return 1 ;;
+      esac
     done
     return 0
   done
@@ -226,6 +233,10 @@ fi
 # and the workflow in step.
 tar -xzf "${tmp}/${archive}" -C "$tmp"
 mkdir -p "$INSTALL_DIR"
+# Absolute and with links resolved, as GraphLume finds its own directory:
+# the full edition's share folder goes beside it, and dirname of a relative
+# --dir (such as .) named the wrong place.
+INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd -P)"
 extracted="${tmp}/graphlume"
 if [ "$FULL" = 1 ]; then
   extracted="${tmp}/bin/graphlume"

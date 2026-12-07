@@ -631,11 +631,12 @@ func (p *Provisioner) Available(ctx context.Context, pin Pin) (Installed, bool) 
 			if pin.Indexer == SCIPRustAnalyzer {
 				return inst, false
 			}
-		case pin.Indexer == SCIPRustAnalyzer:
-			// rustup puts a `rust-analyzer` proxy on PATH whether or not the
-			// component is installed; without it the proxy exits non-zero on
-			// every call. A binary that cannot report its version is not
-			// something to run, and setup offers the component instead.
+		default:
+			// A binary that cannot report its version is not something to
+			// run: a script whose interpreter is gone, a broken install, or
+			// the `rust-analyzer` proxy rustup puts on PATH whether or not
+			// the component is installed. Reporting it ready sent a run to
+			// fail; not available lets setup and Ensure offer the pin.
 			return Installed{}, false
 		}
 	}
@@ -946,7 +947,7 @@ func (p *Provisioner) npmInstall(ctx context.Context, pin Pin) (Installed, error
 			"--no-audit", "--no-fund", "--loglevel", "error",
 		}, tarballs...),
 		Dir:     scratch,
-		Env:     os.Environ(),
+		Env:     download.ChildEnv(os.Environ()),
 		Timeout: p.timeout(),
 	}
 	res, runErr := p.Runner.Run(ctx, installCmd)
@@ -978,7 +979,7 @@ func (p *Provisioner) packVerified(ctx context.Context, npmBin, dir string, pin 
 			"--no-audit", "--no-fund", "--loglevel", "error",
 		},
 		Dir:     dir,
-		Env:     os.Environ(),
+		Env:     download.ChildEnv(os.Environ()),
 		Timeout: p.timeout(),
 	})
 	recordErr(p.Audit, ActionProvision, AuditRecord{Indexer: pin.Indexer, Language: pin.Language, Result: res}, runErr)
@@ -1261,8 +1262,14 @@ func (p *Provisioner) standaloneInstall(ctx context.Context, pin Pin) (Installed
 	if err := os.MkdirAll(binDir, 0o750); err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.standaloneInstall", err)
 	}
-	tmpFile := filepath.Join(binDir, fmt.Sprintf(".%s.%d.download", pin.Binary, os.Getpid()))
-	defer func() { _ = os.Remove(tmpFile) }()
+	// A directory of its own for each download, so two installs of the same
+	// pin at once never write the same file.
+	tmpDir, err := os.MkdirTemp(binDir, "."+pin.Binary+".download-*")
+	if err != nil {
+		return Installed{}, errs.Wrap(errs.KindInternal, "indexer.standaloneInstall", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	tmpFile := filepath.Join(tmpDir, pin.Binary)
 	if err := p.fetchVerified(ctx, pin.ReleaseURL, pin.ReleaseSHA256, tmpFile, 0o700, pin.Binary); err != nil {
 		return Installed{}, err
 	}

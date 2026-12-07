@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -69,5 +70,24 @@ func TestInstallPackWithoutARecordedPack(t *testing.T) {
 	withPackBuild(t, "v9.9.9", "plan9/386="+hex.EncodeToString(make([]byte, 32)), "http://127.0.0.1:1/")
 	if _, err := prov.InstallPack(context.Background(), nil); !errors.Is(err, ErrNoPack) {
 		t.Fatalf("no digest for this platform: %v", err)
+	}
+}
+
+// Under provision: never the pack is not even downloaded.
+func TestInstallPackUnderNeverDownloadsNothing(t *testing.T) {
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		http.NotFound(w, nil)
+	}))
+	defer srv.Close()
+	withPackBuild(t, "v9.9.9", hostPlatform()+"="+hex.EncodeToString(make([]byte, 32)), srv.URL+"/")
+	prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionNever, Audit: &MemoryAudit{}}
+	if _, err := prov.InstallPack(context.Background(), nil); !errors.Is(err, ErrProvisionNotPermitted) {
+		t.Fatalf("err = %v, want ErrProvisionNotPermitted", err)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Errorf("%d request(s) for a pack that may not be installed", n)
 	}
 }

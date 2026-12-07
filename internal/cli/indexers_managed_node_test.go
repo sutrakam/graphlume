@@ -3,9 +3,11 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 )
@@ -51,5 +53,66 @@ func TestIndexersInstallManagedNodeOfflineSaysWhy(t *testing.T) {
 	out, _ := run(t, root, "indexers", "install", "--yes", "--managed-node")
 	if !strings.Contains(out, download.OfflineEnv) {
 		t.Fatalf("offline reason missing:\n%s", out)
+	}
+}
+
+// H3: --json is no reason to skip the Node the user asked for with
+// --managed-node. In a test the fetch is refused by the network guard, and
+// the command says so with a non-zero exit.
+func TestIndexersInstallManagedNodeJSONStillFetches(t *testing.T) {
+	root := noNodeTSRepo(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(download.OfflineEnv, "")
+	t.Setenv(download.TestNetworkEnv, "")
+	out, err := run(t, root, "--json", "indexers", "install", "--yes", "--managed-node")
+	if err == nil || !strings.Contains(err.Error(), "tried to reach the network") {
+		t.Fatalf("err = %v, want the refused Node download\n%s", err, out)
+	}
+}
+
+// H3: managed_node is recorded in the user config only once the Node is
+// installed: an offline run leaves the config as it was, and fails.
+func TestIndexersInstallManagedNodeOfflineLeavesConfigAlone(t *testing.T) {
+	root := noNodeTSRepo(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(download.OfflineEnv, "1")
+	out, err := run(t, root, "indexers", "install", "--yes", "--managed-node")
+	if err == nil {
+		t.Fatalf("offline --managed-node exited 0:\n%s", out)
+	}
+	path, perr := config.UserConfigPath()
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if b, rerr := os.ReadFile(path); rerr == nil && strings.Contains(string(b), "managed_node") { //nolint:gosec // test temp path
+		t.Fatalf("managed_node recorded before any Node was installed:\n%s", b)
+	}
+}
+
+// H3: an indexer that could not be installed is a failed install, whatever
+// accuracy.mode says.
+func TestIndexersInstallFailsWhenAnIndexerCannotBeInstalled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script stands in for node")
+	}
+	root := isolate(t)
+	t.Setenv("HOME", t.TempDir())
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv(indexer.ToolchainDirEnv, t.TempDir())
+	t.Setenv(download.OfflineEnv, "")
+	t.Setenv(download.TestNetworkEnv, "")
+	if err := os.WriteFile(filepath.Join(bin, "node"), []byte("#!/bin/sh\necho v24.22.3\n"), 0o755); err != nil { //nolint:gosec // test stand-in executable
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"pyproject.toml": "[project]\nname = \"x\"\n", "a.py": "x = 1\n"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No --yes and no terminal: the install is refused for want of consent.
+	out, err := run(t, root, "indexers", "install")
+	if err == nil {
+		t.Fatalf("an indexer that was not installed exited 0:\n%s", out)
 	}
 }

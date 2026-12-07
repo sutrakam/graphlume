@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 )
 
@@ -426,4 +427,79 @@ func TestIndexersListCMakeNote(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	out := runIndexersList(t, cmakeRepo(t))
 	mustContain(t, out, "CMake", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON")
+}
+
+// failingReader fails the test on any read: nothing may be asked.
+type failingReader struct{ t *testing.T }
+
+func (r failingReader) Read([]byte) (int, error) {
+	r.t.Error("setup read stdin under --json")
+	return 0, io.EOF
+}
+
+// H4: under --json the guided setup asks nothing, even at a terminal: its
+// output is discarded, so a question would be invisible and the read would
+// hang. --yes still accepts the default-yes offers.
+func TestSetupUnderJSONNeverPrompts(t *testing.T) {
+	h := newSetupHarness(t, true, "brew", "cmake")
+	for _, dir := range []string{pythonRepo(t), csharpRepo(t), cmakeRepo(t)} {
+		cfg, err := config.Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := &Global{cfg: cfg, JSON: true}
+		runGuidedSetup(context.Background(), g, failingReader{t}, io.Discard, true, false)
+	}
+	if len(h.provision) != 1 || h.provision[0] != "scip-python" {
+		t.Fatalf("provisioned %v, want scip-python", h.provision)
+	}
+	if len(h.runner.ran) != 0 {
+		t.Fatalf("ran %v", h.runner.ran)
+	}
+}
+
+func noNodeSetupRepo(t *testing.T) string {
+	t.Helper()
+	if !indexer.ManagedNodeAvailable() {
+		t.Skip("no managed Node for this platform")
+	}
+	// No node on PATH, and the toolchains in a directory of their own.
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv(indexer.ToolchainDirEnv, t.TempDir())
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"package.json": `{"name":"x"}`, "tsconfig.json": "{}", "a.ts": "export const a = 1\n"})
+	return dir
+}
+
+// H5: provision: never covers the managed Node too: setup neither offers
+// nor downloads it, and the config is not touched.
+func TestSetupManagedNodeHonoursProvisionNever(t *testing.T) {
+	h := newSetupHarness(t, false)
+	dir := noNodeSetupRepo(t)
+	if err := os.WriteFile(h.cfgPath, []byte("accuracy:\n  indexers:\n    provision: never\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := h.run(dir, "", true, false)
+	if strings.Contains(out, "Let GraphLume download its own Node.js") || strings.Contains(out, "Downloading Node.js") {
+		t.Fatalf("managed Node offered under provision: never:\n%s", out)
+	}
+	if b, _ := os.ReadFile(h.cfgPath); strings.Contains(string(b), "managed_node") {
+		t.Fatalf("config mutated:\n%s", b)
+	}
+}
+
+// H5: managed_node is recorded only after the Node is installed. Here the
+// download is refused by the test network guard, so nothing is recorded.
+func TestSetupManagedNodeRecordsConfigOnlyAfterInstall(t *testing.T) {
+	h := newSetupHarness(t, false)
+	dir := noNodeSetupRepo(t)
+	t.Setenv(download.OfflineEnv, "")
+	t.Setenv(download.TestNetworkEnv, "")
+	out := h.run(dir, "", true, false)
+	if !strings.Contains(strings.ToLower(out), "failed") {
+		t.Fatalf("the managed Node download was not attempted:\n%s", out)
+	}
+	if b, _ := os.ReadFile(h.cfgPath); strings.Contains(string(b), "managed_node") {
+		t.Fatalf("managed_node recorded though no Node was installed:\n%s", b)
+	}
 }

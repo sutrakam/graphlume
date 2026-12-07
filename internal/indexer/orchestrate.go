@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -134,6 +135,12 @@ type Step struct {
 	// build opt-in cannot see. They are printed with the run so that a reduced
 	// proof is stated where it happens.
 	Notes []string
+
+	// NeedsManagedNode means the step lacks a usable Node.js (none, or one
+	// older than MinNodeMajor) and is not blocked only because managed_node is
+	// on: Execute installs the managed Node before running it, and skips the
+	// step (or fails, under exact) when that install does not happen.
+	NeedsManagedNode bool `json:",omitempty"`
 
 	// MissingTools are the toolchain gaps blocking this step. A missing
 	// toolchain is not fixable by provisioning: GraphLume will install
@@ -326,6 +333,11 @@ type Skip struct {
 	Reason       string
 	MissingTools []Tool
 	Err          error
+
+	// NotInstalled means the step was skipped because what it needed (its
+	// indexer, or the managed Node) could not be installed: a failed install
+	// rather than a toolchain the plan already found missing.
+	NotInstalled bool `json:",omitempty"`
 
 	// Diagnostic is the first lines the indexer printed before failing.
 	//
@@ -572,10 +584,14 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		step.MissingTools = missing
 		step.Blocked = true
 		step.Reason = missingToolsReason(missing, plan.RunnerFor(p.Language))
-		return step
+	} else {
+		applyNodePreflight(&plan, &step)
 	}
-
-	applyNodePreflight(&plan, &step)
+	if step.Blocked && onlyNodeMissing(step.MissingTools) && managedNodeWillProvision(plan, cfg) {
+		// Node is the only gap and Execute installs the managed Node first.
+		step.Blocked, step.Reason, step.MissingTools = false, "", nil
+		step.NeedsManagedNode = true
+	}
 	if step.Blocked {
 		return step
 	}
@@ -919,11 +935,34 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 		prov.InstalledGo = v.String()
 	}
 	prov.Log = log
-	if plan.ManagedNode && plan.ManagedNodeBin == "" && !plan.Toolchain.Has(ToolNode) {
-		if bin, err := prov.EnsureManagedNode(ctx); err == nil {
+	if plan.ManagedNodeBin == "" && anyNeedsManagedNode(runnable) {
+		bin, nodeErr := prov.EnsureManagedNode(ctx)
+		if nodeErr != nil {
+			if plan.Accuracy == config.AccuracyExact {
+				return res, errs.Wrap(errs.KindOf(nodeErr), "indexer.Execute",
+					fmt.Errorf("accuracy.mode=exact needs Node.js %d or newer for the TypeScript and Python indexers, "+
+						"and the managed Node was not installed: %w", MinNodeMajor, nodeErr))
+			}
+			log.Warn("managed Node was not installed: " + nodeErr.Error())
+			kept := runnable[:0:0]
+			for _, s := range runnable {
+				if !s.NeedsManagedNode {
+					kept = append(kept, s)
+					continue
+				}
+				res.Skipped = append(res.Skipped, Skip{
+					Project: s.Project, Indexer: s.Indexer, MissingTools: []Tool{ToolNode}, Err: nodeErr, NotInstalled: true,
+					Reason: "Node.js " + strconv.Itoa(MinNodeMajor) + " or newer is not installed and the managed Node was not installed: " + nodeErr.Error(),
+				})
+			}
+			runnable = kept
+			if len(runnable) == 0 {
+				return res, nil
+			}
+		} else {
 			plan.ManagedNodeBin = bin
-		} else if log != nil {
-			log.Warn("managed Node was not installed: " + err.Error())
+			plan.Toolchain = plan.Toolchain.with(ToolStatus{Tool: ToolNode, Present: true,
+				Path: filepath.Join(bin, nodeExe()), Version: "v" + ManagedNodeVersion})
 		}
 	}
 	exec := &Executor{
@@ -975,7 +1014,7 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 				}
 				skip := Skip{
 					Project: s.Project, Indexer: s.Indexer,
-					Reason: "could not install " + s.Pin.Ref(), Err: err,
+					Reason: "could not install " + s.Pin.Ref(), Err: err, NotInstalled: true,
 				}
 				res.Skipped = append(res.Skipped, skip)
 				if opts.OnStepDone != nil {

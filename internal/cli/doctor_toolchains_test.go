@@ -87,3 +87,24 @@ func TestOfflineCheckSendsOnlyWhatAPackFillsToAPack(t *testing.T) {
 		t.Fatalf("full edition installed: %q", c.Remedy)
 	}
 }
+
+// M4: a configuration that cannot be read is said, not hidden behind an
+// answer computed for the defaults.
+func TestDoctorOfflineReportsAnUnreadableConfiguration(t *testing.T) {
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{".graphlume.yml": "accuracy: [unclosed\n"})
+	out, _ := run(t, root, "--json", "doctor", "--offline")
+	if !strings.Contains(out, `"configuration"`) || !strings.Contains(out, "offline proof") {
+		t.Fatalf("output lacks the configuration failure:\n%s", out)
+	}
+}
+
+// M5: a marker that cannot be trusted fails; only a missing one is the lean
+// edition's warning.
+func TestShippedToolchainsCheckFailsABadMarker(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{indexer.ShippedMarker: "{not json"})
+	if c := shippedToolchainsCheck(root); c.Status != "fail" {
+		t.Fatalf("corrupt marker: %+v", c)
+	}
+}

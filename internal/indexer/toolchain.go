@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -109,6 +110,17 @@ type Toolchain struct {
 	Tools map[Tool]ToolStatus
 }
 
+// with returns a copy of tc with st recorded for st.Tool. The map is copied,
+// so a Plan passed by value does not change its caller's toolchain.
+func (tc Toolchain) with(st ToolStatus) Toolchain {
+	tools := make(map[Tool]ToolStatus, len(tc.Tools)+1)
+	for k, v := range tc.Tools {
+		tools[k] = v
+	}
+	tools[st.Tool] = st
+	return Toolchain{Tools: tools}
+}
+
 // Has reports whether t is usable.
 func (tc Toolchain) Has(t Tool) bool { return tc.Tools[t].Present }
 
@@ -189,10 +201,18 @@ func Probe(ctx context.Context, r Runner, audit AuditSink, tools ...Tool) Toolch
 // timeout, 10 s on every resolve. cargo and rust-analyzer are usually rustup
 // proxies, which read a rust-toolchain file in the working directory and
 // install the toolchain it names.
+//
+// A managed Node, when one is installed, goes first on PATH, as it does for
+// the run itself: scip-typescript and scip-python are scripts that run
+// `exec node`, and without it their probe fails where their run would not.
 func probeCommand(path string, args []string) Command {
+	env := envWith(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "RUSTUP_AUTO_INSTALL=0")
+	if bin := ManagedNodeBin(); bin != "" {
+		env = prependEnv(env, "PATH", bin, filepath.ListSeparator)
+	}
 	return Command{
 		Path: path, Args: args, Timeout: probeTimeout,
-		Env: envWith(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "RUSTUP_AUTO_INSTALL=0"),
+		Env: env,
 		Dir: os.TempDir(),
 	}
 }

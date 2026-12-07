@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
@@ -19,9 +20,15 @@ const ToolchainDirEnv = "GRAPHLUME_TOOLCHAIN_DIR"
 // user's cache: the full edition's folder being built.
 var stageRoot atomic.Value // string
 
+// stageMu lets one StageToolchains run at a time: stageRoot is one value for
+// the whole process, and a second stage would send the first one's installs
+// into its own folder.
+var stageMu sync.Mutex
+
 func setStageRoot(dir string) (restore func()) {
+	stageMu.Lock()
 	stageRoot.Store(dir)
-	return func() { stageRoot.Store("") }
+	return func() { stageRoot.Store(""); stageMu.Unlock() }
 }
 
 // ToolchainsDir is where GraphLume installs the toolchains it provisions:
@@ -99,12 +106,13 @@ func migrateLegacyBinary(pin Pin) (bool, error) {
 	if legacy == "" {
 		return false, nil
 	}
-	name := pin.Binary
-	if runtime.GOOS == "windows" && !strings.HasSuffix(name, ".exe") {
-		if _, err := os.Stat(filepath.Join(legacy, name+".exe")); err == nil {
-			name += ".exe"
-		}
+	tc := ToolchainDir(pin.Indexer, pin.Version)
+	if tc == "" {
+		// No toolchain directory to move it into; joining "" would name a
+		// bin folder relative to wherever GraphLume runs.
+		return false, nil
 	}
+	name := legacyBinaryName(legacy, pin)
 	src := filepath.Join(legacy, name)
 	fi, err := os.Lstat(src)
 	if errors.Is(err, os.ErrNotExist) {
@@ -117,7 +125,7 @@ func migrateLegacyBinary(pin Pin) (bool, error) {
 	if err != nil || !download.EqualHex(got, pin.ReleaseSHA256) {
 		return false, err
 	}
-	dstDir := filepath.Join(ToolchainDir(pin.Indexer, pin.Version), "bin")
+	dstDir := filepath.Join(tc, "bin")
 	if err := os.MkdirAll(dstDir, 0o750); err != nil {
 		return false, err
 	}
@@ -126,4 +134,16 @@ func migrateLegacyBinary(pin Pin) (bool, error) {
 	}
 	_ = os.Chmod(filepath.Join(dstDir, name), 0o755) //nolint:gosec // G302: an executable toolchain binary
 	return true, nil
+}
+
+// legacyBinaryName is pin's file name in GraphLume 1.0's bin directory: with
+// .exe on Windows when that is the file there.
+func legacyBinaryName(legacy string, pin Pin) string {
+	name := pin.Binary
+	if runtime.GOOS == "windows" && !strings.HasSuffix(name, ".exe") {
+		if _, err := os.Stat(filepath.Join(legacy, name+".exe")); err == nil {
+			name += ".exe"
+		}
+	}
+	return name
 }

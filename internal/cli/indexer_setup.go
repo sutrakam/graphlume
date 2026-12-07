@@ -157,7 +157,9 @@ func runGuidedSetup(ctx context.Context, g *Global, in io.Reader, out io.Writer,
 	}
 	s := &guidedSetup{
 		ctx: ctx, g: g, cfg: cfg, out: out, in: bufio.NewReader(in),
-		interactive: setupInteractive(), yes: yes, allowBuild: allowBuild,
+		// Under --json the output is discarded: a question would be
+		// invisible and its read would wait for ever, so nothing is asked.
+		interactive: setupInteractive() && !g.JSON, yes: yes, allowBuild: allowBuild,
 		run: run, declined: map[string]bool{}, again: map[string]bool{}, present: map[string]bool{},
 	}
 	s.configPath, _ = config.UserConfigPath()
@@ -529,17 +531,12 @@ func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
 	case indexer.SetupIndexer:
 		return s.provision(it)
 	case indexer.SetupManagedNode:
-		if s.configPath == "" {
-			return fmt.Errorf("no user config to record this in; %s", it.Manual)
-		}
-		if err := config.EnableManagedNode(s.configPath); err != nil {
-			return fmt.Errorf("record managed_node in %s: %w", s.configPath, err)
-		}
-		s.cfg.IndexerManagedNode = true
-		s.g.cfg.IndexerManagedNode = true
+		// The answer to this offer is the consent; the configured provision
+		// policy still applies (never refuses), and managed_node is recorded
+		// only once the Node is installed.
 		ui := NewUI(s.out)
 		stop := whileRunning(ui, "  Downloading Node.js "+indexer.ManagedNodeVersion)
-		prov := indexer.Plan{ManagedNode: true, ProvisionPolicy: config.ProvisionAuto, Restrictions: s.cfg.Restrictions, Timeout: s.cfg.IndexerTimeout}.
+		prov := indexer.Plan{ManagedNode: true, ProvisionPolicy: s.cfg.ProvisionPolicy, Restrictions: s.cfg.Restrictions, Timeout: s.cfg.IndexerTimeout}.
 			NewProvisioner(true, indexer.LogAudit{Logger: s.g.Log()}, nil)
 		prov.Log = s.g.Log()
 		_, err := prov.EnsureManagedNode(s.ctx)
@@ -547,6 +544,13 @@ func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
 		if err != nil {
 			return err
 		}
+		if s.configPath == "" {
+			s.printf("    No user config to record accuracy.indexers.managed_node in; this run uses the Node all the same.\n")
+		} else if err := config.EnableManagedNode(s.configPath); err != nil {
+			s.printf("    Could not record accuracy.indexers.managed_node in %s: %v\n", s.configPath, err)
+		}
+		s.cfg.IndexerManagedNode = true
+		s.g.cfg.IndexerManagedNode = true
 		s.present[it.Key] = true
 		s.printf("    Done. Node.js %s is kept by GraphLume and not added to your PATH.\n", indexer.ManagedNodeVersion)
 		return nil

@@ -127,3 +127,35 @@ func TestResolveRefusesAPinOutsideARange(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// M2: npm installs optional dependencies; a closure without them is not the
+// tree npm would build. One that names an os or cpu is platform-specific and
+// optional, so it is left out; a required package that names one is refused.
+func TestResolveOptionalDependenciesAndPlatforms(t *testing.T) {
+	a := rel("1.0.0", map[string]string{"b": "^1.0.0"})
+	a.OptionalDependencies = map[string]string{"o": "^1.0.0", "fsevents": "^2.0.0"}
+	fse := rel("2.3.3", nil)
+	fse.OS = []string{"darwin"}
+	reg := fakeReg{
+		"a": {"1.0.0": a}, "b": {"1.0.0": rel("1.0.0", nil)},
+		"o": {"1.1.0": rel("1.1.0", nil)}, "fsevents": {"2.3.3": fse},
+	}
+	cl, err := Resolve(reg, "a", "1.0.0", nil, cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, d := range cl.Deps {
+		got = append(got, d.Name)
+	}
+	if strings.Join(got, ",") != "b,o" {
+		t.Fatalf("deps = %v, want b and the optional o, without fsevents", got)
+	}
+
+	b := rel("1.0.0", nil)
+	b.CPU = []string{"x64"}
+	reg = fakeReg{"a": {"1.0.0": rel("1.0.0", map[string]string{"b": "1.0.0"})}, "b": {"1.0.0": b}}
+	if _, err := Resolve(reg, "a", "1.0.0", nil, cutoff); err == nil || !strings.Contains(err.Error(), "b@1.0.0") {
+		t.Fatalf("err = %v, want a platform-specific required package refused", err)
+	}
+}

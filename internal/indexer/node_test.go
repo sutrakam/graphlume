@@ -231,3 +231,49 @@ func TestPlanPutsAManagedNodeFoundByTheProbeOnPATH(t *testing.T) {
 		}
 	}
 }
+
+// M6: a musl Linux with a glibc compatibility layer (Alpine's libc6-compat or
+// gcompat) is still musl, as install.sh says: its ld-linux loader leads to
+// the musl loader or to gcompat. A real glibc loader beside musl's is glibc.
+func TestDetectMuslSeesThroughACompatibilityLoader(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	layout := func(t *testing.T, link string) string {
+		root := t.TempDir()
+		for _, d := range []string{"lib", "lib64"} {
+			if err := os.MkdirAll(filepath.Join(root, d), 0o750); err != nil {
+				t.Fatal(err)
+			}
+		}
+		musl := filepath.Join(root, "lib", "ld-musl-x86_64.so.1")
+		if err := os.WriteFile(musl, []byte("musl"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ld := filepath.Join(root, "lib64", "ld-linux-x86-64.so.2")
+		switch link {
+		case "musl":
+			if err := os.Symlink(musl, ld); err != nil {
+				t.Fatal(err)
+			}
+		case "gcompat":
+			gc := filepath.Join(root, "lib", "libgcompat.so.0")
+			if err := os.WriteFile(gc, []byte("gcompat"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(gc, ld); err != nil {
+				t.Fatal(err)
+			}
+		case "glibc":
+			if err := os.WriteFile(ld, []byte("glibc"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return root
+	}
+	for link, want := range map[string]bool{"none": true, "musl": true, "gcompat": true, "glibc": false} {
+		if got := detectMuslAt(layout(t, link)); got != want {
+			t.Errorf("%s: detectMusl = %v, want %v", link, got, want)
+		}
+	}
+}
