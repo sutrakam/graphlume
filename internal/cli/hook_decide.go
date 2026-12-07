@@ -91,14 +91,29 @@ func dirWithin(dir, root string) bool {
 	if !filepath.IsAbs(dir) {
 		return false
 	}
-	resolve := func(p string) string {
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			return r
-		}
-		return filepath.Clean(p)
-	}
-	rel, err := filepath.Rel(resolve(root), resolve(dir))
+	rel, err := filepath.Rel(resolveExisting(root), resolveExisting(dir))
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// resolveExisting resolves the symlinks of the longest part of p that exists
+// and keeps the rest as written. Both sides of dirWithin go through it, so a
+// directory not yet created under a linked root (macOS's /var is
+// /private/var) compares as the root does, while a link that exists is still
+// followed to wherever it points.
+func resolveExisting(p string) string {
+	p = filepath.Clean(p)
+	var tail []string
+	for cur := p; ; {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(append([]string{r}, tail...)...)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append([]string{filepath.Base(cur)}, tail...)
+		cur = parent
+	}
 }
 
 // residentHookInstalled reports whether the project's Claude settings hold

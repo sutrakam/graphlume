@@ -10,15 +10,17 @@ import (
 
 // An agent config clean cannot rewrite fails clean, as a project it cannot
 // clean does: the error was only logged and clean exited 0 with GraphLume
-// still registered.
+// still registered. The config is the user's own (~/.cursor/mcp.json): clean
+// has a --project flag of its own, which takes the test's --project as a
+// project to clean, so a project-scoped config would not be the one looked at.
 func TestCleanAgentsFailsWhenAConfigCannotBeWritten(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a directory its owner cannot write to")
 	}
-	isolateHome(t)
+	home := isolateHome(t)
 	root := isolate(t)
-	cursor := filepath.Join(root, ".cursor")
-	writeFiles(t, root, map[string]string{".cursor/mcp.json": `{"mcpServers": {"graphlume": {"command": "graphlume"}}}`})
+	cursor := filepath.Join(home, ".cursor")
+	writeFiles(t, home, map[string]string{".cursor/mcp.json": `{"mcpServers": {"graphlume": {"command": "graphlume"}}}`})
 	if err := os.Chmod(cursor, 0o500); err != nil {
 		t.Fatal(err)
 	}

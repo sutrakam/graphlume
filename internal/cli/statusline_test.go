@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 )
 
 func statusline(t *testing.T, stdin string, args ...string) string {
@@ -114,7 +117,9 @@ func TestDoctorClaude(t *testing.T) {
 	}
 	expect("status line", "warn: not set up")
 	expect("MCP registration", "warn")
-	expect("tool list", "ok: 1 tools")
+	// The project configures no profile, so the list is the default one's.
+	minimal, _ := devmcp.ProfileTools()
+	expect("tool list", fmt.Sprintf("ok: %d tools, %s profile", len(minimal), config.DefaultProfile))
 	expect("cache plugins", "none")
 
 	write(".claude/settings.json", `{"statusLine":{"command":"graphlume statusline"},"enabledPlugins":{"cache-maxxer@m":true}}`)

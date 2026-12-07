@@ -81,3 +81,18 @@ func TestDirWithin(t *testing.T) {
 		}
 	}
 }
+
+// A link inside root that leads out of it is outside, even for a folder below
+// the link that does not exist yet.
+func TestDirWithinRefusesALinkOut(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	link := filepath.Join(root, "out")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	for _, dir := range []string{link, filepath.Join(link, "not", "yet")} {
+		if dirWithin(dir, root) {
+			t.Errorf("dirWithin(%q) = true through a link out of the root", dir)
+		}
+	}
+}
