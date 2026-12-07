@@ -108,7 +108,7 @@ Index first, resolve second, import third:
 			cfg := g.Config()
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+				return errNoIndex(dbPath)
 			}
 
 			unlock, err := lockIndexFair(ctx, dbPath, cfg.Freshness.FairLock)

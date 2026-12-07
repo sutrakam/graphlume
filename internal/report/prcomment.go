@@ -130,7 +130,12 @@ func impactSummary(r *impact.DiffReport) string {
 	// bound, and for this change they could not be. See impact.Risk.Undetermined.
 	s := fmt.Sprintf("**%s** risk (%d/100): %d symbols reached from %d changed symbols",
 		inline(r.Risk.Level), r.Risk.Score, r.TotalReached(), r.SeedsFound)
-	if r.Risk.Level == impact.LevelUnknown {
+	switch {
+	case r.Risk.Level == impact.LevelNone:
+		s = "**none** risk: the range changes no file"
+	case r.Risk.Level == impact.LevelUnknown && r.SeedsFound == 0:
+		s = fmt.Sprintf("**unknown** risk (%s): %d changed files", inline(r.Risk.Undetermined), len(r.ChangedFiles))
+	case r.Risk.Level == impact.LevelUnknown:
 		s = fmt.Sprintf("**unknown** risk (the callers of a changed symbol could not be determined): "+
 			"%d symbols reached from %d changed symbols", r.TotalReached(), r.SeedsFound)
 	}

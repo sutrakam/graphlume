@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"text/tabwriter"
 
@@ -294,15 +295,16 @@ this", but "what exactly writes it, and where".`,
 				}
 			}
 			if target == nil {
-				names := make([]string, 0, len(usage))
-				for _, u := range usage {
-					names = append(names, u.Table)
+				// A declared table nothing reads or writes has no usage row.
+				declared, err := s.reg.DeclaredTables(ctx, s.runID)
+				if err != nil {
+					return err
 				}
-				if len(names) > 12 {
-					names = names[:12]
+				if id, ok := declared[table]; ok {
+					target = &registry.TableUsage{Table: table, SymbolID: id, Declared: true}
+				} else {
+					return unknownTableError(table, usage, declared)
 				}
-				return fmt.Errorf("no table %q in the index; known tables include %s",
-					table, strings.Join(names, ", "))
 			}
 
 			columns, err := s.reg.TableColumns(ctx, s.runID, table)
@@ -427,4 +429,35 @@ func symbolName(s *session, id int64) string {
 		return fmt.Sprintf("symbol#%d", id)
 	}
 	return name + " (" + path + ")"
+}
+
+// unknownTableError answers a table name the index does not hold with the
+// names it does hold, accessed or declared, or says it holds none.
+func unknownTableError(table string, usage []registry.TableUsage, declared map[string]int64) error {
+	seen := map[string]bool{}
+	var names []string
+	for _, u := range usage {
+		if !seen[u.Table] {
+			seen[u.Table] = true
+			names = append(names, u.Table)
+		}
+	}
+	var rest []string
+	for n := range declared {
+		if !seen[n] {
+			seen[n] = true
+			rest = append(rest, n)
+		}
+	}
+	sort.Strings(rest)
+	names = append(names, rest...)
+	if len(names) == 0 {
+		return fmt.Errorf("no table %q in the index; the index records no tables (none is declared in a migration or schema, and no code reads or writes one)", table)
+	}
+	more := ""
+	if len(names) > 12 {
+		more = fmt.Sprintf(" and %d more ('graphlume db' lists them)", len(names)-12)
+		names = names[:12]
+	}
+	return fmt.Errorf("no table %q in the index; known tables include %s%s", table, strings.Join(names, ", "), more)
 }

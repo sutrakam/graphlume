@@ -46,4 +46,4 @@ Found by running every command and portal screen while writing the guides.
 |---|---|
 | The portal's graph view can draw boxes on top of each other on a dense neighbourhood. The lists and tables on the same page are unaffected. | Open |
 
-Suggestions and votes: [open a discussion](https://github.com/satyendrakumarsingh/graphlume/discussions).
+Suggestions and votes: [open a discussion](https://github.com/sutrakam/graphlume/discussions).

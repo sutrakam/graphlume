@@ -42,8 +42,14 @@ at most. The exit code is the command's own.
   graphlume hook wrap --always-tee -- make check
   graphlume hook wrap -- 'go test ./... | tee out.txt'`,
 		Args: cobra.MinimumNArgs(1),
-		// The hook group skips the root's pre-run; refuse --json here.
-		PreRunE: func(c *cobra.Command, _ []string) error { return checkJSONOutput(c, jsonFlag(c)) },
+		// The hook group skips the root's pre-run; refuse --json and a
+		// negative --max-tokens here.
+		PreRunE: func(c *cobra.Command, _ []string) error {
+			if err := checkIntFlags(c); err != nil {
+				return err
+			}
+			return checkJSONOutput(c, jsonFlag(c))
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runHookWrap(cmd, g, args, alwaysTee, maxTokens)
 		},

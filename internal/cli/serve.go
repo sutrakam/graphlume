@@ -168,11 +168,10 @@ someone other than you.`,
 				SessionMode:     serveSessionMode(httpAddr, stateless),
 			}
 			if profileFlag != "" {
-				p := config.MCPProfile(profileFlag)
-				if !p.Valid() {
-					return fmt.Errorf("--profile %q: want minimal, standard, full, compact or frontdoor", profileFlag)
+				if err := checkProfileFlag(profileFlag); err != nil {
+					return err
 				}
-				serverOpts.Profile = p
+				serverOpts.Profile = config.MCPProfile(profileFlag)
 			}
 			// The profile this server runs with: --profile wins over mcp.profile.
 			profile := cfg.MCPProfile

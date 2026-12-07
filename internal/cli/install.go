@@ -23,7 +23,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/instrfile"
 )
 
@@ -317,6 +316,14 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 			continue
 		}
 
+		// A project config is a file of the repository, which can commit it
+		// as a link out of the checkout: neither read nor written then.
+		if isProjectScoped(c, root) {
+			if err := refuseWriteOutOfRepository(c.Path); err != nil {
+				results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: err.Error()})
+				continue
+			}
+		}
 		existing, err := os.ReadFile(c.Path) // #nosec G304 -- path comes from the fixed client list
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: "could not read: " + err.Error()})
@@ -468,9 +475,8 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 				"serve",
 			}
 			if profileFlag != "" {
-				p := config.MCPProfile(profileFlag)
-				if !p.Valid() {
-					return fmt.Errorf("--profile %q: want minimal, standard, full, compact or frontdoor", profileFlag)
+				if err := checkProfileFlag(profileFlag); err != nil {
+					return err
 				}
 				serverArgs = append(serverArgs, "--profile", profileFlag)
 			}
@@ -492,6 +498,9 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 				return nil
 			}
 
+			if err := checkOnlyClients(home, root, onlyClients); err != nil {
+				return err
+			}
 			results, err := installClients(home, root, spec, createAll, dryRun, localOnly, onlyClients)
 			written := printInstallResults(out, results, dryRun)
 			if err != nil {

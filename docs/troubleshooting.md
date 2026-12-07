@@ -219,6 +219,7 @@ The skip reasons and what each means:
 | `symlink_escapes_root` | The link resolves outside the repository | Expected, and deliberate — see [security.md](security.md#symlinks-are-never-followed) |
 | `irregular` | Socket, device or FIFO | Expected. Opening a FIFO would hang the indexer |
 | `unreadable` | Permission denied, broken link, unreadable directory | Fix permissions |
+| `control_char_in_path` | The path holds a control character (newline, tab, escape, DEL or a C1 control) | Expected, and deliberate — see [security.md](security.md#repository-text-cannot-forge-graphlumes-own-lines). Rename the file to index it |
 
 A hidden file or directory that is absent has usually been left out by rule
 and has no row at all: hidden directories are not indexed unless they are one of

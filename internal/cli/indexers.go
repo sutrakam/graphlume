@@ -67,10 +67,7 @@ This is pure inspection: it changes nothing and installs nothing.`,
 
 			rows := listRows(plan, indexCoverage(ctx, g))
 			if g.JSON {
-				if err := emitJSON(cmd.OutOrStdout(), struct {
-					indexer.Plan
-					Rows []listRow `json:"rows"`
-				}{plan, rows}); err != nil {
+				if err := emitJSON(cmd.OutOrStdout(), newPlanJSON(plan, rows)); err != nil {
 					return err
 				}
 				return strictExit(strict, rows)
@@ -904,6 +901,10 @@ repository's own npm install or build) is printed for you to run.`,
 					return nil
 				}
 				fmt.Fprintln(out, "\nRun `graphlume indexers fix --safe` to apply the lines marked safe.")
+				return nil
+			}
+			if len(fixes) == 0 && staged.Staged == 0 {
+				fmt.Fprintln(out, "Nothing to fix.")
 				return nil
 			}
 			prov := plan.NewProvisioner(yes, indexer.LogAudit{Logger: g.Log()}, nil)

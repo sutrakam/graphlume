@@ -81,6 +81,9 @@ func newInitCmd(g *Global) *cobra.Command {
 			if withSemantic && noSemantic {
 				return fmt.Errorf("%w: --semantic and --no-semantic contradict each other", errInvalidArgument)
 			}
+			if err := checkProfileFlag(profileFlag); err != nil {
+				return err
+			}
 			switch ide {
 			case "":
 			case "all":
@@ -113,6 +116,10 @@ func newInitCmd(g *Global) *cobra.Command {
 			cfg := g.Config()
 			dir := filepath.Join(cfg.RepoRoot, IndexDir)
 			primary := filepath.Join(dir, IndexFile)
+			// Before anything is read or written through it.
+			if err := refuseLinkedIndexDir(dir); err != nil {
+				return err
+			}
 
 			existed := false
 			if _, err := os.Stat(primary); err == nil && !force {
@@ -126,6 +133,13 @@ func newInitCmd(g *Global) *cobra.Command {
 					return err
 				} else if moved != "" {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The index at %s was damaged. It was moved to %s, and a new one is built now.\n", primary, moved)
+				} else if aside, why, err := setAsideIfForeign(ctx, primary); err != nil {
+					return err
+				} else if aside != "" {
+					// Not "already set up": the index there was not built on
+					// this machine (a repository can commit one).
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The index at %s was not built on this machine (%s), so it is not used. "+
+						"It was moved to %s, and a new one is built now.\n", primary, why, aside)
 				} else {
 					existed = true
 					if !withIndex && !withAgents && !withRules && !withIndexers && !withSemantic && !withClaude {

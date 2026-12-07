@@ -56,34 +56,58 @@ func ParseCoverageFile(filePath string) (*Report, error) {
 	case ".info", ".lcov":
 		return ParseLCOV(f)
 	default:
-		// Sniff first line
+		// The first non-blank text decides. Peek returns what there is with
+		// io.EOF when the file is shorter than the window, and that text is
+		// as good for sniffing as a full window.
 		r := bufio.NewReader(f)
-		header, err := r.Peek(64)
-		if err == nil && strings.HasPrefix(string(header), "mode:") {
+		header, err := r.Peek(512)
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
+			return nil, fmt.Errorf("read coverage file: %w", err)
+		}
+		trimmed := strings.TrimSpace(strings.TrimPrefix(string(header), "\ufeff"))
+		switch {
+		case trimmed == "":
+			return nil, ErrEmpty
+		case strings.HasPrefix(trimmed, "mode:"):
 			return ParseGoCover(r)
-		}
-		if err == nil && (strings.HasPrefix(string(header), "SF:") || strings.HasPrefix(string(header), "TN:")) {
+		case strings.HasPrefix(trimmed, "SF:") || strings.HasPrefix(trimmed, "TN:"):
 			return ParseLCOV(r)
-		}
-		trimmed := strings.TrimSpace(string(header))
-		if err == nil && (strings.HasPrefix(trimmed, "<?xml") || strings.HasPrefix(trimmed, "<coverage") ||
-			strings.HasPrefix(trimmed, "<report") || strings.HasPrefix(trimmed, "<!DOCTYPE")) {
+		case strings.HasPrefix(trimmed, "<"):
 			return parseXMLReport(r)
 		}
-		// Fallback to Go coverprofile
-		return ParseGoCover(r)
+		return nil, ErrUnrecognized
 	}
 }
+
+// ErrEmpty and ErrUnrecognized refuse a file that holds no coverage report,
+// so importing it cannot replace the coverage already stored.
+var (
+	ErrEmpty        = errors.New("the coverage file is empty")
+	ErrUnrecognized = errors.New("not a coverage report: want a Go coverprofile (first line \"mode: ...\"), " +
+		"LCOV (SF:/TN: records), or Cobertura or JaCoCo XML")
+)
 
 // ParseGoCover parses Go's standard coverprofile format.
 func ParseGoCover(r io.Reader) (*Report, error) {
 	scanner := bufio.NewScanner(r)
 	files := make(map[string]*FileCoverage)
+	sawMode := false
 
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "mode:") {
+		line := strings.TrimSpace(strings.TrimPrefix(scanner.Text(), "\ufeff"))
+		if line == "" {
 			continue
+		}
+		if !sawMode {
+			// go test -coverprofile always writes the mode line first.
+			if !strings.HasPrefix(line, "mode:") {
+				return nil, ErrUnrecognized
+			}
+			sawMode = true
+			continue
+		}
+		if strings.HasPrefix(line, "mode:") {
+			continue // profiles concatenated from several packages
 		}
 		// Format: file.go:startLine.startCol,endLine.endCol numStatements count
 		parts := strings.Fields(line)
@@ -128,6 +152,9 @@ func ParseGoCover(r io.Reader) (*Report, error) {
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read go coverage: %w", err)
 	}
+	if !sawMode {
+		return nil, ErrEmpty
+	}
 	return finalizeReport("go-cover", files), nil
 }
 
@@ -136,14 +163,18 @@ func ParseLCOV(r io.Reader) (*Report, error) {
 	scanner := bufio.NewScanner(r)
 	files := make(map[string]*FileCoverage)
 	var currentFile *FileCoverage
+	records := false
 
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		line := strings.TrimSpace(strings.TrimPrefix(scanner.Text(), "\ufeff"))
 		if line == "" {
 			continue
 		}
 		switch {
+		case strings.HasPrefix(line, "TN:"):
+			records = true
 		case strings.HasPrefix(line, "SF:"):
+			records = true
 			p := normalizePath(strings.TrimPrefix(line, "SF:"))
 			currentFile = &FileCoverage{
 				Path:  p,
@@ -166,6 +197,9 @@ func ParseLCOV(r io.Reader) (*Report, error) {
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read lcov: %w", err)
+	}
+	if !records {
+		return nil, ErrUnrecognized
 	}
 	return finalizeReport("lcov", files), nil
 }

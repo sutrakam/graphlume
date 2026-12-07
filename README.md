@@ -14,8 +14,8 @@
 Callers, blast radius, routes, database tables and tests in one tool call,<br>
 every answer backed by `file:line` evidence and a confidence level.
 
-[![CI](https://img.shields.io/github/actions/workflow/status/sutrakam/graphlume/ci.yml?label=CI&style=flat-square&color=111315)](https://github.com/satyendrakumarsingh/graphlume/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/sutrakam/graphlume?label=release&style=flat-square&color=0a7468)](https://github.com/satyendrakumarsingh/graphlume/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/sutrakam/graphlume/ci.yml?label=CI&style=flat-square&color=111315)](https://github.com/sutrakam/graphlume/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/sutrakam/graphlume?label=release&style=flat-square&color=0a7468)](https://github.com/sutrakam/graphlume/releases/latest)
 [![Go Reference](https://img.shields.io/badge/go-reference-111315?style=flat-square&logo=go&logoColor=white)](https://pkg.go.dev/github.com/satyendrakumarsingh/graphlume)
 [![MCP tools](https://img.shields.io/badge/MCP-52_tools-111315?style=flat-square)](docs/reference/mcp-tools.md)
 [![Languages](https://img.shields.io/badge/languages-206-111315?style=flat-square)](#languages)
@@ -149,7 +149,7 @@ docker run --rm -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
 
 ```bash
 pipx install graphlume          # or: uv tool install graphlume
-nix run github:satyendrakumarsingh/graphlume -- version
+nix run github:sutrakam/graphlume -- version
 yay -S graphlume-bin            # Arch Linux (AUR)
 ```
 
@@ -165,7 +165,7 @@ graphlume init --all
 
 This builds the index in `.graphlume/index.db`, registers the MCP server with every coding agent it finds, and adds a short guidance block to `AGENTS.md` so the agent uses GraphLume before it falls back to grep. The compiler indexers GraphLume can install itself (pinned, checksum-verified, no npm needed) are offered together in one question, with what each downloads; anything that changes your system, such as a package manager or a build of the repository, is asked on its own; last comes the optional semantic search model (`--no-semantic` skips it). Nothing is installed without your confirmation.
 
-Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 reads index schema v21, and read-only commands and the portal say so until you do. The next `graphlume index` reads every file once more, and the next `resolve` rebuilds the compiler indexes in your user cache directory.
+Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 reads index schema v22, and read-only commands and the portal say so until you do. The next `graphlume index` reads every file once more, and the next `resolve` rebuilds the compiler indexes in your user cache directory.
 
 **3. Ask your agent**
 
@@ -369,7 +369,7 @@ Every capability is implemented once and served through each interface with the 
 | **CLI** | People and shell-first agents; every command accepts `--json` | `graphlume callers <symbol> --json`, or any MCP tool with `graphlume tool call <tool>` |
 | **GitHub Action** | Pull-request blast radius as a sticky comment, plus SARIF for code scanning | `uses: sutrakam/graphlume@v1` ([setup](#github-action)) |
 | **Web portal** | Browsing routes, tables, events, policy, dependencies, hotspots and blind spots; read-only and loopback-only | `graphlume ui` |
-| **MCP bundle** | One-click install in Claude Desktop | the `.mcpb` file for your platform on each [release](https://github.com/satyendrakumarsingh/graphlume/releases) |
+| **MCP bundle** | One-click install in Claude Desktop | the `.mcpb` file for your platform on each [release](https://github.com/sutrakam/graphlume/releases) |
 
 ### Coding agents
 
@@ -594,7 +594,7 @@ Yes. GraphLume is open source under the Apache License 2.0.
 
 ## Contributing and license
 
-Bug reports and feature requests go through [GitHub Issues](https://github.com/satyendrakumarsingh/graphlume/issues), and questions through [Discussions](https://github.com/satyendrakumarsingh/graphlume/discussions). Read the [contributing guide](.github/CONTRIBUTING.md) and the [code of conduct](.github/CODE_OF_CONDUCT.md) before opening a pull request. GraphLume follows [Semantic Versioning](https://semver.org), with changes recorded in the [changelog](CHANGELOG.md).
+Bug reports and feature requests go through [GitHub Issues](https://github.com/sutrakam/graphlume/issues), and questions through [Discussions](https://github.com/sutrakam/graphlume/discussions). Read the [contributing guide](.github/CONTRIBUTING.md) and the [code of conduct](.github/CODE_OF_CONDUCT.md) before opening a pull request. GraphLume follows [Semantic Versioning](https://semver.org), with changes recorded in the [changelog](CHANGELOG.md).
 
 Licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE); third-party components are listed in [THIRD_PARTY.md](THIRD_PARTY.md). The project's authors are listed in [AUTHORS](AUTHORS); the GraphLume name and marks are covered in [TRADEMARKS.md](TRADEMARKS.md).
 

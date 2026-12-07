@@ -93,7 +93,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	dbPath := g.DBPath()
 	openedInfo, statErr := os.Stat(dbPath)
 	if errors.Is(statErr, os.ErrNotExist) {
-		return nil, nil, fmt.Errorf("no index at %s — run 'graphlume init' and 'graphlume index' first", dbPath)
+		return nil, nil, classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume init' and 'graphlume index' first", dbPath))
 	}
 
 	// Read-only: an agent session must never be able to mutate the index it

@@ -54,7 +54,14 @@ func renderDoctor(cmd *cobra.Command, g *Global, checks []check, prec *precision
 	}
 	switch code {
 	case doctorBlocking:
-		return &ExitCodeError{Code: code, Err: fmt.Errorf("%d check(s) failed", countStatus(checks, "fail"))}
+		err := fmt.Errorf("%d check(s) failed", countStatus(checks, "fail"))
+		if g.JSON {
+			// The report is the one JSON document on stdout; the failure is
+			// said on stderr, not as a second document after it.
+			errorLine(cmd.ErrOrStderr(), err.Error())
+			return &ExitCodeError{Code: code, Silent: true, Err: err}
+		}
+		return &ExitCodeError{Code: code, Err: err}
 	case doctorDegraded:
 		// Each warning already says what to do; the status is for scripts.
 		return &ExitCodeError{Code: code, Silent: true,

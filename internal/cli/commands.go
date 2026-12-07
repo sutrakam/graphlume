@@ -38,17 +38,45 @@ import (
 func osName() string   { return runtime.GOOS }
 func archName() string { return runtime.GOARCH }
 
+// emitJSON writes v as one indented JSON document. An empty list is written
+// as [] and an empty map as {}, never null (see emptyCollections).
 func emitJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	return enc.Encode(emptyCollections(v))
 }
 
+// writeIfAbsent creates path, mode 0600, with content when nothing is there.
+// It never writes through a link: a repository can commit the file, or its
+// directory, as one (a dangling link included, which os.Stat reports as
+// absent and os.WriteFile would follow), so either is refused.
 func writeIfAbsent(path, content string) error {
-	if _, err := os.Stat(path); err == nil {
+	if err := refuseLinkedIndexDir(filepath.Dir(path)); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(path)
+	switch {
+	case err == nil && fi.Mode()&os.ModeSymlink != 0:
+		return &store.ErrLinkedIndexPath{Path: path}
+	case err == nil:
+		return nil
+	case !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	// O_EXCL: created here or not at all. Whatever appeared in its place
+	// since the Lstat, a link included, is not followed and not replaced.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: a fixed name in the index directory
+	if errors.Is(err, os.ErrExist) {
+		if fi, lerr := os.Lstat(path); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return &store.ErrLinkedIndexPath{Path: path}
+		}
 		return nil
 	}
-	return os.WriteFile(path, []byte(content), 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(content)
+	return errors.Join(err, f.Close())
 }
 
 // ---------------------------------------------------------------- status
@@ -1353,7 +1381,8 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 }
 
 // indexHealthCheck opens the index read-only and returns a failing check when
-// SQLite cannot read it or it was made by a newer build, nil when it opens.
+// SQLite cannot read it, its pages fail a quick check, or it was made by a
+// newer build; nil when it opens and reads.
 func indexHealthCheck(cmd *cobra.Command, dbPath string) *check {
 	ctx := cmd.Context()
 	db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
@@ -1363,6 +1392,9 @@ func indexHealthCheck(cmd *cobra.Command, dbPath string) *check {
 	}
 	var outdated *store.ErrSchemaOutdated
 	if err == nil || errors.As(err, &outdated) {
+		err = quickCheckIndex(ctx, db.DB)
+	}
+	if err == nil {
 		return nil
 	}
 	err = store.ExplainCorrupt(err)
@@ -1377,6 +1409,30 @@ func indexHealthCheck(cmd *cobra.Command, dbPath string) *check {
 		c.Remedy = "upgrade graphlume, or rebuild with 'graphlume init --force' then 'graphlume index'"
 	}
 	return &c
+}
+
+// indexQuickCheckBudget bounds the page check plain doctor runs, so doctor
+// stays quick on a large index; --verify-index is the full check.
+const indexQuickCheckBudget = 3 * time.Second
+
+// quickCheckIndex runs SQLite's quick_check over the index, which reads every
+// page as status and init do. Damage the schema read does not touch is found
+// here. A check that does not finish within indexQuickCheckBudget is not a
+// failure.
+func quickCheckIndex(ctx context.Context, db *sql.DB) error {
+	qctx, cancel := context.WithTimeout(ctx, indexQuickCheckBudget)
+	defer cancel()
+	var verdict string
+	err := db.QueryRowContext(qctx, "PRAGMA quick_check(1)").Scan(&verdict)
+	switch {
+	case err != nil && qctx.Err() != nil && ctx.Err() == nil:
+		return nil
+	case err != nil:
+		return err
+	case verdict != "ok":
+		return &store.ErrCorrupt{Cause: errors.New(verdict)}
+	}
+	return nil
 }
 
 // deferredSchemaChecks reports indexes and triggers that an interrupted first
@@ -2506,7 +2562,7 @@ Safe and idempotent; does not rebuild or clear existing indexed data.`,
 			ctx := cmd.Context()
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-				return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+				return errNoIndex(dbPath)
 			}
 			unlock, err := lockIndex(ctx, dbPath)
 			if err != nil {

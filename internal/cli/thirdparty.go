@@ -333,13 +333,42 @@ func inventoryRows(doc string) []string {
 	return rows
 }
 
+// graphLumeModule is the module path of GraphLume's own source tree.
+const graphLumeModule = "github.com/satyendrakumarsingh/graphlume"
+
+// isGraphLumeSourceTree reports whether root is a checkout of GraphLume
+// itself: its go.mod names graphLumeModule and it has cmd/graphlume, the
+// package the third-party inventory is computed for.
+func isGraphLumeSourceTree(root string) bool {
+	b, err := os.ReadFile(filepath.Join(root, "go.mod")) //nolint:gosec // G304, G703: a fixed name under the project root
+	if err != nil {
+		return false
+	}
+	module := ""
+	for _, line := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "module" {
+			module = strings.Trim(f[1], `"`)
+			break
+		}
+	}
+	if module != graphLumeModule {
+		return false
+	}
+	fi, err := os.Stat(filepath.Join(root, "cmd", "graphlume")) //nolint:gosec // G703: a fixed name under the project root
+	return err == nil && fi.IsDir()
+}
+
 func newLicensesCmd(g *Global) *cobra.Command {
 	var check, gate bool
 	var binaries []string
 	cmd := &cobra.Command{
 		Use:   "licenses",
-		Short: "Report dependency licences, or regenerate the third-party inventory",
-		Long: `Writes THIRD_PARTY.md: every module the release binaries link (computed with
+		Short: "Report dependency licences (--json), or regenerate GraphLume's third-party inventory",
+		Long: `For any project, --json prints the licence of every declared dependency (see
+below). Without --json the command is for building GraphLume itself and runs
+only in the GraphLume source tree.
+
+Writes THIRD_PARTY.md: every module the release binaries link (computed with
 'go list -deps' for each release target, which is what 'go version -m' prints
 for the built binary), with the licence of each as found in the local Go
 module cache.
@@ -365,12 +394,13 @@ downloaded and no package manager is run. A licence not found locally is
 			if g.JSON && !check {
 				return licenseReport(cmd, g)
 			}
-			if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
-				// The inventory is built from a Go module graph; without a
-				// go.mod, go list's own error ("go.mod file not found") is
+			if !isGraphLumeSourceTree(root) {
+				// The inventory is GraphLume's own: the modules
+				// ./cmd/graphlume links. In any other project go list's
+				// error ("stat .../cmd/graphlume: directory not found") was
 				// all the user saw.
-				return fmt.Errorf("%w: graphlume licenses writes %s from a Go module graph, and %s has no go.mod; "+
-					"for the licences of this project's dependencies in any ecosystem, run: graphlume licenses --json",
+				return fmt.Errorf("%w: graphlume licenses without --json builds GraphLume's own %s and runs only in the GraphLume source tree, "+
+					"which %s is not; for the licences of this project's dependencies in any ecosystem, run: graphlume licenses --json",
 					errInvalidArgument, thirdPartyFile, root)
 			}
 			mods, err := listShippedModules(root)

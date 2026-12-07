@@ -179,7 +179,7 @@ func runEnrich(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 func enrichRun(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions) (alreadyRunning bool, err error) {
 	dbPath := g.DBPath()
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return false, fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+		return false, errNoIndex(dbPath)
 	}
 	indexDir := filepath.Dir(dbPath)
 	if err := os.MkdirAll(enrich.Dir(indexDir), 0o700); err != nil {

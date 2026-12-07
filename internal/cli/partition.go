@@ -117,7 +117,7 @@ func partitionTargetError(ctx stdctx.Context, s *session, name string, err error
 		return fmt.Errorf("%q names %d definitions; pass one of these qualified names instead:\n  %s",
 			name, len(fqns), strings.Join(fqns, "\n  "))
 	case errors.Is(err, capability.ErrTargetNotFound):
-		return fmt.Errorf("no symbol named %q in the index\n%s", name, absenceDiagnosis(ctx, s, name))
+		return classed(errNotFound, fmt.Errorf("no symbol named %q in the index\n%s", name, absenceDiagnosis(ctx, s, name)))
 	}
 	return err
 }

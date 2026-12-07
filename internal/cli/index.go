@@ -93,7 +93,7 @@ revision in place.`,
 			// build alike (the first can fall through to the second).
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+				return errNoIndex(dbPath)
 			}
 			unlock, err := lockIndexFair(cmd.Context(), dbPath, g.Config().Freshness.FairLock)
 			if err != nil {
@@ -167,6 +167,9 @@ func (g *Global) mayBulkRebuild() bool {
 }
 
 type incrementalReport struct {
+	// Mode is "incremental": it tells this document from a full build's
+	// (indexReport), whose counts are named differently.
+	Mode      string `json:"mode"`
 	Project   string `json:"project"`
 	IndexRun  int64  `json:"index_run"`
 	Examined  int64  `json:"files_examined"`
@@ -210,7 +213,7 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 
 	dbPath := g.DBPath()
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return false, fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+		return false, errNoIndex(dbPath)
 	}
 
 	db, err := openWritable(ctx, g, dbPath)
@@ -263,6 +266,7 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 	}
 
 	report := incrementalReport{
+		Mode:       "incremental",
 		Project:    cfg.ProjectName,
 		IndexRun:   current.ID,
 		Examined:   stats.Examined,
@@ -330,6 +334,9 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 }
 
 type indexReport struct {
+	// Mode is "full": it tells this document from an incremental update's
+	// (incrementalReport), whose counts are named differently.
+	Mode          string `json:"mode"`
 	Project       string `json:"project"`
 	IndexRun      int64  `json:"index_run"`
 	GitRevision   string `json:"git_revision,omitempty"`
@@ -340,8 +347,9 @@ type indexReport struct {
 	PartialParses int64  `json:"partial_parses"`
 	Symbols       int64  `json:"symbols"`
 	References    int64  `json:"references"`
-	// ReferencesBound is how many references were bound before publishing.
-	ReferencesBound int64  `json:"references_bound,omitempty"`
+	// ReferencesBound is how many references were bound before publishing;
+	// 0 when none were.
+	ReferencesBound int64  `json:"references_bound"`
 	Imports         int64  `json:"imports"`
 	Digest          string `json:"registry_digest,omitempty"`
 	DurationMS      int64  `json:"duration_ms"`
@@ -389,7 +397,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 
 	dbPath := g.DBPath()
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+		return errNoIndex(dbPath)
 	}
 
 	db, err := openWritable(ctx, g, dbPath)
@@ -700,6 +708,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	}
 
 	report := indexReport{
+		Mode:         "full",
 		Project:      cfg.ProjectName,
 		IndexRun:     run.ID,
 		GitRevision:  gitRev,

@@ -41,18 +41,18 @@ graphlume accuracy
 
 **macOS / Linux:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/satyendrakumarsingh/graphlume/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh
 ```
 
 **Windows (PowerShell):**
 ```powershell
-Invoke-WebRequest -Uri https://raw.githubusercontent.com/satyendrakumarsingh/graphlume/main/install.ps1 -OutFile install.ps1
+Invoke-WebRequest -Uri https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1 -OutFile install.ps1
 .\install.ps1
 ```
 
 ### Building From Source (Go 1.26+)
 ```bash
-git clone https://github.com/satyendrakumarsingh/graphlume.git
+git clone https://github.com/sutrakam/graphlume.git
 cd graphlume
 go build -trimpath -ldflags="-s -w" -o graphlume ./cmd/graphlume
 sudo mv graphlume /usr/local/bin/
@@ -62,7 +62,7 @@ sudo mv graphlume /usr/local/bin/
 
 From the root of your git repository:
 ```bash
-# 1. Initialize local configuration (.graphlume.yml)
+# 1. Create the index database (.graphlume/index.db)
 graphlume init
 
 # 2. Build the structural index (scans source files and extracts definitions)
@@ -133,30 +133,37 @@ Before refactoring a symbol or renaming a core function, `graphlume plan-change`
 
 ```bash
 # Generate refactoring execution plan for a symbol
-graphlume plan-change --symbol ProcessRefund
+graphlume plan-change ProcessRefund
 
 # Output JSON plan for automated agent execution
-graphlume plan-change --symbol ProcessRefund --json
+graphlume plan-change ProcessRefund --json
 ```
 
-Example output:
+On a small Go module where two handlers and one test call `ProcessRefund`:
 ```text
-Refactor Plan for ProcessRefund (services/billing.go:112)
-Risk Level: MEDIUM (Risk Score: 42/100)
-Direct Callers: 4 | Affected Tests: 2
+GraphLume Change Plan for ProcessRefund (function)
+Location:      billing/refund.go:4
+Risk Level:    MODERATE (Score: 30/100)
+Blast Radius:  3 direct caller(s), 3 total reached
 
 Preconditions:
-  - Working directory is clean (no uncommitted edits)
-  - Target symbol exists and compiles
+  [ ] Target symbol exists and index resolution is current.
+  [ ] Existing test suite passes cleanly before code modifications.
 
-Step 1 [update_caller]: Update call site in handlers/payment.go:64
-Step 2 [update_caller]: Update call site in workers/retry.go:102
-Step 3 [update_def]: Refactor signature in services/billing.go:112
-Step 4 [verify_test]: Run covering test TestProcessRefundSuccess (services/billing_test.go:40)
+Execution Sequence:
+  Step 1: Verify baseline: run existing 1 test file(s) before applying changes
+          Run: `go test -v billing/refund_test.go`
+  Step 2: Modify target declaration and implementation for ProcessRefund (function) [billing/refund.go]
+  Step 3: Update direct caller TestProcessRefund in billing/refund_test.go to match new contract [billing/refund_test.go]
+  Step 4: Update direct caller HandleRefund in handlers/payment.go to match new contract [handlers/payment.go]
+  Step 5: Update direct caller RetryRefund in handlers/payment.go to match new contract [handlers/payment.go]
+  Step 6: Verify refactoring: re-run all affected test suites and ensure all assertions pass
+          Run: `go test -v billing/refund_test.go`
 
 Postconditions:
-  - Run graphlume doctor to ensure zero dangling reference edges
-  - Run affected test suite
+  [ ] Target symbol implementation matches new functional specification.
+  [ ] All 3 direct caller(s) updated to new signature or contract.
+  [ ] All affected test suites pass without regression.
 ```
 
 ### 4.4. AST Interface Pruning (`graphlume outline`)
@@ -294,13 +301,13 @@ AI agents connected to GraphLume gain access to:
 - `coverage`: Report how much of the call graph is resolved, so an empty result is not over-trusted.
 
 Some tools need the `standard` profile; see [agent-integration.md](agent-integration.md).
-Event topology (`graphlume events`) is available from the CLI and the portal, not as an MCP tool.
+Event topology is available from the CLI (`graphlume events`), the portal and, in the `full` profile, the MCP `events` tool.
 
 ---
 
 ## 6. The local portal (`graphlume ui`)
 
-GraphLume includes a local, read-only web portal over the index. It has five sections (Home, Explore, Change, Health and Agents) and one page for every function, type, file, route and table.
+GraphLume includes a local, read-only web portal over the index. Its sidebar groups the pages in five sections (Architecture, Change and risk, Surface inventory, Health and quality, and Agents), and every function, type, file, route and table has a page of its own. The [portal guide](../guides/portal-guide.md) walks through each page.
 
 To launch the portal:
 ```bash

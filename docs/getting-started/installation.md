@@ -78,7 +78,7 @@ go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
 
 ## 4. Precompiled Release Binaries
 
-Download precompiled, checksummed binaries from the [GitHub Releases page](https://github.com/satyendrakumarsingh/graphlume/releases):
+Download precompiled, checksummed binaries from the [GitHub Releases page](https://github.com/sutrakam/graphlume/releases):
 
 The archive names carry the release tag. For v1.0.0, the current release:
 
@@ -164,12 +164,12 @@ winget install Sutrakam.GraphLume
 
 ```bash
 # Debian, Ubuntu
-curl -fsSLO https://github.com/satyendrakumarsingh/graphlume/releases/latest/download/graphlume_<version>-1_amd64.deb
+curl -fsSLO https://github.com/sutrakam/graphlume/releases/latest/download/graphlume_<version>-1_amd64.deb
 sudo apt install ./graphlume_<version>-1_amd64.deb
 
 # Fedora, RHEL, openSUSE
-sudo rpm --import https://github.com/satyendrakumarsingh/graphlume/releases/latest/download/linux-packages-key.asc
-sudo rpm -i https://github.com/satyendrakumarsingh/graphlume/releases/latest/download/graphlume-<version>-1.x86_64.rpm
+sudo rpm --import https://github.com/sutrakam/graphlume/releases/latest/download/linux-packages-key.asc
+sudo rpm -i https://github.com/sutrakam/graphlume/releases/latest/download/graphlume-<version>-1.x86_64.rpm
 ```
 
 *Use `arm64` / `aarch64` in the names on ARM. rpm 6 (Fedora 43 and later) refuses an unsigned package: when a release carries no `linux-packages-key.asc`, its `.rpm` files are unsigned and install with `rpm -i --nosignature`.*
@@ -199,15 +199,15 @@ uvx graphlume --version          # run without installing
 ## 9. Nix, mise and aqua
 
 ```bash
-nix run github:satyendrakumarsingh/graphlume -- version
-nix profile install github:satyendrakumarsingh/graphlume
+nix run github:sutrakam/graphlume -- version
+nix profile install github:sutrakam/graphlume
 ```
 
 *The flake installs the release binary named in `packaging/nix/sources.json`, checked against its hash; each release updates that file.*
 
 ```bash
-mise use -g aqua:satyendrakumarsingh/graphlume    # once listed in the aqua registry
-aqua g -i satyendrakumarsingh/graphlume
+mise use -g aqua:sutrakam/graphlume    # once listed in the aqua registry
+aqua g -i sutrakam/graphlume
 ```
 
 > **aqua: not available yet.** The registry entry (`packaging/aqua/registry.yaml`) is submitted to [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry); mise reads the same registry.
@@ -224,7 +224,7 @@ aqua g -i satyendrakumarsingh/graphlume
 
 Bundles are attached to each release as `graphlume_<tag>_<platform>.mcpb`.
 
-An `.mcpb` file is a one-file extension for Claude Desktop and other clients that read the [MCPB format](https://github.com/modelcontextprotocol/mcpb). Download the one for your platform from the [GitHub Releases page](https://github.com/satyendrakumarsingh/graphlume/releases) and open it; the client asks which repository to serve and then runs `graphlume serve` against it.
+An `.mcpb` file is a one-file extension for Claude Desktop and other clients that read the [MCPB format](https://github.com/modelcontextprotocol/mcpb). Download the one for your platform from the [GitHub Releases page](https://github.com/sutrakam/graphlume/releases) and open it; the client asks which repository to serve and then runs `graphlume serve` against it.
 
 | Platform | Bundle |
 |---|---|

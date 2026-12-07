@@ -84,7 +84,7 @@ servers that evaluate project build files).`,
 
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+				return errNoIndex(dbPath)
 			}
 			announceEnrichment(g, cmd.OutOrStdout())
 			unlock, err := lockIndexFair(ctx, dbPath, cfg.Freshness.FairLock)
@@ -128,14 +128,16 @@ servers that evaluate project build files).`,
 				return err
 			}
 
+			// What --re-resolve cleared, for the JSON answer.
+			var refsReset, edgesDropped int
 			if reResolve {
 				stopReset := busy(cmd.OutOrStdout(), g, "Clearing heuristic resolutions")
-				refsReset, edgesDropped, err := reg.ResetHeuristicResolutions(ctx, run.ID)
+				refsReset, edgesDropped, err = reg.ResetHeuristicResolutions(ctx, run.ID)
 				stopReset()
 				if err != nil {
 					return fmt.Errorf("reset heuristic resolutions: %w", err)
 				}
-				if !g.Quiet {
+				if !g.Quiet && !g.JSON {
 					fmt.Fprintf(cmd.OutOrStdout(), "Reset %d heuristic reference(s), dropped %d heuristic edge(s) for re-resolution\n", refsReset, edgesDropped)
 				}
 			}
@@ -373,7 +375,7 @@ servers that evaluate project build files).`,
 			stopFinishing()
 
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), map[string]any{
+				doc := map[string]any{
 					"project": cfg.ProjectName, "index_run": run.ID,
 					"references": rs.Total, "resolved": rs.Resolved,
 					"ambiguous": rs.Ambiguous, "unresolved": rs.Unresolved,
@@ -425,7 +427,12 @@ servers that evaluate project build files).`,
 					"suggested_indexers": sugg,
 					"reclaimed_bytes":    reclaimed,
 					"duration_ms":        time.Since(start).Milliseconds(),
-				})
+				}
+				if reResolve {
+					doc["heuristic_references_reset"] = refsReset
+					doc["heuristic_edges_dropped"] = edgesDropped
+				}
+				return emitJSON(cmd.OutOrStdout(), doc)
 			}
 			out := cmd.OutOrStdout()
 			ui = NewUI(out)

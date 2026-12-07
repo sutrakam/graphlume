@@ -67,21 +67,57 @@ answer.
 
 // printToolAnswer prints a tool's answer for a command that is one tool:
 // the structured answer under --json, else the text. A tool that reported a
-// failure (a refused argument, no index) exits 1 after printing its own
-// report, so a script cannot mistake the refusal for an answer.
+// failure (a refused argument, no index) exits 1, so a script cannot mistake
+// the refusal for an answer: in text mode its report goes to stderr, and
+// under --json the failure is the error document, with the tool's own code.
 func printToolAnswer(cmd *cobra.Command, g *Global, res mcp.CallResult) error {
+	if res.IsError {
+		tf := toolFailureOf(res.Text)
+		if g.JSON {
+			return &ExitCodeError{Code: 1, Err: tf}
+		}
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), strings.TrimRight(res.Text, "\n"))
+		return &ExitCodeError{Code: 1, Silent: true, Err: tf}
+	}
 	out := cmd.OutOrStdout()
 	var err error
-	if g.JSON && len(res.Structured) > 0 && !res.IsError {
+	if g.JSON && len(res.Structured) > 0 {
 		err = emitJSON(out, res.Structured)
 	} else {
 		_, err = fmt.Fprintln(out, strings.TrimRight(res.Text, "\n"))
 	}
-	if err != nil {
-		return err
+	return err
+}
+
+// toolFailure is a tool's refusal: its error_code and its message, with the
+// hint that follows it.
+type toolFailure struct {
+	code, message string
+}
+
+func (e *toolFailure) Error() string { return e.message }
+
+func (e *toolFailure) Unwrap() error { return errToolReportedFailure }
+
+// toolFailureOf reads a tool's error report: an error_code line, the message
+// on the next line, then an optional "hint:" line. A report in another shape
+// is the message as a whole, with code "error".
+func toolFailureOf(text string) *toolFailure {
+	tf := &toolFailure{code: "error"}
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	for i, l := range lines {
+		code, ok := strings.CutPrefix(l, "error_code: ")
+		if !ok || i+1 >= len(lines) {
+			continue
+		}
+		tf.code, tf.message = strings.TrimSpace(code), strings.TrimSpace(lines[i+1])
+		if i+2 < len(lines) {
+			if hint, ok := strings.CutPrefix(lines[i+2], "hint: "); ok {
+				tf.message += "; " + strings.TrimSpace(hint)
+			}
+		}
+		return tf
 	}
-	if res.IsError {
-		return &ExitCodeError{Code: 1, Silent: true, Err: errToolReportedFailure}
-	}
-	return nil
+	tf.message = strings.TrimSpace(text)
+	return tf
 }

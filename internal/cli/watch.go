@@ -66,7 +66,7 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 
 	dbPath := g.DBPath()
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+		return errNoIndex(dbPath)
 	}
 
 	db, err := openWritable(ctx, g, dbPath)

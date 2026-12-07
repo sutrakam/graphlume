@@ -109,7 +109,7 @@ func storeCoverage(cmd *cobra.Command, g *Global, filePath string, rep *coverage
 	ctx := cmd.Context()
 	dbPath := g.DBPath()
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return registry.CoverageImportResult{}, fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath)
+		return registry.CoverageImportResult{}, errNoIndex(dbPath)
 	}
 	db, err := openWritable(ctx, g, dbPath)
 	if err != nil {

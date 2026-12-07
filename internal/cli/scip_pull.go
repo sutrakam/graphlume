@@ -30,8 +30,11 @@ var scipArtifactEntry = regexp.MustCompile(`^[A-Za-z0-9_.-]+\.(scip|key)$`)
 var maxSCIPArtifactBytes int64 = 4 << 30
 
 type scipPullReport struct {
-	Commit        string                  `json:"commit,omitempty"`
-	CommitsBehind int                     `json:"commits_behind,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	// CommitsBehind is how many first-parent commits behind HEAD the pulled
+	// artifact's commit is: 0 for HEAD itself. Absent when it is unknown, for
+	// an artifact imported --from a directory.
+	CommitsBehind *int                    `json:"commits_behind,omitempty"`
 	ArtifactID    int64                   `json:"artifact_id,omitempty"`
 	Run           *pulledRun              `json:"run,omitempty"`
 	Refused       []string                `json:"refused,omitempty"`
@@ -40,6 +43,13 @@ type scipPullReport struct {
 	// AttestationNote says why it did not.
 	Attested        bool   `json:"attested"`
 	AttestationNote string `json:"attestation_note,omitempty"`
+}
+
+// matched records the artifact found for commit, behind commits back from
+// HEAD.
+func (r *scipPullReport) matched(commit string, behind int, artifactID int64) {
+	r.Commit, r.ArtifactID = commit, artifactID
+	r.CommitsBehind = &behind
 }
 
 func newSCIPPullCmd(g *Global) *cobra.Command {
@@ -92,7 +102,7 @@ unpacked, with no network at all.
 			root := g.Config().RepoRoot
 			dbPath := g.DBPath()
 			if !fileExists(dbPath) {
-				return fmt.Errorf("no index at %s — run 'graphlume index' first: a pulled index is matched against it", dbPath)
+				return classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume index' first: a pulled index is matched against it", dbPath))
 			}
 			rep := &scipPullReport{}
 			var (
@@ -166,7 +176,7 @@ unpacked, with no network at all.
 						"'graphlume resolve' builds them here", scipArtifactPrefix, shortSHA(want), r, len(history), why)
 				}
 				repoName = r
-				rep.Commit, rep.CommitsBehind, rep.ArtifactID = want, match.Behind, match.Art.ID
+				rep.matched(want, match.Behind, match.Art.ID)
 				rep.Run, rep.Refused = &match.Run, match.Refused
 				if match.Behind > 0 {
 					rep.Commit = history[match.Behind-1]
@@ -261,8 +271,8 @@ unpacked, with no network at all.
 			w := cmd.OutOrStdout()
 			if rep.Commit != "" {
 				_, _ = fmt.Fprintf(w, "%sPulled CI's compiler indexes for %s", donePrefix(w), shortSHA(rep.Commit))
-				if rep.CommitsBehind > 0 {
-					_, _ = fmt.Fprintf(w, " (%d %s behind HEAD)", rep.CommitsBehind, plural(rep.CommitsBehind, "commit", "commits"))
+				if rep.CommitsBehind != nil && *rep.CommitsBehind > 0 {
+					_, _ = fmt.Fprintf(w, " (%d %s behind HEAD)", *rep.CommitsBehind, plural(*rep.CommitsBehind, "commit", "commits"))
 				}
 				_, _ = fmt.Fprintln(w, ".")
 			}

@@ -119,8 +119,9 @@ func newLogsCmd(g *Global) *cobra.Command {
 	var lines int
 	var follow bool
 	cmd := &cobra.Command{
-		Use:   "logs [component]",
-		Short: "Show the logs GraphLume's background work writes",
+		Use:         "logs [component]",
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Show the logs GraphLume's background work writes",
 		Long: `Prints the end of a log under .graphlume/logs: enrich (background compiler
 enrichment, the default) or auto-index (git hooks). --follow keeps printing as
 it grows, until Ctrl-C.`,

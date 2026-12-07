@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,8 +14,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/engine"
@@ -319,6 +322,7 @@ QUICK START:
 	for _, mk := range optionalCommands {
 		root.AddCommand(mk(g))
 	}
+	rejectUnknownCompletionShell(root)
 	applyCommandGroups(root)
 	addActivity(root, g)
 	origHelp := root.HelpFunc()
@@ -328,11 +332,67 @@ QUICK START:
 		}
 		origHelp(cmd, args)
 	})
+	answerGroupsUnderJSON(root, g)
+	root.SetVersionTemplate(`{{versionText .}}`)
 	return root
+}
+
+func init() {
+	cobra.AddTemplateFunc("versionText", versionText)
+}
+
+// versionText is what --version prints: the version command's JSON document
+// under --json, the usual line otherwise.
+func versionText(cmd *cobra.Command) string {
+	if asJSON, _ := cmd.Root().PersistentFlags().GetBool("json"); asJSON {
+		b, _ := json.MarshalIndent(versionDoc(), "", "  ")
+		return string(b) + "\n"
+	}
+	return "graphlume version " + cmd.Root().Version + "\n"
+}
+
+// versionDoc is the JSON answer of `version` and `--version`.
+func versionDoc() map[string]string {
+	return map[string]string{
+		"version":    Version,
+		"commit":     Commit,
+		"build_time": BuildTime,
+		"go_os":      osName(),
+		"go_arch":    archName(),
+	}
+}
+
+// answerGroupsUnderJSON gives every group of commands that runs nothing of its
+// own (hooks, indexers, the root itself) an answer under --json: an
+// invalid_argument error naming its subcommands, rather than its help text on
+// stdout. Without --json it prints its help, as before.
+func answerGroupsUnderJSON(c *cobra.Command, g *Global) {
+	for _, k := range c.Commands() {
+		answerGroupsUnderJSON(k, g)
+	}
+	if !c.HasSubCommands() || c.Runnable() {
+		return
+	}
+	c.RunE = func(cmd *cobra.Command, _ []string) error {
+		if !g.JSON {
+			return cmd.Help()
+		}
+		var names []string
+		for _, k := range cmd.Commands() {
+			if k.IsAvailableCommand() {
+				names = append(names, k.Name())
+			}
+		}
+		return fmt.Errorf("%w: '%s' is a group of commands with no output of its own; run one of its subcommands: %s",
+			errInvalidArgument, cmd.CommandPath(), strings.Join(names, ", "))
+	}
 }
 
 func (g *Global) setup(cmd *cobra.Command) error {
 	if err := checkLimitFlags(cmd); err != nil {
+		return err
+	}
+	if err := checkIntFlags(cmd); err != nil {
 		return err
 	}
 	if err := checkJSONOutput(cmd, g.JSON); err != nil {
@@ -518,14 +578,79 @@ type jsonErrorBody struct {
 	Code    string `json:"code"`
 }
 
+// Classes of failure a --json error document names in its code. An error is
+// given one by wrapping it (classed), so its message stays as written.
+var (
+	// errNotIndexed: the project has no index yet.
+	errNotIndexed = errors.New("not indexed")
+	// errNotFound: the symbol or other thing asked about is not in the index.
+	errNotFound = errors.New("not found")
+	// errRefused: a restriction or a safety check forbids what was asked.
+	errRefused = errors.New("refused")
+)
+
+// classedError is an error whose message is msg and whose class, for
+// errors.Is, is class.
+type classedError struct {
+	class error
+	err   error
+}
+
+func (e *classedError) Error() string { return e.err.Error() }
+
+func (e *classedError) Unwrap() []error { return []error{e.class, e.err} }
+
+// classed marks err as one of the classes above, keeping its message.
+func classed(class, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &classedError{class: class, err: err}
+}
+
+// errNoIndex is the error of a command run before 'graphlume init'.
+func errNoIndex(dbPath string) error {
+	return classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath))
+}
+
+// jsonErrorCode is the code of err's --json error document: invalid_argument,
+// not_indexed, not_found, refused, port_in_use, or error for anything else.
+func jsonErrorCode(err error) string {
+	// An agent tool's refusal carries the tool's own code.
+	if tf := (*toolFailure)(nil); errors.As(err, &tf) && tf.code != "" {
+		return tf.code
+	}
+	switch {
+	case errors.Is(err, errInvalidArgument) || isUsageError(err):
+		return "invalid_argument"
+	case errors.Is(err, errNotIndexed):
+		return "not_indexed"
+	case errors.Is(err, errNotFound) || errors.Is(err, capability.ErrTargetNotFound):
+		return "not_found"
+	case errors.Is(err, errRefused):
+		return "refused"
+	case errors.Is(err, syscall.EADDRINUSE):
+		return "port_in_use"
+	}
+	return "error"
+}
+
+// isUsageError reports an invocation mistake cobra or pflag found: an
+// unknown command or flag, a wrong number of arguments, a bad flag value.
+func isUsageError(err error) bool {
+	msg := err.Error()
+	for _, p := range usageErrorPrefixes {
+		if strings.HasPrefix(msg, p) || strings.Contains(msg, ": "+p) {
+			return true
+		}
+	}
+	return strings.HasPrefix(msg, "invalid argument ")
+}
+
 // writeJSONError prints err as a JSON object so a consumer reading stdout gets
 // a document, not empty input.
 func writeJSONError(w io.Writer, err error) {
-	code := "error"
-	if errors.Is(err, errInvalidArgument) {
-		code = "invalid_argument"
-	}
-	_ = emitJSON(w, jsonError{Error: jsonErrorBody{Message: err.Error(), Code: code}})
+	_ = emitJSON(w, jsonError{Error: jsonErrorBody{Message: err.Error(), Code: jsonErrorCode(err)}})
 }
 
 // ExitCodeError is an error that carries the process exit code it wants.
@@ -582,24 +707,59 @@ func Execute(ctx context.Context) int {
 	stdout, stderr := terminalOut(os.Stdout), terminalOut(os.Stderr)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	return executeRoot(ctx, root, stdout, stderr)
+	return executeRootArgs(ctx, root, os.Args[1:], stdout, stderr)
+}
+
+// executeRootArgs is executeRoot for the command line args. The args are
+// also read for --json directly: an unknown command, or an unknown flag
+// before --json, stops cobra before it parses --json, and the error document
+// is still owed.
+func executeRootArgs(ctx context.Context, root *cobra.Command, args []string, stdout, stderr io.Writer) int {
+	root.SetArgs(args)
+	return executeRootJSON(ctx, root, jsonInArgs(args), stdout, stderr)
+}
+
+// jsonInArgs reports whether args ask for --json before any "--".
+func jsonInArgs(args []string) bool {
+	for _, a := range args {
+		switch a {
+		case "--":
+			return false
+		case "--json", "--json=true", "--json=1":
+			return true
+		}
+	}
+	return false
 }
 
 // executeRoot runs root and reports its error as text on stderr and, under
 // --json, as a JSON object on stdout too, so a consumer parsing stdout is
 // never handed empty input.
-func executeRoot(ctx context.Context, root *cobra.Command, stdout, stderr io.Writer) int {
+func executeRoot(ctx context.Context, root *cobra.Command, stdout, stderr io.Writer) (code int) {
+	return executeRootJSON(ctx, root, false, stdout, stderr)
+}
+
+// executeRootJSON is executeRoot; argsJSON says the command line asked for
+// --json whether or not cobra got as far as parsing it.
+func executeRootJSON(ctx context.Context, root *cobra.Command, argsJSON bool, stdout, stderr io.Writer) (code int) {
 	// Written whether the command succeeded or not: a failed slow run is the
-	// one most worth reading.
+	// one most worth reading. A file that could not be written fails a run
+	// that otherwise succeeded; a command's own failure keeps its code.
 	defer func() {
 		if p, _ := root.PersistentFlags().GetString("trace-file"); p != "" && phasetrace.Enabled() {
 			if err := phasetrace.Write(p); err != nil {
 				errorLine(stderr, "write the trace: "+err.Error())
+				if code == 0 {
+					code = 1
+				}
 			}
 			phasetrace.Disable()
 		}
 		if path, err := stopPprof(); err != nil {
 			errorLine(stderr, "write the profile: "+err.Error())
+			if code == 0 {
+				code = 1
+			}
 		} else if path != "" {
 			_, _ = fmt.Fprintln(stderr, "Profile written to "+path+"; read it with: go tool pprof "+path)
 		}
@@ -612,6 +772,7 @@ func executeRoot(ctx context.Context, root *cobra.Command, stdout, stderr io.Wri
 		// not only with what was wrong.
 		defer usageHint(stderr, ran, err)
 		asJSON, _ := root.PersistentFlags().GetBool("json")
+		asJSON = asJSON || argsJSON
 		var ec *ExitCodeError
 		if errors.As(err, &ec) {
 			if !ec.Silent {
@@ -656,13 +817,7 @@ func newVersionCmd(g *Global) *cobra.Command {
 		Short: "Print version and build metadata",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), map[string]string{
-					"version":    Version,
-					"commit":     Commit,
-					"build_time": BuildTime,
-					"go_os":      osName(),
-					"go_arch":    archName(),
-				})
+				return emitJSON(cmd.OutOrStdout(), versionDoc())
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "graphlume %s (commit %s, built %s, %s/%s)\n",
 				Version, Commit, BuildTime, osName(), archName())
@@ -705,8 +860,8 @@ func refuseBroadRoot(root string) error {
 	if why == "" {
 		return nil
 	}
-	return fmt.Errorf("%s is %s, not a project: GraphLume indexes one repository at a time. "+
-		"cd into a project and run the command there, or pass --project <path to the project>", r, why)
+	return classed(errRefused, fmt.Errorf("%s is %s, not a project: GraphLume indexes one repository at a time. "+
+		"cd into a project and run the command there, or pass --project <path to the project>", r, why))
 }
 
 // stoppedError is a command's own account of a Ctrl-C: msg is the plain

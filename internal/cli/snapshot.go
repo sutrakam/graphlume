@@ -100,7 +100,7 @@ func packSnapshot(cmd *cobra.Command, g *Global, out string, allowDirty bool) (*
 	ctx := cmd.Context()
 	dbPath := g.DBPath()
 	if !fileExists(dbPath) {
-		return nil, fmt.Errorf("no index at %s — run 'graphlume index' first", dbPath)
+		return nil, classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume index' first", dbPath))
 	}
 	if out == "" {
 		out = filepath.Join(filepath.Dir(dbPath), defaultSnapshotName)

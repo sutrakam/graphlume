@@ -107,6 +107,9 @@ answer. Not available on Windows; restart the server there.`,
 			root := g.Config().RepoRoot
 			w := cmd.OutOrStdout()
 			sent := 0
+			// reloaded is the --json answer: each server asked to read its
+			// file again.
+			reloaded := []map[string]any{}
 			for _, e := range entries {
 				if e.PID == os.Getpid() || (want != 0 && e.PID != want) || (want == 0 && e.Project != root) {
 					continue
@@ -120,13 +123,20 @@ answer. Not available on Windows; restart the server there.`,
 				if err := sendReload(e.PID); err != nil {
 					return fmt.Errorf("pid %d: %w", e.PID, err)
 				}
-				_, _ = fmt.Fprintf(w, "Asked pid %d (%s %s) to read its %s again.\n", e.PID, e.Command, e.Addr, e.Reloads)
+				if g.JSON {
+					reloaded = append(reloaded, map[string]any{"pid": e.PID, "command": e.Command, "addr": e.Addr, "file": e.Reloads})
+				} else {
+					_, _ = fmt.Fprintf(w, "Asked pid %d (%s %s) to read its %s again.\n", e.PID, e.Command, e.Addr, e.Reloads)
+				}
 				sent++
 			}
+			if sent == 0 && want != 0 {
+				return fmt.Errorf("no GraphLume process with pid %d is running (graphlume ps --all lists them)", want)
+			}
+			if g.JSON {
+				return emitJSON(w, map[string]any{"reloaded": reloaded})
+			}
 			if sent == 0 {
-				if want != 0 {
-					return fmt.Errorf("no GraphLume process with pid %d is running (graphlume ps --all lists them)", want)
-				}
 				_, _ = fmt.Fprintln(w, "No server here has anything to reload: only 'serve --tokens-file' reads a file it can read again. "+
 					"Every server reads the index afresh for each answer.")
 			}

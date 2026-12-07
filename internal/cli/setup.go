@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -54,6 +55,14 @@ func newSetupCmd(g *Global) *cobra.Command {
 }
 
 func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
+	if err := checkProfileFlag(opts.profile); err != nil {
+		return err
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if err := checkOnlyClients(home, g.cfg.RepoRoot, opts.onlyClients); err != nil {
+			return err
+		}
+	}
 	ctx := cmd.Context()
 	if g.cfg.RepoRoot == "" {
 		if g.Project != "" {
@@ -109,6 +118,18 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		unlockSetup()
 		registerThisProject(ctx, g, cfg, dir, primary, version)
 	}
+	// A dry run reports the index as it is: its schema version when it
+	// exists, 0 when there is none yet.
+	indexExists := false
+	if opts.dryRun {
+		if _, err := os.Stat(primary); err == nil {
+			indexExists = true
+			if db, err := store.Open(ctx, store.Options{Path: primary, ReadOnly: true}); err == nil {
+				version, _ = store.SchemaVersion(ctx, db.DB)
+				_ = db.Close()
+			}
+		}
+	}
 
 	var installSummary []installResult
 	home, err := os.UserHomeDir()
@@ -132,19 +153,21 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		}
 	}
 
+	// rulesInjected is whether guidance was (or, in a dry run, would be)
+	// written; the step's own per-file lines say where, and are printed
+	// after the plan's heading. Under --json stdout carries one JSON
+	// document, so those lines go to stderr.
 	rulesInjected := false
+	var guidanceSaid bytes.Buffer
 	if !opts.noRules {
-		// Under --json stdout carries one JSON document, so the guidance
-		// step's lines ("guidance already present in AGENTS.md") go to stderr.
-		if g.JSON {
-			cmd.SetOut(errOut)
-		}
-		err := injectAgentGuidance(cmd, cfg.RepoRoot, opts.dryRun, false)
-		cmd.SetOut(out)
+		err := injectAgentGuidanceTo(&guidanceSaid, cfg.RepoRoot, opts.dryRun, false)
 		if err != nil {
 			g.Log().Warn("inject agent guidance", "error", err)
 		} else {
-			rulesInjected = true
+			rulesInjected = guidanceChanges(guidanceSaid.String())
+		}
+		if g.JSON {
+			_, _ = errOut.Write(guidanceSaid.Bytes())
 		}
 	}
 
@@ -214,28 +237,50 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 
 	if opts.dryRun {
 		_, _ = fmt.Fprintf(out, "[dry-run] Setup plan for %q:\n", cfg.ProjectName)
-		_, _ = fmt.Fprintf(out, "  - Would initialize %s (schema v%d)\n", primary, version)
+		latest, _ := store.LatestVersion()
+		switch {
+		case !indexExists:
+			_, _ = fmt.Fprintf(out, "  - Would create %s (schema v%d)\n", primary, latest)
+		case version < latest:
+			_, _ = fmt.Fprintf(out, "  - Would update %s from schema v%d to v%d\n", primary, version, latest)
+		default:
+			_, _ = fmt.Fprintf(out, "  - %s exists (schema v%d)\n", primary, version)
+		}
 	} else {
 		_, _ = fmt.Fprintf(out, "Initialized GraphLume for %q\n", cfg.ProjectName)
 	}
 
 	if len(installSummary) > 0 {
 		written := printInstallResults(out, installSummary, opts.dryRun)
-		if written > 0 {
+		changed := false
+		for _, r := range installSummary {
+			changed = changed || r.Action == "created" || r.Action == "updated"
+		}
+		switch {
+		case changed:
 			verb := "Registered"
 			if opts.dryRun {
 				verb = "Would register"
 			}
 			_, _ = fmt.Fprintf(out, "%s GraphLume MCP server in detected coding agents.\n", verb)
+		case written > 0:
+			_, _ = fmt.Fprintln(out, "GraphLume MCP server already registered in detected coding agents.")
 		}
 	}
 
-	if rulesInjected {
-		verb := "Injected"
-		if opts.dryRun {
-			verb = "Would inject"
+	if guidanceSaid.Len() > 0 {
+		for _, l := range strings.Split(strings.TrimSpace(guidanceSaid.String()), "\n") {
+			kind := "same"
+			if strings.HasPrefix(l, "skipped ") || strings.Contains(l, "no end marker") {
+				kind = "warn"
+			} else if guidanceChanges(l) {
+				kind = "done"
+				if opts.dryRun {
+					kind = "info"
+				}
+			}
+			guidanceLine(out, kind, l)
 		}
-		_, _ = fmt.Fprintf(out, "%s code intelligence guidance into AGENTS.md and agent instruction files.\n", verb)
 	}
 
 	if opts.hooks {
@@ -268,4 +313,18 @@ func nestedJSON(b []byte) any {
 		return json.RawMessage(b)
 	}
 	return string(b)
+}
+
+// guidanceChanges reports whether the guidance step's lines say a file was
+// written, or in a dry run would be.
+func guidanceChanges(lines string) bool {
+	for _, l := range strings.Split(lines, "\n") {
+		for _, p := range []string{"created ", "appended guidance to ", "updated guidance in ",
+			"would create ", "would append guidance to ", "would update guidance in "} {
+			if strings.HasPrefix(l, p) {
+				return true
+			}
+		}
+	}
+	return false
 }

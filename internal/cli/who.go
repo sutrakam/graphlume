@@ -108,11 +108,14 @@ func runWho(cmd *cobra.Command, g *Global, target, path string) error {
 	if err != nil {
 		var amb *capability.AmbiguousTargetError
 		if errors.As(err, &amb) {
+			if g.JSON {
+				return whoAmbiguousJSON(cmd.OutOrStdout(), amb)
+			}
 			return whoAmbiguous(cmd.OutOrStdout(), amb)
 		}
 		if errors.Is(err, capability.ErrTargetNotFound) {
-			return fmt.Errorf("no symbol named %q in the index; names must match exactly — "+
-				"use 'graphlume search' for partial matches", target)
+			return classed(errNotFound, fmt.Errorf("no symbol named %q in the index; names must match exactly — "+
+				"use 'graphlume search' for partial matches", target))
 		}
 		return fmt.Errorf("who: blast radius of %q: %w", target, err)
 	}
@@ -172,6 +175,24 @@ func whoAmbiguous(out io.Writer, amb *capability.AmbiguousTargetError) error {
 	}
 	_ = tw.Flush()
 	return &ExitCodeError{Code: 1, Silent: true}
+}
+
+// whoAmbiguousJSON is whoAmbiguous under --json: one document listing every
+// definition the name matches, and the same exit status.
+func whoAmbiguousJSON(out io.Writer, amb *capability.AmbiguousTargetError) error {
+	cands := make([]candidateJSON, 0, len(amb.Candidates))
+	for _, c := range amb.Candidates {
+		cands = append(cands, candidateJSON{ID: c.SymbolID, Name: c.Name, FQN: c.FQN, Kind: c.Kind, Path: c.FilePath, Line: c.Line})
+	}
+	if err := emitJSON(out, map[string]any{
+		"ambiguous":  true,
+		"query":      amb.Query,
+		"message":    amb.Error(),
+		"candidates": cands,
+	}); err != nil {
+		return err
+	}
+	return &ExitCodeError{Code: 1, Silent: true, Err: amb}
 }
 
 // ---------------------------------------------------------------- rendering

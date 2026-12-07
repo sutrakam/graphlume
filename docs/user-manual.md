@@ -48,7 +48,7 @@ go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
 Or from source:
 
 ```bash
-git clone https://github.com/satyendrakumarsingh/graphlume.git && cd graphlume
+git clone https://github.com/sutrakam/graphlume.git && cd graphlume
 go build -o graphlume ./cmd/graphlume
 ```
 
@@ -107,7 +107,10 @@ Every command resolves a project root, defaulting to the current directory.
 `--project <dir>` overrides it. The root must exist and be a directory:
 
 ```
-error: project root "/nope" is not a directory
+$ graphlume --project /nope status
+error: project root "/nope": stat /nope: no such file or directory
+$ graphlume --project README.md status
+error: project root "/home/me/src/shop/README.md" is not a directory
 ```
 
 ---
@@ -221,6 +224,7 @@ not.
 | `symlink_escapes_root` | The link resolved outside the repository. See [security.md](security.md) |
 | `irregular` | Socket, device or FIFO. Opening a FIFO would block the indexer forever |
 | `unreadable` | Permission denied, broken link, or an unreadable directory |
+| `control_char_in_path` | The path holds a control character (newline, tab, escape, DEL or a C1 control); the file is never opened. See [security.md](security.md) |
 
 Additionally, a file whose language has no definition query is recorded as
 skipped with `text_only: no definition query for "markdown"; …`. Its text is
@@ -1764,8 +1768,10 @@ $ graphlume doctor --verify-index
 
 A failure renders as `[FAIL]  dangling edges  12 found — edges pointing at
 symbols that do not exist`, and `doctor` exits 2 with `error: N check(s) failed`.
-A warning (`[warn]`, which says what to do) makes it exit 1; with every check
-ok it exits 0.
+A warning (`[warn]`, which says what to do) does not fail the run: `doctor`
+exits 0 when every check is ok or only warns, and says that warnings do not
+fail it. `doctor --strict` exits 1 on a warning, for a CI gate that should
+stop on a degraded environment as well as a broken index.
 
 Any failure here means the index is structurally corrupt. `graphlume index --full`
 rebuilds it; if the failure recurs on a fresh index, it is a bug worth reporting
@@ -1773,7 +1779,7 @@ with the repository that triggers it.
 
 `doctor` also opens an in-memory SQLite database to test the driver, so it works
 even when there is no index — in which case it reports `[warn] index absent`
-with `do: run 'graphlume init'`, and exits 1.
+with `do: run 'graphlume init'`, and exits 0 (1 with `--strict`).
 
 ---
 
@@ -1791,16 +1797,24 @@ a setting lives in is a security decision, not an organisational one — see
 | Location | Repository root, committed | User's config dir, never in a repo |
 | Trust | **Untrusted** — attacker-supplied when you clone | **Trusted** — only the machine owner writes it |
 | Controls | What gets **indexed** | What gets **executed** |
-| Unknown keys | **Parse error** | Ignored |
+| Unknown keys | **Parse error** (see below) | Ignored |
 | Can it weaken a default? | No. Excludes are additive; redaction is not expressible at all | Yes — it is yours |
 
 The repository file structurally cannot express execution settings: the fields do
-not exist on `config.RepoConfig`. Attempting one is loud, not silent:
+not exist on `config.RepoConfig`. Attempting one is loud, not silent. `status`
+warns on stderr, uses the defaults and still exits 0, so you can see the state
+of a project whose config is broken, and `doctor` warns the same way and fails
+with exit 2; `index`, `resolve` and the query commands refuse with exit 1:
 
 ```
 $ graphlume status
-error: repo config: parse .graphlume.yml: yaml: unmarshal errors:
-  line 3: field accuracy not found in type config.RepoConfig
+warning: the configuration could not be read, so the defaults are used: repo config: parse .graphlume.yml: invalid value: line 1: field accuracy not found in type config.RepoConfig
+Project:          shop
+...
+$ graphlume index
+error: repo config: parse .graphlume.yml: invalid value: line 1: field accuracy not found in type config.RepoConfig
+$ echo $?
+1
 ```
 
 ### `.graphlume.yml` — every key that exists
@@ -1816,10 +1830,19 @@ index:
     "*.h": c                    #   every header is C ...
     "ios/**/*.h": objc          #   ... except under ios/
     "third_party/**": none      #   recorded, never parsed
+  max_file_bytes: 2097152       # int. Default 2 MiB. Larger files are recorded
+                                #   as skipped; must be 1 KiB..8 MiB
   auto_compact: true            # bool. Default true. false keeps writes from
                                 #   giving the index file's free space back
   include_data_dumps: false     # bool. Default false. true indexes SQL that is
                                 #   only rows, and data files over the size limit
+  incremental_engine: v1        # v1 | v2. v2: stable symbol ids and bounded
+                                #   re-resolution on an incremental pass; off for one release
+
+engine:                         # behaviour that ships off for one release
+  edge_correctness: false       # bool. Fewer exact claims, fewer test matches
+  gotypes_scope: full           # full | affected. affected re-checks only the Go
+                                #   packages an edit can change
 
 languages: [java, go]           # []string. Parsed and validated; not yet consumed
 capabilities: [code, impact]    # []string. Default ["code"]. Reported by `status`
@@ -1831,18 +1854,32 @@ context:                        # bounds every pack `query` and `compile` assemb
   max_graph_depth: 3            # int, must be 1..10
 
 mcp:
-  profile: minimal              # minimal | standard | full
+  profile: minimal              # minimal | standard | full | compact | frontdoor
 
-storage:                        # process-wide SQLite settings; all off by default
-  ofd_locking: false            # bool. Linux: OFD locks survive a stray close(2). Env GRAPHLUME_SQLITE_OFD_LOCK wins
-  fdatasync: false              # bool. Linux/FreeBSD/illumos/NetBSD: commit with fdatasync. Env GRAPHLUME_SQLITE_FDATASYNC wins
-  publish: atomic               # atomic | flip. flip: old revision removed after publishing, in short steps
-  batch_max_age: ""             # duration, e.g. 250ms. A write batch commits when this old even if not full; unset = off
-  file_text: inline             # inline | compressed. compressed: files_fts keeps no text copy; one-way
 workspaces:                     # sparse workspaces for --workspace <name>
   - name: orders                # string, unique
     roots: [services/orders]    # []string. Repository-relative; may not leave the repository
+
+estate: graphlume.system.yml    # estate file the MCP estate tool reads; inside the repository
+
+deps:
+  max_mb: 20                    # int. May lower the user config's deps.max_mb, never raise it
+
+restrictions:                   # may only tighten; a relaxing value is reported and ignored
+  allow_network_downloads: false
+  allow_repo_build: false
+  enforce_audit_redaction: true
+  allowed_model_sha256: []
+  allowed_model_hosts: []
+
+semantic: {}                    # accepted and ignored with a warning: semantic search is a
+                                #   decision about the machine, made in the user config
+policy: {}                      # rules for policy check and ci check; see Policy
+architecture: {}                # components and rules; see Architecture governance
 ```
+
+There is no `storage:` key here: it is user config only, and in
+`.graphlume.yml` it is a parse error like any other unknown key.
 
 `workspaces` can only narrow what is indexed: `--workspace orders` adds the
 sibling members the manifests declare to `index.exclude`. A workspace of the
@@ -1984,7 +2021,7 @@ someone wrote this paragraph.
 - `context.max_files`, `max_symbols`, `max_lines`, `max_graph_depth` — become the
   budget for every pack `graphlume query`, `graphlume compile` and `graphlume bench`
   assemble. A test pins this (`TestContextLimitsReachTheAssemblerBudget`).
-- `architecture` — components and rules, checked by `graphlume arch check`.
+- `architecture` — components and rules, checked by `graphlume arch`.
 
 **Not consulted:**
 
@@ -2018,11 +2055,61 @@ accuracy:
       - path: /Users/me/src/shop
         languages: [java]
     languages: [java, go]       # []string
+    ci_proved:                  # repositories and languages you answered "CI only" for
+      - path: /Users/me/src/shop
+        languages: [java]
     timeout: "10m"              # Go duration string. Bounds one indexer subprocess
     mount_local_artifacts: false # bool. Give a containerised build the host's ~/.m2
-    max_parallel: 1             # int. Compiler indexers run at once (opt-in above 1)
+    max_parallel: 2             # int. Compiler indexers run at once (default: half the CPUs, 2 to 4)
     node_heap_mb: 0             # int. Node heap for scip-typescript / scip-python (0 = tool default)
+    npm_install: native         # native | npm | npm-ci. How npm-distributed indexers are installed
+    managed_node: false         # bool. Let GraphLume download its own pinned Node for the indexers
+    container_workcopy: false   # bool. Run a containerised build on a disposable copy of the repository
+    java_offline: false         # bool. Containerised Java build with no network, from a warmed cache
+    vue_mirrors: beside         # beside | shadow. Where .vue mirrors are written
+    streaming_proof: false      # bool. Apply each project's proof as soon as it is imported
     declined: []                # []string. Setup offers you said no to in `graphlume init`
+allow_edits: false              # bool. Let the MCP edit actions write (as serve --allow-edits)
+estate: /Users/me/estate.yml    # estate file for the MCP estate tool, absolute or relative to this file
+prompt_grounding:
+  enabled: false                # bool. GRAPHLUME_PROMPT_GROUNDING overrides it
+  mode: auto                    # off | auto | always
+  max_tokens: 1200
+  timeout_ms: 200               # 50..5000
+  include_diff: true
+semantic:                       # written by `graphlume semantic enable`; see semantic search
+  enabled: false
+  model: ""
+  consented_sha256: ""
+  max_symbols: 300000
+  experimental_context: false   # bool. Let context packs seed from semantic hits
+  declined_sha256: ""
+serve:
+  stateless: false              # bool. serve --http keeps no sessions (as --stateless)
+pull:
+  workflow: ""                  # workflow file index pull and scip pull accept artifacts from
+audit:
+  max_mb: 100                   # rotate the audit log past this size
+  max_backups: 0                # rotated files kept (0 keeps them all)
+  retention_days: 0             # remove rotated files older than this (0 keeps them)
+restrictions:                   # the same keys as in .graphlume.yml; may tighten the OS policy and environment, never relax them
+  allow_network_downloads: true
+  allow_repo_build: true
+  enforce_audit_redaction: false
+  allowed_model_sha256: []
+  allowed_model_hosts: []
+deps:
+  max_mb: 50                    # size cap of .graphlume/deps.db, in MiB
+storage:                        # process-wide SQLite settings; all off by default
+  ofd_locking: false            # bool. Linux: OFD locks survive a stray close(2). Env GRAPHLUME_SQLITE_OFD_LOCK wins
+  fdatasync: false              # bool. Linux/FreeBSD/illumos/NetBSD: commit with fdatasync. Env GRAPHLUME_SQLITE_FDATASYNC wins
+  publish: atomic               # atomic | flip. flip: old revision removed after publishing, in short steps
+  batch_max_age: ""             # duration, e.g. 250ms. A write batch commits when this old even if not full; unset = off
+  file_text: inline             # inline | compressed. compressed: files_fts keeps no text copy; one-way
+freshness:                      # process-model changes, opt-in
+  async_refresh: false          # bool. Answer a tool call without waiting for the edit check
+  writer_lease: false           # bool. One serve per repository writes the index; the others read
+  fair_lock: false              # bool. Writers waiting for reindex.lock take it in priority order
 workspaces:                     # sparse workspaces for --workspace <name>
   - name: orders
     roots: [services/orders, libs/money]
@@ -2040,7 +2127,7 @@ workspaces:                     # sparse workspaces for --workspace <name>
 | `accuracy.indexers.timeout` | `10m` | Bounds one indexer subprocess. Applied to the resolved config; an unparseable duration falls back to the default |
 | `accuracy.indexers.mount_local_artifacts` | `false` | Lets a containerised build read and write your `~/.m2`. Off by default: it hands an untrusted repository's build one directory of your machine |
 | `accuracy.calibrated_tiers` | `false` | Gives each resolver edge the tier its rule measured against compiler truth in this release's calibration table instead of the rule's built-in tier. Compiler-proved edges never change. Turning it on can move edges between `high`, `medium` and `low`, so `--min-confidence` answers can change. User config only |
-| `accuracy.indexers.max_parallel` | `1` | How many compiler indexers run at the same time during `resolve`. Above 1, installs still happen one at a time and results keep plan order. Each scip-typescript or scip-python run holds its own Node heap, so raise this only with memory to spare |
+| `accuracy.indexers.max_parallel` | half the CPUs, at least 2 and at most 4 (1 on a one-CPU machine) | How many compiler indexers run at the same time during `resolve`. Above 1, installs still happen one at a time and results keep plan order. Each scip-typescript or scip-python run holds its own Node heap, so raise this only with memory to spare |
 | `accuracy.indexers.node_heap_mb` | unset | Node heap size, in MB, for the Node-based indexers |
 | `deps.max_mb` | `50` | Size cap, in MiB, of the signatures `.graphlume/deps.db` keeps for the dependencies a repository imports and pins directly. Past it the least recently used packages are evicted, in the same transaction that adds a new one. A repository's `.graphlume.yml` can lower it and never raise it; a larger value, 0 or a negative one there is ignored with a warning |
 | `storage.ofd_locking` | `false` | Linux only. Database-file locks become Open File Description locks, which a `close(2)` of another descriptor of the file elsewhere in the process cannot drop. The `-shm` locks stay POSIX. Elsewhere it is ignored. |
@@ -2088,8 +2175,10 @@ edges enter the graph through `graphlume scip import`, which you run on the
 | Windows | `%AppData%\graphlume\config.yml` |
 
 `GRAPHLUME_CONFIG_HOME` overrides the directory:
-`$GRAPHLUME_CONFIG_HOME/config.yml`. This is the only environment variable
-GraphLume reads outside the soak test suite.
+`$GRAPHLUME_CONFIG_HOME/config.yml`. It is one of several environment
+variables GraphLume reads (`GRAPHLUME_OFFLINE`, `GRAPHLUME_CA_FILE`,
+`GRAPHLUME_PROMPT_GROUNDING`, `GRAPHLUME_SQLITE_OFD_LOCK` and others); the
+[user guide](USER_GUIDE.md) lists them all.
 
 `graphlume doctor` reports which one was found:
 
@@ -2114,7 +2203,11 @@ you hit them:
 
 ### `no index at ... — run 'graphlume init' first`
 
-`index`, `resolve` and `watch` all require `.graphlume/index.db` to exist. `init`
+```
+error: no index at /home/me/src/shop/.graphlume/index.db — run 'graphlume init' first
+```
+
+`index`, `resolve`, `watch` and the query commands all require `.graphlume/index.db` to exist. `init`
 creates it. Check you are in the right directory, or pass `--project`.
 
 ### `no committed index — run 'graphlume index' first`

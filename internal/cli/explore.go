@@ -60,10 +60,12 @@ associated HTTP routes.
 			}
 			defer s.close()
 
-			target, all, err := resolveTarget(ctx, s, name, path)
+			_, all, err := resolveTarget(ctx, s, name, path)
 			if err != nil {
 				return err
 			}
+			// The explore tool's choice among same-named definitions.
+			target := preferKinds(all, preferCallable)
 
 			// Read source excerpt
 			lines := target.EndLine - target.StartLine + 1
@@ -120,8 +122,10 @@ associated HTTP routes.
 						"confidence": target.Confidence,
 						"excerpt":    excerpt,
 					},
-					"callers": callers,
-					"callees": callees,
+					"ambiguous":  len(all) > 1,
+					"candidates": candidatesJSON(all),
+					"callers":    callers,
+					"callees":    callees,
 				}
 				if matchedRoute != "" {
 					out["route"] = matchedRoute

@@ -382,6 +382,14 @@ func AnalyzeDiff(ctx context.Context, deps capability.Deps, runID int64, req Dif
 	if len(changes) == 0 {
 		// Nothing changed. Returning here rather than falling through with an
 		// empty root set is the guard this function's doc comment describes.
+		rep.Risk = Risk{
+			Level:           LevelNone,
+			Factors:         []Factor{{Name: "no_changes", Detail: "the range changes no file"}},
+			Formula:         riskFormula(),
+			Certainty:       "high",
+			CertaintyReason: "no file changed between the two revisions",
+			LowerBound:      true,
+		}
 		if err := finishDiff(ctx, deps, runID, &rep, idx.Len(), provenance); err != nil {
 			return DiffReport{}, err
 		}
@@ -399,6 +407,16 @@ func AnalyzeDiff(ctx context.Context, deps capability.Deps, runID int64, req Dif
 		// could mean — including the one cause that is a bug in the caller's
 		// wiring rather than a property of the diff.
 		rep.Unknown = append(rep.Unknown, unindexedChangesUnknown(len(rep.UnindexedFiles), prefix, idx.Len()))
+		rep.Risk = Risk{
+			Level:        LevelUnknown,
+			Undetermined: "no changed file defines a symbol in the index, so nothing was traced",
+			Factors: []Factor{{Name: "no_indexed_symbols",
+				Detail: fmt.Sprintf("%d changed file(s), none defining an indexed symbol", len(rep.ChangedFiles))}},
+			Formula:         riskFormula(),
+			Certainty:       "low",
+			CertaintyReason: "the changed files are not in the index, or define no symbol",
+			LowerBound:      true,
+		}
 		if err := finishDiff(ctx, deps, runID, &rep, idx.Len(), provenance); err != nil {
 			return DiffReport{}, err
 		}

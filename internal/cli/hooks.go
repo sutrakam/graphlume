@@ -119,6 +119,11 @@ func newHooksInstallCmd(g *Global) *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if g.JSON {
+				return emitJSON(out, map[string]any{
+					"binary": binary, "result": st, "hooks": AllHooksStatus(root),
+				})
+			}
 			switch {
 			case st.AlreadyCurrent:
 				fmt.Fprintf(out, "%sAlready installed — %s\n", donePrefix(out), st.Path)
@@ -155,6 +160,9 @@ func newHooksUninstallCmd(g *Global) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if g.JSON {
+				return emitJSON(cmd.OutOrStdout(), map[string]any{"removed": removed})
+			}
 			if !removed {
 				fmt.Fprintln(cmd.OutOrStdout(), "Nothing to remove — no GraphLume block in this repository's hooks.")
 				return nil
@@ -167,12 +175,21 @@ func newHooksUninstallCmd(g *Global) *cobra.Command {
 
 func newHooksStatusCmd(g *Global) *cobra.Command {
 	return &cobra.Command{
-		Use:         "status",
-		Annotations: map[string]string{textOnlyOutput: "true"},
-		Short:       "Report status of all managed Git hooks",
+		Use:   "status",
+		Short: "Report status of all managed Git hooks",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			rep := AllHooksStatus(g.Config().RepoRoot)
 			out := cmd.OutOrStdout()
+			if g.JSON {
+				return emitJSON(out, rep)
+			}
+			// Outside a repository there are no hooks to install, and
+			// 'hooks install' would only fail on it.
+			if _, err := hooksDir(g.Config().RepoRoot); err != nil {
+				fmt.Fprintf(out, "%s is not a Git repository, so it has no Git hooks to manage. "+
+					"Run 'git init' first to have the index kept current on commits.\n", g.Config().RepoRoot)
+				return nil //nolint:nilerr // not being a repository is the answer, not a failure
+			}
 			for _, h := range []struct {
 				name string
 				st   HookState

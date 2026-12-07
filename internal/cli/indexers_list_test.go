@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,10 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
 
-func TestIndexersListJSONKeepsThePlanAndAddsRows(t *testing.T) {
+// TestIndexersListJSONIsSnakeCase: the plan in `indexers list --json` is a
+// view written for the JSON contract, not the internal indexer.Plan struct:
+// snake_case keys, the timeout in milliseconds, and [] for an empty list.
+func TestIndexersListJSONIsSnakeCase(t *testing.T) {
 	root := isolate(t)
 	_ = os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/x\n"), 0o600)
 	out, err := run(t, root, "--json", "indexers", "list")
@@ -23,9 +27,41 @@ func TestIndexersListJSONKeepsThePlanAndAddsRows(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {
 		t.Fatalf("not JSON: %v\n%s", err, out)
 	}
-	for _, k := range []string{"RepoRoot", "Steps", "rows"} {
+	for _, k := range []string{"repo_root", "accuracy", "provision_policy", "runner", "timeout_ms", "projects", "toolchain", "steps", "containers", "sources", "rows"} {
 		if _, ok := doc[k]; !ok {
-			t.Errorf("key %q missing: existing consumers or the new rows lost", k)
+			t.Errorf("key %q missing\n%s", k, out)
+		}
+	}
+	if _, ok := doc["timeout_ms"].(float64); !ok {
+		t.Errorf("timeout_ms = %v, want a number", doc["timeout_ms"])
+	}
+	walkJSON(t, "", doc, func(path string, v any) {
+		if v == nil {
+			t.Errorf("%s is null\n%s", path, out)
+		}
+	}, func(path, key string) {
+		if strings.ToLower(key) != key {
+			t.Errorf("%s: key %q is not snake_case", path, key)
+		}
+	})
+}
+
+// walkJSON visits every value in a decoded JSON document, calling value for
+// each and key for each object key.
+func walkJSON(t *testing.T, path string, v any, value func(path string, v any), key func(path, key string)) {
+	t.Helper()
+	value(path, v)
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			if key != nil {
+				key(path, k)
+			}
+			walkJSON(t, path+"."+k, e, value, key)
+		}
+	case []any:
+		for i, e := range x {
+			walkJSON(t, fmt.Sprintf("%s[%d]", path, i), e, value, key)
 		}
 	}
 }

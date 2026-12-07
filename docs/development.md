@@ -5,7 +5,7 @@
 **Go 1.26+. Nothing else.** No C compiler, no CGO, no system SQLite.
 
 ```bash
-git clone https://github.com/satyendrakumarsingh/graphlume.git && cd graphlume
+git clone https://github.com/sutrakam/graphlume.git && cd graphlume
 go build ./... && go test -race ./...
 ```
 

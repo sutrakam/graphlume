@@ -129,7 +129,7 @@ graphlume init --all
 `init --all` does six things, and asks before anything that downloads or runs code:
 
 1. Creates the index at `.graphlume/index.db`.
-2. Offers the compiler indexers your languages can use, one at a time, saying what each download is and where it comes from. Nothing is installed without a yes.
+2. Offers the compiler indexers your languages can use, saying what each download is and where it comes from. When two or more are pinned indexers GraphLume installs itself (and Node.js or Go module downloads for them), they are shown as one short table and asked as one question; a toolchain, a container or a run of the repository's own build is still asked on its own. Nothing is installed without a yes.
 3. Offers [semantic search](#semantic-search-opt-in), which is off until you say yes.
 4. Indexes the repository and binds each reference to its definition.
 5. Registers the MCP server with every coding agent it detects.
@@ -138,7 +138,7 @@ graphlume init --all
 | Flag | What it does |
 |---|---|
 | `--local` | Write only project-scoped agent configs (`.mcp.json`, `.cursor/mcp.json`, …), nothing in your home directory |
-| `--profile <name>` | The MCP profile registered with agents (default `compact`; see [Profiles](#choose-a-profile)) |
+| `--profile <name>` | The MCP profile registered with agents (default `minimal`; see [Profiles](#choose-a-profile)) |
 | `--allow-repo-build` | Allow indexers that run the repository's own build (Maven, Gradle, C/C++ compilers, cargo build scripts) |
 | `--yes` | Without a terminal, accept only the small pinned, checksum-verified downloads: the indexers and the semantic search model; never a toolchain or a build |
 | `--semantic` / `--no-semantic` | Turn on semantic search without a question, or leave it out of `--all` |
@@ -223,7 +223,7 @@ graphlume install               # write it
 | `--profile <name>` | The MCP profile to register |
 | `--no-rules` | Do not touch `AGENTS.md` or instruction files |
 
-`graphlume setup` does the setup and the registration in one pass, with the `standard` profile by default. Add `--hooks` to also install a Claude Code SessionStart hook that shows the agent the guidance at every session start and after compaction.
+`graphlume setup` does the setup and the registration in one pass, with the `minimal` profile by default. Add `--hooks` to also install a Claude Code SessionStart hook that shows the agent the guidance at every session start and after compaction.
 
 ### Several projects on one machine
 
@@ -274,7 +274,7 @@ A profile decides how many tools, and how much tool schema, enter the agent's co
 | `full` | 52 | You want everything, including history, architecture, policy, dependencies, events and the session tools `scope`, `prompt` and `handoff` (about 14,780 tokens of schema) |
 
 
-`graphlume serve` uses `minimal` unless told otherwise. `init --all` registers `compact` and `setup` registers `standard`. To change it, pass `--profile` in the registration, or set it for the project:
+`graphlume serve` uses `minimal` unless told otherwise, and `init --all`, `setup` and `install` register `minimal` too. To change it, pass `--profile` in the registration, or set it for the project:
 
 ```yaml
 # .graphlume.yml
@@ -972,7 +972,7 @@ These flags work on every command:
 | `-v`, `--verbose` | Verbose logging |
 
 ```bash
-graphlume callers Post --path ledger/post.go --json | jq -r '.callers[] | "\(.SrcQualified) \(.EvidenceFile):\(.EvidenceLine)"'
+graphlume callers Post --path ledger/post.go --json | jq -r '.callers[] | "\(.src_qualified) \(.evidence_file):\(.evidence_line)"'
 graphlume report --help     # render SARIF or a pull-request comment from other commands' --json output
 graphlume query --help      # a read-only SQL query against the index
 ```
@@ -992,7 +992,17 @@ All environment variables are optional:
 | Variable | Effect |
 |---|---|
 | `GRAPHLUME_CONFIG_HOME` | Where machine-wide configuration lives (default: the platform's config directory, or `XDG_CONFIG_HOME`) |
+| `GRAPHLUME_OFFLINE` | `1` (or `true`, `yes`, `on`) forbids every download: indexers, toolchains, the semantic model, `index pull`. `0` asks to allow them, which the OS policy file or a `restrictions:` block may still refuse |
+| `GRAPHLUME_CA_FILE` | A PEM file of extra root certificates trusted for GraphLume's own downloads, on top of the system roots (a TLS-inspecting proxy's certificate). Node indexers get it as `NODE_EXTRA_CA_CERTS` unless that is already set. A file that cannot be read is an error, not a fallback |
+| `GRAPHLUME_MODEL_MIRROR` | A base URL to download pinned assets (the semantic model) from instead of the release: `<mirror>/<asset name>`. The pinned SHA-256 and size still apply |
+| `GRAPHLUME_TOOLCHAIN_DIR` | Where GraphLume installs compiler indexers and toolchains (default: under the user cache directory) |
+| `GRAPHLUME_SCIP_CACHE_DIR` | Where compiler indexes are cached; an absolute path (default: under the user cache directory) |
+| `GRAPHLUME_UI_PORT` | The port `graphlume ui` listens on when `--port` is not given (default 7777) |
+| `GRAPHLUME_PROMPT_GROUNDING` | `1`/`0` (or `true`/`false`, `on`/`off`, `yes`/`no`) turns prompt grounding on or off for this shell or hook, whatever the flags and config say; any other value is an error |
+| `GRAPHLUME_ENRICH` | `foreground` makes `resolve` run the compiler indexers before it returns; `background` lets them finish in the background where that is possible |
+| `GRAPHLUME_SQLITE_OFD_LOCK`, `GRAPHLUME_SQLITE_FDATASYNC` | `1`/`0` override `storage.ofd_locking` and `storage.fdatasync` in the user config (Linux open-file-description locks; `fdatasync` instead of `fsync`) |
 | `GRAPHLUME_MCP_TOKEN` | The bearer token for `serve --http`, at least 24 characters (default: a random token per run, written to `.graphlume/mcp-token`) |
+| `GRAPHLUME_MCP_ALWAYS_LOAD` | `1` asks Claude Code to load the `compact` profile's front-door tool at session start instead of deferring it behind tool search |
 | `GRAPHLUME_AUDIT_LOG` | The audit log file for `serve` and `tool call`, as `--audit-log` sets it |
 | `GRAPHLUME_MEMORY_LIMIT`, `GOMEMLIMIT` | The soft memory limit for indexing, as `--memory-limit` sets it (default 768MiB) |
 | `CODEX_HOME`, `KIMI_CODE_HOME` | Where `graphlume install` looks for those agents' configs |

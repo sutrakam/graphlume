@@ -444,14 +444,16 @@ call, an interface dispatch or a callback anywhere along the way breaks it.`,
 			}
 			defer s.close()
 
-			from, fromAll, err := resolveTarget(ctx, s, strings.TrimSpace(args[0]), fromPath)
+			_, fromAll, err := resolveTarget(ctx, s, strings.TrimSpace(args[0]), fromPath)
 			if err != nil {
 				return err
 			}
-			to, toAll, err := resolveTarget(ctx, s, strings.TrimSpace(args[1]), toPath)
+			_, toAll, err := resolveTarget(ctx, s, strings.TrimSpace(args[1]), toPath)
 			if err != nil {
 				return err
 			}
+			// The trace tool's choice among same-named definitions.
+			from, to := preferKinds(fromAll, preferCallable), preferKinds(toAll, preferCallable)
 
 			routes, err := graph.NewForRun(s.db, s.runID).Paths(ctx, from.ID, to.ID, maxPaths, maxDepth)
 			if err != nil {
@@ -590,10 +592,12 @@ exist.`,
 			}
 			defer s.close()
 
-			target, all, err := resolveTarget(ctx, s, name, path)
+			_, all, err := resolveTarget(ctx, s, name, path)
 			if err != nil {
 				return err
 			}
+			// The implementations tool's choice among same-named definitions.
+			target := preferKinds(all, preferType)
 			agentArgs := relationshipArgs(name, path, minConfidence, limit)
 			if directOnly {
 				agentArgs["direct_only"] = true
@@ -619,11 +623,12 @@ exist.`,
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), map[string]any{
 					"name": name, "index_revision": s.runID,
-					"summary": line.Summary,
+					"summary": jsonSummary(line, all, name, target),
 					"target": map[string]any{
 						"id": target.ID, "kind": target.Kind, "path": target.FilePath, "line": target.StartLine,
 					},
 					"ambiguous":  len(all) > 1,
+					"candidates": candidatesJSON(all),
 					"subtypes":   subtypes,
 					"supertypes": supertypes,
 				})
@@ -746,7 +751,7 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 			rep, err := tests.FindTestsWith(ctx, deps, s.runID, name, opts)
 			if err != nil {
 				if errors.Is(err, capability.ErrTargetNotFound) {
-					return fmt.Errorf("no symbol named %q in the index\n%s", name, absenceDiagnosis(ctx, s, name))
+					return classed(errNotFound, fmt.Errorf("no symbol named %q in the index\n%s", name, absenceDiagnosis(ctx, s, name)))
 				}
 				return err
 			}
@@ -841,7 +846,7 @@ func runTestGaps(cmd *cobra.Command, g *Global, deps capability.Deps, s *session
 	})
 	if err != nil {
 		if errors.Is(err, capability.ErrTargetNotFound) {
-			return fmt.Errorf("no symbol named %q in the index\n%s", name, absenceDiagnosis(ctx, s, name))
+			return classed(errNotFound, fmt.Errorf("no symbol named %q in the index\n%s", name, absenceDiagnosis(ctx, s, name)))
 		}
 		return err
 	}

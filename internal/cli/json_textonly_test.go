@@ -16,7 +16,7 @@ import (
 func TestTextOnlyCommandsRefuseJSON(t *testing.T) {
 	for _, args := range [][]string{
 		{"migrate"}, {"clean"}, {"uninstall"}, {"enrich", "wait"}, {"enrich", "stop"},
-		{"hooks", "status"}, {"indexers", "fix"}, {"statusline", "install"},
+		{"logs"}, {"indexers", "fix"}, {"statusline", "install"},
 		{"statusline", "remove"}, {"policy", "explain"}, {"install"}, {"bundle"},
 		{"hook", "wrap", "--", "true"},
 	} {

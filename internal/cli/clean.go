@@ -228,7 +228,7 @@ EXAMPLES:
 				_, _ = fmt.Fprintf(out, "%s Cleaning %d project(s); parts: %s\n", infoMark(out), len(targets), strings.Join(parts.names(), ", "))
 			}
 
-			// 1. Terminate running background processes, machine-wide.
+			// 1. Terminate this user's running GraphLume processes.
 			if processes || all {
 				pids, err := killGraphlumeProcesses(dryRun)
 				if err != nil {
@@ -339,7 +339,7 @@ EXAMPLES:
 	cmd.Flags().StringVar(&keep, "keep", "", "clean every part except these, comma-separated")
 	cmd.Flags().BoolVar(&list, "list", false, "list the registered projects and what GraphLume has in each")
 	cmd.Flags().BoolVar(&agents, "agents", false, "unregister GraphLume MCP server from all detected coding agents")
-	cmd.Flags().BoolVar(&processes, "processes", false, "terminate all running GraphLume background processes")
+	cmd.Flags().BoolVar(&processes, "processes", false, "terminate your running GraphLume processes (not other users')")
 	cmd.Flags().BoolVar(&hooks, "hooks", false, "uninstall GraphLume git hooks from current repository")
 	cmd.Flags().BoolVar(&self, "self", false, "remove the graphlume executable binary itself")
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "skip confirmation prompt on full cleanup")
@@ -355,18 +355,25 @@ func isInteractiveTerminal() bool {
 	return term.IsTerminal(int(os.Stdin.Fd()))
 }
 
+// projectProcesses lists the running GraphLume processes for
+// stopProjectProcesses; a test replaces it.
+var projectProcesses = procreg.List
+
 func stopProjectProcesses(root string, dryRun bool) []int {
 	if root == "" {
 		return nil
 	}
-	entries, err := procreg.List()
+	entries, err := projectProcesses()
 	if err != nil {
 		return nil
 	}
+	// A process records the root it was started in, which may be spelled
+	// through a symlink (/tmp for /private/tmp); compare canonical paths.
+	want := multirepo.CanonicalPath(root)
 	self := os.Getpid()
 	var pids []int
 	for _, e := range entries {
-		if e.Project != root || e.PID <= 0 || e.PID == self {
+		if e.Project == "" || multirepo.CanonicalPath(e.Project) != want || e.PID <= 0 || e.PID == self {
 			continue
 		}
 		pids = append(pids, e.PID)
@@ -389,7 +396,7 @@ func killGraphlumeProcesses(dryRun bool) ([]int, error) {
 	// checkout named graphlume, a `tail` of its log. Those must never be
 	// signalled.
 	selfPID := os.Getpid()
-	out, pgrepErr := exec.Command("pgrep", "-x", "graphlume").Output()
+	out, pgrepErr := exec.Command("pgrep", pgrepGraphlumeArgs()...).Output() //nolint:gosec // G204: fixed arguments and this process's own uid
 	if pgrepErr != nil {
 		return nil, nil //nolint:nilerr // no match, or no pgrep: nothing to stop
 	}
@@ -410,6 +417,14 @@ func killGraphlumeProcesses(dryRun bool) ([]int, error) {
 		stopped = append(stopped, pid)
 	}
 	return stopped, nil
+}
+
+// pgrepGraphlumeArgs lists processes named exactly graphlume that belong to
+// the user running this command. What clean and uninstall remove is that
+// user's ~/.graphlume, so another user's GraphLume is none of theirs; run
+// with sudo, an unrestricted list would signal every user's.
+func pgrepGraphlumeArgs() []string {
+	return []string{"-u", strconv.Itoa(os.Getuid()), "-x", "graphlume"}
 }
 
 // isGraphlumeExecutable re-checks a pid's executable name, since pgrep's
@@ -788,7 +803,14 @@ func writeFileAtomic(path string, data []byte) error {
 // writeFileAtomicMode is writeFileAtomic for a file that, when it does not
 // exist yet, is created with mode (a hook script 0755, a file of the
 // repository's 0644). An existing file keeps its own mode.
+//
+// A link is followed and its target rewritten, except that a file inside a
+// repository is not written through a link that leads out of it
+// (refuseWriteOutOfRepository).
 func writeFileAtomicMode(path string, data []byte, mode os.FileMode) error {
+	if err := refuseWriteOutOfRepository(path); err != nil {
+		return err
+	}
 	target := path
 	if lfi, err := os.Lstat(path); err == nil && lfi.Mode()&os.ModeSymlink != 0 {
 		resolved, err := filepath.EvalSymlinks(path)

@@ -32,18 +32,44 @@ $ graphlume --json callers nonexistent
 {
   "error": {
     "message": "no symbol named \"nonexistent\" in the index; ...",
-    "code": "error"
+    "code": "not_found"
   }
 }
 ```
 
-`code` is `invalid_argument` for a wrong flag value or argument, `error`
-otherwise. An empty result is not an error: `symbol nonexist --json` is
-`"symbols": []`.
+`code` names the class of failure: `invalid_argument` for a wrong flag value
+or argument, an unknown command or flag, or a wrong number of arguments;
+`not_indexed` when the project has no index yet; `not_found` when the symbol
+asked about is not in the index; `refused` when a restriction or safety check
+forbids the request (downloads forbidden, a home directory as the project);
+`port_in_use` when a server's port is taken; `error` for anything else. A
+command that is one agent tool (`handoff`, `scope`, `trace-lookup`) passes on
+the tool's own `error_code`, and in text mode prints the tool's refusal on
+stderr. The document is printed even when the failure stops the command line
+from being parsed (`graphlume nosuchcmd --json`, an unknown flag before
+`--json`). A command whose report is its answer and whose exit status is a
+verdict (`doctor` with a failing check, `verify`) prints the report alone,
+not an error document after it.
+
+**Lists are `[]`, maps `{}`, never `null`.** Every list or map in a `--json`
+answer is written as `[]` or `{}` when it is empty. `null` is kept for a
+value that is unknown (`proof_pct` with no index to read, `resolve` of a
+`system index` member under `--skip-resolve`), and a field that is unknown is
+sometimes left out instead; each such field says so where it is described.
+A count is written as `0` when it is zero.
+
+**One document.** Under `--json` stdout holds exactly one JSON document;
+progress goes to stderr. A group of commands run without one of its
+subcommands (`graphlume hooks --json`, `graphlume --json`) fails with
+`invalid_argument` naming the subcommands, rather than printing its help.
+`graphlume --version --json` prints the same document as
+`graphlume version --json`. A name that matches nothing still prints its empty list:
+`symbol nonexist --json` prints `"symbols": []` on stdout and exits 1, so a
+script can tell "nothing found" from a match by the exit code alone.
 
 **Commands with text output only** refuse `--json` with `invalid_argument`
 rather than print text a script cannot parse: `migrate`, `clean`,
-`uninstall`, `enrich wait`, `enrich stop`, `hooks status`, `indexers fix`,
+`uninstall`, `enrich wait`, `enrich stop`, `logs`, `indexers fix`,
 `statusline install`, `statusline remove`, `policy explain`, `install`,
 `bundle` (it writes a JSON file of its own) and `hook wrap`. Run them without
 `--json`. `ci check --json` prints the `--format json` report unless
@@ -52,7 +78,10 @@ rather than print text a script cannot parse: `migrate`, `clean`,
 **Limits.** Wherever a command takes `-n` / `--limit`, a given value must be a
 positive number. `0` and negative values are rejected with an error (`0` does
 not mean "no limit" or "the default"); leave the flag out for the command's
-default.
+default. The exceptions are the paged lists `api`, `db` and `config`, where
+`--limit 0` returns every row, and `impact`, where `--limit 0` prints every row
+of a diff's blast radius (with `--enumerate` it is refused, since sites are
+paged at most 1000 at a time).
 
 ## The provenance warning
 
@@ -138,6 +167,7 @@ downloaded, where it comes from and about how big it is, then asks:
 |---|---|---|
 | A pinned, checksum-verified indexer (`scip-python`, `scip-typescript`, when `node` is present) | `[Y/n]` | installs the pinned version, its digest checked first |
 | A toolchain: the .NET SDK, Node.js, a JDK, Maven, Gradle | `[y/N]` | on macOS with Homebrew, runs the exact command shown (`brew install --cask dotnet-sdk`); otherwise prints the official download page. Then offers the indexer that needs it (such as `scip-dotnet`, installed into `~/.graphlume/dotnet` with its SHA-256 digest checked first) |
+| Running the repository's own build for an indexer (Java with Maven or Gradle, asked once per repository) | `[y/N/c]` | records your yes in `accuracy.indexers.repo_builds` and installs the indexer. `c` means build it in CI only: the build never runs on this machine, the answer is kept in `accuracy.indexers.ci_proved`, and setup prints the workflow step that builds and uploads the compiler index, which `graphlume scip pull` then imports |
 | C/C++: generate `compile_commands.json` | `[y/N]` | CMake: configures into `.graphlume/compdb` with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` and copies the file beside the code; make or SCons: runs the build under `bear` (installing `bear` with Homebrew first when missing). This runs the repository's own build scripts |
 
 `--all` ends its setup with one more offer, **semantic search**, which is off
@@ -170,14 +200,26 @@ the compiler; it never stops the onboarding.
 | `--index` | run initial indexing and symbol resolution passes |
 | `--agents` | auto-register MCP server with detected coding agents |
 | `--ide all` | the same as `--agents`, under the name people ask for: registers the MCP server in every supported client detected on this machine (Claude Code, Cursor, VS Code, Codex CLI, Gemini CLI, Windsurf, Zed, Cline and the rest `graphlume install --list` names). A client that is not installed gets nothing, and `--local` still writes only the project's own files. `all` is the only value; for one client use `graphlume install --only <client>` |
-| `--local` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
+| `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
 | `--rules` | inject agent guidance into `AGENTS.md` and `.cursorrules` |
+| `--claude` | register the PreToolUse hook for this project (see below); not part of `--all` |
+| `--hook command\|mcp` | with `--claude`: how the hook runs. `command` (default) starts `graphlume hook pre-tool` per tool call; `mcp` asks the running `graphlume serve` instead, which needs a Claude Code that runs `mcp_tool` PreToolUse hooks and has not yet been verified against one |
+| `--workspace <name\|dir>` | with `--index` or `--all`, index one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
+| `--keep-nested` | keep the indexes of sub-folders this index covers; see [Sub-folders of an indexed project](#sub-folders-of-an-indexed-project) |
+
+`--json` prints one of two documents, told apart by `mode`. `"mode": "full"`
+(a first index or `--full`) counts `files_discovered`, `files_indexed`,
+`files_skipped`, `symbols`, `references`, `references_bound` (0 when none were
+bound) and `imports`. `"mode": "incremental"` (an update) counts
+`files_examined`, `files_added`, `files_modified`, `files_deleted`,
+`files_unchanged` and `symbols_written`. Both carry `project`, `index_run`,
+`duration_ms`, `reclaimed_bytes` and `parse`.
 | `--indexers` | walk through the compiler indexers detected languages need, before indexing (implied by `--all`); says what each download is and asks first |
 | `--semantic` | turn on [semantic search](#semantic-enable-semantic-disable-semantic-status): download the small pinned model, verify it and embed the index, without asking (the flag is the consent). On an existing repository this is `semantic enable` |
 | `--no-semantic` | with `--all`, do everything except the semantic search model |
 | `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
 | `--allow-repo-build` | let setup generate `compile_commands.json` by running the repository's own build, and let resolve run indexers that execute code the repository chooses |
-| `--profile PROFILE` | MCP profile to configure for agents (`compact`, `minimal`, `standard`, `full`; default `compact`) |
+| `--profile PROFILE` | MCP profile to configure for agents (`compact`, `minimal`, `standard`, `full`; default `minimal`) |
 | `--force` | recreate the index if it already exists |
 
 At a terminal, on a C# project with no .NET SDK:
@@ -223,9 +265,8 @@ indexes and resolves the project so it is queryable at once.
 | Flag | Effect |
 |---|---|
 | `--client <names>` | only these clients, comma-separated (e.g. `Cursor,Claude Code`) |
-| `--profile <p>` | MCP profile: `minimal`, `standard` (default), `compact`, `frontdoor`, `full` |
+| `--profile <p>` | MCP profile: `minimal` (default), `standard`, `compact`, `frontdoor`, `full` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
-| `--workspace <name\|dir>` | with `--index` or `--all`, index one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
 | `--hooks` | also add a Claude Code SessionStart hook to `.claude/settings.json` |
 | `--no-index` | skip the first index and resolve |
 | `--no-rules` | do not write the guidance files |
@@ -296,6 +337,7 @@ that found nothing to change.
 | `--memory-limit SIZE` | soft heap limit for this run, such as `1GiB`, or `off` (default 768 MiB for a run that finds up to 64 MiB of source: 18% less peak memory for no measured time on 561 C files; a larger run keeps none, since the limit cost 11% there). `GOMEMLIMIT` takes precedence; `GRAPHLUME_MEMORY_LIMIT` also sets it |
 | `--digest` | print the registry digest — the determinism gate |
 | `--workspace <name\|dir>` | index one workspace of a monorepo; see [Sparse workspaces](#sparse-workspaces) |
+| `--keep-nested` | keep the indexes of sub-folders this index covers; see [Sub-folders of an indexed project](#sub-folders-of-an-indexed-project) |
 
 `--workers` and `--accuracy` take effect only on the `--full` path, but are
 validated on every path, so a typo fails immediately rather than being silently
@@ -311,6 +353,25 @@ $ echo $?
 A full rebuild publishes atomically: the new revision becomes visible only once
 the whole run is written, so an interrupted rebuild leaves the previous revision
 in place.
+
+#### Sub-folders of an indexed project
+
+A folder inside a project that already has an index is part of that index.
+Run there without `--project`, `init`, `index`, `resolve`, `watch` and every
+query use the project's index and build no second one; the project commands say
+so on stderr. A folder the project's index leaves out (ignored or excluded)
+is not covered and gets an index of its own. `clean` never reaches above the
+folder it runs in. `--project <dir>` still indexes a sub-folder on its own.
+
+The other way round, when a service was indexed first and its parent later:
+once the parent's `index` (or `init --index`, after resolve) has published a
+revision, every sub-folder index it walked past is removed, with its compiler
+cache, its registry entry and its running `serve` or `watch` processes, and
+each removal is printed. The sub-folder's `.mcp.json`, `AGENTS.md` block,
+`.claude` settings and git hooks stay: none of them names its index, and
+`graphlume serve` started there finds the parent's. An index another run holds
+is kept and removed on a later pass. `--keep-nested` on `init` or `index`
+keeps them all; `--json` lists what happened under `nested_indexes`.
 
 #### Sparse workspaces
 
@@ -416,7 +477,7 @@ repository.
 
 ```
 graphlume index export --out DIR [--allow-dirty]
-graphlume index pull [--commit SHA] [--repo OWNER/NAME] [--force] [--update] [--lookback N] [--workflow FILE]
+graphlume index pull [--commit SHA] [--repo OWNER/NAME] [--force] [--update] [--lookback N] [--workflow FILE] [--attestation auto|required|off]
 ```
 
 **`index export`** writes `DIR/index.db`, a consistent snapshot of the committed
@@ -469,6 +530,11 @@ repository's Actions artifacts (default: the `origin` remote), downloads it with
   `.graphlume.yml`), also pins the workflow file. A refused artifact is named
   with the reason, and an older commit's artifact is tried next. The report's
   `run` field names the run that was used.
+- **Attestation.** `--attestation auto` (the default) also checks the
+  artifact's build-provenance attestation when `gh` 2.67 or later and GitHub
+  support it (public repositories, GitHub Enterprise Cloud): it must name this
+  repository's workflow run. `required` refuses an artifact with no
+  attestation; `off` skips the check.
 - Paths in the index are relative to the repository root and no checkout path
   is stored, so an index built in CI works from any directory it is pulled into.
   Every file is re-hashed on the first local `index`, because modification times
@@ -717,6 +783,10 @@ which does not exist until every file has been parsed.
 |---|---|
 | `--min-confidence high\|medium\|low` | drop bindings weaker than this instead of recording them |
 | `--no-scip` | do not import an `index.scip` found in the project root or `.graphlume/` |
+| `--re-resolve` | reset every binding that is not compiler-proved and resolve all references again; `--json` adds `heuristic_references_reset` and `heuristic_edges_dropped` |
+| `--lsp` | also run the language servers configured for the project to resolve references the heuristics left ambiguous |
+| `--foreground` | run the compiler indexers before returning, even at a terminal, instead of leaving them to a background [`enrich`](#enrich) |
+| `--timeout DURATION` | bound on each indexer subprocess (default `10m`) |
 | `--accuracy fast\|auto\|exact` | override the configured accuracy mode for this run; `fast` skips the Go type check and the compiler indexers below |
 | `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` without Docker (Maven, Gradle; `graphlume init` asks once per repository instead), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does. Java in a container needs no consent, but a policy with `allow_repo_build: false` refuses it too, since Maven or Gradle still runs the repository's build inside the container |
 
@@ -763,10 +833,13 @@ fails or runs past its limit (the smaller of `accuracy.indexers.timeout` and fiv
 minutes) is reported on one line with the tool's own first lines and does not
 fail `resolve`.
 
-**C and C++ (`scip-clang`), Rust (`rust-analyzer scip`), and C# (`scip-dotnet`).** `scip-clang` and `rust-analyzer` are the
-user's own installs: GraphLume has no pinned release of either, so there is no
-version and digest to verify, and it never fetches them (`indexers pins` does not
-list them; `indexers install` skips them, saying they are user-installed). `scip-clang` runs only with `--allow-repo-build`: `scip-clang` runs the compilers and flags
+**C and C++ (`scip-clang`), Rust (`rust-analyzer scip`), and C# (`scip-dotnet`).** `scip-clang` and `rust-analyzer` are
+pinned standalone releases where the project publishes an asset for the
+platform: `indexers install` fetches them and checks their SHA-256, and
+`indexers pins` lists them. On a platform with no asset they are the user's
+own installs, which GraphLume never fetches (`indexers install` skips them,
+saying they are user-installed). A `rust-analyzer` from rustup or on PATH is
+used before the pinned copy. `scip-clang` runs only with `--allow-repo-build`: `scip-clang` runs the compilers and flags
 named in the repository's own `compile_commands.json`. A C or C++ project
 runs only with a `compile_commands.json` beside its `CMakeLists.txt` or
 `meson.build`; without one it is reported as "cannot run, because there is no
@@ -1055,6 +1128,11 @@ version re-parses every file and rewrites them.
 | `--baseline` | measure the index into a baseline (JSON): bytes per table and index from dbstat, rows per table, the write-ahead log's size and checkpoint sequence; with `--trace-in`, `--txstats`, `--rss-pid` and the enrichment log, phase times, write-transaction latency (p50, p99, by site), memory and lock waits. Reads only. `--baseline-out` writes it to a file, `--baseline-label` names it, `--baseline-sections` picks what is measured |
 | `--compare-to` | compare a baseline (`--current`, repeatable, compared by median; or the one `--baseline` takes now) with this one, and exit 1 when a measurement grew more than `--tolerance` (default 0.10) and more than its noise floor (1 MiB of disk or WAL, 16 MiB of memory, 5 ms of p99, 50 ms of a phase). For CI |
 | `--verify-toolchains` | re-hash every file of the full edition's `share/graphlume/toolchains` against the SHA-256 recorded when the edition was built. At run time GraphLume only checks that each file is there at its recorded size. Reads files, sends nothing |
+| `--strict` | exit 1 when any check warns, for CI gates; without it warnings alone exit 0 |
+| `--locks` | who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck |
+| `--engine` | run the v1 and v2 incremental engines (`index.incremental_engine`) on copies of the index and compare them |
+| `--enrich-log FILE` | with `--baseline`, the enrichment log to count lock waits in (default: `.graphlume/logs/enrich.log` when present) |
+| `-b`, `--bundle` | write the sanitized diagnostic bundle [`bundle`](#bundle) writes; `--bundle-out FILE` names the file |
 | `--offline` | can this machine index this repository with full compiler proof and no network? `yes`, or `no` with each missing indexer, toolchain or dependency set and how to bring it (a pack from `indexers bundle --platform`, or the full edition). A forbidden download does not make the answer yes. Reads files, sends nothing |
 
 `--resolution-precision` needs a run holding both heuristic and compiler edges,
@@ -1063,11 +1141,14 @@ the coverage the precision was computed over. `doctor`'s exit status is **not**
 affected by the measurement — add `--json` to gate on it yourself; the report
 lands under `resolution_precision`.
 
-**Exit status.** `0` when every check is ok, `1` when one is degraded (a
-`[warn]` line, which says what to do), `2` when one is blocking (a `[FAIL]`
-line). A CI step that should fail only on a broken index runs
-`graphlume doctor --verify-index || [ "$?" -eq 1 ]`. `--json` carries the same
-value as `exit_code`, with the counts as `failed` and `degraded`.
+**Exit status.** `0` when every check is ok or only warns (a `[warn]` line,
+which says what to do; the run ends by saying warnings do not fail it), `2`
+when one is blocking (a `[FAIL]` line). With `--strict` a warning exits `1`,
+for a CI gate that should fail on a degraded environment too. A CI step that
+should fail only on a broken index runs plain `graphlume doctor --verify-index`.
+`--json` carries the same value as `exit_code`, with the counts as `failed` and
+`degraded`; the report is the only document on stdout, and a failing check is
+said on stderr, not as an error document after it.
 
 **Policy and restrictions.** Every run also reports:
 
@@ -1130,6 +1211,8 @@ files that failed to parse.
 | `--limit N` | most per kind (default 50) |
 | `--fail-on <sev>` | exit 1 when a blindspot of this severity or worse exists (`high`, `medium`, `low`) |
 
+MCP equivalent: `blindspots`. There is no `graphlume missed` command; this is it.
+
 ### `bundle`
 
 **Answers:** what do I attach to a bug report? It writes environment
@@ -1172,6 +1255,9 @@ which is correct rather than broken — the real values are injected with
 $ graphlume version
 graphlume dev (commit none, built unknown, darwin/amd64)
 ```
+
+`--json` (also `graphlume --version --json`) prints `version`, `commit`,
+`build_time`, `go_os` and `go_arch`.
 
 ---
 
@@ -1239,6 +1325,12 @@ The index is only as current as the last 'graphlume index'.
 Install it with: graphlume hooks install
 ```
 
+`hooks status --json` prints `post_commit`, `post_merge` and `post_checkout`,
+each with `path`, `installed` and, when they apply, `auxiliary_path`,
+`needs_wiring`, `appended` and `already_current`; it exits 0 like the text form.
+`hooks install --json` prints `binary`, `result` (the post-commit hook's state)
+and `hooks` (the three states); `hooks uninstall --json` prints `removed`.
+
 Prefer `watch` when you want the index to follow edits rather than commits, and
 the hook when you want nothing running in the background.
 
@@ -1260,6 +1352,10 @@ graphlume enrich wait --timeout 10m   # exit 0 finished, 1 failed or stopped, 2 
 graphlume enrich stop              # what it already wrote stays
 graphlume enrich                   # run it now, in this terminal
 ```
+
+`graphlume enrich` takes `--timeout` (each indexer subprocess, default `10m`)
+and `--allow-repo-build`, which means what it means for
+[`resolve`](#resolve).
 
 `enrich wait` waits for the enrichment running when it starts, not for any
 that replaces it. When a newer one has started by the time the first ends, it
@@ -1285,7 +1381,8 @@ the rule) and the `file:line` that justifies it. No edge means unresolved, not
 proof of no call.
 
 `graphlume logs [enrich|auto-index] [-n N] [--follow]` prints the end of a log
-under `.graphlume/logs`.
+under `.graphlume/logs`: `-n`, `--lines` is how many lines from the end
+(default 50), and `-f`, `--follow` keeps printing new lines until Ctrl-C.
 
 ### `--trace-file`
 
@@ -1321,9 +1418,28 @@ Nothing else needs a reload: a server reads the index afresh for each answer.
 ### `indexers`
 
 **Answers:** which compiler-backed indexers apply here, and can this machine run
-them? Two subcommands.
+them? `indexers list` and `indexers install` are the two used most; `pins`,
+`fix`, `bundle` and `stage` are below.
 
 `indexers list` is pure inspection — it changes nothing and installs nothing.
+With `--strict` it exits 1 when any detected language's indexer is not ready,
+for a CI step that should fail then.
+
+`--json` prints the plan with snake_case keys and `rows` beside it: `rows` is
+the table (`language`, `indexer`, `status`, `dir`, `files`, `checked_files`,
+`proof_pct`, left out when there is no index to read, and `fix`). The plan has
+`repo_root`, `accuracy`, `provision_policy`, `restrictions`, `runner`,
+`containers`, `timeout_ms` (each indexer's time limit in milliseconds),
+`projects` (`language`, `dir`, `markers`), `toolchain` (one entry per tool:
+`tool`, `present`, `path`, `version`, `probe_error`, `timed_out`, `off_path`),
+`steps` (per indexer: `language`, `dir`, `indexer`, `pin_version`, `installed`
+and the `installed_*` fields, `needs_provision`, `provision_refused`,
+`needs_build_consent`, `needs_managed_node`, `missing_tools`, `blocked`,
+`reason`, `advisory`, `notes`, `excluded`), `unplanned` (languages with source
+files and no project), `sources`, `build_consent`, `ci_proved`, the
+`node_heap_mb`, `max_parallel`, `allow_repo_build`, `npm_install`,
+`managed_node`, `container_workcopy`, `java_offline`, `mount_local_artifacts`
+and `managed_node_bin` settings, and `note`. Empty lists are `[]`.
 
 ```
 $ graphlume indexers list
@@ -1344,6 +1460,12 @@ indexer needs a `compile_commands.json` from a working build and runs only with
 (CMake, Meson, SCons or make). A C# project without the .NET SDK shows
 `blocked: needs dotnet`, and says the SDK comes before `scip-dotnet`. Setup
 offers you declined are listed at the end.
+
+A ready indexer's STATUS says where its copy came from: `ready (installed by
+GraphLume)` for one in GraphLume's own toolchains folder (shared by every
+project on the machine, so a second project does not download it again),
+`ready (full edition)` for one shipped beside the binary, and `ready (found on
+PATH)` for one you installed yourself.
 
 ```
 $ graphlume indexers list        # a C++ engine built with SCons, plus a few Python scripts
@@ -1366,6 +1488,8 @@ installing, and an indexer with no recorded digest is never fetched at all.
 | Flag | Effect |
 |---|---|
 | `--yes` | install without prompting (still verifies digests) |
+| `--managed-node` | when no usable Node.js is installed, let GraphLume download its own pinned, SHA-256-checked Node for the Node-based indexers. It is kept off your `PATH` and the choice is remembered in your user config (`accuracy.indexers.managed_node`) |
+| `--from FILE` | install from a toolchain pack written by `indexers bundle`, for a machine with no network (see below) |
 | `--ask-again` | forget the setup offers you declined during `init` (`accuracy.indexers.declined` in your user config), so `init` asks again; installs nothing |
 | `--out-dir DIR` | write the `.scip` files into `DIR` (created if absent, must be empty) instead of a temporary directory, so a script knows where to find them |
 | `--allow-repo-build` | permit running code the repository chooses (Java's Maven or Gradle build, C/C++ via `compile_commands.json`, Rust's cargo build scripts and macros). Refused by default; prefer running Java in a container (`accuracy.indexers.containers: [java]`, which `graphlume init` offers). A policy with `allow_repo_build: false` refuses the container build as well |
@@ -1373,19 +1497,30 @@ installing, and an indexer with no recorded digest is never fetched at all.
 `indexers pins` prints one tab-separated line per indexer this build may
 install, with five fields: name, version, channel, the reference it installs,
 and the digest it verifies (`-` where the channel verifies itself, as
-`go install` does against the checksum database).
+`go install` does against the checksum database). Pinned peer packages follow
+the digest as `,package@version=sha256`, and a pin whose whole npm closure is
+pinned by SHA-512 ends with `,closure=sha256:<hex>`, one hash of every package
+in that closure.
 
 ```
-$ graphlume indexers pins
+$ graphlume indexers pins          # on macOS arm64
+rust-analyzer	2026-11-16	standalone-release	rust-analyzer@2026-11-16 (standalone release)	sha256:608b7c7d...
+scip-clang	0.4.1	standalone-release	scip-clang@0.4.1 (standalone release)	sha256:34a2eb7a...
+scip-dotnet	0.2.16	nuget-tool	scip-dotnet@0.2.16 (NuGet)	-
 scip-go	v0.2.10	go-install	github.com/scip-code/scip-go/cmd/scip-go@v0.2.10	-
 scip-java	0.14.1	standalone-release	scip-java@0.14.1 (standalone release)	sha256:06be799e...
-scip-python	0.6.8	npm	@sourcegraph/scip-python@0.6.8	2fbf424f...
-scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14	92a88678...
+scip-python	0.6.8	npm	@sourcegraph/scip-python@0.6.8	2fbf424f...,closure=sha256:64b26298...
+scip-ruby	0.5.1	standalone-release	scip-ruby@0.5.1 (standalone release)	sha256:af0c8be1...
+scip-typescript	0.3.14	npm	@sourcegraph/scip-typescript@0.3.14 (with typescript@5.9.3)	92a88678...,typescript@5.9.3=10e108c9...,closure=sha256:1115d860...
+svelte2tsx	0.7.63	npm	svelte2tsx@0.7.63 (with svelte@5.57.3, typescript@5.9.3)	f7232c6b...,closure=sha256:81bf1c41...
 ```
 
-`scip-clang` and `rust-analyzer` are not in this table: they are installed by you,
-not by GraphLume (see `resolve`), and `indexers list` shows them as `blocked`
-and says, when they are missing, that GraphLume does not install them and the tool's own install line.
+The table is this platform's: `scip-clang`, `rust-analyzer` and `scip-ruby` are
+pinned standalone releases only where the project publishes an asset for the
+platform. Elsewhere they are absent from it, installed by you, not by
+GraphLume, and `indexers list` says, when they are missing, that GraphLume does
+not install them here and gives the tool's own install line. A `rust-analyzer`
+from rustup or on your PATH is used before the pinned copy.
 
 (Digests abbreviated here.) The output depends on nothing but the binary: no
 repository, config or network is read. That makes it a sound CI cache key: the
@@ -1401,6 +1536,16 @@ licence notice. `--platform` builds one for another machine (`darwin/amd64`,
 `graphlume-toolchains_<tag>_<os>_<arch>.tar.gz`. On the offline machine
 `indexers install --from <file>` installs it, checking every file against that
 binary's pins again, and refuses a pack built for another platform. The **full edition** (`graphlume-full`) is the binary with a pack already installed beside it, read-only, in `share/graphlume/toolchains` (`indexers stage --from <pack> --into <dir>` lays it out). GraphLume looks for a toolchain in `GRAPHLUME_TOOLCHAIN_DIR`, then that folder, then your cache, and installs only ever go to the cache, so `init` asks nothing about the indexers the edition carries.
+
+`indexers fix` lists a remedy for every indexer that is not ready. `--safe`
+applies only the remedies on a fixed allowlist: installing a pinned,
+checksum-verified indexer that runs nothing of the repository (`scip-typescript`,
+`scip-python`, a standalone release, the managed Node when `managed_node` is on),
+moving a verified 1.0 install into the toolchains directory, and removing
+interrupted installs and files an interrupted compiler pass left in the
+repository. `-y`, `--yes` consents to the installs `--safe` makes, as
+`indexers install --yes` does. Everything else (a JDK, Docker images, rustup
+components, a repository's own npm install or build) is printed for you to run.
 
 Which indexers may be installed, and whether installation may happen without
 prompting, is controlled by your **user** config (`~/.config/graphlume/config.yml`)
@@ -1523,10 +1668,15 @@ of a project's files match and the indexer version is the same, the next
 graphlume scip pull [--commit SHA] [--repo OWNER/NAME] [--lookback N] [--workflow FILE] [--from DIR]
 ```
 
+`--attestation auto|required|off` checks the artifact's build-provenance
+attestation, as for [`index pull`](#index-export-index-pull) (default `auto`).
 `--from DIR` imports an artifact already downloaded and unpacked, with no
 network. The download is checked like `index pull`'s: only flat `.scip` and
 `.key` files, in pairs, within a 4 GiB cap. An index whose SHA-256 is not the one
 its sidecar records is removed, not imported, and reported as `digest_mismatch`.
+`--json` reports `commits_behind`, how many first-parent commits before `HEAD`
+the artifact's commit is (`0` for `HEAD` itself); with `--from` there is no
+commit, and `commit`, `commits_behind` and `artifact_id` are left out.
 
 ---
 
@@ -1661,6 +1811,16 @@ No callees found.
 repository, 2063 were too ambiguous to bind). An empty result is a lower bound,
 not proof that nothing uses this symbol.
 ```
+
+**A name with several definitions.** `callers` and `callees` answer for a
+function or method when the name also names a type (a class and its
+constructor), as the agent tools do, and otherwise for the definition with
+the most recorded relationships; the first line says which, and the others
+are listed after the answer. `--json` carries `"ambiguous": true` and
+`candidates`, every definition of the name with `id`, `name`, `fqn`, `kind`,
+`path` and `line`, the one answered for first (`[]` when the name is
+unambiguous); `target` and `summary` name the same definition. `explore` and
+`implementations` (which prefers a type) do the same.
 
 ### `context`
 
@@ -1808,7 +1968,11 @@ added context.
 **Answers:** what endpoints does this service expose, and what handles each?
 HTTP routes, gRPC methods, GraphQL resolvers, WebSocket endpoints and the tools
 an MCP server registers are all listed, the last four with their own verb
-(`RPC`, `QUERY` or `MUTATION`, `WS`, `TOOL`). No flags beyond the global ones.
+(`RPC`, `QUERY` or `MUTATION`, `WS`, `TOOL`).
+
+`api`, `db` and `config` page their lists: `--limit N` rows (default 50;
+`--limit 0` returns every row) from `--offset N` (default 0), and the output
+names the next page's offset.
 
 Routes are discovered from the framework's own spelling — a Spring annotation, a
 Go router registration, a FastAPI or Flask decorator, a Django `path()` in a
@@ -1840,8 +2004,8 @@ are fixtures, not this service's API.
 **Answer:** which tables does this repository declare or query, and what reads
 or writes each. `READ`, `WRITE`, `READ_WRITE`, `DDL` and `UNKNOWN` are kept
 distinct — "what touches this table" is a mildly useful question, "what *writes*
-it" is the one asked before changing a column. Neither takes flags beyond the
-global ones.
+it" is the one asked before changing a column. `db` pages its list with
+`--limit` and `--offset`, as [`api`](#api) does.
 
 Reads and writes are found in SQL text (including SQL held in a constant or
 written in pieces) and through ORM models: SQLAlchemy, GORM, JPA and Prisma.
@@ -1890,6 +2054,7 @@ never read is either dead configuration or a lookup this scan cannot see.
 | Flag | Effect |
 |---|---|
 | `--all` | list every key, not only the mismatches |
+| `--limit N`, `--offset N` | page the list, as for [`api`](#api) (default 50 rows; `--limit 0` returns every row) |
 
 **Values are never read.** Not masked, not truncated — never read at all. Keys
 whose *name* indicates a credential are labelled sensitive, which requires
@@ -2067,6 +2232,7 @@ affected range, and does the indexed code use them?
 | `--ignore <id>` | leave out an advisory by id or alias (repeatable); the report lists what was ignored |
 | `--all` | list the not-affected comparisons and every importing file |
 | `-n`, `--limit <n>` | importing files and symbol references shown per finding (default 5) |
+| `--max-age <age>` | advisory data older than this is `stale_db`: `Nd` (days) or a Go duration such as `36h` (default `7d`). Stale data fails `--fail-on`, never passes it |
 
 **No network, no built-in advisories.** The command never downloads a
 vulnerability database and ships none. Advisories are
@@ -2379,19 +2545,7 @@ consumes from them?
 Cloud Pub/Sub, ActiveMQ (STOMP/JMS), MQTT, Redis pub/sub and streams, NATS,
 Socket.IO, Celery, BullMQ and Temporal. MQTT topics keep their `/` levels and
 `+`/`#` wildcards. `graphlume events topic <name>` lists the functions that publish
-to or consume from one. Event topology is not an MCP tool.
-
-### `missed`
-
-**Answers:** where is this index blind, or where is the code hiding risk?
-
-| Flag | Effect |
-|---|---|
-| `--kind <kind>` | one of `unresolved_call`, `untested_critical`, `unmapped_endpoint`, `orphan_table`, `missing_config`, `unparsed_file` |
-| `--limit <n>` | blindspots reported per category (default 50) |
-| `--fail-on <severity>` | exit 1 when a blindspot of this severity (`high`, `medium`, `low`) or worse exists |
-
-MCP equivalent: `blindspots`.
+to or consume from one. MCP equivalent: `events`, in the `full` profile.
 
 ### `handoff`
 
@@ -2552,6 +2706,7 @@ was indexed before the edit. Run `graphlume index` afterwards to refresh it.
 | `--floor exact\|high` | weakest confidence an edit may rest on (default `exact`). `high` accepts an explicit import plus an unambiguous receiver type, measured 86.8-96.1% precise, and prints a warning saying so before applying |
 | `--path <substr>` | substring of the defining file's path, when several definitions share the name |
 | `--max-sites N` | refuse renames with more references than this (default 2000) |
+| `--no-build` | with `--apply`, do not build the changed Go packages after writing; the rename is then checked by parsing only |
 | `--contract-out FILE` | where to write the rename's task contract (default `.graphlume/rename-contract.json`) |
 | global `--json` | machine-readable report, including `leftovers` |
 
@@ -2622,7 +2777,7 @@ Here the two test files call the method through a mock and a field that
 GraphLume did not bind, so the old name survives; the exit code is 3, never 0,
 until you handle them by hand. Verify passing does not make a rename complete.
 
-MCP equivalent: none. The MCP server only plans (`rename`, `plan`); it never edits.
+MCP equivalent: none. The MCP `rename` and `plan` tools only plan. The MCP server's own edit actions (`replace_body`, `insert_after`, `safe_delete`, on the `compact` profile's front door) preview by default and write only when the server runs with `serve --allow-edits` or `allow_edits: true` in the user config; see [`serve`](#serve).
 
 ### `move <symbol> <from-file> <to-file>`
 
@@ -2779,7 +2934,7 @@ $ echo $?
 
 (The `LIMITS` paragraph is truncated here; the tool prints it in full.)
 
-MCP equivalent: none. The MCP server only plans; it never edits.
+MCP equivalent: none. The MCP server does not move code; its edit actions write only under `serve --allow-edits` or `allow_edits: true`; see [`serve`](#serve).
 
 ### `outline <file>`
 
@@ -2883,6 +3038,7 @@ plan as `test_plan` and the change set as `changed_files`, which is what
 | `--changed-from <file>` | file holding one changed path per line (`-` for stdin) |
 | `--fail-on-leads` | exit non-zero when only leads were found |
 | `--min-confidence exact\|high\|medium\|low` | raise the confidence floor |
+| `--local-proof-only` | refuse to verify against compiler proof pulled from CI (`scip pull`, `index pull`) or a snapshot, so `exact` means proved on this machine |
 
 With `--changed` or `--changed-from`, each file's before side is read from
 `--base` (default `HEAD`); outside a git repository it cannot be, so checks A to
@@ -3092,7 +3248,7 @@ that depends on each.
 | `--depth N` | hops to follow from each changed symbol |
 | `--min-confidence` | floor for the walk (default `medium`) |
 | `--max-seeds N` | maximum changed symbols to analyse |
-| `--limit N` | rows per section; with `--json`, changed symbols per page (still bounded by size) and `impacted` rows; `--limit 0` for every row; sites per page with `--enumerate` (default 100) |
+| `--limit N` | rows per section (default 40); with `--json`, changed symbols per page (still bounded by size) and `impacted` rows (default 200); `--limit 0` for every row; sites per page with `--enumerate` (default 100, at most 1000) |
 | `--enumerate <symbol>` | list every direct site of one symbol, bucketed by confidence, instead of a range's blast radius |
 | `--offset N` | with `--json`, changed symbols to skip; with `--enumerate`, sites to skip; the output names the next offset |
 | `--detail` | with `--json`, every changed symbol's full report (large) |
@@ -3169,6 +3325,11 @@ limits are printed with every answer.
 | `--commits N` | how far back from `HEAD` to read history |
 | `--limit N` | most identities to list |
 | `--min-confidence <c>` | confidence floor for the blast radius |
+| `--show-emails` | print each person's git address. Never in `--json` without this flag, and never over MCP |
+
+A name with several definitions is answered with the list of them and exit 1;
+under `--json` that is a document with `"ambiguous": true`, `query`, `message`
+and `candidates` (`id`, `name`, `fqn`, `kind`, `path`, `line`).
 
 ### `pr-impact`
 
@@ -3218,11 +3379,11 @@ $ graphlume owners Execute
 ### `report sarif`, `report pr`
 
 **Answers:** what should a CI run show the reviewer? Turns the JSON that
-`graphlume --json arch|missed|impact` already printed into two CI artefacts. It
+`graphlume --json arch|blindspots|impact` already printed into two CI artefacts. It
 reads those files, not the index, so it needs no database and runs anywhere the
 JSON can be carried. At least one input is required; an input you do not pass is
 reported as "not run", and so is `arch` output from a project with no declared
-architecture. Each input is shape-checked: passing `missed` output to `--arch`
+architecture. Each input is shape-checked: passing `blindspots` output to `--arch`
 is an error naming the file.
 
 `report sarif` writes one SARIF 2.1.0 run for code scanning.
@@ -3336,6 +3497,7 @@ redacts secrets unless told not to.
 | `--format F` | `csv`, `dot`, `graphml`, `json` or `svg` |
 | `--out PATH` | write to a file instead of stdout; written beside its destination and renamed into place |
 | `--min-confidence` | floor for exported facts (default `low`, which keeps everything) |
+| `--include-secret-paths` | also export definitions in secret-bearing files (`.env`, credentials, keys, `secrets/`): their names only, never values. Left out by default |
 
 ```bash
 graphlume export --format dot | dot -Tsvg -o graph.svg
@@ -3475,6 +3637,31 @@ from one declaration: chains, fields of provider values, methods of a defined
 type's underlying type, a local initialised from a method call
 (`x := c.Make()`) or a generic function (`lib.New[T]()`), and a type that is
 another package's are counted, not followed.
+
+### `system index`
+
+**Answers:** bring every member's index up to date in one command. Indexes and
+then resolves each member named by `--members FILE` or `--member name=dir`, one
+member at a time so peak memory stays that of one index run. A member names its
+repository directory or that repository's `.graphlume/index.db`; any other
+database path is refused, because the file indexed must be the file `system`
+reads. A member with no index yet gets one.
+
+```bash
+graphlume system index --members ./estate.yml
+graphlume system index --member auth=./services/auth --member payments=./services/payments
+```
+
+| Flag | Effect |
+|---|---|
+| `--continue-on-error` | carry on with the remaining members when one fails, and list the failures at the end |
+| `--skip-resolve` | index only; skip the reference resolution pass |
+
+`--json` prints one document: `members`, each with `name`, `root`,
+`duration_ms`, `index` (the member's `index --json` answer) and `resolve` (its
+`resolve --json` answer; `null` under `--skip-resolve`), and `failed`, one line
+per member that failed. Progress goes to stderr. A failed member exits 1 after
+the document.
 
 ### `system contracts`
 
@@ -3630,6 +3817,21 @@ graphlume workspace links orders --upstream
 | `--key KEY` (`links`) | only links whose contract key on the service's side is `KEY` |
 | `--limit N` (`links`) | most links printed (default 50) |
 
+`graphlume workspace list` prints every project registered on this machine
+(the registry `init` writes to), with its mode, whether it is indexed and its
+root; it takes no flags beyond the global ones. `graphlume workspace detect`
+says what shape the project root has: one repository, an explicit
+`.graphlume/workspace.yaml`, a directory of independent repositories, or a
+monorepo of services.
+
+```
+$ graphlume workspace list
+Registered Projects (1):
+
+  ID  MODE         STATUS   ROOT PATH
+  fx  single_repo  indexed  /home/me/src/fx
+```
+
 Every contract is a heuristic (confidence `medium`, never `exact`). A link is
 marked stale when either member was re-indexed since its last sync, and the
 output says to re-run `workspace sync`. A member outside the workspace root, or
@@ -3643,6 +3845,8 @@ without a committed run, is reported as failed without stopping the others;
 | Flag | Effect |
 |---|---|
 | `--check` | verify the committed file lists the current module graph; non-zero exit if not — the form CI runs. The licence column is not compared, because it depends on what this machine's module cache holds |
+| `--gate` | fail on an unknown licence or one outside the allowlist; implies `--check`. Run `go mod download` first, so the module cache holds the licence files |
+| `--binary FILE` | with `--gate`, also check this built binary's linked modules against the file (repeatable) |
 | `--json` | write nothing and run no toolchain: print each dependency the index declares with `license` (SPDX expression or `unknown`), `source` (`declared-metadata`, `license-file` or `unknown`), `path` of the evidence, `confidence` (exact, high, medium, low), `category` and, when unknown, `reason`; plus `summary` counts by category, source and confidence |
 
 ```
@@ -3755,7 +3959,7 @@ graphlume bus-factor --files --path internal/billing/
 | Flag | Meaning |
 |---|---|
 | `--path PREFIX` | Only files under this prefix |
-| `--commits N` | How many recent commits to read (default 500) |
+| `--commits N` | How many recent commits to read (default 5000) |
 | `--min-commits N` | Fewest commits a directory needs to be measured (default 5) |
 | `--depth N` | Group by the first N path segments instead of each file's own directory |
 | `--files` | Measure each file instead of each directory |
@@ -3823,6 +4027,7 @@ graphlume communities --members 20 --min-confidence high
 
 | Flag | Meaning |
 |---|---|
+| `--algorithm A` | Partition method: `leiden` (default) or `label_propagation` |
 | `--path PREFIX` | Only group files under this prefix; relationships leaving it are counted, not followed |
 | `-n`, `--limit N` | Most communities to list, largest first (default 20) |
 | `--members N` | Most files to list for each community (default 8; 0 lists none) |
@@ -4255,6 +4460,8 @@ tried, and how to fix it; it never picks a folder for you.
 | `--check-edits` | on by default: before every answer, re-index the files changed in the working tree since the last check (except `handoff`, which reads the working tree itself, and `prompt`, whose grounding answers inside its own time budget from the index as it stands); `--check-edits=false` turns it off |
 | `--watch` | also keep the index current between questions, as `graphlume watch` does |
 | `--estate FILE` | on the `full` profile, also expose the `estate` tool over the members in this estate file (the format `system --members` reads) |
+| `--allow-edits` | let the edit actions (`replace_body`, `insert_after`, `safe_delete`) write to disk. Without it, or `allow_edits: true` in the user config, they only preview (`dry_run`) and a write is refused with `permission_denied`. With `--tokens-file`, only an `editor` or `admin` token may write |
+| `--reuse-token` | with `--http`, keep using an existing `.graphlume/mcp-token` across restarts instead of generating a new one each run |
 
 **Edits are in the next answer.** An agent works by asking, editing and asking
 again. Before every answer the server compares the working tree with the index
@@ -4350,6 +4557,7 @@ once, and stores only its SHA-256 hash.
 |---|---|
 | `--name NAME` | required. Who or what the token is for; the audit log records it. Lower-case letters, digits, `.`, `_`, `-` |
 | `--profile P` | the tools the token may use: `minimal` (default), `standard` or `full` |
+| `--role ROLE` | what the token may do: `viewer` (default, read only), `editor` (the edit actions may write, when the server runs with `--allow-edits`) or `admin` (editor, plus listing every project on the server's machine) |
 | `--tool NAME` | narrow the profile to this tool (repeatable). Default: the whole profile |
 | `--expires WHEN` | `2027-01-31` (works through that day, UTC) or an RFC 3339 time. Default: no expiry |
 | `--tokens-file FILE` | append the hashed entry to this file, created with mode 0600. Without it the entry is printed for you to add |
@@ -4417,7 +4625,7 @@ minutes.
 |---|---|
 | `--port N` | the hub's port; `0` picks a free one (default `$GRAPHLUME_UI_PORT`, else `7777`) |
 | `--host ADDR` | loopback address to bind: `127.0.0.1`, `::1` or `localhost`; any other address is refused |
-| `--print-url` | print this repository's URL on the hub and exit |
+| `--print-url` | print this repository's URL on the hub and exit, without starting anything; the ID is the registry's, or the one registration will give it. When the repository has no index or is not attached, a note on stderr says what to run. With `--json`: `{"url","project","registered","indexed","attached"}` |
 | `--open` | open this repository's page in the default browser |
 | `--foreground` | serve the hub in this terminal (Ctrl+C stops it) instead of in the background |
 | `-d`, `--background` | kept for compatibility; the hub runs in the background unless `--foreground` |
@@ -4427,7 +4635,7 @@ minutes.
 | `ui projects` | every registered repository: ID, name, attached or available, indexed or not, last indexed, languages, path (`--attached`, `--available`, `--json`) |
 | `ui attach [id\|path\|name]` | add an indexed repository to the hub; with no argument at a terminal, pick from a list. A name two repositories share is refused: use the ID |
 | `ui detach <id\|path\|name>` | remove it from the hub; its index and registry entry are untouched |
-| `ui stop` | stop the hub; the attached list is kept for the next `graphlume ui` |
+| `ui stop` | stop the hub: it is asked to shut down (SIGTERM) and killed only if it has not within about five seconds; its run entry and token file are removed. The attached list is kept for the next `graphlume ui`. With `--json`: `{"stopped":[pid…],"failed":[{"pid","error"}],"attached":[id…]}` |
 
 The attached list is `~/.graphlume/hub.json`; the registry
 (`~/.graphlume/registry.json`, written by `init`) stays the record of which
@@ -4435,10 +4643,14 @@ repositories exist. A change from the page or the CLI reaches a running hub
 within seconds. Run `graphlume index` or keep `graphlume watch` running to
 refresh an index.
 
-The portal opens every index read-only. Its one write is the hub's attached
-list: the Indexes view's Add and Remove, which need a token the hub issues at
-start, take a registry ID (never a path), and pass the same loopback and
-same-origin checks as every other request.
+The portal opens every index read-only. Its writes are the hub's attached
+list (the Indexes view's Add and Remove), cleanup and enrichment from the
+Indexes view. They need the token the hub makes at start, take a registry ID
+(never a path), and pass the same loopback and same-origin checks as every
+other request. The token is in the URL `graphlume ui` prints (and `--open`
+opens) as `?hub_token=…`; with `--json`, `url` is the page and `login_url` the
+page with the token. No route of the hub returns it: see
+[security](../security.md#the-portal-hub).
 
 It binds to `127.0.0.1` and refuses requests whose `Host` is not a loopback
 address, because a page on the public internet can otherwise point your own
@@ -4509,11 +4721,12 @@ each config file.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile configured for installed agents: `compact` (default), `minimal`, `standard`, `full` |
+| `--profile PROFILE` | MCP profile written into each agent's entry: `minimal`, `standard`, `full`, `compact` or `frontdoor`. Without it the entry names no profile, and `serve` uses `mcp.profile` from `.graphlume.yml`, else `minimal` |
 | `--links` | display 1-click install deep links for Cursor, VS Code, Windsurf, and LM Studio |
 | `--dry-run` | report what would be written without writing it |
 | `--list` | list every supported agent, whether it is detected, its config file, and the manual step for agents set up by hand |
 | `--create` | also write configs for agents that are not detected |
+| `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, ...) |
 | `--rules` | add guidance to `AGENTS.md` (created if missing) and to agent instruction files that already exist (default true) |
 | `--no-rules` | skip creating or updating `AGENTS.md` and instruction files |
 | `--only CLIENT` | restrict configuration to specific clients (repeatable, e.g. `--only claude-code`) |
@@ -4551,6 +4764,12 @@ flags widen the scope:
 | `--dry-run` | show every action, change nothing |
 | `-f`, `--force` | do not ask for confirmation |
 | `--explain` | describe every artifact GraphLume writes and how to recover it |
+| `--all-projects` | clean every registered project, and nothing machine-wide |
+| `--everything` | the same as `--all` |
+| `--project <id\|name\|dir>` | clean this registered project instead of the current one (repeatable) |
+| `--list` | list the registered projects and what GraphLume has in each |
+| `--only <parts>` | clean only these parts, comma-separated: `processes`, `claude`, `hooks`, `guidance`, `ignore`, `mcp`, `index`, `cache`, `registry` |
+| `--keep <parts>` | clean every part except these, comma-separated (the same names) |
 
 `uninstall` is `clean --all`: it takes `--dry-run`, `--force` and `--self`. A
 binary installed by Homebrew, Scoop or WinGet is left for that package manager
@@ -4671,7 +4890,7 @@ graphlume invariant list --status approved
 
 | Subcommand / Flag | Effect |
 |---|---|
-| `add` | add an invariant (immediately `approved` when run by human CLI; pass `--pending` to queue) |
+| `add` | add an invariant (immediately `approved` when run by human CLI; pass `--pending` to queue). `--target`, `--title`, `--body`, `--severity` (`info`, `warn` (default) or `block`) and `--kind` (`repo`, `module`, `file` or `symbol`; inferred from the target when left out) |
 | `approve <id>` | promote a `pending` or `stale` invariant to `approved` and refresh its `anchored_ast_hash` |
 | `reject <id>` | mark an invariant as `rejected` |
 | `review` | list `pending` and `stale` invariants, or pass `--approve <id>` / `--reject <id>` |
