@@ -380,6 +380,10 @@ func NewImporter(reg *registry.Registry, runID int64, opts scip.Options) *Import
 // columns into the byte columns the parser's references use (scip.Options.Text).
 // It is the index's own copy, never the disk's. A read that fails is no text:
 // those columns stay in the indexer's units, as every import kept them before.
+//
+// Only the pass that keeps a column asks for it (see runMode.ingest): the
+// read joins the FTS table and decompresses the file, and doing that in a pass
+// that throws every column away would read each file's text twice per import.
 func (imp *Importer) indexedText(ctx context.Context) func(string) (string, bool) {
 	return func(path string) (string, bool) {
 		text, ok, err := imp.reg.FileText(ctx, imp.runID, path)
@@ -400,12 +404,14 @@ func (imp *Importer) Import(ctx context.Context, path string) (ImportResult, err
 		label:   "scip import",
 		promote: true,
 		proof:   imp.proof,
-		ingest: func(ctx context.Context, known []string, emit scip.EmitFunc) (scip.Stats, error) {
+		ingest: func(ctx context.Context, known []string, columns bool, emit scip.EmitFunc) (scip.Stats, error) {
 			opts := imp.opts
 			if opts.KnownPaths == nil {
 				opts.KnownPaths = known
 			}
-			if opts.Text == nil {
+			if !columns {
+				opts.Text = nil
+			} else if opts.Text == nil {
 				opts.Text = imp.indexedText(ctx)
 			}
 			opts.KeepSites = imp.proof != nil
@@ -436,8 +442,10 @@ type runMode struct {
 	proof *Proof
 	// restore, when set, limits the run to the edges Restore describes.
 	restore *RestoreSpec
-	// ingest streams the facts, given the repository's indexed paths.
-	ingest func(ctx context.Context, known []string, emit scip.EmitFunc) (scip.Stats, error)
+	// ingest streams the facts, given the repository's indexed paths. columns
+	// says whether the pass keeps any column: when it does not, nothing is read
+	// to convert one, and the Stats' column counts mean nothing.
+	ingest func(ctx context.Context, known []string, columns bool, emit scip.EmitFunc) (scip.Stats, error)
 }
 
 // ImportFacts lands compiler facts that are already in memory, through the
@@ -461,7 +469,7 @@ func (imp *Importer) ImportFacts(ctx context.Context, files []scip.FileFacts, si
 		detail:   detail,
 		sites:    sites,
 		language: "go",
-		ingest: func(ctx context.Context, _ []string, emit scip.EmitFunc) (scip.Stats, error) {
+		ingest: func(ctx context.Context, _ []string, _ bool, emit scip.EmitFunc) (scip.Stats, error) {
 			st := scip.Stats{Tool: tool, PathsVerified: true}
 			for i := range files {
 				st.Documents++
@@ -510,12 +518,14 @@ func (imp *Importer) Restore(ctx context.Context, path string, spec RestoreSpec)
 		label:   "scip restore",
 		promote: true,
 		restore: &spec,
-		ingest: func(ctx context.Context, known []string, emit scip.EmitFunc) (scip.Stats, error) {
+		ingest: func(ctx context.Context, known []string, columns bool, emit scip.EmitFunc) (scip.Stats, error) {
 			opts := imp.opts
 			if opts.KnownPaths == nil {
 				opts.KnownPaths = known
 			}
-			if opts.Text == nil {
+			if !columns {
+				opts.Text = nil
+			} else if opts.Text == nil {
 				opts.Text = imp.indexedText(ctx)
 			}
 			return scip.New(opts).IngestFile(ctx, path, emit)
@@ -667,7 +677,8 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 		res.ParsedCallSites = calls.Len()
 	}
 
-	// Pass 1: join compiler definitions to indexed symbols.
+	// Pass 1: join compiler definitions to indexed symbols. It reads lines, not
+	// columns, so it asks for no text to convert them (runMode.ingest).
 	fqnToID := make(map[string]int64, tb.symbols)
 	checked := map[string]bool{}
 	// Restore only: the definitions of documents that are no longer fresh, which
@@ -691,7 +702,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 		}
 	}
 	var record []registry.SCIPKey
-	st, err := mode.ingest(ctx, known, func(_ context.Context, f *scip.FileFacts) error {
+	st, err := mode.ingest(ctx, known, false, func(_ context.Context, f *scip.FileFacts) error {
 		checked[f.Path] = true
 		if mode.proof != nil {
 			mode.proof.cover(f.Path, f.Tool.Name, f.Packages)
@@ -814,7 +825,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	if mode.detail != "" {
 		written = make(map[registry.EdgeKey]struct{}, 1<<16)
 	}
-	_, err = mode.ingest(ctx, known, func(ctx context.Context, f *scip.FileFacts) error {
+	st2, err := mode.ingest(ctx, known, true, func(ctx context.Context, f *scip.FileFacts) error {
 		if mode.restore != nil && !mode.restore.Fresh(f.Path) {
 			// Its positions describe an earlier version of the file.
 			return nil
@@ -982,6 +993,8 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	if err != nil {
 		return res, err
 	}
+	// The columns were converted, or not, in this pass.
+	res.Ingest.ColumnsConverted, res.Ingest.ColumnsUnconverted = st2.ColumnsConverted, st2.ColumnsUnconverted
 
 	if len(pending) > 0 {
 		st, err := imp.upgradeEdges(ctx, pending)

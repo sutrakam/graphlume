@@ -187,3 +187,33 @@ func TestImportConvertsUTF16ColumnsFromTheStoredText(t *testing.T) {
 		})
 	}
 }
+
+// TestImportReadsEachFileTextOnce: an import streams the index twice, and only
+// the second pass keeps anything a column reaches (the first joins definitions
+// by line). The text behind the conversion is read once per file, in the pass
+// that uses it, and the report still says the document was converted.
+func TestImportReadsEachFileTextOnce(t *testing.T) {
+	c := tsCase
+	reg, runID, ids := c.index(t)
+	reads := map[string]int{}
+	text := func(p string) (string, bool) {
+		reads[p]++
+		s, ok, err := reg.FileText(context.Background(), runID, p)
+		return s, ok && err == nil
+	}
+	res, err := NewImporter(reg, runID, scip.Options{RepoRoot: "/build/repo", Text: text}).
+		Import(context.Background(), c.scipFile(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reads[c.path] != 1 {
+		t.Errorf("text of %s read %d times, want once", c.path, reads[c.path])
+	}
+	if _, b := c.refCols(); edgeAt(t, reg, runID, ids[c.callerName], ids[c.calleeName]).Evidence.Range.Start.Col != b {
+		t.Errorf("evidence column is not the byte column %d", b)
+	}
+	if res.Ingest.ColumnsConverted != 1 || res.Ingest.ColumnsUnconverted != 0 {
+		t.Errorf("report: %d converted, %d unconverted; want 1 and 0",
+			res.Ingest.ColumnsConverted, res.Ingest.ColumnsUnconverted)
+	}
+}
