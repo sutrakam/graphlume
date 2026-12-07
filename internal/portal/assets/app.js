@@ -2556,17 +2556,24 @@ function proofProgress(p) {
 
 function proofBox(first) {
   const box = h('div', { class: 'proof-box' });
-  let since = 0; let seen = !!first.running; let timer = 0;
+  let since = 0; let seen = !!first.running; let running = !!first.running; let timer = 0; let misses = 0;
+  // A read that fails during a run says nothing about the run: ask again,
+  // waiting twice as long after each failure in a row (up to 30 s).
+  const again = () => {
+    if (running || (!seen && Date.now() - since < 15000)) timer = setTimeout(follow, Math.min(2000 * 2 ** misses, 30000));
+  };
   const follow = () => {
     clearTimeout(timer);
     if (!box.isConnected) return;
     call('upkeep').then((u) => {
-      if (!box.isConnected || u.failed) return;
+      if (!box.isConnected) return;
+      if (u.failed) { misses += 1; again(); return; }
+      misses = 0;
       const p = u.compiler_proof || {};
-      seen = seen || !!p.running;
+      running = !!p.running; seen = seen || running;
       draw(p); drawProofPill(p);
-      if (p.running || (!seen && Date.now() - since < 15000)) timer = setTimeout(follow, 2000);
-    }).catch(() => {});
+      again();
+    }, () => { if (box.isConnected) { misses += 1; again(); } });
   };
   const draw = (p) => {
     const can = hub.on && hub.enrich && hub.current && !p.running;
@@ -2576,14 +2583,14 @@ function proofBox(first) {
         try {
           const out = await enrichStart(hub.current);
           toast(out.already_running ? 'Compiler proof is already running; it runs again for the latest changes.' : 'Compiler proof started.');
-          since = Date.now(); seen = false; follow();
+          since = Date.now(); seen = false; misses = 0; follow();
         } catch (err) { e.target.disabled = false; e.target.textContent = 'Raise accuracy'; toast(err.message); }
       } }),
       can && h('p', { class: 'why', text: 'Runs the compiler indexers installed for this project in the background; what they prove becomes exact.' }),
       (p.interrupted || p.phase === 'failed') && copyable('graphlume resolve'));
   };
   draw(first);
-  if (first.running) timer = setTimeout(follow, 2000);
+  again();
   return box;
 }
 

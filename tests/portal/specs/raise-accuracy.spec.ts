@@ -104,4 +104,23 @@ test.describe('raise accuracy: following a run', () => {
     up.finish();
     await expect(sec.getByRole('status')).toContainText('finished 1s ago, 2 of 2 indexers', { timeout: 10_000 });
   });
+
+  test('a failed read during a run is asked again until the run ends', async ({ page }) => {
+    // running, then a 500, then an answer that failed, then done.
+    let step = 0;
+    await page.route('**/api/v1/tools/upkeep', (r) => {
+      if (step === 1) { step = 2; return r.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }); }
+      const failed = step === 2;
+      if (failed) step = 3;
+      return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        tool: 'upkeep', text: failed ? 'upkeep could not read the index' : '', result: failed ? {} : PHASES[step === 3 ? 2 : 1], is_error: failed }) });
+    });
+    await open(page, 'doctor');
+    const sec = page.getByRole('region', { name: 'How this index is kept current' });
+    await expect(sec.getByRole('status')).toContainText('running, 1 of 2 indexers done');
+    step = 1;
+    // 2 s, then 4 s after the 500, then 8 s after the failed answer.
+    await expect(sec.getByRole('status')).toContainText('finished 1s ago, 2 of 2 indexers', { timeout: 25_000 });
+    expect(step).toBe(3);
+  });
 });
