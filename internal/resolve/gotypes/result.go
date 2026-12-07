@@ -307,7 +307,14 @@ func (b *builder) result() *Result {
 			if a.Line != c.Line {
 				return a.Line < c.Line
 			}
-			return a.Qualified() < c.Qualified()
+			if a.Qualified() != c.Qualified() {
+				return a.Qualified() < c.Qualified()
+			}
+			// A total order, so the merge order of checks cannot show.
+			if a.Col != c.Col {
+				return a.Col < c.Col
+			}
+			return a.Kind < c.Kind
 		})
 		sort.SliceStable(f.Uses, func(i, j int) bool {
 			a, c := f.Uses[i], f.Uses[j]
@@ -317,7 +324,13 @@ func (b *builder) result() *Result {
 			if a.Col != c.Col {
 				return a.Col < c.Col
 			}
-			return a.Obj.FQN() < c.Obj.FQN()
+			if a.Obj.FQN() != c.Obj.FQN() {
+				return a.Obj.FQN() < c.Obj.FQN()
+			}
+			if a.Encl.FQN() != c.Encl.FQN() {
+				return a.Encl.FQN() < c.Encl.FQN()
+			}
+			return !a.Call && c.Call || a.Call == c.Call && !a.Construct && c.Construct
 		})
 		res.Files = append(res.Files, *f)
 	}

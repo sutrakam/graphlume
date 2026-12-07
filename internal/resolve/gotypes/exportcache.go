@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/tools/go/gcexportdata"
@@ -70,8 +71,9 @@ type exportCache struct {
 	l       *loader
 	base    string // every build's entries live below it; "" means no cache
 	dir     string // base/<executable fingerprint>
-	keys    map[*types.Package]string
-	noWrite bool // a write failed: the directory is unusable for writing
+	keysMu  sync.Mutex
+	keys    map[*types.Package]string // guarded by keysMu
+	noWrite atomic.Bool               // a write failed: the directory is unusable for writing
 	limit   int64
 }
 
@@ -173,7 +175,7 @@ func (c *exportCache) key(p string, std bool, files []string, data map[string][]
 	}
 	sort.Strings(paths)
 	for _, q := range paths {
-		k, ok := c.keys[deps[q]]
+		k, ok := c.keyOf(deps[q])
 		if !ok {
 			return ""
 		}
@@ -231,7 +233,7 @@ func (c *exportCache) read(key, p string, deps map[string]*types.Package) (pkg *
 		return nil
 	}
 	reject := func() *types.Package {
-		c.l.stats.CacheRejected++
+		c.l.count(func(s *Stats) { s.CacheRejected++ })
 		_ = os.Remove(file)
 		return nil
 	}
@@ -292,7 +294,7 @@ func (c *exportCache) touch(file string) {
 // that cannot be written is a miss next time, nothing worse. After the first
 // failure the run stops trying.
 func (c *exportCache) write(key string, pkg *types.Package) {
-	if c.noWrite {
+	if c.noWrite.Load() {
 		return
 	}
 	var payload bytes.Buffer
@@ -309,12 +311,12 @@ func (c *exportCache) write(key string, pkg *types.Package) {
 	}
 	dst := c.path(key)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		c.noWrite = true
+		c.noWrite.Store(true)
 		return
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".gtx-*")
 	if err != nil {
-		c.noWrite = true
+		c.noWrite.Store(true)
 		return
 	}
 	_, w1 := tmp.Write(line)
@@ -323,10 +325,24 @@ func (c *exportCache) write(key string, pkg *types.Package) {
 	cerr := tmp.Close()
 	if w1 != nil || w2 != nil || w3 != nil || cerr != nil || os.Rename(tmp.Name(), dst) != nil {
 		_ = os.Remove(tmp.Name())
-		c.noWrite = true
+		c.noWrite.Store(true)
 		return
 	}
-	c.l.stats.CacheWrites++
+	c.l.count(func(s *Stats) { s.CacheWrites++ })
+}
+
+// keyOf is the cache key a package was read or written under.
+func (c *exportCache) keyOf(pkg *types.Package) (string, bool) {
+	c.keysMu.Lock()
+	defer c.keysMu.Unlock()
+	k, ok := c.keys[pkg]
+	return k, ok
+}
+
+func (c *exportCache) setKey(pkg *types.Package, key string) {
+	c.keysMu.Lock()
+	c.keys[pkg] = key
+	c.keysMu.Unlock()
 }
 
 // cleanImports reports whether every import pkg ended up with is a real, keyed
@@ -337,13 +353,13 @@ func cleanImports(l *loader, pkg *types.Package, deps map[string]*types.Package)
 		if q == types.Unsafe {
 			continue
 		}
-		if l.stubSet[q] {
+		if l.isStub(q) {
 			return false
 		}
 		if d, ok := deps[q.Path()]; !ok || d != q {
 			return false
 		}
-		if _, ok := l.cache.keys[q]; !ok {
+		if _, ok := l.cache.keyOf(q); !ok {
 			return false
 		}
 	}

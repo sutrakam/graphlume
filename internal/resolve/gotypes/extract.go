@@ -12,6 +12,7 @@ import (
 // extractor turns one checked package into facts for its report files.
 type extractor struct {
 	l    *loader
+	s    *sink // where the facts go; never the loader's own builder
 	info *types.Info
 	pkg  *types.Package
 
@@ -28,11 +29,11 @@ func (x *extractor) run(files []*ast.File, report map[string]bool) {
 		if !report[abs] {
 			continue
 		}
-		rel, ok := l.repoFile[abs]
-		if !ok || !l.report[rel] {
+		rel, ok := l.relOf(abs)
+		if !ok || !l.reported(rel) {
 			continue
 		}
-		ff := l.out.file(rel)
+		ff := x.s.out.file(rel)
 		x.callee = map[*ast.Ident]bool{}
 		x.construct = map[*ast.Ident]bool{}
 		x.selOf = map[*ast.Ident]*ast.SelectorExpr{}
@@ -56,17 +57,21 @@ func (x *extractor) run(files []*ast.File, report map[string]bool) {
 	}
 }
 
-// dotImportsStub reports whether a file dot-imports a package this run
+// dotImportsStub reports whether a file dot-imports a package this check
 // stubbed: its unqualified names then resolve nowhere, and an identifier that
-// resolved to something else instead cannot be told from the real one.
+// resolved to something else instead cannot be told from the real one. It asks
+// what this package was given for the path, not whether any check stubbed it,
+// so the answer does not depend on which packages were checked first.
 func (x *extractor) dotImportsStub(f *ast.File) bool {
 	for _, im := range f.Imports {
 		if im.Name == nil || im.Name.Name != "." {
 			continue
 		}
 		p := strings.Trim(im.Path.Value, "\"`")
-		if s, ok := x.l.stubs[p]; ok && x.l.stubSet[s] {
-			return true
+		for _, q := range x.pkg.Imports() {
+			if q.Path() == p && x.l.isStub(q) {
+				return true
+			}
 		}
 	}
 	return false
@@ -80,7 +85,7 @@ func (x *extractor) defs(f *ast.File, rel string, ff *FileFact) {
 		case *ast.FuncDecl:
 			if r, ok := x.declRef(d, rel); ok {
 				ff.Defs = append(ff.Defs, r)
-				x.l.stats.Defs++
+				x.s.n.Defs++
 			}
 		case *ast.GenDecl:
 			for _, s := range d.Specs {
@@ -91,12 +96,12 @@ func (x *extractor) defs(f *ast.File, rel string, ff *FileFact) {
 						kind = model.KindInterface
 					}
 					ff.Defs = append(ff.Defs, x.ref(s.Name, rel, "", kind))
-					x.l.stats.Defs++
+					x.s.n.Defs++
 					if it, ok := s.Type.(*ast.InterfaceType); ok && it.Methods != nil {
 						for _, m := range it.Methods.List {
 							for _, n := range m.Names {
 								ff.Defs = append(ff.Defs, x.ref(n, rel, s.Name.Name, model.KindMethod))
-								x.l.stats.Defs++
+								x.s.n.Defs++
 							}
 						}
 					}
@@ -110,7 +115,7 @@ func (x *extractor) defs(f *ast.File, rel string, ff *FileFact) {
 							continue
 						}
 						ff.Defs = append(ff.Defs, x.ref(n, rel, "", kind))
-						x.l.stats.Defs++
+						x.s.n.Defs++
 					}
 				}
 			}
@@ -271,7 +276,7 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 		return
 	}
 	if !repo {
-		l.stats.External++
+		x.s.n.External++
 		record()
 		return
 	}
@@ -282,7 +287,7 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 				tainted = l.ifaceMemberTainted(s.Recv(), id.Name)
 			}
 			if tainted {
-				l.stats.WithheldTaint++
+				x.s.n.WithheldTaint++
 				site.Known = false
 				record()
 				return
@@ -292,10 +297,10 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 	site.Dst = target.FQN()
 	record()
 	if target.Kind == model.KindMethod && target.Recv == "" {
-		l.addLocalDef(target)
+		x.s.local = append(x.s.local, target) // added, once, when the sinks are merged
 	}
 	if !haveEncl {
-		l.stats.NoEnclosing++
+		x.s.n.NoEnclosing++
 		return
 	}
 	u := Use{
@@ -309,12 +314,12 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 		u.Construct = isCallee || x.construct[id]
 	}
 	ff.Uses = append(ff.Uses, u)
-	l.stats.Uses++
+	x.s.n.Uses++
 	switch u.Rel() {
 	case model.EdgeCalls:
-		l.stats.Calls++
+		x.s.n.Calls++
 	case model.EdgeInstantiates:
-		l.stats.Constructs++
+		x.s.n.Constructs++
 	}
 }
 
@@ -395,7 +400,7 @@ func (l *loader) objRef(obj types.Object) (ref ObjRef, repo, emit bool) {
 		return ObjRef{}, false, false
 	}
 	p := l.pos(obj.Pos())
-	rel, ok := l.repoFile[p.Filename]
+	rel, ok := l.relOf(p.Filename)
 	if !ok {
 		return ObjRef{}, false, true
 	}
