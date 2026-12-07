@@ -138,7 +138,7 @@ func (r *Registry) AddInvariant(ctx context.Context, inv Invariant) (Invariant, 
 		approvedAt = sql.NullInt64{Int64: inv.ApprovedAt, Valid: true}
 	}
 
-	_, err := r.db.ExecContext(ctx, `
+	_, err := r.db.Writer().ExecContext(ctx, `
 		INSERT INTO invariants (
 			id, target_kind, target_key, title, body, severity, status,
 			proposed_by, approved_by, source_commit, anchored_ast_hash,
@@ -164,14 +164,14 @@ func (r *Registry) ApproveInvariant(ctx context.Context, id, approvedBy, astHash
 	var res sql.Result
 	var err error
 	if astHash != "" {
-		res, err = r.db.ExecContext(ctx, `
+		res, err = r.db.Writer().ExecContext(ctx, `
 			UPDATE invariants
 			SET status = 'approved', approved_by = ?, approved_at = ?, updated_at = ?, anchored_ast_hash = ?
 			WHERE id = ?`,
 			approvedBy, now, now, astHash, id,
 		)
 	} else {
-		res, err = r.db.ExecContext(ctx, `
+		res, err = r.db.Writer().ExecContext(ctx, `
 			UPDATE invariants
 			SET status = 'approved', approved_by = ?, approved_at = ?, updated_at = ?
 			WHERE id = ?`,
@@ -191,7 +191,7 @@ func (r *Registry) ApproveInvariant(ctx context.Context, id, approvedBy, astHash
 // RejectInvariant marks an invariant as 'rejected'.
 func (r *Registry) RejectInvariant(ctx context.Context, id string) error {
 	now := r.now()
-	res, err := r.db.ExecContext(ctx, `
+	res, err := r.db.Writer().ExecContext(ctx, `
 		UPDATE invariants SET status = 'rejected', updated_at = ? WHERE id = ?`,
 		now, id,
 	)
@@ -447,7 +447,7 @@ func (r *Registry) ReconcileInvariantStaleness(ctx context.Context, repoRoot str
 		if err != nil || curHash == "" || curHash == it.hash {
 			continue
 		}
-		if _, err := r.db.ExecContext(ctx, `
+		if _, err := r.db.Writer().ExecContext(ctx, `
 			UPDATE invariants SET status = 'stale', updated_at = ? WHERE id = ?`, now, it.id); err != nil {
 			return staleCount, err
 		}
