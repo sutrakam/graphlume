@@ -2,9 +2,12 @@ package indexer
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -202,5 +205,59 @@ func TestAvailableMarksAShippedCopy(t *testing.T) {
 	p = &Provisioner{Runner: pathRunner{newFakeRunner(), filepath.Join(t.TempDir(), "tool")}}
 	if inst, ok := p.Available(context.Background(), shippedTool); !ok || inst.Shipped {
 		t.Fatalf("PATH copy: %+v %v", inst, ok)
+	}
+}
+
+// A staged folder is the full edition's, read by every user of it (the
+// container image runs as its own user, not the one that staged it), so
+// nothing in it may be private to the stager.
+func TestStageToolchainsLeavesEverythingReadableByAll(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX modes")
+	}
+	t.Setenv(ToolchainDirEnv, t.TempDir())
+	body := "#!/bin/sh\necho fake-ruby 9.9.9\n"
+	sum := sha256.Sum256([]byte(body))
+	saved := platformPins
+	t.Cleanup(func() { platformPins = saved })
+	platformPins = []platformPin{{
+		base: Pin{Indexer: SCIPRuby, Language: LangRuby, Version: "9.9.9", Binary: "scip-ruby", Channel: ChannelStandaloneRelease},
+		user: Pin{Indexer: SCIPRuby, Language: LangRuby, Binary: "scip-ruby", Channel: ChannelUser},
+		assets: map[string]releaseAsset{hostPlatform(): {
+			URL: "https://example.invalid/scip-ruby", SHA256: hex.EncodeToString(sum[:]),
+		}},
+	}}
+	pack := packWith(t, hostPlatform(), map[string]string{"release/scip-ruby-9.9.9": body})
+	dest := filepath.Join(t.TempDir(), "share", "graphlume", "toolchains")
+	prov := &Provisioner{Runner: ExecRunner{}, Policy: config.ProvisionAuto, Audit: &MemoryAudit{}, Platform: hostPlatform()}
+	if _, err := prov.StageToolchains(context.Background(), pack, dest); err != nil {
+		t.Fatal(err)
+	}
+	var bin string
+	err := filepath.WalkDir(dest, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		mode := fi.Mode().Perm()
+		switch {
+		case d.IsDir() && mode&0o005 != 0o005:
+			t.Errorf("%s is %v: other users cannot enter it", p, mode)
+		case !d.IsDir() && mode&0o004 == 0:
+			t.Errorf("%s is %v: other users cannot read it", p, mode)
+		}
+		if d.Name() == "scip-ruby" && !d.IsDir() {
+			bin = p
+			if mode&0o001 == 0 {
+				t.Errorf("%s is %v: other users cannot run it", p, mode)
+			}
+		}
+		return nil
+	})
+	if err != nil || bin == "" {
+		t.Fatalf("walk: %v, binary found: %q", err, bin)
 	}
 }

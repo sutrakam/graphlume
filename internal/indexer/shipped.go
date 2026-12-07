@@ -227,8 +227,36 @@ func (p *Provisioner) StageToolchains(ctx context.Context, pack, dest string) ([
 	if len(done) == 0 {
 		return fail(fmt.Errorf("%s installed nothing for %s", pack, platform))
 	}
+	if err := openToAll(dest); err != nil {
+		return fail(err)
+	}
 	if err := WriteShippedManifest(dest, platform); err != nil {
 		return fail(err)
 	}
 	return done, nil
+}
+
+// openToAll makes a staged folder readable by every user: installs into a
+// user's own toolchain directory are private to that user, but a full
+// edition's folder is shared (a container image runs as its own user, a
+// package manager's prefix serves every account). Directories and
+// executables become 0755, other files 0644; links are left as they are.
+func openToAll(root string) error {
+	return filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		mode := os.FileMode(0o644)
+		if d.IsDir() || fi.Mode().Perm()&0o100 != 0 {
+			mode = 0o755
+		}
+		return os.Chmod(p, mode) //nolint:gosec // G302: read by every user of the edition
+	})
 }
