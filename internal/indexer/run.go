@@ -397,8 +397,18 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		if e.ManagedNodeBin != "" {
 			env = prependEnv(env, "PATH", e.ManagedNodeBin, filepath.ListSeparator)
 		}
+		// A virtualenv or a shared/common/lib directory found in the checkout
+		// is repository content: putting its bin on PATH makes scip-python
+		// run the repository's python and pip, and putting a directory on
+		// PYTHONPATH makes the interpreter import a sitecustomize.py or .pth
+		// file from it. That is running the repository's code, so it waits
+		// for the same consent a repository build does. Without it the host's
+		// own interpreter is used and package discovery is switched off with
+		// --environment, because discovery runs pip with the project as its
+		// working directory, where a planted pip package shadows the real one.
+		repoEnv := e.buildAllowed(LangPython)
 		hasVenvPip := false
-		if venv := findPythonVenv(projectDir, repoRoot); venv != "" {
+		if venv := findPythonVenv(projectDir, repoRoot); repoEnv && venv != "" {
 			env = setEnv(env, "VIRTUAL_ENV", venv)
 			binDir := filepath.Join(venv, "bin")
 			if fi, err := os.Stat(binDir); err != nil || !fi.IsDir() {
@@ -409,10 +419,10 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 				hasVenvPip = true
 			}
 		}
-		if pyPath := findPythonPath(projectDir, repoRoot); pyPath != "" {
+		if pyPath := findPythonPath(projectDir, repoRoot); repoEnv && pyPath != "" {
 			env = prependEnv(env, "PYTHONPATH", pyPath, filepath.ListSeparator)
 		}
-		if !hasVenvPip && !hasPip(e.Runner) {
+		if !repoEnv || (!hasVenvPip && !hasPip(e.Runner)) {
 			envFile := filepath.Join(outDir, slugFor(p)+".environment.json")
 			if err := writeEmptyEnvironment(envFile); err != nil {
 				return Command{}, err
@@ -775,9 +785,20 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 
 // findPythonVenv locates a virtual environment for projectDir, checking
 // projectDir/.venv, projectDir/venv, OS-specific variants, sibling services in monorepos, and repoRoot.
+//
+// A candidate must resolve, symbolic links followed, to a directory inside
+// the repository (projectDir when repoRoot is empty), and so must its bin or
+// Scripts directory. A committed .venv that links elsewhere on the machine is
+// not this repository's environment, and the sibling scan below would
+// otherwise look in the repository's parent when the project is the root.
 func findPythonVenv(projectDir, repoRoot string) string {
+	top := repoRoot
+	if top == "" {
+		top = projectDir
+	}
+	usable := func(c string) bool { return isVenv(c) && venvInside(top, c) }
 	for _, c := range venvCandidates(projectDir) {
-		if isVenv(c) {
+		if usable(c) {
 			return c
 		}
 	}
@@ -789,7 +810,7 @@ func findPythonVenv(projectDir, repoRoot string) string {
 			for _, e := range entries {
 				if e.IsDir() {
 					for _, c := range venvCandidates(filepath.Join(parent, e.Name())) {
-						if isVenv(c) {
+						if usable(c) {
 							return c
 						}
 					}
@@ -801,7 +822,7 @@ func findPythonVenv(projectDir, repoRoot string) string {
 	// Repository root fallback
 	if repoRoot != "" && repoRoot != projectDir {
 		for _, c := range venvCandidates(repoRoot) {
-			if isVenv(c) {
+			if usable(c) {
 				return c
 			}
 		}
@@ -851,6 +872,29 @@ func venvCandidates(dir string) []string {
 		}
 	}
 	return out
+}
+
+// venvInside reports whether the virtualenv dir, and its bin or Scripts
+// directory where present, resolve with symbolic links followed to paths
+// inside top.
+func venvInside(top, dir string) bool {
+	realTop, err := filepath.EvalSymlinks(top)
+	if err != nil {
+		return false
+	}
+	for _, p := range []string{dir, filepath.Join(dir, "bin"), filepath.Join(dir, "Scripts")} {
+		real, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			if p == dir {
+				return false
+			}
+			continue // absent; isVenv already required one of the two
+		}
+		if !isWithin(realTop, real) {
+			return false
+		}
+	}
+	return true
 }
 
 func isVenv(dir string) bool {
