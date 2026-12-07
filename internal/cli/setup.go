@@ -167,7 +167,9 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		}
 		return out
 	}
+	var nested []nestedOutcome
 	if !opts.noIndex && !opts.dryRun {
+		g.nestedAfterResolve = true
 		idxCmd := newIndexCmd(g)
 		idxCmd.SetContext(ctx)
 		idxCmd.SetOut(stepOut(&idxJSON))
@@ -182,6 +184,14 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		resCmd.SetErr(errOut)
 		if err := resCmd.RunE(resCmd, nil); err != nil {
 			return fmt.Errorf("initial resolve: %w", err)
+		}
+		// Indexed and resolved: sub-folders' own indexes are covered now.
+		if len(g.nestedFound) > 0 {
+			home, _ := os.UserHomeDir()
+			nested = removeNestedIndexes(cfg.RepoRoot, home, g.nestedFound)
+			if !g.JSON {
+				writeNestedOutcomes(out, cfg.ProjectName, nested)
+			}
 		}
 	}
 
@@ -198,6 +208,7 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 			"dry_run":            opts.dryRun,
 			"index":              nestedJSON(idxJSON.Bytes()),
 			"resolve":            nestedJSON(resJSON.Bytes()),
+			"nested_indexes":     nested,
 		})
 	}
 

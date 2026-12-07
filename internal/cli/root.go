@@ -36,6 +36,14 @@ var (
 
 // Global holds flags shared by every command.
 type Global struct {
+	// keepNested, set by --keep-nested on init and index, keeps the indexes
+	// of sub-folders this index covers. nestedAfterResolve makes the index
+	// step leave them for init to remove once resolution has finished too;
+	// nestedFound is what that step found.
+	keepNested         bool
+	nestedAfterResolve bool
+	nestedFound        []string
+
 	// TraceFile, set by --trace-file, is where the command's phases are
 	// written as a Chrome trace when it ends.
 	TraceFile string
@@ -359,6 +367,18 @@ func (g *Global) setup(cmd *cobra.Command) error {
 			// working folder, which may be below the project root.
 			if found := nearestIndexedRoot(wd); found != "" {
 				root = found
+			}
+		} else if !ownFolderOnly[cmd.Name()] {
+			// A sub-folder of an indexed project is answered, and indexed,
+			// by the project's index rather than by a second one of its own.
+			if parent := coveringIndex(cmd.Context(), wd); parent != "" {
+				root = parent
+				if projectCommands[cmd.Name()] {
+					noteLine(cmd.ErrOrStderr(), "graphlume: ", fmt.Sprintf(
+						"%s is covered by the index of %s, so that index is used. "+
+							"To index this folder on its own instead, run with --project %s "+
+							"(the parent's next index removes it unless run with --keep-nested).", wd, parent, wd))
+				}
 			}
 		}
 	}

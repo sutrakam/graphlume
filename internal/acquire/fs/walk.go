@@ -180,6 +180,28 @@ type Walker struct {
 	// includeDataDumps is index.include_data_dumps; see datadump.go.
 	includeDataDumps bool
 	workers          int
+
+	// nested is what the last finished walk found: the folders below the
+	// root that hold an index of their own. See NestedIndexes.
+	nestedMu sync.Mutex
+	nested   []string
+}
+
+// NestedIndexes lists, sorted and slash-separated, the folders below the root
+// that the last finished walk entered and found an index of their own in
+// (a .graphlume folder). A folder the walk left out (excluded, ignored, or
+// inside another index) is not covered by this index and is not listed.
+func (w *Walker) NestedIndexes() []string {
+	w.nestedMu.Lock()
+	defer w.nestedMu.Unlock()
+	return slices.Clone(w.nested)
+}
+
+func (w *Walker) setNested(found []string) {
+	slices.Sort(found)
+	w.nestedMu.Lock()
+	w.nested = found
+	w.nestedMu.Unlock()
 }
 
 // NewWalker compiles cfg's include/exclude globs and validates root.
@@ -365,7 +387,11 @@ func (w *Walker) WalkStreamTrusting(ctx context.Context, trust *Trust, fn func(D
 	st.walkDir(w.root, "", ruleSet{})
 	st.wg.Wait()
 
-	return st.firstErr()
+	if err := st.firstErr(); err != nil {
+		return err
+	}
+	w.setNested(st.nested)
+	return nil
 }
 
 // WalkTrusting is Walk for a tree an earlier pass has already read. A file
@@ -395,6 +421,7 @@ func (w *Walker) WalkTrusting(ctx context.Context, trust *Trust) ([]Discovered, 
 	if err := st.firstErr(); err != nil {
 		return nil, err
 	}
+	w.setNested(st.nested)
 
 	slices.SortFunc(st.out, func(a, b Discovered) int { return strings.Compare(a.Path, b.Path) })
 	return st.out, nil
@@ -417,6 +444,7 @@ type walkState struct {
 	mu     sync.Mutex
 	out    []Discovered
 	err    error
+	nested []string // folders below the root holding their own index
 	onEmit func(Discovered) error
 
 	// emitMu serialises onEmit calls without holding mu, so a callback that
@@ -552,6 +580,11 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		// for the same reason config exclusions are: nothing a repository
 		// commits should be able to make the walk enter `.git`.
 		if st.w.hiddenExcluded(childRel, name, isDir) {
+			if isDir && name == IndexDirName && rel != "" {
+				st.mu.Lock()
+				st.nested = append(st.nested, rel)
+				st.mu.Unlock()
+			}
 			continue
 		}
 

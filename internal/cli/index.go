@@ -32,6 +32,8 @@ func newIndexCmd(g *Global) *cobra.Command {
 		full     bool
 		rehash   bool
 		memLimit string
+		// keepNested is this command's --keep-nested; see the flag.
+		keepNested bool
 	)
 
 	cmd := &cobra.Command{
@@ -61,6 +63,9 @@ A full rebuild publishes atomically — the new revision becomes visible only
 once the entire run is written, so an interrupted rebuild leaves the previous
 revision in place.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if keepNested {
+				g.keepNested = true
+			}
 			// Validate before choosing a path. Validating only inside
 			// the full-index branch would let `index --accuracy nonsense` exit 0
 			// on the incremental path having silently ignored the flag — a
@@ -141,6 +146,9 @@ revision in place.`,
 	cmd.Flags().StringVar(&memLimit, "memory-limit", "",
 		"soft heap limit for this run, such as 1GiB, or off (default 768MiB; GOMEMLIMIT and GRAPHLUME_MEMORY_LIMIT also set it)")
 	cmd.Flags().BoolVar(&showDig, "digest", false, "print the registry digest (determinism gate)")
+	// Bound to its own variable: init builds this command too, and binding
+	// g.keepNested here would reset what init's own flag set.
+	cmd.Flags().BoolVar(&keepNested, "keep-nested", false, keepNestedHelp)
 	cmd.Flags().StringVar(&accuracy, "accuracy", "", "override accuracy mode: fast|auto|exact")
 	cmd.Flags().BoolVar(&full, "full", false,
 		"rebuild from scratch instead of updating incrementally (drops compiler-proved edges; re-run 'graphlume resolve' to prove them again)")
@@ -180,6 +188,9 @@ type incrementalReport struct {
 	// pass touched: what a reader wants after an update is the state of the
 	// index, and a file skipped for its size last week is still skipped.
 	Parse registry.ParseSummary `json:"parse"`
+
+	// Nested is what happened to the indexes of sub-folders this one covers.
+	Nested []nestedOutcome `json:"nested_indexes,omitempty"`
 }
 
 // tryIncremental updates the committed revision in place.
@@ -270,10 +281,12 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 
 	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, headRevision(ctx, cfg.RepoRoot),
 		indexedLanguages(ctx, reg, current.ID))
+	report.Nested = g.settleNested(cfg.RepoRoot, walker.NestedIndexes())
 
 	if g.JSON {
 		return true, emitJSON(cmd.OutOrStdout(), report)
 	}
+	defer writeNestedOutcomes(cmd.OutOrStdout(), report.Project, report.Nested)
 	out := cmd.OutOrStdout()
 	changed := report.Added + report.Modified + report.Deleted
 	if changed == 0 {
@@ -329,6 +342,9 @@ type indexReport struct {
 	// Reclaimed is the free space given back to the file system after the
 	// previous revision was deleted (see store.Compact).
 	Reclaimed int64 `json:"reclaimed_bytes"`
+
+	// Nested is what happened to the indexes of sub-folders this one covers.
+	Nested []nestedOutcome `json:"nested_indexes,omitempty"`
 
 	// Parse says what happened to every file: how many parsed cleanly, with
 	// syntax errors, or incompletely; how many are searchable text only; and
@@ -709,6 +725,10 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, report.GitRevision,
 		indexedLanguages(ctx, reg, run.ID))
 
+	// The index is published and answers queries: a sub-folder's own index
+	// is now a second, staler copy of part of it.
+	report.Nested = g.settleNested(cfg.RepoRoot, walker.NestedIndexes())
+
 	return renderIndexReport(cmd, g, report)
 }
 
@@ -748,6 +768,7 @@ func renderIndexReport(cmd *cobra.Command, g *Global, r indexReport) error {
 	}
 	_, _ = fmt.Fprintf(out, "  Duration:       %s (parsing, then writing the index)\n", roundForPeople(time.Duration(r.DurationMS)*time.Millisecond))
 	writeReclaimed(out, "  ", r.Reclaimed)
+	writeNestedOutcomes(out, r.Project, r.Nested)
 	return nil
 }
 

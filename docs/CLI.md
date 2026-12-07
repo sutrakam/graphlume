@@ -228,8 +228,28 @@ indexes and resolves the project so it is queryable at once.
 | `--workspace <name\|dir>` | with `--index` or `--all`, index one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
 | `--hooks` | also add a Claude Code SessionStart hook to `.claude/settings.json` |
 | `--no-index` | skip the first index and resolve |
+| `--keep-nested` | keep the indexes of sub-folders this index covers; see [Sub-folders of an indexed project](#sub-folders-of-an-indexed-project) |
 | `--no-rules` | do not write the guidance files |
 | `--dry-run` | show what would change, change nothing |
+
+#### Sub-folders of an indexed project
+
+A folder inside a project that already has an index is part of that index.
+Run there without `--project`, `init`, `index`, `resolve`, `watch` and every
+query use the project's index and build no second one; the project commands say
+so on stderr. A folder the project's index leaves out (ignored or excluded)
+is not covered and gets an index of its own. `clean` never reaches above the
+folder it runs in. `--project <dir>` still indexes a sub-folder on its own.
+
+The other way round, when a service was indexed first and its parent later:
+once the parent's `index` (or `init --index`, after resolve) has published a
+revision, every sub-folder index it walked past is removed, with its compiler
+cache, its registry entry and its running `serve` or `watch` processes, and
+each removal is printed. The sub-folder's `.mcp.json`, `AGENTS.md` block,
+`.claude` settings and git hooks stay: none of them names its index, and
+`graphlume serve` started there finds the parent's. An index another run holds
+is kept and removed on a later pass. `--keep-nested` on `init` or `index`
+keeps them all; `--json` lists what happened under `nested_indexes`.
 
 ### `index`
 
@@ -1347,6 +1367,12 @@ indexer needs a `compile_commands.json` from a working build and runs only with
 (CMake, Meson, SCons or make). A C# project without the .NET SDK shows
 `blocked: needs dotnet`, and says the SDK comes before `scip-dotnet`. Setup
 offers you declined are listed at the end.
+
+A ready indexer's STATUS says where its copy came from: `ready (installed by
+GraphLume)` for one in GraphLume's own toolchains folder (shared by every
+project on the machine, so a second project does not download it again),
+`ready (full edition)` for one shipped beside the binary, and `ready (found on
+PATH)` for one you installed yourself.
 
 ```
 $ graphlume indexers list        # a C++ engine built with SCons, plus a few Python scripts

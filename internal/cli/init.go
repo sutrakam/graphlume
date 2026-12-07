@@ -306,6 +306,7 @@ func newInitCmd(g *Global) *cobra.Command {
 			if withIndex {
 				_, _ = fmt.Fprintln(out)
 				ui.StepHeader(1, 2, "Indexing codebase files")
+				g.nestedAfterResolve = true
 				idxCmd := newIndexCmd(g)
 				idxCmd.Annotations = map[string]string{"caller": "init"}
 				idxCmd.SetContext(ctx)
@@ -329,6 +330,17 @@ func newInitCmd(g *Global) *cobra.Command {
 				}
 				if doc != nil {
 					doc["indexed"] = true
+				}
+				// Indexed and resolved: sub-folders' own indexes are covered.
+				if len(g.nestedFound) > 0 {
+					home, _ := os.UserHomeDir()
+					nested := removeNestedIndexes(cfg.RepoRoot, home, g.nestedFound)
+					g.nestedFound = nil
+					_, _ = fmt.Fprintln(out)
+					writeNestedOutcomes(out, cfg.ProjectName, nested)
+					if doc != nil {
+						doc["nested_indexes"] = nested
+					}
 				}
 			}
 
@@ -437,6 +449,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	}
 
 	cmd.Flags().BoolVar(&force, "force", false, "recreate the index if it already exists")
+	cmd.Flags().BoolVar(&g.keepNested, "keep-nested", false, keepNestedHelp)
 	cmd.Flags().BoolVar(&withAll, "all", false, "run full onboarding wizard (guided compiler indexer setup, index, resolve, register agents, inject rules)")
 	cmd.Flags().BoolVar(&withIndex, "index", false, "run initial indexing and symbol resolution passes")
 	cmd.Flags().BoolVar(&withAgents, "agents", false, "auto-register MCP server with detected coding agents")
