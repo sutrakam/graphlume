@@ -4,13 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"unsafe"
 
 	"modernc.org/libc"
+	"modernc.org/libc/sys/types"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
@@ -87,12 +87,12 @@ func newSQLOracle(tb testing.TB) *sqlOracle {
 		tb.Fatal(err)
 	}
 	defer libc.Xfree(o.tls, name)
-	pdb, unpin := pinnedWords()
-	defer unpin()
-	if rc := sqlite3.Xsqlite3_open_v2(o.tls, name, uintptr(unsafe.Pointer(&pdb[0])), sqlite3.SQLITE_OPEN_READWRITE|sqlite3.SQLITE_OPEN_CREATE, 0); rc != sqlite3.SQLITE_OK {
+	pdb, free := cWords(tb, o.tls)
+	defer free()
+	if rc := sqlite3.Xsqlite3_open_v2(o.tls, name, pdb, sqlite3.SQLITE_OPEN_READWRITE|sqlite3.SQLITE_OPEN_CREATE, 0); rc != sqlite3.SQLITE_OK {
 		tb.Fatalf("sqlite3_open_v2: %d", rc)
 	}
-	o.db = pdb[0]
+	o.db = word(pdb, 0)
 	tb.Cleanup(func() { sqlite3.Xsqlite3_close_v2(o.tls, o.db) })
 	for _, q := range schema {
 		z, err := libc.CString(q)
@@ -140,14 +140,29 @@ func newSQLOracle(tb testing.TB) *sqlOracle {
 	return o
 }
 
-// pinnedWords is two words of Go memory the C API can write a pointer into:
-// pinned, so the collector neither moves nor frees them while it does.
-func pinnedWords() (*[2]uintptr, func()) {
-	w := new([2]uintptr)
-	var pin runtime.Pinner
-	pin.Pin(w)
-	return w, pin.Unpin
+// cWords is two words of the C library's own memory that the C API can
+// write a pointer into. Go memory, even pinned, fails the race detector's
+// pointer checks when the C code does arithmetic on it.
+func cWords(tb testing.TB, tls *libc.TLS) (uintptr, func()) {
+	p := libc.Xcalloc(tls, 2, types.Size_t(unsafe.Sizeof(uintptr(0))))
+	if p == 0 {
+		tb.Fatal("calloc failed")
+	}
+	return p, func() { libc.Xfree(tls, p) }
 }
+
+// cAddr is the C address p as a pointer. The C library's memory is not Go
+// memory, so the collector never moves it.
+func cAddr(p uintptr, i int) unsafe.Pointer {
+	base := *(*unsafe.Pointer)(unsafe.Pointer(&p))
+	return unsafe.Add(base, uintptr(i)*unsafe.Sizeof(uintptr(0)))
+}
+
+// word reads the i-th word at p.
+func word(p uintptr, i int) uintptr { return *(*uintptr)(cAddr(p, i)) }
+
+// setWord writes the i-th word at p.
+func setWord(p uintptr, i int, v uintptr) { *(*uintptr)(cAddr(p, i)) = v }
 
 // statements is the text of each statement SQLite reads from q, in order, up
 // to the first that does not prepare: SQLite, and so the driver, runs
@@ -162,14 +177,15 @@ func (o *sqlOracle) statements(tb testing.TB, q string) []string {
 		tb.Fatal(err)
 	}
 	defer libc.Xfree(o.tls, z)
-	out, unpin := pinnedWords() // the statement, then the tail
-	defer unpin()
+	out, free := cWords(tb, o.tls) // the statement, then the tail
+	defer free()
 	var stmts []string
 	for off := 0; off < len(q); {
-		out[0], out[1] = 0, 0
+		setWord(out, 0, 0)
+		setWord(out, 1, 0)
 		rc := sqlite3.Xsqlite3_prepare_v2(o.tls, o.db, z+uintptr(off), -1,
-			uintptr(unsafe.Pointer(&out[0])), uintptr(unsafe.Pointer(&out[1])))
-		stmt, tail := out[0], out[1]
+			out, out+unsafe.Sizeof(uintptr(0)))
+		stmt, tail := word(out, 0), word(out, 1)
 		if stmt != 0 {
 			sqlite3.Xsqlite3_finalize(o.tls, stmt)
 		}
