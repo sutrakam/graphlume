@@ -419,6 +419,24 @@ func (l *loader) discover(files []string) {
 			l.allPath[u.importPath] = u
 		}
 	}
+	// Every module the go.work uses is part of the build, whether or not a
+	// listed file is in it: with files set only their directories were seen,
+	// and lazyUnit finds an imported repository package only in l.mods, so an
+	// import of a sibling workspace module would otherwise be stubbed. Only a
+	// directory with a go.mod: findMod would walk up from anything else, and
+	// a `use` may point outside the root.
+	if l.work != nil {
+		uses := make([]string, 0, len(l.work.dirs))
+		for d := range l.work.dirs {
+			uses = append(uses, d)
+		}
+		sort.Strings(uses)
+		for _, d := range uses {
+			if fi, err := os.Stat(filepath.Join(d, "go.mod")); err == nil && !fi.IsDir() {
+				findMod(d)
+			}
+		}
+	}
 	sort.Slice(l.units, func(i, j int) bool {
 		return l.units[i].importPath+"|"+l.units[i].rel < l.units[j].importPath+"|"+l.units[j].rel
 	})
@@ -717,7 +735,13 @@ func (l *loader) checkVariant(u *unit, v variant, ov *override, extract bool) *v
 	if extract && pkg != nil {
 		x := &extractor{l: l, info: info, pkg: pkg}
 		x.run(asts, reportFiles)
-		l.collectImplCandidates(u, v, pkg)
+		// An external test sees the package under test as ov.pkg; its types
+		// implement that package object's interfaces, not the plain one's.
+		world := pkg
+		if ov != nil {
+			world = ov.pkg
+		}
+		l.collectImplCandidates(u, v, pkg, world)
 	}
 	return r
 }

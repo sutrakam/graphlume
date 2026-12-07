@@ -57,6 +57,8 @@
 // constraints exclude is not checked, keeps its heuristic edges, and nothing is
 // claimed for other platforms. Packages with type errors are checked and keep
 // what the checker resolved; packages with stubbed imports lose what depends on
-// the stubs. cgo packages are checked with a fake "C". Type-parameterised types
-// and interfaces are not part of the implementation relation.
+// the stubs. cgo packages are checked with a fake "C". A type-parameterised
+// type is judged as instantiated with its own type parameters, so it implements
+// a non-generic interface only when every instantiation does; a
+// type-parameterised interface is not part of the implementation relation.
 package gotypes
