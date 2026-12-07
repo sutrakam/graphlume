@@ -71,6 +71,14 @@ func (s *Server) registerFrontdoor(allowed map[string]bool) {
 	}, s.graphlumeFrontdoor)
 }
 
+// frontdoorNeeds refuses a front-door call that lacks an argument its action
+// needs, naming the argument as the front door takes it. The tool an action
+// delegates to names its own argument (symbol, task, from, new_body), which a
+// caller of the front door cannot pass.
+func frontdoorNeeds(action, msg, hint string) (*sdk.CallToolResult, *Response, error) {
+	return failWith("invalid_argument", fmt.Sprintf("%s, then call graphlume again with action='%s'.", hint, action), "%s", msg)
+}
+
 // frontDoorMeta is the front door's _meta. Empty unless
 // GRAPHLUME_MCP_ALWAYS_LOAD=1: then Claude Code (v2.1.285 or later) loads
 // the tool's schema at session start instead of deferring it behind tool
@@ -115,6 +123,10 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		task := args.Query
 		if task == "" {
 			task = args.Name
+		}
+		if strings.TrimSpace(task) == "" {
+			return frontdoorNeeds(action, "query must not be empty — describe the change you intend to make",
+				"Pass query: the change you intend to make")
 		}
 		return s.getTaskContext(ctx, req, taskContextArgs{
 			Task:              task,
@@ -213,6 +225,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		if name == "" {
 			name = args.Query
 		}
+		if strings.TrimSpace(name) == "" {
+			return frontdoorNeeds(action, "name must not be empty", "Pass name: the symbol whose impact to analyse")
+		}
 		return s.impactAnalysis(ctx, req, impactArgs{
 			Symbol:            name,
 			Path:              args.Path,
@@ -231,6 +246,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		name := args.Name
 		if name == "" {
 			name = args.Query
+		}
+		if strings.TrimSpace(name) == "" {
+			return frontdoorNeeds(action, "name must not be empty", "Pass name: the symbol whose tests to find")
 		}
 		return s.findTests(ctx, req, testsArgs{
 			targetArgs: targetArgs{
@@ -339,6 +357,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		if name == "" {
 			name = args.Query
 		}
+		if strings.TrimSpace(name) == "" {
+			return frontdoorNeeds(action, "name must not be empty", "Pass name: the symbol you plan to change")
+		}
 		return s.planChange(ctx, req, targetArgs{
 			Symbol:            name,
 			Path:              args.Path,
@@ -389,6 +410,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		if name == "" {
 			name = args.Query
 		}
+		if strings.TrimSpace(name) != "" && strings.TrimSpace(args.Content) == "" {
+			return frontdoorNeeds(action, "content must not be empty", "Pass content: the symbol's new body")
+		}
 		dryRun := args.DryRun || !s.deps.Config.AllowEdits
 		return s.replaceSymbolBody(ctx, req, replaceSymbolBodyArgs{
 			Name:    name,
@@ -402,6 +426,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		name := args.Name
 		if name == "" {
 			name = args.Query
+		}
+		if strings.TrimSpace(name) != "" && strings.TrimSpace(args.Content) == "" {
+			return frontdoorNeeds(action, "content must not be empty", "Pass content: the code to insert")
 		}
 		dryRun := args.DryRun || !s.deps.Config.AllowEdits
 		return s.insertAfterSymbol(ctx, req, insertAfterSymbolArgs{
@@ -428,6 +455,10 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	case "paths", "find_paths", "trace", "find_paths_matching":
 		from := args.Name
 		to := args.Query
+		if strings.TrimSpace(from) == "" || strings.TrimSpace(to) == "" {
+			return frontdoorNeeds(action, "name and query must both be non-empty",
+				"Pass name (the symbol the path starts from) and query (the symbol it ends at)")
+		}
 		depth := args.MaxDepth
 		if depth <= 0 && args.Limit > 0 {
 			depth = args.Limit

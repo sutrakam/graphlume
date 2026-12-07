@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -76,6 +77,12 @@ func (s *Server) runPromptGrounding(ctx context.Context, call *sdk.CallToolReque
 
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
+		// No index, or the first one still building, is the same recoverable
+		// state every tool answers with its next step (noRun); any other
+		// failure leaves the prompt ungrounded.
+		if errors.Is(err, errNotIndexed) || errors.Is(err, errIndexing) {
+			return s.noRun(ctx, call, err)
+		}
 		return s.reply(ctx, call, &Response{Summary: "Prompt grounding skipped: index unavailable."})
 	}
 	expand, expandNotes := devctx.ValidateExpand(args.Task, args.Expand)
