@@ -120,15 +120,18 @@ func (r *Registry) GoTypesCoverage(ctx context.Context, runID int64, detail stri
 // type check left unproven. A file with no code edge has nothing to prove, and
 // SQL or messaging edges are not the Go compiler's to prove.
 func (r *Registry) GoFilesWithOnlyGradedCode(ctx context.Context, runID int64, detail string) (int64, error) {
+	// One pass over the run's Go evidence, grouped by file, rather than two
+	// correlated lookups per file: status runs this on every call.
 	var n int64
 	if err := r.db.QueryRowContext(ctx, `
-		SELECT count(*) FROM files f
-		 WHERE f.index_run_id = ? AND f.language = 'go'
-		   AND EXISTS (SELECT 1 FROM edges e WHERE e.index_run_id = f.index_run_id AND e.evidence_file = f.path
-		                AND e.kind IN ('CALLS','REFERENCES','INSTANTIATES','IMPLEMENTS','EXTENDS'))
-		   AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.index_run_id = f.index_run_id AND e.evidence_file = f.path
-		                AND e.source = 'compiler' AND `+detailIs("e.detail")+`)`,
-		append([]any{runID}, detailArgs(detail)...)...).Scan(&n); err != nil {
+		SELECT count(*) FROM (
+		  SELECT e.evidence_file FROM edges e
+		   WHERE e.index_run_id = ?
+		     AND e.evidence_file IN (SELECT path FROM files WHERE index_run_id = ? AND language = 'go')
+		   GROUP BY e.evidence_file
+		  HAVING sum(e.kind IN ('CALLS','REFERENCES','INSTANTIATES','IMPLEMENTS','EXTENDS')) > 0
+		     AND sum(e.source = 'compiler' AND `+detailIs("e.detail")+`) = 0)`,
+		append([]any{runID, runID}, detailArgs(detail)...)...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("registry: count go files with only graded code: %w", err)
 	}
 	return n, nil
