@@ -7,8 +7,6 @@ import (
 	"syscall"
 )
 
-const noFollow = 0
-
 // detach starts c in its own process group with no console, so closing the
 // terminal does not end it.
 func detach(c *exec.Cmd) {

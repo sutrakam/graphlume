@@ -135,6 +135,9 @@ func newInitCmd(g *Global) *cobra.Command {
 			if err := refuseLinkedIndexDir(dir); err != nil {
 				return err
 			}
+			if err := refuseTrackedIndexDir(cfg.RepoRoot); err != nil {
+				return err
+			}
 
 			if err := os.MkdirAll(dir, 0o750); err != nil {
 				return fmt.Errorf("create %s: %w", dir, err)

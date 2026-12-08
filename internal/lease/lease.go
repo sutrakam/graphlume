@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
 const leaseFile = "writer.lease"
@@ -73,7 +74,7 @@ func (l *Lease) try() {
 		return
 	}
 	l.held = lk
-	_ = os.WriteFile(filepath.Clean(filepath.Join(l.dir, leaseFile+".pid")), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600) //nolint:gosec // G703: l.dir is the lease directory the caller configured (the index directory), not request input
+	_ = safefile.WriteNoFollow(filepath.Join(l.dir, leaseFile+".pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 }
 
 // IsLeader reports whether this process holds the lease.

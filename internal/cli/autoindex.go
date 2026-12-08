@@ -17,6 +17,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 	"github.com/spf13/cobra"
 )
 
@@ -97,6 +98,9 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			if err := refuseLinkedIndexDir(logDir); err != nil {
 				return err
 			}
+			if err := refuseTrackedIndexDir(root); err != nil {
+				return err
+			}
 			if err := os.MkdirAll(logDir, 0o750); err != nil {
 				return err
 			}
@@ -115,12 +119,12 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			}
 			defer registerProcess(g, "auto-index", "", "")()
 
-			// noFollow is 0 on Windows, so the Lstat is what keeps a linked
+			// safefile.NoFollow is 0 on Windows, so the Lstat is what keeps a linked
 			// log from being followed there; an unusable log only means the
 			// run goes unlogged.
 			var logFile *os.File
 			if fi, lerr := os.Lstat(logPath); lerr != nil || fi.Mode().IsRegular() {
-				if f, err := os.OpenFile(filepath.Clean(logPath), os.O_CREATE|os.O_APPEND|os.O_WRONLY|noFollow, 0o600); err == nil {
+				if f, err := os.OpenFile(filepath.Clean(logPath), os.O_CREATE|os.O_APPEND|os.O_WRONLY|safefile.NoFollow, 0o600); err == nil {
 					logFile = f
 				}
 			}
@@ -237,7 +241,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			if err != nil {
 				if errors.Is(err, fs.ErrLocked) {
 					logMsg("every background slot is busy for %v; set reindex.pending and left it for the next pass", autoIndexSlotWait)
-					_ = os.WriteFile(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
+					_ = safefile.WriteNoFollow(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
 					return nil
 				}
 				return err
@@ -249,7 +253,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 					if errors.Is(err, fs.ErrLocked) {
 						// Another indexer holds the lock. Set pending flag so it folds our trigger.
 						logMsg("another indexer holds lock; set reindex.pending and folded")
-						_ = os.WriteFile(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
+						_ = safefile.WriteNoFollow(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
 						return nil
 					}
 					logMsg("failed to acquire lock: %v", err)
@@ -280,7 +284,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 					slices++
 					if slices >= maxAutoIndexSlices {
 						logMsg("reached %d slices with changed files left; the next trigger continues", maxAutoIndexSlices)
-						_ = os.WriteFile(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
+						_ = safefile.WriteNoFollow(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
 						return nil
 					}
 					// The lock was free for this moment so that a writer that

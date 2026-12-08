@@ -1,10 +1,10 @@
 package cli
 
 import (
-	"os"
 	"path/filepath"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
 )
 
@@ -19,7 +19,7 @@ func (hubEnricher) Start(root, indexPath string) (bool, error) {
 	indexDir := filepath.Dir(indexPath)
 	if s, ok := enrich.Load(indexDir); ok && s.Running() {
 		// One enricher at a time; asked again, it re-plans before it finishes.
-		return true, os.WriteFile(filepath.Join(enrich.Dir(indexDir), enrichRerun), nil, 0o600)
+		return true, safefile.WriteNoFollow(filepath.Join(enrich.Dir(indexDir), enrichRerun), nil, 0o600)
 	}
 	return false, spawnEnricherAt(root, indexDir, false)
 }

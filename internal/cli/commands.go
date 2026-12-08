@@ -54,6 +54,9 @@ func writeIfAbsent(path, content string) error {
 	if err := refuseLinkedIndexDir(filepath.Dir(path)); err != nil {
 		return err
 	}
+	if err := refuseTrackedIndexDirAt(filepath.Dir(path)); err != nil {
+		return err
+	}
 	fi, err := os.Lstat(path)
 	switch {
 	case err == nil && fi.Mode()&os.ModeSymlink != 0:

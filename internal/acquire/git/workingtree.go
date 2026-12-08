@@ -114,6 +114,23 @@ func TrackedChanges(ctx context.Context, root string) ([]string, error) {
 	return changed, nil
 }
 
+// TrackedFiles lists the files git tracks under pathspec in root, through
+// the read-only runner (fsmonitor off). An error when git or the repository
+// is absent.
+func TrackedFiles(ctx context.Context, root string, pathspec ...string) ([]string, error) {
+	out, err := readOnlyGit(ctx, root, append([]string{"ls-files", "-z", "--"}, pathspec...)...)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p != "" {
+			files = append(files, p)
+		}
+	}
+	return files, nil
+}
+
 // ChangedFiles lists every file that differs between root's working tree
 // and HEAD: modified, added, deleted, untracked, and for a rename both the
 // new path and the old one. Untracked files are listed one by one, never as

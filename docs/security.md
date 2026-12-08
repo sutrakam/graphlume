@@ -421,6 +421,18 @@ By default, nothing GraphLume does makes a network request.
   `-shm` that is a symbolic link is refused by every command (`store.Open`,
   `init`, the index lock), so a repository that commits `.graphlume` as a link
   cannot have the index written, or read, outside it.
+- The other files GraphLume writes in `.graphlume/` (the index lock and its
+  `.pid` note, `reindex.pending`, `writer.lease` and its pid, the enricher's
+  rerun request and logs, the audit log) are opened through `internal/safefile`,
+  which refuses a path that is a link, a dangling one included: an `Lstat`
+  first on every OS, and `O_NOFOLLOW` on Unix so a link put in place after the
+  `Lstat` is refused too. A repository that commits `reindex.lock.pid` as a
+  link to `~/.zshrc` gets an error, not a rewritten profile.
+- A repository that commits anything under `.graphlume/` is refused by `init`,
+  the index lock and the hook-run indexer: `git ls-files -- .graphlume` is run
+  read-only (fsmonitor off), and a non-empty answer names the count and the fix,
+  `git rm -r --cached .graphlume`. Without git, or outside a repository, there
+  is nothing committed and nothing is refused.
 - Git history is read in-process through `go-git`. A `git` binary is run only to
   *read*, and only where go-git cannot: a repository using an extension go-git
   does not implement (linked worktrees turn one on), and the working tree's

@@ -1461,7 +1461,7 @@ func restoreInterruptedInstall(dbPath string) error {
 		return nil
 	}
 	dir := filepath.Dir(dbPath)
-	if refuseLinkedIndexDir(dir) != nil {
+	if refuseLinkedIndexDir(dir) != nil || refuseTrackedIndexDirAt(dir) != nil {
 		return nil // refused by the command that uses the index
 	}
 	lock, err := lockfile.TryLock(filepath.Join(dir, "reindex.lock"))
