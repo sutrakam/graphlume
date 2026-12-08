@@ -681,45 +681,55 @@ func inspectHookBinary(st *HookState, script string) {
 		return
 	}
 	st.Binary = bin
-	resolved := bin
 	if filepath.IsAbs(bin) || strings.ContainsAny(bin, "/\\") {
 		if _, err := os.Stat(bin); err != nil {
 			st.BinaryMissing = true
 			st.BinaryError = fmt.Sprintf("hook binary missing: %s", bin)
-			return
 		}
-	} else {
+		return
+	}
+	if _, err := exec.LookPath(bin); err != nil {
+		st.BinaryMissing = true
+		st.BinaryError = fmt.Sprintf("hook binary missing: %s", bin)
+	}
+}
+
+func checkHookBinaryVersion(bin string) string {
+	if bin == "" {
+		return ""
+	}
+	resolved := bin
+	if !filepath.IsAbs(bin) && !strings.ContainsAny(bin, "/\\") {
 		p, err := exec.LookPath(bin)
 		if err != nil {
-			st.BinaryMissing = true
-			st.BinaryError = fmt.Sprintf("hook binary missing: %s", bin)
-			return
+			return ""
 		}
 		resolved = p
 	}
 	if exe, err := os.Executable(); err == nil {
 		if sameExecutable(resolved, exe) {
-			return
+			return ""
 		}
 	}
 	base := strings.ToLower(filepath.Base(resolved))
 	if strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".test.exe") {
-		return
+		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, resolved, "--version").CombinedOutput()
 	if err != nil {
-		return
+		return ""
 	}
 	fields := strings.Fields(string(out))
 	if len(fields) == 0 {
-		return
+		return ""
 	}
 	gotVer := fields[len(fields)-1]
 	if gotVer != "" && Version != "" && gotVer != Version {
-		st.BinaryError = fmt.Sprintf("hook binary is %s, this is %s", gotVer, Version)
+		return fmt.Sprintf("hook binary is %s, this is %s", gotVer, Version)
 	}
+	return ""
 }
 
 func sameExecutable(a, b string) bool {
@@ -746,8 +756,14 @@ func gitHooksDoctorChecks(root string) []check {
 		{"post-checkout", rep.PostCheckout},
 		{"post-rewrite", rep.PostRewrite},
 	} {
-		if h.st.Installed && h.st.BinaryError != "" {
-			issues = append(issues, fmt.Sprintf("%s: %s", h.name, h.st.BinaryError))
+		if h.st.Installed {
+			errMsg := h.st.BinaryError
+			if errMsg == "" && !h.st.BinaryMissing {
+				errMsg = checkHookBinaryVersion(h.st.Binary)
+			}
+			if errMsg != "" {
+				issues = append(issues, fmt.Sprintf("%s: %s", h.name, errMsg))
+			}
 		}
 	}
 	if len(issues) > 0 {
