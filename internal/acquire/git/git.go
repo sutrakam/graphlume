@@ -498,19 +498,10 @@ func gitDirFor(start string) (string, bool) {
 	}
 }
 
-// RewriteInProgress reports whether a rebase (or `git am`) is under way in the
-// work tree at root: the work tree passes through every intermediate commit,
-// and indexing each of them is wasted work. Git runs post-rewrite once when
-// the rebase ends.
+// RewriteInProgress reports whether a git operation (rebase, merge,
+// cherry-pick, revert, sequencer, or bisect) is under way in the work tree at
+// root. It wraps OperationInProgress.
 func RewriteInProgress(root string) bool {
-	gitDir, ok := gitDirFor(root)
-	if !ok {
-		return false
-	}
-	for _, name := range []string{"rebase-merge", "rebase-apply"} {
-		if _, err := os.Stat(filepath.Join(gitDir, name)); err == nil { //nolint:gosec // the work tree's own git directory
-			return true
-		}
-	}
-	return false
+	_, ok := OperationInProgress(root)
+	return ok
 }
