@@ -772,6 +772,23 @@ line by line. Verified: a repository containing `AWS_KEY=AKIAIOSFODNN7EXAMPLE`
 in both a `.env` and a Go constant yields no match for that key from
 `graphlume search`, and zero rows in `files_fts` containing it.
 
+Content redaction recognises these credential shapes on their own, with no
+name beside them, and names each in its placeholder: private keys
+(`private-key`), credentials in a URL (`connection-string`), AWS access keys,
+GitHub, Slack, Stripe secret and Google API keys, JWTs, OpenAI (`openai-key`,
+`sk-` and `sk-proj-`), Anthropic (`anthropic-key`, `sk-ant-`), GitLab
+(`gitlab-token`, `glpat-`), npm (`npm-token`, `npm_`), PyPI upload tokens
+(`pypi-token`), Hugging Face (`huggingface-token`, `hf_`), SendGrid
+(`sendgrid-key`, `SG.`), DigitalOcean (`digitalocean-token`, `dop_v1_`),
+Shopify (`shopify-token`, `shpat_`), Twilio API keys (`twilio-key`, `SK`) and
+the `AccountKey=` of an Azure storage connection string (`azure-storage-key`).
+Short prefixes that also occur in ordinary code (`sk-`, `hf_`, `npm_`, `SK`)
+must start a word and be followed by a body of the token's own length, so a
+CSS class such as `sk-progress` is left alone. Anything else is caught only
+beside a credential-like name (`password=`, `api_key:`). The rule set has a
+version, `security.RedactorVersion` (now 2), bumped whenever a detector is
+added.
+
 Redaction runs **unconditionally**, and there is no setting that suggests
 otherwise: neither repository config nor the resolved `Config` has a
 `redact_secrets` field. A field no code path consults to decide whether to

@@ -54,6 +54,11 @@ func FuzzRedact(f *testing.F) {
 		"password:\r\nsecret:\r\n",
 		strings.Repeat("eyJ", 400),
 		strings.Repeat("AKIA", 400),
+		strings.Repeat("SK"+strings.Repeat("a1b2c3d4", 4), 50),
+		strings.Repeat("sk-"+strings.Repeat("A1b2", 12), 20),
+		strings.Repeat("SG."+strings.Repeat("aB3d", 6), 50),
+		"AccountKey=" + strings.Repeat("Ab3+", 30) + "===",
+		strings.Repeat("hf_", 100) + strings.Repeat("aB3d", 20),
 		"\n\n\n\n=\n:\n-----\n",
 	}
 	for _, s := range seeds {
