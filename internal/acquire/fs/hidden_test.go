@@ -3,6 +3,7 @@ package fs
 import (
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -135,7 +136,15 @@ func TestNoIncludeCanReachTheObjectStore(t *testing.T) {
 		}
 	}
 	got := walkPaths(t, cfg)
-	for _, want := range []string{".syms.json", ".idea/workspace.xml", ".venv/lib/site.py", ".claude/.state.json"} {
+	// .venv is not among them: it is a default build-output exclude at any
+	// depth (config.DefaultBuildOutputExcludes), a config rule that no
+	// include pattern undoes, so it stays out for that reason, not this one.
+	for _, p := range got {
+		if strings.HasPrefix(p, ".venv/") {
+			t.Errorf("include \".*\" brought %s past the default .venv exclude", p)
+		}
+	}
+	for _, want := range []string{".syms.json", ".idea/workspace.xml", ".claude/.state.json"} {
 		found := false
 		for _, p := range got {
 			if p == want {

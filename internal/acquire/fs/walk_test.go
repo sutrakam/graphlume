@@ -813,10 +813,10 @@ func TestNestedBuildExcludeKeepsTrackedSourceWhenGitignoreSaysSo(t *testing.T) {
 
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
-		"cmd/x/bin/main.go":       "package main\nfunc main() {}\n",
-		"mod/a/build/Gen.java":    "class Gen {}\n",
-		"mod/a/src/Main.java":     "class Main {}\n",
-		".gitignore":              "build/\n",
+		"cmd/x/bin/main.go":    "package main\nfunc main() {}\n",
+		"mod/a/build/Gen.java": "class Gen {}\n",
+		"mod/a/src/Main.java":  "class Main {}\n",
+		".gitignore":           "build/\n",
 	})
 
 	git := func(args ...string) {
