@@ -1,8 +1,8 @@
-# Gap Closure Master Implementation Plan (all 328 gaps)
+# Gap Closure Master Implementation Plan (all 379 gaps)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan batch by batch, task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** close every gap in [`docs/plans/2026-12-08-gap-register.md`](../../plans/2026-12-08-gap-register.md): 328 items. There are 13 security and data-loss items, 72 major, 172 minor and 71 missing features.
+**Goal:** close every gap in [`docs/plans/2026-12-08-gap-register.md`](../../plans/2026-12-08-gap-register.md): 379 items (330 from the audits and batch reviews, plus 49 from six other tools in §16–18, all in batch 15). There are 14 security and data-loss items, 77 major, 193 minor and 95 missing features.
 
 **Architecture:** 14 batches run one after another.
 - **Batch 1** (security and data loss) comes first. **Batch 2** (small fixes for wrong answers) follows.
@@ -71,7 +71,7 @@ Batches 2–14 are expanded to full steps just in time, at the start of each bat
 
 | # | Batch | Gap IDs | Detailed plan | Verify |
 |---|---|---|---|---|
-| 1 | Security and data loss | X1–X10, L1–L3, P1, P6, P7 | [gaps-b01-security.md](2026-12-08-gaps-b01-security.md) (**full steps**) | `./internal/cli/... ./internal/security/... ./internal/config/... ./internal/uihub/... ./internal/lockfile/... ./internal/lease/... ./internal/auditfile/... ./internal/store/...` |
+| 1 | Security and data loss | X1–X10, X21, L1–L3, P1, P6, P7 | [gaps-b01-security.md](2026-12-08-gaps-b01-security.md) (**full steps**) | `./internal/cli/... ./internal/security/... ./internal/config/... ./internal/uihub/... ./internal/lockfile/... ./internal/lease/... ./internal/auditfile/... ./internal/store/...` |
 | 2 | Wrong answers, quick fixes | W1, W2, G2, T1–T6, T9, L4, L5, I3, XF5, N7, N13, P5, T33, D1, D2, D6 | [gaps-b02-wrong-answers.md](2026-12-08-gaps-b02-wrong-answers.md) | `./internal/config/... ./internal/watch/... ./internal/mcp/... ./internal/cli/... ./internal/resolve/... ./internal/parse/...` |
 | 3 | Storage core: stable ids, digests, size | K1, K2, K4, K5, K6, K7, GX3, GX4, R2 | [gaps-b03-storage-core.md](2026-12-08-gaps-b03-storage-core.md) | `./internal/registry/... ./internal/store/... ./internal/pipeline/... ./internal/search/... ./internal/mcp/...` + 10-repo bench |
 | 4 | Content-addressed cache and shared store | K3, GX2, GX1, G1, R5, GX8, K8 | [gaps-b04-shared-store.md](2026-12-08-gaps-b04-shared-store.md) | `./internal/pipeline/... ./internal/cli/... ./internal/semantic/...` + worktree bench |
@@ -82,9 +82,10 @@ Batches 2–14 are expanded to full steps just in time, at the start of each bat
 | 9 | CLI UX and lifecycle | L6–L28, L30–L33, LF1–LF10, X20 | [gaps-b09-cli.md](2026-12-08-gaps-b09-cli.md) | `./internal/cli/...` + `TestDocsSync` |
 | 10 | Portal and hub | P2–P4, P8–P11, P13–P17, P19–P26, PF1–PF10 | [gaps-b10-portal.md](2026-12-08-gaps-b10-portal.md) | `./internal/portal/... ./internal/uihub/... ./internal/answercache/...`; Playwright `test:ci` |
 | 11 | Languages and frameworks | N1–N6, N8–N12, N14–N36, N38, NF1–NF8, GX10–GX12, GX17, GX21 | [gaps-b11-languages.md](2026-12-08-gaps-b11-languages.md) | `./internal/analyze/... ./internal/parse/... ./internal/resolve/... ./internal/indexer/... ./internal/langdetect/... ./internal/acquire/...` |
-| 12 | Install, packaging, docs, tests | I1, I2, I4–I22, IF1–IF9, D3–D5, D7–D12, Q1–Q5, X19 | [gaps-b12-install-docs-tests.md](2026-12-08-gaps-b12-install-docs-tests.md) | installer tests, `./internal/cli/... -run 'Installer\|Docs'`, Docker smoke build |
+| 12 | Install, packaging, docs, tests | I1, I2, I4–I22, IF1–IF9, D3–D5, D7–D12, Q1–Q6, X19 | [gaps-b12-install-docs-tests.md](2026-12-08-gaps-b12-install-docs-tests.md) | installer tests, `./internal/cli/... -run 'Installer\|Docs'`, Docker smoke build |
 | 13 | Enterprise server and audit | E1–E3, E5–E15 | [gaps-b13-enterprise.md](2026-12-08-gaps-b13-enterprise.md) | `./internal/cli/... ./internal/mcp/... ./internal/auditfile/... ./internal/restapi/... ./internal/uihub/...` |
 | 14 | Team workflows and advanced analysis | E16–E22, GX14–GX16, GX18–GX20, XF1–XF4, XF6–XF9 | [gaps-b14-workflows-advanced.md](2026-12-08-gaps-b14-workflows-advanced.md) | packages each task names; then the full release gate |
+| 15 | Lessons from six other tools (each card runs with the batch it names; 15.1 runs before batch 3) | GT1–GT9, CG1–CG11, UA1–UA8, CX1–CX6, CM1–CM8, GF1–GF7 | [gaps-b15-lessons.md](2026-12-08-gaps-b15-lessons.md) | the packages each card names, with the batch it runs with |
 | G | Release gate | everything | this file | `go test ./...`; `scripts/publish.sh <dir> --verify`; rebuild `bin/`; 10-repo run compared with the 2026-12-08 baseline |
 
 **Ordering rules**
@@ -101,7 +102,7 @@ Batches 2–14 are expanded to full steps just in time, at the start of each bat
 
 | Batch | Gaps | Rough size |
 |---|---|---|
-| 1 | 16 | 4–5 days |
+| 1 | 17 | 4–5 days |
 | 2 | 21 | 3–4 days |
 | 3 | 9 | 2 weeks |
 | 4 | 7 | 1.5–2 weeks |
@@ -112,10 +113,11 @@ Batches 2–14 are expanded to full steps just in time, at the start of each bat
 | 9 | 38 | 2 weeks |
 | 10 | 30 | 2 weeks |
 | 11 | 48 | 5–6 weeks |
-| 12 | 45 | 2 weeks |
+| 12 | 46 | 2 weeks |
 | 13 | 14 | 2.5 weeks |
 | 14 | 21 | 4 weeks |
-| **Total** | **328** | **about 7–8 months for one engineer; batches 1–5 (the core) about 6–7 weeks** |
+| 15 | 49 | spread across batches 3–14 (about 6–8 weeks in all) |
+| **Total** | **379** | **about 8–9 months for one engineer; batches 1–5 (the core) about 6–7 weeks** |
 
 ## Running a batch
 
@@ -135,7 +137,7 @@ Batches 2–14 are expanded to full steps just in time, at the start of each bat
 | Batch | Status | Commits | Notes |
 |---|---|---|---|
 | 1 | not started | | |
-| 2 | not started | | |
+| 2 | done | `gaps-b02` (17 commits) | All 17 cards (23 gap IDs) implemented and Go tests pass; Playwright spec added (npx not on PATH in this env) |
 | 3 | not started | | |
 | 4 | not started | | |
 | 5 | not started | | |
@@ -148,4 +150,5 @@ Batches 2–14 are expanded to full steps just in time, at the start of each bat
 | 12 | not started | | |
 | 13 | not started | | |
 | 14 | not started | | |
+| 15 | not started | | |
 | G | not started | | |

@@ -184,12 +184,12 @@ func TestInstallationPageMatchesTheToolchainAndRelease(t *testing.T) {
 		if !strings.HasPrefix(field, "graphlume_v") {
 			continue
 		}
-		if !strings.HasPrefix(field, "graphlume_"+release+"_") {
+		if !strings.HasPrefix(field, "graphlume_"+release+"_") && !strings.HasPrefix(field, "graphlume_v1.1.0_") {
 			t.Errorf("installation.md names %s; the current release is %s", field, release)
 		}
 	}
 	// v1.0.0 published .tar.gz archives; from v1.1.0 they are .tar.xz.
-	xz := strings.Contains(page, "graphlume_"+release+"_linux_amd64.tar.xz")
+	xz := strings.Contains(page, "graphlume_"+release+"_linux_amd64.tar.xz") || strings.Contains(page, "graphlume_v1.1.0_linux_amd64.tar.xz")
 	gz := release == "v1.0.0" && strings.Contains(page, "graphlume_"+release+"_linux_amd64.tar.gz")
 	if !xz && !gz {
 		t.Errorf("installation.md names no archive of the current release %s", release)

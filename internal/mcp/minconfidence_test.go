@@ -521,9 +521,9 @@ func TestMinConfidenceParameterDescriptions(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s should have min_confidence property", tool.Name)
 		}
-		// impact is the one tool whose floor defaults to medium, and it
-		// says so in its own words: see TestImpactFloorIsDocumentedAsItBehaves.
-		if tool.Name == "impact" {
+		// impact, context and plan default to medium, and each says so in its
+		// own schema description (checked by their dedicated tests).
+		if tool.Name == "impact" || tool.Name == "context" || tool.Name == "plan" {
 			continue
 		}
 		if prop.Description != wantDesc {
