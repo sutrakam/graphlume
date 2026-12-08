@@ -1404,9 +1404,11 @@ func schemaObjects(ctx context.Context, db *store.DB) (map[string]string, error)
 
 // ---------------------------------------------------------------- install
 
-// installIndex moves a verified database into place. The old index, if any, is
-// kept as index.db.bak until the new one is renamed in, and put back if that
-// fails, so a failed pull never leaves the project without an index. The
+// installIndex moves a verified database into place. The old index's
+// invariants are carried into the new one first. The old index, if any, is
+// kept as index.db.bak, put back if the rename fails, and otherwise kept
+// until the next successful index, so a failed pull never leaves the project
+// without an index. The
 // project is without index.db only between two renames; a process killed
 // there leaves index.db.bak, which the next command puts back
 // (restoreInterruptedInstall).
@@ -1420,6 +1422,11 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 	}
 	hadOld := fileExists(dbPath)
 	if hadOld {
+		// Invariants are written by people and are not in a pulled index:
+		// they go into the candidate before it replaces the old one.
+		if _, err := carryIntoCandidate(ctx, dbPath, candidate); err != nil {
+			return err
+		}
 		// Fold the old index's -wal into it first so the backup is the whole
 		// index. Best effort: a damaged old index is being replaced anyway.
 		checkpointForBackup(ctx, dbPath)
@@ -1444,9 +1451,8 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 	}
 	_ = os.Remove(candidate + "-wal")
 	_ = os.Remove(candidate + "-shm")
-	if hadOld {
-		_ = os.Remove(bak)
-	}
+	// index.db.bak stays until the next successful index (dropRecoveryCopies),
+	// so a pulled index that turns out wrong can still be undone.
 	return nil
 }
 

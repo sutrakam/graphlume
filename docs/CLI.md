@@ -244,7 +244,7 @@ bound) and `imports`. `"mode": "incremental"` (an update) counts
 | `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
 | `--allow-repo-build` | let setup generate `compile_commands.json` by running the repository's own build, and let resolve run indexers that execute code the repository chooses |
 | `--profile PROFILE` | MCP profile to configure for agents (`minimal`, `standard`, `full`, `compact` or `frontdoor`; default `minimal`). Any other name is refused with `invalid_argument` before anything is written |
-| `--force` | recreate the index if it already exists |
+| `--force` | recreate the index if it already exists. Invariants are carried into the new index, and an old index that held any is kept as `index.db.pre-force` until the next successful `index` |
 
 At a terminal, on a C# project with no .NET SDK:
 
@@ -537,8 +537,10 @@ repository's Actions artifacts (default: the `origin` remote), downloads it with
   prints the token. Without `gh`, or when it is not logged in, the command says
   so and names `gh auth login`.
 - An existing index is not replaced without `--force`, and that refusal comes
-  before any network call. With `--force` the old index is kept as `index.db.bak`
-  until the new one is in place, and is put back if installing fails.
+  before any network call. With `--force` the old index's invariants are
+  carried into the new one, and the old index is kept as `index.db.bak`: put
+  back if installing fails, and otherwise kept until the next successful
+  `graphlume index`.
 - When the commit has no artifact (CI has not finished, or it expired) the
   newest artifact among the previous first-parent commits is used, up to
   `--lookback` (default 50), and the command prints how many commits behind it
@@ -792,7 +794,7 @@ and swapped in under the index lock only when every check passes.
 |---|---|
 | `--from <file>` | snapshot file to install (required) |
 | `--sha <hex>` | expected SHA-256 (default: read from `FILE.sha256`) |
-| `--force` | replace an existing index (kept as `index.db.bak` until the new one is in place) |
+| `--force` | replace an existing index; its invariants are carried into the new one, and it is kept as `index.db.bak` until the next successful `index` |
 
 Run `graphlume index` afterwards to catch up with later commits; only changed
 files are indexed again.
@@ -4996,6 +4998,9 @@ graphlume invariant review
 graphlume invariant approve <id>
 graphlume invariant reject <id>
 graphlume invariant list --status approved
+graphlume invariant export --out invariants.json
+graphlume invariant import invariants.json
+graphlume invariant remove <id>
 ```
 
 | Subcommand / Flag | Effect |
@@ -5005,6 +5010,14 @@ graphlume invariant list --status approved
 | `reject <id>` | mark an invariant as `rejected` |
 | `review` | list `pending` and `stale` invariants, or pass `--approve <id>` / `--reject <id>` |
 | `list` | list invariants filtered by `--status` and `--target` |
+| `invariant export --out FILE` | write every invariant, whatever its status, to a JSON file |
+| `invariant import FILE` | add the invariants in a file written by `invariant export`, keeping their IDs, statuses and approvals; an ID already in the index is skipped. Import only a file you trust: approved invariants are shown to agents |
+| `invariant remove <id>` | delete an invariant |
+
+Invariants are written by people, so a rebuild cannot recreate them. `init --force`,
+`index pull --force` and `snapshot pull --force` carry them into the new index;
+the old file is kept (`index.db.pre-force` or `index.db.bak`) until the next
+successful `graphlume index`.
 
 ### `completion`
 

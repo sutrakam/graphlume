@@ -296,6 +296,7 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 
 	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, headRevision(ctx, cfg.RepoRoot),
 		indexedLanguages(ctx, reg, current.ID))
+	dropRecoveryCopies(dbPath)
 	report.Nested = g.settleNested(cfg.RepoRoot, walker.NestedIndexes())
 
 	if g.JSON {
@@ -753,6 +754,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 
 	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, report.GitRevision,
 		indexedLanguages(ctx, reg, run.ID))
+	dropRecoveryCopies(dbPath)
 
 	// The index is published and answers queries: a sub-folder's own index
 	// is now a second, staler copy of part of it.

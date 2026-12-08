@@ -571,7 +571,9 @@ downloaded. Before the live index is touched:
 
 Only then is it swapped in, under the index lock that writers take, and an
 existing index is replaced only with `--force` (kept as `index.db.bak` until the
-new one is in place). A corrupt, oversized or tampered file leaves the current
+next successful `graphlume index`). Invariants are carried from the old index into
+the new one only when the old index carries this machine's stamp: one a
+repository committed is not trusted to supply approved invariants. A corrupt, oversized or tampered file leaves the current
 index untouched. `snapshot pack` copies the database with `VACUUM INTO`, so
 committed write-ahead-log frames are in the file, and holds the index lock only
 for the copy.

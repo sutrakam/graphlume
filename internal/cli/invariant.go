@@ -25,6 +25,9 @@ just-in-time into MCP responses for matching targets.`,
 		newInvariantRejectCmd(g),
 		newInvariantReviewCmd(g),
 		newInvariantListCmd(g),
+		newInvariantExportCmd(g),
+		newInvariantImportCmd(g),
+		newInvariantRemoveCmd(g),
 	)
 	return cmd
 }

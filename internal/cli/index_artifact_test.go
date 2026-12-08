@@ -729,13 +729,14 @@ func TestIndexPullKeepsAnExistingIndex(t *testing.T) {
 		t.Error("a failed pull changed the existing index")
 	}
 
-	// A good forced pull replaces it and removes the backup.
+	// A good forced pull replaces it and keeps the backup until the next
+	// successful index.
 	gh.serve(t, sha, 7, zipOfExport(t, dir), false)
 	if out, err := run(t, other, "index", "pull", "--repo", "acme/shop", "--force"); err != nil {
 		t.Fatalf("forced pull: %v\n%s", err, out)
 	}
-	if fileExists(dbPath + ".bak") {
-		t.Error("the backup must go once the new index is in place")
+	if !fileExists(dbPath + ".bak") {
+		t.Error("the backup must stay until the next successful index")
 	}
 	if out, err := run(t, other, "callers", "Save"); err != nil || !strings.Contains(out, "Create") {
 		t.Fatalf("callers after forced pull: %v\n%s", err, out)

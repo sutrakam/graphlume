@@ -205,6 +205,19 @@ func (r *Registry) RejectInvariant(ctx context.Context, id string) error {
 	return nil
 }
 
+// RemoveInvariant deletes an invariant. It returns ErrNotFound when there is
+// no invariant with that ID.
+func (r *Registry) RemoveInvariant(ctx context.Context, id string) error {
+	res, err := r.db.Writer().ExecContext(ctx, `DELETE FROM invariants WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("remove invariant: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // GetInvariant returns a single invariant by ID.
 func (r *Registry) GetInvariant(ctx context.Context, id string) (Invariant, error) {
 	row := r.db.QueryRowContext(ctx, `
