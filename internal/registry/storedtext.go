@@ -276,6 +276,10 @@ func (r *Registry) RewriteStoredText(ctx context.Context, redact func(path, text
 // rewriteSymbolTextTx passes every stored signature and doc through
 // redactSymbolText, writes back the ones it changes and returns how many.
 func rewriteSymbolTextTx(ctx context.Context, tx *sql.Tx) (int, error) {
+	// Unwired, redactSymbolText would blank every stored signature and doc.
+	if symbolTextRedactor == nil {
+		return 0, fmt.Errorf("registry: rewrite symbol text: %w", ErrNoRedactor)
+	}
 	type change struct {
 		id       int64
 		sig, doc string

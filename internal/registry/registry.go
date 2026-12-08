@@ -752,6 +752,26 @@ type SymbolTextRedactor func(string) string
 
 var symbolTextRedactor SymbolTextRedactor
 
+// ErrNoRedactor is returned by every write of symbol text (a signature or a
+// doc) made while no SymbolTextRedactor is installed. A process that forgot
+// the wiring fails loudly instead of building an index whose symbols are
+// stored unredacted, or silently without their text.
+var ErrNoRedactor = errors.New("registry: symbol-text redactor not installed")
+
+// requireSymbolTextRedactor reports ErrNoRedactor when any of texts is
+// non-empty and no redactor is installed. Text-free writes need none.
+func requireSymbolTextRedactor(texts ...string) error {
+	if symbolTextRedactor != nil {
+		return nil
+	}
+	for _, t := range texts {
+		if t != "" {
+			return ErrNoRedactor
+		}
+	}
+	return nil
+}
+
 // SetSymbolTextRedactor installs the redactor every write path applies to
 // symbol signatures and docs. Call it once at process start, before any index
 // run; it is not safe to change while writers are active.
@@ -776,9 +796,11 @@ func extractorVersionOf(language string) string {
 	return extractorVersioner(language)
 }
 
-// redactSymbolText applies the injected redactor. Unwired it FAILS CLOSED: the
-// text is withheld entirely rather than stored unredacted, because an
-// identity default would silently reintroduce credentials into the index.
+// redactSymbolText applies the injected redactor. Every write path refuses
+// symbol text with ErrNoRedactor before it gets here when none is installed;
+// as a second line, an unwired call still FAILS CLOSED: the text is withheld
+// entirely rather than stored unredacted, because an identity default would
+// silently reintroduce credentials into the index.
 func redactSymbolText(s string) string {
 	if s == "" {
 		return s

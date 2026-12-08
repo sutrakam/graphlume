@@ -33,6 +33,21 @@ var sensitiveNames = map[string]bool{
 	"secring.gpg": true, "service-account.json": true,
 	"terraform.tfvars": true, "terraform.tfvars.json": true,
 	"master.key": true, "credentials.yml.enc": true,
+	// Local secret stores of common tools: worker dev variables, package
+	// registry auth, build-tool properties that routinely carry signing and
+	// repository passwords, Terraform and Vault tokens, Flask environment.
+	".dev.vars": true, ".yarnrc.yml": true,
+	"gradle.properties": true, "local.properties": true,
+	"credentials.tfrc.json": true, ".terraformrc": true, ".vault-token": true,
+	".flaskenv": true,
+}
+
+// sensitivePathSuffixes are credential files whose base name alone is too
+// common to refuse (config.json), so they are matched with their directory.
+// Each entry is lower-case and starts with "/" so it matches a whole segment;
+// the path is checked with a leading "/" added.
+var sensitivePathSuffixes = []string{
+	"/.docker/config.json",
 }
 
 // sensitiveExts are extensions that carry key material.
@@ -45,6 +60,8 @@ var sensitiveNames = map[string]bool{
 var sensitiveExts = []string{
 	".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".ppk",
 	".gpg", ".asc", ".kdbx", ".tfvars",
+	// A VPN profile usually embeds its client key and certificate inline.
+	".ovpn",
 	// Terraform state holds every attribute of every managed resource as
 	// plain JSON, generated secrets included, whatever the configuration that
 	// produced it looked like.
@@ -122,8 +139,16 @@ func IsSensitivePath(path string) bool {
 	if sensitiveNames[base] {
 		return true
 	}
+	for _, suffix := range sensitivePathSuffixes {
+		if strings.HasSuffix("/"+p, suffix) {
+			return true
+		}
+	}
 	if base == ".env" || strings.HasPrefix(base, ".env.") || strings.HasSuffix(base, ".env") {
 		return true // .env.production, staging.env
+	}
+	if strings.Contains(base, ".env.") && !hasEnvSourceExt(base) {
+		return true // prod.env.local, prod.env.template.real
 	}
 	for _, ext := range sensitiveExts {
 		if strings.HasSuffix(base, ext) {
@@ -180,21 +205,29 @@ func IsSecretBearingPath(file string) bool {
 	return false
 }
 
+// envSourceExts are source-code extensions. A name such as config.env.ts is a
+// module that reads the environment, not an environment file, so it is
+// pattern-matched rather than suppressed.
+var envSourceExts = []string{
+	".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go", ".py", ".rb", ".java", ".kt", ".rs", ".cs", ".php",
+}
+
+func hasEnvSourceExt(base string) bool {
+	for _, ext := range envSourceExts {
+		if strings.HasSuffix(base, ext) {
+			return true
+		}
+	}
+	return false
+}
+
 func isEnvExample(base string) bool {
 	for _, s := range envExampleSuffixes {
 		if strings.HasSuffix(base, s) {
 			return true
 		}
 	}
-	// Variants where the marker is not the final segment: ".env.example.local",
-	// "env.sample.production". Deliberately narrowed to env-ish names — an
-	// "example.pem" is still a .pem, and a key someone called an example is
-	// still a key.
-	if !strings.Contains(base, "env") {
-		return false
-	}
-	return strings.Contains(base, "example") || strings.Contains(base, "sample") ||
-		strings.Contains(base, "template")
+	return false
 }
 
 // ValidatePath resolves requested against repoRoot and refuses anything that

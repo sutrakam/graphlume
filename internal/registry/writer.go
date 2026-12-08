@@ -591,6 +591,9 @@ func validateSymbol(s *model.Symbol) error {
 		return fmt.Errorf("registry: symbol %q: confidence=exact requires source=compiler, got %q",
 			s.FQN, s.Source)
 	}
+	if err := requireSymbolTextRedactor(s.Signature, s.Doc); err != nil {
+		return fmt.Errorf("registry: symbol %q: %w", s.FQN, err)
+	}
 	return nil
 }
 
