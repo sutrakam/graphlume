@@ -155,6 +155,9 @@ type Server struct {
 	prompts []string
 	limits  Limits
 
+	// exploreEdgePageHook is a test seam for injecting EdgePage errors in explore.
+	exploreEdgePageHook func(ctx context.Context, runID, symID int64, incoming bool, limit, offset int, filter registry.EdgeFilter) ([]registry.EdgeHit, int, error)
+
 	// assembler owns the context engine's catalogue cache for this server's
 	// lifetime. This is the one place the cache genuinely pays: an agent asks
 	// several questions of one index in a session, and rebuilding the catalogue

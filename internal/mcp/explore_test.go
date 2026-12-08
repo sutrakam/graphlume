@@ -2,11 +2,14 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
 
 func TestExploreTool(t *testing.T) {
@@ -55,5 +58,41 @@ func TestExploreTool(t *testing.T) {
 	}
 	if !strings.Contains(tcFront.Text, "middle") {
 		t.Errorf("expected frontdoor text to mention 'middle', got: %s", tcFront.Text)
+	}
+}
+
+func TestExploreReportsSectionErrors(t *testing.T) {
+	fs := newFullServer(t, seedChain, withProfile(config.MCPFull))
+	fs.srv.exploreEdgePageHook = func(ctx context.Context, runID, symID int64, incoming bool, limit, offset int, filter registry.EdgeFilter) ([]registry.EdgeHit, int, error) {
+		if incoming {
+			return nil, 0, errors.New("injected callers error")
+		}
+		return fs.reg.EdgePage(ctx, runID, symID, incoming, limit, offset, filter)
+	}
+
+	_, res := answer(t, fs.sess, "explore", map[string]any{"name": "middle"})
+	if res.IsError {
+		t.Fatalf("unexpected error: %v", res)
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Response
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got.Summary, "0 caller") {
+		t.Errorf("Summary must not claim 0 callers on error: %q", got.Summary)
+	}
+	found := false
+	for _, n := range got.Notes {
+		if strings.Contains(n, "callers unavailable") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("Notes = %v, want note containing 'callers unavailable'", got.Notes)
 	}
 }

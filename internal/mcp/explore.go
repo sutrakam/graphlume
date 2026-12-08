@@ -85,30 +85,56 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	// 1. Definition excerpt.
 	excerpt := s.symbolExcerpt(ctx, runID, target.SymbolHit)
 
+	edgePage := s.deps.Registry.EdgePage
+	if s.exploreEdgePageHook != nil {
+		edgePage = s.exploreEdgePageHook
+	}
+
+	var sectionNotes []string
+
 	// 2. Upstream callers.
 	callerFilter := registry.EdgeFilter{MinConfidence: minConf, Kinds: []string{string(model.EdgeCalls)}}
-	callerEdges, callerTotal, _ := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, limit, 0, callerFilter)
+	callerEdges, callerTotal, callerErr := edgePage(ctx, runID, target.ID, true, limit, 0, callerFilter)
+	if callerErr != nil {
+		sectionNotes = append(sectionNotes, fmt.Sprintf("callers unavailable: %v", callerErr))
+	}
 
 	// 3. Downstream callees.
 	calleeFilter := registry.EdgeFilter{MinConfidence: minConf, Kinds: []string{string(model.EdgeCalls)}}
-	calleeEdges, calleeTotal, _ := s.deps.Registry.EdgePage(ctx, runID, target.ID, false, limit, 0, calleeFilter)
+	calleeEdges, calleeTotal, calleeErr := edgePage(ctx, runID, target.ID, false, limit, 0, calleeFilter)
+	if calleeErr != nil {
+		sectionNotes = append(sectionNotes, fmt.Sprintf("callees unavailable: %v", calleeErr))
+	}
 
 	// Compute architectural centrality tier (hub, connector, leaf) based on in-degree and call topology.
 	centralityTier := "leaf"
-	centralityDesc := fmt.Sprintf("Leaf / helper symbol (in-degree: %d, out-degree: %d)", callerTotal, calleeTotal)
-	if callerTotal >= 15 {
+	callerCountText := fmt.Sprintf("%d caller(s)", callerTotal)
+	inDegText := fmt.Sprintf("%d", callerTotal)
+	if callerErr != nil {
+		callerCountText = "callers unavailable"
+		inDegText = "unavailable"
+	}
+	calleeCountText := fmt.Sprintf("%d callee(s)", calleeTotal)
+	outDegText := fmt.Sprintf("%d", calleeTotal)
+	if calleeErr != nil {
+		calleeCountText = "callees unavailable"
+		outDegText = "unavailable"
+	}
+	centralityDesc := fmt.Sprintf("Leaf / helper symbol (in-degree: %s, out-degree: %s)", inDegText, outDegText)
+	if callerErr == nil && callerTotal >= 15 {
 		centralityTier = "hub"
-		centralityDesc = fmt.Sprintf("Architectural Hub: high centrality, widely referenced across the codebase (in-degree: %d, out-degree: %d); changes carry high blast-radius", callerTotal, calleeTotal)
-	} else if callerTotal >= 3 {
+		centralityDesc = fmt.Sprintf("Architectural Hub: high centrality, widely referenced across the codebase (in-degree: %s, out-degree: %s); changes carry high blast-radius", inDegText, outDegText)
+	} else if callerErr == nil && callerTotal >= 3 {
 		centralityTier = "connector"
-		centralityDesc = fmt.Sprintf("Subsystem Connector (in-degree: %d, out-degree: %d)", callerTotal, calleeTotal)
+		centralityDesc = fmt.Sprintf("Subsystem Connector (in-degree: %s, out-degree: %s)", inDegText, outDegText)
 	}
 
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
-		Summary: fmt.Sprintf("Explored %s (%s) [%s] at %s:%d: %d caller(s), %d callee(s) recorded.",
-			target.Name, target.Kind, centralityTier, target.FilePath, target.StartLine, callerTotal, calleeTotal),
+		Summary: fmt.Sprintf("Explored %s (%s) [%s] at %s:%d: %s, %s recorded.",
+			target.Name, target.Kind, centralityTier, target.FilePath, target.StartLine, callerCountText, calleeCountText),
+		Notes: sectionNotes,
 	}
 
 	// Attach target definition item first.
@@ -159,7 +185,9 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	if s.deps.Graph != nil {
 		rep, err := impact.AnalyzeTarget(ctx, s.capDeps, runID, capability.TargetFromCandidate(target.Name, target),
 			impact.Options{MinConfidence: minConf, HubDegreeLimit: 50, CheckValueUse: false})
-		if err == nil {
+		if err != nil {
+			resp.Notes = append(resp.Notes, fmt.Sprintf("impact unavailable: %v", err))
+		} else {
 			_, reach := impactItems(rep)
 			resp.Items = append(resp.Items, Item{
 				Kind: "impact",
@@ -176,7 +204,9 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	// edge from the route is what says so; the file and line only identify a
 	// route declared inside the definition itself (an inline handler).
 	served := 0
-	if endpoints, err := s.deps.Registry.EndpointReport(ctx, runID); err == nil {
+	if endpoints, err := s.deps.Registry.EndpointReport(ctx, runID); err != nil {
+		resp.Notes = append(resp.Notes, fmt.Sprintf("endpoints unavailable: %v", err))
+	} else {
 		for _, ep := range endpoints {
 			inline := ep.HandlerID == 0 && ep.FilePath == target.FilePath && ep.Line >= target.StartLine && ep.Line <= target.EndLine
 			if ep.HandlerID != target.ID && !inline {
@@ -200,7 +230,9 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	// explore + tests. Bounded (depth 3, five rows): explore is a
 	// summary, and tests is the full answer with its coverage caveats.
 	if rep, terr := tests.FindTestsForTarget(ctx, s.capDeps, runID,
-		capability.TargetFromCandidate(target.Name, target), tests.Options{MaxDepth: 3}); terr == nil {
+		capability.TargetFromCandidate(target.Name, target), tests.Options{MaxDepth: 3}); terr != nil {
+		resp.Notes = append(resp.Notes, fmt.Sprintf("tests unavailable: %v", terr))
+	} else {
 		runnable, _, _ := splitRunnable(rep.Tests)
 		for i, t := range runnable {
 			if i >= exploreMaxTests {
