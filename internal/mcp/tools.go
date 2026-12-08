@@ -732,8 +732,8 @@ func toolDescriptions() map[string]string {
 		// rather than listing the actions a second time (action's schema
 		// lists them).
 		"graphlume": "Compact front-door code intelligence interface: one schema routing a subset of the tools (see action). " +
-			"Others, such as changes, owners, hotspots, coverage and the reports, need the standard or full profile. Use action='context' for task-oriented " +
-			"context packing, 'explore' for single-turn symbol deep dives, 'search' for regex/code search, 'symbol' for definitions, " +
+			"Others, such as changes, owners, and hotspots, need full (coverage and the reports need standard or full). Use action='context' for task-oriented " +
+			"context packing, 'explore' for single-turn symbol deep dives, 'search' for full-text code search, 'symbol' for definitions, " +
 			"'callers'/'callees'/'references' for graph traversal, 'impact'/'tests'/'plan' for blast-radius analysis, 'query' for SQL graph queries, " +
 			"'skeleton' for a file's signatures without bodies, and 'handoff' for a session handoff capsule from the working tree's diff.",
 	}

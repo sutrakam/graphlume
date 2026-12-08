@@ -309,3 +309,32 @@ func TestFrontdoorNamesTheProfileOfAToolItDoesNotRoute(t *testing.T) {
 		t.Errorf("an unknown action is not refused as unknown:\n%s", text)
 	}
 }
+
+func TestFrontDoorDescriptionIsAccurate(t *testing.T) {
+	desc := toolDescriptions()["graphlume"]
+	if !strings.Contains(desc, "full-text") {
+		t.Errorf("graphlume description should say 'full-text', got: %s", desc)
+	}
+	if strings.Contains(desc, "regex") {
+		t.Errorf("graphlume description should not say 'regex', got: %s", desc)
+	}
+	if !strings.Contains(desc, "changes, owners, and hotspots, need full") {
+		t.Errorf("graphlume description should state 'changes, owners, and hotspots, need full', got: %s", desc)
+	}
+}
+
+func TestFrontDoorImpactUsesDiff(t *testing.T) {
+	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
+	diffText := "diff --git a/svc/pay.go b/svc/pay.go\n--- a/svc/pay.go\n+++ b/svc/pay.go\n@@ -1,2 +1,2 @@\n-old\n+new\n"
+	res := callTool(t, fs.sess, "graphlume", map[string]any{
+		"action": "impact",
+		"diff":   diffText,
+	})
+	if res.IsError {
+		t.Fatalf("impact with diff failed: %s", resultText(res))
+	}
+	text := resultText(res)
+	if !strings.Contains(text, "svc/pay.go") {
+		t.Errorf("impact dry_run did not see diff file svc/pay.go:\n%s", text)
+	}
+}
