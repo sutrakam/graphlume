@@ -284,12 +284,25 @@ func TestEnvExampleExemptionIsSuffixOnly(t *testing.T) {
 			t.Errorf("%s stays public", p)
 		}
 	}
+	// Only the four placeholder suffixes exempt; any other ending is a real
+	// environment file.
+	for _, p := range []string{".env.tpl", ".env.defaults", ".env.local.example.bak", "prod.env.tpl"} {
+		if !IsSensitivePath(p) {
+			t.Errorf("%s is not a placeholder suffix and must be suppressed", p)
+		}
+	}
 }
 
 // TestEnvNamedSourceStaysVisible: a module named after the environment is
 // code, not an environment file.
 func TestEnvNamedSourceStaysVisible(t *testing.T) {
-	for _, p := range []string{"src/config.env.ts", "app.env.py", "vite-env.d.ts"} {
+	for _, p := range []string{
+		"src/config.env.ts", "app.env.py", "vite-env.d.ts",
+		"lib/config.env.dart", "App/app.env.swift", "src/settings.env.vue",
+		"src/env.env.svelte", "src/site.env.astro", "Config.env.scala",
+		"config.env.c", "config.env.hpp", "config.env.lua", "config.env.ex",
+		"config.env.mts", "config.env.cts", "build.env.kts", "config.env.sh",
+	} {
 		if IsSensitivePath(p) {
 			t.Errorf("%s is source code and should not be sensitive", p)
 		}

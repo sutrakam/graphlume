@@ -107,7 +107,7 @@ var secretBearingFamilies = []string{
 // still runs over it, so a real secret checked into .env.example is still
 // caught by pattern.
 var envExampleSuffixes = []string{
-	".example", ".sample", ".template", ".dist", ".defaults", ".tpl", ".local.example",
+	".example", ".sample", ".template", ".dist",
 }
 
 // IsSensitivePath reports whether a path's content should be suppressed
@@ -207,18 +207,24 @@ func IsSecretBearingPath(file string) bool {
 
 // envSourceExts are source-code extensions. A name such as config.env.ts is a
 // module that reads the environment, not an environment file, so it is
-// pattern-matched rather than suppressed.
-var envSourceExts = []string{
-	".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go", ".py", ".rb", ".java", ".kt", ".rs", ".cs", ".php",
+// pattern-matched rather than suppressed. The list covers the languages the
+// indexer parses plus common component and script formats; it lives here, not
+// in the parse layer, so this package keeps no dependency on the parsers.
+var envSourceExts = map[string]bool{
+	".go": true, ".py": true, ".pyi": true, ".rb": true, ".php": true, ".lua": true, ".pl": true, ".pm": true,
+	".js": true, ".jsx": true, ".mjs": true, ".cjs": true,
+	".ts": true, ".tsx": true, ".mts": true, ".cts": true,
+	".vue": true, ".svelte": true, ".astro": true,
+	".java": true, ".kt": true, ".kts": true, ".scala": true, ".groovy": true, ".clj": true,
+	".cs": true, ".fs": true, ".vb": true,
+	".rs": true, ".swift": true, ".m": true, ".mm": true, ".dart": true, ".zig": true,
+	".c": true, ".h": true, ".cc": true, ".cpp": true, ".cxx": true, ".hpp": true, ".hh": true,
+	".ex": true, ".exs": true, ".erl": true, ".hs": true, ".ml": true, ".r": true, ".jl": true,
+	".sh": true, ".bash": true, ".zsh": true, ".ps1": true,
 }
 
 func hasEnvSourceExt(base string) bool {
-	for _, ext := range envSourceExts {
-		if strings.HasSuffix(base, ext) {
-			return true
-		}
-	}
-	return false
+	return envSourceExts[path.Ext(base)]
 }
 
 func isEnvExample(base string) bool {
