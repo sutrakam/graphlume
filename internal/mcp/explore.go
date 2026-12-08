@@ -183,8 +183,12 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 
 	// 4. Impact / blast-radius summary if graph is present.
 	if s.deps.Graph != nil {
+		impactMinConf := minConf
+		if strings.TrimSpace(args.MinConfidence) == "" {
+			impactMinConf = impact.DefaultMinConfidence
+		}
 		rep, err := impact.AnalyzeTarget(ctx, s.capDeps, runID, capability.TargetFromCandidate(target.Name, target),
-			impact.Options{MinConfidence: minConf, HubDegreeLimit: 50, CheckValueUse: false})
+			impact.Options{MinConfidence: impactMinConf, HubDegreeLimit: 0, CheckValueUse: false})
 		if err != nil {
 			resp.Notes = append(resp.Notes, fmt.Sprintf("impact unavailable: %v", err))
 		} else {

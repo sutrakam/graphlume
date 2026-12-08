@@ -96,3 +96,38 @@ func TestExploreReportsSectionErrors(t *testing.T) {
 		t.Errorf("Notes = %v, want note containing 'callers unavailable'", got.Notes)
 	}
 }
+
+func TestExploreImpactMatchesImpactTool(t *testing.T) {
+	fs := newFullServer(t, seedMixedConfidence, withProfile(config.MCPFull))
+
+	_, impRes := answer(t, fs.sess, "impact", map[string]any{"symbol": "Login", "path": "auth/Login.java"})
+	if impRes.IsError {
+		t.Fatalf("impact error: %v", impRes)
+	}
+	rawImp, _ := json.Marshal(impRes.StructuredContent)
+	var impResp Response
+	_ = json.Unmarshal(rawImp, &impResp)
+
+	_, expRes := answer(t, fs.sess, "explore", map[string]any{"name": "Login", "path": "auth/Login.java"})
+	if expRes.IsError {
+		t.Fatalf("explore error: %v", expRes)
+	}
+	rawExp, _ := json.Marshal(expRes.StructuredContent)
+	var expResp Response
+	_ = json.Unmarshal(rawExp, &expResp)
+
+	var expImpactName string
+	for _, it := range expResp.Items {
+		if it.Kind == "impact" {
+			expImpactName = it.Name
+			break
+		}
+	}
+	if expImpactName == "" {
+		t.Fatalf("explore returned no impact item: %+v", expResp.Items)
+	}
+	// impact's Summary says "<N> affected symbol(s)..." or reach.summary() matches
+	if !strings.Contains(impResp.Summary, expImpactName) {
+		t.Errorf("explore impact %q does not match impact summary %q", expImpactName, impResp.Summary)
+	}
+}
