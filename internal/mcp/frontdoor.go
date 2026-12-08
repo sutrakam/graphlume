@@ -363,13 +363,13 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		if strings.TrimSpace(name) == "" {
 			return frontdoorNeeds(action, "name must not be empty", "Pass name: the symbol you plan to change")
 		}
-		return s.planChange(ctx, req, targetArgs{
-			Symbol:            name,
-			Path:              args.Path,
-			lineArg:           lineArg{Line: args.Line},
-			minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
-			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
-			pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
+		return s.planChange(ctx, req, planArgs{
+			Symbol:                  name,
+			Path:                    args.Path,
+			lineArg:                 lineArg{Line: args.Line},
+			contextMinConfidenceArg: contextMinConfidenceArg{MinConfidence: args.MinConfidence},
+			hubDegreeLimitArg:       hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
+			pageArg:                 pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
 	case "rename":

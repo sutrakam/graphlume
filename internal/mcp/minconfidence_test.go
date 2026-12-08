@@ -618,3 +618,25 @@ func TestContextMinConfidenceDescriptionMatchesDefault(t *testing.T) {
 		t.Errorf("context's schema does not say \"Default medium\":\n%s", schemaText)
 	}
 }
+
+func TestPlanMinConfidenceDescriptionMatchesDefault(t *testing.T) {
+	sess := newGraphTestServer(t, seedMixedConfidence)
+	res, err := sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	var schemaText string
+	for _, tool := range res.Tools {
+		if tool.Name != "plan" {
+			continue
+		}
+		b, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		schemaText = string(b)
+	}
+	if !strings.Contains(schemaText, "Default medium") {
+		t.Errorf("plan's schema does not say \"Default medium\":\n%s", schemaText)
+	}
+}
