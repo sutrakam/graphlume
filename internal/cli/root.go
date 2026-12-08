@@ -438,7 +438,7 @@ func (g *Global) setup(cmd *cobra.Command) error {
 			// by the project's index rather than by a second one of its own.
 			if parent := coveringIndex(cmd.Context(), wd); parent != "" {
 				root = parent
-				if projectCommands[cmd.Name()] {
+				if projectCommands[cmd.CommandPath()] {
 					noteLine(cmd.ErrOrStderr(), "graphlume: ", fmt.Sprintf(
 						"%s is covered by the index of %s, so that index is used. "+
 							"To index this folder on its own instead, run with --project %s "+
