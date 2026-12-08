@@ -491,6 +491,33 @@ type UserConfig struct {
 
 	// Freshness opts in to the process-model changes; see FreshnessUserConfig.
 	Freshness FreshnessUserConfig `yaml:"freshness,omitempty"`
+
+	// The keys below are the ones .graphlume.yml may also set. Here they
+	// are the user's own choice, and the repository layer cannot override
+	// or raise them: see clampRepoLayer.
+	Context      UserContextConfig `yaml:"context,omitempty"`
+	MCP          UserMCPConfig     `yaml:"mcp,omitempty"`
+	Capabilities []string          `yaml:"capabilities,omitempty"`
+	Engine       struct {
+		GoTypesScope string `yaml:"gotypes_scope,omitempty"`
+	} `yaml:"engine,omitempty"`
+	Index struct {
+		IncrementalEngine string `yaml:"incremental_engine,omitempty"`
+	} `yaml:"index,omitempty"`
+}
+
+// UserContextConfig is the user's context: block: the budgets a task
+// context may spend. A repository can lower each one, never raise it.
+type UserContextConfig struct {
+	MaxFiles      int `yaml:"max_files,omitempty"`
+	MaxSymbols    int `yaml:"max_symbols,omitempty"`
+	MaxLines      int `yaml:"max_lines,omitempty"`
+	MaxGraphDepth int `yaml:"max_graph_depth,omitempty"`
+}
+
+// UserMCPConfig is the user's mcp: block.
+type UserMCPConfig struct {
+	Profile MCPProfile `yaml:"profile,omitempty"`
 }
 
 // AuditUserConfig is the user-scoped audit: block.
@@ -819,6 +846,17 @@ type Config struct {
 	// GoTypesScope is engine.gotypes_scope: GoTypesScopeFull or
 	// GoTypesScopeAffected.
 	GoTypesScope string
+
+	// userSet records which of the keys .graphlume.yml can also set were
+	// set by the user config, so clampRepoLayer can let the user's choice
+	// win over the repository's.
+	userSet userSetKeys
+}
+
+// userSetKeys names the shared keys the user config set.
+type userSetKeys struct {
+	MaxFiles, MaxSymbols, MaxLines, MaxGraphDepth          bool
+	Profile, Capabilities, GoTypesScope, IncrementalEngine bool
 }
 
 // DefaultMaxFileBytes is the size limit when a repository sets none: 2 MiB.
@@ -993,7 +1031,9 @@ func LoadWith(repoRoot string, opts LoadOptions) (Config, error) {
 		repoLayer = rc.Restrictions.Layer
 		repoLayer.Name = "repo config " + repoConfigFile
 		cfg.RepoConfigFile = repoConfigFile
+		userCfg := cfg
 		applyRepo(&cfg, rc)
+		cfg.Warnings = append(cfg.Warnings, clampRepoLayer(&userCfg, &cfg)...)
 		if err := validateWorkspaces(rc.Workspaces); err != nil {
 			return cfg, fmt.Errorf("repo config: %w", err)
 		}
@@ -1285,6 +1325,33 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if uc.Deps.MaxMB != 0 {
 		// Taken as written, so Validate can name a value that is no cap.
 		cfg.DepsMaxMB = uc.Deps.MaxMB
+	}
+	applyUserShared(cfg, uc)
+}
+
+// applyUserShared applies the user's values for the keys .graphlume.yml can
+// also set, and records which were set.
+func applyUserShared(cfg *Config, uc UserConfig) {
+	set := func(v int, dst *int, flag *bool) {
+		if v > 0 {
+			*dst, *flag = v, true
+		}
+	}
+	set(uc.Context.MaxFiles, &cfg.MaxFiles, &cfg.userSet.MaxFiles)
+	set(uc.Context.MaxSymbols, &cfg.MaxSymbols, &cfg.userSet.MaxSymbols)
+	set(uc.Context.MaxLines, &cfg.MaxLines, &cfg.userSet.MaxLines)
+	set(uc.Context.MaxGraphDepth, &cfg.MaxGraphDepth, &cfg.userSet.MaxGraphDepth)
+	if uc.MCP.Profile != "" {
+		cfg.MCPProfile, cfg.userSet.Profile = uc.MCP.Profile, true
+	}
+	if len(uc.Capabilities) > 0 {
+		cfg.Capabilities, cfg.userSet.Capabilities = append([]string(nil), uc.Capabilities...), true
+	}
+	if s := strings.TrimSpace(uc.Engine.GoTypesScope); s != "" {
+		cfg.GoTypesScope, cfg.userSet.GoTypesScope = s, true
+	}
+	if s := strings.TrimSpace(uc.Index.IncrementalEngine); s != "" {
+		cfg.IncrementalEngine, cfg.userSet.IncrementalEngine = s, true
 	}
 }
 

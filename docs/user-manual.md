@@ -1912,6 +1912,15 @@ non-empty; `index.exclude` **appends** to it. That is the point — a repository
 can add exclusions but can never un-exclude `.git` or `node_modules`. Negated
 exclude patterns (`!...`) are discarded rather than honoured.
 
+A repository can also lower your limits but never raise them. `context.max_files`,
+`max_symbols`, `max_lines` and `max_graph_depth` may also be set in your user
+config; the result is the smaller of your value and the repository's, and a
+repository's value is capped at 200 files, 2000 symbols and 20000 lines whether
+or not you set one. `mcp.profile`, `capabilities`, `engine.gotypes_scope` and
+`index.incremental_engine` in your user config win over the repository's, and a
+repository can never select the `full` profile. Each value lowered or ignored is
+printed as a warning by every command, `doctor` and `status` included.
+
 #### Hidden files and directories
 
 A name that begins with a dot is two different things. `.github/workflows/ci.yml`,
