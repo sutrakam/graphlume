@@ -24,6 +24,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
 func newCleanCmd(g *Global) *cobra.Command {
@@ -895,6 +896,13 @@ func writeFileAtomicMode(path string, data []byte, mode os.FileMode) error {
 		_ = tmp.Close()
 		return err
 	}
+	// The data reaches the disk before the rename and the directory entry
+	// after it, so a power loss leaves the old file or the new one, never an
+	// empty one.
+	if err := safefile.Sync(tmp); err != nil {
+		_ = tmp.Close()
+		return err
+	}
 	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
 		return err
@@ -902,7 +910,10 @@ func writeFileAtomicMode(path string, data []byte, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, target)
+	if err := os.Rename(name, target); err != nil {
+		return err
+	}
+	return safefile.SyncDir(filepath.Dir(target))
 }
 
 // packageManagerOf names the package manager that owns an installed binary,

@@ -13,6 +13,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
 	"github.com/satyendrakumarsingh/graphlume/internal/export"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -659,7 +660,7 @@ func writeAtomic(path string, data []byte) (err error) {
 	if _, err = f.Write(data); err != nil {
 		return fmt.Errorf("write %s: %w", tmp, err)
 	}
-	if err = f.Sync(); err != nil {
+	if err = safefile.Sync(f); err != nil {
 		return fmt.Errorf("sync %s: %w", tmp, err)
 	}
 	if err = f.Close(); err != nil {
@@ -672,6 +673,11 @@ func writeAtomic(path string, data []byte) (err error) {
 	}
 	if err = os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("rename %s to %s: %w", tmp, path, err)
+	}
+	// The rename itself survives a power loss only once the directory is
+	// synced.
+	if err = safefile.SyncDir(dir); err != nil {
+		return fmt.Errorf("sync %s: %w", dir, err)
 	}
 	return nil
 }

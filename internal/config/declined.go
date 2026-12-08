@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 	"gopkg.in/yaml.v3"
 )
 
@@ -157,6 +158,13 @@ func writeUserDoc(path string, doc *yaml.Node) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("write user config: %w", err)
 	}
+	// The data reaches the disk before the rename and the directory entry
+	// after it, so a power loss never leaves the user config empty.
+	if err := safefile.Sync(f); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("write user config: %w", err)
+	}
 	if err := f.Chmod(0o600); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmp)
@@ -168,6 +176,9 @@ func writeUserDoc(path string, doc *yaml.Node) error {
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
+		return fmt.Errorf("write user config: %w", err)
+	}
+	if err := safefile.SyncDir(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("write user config: %w", err)
 	}
 	return nil
