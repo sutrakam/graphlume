@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -112,6 +113,13 @@ func rel(file string) string {
 // allowList maps a place key (see placeKey) to the reason it is exempt.
 type allowList map[string]string
 
+// exportOptional names the allow-list keys for code the public export leaves
+// out (scripts/publish-exclude.txt), each with the file that holds it. Where
+// that file is absent, as in the export, the entry may match nothing.
+var exportOptional = map[string]string{
+	"internal/cli.runStudio": "internal/cli/studio.go",
+}
+
 // check reports every finding not on the allow-list, and every allow-list
 // entry that matched nothing, so a stale exemption is removed with the code
 // it exempted.
@@ -133,6 +141,11 @@ func (a allowList) check(t *testing.T, found []finding) {
 	}
 	for k := range a {
 		if !used[k] {
+			if f, ok := exportOptional[k]; ok {
+				if _, err := os.Stat(filepath.Join(moduleRoot, f)); err != nil {
+					continue
+				}
+			}
 			t.Errorf("allow-list entry %q matches nothing; remove it", k)
 		}
 	}
