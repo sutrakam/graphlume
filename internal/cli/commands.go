@@ -311,7 +311,7 @@ All figures are read from the registry. Nothing is estimated.`,
 			st.Semantic = &sem
 			st.ChangedSinceIndex = collectChanged()
 			hooks := AllHooksStatus(cfg.RepoRoot)
-			st.KeptCurrentByHooks = hooks.PostCommit.Installed && hooks.PostMerge.Installed && hooks.PostCheckout.Installed
+			st.KeptCurrentByHooks = hooks.PostCommit.Healthy() && hooks.PostMerge.Healthy() && hooks.PostCheckout.Healthy()
 			spin.Stop()
 			return renderStatus(cmd, g, st, strings.TrimPrefix(deferredHint(st), "\n"))
 		},
@@ -1280,6 +1280,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 			if home, err := os.UserHomeDir(); err == nil {
 				checks = append(checks, hookChecks(ctx, home, cfg.RepoRoot, exec.LookPath)...)
 			}
+			checks = append(checks, gitHooksDoctorChecks(cfg.RepoRoot)...)
 
 			// Index presence.
 			var prec *precisionReport

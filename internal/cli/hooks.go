@@ -207,12 +207,12 @@ func newHooksStatusCmd(g *Global) *cobra.Command {
 					continue
 				}
 				mark := ansiGreen + "✔" + ansiReset
-				if !h.st.Installed {
+				if !h.st.Healthy() {
 					mark = ansiYellow + "⚠" + ansiReset
 				}
 				fmt.Fprintf(out, "%s %s%s\n", mark, alignText(ansiBold+h.name+":"+ansiReset, 15), formatHookState(h.st))
 			}
-			if rep.PostCommit.Installed && rep.PostMerge.Installed && rep.PostCheckout.Installed && rep.PostRewrite.Installed {
+			if rep.PostCommit.Healthy() && rep.PostMerge.Healthy() && rep.PostCheckout.Healthy() && rep.PostRewrite.Healthy() {
 				fmt.Fprintln(out, "The index is automatically kept current on commits, merges, branch switches and rebases.")
 			} else {
 				fmt.Fprintln(out, "Install all managed hooks with: graphlume hooks install")
@@ -224,6 +224,8 @@ func newHooksStatusCmd(g *Global) *cobra.Command {
 
 func formatHookState(st HookState) string {
 	switch {
+	case st.Installed && st.BinaryError != "":
+		return fmt.Sprintf("installed, %s (%s)", st.BinaryError, st.Path)
 	case st.Installed && st.AuxiliaryPath != "":
 		return fmt.Sprintf("installed, via %s called from your hook", filepath.Base(st.AuxiliaryPath))
 	case st.Installed:
@@ -243,10 +245,19 @@ type HookState struct {
 	// hook it would not edit (not a shell script) and that hook does not call
 	// it yet. Git never runs the auxiliary script by itself, so such a hook is
 	// not Installed.
-	NeedsWiring    bool `json:"needs_wiring,omitempty"`
-	Installed      bool `json:"installed"`
-	Appended       bool `json:"appended,omitempty"`
-	AlreadyCurrent bool `json:"already_current,omitempty"`
+	NeedsWiring    bool   `json:"needs_wiring,omitempty"`
+	Installed      bool   `json:"installed"`
+	Appended       bool   `json:"appended,omitempty"`
+	AlreadyCurrent bool   `json:"already_current,omitempty"`
+	Binary         string `json:"binary,omitempty"`
+	BinaryMissing  bool   `json:"binary_missing,omitempty"`
+	BinaryError    string `json:"binary_error,omitempty"`
+}
+
+// Healthy reports whether the hook is installed, wired, and its target binary
+// exists with a matching version.
+func (h HookState) Healthy() bool {
+	return h.Installed && !h.NeedsWiring && !h.BinaryMissing && h.BinaryError == ""
 }
 
 // HooksReport reports status across all managed hooks.
@@ -616,15 +627,145 @@ func checkHook(root, name string) HookState {
 	}
 	str := string(data)
 	if strings.Contains(str, "# >>> graphlume") {
-		return HookState{Path: path, Installed: true}
+		st := HookState{Path: path, Installed: true}
+		inspectHookBinary(&st, str)
+		return st
 	}
 	if hasAux {
 		// Git runs only the hook named after the event. The auxiliary script
 		// counts once the user's hook calls it, and not before.
 		wired := strings.Contains(str, filepath.Base(auxPath))
-		return HookState{Path: path, AuxiliaryPath: auxPath, Installed: wired, NeedsWiring: !wired}
+		st := HookState{Path: path, AuxiliaryPath: auxPath, Installed: wired, NeedsWiring: !wired}
+		if auxData, errAux := os.ReadFile(auxPath); errAux == nil { //nolint:gosec // G304: a hook path this package derives
+			inspectHookBinary(&st, string(auxData))
+		}
+		return st
 	}
 	return HookState{Path: path}
+}
+
+func extractHookBinary(script string) string {
+	const prefix = "command -v "
+	for _, line := range strings.Split(script, "\n") {
+		idx := strings.Index(line, prefix)
+		if idx < 0 {
+			continue
+		}
+		rest := strings.TrimSpace(line[idx+len(prefix):])
+		if strings.HasPrefix(rest, "'") {
+			// Parse single-quoted shell string with '\'' escapes.
+			var b strings.Builder
+			for i := 1; i < len(rest); i++ {
+				if rest[i] == '\'' {
+					if strings.HasPrefix(rest[i:], `'\''`) {
+						b.WriteByte('\'')
+						i += 3
+						continue
+					}
+					return b.String()
+				}
+				b.WriteByte(rest[i])
+			}
+		}
+		if sp := strings.IndexByte(rest, ' '); sp >= 0 {
+			return rest[:sp]
+		}
+		return rest
+	}
+	return ""
+}
+
+func inspectHookBinary(st *HookState, script string) {
+	bin := extractHookBinary(script)
+	if bin == "" {
+		return
+	}
+	st.Binary = bin
+	resolved := bin
+	if filepath.IsAbs(bin) || strings.ContainsAny(bin, "/\\") {
+		if _, err := os.Stat(bin); err != nil {
+			st.BinaryMissing = true
+			st.BinaryError = fmt.Sprintf("hook binary missing: %s", bin)
+			return
+		}
+	} else {
+		p, err := exec.LookPath(bin)
+		if err != nil {
+			st.BinaryMissing = true
+			st.BinaryError = fmt.Sprintf("hook binary missing: %s", bin)
+			return
+		}
+		resolved = p
+	}
+	if exe, err := os.Executable(); err == nil {
+		if sameExecutable(resolved, exe) {
+			return
+		}
+	}
+	base := strings.ToLower(filepath.Base(resolved))
+	if strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".test.exe") {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, resolved, "--version").CombinedOutput()
+	if err != nil {
+		return
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 {
+		return
+	}
+	gotVer := fields[len(fields)-1]
+	if gotVer != "" && Version != "" && gotVer != Version {
+		st.BinaryError = fmt.Sprintf("hook binary is %s, this is %s", gotVer, Version)
+	}
+}
+
+func sameExecutable(a, b string) bool {
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return os.SameFile(fa, fb)
+}
+
+func gitHooksDoctorChecks(root string) []check {
+	if strings.TrimSpace(root) == "" {
+		return nil
+	}
+	rep := AllHooksStatus(root)
+	var issues []string
+	for _, h := range []struct {
+		name string
+		st   HookState
+	}{
+		{"post-commit", rep.PostCommit},
+		{"post-merge", rep.PostMerge},
+		{"post-checkout", rep.PostCheckout},
+		{"post-rewrite", rep.PostRewrite},
+	} {
+		if h.st.Installed && h.st.BinaryError != "" {
+			issues = append(issues, fmt.Sprintf("%s: %s", h.name, h.st.BinaryError))
+		}
+	}
+	if len(issues) > 0 {
+		return []check{{
+			Name:   "git hooks",
+			Status: "warn",
+			Detail: strings.Join(issues, "; "),
+			Remedy: "run 'graphlume hooks install' to update the managed hooks",
+		}}
+	}
+	if rep.PostCommit.Installed {
+		return []check{{
+			Name:   "git hooks",
+			Status: "ok",
+			Detail: "installed and healthy",
+		}}
+	}
+	return nil
 }
 
 // wiringHint is the line a user adds to a hook GraphLume would not edit, so
@@ -639,20 +780,49 @@ func wiringHint(st HookState) string {
 // resolveOwnBinary names the executable to call from the hook.
 //
 // A hook directory in the work tree (core.hooksPath = .husky, .githooks) is
-// committed and shared, so it gets the bare name "graphlume": an absolute path
-// would leak this machine's layout and point nowhere on anyone else's. Every
-// other hook directory, .git/hooks above all, is this machine's own and gets
-// the absolute path, so a git client that runs hooks with a minimal PATH (a GUI
-// client, a cron job) still finds the binary.
+// committed and shared, so it gets the bare name "graphlume". Otherwise, if
+// os.Executable() is a stable package-manager shim (/opt/homebrew/bin,
+// /usr/local/bin, ~/.local/bin, or a Scoop shim), keep the unresolved shim path
+// so upgrades (like brew upgrade) do not break hooks. If exec.LookPath
+// resolves "graphlume" to the same file, return "graphlume"; otherwise fall
+// back to the symlink-resolved executable path.
 func resolveOwnBinary(root string) string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "graphlume"
+	}
+	home, _ := os.UserHomeDir()
+	return resolveOwnBinaryFrom(root, exe, home, exec.LookPath)
+}
+
+func resolveOwnBinaryFrom(root, exe, home string, lookPath func(string) (string, error)) string {
 	if hooksInWorkTree(root) {
 		return "graphlume"
 	}
-	if exe, err := os.Executable(); err == nil {
-		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-			return resolved
-		}
+	if isStableShimPath(exe, home) {
 		return exe
 	}
-	return "graphlume"
+	if lookPath != nil {
+		if lp, err := lookPath("graphlume"); err == nil && sameExecutable(exe, lp) {
+			return "graphlume"
+		}
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		return resolved
+	}
+	return exe
+}
+
+func isStableShimPath(exe, home string) bool {
+	dir := filepath.ToSlash(filepath.Clean(filepath.Dir(exe)))
+	if strings.HasSuffix(dir, "/opt/homebrew/bin") || strings.HasSuffix(dir, "/usr/local/bin") || strings.HasSuffix(dir, "/scoop/shims") {
+		return true
+	}
+	if home != "" {
+		localBin := filepath.ToSlash(filepath.Clean(filepath.Join(home, ".local", "bin")))
+		if dir == localBin || strings.HasSuffix(dir, "/.local/bin") {
+			return true
+		}
+	}
+	return false
 }
