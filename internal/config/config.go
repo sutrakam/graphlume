@@ -1451,7 +1451,6 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	// by the decoder rather than accepted and ignored.
 }
 
-// Validate rejects incoherent configuration.
 // containerMemoryRE and containerCPUsRE are the forms container_memory and
 // container_cpus accept: what docker's --memory and --cpus take.
 var (
@@ -1459,6 +1458,7 @@ var (
 	containerCPUsRE   = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 )
 
+// Validate rejects incoherent configuration.
 func (c Config) Validate() error {
 	if err := c.Storage.Validate(); err != nil {
 		return err

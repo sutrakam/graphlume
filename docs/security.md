@@ -730,7 +730,11 @@ container.
 
 The scip-typescript and scip-python containers (the docker runner) only read
 the checkout, so they are given it read-only (`:ro`), with
-`--cap-drop=ALL` and `--security-opt=no-new-privileges`. Their image is plain
+`--cap-drop=ALL` and `--security-opt=no-new-privileges`. A TypeScript project
+without a `tsconfig.json` is indexed with a tsconfig GraphLume infers and writes
+to the output mount; scip-typescript's own `--infer-tsconfig`, which writes into
+the project, is never used in a container, and if the inferred tsconfig cannot
+be written the project is not indexed and the run reports why. Their image is plain
 Node, and the pinned indexer package is fetched by `npx` on the first run into
 GraphLume's own npm cache (`node-cache`, mode 0700, beside the toolchain
 directory, mounted at `/npm-cache`). Once a run of that exact pinned package

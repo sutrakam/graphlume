@@ -781,7 +781,8 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 
 	// The checkout is read-only: scip-typescript and scip-python only read
 	// it, and every file GraphLume writes for them (an inferred tsconfig, the
-	// index) goes to the output mount. No capabilities, no privilege
+	// index) goes to the output mount. scip-typescript's --infer-tsconfig,
+	// which writes into the project, is never used here (see below). No capabilities, no privilege
 	// escalation, bounded memory and CPU.
 	args := []string{
 		"run", "--rm",
@@ -824,11 +825,15 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 		if !p.hasMarker("tsconfig.json") {
 			name := slugFor(p) + inferredDirSuffix
 			hostProject := filepath.Join(repoRoot, filepath.FromSlash(rel))
-			if writeInferredTsconfig(filepath.Join(outDir, name), workdir, hostProject) == nil {
-				args = append(args, "index", "--cwd", workdir, "--output", outIndex, outMount+"/"+name)
-				break
+			// scip-typescript's own --infer-tsconfig writes tsconfig.json into
+			// the project, which the read-only mount refuses, so there is no
+			// in-place fallback here: without the inferred tsconfig on the
+			// output mount the run cannot succeed.
+			if err := writeInferredTsconfig(filepath.Join(outDir, name), workdir, hostProject); err != nil {
+				return Command{}, errs.Wrap(errs.KindInternal, "indexer.Run",
+					fmt.Errorf("writing the inferred tsconfig for the read-only container checkout: %w", err))
 			}
-			args = append(args, "index", "--output", outIndex, "--infer-tsconfig")
+			args = append(args, "index", "--cwd", workdir, "--output", outIndex, outMount+"/"+name)
 			break
 		}
 		args = append(args, "index", "--output", outIndex)
