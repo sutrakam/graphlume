@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 func TestExploreTool(t *testing.T) {
@@ -129,5 +131,65 @@ func TestExploreImpactMatchesImpactTool(t *testing.T) {
 	// impact's Summary says "<N> affected symbol(s)..." or reach.summary() matches
 	if !strings.Contains(impResp.Summary, expImpactName) {
 		t.Errorf("explore impact %q does not match impact summary %q", expImpactName, impResp.Summary)
+	}
+}
+
+func TestExploreMarksListTruncation(t *testing.T) {
+	fs := newFullServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
+		w, err := reg.NewWriter(ctx, runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.Close()
+
+		f := model.File{Path: "hub.go", Language: "go", ContentHash: "h1", ParseStatus: "ok"}
+		fid, _ := w.AddFile(ctx, &f)
+		hubID, _ := w.AddSymbol(ctx, &model.Symbol{
+			FileID: fid, Kind: model.KindFunction, Name: "Hub", FQN: "pkg.Hub", Exported: true,
+			Range:      model.Range{Start: model.Position{Line: 1}, End: model.Position{Line: 10}},
+			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
+		})
+		var edges []model.Edge
+		for i := range 15 {
+			cID, _ := w.AddSymbol(ctx, &model.Symbol{
+				FileID: fid, Kind: model.KindFunction, Name: fmt.Sprintf("Caller%02d", i), FQN: fmt.Sprintf("pkg.Caller%02d", i),
+				Range:      model.Range{Start: model.Position{Line: 20 + i}, End: model.Position{Line: 20 + i}},
+				Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
+			})
+			edges = append(edges, model.Edge{
+				SrcID: cID, DstID: hubID, Kind: model.EdgeCalls,
+				Confidence: model.ConfidenceHigh,
+				Evidence: model.Evidence{
+					FilePath: "hub.go",
+					Range:    model.Range{Start: model.Position{Line: 20 + i}},
+					Source:   model.SourceSourceCode,
+				},
+			})
+		}
+		_ = w.Flush(ctx)
+		_ = w.Close()
+		_, _ = reg.AddResolvedEdges(ctx, runID, edges)
+	}, withProfile(config.MCPFull))
+
+	_, res := answer(t, fs.sess, "explore", map[string]any{"name": "Hub"})
+	if res.IsError {
+		t.Fatalf("explore error: %v", res)
+	}
+	raw, _ := json.Marshal(res.StructuredContent)
+	var got Response
+	_ = json.Unmarshal(raw, &got)
+
+	if !got.Truncated {
+		t.Error("Truncated = false, want true when callers exceed limit")
+	}
+	found := false
+	for _, n := range got.Notes {
+		if strings.Contains(n, "callers lists all 15") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("Notes = %v, want note containing 'callers lists all 15'", got.Notes)
 	}
 }
