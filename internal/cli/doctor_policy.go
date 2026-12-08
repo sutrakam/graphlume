@@ -181,7 +181,7 @@ func semanticModelCheck(cfg config.Config) check {
 		c.Status = "warn"
 		c.Detail = fmt.Sprintf("semantic search is on, but %s is not in the cache", path)
 		c.Impact = "search answers are lexical only"
-		c.Remedy = "run `graphlume semantic enable` to fetch it again, or `graphlume semantic enable --model-dir DIR` from a copy"
+		c.Remedy = "run `graphlume semantic enable --model-dir DIR` from a copy, or use a release binary, which has the model built in"
 		return c
 	}
 	if err := fetch.Verify(path, pin); err != nil {

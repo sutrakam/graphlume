@@ -130,12 +130,26 @@ func (o Options) mirror() string {
 	return strings.TrimSpace(os.Getenv(MirrorEnv))
 }
 
-// url is where the asset is downloaded from, and whether that is a mirror.
+// url is where the asset is downloaded from: the mirror, or "" when none is
+// set. There is no default download location: release binaries carry the
+// model (internal/semantic/builtin), and any other build gets it from
+// --model-dir, the cache or a mirror the user names.
 func (o Options) url() string {
 	if m := o.mirror(); m != "" {
 		return strings.TrimRight(m, "/") + "/" + o.Pin.AssetName
 	}
-	return o.Pin.URL()
+	return ""
+}
+
+// ErrNoSource is returned when this build has no built-in model and nothing
+// names where to get it: no --model-dir, no cached copy and no mirror.
+var ErrNoSource = errors.New("this GraphLume build has no built-in semantic model")
+
+func (o Options) noSource() error {
+	return fmt.Errorf("%w (it was built from source without -tags embedmodel); use a release binary, "+
+		"pass --model-dir DIR with a directory holding %s, or set %s to a URL serving it "+
+		"(scripts/release/build-model.sh builds the file from the pinned upstream weights)",
+		ErrNoSource, o.Pin.AssetName, MirrorEnv)
 }
 
 func (o Options) offline() bool { return o.Offline || download.Offline() }
@@ -252,6 +266,9 @@ func Ensure(ctx context.Context, o Options) (Result, error) {
 		return res, nil
 	}
 
+	if o.url() == "" {
+		return Result{}, o.noSource()
+	}
 	// Offline forbids the network. Plain http to a loopback address is this
 	// machine, not the network, and download.Verified permits it offline;
 	// the same rule applies here so the two never disagree.

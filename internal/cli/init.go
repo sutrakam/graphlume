@@ -68,10 +68,11 @@ func newInitCmd(g *Global) *cobra.Command {
    always goes on.
 5. Turns on semantic (by-meaning) search (when --semantic or --all is passed). Release builds carry
    the model, so this downloads nothing and asks nothing; --no-semantic leaves it off, and an earlier
-   no is kept. A build without the model offers the download instead: at a terminal --all names the
-   model, its size, where it comes from and its SHA-256, and asks [Y/n]; without a terminal it
-   downloads only with --yes, and otherwise skips with one line and makes no request. --semantic
-   downloads without a question: the flag is the consent. A model that fails its checksum is never
+   no is kept. A build without the model (go install, a source build) has no default download
+   location: it uses a cached copy, --model-dir or GRAPHLUME_MODEL_MIRROR, and otherwise skips with
+   one line and makes no request. With a mirror, --all at a terminal names the model, its size, the
+   mirror and its SHA-256, and asks [Y/n]; without a terminal it downloads only with --yes.
+   --semantic needs no question: the flag is the consent. A model that fails its checksum is never
    kept: --semantic exits non-zero, --all warns and carries on. On an existing repository,
    --semantic is the same as 'graphlume semantic enable'.
 6. Performs initial indexing and reference resolution (when --index or --all is passed).
@@ -490,7 +491,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().StringVar(&ide, "ide", "", "all: register the MCP server in every supported coding agent and IDE detected on this machine (an alias of --agents)")
 	cmd.Flags().BoolVar(&withRules, "rules", false, "inject agent guidance into AGENTS.md / .cursorrules")
 	cmd.Flags().BoolVar(&withIndexers, "indexers", false, "walk through the compiler indexers detected languages need, before indexing (implied by --all); says what each download is and asks first")
-	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search and embed the index, without asking (the flag is the consent); a build without the built-in model downloads the small pinned model and verifies it first (on an existing repository, run \"graphlume semantic enable\" instead)")
+	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search and embed the index, without asking (the flag is the consent); a build without the built-in model takes it from --model-dir or GRAPHLUME_MODEL_MIRROR, verified first (on an existing repository, run \"graphlume semantic enable\" instead)")
 	cmd.Flags().BoolVar(&noSemantic, "no-semantic", false, "with --all, do everything except the semantic search model")
 	cmd.Flags().BoolVar(&assumeYes, "yes", false, "without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with --all, the semantic search model; never a toolchain or a repository build")
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let setup generate compile_commands.json by running the repository's own build, and let resolve run indexers that execute code the repository chooses")

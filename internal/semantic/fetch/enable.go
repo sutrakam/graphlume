@@ -101,6 +101,14 @@ func Enable(ctx context.Context, ask Ask, o Options) (Outcome, error) {
 		}
 		return Outcome{Enabled: true, Result: Result{Source: SourceBuiltin}}, nil
 	}
+	if !o.available() && o.url() == "" {
+		// Nothing to download from: asking would offer a download that
+		// cannot happen. An explicit request fails; anything else skips.
+		if ask.Explicit {
+			return Outcome{}, o.noSource()
+		}
+		return Outcome{Skipped: "semantic search is off: " + o.noSource().Error()}, nil
+	}
 	if !covered || !o.available() {
 		// A restriction is final: nobody is asked to approve a download
 		// that cannot happen, and --yes or --semantic does not lift it.

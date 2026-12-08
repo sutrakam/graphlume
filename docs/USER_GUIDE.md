@@ -419,7 +419,7 @@ Turning it on:
 
 What it does and does not do:
 
-- Release builds need no network for it at all. A build without the model makes one download of the pinned model, after you said yes, checked against a SHA-256 built into GraphLume. Nothing about your code is sent. `GRAPHLUME_OFFLINE=1` forbids it; `--model-dir DIR` installs a copy you carried over; `GRAPHLUME_MODEL_MIRROR=URL` downloads from your own server (the checksum still applies).
+- Release builds need no network for it at all. A build without the model (`go install`, a source build) has no default download location: `--model-dir DIR` installs a copy you carried over, or `GRAPHLUME_MODEL_MIRROR=URL` downloads it from your own server after you said yes; either way it is checked against a SHA-256 built into GraphLume. Nothing about your code is sent. `GRAPHLUME_OFFLINE=1` forbids the download.
 - Your yes lives in your user config, not in the repository. A `.graphlume.yml` that sets `semantic:` is ignored with a warning, and no agent tool can turn it on.
 - Once it is on, `index`, `resolve` and `watch` keep the vectors current as they write, and search uses them. The MCP `search` tool takes `mode: lexical`, `hybrid` or `semantic`; hybrid is the default when it is on.
 - `context` packs and prompt grounding stay lexical unless you also set `semantic.experimental_context: true` in your user config (or pass `graphlume context --experimental-semantic`). It is experimental because it did not pass the recall gate for context packs, where `search` did.
@@ -994,7 +994,7 @@ All environment variables are optional:
 | `GRAPHLUME_CONFIG_HOME` | Where machine-wide configuration lives (default: the platform's config directory, or `XDG_CONFIG_HOME`) |
 | `GRAPHLUME_OFFLINE` | `1` (or `true`, `yes`, `on`) forbids every download: indexers, toolchains, the semantic model, `index pull`. `0` asks to allow them, which the OS policy file or a `restrictions:` block may still refuse |
 | `GRAPHLUME_CA_FILE` | A PEM file of extra root certificates trusted for GraphLume's own downloads, on top of the system roots (a TLS-inspecting proxy's certificate). Node indexers get it as `NODE_EXTRA_CA_CERTS` unless that is already set. A file that cannot be read is an error, not a fallback |
-| `GRAPHLUME_MODEL_MIRROR` | A base URL to download pinned assets (the semantic model) from instead of the release: `<mirror>/<asset name>`. The pinned SHA-256 and size still apply |
+| `GRAPHLUME_MODEL_MIRROR` | A base URL to download the semantic model from, for a build without it built in: `<mirror>/<asset name>`. There is no default; release binaries carry the model. The pinned SHA-256 and size still apply |
 | `GRAPHLUME_TOOLCHAIN_DIR` | Where GraphLume installs compiler indexers and toolchains (default: under the user cache directory) |
 | `GRAPHLUME_SCIP_CACHE_DIR` | Where compiler indexes are cached; an absolute path (default: under the user cache directory) |
 | `GRAPHLUME_UI_PORT` | The port `graphlume ui` listens on when `--port` is not given (default 7777) |

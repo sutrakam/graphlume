@@ -25,20 +25,6 @@ type Pin struct {
 	LicenseText string
 }
 
-// ReleaseBaseURL is where a build without the built-in model (see
-// internal/semantic/builtin) downloads pinned assets from: an immutable
-// release tag holding each asset and its licence. Release binaries carry the
-// model and never use it.
-//
-// NOT PUBLISHED. The models-v1 release does not exist; until the owner
-// publishes it, such a build gets the model through GRAPHLUME_MODEL_MIRROR or
-// --model-dir (scripts/release/build-model.sh rebuilds the file), and every
-// test runs against httptest through GRAPHLUME_MODEL_MIRROR.
-const ReleaseBaseURL = "https://github.com/sutrakam/graphlume/releases/download/models-v1"
-
-// URL is where the asset is downloaded from when no mirror is set.
-func (p Pin) URL() string { return ReleaseBaseURL + "/" + p.AssetName }
-
 // UpstreamURL is the repository the weights were converted from.
 func (p Pin) UpstreamURL() string { return "https://huggingface.co/" + p.UpstreamRepo }
 

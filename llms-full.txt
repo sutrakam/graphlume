@@ -3812,12 +3812,13 @@ downloaded, where it comes from and about how big it is, then asks:
 [`semantic`](#semantic-enable-semantic-disable-semantic-status)). Release builds
 carry the model, so this downloads nothing and asks nothing; `--no-semantic`
 leaves it off, and an earlier no at this step is kept. A build without the model
-(`go install`, a source build) offers the download instead: at a terminal it
-names the model, its size, where it is downloaded from and its SHA-256, and asks
-`[Y/n]`; without a terminal it downloads only with `--yes` (the file is small,
-pinned and verified, the same class as the indexers `--yes` accepts), and with
-neither it prints one line saying how to enable it and makes no network request. `--semantic` downloads without a question, because the flag is
-the consent, and `--no-semantic` skips the offer. A model that fails its
+(`go install`, a source build) has no default place to get it from: it uses a
+copy already in `~/.graphlume/models`, `--model-dir DIR`, or
+`GRAPHLUME_MODEL_MIRROR`, and otherwise prints one line saying so and makes no
+network request. With a mirror set, a terminal is asked `[Y/n]` first (the model,
+its size, the mirror and its SHA-256), and without a terminal it downloads only
+with `--yes`. `--semantic` is the consent and needs no question; on a build with
+no source it fails and says what to do. A model that fails its
 checksum is never kept and consent is not recorded: `--semantic` then exits
 non-zero, while `--all` warns and carries on with everything else.
 
@@ -3855,7 +3856,7 @@ bound) and `imports`. `"mode": "incremental"` (an update) counts
 `files_unchanged` and `symbols_written`. Both carry `project`, `index_run`,
 `duration_ms`, `reclaimed_bytes` and `parse`.
 | `--indexers` | walk through the compiler indexers detected languages need, before indexing (implied by `--all`); says what each download is and asks first |
-| `--semantic` | turn on [semantic search](#semantic-enable-semantic-disable-semantic-status) and embed the index, without asking (the flag is the consent); a build without the built-in model downloads the small pinned model and verifies it first. On an existing repository this is `semantic enable` |
+| `--semantic` | turn on [semantic search](#semantic-enable-semantic-disable-semantic-status) and embed the index, without asking (the flag is the consent); a build without the built-in model installs it from `--model-dir` or `GRAPHLUME_MODEL_MIRROR`, verified first, and fails if neither is given. On an existing repository this is `semantic enable` |
 | `--no-semantic` | with `--all`, do everything except the semantic search model |
 | `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
 | `--allow-repo-build` | let setup generate `compile_commands.json` by running the repository's own build, and let resolve run indexers that execute code the repository chooses |
@@ -5229,8 +5230,9 @@ It is **off until you turn it on**, and it never uses the network:
   it inside the binary, so turning it on downloads nothing; `semantic status`
   names the model, its source and whether it is built in.
 - It is turned on by `semantic enable`, `init --semantic` or `init --all`. A
-  build without the model (`go install`, a source build) fetches it into
-  `~/.graphlume/models` only after you say yes: `semantic enable`,
+  build without the model (`go install`, a source build) has no default
+  download location: it installs the file from `--model-dir DIR`, or fetches it
+  from `GRAPHLUME_MODEL_MIRROR` into `~/.graphlume/models`, only after you say yes: `semantic enable`,
   `init --semantic`, `init --all --yes`, or a yes at the `init --all` prompt. The yes is recorded in your **user** config
   (`semantic:`), never in the repository. A repository's `.graphlume.yml` cannot
   enable it (a `semantic:` key there is ignored with a warning), and no MCP tool
@@ -5259,9 +5261,10 @@ Semantic search: on
 
 A vector costs 328 bytes: 256 bytes of int8 values, 32 bytes of sign bits for the
 shortlist, a 32-byte hash of the embedded text and an 8-byte scale. A build
-without the model shows the download URL it pins and a `Cached:` line instead
-of `built into this binary`; `GRAPHLUME_MODEL_MIRROR` or `--model-dir` is how
-the file reaches such a build.
+without the model says `not built into this binary` (or names the mirror) and
+adds a `Cached:` line; `--model-dir` or `GRAPHLUME_MODEL_MIRROR` is how the file
+reaches such a build, and `scripts/release/build-model.sh` builds it from the
+pinned upstream weights.
 
 Vectors are written under the same index lock as every other write, on every
 write path: a full index, an incremental update, `resolve` and `watch`. A

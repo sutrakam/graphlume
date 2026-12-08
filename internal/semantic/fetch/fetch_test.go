@@ -588,7 +588,7 @@ func TestDefaultCacheIsTheIndexerCache(t *testing.T) {
 	if got, want := DefaultCacheDir(), filepath.Join(home, ".graphlume", "models"); got != want {
 		t.Errorf("DefaultCacheDir = %q, want %q", got, want)
 	}
-	if got := (Options{Pin: semantic.Pin{AssetName: "x.glsm"}}).url(); got != semantic.ReleaseBaseURL+"/x.glsm" {
-		t.Errorf("default URL %q", got)
+	if got := (Options{Pin: semantic.Pin{AssetName: "x.glsm"}}).url(); got != "" {
+		t.Errorf("default URL %q, want none: there is no default download location", got)
 	}
 }

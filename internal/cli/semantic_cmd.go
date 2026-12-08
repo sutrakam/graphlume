@@ -42,12 +42,12 @@ the graph with its own confidence. It is off until you turn it on.
 It runs entirely on this machine. Release builds carry the model (about 17 MB,
 pinned by a SHA-256 compiled into GraphLume), so turning it on downloads
 nothing: init --all turns it on, as do --semantic on init and this command. A
-build without the model (go install, a source build) downloads that one pinned
-file instead, and only after you say yes: a terminal answer, --yes, --semantic
-on init, or this command. Your repository's .graphlume.yml cannot turn it on, and
-no agent tool can. GRAPHLUME_OFFLINE=1 forbids the download; --model-dir DIR
-installs a file you copied there; GRAPHLUME_MODEL_MIRROR=URL downloads from your
-own mirror (the checksum still applies).`
+build without the model (go install, a source build) has no default download
+location: --model-dir DIR installs a file you copied there, and
+GRAPHLUME_MODEL_MIRROR=URL downloads it from your own mirror, only after you say
+yes (a terminal answer, --yes, --semantic on init, or this command); the
+checksum applies either way. Your repository's .graphlume.yml cannot turn it on,
+and no agent tool can. GRAPHLUME_OFFLINE=1 forbids the download.`
 
 func newSemanticCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
@@ -197,8 +197,9 @@ func (g *Global) enableSemantic(ctx context.Context, ask fetch.Ask, modelDir str
 	inBinary := builtin.Has(pin)
 	if !inBinary && !res.WasEnabled && !ask.Decline && (ask.Explicit || ask.AssumeYes) {
 		// Said before the work, because the work is a download.
-		offer := semanticOffer(pin, modelDir)
-		_, _ = fmt.Fprintf(out, "Semantic search model: %s\n", offer)
+		if offer := semanticOffer(pin, modelDir); offer != "" {
+			_, _ = fmt.Fprintf(out, "Semantic search model: %s\n", offer)
+		}
 	}
 	start := time.Now()
 	// The download is one silent request otherwise. When a question comes
@@ -254,13 +255,16 @@ func (g *Global) enableSemantic(ctx context.Context, ask fetch.Ask, modelDir str
 // semanticOffer is the one line that says what is fetched, how big it is,
 // where from and which bytes will be accepted.
 func semanticOffer(pin semantic.Pin, modelDir string) string {
-	from := pin.URL()
+	from := ""
 	if m := strings.TrimSpace(os.Getenv(fetch.MirrorEnv)); m != "" {
 		// A mirror's URL may carry user:password; it is used, never shown.
 		from = download.Redact(strings.TrimRight(m, "/")+"/"+pin.AssetName) + " (" + fetch.MirrorEnv + ")"
 	}
 	if modelDir != "" {
 		from = "--model-dir " + modelDir
+	}
+	if from == "" {
+		return ""
 	}
 	return fmt.Sprintf("%s, %.1f MB, %s license, converted from %s at %.7s\n  from:   %s\n  sha256: %s",
 		pin.ModelID, float64(pin.Size)/1e6, pin.License, pin.UpstreamRepo, pin.UpstreamCommit, from, pin.SHA256)
@@ -687,7 +691,9 @@ func (g *Global) semanticStatusFor(ctx context.Context, deep bool) semanticStatu
 			if builtin.Has(pin) {
 				st.BuiltIn, st.ModelPresent = true, true
 			} else {
-				st.DownloadURL = pin.URL()
+				if m := strings.TrimSpace(os.Getenv(fetch.MirrorEnv)); m != "" {
+					st.DownloadURL = download.Redact(strings.TrimRight(m, "/") + "/" + pin.AssetName)
+				}
 				st.ModelFile = modelPath(pin)
 				st.ModelPresent, st.Note = modelInCache(pin, st.ModelFile, deep)
 			}
@@ -834,8 +840,10 @@ With --json the same figures are printed as JSON.`,
 			switch {
 			case st.Upstream != "" && st.BuiltIn:
 				_, _ = fmt.Fprintf(w, "  Source:   %s (%s license), built into this binary\n", st.Upstream, st.License)
-			case st.Upstream != "":
+			case st.Upstream != "" && st.DownloadURL != "":
 				_, _ = fmt.Fprintf(w, "  Source:   %s (%s license), %s\n", st.Upstream, st.License, st.DownloadURL)
+			case st.Upstream != "":
+				_, _ = fmt.Fprintf(w, "  Source:   %s (%s license), not built into this binary\n", st.Upstream, st.License)
 			}
 			switch {
 			case st.BuiltIn:

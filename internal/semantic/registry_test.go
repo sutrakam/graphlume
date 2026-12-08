@@ -91,15 +91,10 @@ func TestDefaultModelIsBlinkCode(t *testing.T) {
 	}
 }
 
-// TestPinsNameTheirReleaseURLAndLicense: every pin downloads from the
-// immutable models-v1 release, by asset name, and carries the licence text
-// that is written beside the cached asset.
-func TestPinsNameTheirReleaseURLAndLicense(t *testing.T) {
+// TestPinsCarryTheirLicense: every pin carries the licence text that is
+// written beside a cached asset and shipped in THIRD_PARTY.md.
+func TestPinsCarryTheirLicense(t *testing.T) {
 	for _, p := range Pins() {
-		want := "https://github.com/sutrakam/graphlume/releases/download/models-v1/" + p.AssetName
-		if got := p.URL(); got != want {
-			t.Errorf("%s: URL %q, want %q", p.ModelID, got, want)
-		}
 		for _, s := range []string{"MIT License", p.UpstreamRepo, p.UpstreamCommit, "THE SOFTWARE IS PROVIDED \"AS IS\""} {
 			if !strings.Contains(p.LicenseText, s) {
 				t.Errorf("%s: licence text lacks %q", p.ModelID, s)
@@ -122,11 +117,6 @@ func TestOnlyBlinkCodeIsHostable(t *testing.T) {
 	for _, id := range []string{"blink-8m-int8", "blink-8m", "blink-8M"} {
 		if _, ok := LookupPin(id); ok {
 			t.Errorf("%s is pinned in the binary; it is eval-only and never hosted", id)
-		}
-	}
-	for _, p := range ps {
-		if !strings.HasPrefix(p.URL(), ReleaseBaseURL+"/") {
-			t.Errorf("%s is hosted at %s, outside the models release", p.ModelID, p.URL())
 		}
 	}
 	for _, name := range []string{"NOTICE", "THIRD_PARTY.md"} {
