@@ -1404,16 +1404,23 @@ func schemaObjects(ctx context.Context, db *store.DB) (map[string]string, error)
 
 // ---------------------------------------------------------------- install
 
+// installingSuffix names the marker installIndex keeps beside the index while
+// it swaps the files. Only with it present does index.db.bak mean an install
+// was cut off; without it, .bak is a finished install's recovery copy.
+const installingSuffix = ".installing"
+
 // installIndex moves a verified database into place. The old index's
 // invariants are carried into the new one first. The old index, if any, is
 // kept as index.db.bak, put back if the rename fails, and otherwise kept
-// until the next successful index, so a failed pull never leaves the project
-// without an index. The
-// project is without index.db only between two renames; a process killed
-// there leaves index.db.bak, which the next command puts back
-// (restoreInterruptedInstall).
+// until the next successful index as a recovery copy, so a failed pull never
+// leaves the project without an index. The project is without index.db only
+// between two renames, and only then is index.db.installing present; a
+// process killed there leaves the marker and index.db.bak, and the next
+// command puts the backup back (restoreInterruptedInstall). A .bak without the
+// marker is a finished install's recovery copy and is never put back.
 func installIndex(ctx context.Context, candidate, dbPath string) error {
 	bak := dbPath + ".bak"
+	marker := dbPath + installingSuffix
 	// Checked by the caller; stamped as this machine's before the old index
 	// is moved, so the stamp's SQLite open and write are not inside the
 	// window without an index, and a failure leaves the current one untouched.
@@ -1431,7 +1438,13 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 		// index. Best effort: a damaged old index is being replaced anyway.
 		checkpointForBackup(ctx, dbPath)
 		_ = os.Remove(bak)
+		// The marker goes down before the old index moves, so a kill between
+		// the two renames is recognisable as one.
+		if err := os.WriteFile(marker, nil, 0o600); err != nil {
+			return fmt.Errorf("mark the install: %w", err)
+		}
 		if err := os.Rename(dbPath, bak); err != nil {
+			_ = os.Remove(marker)
 			if fileInUse(err) {
 				return fmt.Errorf("set the existing index aside: another process has %s open; "+
 					"close running graphlume processes (serve, watch, the UI) and try again: %w", dbPath, err)
@@ -1445,10 +1458,15 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 	_ = os.Remove(dbPath + "-shm")
 	if err := os.Rename(candidate, dbPath); err != nil {
 		if hadOld {
-			_ = os.Rename(bak, dbPath)
+			if os.Rename(bak, dbPath) == nil {
+				_ = os.Remove(marker)
+			}
 		}
 		return fmt.Errorf("install the index: %w", err)
 	}
+	// Installed: from here index.db.bak is a recovery copy, not an
+	// interrupted install.
+	_ = os.Remove(marker)
 	_ = os.Remove(candidate + "-wal")
 	_ = os.Remove(candidate + "-shm")
 	// index.db.bak stays until the next successful index (dropRecoveryCopies),
@@ -1457,13 +1475,19 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 }
 
 // restoreInterruptedInstall puts index.db.bak back as the index when an
-// install was cut off between its two renames (a kill, a crash): index.db is
-// missing and the backup is there. Without it every command would report no
-// index while the old one sat beside it. reindex.lock is taken without
-// waiting, so an install still under way, which holds it, is left alone.
+// install was cut off between its two renames (a kill, a crash): the
+// index.db.installing marker is there, index.db is missing and the backup is
+// there. Without it every command would report no index while the old one sat
+// beside it. Without the marker a .bak is a finished install's recovery copy
+// and is left alone, so an index.db removed later (by hand, or by a failed
+// init --force) never brings back the pre-pull index. reindex.lock is taken
+// without waiting, so an install still under way, which holds it, is left
+// alone; a marker found with no install running and nothing to put back is
+// stale and removed.
 func restoreInterruptedInstall(dbPath string) error {
 	bak := dbPath + ".bak"
-	if fileExists(dbPath) || !fileExists(bak) {
+	marker := dbPath + installingSuffix
+	if !fileExists(marker) {
 		return nil
 	}
 	dir := filepath.Dir(dbPath)
@@ -1475,7 +1499,13 @@ func restoreInterruptedInstall(dbPath string) error {
 		return nil //nolint:nilerr // held: an install or another writer is under way
 	}
 	defer func() { _ = lock.Unlock() }()
+	if !fileExists(marker) {
+		return nil
+	}
 	if fileExists(dbPath) || !fileExists(bak) {
+		// No install holds the lock, so the marker is left from one that
+		// finished its renames or never started them.
+		_ = os.Remove(marker)
 		return nil
 	}
 	if err := os.Rename(bak, dbPath); err != nil {
@@ -1485,6 +1515,7 @@ func restoreInterruptedInstall(dbPath string) error {
 		}
 		return fmt.Errorf("put back the index an interrupted install left as %s: %w", bak, err)
 	}
+	_ = os.Remove(marker)
 	return nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -114,6 +115,10 @@ type invariantFile struct {
 
 const invariantFileVersion = 1
 
+// maxInvariantFileBytes caps what invariant import reads. An export of
+// thousands of invariants is well under it.
+const maxInvariantFileBytes = 16 << 20
+
 func newInvariantExportCmd(g *Global) *cobra.Command {
 	var out string
 	cmd := &cobra.Command{
@@ -165,13 +170,9 @@ shown to agents.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			raw, err := os.ReadFile(filepath.Clean(args[0]))
+			doc, err := readInvariantFile(args[0])
 			if err != nil {
-				return fmt.Errorf("read %s: %w", args[0], err)
-			}
-			var doc invariantFile
-			if err := json.Unmarshal(raw, &doc); err != nil {
-				return fmt.Errorf("read %s: not an invariant export: %w", args[0], err)
+				return err
 			}
 			if doc.Version != invariantFileVersion {
 				return fmt.Errorf("read %s: export version %d, this build reads %d", args[0], doc.Version, invariantFileVersion)
@@ -228,4 +229,26 @@ func newInvariantRemoveCmd(g *Global) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// readInvariantFile decodes an invariant export, reading at most
+// maxInvariantFileBytes. A larger file is refused rather than loaded whole.
+func readInvariantFile(path string) (invariantFile, error) {
+	var doc invariantFile
+	f, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return doc, fmt.Errorf("read %s: %w", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxInvariantFileBytes+1))
+	if err != nil {
+		return doc, fmt.Errorf("read %s: %w", path, err)
+	}
+	if len(raw) > maxInvariantFileBytes {
+		return doc, fmt.Errorf("read %s: larger than %d MiB; not an invariant export this build reads", path, maxInvariantFileBytes>>20)
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return doc, fmt.Errorf("read %s: not an invariant export: %w", path, err)
+	}
+	return doc, nil
 }

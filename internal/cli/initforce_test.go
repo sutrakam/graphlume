@@ -94,3 +94,37 @@ func TestPullForceKeepsInvariantsAndBak(t *testing.T) {
 		t.Fatal("index.db.bak must go after a successful index")
 	}
 }
+
+// TestStaleBakIsNotPutBackAfterAFinishedInstall: index.db.bak outlives a
+// successful pull as a recovery copy. If index.db later goes missing (removed
+// by hand, or by an init --force that failed), the next command must not
+// quietly put the pre-pull index back: only an install cut off between its
+// renames is undone.
+func TestStaleBakIsNotPutBackAfterAFinishedInstall(t *testing.T) {
+	skipWithoutGitOrSh(t)
+	root := indexedRepo(t)
+	art := exportTo(t, root)
+	raw, err := os.ReadFile(filepath.Join(art, "index.db"))
+	must(t, err)
+	dbPath := filepath.Join(root, IndexDir, IndexFile)
+	candidate := filepath.Join(root, IndexDir, "candidate.db")
+	must(t, os.WriteFile(candidate, raw, 0o600))
+	if err := installIndex(context.Background(), candidate, dbPath); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if !fileExists(dbPath + ".bak") {
+		t.Fatal("index.db.bak must be kept after the install")
+	}
+	if fileExists(dbPath + installingSuffix) {
+		t.Fatal("the install-in-progress marker must go once the install finishes")
+	}
+	for _, ext := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(dbPath + ext)
+	}
+	if err := restoreInterruptedInstall(dbPath); err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(dbPath) {
+		t.Fatal("a stale index.db.bak was put back after a finished install")
+	}
+}

@@ -56,3 +56,19 @@ func TestInvariantExportImportRoundTrip(t *testing.T) {
 		t.Fatal("removing an unknown invariant must fail")
 	}
 }
+
+// TestInvariantImportRefusesAnOversizedFile: import reads at most
+// maxInvariantFileBytes and refuses a larger file rather than loading it whole.
+func TestInvariantImportRefusesAnOversizedFile(t *testing.T) {
+	root := isolate(t)
+	if out, err := run(t, root, "init"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	file := filepath.Join(t.TempDir(), "big.json")
+	pad := strings.Repeat(" ", maxInvariantFileBytes)
+	must(t, os.WriteFile(file, []byte(`{"version":1,"invariants":[]}`+pad), 0o600))
+	_, err := run(t, root, "invariant", "import", file)
+	if err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("import of an oversized file: err %v, want a size refusal", err)
+	}
+}

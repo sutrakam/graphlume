@@ -540,7 +540,9 @@ repository's Actions artifacts (default: the `origin` remote), downloads it with
   before any network call. With `--force` the old index's invariants are
   carried into the new one, and the old index is kept as `index.db.bak`: put
   back if installing fails, and otherwise kept until the next successful
-  `graphlume index`.
+  `graphlume index`. Only an install cut off between its renames (it leaves
+  `index.db.installing`) is undone by the next command; a kept `index.db.bak`
+  is never put back on its own if `index.db` later goes missing.
 - When the commit has no artifact (CI has not finished, or it expired) the
   newest artifact among the previous first-parent commits is used, up to
   `--lookback` (default 50), and the command prints how many commits behind it
@@ -5017,7 +5019,8 @@ graphlume invariant remove <id>
 Invariants are written by people, so a rebuild cannot recreate them. `init --force`,
 `index pull --force` and `snapshot pull --force` carry them into the new index;
 the old file is kept (`index.db.pre-force` or `index.db.bak`) until the next
-successful `graphlume index`.
+successful `graphlume index`. `invariant import` reads at most 16 MiB and
+refuses a larger file.
 
 ### `completion`
 
