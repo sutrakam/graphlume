@@ -19,7 +19,7 @@ Available on every command.
 | `--project <dir>` | project root (default: current directory) |
 | `-q`, `--quiet` | suppress all logging |
 | `-v`, `--verbose` | verbose logging |
-| `--allow-root` | run as root; without it every command but `version`, `help` and `completion` refuses, because it would make `~/.graphlume` and the index root-owned |
+| `--allow-root` | run as root; without it every command but `version`, `help`, `completion` and `statusline` refuses, because it would make `~/.graphlume` and the index root-owned. `statusline` writes nothing. The `hook` commands never fail a tool call, so as root they do not refuse: they record nothing and keep no log, and `hook wrap` still runs the command |
 
 Every query command takes `--json`. That is deliberate: a git hook or a CI check
 should not have to speak JSON-RPC to ask the same questions the MCP tools answer.

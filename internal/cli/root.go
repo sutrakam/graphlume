@@ -56,10 +56,13 @@ type Global struct {
 	PprofOut string
 	// AllowRoot, set by --allow-root, lets a command run as root.
 	AllowRoot bool
-	JSON      bool
-	Verbose   bool
-	Quiet     bool
-	Project   string
+	// hookReadOnly, set by the hook group's pre-run, is true when a hook runs
+	// as root without --allow-root: it then records and keeps nothing.
+	hookReadOnly bool
+	JSON         bool
+	Verbose      bool
+	Quiet        bool
+	Project      string
 	// Workspace, set by --workspace on the commands that walk the
 	// repository, narrows the index to one monorepo workspace.
 	Workspace string

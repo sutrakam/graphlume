@@ -81,6 +81,12 @@ func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee bool, m
 	if maxTokens > 0 {
 		cfg.MaxOutputTokens = maxTokens
 	}
+	// As root nothing is kept: a log under .graphlume/tee would be
+	// root-owned. The command still runs and its output is still shortened.
+	keep := root
+	if g.hookReadOnly {
+		keep = ""
+	}
 	var closeIndex func()
 	defer func() {
 		if closeIndex != nil {
@@ -88,9 +94,12 @@ func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee bool, m
 		}
 	}()
 	res, err := tee.Run(cmd.Context(), tee.Options{
-		Root: root, Cwd: cwd, Shell: hookShell(), Command: line, Args: args, Stdin: os.Stdin,
+		Root: keep, Cwd: cwd, Shell: hookShell(), Command: line, Args: args, Stdin: os.Stdin,
 		MaxTokens: cfg.MaxOutputTokens, AlwaysTee: alwaysTee,
 		Index: func() *hookindex.Index {
+			if keep == "" {
+				return nil
+			}
 			ixCtx, cancel := context.WithTimeout(context.Background(), hookDecide)
 			defer cancel()
 			ix, stop := openHookIndex(ixCtx, root)
@@ -111,7 +120,7 @@ func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee bool, m
 		// The wrapped command's own output, for the agent: passed as it is.
 		_, _ = fmt.Fprint(rawWriter(cmd.OutOrStdout()), shown)
 	}
-	recordWrap(root, line, res, int64(len(shown)))
+	recordWrap(keep, line, res, int64(len(shown)))
 	if res.ExitCode != 0 {
 		return &ExitCodeError{Code: res.ExitCode, Silent: true}
 	}

@@ -42,8 +42,13 @@ func newHookCmd(g *Global) *cobra.Command {
 They read the project's .graphlume/pipeline.toml, make no network request and
 need nothing but this binary.`,
 		// In place of the root's, which reads the project's configuration and
-		// opens the request ledger: this runs before every tool call.
-		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
+		// opens the request ledger: this runs before every tool call. The root
+		// guard still applies, but a hook must never fail the user's call, so
+		// as root it does not refuse: it writes nothing (hookReadOnly).
+		PersistentPreRunE: func(c *cobra.Command, _ []string) error {
+			g.hookReadOnly = refuseRoot(effectiveUID(), os.Getenv("SUDO_USER"), g.AllowRoot, c.CommandPath()) != nil
+			return nil
+		},
 	}
 	cmd.AddCommand(newHookPreToolCmd(g), newHookPostToolCmd(g), newHookWrapCmd(g))
 	return cmd
@@ -94,7 +99,7 @@ func preTool(ctx context.Context, g *Global, stdin io.Reader) (answer []byte, do
 		}
 	}()
 	in, ok := readPreTool(stdin)
-	if !ok {
+	if !ok || g.hookReadOnly {
 		return nil, done
 	}
 	return preToolFromInput(ctx, g, in, deadline)

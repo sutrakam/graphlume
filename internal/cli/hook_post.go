@@ -38,6 +38,9 @@ path, a name or file contents. It always exits 0.`,
 // postTool records one PostToolUse event, best effort and bounded.
 func postTool(ctx context.Context, g *Global, stdin io.Reader, now time.Time) {
 	defer func() { _ = recover() }() // a recorder must never fail the user's call
+	if g.hookReadOnly {
+		return // as root, a record would leave a root-owned ledger behind
+	}
 	ctx, cancel := context.WithTimeout(ctx, hookWallLimit)
 	defer cancel()
 	in, ok := readPostTool(stdin)

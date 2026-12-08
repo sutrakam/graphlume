@@ -42,7 +42,8 @@ nothing for a command that fails. The cache figures need Claude Code 2.1.251 or
 later, miss causes 2.1.260. They cover the main conversation, not subagents.`,
 		Args: cobra.NoArgs,
 		// In place of the root's: that reads the project's configuration and
-		// opens the request ledger, and this runs every few seconds.
+		// opens the request ledger, and this runs every few seconds. It writes
+		// nothing, so it needs no root guard either (rootguard.go).
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			st := cacheobs.NoData()

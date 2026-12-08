@@ -4,5 +4,5 @@ package cli
 
 import "os"
 
-// effectiveUID is the process's effective user id.
-func effectiveUID() int { return os.Geteuid() }
+// effectiveUID is the process's effective user id; a variable so tests can stand in for root.
+var effectiveUID = os.Geteuid
