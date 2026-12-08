@@ -276,3 +276,32 @@ func TestOutlineHelpPromisesNoUnmeasuredReduction(t *testing.T) {
 	}
 	t.Fatal("no outline command")
 }
+
+func TestNoModelDownloadClaims(t *testing.T) {
+	files := []string{
+		"docs/USER_GUIDE.md",
+		".github/SECURITY.md",
+		"Dockerfile",
+		"internal/semantic/builtin/builtin.go",
+		"docs/security.md",
+		"README.md",
+	}
+	banned := []string{
+		"downloads the embedding model",
+		"downloaded on consent",
+		"[Y/n] defaults to yes",
+		"[Y/n]` defaults to yes",
+	}
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join("..", "..", rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		text := string(data)
+		for _, phrase := range banned {
+			if strings.Contains(text, phrase) {
+				t.Errorf("%s still contains stale model-download claim %q", rel, phrase)
+			}
+		}
+	}
+}

@@ -412,7 +412,7 @@ graphlume semantic disable    # clear the consent and delete the vectors (--purg
 
 Turning it on:
 
-- `graphlume init --all` turns it on at the end of its setup. Release builds carry the model (about 17 MB) inside the binary, so nothing is downloaded and nothing is asked; `--no-semantic` leaves it off. A build without the model (`go install`, a source build) asks instead: at a terminal it names the model, its size, where it comes from and its SHA-256, and `[Y/n]` defaults to yes; without a terminal it downloads nothing unless you pass `--yes`.
+- `graphlume init --all` turns it on at the end of its setup. Release binaries carry the model (about 17 MB) inside the binary; other builds (`go install`, a source build) need `--model-dir` or `GRAPHLUME_MODEL_MIRROR`; nothing is downloaded by default (`--no-semantic` leaves it off).
 - A no at that question is remembered for that model file (`semantic.declined_sha256` in your user config), so the next `init` does not ask again; `graphlume semantic enable` or `init --semantic` still turns it on.
 - `graphlume init --semantic` turns it on without a question, because the flag is your yes. `--no-semantic` leaves the model out of `--all`.
 - `graphlume semantic enable` turns it on at any time, in any repository that is already indexed. It does not re-index: the index run is unchanged, and running it again does nothing it has not already done.
