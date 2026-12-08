@@ -2125,6 +2125,21 @@ workspaces:                     # sparse workspaces for --workspace <name>
   - name: orders
     roots: [services/orders, libs/money]
     repo: /Users/me/src/shop    # optional: only this repository (absolute, or relative to this file)
+# The keys below may also be set in .graphlume.yml. Here they are your own
+# choice: a repository can lower a context budget, never raise it, and cannot
+# override the other four.
+context:                        # budgets every pack may spend; the smaller of yours and the repository's applies
+  max_files: 20                 # int, must be >= 1
+  max_symbols: 100              # int
+  max_lines: 5000               # int
+  max_graph_depth: 3            # int, must be 1..10
+mcp:
+  profile: minimal              # minimal | standard | full | compact | frontdoor. Wins over the repository's
+capabilities: [code, impact]    # []string. Wins over the repository's
+engine:
+  gotypes_scope: full           # full | affected. Wins over the repository's
+index:
+  incremental_engine: v1        # v1 | v2. Wins over the repository's
 ```
 
 | Key | Default | Meaning |
