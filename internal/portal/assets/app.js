@@ -656,7 +656,7 @@ async function caseVariants(q) {
   const sql = `SELECT DISTINCT name FROM symbols WHERE index_run_id = (SELECT id FROM index_runs WHERE committed = 1) AND lower(name) = lower('${q}') AND name <> '${q}' ORDER BY name LIMIT 3`;
   try {
     const ans = await call('graph', { query: sql, limit: 3 });
-    return parseTable(ans.text || '').map((r) => r.name).filter(Boolean);
+    return structuredRows(ans).map((r) => r.name).filter(Boolean);
   } catch { return []; }
 }
 async function variantDefinitions(q) {
@@ -1874,14 +1874,15 @@ function handoffSection() {
 
 // ---------------------------------------------------------------- inventory views
 
-function parseTable(text) {
-  const lines = String(text || '').split('\n').filter((l) => l.startsWith('|'));
-  if (lines.length < 2) return [];
-  const cols = lines[0].slice(1, -1).split('|').map((c) => c.trim());
-  return lines.slice(2).map((l) => {
-    const cells = l.slice(1, -1).split('|').map((c) => c.trim());
+function structuredRows(ans) {
+  if (!ans || !Array.isArray(ans.columns) || !Array.isArray(ans.rows)) return [];
+  const cols = ans.columns;
+  return ans.rows.map((vals) => {
     const row = {};
-    cols.forEach((c, i) => { row[c] = cells[i] ?? ''; });
+    cols.forEach((c, i) => {
+      const v = vals[i];
+      row[c] = v == null ? 'NULL' : String(v);
+    });
     return row;
   });
 }
@@ -2493,7 +2494,7 @@ function doctorView() {
       const box = h('div', null, loading('Checking skipped and partial files'));
       const sql = "SELECT path, parse_status, size_bytes, COALESCE(parse_error,'') AS parse_error FROM files WHERE index_run_id = (SELECT id FROM index_runs WHERE committed = 1) AND parse_status <> 'ok' ORDER BY size_bytes DESC LIMIT 100";
       call('graph', { query: sql, limit: 100 }).then((ans) => {
-        const rows = parseTable(ans.text || '').filter((r) => r.path);
+        const rows = structuredRows(ans).filter((r) => r.path);
         if (!rows.length) {
           box.replaceChildren(h('p', { class: 'sub', text: 'All discovered files parsed cleanly (0 skipped or partial).' }));
           return;
@@ -2646,7 +2647,7 @@ function runsSection() {
     h('h2', { text: 'What changed between runs' }),
     h('p', { class: 'sub', text: 'Facts, not lines: definitions added, removed or moved; relationships added, removed or re-graded; routes and tables.' }),
     pending(ask('graph', { query: RUN_LIST, limit: 50 }), 'the indexed runs', (g) => {
-      const runs = parseTable(g.text || '').filter((r) => r.id);
+      const runs = structuredRows(g).filter((r) => r.id);
       const committed = runs.find((r) => r.committed === '1') || runs[runs.length - 1];
       if (runs.length < 2) {
         const at = committed ? ` (run ${committed.id}${committed.rev ? ` at ${committed.rev.slice(0, 7)}` : ''})` : '';
@@ -2772,7 +2773,7 @@ function sqlQueryView() {
       const LIMIT = 200;
       const a = await ask('graph', { query: sql, limit: LIMIT });
       if (a.failed) { resultBox.replaceChildren(emptyState(a)); return; }
-      const rows = parseTable(a.text || '');
+      const rows = structuredRows(a);
       if (!rows.length) {
         resultBox.replaceChildren(h('p', { class: 'sub', text: 'The query returned no rows.' }));
         return;
@@ -2829,7 +2830,7 @@ function invariantsView() {
   const sql = "SELECT id, target_kind, target_key, title, body, severity, status, proposed_by, COALESCE(approved_by,'') AS approved_by FROM invariants ORDER BY CASE status WHEN 'pending' THEN 1 WHEN 'stale' THEN 2 WHEN 'approved' THEN 3 ELSE 4 END, CASE severity WHEN 'block' THEN 3 WHEN 'warn' THEN 2 ELSE 1 END DESC, created_at ASC LIMIT 200";
 
   call('graph', { query: sql, limit: 200 }).then((ans) => {
-    const rows = parseTable(ans.text || '').filter((r) => r.id);
+    const rows = structuredRows(ans).filter((r) => r.id);
 
     const draw = () => {
       const counts = { approved: 0, pending: 0, stale: 0, block: 0 };
@@ -2929,7 +2930,7 @@ function infraSection() {
   const box = h('div', null, loading('Reading the deployment units'));
   const sql = "SELECT u.name, u.kind, f.path FROM infra_units u JOIN files f ON f.id = u.file_id WHERE u.index_run_id = (SELECT id FROM index_runs WHERE committed = 1) ORDER BY u.kind ASC, u.name ASC LIMIT 200";
   ask('graph', { query: sql, limit: 200 }).then((a) => {
-    const rows = parseTable(a.text || '').filter((r) => r.name);
+    const rows = structuredRows(a).filter((r) => r.name);
     if (!rows.length) { box.replaceChildren(h('p', { class: 'sub', text: 'No deployment or infrastructure unit is recorded in this index.' })); return; }
     box.replaceChildren(clientPaged(rows, 'units', (page) => simpleTable(['Unit', 'Kind', 'Manifest'], page.map((r) => [
       h('span', { class: 'name', text: r.name }), h('span', { class: 'tag', text: r.kind }), fileLink(r.path)]))));

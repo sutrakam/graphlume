@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -66,5 +67,29 @@ func TestGraphRowsAreSourceEvidence(t *testing.T) {
 	}
 	if !strings.Contains(evidence, "| name |") || !strings.Contains(evidence, "Query returned") {
 		t.Errorf("graph table missing from SOURCE EVIDENCE:\n%s", evidence)
+	}
+}
+
+func TestGraphToolStructuredRows(t *testing.T) {
+	fs := newFullServer(t, seedChain, withProfile(config.MCPFull))
+	_, res := answer(t, fs.sess, "graph", map[string]any{
+		"query": "SELECT name, 'A | B' AS sig FROM symbols WHERE name = 'entry'",
+	})
+	if res.IsError {
+		t.Fatalf("graph error: %v", res)
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Response
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Columns) != 2 || got.Columns[0] != "name" || got.Columns[1] != "sig" {
+		t.Fatalf("Columns = %v, want [name sig]", got.Columns)
+	}
+	if len(got.Rows) != 1 || len(got.Rows[0]) != 2 || got.Rows[0][1] != "A | B" {
+		t.Fatalf("Rows = %v, want [[entry \"A | B\"]]", got.Rows)
 	}
 }

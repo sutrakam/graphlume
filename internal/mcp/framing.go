@@ -83,6 +83,11 @@ type Response struct {
 	// Items are the results. Each carries its own provenance.
 	Items []Item `json:"items,omitempty"`
 
+	// Columns and Rows carry the structured table of the graph tool, so
+	// callers (such as the portal) do not parse the rendered markdown table.
+	Columns []string `json:"columns,omitempty"`
+	Rows    [][]any  `json:"rows,omitempty"`
+
 	// Truncated says an answer was cut short and why. A bounded response that
 	// pretends to be complete would make an agent stop looking; saying so lets
 	// it narrow the query instead.

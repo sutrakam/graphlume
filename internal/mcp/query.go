@@ -83,6 +83,8 @@ func (s *Server) searchGraph(ctx context.Context, req *sdk.CallToolRequest, args
 		IndexRevision: runID,
 		IndexStatus:   status,
 		Items:         []Item{{Kind: "query_rows", Excerpt: b.String()}},
+		Columns:       res.Columns,
+		Rows:          res.Rows,
 		Notes:         []string{"Query executed against index database: " + q},
 		Truncated:     res.Truncated,
 		wholeExcerpt:  true,
