@@ -126,23 +126,35 @@ cd your-project
 graphlume init --all
 ```
 
-`init --all` does six things, and asks before anything that downloads or runs code:
+`init --all` does seven things, and asks before anything that downloads or runs code:
 
 1. Creates the index at `.graphlume/index.db`.
 2. Offers the compiler indexers your languages can use, saying what each download is and where it comes from. When two or more are pinned indexers GraphLume installs itself (and Node.js or Go module downloads for them), they are shown as one short table and asked as one question; a toolchain, a container or a run of the repository's own build is still asked on its own. Nothing is installed without a yes.
-3. Offers [semantic search](#semantic-search-opt-in), which is off until you say yes.
+3. Turns on [semantic search](#semantic-search-opt-in) by default in release builds (which carry the model inside the binary); other builds need `--model-dir` or `GRAPHLUME_MODEL_MIRROR`, and nothing is downloaded by default (`--no-semantic` leaves it off).
 4. Indexes the repository and binds each reference to its definition.
-5. Registers the MCP server with every coding agent it detects.
-6. Adds a short guidance block to `AGENTS.md`, so the agent reaches for GraphLume before it falls back to grep.
+5. Installs GraphLume's git hooks (`post-commit`, `post-merge`, `post-checkout`, `post-rewrite`) so the index stays current in the background (`--no-hooks` skips this).
+6. Registers the MCP server with every coding agent it detects.
+7. Adds a short guidance block to `AGENTS.md`, so the agent reaches for GraphLume before it falls back to grep.
 
 | Flag | What it does |
 |---|---|
-| `--local` | Write only project-scoped agent configs (`.mcp.json`, `.cursor/mcp.json`, …), nothing in your home directory |
+| `--all` | Run the full onboarding wizard (indexers, semantic search, index, resolve, git hooks, agents, rules) |
+| `--index` | Run initial indexing and symbol resolution passes |
+| `--indexers` | Walk through the compiler indexers detected languages need before indexing (implied by `--all`) |
+| `--agents` | Auto-register the MCP server with detected coding agents |
+| `--ide <all>` | Alias for `--agents` when set to `all` |
+| `--rules` | Inject agent guidance into `AGENTS.md` / `.cursorrules` |
+| `--hooks` / `--no-hooks` | Install GraphLume's git hooks (`--hooks` is implied by `--all`; `--no-hooks` skips them) |
+| `--semantic` / `--no-semantic` | Turn on semantic search without a question, or leave it out of `--all` |
+| `--claude` | Register GraphLume's `PreToolUse` hook in `.claude/settings.json` (not part of `--all`) |
+| `--hook <mode>` | With `--claude`: how the `PreToolUse` hook runs (`command` or `mcp`) |
+| `--local` / `--project-scope` | Write only project-scoped agent configs (`.mcp.json`, `.cursor/mcp.json`, …), nothing in your home directory |
 | `--profile <name>` | The MCP profile registered with agents (default `minimal`; see [Profiles](#choose-a-profile)) |
 | `--allow-repo-build` | Allow indexers that run the repository's own build (Maven, Gradle, C/C++ compilers, cargo build scripts) |
-| `--yes` | Without a terminal, accept only the small pinned, checksum-verified downloads: the indexers and the semantic search model; never a toolchain or a build |
-| `--semantic` / `--no-semantic` | Turn on semantic search without a question, or leave it out of `--all` |
+| `--yes` | Without a terminal, accept only the small pinned, checksum-verified downloads: the indexers and, with `--all`, the semantic search model; never a toolchain or a build |
 | `--force` | Recreate the index if one exists |
+| `--keep-nested` | Keep nested `.graphlume` indexes instead of folding or warning |
+| `--workspace <name>` | Scope indexing and queries to a workspace |
 
 ### Step by step
 

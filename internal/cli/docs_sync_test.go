@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/spf13/pflag"
 )
 
 // TestGateWorkflowMatchesUserGuide: the guide tells users to copy the example
@@ -302,6 +304,58 @@ func TestNoModelDownloadClaims(t *testing.T) {
 			if strings.Contains(text, phrase) {
 				t.Errorf("%s still contains stale model-download claim %q", rel, phrase)
 			}
+		}
+	}
+}
+
+func TestUserGuideInitFlagsMatchCLI(t *testing.T) {
+	initCmd, _, err := NewRoot().Find([]string{"init"})
+	if err != nil {
+		t.Fatalf("find init: %v", err)
+	}
+	cliFlags := make(map[string]bool)
+	initCmd.Flags().VisitAll(func(f *pflag.Flag) {
+		if !f.Hidden {
+			cliFlags[f.Name] = true
+		}
+	})
+
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "USER_GUIDE.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	start := strings.Index(text, "## 2. Set up a project")
+	if start < 0 {
+		t.Fatal("USER_GUIDE.md missing section 2")
+	}
+	sec := text[start:]
+	end := strings.Index(sec, "### Step by step")
+	if end < 0 {
+		t.Fatal("USER_GUIDE.md missing Step by step")
+	}
+	table := sec[:end]
+
+	flagRe := regexp.MustCompile(`--([a-z0-9-]+)`)
+	docFlags := make(map[string]bool)
+	for _, line := range strings.Split(table, "\n") {
+		if !strings.HasPrefix(line, "| `--") {
+			continue
+		}
+		firstCol := strings.SplitN(line, "|", 3)[1]
+		for _, m := range flagRe.FindAllStringSubmatch(firstCol, -1) {
+			docFlags[m[1]] = true
+		}
+	}
+
+	for f := range cliFlags {
+		if !docFlags[f] {
+			t.Errorf("init flag --%s is in CLI but missing from USER_GUIDE.md init table", f)
+		}
+	}
+	for f := range docFlags {
+		if !cliFlags[f] {
+			t.Errorf("init flag --%s is in USER_GUIDE.md init table but not in CLI", f)
 		}
 	}
 }
