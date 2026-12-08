@@ -11,8 +11,9 @@ import (
 )
 
 // userConfigLockWait bounds how long a write to config.yml waits for another
-// process's write. Writes take milliseconds; this is for a stuck disk.
-const userConfigLockWait = 5 * time.Second
+// process's write. Writes take milliseconds; this is for a stuck disk. A test
+// that queues many writers lengthens it.
+var userConfigLockWait = 5 * time.Second
 
 // lockUserConfig serialises read-modify-write of the user config across
 // processes. Every function that calls readUserDoc and then writeUserDoc

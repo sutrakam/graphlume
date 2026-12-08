@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // TestConcurrentUserConfigWritesAllLand: 20 goroutines each record a
@@ -16,6 +17,11 @@ import (
 func TestConcurrentUserConfigWritesAllLand(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("GRAPHLUME_CONFIG_HOME", home)
+	// 20 writers take turns; under the race detector on a loaded machine the
+	// last can wait past 5s. This test is about no write being lost, not time.
+	prev := userConfigLockWait
+	userConfigLockWait = 2 * time.Minute
+	t.Cleanup(func() { userConfigLockWait = prev })
 	path := filepath.Join(home, "config.yml")
 	var wg sync.WaitGroup
 	for i := 0; i < 20; i++ {
