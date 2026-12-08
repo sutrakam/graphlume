@@ -64,7 +64,7 @@ func TestNpmPackagesMatchTheReleaseArchives(t *testing.T) {
 
 	// platform <target> "<archive>" <binary>, one line per package.
 	script := repoFile(t, "scripts/release/build-npm.sh")
-	re := regexp.MustCompile(`(?m)^platform ([a-z0-9]+-[a-z0-9]+) +"graphlume_\$\{tag\}_([a-z0-9_]+\.(?:tar\.gz|zip))" +(\S+)$`)
+	re := regexp.MustCompile(`(?m)^platform ([a-z0-9]+-[a-z0-9]+) +"graphlume_\$\{tag\}_([a-z0-9_]+\.(?:tar\.xz|zip))" +(\S+)$`)
 	archives := map[string]bool{}
 	for _, a := range workflowArchives(t) {
 		archives[a.name] = true

@@ -186,7 +186,10 @@ func TestInstallationPageMatchesTheToolchainAndRelease(t *testing.T) {
 			t.Errorf("installation.md names %s; the current release is %s", field, release)
 		}
 	}
-	if !strings.Contains(page, "graphlume_"+release+"_linux_amd64.tar.gz") {
+	// v1.0.0 published .tar.gz archives; from v1.1.0 they are .tar.xz.
+	xz := strings.Contains(page, "graphlume_"+release+"_linux_amd64.tar.xz")
+	gz := release == "v1.0.0" && strings.Contains(page, "graphlume_"+release+"_linux_amd64.tar.gz")
+	if !xz && !gz {
 		t.Errorf("installation.md names no archive of the current release %s", release)
 	}
 

@@ -19,7 +19,12 @@ Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--require-provenanc
 
   --dir                 install location (default: ~/.local/bin)
   --version             release tag such as v1.1.0 (default: latest)
-  --full                the full edition: also installs every pinned indexer and Node.js into <dir>/../share/graphlume/toolchains, so code is proven offline from the first run (about 150 MB; macOS and glibc Linux only, not musl/Alpine)
+  --full                also install the offline toolchain pack for this
+                        platform (every pinned indexer, and Node.js except on
+                        musl; about 150 MB), verified like the binary and
+                        installed with `graphlume indexers install --from`,
+                        so code is proven offline from the first run (not on
+                        arm64 musl Linux, which has no pack)
   --require-provenance  fail unless the signature (cosign) or the build
                         provenance (gh 2.67+, signed in) was verified;
                         GRAPHLUME_REQUIRE_PROVENANCE=1 does the same
@@ -86,14 +91,18 @@ is_musl() {
   return 1
 }
 
-# The full edition's toolchains are built for glibc Linux. On musl GraphLume
-# looks for linux-musl toolchains and would ignore them all, so refuse before
-# downloading about 150 MB that would never be used. The plain binary is
-# static and runs on musl.
+# --full adds the toolchain pack for this machine's platform, as GraphLume
+# names it: on musl Linux (Alpine) that is linux-musl, whose pack exists for
+# amd64 only. Refuse before downloading anything rather than fetch a pack the
+# binary would refuse. The plain binary is static and runs on musl.
+pack_os="$os"
 if [ "$FULL" = 1 ] && [ "$os" = "linux" ] && is_musl; then
-  echo "error: --full has no build for musl Linux (such as Alpine): its toolchains need glibc and would not be used here." >&2
-  echo "  Run this installer without --full; graphlume init then sets up the indexers this machine can run." >&2
-  exit 1
+  pack_os="linux-musl"
+  if [ "$arch" != "amd64" ]; then
+    echo "error: --full has no toolchain pack for musl Linux on ${arch} (such as Alpine on ARM)." >&2
+    echo "  Run this installer without --full; graphlume init then sets up the indexers this machine can run." >&2
+    exit 1
+  fi
 fi
 
 # The latest release is read from the redirect github.com answers for
@@ -110,9 +119,10 @@ if [ "$VERSION" = "latest" ]; then
   [ -n "$VERSION" ] || { echo "error: could not resolve the latest release tag" >&2; exit 1; }
 fi
 
-archive="graphlume_${VERSION}_${os}_${arch}.tar.gz"
+archive="graphlume_${VERSION}_${os}_${arch}.tar.xz"
+pack=""
 if [ "$FULL" = 1 ]; then
-  archive="graphlume-full_${VERSION}_${os}_${arch}.tar.gz"
+  pack="graphlume-toolchains_${VERSION}_${pack_os}_${arch}.tar.gz"
 fi
 base="https://github.com/${REPO}/releases/download/${VERSION}"
 
@@ -144,25 +154,50 @@ fetch() {
   done
 }
 
+# sum_of <name>: the SHA-256 SHA256SUMS records for exactly that file name,
+# "<hash>  <name>", or "<hash> *<name>" as sha256sum writes in binary mode.
+sum_of() {
+  awk -v name="$1" '$2 == name || $2 == "*" name { print $1; exit }' "${tmp}/SHA256SUMS"
+}
+
+# verify <name>: the downloaded file matches SHA256SUMS, or the install stops.
+verify() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "${tmp}/$1" | cut -d' ' -f1)"
+  else
+    actual="$(shasum -a 256 "${tmp}/$1" | cut -d' ' -f1)"
+  fi
+  expected="$(sum_of "$1")"
+  [ -n "$expected" ] || { echo "error: $1 is absent from SHA256SUMS" >&2; exit 1; }
+  [ "$actual" = "$expected" ] || {
+    echo "error: checksum mismatch for $1" >&2
+    echo "  expected ${expected}" >&2
+    echo "  actual   ${actual}" >&2
+    exit 1
+  }
+}
+
+fetch "${base}/SHA256SUMS" "${tmp}/SHA256SUMS"
+# The archives are .tar.xz from v1.1.0; v1.0.0 published .tar.gz.
+if [ -z "$(sum_of "$archive")" ] && [ -n "$(sum_of "${archive%.tar.xz}.tar.gz")" ]; then
+  archive="${archive%.tar.xz}.tar.gz"
+fi
+[ -n "$(sum_of "$archive")" ] || { echo "error: ${archive} is absent from SHA256SUMS" >&2; exit 1; }
+if [ -n "$pack" ] && [ -z "$(sum_of "$pack")" ]; then
+  echo "error: ${VERSION} publishes no toolchain pack for ${pack_os}/${arch} (${pack}); run this installer without --full" >&2
+  exit 1
+fi
+
 echo "downloading ${archive} (${VERSION})"
 fetch "${base}/${archive}" "${tmp}/${archive}"
-fetch "${base}/SHA256SUMS" "${tmp}/SHA256SUMS"
+if [ -n "$pack" ]; then
+  echo "downloading ${pack} (the offline toolchain pack)"
+  fetch "${base}/${pack}" "${tmp}/${pack}"
+fi
 
 echo "verifying checksum"
-if command -v sha256sum >/dev/null 2>&1; then
-  actual="$(sha256sum "${tmp}/${archive}" | cut -d' ' -f1)"
-else
-  actual="$(shasum -a 256 "${tmp}/${archive}" | cut -d' ' -f1)"
-fi
-# "<hash>  <name>", or "<hash> *<name>" as sha256sum writes in binary mode.
-expected="$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1; exit }' "${tmp}/SHA256SUMS")"
-[ -n "$expected" ] || { echo "error: ${archive} is absent from SHA256SUMS" >&2; exit 1; }
-[ "$actual" = "$expected" ] || {
-  echo "error: checksum mismatch for ${archive}" >&2
-  echo "  expected ${expected}" >&2
-  echo "  actual   ${actual}" >&2
-  exit 1
-}
+verify "$archive"
+[ -z "$pack" ] || verify "$pack"
 
 # Provenance: verify what this machine can, and say what it could not.
 # SHA256SUMS above binds the archive to the checksum file; the cosign
@@ -203,20 +238,24 @@ if [ -z "$provenance" ] && command -v gh >/dev/null 2>&1 && gh_new_enough && gh 
   # Archives are attested by build-release.yml; releases before it was split
   # out were attested by release.yml. Either is this repository's own workflow
   # at the release tag.
-  for signer in build-release.yml release.yml; do
-    if gh attestation verify "${tmp}/${archive}" -R "$REPO" \
-         --signer-workflow "${REPO}/.github/workflows/${signer}" \
-         --source-ref "refs/tags/${VERSION}" \
-         --deny-self-hosted-runners >"${tmp}/verify.log" 2>&1; then
-      provenance="build provenance verified with gh attestation verify"
-      break
+  for file in "$archive" $pack; do
+    attested=""
+    for signer in build-release.yml release.yml; do
+      if gh attestation verify "${tmp}/${file}" -R "$REPO" \
+           --signer-workflow "${REPO}/.github/workflows/${signer}" \
+           --source-ref "refs/tags/${VERSION}" \
+           --deny-self-hosted-runners >"${tmp}/verify.log" 2>&1; then
+        attested=1
+        break
+      fi
+    done
+    if [ -z "$attested" ]; then
+      cat "${tmp}/verify.log" >&2
+      echo "error: the build provenance of ${file} does not verify; do not use this download" >&2
+      exit 1
     fi
   done
-  if [ -z "$provenance" ]; then
-    cat "${tmp}/verify.log" >&2
-    echo "error: the build provenance of ${archive} does not verify; do not use this download" >&2
-    exit 1
-  fi
+  provenance="build provenance verified with gh attestation verify"
 fi
 if [ -n "$provenance" ]; then
   echo "$provenance"
@@ -228,21 +267,25 @@ else
 fi
 
 # The release workflow packs graphlume, LICENSE, NOTICE and README.md at the
-# ROOT of the archive (.github/workflows/release.yml), so the binary is
+# ROOT of the archive (.github/workflows/build-release.yml), so the binary is
 # directly under $tmp. TestInstallersMatchTheReleaseWorkflow keeps this path
-# and the workflow in step.
-tar -xzf "${tmp}/${archive}" -C "$tmp"
+# and the workflow in step. The checksum already matched, so a .tar.xz that
+# does not unpack means this tar cannot read xz.
+case "$archive" in
+  *.tar.xz)
+    tar -xJf "${tmp}/${archive}" -C "$tmp" 2>"${tmp}/tar.log" || {
+      cat "${tmp}/tar.log" >&2
+      echo "error: could not unpack ${archive}: this machine's tar cannot read .tar.xz archives." >&2
+      echo "  Install xz (xz-utils on Debian and Ubuntu, xz on Alpine, Fedora and Homebrew) and run this again." >&2
+      exit 1
+    } ;;
+  *) tar -xzf "${tmp}/${archive}" -C "$tmp" ;;
+esac
 mkdir -p "$INSTALL_DIR"
-# Absolute and with links resolved, as GraphLume finds its own directory:
-# the full edition's share folder goes beside it, and dirname of a relative
-# --dir (such as .) named the wrong place.
+# Absolute and with links resolved, so the paths printed below are the real
+# ones even for a relative --dir (such as .).
 INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd -P)"
 extracted="${tmp}/graphlume"
-if [ "$FULL" = 1 ]; then
-  extracted="${tmp}/bin/graphlume"
-  [ -f "${tmp}/share/graphlume/toolchains/.graphlume-toolchains.json" ] \
-    || { echo "error: ${archive} holds no share/graphlume/toolchains" >&2; exit 1; }
-fi
 [ -f "$extracted" ] || { echo "error: graphlume is not where ${archive} should hold it" >&2; exit 1; }
 
 # There is one command and it has one name. This script once also linked a
@@ -258,25 +301,21 @@ if [ "$os" = "darwin" ] && command -v xattr >/dev/null 2>&1; then
   xattr -d com.apple.quarantine "${INSTALL_DIR}/graphlume" 2>/dev/null || true
 fi
 
-# The full edition's toolchains go beside the binary's directory, where it
-# looks for them (<bin>/../share/graphlume/toolchains). Replaced whole, so an
-# older edition's files never mix with this one's.
-if [ "$FULL" = 1 ]; then
-  share="$(dirname "$INSTALL_DIR")/share/graphlume"
-  mkdir -p "$share"
-  rm -rf "${share}/toolchains.new"
-  cp -R "${tmp}/share/graphlume/toolchains" "${share}/toolchains.new"
-  rm -rf "${share}/toolchains"
-  mv "${share}/toolchains.new" "${share}/toolchains"
-  if [ "$os" = "darwin" ] && command -v xattr >/dev/null 2>&1; then
-    xattr -dr com.apple.quarantine "${share}/toolchains" 2>/dev/null || true
-  fi
-  echo "installed ${share}/toolchains (the full edition's indexers; GraphLume only reads them)"
-  echo "check them any time with: graphlume doctor --verify-toolchains"
-fi
-
 echo "installed ${INSTALL_DIR}/graphlume"
 "${INSTALL_DIR}/graphlume" version
+
+# --full: the binary installs the pack itself, checking every file against the
+# pins compiled into it, into its toolchain cache for this user. --yes because
+# asking for --full was the consent; a policy that forbids installs still
+# refuses. It runs in the download folder, so no project's settings apply.
+if [ -n "$pack" ]; then
+  echo "installing the offline toolchain pack (${pack})"
+  (cd "$tmp" && "${INSTALL_DIR}/graphlume" indexers install --from "${tmp}/${pack}" --yes) || {
+    echo "error: graphlume is installed, but the toolchain pack was not. Run this installer with --full again, or run graphlume init to install indexers one by one." >&2
+    exit 1
+  }
+  echo "in a project, graphlume doctor --offline says what it can prove with no network"
+fi
 
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*) ;;

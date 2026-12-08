@@ -95,10 +95,41 @@ module proxy, at the exact version linked.
 
 - `github.com/cyphar/filepath-securejoin` v0.6.1 (BSD-3-Clause AND MPL-2.0): source at https://proxy.golang.org/github.com/cyphar/filepath-securejoin/@v/v0.6.1.zip
 
-## Model weights downloaded on request
+## Model weights
 
-Not compiled into the binary. `graphlume semantic enable` downloads this
-converted model after the user opts in, and verifies it against the SHA-256
-below. The licence text is kept beside the file (`<asset>.LICENSE`).
+Release binaries carry this converted model (compiled in with `-tags
+embedmodel`), so semantic search downloads nothing. A build without it
+(`go install`, a source build) downloads the same file after the user opts in
+and writes the licence beside it (`<asset>.LICENSE`). Either way the bytes are
+checked against the SHA-256 below.
 
 - `blink-code-16m-int8`: converted by GraphLume from [minishlab/blink-code-16M](https://huggingface.co/minishlab/blink-code-16M) at commit `2ffade466e57c827b49480cdb20aa69569467f6d` (MIT license). License: the model card's metadata declares the MIT license; the repository has no LICENSE file and names no copyright holder for the weights, so none is stated here. Attribution: the model card credits the Minish team, Stephan Tulkens and Thomas van Dongen. Asset `blink-code-16m-int8.glsm`, 16763550 bytes, SHA-256 `80c31de83d69bb246dbe03d0af4cab38a87e30173530b6011ba2cfce76c7f136`.
+
+```text
+blink-code-16m-int8.glsm is converted by GraphLume from the model weights of
+https://huggingface.co/minishlab/blink-code-16M at commit 2ffade466e57c827b49480cdb20aa69569467f6d.
+
+License: the model card's metadata declares the MIT license; the repository has no LICENSE file and names no copyright holder for the weights, so none is stated here.
+
+Attribution: the model card credits the Minish team, Stephan Tulkens and Thomas van Dongen.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

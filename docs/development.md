@@ -56,7 +56,9 @@ at the first failure, so a green local run is a green CI run. Three of its steps
 need what not every machine has: the portal end-to-end tests (Playwright
 installed in `tests/portal`), the CGO parser differential (a C compiler) and the
 zero-egress gate (a running docker and the pinned model asset, from
-`GRAPHLUME_MODEL_ASSET=<file>` or the `models-v1` release). Each is skipped with
+`GRAPHLUME_MODEL_ASSET=<file>` or rebuilt from the upstream weights by
+`scripts/release/build-model.sh`; the same asset runs the `-tags embedmodel`
+tests of the built-in model). Each is skipped with
 a notice when its prerequisite is missing, and the run ends by listing what it
 skipped; `GRAPHLUME_CI_STRICT=1` makes a skip a failure.
 

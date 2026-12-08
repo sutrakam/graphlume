@@ -20,6 +20,7 @@ func TestVerifyPublishedRunsTheDocumentedCommands(t *testing.T) {
 		"--deny-self-hosted-runners",
 		"install.sh",
 		"verified with cosign",
+		`ARCHIVE="graphlume_${TAG}_linux_amd64.tar.xz"`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("verify-published.sh lacks %q", want)

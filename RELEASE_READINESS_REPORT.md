@@ -72,7 +72,7 @@ its walk budget and is then reported as not measured (`-1`) rather than guessed.
 - **By design — Java in Docker needs no per-repository consent.** The build runs inside the container; `allow_repo_build: false` now refuses it (#20). Documented in `docs/security.md`.
 - **Compatibility — cached `.scip` files written before 1.1.0** have no recorded SHA-256; each is accepted once and stamped, then checked on every later import.
 - **`index` on a fresh project asks for `init` first** (by design).
-- **Release blocker outside the code — `models-v1` is not published on origin.** The Release workflow's zero-egress step downloads `blink-code-16m-int8.glsm` from `releases/download/models-v1` (404 today), and `semantic enable` downloads from there too. The asset was rebuilt here from the pinned upstream commit, byte-identical to the pin (SHA-256 `80c31de8…f136`, 16,763,550 bytes), with its licence note; it needs uploading as release `models-v1` before tagging v1.1.0.
+- **`models-v1` is no longer a release blocker.** Release binaries carry the semantic model (`-tags embedmodel`); the release and CI workflows rebuild it from the pinned upstream weights with `scripts/release/build-model.sh`, which refuses any file that does not match the pinned SHA-256. Only a source build without the model still downloads from `models-v1`, which stays unpublished; such a build uses `--model-dir` or `GRAPHLUME_MODEL_MIRROR`.
 
 ## Final gates
 

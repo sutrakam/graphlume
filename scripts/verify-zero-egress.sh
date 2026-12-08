@@ -29,7 +29,7 @@
 # the only download, and it happens outside the container. ZERO_EGRESS_LOG=FILE
 # keeps every command's output.
 #
-# --full-image TAG checks the full edition's image (Dockerfile.full) instead:
+# --full-image TAG checks the full image (Dockerfile.full) instead:
 # no binary is built, no model asset is read and no module cache is made. The
 # image runs with --network none, as root so the script can write its mixed
 # repository (Go, TypeScript and Python: go.mod, tsconfig.json, pyproject.toml)

@@ -67,7 +67,7 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json \
   --certificate-identity https://github.com/satyendrakumarsingh/graphlume/.github/workflows/release.yml@refs/tags/v<version> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   SHA256SUMS
-gh attestation verify graphlume_<version>_<os>_<arch>.tar.gz \
+gh attestation verify graphlume_<version>_<os>_<arch>.tar.xz \
   --repo satyendrakumarsingh/graphlume \
   --signer-workflow satyendrakumarsingh/graphlume/.github/workflows/build-release.yml \
   --source-ref refs/tags/v<version> \

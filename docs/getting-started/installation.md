@@ -18,7 +18,15 @@ To choose the directory or a specific release, pass the script its options:
 curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh -s -- --dir /usr/local/bin --version v1.0.0
 ```
 
-It needs `curl`, `tar` and `awk`, and writing to `/usr/local/bin` needs permission to do so.
+It needs `curl`, `tar` and `awk`, and writing to `/usr/local/bin` needs permission to do so. From v1.1.0 the archives are `.tar.xz`, so `tar` must read xz: the `tar` on macOS does; on Linux, GNU `tar` needs the `xz` program (package `xz-utils` on Debian and Ubuntu, `xz` on Alpine and Fedora). Without it the script stops and says so. Earlier releases (`--version v1.0.0`) are `.tar.gz` and install as before.
+
+To work offline from the first run, add `--full`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh -s -- --full
+```
+
+*After installing the binary it downloads `graphlume-toolchains_<tag>_<platform>.tar.gz`, the offline toolchain pack for your machine (every pinned compiler indexer, and Node.js except on musl Linux; about 150 MB), verifies it against `SHA256SUMS` like the archive, and runs `graphlume indexers install --from <pack> --yes`, which checks every file against the pins compiled into the binary. On musl Linux (Alpine) it fetches the `linux-musl_amd64` pack; arm64 musl has none, and `--full` is refused there. On a machine with no network, download the pack for that machine's platform from the release and run `graphlume indexers install --from <pack>` yourself.*
 
 ### Windows (PowerShell)
 ```powershell
@@ -80,7 +88,7 @@ go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
 
 Download precompiled, checksummed binaries from the [GitHub Releases page](https://github.com/sutrakam/graphlume/releases):
 
-The archive names carry the release tag. For v1.0.0, the current release:
+The archive names carry the release tag. For v1.0.0, the current release (from v1.1.0 the macOS and Linux archives end in `.tar.xz` instead of `.tar.gz`):
 
 | Target | Architecture | Archive |
 |---|---|---|
@@ -92,7 +100,7 @@ The archive names carry the release tag. For v1.0.0, the current release:
 | **Windows AMD64** | Windows 10 / 11 x86_64 | `graphlume_v1.0.0_windows_amd64.zip`, or the bare `graphlume.exe` |
 | **Windows ARM64** | Windows 11 on Arm (from v1.1.0) | `graphlume_<tag>_windows_arm64.zip` |
 
-Every archive holds the binary, `LICENSE`, `NOTICE` and `README.md` at its top level, with no enclosing directory. Unpack it and move `graphlume` (or `graphlume.exe`) to a directory on your `PATH`. A binary downloaded with a browser on macOS is quarantined; `xattr -d com.apple.quarantine graphlume` clears it.
+Every archive holds the binary, `LICENSE`, `NOTICE` and `README.md` at its top level, with no enclosing directory. Unpack it (`tar -xJf` for a `.tar.xz`) and move `graphlume` (or `graphlume.exe`) to a directory on your `PATH`. A binary downloaded with a browser on macOS is quarantined; `xattr -d com.apple.quarantine graphlume` clears it.
 
 Verify integrity using `SHA256SUMS`, downloaded from the same release into the same directory:
 ```bash

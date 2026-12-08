@@ -10,10 +10,10 @@ compiled and nothing runs at install time: there is no Python code in the
 package at all. The platform tag in each wheel's name makes pip choose the one
 the machine can run:
 
-    graphlume_<tag>_darwin_arm64.tar.gz -> macosx_12_0_arm64
-    graphlume_<tag>_darwin_amd64.tar.gz -> macosx_12_0_x86_64
-    graphlume_<tag>_linux_amd64.tar.gz  -> manylinux_2_17_x86_64 (+ musllinux)
-    graphlume_<tag>_linux_arm64.tar.gz  -> manylinux_2_17_aarch64 (+ musllinux)
+    graphlume_<tag>_darwin_arm64.tar.xz -> macosx_12_0_arm64
+    graphlume_<tag>_darwin_amd64.tar.xz -> macosx_12_0_x86_64
+    graphlume_<tag>_linux_amd64.tar.xz  -> manylinux_2_17_x86_64 (+ musllinux)
+    graphlume_<tag>_linux_arm64.tar.xz  -> manylinux_2_17_aarch64 (+ musllinux)
     graphlume_<tag>_windows_amd64.zip   -> win_amd64
     graphlume_<tag>_windows_arm64.zip   -> win_arm64
 
@@ -37,11 +37,11 @@ SUMMARY = "Deterministic code intelligence and change safety for AI coding agent
 HOMEPAGE = "https://github.com/sutrakam/graphlume"
 
 PLATFORMS = [
-    ("darwin_arm64", "tar.gz", "graphlume", "macosx_12_0_arm64"),
-    ("darwin_amd64", "tar.gz", "graphlume", "macosx_12_0_x86_64"),
-    ("linux_amd64", "tar.gz", "graphlume",
+    ("darwin_arm64", "tar.xz", "graphlume", "macosx_12_0_arm64"),
+    ("darwin_amd64", "tar.xz", "graphlume", "macosx_12_0_x86_64"),
+    ("linux_amd64", "tar.xz", "graphlume",
      "manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64"),
-    ("linux_arm64", "tar.gz", "graphlume",
+    ("linux_arm64", "tar.xz", "graphlume",
      "manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64"),
     ("windows_amd64", "zip", "graphlume.exe", "win_amd64"),
     ("windows_arm64", "zip", "graphlume.exe", "win_arm64"),
@@ -57,7 +57,7 @@ def read_member(archive, fmt, member):
     if fmt == "zip":
         with zipfile.ZipFile(archive) as z:
             return z.read(member)
-    with tarfile.open(archive, "r:gz") as t:
+    with tarfile.open(archive, "r:xz") as t:
         f = t.extractfile(member)
         if f is None:
             die("%s has no file %s" % (archive, member))

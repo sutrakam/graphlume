@@ -7,6 +7,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic/builtin"
 )
 
 // Ask is how the caller may obtain consent. Every field is something the
@@ -56,6 +57,8 @@ type Outcome struct {
 //   - --no-semantic: nothing.
 //   - an asset or a download a restriction forbids: an error, before anyone
 //     is asked; no consent (--yes, --semantic) overrides it.
+//   - the model is built into this binary: nothing is downloaded, so nobody
+//     is asked; consent is recorded and the built-in bytes are used.
 //   - consent already covers the pinned asset and the asset is in the cache
 //     (or --model-dir holds it): use it. Nothing is fetched and nobody is
 //     asked.
@@ -88,6 +91,16 @@ func Enable(ctx context.Context, ask Ask, o Options) (Outcome, error) {
 		return Outcome{}, err
 	}
 	covered := current.Covers(pin.ModelID, pin.SHA256)
+	if builtin.Has(pin) {
+		// The model is part of this binary: there is no download to ask
+		// about, and no file to put in the cache.
+		if !covered {
+			if err := config.RecordSemanticConsent(userConfig, pin.ModelID, pin.SHA256); err != nil {
+				return Outcome{}, err
+			}
+		}
+		return Outcome{Enabled: true, Result: Result{Source: SourceBuiltin}}, nil
+	}
 	if !covered || !o.available() {
 		// A restriction is final: nobody is asked to approve a download
 		// that cannot happen, and --yes or --semantic does not lift it.

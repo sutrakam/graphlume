@@ -4,6 +4,12 @@
 // the asset from the same upstream commit and compare SHA-256.
 //
 //	go run ./scripts/release/semanticmodel -in DIR -out FILE [-model ID]
+//	go run ./scripts/release/semanticmodel -check FILE [-model ID]
+//	go run ./scripts/release/semanticmodel -upstream [-model ID]
+//
+// -check verifies an asset against the pin's size and SHA-256; -upstream
+// prints the pin's upstream repository and commit, for the release step
+// that fetches the weights (scripts/release/build-model.sh).
 //
 // -model names a pinned registry entry (internal/semantic/registry.go) whose
 // upstream repository, commit and license are recorded in the header; the
@@ -39,8 +45,29 @@ func run(args []string, stdout io.Writer) error {
 	commit := fs.String("upstream-commit", "", "override the upstream commit")
 	license := fs.String("license", "", "override the license")
 	maxLength := fs.Int("max-length", 512, "model2vec encode max_length in tokens")
+	check := fs.String("check", "", "verify this asset against the pin and exit")
+	upstream := fs.Bool("upstream", false, "print the pin's upstream repository and commit and exit")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *check != "" || *upstream {
+		pin, ok := semantic.LookupPin(*model)
+		if !ok {
+			return fmt.Errorf("no pinned model %q", *model)
+		}
+		if *upstream {
+			fmt.Fprintf(stdout, "%s %s\n", pin.UpstreamRepo, pin.UpstreamCommit)
+			return nil
+		}
+		b, err := os.ReadFile(*check) // #nosec G304 -- a release tool reading the file its operator named
+		if err != nil {
+			return err
+		}
+		if got := sumHex(b); int64(len(b)) != pin.Size || got != pin.SHA256 {
+			return fmt.Errorf("%s is %d bytes with sha256 %s; %s pins %d bytes with sha256 %s", *check, len(b), got, pin.ModelID, pin.Size, pin.SHA256)
+		}
+		fmt.Fprintf(stdout, "%s  %d  %s (matches the pin)\n", pin.SHA256, pin.Size, pin.ModelID)
+		return nil
 	}
 	if *in == "" || *out == "" {
 		return errors.New("-in and -out are required")

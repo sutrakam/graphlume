@@ -1,11 +1,11 @@
-GraphLume container image, full edition (Dockerfile.full): notices
+GraphLume container image, full (Dockerfile.full): notices
 
 The image is built FROM debian:bookworm-slim. Beyond the Debian base it contains:
 
   /usr/local/bin/graphlume                 GraphLume, Apache-2.0. Its linked Go
                                            modules and their licences are listed
                                            in /usr/share/doc/graphlume/THIRD_PARTY.md.
-  /usr/local/share/graphlume/toolchains/   The full edition's compiler indexers and
+  /usr/local/share/graphlume/toolchains/   The toolchain pack's compiler indexers and
                                            Node.js, each downloaded from its upstream
                                            release and checked against the digest
                                            pinned in GraphLume. Every item, its

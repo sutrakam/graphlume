@@ -61,6 +61,9 @@ jobs:
       # One toolchain pack per platform, from the pins compiled into this
       # commit. Their digests are stamped into every binary below, so init
       # downloads its pack under a compile-time digest like any other pin.
+      # The packs are also the offline pack users install by hand
+      # (graphlume indexers install --from <pack>, or install.sh --full).
+      # They stay .tar.gz: the binary reads them.
       - name: Build Toolchain Packs
         shell: bash
         env:
@@ -70,7 +73,6 @@ jobs:
           mkdir -p dist
           PACK_BIN="$RUNNER_TEMP/graphlume-pack/graphlume"
           go build -trimpath -o "$PACK_BIN" ./cmd/graphlume
-          echo "PACK_BIN=$PACK_BIN" >> "$GITHUB_ENV"
           digests=""
           for platform in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 linux-musl/amd64 windows/amd64 windows/arm64; do
             name="graphlume-toolchains_${VERSION}_${platform/\//_}.tar.gz"
@@ -79,6 +81,14 @@ jobs:
             digests="${digests:+$digests,}${platform}=${sum}"
           done
           echo "PACK_DIGESTS=$digests" >> "$GITHUB_ENV"
+
+      # The semantic search model is compiled into every binary (-tags
+      # embedmodel), so turning semantic search on downloads nothing. It is
+      # rebuilt here from the upstream weights at the pinned commit and must
+      # match the SHA-256 pinned in internal/semantic/registry.go.
+      - name: Build the Built-in Semantic Model
+        shell: bash
+        run: scripts/release/build-model.sh
 
       - name: Cross-compile Multi-arch Targets and Create Universal Binary
         shell: bash
@@ -94,17 +104,19 @@ jobs:
 
           mkdir -p dist
 
+          # The macOS and Linux archives are .tar.xz (xz -9e); the Windows
+          # archives and graphlume-mac.zip are .zip.
           echo "==> Building darwin/amd64"
           mkdir -p dist/darwin_amd64
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o dist/darwin_amd64/graphlume ./cmd/graphlume
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/darwin_amd64/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/darwin_amd64/
-          tar -czf "dist/graphlume_${VERSION}_darwin_amd64.tar.gz" -C dist/darwin_amd64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md
+          tar -cf - -C dist/darwin_amd64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_darwin_amd64.tar.xz"
 
           echo "==> Building darwin/arm64"
           mkdir -p dist/darwin_arm64
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o dist/darwin_arm64/graphlume ./cmd/graphlume
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/darwin_arm64/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/darwin_arm64/
-          tar -czf "dist/graphlume_${VERSION}_darwin_arm64.tar.gz" -C dist/darwin_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md
+          tar -cf - -C dist/darwin_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_darwin_arm64.tar.xz"
 
           echo "==> Creating universal macOS binary (graphlume-mac.zip)"
           sudo apt-get update && sudo apt-get install -y llvm zip
@@ -117,58 +129,41 @@ jobs:
 
           echo "==> Building linux/amd64"
           mkdir -p dist/linux_amd64
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o dist/linux_amd64/graphlume ./cmd/graphlume
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_amd64/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_amd64/
-          tar -czf "dist/graphlume_${VERSION}_linux_amd64.tar.gz" -C dist/linux_amd64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md
+          tar -cf - -C dist/linux_amd64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_amd64.tar.xz"
 
           echo "==> Building linux/arm64"
           mkdir -p dist/linux_arm64
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o dist/linux_arm64/graphlume ./cmd/graphlume
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_arm64/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_arm64/
-          tar -czf "dist/graphlume_${VERSION}_linux_arm64.tar.gz" -C dist/linux_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md
+          tar -cf - -C dist/linux_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_arm64.tar.xz"
 
           echo "==> Building linux/amd64 (cgo parser)"
           sudo apt-get install -y gcc-aarch64-linux-gnu
           mkdir -p dist/linux_amd64_cgo
-          CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -tags cgo_parser -trimpath -ldflags "$ldflags" -o dist/linux_amd64_cgo/graphlume ./cmd/graphlume
+          CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -tags cgo_parser,embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_amd64_cgo/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_amd64_cgo/
-          tar -czf "dist/graphlume_${VERSION}_linux_amd64_cgo.tar.gz" -C dist/linux_amd64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md
+          tar -cf - -C dist/linux_amd64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_amd64_cgo.tar.xz"
 
           echo "==> Building linux/arm64 (cgo parser)"
           mkdir -p dist/linux_arm64_cgo
-          CC=aarch64-linux-gnu-gcc CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -tags cgo_parser -trimpath -ldflags "$ldflags" -o dist/linux_arm64_cgo/graphlume ./cmd/graphlume
+          CC=aarch64-linux-gnu-gcc CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -tags cgo_parser,embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_arm64_cgo/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_arm64_cgo/
-          tar -czf "dist/graphlume_${VERSION}_linux_arm64_cgo.tar.gz" -C dist/linux_arm64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md
+          tar -cf - -C dist/linux_arm64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_arm64_cgo.tar.xz"
 
           echo "==> Building windows/amd64"
           mkdir -p dist/windows_amd64
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$ldflags" -o dist/windows_amd64/graphlume.exe ./cmd/graphlume
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/windows_amd64/graphlume.exe ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/windows_amd64/
           (cd dist/windows_amd64 && zip -qr "../graphlume_${VERSION}_windows_amd64.zip" graphlume.exe LICENSE NOTICE README.md THIRD_PARTY.md)
           cp dist/windows_amd64/graphlume.exe dist/graphlume.exe
 
           echo "==> Building windows/arm64"
           mkdir -p dist/windows_arm64
-          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o dist/windows_arm64/graphlume.exe ./cmd/graphlume
+          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/windows_arm64/graphlume.exe ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/windows_arm64/
           (cd dist/windows_arm64 && zip -qr "../graphlume_${VERSION}_windows_arm64.zip" graphlume.exe LICENSE NOTICE README.md THIRD_PARTY.md)
-
-          echo "==> Building the full edition (bin/graphlume + share/graphlume/toolchains)"
-          for t in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64 windows_arm64; do
-            exe=graphlume
-            case "$t" in windows_*) exe=graphlume.exe ;; esac
-            full="dist/full_${t}"
-            mkdir -p "${full}/bin"
-            cp "dist/${t}/${exe}" "${full}/bin/${exe}"
-            cp LICENSE NOTICE README.md THIRD_PARTY.md "${full}/"
-            "$PACK_BIN" indexers stage --from "dist/graphlume-toolchains_${VERSION}_${t}.tar.gz" --into "${full}/share/graphlume/toolchains"
-            if [ "$exe" = graphlume.exe ]; then
-              (cd "$full" && zip -qr "../graphlume-full_${VERSION}_${t}.zip" bin share LICENSE NOTICE README.md THIRD_PARTY.md)
-            else
-              tar -czf "dist/graphlume-full_${VERSION}_${t}.tar.gz" -C "$full" bin share LICENSE NOTICE README.md THIRD_PARTY.md
-            fi
-            rm -rf "$full"
-          done
 
           echo "==> Checking each binary's linked modules against THIRD_PARTY.md"
           go run ./cmd/graphlume licenses --gate \
@@ -181,7 +176,7 @@ jobs:
 
           echo "==> Generating SHA256 checksums"
           # shellcheck disable=SC2035
-          (cd dist && shasum -a 256 *.tar.gz *.zip *.exe > SHA256SUMS)
+          (cd dist && shasum -a 256 *.tar.xz *.tar.gz *.zip *.exe > SHA256SUMS)
           cat dist/SHA256SUMS
 
       - name: Verify Version Stamp
@@ -194,6 +189,7 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
+            dist/*.tar.xz
             dist/*.tar.gz
             dist/*.zip
             dist/graphlume.exe
@@ -203,6 +199,7 @@ jobs:
         with:
           name: graphlume-release-${{ inputs.version }}
           path: |
+            dist/*.tar.xz
             dist/*.tar.gz
             dist/*.zip
             dist/graphlume.exe

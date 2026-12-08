@@ -33,6 +33,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic/builtin"
 )
 
 // MirrorEnv names a base URL to download pinned assets from instead of the
@@ -61,6 +62,9 @@ const (
 	SourceDownload Source = "download"
 	SourceMirror   Source = "mirror"
 	SourceModelDir Source = "model-dir"
+	// SourceBuiltin is the model compiled into this binary: nothing was
+	// downloaded or written.
+	SourceBuiltin Source = "built-in"
 )
 
 // Options says which model and where to look.
@@ -441,14 +445,19 @@ func licenseIsCurrent(path string, pin semantic.Pin) bool {
 	return err == nil && string(b) == pin.LicenseText
 }
 
-// Open is the runtime path: the model a user consented to, read from the
-// cache once, checked against its pin (size and SHA-256) and decoded from
+// Open is the runtime path: the model a user consented to, from this binary
+// when it carries it (the path is then empty), otherwise read from the cache
+// once, checked against its pin (size and SHA-256) and decoded from
 // those same bytes, so the file cannot be swapped between the check and the
 // load. It never dials. Callers fail open on its error: one diagnostic, then
 // lexical-only results.
 func Open(c config.SemanticConsent, pin semantic.Pin, cacheDir string) (*semantic.Model, string, error) {
 	if !c.Covers(pin.ModelID, pin.SHA256) {
 		return nil, "", fmt.Errorf("%w (%s); run `graphlume semantic enable`", ErrNotConsented, pin.ModelID)
+	}
+	if b, ok := builtin.Asset(pin); ok {
+		m, err := decode(b, pin)
+		return m, "", err
 	}
 	if cacheDir == "" {
 		cacheDir = DefaultCacheDir()
@@ -461,15 +470,17 @@ func Open(c config.SemanticConsent, pin semantic.Pin, cacheDir string) (*semanti
 		}
 		return nil, path, err
 	}
+	m, err := decode(data, pin)
+	return m, path, err
+}
+
+// decode turns verified asset bytes into a model.
+func decode(data []byte, pin semantic.Pin) (*semantic.Model, error) {
 	a, err := semantic.Decode(data, semantic.Expect{ModelID: pin.ModelID, Dim: pin.Dim})
 	if err != nil {
-		return nil, path, err
+		return nil, err
 	}
-	m, err := semantic.NewModel(a)
-	if err != nil {
-		return nil, path, err
-	}
-	return m, path, nil
+	return semantic.NewModel(a)
 }
 
 // readPinned reads the file at path, refusing it unless it is a regular file

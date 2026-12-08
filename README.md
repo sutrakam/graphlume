@@ -125,7 +125,7 @@ note:  This is a LOWER BOUND. Do not treat an empty result as proof that nothing
 curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh
 ```
 
-For the full edition, the same binary with every pinned compiler indexer and Node.js beside it so code is compiler-proven offline from the first run (about 150 MB; macOS and glibc Linux), end the command with `| sh -s -- --full`.
+The binary carries the semantic search model, so turning semantic search on downloads nothing. To also install the offline toolchain pack, every pinned compiler indexer and Node.js for this machine so code is compiler-proven offline from the first run (about 150 MB), end the command with `| sh -s -- --full`. The macOS and Linux archives are `.tar.xz`; the installer needs a `tar` that reads xz (macOS has one; on Linux install `xz-utils` or `xz` if it is missing).
 
 <details>
 <summary>Windows, Homebrew, npm, Go, container, pipx/uv, Nix, AUR, .deb/.rpm</summary>

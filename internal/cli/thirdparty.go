@@ -272,21 +272,25 @@ func renderThirdParty(mods []moduleInfo) string {
 	return b.String()
 }
 
-// modelWeightsSection names the model weights GraphLume downloads when the
-// user opts in to semantic search. They are not compiled into the binary and
-// are not Go modules, so they have no row above; but they are third-party
-// material under their own licence, generated here from the same pins the
-// binary verifies against. Bullets, not table rows: --check compares module
-// rows only.
+// modelWeightsSection names the model weights release binaries carry for
+// semantic search (and that a build without them downloads when the user
+// opts in). They are not Go modules, so they have no row above; but they are
+// third-party material under their own licence, generated here from the same
+// pins the binary verifies against, with the licence text in full because
+// the weights travel inside the binary. Bullets, not table rows: --check
+// compares module rows only.
 func modelWeightsSection() string {
 	var b strings.Builder
-	b.WriteString("\n## Model weights downloaded on request\n\n")
-	b.WriteString("Not compiled into the binary. `graphlume semantic enable` downloads this\n")
-	b.WriteString("converted model after the user opts in, and verifies it against the SHA-256\n")
-	b.WriteString("below. The licence text is kept beside the file (`<asset>.LICENSE`).\n\n")
+	b.WriteString("\n## Model weights\n\n")
+	b.WriteString("Release binaries carry this converted model (compiled in with `-tags\n")
+	b.WriteString("embedmodel`), so semantic search downloads nothing. A build without it\n")
+	b.WriteString("(`go install`, a source build) downloads the same file after the user opts in\n")
+	b.WriteString("and writes the licence beside it (`<asset>.LICENSE`). Either way the bytes are\n")
+	b.WriteString("checked against the SHA-256 below.\n\n")
 	for _, p := range semantic.Pins() {
 		fmt.Fprintf(&b, "- `%s`: converted by GraphLume from [%s](%s) at commit `%s` (%s license). License: %s. Attribution: the model card credits %s. Asset `%s`, %d bytes, SHA-256 `%s`.\n",
 			p.ModelID, p.UpstreamRepo, p.UpstreamURL(), p.UpstreamCommit, p.License, p.Declaration, p.Attribution, p.AssetName, p.Size, p.SHA256)
+		fmt.Fprintf(&b, "\n```text\n%s```\n", p.LicenseText)
 	}
 	return b.String()
 }

@@ -73,3 +73,6 @@ docs/internal/
 docs/archive/
 /scripts/compat/out/
 .graphlume/tee/
+
+# The built-in semantic model: rebuilt by scripts/release/build-model.sh, never committed
+/internal/semantic/builtin/*.glsm

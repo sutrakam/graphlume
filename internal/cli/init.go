@@ -66,13 +66,14 @@ func newInitCmd(g *Global) *cobra.Command {
    accepts only the [Y/n] offers; a repository build also needs --allow-repo-build; a toolchain
    is never installed without a yes typed at a terminal. A failure is reported and indexing
    always goes on.
-5. Offers semantic (by-meaning) search, which is off until you say yes (when --semantic or --all is
-   passed). At a terminal --all names the model, its size, where it comes from and its SHA-256, and
-   asks [Y/n]. Without a terminal --all downloads it only with --yes (it is small, pinned and
-   verified, like the indexers); otherwise it skips with one line and makes no request. --semantic
-   downloads without a question: the flag is the consent. --no-semantic skips it. A model that
-   fails its checksum is never kept: --semantic exits non-zero, --all warns and carries on. On an
-   existing repository, --semantic is the same as 'graphlume semantic enable'.
+5. Turns on semantic (by-meaning) search (when --semantic or --all is passed). Release builds carry
+   the model, so this downloads nothing and asks nothing; --no-semantic leaves it off, and an earlier
+   no is kept. A build without the model offers the download instead: at a terminal --all names the
+   model, its size, where it comes from and its SHA-256, and asks [Y/n]; without a terminal it
+   downloads only with --yes, and otherwise skips with one line and makes no request. --semantic
+   downloads without a question: the flag is the consent. A model that fails its checksum is never
+   kept: --semantic exits non-zero, --all warns and carries on. On an existing repository,
+   --semantic is the same as 'graphlume semantic enable'.
 6. Performs initial indexing and reference resolution (when --index or --all is passed).
 7. Registers the Claude Code hook that wraps noisy commands and answers whole-file reads and
    symbol searches from the index (when --claude is passed). It changes how Claude Code's tool
@@ -489,7 +490,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().StringVar(&ide, "ide", "", "all: register the MCP server in every supported coding agent and IDE detected on this machine (an alias of --agents)")
 	cmd.Flags().BoolVar(&withRules, "rules", false, "inject agent guidance into AGENTS.md / .cursorrules")
 	cmd.Flags().BoolVar(&withIndexers, "indexers", false, "walk through the compiler indexers detected languages need, before indexing (implied by --all); says what each download is and asks first")
-	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search: download the small pinned model, verify it and embed the index, without asking (the flag is the consent; on an existing repository, run \"graphlume semantic enable\" instead)")
+	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search and embed the index, without asking (the flag is the consent); a build without the built-in model downloads the small pinned model and verifies it first (on an existing repository, run \"graphlume semantic enable\" instead)")
 	cmd.Flags().BoolVar(&noSemantic, "no-semantic", false, "with --all, do everything except the semantic search model")
 	cmd.Flags().BoolVar(&assumeYes, "yes", false, "without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with --all, the semantic search model; never a toolchain or a repository build")
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let setup generate compile_commands.json by running the repository's own build, and let resolve run indexers that execute code the repository chooses")

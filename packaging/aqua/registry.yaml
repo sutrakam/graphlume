@@ -11,10 +11,15 @@ packages:
     files:
       - name: graphlume
     asset: graphlume_{{.Version}}_{{.OS}}_{{.Arch}}.{{.Format}}
-    format: tar.gz
+    format: tar.xz
     overrides:
       - goos: windows
         format: zip
+    # From v1.1.0 the macOS and Linux archives are .tar.xz; v1.0.0's are .tar.gz.
+    version_constraint: semver(">= 1.1.0")
+    version_overrides:
+      - version_constraint: "true"
+        format: tar.gz
     supported_envs:
       - darwin
       - linux

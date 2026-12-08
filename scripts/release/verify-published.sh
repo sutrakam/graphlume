@@ -10,10 +10,13 @@
 set -euo pipefail
 REPO="${REPO:-sutrakam/graphlume}"
 TAG="${1:-$(gh release view --repo "$REPO" --json tagName --jq .tagName)}"
-ARCHIVE="graphlume_${TAG}_linux_amd64.tar.gz"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 cd "$work"
-gh release download "$TAG" --repo "$REPO" --pattern "$ARCHIVE" --pattern SHA256SUMS --pattern SHA256SUMS.sigstore.json
+gh release download "$TAG" --repo "$REPO" --pattern SHA256SUMS --pattern SHA256SUMS.sigstore.json
+# The archives are .tar.xz from v1.1.0; v1.0.0 published .tar.gz.
+ARCHIVE="graphlume_${TAG}_linux_amd64.tar.xz"
+awk -v n="$ARCHIVE" '$2 == n || $2 == "*" n { f = 1 } END { exit !f }' SHA256SUMS || ARCHIVE="graphlume_${TAG}_linux_amd64.tar.gz"
+gh release download "$TAG" --repo "$REPO" --pattern "$ARCHIVE"
 
 cosign verify-blob \
   --bundle SHA256SUMS.sigstore.json \

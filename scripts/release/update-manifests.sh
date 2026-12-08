@@ -8,15 +8,12 @@
 # workflow publishes, so nothing is typed by hand:
 #
 #   packaging/scoop/graphlume.json           version, url, hash
-#   packaging/scoop/graphlume-full.json      version, url, hash
 #   packaging/winget/*.yaml                   PackageVersion, InstallerUrl,
 #                                             InstallerSha256, ReleaseDate,
 #                                             ReleaseNotesUrl
-#   packaging/winget-full/*.yaml              the same fields, for the full edition
 #   packaging/mcpb/manifest.json              version
 #   packaging/homebrew/graphlume.rb          the whole formula, rendered by
 #                                             render-homebrew-formula.sh
-#   packaging/homebrew/graphlume-full.rb     the full edition's formula (--full)
 #   server.json                               version, image tag, npm package version, bundle URLs
 #                                             and fileSha256
 #
@@ -139,16 +136,6 @@ rewrite "$scoop" \
   --arg v "$ver" --arg u "$win_url" --arg h "$win_hash"
 echo "updated ${scoop#"$root"/}"
 
-win_full_zip="graphlume-full_${tag}_windows_amd64.zip"
-win_full_hash="$(hash_of "$win_full_zip")"
-is_sha256 "$win_full_hash" || { echo "error: ${win_full_zip} is absent from the checksums" >&2; exit 1; }
-win_full_url="${base}/${win_full_zip}"
-scoop_full="$root/packaging/scoop/graphlume-full.json"
-rewrite "$scoop_full" \
-  '.version = $v | .architecture."64bit".url = $u | .architecture."64bit".hash = $h' \
-  --arg v "$ver" --arg u "$win_full_url" --arg h "$win_full_hash"
-echo "updated ${scoop_full#"$root"/}"
-
 # --- winget ------------------------------------------------------------------
 winget="$root/packaging/winget"
 id="Sutrakam.GraphLume"
@@ -161,28 +148,12 @@ set_yaml "$winget/$id.installer.yaml" ReleaseDate "$date"
 set_yaml "$winget/$id.locale.en-US.yaml" ReleaseNotesUrl "https://github.com/${REPO}/releases/tag/${tag}"
 echo "updated ${winget#"$root"/}/$id.*.yaml"
 
-wingetfull="$root/packaging/winget-full"
-fid="Sutrakam.GraphLume.Full"
-for f in "$wingetfull/$fid.yaml" "$wingetfull/$fid.installer.yaml" "$wingetfull/$fid.locale.en-US.yaml"; do
-  set_yaml "$f" PackageVersion "$ver"
-done
-set_yaml "$wingetfull/$fid.installer.yaml" InstallerUrl "$win_full_url"
-set_yaml "$wingetfull/$fid.installer.yaml" InstallerSha256 "$(printf '%s' "$win_full_hash" | tr '[:lower:]' '[:upper:]')"
-set_yaml "$wingetfull/$fid.installer.yaml" ReleaseDate "$date"
-set_yaml "$wingetfull/$fid.locale.en-US.yaml" ReleaseNotesUrl "https://github.com/${REPO}/releases/tag/${tag}"
-echo "updated ${wingetfull#"$root"/}/$fid.*.yaml"
-
 # --- Homebrew ----------------------------------------------------------------
 # The release job copies this file into sutrakam/homebrew-tap.
 brew="$root/packaging/homebrew/graphlume.rb"
 "$(dirname "$0")/render-homebrew-formula.sh" "$tag" "$sums" > "$tmp/formula"
 cat "$tmp/formula" > "$brew"
 echo "updated ${brew#"$root"/}"
-
-brew_full="$root/packaging/homebrew/graphlume-full.rb"
-"$(dirname "$0")/render-homebrew-formula.sh" "$tag" "$sums" --full > "$tmp/formula-full"
-cat "$tmp/formula-full" > "$brew_full"
-echo "updated ${brew_full#"$root"/}"
 
 # --- MCP bundle manifest -----------------------------------------------------
 mcpb="$root/packaging/mcpb/manifest.json"

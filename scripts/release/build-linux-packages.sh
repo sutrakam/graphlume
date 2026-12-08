@@ -3,7 +3,7 @@
 #
 #   scripts/release/build-linux-packages.sh v1.1.0 dist <out-dir>
 #
-# For amd64 and arm64 it extracts graphlume_<tag>_linux_<arch>.tar.gz, writes
+# For amd64 and arm64 it extracts graphlume_<tag>_linux_<arch>.tar.xz, writes
 # shell completions with the binary for the build machine's own platform when
 # it can run it (else with the packaged one), and runs nfpm with
 # packaging/nfpm/nfpm.yaml. The packages hold the release binary byte for
@@ -23,11 +23,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 for arch in amd64 arm64; do
-	archive="$dist/graphlume_v${ver}_linux_${arch}.tar.gz"
+	archive="$dist/graphlume_v${ver}_linux_${arch}.tar.xz"
 	[ -f "$archive" ] || { echo "build-linux-packages: missing $archive" >&2; exit 1; }
 	dir="$work/$arch"
 	mkdir -p "$dir/completions"
-	tar -xzf "$archive" -C "$dir"
+	tar -xJf "$archive" -C "$dir"
 	# Completions need a binary that runs here: the packaged one on a Linux
 	# machine of that architecture, otherwise this checkout's own build.
 	gen="$dir/graphlume"

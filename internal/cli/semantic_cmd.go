@@ -19,6 +19,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic/builtin"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
@@ -38,10 +39,12 @@ capturePayment although the two share no word. It is a discovery aid only: it
 helps choose where to start, and everything reached from there still comes from
 the graph with its own confidence. It is off until you turn it on.
 
-It runs entirely on this machine. The only network access is one download of a
-small pinned model file (about 17 MB), verified against a SHA-256 compiled into
-GraphLume, and only after you say yes: a terminal answer, --yes, --semantic on
-init, or this command. Your repository's .graphlume.yml cannot turn it on, and
+It runs entirely on this machine. Release builds carry the model (about 17 MB,
+pinned by a SHA-256 compiled into GraphLume), so turning it on downloads
+nothing: init --all turns it on, as do --semantic on init and this command. A
+build without the model (go install, a source build) downloads that one pinned
+file instead, and only after you say yes: a terminal answer, --yes, --semantic
+on init, or this command. Your repository's .graphlume.yml cannot turn it on, and
 no agent tool can. GRAPHLUME_OFFLINE=1 forbids the download; --model-dir DIR
 installs a file you copied there; GRAPHLUME_MODEL_MIRROR=URL downloads from your
 own mirror (the checksum still applies).`
@@ -191,7 +194,8 @@ func (g *Global) enableSemantic(ctx context.Context, ask fetch.Ask, modelDir str
 		return res, errors.New(p)
 	}
 	res.WasEnabled = before.Covers(pin.ModelID, pin.SHA256)
-	if !res.WasEnabled && !ask.Decline && (ask.Explicit || ask.AssumeYes) {
+	inBinary := builtin.Has(pin)
+	if !inBinary && !res.WasEnabled && !ask.Decline && (ask.Explicit || ask.AssumeYes) {
 		// Said before the work, because the work is a download.
 		offer := semanticOffer(pin, modelDir)
 		_, _ = fmt.Fprintf(out, "Semantic search model: %s\n", offer)
@@ -201,7 +205,7 @@ func (g *Global) enableSemantic(ctx context.Context, ask fetch.Ask, modelDir str
 	// first, the line starts after a yes, not over the question.
 	stopFetch := func() {}
 	startFetch := func() {
-		if !g.Quiet && !g.JSON {
+		if !inBinary && !g.Quiet && !g.JSON {
 			stopFetch = busyOn(out, "Getting the semantic search model")
 		}
 	}
@@ -313,6 +317,8 @@ func (r semanticEnabled) source() string {
 		return "downloaded from " + fetch.MirrorEnv + " and verified"
 	case fetch.SourceModelDir:
 		return "installed from --model-dir and verified"
+	case fetch.SourceBuiltin:
+		return "built into GraphLume, nothing downloaded"
 	default:
 		return "already in the cache, verified"
 	}
@@ -635,6 +641,8 @@ type semanticStatus struct {
 	// ModelPresent is whether the consented model is in the cache and, for
 	// `semantic status`, verified against its pin. Search is active only then.
 	ModelPresent bool `json:"model_present"`
+	// BuiltIn means the model is compiled into this binary, not cached.
+	BuiltIn bool `json:"model_built_in"`
 	// Active means semantic search is answering queries in a new process.
 	Active bool `json:"active"`
 
@@ -676,9 +684,13 @@ func (g *Global) semanticStatusFor(ctx context.Context, deep bool) semanticStatu
 		default:
 			st.Upstream = pin.UpstreamRepo + "@" + pin.UpstreamCommit
 			st.License = pin.License
-			st.DownloadURL = pin.URL()
-			st.ModelFile = modelPath(pin)
-			st.ModelPresent, st.Note = modelInCache(pin, st.ModelFile, deep)
+			if builtin.Has(pin) {
+				st.BuiltIn, st.ModelPresent = true, true
+			} else {
+				st.DownloadURL = pin.URL()
+				st.ModelFile = modelPath(pin)
+				st.ModelPresent, st.Note = modelInCache(pin, st.ModelFile, deep)
+			}
 			st.Active = st.ModelPresent
 			if p := c.CapProblem(); p != "" {
 				st.Active, st.Note = false, "semantic search is off: "+p
@@ -819,10 +831,14 @@ With --json the same figures are printed as JSON.`,
 			}
 			_, _ = fmt.Fprintf(w, "Semantic search: on\n")
 			_, _ = fmt.Fprintf(w, "  Model:    %s\n", st.Model)
-			if st.Upstream != "" {
+			switch {
+			case st.Upstream != "" && st.BuiltIn:
+				_, _ = fmt.Fprintf(w, "  Source:   %s (%s license), built into this binary\n", st.Upstream, st.License)
+			case st.Upstream != "":
 				_, _ = fmt.Fprintf(w, "  Source:   %s (%s license), %s\n", st.Upstream, st.License, st.DownloadURL)
 			}
 			switch {
+			case st.BuiltIn:
 			case st.ModelPresent:
 				_, _ = fmt.Fprintf(w, "  Cached:   %s (verified)\n", st.ModelFile)
 			case st.ModelFile != "":

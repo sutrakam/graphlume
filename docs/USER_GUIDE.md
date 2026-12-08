@@ -412,14 +412,14 @@ graphlume semantic disable    # clear the consent and delete the vectors (--purg
 
 Turning it on:
 
-- `graphlume init --all` asks at the end of its setup. At a terminal it names the model, its size (about 17 MB), where it comes from and its SHA-256, and `[Y/n]` defaults to yes. Without a terminal it asks nothing and downloads nothing unless you pass `--yes`.
+- `graphlume init --all` turns it on at the end of its setup. Release builds carry the model (about 17 MB) inside the binary, so nothing is downloaded and nothing is asked; `--no-semantic` leaves it off. A build without the model (`go install`, a source build) asks instead: at a terminal it names the model, its size, where it comes from and its SHA-256, and `[Y/n]` defaults to yes; without a terminal it downloads nothing unless you pass `--yes`.
 - A no at that question is remembered for that model file (`semantic.declined_sha256` in your user config), so the next `init` does not ask again; `graphlume semantic enable` or `init --semantic` still turns it on.
 - `graphlume init --semantic` turns it on without a question, because the flag is your yes. `--no-semantic` leaves the model out of `--all`.
 - `graphlume semantic enable` turns it on at any time, in any repository that is already indexed. It does not re-index: the index run is unchanged, and running it again does nothing it has not already done.
 
 What it does and does not do:
 
-- The only network access is one download of the pinned model, after you said yes, checked against a SHA-256 built into GraphLume. Nothing about your code is sent. `GRAPHLUME_OFFLINE=1` forbids it; `--model-dir DIR` installs a copy you carried over; `GRAPHLUME_MODEL_MIRROR=URL` downloads from your own server (the checksum still applies).
+- Release builds need no network for it at all. A build without the model makes one download of the pinned model, after you said yes, checked against a SHA-256 built into GraphLume. Nothing about your code is sent. `GRAPHLUME_OFFLINE=1` forbids it; `--model-dir DIR` installs a copy you carried over; `GRAPHLUME_MODEL_MIRROR=URL` downloads from your own server (the checksum still applies).
 - Your yes lives in your user config, not in the repository. A `.graphlume.yml` that sets `semantic:` is ignored with a warning, and no agent tool can turn it on.
 - Once it is on, `index`, `resolve` and `watch` keep the vectors current as they write, and search uses them. The MCP `search` tool takes `mode: lexical`, `hybrid` or `semantic`; hybrid is the default when it is on.
 - `context` packs and prompt grounding stay lexical unless you also set `semantic.experimental_context: true` in your user config (or pass `graphlume context --experimental-semantic`). It is experimental because it did not pass the recall gate for context packs, where `search` did.

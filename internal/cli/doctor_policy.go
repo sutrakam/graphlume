@@ -12,6 +12,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic/builtin"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
 )
 
@@ -155,6 +156,22 @@ func semanticModelCheck(cfg config.Config) check {
 		return c
 	}
 	consented := consent.Covers(pin.ModelID, pin.SHA256)
+	if builtin.Has(pin) {
+		if err := fetch.Permitted(cfg.Restrictions, pin); err != nil && consented {
+			c.Status = "warn"
+			c.Detail = err.Error()
+			c.Impact = "semantic search will not load the built-in model; answers are lexical only"
+			c.Remedy = "ask whoever manages " + cfg.Restrictions.ModelSHA256.By + " to allow sha256 " + pin.SHA256 +
+				", or run `graphlume semantic disable`"
+			return c
+		}
+		state := "semantic search is off"
+		if consented {
+			state = "semantic search is on"
+		}
+		c.Detail = fmt.Sprintf("%s built into this binary: sha256 %s matches the pin (%s)", pin.ModelID, pin.SHA256, state)
+		return c
+	}
 	path := filepath.Join(fetch.DefaultCacheDir(), pin.AssetName)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		if !consented {

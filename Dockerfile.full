@@ -1,7 +1,7 @@
-# GraphLume container image, full edition.
+# GraphLume container image, full: the binary with its toolchain pack staged.
 #
 # The lean image (Dockerfile) is FROM scratch and proves Go only. This one is
-# debian:bookworm-slim with the full edition's toolchains staged where the
+# debian:bookworm-slim with the toolchain pack for its platform staged where the
 # binary looks for them (<bin>/../share/graphlume/toolchains), the Go standard
 # library source go/types reads, git and python3, so Go, TypeScript, Python
 # and Svelte are proven with no network from the first run, on linux/amd64
@@ -14,7 +14,8 @@
 #
 # Building it downloads every pinned toolchain, verified against the digests
 # compiled into the binary (graphlume indexers bundle). Running it downloads
-# nothing. Not a release blocker; see IMAGE_FULL_NOTICE for what it contains.
+# nothing. The release passes GO_TAGS=embedmodel, as for Dockerfile. Not a
+# release blocker; see IMAGE_FULL_NOTICE for what it contains.
 
 # Keep in step with GO_VERSION in .github/workflows/*.yml and Dockerfile.
 ARG GO_VERSION=1.26.11
@@ -28,6 +29,9 @@ ARG TARGETARCH=amd64
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
+# embedmodel compiles in the semantic model, which
+# scripts/release/build-model.sh must have put in internal/semantic/builtin.
+ARG GO_TAGS=""
 
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -40,7 +44,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     pkg=github.com/satyendrakumarsingh/graphlume/internal/cli && \
     CGO_ENABLED=0 go build -trimpath -o /out/host/graphlume ./cmd/graphlume && \
-    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -trimpath \
+    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -tags "${GO_TAGS}" -trimpath \
       -ldflags "-s -w -X ${pkg}.Version=${VERSION} -X ${pkg}.Commit=${COMMIT} -X ${pkg}.BuildTime=${BUILD_TIME}" \
       -o /out/graphlume ./cmd/graphlume
 
@@ -54,7 +58,7 @@ ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
 
-LABEL org.opencontainers.image.title="GraphLume (full edition)" \
+LABEL org.opencontainers.image.title="GraphLume (full image)" \
       org.opencontainers.image.description="GraphLume with every pinned compiler indexer pre-installed: Go, TypeScript, Python and Svelte proven with no network; Ruby too on linux/amd64." \
       org.opencontainers.image.url="https://github.com/sutrakam/graphlume" \
       org.opencontainers.image.source="https://github.com/sutrakam/graphlume" \

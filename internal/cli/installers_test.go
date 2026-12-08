@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 )
 
 // repoFile reads a file from the repository root.
@@ -36,25 +38,28 @@ type releaseArchive struct {
 // name of each versioned archive and the paths it packs. The workflow builds
 // them with two command shapes, and both list their members explicitly:
 //
-//	tar -czf "dist/NAME.tar.gz" -C dist/DIR member member ...
+//	tar -cf - -C dist/DIR member member ... | xz -T0 -9e > "dist/NAME.tar.xz"
 //	(cd dist/DIR && zip -qr "../NAME.zip" member member ...)
 func workflowArchives(t *testing.T) []releaseArchive {
 	t.Helper()
 	wf := repoFile(t, buildWorkflow)
+	if regexp.MustCompile(`tar -c\S*z\S* "dist/graphlume_`).MatchString(wf) {
+		t.Error("build-release.yml still gzips a release archive; the macOS and Linux archives are .tar.xz")
+	}
 	var out []releaseArchive
-	tarRE := regexp.MustCompile(`tar -czf "dist/(graphlume_\$\{VERSION\}_[a-z0-9_]+\.tar\.gz)" -C dist/\S+ (.+)`)
+	tarRE := regexp.MustCompile(`tar -cf - -C dist/\S+ (.+) \| xz -T0 -9e > "dist/(graphlume_\$\{VERSION\}_[a-z0-9_]+\.tar\.xz)"`)
 	for _, m := range tarRE.FindAllStringSubmatch(wf, -1) {
 		// The _cgo archives are optional extras (the cgo tree-sitter runtime)
 		// that no installer asks for; the installers' targets are the
 		// pure-Go archives, and those are what this test pins. Their layout
 		// is still checked below.
-		if strings.HasSuffix(m[1], "_cgo.tar.gz") {
-			if got := strings.Fields(m[2]); len(got) == 0 || got[0] != "graphlume" {
-				t.Errorf("%s packs %v; the binary must be the first member, at the root", m[1], got)
+		if strings.HasSuffix(m[2], "_cgo.tar.xz") {
+			if got := strings.Fields(m[1]); len(got) == 0 || got[0] != "graphlume" {
+				t.Errorf("%s packs %v; the binary must be the first member, at the root", m[2], got)
 			}
 			continue
 		}
-		out = append(out, releaseArchive{name: m[1], members: strings.Fields(m[2])})
+		out = append(out, releaseArchive{name: m[2], members: strings.Fields(m[1])})
 	}
 	zipRE := regexp.MustCompile(`zip -qr "\.\./(graphlume_\$\{VERSION\}_[a-z0-9_]+\.zip)" ([^)]+)\)`)
 	for _, m := range zipRE.FindAllStringSubmatch(wf, -1) {
@@ -98,11 +103,14 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 
 	// install.sh builds the archive name from uname, for these combinations.
 	sh := repoFile(t, "install.sh")
-	if !strings.Contains(sh, `archive="graphlume_${VERSION}_${os}_${arch}.tar.gz"`) {
-		t.Fatal("install.sh no longer names its archive graphlume_${VERSION}_${os}_${arch}.tar.gz; update this test")
+	if !strings.Contains(sh, `archive="graphlume_${VERSION}_${os}_${arch}.tar.xz"`) {
+		t.Fatal("install.sh no longer names its archive graphlume_${VERSION}_${os}_${arch}.tar.xz; update this test")
+	}
+	if !strings.Contains(sh, `tar -xJf "${tmp}/${archive}"`) {
+		t.Error("install.sh does not unpack the .tar.xz archive with tar -xJf")
 	}
 	for _, target := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64"} {
-		name := "graphlume_${VERSION}_" + target + ".tar.gz"
+		name := "graphlume_${VERSION}_" + target + ".tar.xz"
 		if _, ok := byName[name]; !ok {
 			t.Errorf("install.sh can ask for %s, which build-release.yml does not build", name)
 		}
@@ -135,7 +143,7 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 	// Both verify against SHA256SUMS, which the workflow writes with bare
 	// file names.
 	wf := repoFile(t, buildWorkflow)
-	if !strings.Contains(wf, "shasum -a 256 *.tar.gz *.zip *.exe > SHA256SUMS") {
+	if !strings.Contains(wf, "shasum -a 256 *.tar.xz *.tar.gz *.zip *.exe > SHA256SUMS") {
 		t.Error("build-release.yml no longer writes SHA256SUMS with bare archive names; both installers look names up in it")
 	}
 }
@@ -214,15 +222,11 @@ func TestInstallPS1Parses(t *testing.T) {
 	}
 }
 
-// installShRelease lays out, in a temporary directory, the release install.sh
-// asks for on this machine: the archive (with the members release.yml packs
-// and a stand-in binary that prints its version) and a SHA256SUMS that also
-// lists a second archive whose name contains the first. It returns the
-// directory, the archive name, the SHA256SUMS text and the archive's hash.
-func installShRelease(t *testing.T, version string) (release, archive, sums, sumHex string) {
+// hostTarget is the os and arch install.sh picks on this machine, or a skip.
+func hostTarget(t *testing.T) (osName, arch string) {
 	t.Helper()
-	osName := map[string]string{"darwin": "darwin", "linux": "linux"}[runtime.GOOS]
-	arch := map[string]string{"amd64": "amd64", "arm64": "arm64"}[runtime.GOARCH]
+	osName = map[string]string{"darwin": "darwin", "linux": "linux"}[runtime.GOOS]
+	arch = map[string]string{"amd64": "amd64", "arm64": "arm64"}[runtime.GOARCH]
 	if osName == "" || arch == "" {
 		t.Skipf("install.sh has no archive for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
@@ -243,53 +247,164 @@ func installShRelease(t *testing.T, version string) (release, archive, sums, sum
 			arch = "arm64"
 		}
 	}
+	return osName, arch
+}
 
-	release = t.TempDir()
-	archive = fmt.Sprintf("graphlume_%s_%s_%s.tar.gz", version, osName, arch)
+// tarMember is one file of a test archive.
+type tarMember struct {
+	name, body string
+	mode       int64
+}
 
-	// The members the workflow packs, at the root, with a stand-in binary.
-	var members []string
-	for _, a := range workflowArchives(t) {
-		if a.name == strings.Replace(archive, version, "${VERSION}", 1) {
-			members = a.members
-		}
-	}
-	if len(members) == 0 {
-		t.Fatalf("build-release.yml builds no %s", archive)
-	}
+// tarBytes is an uncompressed tar of members.
+func tarBytes(t *testing.T, members []tarMember) []byte {
+	t.Helper()
 	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
+	tw := tar.NewWriter(&buf)
 	for _, m := range members {
-		body, mode := []byte(m+"\n"), int64(0o644)
-		if m == "graphlume" {
-			body, mode = []byte("#!/bin/sh\necho \"graphlume "+version+" (stand-in)\"\n"), 0o755
-		}
-		if err := tw.WriteHeader(&tar.Header{Name: m, Mode: mode, Size: int64(len(body))}); err != nil {
+		if err := tw.WriteHeader(&tar.Header{Name: m.name, Mode: m.mode, Size: int64(len(m.body))}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tw.Write(body); err != nil {
+		if _, err := tw.Write([]byte(m.body)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return buf.Bytes()
+}
+
+// compress compresses b as the release does for a name ending .tar.xz (the
+// xz command; the test is skipped without it) or .tar.gz.
+func compress(t *testing.T, name string, b []byte) []byte {
+	t.Helper()
+	if strings.HasSuffix(name, ".tar.xz") {
+		if _, err := exec.LookPath("xz"); err != nil {
+			t.Skip("xz is not on PATH")
+		}
+		cmd := exec.Command("xz", "-c")
+		cmd.Stdin = bytes.NewReader(b)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	if _, err := gz.Write(b); err != nil {
+		t.Fatal(err)
+	}
 	if err := gz.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(release, archive), buf.Bytes(), 0o600); err != nil {
+	return buf.Bytes()
+}
+
+// addAsset writes data into release as name and appends its hash to the
+// release's SHA256SUMS. It returns the hash.
+func addAsset(t *testing.T, release, name string, data []byte) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(release, name), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(buf.Bytes())
+	sum := sha256.Sum256(data)
+	f, err := os.OpenFile(filepath.Join(release, "SHA256SUMS"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // the test's own directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := fmt.Fprintf(f, "%s  %s\n", hex.EncodeToString(sum[:]), name); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(sum[:])
+}
+
+// standInBinary prints its version for any command and, when
+// GRAPHLUME_STANDIN_LOG is set, appends its arguments to that file.
+func standInBinary(version string) string {
+	return "#!/bin/sh\n[ -z \"${GRAPHLUME_STANDIN_LOG:-}\" ] || echo \"$*\" >> \"$GRAPHLUME_STANDIN_LOG\"\n" +
+		"echo \"graphlume " + version + " (stand-in)\"\n"
+}
+
+// installShRelease lays out, in a temporary directory, the release install.sh
+// asks for on this machine (installShReleaseFor with this machine's target).
+func installShRelease(t *testing.T, version string) (release, archive, sums, sumHex string) {
+	t.Helper()
+	osName, arch := hostTarget(t)
+	return installShReleaseFor(t, version, osName, arch, ".tar.xz")
+}
+
+// installShReleaseFor lays out the release for osName/arch: the archive (with
+// the members build-release.yml packs and a stand-in binary that prints its
+// version) and a SHA256SUMS that also lists a second archive whose name
+// contains the first. ext is .tar.xz, or .tar.gz for a release before v1.1.0.
+// It returns the directory, the archive name, the SHA256SUMS text and the
+// archive's hash.
+func installShReleaseFor(t *testing.T, version, osName, arch, ext string) (release, archive, sums, sumHex string) {
+	t.Helper()
+	release = t.TempDir()
+	archive = fmt.Sprintf("graphlume_%s_%s_%s%s", version, osName, arch, ext)
+
+	// The members the workflow packs, at the root, with a stand-in binary.
+	var members []string
+	want := fmt.Sprintf("graphlume_${VERSION}_%s_%s.tar.xz", osName, arch)
+	for _, a := range workflowArchives(t) {
+		if a.name == want {
+			members = a.members
+		}
+	}
+	if len(members) == 0 {
+		t.Fatalf("build-release.yml builds no %s", want)
+	}
+	var files []tarMember
+	for _, m := range members {
+		tm := tarMember{name: m, body: m + "\n", mode: 0o644}
+		if m == "graphlume" {
+			tm.body, tm.mode = standInBinary(version), 0o755
+		}
+		files = append(files, tm)
+	}
+	data := compress(t, archive, tarBytes(t, files))
 	// A second archive whose name contains the first, as a real SHA256SUMS
 	// can: the lookup must not take its hash.
-	sums = "0000000000000000000000000000000000000000000000000000000000000000  " + archive + ".sbom\n" +
-		hex.EncodeToString(sum[:]) + "  " + archive + "\n"
-	if err := os.WriteFile(filepath.Join(release, "SHA256SUMS"), []byte(sums), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(release, "SHA256SUMS"),
+		[]byte(strings.Repeat("0", 64)+"  "+archive+".sbom\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return release, archive, sums, hex.EncodeToString(sum[:])
+	sumHex = addAsset(t, release, archive, data)
+	b, err := os.ReadFile(filepath.Join(release, "SHA256SUMS")) //nolint:gosec // the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	return release, archive, string(b), sumHex
+}
+
+// serveCurl is a stand-in for curl -fsSL [-C -] <url> -o <file>: it serves
+// the URL's last path element from release, and exits 22 (an HTTP error) for
+// a file the release does not have. With log set it records each name.
+func serveCurl(release, log string) string {
+	body := "#!/bin/sh\nurl=\"\"; out=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o) out=\"$2\"; shift 2 ;;\n" +
+		"    -*) shift ;;\n    *) url=\"$1\"; shift ;;\n  esac\ndone\n"
+	if log != "" {
+		body += "echo \"${url##*/}\" >> \"" + log + "\"\n"
+	}
+	return body + "[ -f \"" + release + "/${url##*/}\" ] || exit 22\ncp \"" + release + "/${url##*/}\" \"$out\"\n"
+}
+
+// runInstallSh runs install.sh with args, PATH holding bin (the stand-ins)
+// and the host tools, and env added. It returns the combined output.
+func runInstallSh(t *testing.T, bin string, env []string, args ...string) (string, error) {
+	t.Helper()
+	script, err := filepath.Abs(filepath.Join("..", "..", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", append([]string{script}, args...)...) //nolint:gosec // the repository's own installer
+	cmd.Env = append(append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+hostTools(t), "HOME="+t.TempDir()), env...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 // Runs install.sh for real, against a release laid out exactly as the workflow
@@ -309,23 +424,11 @@ func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
 	const version = "v9.9.9"
 	release, _, sums, sumHex := installShRelease(t, version)
 
-	// curl -fsSL <url> -o <file>: serve the last path element from disk.
 	bin := t.TempDir()
-	fake := "#!/bin/sh\nurl=\"\"; out=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o) out=\"$2\"; shift 2 ;;\n" +
-		"    -*) shift ;;\n    *) url=\"$1\"; shift ;;\n  esac\ndone\n" +
-		"cp \"" + release + "/${url##*/}\" \"$out\"\n"
-	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(fake), 0o755); err != nil { //nolint:gosec // a test double that must be executable
-		t.Fatal(err)
-	}
+	writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(release, ""), "#!/bin/sh\n"))
 
-	script, err := filepath.Abs(filepath.Join("..", "..", "install.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	dest := filepath.Join(t.TempDir(), "bin")
-	cmd := exec.Command("sh", script, "--dir", dest, "--version", version) //nolint:gosec // the repository's own installer
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+hostTools(t), "HOME="+t.TempDir())
-	out, err := cmd.CombinedOutput()
+	out, err := runInstallSh(t, bin, nil, "--dir", dest, "--version", version)
 	if err != nil {
 		t.Fatalf("install.sh failed: %v\n%s", err, out)
 	}
@@ -342,8 +445,11 @@ func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
 	if err != nil || !strings.Contains(string(ran), version) {
 		t.Errorf("the installed command does not run: %v\n%s", err, ran)
 	}
-	if !strings.Contains(string(out), "graphlume "+version) {
+	if !strings.Contains(out, "graphlume "+version) {
 		t.Errorf("install.sh did not finish by running the installed command:\n%s", out)
+	}
+	if strings.Contains(out, "toolchain pack") {
+		t.Errorf("install.sh without --full mentions the toolchain pack:\n%s", out)
 	}
 
 	// And it refuses an archive whose checksum does not match.
@@ -351,16 +457,59 @@ func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(release, "SHA256SUMS"), []byte(bad), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd = exec.Command("sh", script, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version) //nolint:gosec // the repository's own installer
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+hostTools(t), "HOME="+t.TempDir())
-	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "checksum mismatch") {
+	if out, err := runInstallSh(t, bin, nil, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version); err == nil || !strings.Contains(out, "checksum mismatch") {
 		t.Errorf("install.sh accepted an archive with the wrong checksum: %v\n%s", err, out)
 	}
 }
 
-// --full installs the binary and, beside it, share/graphlume/toolchains, so
-// the binary's <bin>/../share lookup finds them.
-func TestInstallShInstallsTheFullEdition(t *testing.T) {
+// A release made before v1.1.0 published .tar.gz archives: install.sh takes
+// the name SHA256SUMS lists, so --version v1.0.0 still installs.
+func TestInstallShInstallsAGzipReleaseBeforeXz(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	osName, arch := hostTarget(t)
+	const version = "v1.0.0"
+	release, archive, _, _ := installShReleaseFor(t, version, osName, arch, ".tar.gz")
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "calls")
+	writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(release, log), "#!/bin/sh\n"))
+	dest := filepath.Join(t.TempDir(), "bin")
+	out, err := runInstallSh(t, bin, nil, "--dir", dest, "--version", version)
+	if err != nil {
+		t.Fatalf("install.sh did not install a .tar.gz release: %v\n%s", err, out)
+	}
+	calls, _ := os.ReadFile(log) //nolint:gosec // the stand-in's own log
+	if !strings.Contains(string(calls), archive) || strings.Contains(string(calls), ".tar.xz") {
+		t.Errorf("install.sh asked for the wrong archive; calls:\n%s", calls)
+	}
+}
+
+// A tar that cannot read xz (GNU tar without the xz program) fails with a
+// message that says so and what to install, not with tar's own error alone.
+func TestInstallShSaysWhenTarCannotReadXz(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	const version = "v9.9.9"
+	release, _, _, _ := installShRelease(t, version)
+	bin := t.TempDir()
+	writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(release, ""), "#!/bin/sh\n"))
+	writeStub(t, bin, "tar", "echo 'tar: xz: Cannot exec: No such file or directory' >&2\nexit 2\n")
+	dest := filepath.Join(t.TempDir(), "bin")
+	out, err := runInstallSh(t, bin, nil, "--dir", dest, "--version", version)
+	if err == nil || !strings.Contains(out, "cannot read .tar.xz") || !strings.Contains(out, "Install xz") {
+		t.Fatalf("install.sh with a tar that cannot read xz: %v\n%s", err, out)
+	}
+	if fileExists(filepath.Join(dest, "graphlume")) {
+		t.Error("install.sh installed a binary it could not unpack")
+	}
+}
+
+// --full installs the binary, then downloads the toolchain pack for this
+// platform, checks it against SHA256SUMS like the archive, and has the
+// installed binary install it with `indexers install --from <pack> --yes`.
+func TestInstallShFullInstallsTheToolchainPack(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -370,74 +519,71 @@ func TestInstallShInstallsTheFullEdition(t *testing.T) {
 		}
 	}
 	sh := repoFile(t, "install.sh")
-	if !strings.Contains(sh, `archive="graphlume-full_${VERSION}_${os}_${arch}.tar.gz"`) {
-		t.Fatal("install.sh does not name the full archive as build-release.yml builds it")
+	if !strings.Contains(sh, `pack="graphlume-toolchains_${VERSION}_${pack_os}_${arch}.tar.gz"`) {
+		t.Fatal("install.sh does not name the toolchain pack as build-release.yml builds it")
+	}
+	if strings.Contains(sh, "graphlume-full_") || strings.Contains(sh, "share/graphlume") {
+		t.Error("install.sh still installs the full edition's archive or share folder")
 	}
 	const version = "v9.9.9"
-	release, lean, sums, _ := installShRelease(t, version)
-	target := strings.TrimSuffix(strings.TrimPrefix(lean, "graphlume_"+version+"_"), ".tar.gz")
-	full := "graphlume-full_" + version + "_" + target + ".tar.gz"
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	for _, m := range []struct {
-		name, body string
-		mode       int64
-	}{
-		{"bin/graphlume", "#!/bin/sh\necho \"graphlume " + version + " (stand-in)\"\n", 0o755},
-		{"share/graphlume/toolchains/.graphlume-toolchains.json", "{}\n", 0o644},
-		{"share/graphlume/toolchains/node@1/bin/node", "#!/bin/sh\n", 0o755},
-		{"LICENSE", "LICENSE\n", 0o644},
-	} {
-		if err := tw.WriteHeader(&tar.Header{Name: m.name, Mode: m.mode, Size: int64(len(m.body))}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write([]byte(m.body)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = tw.Close()
-	_ = gz.Close()
-	if err := os.WriteFile(filepath.Join(release, full), buf.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256(buf.Bytes())
-	sums += hex.EncodeToString(sum[:]) + "  " + full + "\n"
-	if err := os.WriteFile(filepath.Join(release, "SHA256SUMS"), []byte(sums), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	osName, arch := hostTarget(t)
+	release, _, _, _ := installShReleaseFor(t, version, osName, arch, ".tar.xz")
+	pack := "graphlume-toolchains_" + version + "_" + osName + "_" + arch + ".tar.gz"
+	packSum := addAsset(t, release, pack, compress(t, pack, tarBytes(t, []tarMember{{"manifest.json", "{}\n", 0o644}})))
+
 	bin := t.TempDir()
-	fake := "#!/bin/sh\nurl=\"\"; out=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o) out=\"$2\"; shift 2 ;;\n" +
-		"    -*) shift ;;\n    *) url=\"$1\"; shift ;;\n  esac\ndone\n" +
-		"cp \"" + release + "/${url##*/}\" \"$out\"\n"
-	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(fake), 0o755); err != nil { //nolint:gosec // a test double that must be executable
-		t.Fatal(err)
-	}
-	script, _ := filepath.Abs(filepath.Join("..", "..", "install.sh"))
-	prefix := t.TempDir()
-	dest := filepath.Join(prefix, "bin")
-	cmd := exec.Command("sh", script, "--full", "--dir", dest, "--version", version) //nolint:gosec // the repository's own installer
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+hostTools(t), "HOME="+t.TempDir())
-	out, err := cmd.CombinedOutput()
+	calls := filepath.Join(t.TempDir(), "calls")
+	writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(release, calls), "#!/bin/sh\n"))
+	ran := filepath.Join(t.TempDir(), "ran")
+	dest := filepath.Join(t.TempDir(), "bin")
+	out, err := runInstallSh(t, bin, []string{"GRAPHLUME_STANDIN_LOG=" + ran}, "--full", "--dir", dest, "--version", version)
 	if err != nil {
 		t.Fatalf("install.sh --full failed: %v\n%s", err, out)
 	}
 	if fi, err := os.Stat(filepath.Join(dest, "graphlume")); err != nil || fi.Mode().Perm()&0o100 == 0 {
 		t.Fatalf("binary: %v\n%s", err, out)
 	}
-	if _, err := os.Stat(filepath.Join(prefix, "share", "graphlume", "toolchains", "node@1", "bin", "node")); err != nil {
-		t.Fatalf("toolchains: %v\n%s", err, out)
+	got, _ := os.ReadFile(ran) //nolint:gosec // the stand-in's own log
+	if !regexp.MustCompile(`(?m)^indexers install --from \S+/` + regexp.QuoteMeta(pack) + ` --yes$`).Match(got) {
+		t.Errorf("install.sh --full did not have the binary install %s; the binary ran with:\n%s\n%s", pack, got, out)
 	}
-	if !strings.Contains(string(out), "graphlume doctor --verify-toolchains") {
-		t.Errorf("install.sh --full does not say how to check the toolchains:\n%s", out)
+	if fileExists(filepath.Join(filepath.Dir(dest), "share")) {
+		t.Error("install.sh --full still made a share folder beside the binary")
+	}
+
+	// A pack that does not match SHA256SUMS is refused before anything is
+	// installed.
+	b, _ := os.ReadFile(filepath.Join(release, "SHA256SUMS")) //nolint:gosec // the test's own file
+	if err := os.WriteFile(filepath.Join(release, "SHA256SUMS"), []byte(strings.Replace(string(b), packSum, strings.Repeat("2", 64), 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dest2 := filepath.Join(t.TempDir(), "bin")
+	if out, err := runInstallSh(t, bin, nil, "--full", "--dir", dest2, "--version", version); err == nil || !strings.Contains(out, "checksum mismatch for "+pack) {
+		t.Errorf("install.sh --full accepted a pack with the wrong checksum: %v\n%s", err, out)
+	}
+	if fileExists(filepath.Join(dest2, "graphlume")) {
+		t.Error("install.sh --full installed the binary before refusing the pack")
+	}
+
+	// A release that publishes no pack for this platform is refused before
+	// any download but SHA256SUMS.
+	if err := os.WriteFile(filepath.Join(release, "SHA256SUMS"), b[:strings.Index(string(b), packSum)], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(calls)
+	if out, err := runInstallSh(t, bin, nil, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version); err == nil || !strings.Contains(out, "without --full") {
+		t.Errorf("install.sh --full with no pack published: %v\n%s", err, out)
+	}
+	if c, _ := os.ReadFile(calls); strings.TrimSpace(string(c)) != "SHA256SUMS" { //nolint:gosec // the stand-in's own log
+		t.Errorf("install.sh --full downloaded more than SHA256SUMS before refusing; calls:\n%s", c)
 	}
 }
 
-// The full edition is built for glibc Linux only: on musl (Alpine) its
-// toolchains are for another platform and would be ignored, so --full is
-// refused before anything is downloaded. uname and ldd are stand-ins that
+// On musl Linux (Alpine) GraphLume looks for linux-musl toolchains, so --full
+// fetches the linux-musl pack, which exists for amd64 only; on arm64 musl it
+// is refused before anything is downloaded. uname and ldd are stand-ins that
 // describe an Alpine machine.
-func TestInstallShRefusesTheFullEditionOnMusl(t *testing.T) {
+func TestInstallShFullOnMuslUsesTheMuslPack(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -446,41 +592,44 @@ func TestInstallShRefusesTheFullEditionOnMusl(t *testing.T) {
 			t.Skipf("%s is not on PATH", tool)
 		}
 	}
-	if wf := repoFile(t, buildWorkflow); strings.Contains(wf, "graphlume-full_${VERSION}_linux-musl") {
-		t.Skip("build-release.yml now builds a musl full edition; install.sh should fetch it instead")
+	if !strings.Contains(strings.Join(indexer.PackPlatforms, " "), "linux-musl/amd64") {
+		t.Fatal("no linux-musl/amd64 pack is built; install.sh --full asks for one")
 	}
-	bin := t.TempDir()
-	log := filepath.Join(t.TempDir(), "curl-calls")
-	stand := map[string]string{
-		"uname": "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo Linux ;; esac\n",
-		"ldd":   "#!/bin/sh\necho 'musl libc (x86_64)' >&2\necho 'Version 1.2.5' >&2\nexit 1\n",
-		"curl":  "#!/bin/sh\necho \"$@\" >> \"" + log + "\"\nexit 22\n",
+	const version = "v9.9.9"
+	release, archive, _, _ := installShReleaseFor(t, version, "linux", "amd64", ".tar.xz")
+	pack := "graphlume-toolchains_" + version + "_linux-musl_amd64.tar.gz"
+	addAsset(t, release, pack, compress(t, pack, tarBytes(t, []tarMember{{"manifest.json", "{}\n", 0o644}})))
+
+	alpine := func(machine string) (string, string) {
+		bin := t.TempDir()
+		log := filepath.Join(t.TempDir(), "curl-calls")
+		writeStub(t, bin, "uname", "case \"$1\" in -s) echo Linux ;; -m) echo "+machine+" ;; *) echo Linux ;; esac\n")
+		writeStub(t, bin, "ldd", "echo 'musl libc (x86_64)' >&2\necho 'Version 1.2.5' >&2\nexit 1\n")
+		writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(release, log), "#!/bin/sh\n"))
+		return bin, log
 	}
-	for name, body := range stand {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil { //nolint:gosec // a test double that must be executable
-			t.Fatal(err)
-		}
+
+	bin, log := alpine("x86_64")
+	ran := filepath.Join(t.TempDir(), "ran")
+	out, err := runInstallSh(t, bin, []string{"GRAPHLUME_STANDIN_LOG=" + ran}, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
+	if err != nil {
+		t.Fatalf("install.sh --full on amd64 musl: %v\n%s", err, out)
 	}
-	script, _ := filepath.Abs(filepath.Join("..", "..", "install.sh"))
-	cmd := exec.Command("sh", script, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", "v9.9.9") //nolint:gosec // the repository's own installer
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+hostTools(t), "HOME="+t.TempDir())
-	out, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "musl") || !strings.Contains(string(out), "without --full") {
-		t.Fatalf("install.sh --full on musl: %v\n%s", err, out)
+	calls, _ := os.ReadFile(log) //nolint:gosec // the stand-in's own log
+	if !strings.Contains(string(calls), archive) || !strings.Contains(string(calls), pack) {
+		t.Errorf("install.sh --full on musl did not fetch %s and %s; calls:\n%s", archive, pack, calls)
+	}
+	if got, _ := os.ReadFile(ran); !strings.Contains(string(got), "indexers install --from") || !strings.Contains(string(got), pack) { //nolint:gosec // the stand-in's own log
+		t.Errorf("the binary did not install the musl pack; it ran with:\n%s", got)
+	}
+
+	bin, log = alpine("aarch64")
+	out, err = runInstallSh(t, bin, nil, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
+	if err == nil || !strings.Contains(out, "musl") || !strings.Contains(out, "without --full") {
+		t.Fatalf("install.sh --full on arm64 musl: %v\n%s", err, out)
 	}
 	if calls, _ := os.ReadFile(log); len(calls) > 0 { //nolint:gosec // the stand-in's own log
 		t.Errorf("install.sh downloaded before refusing:\n%s", calls)
-	}
-
-	// Without --full the plain binary (static, CGO off) is what musl gets.
-	cmd = exec.Command("sh", script, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", "v9.9.9") //nolint:gosec // the repository's own installer
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+hostTools(t), "HOME="+t.TempDir())
-	out, _ = cmd.CombinedOutput()
-	if strings.Contains(string(out), "musl") {
-		t.Errorf("install.sh refused the plain edition on musl:\n%s", out)
-	}
-	if calls, _ := os.ReadFile(log); !strings.Contains(string(calls), "graphlume_v9.9.9_linux_amd64.tar.gz") { //nolint:gosec // the stand-in's own log
-		t.Errorf("install.sh did not ask for the linux archive without --full; calls:\n%s\n%s", calls, out)
 	}
 }
 
@@ -556,7 +705,7 @@ fi
 	if err != nil {
 		t.Fatalf("install.sh did not recover from a dropped download: %v\n%s\ncalls:\n%s", err, out, calls)
 	}
-	if want := archive + " resume=1\n" + archive + " resume=1\n"; !strings.HasPrefix(calls, want) {
+	if want := "SHA256SUMS resume=1\n" + archive + " resume=1\n" + archive + " resume=1\n"; !strings.HasPrefix(calls, want) {
 		t.Errorf("install.sh did not resume the archive with -C - after the drop; calls:\n%s", calls)
 	}
 	if !strings.Contains(out, "attempt 2 of 4") || !strings.Contains(out, "graphlume "+version) {
@@ -579,7 +728,7 @@ fi
 func hostTools(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for _, tool := range []string{"sh", "tar", "gzip", "awk", "uname", "sed", "head", "tail", "wc", "tr", "cut",
+	for _, tool := range []string{"sh", "tar", "gzip", "xz", "awk", "uname", "sed", "head", "tail", "wc", "tr", "cut",
 		"mktemp", "rm", "cp", "mv", "install", "chmod", "mkdir", "cat", "sleep", "sysctl", "xattr", "sha256sum",
 		"shasum", "env", "ls", "dirname", "basename", "grep", "printf", "perl"} {
 		p, err := exec.LookPath(tool)

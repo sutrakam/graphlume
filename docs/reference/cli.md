@@ -188,13 +188,15 @@ downloaded, where it comes from and about how big it is, then asks:
 | Running the repository's own build for an indexer (Java with Maven or Gradle, asked once per repository) | `[y/N/c]` | records your yes in `accuracy.indexers.repo_builds` and installs the indexer. `c` means build it in CI only: the build never runs on this machine, the answer is kept in `accuracy.indexers.ci_proved`, and setup prints the workflow step that builds and uploads the compiler index, which `graphlume scip pull` then imports |
 | C/C++: generate `compile_commands.json` | `[y/N]` | CMake: configures into `.graphlume/compdb` with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` and copies the file beside the code; make or SCons: runs the build under `bear` (installing `bear` with Homebrew first when missing). This runs the repository's own build scripts |
 
-`--all` ends its setup with one more offer, **semantic search**, which is off
-until you say yes (see [`semantic`](#semantic-enable-semantic-disable-semantic-status)).
-At a terminal it names the model, its size, where it is downloaded from and its
-SHA-256, and asks `[Y/n]`. Without a terminal it downloads only with `--yes`
-(the file is small, pinned and verified, the same class as the indexers `--yes`
-accepts); with neither it prints one line saying how to enable it and makes no
-network request. `--semantic` downloads without a question, because the flag is
+`--all` ends its setup by turning on **semantic search** (see
+[`semantic`](#semantic-enable-semantic-disable-semantic-status)). Release builds
+carry the model, so this downloads nothing and asks nothing; `--no-semantic`
+leaves it off, and an earlier no at this step is kept. A build without the model
+(`go install`, a source build) offers the download instead: at a terminal it
+names the model, its size, where it is downloaded from and its SHA-256, and asks
+`[Y/n]`; without a terminal it downloads only with `--yes` (the file is small,
+pinned and verified, the same class as the indexers `--yes` accepts), and with
+neither it prints one line saying how to enable it and makes no network request. `--semantic` downloads without a question, because the flag is
 the consent, and `--no-semantic` skips the offer. A model that fails its
 checksum is never kept and consent is not recorded: `--semantic` then exits
 non-zero, while `--all` warns and carries on with everything else.
@@ -233,7 +235,7 @@ bound) and `imports`. `"mode": "incremental"` (an update) counts
 `files_unchanged` and `symbols_written`. Both carry `project`, `index_run`,
 `duration_ms`, `reclaimed_bytes` and `parse`.
 | `--indexers` | walk through the compiler indexers detected languages need, before indexing (implied by `--all`); says what each download is and asks first |
-| `--semantic` | turn on [semantic search](#semantic-enable-semantic-disable-semantic-status): download the small pinned model, verify it and embed the index, without asking (the flag is the consent). On an existing repository this is `semantic enable` |
+| `--semantic` | turn on [semantic search](#semantic-enable-semantic-disable-semantic-status) and embed the index, without asking (the flag is the consent); a build without the built-in model downloads the small pinned model and verifies it first. On an existing repository this is `semantic enable` |
 | `--no-semantic` | with `--all`, do everything except the semantic search model |
 | `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
 | `--allow-repo-build` | let setup generate `compile_commands.json` by running the repository's own build, and let resolve run indexers that execute code the repository chooses |
@@ -1600,16 +1602,16 @@ search's `mode semantic` and context packs rank them too. A semantic hit is a
 *discovery mode* (`semantic_seed`), never a confidence: everything reached from it still comes from the graph with its own
 edge confidence, and a semantic hit is never `exact`.
 
-It is **off until you turn it on**, and the one download that turning it on
-makes is the only network access semantic search has:
+It is **off until you turn it on**, and it never uses the network:
 
 - The model is one pinned file, converted by GraphLume from the upstream weights
-  and verified against a SHA-256 compiled into the binary. `semantic status`
-  and the question `init --all` asks name the model, its size, its source and
-  the digest.
-- It is fetched into `~/.graphlume/models` only after you say yes: running
-  `semantic enable`, `init --semantic`, `init --all --yes`, or a yes at the
-  `init --all` prompt. The yes is recorded in your **user** config
+  and verified against a SHA-256 compiled into the binary. Release builds carry
+  it inside the binary, so turning it on downloads nothing; `semantic status`
+  names the model, its source and whether it is built in.
+- It is turned on by `semantic enable`, `init --semantic` or `init --all`. A
+  build without the model (`go install`, a source build) fetches it into
+  `~/.graphlume/models` only after you say yes: `semantic enable`,
+  `init --semantic`, `init --all --yes`, or a yes at the `init --all` prompt. The yes is recorded in your **user** config
   (`semantic:`), never in the repository. A repository's `.graphlume.yml` cannot
   enable it (a `semantic:` key there is ignored with a warning), and no MCP tool
   can enable it or download anything.
@@ -1630,17 +1632,16 @@ makes is the only network access semantic search has:
 $ graphlume semantic status        # fixtures/payment-platform, after `semantic enable`
 Semantic search: on
   Model:    blink-code-16m-int8
-  Source:   minishlab/blink-code-16M@2ffade466e57c827b49480cdb20aa69569467f6d (MIT license), https://github.com/sutrakam/graphlume/releases/download/models-v1/blink-code-16m-int8.glsm
-  Cached:   ~/.graphlume/models/blink-code-16m-int8.glsm (verified)
+  Source:   minishlab/blink-code-16M@2ffade466e57c827b49480cdb20aa69569467f6d (MIT license), built into this binary
   Vectors:  29 of 29 eligible symbols, 9.3 KiB (328 bytes each)
   Current:  yes, written for index run 1
 ```
 
 A vector costs 328 bytes: 256 bytes of int8 values, 32 bytes of sign bits for the
-shortlist, a 32-byte hash of the embedded text and an 8-byte scale. The model
-release URL above is the one this build pins; the `models-v1` release is
-published by the project owner, and until then `GRAPHLUME_MODEL_MIRROR` or
-`--model-dir` is how the file reaches a machine.
+shortlist, a 32-byte hash of the embedded text and an 8-byte scale. A build
+without the model shows the download URL it pins and a `Cached:` line instead
+of `built into this binary`; `GRAPHLUME_MODEL_MIRROR` or `--model-dir` is how
+the file reaches such a build.
 
 Vectors are written under the same index lock as every other write, on every
 write path: a full index, an incremental update, `resolve` and `watch`. A

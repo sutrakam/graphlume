@@ -19,9 +19,10 @@
 #   portal end-to-end   npx, and Playwright installed in tests/portal
 #                       ((cd tests/portal && npm ci && npx playwright install chromium))
 #   CGO differential    a C compiler (go env CC)
-#   zero egress         a running docker, and the pinned model asset:
-#                       GRAPHLUME_MODEL_ASSET=<file>, or the models-v1 release
-#                       asset when it is published and reachable
+#   built-in model      the pinned model asset: GRAPHLUME_MODEL_ASSET=<file>,
+#   and zero egress     or scripts/release/build-model.sh rebuilding it from
+#                       the upstream weights; zero egress also needs a running
+#                       docker
 # GRAPHLUME_CI_STRICT=1 turns each of those skips into a failure, so a gate
 # that must match CI cannot pass having run less than CI does.
 set -euo pipefail
@@ -192,39 +193,45 @@ else
   CGO_ENABLED=1 go test -count=1 -tags cgo_parser -run 'Differential|TestBothBackendsLoadAndParse|TestCGO' ./internal/parse/
 fi
 
+# The model release binaries carry (-tags embedmodel): obtained once, checked
+# against its pin by build-model.sh, then used by the built-in tests and the
+# zero-egress gate.
+asset_name=blink-code-16m-int8.glsm
+model="$tmp/$asset_name"
+if ! scripts/release/build-model.sh --out "$model" >/dev/null 2>"$tmp/build-model.err"; then
+  model=""
+fi
+
+current="built-in semantic model (-tags embedmodel)"; step "$current"
+if [ -z "$model" ]; then
+  skip "$current" "the model asset $asset_name is not available (set GRAPHLUME_MODEL_ASSET to a local copy, or let scripts/release/build-model.sh reach huggingface.co): $(tail -n1 "$tmp/build-model.err")"
+else
+  builtin_asset="internal/semantic/builtin/$asset_name"
+  placed=0
+  if [ ! -f "$builtin_asset" ]; then cp "$model" "$builtin_asset"; placed=1; fi
+  rc=0
+  go vet -tags embedmodel ./internal/semantic/... ./internal/cli/ &&
+    go test -count=1 -tags embedmodel ./internal/semantic/... &&
+    go test -count=1 -tags embedmodel -run 'Builtin|Semantic|Init' ./internal/cli/ || rc=$?
+  if [ "$placed" -eq 1 ]; then rm -f "$builtin_asset"; fi
+  [ "$rc" -eq 0 ] || exit "$rc"
+fi
+
 # ci.yml zero-egress: the negative control must fail, and the gate must pass,
 # with every connect traced.
 current="zero egress (no network, every connect traced)"; step "$current"
-asset_name=blink-code-16m-int8.glsm
-model="${GRAPHLUME_MODEL_ASSET:-}"
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   skip "$current" "docker is not installed or not running"
+elif [ -z "$model" ]; then
+  skip "$current" "the model asset $asset_name is not available (see the built-in model step)"
 else
-  if [ -z "$model" ]; then
-    model="$tmp/$asset_name"
-    if ! curl -fsSL -o "$model" "https://github.com/sutrakam/graphlume/releases/download/models-v1/$asset_name" 2>/dev/null; then
-      rm -f "$model"
-      model=""
-    fi
+  rc=0
+  scripts/verify-zero-egress.sh --model-asset "$model" --strace --negative-control || rc=$?
+  if [ "$rc" -ne 1 ]; then
+    printf '\n\033[31mFAILED\033[0m at: %s: the gate did not catch the negative control (exit %s)\n' "$current" "$rc" >&2
+    exit 1
   fi
-  if [ -z "$model" ] || [ ! -f "$model" ]; then
-    skip "$current" "the model asset $asset_name is not available (set GRAPHLUME_MODEL_ASSET to a local copy; the models-v1 release is unpublished or unreachable)"
-  else
-    # shellcheck disable=SC2016 # the backticks in the sed pattern are literal Markdown, not a command substitution
-    want=$(grep -o "Asset \`${asset_name}\`, [0-9]* bytes, SHA-256 \`[0-9a-f]*\`" THIRD_PARTY.md | sed 's/.*SHA-256 `\([0-9a-f]*\)`/\1/')
-    got=$(shasum -a 256 "$model" | awk '{print $1}')
-    if [ -z "$want" ] || [ "$got" != "$want" ]; then
-      printf '\n\033[31mFAILED\033[0m at: %s: %s has SHA-256 %s; THIRD_PARTY.md pins %s\n' "$current" "$model" "$got" "${want:-nothing}" >&2
-      exit 1
-    fi
-    rc=0
-    scripts/verify-zero-egress.sh --model-asset "$model" --strace --negative-control || rc=$?
-    if [ "$rc" -ne 1 ]; then
-      printf '\n\033[31mFAILED\033[0m at: %s: the gate did not catch the negative control (exit %s)\n' "$current" "$rc" >&2
-      exit 1
-    fi
-    scripts/verify-zero-egress.sh --model-asset "$model" --strace
-  fi
+  scripts/verify-zero-egress.sh --model-asset "$model" --strace
 fi
 
 if [ -n "$skipped" ]; then

@@ -130,6 +130,13 @@ These journeys download the model from a local server through `GRAPHLUME_MODEL_M
 | P4 | The container image | `init --index`, `status` and `serve` work as the installation guide runs them | Journey (`GRAPHLUME_IMAGE=<image>`) |
 | P3 | Windows | Paths, the PowerShell installer, no shell-only steps | CI (Windows job) |
 
+## What the release builds
+
+- One edition. `build-release.yml` runs `scripts/release/build-model.sh`, which rebuilds the semantic model from the pinned upstream weights and fails unless it matches the pin, then builds every binary with `-tags embedmodel`. The container images do the same (`GO_TAGS=embedmodel`). No model release (`models-v1`) is published or needed.
+- `graphlume_<tag>_<os>_<arch>.tar.xz` for macOS and Linux (and the `_cgo` Linux variants), `graphlume_<tag>_windows_<arch>.zip`, `graphlume-mac.zip` and `graphlume.exe`.
+- `graphlume-toolchains_<tag>_<platform>.tar.gz`, the offline toolchain pack for each platform. `install.sh --full` installs it after the binary; there is no full-edition archive, formula or manifest.
+- `SHA256SUMS` over all of them, signed with cosign, and a build-provenance attestation for each.
+
 ## What the release publishes to package managers
 
 | Channel | Release job | Needed once |
@@ -147,4 +154,4 @@ Before tagging, the npm packages can be checked on a laptop against a local buil
 ## After a release is published
 
 - Run `scripts/release/update-manifests.sh <tag>` so the package manifests carry the new checksums.
-- In `docs/getting-started/installation.md`, change the archive names and the `--version` examples to the new tag. `TestInstallationPageMatchesTheToolchainAndRelease` holds that page to the version the manifests point at, so the two move together.
+- In `docs/getting-started/installation.md`, change the archive names (`.tar.xz` from v1.1.0) and the `--version` examples to the new tag. `TestInstallationPageMatchesTheToolchainAndRelease` holds that page to the version the manifests point at, so the two move together.

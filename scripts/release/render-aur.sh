@@ -12,7 +12,7 @@ tag=$1 sums=$2 out=$3
 ver=${tag#v}
 here=$(cd "$(dirname "$0")" && pwd)
 sum() {
-	s=$(awk -v n="graphlume_v${ver}_$1.tar.gz" '$2 == n || $2 == "*" n { print $1; exit }' "$sums")
+	s=$(awk -v n="graphlume_v${ver}_$1.tar.xz" '$2 == n || $2 == "*" n { print $1; exit }' "$sums")
 	[ -n "$s" ] || { echo "render-aur: no checksum for $1 in $sums" >&2; exit 1; }
 	echo "$s"
 }
@@ -34,9 +34,9 @@ pkgbase = graphlume-bin
 	optdepends = git: answers that read history
 	provides = graphlume
 	conflicts = graphlume
-	source_x86_64 = ${url}/releases/download/v${ver}/graphlume_v${ver}_linux_amd64.tar.gz
+	source_x86_64 = ${url}/releases/download/v${ver}/graphlume_v${ver}_linux_amd64.tar.xz
 	sha256sums_x86_64 = ${amd}
-	source_aarch64 = ${url}/releases/download/v${ver}/graphlume_v${ver}_linux_arm64.tar.gz
+	source_aarch64 = ${url}/releases/download/v${ver}/graphlume_v${ver}_linux_arm64.tar.xz
 	sha256sums_aarch64 = ${arm}
 
 pkgname = graphlume-bin

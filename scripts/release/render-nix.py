@@ -34,7 +34,7 @@ def main():
                 sums[parts[1].lstrip("*")] = parts[0]
     out = {"version": ver, "platforms": {}}
     for system, plat in SYSTEMS.items():
-        name = "graphlume_v%s_%s.tar.gz" % (ver, plat)
+        name = "graphlume_v%s_%s.tar.xz" % (ver, plat)
         if name not in sums:
             sys.exit("render-nix: no checksum for %s in %s" % (name, sums_path))
         sri = "sha256-" + base64.b64encode(bytes.fromhex(sums[name])).decode()

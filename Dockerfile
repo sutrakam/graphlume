@@ -19,8 +19,10 @@
 #
 # The release workflow passes GO_VERSION, VERSION, COMMIT and BUILD_TIME, the
 # commit's time rather than the build's (with SOURCE_DATE_EPOCH set to match),
-# so two builds of one tag carry the same labels. A plain `docker build` works
-# without them and stamps the version "dev".
+# so two builds of one tag carry the same labels, and GO_TAGS=embedmodel after
+# running scripts/release/build-model.sh, so the image carries the semantic
+# model. A plain `docker build` works without them, stamps the version "dev"
+# and carries no model (it is downloaded on consent, as for `go install`).
 
 # Keep in step with GO_VERSION in .github/workflows/*.yml and the toolchain
 # line in go.mod.
@@ -33,6 +35,9 @@ ARG TARGETARCH
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
+# embedmodel compiles in the semantic model, which
+# scripts/release/build-model.sh must have put in internal/semantic/builtin.
+ARG GO_TAGS=""
 
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -42,7 +47,7 @@ COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     pkg=github.com/satyendrakumarsingh/graphlume/internal/cli && \
-    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -trimpath \
+    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -tags "${GO_TAGS}" -trimpath \
       -ldflags "-s -w -X ${pkg}.Version=${VERSION} -X ${pkg}.Commit=${COMMIT} -X ${pkg}.BuildTime=${BUILD_TIME}" \
       -o /out/graphlume ./cmd/graphlume
 

@@ -8,10 +8,10 @@
 # npm install only the one the machine can run. Nothing is compiled or
 # downloaded: each binary is byte for byte the one in the matching archive.
 #
-#   graphlume_<tag>_darwin_arm64.tar.gz   -> @sutrakam/graphlume-darwin-arm64
-#   graphlume_<tag>_darwin_amd64.tar.gz   -> @sutrakam/graphlume-darwin-x64
-#   graphlume_<tag>_linux_arm64.tar.gz    -> @sutrakam/graphlume-linux-arm64
-#   graphlume_<tag>_linux_amd64.tar.gz    -> @sutrakam/graphlume-linux-x64
+#   graphlume_<tag>_darwin_arm64.tar.xz   -> @sutrakam/graphlume-darwin-arm64
+#   graphlume_<tag>_darwin_amd64.tar.xz   -> @sutrakam/graphlume-darwin-x64
+#   graphlume_<tag>_linux_arm64.tar.xz    -> @sutrakam/graphlume-linux-arm64
+#   graphlume_<tag>_linux_amd64.tar.xz    -> @sutrakam/graphlume-linux-x64
 #   graphlume_<tag>_windows_amd64.zip     -> @sutrakam/graphlume-win32-x64
 #   graphlume_<tag>_windows_arm64.zip     -> @sutrakam/graphlume-win32-arm64
 #
@@ -93,7 +93,7 @@ platform() {
   mkdir -p "$stage/bin" "$unpacked"
   case "$archive" in
     *.zip) unzip -q "$dist/$archive" -d "$unpacked" ;;
-    *)     tar -xzf "$dist/$archive" -C "$unpacked" ;;
+    *)     tar -xJf "$dist/$archive" -C "$unpacked" ;;
   esac
   [ -f "$unpacked/$binary" ] || { echo "error: $archive holds no $binary" >&2; exit 1; }
   cp "$unpacked/$binary" "$stage/bin/$binary"
@@ -107,10 +107,10 @@ platform() {
   pack "$stage"
 }
 
-platform darwin-arm64 "graphlume_${tag}_darwin_arm64.tar.gz" graphlume
-platform darwin-x64   "graphlume_${tag}_darwin_amd64.tar.gz" graphlume
-platform linux-arm64  "graphlume_${tag}_linux_arm64.tar.gz"  graphlume
-platform linux-x64    "graphlume_${tag}_linux_amd64.tar.gz"  graphlume
+platform darwin-arm64 "graphlume_${tag}_darwin_arm64.tar.xz" graphlume
+platform darwin-x64   "graphlume_${tag}_darwin_amd64.tar.xz" graphlume
+platform linux-arm64  "graphlume_${tag}_linux_arm64.tar.xz"  graphlume
+platform linux-x64    "graphlume_${tag}_linux_amd64.tar.xz"  graphlume
 platform win32-x64    "graphlume_${tag}_windows_amd64.zip"   graphlume.exe
 platform win32-arm64  "graphlume_${tag}_windows_arm64.zip"   graphlume.exe
 
