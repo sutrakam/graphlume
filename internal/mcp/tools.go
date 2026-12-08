@@ -114,6 +114,12 @@ type minConfidenceArg struct {
 	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."`
 }
 
+// contextMinConfidenceArg is like minConfidenceArg for tools whose default
+// floor is medium rather than low (context, plan).
+type contextMinConfidenceArg struct {
+	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium or low. Default medium. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."`
+}
+
 // hubDegreeLimitArg carries the hub bound offered by the traversal-backed
 // tools.
 //

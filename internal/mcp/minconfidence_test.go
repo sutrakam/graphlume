@@ -588,3 +588,33 @@ func TestImpactFloorIsDocumentedAsItBehaves(t *testing.T) {
 			row, want)
 	}
 }
+
+func TestContextMinConfidenceDescriptionMatchesDefault(t *testing.T) {
+	got, err := parseTaskContextMinConfidence("")
+	if err != nil {
+		t.Fatalf("parseTaskContextMinConfidence: %v", err)
+	}
+	if got != model.ConfidenceMedium {
+		t.Fatalf("parseTaskContextMinConfidence(\"\") = %q, want %q", got, model.ConfidenceMedium)
+	}
+
+	sess := newGraphTestServer(t, seedMixedConfidence)
+	res, err := sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	var schemaText string
+	for _, tool := range res.Tools {
+		if tool.Name != "context" {
+			continue
+		}
+		b, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		schemaText = string(b)
+	}
+	if !strings.Contains(schemaText, "Default medium") {
+		t.Errorf("context's schema does not say \"Default medium\":\n%s", schemaText)
+	}
+}

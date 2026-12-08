@@ -132,12 +132,12 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 				"Pass query: the change you intend to make")
 		}
 		return s.getTaskContext(ctx, req, taskContextArgs{
-			Task:              task,
-			MaxFiles:          args.Limit,
-			MaxTokens:         args.MaxTokens,
-			pageArg:           pageArg{Cursor: args.Cursor},
-			minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
-			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
+			Task:                    task,
+			MaxFiles:                args.Limit,
+			MaxTokens:               args.MaxTokens,
+			pageArg:                 pageArg{Cursor: args.Cursor},
+			contextMinConfidenceArg: contextMinConfidenceArg{MinConfidence: args.MinConfidence},
+			hubDegreeLimitArg:       hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
 			freshArg:          freshArg{Fresh: args.Fresh},
 			expandArg:         expandArg{Expand: args.Expand},
 		})
