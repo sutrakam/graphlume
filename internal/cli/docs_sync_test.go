@@ -359,3 +359,24 @@ func TestUserGuideInitFlagsMatchCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallDocNamesCurrentVersion(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "getting-started", "installation.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if strings.Contains(text, "zero CGO") {
+		t.Error("installation.md still claims 'zero CGO' instead of 'no CGO except the _cgo Linux archives'")
+	}
+	for i, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "graphlume_") {
+			if strings.Contains(line, "v1.0.0") {
+				t.Errorf("installation.md:%d still names v1.0.0: %s", i+1, line)
+			}
+			if strings.Contains(line, ".tar.gz") {
+				t.Errorf("installation.md:%d still names .tar.gz: %s", i+1, line)
+			}
+		}
+	}
+}

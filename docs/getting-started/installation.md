@@ -1,6 +1,6 @@
 # Installation & Setup
 
-GraphLume ships as a single, self-contained binary with **zero external runtime dependencies** and **zero CGO**. It runs locally on macOS, Linux, and Windows.
+GraphLume ships as a single, self-contained binary with **zero external runtime dependencies** and **no CGO except the `_cgo` Linux archives**. It runs locally on macOS, Linux, and Windows.
 
 ---
 
@@ -88,17 +88,17 @@ go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
 
 Download precompiled, checksummed binaries from the [GitHub Releases page](https://github.com/sutrakam/graphlume/releases):
 
-The archive names carry the release tag. For v1.0.0, the current release (from v1.1.0 the macOS and Linux archives end in `.tar.xz` instead of `.tar.gz`):
+The archive names carry the release tag (e.g. `v1.1.0`; macOS and Linux archives end in `.tar.xz`, and Linux also offers `_cgo` archives):
 
 | Target | Architecture | Archive |
 |---|---|---|
 | **macOS Universal** | Apple Silicon & Intel x86_64 in one binary | `graphlume-mac.zip` |
-| **macOS ARM64** | Apple Silicon | `graphlume_v1.0.0_darwin_arm64.tar.gz` |
-| **macOS AMD64** | Intel x86_64 | `graphlume_v1.0.0_darwin_amd64.tar.gz` |
-| **Linux AMD64** | x86_64 servers & containers | `graphlume_v1.0.0_linux_amd64.tar.gz` |
-| **Linux ARM64** | AWS Graviton, Raspberry Pi, ARM servers | `graphlume_v1.0.0_linux_arm64.tar.gz` |
-| **Windows AMD64** | Windows 10 / 11 x86_64 | `graphlume_v1.0.0_windows_amd64.zip`, or the bare `graphlume.exe` |
-| **Windows ARM64** | Windows 11 on Arm (from v1.1.0) | `graphlume_<tag>_windows_arm64.zip` |
+| **macOS ARM64** | Apple Silicon | `graphlume_v1.1.0_darwin_arm64.tar.xz` |
+| **macOS AMD64** | Intel x86_64 | `graphlume_v1.1.0_darwin_amd64.tar.xz` |
+| **Linux AMD64** | x86_64 servers & containers | `graphlume_v1.1.0_linux_amd64.tar.xz` (`_cgo` archive also available) |
+| **Linux ARM64** | AWS Graviton, Raspberry Pi, ARM servers | `graphlume_v1.1.0_linux_arm64.tar.xz` (`_cgo` archive also available) |
+| **Windows AMD64** | Windows 10 / 11 x86_64 | `graphlume_v1.1.0_windows_amd64.zip`, or the bare `graphlume.exe` |
+| **Windows ARM64** | Windows 11 on Arm | `graphlume_v1.1.0_windows_arm64.zip` |
 
 Every archive holds the binary, `LICENSE`, `NOTICE` and `README.md` at its top level, with no enclosing directory. Unpack it (`tar -xJf` for a `.tar.xz`) and move `graphlume` (or `graphlume.exe`) to a directory on your `PATH`. A binary downloaded with a browser on macOS is quarantined; `xattr -d com.apple.quarantine graphlume` clears it.
 
