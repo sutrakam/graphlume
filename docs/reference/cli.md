@@ -4881,6 +4881,13 @@ the GraphLume processes of the user running the command: what they remove is
 that user's `~/.graphlume`, so another user's `serve` or `watch` is left
 running, even under `sudo`.
 
+A project clean that removes the index (the default, or any `--only`/`--keep`
+that leaves `index` in) first counts the invariants in `index.db` and the
+lessons in `lessons.jsonl`. When there are any it asks `This removes N
+invariant(s) and M lesson(s). Continue? [y/N]`; with no terminal to ask on it
+refuses unless `--force` is given. Save invariants first with
+`graphlume invariant export --out FILE`, or keep them with `--keep index`.
+
 `uninstall` is `clean --all`: it takes `--dry-run`, `--force` and `--self`. A
 binary installed by Homebrew, Scoop or WinGet is left for that package manager
 to remove.

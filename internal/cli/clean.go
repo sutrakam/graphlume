@@ -86,7 +86,8 @@ OTHER:
   --hooks      The current project's git hooks only (same as --only hooks)
   --dry-run    Preview every action without changing anything
   --force, -f  Skip the confirmation that more than one project, --everything
-               and --self ask for
+               and --self ask for, and the one a project clean asks for when
+               its index holds invariants or lessons
   --explain    A guide to every artifact, file and recovery step
 
 EXAMPLES:
@@ -218,6 +219,18 @@ EXAMPLES:
 					// No answer (end of input): finish the prompt's line.
 					_, _ = fmt.Fprintln(out)
 					_, _ = fmt.Fprintln(out, "Cleanup aborted.")
+					return nil
+				}
+			}
+
+			// A project clean that takes the index takes what people wrote
+			// into it (invariants, lessons), which no rebuild brings back.
+			if !broad && !force && !dryRun && parts[partIndex] {
+				ok, err := confirmHumanDataLoss(out, cmd.InOrStdin(), targets, isInteractiveTerminal())
+				if err != nil {
+					return fmt.Errorf("not cleaning: %w", err)
+				}
+				if !ok {
 					return nil
 				}
 			}
@@ -362,7 +375,7 @@ EXAMPLES:
 	cmd.Flags().BoolVar(&processes, "processes", false, "terminate your running GraphLume processes (not other users')")
 	cmd.Flags().BoolVar(&hooks, "hooks", false, "uninstall GraphLume git hooks from current repository")
 	cmd.Flags().BoolVar(&self, "self", false, "remove the graphlume executable binary itself")
-	cmd.Flags().BoolVarP(&force, "force", "f", false, "skip confirmation prompt on full cleanup")
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "skip the confirmation prompts: a full cleanup, and a project whose index holds invariants or lessons")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show actions without making changes")
 	cmd.Flags().BoolVar(&explain, "explain", false, "display in-depth architectural guide of all artifacts and recovery steps")
 
