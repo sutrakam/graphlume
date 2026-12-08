@@ -49,29 +49,6 @@ func TestUILoopbackDetection(t *testing.T) {
 	}
 }
 
-// `studio --addr :7000` once listened on every interface while saying
-// "loopback only": an empty host is loopback to read, not to bind.
-func TestStudioListenAddrStaysOnLoopback(t *testing.T) {
-	t.Parallel()
-	for addr, want := range map[string]string{
-		":7000":          "127.0.0.1:7000",
-		":0":             "127.0.0.1:0",
-		"127.0.0.1:7000": "127.0.0.1:7000",
-		"[::1]:7000":     "[::1]:7000",
-		"localhost:7000": "localhost:7000",
-	} {
-		_, got, err := studioListenAddr(addr)
-		if err != nil || got != want {
-			t.Errorf("studioListenAddr(%q) = %q, %v; want %q", addr, got, err, want)
-		}
-	}
-	for _, addr := range []string{"0.0.0.0:7000", "[::]:7000", "10.0.0.5:7000", "7000"} {
-		if _, got, err := studioListenAddr(addr); err == nil {
-			t.Errorf("studioListenAddr(%q) = %q, want an error", addr, got)
-		}
-	}
-}
-
 // The hub and Studio once waited for their context after Serve failed, so a
 // listener that broke left the command hanging with nothing serving.
 func TestServeUntilDoneReturnsWhenServeFails(t *testing.T) {

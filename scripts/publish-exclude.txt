@@ -6,6 +6,7 @@
 # Private product work: Studio and its tests.
 internal/studio/
 internal/cli/studio.go
+internal/cli/studio_test.go
 tests/studio/
 
 # Internal documents: verification logs, designs, plans, strategy.
