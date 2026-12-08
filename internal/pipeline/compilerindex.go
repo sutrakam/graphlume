@@ -780,7 +780,7 @@ func inferredTsconfigs(root string, projects []indexer.Project) []string {
 
 // pythonExcludeList keeps scip-python out of virtualenvs, caches and build
 // output, which it would otherwise traverse.
-const pythonExcludeList = `["**/.venv*", "**/venv*", "**/env*", "**/__pycache__", "**/node_modules", "**/.tox", "**/.mypy_cache", "**/.pytest_cache", "**/.ruff_cache", "**/.hypothesis", "**/.nox", "**/.git", "**/dist", "**/build", "**/.eggs", "**/*.egg-info", "**/site-packages", "**/.graphlume", "**/test-results", "**/htmlcov"]`
+const pythonExcludeList = `["**/.venv*/**", "**/venv*/**", "**/env/**", "**/.env/**", "**/__pycache__", "**/node_modules", "**/.tox", "**/.mypy_cache", "**/.pytest_cache", "**/.ruff_cache", "**/.hypothesis", "**/.nox", "**/.git", "**/dist", "**/build", "**/.eggs", "**/*.egg-info", "**/site-packages", "**/.graphlume", "**/test-results", "**/htmlcov"]`
 
 const pythonExcludeConfig = "{\"exclude\": " + pythonExcludeList + "}\n"
 

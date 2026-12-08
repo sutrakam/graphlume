@@ -752,3 +752,14 @@ func TestPyprojectAnalysisTableMatches(t *testing.T) {
 		}
 	}
 }
+
+func TestPythonExcludeKeepsEnvironmentPy(t *testing.T) {
+	if strings.Contains(pythonExcludeList, `"**/env*"`) {
+		t.Errorf("pythonExcludeList still contains **/env* which drops environment.py and envs/: %s", pythonExcludeList)
+	}
+	for _, want := range []string{`"**/env/**"`, `"**/.env/**"`, `"**/venv*/**"`} {
+		if !strings.Contains(pythonExcludeList, want) {
+			t.Errorf("pythonExcludeList missing %s: %s", want, pythonExcludeList)
+		}
+	}
+}
