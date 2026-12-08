@@ -29,12 +29,14 @@ import (
 	"io"
 	iofs "io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
@@ -164,7 +166,12 @@ type Walker struct {
 	root string
 
 	include []pattern
-	exclude []pattern
+	exclude []excludePattern
+
+	// trackedSourceDirs holds repo-relative slash-separated directory paths
+	// that contain (directly or transitively) a git-tracked *.go, *.py, *.ts,
+	// or *.java file. Default build-output excludes do not drop these dirs.
+	trackedSourceDirs map[string]bool
 
 	// detector decides each file's language. It carries the repository's
 	// index.language_overrides, which is why it belongs to the walker rather
@@ -254,6 +261,11 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 		return nil, fmt.Errorf("walker: index.include %v contains no usable pattern", cfg.Include)
 	}
 
+	buildDefaults := make(map[string]bool)
+	for _, pat := range config.DefaultBuildOutputExcludes() {
+		buildDefaults[pat] = true
+	}
+	hasBuildDefault := false
 	for _, g := range cfg.Exclude {
 		p, ok := compilePattern(g, "")
 		if !ok {
@@ -272,7 +284,14 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 		if p.negate {
 			continue
 		}
-		w.exclude = append(w.exclude, p)
+		isBuild := buildDefaults[g]
+		if isBuild {
+			hasBuildDefault = true
+		}
+		w.exclude = append(w.exclude, excludePattern{p: p, buildDefault: isBuild})
+	}
+	if hasBuildDefault {
+		w.trackedSourceDirs = loadTrackedSourceDirs(w.root)
 	}
 
 	overrides := make([]langdetect.Override, 0, len(cfg.LanguageOverrides))
@@ -1058,17 +1077,75 @@ func (w *Walker) configExcluded(rel string, isDir bool) bool {
 	return w.configExcludedPath(&relPath{rel: rel}, isDir)
 }
 
+type excludePattern struct {
+	p            pattern
+	buildDefault bool
+}
+
+func loadTrackedSourceDirs(root string) map[string]bool {
+	if _, err := os.Lstat(filepath.Join(root, ".git")); err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "ls-files", "-z")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	dirs := make(map[string]bool)
+	for _, raw := range bytes.Split(out, []byte{0}) {
+		if len(raw) == 0 {
+			continue
+		}
+		rel := string(raw)
+		if !isTrackedSourceExt(rel) {
+			continue
+		}
+		for dir := path.Dir(rel); dir != "." && dir != ""; dir = path.Dir(dir) {
+			if dirs[dir] {
+				break
+			}
+			dirs[dir] = true
+		}
+	}
+	return dirs
+}
+
+func isTrackedSourceExt(rel string) bool {
+	switch path.Ext(rel) {
+	case ".go", ".py", ".ts", ".java":
+		return true
+	default:
+		return false
+	}
+}
+
+func (w *Walker) hasTrackedSource(rel string, isDir bool) bool {
+	if len(w.trackedSourceDirs) == 0 {
+		return false
+	}
+	if isDir {
+		return w.trackedSourceDirs[rel]
+	}
+	dir := path.Dir(rel)
+	return dir != "." && w.trackedSourceDirs[dir]
+}
+
 // configExcludedPath is configExcluded for a path whose split is shared with
 // the ignore-file checks that follow it in the walk.
 func (w *Walker) configExcludedPath(rp *relPath, isDir bool) bool {
 	for i := range w.exclude {
+		if w.exclude[i].buildDefault && w.hasTrackedSource(rp.rel, isDir) {
+			continue
+		}
 		if isDir {
-			if w.exclude[i].coversDirPath(rp) {
+			if w.exclude[i].p.coversDirPath(rp) {
 				return true
 			}
 			continue
 		}
-		if w.exclude[i].matchPath(rp, false) {
+		if w.exclude[i].p.matchPath(rp, false) {
 			return true
 		}
 	}

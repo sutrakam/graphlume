@@ -851,18 +851,28 @@ const (
 	HardMaxFileBytes int64 = 8 << 20
 )
 
+// DefaultBuildOutputExcludes returns the default any-depth build-output
+// exclude globs. Callers apply them only to directories that hold no tracked
+// source files (unless .gitignore lists them).
+func DefaultBuildOutputExcludes() []string {
+	return []string{
+		"**/node_modules/**", "**/target/**", "**/build/**", "**/dist/**",
+		"**/bin/**", "**/obj/**", "**/out/**", "**/venv/**", "**/.venv/**",
+		"**/__pycache__/**", "**/Pods/**", "**/DerivedData/**",
+	}
+}
+
 // Defaults returns a Config with safe defaults applied.
 //
 // The defaults are deliberately conservative: heuristics rather than executing
 // builds, prompting rather than downloading, minimal tool surface.
 func Defaults() Config {
+	exclude := []string{".git/**", "vendor/**"}
+	exclude = append(exclude, DefaultBuildOutputExcludes()...)
+	exclude = append(exclude, "coverage/**", ".graphlume/**", "**/*.min.js", "**/*.lock", "**/testdata/**")
 	return Config{
-		Include: []string{"**"},
-		Exclude: []string{
-			".git/**", "node_modules/**", "vendor/**", "target/**",
-			"build/**", "dist/**", "coverage/**", ".graphlume/**",
-			"**/*.min.js", "**/*.lock", "**/testdata/**",
-		},
+		Include:            []string{"**"},
+		Exclude:            exclude,
 		Capabilities:       []string{"code"},
 		MaxFileBytes:       DefaultMaxFileBytes,
 		AutoCompact:        true,
