@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/lease"
 	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
@@ -262,6 +263,9 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 	throttle := r.interval
 	if hasPending && throttle > checkFloor {
 		throttle = checkFloor
+	}
+	if op, ok := git.OperationInProgress(r.g.Config().RepoRoot); ok {
+		return devmcp.RefreshOutcome{LastCheck: r.last, HeldOp: op}
 	}
 	if !r.dirty.Swap(false) && !r.last.IsZero() && time.Since(r.last) < throttle {
 		return devmcp.RefreshOutcome{LastCheck: r.last}

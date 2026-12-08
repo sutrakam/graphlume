@@ -43,7 +43,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `context` | minimal (default) | `task` (required), `cursor`, `expand`, `fresh`, `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset` | Call this BEFORE EDITING: when you are about to change code, call it before exploring the repository by hand. |
 | `overview` | minimal (default) | none | Call this FIRST, before any other GraphLume tool. |
 | `search` | minimal (default) | `query` (required), `expand`, `limit`, `mode` | Full-text search across indexed source, and by meaning when semantic search is enabled. |
-| `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence` | Locate a symbol's definition by name. |
+| `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence`, `offset`, `within` | Locate a symbol's definition by name. |
 | `definition` | minimal (default) | `name` (required), `fresh`, `line`, `min_confidence`, `path` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
 | `references` | minimal (default) | `name` (required), `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
 | `callers` | minimal (default) | `name` (required), `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
@@ -110,7 +110,7 @@ Call this BEFORE EDITING: when you are about to change code, call it before expl
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `max_files` | integer | no | Cap on returned items (default 20). Raise only if the default answer is genuinely too narrow. |
 | `max_tokens` | integer | no | Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 8000. A larger budget carries more source and more items; a smaller one fewer. The rows of the answer are held to max_tokens x 4 bytes. |
-| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
+| `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default medium. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 
 The answer also carries a stable block (`stable_context`, and a
@@ -212,6 +212,8 @@ Locate a symbol's definition by name. Faster and more precise than searching whe
 | `name` | string | yes | Symbol name to find, e.g. 'TransactionService' or 'updateStatus'. Exact match on the name, not a substring. |
 | `kind` | string | no | Optional filter: class, interface, function, method, field, constant, type_alias. |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
+| `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+| `within` | string | no | Keep only definitions in this file or under this directory (e.g. 'src/'). |
 
 ### `definition`
 

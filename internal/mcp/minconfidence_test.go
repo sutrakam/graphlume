@@ -521,9 +521,9 @@ func TestMinConfidenceParameterDescriptions(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s should have min_confidence property", tool.Name)
 		}
-		// impact is the one tool whose floor defaults to medium, and it
-		// says so in its own words: see TestImpactFloorIsDocumentedAsItBehaves.
-		if tool.Name == "impact" {
+		// impact, context and plan default to medium, and each says so in its
+		// own schema description (checked by their dedicated tests).
+		if tool.Name == "impact" || tool.Name == "context" || tool.Name == "plan" {
 			continue
 		}
 		if prop.Description != wantDesc {
@@ -586,5 +586,57 @@ func TestImpactFloorIsDocumentedAsItBehaves(t *testing.T) {
 	if !strings.Contains(row, want) {
 		t.Errorf("docs/reference/mcp-tools.md documents impact min_confidence as %q, want it to say %q",
 			row, want)
+	}
+}
+
+func TestContextMinConfidenceDescriptionMatchesDefault(t *testing.T) {
+	got, err := parseTaskContextMinConfidence("")
+	if err != nil {
+		t.Fatalf("parseTaskContextMinConfidence: %v", err)
+	}
+	if got != model.ConfidenceMedium {
+		t.Fatalf("parseTaskContextMinConfidence(\"\") = %q, want %q", got, model.ConfidenceMedium)
+	}
+
+	sess := newGraphTestServer(t, seedMixedConfidence)
+	res, err := sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	var schemaText string
+	for _, tool := range res.Tools {
+		if tool.Name != "context" {
+			continue
+		}
+		b, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		schemaText = string(b)
+	}
+	if !strings.Contains(schemaText, "Default medium") {
+		t.Errorf("context's schema does not say \"Default medium\":\n%s", schemaText)
+	}
+}
+
+func TestPlanMinConfidenceDescriptionMatchesDefault(t *testing.T) {
+	sess := newGraphTestServer(t, seedMixedConfidence)
+	res, err := sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	var schemaText string
+	for _, tool := range res.Tools {
+		if tool.Name != "plan" {
+			continue
+		}
+		b, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		schemaText = string(b)
+	}
+	if !strings.Contains(schemaText, "Default medium") {
+		t.Errorf("plan's schema does not say \"Default medium\":\n%s", schemaText)
 	}
 }

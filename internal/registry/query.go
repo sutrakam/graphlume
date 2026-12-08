@@ -34,8 +34,17 @@ type SymbolHit struct {
 // substring; fuzzy matching here would flood a context budget with near-misses.
 // search exists for the exploratory case.
 func (r *Registry) FindSymbolsByName(ctx context.Context, runID int64, name, kind string, limit int) ([]SymbolHit, error) {
+	return r.FindSymbolsByNamePaged(ctx, runID, name, kind, "", limit, 0)
+}
+
+// FindSymbolsByNamePaged looks up definitions by exact name, optionally
+// filtered to a path prefix (within) and paged via limit and offset.
+func (r *Registry) FindSymbolsByNamePaged(ctx context.Context, runID int64, name, kind, within string, limit, offset int) ([]SymbolHit, error) {
 	if limit <= 0 {
 		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
 	}
 
 	q := `
@@ -49,10 +58,14 @@ func (r *Registry) FindSymbolsByName(ctx context.Context, runID int64, name, kin
 		q += ` AND s.kind = ?`
 		args = append(args, kind)
 	}
+	if w, wargs := withinColumnSQL("f.path", within); w != "" {
+		q += w
+		args = append(args, wargs...)
+	}
 	// Exported symbols first: a caller asking by name almost always means the
 	// public one, and ordering is stable so repeated calls agree.
-	q += ` ORDER BY s.exported DESC, f.path, s.start_line LIMIT ?`
-	args = append(args, limit)
+	q += ` ORDER BY s.exported DESC, f.path, s.start_line LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
 
 	rows, err := r.db.QueryContext(ctx, q, args...)
 	if err != nil {

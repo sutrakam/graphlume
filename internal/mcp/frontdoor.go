@@ -132,12 +132,12 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 				"Pass query: the change you intend to make")
 		}
 		return s.getTaskContext(ctx, req, taskContextArgs{
-			Task:              task,
-			MaxFiles:          args.Limit,
-			MaxTokens:         args.MaxTokens,
-			pageArg:           pageArg{Cursor: args.Cursor},
-			minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
-			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
+			Task:                    task,
+			MaxFiles:                args.Limit,
+			MaxTokens:               args.MaxTokens,
+			pageArg:                 pageArg{Cursor: args.Cursor},
+			contextMinConfidenceArg: contextMinConfidenceArg{MinConfidence: args.MinConfidence},
+			hubDegreeLimitArg:       hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
 			freshArg:          freshArg{Fresh: args.Fresh},
 			expandArg:         expandArg{Expand: args.Expand},
 		})
@@ -170,6 +170,8 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		return s.findSymbol(ctx, req, symbolArgs{
 			Name:             name,
 			Kind:             args.Kind,
+			Within:           args.Within,
+			Offset:           args.Offset,
 			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
 		})
 
@@ -227,6 +229,24 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		name := args.Name
 		if name == "" {
 			name = args.Query
+		}
+		if strings.TrimSpace(args.Diff) != "" {
+			plannedFiles := diffFilePaths(args.Diff)
+			var plannedSymbols []string
+			if strings.TrimSpace(name) != "" {
+				plannedSymbols = []string{strings.TrimSpace(name)}
+			}
+			if len(plannedFiles) == 0 && len(plannedSymbols) == 0 {
+				return frontdoorNeeds(action, "diff contained no file paths and name is empty", "Pass name or a unified diff with file headers")
+			}
+			return s.impactAnalysis(ctx, req, impactArgs{
+				Mode:              impactModeDryRun,
+				PlannedFiles:      plannedFiles,
+				PlannedSymbols:    plannedSymbols,
+				MinConfidence:     args.MinConfidence,
+				hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
+				pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
+			})
 		}
 		if strings.TrimSpace(name) == "" {
 			return frontdoorNeeds(action, "name must not be empty", "Pass name: the symbol whose impact to analyse")
@@ -363,13 +383,13 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		if strings.TrimSpace(name) == "" {
 			return frontdoorNeeds(action, "name must not be empty", "Pass name: the symbol you plan to change")
 		}
-		return s.planChange(ctx, req, targetArgs{
-			Symbol:            name,
-			Path:              args.Path,
-			lineArg:           lineArg{Line: args.Line},
-			minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
-			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
-			pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
+		return s.planChange(ctx, req, planArgs{
+			Symbol:                  name,
+			Path:                    args.Path,
+			lineArg:                 lineArg{Line: args.Line},
+			contextMinConfidenceArg: contextMinConfidenceArg{MinConfidence: args.MinConfidence},
+			hubDegreeLimitArg:       hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
+			pageArg:                 pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
 	case "rename":
@@ -521,4 +541,30 @@ func profileWithTool(name string) config.MCPProfile {
 		}
 	}
 	return ""
+}
+
+func diffFilePaths(diff string) []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		p = strings.TrimPrefix(p, "a/")
+		p = strings.TrimPrefix(p, "b/")
+		p = strings.TrimPrefix(p, "./")
+		if p == "" || p == "/dev/null" || p == "dev/null" || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	for _, line := range strings.Split(diff, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		switch {
+		case strings.HasPrefix(line, "+++ "):
+			add(strings.TrimPrefix(line, "+++ "))
+		case strings.HasPrefix(line, "--- "):
+			add(strings.TrimPrefix(line, "--- "))
+		}
+	}
+	return out
 }

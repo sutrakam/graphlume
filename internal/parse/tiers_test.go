@@ -156,10 +156,10 @@ func TestTiersCoversEveryGrammar(t *testing.T) {
 // only when this list is changed with it.
 func TestPublishedTiersArePinned(t *testing.T) {
 	want := map[Tier][]string{
-		TierTyped: {"c_sharp", "cpp", "go", "java", "javascript", "kotlin", "php", "python", "ruby", "rust", "scala", "typescript"},
+		TierTyped: {"c_sharp", "cpp", "go", "java", "javascript", "kotlin", "php", "python", "ruby", "rust", "scala", "tsx", "typescript"},
 		TierResolved: {"apex", "bash", "c", "clojure", "cmake", "crystal", "cuda", "d", "dart", "elixir", "erlang", "fortran",
 			"fsharp", "gdscript", "glsl", "groovy", "haskell", "hcl", "hlsl", "julia", "lua", "matlab", "nim", "objc", "ocaml",
-			"perl", "powershell", "r", "rescript", "solidity", "svelte", "swift", "tsx", "vue", "zig"},
+			"perl", "powershell", "r", "rescript", "solidity", "svelte", "swift", "vue", "zig"},
 	}
 	got := map[Tier][]string{}
 	for lang, tier := range Tiers() {

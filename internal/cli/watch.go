@@ -273,18 +273,20 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 			return nil
 
 		case <-ticker.C:
-			if _, err := os.Stat(pendingPath); err == nil && !git.RewriteInProgress(cfg.RepoRoot) {
-				stats, err := update("a git hook or rebase left reindex.pending")
-				if err == nil {
-					_ = os.Remove(pendingPath)
-					changed := stats.Added + stats.Modified + stats.Deleted
-					if changed > 0 {
-						log.Info("index updated from pending reindex trigger",
-							"added", stats.Added,
-							"modified", stats.Modified,
-							"deleted", stats.Deleted,
-							"symbols", stats.Symbols)
-						say(fmt.Sprintf("updated %d %s after a commit, merge, branch switch or rebase", changed, plural(int(changed), "file", "files")))
+			if _, opInProgress := git.OperationInProgress(cfg.RepoRoot); !opInProgress {
+				if _, err := os.Stat(pendingPath); err == nil {
+					stats, err := update("a git hook or rebase left reindex.pending")
+					if err == nil {
+						_ = os.Remove(pendingPath)
+						changed := stats.Added + stats.Modified + stats.Deleted
+						if changed > 0 {
+							log.Info("index updated from pending reindex trigger",
+								"added", stats.Added,
+								"modified", stats.Modified,
+								"deleted", stats.Deleted,
+								"symbols", stats.Symbols)
+							say(fmt.Sprintf("updated %d %s after a commit, merge, branch switch or rebase", changed, plural(int(changed), "file", "files")))
+						}
 					}
 				}
 			}
@@ -299,10 +301,10 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 			if len(batch) == 0 {
 				continue
 			}
-			if git.RewriteInProgress(cfg.RepoRoot) {
-				// A rebase walks the work tree through every intermediate
-				// commit. Note that something changed and update once it
-				// ends: the ticker reads reindex.pending.
+			if _, ok := git.OperationInProgress(cfg.RepoRoot); ok {
+				// A git operation walks the work tree through intermediate
+				// commits or conflict states. Note that something changed and
+				// update once it ends: the ticker reads reindex.pending.
 				markPending(filepath.Dir(dbPath))
 				continue
 			}

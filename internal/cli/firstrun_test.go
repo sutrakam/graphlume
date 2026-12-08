@@ -80,9 +80,51 @@ func TestRefuseBroadRoot(t *testing.T) {
 	}
 	// Commands that only read an existing index, or clean up, are not refused.
 	for _, name := range []string{"clean", "uninstall", "status", "ui", "serve", "doctor"} {
-		if projectCommands[name] {
+		if projectCommands["graphlume "+name] {
 			t.Errorf("%s must keep working from a home directory", name)
 		}
+	}
+}
+
+func TestWatchAllAllowedFromHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	rootCmd := NewRoot()
+	watchCmd, _, err := rootCmd.Find([]string{"watch"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := watchCmd.Flags().Set("all", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if shouldRefuseBroadRoot(watchCmd) {
+		t.Error("graphlume watch --all should be allowed from $HOME")
+	}
+}
+
+func TestHooksInstallNotCaughtByBroadRoot(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	rootCmd := NewRoot()
+	for _, path := range [][]string{{"hooks", "install"}, {"indexers", "install"}} {
+		sub, _, err := rootCmd.Find(path)
+		if err != nil {
+			t.Fatalf("Find(%v): %v", path, err)
+		}
+		if shouldRefuseBroadRoot(sub) {
+			t.Errorf("%q should not be caught by broad-root check", sub.CommandPath())
+		}
+	}
+	installCmd, _, err := rootCmd.Find([]string{"install"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !shouldRefuseBroadRoot(installCmd) {
+		t.Error("graphlume install should still be caught by broad-root check")
 	}
 }
 

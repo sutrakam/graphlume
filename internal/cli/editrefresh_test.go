@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -176,5 +177,22 @@ func TestACheckWritesTheRefreshStamp(t *testing.T) {
 	ask(t, inv, "symbol", `{"name":"Alpha"}`)
 	if _, err := readRefreshStamp(filepath.Join(root, IndexDir)); err != nil {
 		t.Fatalf("no refresh stamp after a check: %v", err)
+	}
+}
+
+func TestEditCheckDefersDuringRebase(t *testing.T) {
+	root, inv := editSession(t, true)
+	if err := os.MkdirAll(filepath.Join(root, ".git", "rebase-merge"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, root, map[string]string{
+		"conflict.go": "package edit\n\n<<<<<<< HEAD\nfunc ConflictBeta() int { return 1 }\n=======\nfunc ConflictBeta() int { return 2 }\n>>>>>>> branch\n",
+	})
+	_, p := ask(t, inv, "symbol", `{"name":"ConflictBeta"}`)
+	if len(p.Items) != 0 {
+		t.Fatalf("conflict-marker symbol was indexed during rebase: %+v", p.Items)
+	}
+	if !strings.Contains(p.Provenance.Caveat, "index held: rebase in progress") {
+		t.Errorf("caveat = %q, want 'index held: rebase in progress'", p.Provenance.Caveat)
 	}
 }

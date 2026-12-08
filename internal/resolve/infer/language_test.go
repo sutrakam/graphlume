@@ -31,7 +31,7 @@ func legacyPackageIsDirectory(language string) bool {
 
 func legacyReceiverIsAType(language string) bool {
 	switch language {
-	case "java", "kotlin", "typescript":
+	case "java", "kotlin", "typescript", "tsx":
 		return true
 	default:
 		return false

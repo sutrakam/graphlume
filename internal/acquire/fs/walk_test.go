@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -785,5 +786,55 @@ func TestWalkCallsAnOversizedBinaryBinary(t *testing.T) {
 	}
 	if d, _ := lookup(got, "dump.sql"); d.SkipReason != SkipDataDump {
 		t.Errorf("dump.sql: reason %q, want %q", d.SkipReason, SkipDataDump)
+	}
+}
+
+func TestNestedBuildOutputExcluded(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"mod/a/build/x.java":  "class X {}\n",
+		"mod/a/src/Main.java": "class Main {}\n",
+		"sub/target/a.go":     "package a\n",
+		"sub/dist/bundle.js":  "console.log(1)\n",
+		"app/venv/lib/x.py":   "x = 1\n",
+	})
+
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	want := []string{"mod/a/src/Main.java"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
+	}
+}
+
+func TestNestedBuildExcludeKeepsTrackedSourceWhenGitignoreSaysSo(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"cmd/x/bin/main.go":       "package main\nfunc main() {}\n",
+		"mod/a/build/Gen.java":    "class Gen {}\n",
+		"mod/a/src/Main.java":     "class Main {}\n",
+		".gitignore":              "build/\n",
+	})
+
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init")
+	git("config", "user.email", "test@example.com")
+	git("config", "user.name", "Test")
+	git("add", "cmd/x/bin/main.go", "mod/a/src/Main.java", ".gitignore")
+	git("commit", "-m", "init")
+
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	want := []string{".gitignore", "cmd/x/bin/main.go", "mod/a/src/Main.java"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
 	}
 }

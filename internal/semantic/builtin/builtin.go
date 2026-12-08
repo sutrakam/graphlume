@@ -1,11 +1,10 @@
 // Package builtin holds the semantic search model a release binary carries.
 //
-// Release builds compile with -tags embedmodel after
+// Release binaries carry the model (compiled with -tags embedmodel after
 // scripts/release/build-model.sh has placed the pinned asset beside this
-// file; such a binary needs no download to turn semantic search on. A build
-// without the tag (go install, a development build) carries no model and
-// downloads it on consent, as before. The asset is never committed: it is
-// rebuilt from the pinned upstream commit and checked against its pin.
+// file); other builds need `--model-dir` or `GRAPHLUME_MODEL_MIRROR`; nothing
+// is downloaded by default. The asset is never committed: it is rebuilt from
+// the pinned upstream commit and checked against its pin.
 package builtin
 
 import (

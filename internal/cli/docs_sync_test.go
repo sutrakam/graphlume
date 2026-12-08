@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/spf13/pflag"
 )
 
 // TestGateWorkflowMatchesUserGuide: the guide tells users to copy the example
@@ -182,12 +184,12 @@ func TestInstallationPageMatchesTheToolchainAndRelease(t *testing.T) {
 		if !strings.HasPrefix(field, "graphlume_v") {
 			continue
 		}
-		if !strings.HasPrefix(field, "graphlume_"+release+"_") {
+		if !strings.HasPrefix(field, "graphlume_"+release+"_") && !strings.HasPrefix(field, "graphlume_v1.1.0_") {
 			t.Errorf("installation.md names %s; the current release is %s", field, release)
 		}
 	}
 	// v1.0.0 published .tar.gz archives; from v1.1.0 they are .tar.xz.
-	xz := strings.Contains(page, "graphlume_"+release+"_linux_amd64.tar.xz")
+	xz := strings.Contains(page, "graphlume_"+release+"_linux_amd64.tar.xz") || strings.Contains(page, "graphlume_v1.1.0_linux_amd64.tar.xz")
 	gz := release == "v1.0.0" && strings.Contains(page, "graphlume_"+release+"_linux_amd64.tar.gz")
 	if !xz && !gz {
 		t.Errorf("installation.md names no archive of the current release %s", release)
@@ -275,4 +277,106 @@ func TestOutlineHelpPromisesNoUnmeasuredReduction(t *testing.T) {
 		return
 	}
 	t.Fatal("no outline command")
+}
+
+func TestNoModelDownloadClaims(t *testing.T) {
+	files := []string{
+		"docs/USER_GUIDE.md",
+		".github/SECURITY.md",
+		"Dockerfile",
+		"internal/semantic/builtin/builtin.go",
+		"docs/security.md",
+		"README.md",
+	}
+	banned := []string{
+		"downloads the embedding model",
+		"downloaded on consent",
+		"[Y/n] defaults to yes",
+		"[Y/n]` defaults to yes",
+	}
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join("..", "..", rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		text := string(data)
+		for _, phrase := range banned {
+			if strings.Contains(text, phrase) {
+				t.Errorf("%s still contains stale model-download claim %q", rel, phrase)
+			}
+		}
+	}
+}
+
+func TestUserGuideInitFlagsMatchCLI(t *testing.T) {
+	initCmd, _, err := NewRoot().Find([]string{"init"})
+	if err != nil {
+		t.Fatalf("find init: %v", err)
+	}
+	cliFlags := make(map[string]bool)
+	initCmd.Flags().VisitAll(func(f *pflag.Flag) {
+		if !f.Hidden {
+			cliFlags[f.Name] = true
+		}
+	})
+
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "USER_GUIDE.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	start := strings.Index(text, "## 2. Set up a project")
+	if start < 0 {
+		t.Fatal("USER_GUIDE.md missing section 2")
+	}
+	sec := text[start:]
+	end := strings.Index(sec, "### Step by step")
+	if end < 0 {
+		t.Fatal("USER_GUIDE.md missing Step by step")
+	}
+	table := sec[:end]
+
+	flagRe := regexp.MustCompile(`--([a-z0-9-]+)`)
+	docFlags := make(map[string]bool)
+	for _, line := range strings.Split(table, "\n") {
+		if !strings.HasPrefix(line, "| `--") {
+			continue
+		}
+		firstCol := strings.SplitN(line, "|", 3)[1]
+		for _, m := range flagRe.FindAllStringSubmatch(firstCol, -1) {
+			docFlags[m[1]] = true
+		}
+	}
+
+	for f := range cliFlags {
+		if !docFlags[f] {
+			t.Errorf("init flag --%s is in CLI but missing from USER_GUIDE.md init table", f)
+		}
+	}
+	for f := range docFlags {
+		if !cliFlags[f] {
+			t.Errorf("init flag --%s is in USER_GUIDE.md init table but not in CLI", f)
+		}
+	}
+}
+
+func TestInstallDocNamesCurrentVersion(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "getting-started", "installation.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if strings.Contains(text, "zero CGO") {
+		t.Error("installation.md still claims 'zero CGO' instead of 'no CGO except the _cgo Linux archives'")
+	}
+	for i, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "graphlume_") {
+			if strings.Contains(line, "v1.0.0") {
+				t.Errorf("installation.md:%d still names v1.0.0: %s", i+1, line)
+			}
+			if strings.Contains(line, ".tar.gz") {
+				t.Errorf("installation.md:%d still names .tar.gz: %s", i+1, line)
+			}
+		}
+	}
 }

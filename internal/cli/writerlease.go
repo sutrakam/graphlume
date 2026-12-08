@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/lease"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
@@ -114,6 +115,9 @@ func (r *editRefresher) pollHints(ctx stdctx.Context, meta string, every time.Du
 // the resolve queue other writers left, in slices. It reports whether the
 // hint is answered; when not, pollHints submits it again.
 func (r *editRefresher) leaderPass(ctx stdctx.Context) bool {
+	if _, ok := git.OperationInProgress(r.g.Config().RepoRoot); ok {
+		return false
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	slot, err := acquireBackgroundSlot(ctx, lockWait) // before the lock: see governor.go
@@ -158,6 +162,9 @@ func (r *editRefresher) leaderPass(ctx stdctx.Context) bool {
 // followerCheck is a follower's edit check: hint the leader and wait briefly
 // for it to answer.
 func (r *editRefresher) followerCheck(ctx stdctx.Context) devmcp.RefreshOutcome {
+	if op, ok := git.OperationInProgress(r.g.Config().RepoRoot); ok {
+		return devmcp.RefreshOutcome{LastCheck: r.last, HeldOp: op}
+	}
 	meta := filepath.Dir(r.lockPath)
 	hint := time.Now()
 	_ = os.WriteFile(filepath.Join(meta, "reindex.pending"), []byte(hint.Format(time.RFC3339Nano)+"\n"), 0o600)

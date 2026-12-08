@@ -22,7 +22,8 @@
 # so two builds of one tag carry the same labels, and GO_TAGS=embedmodel after
 # running scripts/release/build-model.sh, so the image carries the semantic
 # model. A plain `docker build` works without them, stamps the version "dev"
-# and carries no model (it is downloaded on consent, as for `go install`).
+# and carries no model (release binaries carry the model; other builds need
+# `--model-dir` or `GRAPHLUME_MODEL_MIRROR`; nothing is downloaded by default).
 
 # Keep in step with GO_VERSION in .github/workflows/*.yml and the toolchain
 # line in go.mod.

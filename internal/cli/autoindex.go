@@ -142,11 +142,11 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				logMsg("a watcher keeps this repository current; left reindex.pending for it")
 				return nil
 			}
-			// Mid-rebase every intermediate commit fires a hook. The work tree
-			// is updated once, by post-rewrite when the rebase ends.
-			if !afterRewrite && git.RewriteInProgress(root) {
+			// Mid-operation every intermediate commit fires a hook. The work tree
+			// is updated once when the operation ends.
+			if op, ok := git.OperationInProgress(root); !afterRewrite && ok {
 				markPending(metaDir)
-				logMsg("a rebase is in progress; left reindex.pending for when it ends")
+				logMsg("a git %s is in progress; left reindex.pending for when it ends", op)
 				return nil
 			}
 

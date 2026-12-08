@@ -32,6 +32,18 @@ type targetArgs struct {
 	pageArg
 }
 
+// planArgs is like targetArgs for plan, whose default confidence floor is
+// medium (matching impact.DefaultMinConfidence) rather than low.
+type planArgs struct {
+	Symbol string `json:"symbol" jsonschema:"The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'."`
+	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
+	lineArg
+
+	contextMinConfidenceArg
+	hubDegreeLimitArg
+	pageArg
+}
+
 // testsArgs is targetArgs with the depth tests walks to.
 type testsArgs struct {
 	targetArgs
@@ -1082,7 +1094,7 @@ func runNotes(plan tests.TestPlan) []string {
 	return out
 }
 
-func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args targetArgs) (*sdk.CallToolResult, *Response, error) {
+func (s *Server) planChange(ctx stdctx.Context, req *sdk.CallToolRequest, args planArgs) (*sdk.CallToolResult, *Response, error) {
 	if strings.TrimSpace(args.Symbol) == "" {
 		return failWith("invalid_argument",
 			"Pass a non-empty symbol name, then call plan again.",

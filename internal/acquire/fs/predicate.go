@@ -1,5 +1,11 @@
 package fs
 
+import (
+	iofs "io/fs"
+	"os"
+	"path/filepath"
+)
+
 // IgnorePredicate returns a function reporting whether a repo-relative path
 // should be ignored, for callers that need ignore decisions outside a walk.
 //
@@ -8,26 +14,18 @@ package fs
 // node_modules would consume scarce OS watch descriptors and deliver thousands
 // of events nobody wants.
 //
-// SCOPE, and why it is not a weakness:
-//
-// This applies configuration-level include/exclude rules only. Per-directory
-// .gitignore rule sets are assembled during a walk — each rule has to remember
-// the directory its file came from, so `build/` in src/ does not match
-// docs/build/ — and they cannot be reconstructed for an arbitrary path without
-// walking to it.
-//
-// That is acceptable because the predicate is an OPTIMISATION, not the
-// correctness boundary. A file that slips past it merely causes an incremental
-// pass to run; Diff then re-walks with full gitignore semantics and classifies
-// it correctly. The predicate can be too permissive without harming the index —
-// it must simply never be too aggressive, which is why it consults the config
-// exclusions a repository cannot weaken rather than any repo-supplied rule.
+// SCOPE: applies configuration-level exclude/include rules, the hidden-file
+// rule, and ignore rules from the root and first-level .gitignore /
+// .graphlumeignore files. Deeper per-directory ignore files are still handled
+// by Walk/Diff.
 func (w *Walker) IgnorePredicate() func(relPath string, isDir bool) bool {
+	rules := w.loadTopLevelIgnoreRules()
 	return func(relPath string, isDir bool) bool {
 		if relPath == "" || relPath == "." {
 			return false
 		}
-		if w.configExcluded(relPath, isDir) {
+		rp := relPathWrap(relPath)
+		if w.configExcludedPath(&rp, isDir) {
 			return true
 		}
 		// The hidden-file rule is not repo-supplied either, and it is the
@@ -37,12 +35,54 @@ func (w *Walker) IgnorePredicate() func(relPath string, isDir bool) bool {
 		if w.hiddenPathExcluded(relPath, isDir) {
 			return true
 		}
-		// Include patterns apply to files only: a restrictive pattern such as
-		// "**/*.go" matches no directory, so testing directories against it
-		// would prune the tree at depth one.
-		if !isDir && len(w.include) > 0 && !w.included(relPath) {
-			return true
+		if isDir {
+			if rules.prunesPath(&rp) {
+				return true
+			}
+		} else {
+			if rules.ignoredPath(&rp, false) {
+				return true
+			}
+			// Include patterns apply to files only: a restrictive pattern such as
+			// "**/*.go" matches no directory, so testing directories against it
+			// would prune the tree at depth one.
+			if len(w.include) > 0 && !w.includedPath(&rp) {
+				return true
+			}
 		}
 		return false
 	}
+}
+
+func relPathWrap(rel string) relPath {
+	return relPath{rel: rel}
+}
+
+func (w *Walker) loadTopLevelIgnoreRules() ruleSet {
+	rootHandle, err := os.OpenRoot(w.root)
+	if err != nil {
+		return ruleSet{}
+	}
+	defer func() { _ = rootHandle.Close() }()
+
+	entries, err := os.ReadDir(w.root)
+	if err != nil {
+		return ruleSet{}
+	}
+	rules := loadDirRules(rootHandle, ruleSet{}, "", entries)
+	for _, e := range entries {
+		if !e.IsDir() || e.Type()&iofs.ModeSymlink != 0 {
+			continue
+		}
+		name := e.Name()
+		if w.configExcluded(name, true) || w.hiddenExcluded(name, name, true) {
+			continue
+		}
+		subEntries, err := os.ReadDir(filepath.Join(w.root, name))
+		if err != nil {
+			continue
+		}
+		rules = loadDirRules(rootHandle, rules, name, subEntries)
+	}
+	return rules
 }

@@ -39,7 +39,7 @@ These reach the network, each only when you run or configure it:
   which resolves your dependencies the way your build always does.
 - `graphlume index pull` and `graphlume scip pull`: GitHub, through your own
   `gh` login.
-- `graphlume semantic enable`: downloads the embedding model, verified by digest.
+- `graphlume semantic enable`: release binaries carry the model; other builds need `--model-dir` or `GRAPHLUME_MODEL_MIRROR` (verified by digest); nothing is downloaded by default.
 - The OpenTelemetry exporter exists only in a `-tags otel` build, and nothing in the binary turns it on.
 - `graphlume serve --http` listens on loopback by default; with `--allow-remote`
   or `--allowed-host` it accepts connections from beyond this machine.

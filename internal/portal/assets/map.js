@@ -72,15 +72,16 @@ const isDir = (k) => k.endsWith('/');
 const lastSeg = (k, base) => (base && k.startsWith(base) ? k.slice(base.length) : k) || k;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-/* parseTable reads the markdown table the graph tool writes. */
-function parseTable(text) {
-  const lines = String(text || '').split('\n').filter((l) => l.startsWith('|'));
-  if (lines.length < 2) return [];
-  const cols = lines[0].slice(1, -1).split('|').map((c) => c.trim());
-  return lines.slice(2).map((l) => {
-    const cells = l.slice(1, -1).split('|').map((c) => c.trim());
+/* structuredRows reads the structured columns and rows from a graph tool answer. */
+function structuredRows(a) {
+  if (!a || !Array.isArray(a.columns) || !Array.isArray(a.rows)) return [];
+  const cols = a.columns;
+  return a.rows.map((vals) => {
     const row = {};
-    cols.forEach((c, i) => { row[c] = cells[i] ?? ''; });
+    cols.forEach((c, i) => {
+      const v = vals[i];
+      row[c] = v == null ? 'NULL' : String(v);
+    });
     return row;
   });
 }
@@ -106,7 +107,7 @@ async function sql(why, query) {
   S.calls.push({ tool: 'graph', why, args });
   const a = await D.ask('graph', args);
   if (a.failed) throw new Error(failure(a, 'The graph tool refused the query.'));
-  const rows = parseTable(a.text);
+  const rows = structuredRows(a);
   await qualify(rows);
   S.lastMs = Math.round(performance.now() - t0);
   return { rows, capped: rows.length >= 200 };
@@ -124,7 +125,7 @@ async function qualify(rows) {
     const ids = need.slice(i, i + 150);
     try {
       const a = await D.ask('graph', { query: `SELECT id, fqn FROM symbols WHERE id IN (${ids.join(',')})`, limit: 200 });
-      if (!a.failed) for (const r of parseTable(a.text)) FQNS.set(String(r.id), String(r.fqn || ''));
+      if (!a.failed) for (const r of structuredRows(a)) FQNS.set(String(r.id), String(r.fqn || ''));
     } catch (err) { break; }
   }
   for (const r of rows) {

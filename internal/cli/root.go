@@ -438,7 +438,7 @@ func (g *Global) setup(cmd *cobra.Command) error {
 			// by the project's index rather than by a second one of its own.
 			if parent := coveringIndex(cmd.Context(), wd); parent != "" {
 				root = parent
-				if projectCommands[cmd.Name()] {
+				if projectCommands[cmd.CommandPath()] {
 					noteLine(cmd.ErrOrStderr(), "graphlume: ", fmt.Sprintf(
 						"%s is covered by the index of %s, so that index is used. "+
 							"To index this folder on its own instead, run with --project %s "+
@@ -463,7 +463,7 @@ func (g *Global) setup(cmd *cobra.Command) error {
 	if err := restoreInterruptedInstall(projectIndexPath(abs)); err != nil {
 		return err
 	}
-	if projectCommands[cmd.Name()] {
+	if shouldRefuseBroadRoot(cmd) {
 		if err := refuseBroadRoot(abs); err != nil {
 			return err
 		}
@@ -850,8 +850,22 @@ func newVersionCmd(g *Global) *cobra.Command {
 // that asks for Music, Photos and the rest) and register the whole home
 // directory with every agent, so they refuse a root that cannot be a project.
 var projectCommands = map[string]bool{
-	"init": true, "setup": true, "install": true, "index": true,
-	"resolve": true, "watch": true, "auto-index": true,
+	"graphlume init": true, "graphlume setup": true, "graphlume install": true,
+	"graphlume index": true, "graphlume resolve": true, "graphlume watch": true,
+	"graphlume auto-index": true,
+}
+
+func shouldRefuseBroadRoot(cmd *cobra.Command) bool {
+	path := cmd.CommandPath()
+	if !projectCommands[path] {
+		return false
+	}
+	if path == "graphlume watch" {
+		if all, err := cmd.Flags().GetBool("all"); err == nil && all {
+			return false
+		}
+	}
+	return true
 }
 
 // refuseBroadRoot reports an error when root is a home directory, the

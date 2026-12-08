@@ -37,7 +37,7 @@ type taskContextArgs struct {
 	// shrink the reachable set instead. What a caller asking for compiler-grade
 	// context wants is the items it can defend, which is a question about the
 	// answer, not about the search.
-	minConfidenceArg
+	contextMinConfidenceArg
 
 	// Unlike the floor above, this one DOES apply to the traversal — it is the
 	// only knob here that can. The expansion follows every edge by design, so

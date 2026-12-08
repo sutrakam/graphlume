@@ -75,6 +75,10 @@ type RefreshOutcome struct {
 	// Err is a check or an update that failed. The answer is then given from
 	// the index as it stands, and says so.
 	Err error
+	// HeldOp names an in-progress git operation (rebase, merge, etc.) when
+	// the edit check deferred so conflict markers and intermediate states are
+	// not indexed.
+	HeldOp string
 }
 
 type refreshKey struct{}
@@ -109,6 +113,8 @@ func applyRefresh(p *Provenance, o RefreshOutcome) {
 	p.IndexBusy = o.Busy || o.Pending > 0
 	p.RefreshPending = o.Pending
 	switch {
+	case o.HeldOp != "":
+		p.Caveat = fmt.Sprintf("index held: %s in progress. ", o.HeldOp) + p.Caveat
 	case o.Pending > 0:
 		noun := "files are"
 		if o.Pending == 1 {

@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
 
 // newRepo makes a directory that looks enough like a Git repository for the
@@ -455,5 +458,88 @@ func TestHookBinaryIsAbsoluteUnlessTheHooksAreCommitted(t *testing.T) {
 	}
 	if b := resolveOwnBinary(root); b != "graphlume" {
 		t.Errorf(".husky: binary %q, want the bare name", b)
+	}
+}
+
+func TestResolveOwnBinaryPrefersShim(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	tmp := t.TempDir()
+	cellar := filepath.Join(tmp, "Cellar", "graphlume", "1.0.0", "bin")
+	shimDir := filepath.Join(tmp, "opt", "homebrew", "bin")
+	if err := os.MkdirAll(cellar, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(shimDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(cellar, "graphlume")
+	if err := os.WriteFile(target, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shim := filepath.Join(shimDir, "graphlume")
+	if err := os.Symlink(target, shim); err != nil {
+		t.Fatal(err)
+	}
+	got := resolveOwnBinaryFrom(root, shim, tmp, func(string) (string, error) {
+		return "", os.ErrNotExist
+	})
+	if got != shim {
+		t.Errorf("resolveOwnBinaryFrom = %q, want shim %q", got, shim)
+	}
+}
+
+func TestHooksStatusFlagsMissingBinary(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	missing := filepath.Join(t.TempDir(), "gone", "graphlume")
+	if _, err := InstallCommitHook(root, missing); err != nil {
+		t.Fatal(err)
+	}
+	rep := AllHooksStatus(root)
+	if !rep.PostCommit.BinaryMissing {
+		t.Fatalf("PostCommit.BinaryMissing = false, want true")
+	}
+	if rep.PostCommit.Healthy() {
+		t.Fatalf("PostCommit.Healthy() = true, want false")
+	}
+
+	g := &Global{cfg: config.Config{RepoRoot: root}}
+	var out bytes.Buffer
+	cmd := newHooksStatusCmd(g)
+	cmd.SetOut(&out)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "hook binary missing: "+missing) {
+		t.Errorf("hooks status output = %q, want 'hook binary missing: %s'", out.String(), missing)
+	}
+}
+
+func TestDoctorHookHealth(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	missing := filepath.Join(t.TempDir(), "gone", "graphlume")
+	if _, err := InstallCommitHook(root, missing); err != nil {
+		t.Fatal(err)
+	}
+	checks := gitHooksDoctorChecks(root)
+	if len(checks) == 0 || checks[0].Status != "warn" || !strings.Contains(checks[0].Detail, "hook binary missing: "+missing) {
+		t.Fatalf("missing binary checks = %+v, want warn with 'hook binary missing'", checks)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	fakeBin := filepath.Join(t.TempDir(), "graphlume")
+	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\necho 'graphlume v0.0.1'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallCommitHook(root, fakeBin); err != nil {
+		t.Fatal(err)
+	}
+	checks = gitHooksDoctorChecks(root)
+	if len(checks) == 0 || checks[0].Status != "warn" || !strings.Contains(checks[0].Detail, "hook binary is v0.0.1, this is ") {
+		t.Fatalf("version mismatch checks = %+v, want warn with 'hook binary is v0.0.1, this is ...'", checks)
 	}
 }
