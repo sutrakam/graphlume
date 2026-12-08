@@ -723,6 +723,21 @@ any build under `container_workcopy`; otherwise Gradle writes to the
 checkout itself), GraphLume's own output and build-cache directories, and
 `~/.m2` only under `mount_local_artifacts`; not the rest of the host, and it has network access unless `java_offline` with
 `container_workcopy` is set and its first, online run has filled the cache.
+Java keeps this exception because Maven and Gradle fetch the build's
+dependencies inside the container, and only a run that has done so once can
+go offline. The memory and CPU limits below apply to it as to every indexer
+container.
+
+The scip-typescript and scip-python containers (the docker runner) only read
+the checkout, so they are given it read-only (`:ro`), with
+`--cap-drop=ALL` and `--security-opt=no-new-privileges`. Their image is plain
+Node, and the pinned indexer package is fetched by `npx` on the first run into
+GraphLume's own npm cache (`node-cache`, mode 0700, beside the toolchain
+directory, mounted at `/npm-cache`). Once a run of that exact pinned package
+has succeeded, every later run has `--network=none` and reads only the cache;
+a new pin is fetched online once. Every indexer container is bounded by
+`--memory` and `--cpus` from `accuracy.indexers.container_memory` (default
+`4g`) and `accuracy.indexers.container_cpus` (default `2`), user config only.
 
 **Restrictions only tighten.** The same keys may also be written in the
 environment (`GRAPHLUME_OFFLINE=1` is `allow_network_downloads: false`), in
@@ -746,6 +761,23 @@ Tests: `TestOSPolicyMonotonicPrecedence`, `TestLowerLayersOnlyTighten`,
 `TestPolicyForbidsSemanticDownloadEvenWithYes`,
 `TestPolicyForbidsIndexerProvisioning`, `TestIndexerSetupGuideHonoursOfflineAndPolicy`,
 `TestDoctorExitCodes`, `TestDoctorModelIntegrityOffline`.
+
+## File and directory permissions
+
+- `~/.graphlume`, which holds the index-trust key, the project registry and
+  hub state, the network ledger and provisioned indexers, is created 0700.
+  One an earlier build created 0750 is tightened to 0700 by the next
+  `graphlume` command (`internal/cli/userdir.go`, `safefile.MkdirPrivate`).
+  The files with secrets in it (`index-trust.key`) are 0600.
+- Every SQLite connection GraphLume opens (the index, the hooks ledger, the
+  reader pool) runs with `trusted_schema=OFF`, so a database a repository or
+  a snapshot supplied cannot run SQL functions with side effects from its
+  views, triggers or CHECK constraints, and with `cell_size_check=ON`, so a
+  malformed page is reported as corruption instead of being read past
+  (`store/sqlite.go`, `connectionPragmas`).
+- `graphlume export` writes its file with mode 0666 less your umask, the mode
+  a shell redirection would give it: under `umask 077` it is 0600. It is never
+  forced to 0644.
 
 ## What is NOT protected
 

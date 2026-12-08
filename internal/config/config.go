@@ -414,6 +414,10 @@ type UserConfig struct {
 			Timeout     string      `yaml:"timeout"`
 			MaxParallel int         `yaml:"max_parallel"`
 			NodeHeapMB  int         `yaml:"node_heap_mb"`
+			// ContainerMemory and ContainerCPUs bound every indexer
+			// container (docker --memory and --cpus). Empty means 4g and 2.
+			ContainerMemory string `yaml:"container_memory"`
+			ContainerCPUs   string `yaml:"container_cpus"`
 
 			// MountLocalArtifacts lets a containerised build read and write the
 			// invoking user's local artifact cache (~/.m2).
@@ -768,6 +772,10 @@ type Config struct {
 	IndexerTimeout             time.Duration
 	IndexerMaxParallel         int
 	IndexerNodeHeapMB          int
+	// IndexerContainerMemory and IndexerContainerCPUs are
+	// accuracy.indexers.container_memory and container_cpus. User config only.
+	IndexerContainerMemory string
+	IndexerContainerCPUs   string
 
 	// W6 keys; see UserConfig.Accuracy.Indexers. User config only.
 	IndexerNPMInstall        string
@@ -927,6 +935,10 @@ func Defaults() Config {
 		IndexerVueMirrors:  VueMirrorsBeside,
 		IndexerTimeout:     10 * time.Minute,
 		IndexerMaxParallel: defaultIndexerParallel(),
+		// Every indexer container is bounded (indexer.DefaultContainerMemory
+		// and DefaultContainerCPUs hold the same values).
+		IndexerContainerMemory: "4g",
+		IndexerContainerCPUs:   "2",
 		// Prompt grounding is opt-in: off until the user config, a flag or
 		// the environment turns it on.
 		PromptGrounding: PromptGroundingConfig{
@@ -1293,6 +1305,12 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if uc.Accuracy.Indexers.NodeHeapMB > 0 {
 		cfg.IndexerNodeHeapMB = uc.Accuracy.Indexers.NodeHeapMB
 	}
+	if v := strings.TrimSpace(uc.Accuracy.Indexers.ContainerMemory); v != "" {
+		cfg.IndexerContainerMemory = v
+	}
+	if v := strings.TrimSpace(uc.Accuracy.Indexers.ContainerCPUs); v != "" {
+		cfg.IndexerContainerCPUs = v
+	}
 	if v := strings.TrimSpace(uc.Accuracy.Indexers.NPMInstall); v != "" {
 		cfg.IndexerNPMInstall = v
 	}
@@ -1434,6 +1452,13 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 }
 
 // Validate rejects incoherent configuration.
+// containerMemoryRE and containerCPUsRE are the forms container_memory and
+// container_cpus accept: what docker's --memory and --cpus take.
+var (
+	containerMemoryRE = regexp.MustCompile(`^[0-9]+[bkmgBKMG]?$`)
+	containerCPUsRE   = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
+)
+
 func (c Config) Validate() error {
 	if err := c.Storage.Validate(); err != nil {
 		return err
@@ -1477,6 +1502,12 @@ func (c Config) Validate() error {
 	case "", NPMInstallNPM, NPMInstallNative, NPMInstallNPMCI:
 	default:
 		return fmt.Errorf("accuracy.indexers.npm_install %q: want npm, native or npm-ci", c.IndexerNPMInstall)
+	}
+	if c.IndexerContainerMemory != "" && !containerMemoryRE.MatchString(c.IndexerContainerMemory) {
+		return fmt.Errorf("accuracy.indexers.container_memory %q: want a size such as 4g or 512m", c.IndexerContainerMemory)
+	}
+	if c.IndexerContainerCPUs != "" && !containerCPUsRE.MatchString(c.IndexerContainerCPUs) {
+		return fmt.Errorf("accuracy.indexers.container_cpus %q: want a number such as 2 or 1.5", c.IndexerContainerCPUs)
 	}
 	switch c.IndexerVueMirrors {
 	case "", VueMirrorsBeside, VueMirrorsShadow:

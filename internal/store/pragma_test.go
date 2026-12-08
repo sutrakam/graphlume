@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -189,5 +190,41 @@ func TestJournalSizeLimitOnEveryWritableConnection(t *testing.T) {
 	wg.Wait()
 	if len(bad) > 0 {
 		t.Fatalf("journal_size_limit is %v on %d of %d borrows, want %d", bad, len(bad), samples, JournalSizeLimitBytes)
+	}
+}
+
+// TestPragmasHardened checks that every connection, the reader pool's and the
+// hooks database's included, runs with trusted_schema off (a schema in a
+// planted database cannot run SQL functions from views or triggers) and
+// cell_size_check on (a malformed page is reported, not read past).
+func TestPragmasHardened(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := Open(ctx, Options{Path: filepath.Join(dir, "index.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	hooks, err := OpenHooksDB(ctx, filepath.Join(dir, "hooks.db"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hooks.Close() }()
+
+	for name, q := range map[string]interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}{
+		"writer": db.Writer(), "reader": db.DB, "hooks": hooks.Writer(),
+	} {
+		var trusted, cellCheck int
+		if err := q.QueryRowContext(ctx, "PRAGMA trusted_schema").Scan(&trusted); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if err := q.QueryRowContext(ctx, "PRAGMA cell_size_check").Scan(&cellCheck); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if trusted != 0 || cellCheck != 1 {
+			t.Errorf("%s: trusted_schema=%d cell_size_check=%d, want 0 and 1", name, trusted, cellCheck)
+		}
 	}
 }

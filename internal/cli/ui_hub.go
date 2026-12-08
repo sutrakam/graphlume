@@ -28,6 +28,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
 
@@ -420,7 +421,7 @@ func spawnHub(g *Global, home string, opts uiOptions) (hubInfo, error) {
 	}
 	logPath := filepath.Join(home, multirepo.GlobalRegistryDir, "hub.log")
 	c := exec.Command(exe, args...) //nolint:gosec // G204: this binary, with arguments built here
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o750); err == nil {
+	if err := safefile.MkdirPrivate(filepath.Dir(logPath)); err == nil {
 		if logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil { //nolint:gosec // G304: GraphLume's own log under the user's home
 			defer func() { _ = logf.Close() }()
 			c.Stdout, c.Stderr = logf, logf

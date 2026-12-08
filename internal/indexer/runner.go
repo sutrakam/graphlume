@@ -101,6 +101,11 @@ type Command struct {
 	// this command has ended: it removes what building the command made (a
 	// work copy of the repository).
 	cleanup func()
+
+	// warmMarker, when set, is written by Executor.Run once this command
+	// succeeds: the run filled the Node indexer cache, so later runs go
+	// without network (dockerNodeCommand).
+	warmMarker string
 }
 
 // Argv returns the full argument vector, for audit records and error messages.

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
 // THE NETWORK LEDGER.
@@ -130,6 +131,10 @@ func (t *ledgerTransport) record(req *http.Request) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.w == nil {
+		// The ledger lives in ~/.graphlume, which is private (0700).
+		if err := safefile.MkdirPrivate(filepath.Dir(t.path)); err != nil {
+			return err
+		}
 		w, err := auditfile.Open(t.path, auditfile.Options{})
 		if err != nil {
 			return err

@@ -2072,6 +2072,8 @@ accuracy:
     mount_local_artifacts: false # bool. Give a containerised build the host's ~/.m2
     max_parallel: 2             # int. Compiler indexers run at once (default: half the CPUs, 2 to 4)
     node_heap_mb: 0             # int. Node heap for scip-typescript / scip-python (0 = tool default)
+    container_memory: 4g        # docker --memory for every indexer container
+    container_cpus: "2"         # docker --cpus for every indexer container
     npm_install: native         # native | npm | npm-ci. How npm-distributed indexers are installed
     managed_node: false         # bool. Let GraphLume download its own pinned Node for the indexers
     container_workcopy: false   # bool. Run a containerised build on a disposable copy of the repository

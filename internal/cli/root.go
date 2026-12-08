@@ -213,6 +213,9 @@ QUICK START:
 			if err := refuseRoot(effectiveUID(), os.Getenv("SUDO_USER"), g.AllowRoot, cmd.CommandPath()); err != nil {
 				return err
 			}
+			// ~/.graphlume holds the index-trust key and the registry; a
+			// mode an earlier build left open to the group is tightened.
+			tightenUserDir()
 			// Every request GraphLume sends, whichever command sends it, is
 			// recorded where `stats --card` reads it back.
 			download.SetLedger(download.LedgerPath())
