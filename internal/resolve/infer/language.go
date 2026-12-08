@@ -912,13 +912,10 @@ func NewSpecs() *Specs {
 		// {tsx} alone, so every cross-file reference out of a .tsx file was
 		// refused — silently, as a missing edge rather than an error.
 		PackageIsDirectory: false,
-		// tsx is the typescript grammar plus JSX. It differs from `typescript`
-		// in exactly one field, ReceiverDenotesType, and ONLY because
-		// internal/parse ships no varTypeQuery for "tsx" — so a tsx receiver
-		// really does arrive as a variable name. Recorded as a value rather
-		// than left as an absent switch case.
+		// tsx is the typescript grammar plus JSX; it shares typescript's
+		// receiver and type-annotation handling.
 		ImportPathNamesFile: true,
-		ReceiverDenotesType: false,
+		ReceiverDenotesType: true,
 		QualifiedMembers:    false,
 		ClassSelfNames:      nil,
 		SuperName:           "",

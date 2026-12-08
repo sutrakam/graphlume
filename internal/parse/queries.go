@@ -1202,7 +1202,7 @@ func SupplementedLanguages() []string {
 // MEASURED is a narrower claim, and it is the one the tier makes. Adding a
 // language here is a statement about a measurement, not about the parser.
 var receiverLanguages = map[string]bool{
-	"java": true, "go": true, "python": true, "typescript": true, "javascript": true,
+	"java": true, "go": true, "python": true, "typescript": true, "tsx": true, "javascript": true,
 	"kotlin": true, "rust": true, "c_sharp": true, "cpp": true, "ruby": true,
 	"php": true, "scala": true,
 }
