@@ -56,8 +56,10 @@ type minimizeDiffArgs struct {
 }
 
 type symbolArgs struct {
-	Name string `json:"name" jsonschema:"Symbol name to find, e.g. 'TransactionService' or 'updateStatus'. Exact match on the name, not a substring."`
-	Kind string `json:"kind,omitempty" jsonschema:"Optional filter: class, interface, function, method, field, constant, type_alias."`
+	Name   string `json:"name" jsonschema:"Symbol name to find, e.g. 'TransactionService' or 'updateStatus'. Exact match on the name, not a substring."`
+	Kind   string `json:"kind,omitempty" jsonschema:"Optional filter: class, interface, function, method, field, constant, type_alias."`
+	Within string `json:"within,omitempty" jsonschema:"Keep only definitions in this file or under this directory (e.g. 'src/')."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Rows to skip. The answer names the next offset when more rows exist."`
 
 	minConfidenceArg
 }
@@ -976,11 +978,24 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 
 // ---------------------------------------------------------------- symbols
 
+func matchesWithinPath(filePath, within string) bool {
+	if within == "" {
+		return true
+	}
+	w := strings.TrimSuffix(within, "/")
+	return filePath == w || strings.HasPrefix(filePath, w+"/")
+}
+
 func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args symbolArgs) (*sdk.CallToolResult, *Response, error) {
 	if strings.TrimSpace(args.Name) == "" {
 		return failWith("invalid_argument",
 			"Pass a non-empty name, then call symbol again.",
 			"name must not be empty")
+	}
+	if args.Offset < 0 {
+		return failWith("invalid_argument",
+			"Pass a non-negative offset, then call symbol again.",
+			"offset must be >= 0")
 	}
 	minConf, err := parseMinConfidence(args.MinConfidence)
 	if err != nil {
@@ -991,21 +1006,30 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 		return s.noRun(ctx, req, err)
 	}
 
-	syms, err := s.deps.Registry.FindSymbolsByName(ctx, runID, args.Name, args.Kind, s.limits.MaxItems)
+	limit := s.limits.MaxItems
+	if limit <= 0 {
+		limit = 50
+	}
+	syms, err := s.deps.Registry.FindSymbolsByNamePaged(ctx, runID, args.Name, args.Kind, args.Within, limit+1, args.Offset)
 	if err != nil {
 		return failFrom(err, "symbol lookup failed: %v", err)
 	}
-	if len(syms) == 0 {
+	if len(syms) == 0 && args.Offset == 0 {
 		// An owner and a member: Guard.AgainstNull, Guard::AgainstNull, Mailer#deliver.
-		cands, _, qerr := s.deps.Registry.SymbolCandidatesQualified(ctx, runID, args.Name, s.limits.MaxItems)
+		cands, _, qerr := s.deps.Registry.SymbolCandidatesQualified(ctx, runID, args.Name, limit+1)
 		if qerr != nil {
 			return failFrom(qerr, "symbol lookup failed: %v", qerr)
 		}
+		within := strings.TrimPrefix(strings.TrimSpace(args.Within), "./")
 		for _, c := range cands {
-			if args.Kind == "" || c.Kind == args.Kind {
+			if (args.Kind == "" || c.Kind == args.Kind) && matchesWithinPath(c.FilePath, within) {
 				syms = append(syms, c.SymbolHit)
 			}
 		}
+	}
+	hasMore := len(syms) > limit
+	if hasMore {
+		syms = syms[:limit]
 	}
 
 	// A definition carries a confidence tier of its own: a compiler-indexed
@@ -1021,6 +1045,19 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 		IndexRevision: runID,
 		IndexStatus:   status,
 		Summary:       fmt.Sprintf("%d definition(s) named %q.", len(syms), args.Name),
+	}
+	if hasMore {
+		next := args.Offset + len(syms)
+		resp.markTruncated(fmt.Sprintf("more definition(s) named %q exist; pass offset=%d or within to narrow", args.Name, next))
+		resp.Page = &Page{
+			Offset:     args.Offset,
+			Limit:      limit,
+			Total:      next + 1,
+			Returned:   len(syms),
+			NextOffset: next,
+			noun:       "definition(s)",
+			max:        limit,
+		}
 	}
 	if note := floorNote(minConf, dropped); note != "" {
 		resp.Notes = append(resp.Notes, note)

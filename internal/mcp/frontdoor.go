@@ -170,6 +170,8 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		return s.findSymbol(ctx, req, symbolArgs{
 			Name:             name,
 			Kind:             args.Kind,
+			Within:           args.Within,
+			Offset:           args.Offset,
 			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
 		})
 
