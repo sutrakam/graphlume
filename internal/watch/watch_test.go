@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
 
 // failAfter bounds every blocking operation in these tests. It is not a timing
@@ -824,4 +826,29 @@ func contains(haystack []string, needle string) bool {
 		}
 	}
 	return false
+}
+
+func TestWatcherSkipsGitignoredDirs(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("gen/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 500 {
+		dir := filepath.Join(root, "gen", fmt.Sprintf("d%03d", i))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	walker, err := fs.NewWalker(root, config.Defaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarnessAt(t, root, Options{Ignore: walker.IgnorePredicate()})
+	if got := len(h.backend.addedPaths()); got >= 20 {
+		t.Fatalf("registered %d dirs, want < 20 (gitignored gen/ was not pruned)", got)
+	}
 }
