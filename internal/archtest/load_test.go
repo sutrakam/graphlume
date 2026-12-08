@@ -114,8 +114,8 @@ func rel(file string) string {
 type allowList map[string]string
 
 // exportOptional names the allow-list keys for code the public export leaves
-// out (scripts/publish-exclude.txt), each with the file that holds it. Where
-// that file is absent, as in the export, the entry may match nothing.
+// out, each with the file that holds it. Where that file is absent, as in the
+// export, the entry may match nothing.
 var exportOptional = map[string]string{
 	"internal/cli.runStudio": "internal/cli/studio.go",
 }
