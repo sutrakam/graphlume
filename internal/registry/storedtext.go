@@ -30,11 +30,21 @@ type StoredFileText struct {
 //
 // It only reads, so it may run on a read-only database.
 func (r *Registry) StoredFileTextChanges(ctx context.Context, rewrite func(path, text string) string) ([]StoredFileText, error) {
-	contentless, err := contentlessFileText(ctx, r.db)
+	return storedFileTextChanges(ctx, r.db, rewrite)
+}
+
+// querier is what reading stored text needs: a database or a transaction.
+type querier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func storedFileTextChanges(ctx context.Context, q querier, rewrite func(path, text string) string) ([]StoredFileText, error) {
+	contentless, err := contentlessFileText(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("registry: stored file text: %w", err)
 	}
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := q.QueryContext(ctx, `
 		SELECT m.file_id, m.fts_rowid, f.path, gl_file_text(x.content, ft.codec, ft.z),
 		       x.path, x.content, x.expanded
 		  FROM files_fts_map m
@@ -85,6 +95,21 @@ func (r *Registry) RewriteStoredFileText(ctx context.Context, changes []StoredFi
 		return fmt.Errorf("registry: rewrite file text: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := rewriteStoredFileTextTx(ctx, tx, changes); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("registry: rewrite file text: commit: %w", err)
+	}
+	return nil
+}
+
+// rewriteStoredFileTextTx is RewriteStoredFileText inside the caller's
+// transaction.
+func rewriteStoredFileTextTx(ctx context.Context, tx *sql.Tx, changes []StoredFileText) error {
+	if len(changes) == 0 {
+		return nil
+	}
 	contentless, err := contentlessFileText(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("registry: rewrite file text: %w", err)
@@ -149,9 +174,6 @@ func (r *Registry) RewriteStoredFileText(ctx context.Context, changes []StoredFi
 			return fmt.Errorf("registry: rewrite definition text of %q: %w", c.Path, err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("registry: rewrite file text: commit: %w", err)
-	}
 	return nil
 }
 
@@ -176,4 +198,125 @@ func fileDefinitionSpans(ctx context.Context, tx *sql.Tx, fileID int64) ([]Defin
 		out = append(out, sp)
 	}
 	return out, rows.Err()
+}
+
+// CommittedRedactorVersion returns the redaction rules version the committed
+// run's stored text was written under, or ErrNoCommittedRun.
+func (r *Registry) CommittedRedactorVersion(ctx context.Context) (int, error) {
+	v, err := committedRedactorVersion(ctx, r.db)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNoCommittedRun
+	}
+	if err != nil {
+		return 0, fmt.Errorf("registry: redactor version: %w", err)
+	}
+	return v, nil
+}
+
+func committedRedactorVersion(ctx context.Context, q querier) (int, error) {
+	var v int
+	err := q.QueryRowContext(ctx, `SELECT redactor_version FROM index_runs WHERE committed = 1`).Scan(&v)
+	return v, err
+}
+
+// RewriteStoredText redacts the committed run's stored text again when it was
+// written under rules older than version, and records version on the run.
+// In one write transaction it rewrites each file's searchable text whose
+// redact(path, text) differs (files_fts, file_text and the file's definition
+// rows, as RewriteStoredFileText does) and every symbol signature and doc
+// through the installed symbol text redactor. It returns how many files'
+// text changed; a run already at version or later is left alone and reads 0.
+// With no committed run there is nothing to rewrite.
+func (r *Registry) RewriteStoredText(ctx context.Context, redact func(path, text string) string, version int) (int, error) {
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("registry: rewrite stored text: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Read under the write lock, so a writer that committed between the
+	// caller's check and now is seen.
+	current, err := committedRedactorVersion(ctx, tx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("registry: rewrite stored text: %w", err)
+	}
+	if current >= version {
+		return 0, nil
+	}
+	changes, err := storedFileTextChanges(ctx, tx, redact)
+	if err != nil {
+		return 0, err
+	}
+	if err := rewriteStoredFileTextTx(ctx, tx, changes); err != nil {
+		return 0, err
+	}
+	symbols, err := rewriteSymbolTextTx(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	// The version is recorded even when nothing changed; the sequence moves
+	// only when text did, so a reader's cached answers are dropped then.
+	bump := 0
+	if len(changes) > 0 || symbols > 0 {
+		bump = 1
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE index_runs SET redactor_version = ?, mutation_seq = mutation_seq + ? WHERE committed = 1`,
+		version, bump); err != nil {
+		return 0, fmt.Errorf("registry: rewrite stored text: record version: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("registry: rewrite stored text: commit: %w", err)
+	}
+	return len(changes), nil
+}
+
+// rewriteSymbolTextTx passes every stored signature and doc through
+// redactSymbolText, writes back the ones it changes and returns how many.
+func rewriteSymbolTextTx(ctx context.Context, tx *sql.Tx) (int, error) {
+	type change struct {
+		id       int64
+		sig, doc string
+	}
+	var changes []change
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, COALESCE(signature, ''), COALESCE(doc, '') FROM symbols
+		  WHERE signature IS NOT NULL OR doc IS NOT NULL`)
+	if err != nil {
+		return 0, fmt.Errorf("registry: rewrite symbol text: %w", err)
+	}
+	for rows.Next() {
+		var c change
+		var sig, doc string
+		if err := rows.Scan(&c.id, &sig, &doc); err != nil {
+			_ = rows.Close()
+			return 0, fmt.Errorf("registry: rewrite symbol text: %w", err)
+		}
+		c.sig, c.doc = redactSymbolText(sig), redactSymbolText(doc)
+		if c.sig != sig || c.doc != doc {
+			changes = append(changes, c)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, fmt.Errorf("registry: rewrite symbol text: %w", err)
+	}
+	_ = rows.Close()
+	if len(changes) == 0 {
+		return 0, nil
+	}
+	stmt, err := tx.PrepareContext(ctx,
+		`UPDATE symbols SET signature = NULLIF(?, ''), doc = NULLIF(?, '') WHERE id = ?`)
+	if err != nil {
+		return 0, fmt.Errorf("registry: rewrite symbol text: %w", err)
+	}
+	defer func() { _ = stmt.Close() }()
+	for _, c := range changes {
+		if _, err := stmt.ExecContext(ctx, c.sig, c.doc, c.id); err != nil {
+			return 0, fmt.Errorf("registry: rewrite symbol %d: %w", c.id, err)
+		}
+	}
+	return len(changes), nil
 }

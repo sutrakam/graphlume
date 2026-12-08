@@ -108,6 +108,9 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 		return err
 	}
 	defer func() { _ = db.Close() }()
+	if err := reRedactOnOpen(ctx, g, db); err != nil {
+		return err
+	}
 
 	reg := registry.New(db)
 	current, err := reg.CurrentRun(ctx)

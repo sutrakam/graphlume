@@ -651,6 +651,10 @@ func (r *editRefresher) open(ctx stdctx.Context) error {
 	if err != nil {
 		return fmt.Errorf("open the index for writing: %w; run 'graphlume migrate' if the schema is behind", err)
 	}
+	if err := reRedactOnOpen(ctx, r.g, db); err != nil {
+		_ = db.Close()
+		return err
+	}
 	walker, err := fs.NewWalker(r.g.Config().RepoRoot, r.g.Config())
 	if err != nil {
 		_ = db.Close()

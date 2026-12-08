@@ -787,7 +787,14 @@ must start a word and be followed by a body of the token's own length, so a
 CSS class such as `sk-progress` is left alone. Anything else is caught only
 beside a credential-like name (`password=`, `api_key:`). The rule set has a
 version, `security.RedactorVersion` (now 2), bumped whenever a detector is
-added.
+added. Each index run records the version its stored text was written under
+(`index_runs.redactor_version`, migration 0023). An incremental pass skips a
+file whose content is unchanged, so on its next writable open (`index`,
+`watch`, and `serve` with `--watch` or its edit refresher) an index written
+under an older version has its stored file text, definition text, signatures
+and docs redacted again under the current rules, in one transaction, and the
+new version recorded; after that the check is one read. A read-only open never
+rewrites.
 
 Redaction runs **unconditionally**, and there is no setting that suggests
 otherwise: neither repository config nor the resolved `Config` has a

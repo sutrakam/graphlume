@@ -80,6 +80,10 @@ type Registry struct {
 	// (docs/development.md §1).
 	producerVersion string
 
+	// redactorVersion is the redaction rules version a new run's text is
+	// written under; see WithRedactorVersion.
+	redactorVersion int
+
 	// adj caches the edges EdgesFrom and EdgesInto read; see adjacency.go.
 	adj adjacencyCache
 }
@@ -95,6 +99,15 @@ type Option func(*Registry)
 // direction.
 func WithProducerVersion(v string) Option {
 	return func(r *Registry) { r.producerVersion = v }
+}
+
+// WithRedactorVersion records v as the redaction rules a new run's stored
+// text is written under. A run that carries rows forward from the committed
+// one records the lower of the two versions, so text written under older
+// rules is never marked current. Zero (the default) marks every new run as
+// due for a rewrite.
+func WithRedactorVersion(v int) Option {
+	return func(r *Registry) { r.redactorVersion = v }
 }
 
 // DefaultBatchSize is the number of rows a Writer buffers per transaction.
@@ -138,9 +151,10 @@ func (r *Registry) BeginRun(ctx context.Context, accuracyMode, gitRev string) (*
 
 	started := r.now()
 	res, err := r.db.Writer().ExecContext(ctx,
-		`INSERT INTO index_runs (status, committed, started_unix, git_revision, accuracy_mode, producer_version)
-		 VALUES ('indexing', 0, ?, ?, ?, ?)`,
-		started, nullString(gitRev), accuracyMode, r.producerVersion)
+		`INSERT INTO index_runs (status, committed, started_unix, git_revision, accuracy_mode, producer_version, redactor_version)
+		 VALUES ('indexing', 0, ?1, ?2, ?3, ?4,
+		         min(?5, COALESCE((SELECT redactor_version FROM index_runs WHERE committed = 1), ?5)))`,
+		started, nullString(gitRev), accuracyMode, r.producerVersion, r.redactorVersion)
 	if err != nil {
 		return nil, fmt.Errorf("registry: begin run: %w", err)
 	}
