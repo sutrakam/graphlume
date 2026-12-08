@@ -385,31 +385,46 @@ it through an HTTPS tunnel or proxy.
 
 ## The portal hub
 
-`graphlume ui` serves the portal from a hub on a loopback address. Reading
-needs no login: the hub refuses a `Host` that is not this machine and a
-cross-origin request, so a web page in the browser cannot read it, and the
-index is opened read-only.
+`graphlume ui` serves the portal from a hub on a loopback address. The hub
+refuses a `Host` that is not this machine and a cross-origin request, so a
+web page in the browser cannot read it, and the index is opened read-only.
 
-The hub's writes (attach and detach, the Indexes page's cleanup of a
-project's GraphLume files, and starting `graphlume enrich`) also need the hub
-token, a 256-bit value made at each start and compared with `crypto/subtle`:
+Every route that answers with project data (a project's API, the pre-hub
+`/api/v1/…` routes, the project list, the cleanup inventory) and every
+write (attach and detach, the Indexes page's cleanup of a project's
+GraphLume files, and starting `graphlume enrich`) needs the hub token, a
+256-bit value made at each start and compared with `crypto/subtle`. Only the
+health route `GET /api/v1/hub` and the page's static files answer without it.
 
 - No route returns it. The hub writes it to `<pid>.hub-token` in the process
   registry's directory (beside the user config, mode 0700; the file is 0600)
   and removes it when it stops.
-- `graphlume ui` prints, and `--open` opens, the page's URL with the token
-  as `?hub_token=…` (`login_url` in `--json`). A `ui` that joins a running
-  hub reads it from the file. The page keeps it in the browser's storage for
-  the hub's origin (scheme, host and port), takes it out of the address bar,
-  and sends it only in the `X-GraphLume-Hub-Token` header of a write.
-- A page opened without the token reads everything and is told to open the
-  printed link when it tries to change something.
+- A script sends it in the `X-GraphLume-Hub-Token` header.
+- A browser holds a session cookie instead. `graphlume ui` prints the page's
+  URL with the token as `?hub_token=…` (`login_url` in `--json`), for copying;
+  a `ui` that joins a running hub reads it from the file. The first visit to
+  that URL is answered with the `graphlume_hub` cookie, whose value is an
+  HMAC-SHA256 keyed by the token (never the token), HttpOnly,
+  `SameSite=Strict` and `Path=/`, and a redirect to the same address without
+  the token. No script on the page sees the token or the cookie.
+- `--open` does not put the token in the browser's command line, where any
+  process on the machine can read it. It writes a one-time code (32 random
+  bytes, hex) as a 0600 file in `~/.graphlume/hub-login/` (0700) and opens
+  `/login?code=…`. The hub accepts a code once, within 60 seconds of its
+  write, deletes it, and sets the same cookie. A `ui` that joins a hub it
+  cannot show to be its own (the process registry does not list that pid at
+  that address) opens the plain page, with no code.
+- A page opened without a session shows the page and is told to open the
+  printed link; it reads nothing.
 
 What it does not protect: a process running as the same user can read the
-token file, as it can read the index and every file GraphLume writes. The
-token stops other local users and processes that can reach the port but not
-the user's files; before 1.1.0 the health route `GET /api/v1/hub` returned
-it to anyone who asked.
+token file and the login-code directory, as it can read the index and every
+file GraphLume writes. The token stops other local users and processes that
+can reach the port but not the user's files. Cookies are scoped to the host,
+not the port: two hubs on one machine share the cookie's name, and the later
+login replaces the earlier one's cookie (each hub accepts only its own).
+Before 1.1.0 the health route returned the token to anyone who asked, and a
+page read the index without it.
 
 ## Source content does not leave the machine
 

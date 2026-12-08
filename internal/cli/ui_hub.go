@@ -195,9 +195,31 @@ func removeHubToken(pid int) {
 	}
 }
 
-// loginURL is page with the hub token in its query: the page keeps the token
-// (in the browser's storage for the hub's origin) and drops it from the
-// address. Without a token it is page.
+// hubOpenURL is the address `ui --open` hands the browser for page: the
+// hub's /login with a one-time code written to dir (uihub.LoginDir), which the
+// hub trades for its session cookie before sending the browser on to page.
+// The hub token itself never reaches the browser's arguments, where any
+// process on the machine could read it. When no code can be written it is
+// page, which opens without a session.
+func hubOpenURL(dir, page string) string {
+	u, err := url.Parse(page)
+	if err != nil || u.Host == "" {
+		return page
+	}
+	code, err := uihub.WriteLoginCode(dir)
+	if err != nil {
+		return page
+	}
+	next := u.EscapedPath()
+	if next == "" {
+		next = "/"
+	}
+	return u.Scheme + "://" + u.Host + "/login?code=" + code + "&next=" + url.QueryEscape(next)
+}
+
+// loginURL is page with the hub token in its query, the URL `ui` prints for
+// copying: the hub trades the token for an HttpOnly session cookie and sends
+// the browser on to page without it. Without a token it is page.
 func loginURL(page, token string) string {
 	if token == "" {
 		return page

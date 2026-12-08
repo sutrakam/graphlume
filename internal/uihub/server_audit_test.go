@@ -198,7 +198,12 @@ func TestServerPanicAfterTheAnswerStartedAbortsIt(t *testing.T) {
 		})
 	}
 	h.f.mu.Unlock()
-	res, err := http.Get(h.srv.URL + "/p/" + h.ids.indexed + "/api/v1/tools")
+	req, err := http.NewRequest(http.MethodGet, h.srv.URL+"/p/"+h.ids.indexed+"/api/v1/tools", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(h.session())
+	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return // the connection was aborted before any answer: also right
 	}

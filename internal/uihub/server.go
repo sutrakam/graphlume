@@ -16,8 +16,9 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
 )
 
-// HubAuthHeader names the header that carries the hub's per-start token
-// on the routes that write. No route returns the token (see tokenOK).
+// HubAuthHeader names the header that carries the hub's per-start token.
+// A script sends it; a browser holds the session cookie instead (see
+// SessionCookie). No route returns the token (see tokenOK).
 const HubAuthHeader = "X-GraphLume-Hub-Token"
 
 // Options wires a hub handler.
@@ -30,9 +31,13 @@ type Options struct {
 	// working.
 	HomeProject string
 	Version     string
-	// Token is required on the attach and detach routes, on top of the
-	// guard's loopback and same-origin checks.
+	// Token is required, as HubAuthHeader or as the session cookie it signs,
+	// on every route that reads project data or writes, on top of the guard's
+	// loopback and same-origin checks.
 	Token string
+	// LoginDir is where one-time login codes are read from (see
+	// WriteLoginCode); "" accepts none.
+	LoginDir string
 	// Addr is the address the hub listens on, for the health answer.
 	Addr func() string
 	// Cleaner is what the Indexes page cleans a project with; nil leaves the
@@ -52,6 +57,11 @@ type server struct {
 // /p/<id>/api/v1/, and the hub's own routes under /api/v1/hub. Everything is
 // behind portal.Guard, the single-project portal's protections.
 //
+// Every route that answers with project data needs the hub token, as
+// HubAuthHeader or as the session cookie /login and ?hub_token= set (see
+// session.go). Only health (GET /api/v1/hub) and the page's static files
+// answer without it.
+//
 // The writes are attach and detach, which change hub.json and nothing else,
 // and the cleanup routes (see clean.go), which remove what GraphLume left in a
 // registered project and only with the hub token, after a preview, and the
@@ -64,22 +74,23 @@ func Handler(o Options) http.Handler {
 	assets := portal.Assets()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/hub", s.health)
-	mux.HandleFunc("GET /api/v1/hub/projects", s.list)
+	mux.HandleFunc("GET /login", s.login)
+	mux.HandleFunc("GET /api/v1/hub/projects", s.read(s.list))
 	mux.HandleFunc("POST /api/v1/hub/projects/{id}", s.attach)
 	mux.HandleFunc("DELETE /api/v1/hub/projects/{id}", s.detach)
-	mux.HandleFunc("GET /api/v1/hub/clean", s.cleanInventory)
+	mux.HandleFunc("GET /api/v1/hub/clean", s.read(s.cleanInventory))
 	mux.HandleFunc("POST /api/v1/hub/clean/plan", s.cleanPlan)
 	mux.HandleFunc("POST /api/v1/hub/clean/apply", s.cleanApply)
 	mux.HandleFunc("POST /api/v1/hub/projects/{id}/enrich", s.enrichStart)
-	mux.HandleFunc("/api/v1", s.legacy)
-	mux.HandleFunc("/api/v1/", s.legacy)
+	mux.HandleFunc("/api/v1", s.read(s.legacy))
+	mux.HandleFunc("/api/v1/", s.read(s.legacy))
 	mux.HandleFunc("/p/{id}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/p/"+url.PathEscape(r.PathValue("id"))+"/", http.StatusMovedPermanently)
 	})
 	mux.HandleFunc("/p/{id}/", s.project(assets))
 	mux.HandleFunc("/{$}", s.root(assets))
 	mux.Handle("GET /{file}", assets)
-	return portal.Guard(mux)
+	return portal.Guard(s.withLogin(mux))
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
@@ -124,11 +135,16 @@ func (s *server) list(w http.ResponseWriter, _ *http.Request) {
 func (s *server) attach(w http.ResponseWriter, r *http.Request) { s.mutate(w, r, true) }
 func (s *server) detach(w http.ResponseWriter, r *http.Request) { s.mutate(w, r, false) }
 
-// tokenOK reports whether r carries this hub's token. The token reaches a
-// page only through the URL `graphlume ui` prints (?hub_token=…), and the
+// tokenOK reports whether r carries this hub's token, in HubAuthHeader or
+// as the session cookie it signs. The token reaches a browser only through
+// the URL `graphlume ui` prints (?hub_token=…, which the hub trades for the
+// cookie and takes out of the address) or a one-time code (--open); the
 // command reads it from a file only this user can read; no route returns it.
 func (s *server) tokenOK(r *http.Request) bool {
-	return s.Token != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get(HubAuthHeader)), []byte(s.Token)) == 1
+	if s.Token == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(r.Header.Get(HubAuthHeader)), []byte(s.Token)) == 1 || s.sessionOK(r)
 }
 
 func (s *server) mutate(w http.ResponseWriter, r *http.Request, attach bool) {
@@ -185,6 +201,10 @@ func (s *server) project(assets http.Handler) http.HandlerFunc {
 		_, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/p/"), "/")
 		rest = "/" + rest
 		if rest == "/api/v1" || strings.HasPrefix(rest, "/api/v1/") {
+			if !s.authorisedRead(r) {
+				writeLoginNeeded(w)
+				return
+			}
 			// The project's API answers with links under its own prefix, not
 			// the home project's /api/v1.
 			s.serveAPI(w, restapi.WithPrefix(r, "/p/"+url.PathEscape(id)), id, rest)
@@ -198,6 +218,12 @@ func (s *server) project(assets http.Handler) http.HandlerFunc {
 
 func (s *server) root(assets http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.authorisedRead(r) {
+			// Which project to open is project data: without a session the
+			// page opens and says how to get one.
+			assets.ServeHTTP(w, r)
+			return
+		}
 		target := ""
 		if _, ok := s.Live.Lookup(s.HomeProject); ok {
 			target = s.HomeProject

@@ -116,14 +116,17 @@ The portal is READ-ONLY over every index. It opens each index read-only and
 the tools it calls are read-only. Its writes, from the Indexes view and by
 registry ID only, are the hub's own list of attached repositories
 (~/.graphlume/hub.json), cleanup of a project's GraphLume files and starting
-enrichment. They need the hub's per-start token, which is in the URL this
-command prints (?hub_token=...) and is never returned by the hub.
+enrichment. Reading a project and every write need the hub's per-start
+token, which is in the URL this command prints (?hub_token=...) and is never
+returned by the hub. The hub trades it for an HttpOnly session cookie and
+takes it out of the address; --open passes a one-time login code instead, so
+the token never appears in the browser's command line.
 
 It is reachable from this machine only. It binds to 127.0.0.1, accepts only a
 loopback address for --host, refuses requests whose Host header is not a
 loopback name, and refuses cross-origin requests: it renders the structure of
-your codebase and has no login, so a page on the internet must not be able to
-point your own browser at http://localhost:7777 and read it.
+your codebase, so a page on the internet must not be able to point your own
+browser at http://localhost:7777 and read it.
 
 Everything is served from the binary. There is no npm, no build step and no CDN:
 the assets are embedded, and the page's Content-Security-Policy forbids loading
@@ -296,6 +299,7 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		Catalog: cat, Live: live, Runtimes: rts,
 		HomeProject: proj.ID, Version: Version, Token: token,
 		Addr:     func() string { return bound },
+		LoginDir: uihub.LoginDir(home),
 		Cleaner:  hubCleaner{home: cat.Home},
 		Enricher: hubEnricher{},
 	})
@@ -325,7 +329,9 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	}
 
 	if opts.Open {
-		go openBrowser(login)
+		// A one-time code, not the token: a browser's arguments are readable
+		// by every process on the machine.
+		go openBrowser(hubOpenURL(uihub.LoginDir(home), shown))
 	}
 
 	httpSrv := &http.Server{
@@ -430,7 +436,13 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		}
 	}
 	if opts.Open {
-		openBrowser(login)
+		// A code only for a hub shown to be ours (hubTokenFor gave its token):
+		// a program squatting on the port must not be handed one to redeem.
+		open := shown
+		if login != shown {
+			open = hubOpenURL(uihub.LoginDir(home), shown)
+		}
+		openBrowser(open)
 	}
 	return nil
 }

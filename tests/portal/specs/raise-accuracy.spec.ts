@@ -33,7 +33,7 @@ test.describe('raise accuracy', () => {
     const up = await phasedUpkeep(page);
     const tokens: string[] = [];
     await page.route('**/api/v1/hub/projects/*/enrich', (r) => {
-      tokens.push(r.request().headers()['x-graphlume-hub-token'] ?? '');
+      tokens.push(r.request().headers()['cookie'] ?? '');
       up.start();
       return r.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ project: 'p', started: true, already_running: false }) });
     });
@@ -49,7 +49,7 @@ test.describe('raise accuracy', () => {
     await expect(sec.getByRole('button', { name: 'Raise accuracy' })).toBeVisible();
     await expect(page.locator('#proof-state')).toHaveText('proof: done');
     expect(tokens).toHaveLength(1);
-    expect(tokens[0]).not.toBe('');
+    expect(tokens[0]).toContain('graphlume_hub=');
   });
 
   test('a refused start says why and offers the button again', async ({ page }) => {
