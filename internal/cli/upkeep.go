@@ -104,6 +104,7 @@ func readUpkeep(g *Global) upkeepReport {
 	hooks := AllHooksStatus(root)
 	r.KeepCurrent.Hooks = map[string]bool{
 		"post_commit": hooks.PostCommit.Installed, "post_merge": hooks.PostMerge.Installed, "post_checkout": hooks.PostCheckout.Installed,
+		"post_rewrite": hooks.PostRewrite.Installed,
 	}
 	if entries, err := procreg.List(); err == nil {
 		for _, e := range entries {

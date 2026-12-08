@@ -95,7 +95,7 @@ revision in place.`,
 			if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
 				return errNoIndex(dbPath)
 			}
-			unlock, err := lockIndexFair(cmd.Context(), dbPath, g.Config().Freshness.FairLock)
+			unlock, err := lockIndexFair(cmd.Context(), dbPath, g.Config().Freshness.Fair())
 			if err != nil {
 				return err
 			}
@@ -847,7 +847,7 @@ func refreshIndex(
 		// A slicing pass steps aside between steps for a writer waiting on
 		// the lock (freshness.fair_lock).
 		lockPath := filepath.Join(filepath.Dir(g.DBPath()), "reindex.lock")
-		fair := g.Config().Freshness.FairLock
+		fair := g.Config().Freshness.Fair()
 		ropts.ShouldYield = func() bool { return indexLockWaiters(lockPath, fair) }
 	}
 	// Read once for a resolve.backlog an earlier build left beside the index.

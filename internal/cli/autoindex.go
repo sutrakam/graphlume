@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
@@ -68,6 +70,10 @@ func hasCommittedIndexRun(ctx context.Context, g *Global) bool {
 }
 
 func newAutoIndexCmd(g *Global) *cobra.Command {
+	// afterRewrite is set by the post-rewrite hook. Git runs that hook while
+	// its rebase state is still on disk, with the work tree already at the
+	// rebase's result, so that pass must not be put off as mid-rebase.
+	var afterRewrite bool
 	cmd := &cobra.Command{
 		Use:    "auto-index",
 		Short:  "Execute serialized background re-indexing with lock folding",
@@ -126,6 +132,22 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				if logFile != nil {
 					_, _ = logFile.WriteString(msg)
 				}
+			}
+
+			// A watcher on this repository reads reindex.pending within a
+			// second and updates the index itself; a second pass would only
+			// queue behind it for the same lock.
+			if watchedByOther(metaDir) {
+				markPending(metaDir)
+				logMsg("a watcher keeps this repository current; left reindex.pending for it")
+				return nil
+			}
+			// Mid-rebase every intermediate commit fires a hook. The work tree
+			// is updated once, by post-rewrite when the rebase ends.
+			if !afterRewrite && git.RewriteInProgress(root) {
+				markPending(metaDir)
+				logMsg("a rebase is in progress; left reindex.pending for when it ends")
+				return nil
 			}
 
 			autoG := g.cloneForBackground(autoIndexWorkers(), true)
@@ -222,7 +244,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			}
 			defer slot.Release()
 			for passes < maxAutoIndexPasses {
-				lock, err := acquireIndexLock(ctx, lockPath, prioBackground, 5*time.Second, g.Config().Freshness.FairLock)
+				lock, err := acquireIndexLock(ctx, lockPath, prioBackground, 5*time.Second, g.Config().Freshness.Fair())
 				if err != nil {
 					if errors.Is(err, fs.ErrLocked) {
 						// Another indexer holds the lock. Set pending flag so it folds our trigger.
@@ -278,6 +300,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&afterRewrite, "after-rewrite", false, "run by the post-rewrite hook: the rebase has finished")
 	return cmd
 }
 

@@ -156,7 +156,7 @@ func newEditRefresher(g *Global, dbPath string) *editRefresher {
 		syncBudget: refreshSyncBudget,
 		chunk:      refreshChunk,
 		now:        time.Now,
-		async:      g.Config().Freshness.AsyncRefresh,
+		async:      g.Config().Freshness.Async(),
 	}
 	if r.async {
 		r.queue = sched.New(priorityAging)
@@ -267,7 +267,7 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 		return devmcp.RefreshOutcome{LastCheck: r.last}
 	}
 
-	lock, err := acquireIndexLock(ctx, r.lockPath, prioAgent, lockWait, r.g.Config().Freshness.FairLock)
+	lock, err := acquireIndexLock(ctx, r.lockPath, prioAgent, lockWait, r.g.Config().Freshness.Fair())
 	if err != nil {
 		if errors.Is(err, fs.ErrLocked) {
 			r.last = time.Now()
@@ -622,7 +622,7 @@ func (r *editRefresher) startEmbedder() {
 			if err != nil {
 				continue // the machine is busy; the next check asks again
 			}
-			lock, err := acquireIndexLock(ctx, r.lockPath, prioIdle, 0, r.g.Config().Freshness.FairLock)
+			lock, err := acquireIndexLock(ctx, r.lockPath, prioIdle, 0, r.g.Config().Freshness.Fair())
 			if err != nil {
 				slot.Release()
 				// Busy: whoever holds the lock is writing, and the next

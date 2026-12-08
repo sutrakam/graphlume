@@ -793,7 +793,7 @@ OVERVIEW
      Contains 'index.db' (SQLite AST & symbol graph), 'workspace.db' (federated
      contracts), 'reindex.lock' (write lock), and 'audit.jsonl' (query logs,
      with its rotated 'audit-*.jsonl' files and 'audit.lock').
-   - Git Hooks: .git/hooks/post-commit, post-merge, post-checkout
+   - Git Hooks: .git/hooks/post-commit, post-merge, post-checkout, post-rewrite
      Managed hook blocks tagged '# >>> graphlume post-commit >>>'.
    - Agent Guidance: AGENTS.md, CLAUDE.md, .cursorrules, .windsurfrules, etc.
      Injected guidance blocks tagged '<!-- graphlume:guidance -->'. If the file

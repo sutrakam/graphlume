@@ -31,6 +31,8 @@ func newInitCmd(g *Global) *cobra.Command {
 		withIndexers bool
 		withSemantic bool
 		withClaude   bool
+		withHooks    bool
+		noHooks      bool
 		hookMode     string
 		noSemantic   bool
 		assumeYes    bool
@@ -76,6 +78,11 @@ func newInitCmd(g *Global) *cobra.Command {
    kept: --semantic exits non-zero, --all warns and carries on. On an existing repository,
    --semantic is the same as 'graphlume semantic enable'.
 6. Performs initial indexing and reference resolution (when --index or --all is passed).
+   With --hooks or --all it then installs GraphLume's git hooks (post-commit, post-merge,
+   post-checkout, post-rewrite), which update the index in the background after commits,
+   merges, branch switches and the end of a rebase; nothing keeps running between them.
+   Hooks kept in the work tree (core.hooksPath, shared with the team) are left for
+   'graphlume hooks install'. --no-hooks leaves them out of --all.
 7. Registers the Claude Code hook that wraps noisy commands and answers whole-file reads and
    symbol searches from the index (when --claude is passed). It changes how Claude Code's tool
    calls run, so --all does not imply it. 'graphlume clean --agents' takes it out.`,
@@ -108,6 +115,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				withAgents = true
 				withRules = true
 				withIndexers = true
+				withHooks = !noHooks
 			}
 			ctx := cmd.Context()
 			if g.cfg.RepoRoot == "" {
@@ -172,7 +180,7 @@ func newInitCmd(g *Global) *cobra.Command {
 						"It was moved to %s, and a new one is built now.\n", primary, why, aside)
 				} else {
 					existed = true
-					if !withIndex && !withAgents && !withRules && !withIndexers && !withSemantic && !withClaude {
+					if !withIndex && !withAgents && !withRules && !withIndexers && !withSemantic && !withClaude && !withHooks {
 						w := cmd.OutOrStdout()
 						if g.JSON {
 							return emitJSON(w, map[string]any{
@@ -439,6 +447,41 @@ func newInitCmd(g *Global) *cobra.Command {
 				doc["rules"] = nil
 			}
 
+			if withHooks {
+				// Git hooks keep the index current on commits, merges, branch
+				// switches and rebases with no process left running. A hook
+				// directory inside the work tree (core.hooksPath = .husky) is
+				// committed and shared with the team, so init does not edit
+				// it unasked.
+				switch {
+				case !insideGitRepository(cfg.RepoRoot):
+				case hooksInWorkTree(cfg.RepoRoot):
+					noteLine(out, "Note: ", "this repository keeps its git hooks in the work tree (core.hooksPath), shared with everyone; "+
+						"run 'graphlume hooks install' to add GraphLume's block to them")
+					if doc != nil {
+						doc["hooks"] = "skipped: hooks are in the work tree"
+					}
+				default:
+					st, err := InstallCommitHook(cfg.RepoRoot, resolveOwnBinary(cfg.RepoRoot))
+					switch {
+					case err != nil:
+						g.Log().Warn("install git hooks", "error", err)
+						if doc != nil {
+							doc["hooks"] = "failed: " + err.Error()
+						}
+					default:
+						if !st.AlreadyCurrent {
+							ui.Success("Git hooks installed: the index updates after commits, merges, branch switches and rebases")
+						}
+						if doc != nil {
+							doc["hooks"] = "installed"
+						}
+					}
+				}
+			} else if doc != nil {
+				doc["hooks"] = nil
+			}
+
 			// The agent configs and guidance just written (.mcp.json,
 			// AGENTS.md) are files of the repository, written after the index
 			// pass; without a second, incremental pass the index is out of
@@ -492,6 +535,8 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&withRules, "rules", false, "inject agent guidance into AGENTS.md / .cursorrules")
 	cmd.Flags().BoolVar(&withIndexers, "indexers", false, "walk through the compiler indexers detected languages need, before indexing (implied by --all); says what each download is and asks first")
 	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search and embed the index, without asking (the flag is the consent); a build without the built-in model takes it from --model-dir or GRAPHLUME_MODEL_MIRROR, verified first (on an existing repository, run \"graphlume semantic enable\" instead)")
+	cmd.Flags().BoolVar(&withHooks, "hooks", false, "install GraphLume's git hooks (post-commit, post-merge, post-checkout, post-rewrite), which update the index in the background (implied by --all)")
+	cmd.Flags().BoolVar(&noHooks, "no-hooks", false, "with --all, do everything except installing git hooks")
 	cmd.Flags().BoolVar(&noSemantic, "no-semantic", false, "with --all, do everything except the semantic search model")
 	cmd.Flags().BoolVar(&assumeYes, "yes", false, "without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with --all, the semantic search model; never a toolchain or a repository build")
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let setup generate compile_commands.json by running the repository's own build, and let resolve run indexers that execute code the repository chooses")

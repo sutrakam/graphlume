@@ -87,7 +87,7 @@ servers that evaluate project build files).`,
 				return errNoIndex(dbPath)
 			}
 			announceEnrichment(g, cmd.OutOrStdout())
-			unlock, err := lockIndexFair(ctx, dbPath, cfg.Freshness.FairLock)
+			unlock, err := lockIndexFair(ctx, dbPath, cfg.Freshness.Fair())
 			if err != nil {
 				return err
 			}

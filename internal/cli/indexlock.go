@@ -53,7 +53,7 @@ func lockIndex(ctx stdctx.Context, dbPath string) (func(), error) {
 }
 
 // lockIndexFair is lockIndex with freshness.fair_lock's ticket queue when fair
-// is true; commands that have their Global pass g.Config().Freshness.FairLock.
+// is true; commands that have their Global pass g.Config().Freshness.Fair().
 func lockIndexFair(ctx stdctx.Context, dbPath string, fair bool) (func(), error) {
 	if held, _ := ctx.Value(indexLockHeldKey{}).(bool); held {
 		return func() {}, nil

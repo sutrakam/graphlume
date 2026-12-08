@@ -6,16 +6,17 @@ import (
 	"testing"
 )
 
-// TestFreshnessDefaultsOff: every freshness key is off until the user turns
-// it on (README M18: each phase behind a key, off for one release).
-func TestFreshnessDefaultsOff(t *testing.T) {
+// TestFreshnessDefaults: writer_lease and fair_lock are on unless the user
+// config turns them off; async_refresh, which can answer before an edit is
+// indexed, is off unless turned on.
+func TestFreshnessDefaultsOn(t *testing.T) {
 	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
 	cfg, err := Load(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Freshness != (FreshnessUserConfig{}) {
-		t.Errorf("freshness = %+v by default, want every key off", cfg.Freshness)
+	if f := cfg.Freshness; f.Async() || !f.Lease() || !f.Fair() {
+		t.Errorf("freshness = %+v by default, want writer_lease and fair_lock on, async_refresh off", f)
 	}
 }
 
@@ -25,15 +26,14 @@ func TestFreshnessIsUserConfigOnly(t *testing.T) {
 	repo := t.TempDir()
 	home := t.TempDir()
 	t.Setenv("GRAPHLUME_CONFIG_HOME", home)
-	writeFile(t, filepath.Join(home, "config.yml"), "freshness:\n  async_refresh: true\n  writer_lease: true\n"+
-		"  fair_lock: true\n")
+	writeFile(t, filepath.Join(home, "config.yml"), "freshness:\n  async_refresh: true\n  writer_lease: false\n"+
+		"  fair_lock: false\n")
 	cfg, err := Load(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := FreshnessUserConfig{AsyncRefresh: true, WriterLease: true, FairLock: true}
-	if cfg.Freshness != want {
-		t.Errorf("freshness = %+v, want %+v", cfg.Freshness, want)
+	if f := cfg.Freshness; !f.Async() || f.Lease() || f.Fair() {
+		t.Errorf("freshness = %+v, want async_refresh on and the others off, as the user config says", f)
 	}
 	writeFile(t, filepath.Join(repo, RepoConfigName), "freshness:\n  writer_lease: false\n")
 	if _, err := Load(repo); err == nil || !strings.Contains(err.Error(), "freshness") {

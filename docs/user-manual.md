@@ -2107,10 +2107,10 @@ storage:                        # process-wide SQLite settings; all off by defau
   publish: atomic               # atomic | flip. flip: old revision removed after publishing, in short steps
   batch_max_age: ""             # duration, e.g. 250ms. A write batch commits when this old even if not full; unset = off
   file_text: inline             # inline | compressed. compressed: files_fts keeps no text copy; one-way
-freshness:                      # process-model changes, opt-in
-  async_refresh: false          # bool. Answer a tool call without waiting for the edit check
-  writer_lease: false           # bool. One serve per repository writes the index; the others read
-  fair_lock: false              # bool. Writers waiting for reindex.lock take it in priority order
+freshness:                      # how processes share an index
+  async_refresh: false          # bool. Answer a tool call without waiting for the edit check (may miss an edit just made)
+  writer_lease: true            # bool. One serve per repository writes the index; the others read
+  fair_lock: true               # bool. Writers waiting for reindex.lock take it in priority order
   max_watch_dirs: 0             # most directories watch and serve watch; 0 keeps 8192
 workspaces:                     # sparse workspaces for --workspace <name>
   - name: orders

@@ -263,7 +263,7 @@ func TestInstallCommitHookInstallsPostMergeAndCheckout(t *testing.T) {
 	if _, err := InstallCommitHook(root, "graphlume"); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	for _, name := range []string{"post-commit", "post-merge", "post-checkout"} {
+	for _, name := range []string{"post-commit", "post-merge", "post-checkout", "post-rewrite"} {
 		path := filepath.Join(root, ".git", "hooks", name)
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -276,7 +276,7 @@ func TestInstallCommitHookInstallsPostMergeAndCheckout(t *testing.T) {
 	if _, err := UninstallCommitHook(root); err != nil {
 		t.Fatalf("uninstall: %v", err)
 	}
-	for _, name := range []string{"post-commit", "post-merge", "post-checkout"} {
+	for _, name := range []string{"post-commit", "post-merge", "post-checkout", "post-rewrite"} {
 		path := filepath.Join(root, ".git", "hooks", name)
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("hook %s should be deleted after uninstall", name)

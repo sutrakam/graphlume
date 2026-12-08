@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/watch"
@@ -19,7 +21,11 @@ import (
 )
 
 func newWatchCmd(g *Global) *cobra.Command {
-	var debounce time.Duration
+	var (
+		debounce time.Duration
+		all      bool
+		maxRepos int
+	)
 
 	cmd := &cobra.Command{
 		Use:   "watch",
@@ -39,15 +45,35 @@ take that long to be noticed.
 
 The index stays queryable throughout: each file is updated in its own
 transaction, so an agent querying concurrently always sees a file either
-entirely before or entirely after a change.`,
+entirely before or entirely after a change.
+
+One watcher per repository: a second 'watch' (or a 'serve --watch') on a
+repository already watched leaves it to the first. Git hooks installed by
+'init --all' leave their update to a running watcher. During a rebase the
+watcher waits for it to end and updates once.
+
+--all watches every repository 'init' registered, from one process: the
+--max most recently used (8 by default), following the registry as you
+initialise or use others. Updates across them share the machine's background
+slots, so a pull in ten repositories is applied a few at a time. The rest stay
+current through their git hooks and an agent's edit check.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			defer registerProcess(g, "watch", "", "")()
-			return runWatch(cmd, g, debounce)
+			if all {
+				return watchAll(cmd.Context(), g, debounce, maxRepos, cmd.OutOrStdout())
+			}
+			err := runWatch(cmd, g, debounce)
+			if errors.Is(err, errAlreadyWatched) {
+				return fmt.Errorf("%w; it keeps the index current, so there is nothing for this one to do", err)
+			}
+			return err
 		},
 	}
 
 	cmd.Flags().DurationVar(&debounce, "debounce", 300*time.Millisecond,
 		"quiet period before reacting to a burst of edits")
+	cmd.Flags().BoolVar(&all, "all", false, "watch every repository registered by init (~/.graphlume/registry.json) from this one process, the most recently used first")
+	cmd.Flags().IntVar(&maxRepos, "max", watchAllDefaultMax, "with --all, how many repositories to watch at once (watch_policy: always in the registry is watched beyond it, disabled never)")
 	addWorkspaceFlag(cmd, g)
 	return cmd
 }
@@ -68,6 +94,14 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
 		return errNoIndex(dbPath)
 	}
+
+	// One watcher per index: a second `watch`, or a `serve --watch` beside a
+	// running watcher, leaves the work to the first.
+	lease, err := acquireWatchLease(filepath.Dir(dbPath))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lease.Unlock() }()
 
 	db, err := openWritable(ctx, g, dbPath)
 	if err != nil {
@@ -143,8 +177,46 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 	// from a stale index would leave those edits invisible until the affected
 	// file happened to be touched again.
 	lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
+	// wg is how every watcher pass updates the index: the user's config
+	// (incremental engine, Go types scope, fair lock), the index beside this
+	// repository, and a large change applied in slices that let go of the
+	// lock between them, as a hook's auto-index does. No external compiler is
+	// started from a watcher; resolve and enrich run those.
+	wg := g.cloneForBackground(autoIndexWorkers(), true)
+	wg.refreshBatch, wg.refreshBudget, wg.refreshResolveCap = autoIndexBatch, autoIndexBudget, autoIndexResolveCap
+	// A change too large to apply in place (pipeline.ErrBulkChange: at least
+	// bulkRebuildMin files and one in bulkRebuildShare of the index) is
+	// rebuilt instead, as `graphlume index` does.
+	wg.bulkRebuild = true
+
+	// update brings the index up to date with the tree: in slices, or by a
+	// rebuild when the change is that large.
+	update := func(why string) (pipeline.IncrementalStats, error) {
+		stats, err := lockedRefresh(ctx, lockPath, wg, reg, current, walker, cfg.RepoRoot)
+		var bulk *pipeline.ErrBulkChange
+		if !errors.As(err, &bulk) {
+			return stats, err
+		}
+		start := time.Now()
+		log.Info("large change; rebuilding the index", "why", why, "changed", bulk.Changed, "files", bulk.Files)
+		err = bulkReindex(ctx, lockPath, watchLockWait, wg.Config().Freshness.Fair(), func() error {
+			reCmd := &cobra.Command{}
+			reCmd.SetContext(ctx)
+			reCmd.SetOut(io.Discard)
+			reCmd.SetErr(io.Discard)
+			return runIndex(reCmd, wg, 0, false, "", nil)
+		})
+		if err != nil {
+			return pipeline.IncrementalStats{}, err
+		}
+		if refreshed, curErr := reg.CurrentRun(ctx); curErr == nil {
+			current = refreshed
+			log.Info("index rebuilt", "symbols", current.SymbolsFound, "took", time.Since(start).Round(time.Millisecond))
+		}
+		return pipeline.IncrementalStats{Modified: int64(bulk.Changed)}, nil
+	}
 	stopCatchUp := busy(out, g, "Catching up on changes made while not watching")
-	stats, err := lockedRefresh(ctx, lockPath, g.Config().Freshness.FairLock, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime())
+	stats, err := update("catching up on changes made while not watching")
 	stopCatchUp()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -163,6 +235,15 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 		fmt.Fprintf(out,
 			"Watching %s: %d directories (revision %d), ready in %s. Press Ctrl-C to stop.\n",
 			cfg.ProjectName, w.WatchedDirs(), current.ID, time.Since(started).Round(10*time.Millisecond))
+	}
+
+	// say tells a person at a terminal that the index changed, one line per
+	// update: diagnostics are logged at info, which is hidden by default, and
+	// a watcher that never says anything reads as one that does nothing.
+	say := func(line string) {
+		if !g.JSON && !g.Quiet {
+			_, _ = fmt.Fprintf(out, "%s %s\n", time.Now().Format("15:04:05"), line)
+		}
 	}
 
 	var stoppedPrinted bool
@@ -192,8 +273,8 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 			return nil
 
 		case <-ticker.C:
-			if _, err := os.Stat(pendingPath); err == nil {
-				stats, err := lockedRefresh(ctx, lockPath, g.Config().Freshness.FairLock, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime())
+			if _, err := os.Stat(pendingPath); err == nil && !git.RewriteInProgress(cfg.RepoRoot) {
+				stats, err := update("a git hook or rebase left reindex.pending")
 				if err == nil {
 					_ = os.Remove(pendingPath)
 					changed := stats.Added + stats.Modified + stats.Deleted
@@ -203,6 +284,7 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 							"modified", stats.Modified,
 							"deleted", stats.Deleted,
 							"symbols", stats.Symbols)
+						say(fmt.Sprintf("updated %d %s after a commit, merge, branch switch or rebase", changed, plural(int(changed), "file", "files")))
 					}
 				}
 			}
@@ -217,47 +299,20 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 			if len(batch) == 0 {
 				continue
 			}
-			start := time.Now()
-
-			// Bulk-switch fallback: when a git checkout or rebase dirties
-			// more than watchBulkThreshold files in one debounce window, run
-			// a full index pass rather than that many incremental ones. It
-			// builds in place under the same write lock as every other
-			// writer (the store's model: a new run, committed at the end,
-			// so a failed pass leaves the current run as it was); there is
-			// no temporary database and no file swap.
-			if len(batch) > watchBulkThreshold {
-				log.Info("bulk filesystem change detected; running full reindex", "events", len(batch))
-				err := bulkReindex(ctx, lockPath, watchLockWait, g.Config().Freshness.FairLock, func() error {
-					reCmd := &cobra.Command{}
-					reCmd.SetContext(ctx)
-					reCmd.SetOut(out)
-					reCmd.SetErr(errOut)
-					return runIndex(reCmd, g, 0, false, "", nil)
-				})
-				switch {
-				case errors.Is(err, fs.ErrLocked):
-					log.Warn("another index update held the lock; the bulk change will be picked up next", "events", len(batch))
-				case err != nil:
-					if ctx.Err() != nil {
-						printStopped()
-						return nil
-					}
-					log.Error("bulk reindex failed; the current index run is unchanged", "error", err)
-				default:
-					if refreshed, curErr := reg.CurrentRun(ctx); curErr == nil {
-						current = refreshed
-						log.Info("bulk reindex completed", "symbols", current.SymbolsFound, "took", time.Since(start).Round(time.Millisecond))
-					}
-				}
+			if git.RewriteInProgress(cfg.RepoRoot) {
+				// A rebase walks the work tree through every intermediate
+				// commit. Note that something changed and update once it
+				// ends: the ticker reads reindex.pending.
+				markPending(filepath.Dir(dbPath))
 				continue
 			}
+			start := time.Now()
 
 			// Re-diff rather than trusting the event batch. Events say a path
 			// was touched, not that its content differs — editors rewrite
 			// files unchanged, and formatters run on save. Hashing keeps the
 			// no-op case cheap and, more importantly, correct.
-			stats, err := lockedRefresh(ctx, lockPath, g.Config().Freshness.FairLock, reg, current, walker, cfg.RepoRoot, g.compactPolicy(), g.semanticRuntime())
+			stats, err := update("files changed")
 			if errors.Is(err, fs.ErrLocked) {
 				// A hook's pass held the index for longer than the wait. The
 				// next batch, or the server's own check, picks these edits up:
@@ -287,13 +342,12 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 				"deleted", stats.Deleted,
 				"symbols", stats.Symbols,
 				"took", time.Since(start).Round(time.Millisecond))
+			say(fmt.Sprintf("updated %d %s (%d added, %d modified, %d deleted) in %s",
+				changed, plural(int(changed), "file", "files"), stats.Added, stats.Modified, stats.Deleted,
+				time.Since(start).Round(time.Millisecond)))
 		}
 	}
 }
-
-// watchBulkThreshold is how many changed paths in one debounce window make
-// the watcher rebuild instead of refreshing file by file.
-const watchBulkThreshold = 200
 
 // bulkReindex runs a full index pass under the index's write lock. Without
 // the lock the pass would race a git hook's or the server's writer, and
@@ -317,15 +371,56 @@ func bulkReindex(ctx context.Context, lockPath string, wait time.Duration, fair 
 // hook's background pass, a server's edit check) to finish with the index.
 const watchLockWait = 2 * time.Minute
 
+// watchMaxSlices bounds the slices one watcher pass runs to drain a large
+// change; what is left is picked up by the next batch, which compares the
+// whole tree.
+const watchMaxSlices = maxAutoIndexSlices
+
 // lockedRefresh is refreshIndex under the index's write lock, the one git
 // hooks and the server's edit check take, so the three never write at once.
-func lockedRefresh(ctx context.Context, lockPath string, fair bool, reg *registry.Registry, current *model.IndexRun,
-	walker *fs.Walker, root string, compact compactPolicy, sem *semanticRuntime) (pipeline.IncrementalStats, error) {
+//
+// A large change is applied in slices of autoIndexBatch files and at most
+// autoIndexBudget each. The lock is released between slices, so an agent's
+// edit check, a hook or enrichment waiting for it gets in instead of timing
+// out behind one unbounded pass. The machine-wide background slot is held
+// across the slices.
+func lockedRefresh(ctx context.Context, lockPath string, g *Global, reg *registry.Registry, current *model.IndexRun,
+	walker *fs.Walker, root string) (pipeline.IncrementalStats, error) {
 	slot, err := acquireBackgroundSlot(ctx, watchLockWait) // before the lock: see governor.go
 	if err != nil {
 		return pipeline.IncrementalStats{}, err
 	}
 	defer slot.Release()
+
+	remaining := g.refreshRemaining
+	if remaining == nil {
+		remaining = new(atomic.Int64)
+		g.refreshRemaining = remaining
+	}
+	fair := g.Config().Freshness.Fair()
+	var total pipeline.IncrementalStats
+	for slice := 0; slice < watchMaxSlices; slice++ {
+		remaining.Store(0)
+		stats, err := refreshSlice(ctx, lockPath, fair, g, reg, current, walker, root)
+		total.Added += stats.Added
+		total.Modified += stats.Modified
+		total.Deleted += stats.Deleted
+		total.Symbols = stats.Symbols
+		total.Remaining = stats.Remaining
+		if err != nil {
+			return total, err
+		}
+		if remaining.Load() == 0 {
+			_ = os.Remove(filepath.Join(filepath.Dir(lockPath), "reindex.pending"))
+			return total, nil
+		}
+	}
+	return total, nil
+}
+
+// refreshSlice is one slice of lockedRefresh, under the lock.
+func refreshSlice(ctx context.Context, lockPath string, fair bool, g *Global, reg *registry.Registry, current *model.IndexRun,
+	walker *fs.Walker, root string) (pipeline.IncrementalStats, error) {
 	lock, err := acquireIndexLock(ctx, lockPath, prioBackground, watchLockWait, fair)
 	if err != nil {
 		return pipeline.IncrementalStats{}, err
@@ -342,12 +437,10 @@ func lockedRefresh(ctx context.Context, lockPath string, fair bool, reg *registr
 			return pipeline.IncrementalStats{}, fmt.Errorf("read current index revision: %w", err)
 		}
 	}
-	stats, reclaimed, err := refreshIndex(ctx, reg, run, walker, root, false, compact, sem, nil)
+	compact := g.compactPolicy()
+	stats, reclaimed, err := refreshIndex(ctx, reg, run, walker, root, false, compact, g.semanticRuntime(), g)
 	if reclaimed > 0 && compact.log != nil {
 		compact.log.Info("reclaimed free space in the index", "size", humanBytes(reclaimed))
-	}
-	if err == nil {
-		_ = os.Remove(filepath.Join(filepath.Dir(lockPath), "reindex.pending"))
 	}
 	return stats, err
 }

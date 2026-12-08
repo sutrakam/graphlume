@@ -111,7 +111,7 @@ Index first, resolve second, import third:
 				return errNoIndex(dbPath)
 			}
 
-			unlock, err := lockIndexFair(ctx, dbPath, cfg.Freshness.FairLock)
+			unlock, err := lockIndexFair(ctx, dbPath, cfg.Freshness.Fair())
 			if err != nil {
 				return err
 			}

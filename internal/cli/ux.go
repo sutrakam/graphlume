@@ -895,7 +895,7 @@ func (u *UI) NextSteps(project string) {
 		{"Keep it healthy", []step{
 			{"graphlume status", "Index health, entity counts, compiler vs heuristic breakdown"},
 			{"graphlume blindspots", "Unindexed files, timeouts and other code intelligence gaps"},
-			{"graphlume hooks install", "Re-index on every commit, merge and checkout"},
+			{"graphlume hooks install", "Re-index on every commit, merge, checkout and rebase"},
 			{"graphlume enrich status", "What the compiler indexers have proved, and any still running"},
 		}},
 		{"Help", []step{

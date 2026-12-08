@@ -306,6 +306,7 @@ func enrichLocked(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptio
 			return false, err
 		}
 		defer slot.Release()
+		defer pruneCompilerCaches(g)
 	}
 
 	db, err := openWritable(ctx, g, dbPath)
@@ -373,7 +374,7 @@ func enrichLocked(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptio
 			BeforeImport: func(ctx stdctx.Context) (int64, func(), error) {
 				rec.update(func(s *enrich.State) { s.Phase = enrich.PhaseImporting })
 				traced.nextPhase("import what the indexers proved")
-				unlock, err := lockIndexRetrying(ctx, dbPath, g.Config().Freshness.FairLock)
+				unlock, err := lockIndexRetrying(ctx, dbPath, g.Config().Freshness.Fair())
 				if err != nil {
 					return 0, nil, err
 				}
@@ -385,7 +386,7 @@ func enrichLocked(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptio
 				return cur.ID, unlock, nil
 			},
 			ShouldYield: func() bool {
-				return indexLockWaiters(filepath.Join(filepath.Dir(dbPath), "reindex.lock"), g.Config().Freshness.FairLock)
+				return indexLockWaiters(filepath.Join(filepath.Dir(dbPath), "reindex.lock"), g.Config().Freshness.Fair())
 			},
 			OnPhase: func(what string) {
 				if progress != nil {

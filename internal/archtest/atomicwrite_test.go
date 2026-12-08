@@ -47,6 +47,8 @@ var atomicAllow = allowList{
 	"internal/cli.editRefresher.leaderPass":    marker + " (reindex.pending)",
 	"internal/cli.editRefresher.followerCheck": marker + " (reindex.pending)",
 	"internal/cli.nameHolder":                  "the lock's .pid note under .graphlume/, read only to name the holder in a message",
+	"internal/cli.markPending":                 marker + " (reindex.pending)",
+	"internal/cli.acquireWatchLease":           "the watch lease's pid, written into the held lock file and read only to name the holder in a message; a rename would replace the locked file",
 	"internal/cli.captureReadResponse":         "a new debug capture under .graphlume/ with a name of its own, never a file someone else reads while it is written",
 	"internal/cli.writeOverlay":                "files in a private scratch directory made for one go -overlay build check",
 	"internal/cli.ghClient.run":                "a download from gh into a temporary file the caller verifies before it moves anything into place",

@@ -37,7 +37,7 @@ const (
 	postCommitName = "post-commit"
 )
 
-var managedHookNames = []string{"post-commit", "post-merge", "post-checkout"}
+var managedHookNames = []string{"post-commit", "post-merge", "post-checkout", "post-rewrite"}
 
 // hookBody generates the managed block for a specific git hook.
 // It executes serialized background auto-index, folding overlapping runs
@@ -52,16 +52,24 @@ func hookBody(binary string, hookName ...string) string {
 	b.WriteString("# Re-indexes this repository after commits, merges and branch switches so the graph,\n")
 	b.WriteString("# the portal and any connected agent describe the code you just updated.\n")
 	b.WriteString("# Runs serialized background auto-index and never fails a git operation.\n")
-	if name == "post-checkout" {
+	switch name {
+	case "post-checkout":
 		b.WriteString("# Only run on branch switches ($3 == 1), not on single-file checkouts ($3 == 0).\n")
 		b.WriteString("if [ \"$3\" = \"1\" ] && command -v " + shellQuote(binary) + " >/dev/null 2>&1; then\n")
-	} else {
+	case "post-rewrite":
+		b.WriteString("# Once at the end of a rebase ($1 == rebase); an amend already ran post-commit.\n")
+		b.WriteString("if [ \"$1\" = \"rebase\" ] && command -v " + shellQuote(binary) + " >/dev/null 2>&1; then\n")
+	default:
 		b.WriteString("if command -v " + shellQuote(binary) + " >/dev/null 2>&1; then\n")
 	}
 	// The work tree whose commit ran this hook, asked of Git rather than taken
 	// from where the hook file lives: hooks are shared by every linked
 	// worktree of a repository, so the file's location names none of them.
-	b.WriteString("  (" + shellQuote(binary) + ` --project "$(git rev-parse --show-toplevel 2>/dev/null)" auto-index >/dev/null 2>&1) &` + "\n")
+	args := "auto-index"
+	if name == "post-rewrite" {
+		args = "auto-index --after-rewrite"
+	}
+	b.WriteString("  (" + shellQuote(binary) + ` --project "$(git rev-parse --show-toplevel 2>/dev/null)" ` + args + ` >/dev/null 2>&1) &` + "\n")
 	b.WriteString("fi\n")
 	b.WriteString(hookEnd + "\n")
 	return b.String()
@@ -93,7 +101,7 @@ func newHooksCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hooks",
 		Short: "Keep the index current by re-indexing on commits, merges and branch checkouts",
-		Long: "Installs Git hooks (post-commit, post-merge, and post-checkout) that re-index\n" +
+		Long: "Installs Git hooks (post-commit, post-merge, post-checkout and post-rewrite) that re-index\n" +
 			"this repository after each commit, merge, or branch switch, so the portal\n" +
 			"and any connected agent describe the code you just updated.\n\n" +
 			"Hooks are written inside marked delimiters. Existing hooks are preserved,\n" +
@@ -108,7 +116,7 @@ func newHooksInstallCmd(g *Global) *cobra.Command {
 	var binary string
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Write managed hooks (post-commit, post-merge, post-checkout) into this repository",
+		Short: "Write managed hooks (post-commit, post-merge, post-checkout, post-rewrite) into this repository",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			root := g.Config().RepoRoot
 			if binary == "" {
@@ -130,13 +138,13 @@ func newHooksInstallCmd(g *Global) *cobra.Command {
 			case st.Appended:
 				fmt.Fprintf(out, "%sAppended GraphLume's block to existing hooks in %s\n", donePrefix(out), filepath.Dir(st.Path))
 			default:
-				fmt.Fprintf(out, "%sInstalled managed hooks (post-commit, post-merge, post-checkout)\n  %s\n", donePrefix(out), filepath.Dir(st.Path))
+				fmt.Fprintf(out, "%sInstalled managed hooks (post-commit, post-merge, post-checkout, post-rewrite)\n  %s\n", donePrefix(out), filepath.Dir(st.Path))
 			}
 			fmt.Fprintf(out, "  Runs: %s auto-index (serialized background pass, logs to .graphlume/logs/auto-index.log)\n", binary)
 			// A hook that is not a shell script is left untouched; its block
 			// went to an auxiliary script that git will not run by itself.
 			rep := AllHooksStatus(root)
-			for _, h := range []HookState{rep.PostCommit, rep.PostMerge, rep.PostCheckout} {
+			for _, h := range []HookState{rep.PostCommit, rep.PostMerge, rep.PostCheckout, rep.PostRewrite} {
 				if h.NeedsWiring {
 					fmt.Fprintf(out, "\n  ACTION NEEDED: %s is not a shell script, so GraphLume did not edit it.\n"+
 						"  Its block is in %s, which git will not run on its own.\n  %s\n",
@@ -193,7 +201,7 @@ func newHooksStatusCmd(g *Global) *cobra.Command {
 			for _, h := range []struct {
 				name string
 				st   HookState
-			}{{"post-commit", rep.PostCommit}, {"post-merge", rep.PostMerge}, {"post-checkout", rep.PostCheckout}} {
+			}{{"post-commit", rep.PostCommit}, {"post-merge", rep.PostMerge}, {"post-checkout", rep.PostCheckout}, {"post-rewrite", rep.PostRewrite}} {
 				if !colorSupported(out) {
 					fmt.Fprintf(out, "%-15s%s\n", h.name+":", formatHookState(h.st))
 					continue
@@ -204,8 +212,8 @@ func newHooksStatusCmd(g *Global) *cobra.Command {
 				}
 				fmt.Fprintf(out, "%s %s%s\n", mark, alignText(ansiBold+h.name+":"+ansiReset, 15), formatHookState(h.st))
 			}
-			if rep.PostCommit.Installed && rep.PostMerge.Installed && rep.PostCheckout.Installed {
-				fmt.Fprintln(out, "The index is automatically kept current on commits, merges and branch switches.")
+			if rep.PostCommit.Installed && rep.PostMerge.Installed && rep.PostCheckout.Installed && rep.PostRewrite.Installed {
+				fmt.Fprintln(out, "The index is automatically kept current on commits, merges, branch switches and rebases.")
 			} else {
 				fmt.Fprintln(out, "Install all managed hooks with: graphlume hooks install")
 			}
@@ -246,6 +254,7 @@ type HooksReport struct {
 	PostCommit   HookState `json:"post_commit"`
 	PostMerge    HookState `json:"post_merge"`
 	PostCheckout HookState `json:"post_checkout"`
+	PostRewrite  HookState `json:"post_rewrite"`
 }
 
 // hooksDir resolves where Git expects hooks for this repository, honouring
@@ -407,7 +416,8 @@ func insertBeforeTerminalExit(text, block string) string {
 }
 
 // InstallCommitHook writes (or updates) the managed block in post-commit,
-// post-merge (on git pull/merge), and post-checkout (on branch switch).
+// post-merge (on git pull/merge), post-checkout (on branch switch) and
+// post-rewrite (once at the end of a rebase).
 func InstallCommitHook(root, binary string) (HookState, error) {
 	dir, err := hooksDir(root)
 	if err != nil {
@@ -581,6 +591,7 @@ func AllHooksStatus(root string) HooksReport {
 		PostCommit:   checkHook(root, "post-commit"),
 		PostMerge:    checkHook(root, "post-merge"),
 		PostCheckout: checkHook(root, "post-checkout"),
+		PostRewrite:  checkHook(root, "post-rewrite"),
 	}
 }
 

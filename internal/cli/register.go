@@ -4,9 +4,11 @@ import (
 	stdctx "context"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 )
 
 // registerThisProject adds the project to ~/.graphlume/registry.json so
@@ -27,5 +29,34 @@ func registerThisProject(ctx stdctx.Context, g *Global, cfg config.Config, index
 		WatchPolicy:   "auto_lru",
 	}); err != nil {
 		g.Log().Warn("could not add the project to ~/.graphlume/registry.json", "error", err)
+	}
+}
+
+// compilerCacheMaxAge is how long the compiler cache of a repository that is
+// no longer registered is kept after its last change.
+const compilerCacheMaxAge = 30 * 24 * time.Hour
+
+// pruneCompilerCaches removes the compiler caches of repositories no longer
+// registered and unused for compilerCacheMaxAge, at most once a day. It runs
+// at the end of a background enrichment; a failure only leaves them for the
+// next one.
+func pruneCompilerCaches(g *Global) {
+	if os.Getenv(pipeline.SCIPCacheEnv) != "" {
+		return // the caller's directory, not GraphLume's to tidy
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	reg, err := multirepo.LoadGlobalRegistry(home)
+	if err != nil {
+		return
+	}
+	keep := map[string]bool{pipeline.CompilerCacheKey(g.Config().RepoRoot): true}
+	for _, p := range reg.Projects {
+		keep[pipeline.CompilerCacheKey(p.RootPath)] = true
+	}
+	if n, freed, err := pipeline.PruneCompilerCache(keep, compilerCacheMaxAge, false); err == nil && n > 0 {
+		g.Log().Info("removed the compiler caches of repositories no longer in use", "caches", n, "size", humanBytes(freed))
 	}
 }

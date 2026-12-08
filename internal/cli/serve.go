@@ -210,7 +210,12 @@ someone other than you.`,
 					// Server.currentRun). Output goes nowhere: on stdio,
 					// stdout is the protocol.
 					go func() {
-						if werr := watchLoop(ctx, g, 300*time.Millisecond, io.Discard, io.Discard); werr != nil && ctx.Err() == nil {
+						werr := watchLoop(ctx, g, 300*time.Millisecond, io.Discard, io.Discard)
+						if errors.Is(werr, errAlreadyWatched) {
+							g.Log().Info("another GraphLume process already watches this repository; --watch leaves it to that one")
+							return
+						}
+						if werr != nil && ctx.Err() == nil {
 							g.Log().Warn("the in-process watcher stopped; answers may describe code from before your edits", "error", werr)
 						}
 					}()

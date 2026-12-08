@@ -121,7 +121,7 @@ func (r *editRefresher) leaderPass(ctx stdctx.Context) bool {
 		return false // the machine is busy; the hint stays for the next poll
 	}
 	defer slot.Release()
-	lock, err := acquireIndexLock(ctx, r.lockPath, prioBackground, lockWait, r.g.Config().Freshness.FairLock)
+	lock, err := acquireIndexLock(ctx, r.lockPath, prioBackground, lockWait, r.g.Config().Freshness.Fair())
 	if err != nil {
 		return false // another writer is on it; the hint stays for the next poll
 	}

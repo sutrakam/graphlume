@@ -20,6 +20,7 @@ const intFlagOwnRange = -1 << 31
 // TestEveryIntFlagIsClassified fails for a flag that is not here, so a new
 // one is classified when it is added.
 var intFlagMinimum = map[string]int{
+	"graphlume watch --max":                1,
 	"graphlume api --offset":               0,
 	"graphlume config --offset":            0,
 	"graphlume db --offset":                0,

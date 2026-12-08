@@ -52,8 +52,12 @@ func CompilerCacheDir(root string) (string, error) {
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		abs = resolved
 	}
+	return filepath.Join(base, compilerCacheKeyOf(abs)), nil
+}
+
+func compilerCacheKeyOf(abs string) string {
 	sum := sha256.Sum256([]byte(abs))
-	return filepath.Join(base, hex.EncodeToString(sum[:])[:16]), nil
+	return hex.EncodeToString(sum[:])[:16]
 }
 
 // PulledCacheDir is where `graphlume scip pull` puts downloaded indexes for

@@ -238,6 +238,8 @@ bound) and `imports`. `"mode": "incremental"` (an update) counts
 | `--indexers` | walk through the compiler indexers detected languages need, before indexing (implied by `--all`); says what each download is and asks first |
 | `--semantic` | turn on [semantic search](#semantic-enable-semantic-disable-semantic-status) and embed the index, without asking (the flag is the consent); a build without the built-in model installs it from `--model-dir` or `GRAPHLUME_MODEL_MIRROR`, verified first, and fails if neither is given. On an existing repository this is `semantic enable` |
 | `--no-semantic` | with `--all`, do everything except the semantic search model |
+| `--hooks` | install GraphLume's git hooks (post-commit, post-merge, post-checkout, post-rewrite), which update the index in the background after commits, merges, branch switches and the end of a rebase (implied by `--all`); hooks kept in the work tree (`core.hooksPath`, shared with the team) are left for `hooks install` |
+| `--no-hooks` | with `--all`, do everything except installing git hooks |
 | `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
 | `--allow-repo-build` | let setup generate `compile_commands.json` by running the repository's own build, and let resolve run indexers that execute code the repository chooses |
 | `--profile PROFILE` | MCP profile to configure for agents (`minimal`, `standard`, `full`, `compact` or `frontdoor`; default `minimal`). Any other name is refused with `invalid_argument` before anything is written |
@@ -983,15 +985,39 @@ external calls. `--json` carries `by_confidence` (references bound by this pass)
 |---|---|
 | `--debounce <duration>` | quiet period before reacting to a burst of edits (default 300ms) |
 | `--workspace <name\|dir>` | keep only one monorepo workspace current; see [Sparse workspaces](#sparse-workspaces) |
+| `--all` | watch every repository `init` registered (`~/.graphlume/registry.json`) from this one process, the most recently used first |
+| `--max <n>` | with `--all`, how many repositories to watch at once (default 8); a registry entry with `watch_policy: always` is watched beyond it, `disabled` never |
 
 Editors emit bursts of events for one save, so changes are debounced and
 coalesced. Each file updates in its own transaction, so an agent querying
 concurrently always sees a file either entirely before or entirely after a
 change.
 
-**A branch switch.** When one debounce window holds more than 200 changed
-paths (a checkout, a rebase), `watch` runs a full index pass instead of one
-refresh per file. It builds in place, as `graphlume index --full` does: a new
+**One watcher per repository.** `watch`, `serve --watch` and `watch --all`
+take a lease beside the index (`.graphlume/watch.lock`); a second one on the
+same repository says it is already watched and leaves it to the first. A git
+hook in a watched repository leaves `reindex.pending` for the watcher, which
+reads it within a second, instead of starting a second background pass.
+
+**Many repositories.** `watch --all` is one process for every repository
+`init` registered: the `--max` most recently used, following the registry
+every minute as you initialise or use others. Their updates share the
+machine's background slots, so a `git pull` in ten repositories is applied a
+few at a time. The rest stay current through their git hooks and an agent's
+edit check.
+
+**Updates in slices.** An update applies at most 100 changed files and
+30 seconds of work, commits it, and lets go of the index lock before the next
+slice, so an agent's edit check or a hook waiting for the lock gets in. It
+uses your configuration (`incremental_engine`, `gotypes_scope`) and starts no
+external compiler; `resolve` and `enrich` run those.
+
+**A rebase.** While git has a rebase under way the watcher notes that files
+changed and waits; it updates once when the rebase ends.
+
+**A branch switch.** When a change touches at least 300 files and one in 20
+of the index (a checkout, a large pull), `watch` rebuilds the index instead of
+updating it file by file, as `graphlume index` does. It builds in place, as `graphlume index --full` does: a new
 run under the index's write lock, committed only at the end, so a failed or
 interrupted pass leaves the current run answering. There is no temporary
 database and no file swap, which would separate a live database from its
@@ -1332,8 +1358,12 @@ those languages.
 |---|---|
 | `--binary PATH` | (`install`) the `graphlume` the hook should call; default is this executable |
 
-`install` writes a Git `post-commit` hook that re-indexes after each commit, so
-the portal and any connected agent describe the commit you just made. The block
+`install` writes Git `post-commit`, `post-merge`, `post-checkout` (branch
+switches only) and `post-rewrite` (once at the end of a rebase) hooks that
+re-index in the background, so the portal and any connected agent describe the
+code you just committed, pulled or switched to. `init --all` installs them.
+Mid-rebase, and in a repository a watcher already follows, the hook leaves the
+update to the end of the rebase or to the watcher. The block
 is written inside marked delimiters: an existing hook is appended to, never
 replaced, and `uninstall` removes exactly the marked block. The hook runs
 detached and swallows every failure — a hook that can fail a commit is a hook
