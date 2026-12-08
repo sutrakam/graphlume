@@ -204,10 +204,15 @@ func TestNewerSchemaIsRefusedByEveryCommand(t *testing.T) {
 			t.Errorf("%v accepted an index from a newer build:\n%s", args, out)
 			continue
 		}
-		for _, want := range []string{"newer graphlume", "v99", "init --force"} {
+		for _, want := range []string{"newer graphlume", "v99", "upgrade graphlume to the version that wrote this index"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%v: error %q lacks %q", args, err, want)
 			}
+		}
+		// A newer index is never advised to be deleted: the build that wrote
+		// it reads it fine.
+		if strings.Contains(err.Error(), "--force") {
+			t.Errorf("%v: error advises deleting a newer index: %q", args, err)
 		}
 		if strings.Contains(err.Error(), "to upgrade it") {
 			t.Errorf("%v: error still tells the user to run a command that cannot upgrade it: %q", args, err)

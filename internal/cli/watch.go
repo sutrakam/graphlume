@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -111,6 +112,23 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 	if err := reRedactOnOpen(ctx, g, db); err != nil {
 		return err
 	}
+	// Another graphlume may migrate or rebuild this index while the watcher
+	// runs. The guard notices before each slice, and the watcher stops
+	// instead of writing tables it no longer understands.
+	guard, err := newSchemaGuard(ctx, db.DB)
+	if err != nil {
+		return err
+	}
+	// stopOnSchema is non-nil when err says the index moved under the
+	// watcher; that error ends this watcher (only this repository's, under
+	// watch --all).
+	stopOnSchema := func(err error) error {
+		if moved := schemaMoved(err); moved != nil {
+			log.Error(moved.Error())
+			return moved
+		}
+		return nil
+	}
 
 	reg := registry.New(db)
 	current, err := reg.CurrentRun(ctx)
@@ -195,7 +213,7 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 	// update brings the index up to date with the tree: in slices, or by a
 	// rebuild when the change is that large.
 	update := func(why string) (pipeline.IncrementalStats, error) {
-		stats, err := lockedRefresh(ctx, lockPath, wg, reg, current, walker, cfg.RepoRoot)
+		stats, err := lockedRefresh(ctx, lockPath, wg, reg, current, walker, cfg.RepoRoot, guard, db.DB)
 		var bulk *pipeline.ErrBulkChange
 		if !errors.As(err, &bulk) {
 			return stats, err
@@ -227,6 +245,9 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 				_, _ = fmt.Fprintln(out, "\nStopped before watching began.")
 			}
 			return nil
+		}
+		if moved := stopOnSchema(err); moved != nil {
+			return moved
 		}
 		return fmt.Errorf("initial reconcile: %w", err)
 	} else if changed := stats.Added + stats.Modified + stats.Deleted; changed > 0 {
@@ -279,6 +300,9 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 			if _, opInProgress := git.OperationInProgress(cfg.RepoRoot); !opInProgress {
 				if _, err := os.Stat(pendingPath); err == nil {
 					stats, err := update("a git hook or rebase left reindex.pending")
+					if moved := stopOnSchema(err); moved != nil {
+						return moved
+					}
 					if err == nil {
 						_ = os.Remove(pendingPath)
 						changed := stats.Added + stats.Modified + stats.Deleted
@@ -329,6 +353,9 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 				if ctx.Err() != nil {
 					printStopped()
 					return nil
+				}
+				if moved := stopOnSchema(err); moved != nil {
+					return moved
 				}
 				log.Error("incremental update failed; index left unchanged", "error", err)
 				continue
@@ -390,7 +417,7 @@ const watchMaxSlices = maxAutoIndexSlices
 // out behind one unbounded pass. The machine-wide background slot is held
 // across the slices.
 func lockedRefresh(ctx context.Context, lockPath string, g *Global, reg *registry.Registry, current *model.IndexRun,
-	walker *fs.Walker, root string) (pipeline.IncrementalStats, error) {
+	walker *fs.Walker, root string, guard *schemaGuard, gdb *sql.DB) (pipeline.IncrementalStats, error) {
 	slot, err := acquireBackgroundSlot(ctx, watchLockWait) // before the lock: see governor.go
 	if err != nil {
 		return pipeline.IncrementalStats{}, err
@@ -406,7 +433,7 @@ func lockedRefresh(ctx context.Context, lockPath string, g *Global, reg *registr
 	var total pipeline.IncrementalStats
 	for slice := 0; slice < watchMaxSlices; slice++ {
 		remaining.Store(0)
-		stats, err := refreshSlice(ctx, lockPath, fair, g, reg, current, walker, root)
+		stats, err := refreshSlice(ctx, lockPath, fair, g, reg, current, walker, root, guard, gdb)
 		total.Added += stats.Added
 		total.Modified += stats.Modified
 		total.Deleted += stats.Deleted
@@ -423,14 +450,19 @@ func lockedRefresh(ctx context.Context, lockPath string, g *Global, reg *registr
 	return total, nil
 }
 
-// refreshSlice is one slice of lockedRefresh, under the lock.
+// refreshSlice is one slice of lockedRefresh, under the lock. The schema
+// guard (nil skips it) is checked first, under the lock, so a migration by
+// another graphlume stops the slice before it writes anything.
 func refreshSlice(ctx context.Context, lockPath string, fair bool, g *Global, reg *registry.Registry, current *model.IndexRun,
-	walker *fs.Walker, root string) (pipeline.IncrementalStats, error) {
+	walker *fs.Walker, root string, guard *schemaGuard, gdb *sql.DB) (pipeline.IncrementalStats, error) {
 	lock, err := acquireIndexLock(ctx, lockPath, prioBackground, watchLockWait, fair)
 	if err != nil {
 		return pipeline.IncrementalStats{}, err
 	}
 	defer func() { _ = lock.Unlock() }()
+	if err := guard.check(ctx, gdb); err != nil {
+		return pipeline.IncrementalStats{}, err
+	}
 
 	// Re-read current run under the lock: an external 'graphlume index' may have
 	// committed a new run and retired the previous one while we were watching.
