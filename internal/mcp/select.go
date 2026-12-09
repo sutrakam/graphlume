@@ -51,6 +51,10 @@ type pageArg struct {
 	Limit  int    `json:"limit,omitempty" jsonschema:"Most rows to return. Default 50, maximum 200."`
 	Offset int    `json:"offset,omitempty" jsonschema:"Rows to skip. The answer names the next offset when more rows exist."`
 	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous answer, in place of offset."`
+	// CountOnly is the count mode: the answer says how many rows exist and
+	// carries none. A limit of 0 cannot mean this, because 0 is what an
+	// omitted limit decodes to.
+	CountOnly bool `json:"count_only,omitempty" jsonschema:"Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it."`
 }
 
 // page validates the wire values and turns them into a Page with no total yet.
@@ -70,7 +74,7 @@ func (s *Server) page(a pageArg, noun string) (*Page, error) {
 		limit = s.limits.MaxItems
 	}
 	limit = min(limit, s.maxPage())
-	p := &Page{Offset: a.Offset, Limit: limit, noun: noun, max: s.maxPage(), takesCursor: true}
+	p := &Page{Offset: a.Offset, Limit: limit, noun: noun, max: s.maxPage(), takesCursor: true, countOnly: a.CountOnly}
 	if a.Cursor != "" {
 		if a.Offset > 0 {
 			return nil, invalidCursor("pass cursor or offset, not both (got offset=%d)", a.Offset)

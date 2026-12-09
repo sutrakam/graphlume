@@ -922,8 +922,17 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     if (line) a.line = Number(line);
     return a;
   };
-  const preload = (t) => call(t.tool, { [t.arg]: name, ...selector() }, { signal });
-  for (const t of SYMBOL_TABS) if (!t.lazy) cache.set(t.id, preload(t));
+  // Only the open tab asks for its rows. The others ask for their count
+  // (count_only), so a symbol with thousands of callers does not send the rows
+  // of five tabs to be read one. A tab opened later fetches its own body.
+  const preload = (t, rows) => call(t.tool, { [t.arg]: name, ...selector(), ...(rows ? {} : { count_only: true }) }, { signal });
+  const withRows = new Set();
+  for (const t of SYMBOL_TABS) {
+    if (t.lazy) continue;
+    const rows = t.id === tab;
+    if (rows) withRows.add(t.id);
+    cache.set(t.id, preload(t, rows));
+  }
 
   // The one-sentence answer: the judgement from impact, and how many
   // tests reach the symbol. It stays one sentence whatever the index can vouch
@@ -1039,7 +1048,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     callers: (i) => (isSymbol(i) ? pathHref(i.name, name, i.path, path) : ''),
     calls: (i) => (isSymbol(i) ? pathHref(name, i.name, path, i.path) : ''),
   };
-  (level || !cache.has(spec.id) ? call(spec.tool, args) : cache.get(spec.id))
+  (level || !withRows.has(spec.id) ? call(spec.tool, args) : cache.get(spec.id))
     .then((a) => { panel.lastChild.replaceWith(spec.id === 'owners' ? ownersPanel(a, defined) : answerBlock(a, { whyLink: whyFor[spec.id] })); })
     .catch((err) => { panel.lastChild.replaceWith(failure(spec.label, err)); });
 

@@ -311,6 +311,10 @@ type Page struct {
 	noun string
 	max  int
 
+	// countOnly is the count mode (pageArg.CountOnly): Total is reported, no
+	// row is carried, and nothing is said about rows being cut.
+	countOnly bool
+
 	// held records whether the response was already marked truncated for a
 	// reason of its own before paging looked at it, so syncPage can clear the
 	// flag it set without clearing someone else's.
@@ -370,6 +374,11 @@ func (r *Response) syncPage() {
 	p.Returned = len(r.Items)
 	p.NextOffset = 0
 	r.NextCursor = ""
+	if p.countOnly {
+		r.TruncatedReason = strings.Join(kept, "; ")
+		r.Truncated = p.held
+		return
+	}
 	end := p.Offset + p.Returned
 	if end < p.Total {
 		p.NextOffset = end
@@ -686,6 +695,9 @@ func (r *Response) Bound(l Limits) {
 	// recomputed at any point without threading a growing list of casualties
 	// through each step. prior is what EARLIER calls to Bound already recorded;
 	// Server.reply bounds the same response more than once.
+	if r.Page != nil && r.Page.countOnly {
+		r.Items = nil // counted, not carried: nothing was cut
+	}
 	all := r.Items
 	prior := r.Omitted
 
