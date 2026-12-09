@@ -1232,7 +1232,8 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	cmd.Flags().BoolVar(&verifyToolchains, "verify-toolchains", false, "re-hash every file of the full edition's shipped toolchains against the digests recorded when it was built; reads files, sends nothing")
 	cmd.Flags().BoolVar(&size, "size", false, "report where the space under .graphlume goes: each table with its indexes, the write-ahead log, free pages and compiler indexes")
 	cmd.Flags().BoolVarP(&bundle, "bundle", "b", false, "export a complete, sanitized issue diagnostic bundle (JSON) for reporting bugs")
-	cmd.Flags().StringVar(&bundleOut, "bundle-out", "", "output file path for --bundle")
+	cmd.Flags().StringVarP(&bundleOut, "out", "o", "", "output file path for --bundle")
+	addDeprecatedFlagAlias(cmd, "bundle-out", "out")
 	bf.register(cmd)
 	return cmd
 }

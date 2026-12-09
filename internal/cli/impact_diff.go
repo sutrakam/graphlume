@@ -114,7 +114,7 @@ dropped, so none is left unedited. Each bucket is counted across all pages;
 		fmt.Sprintf("confidence floor for the blast radius (exact|high|medium|low) (default %s)",
 			impact.DefaultMinConfidence))
 	cmd.Flags().Int("max-seeds", 0, "maximum changed symbols to analyse (0 = default)")
-	cmd.Flags().Int("limit", 0, "rows to print per section; with --json, changed symbols per page (still bounded by size) and impacted rows; --limit 0 prints every row; sites per page with --enumerate")
+	cmd.Flags().IntP("limit", "n", 0, "rows to print per section; with --json, changed symbols per page (still bounded by size) and impacted rows; --limit 0 prints every row; sites per page with --enumerate")
 	cmd.Flags().String("enumerate", "", "list every direct site of this symbol, bucketed by confidence, instead of a diff's blast radius")
 	cmd.Flags().Int("offset", 0, "with --json, changed symbols to skip; with --enumerate, sites to skip: the next page's offset is printed")
 	if cmd.Annotations == nil {

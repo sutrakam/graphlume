@@ -154,7 +154,7 @@ func newInvariantExportCmd(g *Global) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&out, "out", "", "file to write")
+	cmd.Flags().StringVarP(&out, "out", "o", "", "file to write")
 	_ = cmd.MarkFlagRequired("out")
 	return cmd
 }

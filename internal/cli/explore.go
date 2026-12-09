@@ -185,7 +185,7 @@ associated HTTP routes.
 
 	cmd.Flags().StringVar(&path, "path", "", "choose a definition by file path")
 	cmd.Flags().IntVar(&line, "line", 0, "choose a definition by line number")
-	cmd.Flags().IntVar(&limit, "limit", 15, "maximum callers and callees to list")
+	cmd.Flags().IntVarP(&limit, "limit", "n", 15, "maximum callers and callees to list")
 	cmd.Flags().StringVar(&minConfidence, "min-confidence", "", "lowest confidence to report: exact, high, medium, low")
 	cmd.Flags().StringVar(&diagram, "diagram", "", "print the callers and callees as a diagram instead: mermaid, dot or html")
 

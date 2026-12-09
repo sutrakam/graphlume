@@ -1188,7 +1188,7 @@ version re-parses every file and rewrites them.
 | `--locks` | who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck |
 | `--engine` | run the v1 and v2 incremental engines (`index.incremental_engine`) on copies of the index and compare them |
 | `--enrich-log FILE` | with `--baseline`, the enrichment log to count lock waits in (default: `.graphlume/logs/enrich.log` when present) |
-| `-b`, `--bundle` | write the sanitized diagnostic bundle [`bundle`](#bundle) writes; `--bundle-out FILE` names the file |
+| `-b`, `--bundle` | write the sanitized diagnostic bundle [`bundle`](#bundle) writes; `--out FILE` (`-o`) names the file |
 | `--offline` | can this machine index this repository with full compiler proof and no network? `yes`, or `no` with each missing indexer, toolchain or dependency set and how to bring it (a pack from `indexers bundle --platform`, or the full edition). A forbidden download does not make the answer yes. Reads files, sends nothing |
 
 `--resolution-precision` needs a run holding both heuristic and compiler edges,
@@ -1449,7 +1449,7 @@ proof of no call.
 
 `graphlume logs [enrich|auto-index|hub|network] [-n N] [--follow]` prints the end
 of a log under `.graphlume/logs`; `hub` is the portal's `~/.graphlume/hub.log`
-and `network` the network ledger `~/.graphlume/network.jsonl`. `-n`, `--lines`
+and `network` the network ledger `~/.graphlume/network.jsonl`. `-n`, `--limit`
 is how many lines from the end (default 50), and `-f`, `--follow` keeps printing
 new lines until Ctrl-C; when the log does not exist yet, it waits for it to
 appear.
@@ -1721,7 +1721,7 @@ the same index twice is a no-op.
 | Flag | Effect |
 |---|---|
 | `--path-prefix <dir>` | repo-relative directory the index's documents hang off, when the index records absolute build-container paths |
-| `--max-bytes N` | cap the index size in bytes (0 = default, negative = no cap) |
+| `--max-bytes N` | cap the index size in bytes (default 8 GiB; `0` or `off` = no cap; a negative number is refused) |
 
 Order matters: index, resolve, then import.
 
@@ -2803,7 +2803,7 @@ was indexed before the edit. Run `graphlume index` afterwards to refresh it.
 | `--path <substr>` | substring of the defining file's path, when several definitions share the name |
 | `--max-sites N` | refuse renames with more references than this (default 2000) |
 | `--no-build` | with `--apply`, do not build the changed Go packages after writing; the rename is then checked by parsing only |
-| `--contract-out FILE` | where to write the rename's task contract (default `.graphlume/rename-contract.json`) |
+| `-o`, `--out FILE` | where to write the rename's task contract (default `.graphlume/rename-contract.json`) |
 | global `--json` | machine-readable report, including `leftovers` |
 
 | Exit | Meaning |

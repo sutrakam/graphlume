@@ -160,7 +160,7 @@ Examples:
 	}
 
 	cmd.Flags().StringVar(&kindFilter, "kind", "", "Filter by blindspot kind (unresolved_call, untested_critical, unmapped_endpoint, orphan_table, missing_config, unparsed_file)")
-	cmd.Flags().IntVar(&limit, "limit", 50, "Maximum blindspots to report per category")
+	cmd.Flags().IntVarP(&limit, "limit", "n", 50, "Maximum blindspots to report per category")
 	cmd.Flags().StringVar(&failOn, "fail-on", "", "exit non-zero when a blindspot of this severity or worse exists (high|medium|low)")
 	return cmd
 }

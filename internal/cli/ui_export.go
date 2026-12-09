@@ -133,7 +133,7 @@ it, with permissions for you alone (0600).
 	}
 	cmd.Flags().StringVar(&opts.View, "view", exportMap, "view to draw: "+strings.Join(exportViews, ", "))
 	cmd.Flags().StringVar(&opts.At, "at", "", "directory, file or symbol name the view is drawn at (default: the whole index)")
-	cmd.Flags().StringVar(&opts.Out, "out", "", "file to write (required); - writes to stdout")
+	cmd.Flags().StringVarP(&opts.Out, "out", "o", "", "file to write (required); - writes to stdout")
 	cmd.Flags().BoolVar(&opts.SVG, "svg", false, "write a standalone SVG instead of an HTML page")
 	cmd.Flags().IntVar(&opts.Depth, "depth", 3, "hops to follow from the start, 1 to 6 (pipeline and sequence; radial draws at most 2)")
 	cmd.Flags().StringVar(&opts.Floor, "min-confidence", string(model.ConfidenceMedium),

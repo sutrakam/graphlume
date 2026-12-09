@@ -163,7 +163,7 @@ func newReportSARIFCmd() *cobra.Command {
 		},
 	}
 	in.bind(cmd, false)
-	cmd.Flags().StringVar(&out, "out", "-", "output file, or - for stdout")
+	cmd.Flags().StringVarP(&out, "out", "o", "-", "output file, or - for stdout")
 	cmd.Flags().StringVar(&pathPrefix, "path-prefix", "", "prefix joined onto every file path, for an index built from a subdirectory of the repository")
 	return cmd
 }
@@ -191,7 +191,7 @@ func newReportPRCmd() *cobra.Command {
 		},
 	}
 	in.bind(cmd, true)
-	cmd.Flags().StringVar(&out, "out", "-", "output file, or - for stdout")
+	cmd.Flags().StringVarP(&out, "out", "o", "-", "output file, or - for stdout")
 	cmd.Flags().IntVar(&maxRows, "max-rows", report.DefaultPRRows, "rows per table before the rest are counted")
 	return cmd
 }

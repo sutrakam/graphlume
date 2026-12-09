@@ -213,7 +213,8 @@ yet it waits for it to appear.`,
 			}
 		},
 	}
-	cmd.Flags().IntVarP(&lines, "lines", "n", 50, "how many lines from the end to print")
+	cmd.Flags().IntVarP(&lines, "limit", "n", 50, "how many lines from the end to print")
+	addDeprecatedFlagAlias(cmd, "lines", "limit")
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing new lines until Ctrl-C")
 	return cmd
 }

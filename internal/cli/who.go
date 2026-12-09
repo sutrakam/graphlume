@@ -70,7 +70,7 @@ Addresses are not printed; --show-emails prints them for local use.`,
 	cmd.Flags().Int("depth", 0, "hops to follow out from the symbol (0 = default)")
 	cmd.Flags().String("min-confidence", "", "confidence floor for the blast radius (exact|high|medium|low)")
 	cmd.Flags().Int("commits", 0, "how far back from HEAD to read history (0 = default)")
-	cmd.Flags().Int("limit", 0, "maximum identities to list (0 = default)")
+	cmd.Flags().IntP("limit", "n", 0, "maximum identities to list (0 = default)")
 	cmd.Flags().Bool("show-emails", false, "print each person's git address (never in --json without this flag, never over MCP)")
 	return cmd
 }

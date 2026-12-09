@@ -97,7 +97,7 @@ Includes an ASCII directory tree, token counts, and automated secret redaction.
 
 	cmd.Flags().StringVar(&formatStr, "format", "xml", "pack format: xml, markdown, or json")
 	cmd.Flags().BoolVar(&includeTree, "tree", true, "include directory structure tree")
-	cmd.Flags().StringVar(&outPath, "out", "", "write bundle to file instead of stdout")
+	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write bundle to file instead of stdout")
 	cmd.Flags().StringVar(&prefix, "prefix", "", "filter to files under a specific path prefix")
 	cmd.Flags().BoolVar(&noRedact, "no-redact", false, "disable automated secret/credential redaction")
 	cmd.Flags().Int64Var(&maxFileKB, "max-file-kb", 500, "maximum size per file in KB")

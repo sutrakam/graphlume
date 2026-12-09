@@ -971,7 +971,7 @@ Docker images are not bundled; use docker save for those.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&out, "out", "", "the .tar.gz to write (required; must not exist)")
+	cmd.Flags().StringVarP(&out, "out", "o", "", "the .tar.gz to write (required; must not exist)")
 	cmd.Flags().StringVar(&platform, "platform", "", "the platform to build the pack for, as os/arch: "+strings.Join(indexer.PackPlatforms, ", ")+" (default: this machine)")
 	return cmd
 }
