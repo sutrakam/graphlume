@@ -19,14 +19,26 @@ func TestFollowerHintsAndWaitsForTheStamp(t *testing.T) {
 	r, root := newTestRefresher(t)
 	meta := filepath.Join(root, ".graphlume")
 	r.lease = lease.New(meta, time.Hour) // never run: stays a follower
+	// The leader's stand-in answers every hint it sees until the test ends.
+	// The follower creates the hint and then writes it, so the first stat can
+	// see a modification time the write then moves past: answering once from
+	// that stat left the follower waiting out its whole wait.
+	answered := make(chan struct{})
+	helperDone := make(chan struct{})
+	defer func() { close(answered); <-helperDone }()
 	go func() {
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			if fi, err := os.Stat(filepath.Join(meta, "reindex.pending")); err == nil {
-				_ = writeRefreshStamp(meta, fi.ModTime().Add(time.Millisecond))
-				return
+		defer close(helperDone)
+		var last time.Time
+		for {
+			if fi, err := os.Stat(filepath.Join(meta, "reindex.pending")); err == nil && !fi.ModTime().Equal(last) {
+				last = fi.ModTime()
+				_ = writeRefreshStamp(meta, last.Add(time.Millisecond))
 			}
-			time.Sleep(5 * time.Millisecond)
+			select {
+			case <-answered:
+				return
+			case <-time.After(time.Millisecond):
+			}
 		}
 	}()
 	r.Invalidate()
@@ -57,11 +69,13 @@ func TestFailedLeaderPassKeepsTheHint(t *testing.T) {
 	pass := func(context.Context) bool {
 		return calls.Add(1) >= 3 // the first two give up
 	}
+	var polls atomic.Int64
+	leader := func() bool { polls.Add(1); return true }
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		r.pollHints(ctx, meta, 5*time.Millisecond, func() bool { return true }, pass)
+		r.pollHints(ctx, meta, 5*time.Millisecond, leader, pass)
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for calls.Load() < 3 && time.Now().Before(deadline) {
@@ -73,7 +87,14 @@ func TestFailedLeaderPassKeepsTheHint(t *testing.T) {
 		r.Close()
 		t.Fatalf("the hint was passed %d times; a failed pass must leave it for the next poll", n)
 	}
-	time.Sleep(100 * time.Millisecond) // twenty polls
+	// Twenty polls after the answered pass, counted rather than timed, so a
+	// slow machine cannot end the test before the polls have run.
+	for after := polls.Load() + 20; polls.Load() < after; {
+		if time.Now().After(deadline.Add(25 * time.Second)) {
+			t.Fatalf("only %d polls ran", polls.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	cancel()
 	<-done
 	r.Close()

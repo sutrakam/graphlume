@@ -5,6 +5,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -38,18 +39,22 @@ func TestABackgroundReindexStepsAsideForAWaitingCommand(t *testing.T) {
 	lockPath := filepath.Join(root, IndexDir, "reindex.lock")
 	r := newEditRefresher(g, dbPath)
 	r.maxFiles, r.chunk, r.syncBudget = 2, 1, 0
-	// The first step waits for the test; every later one is slow, so a pass
-	// that does not step aside holds the lock for seconds.
-	gate := make(chan struct{})
+	// The first step waits for the test; every later one waits until the
+	// test has checked the lock, so a pass that does not step aside holds
+	// the lock for as long as the test looks, however loaded the machine.
+	gate, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	letGo := func() { releaseOnce.Do(func() { close(release) }) }
 	var calls atomic.Int32
 	r.beforeChunk = func() {
 		if calls.Add(1) == 1 {
 			<-gate
 			return
 		}
-		time.Sleep(2 * time.Second)
+		<-release
 	}
 	defer r.Close()
+	defer letGo()
 
 	more := map[string]string{}
 	for _, n := range []string{"b", "c", "d", "e", "f", "g"} {
@@ -69,7 +74,7 @@ func TestABackgroundReindexStepsAsideForAWaitingCommand(t *testing.T) {
 	close(gate)
 
 	var lockErr error
-	for end := time.Now().Add(1500 * time.Millisecond); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		var l *fs.FileLock
 		if l, lockErr = fs.TryLock(lockPath); lockErr == nil {
 			_ = l.Unlock()
@@ -83,6 +88,7 @@ func TestABackgroundReindexStepsAsideForAWaitingCommand(t *testing.T) {
 		t.Fatalf("the pass indexed all %d files before letting the command in", n)
 	}
 	announce.Leave()
+	letGo()
 
 	// With the command gone, the next checks finish the rest.
 	deadline := time.Now().Add(30 * time.Second)
