@@ -3927,18 +3927,32 @@ graphlume workspace links orders --upstream
 | `--limit N` (`links`) | most links printed (default 50) |
 
 `graphlume workspace list` prints every project registered on this machine
-(the registry `init` writes to), with its mode, whether it is indexed and its
-root; it takes no flags beyond the global ones. `graphlume workspace detect`
-says what shape the project root has: one repository, an explicit
-`.graphlume/workspace.yaml`, a directory of independent repositories, or a
-monorepo of services.
+(the registry `init` writes to); it takes no flags beyond the global ones. Each
+row shows:
+
+- `MODE`: the project's mode.
+- `STATUS`: `indexed`, `not indexed`, or `missing` when the project folder no
+  longer exists on disk.
+- `SIZE`: the size of the project's `.graphlume` directory (`-` when the
+  folder is missing).
+- `LAST INDEXED`: the date of the last index run (`-` if never).
+- `RUNNING`: GraphLume commands currently running in that project, comma
+  separated, or `-` for none. `serve` and `ui` show as `serving`, `watch` shows
+  as `watched`, and any other command (for example `enrich`) shows under its
+  own name.
+- `ROOT PATH`: the project root.
+
+`graphlume workspace detect` says what shape the project root has: one
+repository, an explicit `.graphlume/workspace.yaml`, a directory of
+independent repositories, or a monorepo of services.
 
 ```
 $ graphlume workspace list
-Registered Projects (1):
+Registered Projects (2):
 
-  ID  MODE         STATUS   ROOT PATH
-  fx  single_repo  indexed  /home/me/src/fx
+  ID   MODE         STATUS   SIZE     LAST INDEXED  RUNNING          ROOT PATH
+  fx   single_repo  indexed  12.4 MiB 2026-11-21    serving,watched  /home/me/src/fx
+  old  single_repo  missing  -        2026-11-20    -                /home/me/src/old
 ```
 
 Every contract is a heuristic (confidence `medium`, never `exact`). A link is

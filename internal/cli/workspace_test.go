@@ -137,7 +137,7 @@ func TestWorkspaceListMarksMissing(t *testing.T) {
 	was := projectProcesses
 	t.Cleanup(func() { projectProcesses = was })
 	projectProcesses = func() ([]procreg.Entry, error) {
-		return []procreg.Entry{{PID: os.Getpid() + 1, Command: "serve", Project: live}}, nil
+		return []procreg.Entry{{PID: os.Getpid() + 1, Command: "serve", Project: live}, {PID: os.Getpid() + 2, Command: "watch", Project: live}}, nil
 	}
 
 	cmd := newWorkspaceListCmd(&Global{})
@@ -161,7 +161,7 @@ func TestWorkspaceListMarksMissing(t *testing.T) {
 	if strings.Contains(liveLine, "missing") {
 		t.Errorf("existing folder must not show missing: %q", liveLine)
 	}
-	if !strings.Contains(liveLine, "2.0 KiB") || !strings.Contains(liveLine, "serving") || !strings.Contains(liveLine, "2026-11-21") {
+	if !strings.Contains(liveLine, "2.0 KiB") || !strings.Contains(liveLine, "serving") || !strings.Contains(liveLine, "watched") || !strings.Contains(liveLine, "2026-11-21") {
 		t.Errorf("want size, serving and last indexed in %q", liveLine)
 	}
 }
