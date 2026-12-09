@@ -173,7 +173,7 @@ A single SQLite file (pure-Go `modernc.org/sqlite`, `internal/store/sqlite.go:15
 **files** (`:92-123`)
 - Columns: `index_run_id` FK CASCADE; `path`; `language`; `content_hash`; `size_bytes`; `mod_time_unix`; `parse_status` CHECK in {ok, partial, failed, skipped}; `parse_error`, whose leading token is a ParseReason (`pkg/model/parsestatus.go:34-51`); `detected_by`, which is excluded from the digest.
 - Constraint: UNIQUE(index_run_id, path).
-- Indexes: `idx_files_hash`, `idx_files_lang`.
+- Indexes: `idx_files_lang`.
 
 **symbols** (`:125-175`)
 - FKs: run CASCADE, `file_id` CASCADE.
