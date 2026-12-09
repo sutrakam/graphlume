@@ -18,8 +18,10 @@ type frontdoorArgs struct {
 	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', or the session goal for 'handoff'."`
 	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze; the git base revision for 'handoff'."`
 	NewName string `json:"new_name,omitempty" jsonschema:"Replacement identifier for 'rename'."`
-	Path    string `json:"path,omitempty" jsonschema:"File path to disambiguate or scope the query; the file for 'skeleton'."`
-	Line    int    `json:"line,omitempty" jsonschema:"1-based line number for precise symbol selection."`
+
+	PlanToken string `json:"plan_token,omitempty" jsonschema:"rename: token from a preview; applies it."`
+	Path      string `json:"path,omitempty" jsonschema:"File path to disambiguate or scope the query; the file for 'skeleton'."`
+	Line      int    `json:"line,omitempty" jsonschema:"1-based line number for precise symbol selection."`
 
 	Diff    string `json:"diff,omitempty" jsonschema:"Unified git diff text for impact or diff compression."`
 	Content string `json:"content,omitempty" jsonschema:"Proposed file content for patch dry-run or symbol edit actions."`
@@ -400,6 +402,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		return s.planRename(ctx, req, renameArgs{
 			Name:             args.Name,
 			NewName:          newName,
+			PlanToken:        args.PlanToken,
 			Path:             args.Path,
 			lineArg:          lineArg{Line: args.Line},
 			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},

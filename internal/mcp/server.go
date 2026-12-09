@@ -149,11 +149,16 @@ type Deps struct {
 
 // Server wraps the SDK server with GraphLume's tool set.
 type Server struct {
-	sdk     *sdk.Server
-	deps    Deps
-	tools   []string
-	prompts []string
-	limits  Limits
+	sdk *sdk.Server
+
+	// renameGrants holds the rename previews that may be applied; see renameapply.go.
+	grantsOnce      sync.Once
+	renameGrants    *renameGrants
+	renameGrantsErr error
+	deps            Deps
+	tools           []string
+	prompts         []string
+	limits          Limits
 
 	// exploreEdgePageHook is a test seam for injecting EdgePage errors in explore.
 	exploreEdgePageHook func(ctx context.Context, runID, symID int64, incoming bool, limit, offset int, filter registry.EdgeFilter) ([]registry.EdgeHit, int, error)
