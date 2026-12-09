@@ -643,7 +643,7 @@ func cleanAgentConfigs(home, root string, dryRun bool) ([]string, error) {
 		var write func([]byte) error
 		if !dryRun {
 			write = func(unmerged []byte) error {
-				if err := writeFileAtomic(c.Path, unmerged); err != nil {
+				if err := writeUnmerged(c, unmerged); err != nil {
 					writeErr = fmt.Errorf("write %s: %w", c.Path, err)
 					return writeErr
 				}

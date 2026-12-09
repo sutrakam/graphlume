@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -161,4 +162,57 @@ func statuslineSaid(out io.Writer, err error, changed bool, did, didNot string) 
 func jsonFlag(c *cobra.Command) bool {
 	v, _ := c.Flags().GetBool("json")
 	return v
+}
+
+// initStatusline is the status line step of init --all. It installs
+// GraphLume's when Claude Code is on this machine and no settings file (user,
+// project or project-local) sets one. A status line that is already there is
+// never replaced: when it is not GraphLume's, the command that switches is
+// printed. With localOnly the line goes into the project's own
+// .claude/settings.local.json instead of the user's settings. The result is
+// "installed", "present", "other" or "skipped" (Claude Code not found).
+func initStatusline(home, root string, localOnly bool, out io.Writer) (string, error) {
+	var claudeCode bool
+	for _, c := range mcpClients(home, root) {
+		if c.Name == "Claude Code" && clientInstalled(c) {
+			claudeCode = true
+		}
+	}
+	if !claudeCode {
+		return "skipped", nil
+	}
+	for _, path := range claudeSettings(home, root) {
+		data, err := claudeconfig.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		s, ok, err := claudeconfig.Read(data)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", path, err)
+		}
+		switch {
+		case !ok:
+		case s.Ours():
+			return "present", nil
+		default:
+			_, err := fmt.Fprintf(out, "Claude Code already has a status line (%s); left as it is. To use GraphLume's instead, run 'graphlume statusline install --replace'.\n", path)
+			return "other", err
+		}
+	}
+	path, scope := filepath.Join(home, ".claude", "settings.json"), ""
+	if localOnly {
+		path, scope = filepath.Join(root, ".claude", "settings.local.json"), " --scope local"
+	}
+	changed, err := claudeconfig.Edit(path, func(b []byte) ([]byte, error) { return claudeconfig.Set(b, false) })
+	if err != nil {
+		return "", err
+	}
+	if !changed {
+		return "present", nil
+	}
+	_, err = fmt.Fprintf(out, "Added GraphLume's status line to Claude Code (%s). Restart Claude Code to see it; 'graphlume statusline remove%s' takes it out, --no-statusline skips it.\n", path, scope)
+	return "installed", err
 }

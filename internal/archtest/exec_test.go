@@ -33,7 +33,7 @@ var execAllow = allowList{
 	"internal/cli.ghClient.run":        "gh as exec.LookPath(\"gh\") found it; arguments are fixed API paths",
 	"internal/deps.runGo":              "the go command the caller named (default \"go\"), resolved with exec.LookPath",
 	"internal/lsp.StartClient":         "a language server binary resolved with LookPath from the fixed server specs in probe.go",
-	"internal/tee.Run":                 "the shell from hookShell (/bin/sh, sh on PATH, or cmd), running the command the user's own agent asked to run",
+	"internal/tee.run":                 "the shell from hookShell (/bin/sh, sh on PATH, or on Windows Git's bash or sh), or with none found the command's own first word, running the command the user's own agent asked to run",
 }
 
 var execFuncs = map[string][]string{

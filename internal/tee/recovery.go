@@ -54,7 +54,8 @@ type Options struct {
 	// Cwd is where the command runs, "" for this process's directory.
 	Cwd string
 	// Shell and Command: Command is run by Shell -c. Args are its words, as
-	// far as they are known, and say what kind of output to expect.
+	// far as they are known, and say what kind of output to expect. With no
+	// Shell, Args are run as they are, without a shell, and Shown says so.
 	Shell   string
 	Command string
 	Args    []string
@@ -145,9 +146,23 @@ func countLines(r io.Reader) (int, error) {
 	}
 }
 
+// NoShellNote is the line Shown carries when the command ran without a shell.
+const NoShellNote = "[graphlume] no POSIX shell found; the command ran without one"
+
 // Run runs the command and shortens what it printed. An error is returned
 // only when the command could not be run or its output not be read.
 func Run(ctx context.Context, o Options) (Result, error) {
+	if o.Shell == "" && len(o.Args) == 0 {
+		return Result{ExitCode: 127}, fmt.Errorf("no shell to run %q and no words to run without one", o.Command)
+	}
+	res, err := run(ctx, o)
+	if o.Shell == "" && err == nil {
+		res.Shown = join(NoShellNote, res.Shown)
+	}
+	return res, err
+}
+
+func run(ctx context.Context, o Options) (Result, error) {
 	now := time.Now
 	if o.Now != nil {
 		now = o.Now
@@ -166,6 +181,9 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		flag = "/c"
 	}
 	cmd := exec.CommandContext(ctx, o.Shell, flag, o.Command)
+	if o.Shell == "" {
+		cmd = exec.CommandContext(ctx, o.Args[0], o.Args[1:]...)
+	}
 	cmd.Dir, cmd.Stdin = o.Cwd, o.Stdin
 	cmd.Stdout, cmd.Stderr = out.f, out.f // one file: the order it was printed in
 	cmd.WaitDelay = stopDelay
@@ -174,7 +192,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	}
 	if err := cmd.Start(); err != nil {
-		return Result{ExitCode: 127}, fmt.Errorf("start %s: %w", o.Shell, err)
+		return Result{ExitCode: 127}, fmt.Errorf("start %s: %w", cmd.Path, err)
 	}
 	waitErr := cmd.Wait()
 	res := Result{ExitCode: exitCode(cmd.ProcessState, waitErr)}

@@ -17,10 +17,12 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/edit"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -100,6 +102,11 @@ type RenamePlan struct {
 	// see that, rather than a count. Why names the definition each belongs
 	// to. First page only, and at most maxSkippedSites of them.
 	Skipped []RenameEdit `json:"skipped,omitempty"`
+
+	// PlanToken, when present, is the single-use token that applies exactly
+	// the Apply sites and the Definition (see renameapply.go). Absent when
+	// editing is off or a site cannot be edited safely.
+	PlanToken string `json:"plan_token,omitempty"`
 }
 
 // maxSkippedSites bounds the skipped list; the count in the notes is exact.
@@ -710,6 +717,10 @@ type renameArgs struct {
 	Path    string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
 	lineArg
 
+	// Apply writes the previewed edits; it needs PlanToken from the preview.
+	Apply     bool   `json:"apply,omitempty" jsonschema:"Write the previewed edits. Requires plan_token from a preview of this rename; needs editing enabled."`
+	PlanToken string `json:"plan_token,omitempty" jsonschema:"The single-use token a preview returned (valid 15 minutes). With apply, writes exactly the sites that preview listed under apply, after re-checking each file is unchanged."`
+
 	// A floor here narrows the REVIEW half of the plan. The apply half is
 	// already 'exact' by construction, so min_confidence=exact returns the
 	// proven edits alone — the plan an agent can act on without reading a
@@ -721,6 +732,9 @@ type renameArgs struct {
 // planRename answers rename. It writes nothing: no file is opened for
 // writing anywhere in this function or anything it calls.
 func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args renameArgs) (*sdk.CallToolResult, *Response, error) {
+	if args.Apply || strings.TrimSpace(args.PlanToken) != "" {
+		return s.applyRename(ctx, req, args)
+	}
 	if strings.TrimSpace(args.Name) == "" {
 		return failWith("invalid_argument",
 			"Pass a non-empty name, then call rename again.",
@@ -789,6 +803,18 @@ func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args 
 	// Verdict is NOT set here. Server.reply grades every response once, after
 	// bounding — see Response.Verdict.
 	resp.Notes = append(resp.Notes, plan.Warning)
+	// Only the proven sites and the definition are edited by an apply; the
+	// review half never is.
+	grantSites := append([]RenameEdit(nil), plan.Apply...)
+	grantSites = append(grantSites, *plan.Definition)
+	if tok, note := s.grantRename(ctx, args.Name, args.NewName, dedupeSites(grantSites)); tok != "" {
+		plan.PlanToken = tok
+		resp.Notes = append(resp.Notes, "To write the "+fmt.Sprint(len(plan.Apply))+
+			" proven site(s) and the definition, call rename again with apply=true and plan_token="+tok+
+			" (single use, 15 minutes). Review-half sites are never written.")
+	} else if note != "" {
+		resp.Notes = append(resp.Notes, note)
+	}
 	resp.RenamePlan = &plan
 	return s.reply(ctx, req, resp)
 }
@@ -874,4 +900,51 @@ func (s *Server) fillSiteText(p *RenamePlan) {
 	if p.Definition != nil {
 		fill(p.Definition)
 	}
+}
+
+// dedupeSites drops repeated path:line sites, keeping the first.
+func dedupeSites(in []RenameEdit) []RenameEdit {
+	type key struct {
+		p string
+		l int
+	}
+	seen := map[key]bool{}
+	out := in[:0:0]
+	for _, e := range in {
+		k := key{e.Path, e.Line}
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// applyRename writes the edits a preview's plan_token names.
+func (s *Server) applyRename(ctx context.Context, req *sdk.CallToolRequest, args renameArgs) (*sdk.CallToolResult, *Response, error) {
+	if !s.deps.Config.AllowEdits {
+		return failWith("permission_denied", s.editDeniedHint(), "editing is disabled")
+	}
+	if strings.TrimSpace(args.PlanToken) == "" {
+		return failWith("invalid_argument",
+			"Call rename without apply first and pass the plan_token it returns, then call rename again with apply=true.",
+			"apply needs a plan_token from a preview")
+	}
+	files, err := s.applyRenameToken(ctx, args.PlanToken)
+	switch {
+	case errors.Is(err, errRenameTokenUnknown), errors.Is(err, errRenameTokenExpired):
+		return failEcho("invalid_argument",
+			"Preview the rename again to get a fresh plan_token; each token works once and for 15 minutes.",
+			"the plan_token was refused"+errEvidenceTail, err.Error())
+	case errors.Is(err, edit.ErrStale):
+		return failEcho("stale_index",
+			"A file changed after the preview, so nothing was written. Preview the rename again.",
+			"a previewed file changed"+errEvidenceTail, err.Error())
+	case err != nil:
+		return failFrom(err, "apply rename: %v", err)
+	}
+	resp := &Response{Summary: fmt.Sprintf("Applied the previewed rename to %d file(s): %s. Only the previewed sites were edited; build and test, then re-index.",
+		len(files), strings.Join(files, ", "))}
+	resp.Notes = append(resp.Notes, renameWarning)
+	return s.reply(ctx, req, resp)
 }
