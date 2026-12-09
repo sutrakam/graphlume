@@ -220,3 +220,64 @@ var statedTypeGolden = map[string][]string{
 		"reference.call.new Cart recv=?/expr args=?",
 	},
 }
+
+// TestStatedTypesAdversarialScope: few receivers, far under statedReceiverCap,
+// in a scope whose text is one long word after a byte the guard refuses ('.',
+// '@', '!', or no newline for a field). A refused match must skip the whole run,
+// not one byte, or each retry re-reads the rest of the word.
+func TestStatedTypesAdversarialScope(t *testing.T) {
+	word := strings.Repeat("a", 1<<20)
+
+	t.Run("crystal method_def", func(t *testing.T) {
+		src := []byte("def m(seed : Money)\n  o." + word + " : T\n  @" + word + " = T.new\n  seed.f\nend\n")
+		p := parserFor(t, "big.cr").(*genericParser)
+		by, tree, _, err := p.parseTree(context.Background(), src)
+		if err != nil || tree == nil {
+			t.Fatalf("parse: %v", err)
+		}
+		tags, _, err := by.tagTree(tree, src)
+		if err != nil {
+			t.Fatalf("tags: %v", err)
+		}
+		shapes := by.analyzeShapes(tree, src, tags)
+		start := time.Now()
+		by.applyStatedTypes(context.Background(), tree, src, tags, shapes)
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("applyStatedTypes over a 1 MiB identifier took %v, want under 1s", d)
+		}
+	})
+
+	cases := []struct {
+		name     string
+		patterns []statedPattern
+		text     string
+	}{
+		{"crystal dot", statedTypes["crystal"].patterns, "o." + word + " : T\n"},
+		{"crystal at", statedTypes["crystal"].patterns, "@" + word + " = T.new\n"},
+		{"gdscript dot", statedTypes["gdscript"].patterns, "o." + word + ": T\n"},
+		{"d bang", statedTypes["d"].patterns, "x!T" + word + " y;\n"},
+		{"gdscript fields", statedTypes["gdscript"].fields, "x " + strings.Repeat("@a(", 1<<18) + " var v: T\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			start := time.Now()
+			statedDecls(context.Background(), c.text, 0, c.patterns)
+			if d := time.Since(start); d > time.Second {
+				t.Errorf("statedDecls over %d bytes took %v, want under 1s", len(c.text), d)
+			}
+		})
+	}
+}
+
+// TestStatedDeclsHonoursContext: a cancelled parse stops the scope scan.
+func TestStatedDeclsHonoursContext(t *testing.T) {
+	text := strings.Repeat("x : T\n", 5_000)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := statedDecls(ctx, text, 0, statedTypes["crystal"].patterns); len(got["x"]) >= 5_000 {
+		t.Errorf("statedDecls read %d declarations under a cancelled context", len(got["x"]))
+	}
+	if got := statedDecls(context.Background(), text, 0, statedTypes["crystal"].patterns); len(got["x"]) != 5_000 {
+		t.Errorf("statedDecls read %d declarations, want 5000", len(got["x"]))
+	}
+}

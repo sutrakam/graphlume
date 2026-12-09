@@ -64,7 +64,7 @@ func (g statedGuard) allows(text string, at int) bool {
 		return true
 	}
 	c := text[at-1]
-	word := c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+	word := isWordByte(c)
 	switch g {
 	case guardNotWord:
 		return !word
@@ -78,6 +78,30 @@ func (g statedGuard) allows(text string, at int) bool {
 		return c == '\n'
 	}
 	return true
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
+// next is the first position after at, refused by the guard, that the guard
+// could allow. Every position inside the word run that starts at at follows a
+// word character, so each word guard refuses all of them; the line-start guard
+// refuses every position up to and including the next newline.
+func (g statedGuard) next(text string, at int) int {
+	i := at
+	switch g {
+	case guardLineStart:
+		for i < len(text) && text[i] != '\n' {
+			i++
+		}
+		return i + 1
+	case guardNotWord, guardCrystal, guardGDScript, guardD:
+		for i < len(text) && isWordByte(text[i]) {
+			i++
+		}
+	}
+	return max(i, at+1)
 }
 
 const (
@@ -127,21 +151,28 @@ type statedDecl struct {
 
 // statedDecls reads every declaration the patterns find in text, which starts at
 // base in the file, in one pass per pattern: identifier → its declarations.
-// A match whose guard fails is dropped and the search goes on from the byte
-// after its start, so it hides no declaration that starts inside it.
-func statedDecls(text string, base int, patterns []statedPattern) map[string][]statedDecl {
+// A match whose guard fails is dropped and the search goes on from the first
+// position the guard could allow (statedGuard.next), so it hides no declaration
+// that starts inside it and never re-reads a long word once per byte.
+// The context is checked every statedCtxEvery searches; a cancelled scan
+// returns what it has read so far.
+func statedDecls(ctx context.Context, text string, base int, patterns []statedPattern) map[string][]statedDecl {
 	out := map[string][]statedDecl{}
+	searches := 0
 	for _, p := range patterns {
 		re := p.re.Re()
 		id, typ := re.SubexpIndex("id"), re.SubexpIndex("typ")
-		for pos := 0; pos < len(text); {
+		for pos := 0; pos < len(text); searches++ {
+			if searches%statedCtxEvery == 0 && ctx.Err() != nil {
+				return out
+			}
 			m := re.FindStringSubmatchIndex(text[pos:])
 			if m == nil {
 				break
 			}
 			start, end := pos+m[0], pos+m[1]
 			if !p.guard.allows(text, start) {
-				pos = start + 1
+				pos = p.guard.next(text, start)
 				continue
 			}
 			if m[2*id] >= 0 && m[2*typ] >= 0 {
@@ -163,7 +194,7 @@ func statedDecls(text string, base int, patterns []statedPattern) map[string][]s
 //
 // Each scope's text is read once, into identifier → declared types, however many
 // receivers it holds; the file's fields likewise. The context is checked every
-// statedCtxEvery tags and at most statedReceiverCap receivers are read per file,
+// statedCtxEvery tags and every statedCtxEvery searches of a scan, and at most statedReceiverCap receivers are read per file,
 // so a generated file of a million calls costs a bounded, linear pass.
 func (p *genericParser) applyStatedTypes(ctx context.Context, tree *ts.Tree, src []byte, tags []ts.Tag, facts *shapeFacts) {
 	rule, ok := statedTypes[p.entry.Name]
@@ -206,7 +237,10 @@ func (p *genericParser) applyStatedTypes(ctx context.Context, tree *ts.Tree, src
 			if !ok {
 				scopeStart := min(int(scope.StartByte()), len(src))
 				scopeEnd := min(int(scope.EndByte()), len(src))
-				decls = statedDecls(string(src[scopeStart:scopeEnd]), scopeStart, rule.patterns)
+				decls = statedDecls(ctx, string(src[scopeStart:scopeEnd]), scopeStart, rule.patterns)
+				if ctx.Err() != nil {
+					return
+				}
 				scopeDecls[scope.StartByte()] = decls
 			}
 			for _, d := range decls[shape.receiver] {
@@ -217,7 +251,10 @@ func (p *genericParser) applyStatedTypes(ctx context.Context, tree *ts.Tree, src
 		}
 		if len(found) == 0 && len(rule.fields) > 0 {
 			if fileDecls == nil {
-				fileDecls = statedDecls(string(src), 0, rule.fields)
+				fileDecls = statedDecls(ctx, string(src), 0, rule.fields)
+				if ctx.Err() != nil {
+					return
+				}
 			}
 			for _, d := range fileDecls[shape.receiver] {
 				if d.offset < int(at) {
