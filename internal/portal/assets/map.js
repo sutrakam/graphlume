@@ -164,6 +164,14 @@ function childrenQuery(base, order) {
     WHERE f.index_run_id = ${RUN} ${base ? `AND f.path LIKE ${likePrefix(base)} ESCAPE '\\'` : ''}
     GROUP BY 1 ${order}`;
 }
+/* childRollup asks the structure tool for the children of base: the heaviest
+   MAX_CHILDREN folders and files directly inside it, and the count of the rest
+   as `others`. The rows carry the shape childrenQuery's did. */
+async function childRollup(base, why) {
+  const a = await tool('structure', { path: base, top: MAX_CHILDREN, owners: false, min_confidence: S.floor }, why);
+  const rows = (a.children || []).map((c) => ({ k: c.path, files: String(c.files), syms: String(c.symbols) }));
+  return { rows, others: a.others || null };
+}
 /* rollupFrom is the FROM and WHERE of a read of the file rollup (file_edges):
    rows of the current run, under the kind and confidence filters, with a file
    under base at 'either' end or at 'both'. The rollup holds no row between a
@@ -1054,7 +1062,7 @@ async function markArchitecture(scene) {
 }
 
 async function loadDirs(base) {
-  const nodesQ = sql(`children of ${base || 'the repository'}`, childrenQuery(base, 'ORDER BY syms DESC, files DESC'));
+  const nodesQ = childRollup(base, `children of ${base || 'the repository'}`);
   const edgesQ = sql(`relationships between the children of ${base || 'the repository'}`, `
     SELECT ${keyExpr('sf.path', base)} AS a, ${keyExpr('df.path', base)} AS b, r.confidence AS c, sum(r.n) AS n
     FROM ${rollupFrom(base, 'either')}
@@ -1064,8 +1072,8 @@ async function loadDirs(base) {
   // wants to click through internal/ to reach internal/x/.
   if (N.rows.length === 1 && isDir(N.rows[0].k) && N.rows[0].k !== base) return { redirect: { at: N.rows[0].k } };
   if (!N.rows.length) return { kind: 'map', nodes: [], edges: [], empty: base ? `Nothing indexed under ${base}.` : 'The index holds no files yet. Run graphlume index.' };
-  const kids = N.rows.slice(0, MAX_CHILDREN);
-  const hidden = N.rows.length - kids.length;
+  const kids = N.rows;
+  const hidden = N.others ? N.others.children : 0;
   const inside = new Set(kids.map((r) => r.k));
   const nodes = kids.map((r) => node(r.k, {
     kind: isDir(r.k) ? 'dir' : 'file', label: lastSeg(r.k, base), sub: `${isDir(r.k) ? `${r.files} files · ` : ''}${r.syms} definitions`,
@@ -1099,7 +1107,7 @@ async function loadDirs(base) {
   // A level with hundreds of lines is unreadable. All of them place the
   // boxes; only the strongest are drawn until the reader asks for the rest.
   const edges = S.allLines ? all : all.slice(0, STRONGEST);
-  const capped = N.capped || E.capped;
+  const capped = E.capped;
   return {
     kind: 'map', orient: lay.orient, hdrs: loneHdr(lay.lone, 'No relationship at this level'), level: base ? 'dir' : 'root', nodes, edges, allEdges: all,
     note: [hidden > 0 ? `${hidden} smaller children are not drawn; the ${MAX_CHILDREN} with most definitions are.` : '',
