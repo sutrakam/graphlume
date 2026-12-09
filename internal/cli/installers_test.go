@@ -2,18 +2,22 @@ package cli
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
@@ -1189,5 +1193,164 @@ func TestInstallPS1ResolvesLatestThroughRedirect(t *testing.T) {
 	}
 	if !strings.Contains(ps, `$loc = $resp.Headers["Location"]`) {
 		t.Error("install.ps1 does not read the tag from the Location header of releases/latest")
+	}
+}
+
+// The Pester file that exercises install.ps1 against a local release server,
+// and the install.ps1 hook that points it there.
+const installPS1Pester = "scripts/test/install_ps1.Tests.ps1"
+
+// The structural half of TestInstallPS1: it runs everywhere, so a missing
+// Pester case or a missing host hook fails on a machine with no PowerShell.
+func TestInstallPS1PesterCoversTheInstaller(t *testing.T) {
+	parallelTest(t)
+	ps := repoFile(t, "install.ps1")
+	if !strings.Contains(ps, `$env:GRAPHLUME_INSTALL_HOST`) {
+		t.Error("install.ps1 has no GRAPHLUME_INSTALL_HOST hook, so a test cannot point it at a local release server")
+	}
+	if strings.Count(ps, `$gitHost`) < 3 {
+		t.Error("install.ps1 must build both the releases/latest URL and the download base from $gitHost")
+	}
+	pester := repoFile(t, installPS1Pester)
+	for _, want := range []string{
+		"latest via redirect", "missing bundle warns", "upgrade while serve runs",
+		"full installs pack", "uninstall", "path set for session",
+	} {
+		if !strings.Contains(pester, want) {
+			t.Errorf("%s has no case %q", installPS1Pester, want)
+		}
+	}
+}
+
+// standInExe is the graphlume.exe the fake release ships: it prints a version,
+// logs its arguments when GRAPHLUME_STANDIN_LOG is set, and with the argument
+// "hold" stays alive so a test can upgrade over a running binary.
+const standInExe = `package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+func main() {
+	if p := os.Getenv("GRAPHLUME_STANDIN_LOG"); p != "" {
+		if f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
+			f.Close()
+		}
+	}
+	if len(os.Args) > 1 && os.Args[1] == "hold" {
+		time.Sleep(10 * time.Minute)
+	}
+	fmt.Println("graphlume v9.9.9 (stand-in)")
+}
+`
+
+// TestInstallPS1 runs the Pester tests in scripts/test against a local release
+// server (the releases/latest redirect, a release with no sigstore bundle, an
+// archive and a toolchain pack with their SHA256SUMS). Skipped without pwsh
+// and Pester 5; the Pester cases themselves run on Windows, whose exe locking
+// and registry PATH are what install.ps1 is written for.
+func TestInstallPS1(t *testing.T) {
+	parallelTest(t)
+	shell, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("no pwsh on PATH")
+	}
+	probe := exec.Command(shell, "-NoProfile", "-NonInteractive", "-Command", //nolint:gosec // a fixed command
+		`if ((Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -ge 5 })) { exit 0 } else { exit 1 }`)
+	if probe.Run() != nil {
+		t.Skip("Pester 5 is not installed for pwsh")
+	}
+
+	work := t.TempDir()
+	srcDir := filepath.Join(work, "src")
+	if err := os.MkdirAll(srcDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "main.go"), []byte(standInExe), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(work, "graphlume.exe")
+	build := exec.Command("go", "build", "-o", exe, "main.go") //nolint:gosec // a fixed command over the test's own source
+	build.Dir = srcDir
+	build.Env = append(os.Environ(), "GO111MODULE=off", "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building the stand-in graphlume.exe: %v\n%s", err, out)
+	}
+	exeBytes, err := os.ReadFile(exe) //nolint:gosec // the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const tag = "v9.9.9"
+	release := t.TempDir()
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	w, err := zw.Create("graphlume.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(exeBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	addAsset(t, release, "graphlume_"+tag+"_windows_amd64.zip", zipBuf.Bytes())
+	addAsset(t, release, "graphlume-toolchains_"+tag+"_windows_amd64.tar.gz", compress(t, "pack.tar.gz", tarBytes(t, []tarMember{{name: "manifest.json", body: "{}", mode: 0o644}})))
+
+	var mu sync.Mutex
+	var requests []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests = append(requests, r.URL.Path)
+		mu.Unlock()
+		switch {
+		case r.URL.Path == "/sutrakam/graphlume/releases/latest":
+			http.Redirect(w, r, "/sutrakam/graphlume/releases/tag/"+tag, http.StatusFound)
+		case strings.HasPrefix(r.URL.Path, "/sutrakam/graphlume/releases/download/"+tag+"/"):
+			name := filepath.Base(r.URL.Path)
+			if _, err := os.Stat(filepath.Join(release, name)); err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			http.ServeFile(w, r, filepath.Join(release, name))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	script, err := filepath.Abs(filepath.Join("..", "..", installPS1Pester))
+	if err != nil {
+		t.Fatal(err)
+	}
+	installer, err := filepath.Abs(filepath.Join("..", "..", "install.ps1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := `$r = Invoke-Pester -Path $env:GL_PESTER_FILE -Output Detailed -PassThru; if ($r.FailedCount -gt 0) { exit 1 }`
+	cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-Command", run) //nolint:gosec // a fixed command over repository files
+	cmd.Env = append(os.Environ(),
+		"GL_PESTER_FILE="+script,
+		"GL_INSTALL_PS1="+installer,
+		"GL_RELEASE_TAG="+tag,
+		"GRAPHLUME_INSTALL_HOST="+srv.URL,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Pester failed: %v\n%s", err, out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, p := range requests {
+		if strings.Contains(p, "api") {
+			t.Errorf("install.ps1 asked the release server for %s; latest must come from the redirect", p)
+		}
 	}
 }

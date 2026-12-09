@@ -22,6 +22,11 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $repo = "sutrakam/graphlume"
+# Where releases are fetched from. GRAPHLUME_INSTALL_HOST exists so the
+# installer's own tests can point it at a local release server; the checksum
+# and provenance checks below are unchanged by it.
+$gitHost = "https://github.com"
+if ($env:GRAPHLUME_INSTALL_HOST) { $gitHost = $env:GRAPHLUME_INSTALL_HOST.TrimEnd('/') }
 
 # Get-Release <url> <file>: up to four attempts, so one dropped connection does
 # not end the install. Invoke-WebRequest in Windows PowerShell 5.1 cannot
@@ -100,7 +105,7 @@ if ($Version -eq "latest") {
     # tag (.../releases/tag/v1.2.3). Reading that header avoids the API, which
     # rate-limits unauthenticated callers. Automatic redirects are off so the
     # Location header is still there to read.
-    $req = [System.Net.HttpWebRequest]::Create("https://github.com/$repo/releases/latest")
+    $req = [System.Net.HttpWebRequest]::Create("$gitHost/$repo/releases/latest")
     $req.AllowAutoRedirect = $false
     $req.UserAgent = "graphlume-installer"
     try {
@@ -132,7 +137,7 @@ if ($Full -and $arch -eq "386") {
     throw "there is no toolchain pack for Windows x86; run this installer without -Full. graphlume init then sets up the indexers this machine can run."
 }
 
-$base = "https://github.com/$repo/releases/download/$Version"
+$base = "$gitHost/$repo/releases/download/$Version"
 $tmp = Join-Path $env:TEMP ("graphlume-" + [guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 
