@@ -8,6 +8,9 @@ param(
     [string]$Dir = "$env:LOCALAPPDATA\Programs\graphlume",
     [string]$Version = "latest",
     [switch]$RequireProvenance,
+    # -Full also installs the offline toolchain pack for this machine, as
+    # install.sh --full does. Windows packs exist for amd64 and arm64 only.
+    [switch]$Full,
     [switch]$Uninstall,
     [switch]$Purge
 )
@@ -109,6 +112,10 @@ switch ($cpu) {
     "x86" { $arch = "386" }
     default { throw "GraphLume publishes Windows builds for AMD64, ARM64 and x86; this machine is $cpu" }
 }
+# Refused before anything is downloaded: there is no toolchain pack for x86.
+if ($Full -and $arch -eq "386") {
+    throw "there is no toolchain pack for Windows x86; run this installer without -Full. graphlume init then sets up the indexers this machine can run."
+}
 
 $base = "https://github.com/$repo/releases/download/$Version"
 $tmp = Join-Path $env:TEMP ("graphlume-" + [guid]::NewGuid().ToString())
@@ -127,6 +134,21 @@ try {
     Write-Host "downloading $archive ($Version)"
     Get-Release "$base/$archive" (Join-Path $tmp $archive)
 
+    # The toolchain pack, named as build-release.yml names it. It is fetched
+    # and checked here, with the archive, and installed once the binary is in
+    # place.
+    $pack = $null
+    $packFile = $null
+    if ($Full) {
+        $pack = "graphlume-toolchains_${Version}_windows_${arch}.tar.gz"
+        if (-not (Select-String -Quiet -SimpleMatch -Path (Join-Path $tmp "SHA256SUMS") -Pattern $pack)) {
+            throw "${Version} publishes no toolchain pack for windows/${arch} (${pack}); run this installer without -Full"
+        }
+        Write-Host "downloading $pack (the offline toolchain pack)"
+        $packFile = Join-Path $tmp $pack
+        Get-Release "$base/$pack" $packFile
+    }
+
     Write-Host "verifying checksum"
     $actual = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $tmp $archive)).Hash.ToLower()
     # The name must match the whole second field ("<hash>  <name>", or
@@ -143,6 +165,21 @@ try {
     if (-not $expected) { throw "$archive is absent from SHA256SUMS" }
     if ($actual -ne $expected) {
         throw "checksum mismatch for ${archive}: expected $expected, actual $actual"
+    }
+    if ($pack) {
+        $packActual = (Get-FileHash -Algorithm SHA256 -Path $packFile).Hash.ToLower()
+        $packExpected = $null
+        foreach ($line in Get-Content (Join-Path $tmp "SHA256SUMS")) {
+            $fields = $line.Trim() -split '\s+', 2
+            if ($fields.Count -eq 2 -and $fields[1].TrimStart('*') -eq $pack) {
+                $packExpected = $fields[0].ToLower()
+                break
+            }
+        }
+        if (-not $packExpected) { throw "$pack is absent from SHA256SUMS" }
+        if ($packActual -ne $packExpected) {
+            throw "checksum mismatch for ${pack}: expected $packExpected, actual $packActual"
+        }
     }
 
     # Provenance: verify what this machine can, and say what it could not.
@@ -235,6 +272,24 @@ try {
 
     Write-Host "installed $Dir\graphlume.exe"
     & (Join-Path $Dir "graphlume.exe") version
+
+    # -Full: the binary installs the pack itself, checking every file against
+    # the pins compiled into it, into its toolchain cache for this user. --yes
+    # because asking for -Full was the consent. It runs in the download folder,
+    # so no project's settings apply.
+    if ($pack) {
+        Write-Host "installing the offline toolchain pack ($pack)"
+        Push-Location $tmp
+        try {
+            & (Join-Path $Dir "graphlume.exe") indexers install --from $packFile --yes
+            $packRc = $LASTEXITCODE
+        } finally {
+            Pop-Location
+        }
+        if ($packRc -ne 0) {
+            throw "graphlume is installed, but the toolchain pack was not. Run this installer with -Full again, or run graphlume init to install indexers one by one."
+        }
+    }
 
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
     if (($userPath -split ';') -notcontains $Dir) {

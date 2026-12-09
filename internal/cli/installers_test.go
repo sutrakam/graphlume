@@ -227,6 +227,30 @@ func TestInstallPS1Parses(t *testing.T) {
 	}
 }
 
+// install.ps1 -Full installs the offline toolchain pack beside the binary, as
+// install.sh --full does: the same asset name, checked against SHA256SUMS
+// before the binary installs it. The structural check runs everywhere; the
+// behavioural pwsh test (Pester, card 12.32) runs where pwsh is installed.
+func TestInstallPS1FullInstallsTheToolchainPack(t *testing.T) {
+	parallelTest(t)
+	ps := repoFile(t, "install.ps1")
+	if !regexp.MustCompile(`(?m)^\s*\[switch\]\$Full,?\s*$`).MatchString(ps) {
+		t.Fatal("install.ps1 has no -Full switch in its param block")
+	}
+	if !strings.Contains(ps, `$pack = "graphlume-toolchains_${Version}_windows_${arch}.tar.gz"`) {
+		t.Error("install.ps1 does not name the toolchain pack graphlume-toolchains_${Version}_windows_${arch}.tar.gz as install.sh --full does")
+	}
+	if !strings.Contains(ps, `Get-Release "$base/$pack"`) {
+		t.Error("install.ps1 does not download the toolchain pack through Get-Release, so it is not checked against SHA256SUMS")
+	}
+	if !strings.Contains(ps, `indexers install --from`) || !strings.Contains(ps, `--yes`) {
+		t.Error("install.ps1 -Full does not run graphlume indexers install --from <pack> --yes")
+	}
+	if !strings.Contains(ps, "no toolchain pack") {
+		t.Error("install.ps1 does not refuse -Full on a platform with no pack (x86) before downloading anything")
+	}
+}
+
 // hostTarget is the os and arch install.sh picks on this machine, or a skip.
 func hostTarget(t *testing.T) (osName, arch string) {
 	t.Helper()
