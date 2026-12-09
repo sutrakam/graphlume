@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -239,5 +240,22 @@ func TestBrandWordmarkShape(t *testing.T) {
 	}
 	if brandVersion("dev") != "dev" || brandVersion("1.1.0") != "v1.1.0" || brandVersion("") != "" {
 		t.Errorf("brandVersion prefixes only numeric versions")
+	}
+}
+
+func TestColorOffWhenVTUnavailable(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm")
+	oldVT, oldForce := enableVT, forceColor
+	t.Cleanup(func() { enableVT, forceColor = oldVT, oldForce })
+	forceColor = true
+
+	enableVT = func(io.Writer) bool { return true }
+	if !colorSupported(&bytes.Buffer{}) {
+		t.Fatal("colour should be on when virtual terminal processing is available")
+	}
+	enableVT = func(io.Writer) bool { return false }
+	if colorSupported(&bytes.Buffer{}) {
+		t.Fatal("colour must be off when virtual terminal processing cannot be enabled")
 	}
 }

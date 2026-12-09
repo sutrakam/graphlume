@@ -41,9 +41,17 @@ var (
 // the coloured output.
 var forceColor bool
 
+// enableVT switches the terminal behind w to interpret ANSI escapes and
+// reports whether it does. Only Windows needs work (vt_windows.go); elsewhere
+// every terminal already interprets them. A test replaces it.
+var enableVT = func(io.Writer) bool { return true }
+
 // colorSupported reports whether w is an interactive terminal that accepts ANSI escapes.
 func colorSupported(w io.Writer) bool {
 	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+		return false
+	}
+	if !enableVT(w) {
 		return false
 	}
 	if forceColor {
