@@ -342,6 +342,7 @@ QUICK START:
 		root.AddCommand(mk(g))
 	}
 	rejectUnknownCompletionShell(root)
+	registerCompletions(root)
 	applyCommandGroups(root)
 	addActivity(root, g)
 	origHelp := root.HelpFunc()
