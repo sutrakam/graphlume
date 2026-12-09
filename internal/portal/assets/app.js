@@ -3648,6 +3648,9 @@ function unknownRouteView() {
 
 function render() {
   const { head, tail, params } = parseHash();
+  // @rev belongs to the link, not to the page's own question.
+  const linkedRev = params['@rev'];
+  delete params['@rev'];
   let nodes;
   let section = head;
   let title = head;
@@ -3702,6 +3705,7 @@ function render() {
   // A tab change keeps the reader where they are; a new page starts at the top.
   if (render.last !== `${head}/${tail}`) { window.scrollTo(0, 0); main.focus({ preventScroll: true }); }
   render.last = `${head}/${tail}`;
+  if (linkedRev != null) revisionNote(main, linkedRev);
 }
 
 // ---------------------------------------------------------------- start
@@ -3821,12 +3825,39 @@ document.addEventListener('keydown', (e) => {
   if (e.key === '?' && !typing) { e.preventDefault(); showKeys(); }
   if (e.key === 'Escape' && typing) { closeJump(); document.activeElement.blur(); }
 });
+$('#permalink').addEventListener('click', async () => {
+  const link = location.href.split('#')[0] + permalinkFor(location.hash || '#/home', indexState.rev);
+  try { await navigator.clipboard.writeText(link); toast('Copied a link to this revision'); }
+  catch { toast('Copy failed. Copy the address bar instead.'); }
+});
 if (!/Mac|iPhone|iPad/.test(navigator.platform)) $('#q-key').textContent = 'Ctrl K';
 
 // ---------------------------------------------------------------- index state
 /* The chip says which index revision answered, and whether HEAD has moved
    since it was built. It asks overview, like any other figure on the page. */
 const indexState = { rev: null };
+window.indexRevision = () => indexState.rev; // the permalink-stale spec reads it
+
+/* A permalink names the index revision that answered it, as @rev after the
+   page's own query. Opening one after the index moved says so (revisionNote),
+   because the answers on the page are from the revision now, not the one the
+   link was copied from. */
+function permalinkFor(hash, rev) {
+  const [base, query = ''] = String(hash).split('?');
+  const p = new URLSearchParams(query);
+  p.delete('@rev');
+  if (rev != null && rev !== '') p.set('@rev', String(rev));
+  const qs = p.toString();
+  return qs ? `${base}?${qs}` : base;
+}
+window.permalinkFor = permalinkFor;
+async function revisionNote(main, linked) {
+  let current = indexState.rev;
+  if (current == null) { try { current = (await refreshIndexState()).rev; } catch (_) { return; } }
+  if (current == null || String(current) === String(linked)) return;
+  if (location.hash.indexOf('@rev') < 0 && location.hash.indexOf('%40rev') < 0) return; // moved on
+  main.prepend(h('p', { class: 'sub', id: 'rev-note', role: 'status', text: `Answer from revision ${linked}; current is ${current}.` }));
+}
 function refreshIndexState() {
   // Resolves with what the index said, so the console can report it; never
   // fills in a revision or status the index did not give. The first reading
