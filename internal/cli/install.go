@@ -444,21 +444,52 @@ func printInstallResults(w io.Writer, results []installResult, dryRun bool) (wri
 	return written
 }
 
-// printClientList shows every supported client: whether it was detected, the
-// file GraphLume writes, and the agents that need a manual step.
-func printClientList(w io.Writer, home, root string, spec agentServerSpec) {
+// clientShortName is the name --client and --only accept for a client: its
+// lower-case words joined with hyphens ("Claude Code" is "claude-code").
+func clientShortName(name string) string {
+	var words []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			words = append(words, cur.String())
+			cur.Reset()
+		}
+	}
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			cur.WriteRune(r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return strings.Join(words, "-")
+}
+
+// listedClients is the clients `install` configures automatically, by name.
+func listedClients(home, root string) []mcpClient {
 	clients := mcpClients(home, root)
 	sort.Slice(clients, func(i, j int) bool { return clients[i].Name < clients[j].Name })
-	_, _ = fmt.Fprintln(w, "Configured automatically by `graphlume install`:")
+	out := clients[:0]
 	for _, c := range clients {
-		if c.OnlyIfExists {
-			continue
+		if !c.OnlyIfExists {
+			out = append(out, c)
 		}
+	}
+	return out
+}
+
+// printClientList shows every supported client: its short name, whether it
+// was detected, the file GraphLume writes, and the agents that need a manual
+// step.
+func printClientList(w io.Writer, home, root string, spec agentServerSpec) {
+	_, _ = fmt.Fprintln(w, "Configured automatically by `graphlume install` (the name is what --client accepts):")
+	for _, c := range listedClients(home, root) {
 		state := "not detected"
 		if clientInstalled(c) {
 			state = "detected"
 		}
-		_, _ = fmt.Fprintf(w, "  %-44s %-13s %s\n      %s\n", c.Name, state, c.Path, hookSupport(c))
+		_, _ = fmt.Fprintf(w, "  %-44s %-24s %-13s %s\n      %s\n", c.Name, clientShortName(c.Name), state, c.Path, hookSupport(c))
 	}
 	_, _ = fmt.Fprintln(w, "\nSet up by hand (their own command or settings screen):")
 	for _, m := range manualClients() {
@@ -466,6 +497,39 @@ func printClientList(w io.Writer, home, root string, spec agentServerSpec) {
 	}
 	_, _ = fmt.Fprintln(w, "\nNo MCP client (use the CLI): Aider, Plandex. `graphlume install --rules` writes CONVENTIONS.md for Aider.")
 	_, _ = fmt.Fprintln(w, "Remote MCP only: ChatGPT, Android Studio. Run `graphlume serve --http 127.0.0.1:7788` and see docs/guides/coding-agents.md.")
+}
+
+// clientListJSON is `install --list --json`.
+type clientListJSON struct {
+	Clients []clientListEntry `json:"clients"`
+	Manual  []manualListEntry `json:"manual"`
+}
+
+type clientListEntry struct {
+	Name     string `json:"name"`
+	Client   string `json:"client"`
+	Detected bool   `json:"detected"`
+	Path     string `json:"path"`
+	Hooks    string `json:"hooks"`
+}
+
+type manualListEntry struct {
+	Client string `json:"client"`
+	Step   string `json:"step"`
+}
+
+func clientListDoc(home, root string, spec agentServerSpec) clientListJSON {
+	doc := clientListJSON{Clients: []clientListEntry{}, Manual: []manualListEntry{}}
+	for _, c := range listedClients(home, root) {
+		doc.Clients = append(doc.Clients, clientListEntry{
+			Name: clientShortName(c.Name), Client: c.Name, Detected: clientInstalled(c),
+			Path: c.Path, Hooks: hookSupport(c),
+		})
+	}
+	for _, m := range manualClients() {
+		doc.Manual = append(doc.Manual, manualListEntry{Client: m.Name, Step: m.Step(spec)})
+	}
+	return doc
 }
 
 func newInstallCmd(g *Global) *cobra.Command {
@@ -483,9 +547,8 @@ func newInstallCmd(g *Global) *cobra.Command {
 		localOnly   bool
 	)
 	cmd := &cobra.Command{
-		Use:         "install",
-		Annotations: map[string]string{textOnlyOutput: "true"},
-		Short:       "Register GraphLume as an MCP server with detected coding agents",
+		Use:   "install",
+		Short: "Register GraphLume as an MCP server with detected coding agents",
 		Long: `Writes GraphLume's MCP registration into the config file of every
 detected coding agent, preserving every other server and setting already there.
 
@@ -531,7 +594,13 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 			}
 			out := cmd.OutOrStdout()
 
+			if (g.JSON || jsonFlag(cmd)) && !list {
+				return fmt.Errorf("%w: '%s' prints text only and has no --json output unless it is --list; run it without --json", errInvalidArgument, cmd.CommandPath())
+			}
 			if list {
+				if g.JSON || jsonFlag(cmd) {
+					return emitJSON(out, clientListDoc(home, root, spec))
+				}
 				printClientList(out, home, root, spec)
 				return nil
 			}

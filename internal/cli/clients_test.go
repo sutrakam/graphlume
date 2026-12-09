@@ -572,3 +572,52 @@ func TestInstallListShowsHookSupport(t *testing.T) {
 		t.Fatalf("Factory Droid's hook is not listed:\n%s", out)
 	}
 }
+
+func TestInstallListShowsShortNames(t *testing.T) {
+	home := isolateHome(t)
+	var sb strings.Builder
+	printClientList(&sb, home, t.TempDir(), testSpec)
+	out := sb.String()
+	if !strings.Contains(out, "claude-code") {
+		t.Fatalf("the list does not show the short name claude-code:\n%s", out)
+	}
+	for _, c := range mcpClients(home, t.TempDir()) {
+		if c.OnlyIfExists {
+			continue
+		}
+		short := clientShortName(c.Name)
+		if !strings.Contains(out, short) || !matchClient(c.Name, []string{short}) {
+			t.Errorf("%q: short name %q is not listed or not accepted by --client", c.Name, short)
+		}
+	}
+
+	root := NewRoot()
+	var buf strings.Builder
+	root.SetOut(&buf)
+	root.SetErr(&strings.Builder{})
+	root.SetArgs([]string{"--json", "--project", t.TempDir(), "install", "--list"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Clients []struct {
+			Name     string `json:"name"`
+			Client   string `json:"client"`
+			Detected *bool  `json:"detected"`
+			Path     string `json:"path"`
+		} `json:"clients"`
+		Manual []map[string]any `json:"manual"`
+	}
+	if err := json.Unmarshal([]byte(buf.String()), &doc); err != nil {
+		t.Fatalf("not one JSON document: %v\n%s", err, buf.String())
+	}
+	found := false
+	for _, c := range doc.Clients {
+		if c.Name == "claude-code" && c.Detected != nil && c.Path != "" {
+			found = true
+		}
+	}
+	if !found || len(doc.Manual) == 0 {
+		t.Fatalf("json list incomplete: %s", buf.String())
+	}
+}

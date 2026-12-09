@@ -47,14 +47,14 @@ func TestTextOnlyMarkIsOnlyOnRunnableLeaves(t *testing.T) {
 		}
 	}
 	walk(NewRoot())
-	// 16 commands in total. Additions with reasons: report pr (prints its
+	// 18 commands in total (install answers --json for --list and refuses it otherwise, like clean). Additions with reasons: report pr (prints its
 	// Markdown comment under --json, found by the JSON key audit); indexers
 	// bundle and stage (printed prose under --json, skipped by the key
 	// audit); clean (answers --json only for --list and --dry-run, it refuses
 	// a real cleanup); indexers uninstall (a plain removal report, no JSON
 	// form).
-	if marked != 16 {
-		t.Errorf("%d commands marked text-only, want 16; update this test with the reason when the set changes", marked)
+	if marked != 18 {
+		t.Errorf("%d commands marked text-only, want 18; update this test with the reason when the set changes", marked)
 	}
 }
 
