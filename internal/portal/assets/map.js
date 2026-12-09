@@ -12,6 +12,7 @@
     Risk        churn × size, bus factor         hotspots, busfactor
     Flow        calls from an entry, by layer    graph (recursive), endpoints
     Communities files that belong together       communities
+    Layers      folders, then communities, then files   structure, communities, graph
     Trace       shortest route A → B             trace
 
   The graph tool returns at most 200 rows, so every query aggregates to the
@@ -42,6 +43,7 @@ const VIEWS = [
   { id: 'risk', label: 'Risk', q: 'Where is the code that changes most and is held by fewest people?' },
   { id: 'flow', label: 'Flow', q: 'What does this entry point call, layer by layer?' },
   { id: 'communities', label: 'Communities', q: 'Which files belong together?' },
+  { id: 'layers', label: 'Layers', q: 'What are the parts at each level, and how do they connect?' },
 ];
 const MAX_CHILDREN = 36;
 const MAX_BOUNDARY = 12;
@@ -228,7 +230,8 @@ export function mapView(params, deps) {
   if ('arch' in params) S.archOn = params.arch === '1';
   const at = params.at || '';
   if (at !== S.at) {
-    if (at) S.sel = { type: 'part', key: at, kind: isDir(at) ? 'dir' : 'file', label: lastSeg(at).replace(/\/$/, '') || at, node: at };
+    if (at && S.view === 'layers') S.sel = null;
+    else if (at) S.sel = { type: 'part', key: at, kind: isDir(at) ? 'dir' : 'file', label: lastSeg(at).replace(/\/$/, '') || at, node: at };
     else S.sel = null;
   } else if (S.sel && S.sel.type === 'sym' && at && S.sel.path && !S.sel.path.startsWith(at)) {
     S.sel = { type: 'part', key: at, kind: isDir(at) ? 'dir' : 'file', label: lastSeg(at).replace(/\/$/, '') || at, node: at };
@@ -1008,7 +1011,14 @@ function setStatus(text, kind) {
 function drawCrumbs(note, action) {
   const { h } = D; const ui = S.ui; const v = VIEWS.find((x) => x.id === S.view);
   const parts = [h('a', { class: 'mp-crumb', href: hashFor({ at: '' }), text: 'repository' })];
-  if (['map', 'matrix', 'risk', 'pipeline', 'radial', 'cluster', 'sequence'].includes(S.view)) {
+  if (S.view === 'layers') {
+    const L = layerAt(S.at); let acc = '';
+    for (const seg of L.dir.split('/').filter(Boolean)) {
+      acc += seg + '/';
+      parts.push(h('span', { class: 'mp-arrow', text: '›' }), h('a', { class: 'mp-crumb', href: hashFor({ at: acc }), text: seg }));
+    }
+    if (L.com) parts.push(h('span', { class: 'mp-arrow', text: '›' }), h('span', { class: 'mp-crumb', text: S.comName || L.com }));
+  } else if (['map', 'matrix', 'risk', 'pipeline', 'radial', 'cluster', 'sequence'].includes(S.view)) {
     let acc = '';
     for (const seg of S.at.split('/').filter(Boolean)) {
       acc += seg + (S.at.startsWith(acc + seg + '/') ? '/' : '');
@@ -1047,6 +1057,7 @@ async function load() {
     else if (S.view === 'risk') scene = await loadRisk();
     else if (S.view === 'flow') scene = await loadFlow();
     else if (S.view === 'communities') scene = await loadCommunities();
+    else if (S.view === 'layers') scene = await loadLayers(S.at);
     else if (S.view === 'trace') scene = await loadTrace();
     if (seq !== loadSeq) return;
     if (scene.redirect) { location.replace(hashFor(scene.redirect)); return; }
@@ -1390,6 +1401,106 @@ async function loadCommunities() {
     g.members.forEach((m, i) => nodes.push(node(`m:${gi}:${m.path}`, { kind: 'file', label: m.name, sub: m.path, tx: x + cardW / 2, ty: y + headH + i * rowH + rowH / 2, w: cardW - 24, h: rowH - 8, comm: gi, key: m.path, why: m.why })));
   });
   return { kind: 'communities', nodes, edges: [], hulls, fixed: true, note: a.summary };
+}
+
+/* The Layers view. One picture per level, each drawn from the answer of a tool
+   call: the repository's folders, then the communities inside one folder
+   (named by the communities tool), then the files of one community. A box is a
+   container you drill into; a dashed box is a portal to another layer, one per
+   part that the open layer reaches; a line between two containers is the sum of
+   the file relationships between their files, with the tiers counted apart.
+   `at` is '' (folders), 'dir/' (communities in dir) or 'c:dir|id' (files). */
+const topOf = (p) => { const i = String(p).indexOf('/'); return i < 0 ? String(p) : String(p).slice(0, i + 1); };
+const comAt = (dir, id) => `c:${dir}|${id}`;
+function layerAt(at) {
+  if (String(at).startsWith('c:')) { const r = at.slice(2); const i = r.indexOf('|'); return { dir: r.slice(0, i), com: r.slice(i + 1) }; }
+  return { dir: at, com: '' };
+}
+/* aggregate sums file-pair rows into one line per ordered pair of containers.
+   groupOf names the container of a path, or '' for a path that is not drawn.
+   A pair inside one container counts toward that container's `inside`. */
+function aggregate(rows, groupOf) {
+  const agg = new Map(); const inside = new Map(); const weight = new Map();
+  for (const r of rows) {
+    const a = groupOf(r.a), b = groupOf(r.b); const n = +r.n || 0;
+    if (!a || !b) continue;
+    if (a === b) { inside.set(a, (inside.get(a) || 0) + n); continue; }
+    weight.set(a, (weight.get(a) || 0) + n); weight.set(b, (weight.get(b) || 0) + n);
+    const k = a + '>' + b; const g = agg.get(k) || { a, b, conf: 'low', count: 0, tiers: {} };
+    g.count += n; g.conf = maxConf(g.conf, r.c); g.tiers[r.c] = (g.tiers[r.c] || 0) + n; agg.set(k, g);
+  }
+  return { edges: [...agg.values()].sort((x, y) => y.count - x.count), inside, weight };
+}
+async function communitiesIn(dir, members) {
+  const a = await tool('communities', { path: dir, limit: 12, members, min_confidence: S.floor }, `communities inside ${dir || 'the repository'}`);
+  const groups = []; let cur = null;
+  for (const it of a.items || []) {
+    if (it.kind === 'community') { const n = /(\d+) files/.exec(it.why || ''); const un = /(\d+) member\(s\) not listed/.exec(it.why || ''); cur = { id: it.path, name: it.name, files: n ? +n[1] : 0, unlisted: un ? +un[1] : 0, members: [] }; groups.push(cur); }
+    else if (it.kind === 'member' && cur) cur.members.push(it.path);
+  }
+  return { groups, summary: a.summary };
+}
+/* layerScene lays containers and the portals the open layer reaches out as one
+   scene. `ctn` holds the containers; `portalOf(id)` names a part outside them. */
+function layerScene(level, ctn, agg, portalOf, notes) {
+  const nodes = ctn.map((c) => {
+    const cross = agg.weight.get(c.id) || 0; const inn = agg.inside.get(c.id) || 0;
+    return node(c.id, { kind: c.kind || 'dir', label: c.label, sub: `${c.files ? c.files + ' files · ' : ''}${inn} inside · ${cross} crossing`, files: c.files, drill: c.layer != null, layer: c.layer, key: c.key });
+  });
+  const have = new Set(nodes.map((n) => n.id));
+  const outside = [...agg.weight.entries()].filter(([k]) => !have.has(k)).sort((x, y) => y[1] - x[1]);
+  for (const [k, w] of outside.slice(0, MAX_BOUNDARY)) { const p = portalOf(k); nodes.push(node(k, { kind: 'boundary', label: p.label, sub: `portal · ${w} relationships · open it ↗`, boundary: true, drill: p.layer != null, layer: p.layer })); }
+  const shown = new Set(nodes.map((n) => n.id));
+  const all = agg.edges.filter((g) => shown.has(g.a) && shown.has(g.b));
+  const lay = layered(nodes, all);
+  const edges = S.allLines ? all : all.slice(0, STRONGEST);
+  return {
+    kind: 'map', orient: lay.orient, hdrs: loneHdr(lay.lone, 'No relationship at this level'), level, nodes, edges, allEdges: all,
+    note: [...notes, outside.length > MAX_BOUNDARY ? `${outside.length - MAX_BOUNDARY} smaller portals are not drawn.` : '',
+      all.length > edges.length ? `Drawing the ${edges.length} strongest of ${all.length} lines.` : ''].filter(Boolean).join(' '),
+    action: all.length > STRONGEST ? { label: S.allLines ? 'Draw only the strongest' : `Draw all ${all.length}`, fn: () => { S.allLines = !S.allLines; load(); } } : null,
+  };
+}
+async function loadLayers(at) {
+  const L = layerAt(at);
+  const capNote = (E) => (E.capped ? 'The graph tool returns at most 200 rows, so the weakest relationships may be missing.' : '');
+  if (!L.dir && !L.com) {
+    const [N, E] = await Promise.all([childRollup('', 'the folders of the repository'), sql('relationships between the folders', `
+      SELECT ${keyExpr('sf.path', '')} AS a, ${keyExpr('df.path', '')} AS b, r.confidence AS c, sum(r.n) AS n FROM ${rollupFrom('', 'either')} GROUP BY 1, 2, 3 HAVING a <> b ORDER BY n DESC`)]);
+    if (!N.rows.length) return { kind: 'map', nodes: [], edges: [], empty: 'The index holds no files yet. Run graphlume index.' };
+    const kids = new Set(N.rows.map((r) => r.k));
+    const agg = aggregate(E.rows, (p) => (kids.has(p) ? p : ''));
+    const ctn = N.rows.map((r) => ({ id: r.k, label: r.k.replace(/\/$/, ''), files: isDir(r.k) ? +r.files : 0, kind: isDir(r.k) ? 'dir' : 'file', layer: isDir(r.k) ? r.k : null, key: isDir(r.k) ? '' : r.k }));
+    return layerScene('root', ctn, agg, (k) => ({ label: k, layer: k }), [N.others ? `${N.others.children} smaller folders and files are not drawn.` : '', capNote(E)]);
+  }
+  const dir = L.dir;
+  const found = await communitiesIn(dir, L.com ? 200 : 40);
+  const under = (p) => p.startsWith(dir);
+  const E = await sql(`file relationships touching ${dir}`, `SELECT sf.path AS a, df.path AS b, r.confidence AS c, sum(r.n) AS n FROM ${rollupFrom(dir, 'either')} GROUP BY 1, 2, 3 ORDER BY n DESC`);
+  const byId = new Map(found.groups.map((g) => [g.id, g]));
+  const where = new Map(); for (const g of found.groups) for (const m of g.members) where.set(m, g.id);
+  const portalFor = (k) => {
+    if (k.startsWith('f:')) return { label: `other files in ${k.slice(2)}`, layer: null };
+    if (k.startsWith('o:')) return { label: k.slice(2), layer: k.endsWith('/') ? k.slice(2) : null };
+    const g = byId.get(k.slice(2)); return { label: g ? g.name : k.slice(2), layer: comAt(dir, k.slice(2)) };
+  };
+  if (!L.com) {
+    if (!found.groups.length) return { kind: 'map', nodes: [], edges: [], empty: `No communities inside ${dir}. ${found.summary || ''}`.trim() };
+    const listed = found.groups.reduce((s, g) => s + g.members.length, 0);
+    const agg = aggregate(E.rows, (p) => (under(p) ? (where.has(p) ? 'g:' + where.get(p) : 'g:') : 'o:' + topOf(p)));
+    const ctn = found.groups.map((g) => ({ id: 'g:' + g.id, label: g.name, files: g.files, layer: comAt(dir, g.id) }));
+    if (agg.weight.has('g:') || agg.inside.has('g:')) ctn.push({ id: 'g:', label: 'other files', kind: 'file', layer: null });
+    const sc = layerScene('communities', ctn, agg, portalFor, [`Edge counts cover the ${listed} files the communities tool lists; other files under ${dir} are counted in "other files".`, capNote(E)]);
+    return sc;
+  }
+  const g = byId.get(L.com);
+  if (!g) return { kind: 'map', nodes: [], edges: [], empty: `The community ${L.com} is not in ${dir} at this confidence.` };
+  S.comName = g.name;
+  const mine = new Set(g.members);
+  const agg = aggregate(E.rows, (p) => (mine.has(p) ? p : under(p) && where.has(p) ? 'c:' + where.get(p) : under(p) ? 'f:' + dir : 'o:' + topOf(p)));
+  const ctn = g.members.map((m) => ({ id: m, label: m.slice(m.lastIndexOf('/') + 1), kind: 'file', layer: null, key: m }));
+  const sc = layerScene('files', ctn, agg, portalFor, [g.unlisted ? `${g.unlisted} more files of this community are not listed by the tool.` : '', capNote(E)]);
+  return sc;
 }
 
 async function loadTrace() {
@@ -1899,8 +2010,9 @@ function labelOf(id) { const n = S.scene && S.scene.byId.get(id); return n ? n.l
 
 function openNode(n) {
   if (n.shape === 'cell') return;
+  if (S.view === 'layers' && n.layer != null) { go({ v: 'layers', at: n.layer }); return; }
   if (n.drill || (n.key && S.view === 'map')) { go({ v: 'map', at: n.boundary ? n.id : n.id }); return; }
-  if (n.key && (S.view === 'risk' || S.view === 'communities')) { location.hash = D.fileHref(n.key); return; }
+  if (n.key && (S.view === 'risk' || S.view === 'communities' || S.view === 'layers')) { location.hash = D.fileHref(n.key); return; }
   if (n.sym && n.sym.name) location.hash = D.symbolHref(n.sym.name, n.sym.path, { line: n.sym.line ? String(n.sym.line) : '' });
 }
 
