@@ -443,6 +443,11 @@ type LanguageSpec struct {
 	// included, so it is never the zero value for a named language. See
 	// calltraits.go.
 	Calls CallTraits
+
+	// Group is which files an incremental update resolves again together:
+	// files that can change each other's resolution without an import naming
+	// one from the other. See IncrementalGroup.
+	Group GroupBy
 }
 
 // namesAType reports whether a receiver token may be treated as the NAME OF A
@@ -689,6 +694,7 @@ func NewSpecs() *Specs {
 	add(LanguageSpec{
 		Name:    "go",
 		Interop: []string{"go"},
+		Group:   GroupPackageDir,
 		// A directory is a package and every file in it sees the others.
 		PackageIsDirectory: true,
 		// An import path names the DIRECTORY; go.mod paths never carry a file
@@ -720,6 +726,7 @@ func NewSpecs() *Specs {
 	add(LanguageSpec{
 		Name:                "java",
 		Interop:             []string{"java", "kotlin", "scala"},
+		Group:               GroupPackageDir,
 		PackageIsDirectory:  true,
 		ImportPathNamesFile: false,
 		// varTypeQueries rewrites `b.build()` to `Builder.build()` before the
@@ -855,6 +862,7 @@ func NewSpecs() *Specs {
 	add(LanguageSpec{
 		Name:                "kotlin",
 		Interop:             []string{"java", "kotlin", "scala"},
+		Group:               GroupPackageDir,
 		PackageIsDirectory:  true,
 		ImportPathNamesFile: false,
 		ReceiverDenotesType: true,
@@ -1485,6 +1493,7 @@ func NewSpecs() *Specs {
 	add(LanguageSpec{
 		Name:                "c_sharp",
 		Interop:             []string{"c_sharp"},
+		Group:               GroupNamespace,
 		PackageIsDirectory:  false,
 		ImportPathNamesFile: false,
 		ReceiverDenotesType: false,
