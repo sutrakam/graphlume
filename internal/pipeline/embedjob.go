@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -13,18 +14,19 @@ import (
 )
 
 // DefaultEmbedJobBatch is how many symbols one step of the embedding job
-// embeds and commits: small enough that a killed job loses seconds of work
-// and the index lock is let go often, large enough that the commits cost
-// nothing next to the embedding.
+// embeds and commits: small enough that a killed job loses seconds of work,
+// large enough that the commits cost nothing next to the embedding. The
+// batch is embedded before the index lock is taken, so its size does not
+// bound how long the lock is held.
 const DefaultEmbedJobBatch = 2048
 
 // EmbedJobConfig configures RunEmbedJob.
 type EmbedJobConfig struct {
 	// Batch is the symbols per step; 0 is DefaultEmbedJobBatch.
 	Batch int
-	// Lock, when set, takes the index's write lock for one step and
-	// returns its release. The job holds it only while a step writes, so
-	// the graph stays writable while the vectors are computed.
+	// Lock, when set, takes the index's write lock and returns its
+	// release. A step computes its vectors without it and takes it only to
+	// write them, so the graph stays writable while the model runs.
 	Lock func(ctx context.Context) (unlock func(), err error)
 }
 
@@ -51,6 +53,16 @@ func RunEmbedJob(ctx context.Context, reg *registry.Registry, o EmbedOptions, pr
 		batch = DefaultEmbedJobBatch
 	}
 	return semantic.RunJob(ctx, progressPath, func(ctx context.Context) (semantic.JobProgress, error) {
+		run, err := reg.CurrentRun(ctx)
+		if err != nil {
+			return semantic.JobProgress{}, err
+		}
+		// The model runs here, before the lock: an update of the graph
+		// meanwhile is caught when the vectors are written.
+		vectors, err := embedMissing(ctx, reg, run.ID, o, batch)
+		if err != nil {
+			return semantic.JobProgress{}, err
+		}
 		if cfg.Lock != nil {
 			unlock, err := cfg.Lock(ctx)
 			if err != nil {
@@ -58,18 +70,22 @@ func RunEmbedJob(ctx context.Context, reg *registry.Registry, o EmbedOptions, pr
 			}
 			defer unlock()
 		}
-		run, err := reg.CurrentRun(ctx)
+		// The run committed now, which an update may have replaced since
+		// the vectors were computed: writeStep keeps only those that still
+		// fit it.
+		run, err = reg.CurrentRun(ctx)
 		if err != nil {
 			return semantic.JobProgress{}, err
 		}
-		done, total, err := embedStep(ctx, reg, run.ID, o, batch)
+		done, total, err := writeStep(ctx, reg, run.ID, o, vectors)
 		if err != nil {
 			return semantic.JobProgress{}, err
 		}
 		if done >= total {
 			// Every vector is written; EmbedRun records the run in
 			// semantic_meta (and applies the cap, which a step never
-			// trims to).
+			// trims to). With every vector present it embeds nothing; a
+			// run over the cap is its to embed whole, under the lock.
 			st, err := EmbedRun(ctx, reg, run.ID, o)
 			if err != nil {
 				return semantic.JobProgress{}, err
@@ -99,14 +115,72 @@ func EmbedJobProgress(ctx context.Context, reg *registry.Registry, runID int64, 
 	return semantic.JobProgress{RunID: runID, Total: total, Done: min(int(have), total)}, nil
 }
 
-// embedStep embeds at most limit of runID's symbols that have no vector, in
-// one committed transaction, and reports how many eligible symbols hold a
-// vector after it (done) out of how many will (total).
+// sameModel reports whether the stored vectors are o's model's.
+func sameModel(meta map[string]string, o EmbedOptions) bool {
+	return meta["model_id"] == o.Model.ModelID() && meta["model_sha256"] == o.ModelSHA256 &&
+		meta["dim"] == strconv.Itoa(o.Model.Dim())
+}
+
+// embedMissing computes, from a read-only snapshot and without the index
+// lock, the vectors of at most limit of runID's symbols that have none
+// (every symbol, when the stored vectors are another model's). It writes
+// nothing. A run with more eligible symbols than the cap gets none: the
+// capped pass is EmbedRun's, which alone knows which symbols the cap keeps.
+func embedMissing(ctx context.Context, reg *registry.Registry, runID int64, o EmbedOptions, limit int) ([]registry.StoredEmbedding, error) {
+	capN := o.MaxSymbols
+	if capN <= 0 {
+		capN = config.DefaultSemanticMaxSymbols
+	}
+	rtx, err := reg.ReadEmbeddings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer rtx.Rollback()
+	meta, err := rtx.Meta(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var eligible int
+	var missing []registry.EmbeddingSource
+	if sameModel(meta, o) {
+		eligible, missing, err = rtx.Missing(ctx, runID, embeddableKindNames())
+	} else {
+		// writeStep deletes every vector of the old model first.
+		missing, err = rtx.Sources(ctx, runID, embeddableKindNames())
+		eligible = len(missing)
+	}
+	if err != nil {
+		return nil, err
+	}
+	rtx.Rollback()
+	if eligible > capN {
+		return nil, nil
+	}
+	sort.Slice(missing, func(i, j int) bool { return missing[i].SymbolID < missing[j].SymbolID })
+	n := min(limit, len(missing))
+	out := make([]registry.StoredEmbedding, 0, n)
+	for _, s := range missing[:n] {
+		text := EmbeddingText(s)
+		sum := sha256.Sum256([]byte(text))
+		out = append(out, embedOne(o.Model, s.SymbolID, text, sum))
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// writeStep writes, in one committed transaction, those of vectors whose
+// symbol is still one of runID's without a vector and still has the text
+// the vector was computed from; the rest an update replaced since, and a
+// later step embeds them again. It reports how many eligible symbols hold a
+// vector after it (done) out of how many will (total). The caller holds the
+// index lock.
 //
 // A model change deletes every vector first, as EmbedRun does. A run with
-// more eligible symbols than the cap is left to EmbedRun whole, which alone
-// knows which symbols the cap keeps: the step reports it done.
-func embedStep(ctx context.Context, reg *registry.Registry, runID int64, o EmbedOptions, limit int) (done, total int, err error) {
+// more eligible symbols than the cap is left to EmbedRun whole: the step
+// reports it done.
+func writeStep(ctx context.Context, reg *registry.Registry, runID int64, o EmbedOptions, vectors []registry.StoredEmbedding) (done, total int, err error) {
 	capN := o.MaxSymbols
 	if capN <= 0 {
 		capN = config.DefaultSemanticMaxSymbols
@@ -121,15 +195,14 @@ func embedStep(ctx context.Context, reg *registry.Registry, runID int64, o Embed
 	if err != nil {
 		return 0, 0, err
 	}
-	dim := strconv.Itoa(o.Model.Dim())
-	if meta["model_id"] != o.Model.ModelID() || meta["model_sha256"] != o.ModelSHA256 || meta["dim"] != dim {
+	if !sameModel(meta, o) {
 		if _, err := tx.ClearAll(ctx); err != nil {
 			return 0, 0, err
 		}
 		// The vectors are this model's from here; run_id stays unset until
 		// EmbedRun records the finished run.
 		if err := tx.SetMeta(ctx, map[string]string{
-			"model_id": o.Model.ModelID(), "model_sha256": o.ModelSHA256, "dim": dim, "run_id": "",
+			"model_id": o.Model.ModelID(), "model_sha256": o.ModelSHA256, "dim": strconv.Itoa(o.Model.Dim()), "run_id": "",
 		}); err != nil {
 			return 0, 0, err
 		}
@@ -142,20 +215,23 @@ func embedStep(ctx context.Context, reg *registry.Registry, runID int64, o Embed
 		// The capped pass is EmbedRun's; the step has nothing it may write.
 		return 0, 0, nil
 	}
-	sort.Slice(missing, func(i, j int) bool { return missing[i].SymbolID < missing[j].SymbolID })
-	n := min(limit, len(missing))
-	for _, s := range missing[:n] {
-		text := EmbeddingText(s)
-		sum := sha256.Sum256([]byte(text))
-		e := embedOne(o.Model, s.SymbolID, text, sum)
-		if err := ctx.Err(); err != nil {
-			return 0, 0, err
+	want := make(map[int64][sha256.Size]byte, len(missing))
+	for _, s := range missing {
+		want[s.SymbolID] = sha256.Sum256([]byte(EmbeddingText(s)))
+	}
+	written := 0
+	for _, e := range vectors {
+		sum, ok := want[e.SymbolID]
+		if !ok || !bytes.Equal(sum[:], e.TextHash) {
+			continue
 		}
 		if err := tx.Put(ctx, e); err != nil {
 			return 0, 0, err
 		}
+		delete(want, e.SymbolID)
+		written++
 	}
-	if n > 0 {
+	if written > 0 {
 		// A new generation, so a searcher reloads and finds the new
 		// vectors while the job goes on.
 		gen, _ := strconv.ParseInt(meta["generation"], 10, 64)
@@ -166,5 +242,5 @@ func embedStep(ctx context.Context, reg *registry.Registry, runID int64, o Embed
 	if err := tx.Commit(); err != nil {
 		return 0, 0, err
 	}
-	return eligible - (len(missing) - n), eligible, nil
+	return eligible - (len(missing) - written), eligible, nil
 }

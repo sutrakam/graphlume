@@ -86,3 +86,49 @@ func TestEmbeddingJobResumesAfterKill(t *testing.T) {
 		}
 	}
 }
+
+// lockWatchingEmbedder records whether the index lock was held while it
+// embedded.
+type lockWatchingEmbedder struct {
+	semantic.Embedder
+	locked      *bool
+	underLock   int
+	unlockedRun int
+}
+
+func (l *lockWatchingEmbedder) Embed(text string) semantic.Vector {
+	if *l.locked {
+		l.underLock++
+	} else {
+		l.unlockedRun++
+	}
+	return l.Embedder.Embed(text)
+}
+
+// TestEmbeddingJobEmbedsOutsideTheLock: the job computes a step's vectors
+// without the index lock and takes it only to write them, so an update of
+// the graph never waits for the model.
+func TestEmbeddingJobEmbedsOutsideTheLock(t *testing.T) {
+	ctx := context.Background()
+	reg, _, _ := seedSymbols(t, paymentSymbols())
+	path := filepath.Join(t.TempDir(), semantic.JobFile)
+	locked := false
+	m := &lockWatchingEmbedder{Embedder: tinyModel(t), locked: &locked}
+	lock := func(context.Context) (func(), error) {
+		if locked {
+			return nil, errors.New("lock taken twice")
+		}
+		locked = true
+		return func() { locked = false }, nil
+	}
+	final, err := RunEmbedJob(ctx, reg, EmbedOptions{Model: m, ModelSHA256: "sha-tiny"}, path, EmbedJobConfig{Batch: 2, Lock: lock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !final.Finished() || final.Done != 4 {
+		t.Fatalf("final progress = %+v, want 4 of 4, done", final)
+	}
+	if m.underLock != 0 || m.unlockedRun != 4 {
+		t.Errorf("embedded %d symbols under the index lock and %d outside it, want 0 and 4", m.underLock, m.unlockedRun)
+	}
+}

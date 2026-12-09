@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -58,12 +59,31 @@ func (p JobProgress) Percent() int {
 	return max(0, min(pct, 99))
 }
 
+// maxJobFileBytes bounds the progress file: a few counts and a time, far
+// under it. A larger file is not one WriteJob wrote.
+const maxJobFileBytes = 4 << 10
+
 // ReadJob reads the progress file at path; false when there is none or it
 // does not parse (a torn write reads as no job, and the next step rewrites
-// it).
+// it). Only a small regular file is read: a symlink, a device or a file
+// larger than maxJobFileBytes reads as no job, so a planted file can never
+// make a search read without end.
 func ReadJob(path string) (JobProgress, bool) {
-	data, err := os.ReadFile(path) //nolint:gosec // G304: the fixed progress file under the index directory
+	before, err := os.Lstat(path)
+	if err != nil || !before.Mode().IsRegular() || before.Size() > maxJobFileBytes {
+		return JobProgress{}, false
+	}
+	f, err := os.Open(path) //nolint:gosec // G304: the fixed progress file under the index directory
 	if err != nil {
+		return JobProgress{}, false
+	}
+	defer func() { _ = f.Close() }()
+	// The file opened is the one checked, not one swapped in since.
+	if after, err := f.Stat(); err != nil || !os.SameFile(before, after) {
+		return JobProgress{}, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxJobFileBytes+1))
+	if err != nil || len(data) > maxJobFileBytes {
 		return JobProgress{}, false
 	}
 	var p JobProgress

@@ -75,7 +75,8 @@ func (g *Global) markEmbeddingPending(ctx stdctx.Context) {
 }
 
 // runEmbeddingJob runs (or resumes) the embedding job over the committed
-// index, taking the index lock only while a step writes.
+// index: each step computes its vectors without the index lock and takes
+// it only to write them.
 func (g *Global) runEmbeddingJob(ctx stdctx.Context) (semantic.JobProgress, error) {
 	o, ok := g.semanticRuntime().embedOptions()
 	if !ok {

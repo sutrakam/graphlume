@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,5 +89,31 @@ func TestEmbedJobJSONKeysAreSnakeCase(t *testing.T) {
 		if strings.ToLower(k) != k || strings.Contains(k, "-") {
 			t.Errorf("key %q is not snake_case", k)
 		}
+	}
+}
+
+// TestReadJobIsBounded: the progress file is read only when it is a small
+// regular file; a symlink, or a file larger than any progress file, reads as
+// no job rather than being followed or read whole.
+func TestReadJobIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.json")
+	if err := WriteJob(real, JobProgress{RunID: 1, Total: 2, Done: 1, State: JobRunning}); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, JobFile)
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if p, ok := ReadJob(link); ok {
+		t.Errorf("a symlinked progress file read as a job: %+v", p)
+	}
+	big := filepath.Join(dir, "big.json")
+	pad := `{"run_id":1,"total":2,"done":1,"state":"running","pad":"` + strings.Repeat("x", maxJobFileBytes) + `"}`
+	if err := os.WriteFile(big, []byte(pad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := ReadJob(big); ok {
+		t.Errorf("an oversize progress file read as a job: %+v", p)
 	}
 }
