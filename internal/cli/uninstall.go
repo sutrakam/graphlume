@@ -5,7 +5,7 @@ import (
 )
 
 // newUninstallCmd is the one command a user needs to remove GraphLume from a
-// machine. It is `clean --all` under the name people look for, with the same
+// machine. It is `clean --everything` under the name people look for, with the same
 // confirmation: it asks on a terminal, and without one it refuses unless
 // --yes is given.
 func newUninstallCmd(g *Global) *cobra.Command {
@@ -13,7 +13,7 @@ func newUninstallCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "uninstall",
 		Annotations: map[string]string{textOnlyOutput: "true"},
-		Short:       "Remove GraphLume from this machine (same as 'clean --all')",
+		Short:       "Remove GraphLume from this machine (same as 'clean --everything')",
 		Long: `Removes GraphLume from this machine:
   - stops running graphlume processes (serve, watch)
   - unregisters the MCP server from every coding agent it was added to
@@ -31,7 +31,7 @@ Preview everything first with --dry-run.`,
 			clean.SetOut(cmd.OutOrStdout())
 			clean.SetErr(cmd.ErrOrStderr())
 			clean.SetIn(cmd.InOrStdin())
-			args := []string{"--all"}
+			args := []string{"--everything"}
 			if self {
 				args = append(args, "--self")
 			}

@@ -55,8 +55,8 @@ WHERE (pick one; the default is the current project):
   --project X      The registered project X (id, name or directory); repeatable.
                    Run it from anywhere.
   --all-projects   Every registered project, and nothing machine-wide.
-  --everything     Every project, plus processes, agent registrations and
-                   ~/.graphlume. --all, -a is the same.
+  --everything, -a Every project, plus processes, agent registrations and
+                   ~/.graphlume. (--all is a deprecated alias.)
 
 WHAT (for any of the above; the default is every part):
   --only a,b       Clean only these parts.
@@ -104,7 +104,7 @@ EXAMPLES:
   $ graphlume clean --all-projects --only index,cache
 
   # Preview a full machine cleanup without making changes
-  $ graphlume clean --all --dry-run
+  $ graphlume clean --everything --dry-run
 
   # Unregister GraphLume from all AI coding agents without deleting indexes
   $ graphlume clean --agents
@@ -113,7 +113,7 @@ EXAMPLES:
   $ graphlume clean --processes
 
   # Completely eradicate GraphLume from your system including binary
-  $ graphlume clean --all --self -y
+  $ graphlume clean --everything --self -y
 
   # Read in-depth architectural explanation of all GraphLume files
   $ graphlume clean --explain`,
@@ -380,8 +380,10 @@ EXAMPLES:
 		},
 	}
 
-	cmd.Flags().BoolVarP(&all, "all", "a", false, "machine-wide cleanup: processes, agents, ~/.graphlume, and all registered projects")
-	cmd.Flags().BoolVar(&all, "everything", false, "same as --all")
+	cmd.Flags().BoolVarP(&all, "everything", "a", false, "machine-wide cleanup: processes, agents, ~/.graphlume, and all registered projects")
+	// --all was the first name of --everything; it is an alias for one release.
+	cmd.Flags().BoolVar(&all, "all", false, "deprecated alias for --everything")
+	_ = cmd.Flags().MarkDeprecated("all", "use --everything")
 	cmd.Flags().StringArrayVar(&projectSpecs, "project", nil, "clean this registered project (id, name or directory) instead of the current one; repeatable")
 	cmd.Flags().BoolVar(&allProjects, "all-projects", false, "clean every registered project, and nothing machine-wide")
 	cmd.Flags().StringVar(&only, "only", "", "clean only these parts, comma-separated: "+partNames())
@@ -829,7 +831,7 @@ OVERVIEW
    - On-demand MCP servers spawned by coding agents (e.g. 'graphlume serve')
    - Live filesystem watchers (e.g. 'graphlume watch')
    Action: Terminated with SIGTERM and fallback kill.
-   Target Flag: --processes (or included in --all)
+   Target Flag: --processes (or included in --everything)
 
 2. PROJECT CODEBASE ARTIFACTS
    - Directory: <project-root>/.graphlume/
@@ -843,19 +845,19 @@ OVERVIEW
      contained only GraphLume guidance, it is deleted cleanly; otherwise, other
      content is preserved byte-for-byte.
    - Project MCP Configs: .mcp.json, .cursor/mcp.json
-   Target: Cleaned by default in current project (or all projects with --all).
+   Target: Cleaned by default in current project (or all projects with --everything).
 
 3. GLOBAL MACHINE STATE & CACHE
    - Directory: ~/.graphlume/
      Contains 'registry.json' (global project catalog) and 'registry.lock'.
-   Target Flag: --all
+   Target Flag: --everything
 
 4. CODING AGENT MCP CONFIGURATIONS
    - Unregisters the "graphlume" entry across all 30+ supported AI tools:
      Cursor, Claude Desktop, Claude Code, VS Code, Zed, Antigravity,
      Cline, Windsurf, Roo, Continue, Junie, mcphub.nvim, and more.
    - Preserves all other MCP servers, tokens, and settings completely untouched.
-   Target Flag: --agents (or included in --all)
+   Target Flag: --agents (or included in --everything)
 
 5. EXECUTABLE BINARY (SELF-REMOVAL)
    - Removes the 'graphlume' binary from wherever it was installed in PATH
@@ -884,7 +886,7 @@ func projectCleanRefusal(root, home string) string {
 	if home != "" {
 		h := multirepo.CanonicalPath(home)
 		if r == h {
-			return "it is your home directory, whose .graphlume is GraphLume's global state; use --all for a full cleanup"
+			return "it is your home directory, whose .graphlume is GraphLume's global state; use --everything for a full cleanup"
 		}
 		if strings.HasPrefix(h, r+string(filepath.Separator)) {
 			return "it contains your home directory"

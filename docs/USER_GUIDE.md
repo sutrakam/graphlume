@@ -1064,7 +1064,7 @@ graphlume clean
 | `clean` | This project's `.graphlume/` directory |
 | `clean --agents` | GraphLume's registration from every detected agent |
 | `clean --hooks` | GraphLume's git hook blocks in this repository |
-| `uninstall` | Everything on this machine: processes, agent registrations, `~/.graphlume` and every registered project (same as `clean --all`) |
+| `uninstall` | Everything on this machine: processes, agent registrations, `~/.graphlume` and every registered project (same as `clean --everything`) |
 | `uninstall --self` | All of the above, and the binary |
 
 `clean --explain` describes every file GraphLume creates and how to recover each one.

@@ -4919,7 +4919,7 @@ invariant(s) and M lesson(s). Continue? [y/N]`; with no terminal to ask on it
 refuses unless `--yes` is given. Save invariants first with
 `graphlume invariant export --out FILE`, or keep them with `--keep index`.
 
-`uninstall` is `clean --all`: it takes `--dry-run`, `--yes` and `--self`. A
+`uninstall` is `clean --everything`: it takes `--dry-run`, `--yes` and `--self`. A
 binary installed by Homebrew, Scoop or WinGet is left for that package manager
 to remove.
 

@@ -268,9 +268,9 @@ func TestWriteFileAtomicKeepsMode(t *testing.T) {
 
 func TestFullCleanRefusesWithoutATerminal(t *testing.T) {
 	root := t.TempDir()
-	out, err := run(t, root, "clean", "--all")
+	out, err := run(t, root, "clean", "--everything")
 	if err == nil || !strings.Contains(out+err.Error(), "--yes") {
-		t.Fatalf("clean --all without a terminal ran: %v\n%s", err, out)
+		t.Fatalf("clean --everything without a terminal ran: %v\n%s", err, out)
 	}
 	out, err = run(t, root, "uninstall")
 	if err == nil || !strings.Contains(out+err.Error(), "--yes") {
@@ -381,5 +381,31 @@ func TestUninstallSelfOnBrewSkipsBinary(t *testing.T) {
 		if _, err := os.Stat(bin); err != nil {
 			t.Fatalf("%v: the binary was removed: %v", args, err)
 		}
+	}
+}
+
+// --everything is the name of the machine-wide wipe; --all stays for one
+// release as a deprecated alias that says so, and -a is the short form of --everything.
+func TestCleanEverything(t *testing.T) {
+	for _, flag := range []string{"--everything", "--all", "-a"} {
+		root := t.TempDir()
+		out, err := run(t, root, "clean", flag)
+		if err == nil || !strings.Contains(out+err.Error(), "--yes") {
+			t.Fatalf("clean %s without a terminal ran: %v\n%s", flag, err, out)
+		}
+		warned := strings.Contains(out, "deprecated") && strings.Contains(out, "--everything")
+		if flag != "--all" && strings.Contains(out, "deprecated") {
+			t.Errorf("clean %s warned: %s", flag, out)
+		}
+		if flag == "--all" && !warned {
+			t.Errorf("clean %s did not warn that it is deprecated in favour of --everything:\n%s", flag, out)
+		}
+	}
+	cmd := newCleanCmd(&Global{})
+	if f := cmd.Flags().Lookup("all"); f == nil || f.Deprecated == "" || !f.Hidden {
+		t.Errorf("--all is not a hidden, deprecated flag: %+v", f)
+	}
+	if f := cmd.Flags().Lookup("everything"); f == nil || f.Deprecated != "" {
+		t.Errorf("--everything is missing or deprecated: %+v", f)
 	}
 }
