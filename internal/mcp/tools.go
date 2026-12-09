@@ -61,6 +61,7 @@ type symbolArgs struct {
 	Kind   string `json:"kind,omitempty" jsonschema:"Optional filter: class, interface, function, method, field, constant, type_alias."`
 	Within string `json:"within,omitempty" jsonschema:"Keep only definitions in this file or under this directory (e.g. 'src/')."`
 	Offset int    `json:"offset,omitempty" jsonschema:"Rows to skip. The answer names the next offset when more rows exist."`
+	Match  string `json:"match,omitempty" jsonschema:"How the name is matched: exact (default), prefix (names that start with it) or fuzzy (prefix, substring and near-miss spellings, best first)."`
 
 	minConfidenceArg
 }
@@ -1011,6 +1012,14 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 	if limit <= 0 {
 		limit = 50
 	}
+	if m := strings.ToLower(strings.TrimSpace(args.Match)); m != "" && m != "exact" {
+		if m != "prefix" && m != "fuzzy" {
+			return failWith("invalid_argument",
+				"Pass match as exact, prefix or fuzzy, then call symbol again.",
+				"match must be exact, prefix or fuzzy")
+		}
+		return s.findSymbolLike(ctx, req, args, m, runID, status, limit)
+	}
 	syms, err := s.deps.Registry.FindSymbolsByNamePaged(ctx, runID, args.Name, args.Kind, args.Within, limit+1, args.Offset)
 	if err != nil {
 		return failFrom(err, "symbol lookup failed: %v", err)
@@ -1082,6 +1091,67 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 	s.attachRedirects(ctx, runID, resp)
 	if strings.EqualFold(strings.TrimSpace(args.Kind), string(model.KindField)) {
 		resp.captureReads = []string{config.CaptureFields}
+	}
+	return s.reply(ctx, req, resp)
+}
+
+// findSymbolLike answers symbol with match=prefix or match=fuzzy: definitions
+// whose names start with, or resemble, the query, paged by offset. A name found
+// this way is a candidate, not the definition the reader asked for by name, so
+// the answer says how it was matched.
+func (s *Server) findSymbolLike(ctx context.Context, req *sdk.CallToolRequest, args symbolArgs, mode string, runID int64, status string, limit int) (*sdk.CallToolResult, *Response, error) {
+	var syms []registry.SymbolHit
+	var more bool
+	var err error
+	if mode == "prefix" {
+		syms, more, err = s.deps.Registry.SymbolsByPrefix(ctx, runID, args.Name, args.Kind, limit, args.Offset)
+	} else {
+		var fz []registry.FuzzyHit
+		fz, more, err = s.deps.Registry.FuzzySymbolsPaged(ctx, runID, args.Name, args.Kind, limit, args.Offset)
+		for _, h := range fz {
+			syms = append(syms, h.SymbolHit)
+		}
+	}
+	if err != nil {
+		return failFrom(err, "symbol lookup failed: %v", err)
+	}
+	if within := strings.TrimPrefix(strings.TrimSpace(args.Within), "./"); within != "" {
+		kept := syms[:0]
+		for _, h := range syms {
+			if matchesWithinPath(h.FilePath, within) {
+				kept = append(kept, h)
+			}
+		}
+		syms = kept
+	}
+	resp := &Response{
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Summary:       fmt.Sprintf("%d definition(s) with a name matching %q (%s).", len(syms), args.Name, mode),
+	}
+	if more {
+		next := args.Offset + len(syms)
+		resp.markTruncated(fmt.Sprintf("more definition(s) match %q; pass offset=%d", args.Name, next))
+		resp.Page = &Page{
+			Offset:     args.Offset,
+			Limit:      limit,
+			Total:      next + 1,
+			Returned:   len(syms),
+			NextOffset: next,
+			noun:       "definition(s)",
+			max:        limit,
+		}
+	}
+	for _, sym := range syms {
+		resp.Items = append(resp.Items, Item{
+			Kind: sym.Kind, Name: sym.Name, FQN: sym.FQN, Path: sym.FilePath, Line: sym.StartLine,
+			Confidence: sym.Confidence, Source: sym.Source, Excerpt: sym.Signature,
+		})
+	}
+	if len(syms) == 0 {
+		resp.Notes = append(resp.Notes, "No name matched. Names are compared without regard to case; try a shorter start of the name.")
+	} else {
+		resp.Notes = append(resp.Notes, "These names match the query by "+mode+"; they are candidates, not the exact name asked for.")
 	}
 	return s.reply(ctx, req, resp)
 }

@@ -33,6 +33,8 @@ that holds every attached index and serves each under `/p/<id>/`.
 
 ```
 GET  /p/<id>/…              the embedded page (portal.Assets), for any id
+GET  /p/<id>/api/v1/revision   answer-state token from stats and HEAD, opens no runtime; the page's freshness poll (session)
+GET  /p/<id>/api/v1/source?path&from&to   numbered lines of one file from the index's stored (redacted) text, never the working copy; opens no runtime (session)
 *    /p/<id>/api/v1/…       that project's runtime: the REST handler above (session)
 GET  /api/v1/hub            health: name, hub: true, version, pid, authorised (never the token)
 GET  /login?code=…          trades a one-time code for the session cookie

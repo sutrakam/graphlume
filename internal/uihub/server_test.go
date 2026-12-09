@@ -344,3 +344,56 @@ func TestServerIndexDeletedAfterLoadIs409NoIndex(t *testing.T) {
 		t.Fatalf("%s", body)
 	}
 }
+
+func TestHubStopRequiresToken(t *testing.T) {
+	t.Parallel()
+	cat, ids := fixture(t)
+	f := newFakeBuilds()
+	rts := NewRuntimes(context.Background(), f.build, Config{Max: 4, Idle: time.Hour})
+	stopped := make(chan struct{}, 4)
+	h := Handler(Options{Catalog: cat, Live: NewLive(cat, rts.Retire), Runtimes: rts, HomeProject: ids.indexed,
+		Version: "9.9.9", Token: "t0k3n", Stop: func() { stopped <- struct{}{} }})
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	post := func(hdr map[string]string) int {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/hub/stop", nil)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	if code := post(nil); code != http.StatusForbidden {
+		t.Fatalf("no token: %d", code)
+	}
+	if code := post(map[string]string{HubAuthHeader: "wrong"}); code != http.StatusForbidden {
+		t.Fatalf("wrong token: %d", code)
+	}
+	select {
+	case <-stopped:
+		t.Fatal("stop ran without the token")
+	default:
+	}
+	if code := post(map[string]string{HubAuthHeader: "t0k3n"}); code != http.StatusAccepted {
+		t.Fatalf("with token: %d", code)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stop did not run with the token")
+	}
+	res, err := http.Get(srv.URL + "/api/v1/hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var m map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&m)
+	if m["version"] != "9.9.9" || m["can_stop"] != true {
+		t.Fatalf("health: %v", m)
+	}
+}

@@ -270,6 +270,9 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	defer removeHubToken(os.Getpid())
 	login := loginURL(shown, token)
 	cat := hubCatalog(home)
+	// ctx also ends when the page's Stop button asks the hub to exit.
+	ctx, stopFromPage := stdctx.WithCancel(ctx)
+	defer stopFromPage()
 	hubCtx, stopHub := stdctx.WithCancel(ctx)
 	defer stopHub()
 	rts := uihub.NewRuntimes(hubCtx, portalRuntime(g), uihub.DefaultConfig())
@@ -303,6 +306,8 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		LoginDir: uihub.LoginDir(home),
 		Cleaner:  hubCleaner{home: cat.Home},
 		Enricher: hubEnricher{},
+		Revision: hubRevision(cat),
+		Stop:     stopFromPage,
 	})
 
 	if g.JSON {
