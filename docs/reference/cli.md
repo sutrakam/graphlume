@@ -1616,9 +1616,12 @@ graphlume resolve --foreground --trace-file resolve.json
 
 ### `--pprof`
 
-`--pprof cpu|heap|block|mutex` writes a Go profile of the command when it ends,
+`--pprof cpu|heap|heap-peak|block|mutex` writes a Go profile of the command when it ends,
 to `--pprof-out` (default `graphlume-<kind>.pprof`). Attach it to a report of a
-slow or memory-hungry run; read it with `go tool pprof <file>`.
+slow or memory-hungry run; read it with `go tool pprof <file>`. `heap` is the
+live heap at the end; `heap-peak` is the heap profile taken when the live heap
+was largest, for a run whose memory peaks mid-way (type checking during
+`index` or `resolve`) and has fallen back by the end.
 
 ### `ps` and `reload`
 

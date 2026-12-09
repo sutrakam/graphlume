@@ -251,7 +251,7 @@ QUICK START:
 	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose logging")
 	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "suppress all logging")
 	pf.StringVar(&g.Project, "project", "", "project root (default: current directory)")
-	pf.StringVar(&g.Pprof, "pprof", "", "write a Go profile of this command when it ends: cpu|heap|block|mutex (read it with go tool pprof)")
+	pf.StringVar(&g.Pprof, "pprof", "", "write a Go profile of this command when it ends: cpu|heap|heap-peak|block|mutex (heap-peak: the heap at its largest; read it with go tool pprof)")
 	pf.StringVar(&g.PprofOut, "pprof-out", "", "where --pprof writes (default graphlume-<kind>.pprof)")
 	pf.BoolVar(&g.AllowRoot, "allow-root", false, "run as root (refused otherwise: it would make ~/.graphlume and the index root-owned)")
 	pf.StringVar(&colorMode, "color", "auto", "colour the output: auto (a terminal; FORCE_COLOR and CLICOLOR_FORCE force it, NO_COLOR turns it off), always or never")

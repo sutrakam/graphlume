@@ -1455,7 +1455,7 @@ Limits:
 | Observability | `internal/phasetrace/phasetrace.go`, `internal/observe/*`, `internal/autorun` |
 
 ### Root, `Global` and setup
-- **Persistent flags** (`root.go:195-202`): `--json`, `-v/--verbose`, `-q/--quiet`, `--project`, `--pprof cpu|heap|block|mutex`, `--pprof-out`, `--trace-file`. `--workspace` is per-command, added by `addWorkspaceFlag` (`index.go:144`, `watch.go:51`, `init.go:408`).
+- **Persistent flags** (`root.go:195-202`): `--json`, `-v/--verbose`, `-q/--quiet`, `--project`, `--pprof cpu|heap|heap-peak|block|mutex`, `--pprof-out`, `--trace-file`. `--workspace` is per-command, added by `addWorkspaceFlag` (`index.go:144`, `watch.go:51`, `init.go:408`).
 - **PersistentPreRunE** (`root.go:179-192`) runs in this order: set the download ledger, `phasetrace.Enable` when `--trace-file` is given, `startPprof`, then `g.setup`.
 - **`setup()`** (`root.go:316-398`):
   1. `checkLimitFlags`.
@@ -1664,7 +1664,7 @@ User config writes (declined, consent, container languages, repo builds) go thro
 
 ### Observability
 - **`--trace-file`:** `phasetrace.Enable(cmd.CommandPath())` in pre-run. Written in the `executeRoot` defer whether the command succeeded or failed (`root.go:183-185,537-543`). The lock wait is a phase (`indexlock.go:52`) and resolve phases are traced (`resolve.go:245,324`). The disabled path is one atomic load (`phasetrace.go:5-10`).
-- **`--pprof`:** cpu, heap, block or mutex profiles go to `graphlume-<kind>.pprof` and are flushed on exit (`pprof.go:26-70`, `root.go:544-548`).
+- **`--pprof`:** cpu, heap, heap-peak, block or mutex profiles go to `graphlume-<kind>.pprof` and are flushed on exit; heap-peak samples the live heap (`/gc/heap/live:bytes`) every 20 ms and keeps the heap profile of its largest value (`pprof.go:26-70`, `root.go:544-548`).
 - **`observe`:** an slog logger at warn level, debug under `-v`, JSON under `--json`; the human handler is used on a terminal (`root.go:322-335`). The OTLP/stdout telemetry is off by design (`observe/telemetry.go` header). **`observe.Init` has no caller outside tests anywhere in the repo**, so metrics and spans are never exported from the CLI.
 - **State files:** `reindex.status`, `enrich/state`, `logs/auto-index.log` (5 MiB, one backup), `logs/enrich.log` (4 MiB), procreg entries under the user config `run/` directory (`procreg.go:42-47`).
 

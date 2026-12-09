@@ -873,14 +873,22 @@ func (l *loader) runPhase(g *unitGraph, ph phase, workers int) {
 				ready = ready[:len(ready)-1]
 				mu.Unlock()
 				u := l.units[ph.lo+t/2]
-				if t%2 == 0 {
-					// Even with no files of its own: an importer may ask for
-					// it while its tests are checked, and must find it settled.
-					// With no files the check records nothing (checkVariant).
-					l.checkPkg(j, u)
-				} else {
-					l.process(j, u)
+				files := u.srcFiles
+				if t%2 == 1 {
+					// The tests are checked with the package's own files.
+					files = append(append([]string(nil), u.srcFiles...), u.tstFiles...)
 				}
+				func() {
+					defer l.adm.acquire(l.estimate(files), func() bool { return l.ctx.Err() != nil })()
+					if t%2 == 0 {
+						// Even with no files of its own: an importer may ask for
+						// it while its tests are checked, and must find it settled.
+						// With no files the check records nothing (checkVariant).
+						l.checkPkg(j, u)
+					} else {
+						l.process(j, u)
+					}
+				}()
 				mu.Lock()
 				remaining--
 				for _, s := range after[t] {
