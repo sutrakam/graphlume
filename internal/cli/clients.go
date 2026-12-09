@@ -17,12 +17,13 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
@@ -440,51 +441,6 @@ func mergeJSONKey(existing []byte, key, name string, entry map[string]any) ([]by
 	return append(out, '\n'), nil
 }
 
-// mergeCodexTOML writes a [mcp_servers.<name>] table. The rest of the file is
-// kept byte for byte: an existing table of the same name is replaced up to the
-// next table header, otherwise the table is appended.
-func mergeCodexTOML(existing []byte, spec agentServerSpec) []byte {
-	quoted := make([]string, len(spec.Args))
-	for i, a := range spec.Args {
-		quoted[i] = strconv.Quote(a)
-	}
-	header := "[mcp_servers." + spec.Name + "]"
-	block := header + "\n" +
-		"command = " + strconv.Quote(spec.Command) + "\n" +
-		"args = [" + strings.Join(quoted, ", ") + "]\n"
-
-	lines := strings.SplitAfter(string(existing), "\n")
-	start := -1
-	for i, l := range lines {
-		if strings.TrimSpace(l) == header {
-			start = i
-			break
-		}
-	}
-	if start < 0 {
-		body := string(existing)
-		if body != "" && !strings.HasSuffix(body, "\n") {
-			body += "\n"
-		}
-		if body != "" {
-			body += "\n"
-		}
-		return []byte(body + block)
-	}
-	end := len(lines)
-	for i := start + 1; i < len(lines); i++ {
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), "[") {
-			end = i
-			break
-		}
-	}
-	rest := strings.Join(lines[end:], "")
-	if rest != "" {
-		rest = "\n" + rest
-	}
-	return []byte(strings.Join(lines[:start], "") + block + rest)
-}
-
 // mergeGooseYAML sets extensions.<name> in Goose's config.yaml. The document is
 // edited as a YAML node tree, so other keys and comments survive.
 func mergeGooseYAML(existing []byte, spec agentServerSpec) ([]byte, error) {
@@ -595,7 +551,7 @@ func unmergeClientConfig(c mcpClient, existing []byte, name string) ([]byte, boo
 	case fmtGooseYAML:
 		return unmergeGooseYAML(existing, name)
 	case fmtContinueYAML:
-		return nil, false, nil
+		return unmergeContinueYAML(existing, name)
 	}
 	return nil, false, fmt.Errorf("unknown config format")
 }
@@ -623,35 +579,6 @@ func unmergeJSONKey(existing []byte, key, name string) ([]byte, bool, error) {
 		return nil, false, fmt.Errorf("encode config: %w", err)
 	}
 	return append(out, '\n'), true, nil
-}
-
-func unmergeCodexTOML(existing []byte, name string) ([]byte, bool, error) {
-	header := "[mcp_servers." + name + "]"
-	s := string(existing)
-	if !strings.Contains(s, header) {
-		return nil, false, nil
-	}
-	lines := strings.SplitAfter(s, "\n")
-	start := -1
-	for i, l := range lines {
-		if strings.TrimSpace(l) == header {
-			start = i
-			break
-		}
-	}
-	if start < 0 {
-		return nil, false, nil
-	}
-	end := len(lines)
-	for i := start + 1; i < len(lines); i++ {
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), "[") {
-			end = i
-			break
-		}
-	}
-	remaining := append([]string{}, lines[:start]...)
-	remaining = append(remaining, lines[end:]...)
-	return []byte(strings.Join(remaining, "")), true, nil
 }
 
 func unmergeGooseYAML(existing []byte, name string) ([]byte, bool, error) {
@@ -696,4 +623,37 @@ func unmergeGooseYAML(existing []byte, name string) ([]byte, bool, error) {
 		return nil, false, fmt.Errorf("encode YAML: %w", err)
 	}
 	return buf.Bytes(), true, nil
+}
+
+// unmergeContinueYAML reports whether the standalone Continue file is
+// GraphLume's. The file is owned by GraphLume, so removing the server removes
+// the file: the result is empty and the caller deletes it (see
+// writeUnmerged).
+func unmergeContinueYAML(existing []byte, name string) ([]byte, bool, error) {
+	var doc struct {
+		MCPServers []struct {
+			Name string `yaml:"name"`
+		} `yaml:"mcpServers"`
+	}
+	if err := yaml.Unmarshal(existing, &doc); err != nil {
+		return nil, false, nil
+	}
+	for _, s := range doc.MCPServers {
+		if s.Name == name {
+			return nil, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// writeUnmerged stores the result of unmergeClientConfig: the file is
+// rewritten, or deleted for a client whose file only holds GraphLume.
+func writeUnmerged(c mcpClient, unmerged []byte) error {
+	if c.Format == fmtContinueYAML {
+		if err := os.Remove(c.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return writeFileAtomic(c.Path, unmerged)
 }

@@ -464,7 +464,7 @@ func cleanProjectMCP(root, home string, dryRun bool) ([]string, error) {
 			continue
 		}
 		if !dryRun {
-			if err := writeFileAtomic(c.Path, unmerged); err != nil {
+			if err := writeUnmerged(c, unmerged); err != nil {
 				return acts, fmt.Errorf("write %s: %w", c.Path, err)
 			}
 		}
