@@ -369,6 +369,7 @@ QUICK START:
 	})
 	answerGroupsUnderJSON(root, g)
 	root.SetVersionTemplate(`{{versionText .}}`)
+	flagNoticesToStderr(root)
 	return root
 }
 

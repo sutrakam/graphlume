@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/errs"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -1046,10 +1047,19 @@ fetched again, checked against its pin, by "graphlume indexers install".`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			res, err := indexer.Uninstall(args[0])
-			if err != nil {
-				return exitUsage(err)
-			}
 			w := cmd.OutOrStdout()
+			if err != nil {
+				// What was removed before a failure is gone: say so, then
+				// fail. A name that is not an indexer is a usage mistake (2);
+				// a folder that could not be read or removed is operational (3).
+				for _, r := range res.Removed {
+					fmt.Fprintf(w, donePrefix(w)+"Removed %s\n", r)
+				}
+				if errs.Is(err, errs.KindInvalid) {
+					return exitUsage(err)
+				}
+				return exitOperational(err)
+			}
 			if len(res.Removed) == 0 {
 				fmt.Fprintf(w, "%s is not installed; nothing to remove.\n", res.Name)
 				return nil

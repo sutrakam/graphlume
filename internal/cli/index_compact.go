@@ -15,13 +15,17 @@ import (
 // freeDiskBytes is the seam tests replace to simulate a full disk.
 var freeDiskBytes = diskFreeBytes
 
-// errNotEnoughDisk is returned, before anything is touched, when a VACUUM
-// could not finish for lack of room.
-type errNotEnoughDisk struct{ need, have uint64 }
+// errNotEnoughDisk is returned, before anything is touched, when a write to
+// the index (a VACUUM, a migration with its safety copy) could not finish for
+// lack of room. op names the write, and may say what the space is for.
+type errNotEnoughDisk struct {
+	op         string
+	need, have uint64
+}
 
 func (e errNotEnoughDisk) Error() string {
-	return fmt.Sprintf("not enough free disk space to compact the index: it needs about %s and %s is free; the index was not touched",
-		humanBytes(int64(e.need)), humanBytes(int64(e.have))) //nolint:gosec // sizes fit in int64
+	return fmt.Sprintf("not enough free disk space to %s: it needs about %s and %s is free; the index was not touched",
+		e.op, humanBytes(int64(e.need)), humanBytes(int64(e.have))) //nolint:gosec // sizes fit in int64
 }
 
 // compactSpaceNeeded is what VACUUM writes next to the original: a full copy
@@ -44,7 +48,7 @@ func checkCompactSpace(dbPath string) error {
 		return nil // free space unknown: let SQLite report a real failure
 	}
 	if have < need {
-		return errNotEnoughDisk{need: need, have: have}
+		return errNotEnoughDisk{op: "compact the index", need: need, have: have}
 	}
 	return nil
 }

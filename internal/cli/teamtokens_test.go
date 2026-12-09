@@ -294,8 +294,10 @@ func TestCreateTokenPrintsTheSecretOnceAndStoresOnlyItsHash(t *testing.T) {
 	if strings.Count(text, teamTokenPrefix) != 1 {
 		t.Errorf("the token should appear exactly once in the output:\n%s", text)
 	}
-	if !strings.Contains(text, "only time it is shown") || !strings.Contains(text, "restart") {
-		t.Errorf("the output should say the token is shown once and that a restart loads it:\n%s", text)
+	// A running server re-reads the file when it changes (reloadTokensOn), so
+	// the output says that, not that a restart is needed.
+	if !strings.Contains(text, "only time it is shown") || !strings.Contains(text, "within 5 seconds") || strings.Contains(text, "restart") {
+		t.Errorf("the output should say the token is shown once and that a running server loads it within 5 seconds:\n%s", text)
 	}
 
 	ts, warnings, err := loadTokensFile(path)
@@ -472,8 +474,8 @@ func TestRevokeToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("revoke-token: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "restart") {
-		t.Errorf("the output should say a running server needs a restart:\n%s", out)
+	if !strings.Contains(out, "within 5 seconds") || strings.Contains(out, "until restarted") {
+		t.Errorf("the output should say a running server refuses the token within 5 seconds:\n%s", out)
 	}
 	file, err := os.ReadFile(path)
 	if err != nil {

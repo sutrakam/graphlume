@@ -58,7 +58,9 @@ type verifyJSON struct {
 // runVerifyJSON runs verify --json and returns the report and the exit code.
 func runVerifyJSON(t *testing.T, root string, args ...string) (verifyJSON, int, string) {
 	t.Helper()
-	out, err := run(t, root, append([]string{"verify", "--json"}, args...)...)
+	// stdout only: a deprecated alias such as --fail-on-leads prints its
+	// notice on stderr, and the report is what stdout holds.
+	out, _, err := runSplit(t, root, append([]string{"verify", "--json"}, args...)...)
 	var rep verifyJSON
 	if jerr := json.Unmarshal([]byte(out), &rep); jerr != nil {
 		t.Fatalf("verify --json did not emit a report (%v): %v\n%s", err, jerr, out)

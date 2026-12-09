@@ -79,6 +79,17 @@ func pullDigest(d string) (string, error) {
 	return d, nil
 }
 
+// pullRecordDigest is the digest a pulled index's proof record carries: the
+// same normalised hex the download was verified against, as "sha256:<hex>".
+// parsePullSource has already refused a digest that does not parse.
+func pullRecordDigest(d string) string {
+	hex, err := pullDigest(d)
+	if err != nil {
+		return ""
+	}
+	return "sha256:" + hex
+}
+
 type urlProvider struct {
 	url    string
 	sha256 string
@@ -208,7 +219,7 @@ func pullFromSource(cmd *cobra.Command, g *Global, opt pullOptions) (*pullReport
 	}
 	if err := proofsource.Save(stageParent, proofsource.Record{
 		Origin: proofsource.OriginIndexPull, Repo: prov.Label(), Commit: m.Commit,
-		Digest: "sha256:" + strings.TrimPrefix(strings.ToLower(opt.Digest), "sha256:"), Attested: false,
+		Digest: pullRecordDigest(opt.Digest), Attested: false,
 		AttestNote: "pulled from " + prov.Label() + ", which carries no build attestation", PulledUnix: time.Now().Unix(),
 	}); err != nil {
 		return nil, fmt.Errorf("the index is installed, but where its proof came from could not be recorded: %w", err)

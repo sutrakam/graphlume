@@ -87,3 +87,26 @@ func TestIndexersUninstall(t *testing.T) {
 		t.Errorf("scip-python@1.0.0 was removed by a refused name: %v", err)
 	}
 }
+
+// TestIndexersUninstallIOFailureIsOperational: a toolchain folder that cannot
+// be read is an operational failure (exit 3), not a usage mistake (2).
+func TestIndexersUninstallIOFailureIsOperational(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a 000 folder")
+	}
+	isolateHome(t)
+	root := isolate(t)
+	tc := t.TempDir()
+	t.Setenv(indexer.ToolchainDirEnv, tc)
+	if err := os.Chmod(tc, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(tc, 0o700) })
+	_, err := run(t, root, "indexers", "uninstall", "scip-go")
+	if err == nil {
+		t.Fatal("uninstall with an unreadable toolchain folder succeeded")
+	}
+	if got := exitFor(err, false); got != exitCodeOperational {
+		t.Errorf("exit %d, want %d (operational): %v", got, exitCodeOperational, err)
+	}
+}

@@ -189,6 +189,7 @@ An error that is not otherwise classified is 3. The gates:
 | [`rename`](#rename-old-new) | 0 would apply, or applied with `verify` passing or advisory; 1 error, `verify` `fail`, or an incomplete rollback; 4 refused (nothing written); 3 applied but not verified complete |
 | [`move`](#move-symbol-from-file-to-file) | 0 would apply, or applied and the package built; 1 error or an incomplete rollback; 4 refused (nothing written, or everything restored); 3 applied but no build checked it |
 | `system` reports | 3 when a member could not be read |
+| [`handoff`](#handoff), [`scope`](#scope) | 2 when the tool refuses an argument (`invalid_argument` under `--json`), 1 for any other refusal |
 
 Before this convention a failed gate such as `policy check`, `ci check` and
 `guard diff` exited 2, `verify` `unverified`, `vulns` data problems and
@@ -1341,7 +1342,10 @@ the next successful `migrate` run removes it.
 
 `migrate --check` changes nothing: it lists the pending migrations and exits 1
 when there are any (0 when the index is current), so a deploy script can gate
-on it.
+on it. `--fail-on pending` is the same check; `--fail-on none` also only checks,
+and reports pending migrations with exit 0. No `--fail-on` value applies
+migrations: `--check` is the read-only mode, `--fail-on` only the gate on it.
+The same holds for `docs --check` and `licenses --check` (`--fail-on drift`).
 
 ### `blindspots`
 
@@ -4111,8 +4115,12 @@ row shows:
 
 `graphlume workspace prune` drops every registry entry whose project folder no
 longer exists (the `missing` rows above); a folder that cannot be read for
-another reason is kept, and nothing on disk is deleted. `--dry-run` lists what
-would be dropped and changes nothing; `--json` reports `dry_run` and `pruned`.
+another reason is kept, and nothing on disk is deleted. A folder on a drive that
+is not mounted looks missing too, so prune lists what it would drop and asks
+first; without a terminal it refuses (exit 2) unless `--yes` is given. An entry
+whose parent folder is missing as well is marked as a possible unmounted drive.
+`--dry-run` lists what would be dropped and changes nothing; `--json` reports
+`dry_run` and `pruned`.
 
 `graphlume workspace detect` says what shape the project root has: one
 repository, an explicit `.graphlume/workspace.yaml`, a directory of
@@ -4733,7 +4741,7 @@ exposing the index to a coding agent.
 | Started by | Behaviour |
 |---|---|
 | An MCP client, over a pipe (Claude Desktop, an editor, any agent) | Starts. Lists its tools. Every call is answered, not as an error, with the project directory and the commands to run in it (`graphlume init`, `graphlume index`, `graphlume resolve`) and `index_status: absent`. The server's `instructions` say the same at connect time. When the index exists, the same process answers from it. |
-| A person at a terminal (standard input is a terminal) | Exits 1 with `no index at ... run 'graphlume init' and 'graphlume index' first` |
+| A person at a terminal (standard input is a terminal) | Exits 1 with `no index at ... run 'graphlume init --all' first` |
 | `--http` | Exits 1 with the same message |
 
 It does not index implicitly in any of the three, and writes nothing to the
@@ -4880,7 +4888,7 @@ Token "ci" (profile minimal, no expiry):
     rcx_<64 hexadecimal characters>
 
 This is the only time it is shown. GraphLume keeps its SHA-256 hash, not the token.
-Appended the entry to team-tokens.jsonl. A running server reads the file at start: restart it to load this token.
+Appended the entry to team-tokens.jsonl. A running server loads it within 5 seconds, or at once after 'graphlume reload'.
 ```
 
 `--json` prints `{name, token, entry, tokens_file, appended}`. The command needs
@@ -4890,7 +4898,7 @@ that has already passed.
 
 With `--tokens-file`, `serve` takes a token only as `Authorization: Bearer`, a
 tool outside a token's scope does not exist for it, `GRAPHLUME_MCP_TOKEN` is
-ignored, and the file is read at start and again on `graphlume reload` (SIGHUP on Unix), or within 5 seconds of a change to the file on Windows: a revoked token is refused on its next request. A malformed
+ignored, and the file is read at start and again on `graphlume reload` (SIGHUP on Unix), and within 5 seconds of any change to the file: a revoked token is refused on its next request. A malformed
 file stops the server at start; on a reload it leaves the tokens as they were. Running it behind a reverse proxy, and what
 shared mode does not do (no SSO, no per-repository permissions, no user
 directory): [sharing one index with a team](guides/protocols.md#sharing-one-index-with-a-team).
@@ -4914,8 +4922,8 @@ graphlume serve revoke-token ci --tokens-file team-tokens.jsonl
 
 `--json` prints `{tokens_file, tokens}` for `list-tokens` and
 `{name, tokens_file, revoked, remaining}` for `revoke-token`. A running server
-keeps accepting a revoked token until it restarts or reloads
-(`graphlume reload`).
+reads the file again within 5 seconds of the change (at once on
+`graphlume reload`) and refuses the revoked token from then on.
 
 ### `ui`
 

@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -155,7 +157,12 @@ func newWorkspacePruneCmd(g *Global) *cobra.Command {
 		Long: `Removes every project from ~/.graphlume/registry.json whose folder is gone
 (the ones 'workspace list' shows as missing). A folder that cannot be read for
 another reason, such as a permission error, is kept. Nothing on disk is deleted.
-With --dry-run it only lists what would be dropped.`,
+
+A folder that is missing is not always gone: one on a drive or network share
+that is not mounted looks the same. So, like clean, prune lists what it would
+drop and asks first; without a terminal to ask on it needs --yes. An entry
+whose parent folder is missing too is marked, since that is how an unmounted
+drive looks. With --dry-run it only lists what would be dropped.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			home, err := os.UserHomeDir()
@@ -163,26 +170,39 @@ With --dry-run it only lists what would be dropped.`,
 				return fmt.Errorf("resolve user home: %w", err)
 			}
 			dry, _ := cmd.Flags().GetBool("dry-run")
-			var dropped []multirepo.ProjectEntry
-			isGone := func(p multirepo.ProjectEntry) bool {
-				_, err := os.Stat(p.RootPath)
-				return err != nil && errors.Is(err, fs.ErrNotExist)
+			yes, _ := cmd.Flags().GetBool("yes")
+			out := cmd.OutOrStdout()
+
+			reg, err := multirepo.LoadGlobalRegistry(home)
+			if err != nil {
+				return err
 			}
-			if dry {
-				reg, err := multirepo.LoadGlobalRegistry(home)
-				if err != nil {
+			var candidates []multirepo.ProjectEntry
+			for _, p := range reg.Projects {
+				if folderGone(p.RootPath) {
+					candidates = append(candidates, p)
+				}
+			}
+
+			if !dry && len(candidates) > 0 && !yes {
+				ok, err := confirmPrune(out, cmd, candidates)
+				if err != nil || !ok {
 					return err
 				}
-				for _, p := range reg.Projects {
-					if isGone(p) {
-						dropped = append(dropped, p)
-					}
+			}
+
+			dropped := candidates
+			if !dry && len(candidates) > 0 {
+				confirmed := make(map[string]bool, len(candidates))
+				for _, p := range candidates {
+					confirmed[p.ID] = true
 				}
-			} else {
+				dropped = nil
 				err := multirepo.MutateGlobalRegistry(cmd.Context(), home, func(reg *multirepo.GlobalRegistry) error {
 					kept := make([]multirepo.ProjectEntry, 0, len(reg.Projects))
 					for _, p := range reg.Projects {
-						if isGone(p) {
+						// Only what was listed, and only if it is still gone.
+						if confirmed[p.ID] && folderGone(p.RootPath) {
 							dropped = append(dropped, p)
 						} else {
 							kept = append(kept, p)
@@ -196,7 +216,6 @@ With --dry-run it only lists what would be dropped.`,
 				}
 			}
 
-			out := cmd.OutOrStdout()
 			if g.JSON {
 				if dropped == nil {
 					dropped = []multirepo.ProjectEntry{}
@@ -212,14 +231,57 @@ With --dry-run it only lists what would be dropped.`,
 				verb = "Would prune"
 			}
 			_, _ = fmt.Fprintf(out, "%s %d project(s) whose folder is gone:\n", verb, len(dropped))
-			for _, p := range dropped {
-				_, _ = fmt.Fprintf(out, "  %s\t%s\n", p.ID, p.RootPath)
-			}
+			printPruneList(out, dropped)
 			return nil
 		},
 	}
 	cmd.Flags().Bool("dry-run", false, "list the entries that would be dropped without changing the registry")
+	cmd.Flags().BoolP("yes", "y", false, "do not ask for confirmation (required without a terminal)")
 	return cmd
+}
+
+// folderGone reports that a project folder does not exist. A folder that
+// cannot be read for another reason is not gone.
+func folderGone(root string) bool {
+	_, err := os.Stat(root)
+	return err != nil && errors.Is(err, fs.ErrNotExist)
+}
+
+// printPruneList lists registry entries, marking the ones whose parent folder
+// is missing too: that is how a project on an unmounted drive looks.
+func printPruneList(w io.Writer, entries []multirepo.ProjectEntry) {
+	for _, p := range entries {
+		note := ""
+		if folderGone(filepath.Dir(p.RootPath)) {
+			note = "\t(its parent folder is missing too: a drive that is not mounted?)"
+		}
+		_, _ = fmt.Fprintf(w, "  %s\t%s%s\n", p.ID, p.RootPath, note)
+	}
+}
+
+// confirmPrune asks before dropping registry entries, as clean asks before a
+// broad cleanup: on a terminal it asks, without one it refuses unless --yes.
+func confirmPrune(out io.Writer, cmd *cobra.Command, candidates []multirepo.ProjectEntry) (bool, error) {
+	if !isInteractiveTerminal() {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Would prune %d project(s) whose folder is missing:\n", len(candidates))
+		printPruneList(cmd.ErrOrStderr(), candidates)
+		return false, exitUsage(fmt.Errorf("%w: refusing to drop %d registry entr(ies) without confirmation: no terminal to ask on. "+
+			"Run it again with --yes, or preview it with --dry-run", errInvalidArgument, len(candidates)))
+	}
+	u := NewUI(out)
+	u.Warn("You are about to drop %d project(s) from the registry. Nothing on disk is deleted.", len(candidates))
+	printPruneList(out, candidates)
+	u.Prompt("Are you sure you want to proceed?", false)
+	scanner := bufio.NewScanner(cmd.InOrStdin())
+	if scanner.Scan() {
+		if ans := strings.ToLower(strings.TrimSpace(scanner.Text())); ans == "y" || ans == "yes" {
+			return true, nil
+		}
+	} else {
+		_, _ = fmt.Fprintln(out)
+	}
+	_, _ = fmt.Fprintln(out, "Prune aborted.")
+	return false, nil
 }
 
 // runningCommandsByRoot maps each canonical project root to the GraphLume

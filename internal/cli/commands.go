@@ -2645,7 +2645,7 @@ exit code is 1 when there are any.`,
 				return err
 			}
 			if check {
-				return reportPendingMigrations(cmd.OutOrStdout(), before)
+				return softenGate(cmd, reportPendingMigrations(cmd.OutOrStdout(), before))
 			}
 			keepCopy := ""
 			if before < latest {
@@ -2694,7 +2694,7 @@ exit code is 1 when there are any.`,
 		},
 	}
 	cmd.Flags().Bool("check", false, "list the pending migrations without applying them; exit 1 if there are any")
-	addFailOnGate(cmd, "check", "pending")
+	addFailOnCheck(cmd, "check", "pending")
 	return cmd
 }
 
@@ -2719,7 +2719,7 @@ func reportPendingMigrations(w io.Writer, have int) error {
 	for _, m := range pending {
 		fmt.Fprintf(w, "  v%d %s\n", m.Version, m.Name)
 	}
-	return fmt.Errorf("%d pending migration(s); run 'graphlume migrate'", len(pending))
+	return exitVerdict(fmt.Errorf("%d pending migration(s); run 'graphlume migrate'", len(pending)))
 }
 
 // changedSinceIndex counts the files on disk that differ from run, compared
@@ -2891,7 +2891,7 @@ func checkStatusStale(ctx context.Context, g *Global, st statusReport, spec stri
 	if spec != "head" {
 		d, err := time.ParseDuration(spec)
 		if err != nil || d <= 0 {
-			return &ExitCodeError{Code: 2, Err: fmt.Errorf("--fail-if-stale: %q is not a positive duration such as 24h", spec)}
+			return exitUsage(fmt.Errorf("%w: --fail-if-stale: %q is not a positive duration such as 24h", errInvalidArgument, spec))
 		}
 		maxAge = d
 	}

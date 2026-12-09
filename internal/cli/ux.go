@@ -55,7 +55,7 @@ func checkColorMode(mode string) error {
 	case "auto", "always", "never":
 		return nil
 	}
-	return fmt.Errorf("--color %q: use auto, always or never", mode)
+	return fmt.Errorf("%w: --color %q: use auto, always or never", errInvalidArgument, mode)
 }
 
 // envForcesColor reports whether FORCE_COLOR or CLICOLOR_FORCE asks for

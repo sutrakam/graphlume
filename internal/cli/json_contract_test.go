@@ -482,15 +482,16 @@ func TestDoctorFailureIsOneJSONDocument(t *testing.T) {
 func TestToolBackedCommandFailuresUnderJSON(t *testing.T) {
 	root := surfaceProject(t)
 	gitRepo(t, root, nil)
-	// Usage mistakes exit 2; a refusal the tool itself makes exits 1.
+	// Every case is refused with invalid_argument, a usage mistake, so every
+	// case exits 2: the exit class and the --json error code agree.
 	for _, c := range []struct {
 		args []string
 		exit int
 	}{
 		{[]string{"handoff", "--budget", "-5"}, 2},
 		{[]string{"handoff", "--budget", "0"}, 2},
-		{[]string{"handoff", "--base", "nosuchref"}, 1},
-		{[]string{"scope", "x", "--max-files", "-1"}, 1},
+		{[]string{"handoff", "--base", "nosuchref"}, 2},
+		{[]string{"scope", "x", "--max-files", "-1"}, 2},
 	} {
 		args := c.args
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {

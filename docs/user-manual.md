@@ -1388,7 +1388,7 @@ response says so rather than pretending to be complete.
 `serve` requires a committed index:
 
 ```
-error: no index at /path/.graphlume/index.db — run 'graphlume init' and 'graphlume index' first
+error: no index at /path/.graphlume/index.db — run 'graphlume init --all' first
 ```
 
 ### `install` — register with every detected client

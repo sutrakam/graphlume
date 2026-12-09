@@ -84,13 +84,13 @@ opened, and another user's process is refused.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pid, err := strconv.Atoi(args[0])
 			if err != nil || pid <= 0 {
-				return fmt.Errorf("profile %q: give a pid from graphlume ps", args[0])
+				return fmt.Errorf("%w: profile %q: give a pid from graphlume ps", errInvalidArgument, args[0])
 			}
 			if !validPsProfileKind(kind) {
-				return fmt.Errorf("--kind %q: want heap, goroutine or cpu", kind)
+				return fmt.Errorf("%w: --kind %q: want heap, goroutine or cpu", errInvalidArgument, kind)
 			}
 			if seconds < 1 || seconds > psProfileMaxSeconds {
-				return fmt.Errorf("--seconds %d: want 1 to %d", seconds, psProfileMaxSeconds)
+				return fmt.Errorf("%w: --seconds %d: want 1 to %d", errInvalidArgument, seconds, psProfileMaxSeconds)
 			}
 			wait := 15 * time.Second
 			if kind == "cpu" {

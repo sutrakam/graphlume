@@ -27,6 +27,24 @@ func addDeprecatedFlagAlias(cmd *cobra.Command, oldName, newName string) {
 	_ = cmd.Flags().MarkDeprecated(oldName, "use --"+newName)
 }
 
+// flagNoticesToStderr sends what the flag parser prints (the deprecation
+// notice of an old flag name) to each command's stderr. cobra prints it on the
+// command's out stream, which is stdout here, so the notice would land inside
+// a --json document. The policy for every deprecated alias is the same: one
+// notice naming the new flag, on stderr.
+func flagNoticesToStderr(cmd *cobra.Command) {
+	cmd.Flags().SetOutput(stderrOf{cmd})
+	for _, sub := range cmd.Commands() {
+		flagNoticesToStderr(sub)
+	}
+}
+
+// stderrOf writes to a command's stderr as it is when the write happens, so
+// a stream set after the tree is built (SetErr) is the one used.
+type stderrOf struct{ cmd *cobra.Command }
+
+func (w stderrOf) Write(p []byte) (int, error) { return w.cmd.ErrOrStderr().Write(p) }
+
 // parseMaxBytes reads a --max-bytes value: empty is the command's default (0),
 // "0" or "off" removes the cap (-1, the form the SCIP reader takes), a positive
 // number is the cap, and a negative number is refused.

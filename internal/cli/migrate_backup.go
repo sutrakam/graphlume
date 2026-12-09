@@ -33,8 +33,7 @@ func checkMigrateSpace(dbPath string) error {
 	if err != nil || have >= need {
 		return nil
 	}
-	return fmt.Errorf("not enough free disk space to migrate the index: it needs about %s (a safety copy plus the migration) and %s is free; the index was not touched",
-		humanBytes(int64(need)), humanBytes(int64(have))) //nolint:gosec // sizes fit in int64
+	return errNotEnoughDisk{op: "migrate the index (a safety copy plus the migration)", need: need, have: have}
 }
 
 // backupBeforeMigrate copies the index, as it is at version, to

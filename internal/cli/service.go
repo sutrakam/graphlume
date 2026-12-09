@@ -113,11 +113,22 @@ func servicePlist(exe, logPath string) string {
 `
 }
 
+// systemdExecPath writes exe as the first word of an ExecStart= line, the
+// systemd counterpart of the XML escaping the plist and the Task Scheduler
+// definition get: % (a specifier) becomes %%, $ (a variable) becomes $$, and
+// a path with whitespace, a quote or a backslash is double-quoted with \ and "
+// escaped inside the quotes.
+func systemdExecPath(exe string) string {
+	exe = strings.NewReplacer("%", "%%", "$", "$$").Replace(exe)
+	if !strings.ContainsAny(exe, " \t\"'\\") {
+		return exe
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(exe) + `"`
+}
+
 // systemdUnit is the systemd --user unit that runs 'watch --all'.
 func systemdUnit(exe string) string {
-	if strings.ContainsAny(exe, " \t") {
-		exe = `"` + exe + `"`
-	}
+	exe = systemdExecPath(exe)
 	return `[Unit]
 Description=GraphLume watcher for every registered repository
 

@@ -212,10 +212,27 @@ func TestWorkspacePrune(t *testing.T) {
 		t.Fatalf("dry run changed the registry: %v", ids())
 	}
 
-	// A real run drops only the missing folder.
+	// Without a terminal to ask on and without --yes, nothing is dropped:
+	// a missing folder may be on a drive that is not mounted.
+	cmd = newWorkspacePruneCmd(&Global{})
+	out.Reset()
+	var errb bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errb)
+	if err := cmd.RunE(cmd, nil); err == nil || exitFor(err, false) != exitCodeUsage {
+		t.Fatalf("prune without --yes and no terminal: want a usage refusal, got %v", err)
+	}
+	if len(ids()) != 2 || !strings.Contains(errb.String(), "gone") {
+		t.Fatalf("refused prune changed the registry or did not list the entry: %v\n%s", ids(), errb.String())
+	}
+
+	// With --yes, a real run drops only the missing folder.
 	cmd = newWorkspacePruneCmd(&Global{})
 	out.Reset()
 	cmd.SetOut(&out)
+	if err := cmd.Flags().Set("yes", "true"); err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.RunE(cmd, nil); err != nil {
 		t.Fatalf("prune: %v", err)
 	}

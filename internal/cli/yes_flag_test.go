@@ -21,7 +21,7 @@ func TestYesFlagEverywhere(t *testing.T) {
 	root := NewRoot()
 	for _, path := range [][]string{
 		{"init"}, {"setup"}, {"clean"}, {"uninstall"},
-		{"indexers", "install"}, {"indexers", "fix"}, {"semantic", "enable"},
+		{"indexers", "install"}, {"indexers", "fix"}, {"semantic", "enable"}, {"workspace", "prune"},
 	} {
 		cmd := findSub(t, root, path...)
 		f := cmd.Flags().Lookup("yes")

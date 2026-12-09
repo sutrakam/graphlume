@@ -42,6 +42,15 @@ func TestSystemdUnitContent(t *testing.T) {
 	if !strings.Contains(spaced, `ExecStart="/home/me/my bin/graphlume" watch --all`) {
 		t.Errorf("a path with a space must be quoted:\n%s", spaced)
 	}
+	// systemd reads % as a specifier and $ as a variable, and \ and " inside
+	// quotes as escapes: each is escaped so the unit runs the path it names.
+	odd := systemdUnit(`/home/me/100%/a"b\c$d/graphlume`)
+	if !strings.Contains(odd, `ExecStart="/home/me/100%%/a\"b\\c$$d/graphlume" watch --all`) {
+		t.Errorf("a path with %%, \", \\ or $ must be escaped for systemd:\n%s", odd)
+	}
+	if got := systemdUnit("/opt/100%/graphlume"); !strings.Contains(got, "ExecStart=/opt/100%%/graphlume watch --all\n") {
+		t.Errorf("%% must be doubled even without quotes:\n%s", got)
+	}
 }
 
 func TestTaskSchedulerXML(t *testing.T) {

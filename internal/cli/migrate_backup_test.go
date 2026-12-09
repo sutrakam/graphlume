@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,8 +60,9 @@ func TestMigrateRefusesLowSpace(t *testing.T) {
 	freeDiskBytes = func(string) (uint64, error) { return 100, nil }
 
 	_, err := run(t, root, "migrate")
-	if err == nil || !strings.Contains(err.Error(), "not enough free disk space") {
-		t.Fatalf("want a low-space refusal, got %v", err)
+	var low errNotEnoughDisk
+	if err == nil || !strings.Contains(err.Error(), "not enough free disk space") || !errors.As(err, &low) {
+		t.Fatalf("want a low-space refusal (errNotEnoughDisk, as compact gives), got %v", err)
 	}
 	if got := schemaVersionOf(t, dbPath); got != old {
 		t.Fatalf("index was migrated to v%d despite the refusal", got)

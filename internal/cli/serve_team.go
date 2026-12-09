@@ -375,8 +375,9 @@ A role only narrows: no token writes on a server started without --allow-edits.
     graphlume serve create-token --name dev-bot --profile full --role editor --tokens-file team-tokens.jsonl
 
 --expires takes a date (the token works through that day, UTC) or an RFC 3339
-time. A running server reads the file once, at start: restart it to load a new
-token or to revoke one by deleting its line.`,
+time. A running server reads the file again within 5 seconds of a change, and
+on 'graphlume reload': a new token works, and a revoked one is refused, without
+a restart.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			token, err := newTeamToken()
@@ -448,7 +449,7 @@ func printCreatedToken(out io.Writer, asJSON bool, token string, raw tokenLine, 
 	_, _ = fmt.Fprintf(out, "Token %q (%s):\n\n    %s\n\n", raw.Name, entry.describeScope(), token)
 	_, _ = fmt.Fprintln(out, "This is the only time it is shown. GraphLume keeps its SHA-256 hash, not the token.")
 	if tokensFile != "" {
-		_, _ = fmt.Fprintf(out, "Appended the entry to %s. A running server reads the file at start: restart it to load this token.\n", tokensFile)
+		_, _ = fmt.Fprintf(out, "Appended the entry to %s. A running server loads it within 5 seconds, or at once after 'graphlume reload'.\n", tokensFile)
 		return nil
 	}
 	_, _ = fmt.Fprintf(out, "Add this line to the file you pass to 'graphlume serve --tokens-file':\n\n    %s\n", line)
@@ -518,8 +519,9 @@ func newServeRevokeTokenCmd(g *Global) *cobra.Command {
 		Use:   "revoke-token NAME",
 		Short: "Remove a named token from a tokens file",
 		Long: `Removes the entry named NAME from the tokens file, leaving every other line
-and comment as it was. A running server reads the file once, at start: restart
-it, or run 'graphlume reload', for the revocation to take effect.
+and comment as it was. A running server reads the file again within 5 seconds
+of the change (or at once on 'graphlume reload') and refuses the token from
+then on.
 
     graphlume serve revoke-token ci --tokens-file team-tokens.jsonl`,
 		Args: cobra.ExactArgs(1),
@@ -533,7 +535,7 @@ it, or run 'graphlume reload', for the revocation to take effect.
 			if g.JSON {
 				return emitJSON(out, map[string]any{"name": name, "tokens_file": tokensFile, "revoked": true, "remaining": remaining})
 			}
-			_, _ = fmt.Fprintf(out, "Revoked %q from %s; %d token(s) remain. A running server keeps accepting it until restarted or reloaded ('graphlume reload').\n", name, tokensFile, remaining)
+			_, _ = fmt.Fprintf(out, "Revoked %q from %s; %d token(s) remain. A running server refuses it within 5 seconds, or at once after 'graphlume reload'.\n", name, tokensFile, remaining)
 			if remaining == 0 {
 				_, _ = fmt.Fprintln(out, "The file now lists no tokens, so the server will not start with it; add one with 'graphlume serve create-token'.")
 			}
