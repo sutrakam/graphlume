@@ -244,12 +244,31 @@ func ensureAttached(ctx stdctx.Context, g *Global, home string) (uihub.Project, 
 	}
 	p, ok := findByRoot(ps, root)
 	if !ok {
+		// The same repository, moved: offer to keep its ID and attachment
+		// rather than register a second project.
+		if c := rebindCandidate(ctx, home, root); c != nil {
+			if stdinIsTerminal() {
+				_ = offerRebind(ctx, home, root, c, os.Stdin, os.Stderr)
+			} else {
+				_, _ = fmt.Fprintf(os.Stderr, "This repository looks like project %s, whose directory %s is gone: 'graphlume ui relocate %s %s' keeps its ID.\n",
+					c.ID, c.RootPath, uihub.ShellQuote(c.ID), uihub.ShellQuote(root))
+			}
+			if ps, err = cat.Load(); err != nil {
+				return uihub.Project{}, err
+			}
+			p, ok = findByRoot(ps, root)
+		}
+	}
+	if !ok {
+		origin, rc := repoIdentity(ctx, root)
 		if err := multirepo.RegisterProject(ctx, home, multirepo.ProjectEntry{
-			Name:     g.Config().ProjectName,
-			RootPath: root,
-			DBPath:   dbPath,
-			LockPath: filepath.Join(filepath.Dir(dbPath), "reindex.lock"),
-			Mode:     "single_repo",
+			Name:       g.Config().ProjectName,
+			RootPath:   root,
+			DBPath:     dbPath,
+			LockPath:   filepath.Join(filepath.Dir(dbPath), "reindex.lock"),
+			Mode:       "single_repo",
+			Origin:     origin,
+			RootCommit: rc,
 		}); err != nil {
 			return uihub.Project{}, fmt.Errorf("register %s: %w", root, err)
 		}
@@ -333,7 +352,7 @@ func portalRuntime(parent *Global) uihub.Builder {
 		cached := answercache.Cached(life, api, portalRevision(pg.DBPath(), pg.Config().RepoRoot), func(c stdctx.Context) {
 			srv.PrewarmIndex(c)
 		}, portalOpening)
-		return cached, func() {
+		return withStudio(cached, Version), func() {
 			stop()
 			_ = inv.Close()
 			closeServer()
@@ -367,14 +386,18 @@ type hubInfo struct {
 	PID         int    `json:"pid"`
 	Address     string `json:"address"`
 	HomeProject string `json:"home_project"`
+	// Owner is a hash of the uid the hub runs as. A hub that names another
+	// owner is not joined; one that names none is an older build, and is.
+	Owner string `json:"owner"`
 }
 
 type probeResult int
 
 const (
-	probeFree    probeResult = iota // nothing listens there
-	probeIsHub                      // a GraphLume hub answers
-	probeForeign                    // something else holds the port
+	probeFree       probeResult = iota // nothing listens there
+	probeIsHub                         // a GraphLume hub answers
+	probeForeign                       // something else holds the port
+	probeOtherOwner                    // a GraphLume hub of another user answers
 )
 
 var hubClient = &http.Client{
@@ -397,6 +420,9 @@ func probeHub(addr string) (hubInfo, probeResult) {
 			// it. The URL printed, and the token appended to it, go to the
 			// address that was asked, never to one the answer names.
 			info.Address = addr
+			if info.Owner != "" && info.Owner != uihub.OwnerID() {
+				return info, probeOtherOwner
+			}
 			return info, probeIsHub
 		}
 		return hubInfo{}, probeForeign
@@ -408,6 +434,10 @@ func probeHub(addr string) (hubInfo, probeResult) {
 	_ = ln.Close()
 	return hubInfo{}, probeFree
 }
+
+// hubPortAfterOtherOwner is the port a `ui` starts its own hub on when the
+// requested one is held by another user's hub: any free port.
+func hubPortAfterOtherOwner(uiOptions) int { return 0 }
 
 // findHub finds the hub `ui` should join. With a port, it is whatever answers
 // there. With port 0 (any port), it is the newest recorded portal that

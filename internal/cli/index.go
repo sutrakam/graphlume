@@ -949,7 +949,10 @@ func updateProjectRegistry(ctx context.Context, repoRoot, projectName, dbPath, g
 	if err != nil {
 		return
 	}
+	origin, rootCommit := repoIdentity(ctx, repoRoot)
 	_ = multirepo.RecordIndexed(ctx, home, multirepo.ProjectEntry{
+		Origin:        origin,
+		RootCommit:    rootCommit,
 		Name:          projectName,
 		RootPath:      repoRoot,
 		DBPath:        dbPath,

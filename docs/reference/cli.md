@@ -4982,6 +4982,16 @@ the selector at the top of the page; add or remove them on the page's
 when it is viewed, keeps at most six open and closes one unused for 15
 minutes.
 
+A hub left running from an older GraphLume build is replaced, not joined: when
+the hub that answers is an older release than this one, and the process
+registry lists a portal with that same pid and address, `graphlume ui` stops it
+and starts one of this build (the attached list is kept) and says which version
+it replaced. A hub that is the same version, newer, not a release, or not found
+in the registry is left running and joined, with a warning when versions differ.
+With `--json` the answer carries `restarted_from`: the replaced hub's version,
+or `""` when none was replaced; the other fields are `url`, `login_url`,
+`project`, `hub_pid`, `hub_version`, `address` and `joined`.
+
 | Flag | Effect |
 |---|---|
 | `--port N` | the hub's port; `0` picks a free one (default `$GRAPHLUME_UI_PORT`, else `7777`) |
@@ -4996,6 +5006,7 @@ minutes.
 | `ui projects` | every registered repository: ID, name, attached or available, indexed or not, last indexed, languages, path (`--attached`, `--available`, `--json`) |
 | `ui attach [id\|path\|name]` | add an indexed repository to the hub; with no argument at a terminal, pick from a list. A name two repositories share is refused: use the ID |
 | `ui detach <id\|path\|name>` | remove it from the hub; its index and registry entry are untouched |
+| `ui relocate <id> <newpath>` | point a project at its new directory after a move; keeps its ID and attachment. `ui` at a new path offers this when the origin and first commit match a project whose directory is gone |
 | `ui stop` | stop the hub: it is asked to shut down (SIGTERM) and killed only if it has not within about five seconds; its run entry and token file are removed. The attached list is kept for the next `graphlume ui`. With `--json`: `{"stopped":[pid…],"failed":[{"pid","error"}],"attached":[id…]}` |
 
 The attached list is `~/.graphlume/hub.json`; the registry

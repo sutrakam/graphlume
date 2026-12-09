@@ -160,6 +160,7 @@ var jsonKeySkipped = map[string]string{
 	"ui":                    "starts the portal hub",
 	"ui attach":             "starts the portal runtime",
 	"ui detach":             "drives the portal runtime",
+	"ui relocate":           "drives the portal runtime",
 	"ui export":             "drives the portal runtime",
 	"ui stop":               "drives the portal runtime",
 	"semantic enable":       "downloads the embedding model",

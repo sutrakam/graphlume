@@ -111,6 +111,7 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 		"hub":          true,
 		"version":      s.Version,
 		"pid":          os.Getpid(),
+		"owner":        OwnerID(),
 		"address":      addr,
 		"home_project": s.HomeProject,
 		// Whether this request carries the hub token. The token itself is
@@ -247,6 +248,21 @@ func (s *server) project(assets http.Handler) http.HandlerFunc {
 			// The project's API answers with links under its own prefix, not
 			// the home project's /api/v1.
 			s.serveAPI(w, restapi.WithPrefix(r, "/p/"+url.PathEscape(id)), id, rest)
+			return
+		}
+		// Studio, under the project's own address. It is the project's runtime
+		// that answers (see the cli's runtime builder), so the session, the 409
+		// answers and the runtime pool are the API's own.
+		if rest == "/studio" {
+			http.Redirect(w, r, "/p/"+url.PathEscape(id)+"/studio/", http.StatusMovedPermanently)
+			return
+		}
+		if strings.HasPrefix(rest, "/studio/") {
+			if !s.authorisedRead(r) {
+				writeLoginNeeded(w)
+				return
+			}
+			s.serveAPI(w, restapi.WithPrefix(r, "/p/"+url.PathEscape(id)+"/studio"), id, rest)
 			return
 		}
 		// The page itself holds no data, so it is served for any ID: a

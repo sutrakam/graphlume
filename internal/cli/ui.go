@@ -183,7 +183,7 @@ anything from another origin, so it works offline on a machine with no Node.`,
 	cmd.Flags().BoolVarP(&background, "background", "d", false,
 		"kept for compatibility: the hub runs in the background unless --foreground")
 	_ = cmd.Flags().MarkDeprecated("background", "the hub runs in the background by default; drop the flag, or use --foreground to serve in this terminal")
-	cmd.AddCommand(newUIExportCmd(g), newUIStopCmd(g), newUIProjectsCmd(g), newUIAttachCmd(g), newUIDetachCmd(g))
+	cmd.AddCommand(newUIExportCmd(g), newUIStopCmd(g), newUIProjectsCmd(g), newUIAttachCmd(g), newUIDetachCmd(g), newUIRelocateCmd(g))
 
 	return cmd
 }
@@ -275,6 +275,17 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	defer stopFromPage()
 	hubCtx, stopHub := stdctx.WithCancel(ctx)
 	defer stopHub()
+	// A hub with no request for ui.idle_exit (default 8 h) ends the process,
+	// through the same shutdown path as Ctrl+C.
+	serveCtx, endServe := stdctx.WithCancel(ctx)
+	defer endServe()
+	activity := newHubActivity()
+	idleExit := g.Config().UIIdleExitDuration()
+	go activity.WatchIdle(serveCtx, idleExit, time.Minute, func() {
+		g.Log().Info("the portal hub is idle; exiting", "idle_exit", idleExit.String())
+		endServe()
+		stopHub()
+	})
 	rts := uihub.NewRuntimes(hubCtx, portalRuntime(g), uihub.DefaultConfig())
 	defer rts.Close()
 	live := uihub.NewLive(cat, rts.Retire)
@@ -341,7 +352,7 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	}
 
 	httpSrv := &http.Server{
-		Handler: handler,
+		Handler: activity.Wrap(handler),
 		// A local server still gets scanned, and an idle half-open connection
 		// should not be able to hold a slot forever (docs/development.md §4.4).
 		ReadHeaderTimeout: 5 * time.Second,
@@ -356,7 +367,7 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	// how a server ENDS rather than how it fails — reporting it as an error
 	// would make `graphlume ui` exit non-zero on every Ctrl-C.
 	g.Log().Info("serving the portal hub", "url", shown)
-	return serveUntilDone(ctx, httpSrv, ln, func(err error) { g.Log().Debug("portal shutdown", "error", err) })
+	return serveUntilDone(serveCtx, httpSrv, ln, func(err error) { g.Log().Debug("portal shutdown", "error", err) })
 }
 
 // serveUntilDone serves on ln until ctx ends, then shuts the server down
@@ -404,8 +415,27 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 
 	info, res, addr := findHub(opts.Host, opts.Port)
 	joined := true
+	restartedFrom := ""
 	switch res {
 	case probeIsHub:
+		// A hub left running from before an upgrade serves the old build's
+		// pages and reads its schema: replace it rather than join it.
+		if hubIsOlder(info.Version, Version) && restartOlderHub(info) {
+			restartedFrom = info.Version
+			joined = false
+			var serr error
+			if info, serr = spawnHub(g, home, opts); serr != nil {
+				return serr
+			}
+		}
+	case probeOtherOwner:
+		// Another user's hub holds the port. Its token is that user's, so it
+		// is never joined: start this user's own hub on the next free port.
+		joined = false
+		opts.Port = hubPortAfterOtherOwner(opts)
+		if info, err = spawnHub(g, home, opts); err != nil {
+			return err
+		}
 	case probeForeign:
 		return fmt.Errorf("%s", portInUseGuidance(addr, opts.Port, errors.New("held by a program that is not a GraphLume hub")))
 	default:
@@ -421,7 +451,7 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	if g.JSON {
 		if err := emitJSON(out, map[string]any{
 			"url": shown, "login_url": login, "project": proj.ID, "hub_pid": info.PID, "hub_version": info.Version,
-			"address": info.Address, "joined": joined,
+			"address": info.Address, "joined": joined, "restarted_from": restartedFrom,
 		}); err != nil {
 			return err
 		}
@@ -436,7 +466,9 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		u.TreeItem(false, "Hub:     PID %d · %s · %s", info.PID, info.Address, how)
 		u.TreeItem(false, "Others:  graphlume ui projects · graphlume ui attach <id>")
 		u.TreeItem(true, "Stop:    graphlume ui stop")
-		if info.Version != "" && info.Version != Version {
+		if restartedFrom != "" {
+			u.Info("Restarted the portal hub: it was GraphLume %s, now %s.", restartedFrom, Version)
+		} else if info.Version != "" && info.Version != Version {
 			u.Warn("The running hub is GraphLume %s; this is %s. Restart it to use this version: graphlume ui stop && graphlume ui",
 				info.Version, Version)
 		}
@@ -451,6 +483,65 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		openBrowser(open)
 	}
 	return nil
+}
+
+// hubIsOlder reports whether the hub's build is a release older than this
+// one. A version that is not vMAJOR.MINOR.PATCH (a development build, an
+// unnamed one) is never "older": it is left running.
+func hubIsOlder(hub, self string) bool {
+	h, ok1 := releaseTriple(hub)
+	s, ok2 := releaseTriple(self)
+	if !ok1 || !ok2 {
+		return false
+	}
+	for i := range h {
+		if h[i] != s[i] {
+			return h[i] < s[i]
+		}
+	}
+	return false
+}
+
+func releaseTriple(v string) ([3]int, bool) {
+	var t [3]int
+	v = strings.TrimPrefix(v, "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return t, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return t, false
+		}
+		t[i] = n
+	}
+	return t, true
+}
+
+// restartOlderHub stops the hub that answered the probe, when the process
+// registry lists a portal with that pid at that address (the probe is
+// unauthenticated: its pid alone is not trusted). It reports whether the hub
+// is gone; on false the caller joins it and warns.
+func restartOlderHub(info hubInfo) bool {
+	entries, err := hubProcesses()
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Command != "ui" || e.PID <= 0 || e.PID == os.Getpid() || e.PID != info.PID || e.Addr != info.Address {
+			continue
+		}
+		if killHubProcess(e.PID) != nil {
+			return false
+		}
+		forgetHub(e.PID)
+		return true
+	}
+	return false
 }
 
 // hubStopWait is how long ui stop waits for a hub to end after asking it to:
