@@ -239,6 +239,9 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 	if mode != searchLexical {
 		resp, err := s.searchByMeaning(ctx, runID, status, mode, args.Query, match, limit, rewritten, expand)
 		if err == nil {
+			if embedNote := s.embeddingJobNote(); embedNote != "" {
+				resp.Notes = append(resp.Notes, embedNote)
+			}
 			resp.Notes = append(resp.Notes, expandNotes...)
 			if mode == searchSemantic && len(expand) > 0 {
 				resp.Notes = append(resp.Notes, "The expand terms were not searched: mode semantic ranks symbols "+
@@ -252,7 +255,10 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		if !errors.Is(err, devctx.ErrSemanticUnavailable) {
 			return searchFailure(args.Query, err)
 		}
-		// Fail open: the lexical answer, and one note saying why.
+		// Fail open: the lexical answer, and one note saying why. The
+		// embedding job's progress is not mentioned: semantic search is off
+		// or has no usable vectors, and a progress file left by a disable
+		// or a job that died would claim vectors are coming.
 		modeNote = "Semantic search could not answer (" + err.Error() + "), so this is a lexical search."
 	}
 

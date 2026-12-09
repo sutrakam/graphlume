@@ -916,7 +916,11 @@ OVERVIEW
 
 3. GLOBAL MACHINE STATE & CACHE
    - Directory: ~/.graphlume/
-     Contains 'registry.json' (global project catalog) and 'registry.lock'.
+     Contains 'registry.json' (global project catalog), 'registry.lock' and
+     'stores/' (the shared index stores: one per repository, holding the
+     committed indexes its worktrees and clones start from). A project's
+     .graphlume/store.json names its store; cleaning one project keeps the
+     store, which other checkouts use.
    Target Flag: --everything
 
 4. CODING AGENT MCP CONFIGURATIONS

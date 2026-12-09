@@ -19,9 +19,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
 	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -406,4 +408,59 @@ func setAsideIfForeign(ctx stdctx.Context, path string) (aside, why string, err 
 	}
 	aside, err = setAsideForeignIndex(path)
 	return aside, why, err
+}
+
+// sharedStoreFor opens the shared store of the project g serves
+// (internal/sharedstore), or returns nil when it is off (storage.shared,
+// GRAPHLUME_SHARED_STORE) or the project has none: not a git repository, or
+// one with no commit and no origin. A store GraphLume refuses (another user
+// owns it, or others can write it) is reported and not used. A committed
+// index is seeded only if it verifies under this machine's index key, and
+// the seeded copy is stamped anew.
+func sharedStoreFor(g *Global) *sharedstore.Store {
+	cfg := g.Config()
+	if cfg.RepoRoot == "" || !sharedstore.Enabled(cfg.Storage.Shared) {
+		return nil
+	}
+	if _, err := sharedstore.Key(cfg.RepoRoot); err != nil {
+		return nil
+	}
+	s, err := sharedstore.Open(cfg.RepoRoot, indexSettingsHash(g), machineIndexKey)
+	if err != nil {
+		g.Log().Warn("the shared index store is not used", "err", err)
+		return nil
+	}
+	return s
+}
+
+// indexSettingsHash names what an index of this project depends on besides
+// its commit: the project's .graphlume.yml, the workspace scope, the
+// extractor versions and the schema. A committed index built under other
+// settings is never seeded.
+func indexSettingsHash(g *Global) string {
+	cfg := g.Config()
+	var yml []byte
+	if cfg.RepoConfigFile != "" {
+		yml, _ = os.ReadFile(cfg.RepoConfigFile) //nolint:gosec // G304: the project's own config file
+	}
+	latest, _ := store.LatestVersion()
+	return sharedstore.SettingsHash(string(yml), "workspace="+g.Workspace, extractver.Describe(), fmt.Sprintf("schema=%d", latest))
+}
+
+// commitToSharedStore publishes the index at primary as the committed index
+// of HEAD when the checkout is clean, and points the checkout at the store.
+// A failure only means the next checkout builds its own index.
+func commitToSharedStore(ctx stdctx.Context, g *Global, s *sharedstore.Store, primary string) {
+	if s == nil {
+		return
+	}
+	root := g.Config().RepoRoot
+	if head, ok := sharedstore.HeadIfClean(ctx, root); ok {
+		if err := s.CommitIndex(head, s.SettingsHash, primary); err != nil {
+			g.Log().Warn("the index was not added to the shared store", "err", err)
+		}
+	}
+	if err := s.WritePointer(root, ""); err != nil {
+		g.Log().Warn("could not write "+IndexDir+"/"+sharedstore.PointerFile, "err", err)
+	}
 }

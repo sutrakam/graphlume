@@ -2134,6 +2134,7 @@ storage:                        # process-wide SQLite settings; all off by defau
   publish: atomic               # atomic | flip. flip: old revision removed after publishing, in short steps
   batch_max_age: ""             # duration, e.g. 250ms. A write batch commits when this old even if not full; unset = off
   file_text: inline             # accepted for older configs; changes nothing (text is always in file_blobs)
+  shared: true                  # bool. Share committed indexes across a repository's worktrees and clones. Env GRAPHLUME_SHARED_STORE wins
 freshness:                      # how processes share an index
   async_refresh: false          # bool. Answer a tool call without waiting for the edit check (may miss an edit just made)
   writer_lease: true            # bool. One serve per repository writes the index; the others read
@@ -2181,12 +2182,14 @@ index:
 | `storage.publish` | `atomic` | `flip`: publishing a new revision only switches which one is current; the previous revision is removed afterwards in transactions of about 200 ms, so readers and other writers never wait seconds on a publish. Until removal finishes the index holds both revisions on disk. |
 | `storage.batch_max_age` | unset | A duration such as `250ms`. An index write batch (1,000 rows) also commits once it has been open that long, so a slow parse cannot hold the write lock, or let the WAL grow, for as long as it takes to fill a batch. Unset keeps commits at 1,000 rows only. |
 | `storage.file_text` | `inline` | Accepted for configs written for earlier releases, and changes nothing. Every index keeps each file's text once, zstd-compressed, in `file_blobs`; `files_fts` indexes it without keeping a copy, and `search` reads the text back from `file_blobs`. |
+| `storage.shared` | `true` | `graphlume init --index` on a clean checkout publishes a read-only copy of its index to `~/.graphlume/stores/<key>/`, one store per repository (keyed by its `origin` URL, or its first commit without one) and one copy per commit and settings. A new worktree or clone of the same repository then starts its index from the copy for `HEAD`, or for the nearest of its last 200 ancestors, and indexes only what differs. A copy is used only if this machine stamped it, and a store another user owns or can write is refused. `.graphlume/store.json` names the checkout's store. Committed indexes no branch tip's newest 3 need and older than 30 days are pruned once a day. `false` keeps every index in its checkout only, as before. |
 | `accuracy.indexers.declined` | unset | The guided setup in `graphlume init` writes here each offer you answered no to (`toolchain:dotnet`, `indexer:scip-python`, `repo-build:<directory>`), so it is offered again only at a terminal, with no as the default (Enter keeps it skipped). `graphlume indexers install --ask-again` empties it |
 
 Every `storage.*` key is read from the user config's `storage:` block only; a
-`.graphlume.yml` has no `storage:` key. Only `GRAPHLUME_SQLITE_OFD_LOCK` and
-`GRAPHLUME_SQLITE_FDATASYNC` (`1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`)
-override the file; no other `storage.*` key has an environment variable.
+`.graphlume.yml` has no `storage:` key. Only `GRAPHLUME_SQLITE_OFD_LOCK`,
+`GRAPHLUME_SQLITE_FDATASYNC` and `GRAPHLUME_SHARED_STORE`
+(`1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`) override the file; no other
+`storage.*` key has an environment variable.
 
 **The WAL stays bounded.** Whatever these keys say, the write-ahead log
 (`index.db-wal`) is watched while the index is open for writing: once it passes

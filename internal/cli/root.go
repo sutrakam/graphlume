@@ -82,6 +82,9 @@ type Global struct {
 	// sem is the semantic model for this command, loaded on first use.
 	semOnce sync.Once
 	sem     *semanticRuntime
+	// embedDeferred: index passes publish without vectors; see
+	// setEmbedDeferred.
+	embedDeferred bool
 
 	// osPolicy reads the administrator's policy file; nil reads
 	// security.PolicyPath(). A test hands newRoot a Global whose osPolicy

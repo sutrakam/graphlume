@@ -9,6 +9,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
 )
 
 // registerThisProject adds the project to ~/.graphlume/registry.json so
@@ -41,6 +42,7 @@ const compilerCacheMaxAge = 30 * 24 * time.Hour
 // at the end of a background enrichment; a failure only leaves them for the
 // next one.
 func pruneCompilerCaches(g *Global) {
+	pruneSharedStore(g)
 	if os.Getenv(pipeline.SCIPCacheEnv) != "" {
 		return // the caller's directory, not GraphLume's to tidy
 	}
@@ -58,5 +60,24 @@ func pruneCompilerCaches(g *Global) {
 	}
 	if n, freed, err := pipeline.PruneCompilerCache(keep, compilerCacheMaxAge, false); err == nil && n > 0 {
 		g.Log().Info("removed the compiler caches of repositories no longer in use", "caches", n, "size", humanBytes(freed))
+	}
+}
+
+// pruneSharedStore removes, at most once a day, the committed indexes of the
+// project's shared store that no branch needs: it keeps the newest
+// sharedstore.PruneKeepPerTip on each branch tip's history and every one
+// committed in the last sharedstore.PruneMaxAge. A checkout that does not
+// use the store (no .graphlume/store.json) leaves it alone.
+func pruneSharedStore(g *Global) {
+	root := g.Config().RepoRoot
+	if _, ok := sharedstore.ReadPointer(root); !ok {
+		return
+	}
+	s := sharedStoreFor(g)
+	if s == nil {
+		return
+	}
+	if n, err := s.PruneIfDue(root, time.Now()); err == nil && n > 0 {
+		g.Log().Info("removed committed indexes no branch needs from the shared store", "indexes", n, "store", s.Dir)
 	}
 }

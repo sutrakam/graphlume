@@ -3,9 +3,11 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
 )
 
 // semanticOffNote is what a caller that asked for meaning is told when the
@@ -138,4 +140,23 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 		resp.Notes = append(resp.Notes, "No file matches this query by text or by meaning. Try a shorter term.")
 	}
 	return resp, nil
+}
+
+// embeddingJobNote is the note a search answered by meaning carries while
+// the embedding job (semantic.JobFile in the index directory) has not
+// finished: the graph was published first, and meaning reaches only the
+// symbols embedded so far. Empty when there is no job or it is done. It
+// says how far the vectors are, not that a job is running: one that died
+// is finished by `graphlume semantic embed`. A search that fell back to
+// text does not carry it.
+func (s *Server) embeddingJobNote() string {
+	if s.deps.MetaDir == "" {
+		return ""
+	}
+	p, ok := semantic.ReadJob(filepath.Join(s.deps.MetaDir, semantic.JobFile))
+	if !ok || p.Finished() {
+		return ""
+	}
+	return fmt.Sprintf("degraded: embeddings %d%% done; results by meaning cover only the symbols embedded so far "+
+		"(`graphlume semantic status` shows the job; `graphlume semantic embed` finishes one that stopped).", p.Percent())
 }

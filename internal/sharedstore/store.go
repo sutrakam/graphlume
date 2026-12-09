@@ -1,0 +1,225 @@
+package sharedstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
+)
+
+// EnvShared turns the shared store off for one run when it is 0, false, no
+// or off, whatever the user config says.
+const EnvShared = "GRAPHLUME_SHARED_STORE"
+
+// PointerFile is the checkout's pointer to its store, in .graphlume/.
+const PointerFile = "store.json"
+
+// indexDir and indexFile are the checkout's .graphlume/index.db.
+const (
+	indexDir  = ".graphlume"
+	indexFile = "index.db"
+)
+
+// BaseDir is the directory every store lives under; a test points it
+// elsewhere.
+var BaseDir = func() string { return download.UserDir("stores") }
+
+// currentUID is this process's user; a test pretends to be another.
+var currentUID = os.Getuid
+
+// Enabled reports whether the shared store is used: shared is the user
+// config's storage.shared (nil when unset, which means on), and
+// GRAPHLUME_SHARED_STORE wins over it.
+func Enabled(shared *bool) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(EnvShared))) {
+	case "0", "false", "no", "off":
+		return false
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return shared == nil || *shared
+}
+
+// Store is one repository's shared store.
+type Store struct {
+	// Dir is ~/.graphlume/stores/<Key>.
+	Dir string
+	Key string
+	// SettingsHash names the committed indexes this checkout may seed from.
+	SettingsHash string
+	// StampKey is this machine's index key (the one store.SetStampKey is
+	// given): a committed index is seeded only if it verifies under it.
+	StampKey func() ([]byte, error)
+}
+
+// Open finds, or makes, the store of the repository at root. A store
+// directory another user owns, or that others can write, is refused.
+func Open(root, settingsHash string, stampKey func() ([]byte, error)) (*Store, error) {
+	key, err := Key(root)
+	if err != nil {
+		return nil, err
+	}
+	base := BaseDir()
+	if base == "" {
+		return nil, errors.New("no shared store: GraphLume has no home directory (set HOME)")
+	}
+	dir := filepath.Join(base, key)
+	if err := os.MkdirAll(filepath.Join(dir, commitsDir), 0o700); err != nil {
+		return nil, fmt.Errorf("create the shared store %s: %w", dir, err)
+	}
+	for _, p := range []string{base, dir, filepath.Join(dir, commitsDir)} {
+		if err := checkDir(p); err != nil {
+			return nil, err
+		}
+	}
+	return &Store{Dir: dir, Key: key, SettingsHash: settingsHash, StampKey: stampKey}, nil
+}
+
+// checkDir refuses p unless it is a real directory this user owns and only
+// this user can write.
+func checkDir(p string) error {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("the shared store %s is not a directory, so GraphLume does not use it", p)
+	}
+	return checkOwner(p, fi)
+}
+
+// commitsDir holds the committed indexes, one directory each.
+const commitsDir = "commits"
+
+// hexName is a commit id or a settings hash: nothing that can name a path.
+var hexName = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+// entryName is the directory name of the committed index of commit under
+// settingsHash.
+func entryName(commit, settingsHash string) string { return commit + "-" + settingsHash }
+
+// committedPath is the committed index of commit under settingsHash.
+func (s *Store) committedPath(commit, settingsHash string) string {
+	return filepath.Join(s.Dir, commitsDir, entryName(commit, settingsHash), indexFile)
+}
+
+// CommitIndex publishes a copy of the index at db as the committed index of
+// commit under settingsHash. The copy is written with VACUUM INTO, so it is a
+// consistent snapshot even while db is open, and made read-only; an index
+// already committed for the pair is left as it is.
+func (s *Store) CommitIndex(commit, settingsHash string, db string) error {
+	if !hexName.MatchString(commit) {
+		return fmt.Errorf("commit the index: %q is not a commit id", commit)
+	}
+	if !safeName(settingsHash) {
+		return fmt.Errorf("commit the index: %q is not a settings hash", settingsHash)
+	}
+	final := filepath.Dir(s.committedPath(commit, settingsHash))
+	if _, err := os.Lstat(final); err == nil {
+		return nil
+	}
+	tmp, err := os.MkdirTemp(filepath.Join(s.Dir, commitsDir), ".publish-")
+	if err != nil {
+		return fmt.Errorf("commit the index: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	out := filepath.Join(tmp, indexFile)
+	ctx := context.Background()
+	src, err := store.Open(ctx, store.Options{Path: db, ReadOnly: true, SingleConn: true})
+	if err != nil {
+		return fmt.Errorf("commit the index: open %s: %w", db, err)
+	}
+	_, err = src.ExecContext(ctx, `VACUUM INTO ?`, out)
+	_ = src.Close()
+	if err != nil {
+		return fmt.Errorf("commit the index: copy %s: %w", db, err)
+	}
+	if err := os.Chmod(out, 0o400); err != nil {
+		return fmt.Errorf("commit the index: %w", err)
+	}
+	if err := os.Rename(tmp, final); err != nil {
+		if _, serr := os.Lstat(final); serr == nil {
+			return nil // another checkout published it first
+		}
+		return fmt.Errorf("commit the index: %w", err)
+	}
+	return nil
+}
+
+// safeName reports whether a settings hash is a plain name: letters, digits,
+// '-' and '_' only, so it cannot name another path.
+func safeName(s string) bool {
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// Pointer is the content of a checkout's .graphlume/store.json.
+type Pointer struct {
+	Key          string `json:"key"`
+	Dir          string `json:"dir"`
+	SettingsHash string `json:"settings_hash,omitempty"`
+	SeededFrom   string `json:"seeded_from,omitempty"`
+	Updated      string `json:"updated"`
+}
+
+// WritePointer records in root's .graphlume/store.json that the checkout uses
+// s; seededFrom is the commit its index was seeded from, or "".
+func (s *Store) WritePointer(root, seededFrom string) error {
+	p := Pointer{Key: s.Key, Dir: s.Dir, SettingsHash: s.SettingsHash, SeededFrom: seededFrom,
+		Updated: time.Now().UTC().Format(time.RFC3339)}
+	if old, ok := ReadPointer(root); ok && seededFrom == "" && old.Key == s.Key {
+		p.SeededFrom = old.SeededFrom
+	}
+	data, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(root, indexDir)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+PointerFile+"-*")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(append(data, '\n'))
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(tmp.Name())
+		return errors.Join(werr, cerr)
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(dir, PointerFile)); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return nil
+}
+
+// ReadPointer reads root's .graphlume/store.json.
+func ReadPointer(root string) (Pointer, bool) {
+	var p Pointer
+	data, err := os.ReadFile(filepath.Join(root, indexDir, PointerFile)) //nolint:gosec // G304: the checkout's own pointer file
+	if err != nil {
+		return p, false
+	}
+	if json.Unmarshal(data, &p) != nil || p.Dir == "" {
+		return p, false
+	}
+	return p, true
+}
+
+// isNotExist reports a missing path.
+func isNotExist(err error) bool { return errors.Is(err, fs.ErrNotExist) }

@@ -18,7 +18,8 @@ func newUninstallCmd(g *Global) *cobra.Command {
   - stops running graphlume processes (serve, watch)
   - unregisters the MCP server from every coding agent it was added to
   - removes git hooks, injected guidance and .graphlume/ from every registered project
-  - removes ~/.graphlume (the project registry and downloaded indexers)
+  - removes ~/.graphlume (the project registry, downloaded indexers and the
+    shared index stores)
 
 The binary itself stays unless --self is given. A binary installed by
 Homebrew, Scoop or WinGet is left for that package manager to remove.
