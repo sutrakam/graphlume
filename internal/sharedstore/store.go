@@ -100,6 +100,13 @@ func checkDir(p string) error {
 // commitsDir holds the committed indexes, one directory each.
 const commitsDir = "commits"
 
+// parseCacheDir holds the repository's parse cache (internal/parsecache),
+// shared by every checkout that uses the store.
+const parseCacheDir = "parse"
+
+// ParseCacheDir is where the store keeps its parse cache.
+func (s *Store) ParseCacheDir() string { return filepath.Join(s.Dir, parseCacheDir) }
+
 // hexName is a commit id or a settings hash: nothing that can name a path.
 var hexName = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 

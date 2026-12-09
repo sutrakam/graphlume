@@ -145,39 +145,72 @@ func readSection(dir string, e entry) ([]byte, error) {
 	return buf, nil
 }
 
-// appendSection appends z to pack n and returns where it landed. The caller
-// holds the writer lock, so the pack's size is the offset: bytes a crashed
-// writer left behind with no index entry are skipped over, never reused.
-func appendSection(dir string, n int, z []byte) (int64, error) {
-	f, err := safefile.OpenNoFollow(filepath.Join(dir, packName(n)), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+// packAppender appends sections to the packs, keeping the pack it writes
+// open and syncing it once, when it rolls over to the next or is closed,
+// rather than once a section. The caller holds the cache's lock.
+type packAppender struct {
+	dir  string
+	n    int
+	max  int64
+	f    *os.File
+	size int64
+}
+
+// add appends z, starting the next pack when z would take this one past
+// max, and returns where it landed.
+func (a *packAppender) add(z []byte) (pack int, off int64, err error) {
+	if a.f != nil && a.size > 0 && a.size+int64(len(z)) > a.max {
+		if err := a.close(); err != nil {
+			return 0, 0, err
+		}
+		a.n++
+	}
+	if a.f == nil {
+		if err := a.open(); err != nil {
+			return 0, 0, err
+		}
+		if a.size > 0 && a.size+int64(len(z)) > a.max {
+			if err := a.close(); err != nil {
+				return 0, 0, err
+			}
+			a.n++
+			if err := a.open(); err != nil {
+				return 0, 0, err
+			}
+		}
+	}
+	if _, err := a.f.Write(z); err != nil {
+		return 0, 0, err
+	}
+	off = a.size
+	a.size += int64(len(z))
+	return a.n, off, nil
+}
+
+func (a *packAppender) open() error {
+	f, err := safefile.OpenNoFollow(filepath.Join(a.dir, packName(a.n)), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	fi, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return 0, err
+		return err
 	}
-	off := fi.Size()
-	if _, err := f.Write(z); err != nil {
-		f.Close()
-		return 0, err
-	}
-	if err := safefile.Sync(f); err != nil {
-		f.Close()
-		return 0, err
-	}
-	return off, f.Close()
+	a.f, a.size = f, fi.Size()
+	return nil
 }
 
-// packSize is pack n's size on disk, 0 when it does not exist yet.
-func packSize(dir string, n int) (int64, error) {
-	fi, err := os.Lstat(filepath.Join(dir, packName(n)))
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
+// close syncs and closes the open pack, if any.
+func (a *packAppender) close() error {
+	if a.f == nil {
+		return nil
 	}
-	if err != nil {
-		return 0, err
+	f := a.f
+	a.f = nil
+	if err := safefile.Sync(f); err != nil {
+		f.Close()
+		return err
 	}
-	return fi.Size(), nil
+	return f.Close()
 }

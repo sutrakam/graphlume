@@ -22,6 +22,8 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
 	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/parsecache"
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -431,6 +433,22 @@ func sharedStoreFor(g *Global) *sharedstore.Store {
 		return nil
 	}
 	return s
+}
+
+// parseCacheFor opens the parse cache in the shared store of the project g
+// serves, or returns nil when there is no store (see sharedStoreFor) or the
+// cache cannot be opened: then every file is parsed, as without a store.
+func parseCacheFor(g *Global) pipeline.ParseCache {
+	s := sharedStoreFor(g)
+	if s == nil {
+		return nil
+	}
+	c, err := parsecache.Open(s.ParseCacheDir())
+	if err != nil {
+		g.Log().Warn("the parse cache is not used", "err", err)
+		return nil
+	}
+	return c
 }
 
 // indexSettingsHash names what an index of this project depends on besides

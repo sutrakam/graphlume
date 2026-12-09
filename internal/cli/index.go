@@ -575,6 +575,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	// server the process counter also holds every earlier pass.
 	panicsBefore := parse.RecoveredPanics.Load()
 	runner := pipeline.NewRunner(walker, pipeline.Options{
+		ParseCache:   parseCacheFor(g),
 		Workers:      workers,
 		MemoryLimit:  limiter.SizingLimit(),
 		Streaming:    streaming,
@@ -871,6 +872,7 @@ func refreshIndex(
 		Engine:       pipeline.EngineFrom(g.Config().IncrementalEngine),
 		GoTypesScope: g.Config().GoTypesScope,
 		GoTypes:      goTypesSession(),
+		ParseCache:   parseCacheFor(g),
 	}
 	if g.refreshBatch > 0 && g.refreshResolveCap > 0 {
 		ropts.ResolveCap = g.refreshResolveCap

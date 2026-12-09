@@ -94,3 +94,19 @@ func TestSharedStoreOffKeepsTheLayout(t *testing.T) {
 		})
 	}
 }
+
+// An index pass keeps what it parsed in the shared store's parse cache, so a
+// later pass over the same bytes (another checkout, a branch switch back)
+// reads it instead of parsing.
+func TestIndexFillsSharedParseCache(t *testing.T) {
+	home := isolateHome(t)
+	t.Setenv(sharedstore.EnvShared, "")
+	root := sharedStoreRepo(t)
+	if out, err := run(t, root, "init", "--index"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	m, _ := filepath.Glob(filepath.Join(home, ".graphlume", "stores", "*", "parse", "*", "index.json"))
+	if len(m) != 1 {
+		t.Fatalf("parse cache indexes %v, want 1", m)
+	}
+}

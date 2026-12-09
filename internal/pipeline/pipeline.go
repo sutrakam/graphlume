@@ -158,6 +158,10 @@ type Stats struct {
 	// incremental pass sees a later edit; a non-zero count only says the
 	// build raced the editor.
 	FilesChangedDuringIndex int64
+	// FilesFromCache counts files whose parse result came from the parse
+	// cache (Options.ParseCache) instead of a parse. They are counted in
+	// FilesIndexed and FilesSkipped as a parsed file would be.
+	FilesFromCache int64
 
 	// Reconciliation proves the run covered everything it discovered, which is
 	// a separate guarantee from the registry's atomic swap proving it was
@@ -316,6 +320,10 @@ type Options struct {
 	// Parsers resolves a file to its parser. Defaults to parse.NewRegistry().
 	Parsers parse.Registry
 
+	// ParseCache, when set, is asked for a file's result before it is
+	// parsed, and keeps what a parse yields. Nil parses every file.
+	ParseCache ParseCache
+
 	// OnProgress, when set, is called as files complete. It must be cheap and
 	// safe for concurrent use.
 	OnProgress func(done, total int64)
@@ -347,6 +355,8 @@ const StreamingThreshold = 200_000
 type Runner struct {
 	walker  *fs.Walker
 	parsers parse.Registry
+	// cached is the parse cache's wrapper of parsers; nil without a cache.
+	cached  *cachedParsers
 	workers int
 	budget  *memBudget
 	// drainThreshold is the heap size above which pooled parser memory is
@@ -376,6 +386,7 @@ func NewRunner(walker *fs.Walker, opts Options) *Runner {
 		// large" means.
 		r.parsers = parse.NewRegistry(parse.WithMaxSourceBytes(int(walker.MaxFileSize())))
 	}
+	r.parsers, r.cached = withParseCache(r.parsers, opts.ParseCache)
 	if r.workers <= 0 {
 		r.workers = DefaultWorkers(opts.MemoryLimit)
 	}
@@ -716,6 +727,7 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	// Leaving them reachable would keep the indexer's peak footprint resident
 	// for the lifetime of a long-running `graphlume watch`.
 	r.drainPools()
+	r.cached.flush()
 
 	stats.FilesIndexed = indexed.Load()
 	stats.FilesSkipped = skipped.Load()
@@ -724,6 +736,7 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	stats.References = refs.Load()
 	stats.Imports = imports.Load()
 	stats.FilesChangedDuringIndex = r.changedDuringIndex.Load()
+	stats.FilesFromCache = r.cached.fromCache()
 
 	// Reconcile once, after wg.Wait, so every counter is final and no worker
 	// can still be mutating one. Arithmetic over settled values: no lock, no

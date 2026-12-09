@@ -61,6 +61,11 @@ type Cache struct {
 	mu    sync.Mutex
 	index indexFile
 	seen  indexStamp // index.json as it was when index was loaded
+
+	// smu guards the sections Stage holds until they are written.
+	smu         sync.Mutex
+	staged      []section
+	stagedBytes int64
 }
 
 type indexStamp struct {
@@ -129,25 +134,82 @@ func (c *Cache) Put(blob [32]byte, r *parse.Result) error {
 
 // PutAll is Put for many blobs, with one lock and one index rewrite.
 func (c *Cache) PutAll(results map[[32]byte]*parse.Result) error {
-	type section struct {
-		key string
-		z   []byte
-		sum [32]byte
-	}
 	secs := make([]section, 0, len(results))
 	for blob, r := range results {
-		if r == nil {
-			continue
-		}
-		z, sum, err := encodeSection(r)
+		s, ok, err := c.encode(blob, r)
 		if err != nil {
 			return err
 		}
-		if int64(len(z)) > c.packMax {
-			return fmt.Errorf("parse cache: a %d-byte section does not fit a %d-byte pack", len(z), c.packMax)
+		if ok {
+			secs = append(secs, s)
 		}
-		secs = append(secs, section{key: hex.EncodeToString(blob[:]), z: z, sum: sum})
 	}
+	return c.write(secs)
+}
+
+// section is one encoded result, ready to append.
+type section struct {
+	key string
+	z   []byte
+	sum [32]byte
+}
+
+// encode makes r's section; ok is false for a nil r.
+func (c *Cache) encode(blob [32]byte, r *parse.Result) (section, bool, error) {
+	if r == nil {
+		return section{}, false, nil
+	}
+	z, sum, err := encodeSection(r)
+	if err != nil {
+		return section{}, false, err
+	}
+	if int64(len(z)) > c.packMax {
+		return section{}, false, fmt.Errorf("parse cache: a %d-byte section does not fit a %d-byte pack", len(z), c.packMax)
+	}
+	return section{key: hex.EncodeToString(blob[:]), z: z, sum: sum}, true, nil
+}
+
+// stageFlushBytes is how many encoded bytes Stage holds before it writes
+// them: a parse stage publishes in batches, not one index rewrite a file.
+const stageFlushBytes = 8 << 20
+
+// Stage is Put deferred: r is encoded now, so the caller may change it
+// afterwards, and written with the others staged at the next Flush, or by
+// this call once the staged sections pass stageFlushBytes. A staged result
+// is not answered by Get until it is written.
+func (c *Cache) Stage(blob [32]byte, r *parse.Result) error {
+	s, ok, err := c.encode(blob, r)
+	if err != nil || !ok {
+		return err
+	}
+	c.smu.Lock()
+	c.staged = append(c.staged, s)
+	c.stagedBytes += int64(len(s.z))
+	if c.stagedBytes < stageFlushBytes {
+		c.smu.Unlock()
+		return nil
+	}
+	secs := c.takeStagedLocked()
+	c.smu.Unlock()
+	return c.write(secs)
+}
+
+// Flush writes every staged result.
+func (c *Cache) Flush() error {
+	c.smu.Lock()
+	secs := c.takeStagedLocked()
+	c.smu.Unlock()
+	return c.write(secs)
+}
+
+func (c *Cache) takeStagedLocked() []section {
+	secs := c.staged
+	c.staged, c.stagedBytes = nil, 0
+	return secs
+}
+
+// write appends secs to the packs and publishes them in index.json.
+func (c *Cache) write(secs []section) error {
 	if len(secs) == 0 {
 		return nil
 	}
@@ -169,23 +231,23 @@ func (c *Cache) PutAll(results map[[32]byte]*parse.Result) error {
 		entries[k] = v
 	}
 	added := 0
+	app := &packAppender{dir: c.dir, n: idx.Pack, max: c.packMax}
+	defer func() { _ = app.close() }()
 	for _, s := range secs {
 		if _, ok := entries[s.key]; ok {
 			continue
 		}
-		size, err := packSize(c.dir, idx.Pack)
+		pack, off, err := app.add(s.z)
 		if err != nil {
 			return fmt.Errorf("parse cache: %w", err)
 		}
-		if size > 0 && size+int64(len(s.z)) > c.packMax {
-			idx.Pack++
-		}
-		off, err := appendSection(c.dir, idx.Pack, s.z)
-		if err != nil {
-			return fmt.Errorf("parse cache: %w", err)
-		}
-		entries[s.key] = entry{Pack: idx.Pack, Off: off, Len: int64(len(s.z)), SHA256: hex.EncodeToString(s.sum[:])}
+		idx.Pack = pack
+		entries[s.key] = entry{Pack: pack, Off: off, Len: int64(len(s.z)), SHA256: hex.EncodeToString(s.sum[:])}
 		added++
+	}
+	// The sections are synced before the index names them.
+	if err := app.close(); err != nil {
+		return fmt.Errorf("parse cache: %w", err)
 	}
 	if added == 0 {
 		return nil

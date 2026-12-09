@@ -389,3 +389,39 @@ func TestIdentityChangesWhenExtractorChanges(t *testing.T) {
 		t.Error("a build whose extractor changed kept the same identity")
 	}
 }
+
+// TestStagedResultsAreWrittenOnFlush: a staged result is encoded when staged
+// (a later change to it is not what is cached) and answers after Flush, from
+// this Cache and from another one over the same directory.
+func TestStagedResultsAreWrittenOnFlush(t *testing.T) {
+	dir := t.TempDir()
+	c, err := OpenIdentity(dir, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := sampleResult("Staged")
+	want := sampleResult("Staged")
+	if err := c.Stage(blobOf("staged"), r); err != nil {
+		t.Fatal(err)
+	}
+	r.Symbols[0].Name = "ChangedAfterStage"
+	if _, ok := c.Get(blobOf("staged")); ok {
+		t.Fatal("a staged result answered before Flush")
+	}
+	if err := c.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := c.Get(blobOf("staged"))
+	if !ok {
+		t.Fatal("miss after Flush")
+	}
+	sameResult(t, got, want)
+
+	other, err := OpenIdentity(dir, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := other.Get(blobOf("staged")); !ok {
+		t.Error("another cache over the directory misses after Flush")
+	}
+}
