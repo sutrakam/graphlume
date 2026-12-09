@@ -1,0 +1,88 @@
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
+)
+
+// cancellingEmbedder cancels the job's context at its n-th embedding: the
+// process killed part-way through a step.
+type cancellingEmbedder struct {
+	semantic.Embedder
+	at, calls int
+	cancel    context.CancelFunc
+}
+
+func (c *cancellingEmbedder) Embed(text string) semantic.Vector {
+	c.calls++
+	if c.calls == c.at {
+		c.cancel()
+	}
+	return c.Embedder.Embed(text)
+}
+
+// TestEmbeddingJobResumesAfterKill: the job embeds in committed steps. A job
+// killed in its second step keeps the first step's vectors and a progress
+// file saying how far it got; the next job embeds only the rest, and ends
+// with the vectors a single EmbedRun would have written.
+func TestEmbeddingJobResumesAfterKill(t *testing.T) {
+	ctx := context.Background()
+	reg, db, run := seedSymbols(t, paymentSymbols())
+	path := filepath.Join(t.TempDir(), semantic.JobFile)
+	model := tinyModel(t)
+
+	killed, cancel := context.WithCancel(ctx)
+	defer cancel()
+	first := &cancellingEmbedder{Embedder: model, at: 2, cancel: cancel}
+	_, err := RunEmbedJob(killed, reg, EmbedOptions{Model: first, ModelSHA256: "sha-tiny"}, path, EmbedJobConfig{Batch: 1})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("killed job returned %v, want context.Canceled", err)
+	}
+	if n := len(embeddingRows(t, db)); n != 1 {
+		t.Fatalf("after the kill the index holds %d vectors, want the first step's 1", n)
+	}
+	p, ok := semantic.ReadJob(path)
+	if !ok || p.State != semantic.JobRunning || p.Done != 1 || p.Total != 4 || p.RunID != run {
+		t.Fatalf("progress after the kill = %+v (ok %v), want run %d, 1 of 4, running", p, ok, run)
+	}
+	if cur, _ := VectorsCurrent(ctx, reg, run, EmbedOptions{Model: model, ModelSHA256: "sha-tiny"}); cur {
+		t.Error("a half-done job reads as current")
+	}
+
+	again := &countingEmbedder{Embedder: model}
+	final, err := RunEmbedJob(ctx, reg, EmbedOptions{Model: again, ModelSHA256: "sha-tiny"}, path, EmbedJobConfig{Batch: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.calls.Load(); got != 3 {
+		t.Errorf("the resumed job embedded %d symbols, want only the 3 left", got)
+	}
+	if !final.Finished() || final.Done != 4 || final.Total != 4 {
+		t.Errorf("final progress = %+v, want 4 of 4, done", final)
+	}
+	if p, _ := semantic.ReadJob(path); !p.Finished() || p.Percent() != 100 {
+		t.Errorf("progress file after the job = %+v, want done", p)
+	}
+	if cur, err := VectorsCurrent(ctx, reg, run, EmbedOptions{Model: model, ModelSHA256: "sha-tiny"}); err != nil || !cur {
+		t.Errorf("after the job the vectors are not current (%v)", err)
+	}
+
+	// The same bytes as one EmbedRun over a fresh copy.
+	reg2, db2, run2 := seedSymbols(t, paymentSymbols())
+	if _, err := EmbedRun(ctx, reg2, run2, EmbedOptions{Model: model, ModelSHA256: "sha-tiny"}); err != nil {
+		t.Fatal(err)
+	}
+	want, got := embeddingRows(t, db2), embeddingRows(t, db)
+	if len(want) != len(got) {
+		t.Fatalf("job wrote %d vectors, EmbedRun %d", len(got), len(want))
+	}
+	for fqn, w := range want {
+		if string(got[fqn]) != string(w) {
+			t.Errorf("%s: the job's vector differs from EmbedRun's", fqn)
+		}
+	}
+}

@@ -41,6 +41,14 @@ type semanticRuntime struct {
 	diag  string
 
 	warnOnce sync.Once
+
+	// deferred: this command's index passes publish without vectors, and
+	// the embedding job writes them after (init). The model still loads,
+	// for the job and for search.
+	deferred bool
+	// jobPath is the embedding job's progress file, which a full pass
+	// closes once it has written every vector.
+	jobPath string
 }
 
 // The models this build knows, as seams: tests pin a tiny committed model
@@ -67,6 +75,10 @@ func (g *Global) semanticRuntime() *semanticRuntime {
 			log.Warn(msg)
 		})
 		g.sem.restrictions = g.cfg.Restrictions
+		g.sem.deferred = g.embedDeferred
+		if g.cfg.RepoRoot != "" {
+			g.sem.jobPath = embedJobPath(g.DBPath())
+		}
 	})
 	return g.sem
 }
@@ -158,8 +170,17 @@ func (s *semanticRuntime) searcher(reg *registry.Registry) devctx.SemanticSearch
 }
 
 // options is EmbedRun's configuration for the loaded model, or false when
-// semantic search is off for this process.
+// semantic search is off for this process or its index passes defer the
+// vectors to the embedding job.
 func (s *semanticRuntime) options() (pipeline.EmbedOptions, bool) {
+	if s != nil && s.deferred {
+		return pipeline.EmbedOptions{}, false
+	}
+	return s.embedOptions()
+}
+
+// embedOptions is options without the deferral: the embedding job's.
+func (s *semanticRuntime) embedOptions() (pipeline.EmbedOptions, bool) {
 	m, pin := s.Model()
 	if m == nil {
 		return pipeline.EmbedOptions{}, false
@@ -209,5 +230,6 @@ func (s *semanticRuntime) embed(ctx stdctx.Context, reg *registry.Registry, runI
 		}
 		return st, false
 	}
+	markVectorsComplete(s.jobPath, runID, st.Kept)
 	return st, true
 }

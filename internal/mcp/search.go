@@ -238,7 +238,11 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 	mode, modeNote := s.searchMode(args.Mode)
 	if mode != searchLexical {
 		resp, err := s.searchByMeaning(ctx, runID, status, mode, args.Query, match, limit, rewritten, expand)
+		embedNote := s.embeddingJobNote()
 		if err == nil {
+			if embedNote != "" {
+				resp.Notes = append(resp.Notes, embedNote)
+			}
 			resp.Notes = append(resp.Notes, expandNotes...)
 			if mode == searchSemantic && len(expand) > 0 {
 				resp.Notes = append(resp.Notes, "The expand terms were not searched: mode semantic ranks symbols "+
@@ -254,6 +258,9 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		}
 		// Fail open: the lexical answer, and one note saying why.
 		modeNote = "Semantic search could not answer (" + err.Error() + "), so this is a lexical search."
+		if embedNote != "" {
+			modeNote = embedNote + " " + modeNote
+		}
 	}
 
 	if len(expand) > 0 {

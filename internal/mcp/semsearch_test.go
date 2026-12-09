@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -334,5 +336,42 @@ func TestSearchSemanticModeIncludesTestFiles(t *testing.T) {
 			t.Errorf("after mode %q: %d code-only and %d test-inclusive searches, want %d and %d",
 				c.mode, code, tests, c.code, c.tests)
 		}
+	}
+}
+
+// TestSearchSaysDegradedWhileEmbeddingRuns: while the embedding job has not
+// finished, a search by meaning says how far it is, whether it answered from
+// the vectors written so far or fell back to text; once it is done, or for a
+// lexical search, nothing is said.
+func TestSearchSaysDegradedWhileEmbeddingRuns(t *testing.T) {
+	seeded := &semanticSeeded{}
+	meta := t.TempDir()
+	job := filepath.Join(meta, semantic.JobFile)
+	if err := semantic.WriteJob(job, semantic.JobProgress{RunID: 1, Total: 200, Done: 50, State: semantic.JobRunning}); err != nil {
+		t.Fatal(err)
+	}
+	fs := newFullServer(t, seeded.seed, func(d *Deps) { d.MetaDir = meta },
+		withSemantic(namedSemantic{seeded: seeded, names: []string{"CapturePayment"}}))
+	for _, mode := range []string{"semantic", "hybrid"} {
+		text, res := answer(t, fs.sess, "search", map[string]any{"query": "card", "mode": mode})
+		if res.IsError || !strings.Contains(text, "degraded: embeddings 25% done") {
+			t.Errorf("mode %s while embedding: no degraded note:\n%s", mode, text)
+		}
+	}
+	if text, _ := answer(t, fs.sess, "search", map[string]any{"query": "card", "mode": "lexical"}); strings.Contains(text, "degraded") {
+		t.Errorf("a lexical search spoke of the embedding job:\n%s", text)
+	}
+
+	failing := namedSemantic{seeded: seeded, err: fmt.Errorf("%w: the index holds no vectors yet", devctx.ErrSemanticUnavailable)}
+	fs2 := newFullServer(t, seeded.seed, func(d *Deps) { d.MetaDir = meta }, withSemantic(failing))
+	if text, _ := answer(t, fs2.sess, "search", map[string]any{"query": "card", "mode": "semantic"}); !strings.Contains(text, "degraded: embeddings 25% done") {
+		t.Errorf("the lexical fallback while embedding has no degraded note:\n%s", text)
+	}
+
+	if err := semantic.WriteJob(job, semantic.JobProgress{RunID: 1, Total: 200, Done: 200, State: semantic.JobDone}); err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := answer(t, fs.sess, "search", map[string]any{"query": "card", "mode": "semantic"}); strings.Contains(text, "degraded") {
+		t.Errorf("a finished job still reads as degraded:\n%s", text)
 	}
 }

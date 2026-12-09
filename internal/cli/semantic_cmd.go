@@ -55,7 +55,7 @@ func newSemanticCmd(g *Global) *cobra.Command {
 		Short: "Turn local semantic (by-meaning) search on or off, and see its state",
 		Long:  semanticUsage,
 	}
-	cmd.AddCommand(newSemanticEnableCmd(g), newSemanticDisableCmd(g), newSemanticStatusCmd(g))
+	cmd.AddCommand(newSemanticEnableCmd(g), newSemanticDisableCmd(g), newSemanticStatusCmd(g), newSemanticEmbedCmd(g))
 	return cmd
 }
 
@@ -310,6 +310,7 @@ func (g *Global) embedExistingIndex(ctx context.Context, res *semanticEnabled) e
 		return fmt.Errorf("embed the index: %w", err)
 	}
 	res.Embedding, res.Run = &st, run.ID
+	markVectorsComplete(embedJobPath(dbPath), run.ID, st.Kept)
 	return nil
 }
 
@@ -661,6 +662,8 @@ type semanticStatus struct {
 	BytesEach   int64  `json:"bytes_per_vector,omitempty"`
 	Current     bool   `json:"vectors_current"`
 	Note        string `json:"note,omitempty"`
+	// Job is the embedding job while it has not finished.
+	Job *semantic.JobProgress `json:"embedding_job,omitempty"`
 }
 
 // semanticStatusFor reads the state. deep verifies the cached model's
@@ -759,6 +762,11 @@ func (g *Global) semanticStatusFor(ctx context.Context, deep bool) semanticStatu
 	}
 	want := st.Eligible - st.Capped
 	repair := "run `graphlume semantic enable` to bring them up to date"
+	if p, ok := semantic.ReadJob(embedJobPath(dbPath)); ok && !p.Finished() {
+		st.Job = &p
+		st.Note = firstNonEmpty(st.Note, fmt.Sprintf("the embedding job is %d%% done; search by meaning is degraded "+
+			"until it finishes (`graphlume semantic embed` resumes a job that stopped)", p.Percent()))
+	}
 	switch {
 	case !pinned || !c.Covers(pin.ModelID, pin.SHA256):
 		// the note above already says why
@@ -866,6 +874,9 @@ With --json the same figures are printed as JSON.`,
 				} else {
 					_, _ = fmt.Fprintf(w, "  Current:  NO (index run %d, vectors from run %d)\n", st.IndexRun, st.VectorsRun)
 				}
+			}
+			if st.Job != nil {
+				_, _ = fmt.Fprintf(w, "  Job:      embedding, %d%% done (%d of %d symbols)\n", st.Job.Percent(), st.Job.Done, st.Job.Total)
 			}
 			if st.Note != "" {
 				_, _ = fmt.Fprintf(w, "  Note:     %s\n", st.Note)

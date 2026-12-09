@@ -1799,7 +1799,7 @@ prompting, is controlled by your **user** config (`~/.config/graphlume/config.ym
 and never by the repository. A cloned repo must not be able to decide what runs
 on your machine.
 
-### `semantic enable`, `semantic disable`, `semantic status`
+### `semantic enable`, `semantic disable`, `semantic status`, `semantic embed`
 
 **Answers:** can I find code by what it does, when no name in the question
 matches a name in the code? Semantic search embeds each function, method, type,
@@ -1833,12 +1833,19 @@ It is **off until you turn it on**, and it never uses the network:
   copied there, for an air-gapped machine.
 - A missing, corrupt or mismatched model never blocks `index`, `context` or
   `search`: one diagnostic is printed and results are lexical.
+- The vectors never hold up the graph. `init --index` (and `init --all`)
+  publishes the graph first, then writes the vectors as a resumable job: in
+  the background at a terminal, otherwise right after. The job commits in
+  steps and records its progress in `.graphlume/embed-job.json`; until it
+  finishes, a search by meaning carries `degraded: embeddings N% done` and
+  `semantic status` shows the job. `semantic embed` resumes a job that stopped.
 
 | Command | What it does |
 |---|---|
 | `semantic enable [-y|--yes] [--model-dir DIR]` | Fetch and verify the model if it is not cached, record consent, then embed the **existing** index in place. The index run is unchanged; nothing is re-indexed. Safe to run again: only symbols whose text changed are embedded again. `--yes` accepts a changed pinned model without a question (a new GraphLume that pins a different file asks again; without a terminal and without `--yes` it stops) |
 | `semantic disable [--purge-model]` | Clear the consent and delete this repository's vectors. `--purge-model` also removes the cached model and its licence. Other repositories keep their unused vectors until you run it in each |
 | `semantic status [--json]` | Whether it is on, the model and its source, vectors against eligible symbols, bytes, the `max_symbols` cap when it leaves symbols out, and whether the vectors are current with the index run |
+| `semantic embed [--json]` | Run or resume the embedding job: write the vectors the committed index is missing, in committed steps, recording progress in `.graphlume/embed-job.json`. Does nothing when the vectors are complete |
 
 ```
 $ graphlume semantic status        # fixtures/payment-platform, after `semantic enable`

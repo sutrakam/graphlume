@@ -433,6 +433,10 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 
 			if withIndex {
+				// The graph is published before any vector: the index
+				// passes below defer them, and the embedding job writes
+				// them once the graph answers.
+				g.setEmbedDeferred(true)
 				_, _ = fmt.Fprintln(out)
 				ui.StepHeader(1, 2, "Indexing codebase files")
 				g.nestedAfterResolve = true
@@ -458,6 +462,7 @@ func newInitCmd(g *Global) *cobra.Command {
 					return fmt.Errorf("initial resolve: %w", err)
 				}
 				commitToSharedStore(ctx, g, shared, primary)
+				g.markEmbeddingPending(ctx)
 				if doc != nil {
 					doc["indexed"] = true
 				}
@@ -583,6 +588,17 @@ func newInitCmd(g *Global) *cobra.Command {
 				spin.StartSpinTTYOnly("Refreshing the index with the files init just wrote...")
 				refreshAfterOwnFiles(ctx, g)
 				spin.Stop()
+			}
+
+			if withIndex {
+				// The graph is committed and answering; now its vectors.
+				g.setEmbedDeferred(false)
+				if p := startEmbeddingJob(ctx, g, ui, out); p != nil && doc != nil {
+					doc["embedding_job"] = p
+				}
+				if ctx.Err() != nil {
+					return errInterrupted
+				}
 			}
 
 			if err := tagConfigSchema(cfg.RepoRoot); err != nil {

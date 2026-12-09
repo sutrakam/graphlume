@@ -29,12 +29,13 @@ func recordDetached(c *exec.Cmd) error {
 	return nil
 }
 
-// isDetachedChild reports whether args are those spawnEnricher gives the
-// binary it re-runs. When this test binary is that binary, it must exit at
-// once: it does not understand them, and would otherwise run the whole suite
-// again, detached, outliving the test that started it.
+// isDetachedChild reports whether args are those spawnEnricher or
+// spawnEmbedder gives the binary it re-runs. When this test binary is that
+// binary, it must exit at once: it does not understand them, and would
+// otherwise run the whole suite again, detached, outliving the test that
+// started it.
 func isDetachedChild(args []string) bool {
-	return len(args) > 1 && args[1] == "enrich"
+	return len(args) > 1 && (args[1] == "enrich" || (args[1] == "semantic" && len(args) > 2 && args[2] == "embed"))
 }
 
 // spawnedChildrenEnv names the directory where a copy of this test binary
