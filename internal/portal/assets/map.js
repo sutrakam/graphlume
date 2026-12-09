@@ -47,6 +47,12 @@ const MAX_CHILDREN = 36;
 const MAX_BOUNDARY = 12;
 const STRONGEST = 60;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+/* Under forced colours or a request for more contrast the tier colours are not
+   reliable, so each edge also carries a glyph and the table view names the tier. */
+const highContrast = { forced: matchMedia('(forced-colors: active)'), more: matchMedia('(prefers-contrast: more)') };
+const contrastOn = () => highContrast.forced.matches || highContrast.more.matches;
+const TIER_GLYPH = { exact: '●', high: '◆', medium: '▲', low: '○' };
+for (const q of Object.values(highContrast)) q.addEventListener('change', () => { if (S.scene) S.scene.dirty = true; });
 
 /* State that outlives one render of the page: the router redraws the whole
    view on every hash change, and the camera, the unfolded symbols and the
@@ -239,6 +245,7 @@ export function mapView(params, deps) {
   ui.canvas = h('canvas', { class: 'mp-canvas', 'aria-label': 'Graph of the code. Use the panel on the right for the same facts as text.', role: 'application', tabindex: '0' });
   ui.announce = h('div', { class: 'mp-announce', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
   ui.status = h('div', { class: 'mp-status', role: 'status' });
+  ui.table = h('div', { class: 'mp-table', hidden: true, 'aria-label': 'The map as a table' });
   ui.legend = h('div', { class: 'mp-legend' });
   ui.mini = h('canvas', { class: 'mp-mini', 'aria-hidden': 'true' });
   ui.zoom = h('div', { class: 'mp-zoom' },
@@ -253,7 +260,7 @@ export function mapView(params, deps) {
   ui.statusbar = h('div', { class: 'mp-statusbar', role: 'status', 'aria-live': 'polite' });
   ui.tree = h('nav', { class: 'mp-tree', 'aria-label': 'Repository explorer' });
   ui.svgWrap = h('div', { class: 'svg-canvas-wrap' });
-  ui.stage.append(ui.svgWrap, ui.canvas, ui.announce, ui.legend, ui.zoom, ui.mini, ui.status, ui.statusbar);
+  ui.stage.append(ui.svgWrap, ui.canvas, ui.table, ui.announce, ui.legend, ui.zoom, ui.mini, ui.status, ui.statusbar);
   ui.body = h('div', { class: `mp-body${S.treeOff ? ' no-tree' : ''}` }, ui.tree, ui.stage, ui.insp);
   ui.root.append(ui.bar, ui.crumbs, ui.body, ui.tip, ui.menu);
   S.ui = ui;
@@ -291,10 +298,34 @@ function drawBar() {
   const arch = h('label', { class: 'mp-check', title: 'Outline the boxes holding a call the declared architecture forbids (the arch tool).' },
     h('input', { type: 'checkbox', checked: !!S.archOn, onchange: (e) => { S.archOn = e.target.checked; reload(); } }), 'Architecture');
   const treeBtn = h('button', { type: 'button', class: 'quiet-btn mp-treebtn', 'aria-pressed': String(!S.treeOff), title: 'Show or hide the explorer (E)', onclick: toggleTree }, 'Explorer');
+  const tableBtn = h('button', { type: 'button', class: 'quiet-btn mp-tablebtn', 'aria-pressed': String(!!S.tableOn), title: 'Read the nodes and relationships as a table instead of the picture',
+    onclick: () => { S.tableOn = !S.tableOn; drawBar(); renderTable(); } }, 'View as table');
   ui.bar.replaceChildren(treeBtn, views, h('span', { class: 'mp-sep' }), h('span', { class: 'mp-lab', text: 'Show' }), floors, depth, refs, arch,
     h('span', { class: 'mp-grow' }),
+    tableBtn,
     h('button', { type: 'button', class: 'quiet-btn', onclick: () => openTrace(), title: 'Shortest route from one symbol to another' }, 'Trace'),
     h('button', { type: 'button', class: 'quiet-btn', onclick: () => { S.tab = 'context'; drawInspector(); }, title: 'What to read for a task' }, 'Context'));
+}
+/* renderTable shows the scene's nodes and relationships as plain tables, with
+   the tier named in words, and hides the picture while it is on. */
+function renderTable() {
+  const ui = S.ui; if (!ui || !ui.table) return;
+  const { h } = D; const on = !!S.tableOn;
+  ui.table.hidden = !on; ui.canvas.hidden = on; ui.svgWrap.hidden = on;
+  if (!on) { ui.table.replaceChildren(); return; }
+  const sc = S.scene;
+  if (!sc) { ui.table.replaceChildren(h('p', { text: 'Nothing is drawn yet.' })); return; }
+  const nodes = sc.nodes.filter((n) => n.label || n.id);
+  const edges = sc.allEdges || sc.edges || [];
+  const label = (id) => { const n = sc.byId && sc.byId.get(id); return n ? (n.label || n.id) : String(id); };
+  const tier = (c) => (D.TIERS && D.TIERS[c] ? `${TIER_GLYPH[c] || ''} ${D.TIERS[c].label}`.trim() : 'not graded');
+  ui.table.replaceChildren(
+    h('table', { class: 'mp-tbl' }, h('caption', { text: `Nodes (${nodes.length})` }),
+      h('thead', null, h('tr', null, ['Name', 'Kind', 'Detail'].map((x) => h('th', { scope: 'col', text: x })))),
+      h('tbody', null, nodes.map((n) => h('tr', null, h('th', { scope: 'row', text: String(n.label || n.id) }), h('td', { text: String(n.kind || n.shape || '') }), h('td', { text: String(n.sub || '') }))))),
+    h('table', { class: 'mp-tbl' }, h('caption', { text: `Relationships (${edges.length})` }),
+      h('thead', null, h('tr', null, ['From', 'To', 'Tier', 'Count'].map((x) => h('th', { scope: 'col', text: x })))),
+      h('tbody', null, edges.map((e) => h('tr', null, h('td', { text: label(e.a) }), h('td', { text: label(e.b) }), h('td', { text: tier(e.conf) }), h('td', { text: String(e.count || 1) }))))));
 }
 function reload() { S.calls = []; drawBar(); load(); }
 
@@ -1473,6 +1504,7 @@ function setScene(sc) {
   sc.byId = new Map(sc.nodes.map((n) => [n.id, n]));
   sc.dirty = true; sc.t0 = performance.now();
   S.scene = sc;
+  renderTable();
   const saved = S.cam.get(sc.key);
   if (anchor) fit(!reduced.matches);
   else if (saved) S.camera = { ...saved };
@@ -1597,6 +1629,10 @@ function draw(sc, active, now) {
       const m = bez(g, 0.5); const lbl = String(e.count); c.font = `600 10px ${MONO}`; const tw = c.measureText(lbl).width + 10;
       c.globalAlpha = Math.min(a.alpha, b.alpha); c.fillStyle = C.sheet; rr(c, m.x - tw / 2, m.y - 8, tw, 16, 8); c.fill(); c.strokeStyle = tierCol(e.conf); c.lineWidth = 1; c.stroke();
       c.fillStyle = C.ink; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(lbl, m.x, m.y + 0.5);
+    }
+    if (contrastOn()) {
+      const m = bez(g, 0.35); c.globalAlpha = Math.min(a.alpha, b.alpha); c.font = `700 12px ${MONO}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = C.sheet; c.fillRect(m.x - 7, m.y - 7, 14, 14); c.fillStyle = C.ink; c.fillText(TIER_GLYPH[e.conf] || '?', m.x, m.y + 0.5);
     }
     c.globalAlpha = 1;
   });
