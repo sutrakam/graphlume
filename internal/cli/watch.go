@@ -76,6 +76,7 @@ current through their git hooks and an agent's edit check.`,
 	cmd.Flags().BoolVar(&all, "all", false, "watch every repository registered by init (~/.graphlume/registry.json) from this one process, the most recently used first")
 	cmd.Flags().IntVar(&maxRepos, "max", watchAllDefaultMax, "with --all, how many repositories to watch at once (watch_policy: always in the registry is watched beyond it, disabled never)")
 	addWorkspaceFlag(cmd, g)
+	cmd.AddCommand(newWatchStopCmd(g))
 	return cmd
 }
 

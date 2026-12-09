@@ -75,7 +75,7 @@ func jsonKeyRuns(in jsonKeyInputs) []jsonKeyRun {
 		r("accuracy"), r("agent"), r("api"), r("arch"), r("arch adr"), r("blindspots"),
 		r("bus-factor"), r("callees", "callees", "updateStatus"), r("callers", "callers", "updateStatus"),
 		r("ci check", "ci", "check", "--base", "HEAD"), r("communities"),
-		r("compile", "compile", "change updateStatus"), r("config"), r("context", "context", "change updateStatus"),
+		r("compile", "compile", "change updateStatus"), r("config"), r("config validate", "config", "validate"), r("context", "context", "change updateStatus"),
 		r("db"), r("db table", "db", "table", "transactions"), r("dead-code"),
 		r("deps"), r("deps lookup", "deps", "lookup", "left-pad"), r("deps status"),
 		r("diff", "diff", "--from", "1", "--to", "1"), r("discover"), r("docs"), r("doctor"), r("enrich"), r("enrich status"),
@@ -103,7 +103,7 @@ func jsonKeyRuns(in jsonKeyInputs) []jsonKeyRun {
 		r("stats", "stats", in.audit), r("tour"), r("trace", "trace", in.otel), r("trace-lookup", "trace-lookup", in.stack),
 		r("bench", "bench", in.cases), r("ui projects"), r("verify"), r("version"),
 		r("vulns"), r("why", "why", "updateStatus", "save"), r("workspace detect"),
-		r("workspace list"),
+		r("workspace list"), r("workspace prune", "workspace", "prune", "--dry-run"),
 	}
 }
 
@@ -126,11 +126,16 @@ func jsonKeyWriteRuns(in jsonKeyInputs) []jsonKeyRun {
 		r("invariant remove", "invariant", "remove", in.invariants[1]),
 		r("lesson add", "lesson", "add", "--task", "rename updateStatus"),
 		r("brief", "brief", "--agents-md"), r("hooks install"), r("hooks uninstall"),
-		r("deps prune"), r("reload"), r("semantic disable"),
+		r("deps prune"), r("reload"), r("ps stop", "ps", "stop", "999999"), r("watch stop", "watch", "stop"), r("semantic disable"),
 		r("serve create-token", "serve", "create-token", "--name", "keys-test"),
+		r("serve create-token file", "serve", "create-token", "--name", "keys-test", "--tokens-file", filepath.Join(in.scratch, "tokens.jsonl")),
+		r("serve list-tokens", "serve", "list-tokens", "--tokens-file", filepath.Join(in.scratch, "tokens.jsonl")),
+		r("serve revoke-token", "serve", "revoke-token", "keys-test", "--tokens-file", filepath.Join(in.scratch, "tokens.jsonl")),
 		r("index export", "index", "export", "--allow-dirty", "--out", filepath.Join(in.scratch, "export")),
+		r("index compact", "index", "compact"),
 		r("snapshot pack", "snapshot", "pack", "--allow-dirty", "--out", filepath.Join(in.scratch, "snap.tar.gz")),
 		r("snapshot pull", "snapshot", "pull", "--force", "--from", filepath.Join(in.scratch, "snap.tar.gz")),
+		r("index import", "index", "import", "--force", filepath.Join(in.scratch, "export")),
 		r("system index", "system", "index", "--member", "a="+in.root, "--member", "b="+in.root),
 		r("workspace sync", "workspace", "sync", "--member", "a="+in.root),
 		r("workspace links", "workspace", "links", "a"),
@@ -147,6 +152,7 @@ var jsonKeySkipped = map[string]string{
 	"completion":            "prints a shell completion script",
 	"hook pre-tool":         "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
 	"hook post-tool":        "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
+	"ps profile":            "needs a running GraphLume process to profile; TestPsProfileHeapWritten covers it, and its keys are pid, kind, path, project",
 	"serve":                 "speaks MCP on standard input and output",
 	"statusline":            "prints Claude Code's status line from the JSON Claude Code sends on standard input",
 	"watch":                 "runs until stopped",
@@ -163,6 +169,8 @@ var jsonKeySkipped = map[string]string{
 	"indexers install":      "downloads indexers; its document is checked by TestIndexersInstallJSONKeys",
 	"events topic":          "the fixture has no event topic to name",
 	"setup":                 "writes agent configuration in the user's home directory",
+	"clean":                 "a --json refusal unless --list or --dry-run; both documents are checked by TestCleanListJSON and TestCleanDryRunJSON",
+	"upgrade":               "downloads a release and replaces this binary; its report's keys are upgradeReport's json tags",
 }
 
 // jsonDataKeys are keys that are data rather than field names: they are

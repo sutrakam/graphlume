@@ -98,7 +98,7 @@ dashboard in GitHub-ready Markdown or JSON.
 
 	cmd.Flags().StringVar(&base, "base", "", "the base revision to compare against (default: origin/main, main, or master)")
 	cmd.Flags().StringVar(&head, "head", "HEAD", "the head revision of the pull request")
-	cmd.Flags().StringVar(&outPath, "out", "", "write Markdown report to file instead of stdout")
+	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write Markdown report to file instead of stdout")
 
 	return cmd
 }

@@ -72,7 +72,8 @@ not exist for it, and --audit-log records the token's name with every call:
 
     graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl
 
-The file is read at start and again on 'graphlume reload' (SIGHUP): added
+The file is read at start, again on 'graphlume reload' (SIGHUP), and again
+when its modification time changes (checked every 5 seconds, on every OS): added
 tokens work at once, removed or expired ones are refused on their next request,
 and a file that no longer parses leaves the tokens as they were.
 
@@ -361,12 +362,13 @@ someone other than you.`,
 	cmd.Flags().BoolVar(&reuseToken, "reuse-token", false,
 		"with --http, reuse an existing .graphlume/mcp-token across restarts instead of generating a new one")
 	cmd.Flags().StringVar(&tokensFile, "tokens-file", "", "with --http, accept the named, scoped tokens in this file instead of one token (see 'serve create-token')")
-	cmd.Flags().StringVar(&profileFlag, "profile", "", "MCP profile (minimal, standard, full, compact/frontdoor)")
+	addProfileFlag(cmd, &profileFlag, "")
 	cmd.Flags().BoolVar(&allowEdits, "allow-edits", false,
 		"allow editing actions (replace_body, insert_after, safe_delete) to write changes to disk (otherwise dry-run only)")
 	cmd.Flags().StringVar(&estateFile, "estate", "",
 		"serve the estate tool (full profile) over the members in this estate file (YAML: members: [{name, index}])")
 	cmd.AddCommand(newServeCreateTokenCmd(g))
+	cmd.AddCommand(newServeListTokensCmd(g), newServeRevokeTokenCmd(g))
 	addWorkspaceFlag(cmd, g)
 	return cmd
 }

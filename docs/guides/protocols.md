@@ -425,7 +425,7 @@ graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl \
 ```console
 MCP over HTTP: http://127.0.0.1:7788/mcp
 REST API:      http://127.0.0.1:7788/api/v1  (OpenAPI: http://127.0.0.1:7788/api/v1/openapi.json)
-Tokens: 4 named token(s) from team-tokens.jsonl, read at start and again on 'graphlume reload'
+Tokens: 4 named token(s) from team-tokens.jsonl, read at start and again on 'graphlume reload' or when the file changes
   ci: role viewer, profile minimal, no expiry
   reviewer: role viewer, profile standard, expires 2027-02-01T00:00:00Z
   docs-bot: role viewer, profile standard, only definition, search, no expiry

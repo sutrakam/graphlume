@@ -728,7 +728,7 @@ for every user, with a policy file:
 Every key is optional. A file that fails the ownership check, does not parse,
 names a key this build does not know, or holds a malformed digest or host is
 **refused as a whole**, never half-applied: every command prints a warning and
-`graphlume doctor` fails (exit 2) with what to fix.
+`graphlume doctor` fails (exit 3) with what to fix.
 
 | Key | Effect |
 |---|---|

@@ -200,7 +200,7 @@ func TestCleanInASubFolderLeavesTheParent(t *testing.T) {
 	if out, err := run(t, root, "init", "--index"); err != nil {
 		t.Fatalf("init parent: %v\n%s", err, out)
 	}
-	out, _ := runIn(t, filepath.Join(root, "svc-a"), "clean", "--force")
+	out, _ := runIn(t, filepath.Join(root, "svc-a"), "clean", "--yes")
 	if !exists(filepath.Join(root, IndexDir, IndexFile)) {
 		t.Fatalf("clean in a sub-folder removed the parent's index:\n%s", out)
 	}

@@ -23,3 +23,10 @@ func isNetworkFSName(name string) bool {
 	}
 	return false
 }
+
+// FileSystemType names the file system dir is on, for diagnostics: the name
+// the OS reports, a hexadecimal magic number Linux reports and GraphLume has
+// no name for, or "" when it cannot be read.
+func FileSystemType(dir string) string {
+	return fsTypeLabel(dir)
+}

@@ -411,7 +411,11 @@ func finishMove(cmd *cobra.Command, g *Global, rep moveReport, code int) error {
 		return nil
 	}
 	// Silent: the report is the explanation; the code is the verdict.
-	return &ExitCodeError{Code: code, Silent: true, Err: fmt.Errorf("move: exit %d", code)}
+	legacy := code
+	if code == moveExitRefused {
+		legacy = 2
+	}
+	return &ExitCodeError{Code: code, Legacy: legacy, Silent: true, Err: fmt.Errorf("move: exit %d", code)}
 }
 
 func renderMove(w io.Writer, rep moveReport) error {

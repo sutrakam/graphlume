@@ -244,14 +244,14 @@ const (
 	// vulnsExitUnverified: the advisory data cannot support an answer
 	// (missing_db, stale_db, incomplete_db). The number verify uses for
 	// "unverified": there was nothing trustworthy to check against.
-	vulnsExitUnverified = 2
+	vulnsExitUnverified = exitCodeOperational
 	// vulnsExitUsage: the command line was wrong, so nothing was checked.
-	vulnsExitUsage = 3
+	vulnsExitUsage = exitCodeUsage
 )
 
 // vulnsUsage marks err as a usage error with its own exit code.
 func vulnsUsage(err error) error {
-	return &ExitCodeError{Code: vulnsExitUsage, Err: fmt.Errorf("%w: %w", errInvalidArgument, err)}
+	return &ExitCodeError{Code: vulnsExitUsage, Legacy: 3, Err: fmt.Errorf("%w: %w", errInvalidArgument, err)}
 }
 
 // maxAgeDays bounds --max-age in days, far beyond any useful value, so the
@@ -304,7 +304,7 @@ func vulnsMissingData(out io.Writer, asJSON bool, runID int64, declared int, det
 	} else {
 		printAdvisoryData(out, data)
 	}
-	return &ExitCodeError{Code: vulnsExitUnverified, Silent: asJSON, Err: errors.New(detail)}
+	return &ExitCodeError{Code: vulnsExitUnverified, Legacy: 2, Silent: asJSON, Err: errors.New(detail)}
 }
 
 // vulnsVerdict turns the report into the exit status. Data that could not be
@@ -315,7 +315,7 @@ func vulnsMissingData(out io.Writer, asJSON bool, runID int64, declared int, det
 func vulnsVerdict(rep supplychain.Report, level supplychain.GateLevel, asJSON bool) error {
 	data := rep.DataReasons()
 	if rep.AdvisoryData.Status == supplychain.DataMissing {
-		return &ExitCodeError{Code: vulnsExitUnverified, Silent: asJSON, Err: errors.New(strings.Join(data, "; "))}
+		return &ExitCodeError{Code: vulnsExitUnverified, Legacy: 2, Silent: asJSON, Err: errors.New(strings.Join(data, "; "))}
 	}
 	if level == "" {
 		return nil
@@ -325,7 +325,7 @@ func vulnsVerdict(rep supplychain.Report, level supplychain.GateLevel, asJSON bo
 			Err: fmt.Errorf("%s (--fail-on %s)", strings.Join(append(found, data...), "; "), level)}
 	}
 	if len(data) > 0 {
-		return &ExitCodeError{Code: vulnsExitUnverified, Silent: asJSON,
+		return &ExitCodeError{Code: vulnsExitUnverified, Legacy: 2, Silent: asJSON,
 			Err: fmt.Errorf("%s (--fail-on %s)", strings.Join(data, "; "), level)}
 	}
 	return nil

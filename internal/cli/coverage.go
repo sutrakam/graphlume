@@ -3,7 +3,6 @@ package cli
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -60,9 +59,7 @@ summary without touching the index.`,
 
 			if dryRun {
 				if g.JSON {
-					enc := json.NewEncoder(cmd.OutOrStdout())
-					enc.SetIndent("", "  ")
-					return enc.Encode(rep)
+					return emitJSON(cmd.OutOrStdout(), rep)
 				}
 				_, _ = fmt.Fprint(cmd.OutOrStdout(), rep.Summary())
 				return nil
@@ -73,9 +70,7 @@ summary without touching the index.`,
 				return err
 			}
 			if g.JSON {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				return enc.Encode(map[string]any{
+				return emitJSON(cmd.OutOrStdout(), map[string]any{
 					"report":                  rep,
 					"symbols_with_coverage":   res.Symbols,
 					"files_matched":           res.FilesMatched,

@@ -36,7 +36,7 @@ func TestTraceAndProfileWriteFailureExitsNonZero(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
 	cmd.SetArgs([]string{"--project", root, "--quiet", "--trace-file", missing, "verify", "--no-such-flag"})
-	if code := executeRoot(context.Background(), cmd, &out, &out); code != 1 {
-		t.Errorf("command error with a failed trace write: exit %d, want 1\n%s", code, out.String())
+	if code := executeRoot(context.Background(), cmd, &out, &out); code != 2 {
+		t.Errorf("command error with a failed trace write: exit %d, want 2 (usage)\n%s", code, out.String())
 	}
 }

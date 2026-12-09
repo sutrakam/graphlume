@@ -13,7 +13,7 @@ behaviour.
 
 **Cause.** `index`, `resolve` and `watch` all require the database file to exist.
 `init` creates it. `serve` reports the same condition with a slightly longer
-message, `no index at ... — run 'graphlume init' and 'graphlume index' first`,
+message, `no index at ... — run 'graphlume init --all' first`,
 when it is run from a terminal or with `--http`.
 
 A `serve` that an MCP client launched (its standard input is a pipe) does not

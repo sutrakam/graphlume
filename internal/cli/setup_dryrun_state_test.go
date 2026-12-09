@@ -40,7 +40,7 @@ func TestSetupDryRunReportsTheRealState(t *testing.T) {
 		t.Fatalf("setup --dry-run --json: %v\n%s", err, out)
 	}
 	var doc struct {
-		SchemaVersion int  `json:"schema_version"`
+		SchemaVersion int  `json:"index_schema_version"`
 		RulesInjected bool `json:"rules_injected"`
 	}
 	if err := json.Unmarshal([]byte(out[strings.Index(out, "{"):]), &doc); err != nil {

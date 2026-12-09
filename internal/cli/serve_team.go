@@ -252,17 +252,48 @@ func serveTeam(ctx context.Context, cmd *cobra.Command, g *Global, base *devmcp.
 	return serveHTTP(ctx, base.SDK(), nil, opts, g.Log(), errOut, describeTokens(tokensFile, tokens))
 }
 
+// tokenPollInterval is how often the tokens file's modification time is
+// checked, on every OS: Windows has no SIGHUP, and an editor that rewrites
+// the file should not need a separate 'graphlume reload'.
+var tokenPollInterval = 5 * time.Second
+
+// tokenFileStamp identifies one version of the tokens file.
+type tokenFileStamp struct {
+	mod  time.Time
+	size int64
+	ok   bool
+}
+
+func stampTokenFile(path string) tokenFileStamp {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return tokenFileStamp{}
+	}
+	return tokenFileStamp{mod: fi.ModTime(), size: fi.Size(), ok: true}
+}
+
 // reloadTokensOn re-reads the tokens file on every reload request
-// (graphlume reload, or SIGHUP): added tokens work at once, removed and
-// expired ones are refused on their next request. A file that no longer
-// parses, or a token whose scope cannot be built, leaves the tokens as they
-// were and says why in the log.
+// (graphlume reload, or SIGHUP) and whenever its modification time or size
+// changes (checked every tokenPollInterval): added tokens work at once,
+// removed and expired ones are refused on their next request. A file that no
+// longer parses, or a token whose scope cannot be built, leaves the tokens as
+// they were and says why in the log.
 func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *teamAccess, base *devmcp.Server, path string, info restapi.Info) {
+	seen := stampTokenFile(path)
+	tick := time.NewTicker(tokenPollInterval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ch:
+			seen = stampTokenFile(path)
+		case <-tick.C:
+			cur := stampTokenFile(path)
+			if !cur.ok || cur == seen {
+				continue
+			}
+			seen = cur
 		}
 		tokens, warnings, err := loadTokensFile(path)
 		if err == nil {
@@ -296,7 +327,7 @@ func teamListenWarning(addr string) string {
 // a hash.
 func describeTokens(path string, tokens *tokenSet) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d named token(s) from %s, read at start and again on 'graphlume reload'", len(tokens.entries), path)
+	fmt.Fprintf(&b, "%d named token(s) from %s, read at start and again on 'graphlume reload' or when the file changes", len(tokens.entries), path)
 	for i := range tokens.entries {
 		e := &tokens.entries[i]
 		fmt.Fprintf(&b, "\n  %s: %s", e.Name, e.describeScope())
@@ -344,8 +375,9 @@ A role only narrows: no token writes on a server started without --allow-edits.
     graphlume serve create-token --name dev-bot --profile full --role editor --tokens-file team-tokens.jsonl
 
 --expires takes a date (the token works through that day, UTC) or an RFC 3339
-time. A running server reads the file once, at start: restart it to load a new
-token or to revoke one by deleting its line.`,
+time. A running server reads the file again within 5 seconds of a change, and
+on 'graphlume reload': a new token works, and a revoked one is refused, without
+a restart.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			token, err := newTeamToken()
@@ -390,7 +422,7 @@ token or to revoke one by deleting its line.`,
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "who or what the token is for; recorded in the audit log (lower-case letters, digits, '.', '_', '-')")
-	cmd.Flags().StringVar(&profile, "profile", string(config.MCPMinimal), "tool profile the token may use: minimal, standard or full")
+	addProfileFlag(cmd, &profile, string(config.MCPMinimal))
 	cmd.Flags().StringSliceVar(&tools, "tool", nil, "narrow the profile to this tool (repeatable); default is the whole profile")
 	cmd.Flags().StringVar(&role, "role", roleViewer, "what the token may do: viewer (read only), editor (editing tools may write when the server allows edits) or admin (editor, plus listing every project on the server's machine)")
 	cmd.Flags().StringVar(&expires, "expires", "", "last day the token works, as 2027-01-31 (UTC), or an RFC 3339 time; default is no expiry")
@@ -417,9 +449,100 @@ func printCreatedToken(out io.Writer, asJSON bool, token string, raw tokenLine, 
 	_, _ = fmt.Fprintf(out, "Token %q (%s):\n\n    %s\n\n", raw.Name, entry.describeScope(), token)
 	_, _ = fmt.Fprintln(out, "This is the only time it is shown. GraphLume keeps its SHA-256 hash, not the token.")
 	if tokensFile != "" {
-		_, _ = fmt.Fprintf(out, "Appended the entry to %s. A running server reads the file at start: restart it to load this token.\n", tokensFile)
+		_, _ = fmt.Fprintf(out, "Appended the entry to %s. A running server loads it within 5 seconds, or at once after 'graphlume reload'.\n", tokensFile)
 		return nil
 	}
 	_, _ = fmt.Fprintf(out, "Add this line to the file you pass to 'graphlume serve --tokens-file':\n\n    %s\n", line)
 	return nil
+}
+
+// ---------------------------------------------------------------- list-tokens, revoke-token
+
+func newServeListTokensCmd(g *Global) *cobra.Command {
+	var tokensFile string
+	cmd := &cobra.Command{
+		Use:   "list-tokens",
+		Short: "List the named tokens in a tokens file: name, scope and expiry, never a token or hash",
+		Long: `Lists the tokens in the file you pass to 'graphlume serve --tokens-file':
+who each is for, its role, profile, tool allow-list and expiry, and whether it
+has expired. The token itself is not stored anywhere and its hash is not shown.
+
+    graphlume serve list-tokens --tokens-file team-tokens.jsonl`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ts, _, err := loadTokensFile(tokensFile)
+			if err != nil {
+				return err
+			}
+			now := time.Now()
+			type row struct {
+				Name    string   `json:"name"`
+				Role    string   `json:"role"`
+				Profile string   `json:"profile"`
+				Tools   []string `json:"tools,omitempty"`
+				Expires string   `json:"expires,omitempty"`
+				Expired bool     `json:"expired"`
+			}
+			rows := make([]row, 0, len(ts.entries))
+			for i := range ts.entries {
+				e := &ts.entries[i]
+				r := row{Name: e.Name, Role: e.Role, Profile: string(e.Profile), Tools: e.Tools}
+				if !e.Expires.IsZero() {
+					r.Expires = e.Expires.UTC().Format(time.RFC3339)
+					r.Expired = !now.Before(e.Expires)
+				}
+				rows = append(rows, r)
+			}
+			out := cmd.OutOrStdout()
+			if g.JSON {
+				return emitJSON(out, map[string]any{"tokens_file": tokensFile, "tokens": rows})
+			}
+			_, _ = fmt.Fprintf(out, "%d token(s) in %s\n", len(rows), tokensFile)
+			for i := range ts.entries {
+				line := fmt.Sprintf("  %s: %s", rows[i].Name, ts.entries[i].describeScope())
+				if rows[i].Expired {
+					line += " (expired)"
+				}
+				_, _ = fmt.Fprintln(out, line)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&tokensFile, "tokens-file", "", "the tokens file to read")
+	_ = cmd.MarkFlagRequired("tokens-file")
+	return cmd
+}
+
+func newServeRevokeTokenCmd(g *Global) *cobra.Command {
+	var tokensFile string
+	cmd := &cobra.Command{
+		Use:   "revoke-token NAME",
+		Short: "Remove a named token from a tokens file",
+		Long: `Removes the entry named NAME from the tokens file, leaving every other line
+and comment as it was. A running server reads the file again within 5 seconds
+of the change (or at once on 'graphlume reload') and refuses the token from
+then on.
+
+    graphlume serve revoke-token ci --tokens-file team-tokens.jsonl`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			remaining, err := removeTokenLine(tokensFile, name)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if g.JSON {
+				return emitJSON(out, map[string]any{"name": name, "tokens_file": tokensFile, "revoked": true, "remaining": remaining})
+			}
+			_, _ = fmt.Fprintf(out, "Revoked %q from %s; %d token(s) remain. A running server refuses it within 5 seconds, or at once after 'graphlume reload'.\n", name, tokensFile, remaining)
+			if remaining == 0 {
+				_, _ = fmt.Fprintln(out, "The file now lists no tokens, so the server will not start with it; add one with 'graphlume serve create-token'.")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&tokensFile, "tokens-file", "", "the tokens file to change")
+	_ = cmd.MarkFlagRequired("tokens-file")
+	return cmd
 }

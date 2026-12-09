@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -38,12 +40,47 @@ import (
 func osName() string   { return runtime.GOOS }
 func archName() string { return runtime.GOARCH }
 
+// JSONSchemaVersion is the version every --json object document carries as
+// "schema_version". Fields are only ever added (see docs/CLI.md); the version
+// changes when a field is removed or its meaning changes.
+const JSONSchemaVersion = 1
+
 // emitJSON writes v as one indented JSON document. An empty list is written
-// as [] and an empty map as {}, never null (see emptyCollections).
+// as [] and an empty map as {}, never null (see emptyCollections). A document
+// that is an object starts with "schema_version" (see JSONSchemaVersion).
 func emitJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(emptyCollections(v))
+	b, err := json.Marshal(emptyCollections(v))
+	if err != nil {
+		return err
+	}
+	if len(b) > 1 && b[0] == '{' {
+		stamp := []byte(`{"schema_version":` + strconv.Itoa(JSONSchemaVersion))
+		if b[1] != '}' {
+			stamp = append(stamp, ',')
+		}
+		b = append(stamp, b[1:]...)
+	}
+	return indentTo(w, b)
+}
+
+// emitStandardJSON writes a document whose shape a standard fixes (SARIF,
+// CycloneDX), without a schema_version key.
+func emitStandardJSON(w io.Writer, v any) error {
+	b, err := json.Marshal(emptyCollections(v))
+	if err != nil {
+		return err
+	}
+	return indentTo(w, b)
+}
+
+func indentTo(w io.Writer, b []byte) error {
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, b, "", "  "); err != nil {
+		return err
+	}
+	buf.WriteByte('\n')
+	_, err := w.Write(buf.Bytes())
+	return err
 }
 
 // writeIfAbsent creates path, mode 0600, with content when nothing is there.
@@ -85,7 +122,13 @@ func writeIfAbsent(path, content string) error {
 // ---------------------------------------------------------------- status
 
 func newStatusCmd(g *Global) *cobra.Command {
-	return &cobra.Command{
+	var failIfStale string
+	var last statusReport
+	render := func(cmd *cobra.Command, g *Global, st statusReport, hint string) error {
+		last = st
+		return renderStatus(cmd, g, st, hint)
+	}
+	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Report index state and counts",
 		Long: `Reports the index revision, entity counts, compiler proof per language, the background compiler
@@ -94,129 +137,145 @@ search, and how current the index is. This is also what 'graphlume enrich status
 
 All figures are read from the registry. Nothing is estimated.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
-			cfg := g.Config()
-			dbPath := g.DBPath()
-
-			st := statusReport{
-				Project:      cfg.ProjectName,
-				IndexPath:    dbPath,
-				AccuracyMode: string(cfg.Accuracy),
-				MCPProfile:   string(cfg.MCPProfile),
-				Capabilities: cfg.Capabilities,
-			}
-
-			fi, err := os.Stat(dbPath)
-			if os.IsNotExist(err) {
-				st.IndexStatus = "absent"
-				return renderStatus(cmd, g, st, "Run 'graphlume init' to create the index.")
-			} else if err != nil {
+			if err := statusRun(cmd, g, render); err != nil {
 				return err
 			}
-			st.IndexSizeBytes = fi.Size()
+			if cmd.Flags().Changed("fail-if-stale") {
+				return checkStatusStale(cmd.Context(), g, last, failIfStale)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&failIfStale, "fail-if-stale", "", "exit 1 when the index is behind HEAD, or older than DURATION when one is given")
+	cmd.Flags().Lookup("fail-if-stale").NoOptDefVal = "head"
+	return cmd
+}
 
-			spin := newProgressBar(cmd.ErrOrStderr(), "status", g.Quiet || g.JSON)
-			spin.StartSpinCycleTTYOnly([]string{
-				"Opening read-only index snapshot...",
-				"Aggregating symbol & edge confidence tiers...",
-				"Inspecting compiler SCIP coverage...",
-				"Scanning working-tree git delta...",
-			})
-			defer spin.Stop()
+func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Global, statusReport, string) error) error {
+	{
+		ctx := cmd.Context()
+		cfg := g.Config()
+		dbPath := g.DBPath()
 
-			// status is the command someone runs *because* something is wrong,
-			// so an out-of-date schema is a thing to report, not a reason to
-			// refuse. Open without the version assertion and diagnose below.
-			db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
+		st := statusReport{
+			Project:      cfg.ProjectName,
+			IndexPath:    dbPath,
+			AccuracyMode: string(cfg.Accuracy),
+			MCPProfile:   string(cfg.MCPProfile),
+			Capabilities: cfg.Capabilities,
+		}
+
+		fi, err := os.Stat(dbPath)
+		if os.IsNotExist(err) {
+			st.IndexStatus = "absent"
+			return render(cmd, g, st, "Run 'graphlume init' to create the index.")
+		} else if err != nil {
+			return err
+		}
+		st.IndexSizeBytes = fi.Size()
+
+		spin := newProgressBar(cmd.ErrOrStderr(), "status", g.Quiet || g.JSON)
+		spin.StartSpinCycleTTYOnly([]string{
+			"Opening read-only index snapshot...",
+			"Aggregating symbol & edge confidence tiers...",
+			"Inspecting compiler SCIP coverage...",
+			"Scanning working-tree git delta...",
+		})
+		defer spin.Stop()
+
+		// status is the command someone runs *because* something is wrong,
+		// so an out-of-date schema is a thing to report, not a reason to
+		// refuse. Open without the version assertion and diagnose below.
+		db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = db.Close() }()
+
+		if st.SchemaVersion, err = store.SchemaVersion(ctx, db.DB); err != nil {
+			return err
+		}
+		if err := store.CheckVersion(ctx, db.DB); err != nil {
+			var newer *store.ErrSchemaNewer
+			if errors.As(err, &newer) {
+				st.IndexStatus = "newer"
+				st.ExpectedSchema = newer.Latest
+				st.CountsUnavailable = fmt.Sprintf("schema v%d", newer.Found)
+				return render(cmd, g, st, newer.Error()+".")
+			}
+			var outdated *store.ErrSchemaOutdated
+			if errors.As(err, &outdated) {
+				st.IndexStatus = "outdated"
+				st.ExpectedSchema = outdated.Wanted
+				st.CountsUnavailable = fmt.Sprintf("schema v%d", outdated.Found)
+				return render(cmd, g, st, fmt.Sprintf(
+					"Index schema is v%d but this build expects v%d. Run 'graphlume migrate' to upgrade it in place "+
+						"(about a second; 'graphlume index' upgrades it too).",
+					outdated.Found, outdated.Wanted))
+			}
+			return err
+		}
+
+		if free, err := store.ReadFreeSpace(ctx, db); err == nil {
+			st.Storage = &storageStatus{
+				AutoVacuum:  free.AutoVacuum,
+				FreeBytes:   free.FreeBytes(),
+				AutoCompact: cfg.AutoCompact && free.Reclaimable(),
+			}
+		}
+
+		// An interrupted index can leave schema objects set aside. Say so
+		// before anything else: every figure below was read without
+		// them. Objects set aside while an index holds the lock are its
+		// load in progress, not one that died.
+		if !indexLoading(dbPath) {
+			deferred, err := registry.New(db).DeferredObjects(ctx)
 			if err != nil {
 				return err
 			}
-			defer func() { _ = db.Close() }()
-
-			if st.SchemaVersion, err = store.SchemaVersion(ctx, db.DB); err != nil {
-				return err
+			for _, o := range deferred {
+				st.DeferredSchema = append(st.DeferredSchema, o.Name)
 			}
-			if err := store.CheckVersion(ctx, db.DB); err != nil {
-				var newer *store.ErrSchemaNewer
-				if errors.As(err, &newer) {
-					st.IndexStatus = "newer"
-					st.ExpectedSchema = newer.Latest
-					st.CountsUnavailable = fmt.Sprintf("schema v%d", newer.Found)
-					return renderStatus(cmd, g, st, newer.Error()+".")
-				}
-				var outdated *store.ErrSchemaOutdated
-				if errors.As(err, &outdated) {
-					st.IndexStatus = "outdated"
-					st.ExpectedSchema = outdated.Wanted
-					st.CountsUnavailable = fmt.Sprintf("schema v%d", outdated.Found)
-					return renderStatus(cmd, g, st, fmt.Sprintf(
-						"Index schema is v%d but this build expects v%d. Run 'graphlume migrate' to upgrade it in place "+
-							"(about a second; 'graphlume index' upgrades it too).",
-						outdated.Found, outdated.Wanted))
-				}
-				return err
-			}
+		}
 
-			if free, err := store.ReadFreeSpace(ctx, db); err == nil {
-				st.Storage = &storageStatus{
-					AutoVacuum:  free.AutoVacuum,
-					FreeBytes:   free.FreeBytes(),
-					AutoCompact: cfg.AutoCompact && free.Reclaimable(),
-				}
-			}
+		// Counts come from the committed run only. An in-flight indexing
+		// run must never leak partial numbers into status.
+		var runID int64
+		err = db.QueryRowContext(ctx,
+			`SELECT id FROM index_runs WHERE committed = 1`).Scan(&runID)
+		switch {
+		case err != nil && strings.Contains(err.Error(), "no rows"):
+			st.IndexStatus = "empty"
+			h := indexhealth.Read(filepath.Dir(dbPath), dbPath, false, indexhealth.Queue{}, time.Now())
+			st.Health = &h
+			return render(cmd, g, st, "Schema is ready but nothing is indexed yet. Run 'graphlume index'."+deferredHint(st))
+		case err != nil:
+			return err
+		}
 
-			// An interrupted index can leave schema objects set aside. Say so
-			// before anything else: every figure below was read without
-			// them. Objects set aside while an index holds the lock are its
-			// load in progress, not one that died.
-			if !indexLoading(dbPath) {
-				deferred, err := registry.New(db).DeferredObjects(ctx)
-				if err != nil {
-					return err
-				}
-				for _, o := range deferred {
-					st.DeferredSchema = append(st.DeferredSchema, o.Name)
-				}
-			}
+		// Started before the counts: the walk and the coverage query are
+		// the two slowest reads (1.3 s and 0.9 s on the private corpus) and depend on
+		// nothing below. The pool allows 8 read-only connections.
+		collectChanged := startChangedSinceIndex(ctx, g, db, runID)
+		type coverage struct {
+			langs []registry.CheckedLanguage
+			err   error
+		}
+		covCh := make(chan coverage, 1)
+		go func() {
+			l, err := registry.New(db).CompilerCoverage(ctx, runID, gotypes.Detail)
+			covCh <- coverage{l, err}
+		}()
 
-			// Counts come from the committed run only. An in-flight indexing
-			// run must never leak partial numbers into status.
-			var runID int64
-			err = db.QueryRowContext(ctx,
-				`SELECT id FROM index_runs WHERE committed = 1`).Scan(&runID)
-			switch {
-			case err != nil && strings.Contains(err.Error(), "no rows"):
-				st.IndexStatus = "empty"
-				h := indexhealth.Read(filepath.Dir(dbPath), dbPath, false, indexhealth.Queue{}, time.Now())
-				st.Health = &h
-				return renderStatus(cmd, g, st, "Schema is ready but nothing is indexed yet. Run 'graphlume index'."+deferredHint(st))
-			case err != nil:
-				return err
-			}
-
-			// Started before the counts: the walk and the coverage query are
-			// the two slowest reads (1.3 s and 0.9 s on the private corpus) and depend on
-			// nothing below. The pool allows 8 read-only connections.
-			collectChanged := startChangedSinceIndex(ctx, g, db, runID)
-			type coverage struct {
-				langs []registry.CheckedLanguage
-				err   error
-			}
-			covCh := make(chan coverage, 1)
-			go func() {
-				l, err := registry.New(db).CompilerCoverage(ctx, runID, gotypes.Detail)
-				covCh <- coverage{l, err}
-			}()
-
-			// Count live rows rather than reading index_runs' snapshot columns.
-			//
-			// Those columns are written once, by CommitRun. Anything that
-			// changes the graph afterwards — `graphlume resolve` building the
-			// call graph, an incremental update adding or removing symbols —
-			// leaves them stale, and status reported "Relationships: 0" while
-			// 16 edges sat in the table. A status command that contradicts the
-			// database is worse than no status command.
-			row := db.QueryRowContext(ctx, `
+		// Count live rows rather than reading index_runs' snapshot columns.
+		//
+		// Those columns are written once, by CommitRun. Anything that
+		// changes the graph afterwards — `graphlume resolve` building the
+		// call graph, an incremental update adding or removing symbols —
+		// leaves them stale, and status reported "Relationships: 0" while
+		// 16 edges sat in the table. A status command that contradicts the
+		// database is worse than no status command.
+		row := db.QueryRowContext(ctx, `
 				SELECT r.status, COALESCE(r.git_revision,''),
 				       (SELECT count(*) FROM files   WHERE index_run_id = r.id),
 				       (SELECT count(*) FROM symbols WHERE index_run_id = r.id AND kind NOT IN ('file', 'heading')),
@@ -226,98 +285,97 @@ All figures are read from the registry. Nothing is estimated.`,
 				       COALESCE(r.finished_unix, 0), r.accuracy_mode,
 				       COALESCE(r.recovered_panics, 0)
 				FROM index_runs r WHERE r.id = ?`, runID)
-			var finished int64
-			var persistedPanics int64
-			if err := row.Scan(&st.IndexStatus, &st.GitRevision, &st.Files, &st.Symbols,
-				&st.Edges, &st.AmbiguousLanguages, &finished, &st.AccuracyMode, &persistedPanics); err != nil {
-				return err
-			}
-			if err := db.QueryRowContext(ctx,
-				`SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind = 'heading'`, runID).Scan(&st.Headings); err != nil {
-				return err
-			}
-			st.RecoveredParserPanics = persistedPanics
-			// The per-file breakdown, read live for the same reason the counts
-			// above are: an incremental update changes it and nothing rewrites
-			// the run row's snapshot.
-			summary, err := parseSummaryFor(ctx, db, runID)
+		var finished int64
+		var persistedPanics int64
+		if err := row.Scan(&st.IndexStatus, &st.GitRevision, &st.Files, &st.Symbols,
+			&st.Edges, &st.AmbiguousLanguages, &finished, &st.AccuracyMode, &persistedPanics); err != nil {
+			return err
+		}
+		if err := db.QueryRowContext(ctx,
+			`SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind = 'heading'`, runID).Scan(&st.Headings); err != nil {
+			return err
+		}
+		st.RecoveredParserPanics = persistedPanics
+		// The per-file breakdown, read live for the same reason the counts
+		// above are: an incremental update changes it and nothing rewrites
+		// the run row's snapshot.
+		summary, err := parseSummaryFor(ctx, db, runID)
+		if err != nil {
+			return err
+		}
+		st.Parse = &summary
+		// Whether the Go graph is backed by the compiler's front end,
+		// read from the edges themselves so that it cannot disagree with
+		// them: an incremental update that drops edges changes this.
+		goFiles, checked, edges, err := registry.New(db).GoTypesCoverage(ctx, runID, gotypes.Detail)
+		if err != nil {
+			return err
+		}
+		if goFiles > 0 {
+			st.GoTypes = &goTypesStatus{GoFiles: goFiles, FilesWithProof: checked, ExactEdges: edges}
+			graded, err := registry.New(db).GoFilesWithOnlyGradedCode(ctx, runID, gotypes.Detail)
 			if err != nil {
 				return err
 			}
-			st.Parse = &summary
-			// Whether the Go graph is backed by the compiler's front end,
-			// read from the edges themselves so that it cannot disagree with
-			// them: an incremental update that drops edges changes this.
-			goFiles, checked, edges, err := registry.New(db).GoTypesCoverage(ctx, runID, gotypes.Detail)
-			if err != nil {
-				return err
-			}
-			if goFiles > 0 {
-				st.GoTypes = &goTypesStatus{GoFiles: goFiles, FilesWithProof: checked, ExactEdges: edges}
-				graded, err := registry.New(db).GoFilesWithOnlyGradedCode(ctx, runID, gotypes.Detail)
-				if err != nil {
-					return err
+			st.GoTypes.GradedOnlyFiles = graded
+			cacheDir, _ := pipeline.CompilerCacheDir(cfg.RepoRoot)
+			gtPath := filepath.Join(cacheDir, "gotypes.json")
+			if data, err := os.ReadFile(gtPath); err == nil { //nolint:gosec // G304: the index's own sidecar file
+				var raw struct {
+					StubbedImports    int64 `json:"stubbed_imports"`
+					PackagesWithStubs int64 `json:"packages_with_stubs"`
 				}
-				st.GoTypes.GradedOnlyFiles = graded
-				cacheDir, _ := pipeline.CompilerCacheDir(cfg.RepoRoot)
-				gtPath := filepath.Join(cacheDir, "gotypes.json")
-				if data, err := os.ReadFile(gtPath); err == nil { //nolint:gosec // G304: the index's own sidecar file
-					var raw struct {
-						StubbedImports    int64 `json:"stubbed_imports"`
-						PackagesWithStubs int64 `json:"packages_with_stubs"`
-					}
-					if err := json.Unmarshal(data, &raw); err == nil {
-						st.GoTypes.StubbedImports = raw.StubbedImports
-						st.GoTypes.PackagesWithStubs = raw.PackagesWithStubs
-					}
+				if err := json.Unmarshal(data, &raw); err == nil {
+					st.GoTypes.StubbedImports = raw.StubbedImports
+					st.GoTypes.PackagesWithStubs = raw.PackagesWithStubs
 				}
 			}
-			cov := <-covCh
-			langs, err := cov.langs, cov.err
-			if err != nil {
-				return err
+		}
+		cov := <-covCh
+		langs, err := cov.langs, cov.err
+		if err != nil {
+			return err
+		}
+		for _, l := range langs {
+			if l.Language != "go" && !documentLanguage[l.Language] {
+				st.Compiler = append(st.Compiler, l)
 			}
-			for _, l := range langs {
-				if l.Language != "go" && !documentLanguage[l.Language] {
-					st.Compiler = append(st.Compiler, l)
-				}
-			}
-			langsWithFiles := make([]indexer.LanguageFiles, 0, len(langs))
-			for _, l := range langs {
-				langsWithFiles = append(langsWithFiles, indexer.LanguageFiles{Language: l.Language, Files: l.Files})
-			}
-			st.SuggestedIndexers = indexer.Suggest(ctx, nil, cfg, langsWithFiles)
+		}
+		langsWithFiles := make([]indexer.LanguageFiles, 0, len(langs))
+		for _, l := range langs {
+			langsWithFiles = append(langsWithFiles, indexer.LanguageFiles{Language: l.Language, Files: l.Files})
+		}
+		st.SuggestedIndexers = indexer.Suggest(ctx, nil, cfg, langsWithFiles)
 
-			// The same number the run row and the portal carry: files whose
-			// indexing was abandoned. A gate that reads this field and wants
-			// zero is asking the right question.
-			st.ParseFailures = summary.Abandoned()
-			st.PartialParses = summary.SyntaxErrors + summary.Incomplete + summary.LegacyPartial
-			st.IndexRun = runID
-			st.ScopeBreakdown = buildScopeBreakdown(ctx, db, runID, &st)
-			if finished > 0 {
-				st.LastIndexed = time.Unix(finished, 0).Format(time.RFC3339)
-			}
-			st.LastAutoIndex = autorun.Read(filepath.Dir(g.DBPath()))
-			st.Backlog = readBacklog(ctx, registry.New(db), runID, filepath.Dir(g.DBPath()),
-				filepath.Join(filepath.Dir(g.DBPath()), "audit.jsonl"))
-			var queue indexhealth.Queue
-			if sel, _, owed, err := registry.New(db).ResolveQueueStats(ctx, runID); err == nil {
-				queue = indexhealth.Queue{Files: int64(sel), TypesOwed: owed.GoTypes}
-			}
-			if n, err := registry.New(db).PendingChangeCount(ctx, runID); err == nil {
-				queue.Pending = int64(n)
-			}
-			h := indexhealth.Read(filepath.Dir(dbPath), dbPath, true, queue, time.Now())
-			st.Health = &h
-			sem := g.semanticStatusFor(ctx, false)
-			st.Semantic = &sem
-			st.ChangedSinceIndex = collectChanged()
-			hooks := AllHooksStatus(cfg.RepoRoot)
-			st.KeptCurrentByHooks = hooks.PostCommit.Healthy() && hooks.PostMerge.Healthy() && hooks.PostCheckout.Healthy()
-			spin.Stop()
-			return renderStatus(cmd, g, st, strings.TrimPrefix(deferredHint(st), "\n"))
-		},
+		// The same number the run row and the portal carry: files whose
+		// indexing was abandoned. A gate that reads this field and wants
+		// zero is asking the right question.
+		st.ParseFailures = summary.Abandoned()
+		st.PartialParses = summary.SyntaxErrors + summary.Incomplete + summary.LegacyPartial
+		st.IndexRun = runID
+		st.ScopeBreakdown = buildScopeBreakdown(ctx, db, runID, &st)
+		if finished > 0 {
+			st.LastIndexed = time.Unix(finished, 0).Format(time.RFC3339)
+		}
+		st.LastAutoIndex = autorun.Read(filepath.Dir(g.DBPath()))
+		st.Backlog = readBacklog(ctx, registry.New(db), runID, filepath.Dir(g.DBPath()),
+			filepath.Join(filepath.Dir(g.DBPath()), "audit.jsonl"))
+		var queue indexhealth.Queue
+		if sel, _, owed, err := registry.New(db).ResolveQueueStats(ctx, runID); err == nil {
+			queue = indexhealth.Queue{Files: int64(sel), TypesOwed: owed.GoTypes}
+		}
+		if n, err := registry.New(db).PendingChangeCount(ctx, runID); err == nil {
+			queue.Pending = int64(n)
+		}
+		h := indexhealth.Read(filepath.Dir(dbPath), dbPath, true, queue, time.Now())
+		st.Health = &h
+		sem := g.semanticStatusFor(ctx, false)
+		st.Semantic = &sem
+		st.ChangedSinceIndex = collectChanged()
+		hooks := AllHooksStatus(cfg.RepoRoot)
+		st.KeptCurrentByHooks = hooks.PostCommit.Healthy() && hooks.PostMerge.Healthy() && hooks.PostCheckout.Healthy()
+		spin.Stop()
+		return render(cmd, g, st, strings.TrimPrefix(deferredHint(st), "\n"))
 	}
 }
 
@@ -391,7 +449,7 @@ type statusReport struct {
 	Project       string `json:"project"`
 	IndexPath     string `json:"index_path"`
 	IndexStatus   string `json:"index_status"`
-	SchemaVersion int    `json:"schema_version"`
+	SchemaVersion int    `json:"index_schema_version"`
 	// ExpectedSchema is set only when the index is behind this build, so that
 	// a JSON consumer can tell "v4, current" from "v4, needs upgrade to v5".
 	ExpectedSchema int `json:"expected_schema,omitempty"`
@@ -492,9 +550,9 @@ func freeSpaceLine(s storageStatus) string {
 	case s.AutoCompact:
 		return humanBytes(s.FreeBytes) + " (reclaimed automatically)"
 	case s.AutoVacuum == "incremental":
-		return humanBytes(s.FreeBytes) + " (index.auto_compact is false; 'graphlume doctor --vacuum' reclaims it)"
+		return humanBytes(s.FreeBytes) + " (index.auto_compact is false; 'graphlume index compact' reclaims it)"
 	default:
-		return humanBytes(s.FreeBytes) + " (this index was made without auto_vacuum; 'graphlume doctor --vacuum' reclaims it)"
+		return humanBytes(s.FreeBytes) + " (this index was made without auto_vacuum; 'graphlume index compact' reclaims it)"
 	}
 }
 
@@ -1213,181 +1271,19 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				writeIndexSize(cmd.OutOrStdout(), s)
 				return nil
 			}
-			ctx := cmd.Context()
-			cfg := g.Config()
-			var checks []check
-
-			checks = append(checks, check{
-				Name: "go runtime", Status: "ok",
-				Detail: fmt.Sprintf("%s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH),
-			})
-			checks = append(checks, networkTrustCheck())
-			if root := cfg.RepoRoot; root != "" {
-				checks = append(checks, stagedFilesCheck(root))
-			}
-			if g.configErr != nil {
-				checks = append(checks, check{Name: "configuration", Status: "fail", Detail: g.configErr.Error(),
-					Remedy: "fix the file named above; every command but status, doctor and policy explain refuses to run until it reads"})
-			}
-
-			// SQLite + FTS5. Search is unusable without FTS5, and modernc does
-			// not document that it ships it, so this is a real check.
-			mem, err := store.Open(ctx, store.Options{})
+			checks, prec, err := doctorChecks(cmd, g, doctorOptions{verifyIndex: verifyIndex, precision: precision, vacuum: vacuum})
 			if err != nil {
-				checks = append(checks, check{Name: "sqlite", Status: "fail", Detail: err.Error()})
-			} else {
-				var ver string
-				_ = mem.QueryRowContext(ctx, "SELECT sqlite_version()").Scan(&ver)
-				checks = append(checks, check{Name: "sqlite", Status: "ok", Detail: ver})
-				if err := store.VerifyFTS5(ctx, mem.DB); err != nil {
-					checks = append(checks, check{Name: "fts5", Status: "fail", Detail: err.Error()})
-				} else {
-					checks = append(checks, check{Name: "fts5", Status: "ok", Detail: "ENABLE_FTS5 present"})
-				}
-				_ = mem.Close()
+				return err
 			}
-
-			// Where the index lives. SQLite's WAL is unsafe on a network file
-			// system (see store.NetworkFileSystem).
-			if fsName, network := store.NetworkFileSystem(filepath.Dir(g.DBPath())); network {
-				checks = append(checks, check{Name: "index location", Status: "warn",
-					Detail: "on a network file system (" + fsName + "): two machines, or a container and its host, using this index can corrupt it; keep the project on a local disk"})
-			}
-
-			// Config provenance. Worth surfacing: it tells the user which
-			// settings could have come from the repository.
-			userPath, _ := config.UserConfigPath()
-			ucStatus, ucDetail := "ok", "using defaults (no user config)"
-			if cfg.UserConfigPresent {
-				ucDetail = userPath
-			} else if userPath != "" {
-				ucDetail = fmt.Sprintf("absent (%s) — using defaults", userPath)
-			}
-			checks = append(checks, check{Name: "user config", Status: ucStatus, Detail: ucDetail})
-
-			repoCfg := cfg.RepoConfigFile
-			if repoCfg == "" {
-				repoCfg = filepath.Join(cfg.RepoRoot, config.RepoConfigName)
-			}
-			rcDetail := "none"
-			if _, err := os.Stat(repoCfg); err == nil {
-				rcDetail = repoCfg + " (indexing settings only; cannot grant execution)"
-			}
-			checks = append(checks, check{Name: "repo config", Status: "ok", Detail: rcDetail})
-			checks = append(checks, policyChecks(cfg)...)
-			if c, ok := repoBuildConsentCheck(cfg); ok {
-				checks = append(checks, c)
-			}
-			checks = append(checks, semanticModelCheck(cfg))
-			if c, ok := auditRedactionCheck(cfg); ok {
-				checks = append(checks, c)
-			}
-			checks = append(checks, depsDoctorCheck(ctx, cfg))
-			if home, err := os.UserHomeDir(); err == nil {
-				checks = append(checks, hookChecks(ctx, home, cfg.RepoRoot, exec.LookPath)...)
-			}
-			checks = append(checks, gitHooksDoctorChecks(cfg.RepoRoot)...)
-
-			// Index presence.
-			var prec *precisionReport
-			dbPath := g.DBPath()
-			if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-				checks = append(checks, check{Name: "index", Status: "warn", Detail: "absent",
-					Remedy: "run 'graphlume init'"})
-			} else {
-				if bad := indexHealthCheck(cmd, dbPath); bad != nil {
-					// A file that cannot be read, or was made by a newer
-					// build, has nothing further to examine.
-					checks = append(checks, *bad)
-					return renderDoctor(cmd, g, checks, nil, strict)
-				}
-				checks = append(checks, check{Name: "index", Status: "ok", Detail: dbPath})
-				checks = append(checks, deferredSchemaChecks(cmd, dbPath)...)
-				checks = append(checks, parserPanicCheck(cmd, dbPath))
-				checks = append(checks, parseChecks(cmd, dbPath)...)
-				if verifyIndex {
-					stop := busy(cmd.OutOrStdout(), g, "Verifying the graph's invariants")
-					checks = append(checks, verifyGraph(cmd, dbPath)...)
-					stop()
-				}
-				if precision {
-					stop := busy(cmd.OutOrStdout(), g, "Measuring precision")
-					prec, err = collectPrecision(cmd, dbPath)
-					stop()
-					if err != nil {
-						return err
-					}
-				}
-				if vacuum {
-					unlock, lerr := lockIndex(ctx, dbPath)
-					rw, err := (*store.DB)(nil), lerr
-					if lerr == nil {
-						rw, err = store.Open(ctx, store.Options{Path: dbPath})
-					}
-					if err != nil {
-						if lerr == nil {
-							unlock()
-						}
-						checks = append(checks, check{Name: "vacuum", Status: "fail", Detail: err.Error()})
-					} else {
-						var beforeSize int64
-						if fi, err := os.Stat(dbPath); err == nil {
-							beforeSize = fi.Size()
-						}
-						stop := busy(cmd.OutOrStdout(), g, "Compacting the index (VACUUM)")
-						if err := registry.New(rw).OptimizeFTS(ctx); err != nil {
-							checks = append(checks, check{Name: "fts optimize", Status: "warn", Detail: err.Error()})
-						}
-						_, vErr := rw.ExecContext(ctx, "VACUUM")
-						stop()
-						_ = rw.Close()
-						unlock()
-						if vErr != nil {
-							checks = append(checks, check{Name: "vacuum", Status: "fail", Detail: vErr.Error()})
-						} else {
-							var afterSize int64
-							if fi, err := os.Stat(dbPath); err == nil {
-								afterSize = fi.Size()
-							}
-							saved := beforeSize - afterSize
-							detail := fmt.Sprintf("reclaimed %s (now %s)", humanBytes(saved), humanBytes(afterSize))
-							if saved <= 0 {
-								detail = fmt.Sprintf("already compact (%s)", humanBytes(afterSize))
-							}
-							checks = append(checks, check{Name: "vacuum", Status: "ok", Detail: detail})
-						}
-					}
-				} else {
-					dbRO, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
-					if err == nil {
-						free, ferr := store.ReadFreeSpace(ctx, dbRO)
-						_ = dbRO.Close()
-						// An index whose writes reclaim free space by themselves
-						// needs no advice: below the thresholds the pages are
-						// left for the next write to reuse.
-						automatic := g.Config().AutoCompact && free.Reclaimable()
-						if freelist := free.FreePages; ferr == nil && !automatic && freelist > 0 {
-							fragBytes := free.FreeBytes()
-							if fragBytes > 2<<20 {
-								checks = append(checks, check{
-									Name:   "storage",
-									Status: "warn",
-									Detail: fmt.Sprintf("%s in %d freelist pages — run 'graphlume doctor --vacuum' to reclaim", humanBytes(fragBytes), freelist),
-								})
-							}
-						}
-					}
-				}
-			}
-
 			return renderDoctor(cmd, g, checks, prec, strict)
 		},
 	}
 	cmd.Flags().BoolVar(&verifyIndex, "verify-index", false, "run graph invariant checks")
 	cmd.Flags().BoolVar(&strict, "strict", false, "exit 1 when any check warns, for CI gates; without it warnings alone exit 0")
+	addFailOnGate(cmd, "strict", "warn")
 	cmd.Flags().BoolVar(&precision, "resolution-precision", false,
 		"measure the heuristic resolver against imported compiler facts")
-	cmd.Flags().BoolVar(&vacuum, "vacuum", false, "reclaim freelist pages and defragment index database")
+	cmd.Flags().BoolVar(&vacuum, "vacuum", false, "alias for 'graphlume index compact': reclaim freelist pages and defragment the index database")
 	cmd.Flags().BoolVar(&locks, "locks", false, "report who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck")
 	cmd.Flags().BoolVar(&claude, "claude", false, "check only how Claude Code is set up to use GraphLume: status line, MCP registration, tool list, cache plugins and the PreToolUse hook; reads files, sends nothing")
 	cmd.Flags().BoolVar(&engine, "engine", false, "run the v1 and v2 incremental engines on copies of the index and compare them")
@@ -1395,9 +1291,153 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	cmd.Flags().BoolVar(&verifyToolchains, "verify-toolchains", false, "re-hash every file of the full edition's shipped toolchains against the digests recorded when it was built; reads files, sends nothing")
 	cmd.Flags().BoolVar(&size, "size", false, "report where the space under .graphlume goes: each table with its indexes, the write-ahead log, free pages and compiler indexes")
 	cmd.Flags().BoolVarP(&bundle, "bundle", "b", false, "export a complete, sanitized issue diagnostic bundle (JSON) for reporting bugs")
-	cmd.Flags().StringVar(&bundleOut, "bundle-out", "", "output file path for --bundle")
+	cmd.Flags().StringVarP(&bundleOut, "out", "o", "", "output file path for --bundle")
+	addDeprecatedFlagAlias(cmd, "bundle-out", "out")
 	bf.register(cmd)
 	return cmd
+}
+
+// doctorOptions are the doctor flags that add work to the standard checks.
+type doctorOptions struct {
+	verifyIndex bool
+	precision   bool
+	vacuum      bool
+}
+
+// doctorChecks runs doctor's standard check list: the one plain doctor
+// prints and the issue bundle carries, so the two cannot drift apart.
+func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *precisionReport, error) {
+	ctx := cmd.Context()
+	cfg := g.Config()
+	var checks []check
+
+	checks = append(checks, check{
+		Name: "go runtime", Status: "ok",
+		Detail: fmt.Sprintf("%s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH),
+	})
+	checks = append(checks, networkTrustCheck())
+	if root := cfg.RepoRoot; root != "" {
+		checks = append(checks, stagedFilesCheck(root))
+	}
+	if g.configErr != nil {
+		checks = append(checks, check{Name: "configuration", Status: "fail", Detail: g.configErr.Error(),
+			Remedy: "fix the file named above; every command but status, doctor and policy explain refuses to run until it reads"})
+	}
+
+	// SQLite + FTS5. Search is unusable without FTS5, and modernc does
+	// not document that it ships it, so this is a real check.
+	mem, err := openScratchMemory(ctx)
+	if err != nil {
+		checks = append(checks, check{Name: "sqlite", Status: "fail", Detail: err.Error()})
+	} else {
+		var ver string
+		_ = mem.QueryRowContext(ctx, "SELECT sqlite_version()").Scan(&ver)
+		checks = append(checks, check{Name: "sqlite", Status: "ok", Detail: ver})
+		if err := store.VerifyFTS5(ctx, mem.DB); err != nil {
+			checks = append(checks, check{Name: "fts5", Status: "fail", Detail: err.Error()})
+		} else {
+			checks = append(checks, check{Name: "fts5", Status: "ok", Detail: "ENABLE_FTS5 present"})
+		}
+		_ = mem.Close()
+	}
+
+	// Where the index lives. SQLite's WAL is unsafe on a network file
+	// system (see store.NetworkFileSystem).
+	if fsName, network := store.NetworkFileSystem(filepath.Dir(g.DBPath())); network {
+		checks = append(checks, check{Name: "index location", Status: "warn",
+			Detail: "on a network file system (" + fsName + "): two machines, or a container and its host, using this index can corrupt it; keep the project on a local disk"})
+	}
+
+	// Config provenance. Worth surfacing: it tells the user which
+	// settings could have come from the repository.
+	userPath, _ := config.UserConfigPath()
+	ucStatus, ucDetail := "ok", "using defaults (no user config)"
+	if cfg.UserConfigPresent {
+		ucDetail = userPath
+	} else if userPath != "" {
+		ucDetail = fmt.Sprintf("absent (%s) — using defaults", userPath)
+	}
+	checks = append(checks, check{Name: "user config", Status: ucStatus, Detail: ucDetail})
+
+	repoCfg := cfg.RepoConfigFile
+	if repoCfg == "" {
+		repoCfg = filepath.Join(cfg.RepoRoot, config.RepoConfigName)
+	}
+	rcDetail := "none"
+	if _, err := os.Stat(repoCfg); err == nil {
+		rcDetail = repoCfg + " (indexing settings only; cannot grant execution)"
+	}
+	checks = append(checks, check{Name: "repo config", Status: "ok", Detail: rcDetail})
+	checks = append(checks, policyChecks(cfg)...)
+	if c, ok := repoBuildConsentCheck(cfg); ok {
+		checks = append(checks, c)
+	}
+	checks = append(checks, semanticModelCheck(cfg))
+	if c, ok := auditRedactionCheck(cfg); ok {
+		checks = append(checks, c)
+	}
+	checks = append(checks, depsDoctorCheck(ctx, cfg))
+	if home, err := os.UserHomeDir(); err == nil {
+		checks = append(checks, hookChecks(ctx, home, cfg.RepoRoot, exec.LookPath)...)
+	}
+	checks = append(checks, gitHooksDoctorChecks(cfg.RepoRoot)...)
+
+	// Index presence.
+	var prec *precisionReport
+	dbPath := g.DBPath()
+	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
+		checks = append(checks, check{Name: "index", Status: "warn", Detail: "absent",
+			Remedy: "run 'graphlume init'"})
+	} else {
+		if bad := indexHealthCheck(cmd, dbPath); bad != nil {
+			// A file that cannot be read, or was made by a newer
+			// build, has nothing further to examine.
+			checks = append(checks, *bad)
+			return checks, nil, nil
+		}
+		checks = append(checks, check{Name: "index", Status: "ok", Detail: dbPath})
+		checks = append(checks, deferredSchemaChecks(cmd, dbPath)...)
+		checks = append(checks, parserPanicCheck(cmd, dbPath))
+		checks = append(checks, parseChecks(cmd, dbPath)...)
+		if opts.verifyIndex {
+			stop := busy(cmd.OutOrStdout(), g, "Verifying the graph's invariants")
+			checks = append(checks, verifyGraph(cmd, dbPath)...)
+			stop()
+		}
+		if opts.precision {
+			stop := busy(cmd.OutOrStdout(), g, "Measuring precision")
+			prec, err = collectPrecision(cmd, dbPath)
+			stop()
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		if opts.vacuum {
+			checks = append(checks, compactIndex(ctx, cmd, g, dbPath)...)
+		} else {
+			dbRO, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
+			if err == nil {
+				free, ferr := store.ReadFreeSpace(ctx, dbRO)
+				_ = dbRO.Close()
+				// An index whose writes reclaim free space by themselves
+				// needs no advice: below the thresholds the pages are
+				// left for the next write to reuse.
+				automatic := g.Config().AutoCompact && free.Reclaimable()
+				if freelist := free.FreePages; ferr == nil && !automatic && freelist > 0 {
+					fragBytes := free.FreeBytes()
+					if fragBytes > 2<<20 {
+						checks = append(checks, check{
+							Name:   "storage",
+							Status: "warn",
+							Detail: fmt.Sprintf("%s in %d freelist pages — run 'graphlume index compact' to reclaim", humanBytes(fragBytes), freelist),
+						})
+					}
+				}
+			}
+		}
+	}
+
+	return checks, prec, nil
 }
 
 // indexHealthCheck opens the index read-only and returns a failing check when
@@ -2574,9 +2614,13 @@ func newMigrateCmd(g *Global) *cobra.Command {
 		Annotations: map[string]string{textOnlyOutput: "true"},
 		Short:       "Bring an existing index schema up to date with this build",
 		Long: `Applies any unapplied schema migrations to the project's index database.
-Safe and idempotent; does not rebuild or clear existing indexed data.`,
+Safe and idempotent; does not rebuild or clear existing indexed data.
+
+With --check, nothing is changed: the pending migrations are listed and the
+exit code is 1 when there are any.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+			check, _ := cmd.Flags().GetBool("check")
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); os.IsNotExist(err) {
 				return errNoIndex(dbPath)
@@ -2592,6 +2636,27 @@ Safe and idempotent; does not rebuild or clear existing indexed data.`,
 			}
 			defer func() { _ = db.Close() }()
 
+			before, err := store.SchemaVersion(ctx, db.DB)
+			if err != nil {
+				return err
+			}
+			latest, err := store.LatestVersion()
+			if err != nil {
+				return err
+			}
+			if check {
+				return softenGate(cmd, reportPendingMigrations(cmd.OutOrStdout(), before))
+			}
+			keepCopy := ""
+			if before < latest {
+				if err := checkMigrateSpace(dbPath); err != nil {
+					return err
+				}
+				if keepCopy, err = backupBeforeMigrate(ctx, db, dbPath, before); err != nil {
+					return err
+				}
+			}
+
 			stopMigrate := busy(cmd.OutOrStdout(), g, "Applying schema migrations")
 			applied, err := store.Migrate(ctx, db.DB, time.Now().Unix)
 			stopMigrate()
@@ -2602,6 +2667,9 @@ Safe and idempotent; does not rebuild or clear existing indexed data.`,
 			if err != nil {
 				return err
 			}
+			// A successful run lets the copies of earlier runs go; this
+			// run's own copy stays until the next one.
+			pruneOldPreCopies(dbPath, keepCopy)
 			if len(applied) == 0 {
 				if ui := NewUI(cmd.OutOrStdout()); ui.color {
 					ui.Success("The index is already at the latest schema, v%d", version)
@@ -2625,7 +2693,33 @@ Safe and idempotent; does not rebuild or clear existing indexed data.`,
 			return nil
 		},
 	}
+	cmd.Flags().Bool("check", false, "list the pending migrations without applying them; exit 1 if there are any")
+	addFailOnCheck(cmd, "check", "pending")
 	return cmd
+}
+
+// reportPendingMigrations prints the embedded migrations newer than the
+// index's schema version and returns an error (exit 1) when there are any.
+func reportPendingMigrations(w io.Writer, have int) error {
+	all, err := store.LoadMigrations()
+	if err != nil {
+		return err
+	}
+	var pending []store.Migration
+	for _, m := range all {
+		if m.Version > have {
+			pending = append(pending, m)
+		}
+	}
+	if len(pending) == 0 {
+		fmt.Fprintf(w, "no pending migrations; the index is at schema v%d\n", have)
+		return nil
+	}
+	fmt.Fprintf(w, "%d pending migration(s); the index is at schema v%d:\n", len(pending), have)
+	for _, m := range pending {
+		fmt.Fprintf(w, "  v%d %s\n", m.Version, m.Name)
+	}
+	return exitVerdict(fmt.Errorf("%d pending migration(s); run 'graphlume migrate'", len(pending)))
 }
 
 // changedSinceIndex counts the files on disk that differ from run, compared
@@ -2787,4 +2881,38 @@ func stagedFilesCheck(root string) check {
 			Remedy: "run `graphlume indexers fix --safe`, or any resolve, to remove the ones still exactly as GraphLume wrote them"}
 	}
 	return check{Name: "staged files", Status: "ok", Detail: "none left behind"}
+}
+
+// checkStatusStale is the --fail-if-stale gate: it answers 1 (verdict) when
+// the index cannot be trusted to match the tree. spec is "head" (behind HEAD
+// only) or a duration that the last index must also be younger than.
+func checkStatusStale(ctx context.Context, g *Global, st statusReport, spec string) error {
+	var maxAge time.Duration
+	if spec != "head" {
+		d, err := time.ParseDuration(spec)
+		if err != nil || d <= 0 {
+			return exitUsage(fmt.Errorf("%w: --fail-if-stale: %q is not a positive duration such as 24h", errInvalidArgument, spec))
+		}
+		maxAge = d
+	}
+	stale := func(why string) error {
+		return &ExitCodeError{Code: 1, Err: fmt.Errorf("index is stale: %s", why)}
+	}
+	switch st.IndexStatus {
+	case "absent", "empty", "outdated", "newer":
+		return stale("index is " + st.IndexStatus)
+	}
+	if head := headRevision(ctx, g.Config().RepoRoot); head != "" && st.GitRevision != head {
+		return stale("index was built at " + shortRevision(st.GitRevision) + ", HEAD is " + shortRevision(head))
+	}
+	if maxAge > 0 {
+		at, err := time.Parse(time.RFC3339, st.LastIndexed)
+		if err != nil {
+			return stale("no index time recorded")
+		}
+		if age := time.Since(at); age > maxAge {
+			return stale(fmt.Sprintf("last indexed %s ago, limit %s", age.Round(time.Second), maxAge))
+		}
+	}
+	return nil
 }

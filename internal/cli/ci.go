@@ -171,14 +171,14 @@ output.`,
 			if failOnViolations && gatingArchViolations(archRep) > 0 &&
 				(policyRes == nil || cfg.Policy.Architecture == nil) {
 				return &ExitCodeError{
-					Code: 2,
-					Err:  fmt.Errorf("architectural policy violation: %d boundary violation(s) detected", gatingArchViolations(archRep)),
+					Code: exitCodeVerdict, Legacy: 2,
+					Err: fmt.Errorf("architectural policy violation: %d boundary violation(s) detected", gatingArchViolations(archRep)),
 				}
 			}
 			if failOnViolations && policyRes != nil && policyRes.Failed() {
 				return &ExitCodeError{
-					Code: 2,
-					Err:  fmt.Errorf("policy violation: %d error-severity violation(s) of the policy: block", policyRes.Count(policy.SeverityError)),
+					Code: exitCodeVerdict, Legacy: 2,
+					Err: fmt.Errorf("policy violation: %d error-severity violation(s) of the policy: block", policyRes.Count(policy.SeverityError)),
 				}
 			}
 
@@ -189,8 +189,9 @@ output.`,
 	cmd.Flags().StringVar(&base, "base", "", "base git revision (default: origin/main, main, or master)")
 	cmd.Flags().StringVar(&head, "head", "HEAD", "head git revision of the PR")
 	cmd.Flags().StringVar(&format, "format", "markdown", "output format: 'markdown', 'sarif', or 'json'")
-	cmd.Flags().StringVar(&outPath, "out", "", "write report to file instead of stdout")
+	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write report to file instead of stdout")
 	cmd.Flags().BoolVar(&failOnViolations, "fail-on-violations", false, "fail with exit code 2 if architectural or error-severity policy violations are found")
+	addFailOnGate(cmd, "fail-on-violations", "violations")
 
 	return cmd
 }

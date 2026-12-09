@@ -165,7 +165,7 @@ Exits 2 if any blocking finding is detected.`,
 						Confidence:      "high",
 					})
 				}
-				if err := emitJSON(out, report.BuildSARIF(Version, rf)); err != nil {
+				if err := emitStandardJSON(out, report.BuildSARIF(Version, rf)); err != nil {
 					return err
 				}
 			default:
@@ -184,8 +184,8 @@ Exits 2 if any blocking finding is detected.`,
 
 			if blockCount > 0 {
 				return &ExitCodeError{
-					Code: 2,
-					Err:  fmt.Errorf("guard diff found %d blocking issue(s)", blockCount),
+					Code: exitCodeVerdict, Legacy: 2,
+					Err: fmt.Errorf("guard diff found %d blocking issue(s)", blockCount),
 				}
 			}
 			return nil

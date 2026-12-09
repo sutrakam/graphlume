@@ -444,7 +444,7 @@ downloaded and no package manager is run. A licence not found locally is
 					return fmt.Errorf("read %s: %w", thirdPartyFile, err)
 				}
 				if !slices.Equal(inventoryRows(string(have)), inventoryRows(want)) {
-					return fmt.Errorf("%s is stale; run: graphlume licenses", thirdPartyFile)
+					return softenGate(cmd, exitVerdict(fmt.Errorf("%s is stale; run: graphlume licenses", thirdPartyFile)))
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "%s%s is current (%d modules)\n", donePrefix(cmd.OutOrStdout()), thirdPartyFile, len(mods))
 				return nil
@@ -465,6 +465,7 @@ downloaded and no package manager is run. A licence not found locally is
 		},
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "verify the committed file is current instead of writing it")
+	addFailOnCheck(cmd, "check", "drift")
 	cmd.Flags().BoolVar(&gate, "gate", false, "fail on an unknown licence or one outside the allowlist (run 'go mod download' first); implies --check")
 	cmd.Flags().StringArrayVar(&binaries, "binary", nil, "with --gate: also check this built binary's linked modules against the file (repeatable)")
 	return cmd

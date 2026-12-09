@@ -19,10 +19,11 @@ var noActivity = map[string]bool{
 	"init": true, "setup": true, "index": true, "resolve": true, "status": true,
 	"enrich": true, "upkeep": true, "auto-index": true, "clean": true, "uninstall": true,
 	"install": true, "semantic": true, "indexers": true,
-	"serve": true, "watch": true, "ui": true, "hook": true, "statusline": true,
+	"serve": true, "watch": true, "service": true, "ui": true, "hook": true, "statusline": true,
 	"prompt": true, "tool": true, "logs": true, "ps": true,
 	"minimize-diff": true, "trace-lookup": true, "stats": true,
 	"version": true, "help": true, "completion": true, "agent": true,
+	"upgrade": true,
 }
 
 // activityMessages is what a waiting command says, in the words of its own

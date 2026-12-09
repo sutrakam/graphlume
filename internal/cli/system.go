@@ -142,7 +142,7 @@ is never 'exact' — no compiler checked the pair together — and 'high' at mos
 // could not be read. Distinct from 1 (the command failed) because the two need
 // different reactions: one means fix the invocation, the other means the answer
 // is a floor.
-const systemExitIncomplete = 2
+const systemExitIncomplete = exitCodeOperational
 
 func runSystem(cmd *cobra.Command, g *Global) error {
 	ctx := cmd.Context()
@@ -189,7 +189,7 @@ func runSystem(cmd *cobra.Command, g *Global) error {
 		// because the report is already on stdout and names the missing members
 		// itself; an "error:" line under it would read as a malfunction rather
 		// than as the verdict it is.
-		return &ExitCodeError{Code: systemExitIncomplete, Silent: true,
+		return &ExitCodeError{Code: systemExitIncomplete, Legacy: 2, Silent: true,
 			Err: fmt.Errorf("system: %d member(s) could not be read; every count is a floor",
 				len(rep.Unjoined.UnavailableMembers))}
 	}

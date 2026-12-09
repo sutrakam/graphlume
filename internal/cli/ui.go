@@ -171,7 +171,7 @@ anything from another origin, so it works offline on a machine with no Node.`,
 		},
 	}
 
-	cmd.Flags().IntVar(&port, "port", defaultUIPort, "port the hub listens on (0 picks a free one; default $GRAPHLUME_UI_PORT, else 7777)")
+	cmd.Flags().IntVar(&port, "port", defaultUIPort, "port the hub listens on (0 picks a free one; $GRAPHLUME_UI_PORT sets it when the flag is absent)")
 	cmd.Flags().StringVar(&host, "host", defaultUIHost,
 		"loopback address to bind (127.0.0.1, ::1 or localhost); the portal has no login and is never served beyond this machine")
 	cmd.Flags().BoolVar(&printOnly, "print-url", false,
@@ -182,6 +182,7 @@ anything from another origin, so it works offline on a machine with no Node.`,
 		"serve the hub in this terminal (Ctrl+C stops it) instead of in the background")
 	cmd.Flags().BoolVarP(&background, "background", "d", false,
 		"kept for compatibility: the hub runs in the background unless --foreground")
+	_ = cmd.Flags().MarkDeprecated("background", "the hub runs in the background by default; drop the flag, or use --foreground to serve in this terminal")
 	cmd.AddCommand(newUIExportCmd(g), newUIStopCmd(g), newUIProjectsCmd(g), newUIAttachCmd(g), newUIDetachCmd(g))
 
 	return cmd

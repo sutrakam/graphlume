@@ -5,15 +5,15 @@ import (
 )
 
 // newUninstallCmd is the one command a user needs to remove GraphLume from a
-// machine. It is `clean --all` under the name people look for, with the same
+// machine. It is `clean --everything` under the name people look for, with the same
 // confirmation: it asks on a terminal, and without one it refuses unless
-// --force is given.
+// --yes is given.
 func newUninstallCmd(g *Global) *cobra.Command {
 	var self, force, dryRun bool
 	cmd := &cobra.Command{
 		Use:         "uninstall",
 		Annotations: map[string]string{textOnlyOutput: "true"},
-		Short:       "Remove GraphLume from this machine (same as 'clean --all')",
+		Short:       "Remove GraphLume from this machine (same as 'clean --everything')",
 		Long: `Removes GraphLume from this machine:
   - stops running graphlume processes (serve, watch)
   - unregisters the MCP server from every coding agent it was added to
@@ -31,12 +31,12 @@ Preview everything first with --dry-run.`,
 			clean.SetOut(cmd.OutOrStdout())
 			clean.SetErr(cmd.ErrOrStderr())
 			clean.SetIn(cmd.InOrStdin())
-			args := []string{"--all"}
+			args := []string{"--everything"}
 			if self {
 				args = append(args, "--self")
 			}
 			if force {
-				args = append(args, "--force")
+				args = append(args, "--yes")
 			}
 			if dryRun {
 				args = append(args, "--dry-run")
@@ -48,7 +48,10 @@ Preview everything first with --dry-run.`,
 		},
 	}
 	cmd.Flags().BoolVar(&self, "self", false, "also remove the graphlume binary")
-	cmd.Flags().BoolVarP(&force, "force", "f", false, "do not ask for confirmation (required without a terminal)")
+	cmd.Flags().BoolVarP(&force, "yes", "y", false, "do not ask for confirmation (required without a terminal)")
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "deprecated alias for --yes")
+	_ = cmd.Flags().MarkDeprecated("force", "use --yes (-y)")
+	_ = cmd.Flags().MarkShorthandDeprecated("force", "use -y")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show what would be removed without changing anything")
 	return cmd
 }

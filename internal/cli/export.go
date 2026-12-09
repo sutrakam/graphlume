@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"bytes"
+	"bufio"
 	stdctx "context"
 	"crypto/rand"
 	"encoding/hex"
@@ -89,7 +89,7 @@ a good artifact with a truncated one.`,
 
 	f := cmd.Flags()
 	f.StringVar(&opts.Format, "format", "", fmt.Sprintf("output format (%s)", formatList()))
-	f.StringVar(&opts.Out, "out", "", "write to this file instead of stdout")
+	f.StringVarP(&opts.Out, "out", "o", "", "write to this file instead of stdout")
 	f.StringVar(&opts.MinConfidence, "min-confidence", string(model.ConfidenceLow),
 		"confidence floor for exported facts (exact|high|medium|low)")
 	f.BoolVar(&opts.IncludeSecretPaths, "include-secret-paths", false,
@@ -604,11 +604,12 @@ func emptyExportReason(st exportStats, floor model.Confidence) string {
 // is not a caveat — it is a corrupt header row that the reader will discover
 // as a parse error a week later.
 //
-// Buffered to memory before an --out write, on purpose. The exporters stream,
-// and streaming straight into the destination file is exactly the case
-// writeAtomic exists to prevent: an exporter that fails a third of the way
-// through would leave a syntactically valid, silently truncated artifact where
-// yesterday's good one was.
+// An --out write streams into a temp file beside the destination through a
+// bounded buffer (exportBufferSize), then syncs and renames it into place. The
+// artifact is never held whole in memory, and the destination is never written
+// directly: an exporter that fails a third of the way through leaves
+// yesterday's good artifact where it was, not a syntactically valid, silently
+// truncated one.
 func emitExport(ctx stdctx.Context, ex export.Exporter, g metrics.Graph, out, errOut io.Writer, path string) error {
 	if note := ex.Lossy(); note != "" {
 		noteLine(errOut, "note: ", fmt.Sprintf("%s export is lossy — %s", ex.Format(), note))
@@ -621,11 +622,15 @@ func emitExport(ctx stdctx.Context, ex export.Exporter, g metrics.Graph, out, er
 		return nil
 	}
 
-	var buf bytes.Buffer
-	if err := ex.Write(ctx, &buf, g); err != nil {
-		return fmt.Errorf("export %s: %w", ex.Format(), err)
+	var produceErr error
+	err := writeAtomicStream(path, func(w io.Writer) error {
+		produceErr = ex.Write(ctx, w, g)
+		return produceErr
+	})
+	if produceErr != nil {
+		return fmt.Errorf("export %s: %w", ex.Format(), produceErr)
 	}
-	if err := writeAtomic(path, buf.Bytes()); err != nil {
+	if err != nil {
 		return fmt.Errorf("export %s to %s: %w", ex.Format(), path, err)
 	}
 	nodes, edges := ex.Counts(g)
@@ -644,7 +649,22 @@ func emitExport(ctx stdctx.Context, ex export.Exporter, g metrics.Graph, out, er
 // the file's data blocks; without the fsync a crash between the two can leave
 // the new name pointing at a zero-length file, which is a worse outcome than
 // either the old content or no file at all.
-func writeAtomic(path string, data []byte) (err error) {
+func writeAtomic(path string, data []byte) error {
+	return writeAtomicStream(path, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
+}
+
+// exportBufferSize bounds what an --out export holds in memory before it
+// reaches the temp file.
+const exportBufferSize = 64 << 10
+
+// writeAtomicStream is writeAtomic for content produced incrementally: produce
+// writes into a buffered writer over the temp file, so memory stays at
+// exportBufferSize whatever the artifact's size. If produce fails, the temp
+// file is removed and path is left exactly as it was.
+func writeAtomicStream(path string, produce func(io.Writer) error) (err error) {
 	dir := filepath.Dir(path)
 	f, err := createUmaskTemp(dir, "."+filepath.Base(path)+".tmp-")
 	if err != nil {
@@ -661,7 +681,11 @@ func writeAtomic(path string, data []byte) (err error) {
 		}
 	}()
 
-	if _, err = f.Write(data); err != nil {
+	bw := bufio.NewWriterSize(f, exportBufferSize)
+	if err = produce(bw); err != nil {
+		return err
+	}
+	if err = bw.Flush(); err != nil {
 		return fmt.Errorf("write %s: %w", tmp, err)
 	}
 	if err = safefile.Sync(f); err != nil {

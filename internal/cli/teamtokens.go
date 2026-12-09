@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -40,15 +41,17 @@ import (
 // bits (`graphlume serve create-token` makes them), so an unsalted hash is not
 // guessable, and a copy of the file lets nobody in.
 //
-// The file is read ONCE, when the server starts. Adding, changing or revoking
-// a token takes a restart. A server that re-read it on a timer would act on a
-// half-written file, and one that re-read it on a signal has no signal on
-// Windows; "restart to apply" is the behaviour that is the same everywhere and
-// can be stated in one sentence.
+// The file is read when the server starts, again on 'graphlume reload'
+// (SIGHUP on Unix), and again whenever its modification time or size changes
+// (reloadTokensOn checks every 5 seconds, the one way that works on Windows,
+// which has no reload signal). Adding or revoking a token therefore takes
+// effect within 5 seconds without a restart. A re-read that catches a
+// half-written file does not parse, so it keeps the tokens already loaded and
+// logs why; the next change is read again.
 //
-// A file that cannot be read exactly stops the server. The alternative, to
-// skip the line that does not parse, turns a typo in an expiry date into a
-// token that never expires.
+// A file that cannot be read exactly stops the server at start. The
+// alternative, to skip the line that does not parse, turns a typo in an expiry
+// date into a token that never expires.
 
 // tokensFileMaxBytes bounds the tokens file. An entry is about 150 bytes, so
 // this is room for several thousand tokens; a larger file is not a tokens file.
@@ -456,4 +459,78 @@ func isNoTokens(data []byte) bool {
 		}
 	}
 	return true
+}
+
+// removeTokenLine deletes the entry named name from a tokens file and leaves
+// every other line, comments included, as it was. The file is replaced whole
+// (written beside it, then renamed) so a crash never leaves half a file, which
+// the server would refuse at its next start. It reports how many entries
+// remain.
+func removeTokenLine(path, name string) (remaining int, err error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0, fmt.Errorf("tokens file: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return 0, fmt.Errorf("tokens file %s is not a regular file", path)
+	}
+	if fi.Size() > tokensFileMaxBytes {
+		return 0, fmt.Errorf("tokens file %s is over %d bytes", path, tokensFileMaxBytes)
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // G304: the path is the operator's own --tokens-file value
+	if err != nil {
+		return 0, fmt.Errorf("tokens file: %w", err)
+	}
+	if !isNoTokens(data) {
+		if _, err := parseTokens(data); err != nil {
+			return 0, fmt.Errorf("tokens file %s: %w; fix it before changing it", path, err)
+		}
+	}
+	var kept [][]byte
+	found := false
+	for _, raw := range bytes.Split(data, []byte("\n")) {
+		line := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")))
+		if len(line) > 0 && line[0] != '#' {
+			e, err := parseTokenLine(line)
+			if err != nil {
+				return 0, err
+			}
+			if e.Name == name {
+				found = true
+				continue
+			}
+			remaining++
+		}
+		kept = append(kept, raw)
+	}
+	if !found {
+		return 0, fmt.Errorf("tokens file %s has no token named %q; 'graphlume serve list-tokens' shows the names", path, name)
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tokens-*")
+	if err != nil {
+		return 0, fmt.Errorf("tokens file: %w", err)
+	}
+	tmpName := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpName) }
+	if _, err := tmp.Write(bytes.Join(kept, []byte("\n"))); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return 0, fmt.Errorf("write tokens file %s: %w", path, err)
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return 0, fmt.Errorf("write tokens file %s: %w", path, err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(tmpName, fi.Mode().Perm()); err != nil {
+			cleanup()
+			return 0, fmt.Errorf("tokens file: %w", err)
+		}
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		cleanup()
+		return 0, fmt.Errorf("write tokens file %s: %w", path, err)
+	}
+	return remaining, nil
 }

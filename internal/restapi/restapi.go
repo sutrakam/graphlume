@@ -83,9 +83,15 @@ type Info struct {
 	Log *slog.Logger
 }
 
+// SchemaVersion is the schema_version of a call response.
+const SchemaVersion = 1
+
 // CallResponse is the body of a successful tool call.
 type CallResponse struct {
-	Tool string `json:"tool"`
+	// SchemaVersion is the version of this body's shape; fields are only
+	// ever added within one version.
+	SchemaVersion int    `json:"schema_version"`
+	Tool          string `json:"tool"`
 	// Text is the rendered answer, the same text an MCP client receives.
 	Text string `json:"text"`
 	// Result is the same answer as structured data.
@@ -259,10 +265,11 @@ func (h *handler) call(w http.ResponseWriter, r *http.Request, name string) {
 		return
 	}
 	writeJSON(w, http.StatusOK, CallResponse{
-		Tool:    name,
-		Text:    res.Text,
-		Result:  res.Structured,
-		IsError: res.IsError,
+		Tool:          name,
+		Text:          res.Text,
+		Result:        res.Structured,
+		IsError:       res.IsError,
+		SchemaVersion: SchemaVersion,
 	})
 }
 

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/errs"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -41,7 +42,7 @@ installation may happen without prompting, is controlled by your USER config
 (%s) and never by the repository — a cloned repo
 must not be able to decide what runs on your machine.`, cfgPath),
 	}
-	cmd.AddCommand(newIndexersListCmd(g), newIndexersInstallCmd(g), newIndexersPinsCmd(g), newIndexersFixCmd(g), newIndexersBundleCmd(g), newIndexersStageCmd(g))
+	cmd.AddCommand(newIndexersListCmd(g), newIndexersInstallCmd(g), newIndexersPinsCmd(g), newIndexersFixCmd(g), newIndexersBundleCmd(g), newIndexersStageCmd(g), newIndexersUninstallCmd(g))
 	return cmd
 }
 
@@ -208,6 +209,7 @@ This is pure inspection: it changes nothing and installs nothing.`,
 		},
 	}
 	cmd.Flags().BoolVar(&strict, "strict", false, "exit 1 when any detected language's indexer is not ready")
+	addFailOnGate(cmd, "strict", "not-ready")
 	return cmd
 }
 
@@ -777,7 +779,7 @@ them again. It installs nothing.`,
 			return failed
 		},
 	}
-	cmd.Flags().BoolVar(&yes, "yes", false, "install without prompting (still verifies digests)")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "install without prompting (still verifies digests)")
 	// Named for what it costs, not for what it unlocks. The blocked-step
 	// message points here; before this flag existed it named an opt-in with no
 	// CLI surface at all, so the only way past the Java gate was to edit config
@@ -971,7 +973,7 @@ Docker images are not bundled; use docker save for those.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&out, "out", "", "the .tar.gz to write (required; must not exist)")
+	cmd.Flags().StringVarP(&out, "out", "o", "", "the .tar.gz to write (required; must not exist)")
 	cmd.Flags().StringVar(&platform, "platform", "", "the platform to build the pack for, as os/arch: "+strings.Join(indexer.PackPlatforms, ", ")+" (default: this machine)")
 	return cmd
 }
@@ -1028,4 +1030,44 @@ func askYesNo(in io.Reader, out io.Writer, question string, def bool) (bool, err
 		return true, nil
 	}
 	return false, nil
+}
+
+func newIndexersUninstallCmd(g *Global) *cobra.Command {
+	return &cobra.Command{
+		Use: "uninstall NAME",
+		// A line of prose per removal; --json is refused rather than
+		// answered with text a script cannot parse.
+		Annotations: map[string]string{textOnlyOutput: "true"},
+		Short:       "Remove one installed indexer or toolchain",
+		Long: `Removes every installed version of one indexer or toolchain that GraphLume
+installed (for example scip-go, or node), from its own toolchain folder. NAME
+is matched exactly: a tool found on PATH, the full edition's shipped
+toolchains and every other indexer are left alone. Everything removed can be
+fetched again, checked against its pin, by "graphlume indexers install".`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			res, err := indexer.Uninstall(args[0])
+			w := cmd.OutOrStdout()
+			if err != nil {
+				// What was removed before a failure is gone: say so, then
+				// fail. A name that is not an indexer is a usage mistake (2);
+				// a folder that could not be read or removed is operational (3).
+				for _, r := range res.Removed {
+					fmt.Fprintf(w, donePrefix(w)+"Removed %s\n", r)
+				}
+				if errs.Is(err, errs.KindInvalid) {
+					return exitUsage(err)
+				}
+				return exitOperational(err)
+			}
+			if len(res.Removed) == 0 {
+				fmt.Fprintf(w, "%s is not installed; nothing to remove.\n", res.Name)
+				return nil
+			}
+			for _, r := range res.Removed {
+				fmt.Fprintf(w, donePrefix(w)+"Removed %s\n", r)
+			}
+			return nil
+		},
+	}
 }

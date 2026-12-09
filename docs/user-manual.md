@@ -1388,7 +1388,7 @@ response says so rather than pretending to be complete.
 `serve` requires a committed index:
 
 ```
-error: no index at /path/.graphlume/index.db — run 'graphlume init' and 'graphlume index' first
+error: no index at /path/.graphlume/index.db — run 'graphlume init --all' first
 ```
 
 ### `install` — register with every detected client
@@ -2240,14 +2240,14 @@ Symptom-first entries with the real messages are in
 [troubleshooting.md](troubleshooting.md). The failure modes worth knowing before
 you hit them:
 
-### `no index at ... — run 'graphlume init' first`
+### `no index at ... — run 'graphlume init --all' first`
 
 ```
-error: no index at /home/me/src/shop/.graphlume/index.db — run 'graphlume init' first
+error: no index at /home/me/src/shop/.graphlume/index.db — run 'graphlume init --all' first
 ```
 
-`index`, `resolve`, `watch` and the query commands all require `.graphlume/index.db` to exist. `init`
-creates it. Check you are in the right directory, or pass `--project`.
+`resolve`, `watch` and the query commands require `.graphlume/index.db` to exist. `index` creates it
+when it is missing, and so does `init`. Check you are in the right directory, or pass `--project`.
 
 ### `no committed index — run 'graphlume index' first`
 

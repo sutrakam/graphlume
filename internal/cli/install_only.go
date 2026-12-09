@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/spf13/cobra"
 	"sort"
 	"strings"
 )
@@ -38,4 +39,17 @@ func checkOnlyClients(home, root string, only []string) error {
 		}
 	}
 	return nil
+}
+
+// pickClients returns the clients named by --client, or by its deprecated
+// alias when --client is absent. When both are given the new name wins and a
+// warning says the old one was ignored.
+func pickClients(cmd *cobra.Command, client, old []string, oldName string) []string {
+	if cmd.Flags().Changed("client") {
+		if cmd.Flags().Changed(oldName) {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Both --client and --%s were given; using --client.\n", oldName)
+		}
+		return client
+	}
+	return old
 }

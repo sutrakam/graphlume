@@ -83,6 +83,7 @@ gating on the day contract generation breaks and nobody notices.`,
 	cmd.Flags().String("min-confidence", "", "raise the confidence floor findings rest on (exact|high|medium|low)")
 	cmd.Flags().Bool("local-proof-only", false, "refuse to verify against compiler proof pulled from CI or a snapshot; exact must mean proved on this machine")
 	cmd.Flags().Bool("fail-on-leads", false, "exit non-zero when only leads were found")
+	addFailOnGate(cmd, "fail-on-leads", "leads")
 	return cmd
 }
 
@@ -177,7 +178,12 @@ func runVerify(cmd *cobra.Command, g *Global) error {
 		// Returned, not os.Exit'd, so the codes are testable — see ExitCodeError.
 		// Silent because the report is already on stdout: the code is the verdict,
 		// and an "error:" line under it would read as a malfunction instead.
-		return &ExitCodeError{Code: code, Silent: true,
+		legacy := code
+		if code == 2 {
+			// Unverified is "could not check", an operational answer.
+			code = exitCodeOperational
+		}
+		return &ExitCodeError{Code: code, Legacy: legacy, Silent: true,
 			Err: fmt.Errorf("verify: %s", rep.Disposition)}
 	}
 	return nil

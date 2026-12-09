@@ -136,12 +136,13 @@ and conflating them would be the most flattering possible mistake.`,
 			}
 
 			if failOnRegression && suite.Passed < suite.Cases {
-				return fmt.Errorf("%d of %d benchmark case(s) failed", suite.Cases-suite.Passed, suite.Cases)
+				return exitVerdict(fmt.Errorf("%d of %d benchmark case(s) failed", suite.Cases-suite.Passed, suite.Cases))
 			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&failOnRegression, "fail-on-regression", false,
 		"exit non-zero when any case fails, for CI")
+	addFailOnGate(cmd, "fail-on-regression", "regression")
 	return cmd
 }

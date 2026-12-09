@@ -67,17 +67,19 @@ answer.
 
 // printToolAnswer prints a tool's answer for a command that is one tool:
 // the structured answer under --json, else the text. A tool that reported a
-// failure (a refused argument, no index) exits 1, so a script cannot mistake
-// the refusal for an answer: in text mode its report goes to stderr, and
-// under --json the failure is the error document, with the tool's own code.
+// failure exits non-zero, so a script cannot mistake the refusal for an
+// answer: in text mode its report goes to stderr, and under --json the failure
+// is the error document, with the tool's own code. The exit class follows that
+// code: invalid_argument is a usage mistake (2), any other refusal is 1.
 func printToolAnswer(cmd *cobra.Command, g *Global, res mcp.CallResult) error {
 	if res.IsError {
 		tf := toolFailureOf(res.Text)
-		if g.JSON {
-			return &ExitCodeError{Code: 1, Err: tf}
+		e := newExit(tf.exitCode(), tf).withLegacy(1)
+		if !g.JSON {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), strings.TrimRight(res.Text, "\n"))
+			e = e.silent()
 		}
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), strings.TrimRight(res.Text, "\n"))
-		return &ExitCodeError{Code: 1, Silent: true, Err: tf}
+		return e
 	}
 	out := cmd.OutOrStdout()
 	var err error
@@ -98,6 +100,15 @@ type toolFailure struct {
 func (e *toolFailure) Error() string { return e.message }
 
 func (e *toolFailure) Unwrap() error { return errToolReportedFailure }
+
+// exitCode is the exit class of the tool's error code, so the exit and the
+// --json error code tell a script the same thing.
+func (e *toolFailure) exitCode() int {
+	if e.code == "invalid_argument" {
+		return exitCodeUsage
+	}
+	return exitCodeVerdict
+}
 
 // toolFailureOf reads a tool's error report: an error_code line, the message
 // on the next line, then an optional "hint:" line. A report in another shape
