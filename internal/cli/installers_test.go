@@ -66,8 +66,8 @@ func workflowArchives(t *testing.T) []releaseArchive {
 	for _, m := range zipRE.FindAllStringSubmatch(wf, -1) {
 		out = append(out, releaseArchive{name: m[1], members: strings.Fields(m[2])})
 	}
-	if len(out) != 6 {
-		t.Fatalf("read %d versioned archives out of build-release.yml, want the 6 release targets: %+v\n"+
+	if len(out) != 10 {
+		t.Fatalf("read %d versioned archives out of build-release.yml, want the 10 release targets: %+v\n"+
 			"If the workflow now builds archives another way, teach this test the new shape; "+
 			"the installers depend on the layout it is checking.", len(out), out)
 	}
@@ -110,7 +110,7 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 	if !strings.Contains(sh, `tar -xJf "${tmp}/${archive}"`) {
 		t.Error("install.sh does not unpack the .tar.xz archive with tar -xJf")
 	}
-	for _, target := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64"} {
+	for _, target := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64", "linux_armv7", "linux_386", "freebsd_amd64"} {
 		name := "graphlume_${VERSION}_" + target + ".tar.xz"
 		if _, ok := byName[name]; !ok {
 			t.Errorf("install.sh can ask for %s, which build-release.yml does not build", name)
@@ -124,7 +124,7 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 	if !strings.Contains(ps, `$archive = "graphlume_${Version}_windows_${arch}.zip"`) {
 		t.Fatal("install.ps1 no longer names its archive graphlume_${Version}_windows_${arch}.zip; update this test")
 	}
-	for _, arch := range []string{"amd64", "arm64"} {
+	for _, arch := range []string{"amd64", "arm64", "386"} {
 		if !strings.Contains(ps, `{ $arch = "`+arch+`" }`) {
 			t.Errorf("install.ps1 does not choose %s for any processor", arch)
 		}
@@ -624,13 +624,78 @@ func TestInstallShFullOnMuslUsesTheMuslPack(t *testing.T) {
 		t.Errorf("the binary did not install the musl pack; it ran with:\n%s", got)
 	}
 
-	bin, log = alpine("aarch64")
-	out, err = runInstallSh(t, bin, nil, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
-	if err == nil || !strings.Contains(out, "musl") || !strings.Contains(out, "without --full") {
+	// arm64 musl (Alpine on ARM) has its own pack.
+	release2, archive2, _, _ := installShReleaseFor(t, version, "linux", "arm64", ".tar.xz")
+	pack2 := "graphlume-toolchains_" + version + "_linux-musl_arm64.tar.gz"
+	addAsset(t, release2, pack2, compress(t, pack2, tarBytes(t, []tarMember{{"manifest.json", "{}\n", 0o644}})))
+	bin = t.TempDir()
+	log = filepath.Join(t.TempDir(), "curl-calls")
+	writeStub(t, bin, "uname", "case \"$1\" in -s) echo Linux ;; -m) echo aarch64 ;; *) echo Linux ;; esac\n")
+	writeStub(t, bin, "ldd", "echo 'musl libc (aarch64)' >&2\nexit 1\n")
+	writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(release2, log), "#!/bin/sh\n"))
+	out, err = runInstallSh(t, bin, []string{"GRAPHLUME_STANDIN_LOG=" + ran}, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
+	if err != nil {
 		t.Fatalf("install.sh --full on arm64 musl: %v\n%s", err, out)
+	}
+	calls, _ = os.ReadFile(log) //nolint:gosec // the stand-in's own log
+	if !strings.Contains(string(calls), archive2) || !strings.Contains(string(calls), pack2) {
+		t.Errorf("install.sh --full on arm64 musl did not fetch %s and %s; calls:\n%s", archive2, pack2, calls)
+	}
+}
+
+// install.sh names the archive for 32-bit ARM, 32-bit x86 and FreeBSD from
+// uname, and refuses a combination the release does not build.
+func TestInstallShDetectsArmv7(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	for _, tool := range []string{"sh", "tar", "awk"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+	const version = "v9.9.9"
+	for _, tc := range []struct{ sys, machine, osName, arch string }{
+		{"Linux", "armv7l", "linux", "armv7"},
+		{"Linux", "armv8l", "linux", "armv7"},
+		{"Linux", "i686", "linux", "386"},
+		{"Linux", "i386", "linux", "386"},
+		{"FreeBSD", "amd64", "freebsd", "amd64"},
+	} {
+		release, archive, _, _ := installShReleaseFor(t, version, tc.osName, tc.arch, ".tar.xz")
+		bin := t.TempDir()
+		log := filepath.Join(t.TempDir(), "curl-calls")
+		writeStub(t, bin, "uname", "case \"$1\" in -s) echo "+tc.sys+" ;; -m) echo "+tc.machine+" ;; *) echo "+tc.sys+" ;; esac\n")
+		writeStub(t, bin, "ldd", "echo 'ldd (GNU libc) 2.36'\n")
+		writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(release, log), "#!/bin/sh\n"))
+		out, err := runInstallSh(t, bin, nil, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
+		if err != nil {
+			t.Errorf("%s %s: install.sh failed: %v\n%s", tc.sys, tc.machine, err, out)
+			continue
+		}
+		if calls, _ := os.ReadFile(log); !strings.Contains(string(calls), archive) { //nolint:gosec // the stand-in's own log
+			t.Errorf("%s %s: want a download of %s; calls:\n%s", tc.sys, tc.machine, archive, calls)
+		}
+	}
+
+	// --full has no pack for these platforms; refuse before downloading.
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "curl-calls")
+	writeStub(t, bin, "uname", "case \"$1\" in -s) echo Linux ;; -m) echo armv7l ;; *) echo Linux ;; esac\n")
+	writeStub(t, bin, "ldd", "echo 'ldd (GNU libc) 2.36'\n")
+	writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(t.TempDir(), log), "#!/bin/sh\n"))
+	out, err := runInstallSh(t, bin, nil, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
+	if err == nil || !strings.Contains(out, "no toolchain pack") {
+		t.Errorf("--full on armv7: %v\n%s", err, out)
 	}
 	if calls, _ := os.ReadFile(log); len(calls) > 0 { //nolint:gosec // the stand-in's own log
 		t.Errorf("install.sh downloaded before refusing:\n%s", calls)
+	}
+
+	// A build the release does not make is refused by name.
+	writeStub(t, bin, "uname", "case \"$1\" in -s) echo FreeBSD ;; -m) echo arm64 ;; *) echo FreeBSD ;; esac\n")
+	if out, err := runInstallSh(t, bin, nil, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version); err == nil || !strings.Contains(out, "unsupported") {
+		t.Errorf("FreeBSD arm64: %v\n%s", err, out)
 	}
 }
 

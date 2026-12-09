@@ -28,7 +28,7 @@ Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--no-modify-path] [
                         musl; about 150 MB), verified like the binary and
                         installed with `graphlume indexers install --from`,
                         so code is proven offline from the first run (not on
-                        arm64 musl Linux, which has no pack)
+                        32-bit Linux or FreeBSD, which have no pack)
   --no-modify-path      never offer to add the install directory to PATH in
                         your shell rc file (the offer is made only at a
                         terminal, and only when the directory is not on PATH)
@@ -117,6 +117,7 @@ os="$(uname -s)"
 case "$os" in
   Darwin) os="darwin" ;;
   Linux)  os="linux" ;;
+  FreeBSD) os="freebsd" ;;
   *) echo "error: unsupported OS: $os (use the Windows installer, or build from source)" >&2; exit 1 ;;
 esac
 
@@ -124,7 +125,16 @@ arch="$(uname -m)"
 case "$arch" in
   x86_64|amd64) arch="amd64" ;;
   arm64|aarch64) arch="arm64" ;;
+  # 32-bit ARM: armv8l is a 32-bit userland on a 64-bit core, which runs the
+  # GOARM=7 build; armv6l (the first Raspberry Pi) does not.
+  armv7l|armv7|armv8l) arch="armv7" ;;
+  i386|i486|i586|i686) arch="386" ;;
   *) echo "error: unsupported architecture: $arch" >&2; exit 1 ;;
+esac
+# The release builds these combinations only.
+case "${os}_${arch}" in
+  darwin_amd64|darwin_arm64|linux_amd64|linux_arm64|linux_armv7|linux_386|freebsd_amd64) ;;
+  *) echo "error: unsupported platform: ${os} ${arch} (the release has no build for it; build from source)" >&2; exit 1 ;;
 esac
 # A shell running under Rosetta on Apple silicon reports x86_64; the native
 # arm64 build is the right one for that machine.
@@ -157,17 +167,19 @@ is_musl() {
 }
 
 # --full adds the toolchain pack for this machine's platform, as GraphLume
-# names it: on musl Linux (Alpine) that is linux-musl, whose pack exists for
-# amd64 only. Refuse before downloading anything rather than fetch a pack the
-# binary would refuse. The plain binary is static and runs on musl.
+# names it: on musl Linux (Alpine) that is linux-musl. Packs exist for
+# darwin, linux (glibc and musl) and windows on amd64 and arm64 only; refuse
+# before downloading anything rather than fetch a pack the binary would
+# refuse. The plain binary runs everywhere the release builds it.
 pack_os="$os"
-if [ "$FULL" = 1 ] && [ "$os" = "linux" ] && is_musl; then
-  pack_os="linux-musl"
-  if [ "$arch" != "amd64" ]; then
-    echo "error: --full has no toolchain pack for musl Linux on ${arch} (such as Alpine on ARM)." >&2
-    echo "  Run this installer without --full; graphlume init then sets up the indexers this machine can run." >&2
-    exit 1
-  fi
+if [ "$FULL" = 1 ]; then
+  case "${os}_${arch}" in
+    linux_armv7|linux_386|freebsd_amd64)
+      echo "error: there is no toolchain pack for ${os} ${arch}." >&2
+      echo "  Run this installer without --full; graphlume init then sets up the indexers this machine can run." >&2
+      exit 1 ;;
+  esac
+  if [ "$os" = "linux" ] && is_musl; then pack_os="linux-musl"; fi
 fi
 
 # The latest release is read from the redirect github.com answers for
@@ -242,6 +254,8 @@ sum_of() {
 verify() {
   if command -v sha256sum >/dev/null 2>&1; then
     actual="$(sha256sum "${tmp}/$1" | cut -d' ' -f1)"
+  elif command -v sha256 >/dev/null 2>&1; then
+    actual="$(sha256 -q "${tmp}/$1")"
   else
     actual="$(shasum -a 256 "${tmp}/$1" | cut -d' ' -f1)"
   fi

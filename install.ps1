@@ -106,7 +106,8 @@ if ($env:PROCESSOR_ARCHITEW6432) { $cpu = $env:PROCESSOR_ARCHITEW6432 }
 switch ($cpu) {
     "AMD64" { $arch = "amd64" }
     "ARM64" { $arch = "arm64" }
-    default { throw "GraphLume publishes Windows builds for AMD64 and ARM64; this machine is $cpu" }
+    "x86" { $arch = "386" }
+    default { throw "GraphLume publishes Windows builds for AMD64, ARM64 and x86; this machine is $cpu" }
 }
 
 $base = "https://github.com/$repo/releases/download/$Version"
