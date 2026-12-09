@@ -2,7 +2,9 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,20 +113,60 @@ func newWorkspaceListCmd(g *Global) *cobra.Command {
 			}
 
 			_, _ = fmt.Fprintf(out, "Registered Projects (%d):\n\n", len(reg.Projects))
+			running := runningCommandsByRoot()
 			w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			_, _ = fmt.Fprintln(w, "  ID\tMODE\tSTATUS\tROOT PATH")
+			_, _ = fmt.Fprintln(w, "  ID\tMODE\tSTATUS\tSIZE\tLAST INDEXED\tRUNNING\tROOT PATH")
 			for _, p := range reg.Projects {
-				status := "indexed"
+				status, size := "indexed", "-"
 				if p.LastIndexedAt == "" {
 					status = "not indexed"
+				}
+				if _, err := os.Stat(p.RootPath); err != nil && errors.Is(err, fs.ErrNotExist) {
+					status = "missing"
+				} else {
+					size = humanBytes(dirSize(filepath.Join(p.RootPath, IndexDir)))
+				}
+				last := "-"
+				if len(p.LastIndexedAt) >= 10 {
+					last = p.LastIndexedAt[:10]
+				}
+				active := "-"
+				if cmds := running[multirepo.CanonicalPath(p.RootPath)]; len(cmds) > 0 {
+					for i, c := range cmds {
+						if c == "serve" || c == "ui" {
+							cmds[i] = "serving"
+						} else if c == "watch" {
+							cmds[i] = "watched"
+						}
+					}
+					active = strings.Join(cmds, ",")
 				}
 				cleanPath := p.RootPath
 				if rel, err := filepath.Rel(home, p.RootPath); err == nil && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, "..") {
 					cleanPath = "~/" + rel
 				}
-				_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", p.ID, p.Mode, status, cleanPath)
+				_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.ID, p.Mode, status, size, last, active, cleanPath)
 			}
 			return w.Flush()
 		},
 	}
+}
+
+// runningCommandsByRoot maps each canonical project root to the GraphLume
+// commands (serve, watch, ui, enrich) running in it.
+func runningCommandsByRoot() map[string][]string {
+	out := map[string][]string{}
+	entries, err := projectProcesses()
+	if err != nil {
+		return out
+	}
+	self := os.Getpid()
+	for _, e := range entries {
+		if e.Project == "" || e.PID <= 0 || e.PID == self {
+			continue
+		}
+		root := multirepo.CanonicalPath(e.Project)
+		out[root] = append(out[root], e.Command)
+	}
+	return out
 }
